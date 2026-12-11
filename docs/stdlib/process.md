@@ -10,6 +10,9 @@ it to stop, and `closeStdin` ends its input. None of them waits: each
 reports what is true now. The `process_async` module adds the waiting
 forms, with deadlines and cancellation.
 
+`Process` and `LaunchTicket` are prelude types, in scope without an
+import. Each carries the program's path, the one its `Exec` effect names.
+
 The child inherits nothing. The program is an absolute path, run directly
 with no shell and no search of `PATH`. Its environment is exactly the
 `env` list, and each of its standard streams is either a pipe to this
@@ -19,9 +22,10 @@ To run a command and collect its output in one call, `runCommand` and
 `io.runCommandOk` are simpler. Use this module when the child is long
 lived, or when the program talks to it while it runs.
 
-The operations work in a program built with `medaka build` on Linux. On
-another platform they answer `Unsupported`, and `medaka run` refuses a
-program that reaches them.
+The operations work on Linux, in a program built with `medaka build` and
+under `medaka run --policy <file>` when the policy grants `Exec` for the
+program. Without a policy `medaka run` refuses a program that reaches
+them, and on another platform they answer `Unsupported`.
 
 ## Spawn options
 
@@ -36,6 +40,8 @@ data PipeChoice
 What one of the child's standard streams is connected to: `Piped` for a
 pipe this program reads or writes, `Null` for the null device.
 
+Instances: `Eq`, `Debug`
+
 ### `GroupChoice`
 
 ```
@@ -47,9 +53,15 @@ data GroupChoice
 Whether the child shares this program's process group.
 
 `OwnGroup` makes the child the leader of a new group. A `signal` then
-reaches every process in the group, and collecting the child's exit
-status kills whatever is left of the group first. A descendant that
-leaves the group is not covered.
+reaches every process in the group. The group ends with its leader: when
+the child's exit is collected, by `pollExit` or by a wait of
+`process_async`, whatever is left of the group is killed first, with no
+time to finish. So the program whose exit matters must be the child
+itself: a shell wrapper replaces itself with it, by the shell's exec, and
+does not run it as a command. A descendant that leaves the group is not
+covered.
+
+Instances: `Eq`, `Debug`
 
 ### `ProcessSignal`
 
@@ -61,6 +73,8 @@ data ProcessSignal
 
 The signals `signal` can deliver: `Terminate` asks the child to exit,
 and `Kill` ends it without asking.
+
+Instances: `Eq`, `Debug`
 
 ### `SpawnOptions`
 
@@ -80,6 +94,8 @@ The options are refused with `InvalidSpawn` when the program or `cwd` is
 not an absolute path, when any string holds a NUL character, when there
 are more than 256 arguments or 256 variables, or when the strings
 together come to 64 KiB or more.
+
+Instances: `Eq`, `Debug`
 
 ## Results
 
@@ -108,6 +124,8 @@ The step of an operation that failed, carried by `SpawnFailed` and
 the child, entering its working directory, and running the program.
 `LaunchHandshake` is reading the child's report of those steps. The rest
 name the operation on a running child.
+
+Instances: `Eq`, `Debug`
 
 ### `ProcessError`
 
@@ -151,6 +169,8 @@ failed.
 pending.
 - `ProcessBusy`: another operation on the same process is in progress.
 
+Instances: `Eq`, `Debug`
+
 ### `OutputStream`
 
 ```
@@ -160,6 +180,8 @@ data OutputStream
 ```
 
 The two streams a child writes: its standard output and standard error.
+
+Instances: `Eq`, `Debug`
 
 ### `ExitStatus`
 
@@ -171,6 +193,8 @@ data ExitStatus
 
 How a child ended: `Exited` with its exit code, or `Signalled` with the
 number of the signal that killed it and whether it left a core dump.
+
+Instances: `Eq`, `Debug`
 
 ### `StartError`
 
@@ -187,6 +211,8 @@ been cleaned up. `StartCleanupPending` hands back a ticket for a child
 that may still exist. Keep the ticket and pass it to `retryStart`,
 `checkStart` or `abortStart` until one of them settles it.
 
+Instances: `Debug`
+
 ### `LaunchProgress`
 
 ```
@@ -202,6 +228,8 @@ Where a launch stands, as `checkStart` and `abortStart` report it.
 `LaunchPending` means it has not settled: ask again. `LaunchStarted`
 carries the running process, which the caller now owns. `LaunchFailed`
 and `LaunchAborted` are final, and leave nothing to clean up.
+
+Instances: `Debug`
 
 ## Starting a process
 
@@ -378,4 +406,129 @@ and `async.waitWrite`.
 `stream` is `0` for standard input, `1` for standard output and `2` for
 standard error. The number is only for waiting: reads and writes go
 through `tryRead` and `tryWrite`.
+
+## Running to the end
+
+### `RunOptions`
+
+```
+data RunOptions
+  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option String, timeoutMs : Option Int }
+```
+
+What `run` is asked to do, read from `runOptions` and changed field by
+field: `{ runOptions | arguments = ["-l"], timeoutMs = Some 5000 }`.
+
+`arguments`, `workDir` and `environment` mean what `argv`, `cwd` and `env`
+mean in `SpawnOptions`: the arguments after the program name, the child's
+working directory as an absolute path, and its whole environment, so an
+empty list starts it with no variables. `input` is text written to the
+child's standard input, after which the input is closed; `None` connects
+standard input to the null device. `timeoutMs` is the time limit in
+milliseconds, counted from the start of the child; `None` sets no limit,
+and a limit of zero or less ends the child at the first look.
+
+Instances: `Eq`, `Debug`
+
+### `runOptions`
+
+```
+runOptions : RunOptions
+```
+
+The options `run` starts from: no arguments, the working directory `/`,
+an empty environment, no input and no time limit.
+
+`inheritOptions ()` starts from the caller's own directory and environment
+instead.
+
+```medaka
+> runOptions.timeoutMs
+None
+> runOptions.arguments
+[]
+```
+
+### `inheritOptions`
+
+```
+inheritOptions : Unit -> <Env> RunOptions
+```
+
+`runOptions` with the working directory set to this program's current
+directory and the environment set to this program's environment, which
+is how a shell starts a command: `{ inheritOptions () | arguments = ["-l"] }`.
+
+When the current directory cannot be read, for instance because it has
+been removed, `workDir` stays `/`.
+
+### `RunEnd`
+
+```
+data RunEnd
+  = Ended ExitStatus
+  | TimedOut ExitStatus
+```
+
+How a run ended, with the status the child ended with: `Ended` for a child
+that finished before the time limit, `TimedOut` for one that was still
+running when the limit passed and was then stopped. Its status is the
+signal that stopped it, or an exit code if it exited as the request
+arrived.
+
+Instances: `Eq`, `Debug`
+
+### `RunResult`
+
+```
+data RunResult text
+  = RunResult { outcome : RunEnd, out : text, err : text }
+```
+
+What a run produced: how it ended, and what the child wrote to its
+standard output (`out`) and standard error (`err`). After a `TimedOut` the
+two hold what was written before the child's group was ended.
+
+Instances: `Eq`, `Debug`
+
+### `runBytes`
+
+```
+runBytes : (program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult Bytes)
+runBytes program opts
+```
+
+Runs `program` to its end and answers how it ended with the bytes it
+wrote, as `run` does with text.
+
+The same as `run`, except that `out` and `err` are the child's output
+unchanged.
+
+### `run`
+
+```
+run : (program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult String)
+run program opts
+```
+
+Runs `program` to its end and answers how it ended, with what it wrote to
+its standard output and standard error.
+
+The child runs with the arguments, working directory, environment and
+input that `opts` names. Both of its output streams are read while it
+runs, so a child that writes a great deal does not wait on this program.
+It starts in a process group of its own. When the time limit passes the
+group is asked to stop, and killed 200 ms later if it has not; the result
+is then `TimedOut` and carries what was written until then. A child that
+ends before the limit gives `Ended`, and whatever it left running in its
+group is killed with it.
+
+`Err (SpawnFailed ExecImage _ _)` when the program does not exist, and
+another `Err` when the options are refused or a pipe fails. The child's
+handle is released on every path. Output that is not UTF-8 is decoded
+with U+FFFD in place of each invalid byte, as `bytes.decodeUtf8Lossy`
+does; `runBytes` keeps the bytes.
+
+The effect is `Exec program` and `Clock`, so a policy for `medaka run`
+grants both.
 

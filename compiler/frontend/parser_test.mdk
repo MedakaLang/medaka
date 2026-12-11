@@ -40,7 +40,7 @@ import frontend.parse_result as R
 import support.util.{joinWith}
 import frontend.parse_diagnostic.{renderParseDiagnostic}
 import string as S
-import tools.fmt.{formatParsed, formatSource}
+import tools.fmt.{formatParsed, formatSource, formattedParseFault}
 import tools.codemod.{codemodSource}
 
 -- The rendered message of a recoverable failure, or the marker text for any
@@ -421,6 +421,83 @@ test "missing operand after an astral character is located at EOF" =
   expectEqual
     (Some (2, 0, "expected an expression after the binary operator"))
     (parseVerdict "main = (\"🐟\" +\n")
+
+-- ── The furthest failure a loop or an optional construct gave up on ───────
+-- A statement or an argument that fails past its first token is dropped by
+-- the loop holding it, and the block or the call then fails where the item
+-- began.  Reverting the memo reports each row of the last test at the item's
+-- first token: the `let`, the `if` or the `[`.
+
+-- A context over `twoToks`, for a parser run that leaves the memo to read.
+twoTokCtx : Unit -> E.ParseContext
+twoTokCtx () = E.newParseContext "y x" twoToks (arrayFromList [(0, 1), (2, 3)])
+
+nothing : Parser Unit
+nothing = ParserE (_ pos => POk () pos)
+
+oneTok : Parser Unit
+oneTok = ParserE (_ pos => POk () (pos + 1))
+
+-- The position of the failure [p] left behind when run at token 0.
+notedBy : Parser a -> Option Int
+notedBy p =
+  let ctx = twoTokCtx ()
+  let end = failPos (runPWith ctx p 0)
+  if end > 0 then None else map snd (E.discardedBeyond ctx 0)
+
+test "a repetition remembers the item that failed past its first token" =
+  expectEqual (Some 1, None) (notedBy (E.many far), notedBy (E.many near))
+
+-- `orElse p (pure x)` is an optional `p`; an alternative that consumed input
+-- is another reading of the same tokens, and its rival's failure says nothing
+-- about it.
+test "an alternative is remembered only when nothing was parsed in its place" =
+  expectEqual
+    (Some 1, None)
+    (notedBy (E.orElse far nothing), notedBy (E.orElse far oneTok))
+
+test "the remembered failure is reported only when it lies further on" =
+  let ctx = twoTokCtx ()
+  let ran = failPos (runPWith ctx (E.many far) 0)
+  expectEqual
+    (-1, 1, 2)
+    (
+      ran,
+      snd (E.reportedFailure ctx (FailMsg "at the start") 0),
+      snd (E.reportedFailure ctx (FailMsg "past it") 2),
+    )
+
+-- A commit point hands on the failure it was given; a diagnosis written for
+-- the construct is kept where it was raised.
+test "a committed failure gives way to a deeper one, a written diagnosis does not" =
+  let ctx = twoTokCtx ()
+  let ran = failPos (runPWith ctx (E.many far) 0)
+  expectEqual
+    (-1, 1, 0)
+    (
+      ran,
+      snd (E.reportedFatal ctx (FailExpect (TIdent "y") TRParen) 0),
+      snd (E.reportedFatal ctx (FailMsg "a written diagnosis") 0),
+    )
+
+test "a failure inside a statement or an argument is reported where it lies" =
+  expectEqual
+    [
+      Some (2, 16, "expected an expression"),
+      Some (5, 0, "unexpected line break; expected `]`"),
+      Some (4, 14, "expected an expression"),
+      Some (1, 18, "expected an expression"),
+      Some (1, 15, "expected an expression"),
+      Some (2, 6, "unexpected line break; expected `then`"),
+    ]
+    (map parseVerdict [
+      "main =\n  let f c = [1, ..c]\n  f []\n",
+      "main =\n  let v =\n    foo [1, 2\n  v\n",
+      "main = match 1\n  1 =>\n    let v =\n      foo [1, ..c]\n    v\n  _ => 2\n",
+      "main = f (zip [0..<3] [])\n",
+      "main = zip [0..<3] []\n",
+      "main =\n  if x\n  elif y\n    1\n  else 2\n",
+    ])
 
 prescanTriggers : List (String, String)
 prescanTriggers = [
@@ -901,6 +978,154 @@ test "a bar ending a line steers to parentheses and carries no if" =
   K1 | K2 |
     K3 => 1
 """)
+
+test "a signature's type may begin on the line after its colon" =
+  let wrapped =
+    """add3 :
+  Int ->
+  Int ->
+  Int
+add3 a b = a + b
+
+interface Shape a where
+  area :
+    a -> Float
+"""
+  let oneLine =
+    """add3 : Int -> Int -> Int
+add3 a b = a + b
+
+interface Shape a where
+  area : a -> Float
+"""
+  expectAll [
+    expectEqual "ok" (parseStatus wrapped),
+    expectEqual (formatSource oneLine) (formatSource wrapped),
+    expectEqual "error: expected a type" (parseStatus "f :\n  = 3\n"),
+  ]
+
+test "`()` where a type goes names `Unit`" = expectAll [
+  expectEqual
+    "error: `()` is a value, not a type; its type is written `Unit`"
+    (parseStatus "pwd : () -> String\npwd () = \"/\"\n"),
+  expectEqual
+    "error: `()` is a value, not a type; its type is written `Unit`"
+    (parseStatus "f : Int -> ()\nf _ = ()\n"),
+  expectEqual "ok" (parseStatus "f : Unit -> (Int, Int)\nf () = (1, 2)\n"),
+]
+
+test "a wrapped signature line indented less than the first names the indentation" =
+  let dedented = "f : Int ->\n      String ->\n    Bool\nf x y = True\n"
+  let aligned = "f : Int ->\n      String ->\n      Bool\nf x y = True\n"
+  expectAll [
+    expectEqual "ok" (parseStatus aligned),
+    expectEqual
+      "error: expected a type after `->`; the next line is indented less than the first wrapped line of this signature, so it does not continue it: indent every wrapped line at least that far"
+      (parseStatus dedented),
+  ]
+
+test "an annotated lambda parameter without parentheses names the spelling" = expectAll
+  [
+    expectEqual
+      "error: unexpected `(`. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      (parseStatus "f xs = filter (c : Int => any (y => y == c) xs) xs\n"),
+    expectEqual
+      "error: unexpected `+`. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      (parseStatus "f = (x : Int => x + 1)\n"),
+    expectEqual
+      "error: unexpected `.`. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      (parseStatus "f cs = map (c : Commit => c.files) cs\n"),
+    expectEqual
+      "error: expected a type. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      (parseStatus "f = (x : Int => 1)\n"),
+    expectEqual
+      "ok"
+      (parseStatus "f xs = filter ((c : Int) => any (y => y == c) xs) xs\n"),
+    expectEqual "ok" (parseStatus "f = (minBound : Bounded a => a)\n"),
+    expectEqual "ok" (parseStatus "f = x => (x : Int)\n"),
+  ]
+
+test "row variables joined with a comma name the `|` spelling" = expectAll [
+  expectEqual
+    "ok"
+    (parseStatus "both : (Unit -> <a> Unit) -> <a | b> Unit\nboth f = f ()\n"),
+  expectEqual
+    "error: unexpected `,`; the variables of an effect row are joined with `|`, as in `<a | b>`"
+    (parseStatus "both : (Unit -> <a> Unit) -> <a, b> Unit\nboth f = f ()\n"),
+]
+
+test "a where on its own line may close a body that begins on the line after =" =
+  let hung = """f s =
+  if s == "" then 0 else g s
+  where
+    g x = 1
+"""
+  let block =
+    """f s =
+  let n = g s
+  n + h n
+  where
+    g x = 1
+    h x = 2
+"""
+  let inline = """f s = if s == "" then 0 else g s
+  where
+    g x = 1
+"""
+  expectAll [
+    expectEqual "ok" (parseStatus hung),
+    expectEqual "ok" (parseStatus block),
+    expectEqual (formatSource inline) (formatSource hung),
+    expectEqual (formatSource block) (formatSource (formatSource block)),
+    expectEqual
+      "error: unexpected `where`"
+      (parseStatus "f s =\n  g s\nwhere\n  g x = 1\n"),
+  ]
+
+-- `fmt` writes a `where` under a body that is one match at the arms' column.
+test "a where at the column of a match's arms ends the arms and scopes over the match" =
+  let under =
+    """f n = match n
+  0 => g 1
+  _ => g n
+  where
+    g y = y * 2
+"""
+  let hung =
+    """f n =
+  match n
+    0 => g 1
+    _ => g n
+  where
+    g y = y * 2
+"""
+  expectAll [
+    expectEqual "ok" (parseStatus under),
+    expectEqual under (formatSource hung),
+    expectEqual under (formatSource under),
+    expectEqual
+      "error: `where` is a reserved keyword and cannot name a variable or pattern; rename it to `where_`"
+      (parseStatus "f n = match n\n  where\n    g y = 1\n"),
+  ]
+
+test "a brace-opened record with no base is answered with the constructor form" = expectAll
+  [
+    expectEqual
+      "error: a record is built with its constructor, as in `Name { field = value }`; `{ r | field = value }` updates the record `r`"
+      (parseStatus "main = { raw = 1 }\n"),
+    expectEqual "ok" (parseStatus "f r = { r | raw = 1 }\n"),
+    expectEqual
+      "error: unexpected `}`; expected `|`"
+      (parseStatus "main = { raw }\n"),
+  ]
+
+test "the guard of fmt --write says what the parser says of text that does not parse" = expectAll
+  [
+    expectEqual None (formattedParseFault "f n = n\n"),
+    expectEqual
+      (Some "unexpected `where`")
+      (formattedParseFault "f s =\n  g s\nwhere\n  g x = 1\n"),
+  ]
 
 test "formatting an or-pattern is stable and keeps parentheses where needed" =
   let src =

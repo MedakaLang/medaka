@@ -1,0 +1,13 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/resolve/haskell_id_and_null.mdk:1:27: unbound variable `id`; did you mean `identity`? (Haskell's `id` is `identity` in Medaka)
+  |
+1 | main = println (debug (map id [1, 2]), null [3])
+  |                            ^
+  help: did you mean `identity`?
+error: test/error_quality_fixtures/resolve/haskell_id_and_null.mdk:1:39: unbound variable `null`; did you mean `isEmpty`? (Haskell's `null` is `isEmpty` in Medaka)
+  |
+1 | main = println (debug (map id [1, 2]), null [3])
+  |                                        ^
+  help: did you mean `isEmpty`?

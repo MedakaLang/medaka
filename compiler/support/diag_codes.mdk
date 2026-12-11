@@ -78,6 +78,7 @@ public export data DiagCode =
   | PGuardBarInMatch
   | PGuardIfInEquation
   | PHsCase
+  | PHsOperator
   | PHsSig
   | PMissingWhere
   | PNoPowOperator
@@ -211,6 +212,7 @@ public export data DiagCode =
   | TRequiresDepth
   | TRequiresUnrouted
   | TResidual
+  | TRunPolicy
   | TSigOverExpansive
   | TTargetCapability
   | TTargetNoBinding
@@ -292,6 +294,7 @@ codeText PForWhile = "P-FOR-WHILE"
 codeText PGuardBarInMatch = "P-GUARD-BAR-IN-MATCH"
 codeText PGuardIfInEquation = "P-GUARD-IF-IN-EQUATION"
 codeText PHsCase = "P-HS-CASE"
+codeText PHsOperator = "P-HS-OPERATOR"
 codeText PHsSig = "P-HS-SIG"
 codeText PMissingWhere = "P-MISSING-WHERE"
 codeText PNoPowOperator = "P-NO-POW-OPERATOR"
@@ -425,6 +428,7 @@ codeText TRequiresCycle = "T-REQUIRES-CYCLE"
 codeText TRequiresDepth = "T-REQUIRES-DEPTH"
 codeText TRequiresUnrouted = "T-REQUIRES-UNROUTED"
 codeText TResidual = "T-RESIDUAL"
+codeText TRunPolicy = "T-RUN-POLICY"
 codeText TSigOverExpansive = "T-SIG-OVER-EXPANSIVE"
 codeText TTargetCapability = "T-TARGET-CAPABILITY"
 codeText TTargetNoBinding = "T-TARGET-NO-BINDING"
@@ -490,7 +494,7 @@ allDiagCodes = [
   LFloatOverflow, LHsDollar, LHsLambda, LIntOverflow, LMalformedFloat,
   LMalformedRadix, LNestedInterpolation, LSemicolon, LUnterminatedComment,
   LUnterminatedString, PBadNeq, PBraceBlock, PDefKeyword, PDoEndsInBinding,
-  PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase, PHsSig,
+  PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase, PHsOperator, PHsSig,
   PMissingWhere, PNoPowOperator, POcamlMatchWith, PParse, PRawStringAfterDot,
   PReservedKeyword, PUnexpectedEof, PWhereBodySameLine, RAbstractCtorImport,
   RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface, RAmbiguousOccurrence,
@@ -523,7 +527,7 @@ allDiagCodes = [
   TMethodMismatch, TMissingConstraint, TMissingField, TMissingSuperImpl,
   TNoImpl, TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes,
   TOrPatternTooMany, TOrphanImpl, TPhantomMethod, TRecursiveAlias,
-  TRequiresCycle, TRequiresDepth, TRequiresUnrouted, TResidual,
+  TRequiresCycle, TRequiresDepth, TRequiresUnrouted, TResidual, TRunPolicy,
   TSigOverExpansive, TTargetCapability, TTargetNoBinding, TTargetNotProvided,
   TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor,
   TUnknownField, TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor,

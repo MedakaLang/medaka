@@ -294,6 +294,7 @@ buildProbeSources dir opt driver extra =
         root ++ "/test/vm/source_location_test.c",
         root ++ "/test/vm/json_report_test.c",
         root ++ "/test/vm/trap_test.c",
+        root ++ "/test/vm/recover_test.c",
         root ++ "/test/vm/entry_test.c",
         root ++ "/test/vm/sequence_test.c",
         root ++ "/test/vm/file_bound_test.c",

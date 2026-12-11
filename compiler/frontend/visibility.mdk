@@ -326,6 +326,13 @@ public export data ModuleExports = ModuleExports {
   -- refuse a bare `import m.{Ctor}` with a diagnostic that says the ctor is
   -- withheld; it crosses no `export import` hop.
   expAbstractCtors : List (String, String),
+  -- The top-level names the module declares and does not export, in the value,
+  -- type, constructor, interface and effect-label namespaces.  Read only to tell an import
+  -- that names one of them that the name exists (`UnexportedName`), so it is
+  -- computed on demand.  A full view withholds nothing, and a constructor of
+  -- `expAbstractCtors` or `expNewtypeCtors` has its own refusal.  Not an
+  -- export namespace, so no `ns*` descriptor carries it across a re-export.
+  unexportedNames : Unit -> List String,
   -- Derived indexes, not export namespaces: `nameSet` is every name the five
   -- membership lists above hold (what `isPubExp` asks), `ctorTypes` maps each
   -- exported constructor to its type (first type wins, as `expTypeCtors` is
@@ -790,6 +797,7 @@ coreExports preludeDecls =
       expEffects = effects,
       expEffectOrigins = map (n => (n, "core")) effects,
       expAbstractCtors = [],
+      unexportedNames = _ => [],
       expNewtypeCtors = [],  -- the prelude declares no `newtype` today; nothing to refuse
       nameSet = omEmpty,
       ctorTypes = omEmpty,
@@ -1419,12 +1427,25 @@ buildSurface view coreExp known modId prog ifaceVals =
     expEffectOrigins = originsOf effects nsEffectOrigins,
     expNewtypeCtors = directUnder view nsNewtypeCtors prog,
     expAbstractCtors = directUnder view nsAbstractCtors prog,
+    unexportedNames = _ => unexportedUnder view prog,
     nameSet = omEmpty,
     ctorTypes = omEmpty,
     ctorSet = omEmpty,
     typeSet = omEmpty,
     ifaceSet = omEmpty,
   }
+
+-- The names [prog] declares that [view] leaves out; see `unexportedNames`.
+unexportedUnder : ExportView -> List Decl -> List String
+unexportedUnder FullView _ = []
+unexportedUnder ExportedView prog =
+  let spaces = [nsValues, nsTypes, nsCtors, nsInterfaces, nsEffects]
+  let under view = flatMap (ns => directUnder view ns prog) spaces
+  let withheld =
+    map fst (directUnder ExportedView nsAbstractCtors prog)
+      ++ map fst (directUnder ExportedView nsNewtypeCtors prog)
+  let shown = omFromNames (under ExportedView ++ withheld) omEmpty
+  filter (n => not (omHasKey n shown)) (under FullView)
 
 ownValueRow : String -> Ns -> String -> (String, ValueDecl)
 ownValueRow modId ns n =

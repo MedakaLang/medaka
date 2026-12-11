@@ -591,6 +591,30 @@ static void *mdk_find_tail_vector(mdk_i64 ordinary, mdk_i64 arity) {
   return NULL;
 }
 
+/* Moves `count` words that may overlap. A caller stores its argument words
+   one at a time; a library copy reads them back as one wide load, which
+   cannot be forwarded from the narrow stores and waits for them to retire.
+   The usual counts are therefore read word by word, all before any write. */
+static inline void mdk_move_words(mdk_i64 *to, const mdk_i64 *from, mdk_i64 count) {
+  const volatile mdk_i64 *words = from;
+  switch (count) {
+    case 0: return;
+    case 1: to[0] = words[0]; return;
+    case 2: { mdk_i64 a = words[0], b = words[1]; to[0] = a; to[1] = b; return; }
+    case 3: {
+      mdk_i64 a = words[0], b = words[1], c = words[2];
+      to[0] = a; to[1] = b; to[2] = c;
+      return;
+    }
+    case 4: {
+      mdk_i64 a = words[0], b = words[1], c = words[2], d = words[3];
+      to[0] = a; to[1] = b; to[2] = c; to[3] = d;
+      return;
+    }
+    default: memmove(to, from, (size_t)count * sizeof(*to));
+  }
+}
+
 static mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
                               struct mdk_apply_transfer *transfer) {
   mdk_i64 stackbuf[2 * MDK_MAX_ARITY];
@@ -606,8 +630,8 @@ static mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
         buf = (mdk_i64 *)mdk_alloc((long long)(8 * total));
       /* Residual arguments can overlap this buffer after an earlier flatten.
          Move them before overwriting its prefix with the saved arguments. */
-      if (argc) memmove(buf + nsup, argv, (size_t)argc * sizeof(*buf));
-      if (nsup) memcpy(buf, cell + MDK_PAP_ARGS_SLOT, (size_t)nsup * sizeof(*buf));
+      mdk_move_words(buf + nsup, argv, argc);
+      mdk_move_words(buf, cell + MDK_PAP_ARGS_SLOT, nsup);
       GC_reachable_here(owned);
       owned = buf == stackbuf ? NULL : buf;
       cw = orig;
@@ -735,6 +759,10 @@ const struct mdk_site_file_table *mdk_swap_site_files(const struct mdk_site_file
 static char *volatile mdk_abort_note = 0;
 static char *volatile mdk_abort_tmpl = 0;
 static _Thread_local struct mdk_abort_scope *volatile mdk_active_abort_scope;
+/* The innermost recover scope, and whether the report being written is the one
+   it takes: only a coded abort is, so every other writer still reaches stderr. */
+static _Thread_local struct mdk_recover_scope *volatile mdk_active_recover;
+static _Thread_local volatile int mdk_recover_taking;
 
 void mdk_abort_scope_leave(struct mdk_abort_scope *scope) {
   mdk_active_abort_scope = scope->previous;
@@ -754,7 +782,17 @@ struct mdk_abort_buf {
 };
 #define MDK_ABORT_BUF_INIT {.b = {0}, .n = 0}
 
-static void mdk_abort_write(const char *p, size_t n) {
+/* Out of line: every report writer calls it, and a copy of the recover branch
+   in each grows every linked program (test/diff_compiler_emitted_code_floor.sh). */
+static __attribute__((noinline, cold)) void mdk_abort_write(const char *p, size_t n) {
+  struct mdk_recover_scope *taker = mdk_recover_taking ? mdk_active_recover : NULL;
+  if (taker) {
+    size_t room = sizeof(taker->text) - 1 - taker->size;
+    if (n > room) n = room;
+    memcpy(taker->text + taker->size, p, n);
+    taker->size += n;
+    return;
+  }
   while (n > 0) {
     ssize_t k = write(2, p, n);
     if (k < 0) {
@@ -1009,7 +1047,32 @@ void mdk_abort_scope_enter(struct mdk_abort_scope *scope) {
   mdk_active_abort_scope = scope;
 }
 
+/* Hands the report written so far to the innermost recover scope, if one is
+   taking it, and resumes there. */
+static void mdk_recover_resume(void) {
+  struct mdk_recover_scope *taker = mdk_recover_taking ? mdk_active_recover : NULL;
+  if (!taker) return;
+  mdk_recover_taking = 0;
+  while (taker->size && taker->text[taker->size - 1] == '\n') --taker->size;
+  taker->text[taker->size] = 0;
+  longjmp(taker->resume, 1);
+}
+
+static void mdk_abort_coded_report(unsigned long long site,
+                            const struct mdk_source_location *source, const char *code,
+                            const char *pre, const char *bytes, size_t blen,
+                            const char *post);
+
 static __attribute__((cold)) void mdk_abort_coded_source(unsigned long long site,
+                            const struct mdk_source_location *source, const char *code,
+                            const char *pre, const char *bytes, size_t blen,
+                            const char *post) {
+  if (mdk_active_recover) mdk_recover_taking = 1;
+  mdk_abort_coded_report(site, source, code, pre, bytes, blen, post);
+  mdk_recover_resume();
+}
+
+static void mdk_abort_coded_report(unsigned long long site,
                             const struct mdk_source_location *source, const char *code,
                             const char *pre, const char *bytes, size_t blen,
                             const char *post) {
@@ -1052,9 +1115,11 @@ static void mdk_abort_coded(unsigned long long site, const char *code,
 static void mdk_abort_verbatim(const char *bytes, size_t blen) {
   mdk_take_abort_slot(&mdk_abort_tmpl);
   char *note = mdk_take_abort_slot(&mdk_abort_note);
+  if (mdk_active_recover) mdk_recover_taking = 1;
   mdk_abort_write(bytes, blen);
   mdk_abort_write("\n", 1);
   mdk_abort_write_note(note);
+  mdk_recover_resume();
 }
 
 /* The `_at` twins are defined below; each plain entry calls its twin with site 0. */
@@ -1668,6 +1733,43 @@ static long long mdk_build_stdout_cap = 0;
    it is left for the fatal-signal path to replay. */
 static void mdk_build_stdout_flushed(void) { mdk_build_stdout_len = 0; }
 
+/* The first error a write to standard output met, or 0.  A program whose
+   output did not all arrive must not exit 0 (mdk_stdout_report_at_exit). */
+static int mdk_stdout_errno = 0;
+
+/* The reader of standard output has gone away (`prog | head`).  Nothing more
+   the program prints can arrive, so it ends here, the way a C program ends on
+   SIGPIPE and Go ends a program on a broken pipe at descriptor 1: at once,
+   with no report, and with the status a shell reads as SIGPIPE (141), so a
+   pipeline sees what it sees from any other tool.  The runtime ignores
+   SIGPIPE for its sockets and for the pipes of its children, where a closed
+   peer is a result the program handles; the disposition is restored for this
+   one raise.  A host that holds the signal blocked gets the same status from
+   the exit. */
+static void mdk_stdout_reader_gone(void) {
+  signal(SIGPIPE, SIG_DFL);
+  raise(SIGPIPE);
+  _exit(128 + SIGPIPE);
+}
+
+static void mdk_stdout_note_error(void) {
+  int failure = errno ? errno : EIO;
+  if (failure == EPIPE) mdk_stdout_reader_gone();
+  if (!mdk_stdout_errno) mdk_stdout_errno = failure;
+}
+
+/* Standard output is block buffered when it is not a terminal, so a line the
+   program printed could reach its reader after something the program did
+   later: a line on standard error, a prompt's answer, a pause, a child's own
+   output.  The runtime calls this before each of those (a write to standard
+   error, a read of standard input, a sleep, a poll, the start of a child),
+   as C++ ties cout to cin and cerr.  A program that only prints keeps its
+   full buffering. */
+void mdk_stdout_sync(void) {
+  if (fflush(stdout) != 0) mdk_stdout_note_error();
+  mdk_build_stdout_flushed();
+}
+
 /* Set once by `medaka run`'s driver (mdk_enable_run_stdout_flush, below).  In
    that mode the only stdout bytes this process writes during the program are
    the ones eval.mdk flushes at once (pByteBlockWriteStdoutIO), and the run
@@ -1718,10 +1820,12 @@ static void mdk_fwrite_str(long long w, FILE *out, int nl) {
   const char *cell = (const char *)w;
   long long byte_len = ((const long long *)cell)[1];
   if (out == stdout) mdk_build_stdout_track(cell + 24, byte_len);
-  fwrite(cell + 24, 1, (size_t)byte_len, out);
+  else mdk_stdout_sync();
+  if (fwrite(cell + 24, 1, (size_t)byte_len, out) != (size_t)byte_len && out == stdout)
+    mdk_stdout_note_error();
   if (nl) {
     if (out == stdout) mdk_build_stdout_track("\n", 1);
-    fputc('\n', out);
+    if (fputc('\n', out) == EOF && out == stdout) mdk_stdout_note_error();
   }
 }
 
@@ -1735,7 +1839,7 @@ void mdk_byteblock_write_stdout(long long bb) {
   const char *cell = (const char *)bb;
   long long n = ((const long long *)cell)[1];
   mdk_build_stdout_track(cell + 16, n);
-  fwrite(cell + 16, 1, (size_t)n, stdout);
+  if (fwrite(cell + 16, 1, (size_t)n, stdout) != (size_t)n) mdk_stdout_note_error();
 }
 
 void mdk_putstr(long long w)    { mdk_fwrite_str(w, stdout, 0); }
@@ -1744,8 +1848,7 @@ void mdk_eputstr(long long w)   { mdk_fwrite_str(w, stderr, 0); }
 void mdk_eputstrln(long long w) { mdk_fwrite_str(w, stderr, 1); }
 void mdk_flushstdout(long long w) {
   (void)w;
-  fflush(stdout);
-  mdk_build_stdout_flushed();
+  mdk_stdout_sync();
 }
 void mdk_print_unit(void)       { printf("()\n"); }
 
@@ -3280,6 +3383,23 @@ long long mdk_string_count_occurrences(long long needle, long long hay) {
   return count;
 }
 
+/* stringFindBytesFrom : String -> String -> Int -> Int.  The byte offset of the
+ * first occurrence of the needle at or after byte offset `from`, or -1; an empty
+ * needle is found at `from`, and a `from` outside [0, byte_len] gives -1.  UTF-8
+ * is self-synchronizing and both cells are well-formed, so a match of a
+ * non-empty needle starts on a codepoint boundary whatever `from` is.  The Int
+ * is taken and returned tagged. */
+long long mdk_string_find_bytes_from(long long needle, long long hay,
+                                     long long from_t) {
+  const char *nc = (const char *)needle, *hc = (const char *)hay;
+  long long nl = ((const long long *)nc)[1], hl = ((const long long *)hc)[1];
+  const char *nb = nc + 24, *hb = hc + 24;
+  long long from = from_t >> 1;
+  if (from < 0 || from > hl) return -1;   /* tagged -1 */
+  long long b = nl == 0 ? from : mdk_find_bytes(hb, hl, nb, nl, from);
+  return b < 0 ? -1 : (b * 2) | 1;
+}
+
 /* Overlapping occurrences are allowed; the last one wins.  An empty needle is
  * found at the end of the haystack, i.e. at its codepoint count. */
 long long mdk_string_last_index_of(long long needle, long long hay) {
@@ -3745,6 +3865,27 @@ int mdk_file_bound_push(struct mdk_file_bound *storage, int write, long long gra
 
 void mdk_file_bound_restore(struct mdk_file_bound *checkpoint) {
   mdk_file_bounds = checkpoint;
+}
+
+void mdk_recover_enter(struct mdk_recover_scope *scope) {
+  scope->previous = mdk_active_recover;
+  scope->site_files = active_site_files;
+  scope->call_scope = active_call_scope;
+  scope->abort_scope = mdk_active_abort_scope;
+  scope->arguments = mdk_active_args;
+  scope->file_bounds = mdk_file_bounds;
+  scope->size = 0;
+  mdk_active_recover = scope;
+}
+
+void mdk_recover_leave(struct mdk_recover_scope *scope) {
+  active_site_files = scope->site_files;
+  active_call_scope = scope->call_scope;
+  mdk_active_abort_scope = scope->abort_scope;
+  mdk_active_args = scope->arguments;
+  mdk_file_bounds = scope->file_bounds;
+  mdk_recover_taking = 0;
+  mdk_active_recover = scope->previous;
 }
 
 long long mdk_with_file_bound(long long write, long long grant, long long thunk) {
@@ -4642,6 +4783,7 @@ static void mdk_cmd_sigchld_restore(const struct sigaction *old) {
  * reads back as an ordinary exit. */
 static int mdk_cmd_start(const char *prog, long long args_w, mdk_cmd_child *c,
                          long long *err) {
+  mdk_session_withheld("start a subprocess", MDK_SESSION_EXEC_INSTEAD);
   int argc = 0;
   char **argv = mdk_list_to_argv(args_w, &argc);
   argv[0] = (char *)prog;
@@ -4671,6 +4813,10 @@ static int mdk_cmd_start(const char *prog, long long args_w, mdk_cmd_child *c,
     dup2(out_fd, STDOUT_FILENO);
     dup2(err_fd, STDERR_FILENO);
     close(out_fd); close(err_fd);
+    /* An ignored signal stays ignored across exec.  A tool that inherited
+       this runtime's ignored SIGPIPE would meet a closed reader as a write
+       error it may never check, where it expects to be stopped. */
+    signal(SIGPIPE, SIG_DFL);
     execvp(prog, argv);
     const char *msg = strerror(errno);
     write(STDERR_FILENO, msg, strlen(msg));
@@ -4718,6 +4864,7 @@ static pid_t mdk_cmd_waitpid(pid_t pid, int *wstatus, int flags) {
 }
 
 long long mdk_run_command(long long prog_w, long long args_w) {
+  mdk_stdout_sync();
   struct sigaction old;
   mdk_cmd_sigchld_default(&old);
   mdk_cmd_child c;
@@ -4747,6 +4894,7 @@ long long mdk_run_command(long long prog_w, long long args_w) {
  * this call did not start keeps its exit status for whoever waits on it. */
 long long mdk_run_command_batch(long long prog_w, long long jobs_w,
                                 long long argvs_w) {
+  mdk_stdout_sync();
   const char *prog = (const char *)prog_w + 24;
   long long jobs = jobs_w >> 1;  /* tagged int */
   if (jobs < 1) jobs = 1;
@@ -4838,6 +4986,40 @@ long long mdk_executable_path(long long unit_ignored) {
   return mdk_str_cstr(buf);
 }
 
+/* currentDir : Unit -> Result String String — the absolute path of the process's
+ * current directory.  getcwd(3) fails with ENOENT when the directory has been
+ * removed and with EACCES when a parent is not searchable; the Err carries the
+ * system's message in the shape the file externs use. */
+long long mdk_current_dir(long long unit_ignored) {
+  (void)unit_ignored;
+  char buf[PATH_MAX];
+  if (getcwd(buf, sizeof buf) == 0) return mdk_err_errno(errno);
+  return mdk_ok(mdk_str_cstr(buf));
+}
+
+/* environment : Unit -> List (String, String) — every variable of the process
+ * environment as (name, value), in the order environ lists them.  An entry with
+ * no '=' is skipped; the name ends at the first '=', so a value may contain
+ * more.  Built back-to-front so the list keeps environ's order. */
+extern char **environ;
+long long mdk_environment(long long unit_ignored) {
+  (void)unit_ignored;
+  long long count = 0;
+  if (environ) while (environ[count]) count++;
+  long long acc = mdk_nil();
+  for (long long i = count - 1; i >= 0; i--) {
+    const char *entry = environ[i];
+    const char *eq = strchr(entry, '=');
+    if (eq == 0) continue;
+    long long *tup = (long long *)mdk_alloc(3 * 8);
+    tup[0] = MDK_TUPLE_TAG;
+    tup[1] = mdk_str_lossy(entry, (long long)(eq - entry));
+    tup[2] = mdk_str_lossy(eq + 1, (long long)strlen(eq + 1));
+    acc = mdk_cons((long long)tup, acc);
+  }
+  return acc;
+}
+
 /* BUILD PROVENANCE: three stamps this file READS and never itself defines.
  *
  * buildFingerprint : Unit -> String is the compiler-source fingerprint THIS
@@ -4910,6 +5092,7 @@ int mdk_stdin_legacy_read = 0;
 /* readLine : Unit -> String — one line, newline stripped. */
 long long mdk_read_line(long long u) {
   (void)u;
+  mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { free(line); return mdk_str_cstr(""); }
@@ -4920,6 +5103,7 @@ long long mdk_read_line(long long u) {
 /* readLineOpt : Unit -> Option String — Some line / None at EOF. */
 long long mdk_read_line_opt(long long u) {
   (void)u;
+  mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { free(line); return mdk_none(); }
@@ -4929,6 +5113,7 @@ long long mdk_read_line_opt(long long u) {
 
 /* readExactly : Int -> Option String — read exactly N bytes; None at EOF or short read. */
 long long mdk_read_exactly(long long n_tagged) {
+  mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
   long long n = n_tagged >> 1;  /* untag Int */
   if (n <= 0) return mdk_some(mdk_str_lit("", 0));
@@ -4948,6 +5133,7 @@ long long mdk_read_exactly(long long n_tagged) {
 /* readAll : Unit -> String — all of stdin. */
 long long mdk_read_all(long long u) {
   (void)u;
+  mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
   size_t cap = 4096, len = 0; char *buf = (char *)malloc(cap);
   if (!buf) mdk_gc_oom(cap);
@@ -5193,46 +5379,63 @@ long long mdk_float_to_bytes64(double d) {
   return (long long)cell;
 }
 
-/* ── debug literal externs — quoted/escaped rendering, byte-exact, no oracle ───
- * Mirror escape_string_lit / escape_char_lit in lib/eval.ml (the same escapes the
- * lexer's read_string/read_char understand), so `debug` of a String/Char round-
- * trips to valid source.  Output is boxed via mdk_str_lit. */
+/* ── debug literal externs — quoted/escaped rendering, byte-exact ─────────────
+ * `debug` of a String or a Char is a literal the lexer reads back to the same
+ * value, and it holds no control character: one of those written raw would act
+ * on the terminal or the log it is printed to.  `\`, the quote, newline, tab,
+ * carriage return and NUL have their two-character escapes; every other control
+ * character (U+0001..U+001F, U+007F..U+009F) is `\u{h}` in lower-case hex with no
+ * leading zero.  The wasm runtime's $mdk_dbg_quote is the same rule.  Output is
+ * boxed via mdk_str_lit. */
 
-/* Append the escaped form of one byte to buf[*off], advancing *off. */
-static void mdk_escape_byte(char *buf, long long *off, unsigned char c, char quote) {
-  switch (c) {
-    case '\\': buf[(*off)++]='\\'; buf[(*off)++]='\\'; break;
-    case '\n': buf[(*off)++]='\\'; buf[(*off)++]='n';  break;
-    case '\t': buf[(*off)++]='\\'; buf[(*off)++]='t';  break;
-    case '\r': buf[(*off)++]='\\'; buf[(*off)++]='r';  break;
-    case '\0': buf[(*off)++]='\\'; buf[(*off)++]='0';  break;
-    default:
-      if (c == (unsigned char)quote) { buf[(*off)++]='\\'; buf[(*off)++]=(char)c; }
-      else buf[(*off)++]=(char)c;
+/* Writes the escaped form of bytes[0..n) to `buf` and returns its length; with a
+ * NULL `buf` it only measures. */
+static long long mdk_escape_bytes(char *buf, const unsigned char *bytes, long long n, char quote) {
+  static const char hex[] = "0123456789abcdef";
+  long long off = 0;
+#define MDK_ESC_PUT(ch) do { if (buf) buf[off] = (char)(ch); off++; } while (0)
+  for (long long i = 0; i < n; i++) {
+    unsigned c = bytes[i];
+    char brief = 0;
+    switch (c) {
+      case '\\': brief = '\\'; break;
+      case '\n': brief = 'n'; break;
+      case '\t': brief = 't'; break;
+      case '\r': brief = 'r'; break;
+      case '\0': brief = '0'; break;
+      default: if (c == (unsigned char)quote) brief = quote;
+    }
+    if (brief) { MDK_ESC_PUT('\\'); MDK_ESC_PUT(brief); continue; }
+    /* U+0080..U+009F is the byte 0xC2 and then the scalar's own low byte. */
+    if (c == 0xC2 && i + 1 < n && bytes[i + 1] >= 0x80 && bytes[i + 1] <= 0x9F) c = bytes[++i];
+    else if (c >= 0x20 && c != 0x7F) { MDK_ESC_PUT(c); continue; }
+    MDK_ESC_PUT('\\'); MDK_ESC_PUT('u'); MDK_ESC_PUT('{');
+    if (c >= 16) MDK_ESC_PUT(hex[c >> 4]);
+    MDK_ESC_PUT(hex[c & 15]); MDK_ESC_PUT('}');
   }
+#undef MDK_ESC_PUT
+  return off;
 }
 /* debugStringLit : String -> String  ->  "\"" + escape(bytes) + "\"" */
 long long mdk_debug_string_lit(long long w) {
   const char *cell = (const char *)w;
   long long byte_len = ((const long long *)cell)[1];
   const unsigned char *bytes = (const unsigned char *)(cell + 24);
-  char *buf = (char *)mdk_alloc_atomic(2 + 2 * byte_len + 1);  /* worst case 2 bytes/char */
-  long long off = 0;
-  buf[off++] = '"';
-  for (long long i = 0; i < byte_len; i++) mdk_escape_byte(buf, &off, bytes[i], '"');
-  buf[off++] = '"';
-  return mdk_str_lit(buf, off);
+  long long len = mdk_escape_bytes(NULL, bytes, byte_len, '"');
+  char *buf = (char *)mdk_alloc_atomic(len + 3);
+  buf[0] = '"';
+  mdk_escape_bytes(buf + 1, bytes, byte_len, '"');
+  buf[len + 1] = '"';
+  return mdk_str_lit(buf, len + 2);
 }
-/* debugCharLit : Char -> String  ->  "'" + escape(codepoint) + "'".  `cp` UNTAGGED.
- * Escape the control bytes like escape_char_lit; otherwise UTF-8-encode the cp. */
+/* debugCharLit : Char -> String  ->  "'" + escape(codepoint) + "'".  `cp` UNTAGGED. */
 long long mdk_debug_char_lit(long long cp) {
   char enc[4]; int n = mdk_utf8_encode(cp, enc);
-  char buf[16]; long long off = 0;
-  buf[off++] = '\'';
-  if (n == 1) mdk_escape_byte(buf, &off, (unsigned char)enc[0], '\'');
-  else for (int i = 0; i < n; i++) buf[off++] = enc[i];
-  buf[off++] = '\'';
-  return mdk_str_lit(buf, off);
+  char buf[16];
+  buf[0] = '\'';
+  long long len = mdk_escape_bytes(buf + 1, (const unsigned char *)enc, n, '\'');
+  buf[len + 1] = '\'';
+  return mdk_str_lit(buf, len + 2);
 }
 
 /* ── perf / instrumentation externs ────────────────────────────────────────────
@@ -5262,6 +5465,7 @@ long long mdk_monotonic_sec(long long u) { (void)u;
 /* sleepMs : Int -> <Clock> Unit — sleep N milliseconds via nanosleep.  `ms_t` is
  * the TAGGED Int (>>1 to untag), mirroring mdk_set_seed's ABI.  Returns nothing. */
 void mdk_sleep_ms(long long ms_t) {
+  mdk_stdout_sync();
   long long ms = ms_t >> 1;
   if (ms <= 0) return;
   struct timespec req;
@@ -5287,8 +5491,30 @@ __attribute__((constructor)) static void mdk_net_sigpipe_init(void) {
   signal(SIGPIPE, SIG_IGN);
 }
 
+/* Runs as the process exits, after every handler registered later and before
+   libc flushes its streams.  A program whose standard output did not all
+   arrive (a full device, a closed descriptor) reports it and exits 1, where
+   libc's own flush would fail in silence behind exit 0.  A reader that went
+   away is not reported: the program ends as on SIGPIPE, here as at any
+   earlier write (mdk_stdout_note_error).  The report is written without the
+   recover path: nothing is left to resume. */
+static void mdk_stdout_report_at_exit(void) {
+  if (fflush(stdout) != 0) mdk_stdout_note_error();
+  if (!mdk_stdout_errno && !ferror(stdout)) return;
+  int failure = mdk_stdout_errno ? mdk_stdout_errno : EIO;
+  const char *why = strerror(failure);
+  mdk_abort_coded_report(0, NULL, "E-STDOUT-WRITE",
+                         "a write to standard output failed: ", why, strlen(why), NULL);
+  _exit(1);
+}
+
+__attribute__((constructor)) static void mdk_stdout_exit_init(void) {
+  atexit(mdk_stdout_report_at_exit);
+}
+
 /* netResolve : String -> Result String (List String) — getaddrinfo -> numeric IPs. */
 long long mdk_net_resolve(long long host_cell) {
+  mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   const char *host = (const char *)host_cell + 24;
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;
@@ -5311,6 +5537,7 @@ long long mdk_net_resolve(long long host_cell) {
 
 /* netTcpConnect : host -> port -> Result String Int (connected fd). */
 long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
+  mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   const char *host = (const char *)host_cell + 24;
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
   struct addrinfo hints = {0}, *res, *ai;
@@ -5335,6 +5562,7 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
 
 /* netTcpListen : bindAddr -> port (0=ephemeral) -> Result String Int (listening fd). */
 long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
+  mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   const char *addr = (const char *)addr_cell + 24;
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
   struct addrinfo hints = {0}, *res;
@@ -5488,6 +5716,7 @@ static void mdk_pds_term_handler(int signum) {
  * Both ends are nonblocking and close-on-exec; a failed setup leaves the
  * process's prior SIGTERM disposition untouched. */
 long long mdk_pds_signal_start(long long unit) {
+  mdk_session_withheld("take over signal handling", MDK_SESSION_BUILD_INSTEAD);
   (void)unit;
   if (mdk_pds_term_read_fd >= 0)
     return mdk_err(mdk_str_cstr("pdsSignalStart: already installed"));
@@ -5533,6 +5762,7 @@ long long mdk_pds_signal_requested(long long unit) {
  * condition marks the fd readable AND writable so the parked task retries its
  * syscall and surfaces the error through the ordinary Result path. */
 long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_tagged) {
+  mdk_stdout_sync();
   const long long *fds = (const long long *)fds_arr;
   const long long *ints = (const long long *)ints_arr;
   long long n = fds[0];
@@ -5586,6 +5816,7 @@ static int mdk_net_would_block(int e) {
  * completion — a caller cannot park on a descriptor it was never handed, so the
  * first address whose connect either succeeds or starts is the one returned. */
 long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
+  mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   const char *host = (const char *)host_cell + 24;
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
   struct addrinfo hints = {0}, *res, *ai;
@@ -5883,10 +6114,35 @@ noreturn void mdk_vm_stack_overflow(void) {
   exit(1);
 }
 
+noreturn void mdk_vm_interrupted(void) {
+  mdk_flush_run_stdout_on_abort();
+  mdk_abort_verbatim("interrupted", 11);
+  exit(130);
+}
+
+static _Thread_local int mdk_session_inputs;
+
+void mdk_session_input_enter(void) { ++mdk_session_inputs; }
+
+void mdk_session_input_leave(void) {
+  if (mdk_session_inputs) --mdk_session_inputs;
+}
+
+void mdk_session_withheld(const char *what, const char *instead) {
+  if (!mdk_session_inputs) return;
+  char text[256];
+  int n = snprintf(text, sizeof text, "`medaka repl` does not %s; %s", what, instead);
+  mdk_flush_run_stdout_on_abort();
+  mdk_abort_verbatim(text, n < (int)sizeof text ? (size_t)n : sizeof text - 1);
+  exit(1);
+}
+
 static void mdk_fault_handler(int sig, siginfo_t *info, void *uctx) {
   if (mdk_addr_near_stack(info ? info->si_addr : NULL)) {
     mdk_flush_run_stdout_on_abort();
     mdk_flush_build_stdout_on_fatal_signal();
+    /* No frame below this handler can be resumed. */
+    mdk_active_recover = NULL;
     mdk_abort_coded(0, "E-STACK-OVERFLOW", "stack overflow (recursion too deep)", 0, 0, 0);
     _exit(134);
   }

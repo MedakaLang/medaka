@@ -1,5 +1,5 @@
 # META
-source_lines=456
+source_lines=475
 stages=DESUGAR,MARK
 # SOURCE
 -- A package's facts as one value with one digest that survives the process
@@ -100,6 +100,8 @@ unfoldingRow row = match row.luTarget
 shapeNode : Unfolding -> SExp
 shapeNode (Literal l) = SList [SAtom "lit", litNode l]
 shapeNode Identity = SAtom "id"
+shapeNode (ForwardWithLiteral lit n head loc) =
+  SList [SAtom "with-literal", litNode lit, shapeNode (Forward n head loc)]
 shapeNode (ForwardAtLeast slot lower n head loc) =
   SList [SAtom "at-least", int slot, int lower, shapeNode (Forward n head loc)]
 shapeNode (Forward n head (Loc "" _ _ _ _)) =
@@ -216,6 +218,12 @@ readUnfolding _ = shapeErr "invalid unfolding row"
 readShape : SExp -> Result String Unfolding
 readShape (SList [SAtom "lit", l]) = map Literal (readLit l)
 readShape (SAtom "id") = Ok Identity
+readShape (SList [SAtom "with-literal", literal, fwd]) = do
+  lit <- readLit literal
+  target <- readForwardShape fwd
+  match target
+    Forward n head loc if n > 0 => Ok (ForwardWithLiteral lit n head loc)
+    _ => shapeErr "invalid literal forwarding arity"
 readShape (SList [SAtom "at-least", index, bound, fwd]) = do
   slot <- sexpErr (atomInt "guard parameter" index)
   lower <- sexpErr (atomInt "guard lower bound" bound)
@@ -382,16 +390,6 @@ decodeInterface text = map snd (decodeInterfaceWithDigest text)
 export
 linkedRowsOfPackage : String -> PackageInterface -> LinkedRows
 linkedRowsOfPackage stdlibRoot p =
-  let byKey =
-    fold
-      (acc (m : PackageMethod) =>
-        M.set
-          m.pmKey
-          (LinkedMethod { lmMethod = m.pmMethod, lmArity = m.pmArity }
-            :: optionOr [] (M.get m.pmKey acc))
-          acc)
-      M.Tip
-      p.plan.methods
   linkedRowsOf
     (map
       ((b : PackageBinding) => LinkedBinding {
@@ -403,17 +401,36 @@ linkedRowsOfPackage stdlibRoot p =
         lbDicts = b.dicts,
       })
       p.plan.bindings)
-    (map
-      ((i : PackageInstance) => LinkedInstance {
-        liKey = i.key,
-        liIface = i.iface,
-        liSupers = i.supers,
-        liRequires = i.requirements,
-        liSlots = i.slots,
-        liMethods = reverse (optionOr [] (M.get i.key byKey)),
-      })
-      p.plan.instances)
+    (linkedInstancesOf p.plan.instances p.plan.methods)
     (map (relocateUnfolding stdlibRoot) p.unfoldings)
+
+-- Each of [instances] as the row a program links it by, holding the entries
+-- [methods] lists under its key.
+export
+linkedInstancesOf : List PackageInstance ->
+  List PackageMethod ->
+  List LinkedInstance
+linkedInstancesOf instances methods =
+  let byKey =
+    fold
+      (acc (m : PackageMethod) =>
+        M.set
+          m.pmKey
+          (LinkedMethod { lmMethod = m.pmMethod, lmArity = m.pmArity }
+            :: optionOr [] (M.get m.pmKey acc))
+          acc)
+      M.Tip
+      methods
+  map
+    ((i : PackageInstance) => LinkedInstance {
+      liKey = i.key,
+      liIface = i.iface,
+      liSupers = i.supers,
+      liRequires = i.requirements,
+      liSlots = i.slots,
+      liMethods = reverse (optionOr [] (M.get i.key byKey)),
+    })
+    instances
 
 relocateUnfolding : String -> LinkedUnfolding -> LinkedUnfolding
 relocateUnfolding stdlibRoot row =
@@ -425,6 +442,8 @@ relocateUnfolding stdlibRoot row =
       None => row
   match row.luUnfolding
     Forward n head loc => moved (Forward n head) loc
+    ForwardWithLiteral lit n head loc =>
+      moved (ForwardWithLiteral lit n head) loc
     ForwardAtLeast slot lower n head loc =>
       moved (ForwardAtLeast slot lower n head) loc
     _ => row
@@ -492,6 +511,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DTypeSig false "shapeNode" (TyFun (TyCon "Unfolding") (TyCon "SExp")))
 (DFunDef false "shapeNode" ((PCon "Literal" (PVar "l"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "lit"))) (EApp (EVar "litNode") (EVar "l")))))
 (DFunDef false "shapeNode" ((PCon "Identity")) (EApp (EVar "SAtom") (ELit (LString "id"))))
+(DFunDef false "shapeNode" ((PCon "ForwardWithLiteral" (PVar "lit") (PVar "n") (PVar "head") (PVar "loc"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "with-literal"))) (EApp (EVar "litNode") (EVar "lit")) (EApp (EVar "shapeNode") (EApp (EApp (EApp (EVar "Forward") (EVar "n")) (EVar "head")) (EVar "loc"))))))
 (DFunDef false "shapeNode" ((PCon "ForwardAtLeast" (PVar "slot") (PVar "lower") (PVar "n") (PVar "head") (PVar "loc"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "at-least"))) (EApp (EVar "int") (EVar "slot")) (EApp (EVar "int") (EVar "lower")) (EApp (EVar "shapeNode") (EApp (EApp (EApp (EVar "Forward") (EVar "n")) (EVar "head")) (EVar "loc"))))))
 (DFunDef false "shapeNode" ((PCon "Forward" (PVar "n") (PVar "head") (PCon "Loc" (PLit (LString "")) PWild PWild PWild PWild))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "fwd"))) (EApp (EVar "int") (EVar "n")) (EApp (EVar "headNode") (EVar "head")))))
 (DFunDef false "shapeNode" ((PCon "Forward" (PVar "n") (PVar "head") (PCon "Loc" (PVar "file") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "fwd"))) (EApp (EVar "int") (EVar "n")) (EApp (EVar "headNode") (EVar "head")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "file")) (EApp (EVar "int") (EVar "sl")) (EApp (EVar "int") (EVar "sc")) (EApp (EVar "int") (EVar "el")) (EApp (EVar "int") (EVar "ec")))))))
@@ -550,6 +570,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DTypeSig false "readShape" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unfolding"))))
 (DFunDef false "readShape" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "lit"))) (PVar "l")))) (EApp (EApp (EVar "map") (EVar "Literal")) (EApp (EVar "readLit") (EVar "l"))))
 (DFunDef false "readShape" ((PCon "SAtom" (PLit (LString "id")))) (EApp (EVar "Ok") (EVar "Identity")))
+(DFunDef false "readShape" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "with-literal"))) (PVar "literal") (PVar "fwd")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readLit") (EVar "literal"))) (ELam ((PVar "lit")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readForwardShape") (EVar "fwd"))) (ELam ((PVar "target")) (EMatch (EVar "target") (arm (PCon "Forward" (PVar "n") (PVar "head") (PVar "loc")) ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "ForwardWithLiteral") (EVar "lit")) (EVar "n")) (EVar "head")) (EVar "loc")))) (arm PWild () (EApp (EVar "shapeErr") (ELit (LString "invalid literal forwarding arity"))))))))))
 (DFunDef false "readShape" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "at-least"))) (PVar "index") (PVar "bound") (PVar "fwd")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "guard parameter"))) (EVar "index")))) (ELam ((PVar "slot")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "guard lower bound"))) (EVar "bound")))) (ELam ((PVar "lower")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readForwardShape") (EVar "fwd"))) (ELam ((PVar "target")) (EMatch (EVar "target") (arm (PCon "Forward" (PVar "n") (PVar "head") (PVar "loc")) ((GBool (EBinOp "&&" (EBinOp ">=" (EVar "slot") (ELit (LInt 0))) (EBinOp "<" (EVar "slot") (EVar "n"))))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "ForwardAtLeast") (EVar "slot")) (EVar "lower")) (EVar "n")) (EVar "head")) (EVar "loc")))) (arm PWild () (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding guard parameter"))))))))))))
 (DFunDef false "readShape" ((PVar "shape")) (EApp (EVar "readForwardShape") (EVar "shape")))
 (DTypeSig false "readForwardShape" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unfolding"))))
@@ -604,9 +625,11 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DTypeSig true "decodeInterface" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageInterface"))))
 (DFunDef false "decodeInterface" ((PVar "text")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "decodeInterfaceWithDigest") (EVar "text"))))
 (DTypeSig true "linkedRowsOfPackage" (TyFun (TyCon "String") (TyFun (TyCon "PackageInterface") (TyCon "LinkedRows"))))
-(DFunDef false "linkedRowsOfPackage" ((PVar "stdlibRoot") (PVar "p")) (EBlock (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "PackageMethod")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "m") "pmKey")) (EBinOp "::" (ERecordCreate "LinkedMethod" ((fa "lmMethod" (EFieldAccess (EVar "m") "pmMethod")) (fa "lmArity" (EFieldAccess (EVar "m") "pmArity")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "m") "pmKey")) (EVar "acc"))))) (EVar "acc"))))) (EVar "M.Tip")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "methods"))) (DoExpr (EApp (EApp (EApp (EVar "linkedRowsOf") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "PackageBinding")) (ERecordCreate "LinkedBinding" ((fa "lbName" (EFieldAccess (EVar "b") "coreName")) (fa "lbOwner" (EFieldAccess (EVar "b") "owner")) (fa "lbArity" (EMatch (EFieldAccess (EVar "b") "kind") (arm (PCon "PackageFunction" (PVar "n")) () (EVar "n")) (arm (PCon "PackageGlobal") () (ELit (LInt 0))))) (fa "lbDicts" (EFieldAccess (EVar "b") "dicts"))))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings"))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ELet false PWild (EAnnot (EVar "i") (TyCon "PackageInstance")) (ERecordCreate "LinkedInstance" ((fa "liKey" (EFieldAccess (EVar "i") "key")) (fa "liIface" (EFieldAccess (EVar "i") "iface")) (fa "liSupers" (EFieldAccess (EVar "i") "supers")) (fa "liRequires" (EFieldAccess (EVar "i") "requirements")) (fa "liSlots" (EFieldAccess (EVar "i") "slots")) (fa "liMethods" (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "i") "key")) (EVar "byKey")))))))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "instances"))) (EApp (EApp (EVar "map") (EApp (EVar "relocateUnfolding") (EVar "stdlibRoot"))) (EFieldAccess (EVar "p") "unfoldings"))))))
+(DFunDef false "linkedRowsOfPackage" ((PVar "stdlibRoot") (PVar "p")) (EApp (EApp (EApp (EVar "linkedRowsOf") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "PackageBinding")) (ERecordCreate "LinkedBinding" ((fa "lbName" (EFieldAccess (EVar "b") "coreName")) (fa "lbOwner" (EFieldAccess (EVar "b") "owner")) (fa "lbArity" (EMatch (EFieldAccess (EVar "b") "kind") (arm (PCon "PackageFunction" (PVar "n")) () (EVar "n")) (arm (PCon "PackageGlobal") () (ELit (LInt 0))))) (fa "lbDicts" (EFieldAccess (EVar "b") "dicts"))))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings"))) (EApp (EApp (EVar "linkedInstancesOf") (EFieldAccess (EFieldAccess (EVar "p") "plan") "instances")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "methods"))) (EApp (EApp (EVar "map") (EApp (EVar "relocateUnfolding") (EVar "stdlibRoot"))) (EFieldAccess (EVar "p") "unfoldings"))))
+(DTypeSig true "linkedInstancesOf" (TyFun (TyApp (TyCon "List") (TyCon "PackageInstance")) (TyFun (TyApp (TyCon "List") (TyCon "PackageMethod")) (TyApp (TyCon "List") (TyCon "LinkedInstance")))))
+(DFunDef false "linkedInstancesOf" ((PVar "instances") (PVar "methods")) (EBlock (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "PackageMethod")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "m") "pmKey")) (EBinOp "::" (ERecordCreate "LinkedMethod" ((fa "lmMethod" (EFieldAccess (EVar "m") "pmMethod")) (fa "lmArity" (EFieldAccess (EVar "m") "pmArity")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "m") "pmKey")) (EVar "acc"))))) (EVar "acc"))))) (EVar "M.Tip")) (EVar "methods"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ELet false PWild (EAnnot (EVar "i") (TyCon "PackageInstance")) (ERecordCreate "LinkedInstance" ((fa "liKey" (EFieldAccess (EVar "i") "key")) (fa "liIface" (EFieldAccess (EVar "i") "iface")) (fa "liSupers" (EFieldAccess (EVar "i") "supers")) (fa "liRequires" (EFieldAccess (EVar "i") "requirements")) (fa "liSlots" (EFieldAccess (EVar "i") "slots")) (fa "liMethods" (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "i") "key")) (EVar "byKey")))))))))) (EVar "instances")))))
 (DTypeSig false "relocateUnfolding" (TyFun (TyCon "String") (TyFun (TyCon "LinkedUnfolding") (TyCon "LinkedUnfolding"))))
-(DFunDef false "relocateUnfolding" ((PVar "stdlibRoot") (PVar "row")) (EBlock (DoLet false true (PVar "moved") (ELam ((PVar "rebuild")) (ELam ((PCon "Loc" (PVar "file") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EMatch (EApp (EApp (EVar "stripPrefix") (EVar "packageFileMark")) (EVar "file")) (arm (PCon "Some" (PVar "path")) () (ERecordUpdate (EVar "row") ((fa "luUnfolding" (EApp (EVar "rebuild") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibRoot"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "")))) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))))))) (arm (PCon "None") () (EVar "row")))))) (DoExpr (EMatch (EFieldAccess (EVar "row") "luUnfolding") (arm (PCon "Forward" (PVar "n") (PVar "head") (PVar "loc")) () (EApp (EApp (EVar "moved") (EApp (EApp (EVar "Forward") (EVar "n")) (EVar "head"))) (EVar "loc"))) (arm (PCon "ForwardAtLeast" (PVar "slot") (PVar "lower") (PVar "n") (PVar "head") (PVar "loc")) () (EApp (EApp (EVar "moved") (EApp (EApp (EApp (EApp (EVar "ForwardAtLeast") (EVar "slot")) (EVar "lower")) (EVar "n")) (EVar "head"))) (EVar "loc"))) (arm PWild () (EVar "row"))))))
+(DFunDef false "relocateUnfolding" ((PVar "stdlibRoot") (PVar "row")) (EBlock (DoLet false true (PVar "moved") (ELam ((PVar "rebuild")) (ELam ((PCon "Loc" (PVar "file") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EMatch (EApp (EApp (EVar "stripPrefix") (EVar "packageFileMark")) (EVar "file")) (arm (PCon "Some" (PVar "path")) () (ERecordUpdate (EVar "row") ((fa "luUnfolding" (EApp (EVar "rebuild") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibRoot"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "")))) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))))))) (arm (PCon "None") () (EVar "row")))))) (DoExpr (EMatch (EFieldAccess (EVar "row") "luUnfolding") (arm (PCon "Forward" (PVar "n") (PVar "head") (PVar "loc")) () (EApp (EApp (EVar "moved") (EApp (EApp (EVar "Forward") (EVar "n")) (EVar "head"))) (EVar "loc"))) (arm (PCon "ForwardWithLiteral" (PVar "lit") (PVar "n") (PVar "head") (PVar "loc")) () (EApp (EApp (EVar "moved") (EApp (EApp (EApp (EVar "ForwardWithLiteral") (EVar "lit")) (EVar "n")) (EVar "head"))) (EVar "loc"))) (arm (PCon "ForwardAtLeast" (PVar "slot") (PVar "lower") (PVar "n") (PVar "head") (PVar "loc")) () (EApp (EApp (EVar "moved") (EApp (EApp (EApp (EApp (EVar "ForwardAtLeast") (EVar "slot")) (EVar "lower")) (EVar "n")) (EVar "head"))) (EVar "loc"))) (arm PWild () (EVar "row"))))))
 (DTypeSig true "missingExports" (TyFun (TyCon "PackageInterface") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "missingExports" ((PVar "p") (PVar "wanted")) (EBlock (DoLet false false (PVar "have") (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "PackageBinding")) (ETuple (ETuple (EFieldAccess (EVar "b") "owner") (EFieldAccess (EVar "b") "name")) (EFieldAccess (EVar "b") "kind"))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings")))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "w")) (EApp (EApp (EVar "wantedDefect") (EVar "have")) (EVar "w")))) (EVar "wanted")))))
 (DTypeSig false "wantedDefect" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "PackageBindingKind")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -648,6 +671,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DTypeSig false "shapeNode" (TyFun (TyCon "Unfolding") (TyCon "SExp")))
 (DFunDef false "shapeNode" ((PCon "Literal" (PVar "l"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "lit"))) (EApp (EVar "litNode") (EVar "l")))))
 (DFunDef false "shapeNode" ((PCon "Identity")) (EApp (EVar "SAtom") (ELit (LString "id"))))
+(DFunDef false "shapeNode" ((PCon "ForwardWithLiteral" (PVar "lit") (PVar "n") (PVar "head") (PVar "loc"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "with-literal"))) (EApp (EVar "litNode") (EVar "lit")) (EApp (EVar "shapeNode") (EApp (EApp (EApp (EVar "Forward") (EVar "n")) (EVar "head")) (EVar "loc"))))))
 (DFunDef false "shapeNode" ((PCon "ForwardAtLeast" (PVar "slot") (PVar "lower") (PVar "n") (PVar "head") (PVar "loc"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "at-least"))) (EApp (EVar "int") (EVar "slot")) (EApp (EVar "int") (EVar "lower")) (EApp (EVar "shapeNode") (EApp (EApp (EApp (EVar "Forward") (EVar "n")) (EVar "head")) (EVar "loc"))))))
 (DFunDef false "shapeNode" ((PCon "Forward" (PVar "n") (PVar "head") (PCon "Loc" (PLit (LString "")) PWild PWild PWild PWild))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "fwd"))) (EApp (EVar "int") (EVar "n")) (EApp (EVar "headNode") (EVar "head")))))
 (DFunDef false "shapeNode" ((PCon "Forward" (PVar "n") (PVar "head") (PCon "Loc" (PVar "file") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "fwd"))) (EApp (EVar "int") (EVar "n")) (EApp (EVar "headNode") (EVar "head")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "file")) (EApp (EVar "int") (EVar "sl")) (EApp (EVar "int") (EVar "sc")) (EApp (EVar "int") (EVar "el")) (EApp (EVar "int") (EVar "ec")))))))
@@ -706,6 +730,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DTypeSig false "readShape" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unfolding"))))
 (DFunDef false "readShape" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "lit"))) (PVar "l")))) (EApp (EApp (EMethodRef "map") (EVar "Literal")) (EApp (EVar "readLit") (EVar "l"))))
 (DFunDef false "readShape" ((PCon "SAtom" (PLit (LString "id")))) (EApp (EVar "Ok") (EVar "Identity")))
+(DFunDef false "readShape" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "with-literal"))) (PVar "literal") (PVar "fwd")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readLit") (EVar "literal"))) (ELam ((PVar "lit")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readForwardShape") (EVar "fwd"))) (ELam ((PVar "target")) (EMatch (EVar "target") (arm (PCon "Forward" (PVar "n") (PVar "head") (PVar "loc")) ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "ForwardWithLiteral") (EVar "lit")) (EVar "n")) (EVar "head")) (EVar "loc")))) (arm PWild () (EApp (EVar "shapeErr") (ELit (LString "invalid literal forwarding arity"))))))))))
 (DFunDef false "readShape" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "at-least"))) (PVar "index") (PVar "bound") (PVar "fwd")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "guard parameter"))) (EMethodRef "index")))) (ELam ((PVar "slot")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "guard lower bound"))) (EVar "bound")))) (ELam ((PVar "lower")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readForwardShape") (EVar "fwd"))) (ELam ((PVar "target")) (EMatch (EVar "target") (arm (PCon "Forward" (PVar "n") (PVar "head") (PVar "loc")) ((GBool (EBinOp "&&" (EBinOp ">=" (EVar "slot") (ELit (LInt 0))) (EBinOp "<" (EVar "slot") (EVar "n"))))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "ForwardAtLeast") (EVar "slot")) (EVar "lower")) (EVar "n")) (EVar "head")) (EVar "loc")))) (arm PWild () (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding guard parameter"))))))))))))
 (DFunDef false "readShape" ((PVar "shape")) (EApp (EVar "readForwardShape") (EVar "shape")))
 (DTypeSig false "readForwardShape" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unfolding"))))
@@ -760,9 +785,11 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DTypeSig true "decodeInterface" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageInterface"))))
 (DFunDef false "decodeInterface" ((PVar "text")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "decodeInterfaceWithDigest") (EVar "text"))))
 (DTypeSig true "linkedRowsOfPackage" (TyFun (TyCon "String") (TyFun (TyCon "PackageInterface") (TyCon "LinkedRows"))))
-(DFunDef false "linkedRowsOfPackage" ((PVar "stdlibRoot") (PVar "p")) (EBlock (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "PackageMethod")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "m") "pmKey")) (EBinOp "::" (ERecordCreate "LinkedMethod" ((fa "lmMethod" (EFieldAccess (EVar "m") "pmMethod")) (fa "lmArity" (EFieldAccess (EVar "m") "pmArity")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "m") "pmKey")) (EVar "acc"))))) (EVar "acc"))))) (EVar "M.Tip")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "methods"))) (DoExpr (EApp (EApp (EApp (EVar "linkedRowsOf") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "PackageBinding")) (ERecordCreate "LinkedBinding" ((fa "lbName" (EFieldAccess (EVar "b") "coreName")) (fa "lbOwner" (EFieldAccess (EVar "b") "owner")) (fa "lbArity" (EMatch (EFieldAccess (EVar "b") "kind") (arm (PCon "PackageFunction" (PVar "n")) () (EVar "n")) (arm (PCon "PackageGlobal") () (ELit (LInt 0))))) (fa "lbDicts" (EFieldAccess (EVar "b") "dicts"))))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ELet false PWild (EAnnot (EVar "i") (TyCon "PackageInstance")) (ERecordCreate "LinkedInstance" ((fa "liKey" (EFieldAccess (EVar "i") "key")) (fa "liIface" (EFieldAccess (EVar "i") "iface")) (fa "liSupers" (EFieldAccess (EVar "i") "supers")) (fa "liRequires" (EFieldAccess (EVar "i") "requirements")) (fa "liSlots" (EFieldAccess (EVar "i") "slots")) (fa "liMethods" (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "i") "key")) (EVar "byKey")))))))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "instances"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "relocateUnfolding") (EVar "stdlibRoot"))) (EFieldAccess (EVar "p") "unfoldings"))))))
+(DFunDef false "linkedRowsOfPackage" ((PVar "stdlibRoot") (PVar "p")) (EApp (EApp (EApp (EVar "linkedRowsOf") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "PackageBinding")) (ERecordCreate "LinkedBinding" ((fa "lbName" (EFieldAccess (EVar "b") "coreName")) (fa "lbOwner" (EFieldAccess (EVar "b") "owner")) (fa "lbArity" (EMatch (EFieldAccess (EVar "b") "kind") (arm (PCon "PackageFunction" (PVar "n")) () (EVar "n")) (arm (PCon "PackageGlobal") () (ELit (LInt 0))))) (fa "lbDicts" (EFieldAccess (EVar "b") "dicts"))))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings"))) (EApp (EApp (EVar "linkedInstancesOf") (EFieldAccess (EFieldAccess (EVar "p") "plan") "instances")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "methods"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "relocateUnfolding") (EVar "stdlibRoot"))) (EFieldAccess (EVar "p") "unfoldings"))))
+(DTypeSig true "linkedInstancesOf" (TyFun (TyApp (TyCon "List") (TyCon "PackageInstance")) (TyFun (TyApp (TyCon "List") (TyCon "PackageMethod")) (TyApp (TyCon "List") (TyCon "LinkedInstance")))))
+(DFunDef false "linkedInstancesOf" ((PVar "instances") (PVar "methods")) (EBlock (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "PackageMethod")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "m") "pmKey")) (EBinOp "::" (ERecordCreate "LinkedMethod" ((fa "lmMethod" (EFieldAccess (EVar "m") "pmMethod")) (fa "lmArity" (EFieldAccess (EVar "m") "pmArity")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "m") "pmKey")) (EVar "acc"))))) (EVar "acc"))))) (EVar "M.Tip")) (EVar "methods"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ELet false PWild (EAnnot (EVar "i") (TyCon "PackageInstance")) (ERecordCreate "LinkedInstance" ((fa "liKey" (EFieldAccess (EVar "i") "key")) (fa "liIface" (EFieldAccess (EVar "i") "iface")) (fa "liSupers" (EFieldAccess (EVar "i") "supers")) (fa "liRequires" (EFieldAccess (EVar "i") "requirements")) (fa "liSlots" (EFieldAccess (EVar "i") "slots")) (fa "liMethods" (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "i") "key")) (EVar "byKey")))))))))) (EVar "instances")))))
 (DTypeSig false "relocateUnfolding" (TyFun (TyCon "String") (TyFun (TyCon "LinkedUnfolding") (TyCon "LinkedUnfolding"))))
-(DFunDef false "relocateUnfolding" ((PVar "stdlibRoot") (PVar "row")) (EBlock (DoLet false true (PVar "moved") (ELam ((PVar "rebuild")) (ELam ((PCon "Loc" (PVar "file") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EMatch (EApp (EApp (EVar "stripPrefix") (EVar "packageFileMark")) (EVar "file")) (arm (PCon "Some" (PVar "path")) () (ERecordUpdate (EVar "row") ((fa "luUnfolding" (EApp (EVar "rebuild") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibRoot"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "")))) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))))))) (arm (PCon "None") () (EVar "row")))))) (DoExpr (EMatch (EFieldAccess (EVar "row") "luUnfolding") (arm (PCon "Forward" (PVar "n") (PVar "head") (PVar "loc")) () (EApp (EApp (EVar "moved") (EApp (EApp (EVar "Forward") (EVar "n")) (EVar "head"))) (EVar "loc"))) (arm (PCon "ForwardAtLeast" (PVar "slot") (PVar "lower") (PVar "n") (PVar "head") (PVar "loc")) () (EApp (EApp (EVar "moved") (EApp (EApp (EApp (EApp (EVar "ForwardAtLeast") (EVar "slot")) (EVar "lower")) (EVar "n")) (EVar "head"))) (EVar "loc"))) (arm PWild () (EVar "row"))))))
+(DFunDef false "relocateUnfolding" ((PVar "stdlibRoot") (PVar "row")) (EBlock (DoLet false true (PVar "moved") (ELam ((PVar "rebuild")) (ELam ((PCon "Loc" (PVar "file") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EMatch (EApp (EApp (EVar "stripPrefix") (EVar "packageFileMark")) (EVar "file")) (arm (PCon "Some" (PVar "path")) () (ERecordUpdate (EVar "row") ((fa "luUnfolding" (EApp (EVar "rebuild") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibRoot"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "")))) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))))))) (arm (PCon "None") () (EVar "row")))))) (DoExpr (EMatch (EFieldAccess (EVar "row") "luUnfolding") (arm (PCon "Forward" (PVar "n") (PVar "head") (PVar "loc")) () (EApp (EApp (EVar "moved") (EApp (EApp (EVar "Forward") (EVar "n")) (EVar "head"))) (EVar "loc"))) (arm (PCon "ForwardWithLiteral" (PVar "lit") (PVar "n") (PVar "head") (PVar "loc")) () (EApp (EApp (EVar "moved") (EApp (EApp (EApp (EVar "ForwardWithLiteral") (EVar "lit")) (EVar "n")) (EVar "head"))) (EVar "loc"))) (arm (PCon "ForwardAtLeast" (PVar "slot") (PVar "lower") (PVar "n") (PVar "head") (PVar "loc")) () (EApp (EApp (EVar "moved") (EApp (EApp (EApp (EApp (EVar "ForwardAtLeast") (EVar "slot")) (EVar "lower")) (EVar "n")) (EVar "head"))) (EVar "loc"))) (arm PWild () (EVar "row"))))))
 (DTypeSig true "missingExports" (TyFun (TyCon "PackageInterface") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "missingExports" ((PVar "p") (PVar "wanted")) (EBlock (DoLet false false (PVar "have") (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "PackageBinding")) (ETuple (ETuple (EFieldAccess (EVar "b") "owner") (EFieldAccess (EVar "b") "name")) (EFieldAccess (EVar "b") "kind"))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings")))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "w")) (EApp (EApp (EVar "wantedDefect") (EVar "have")) (EVar "w")))) (EVar "wanted")))))
 (DTypeSig false "wantedDefect" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "PackageBindingKind")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))

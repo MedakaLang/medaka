@@ -101,6 +101,7 @@ typeDeclOf : (String -> Option ModuleExports) -> ModuleExports -> String -> Opti
 typeOfCtor : String -> ModuleExports -> Option String
 typeOnlyCtorRows : Map String ModuleExports -> List Decl -> List (String, (String, String))
 typeOnlyCtors : UsePath -> ModuleExports -> List (String, String)
+unexportedUnder : ExportView -> List Decl -> List String
 unrenamedPath : UsePath -> UsePath
 useBaseName : UsePath -> String -> String
 useMemberName : UseMember -> String

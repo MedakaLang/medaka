@@ -9,7 +9,8 @@ from source by following the [Install section of the README](../../README.md#ins
 medaka run hello.mdk
 ```
 
-That type-checks the program and runs it in one step. `run` is the interpreter: it starts at once but runs slowly, so use `medaka build` for the fast native path.
+That command type-checks the source and executes it on the bytecode VM. Use
+`medaka build` when you want a native executable you can run again.
 
 ## Hello, world
 

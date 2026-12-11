@@ -132,6 +132,34 @@ static void package_call(mdk_vm_program *caller, mdk_vm_program *target, enum ca
   /* A successful callback has left the surrounding caller's site active. */
   mdk_nonexhaustive_match_source(NULL);
 }
+/* More call sites than a budget holds in its own rows: each caller's function
+   comes back, innermost first, as its callee returns. */
+static int site_growth(void) {
+  enum { DEPTH = 3 * MDK_VM_FIRST_SITES + 2 };
+  static mdk_vm_program program;
+  struct mdk_source_location table[1] = {{"sites.mdk", 9, 1, 1, 1, 2}};
+  mdk_vm_stack stack;
+  mdk_vm_budget scope;
+  if (!mdk_vm_stack_init(&stack, 100, 2 * DEPTH) ||
+      !mdk_vm_budget_enter(&scope, &stack, &program, 100)) return 0;
+  int ok = 1;
+  for (uint32_t depth = 1; ok && depth <= DEPTH; ++depth)
+    ok = mdk_vm_stack_frame(&stack, (mdk_vm_frame){depth, 0, 0, 0}) &&
+         mdk_vm_budget_locate(&scope, depth, table, 0);
+  ok = ok && scope.site_count == DEPTH && scope.sites != scope.first_sites;
+  for (uint32_t depth = 1; ok && depth < DEPTH; ++depth)
+    ok = stack.frames[depth - 1].function == MDK_VM_CALL_SITE_FRAME;
+  for (uint32_t depth = DEPTH; ok && depth > 1; --depth) {
+    --stack.frame_count;
+    mdk_vm_frame *caller = &stack.frames[stack.frame_count - 1];
+    ok = mdk_vm_budget_resume(&scope, caller) && caller->function == depth - 1;
+  }
+  ok = ok && scope.site_count == 1;
+  mdk_vm_budget_leave(&scope, NULL);
+  mdk_vm_stack_destroy(&stack);
+  return ok;
+}
+
 static void run_trap(object o, enum call_route route) {
   mdk_vm_fault fault;
   mdk_vm_result result;
@@ -202,6 +230,7 @@ int vm_source_location_tests(void) {
                 "app.mdk:4:5: runtime error [E-INDEX-OOB]: index -3 out of bounds\n") ||
       !trap_via(direct_fixture(MDK_BC_CALL_EXACT_AT, 0, 1, fails_here), native_apply,
                 "app.mdk:4:5: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n")) goto fail;
+  if (!site_growth()) goto fail;
   const char *range_error = "source site needs an ordered positive range";
   bad = o; patch_word(&bad, bad.line, 0); if (!rejected(bad, range_error)) goto fail;
   bad = o; patch_word(&bad, bad.line + 8, UINT32_MAX - 1); if (!rejected(bad, range_error)) goto fail;

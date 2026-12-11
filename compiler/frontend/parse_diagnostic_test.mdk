@@ -49,6 +49,7 @@ test "the established frontend code roster is assigned by kinds" =
         (HsCase, PHsCase),
         (MatchWith, POcamlMatchWith),
         (NoPow, PNoPowOperator),
+        (HsOperator "!!" "xs[i]", PHsOperator),
         (HsSignature, PHsSig),
         (BlockComment, LBlockcomment),
         (BraceBlock, PBraceBlock),

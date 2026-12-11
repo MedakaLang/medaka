@@ -1,0 +1,46 @@
+from pathlib import Path
+import collections,csv,os,random,shutil,statistics,subprocess as sp,sys,tempfile,time
+w,installation,worker,scratch=map(Path,sys.argv[1:])
+d=Path(tempfile.mkdtemp(dir=scratch,prefix='vm-native-cache-benchmark-'));print(d,flush=True)
+cli=installation/'medaka';status=d/'status'
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_TEST_'))}
+env.update(MEDAKA_ROOT=str(installation),MEDAKA_STRICT='1',MEDAKA_VM_LINK='require',GC_MARKERS='1',GC_INITIAL_HEAP_SIZE='268435456',VM_BENCH_STATUS=str(status))
+fib=d/'fib.mdk';shutil.copyfile(w/'archive/perf/2026-12-02-linked-run-acceptance.xm1fvRlY/fib.mdk.txt',fib)
+cases={'startup4':(w/'test/stage_count_fixtures/startup4.mdk',d,[],b'hi\n'),'fib25':(fib,d,['25'],b'75025\n')}
+for k in ('port_02','port_04'):
+    f=w/'test/vm_split_fixtures'/k
+    cases[k]=(f/'entry.mdk',f,(f/'args').read_text().splitlines(),(f/'expected.out').read_bytes())
+images={}
+def call(cmd,cwd):
+    return sp.run(cmd,cwd=cwd,env=env,capture_output=True,timeout=60)
+def build(k,dest):
+    p,cwd,args,expected=cases[k]
+    dest.mkdir();(dest/'rows').mkdir()
+    compiled=call([cli,'test','--vm-probe','prepare-user',dest/'entry',p],cwd)
+    assert (compiled.returncode,compiled.stdout)==(0,b''),(k,compiled)
+    (dest/'warnings').write_bytes(compiled.stderr)
+    seal=call([worker,'seal',dest,p,installation/'stdlib'],cwd)
+    assert (seal.returncode,seal.stdout,seal.stderr)==(0,b'',b''),(k,seal)
+def run(k,arm,i):
+    p,cwd,args,expected=cases[k]
+    start=time.monotonic_ns()
+    if arm=='source':cmd=[cli,'run','--engine=vm',p,*args]
+    else:
+        dest=images[k] if arm=='hit' else d/(k+str(i))
+        if arm=='miss':build(k,dest)
+        cmd=[worker,'run',dest,p,installation/'stdlib',*args]
+    proc=call(cmd,cwd);ms=(time.monotonic_ns()-start)/1e6
+    assert (proc.returncode,proc.stdout,proc.stderr)==(0,expected,b''),(k,arm,proc)
+    return ms
+for k in cases:
+    images[k]=d/(k+'-warm')
+    build(k,images[k])
+    run(k,'hit',-1)
+values=collections.defaultdict(list);rng=random.Random(4792)
+with (d/'samples.tsv').open('w',buffering=1) as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(['round','case','arm','ms'])
+    for i in range(9):
+        order=[(k,arm) for k in cases for arm in ('source','miss','hit')];rng.shuffle(order)
+        for k,arm in order:
+            ms=run(k,arm,i);values[k,arm].append(ms);writer.writerow([i,k,arm,ms])
+for key,vals in sorted(values.items()):print(*key,round(statistics.median(vals),3),flush=True)

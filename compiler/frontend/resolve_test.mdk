@@ -45,7 +45,7 @@ import frontend.name_scope.{
   bareBinding,
 }
 import frontend.resolve.{
-  ResError,
+  ResError(..),
   ResolvedProgram,
   ResolveWalk(..),
   aliasCtx,
@@ -236,6 +236,16 @@ test "a signature with no binding is an orphan, bare, under an attribute, or exp
         (orphanMessages "export orph : Int\nmain = 1\n"),
     ),
   ]
+
+test "an unknown type that an imported module exports is answered with the import" =
+  expectEqual
+    "unknown type `Date`; add `import model.{Date}`"
+    (ppResError (UnknownTypeExported "Date" ["model"] None))
+
+test "an import of a name its module declares and does not export says so" =
+  expectEqual
+    "module `secret` has no export `hidden`: `hidden` is declared there without `export`; add `export` to its declaration to import it"
+    (ppResError (UnexportedName "hidden" "secret" None))
 
 test "a misspelled binding is named in the orphan signature's message" =
   expectEqual
@@ -578,6 +588,54 @@ test "a lambda parameter annotation is resolved as a written type" = expectEach
             data Result a b = Ok a | Err b
             f = (Ok ((a, b) : NoSuchType) | Err (a, b)) => b
             """),
+    ),
+  ]
+
+-- The R-UNKNOWN-INTERFACE messages of [src].
+interfaceMessages : String -> List String
+interfaceMessages src =
+  map
+    ppResError
+    (filterList
+      (e => codeText (resErrorCode e) == "R-UNKNOWN-INTERFACE")
+      (resolveProgram [] [] (desugar (parseLocated src))))
+
+typeAsInterfaceMessage : String -> String
+typeAsInterfaceMessage n =
+  "`\{n}` is a type, not an interface: in a type, `=>` follows a constraint. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+
+test "a type where a constraint's interface goes is named as a type" = expectEach
+  [
+    (
+      "an annotated lambda parameter without parentheses",
+      expectEqual
+        [typeAsInterfaceMessage "Int"]
+        (interfaceMessages "f = (x : Int => x)\n"),
+    ),
+    (
+      "a type applied to arguments",
+      expectEqual
+        [typeAsInterfaceMessage "List"]
+        (interfaceMessages "f = (xs : List Int => xs)\n"),
+    ),
+    (
+      "a declared type, in a signature",
+      expectEqual
+        [typeAsInterfaceMessage "Box"]
+        (interfaceMessages "data Box = Box Int\nf : Box => a -> a\nf x = x\n"),
+    ),
+    (
+      "a name that is neither stays an unknown interface",
+      expectEqual
+        ["unknown interface `NoSuch`"]
+        (interfaceMessages "f : NoSuch a => a -> a\nf x = x\n"),
+    ),
+    (
+      "a declared interface is accepted",
+      expectEqual
+        []
+        (interfaceMessages
+          "interface Named a where\n  name : a -> Int\nf : Named a => a -> Int\nf x = name x\n"),
     ),
   ]
 
@@ -2531,3 +2589,77 @@ test "a diagnostic finds the first located expression in source order" =
       (firstLine (EBlock [DoExpr plain, DoExpr left, DoExpr right])),
     expectNone (firstLine (EListLit [plain, plain])),
   ]
+
+-- `C { e | f = v }` updates fields of the constructor `C`. Each source is
+-- resolved on its own, with no runtime or prelude decls, so only this rule's
+-- messages are kept.
+fieldMessages : String -> List String
+fieldMessages src =
+  let errs = resolveProgram [] [] (parse src)
+  map
+    ppResError
+    (filterList
+      (e => codeText (resErrorCode e) == "R-FIELD-NOT-IN-RECORD")
+      errs)
+
+test "an update of a constructor with positional arguments is one report that names the parentheses" =
+  expectEqual
+    [
+      "`Running` has no named fields, so `Running { … | … }` has nothing to update; to apply `Running` to an updated record, put the update in parentheses: `Running ({ … | … })`",
+    ]
+    (fieldMessages
+      """
+data Job = Job { label : Int, ticks : Int }
+data Slot = Idle | Running Job
+bump r = Running { r | label = 1, ticks = 2 }
+""")
+
+test "an update of a constructor with named fields reports each field that is not its own" =
+  expectEqual
+    ["no field `ticks` in `Running`"]
+    (fieldMessages
+      """
+data Job = Job { ticks : Int }
+data Slot = Idle | Running { label : Int }
+bump r = Running { r | label = 1, ticks = 2 }
+""")
+
+test "a Haskell function the prelude names otherwise is answered with its name" =
+  expectEqual
+    [
+      "unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka)",
+      "unbound variable `mapM_`; did you mean `each`? (Haskell's `mapM_` is `each` in Medaka)",
+      "unbound variable `fromMaybe`; did you mean `optionOr`? (Haskell's `fromMaybe` is `optionOr` in Medaka)",
+      "unbound variable `isJust`; did you mean `isSome`? (Haskell's `isJust` is `isSome` in Medaka)",
+    ]
+    (map
+      ppResError
+      (resolveProgram
+        []
+        []
+        (parse
+          """
+a xs = concatMap (x => [x]) xs
+b xs = mapM_ (x => x) xs
+c o = fromMaybe 0 o
+d o = isJust o
+""")))
+
+test "an ordering constructor in Haskell's spelling is answered with Medaka's" =
+  expectEqual
+    [
+      "unbound variable `LT`; did you mean `Lt`? (Haskell's `LT` is `Lt` in Medaka)",
+      "unknown constructor `GT`; did you mean `Gt`? (Haskell's `GT` is `Gt` in Medaka)",
+    ]
+    (map
+      ppResError
+      (resolveProgram
+        []
+        []
+        (parse
+          """
+data Ordering = Lt | Eq | Gt
+flip Lt = LT
+flip GT = Lt
+flip o = o
+""")))

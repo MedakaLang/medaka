@@ -1,5 +1,5 @@
 # META
-source_lines=1318
+source_lines=1337
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -238,6 +238,17 @@ extern getEnv : (name : String) -> <Env name> Option String
 -- | The absolute path of the running executable. Bytes that are not valid
 -- UTF-8 read as U+FFFD, one per ill-formed sequence.
 extern executablePath : Unit -> <Env> String
+
+-- | The absolute path of the process's current directory, or `Err` with the
+-- system's message when it cannot be read, for instance because the
+-- directory has been removed. Bytes that are not valid UTF-8 read as U+FFFD,
+-- one per ill-formed sequence.
+extern currentDir : Unit -> <Env> Result String String
+
+-- | Every environment variable as (name, value), in the order the system
+-- lists them. An entry with no `=` is left out, and a value may contain `=`.
+-- Bytes that are not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
+extern environment : Unit -> <Env> List (String, String)
 
 -- Compiler-source fingerprint this binary was built from, stamped in at link
 -- time by test/build_native_medaka.sh through a generated provenance object.
@@ -839,11 +850,13 @@ extern floatToString : Float -> String
 -- ever called with `0` to `100` digits, by `string.toFixed`.
 extern floatToFixed : Int -> Float -> String
 
--- | A string as a quoted, escaped Medaka literal.
+-- | A string as a quoted, escaped Medaka literal. A control character is
+-- written as an escape, `\u{1b}` for one with no shorter form.
 export
 extern debugStringLit : String -> String
 
--- | A character as a quoted, escaped Medaka literal.
+-- | A character as a quoted, escaped Medaka literal, with a control
+-- character written as `debugStringLit` writes it.
 extern debugCharLit : Char -> String
 
 -- # Arrays
@@ -1133,6 +1146,12 @@ extern stringEndsWith : String -> String -> Bool
 export
 extern stringCountOccurrences : String -> String -> Int
 
+-- The byte offset of the first occurrence of the first string in the second
+-- at or after a byte offset, or -1. An empty needle is found at the offset.
+-- An offset outside [0, byte length] gives -1. Internal primitive for
+-- `string.mdk`.
+extern stringFindBytesFrom : String -> String -> Int -> Int
+
 -- | The position of the last occurrence of the first string in the second,
 -- or `None`. Occurrences may overlap; an empty needle is at the end.
 export
@@ -1363,6 +1382,8 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DExtern false "getEnv" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
+(DExtern false "currentDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DExtern false "environment" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DExtern false "buildFingerprint" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "buildCommit" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "buildDate" (TyFun (TyCon "Unit") (TyCon "String")))
@@ -1545,6 +1566,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern true "stringStartsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DExtern true "stringEndsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DExtern true "stringCountOccurrences" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
+(DExtern false "stringFindBytesFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DExtern true "stringLastIndexOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DExtern true "stringToInt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DExtern true "stringJoin" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
@@ -1621,6 +1643,8 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DExtern false "getEnv" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
+(DExtern false "currentDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DExtern false "environment" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DExtern false "buildFingerprint" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "buildCommit" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "buildDate" (TyFun (TyCon "Unit") (TyCon "String")))
@@ -1803,6 +1827,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern true "stringStartsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DExtern true "stringEndsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DExtern true "stringCountOccurrences" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
+(DExtern false "stringFindBytesFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DExtern true "stringLastIndexOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DExtern true "stringToInt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DExtern true "stringJoin" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))

@@ -314,6 +314,7 @@ emptyTcConfig = TcConfig {
   tcStdlibOwned = omEmpty,
   tcFlatEntryIsStdlib = False,
   tcOwnershipKnown = False,
+  tcIncrements = omEmpty,
   tcKey = "\n\n",
   tcSibling = [],
 }
@@ -875,6 +876,7 @@ freshModuleCells seed mid = ModuleCells {
   patLitPending = Ref [],
   patLitDeferred = Ref [],
   matchChecksDeferred = Ref [],
+  fieldReadsHeld = Ref [],
   numlitUntainted = Ref [],
   numlitOpLocs = Ref [],
   numlitCtxTags = Ref [],

@@ -1,0 +1,6 @@
+from pathlib import Path
+import subprocess as sp,sys
+w,installation=map(Path,sys.argv[1:])
+rt=installation/'runtime'
+sp.run(['clang-21','-O1','-c',w/'worker-unlinked.ll','-o',w/'worker.o'],check=True,timeout=240)
+sp.run(['clang-21','-O2','-std=c11','-pthread','-I'+str(rt),w/'worker.o',w/'checked-package.o',rt/'medaka_rt.c',rt/'medaka_process.c',rt/'medaka_stdio.c',*sorted((rt/'vm').glob('*.c')),'-Wl,-u,mdk_pkg','-lgc','-lm','-ldl','-o',w/'validated-worker'],check=True,timeout=180)

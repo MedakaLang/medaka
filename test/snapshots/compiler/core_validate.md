@@ -1,5 +1,5 @@
 # META
-source_lines=1814
+source_lines=1815
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
@@ -1288,18 +1288,19 @@ noteMethodContext (Ctx _ _ _ mctx _ _ binding _) name iface n (w@(Walk seen foun
       evs
       results
 
--- A field access is stamped, or reads a `Ref` cell through `.value`, which is
--- never stamped: an emitter reading a stamped `.value` as a record field would
--- cast the cell to whichever record declares a field `value`.
+-- A field access is stamped, or reads a `Ref` cell through `.value`, which
+-- names no record and carries no ordinal: an emitter given an ordinal for it
+-- would cast the cell to a record.  A `.value` that names a record is that
+-- record's own field and is stamped like any other.
 noteAccess : Ctx -> String -> String -> Int -> Walk -> Walk
-noteAccess ctx "value" name ord w =
+noteAccess ctx "value" "" ord w =
   if ord == -1 then
     w
   else
     noteRecordBad
       ctx
       "CFieldAccess"
-      "\{name}.value: a Ref read stamped with field ordinal \{intToString ord}"
+      ".value: a Ref read stamped with field ordinal \{intToString ord}"
       w
 noteAccess ctx label name ord w =
   if ord >= 0 then
@@ -2144,7 +2145,7 @@ validatePhysicalDemand _ _ _ = []
 (DTypeSig false "noteMethodContext" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Walk") (TyCon "Walk")))))))
 (DFunDef false "noteMethodContext" ((PCon "Ctx" PWild PWild PWild (PVar "mctx") PWild PWild (PVar "binding") PWild) (PVar "name") (PVar "iface") (PVar "n") (PAs "w" (PCon "Walk" (PVar "seen") (PVar "found") (PVar "bad") (PVar "scalar") (PVar "calls") (PVar "ctxs") (PVar "evs") (PVar "results")))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EApp (EVar "declaredMethodContext") (EVar "mctx")) (EVar "iface")) (EVar "name"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (EVar "k")) (EVar "w") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Walk") (EVar "seen")) (EVar "found")) (EVar "bad")) (EVar "scalar")) (EVar "calls")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method context: method ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " supplies "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " method routes, `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` declares "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " [in "))) (EApp (EVar "$core.display") (EVar "binding"))) (ELit (LString "]"))) (EVar "ctxs"))) (EVar "evs")) (EVar "results"))))))
 (DTypeSig false "noteAccess" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Walk") (TyCon "Walk")))))))
-(DFunDef false "noteAccess" ((PVar "ctx") (PLit (LString "value")) (PVar "name") (PVar "ord") (PVar "w")) (EIf (EBinOp "==" (EVar "ord") (EUnOp "-" (ELit (LInt 1)))) (EVar "w") (EApp (EApp (EApp (EApp (EVar "noteRecordBad") (EVar "ctx")) (ELit (LString "CFieldAccess"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".value: a Ref read stamped with field ordinal "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ord")))) (ELit (LString "")))) (EVar "w"))))
+(DFunDef false "noteAccess" ((PVar "ctx") (PLit (LString "value")) (PLit (LString "")) (PVar "ord") (PVar "w")) (EIf (EBinOp "==" (EVar "ord") (EUnOp "-" (ELit (LInt 1)))) (EVar "w") (EApp (EApp (EApp (EApp (EVar "noteRecordBad") (EVar "ctx")) (ELit (LString "CFieldAccess"))) (EBinOp "++" (EBinOp "++" (ELit (LString ".value: a Ref read stamped with field ordinal ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ord")))) (ELit (LString "")))) (EVar "w"))))
 (DFunDef false "noteAccess" ((PVar "ctx") (PVar "label") (PVar "name") (PVar "ord") (PVar "w")) (EIf (EBinOp ">=" (EVar "ord") (ELit (LInt 0))) (EVar "w") (EApp (EApp (EApp (EApp (EVar "noteRecordBad") (EVar "ctx")) (ELit (LString "CFieldAccess"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ": unstamped field ordinal")))) (EVar "w"))))
 (DTypeSig false "noteRecord" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyFun (TyCon "Walk") (TyCon "Walk"))))))))
 (DFunDef false "noteRecord" ((PVar "ctx") (PVar "node") (PVar "name") (PVar "literal") (PVar "fields") (PVar "w")) (EIf (EApp (EApp (EApp (EApp (EVar "ordinalsOk") (EVar "literal")) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EVar "fields")) (EVar "w") (EApp (EApp (EApp (EApp (EVar "noteRecordBad") (EVar "ctx")) (EVar "node")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": field ordinals ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "fieldOrdinalText")) (EVar "fields"))))) (ELit (LString "] are not "))) (EApp (EVar "$core.display") (EIf (EVar "literal") (ELit (LString "the declared positions")) (ELit (LString "strictly ascending"))))) (ELit (LString "")))) (EVar "w"))))
@@ -2644,7 +2645,7 @@ validatePhysicalDemand _ _ _ = []
 (DTypeSig false "noteMethodContext" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Walk") (TyCon "Walk")))))))
 (DFunDef false "noteMethodContext" ((PCon "Ctx" PWild PWild PWild (PVar "mctx") PWild PWild (PVar "binding") PWild) (PVar "name") (PVar "iface") (PVar "n") (PAs "w" (PCon "Walk" (PVar "seen") (PVar "found") (PVar "bad") (PVar "scalar") (PVar "calls") (PVar "ctxs") (PVar "evs") (PVar "results")))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EApp (EVar "declaredMethodContext") (EVar "mctx")) (EVar "iface")) (EVar "name"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (EVar "k")) (EVar "w") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Walk") (EVar "seen")) (EVar "found")) (EVar "bad")) (EVar "scalar")) (EVar "calls")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method context: method ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " supplies "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " method routes, `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` declares "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " [in "))) (EApp (EVar "$core.display") (EVar "binding"))) (ELit (LString "]"))) (EVar "ctxs"))) (EVar "evs")) (EVar "results"))))))
 (DTypeSig false "noteAccess" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Walk") (TyCon "Walk")))))))
-(DFunDef false "noteAccess" ((PVar "ctx") (PLit (LString "value")) (PVar "name") (PVar "ord") (PVar "w")) (EIf (EBinOp "==" (EVar "ord") (EUnOp "-" (ELit (LInt 1)))) (EVar "w") (EApp (EApp (EApp (EApp (EVar "noteRecordBad") (EVar "ctx")) (ELit (LString "CFieldAccess"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".value: a Ref read stamped with field ordinal "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ord")))) (ELit (LString "")))) (EVar "w"))))
+(DFunDef false "noteAccess" ((PVar "ctx") (PLit (LString "value")) (PLit (LString "")) (PVar "ord") (PVar "w")) (EIf (EBinOp "==" (EVar "ord") (EUnOp "-" (ELit (LInt 1)))) (EVar "w") (EApp (EApp (EApp (EApp (EVar "noteRecordBad") (EVar "ctx")) (ELit (LString "CFieldAccess"))) (EBinOp "++" (EBinOp "++" (ELit (LString ".value: a Ref read stamped with field ordinal ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ord")))) (ELit (LString "")))) (EVar "w"))))
 (DFunDef false "noteAccess" ((PVar "ctx") (PVar "label") (PVar "name") (PVar "ord") (PVar "w")) (EIf (EBinOp ">=" (EVar "ord") (ELit (LInt 0))) (EVar "w") (EApp (EApp (EApp (EApp (EVar "noteRecordBad") (EVar "ctx")) (ELit (LString "CFieldAccess"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ": unstamped field ordinal")))) (EVar "w"))))
 (DTypeSig false "noteRecord" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyFun (TyCon "Walk") (TyCon "Walk"))))))))
 (DFunDef false "noteRecord" ((PVar "ctx") (PVar "node") (PVar "name") (PVar "literal") (PVar "fields") (PVar "w")) (EIf (EApp (EApp (EApp (EApp (EVar "ordinalsOk") (EVar "literal")) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EVar "fields")) (EVar "w") (EApp (EApp (EApp (EApp (EVar "noteRecordBad") (EVar "ctx")) (EVar "node")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": field ordinals ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "fieldOrdinalText")) (EVar "fields"))))) (ELit (LString "] are not "))) (EApp (EVar "$core.display") (EIf (EVar "literal") (ELit (LString "the declared positions")) (ELit (LString "strictly ascending"))))) (ELit (LString "")))) (EVar "w"))))

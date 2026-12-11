@@ -1,0 +1,12 @@
+-- `main` reaches a program the policy does not name, two helpers down.
+fetch : String -> <Exec "curl"> Result String (Int, String, String)
+fetch url = runCommand "curl" ["-s", url]
+
+sync : String -> <Exec "curl", Stdout> Unit
+sync url = match fetch url
+  Ok (_, body, _) => putStr body
+  Err reason => putStrLn reason
+
+main =
+  putStrLn "syncing"
+  sync "https://example.com/"

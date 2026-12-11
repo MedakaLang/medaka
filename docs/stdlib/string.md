@@ -155,7 +155,7 @@ toChars s
 
 The codepoints of a string, as an array.
 
-`array.toList` turns the result into a `List Char` when one is needed.
+The prelude's `toList` turns the result into a `List Char` when one is needed.
 
 ```medaka
 > arrayLength (toChars "héllo→")
@@ -531,6 +531,54 @@ The number of non-overlapping occurrences of `needle` in `haystack`.
 2
 > countOccurrences "ll" "lllll"
 2
+```
+
+### `indexOfFrom`
+
+```
+indexOfFrom : Int -> String -> String -> Option Int
+indexOfFrom from needle haystack
+```
+
+The position of the first occurrence of `needle` in `haystack` at or
+after position `from`, or `None`.
+
+The position is counted from the start of `haystack`, as `indexOf`
+counts it, not from `from`, so a loop that resumes after each hit passes
+the hit's position plus one as `from`. A `from` below `0` counts as `0`.
+An empty needle is found at `from`, and nowhere when `from` is past the
+end of the string.
+
+```medaka
+> indexOfFrom 2 "l" "hello"
+Some 2
+> indexOfFrom 3 "l" "hello"
+Some 3
+> indexOfFrom 4 "l" "hello"
+None
+```
+
+### `indicesOf`
+
+```
+indicesOf : String -> String -> List Int
+indicesOf needle haystack
+```
+
+The positions of every occurrence of `needle` in `haystack`, in
+increasing order.
+
+Occurrences are counted as `countOccurrences` counts them: each search
+resumes after the end of the previous match, so matches do not overlap.
+An empty needle has none.
+
+```medaka
+> indicesOf "l" "hello"
+[2, 3]
+> indicesOf "aa" "aaaaa"
+[0, 2]
+> indicesOf "z" "hello"
+[]
 ```
 
 ## Building
@@ -1170,6 +1218,185 @@ Unchanged when the string is already at least `n` long.
 ```medaka
 > center 5 '.' "ab"
 ".ab.."
+```
+
+## Characters by predicate
+
+### `takeWhile`
+
+```
+takeWhile : (Char -> Bool) -> String -> String
+takeWhile p s
+```
+
+The longest prefix of `s` whose characters all satisfy `p`.
+
+```medaka
+> takeWhile isDigit "123abc"
+"123"
+> takeWhile isDigit "abc"
+""
+```
+
+### `dropWhile`
+
+```
+dropWhile : (Char -> Bool) -> String -> String
+dropWhile p s
+```
+
+What is left of `s` after `takeWhile p s`.
+
+```medaka
+> dropWhile isDigit "123abc"
+"abc"
+> dropWhile isDigit "123"
+""
+```
+
+### `span`
+
+```
+span : (Char -> Bool) -> String -> (String, String)
+span p s
+```
+
+`takeWhile p s` and `dropWhile p s` together, in one walk.
+
+```medaka
+> span isDigit "123abc"
+("123", "abc")
+```
+
+### `takeWhileEnd`
+
+```
+takeWhileEnd : (Char -> Bool) -> String -> String
+takeWhileEnd p s
+```
+
+The longest suffix of `s` whose characters all satisfy `p`.
+
+```medaka
+> takeWhileEnd isDigit "abc123"
+"123"
+> takeWhileEnd isDigit "abc"
+""
+```
+
+### `dropWhileEnd`
+
+```
+dropWhileEnd : (Char -> Bool) -> String -> String
+dropWhileEnd p s
+```
+
+What is left of `s` after `takeWhileEnd p s`.
+
+```medaka
+> dropWhileEnd isSpace "hi  \n"
+"hi"
+```
+
+### `all`
+
+```
+all : (Char -> Bool) -> String -> Bool
+all p s
+```
+
+Whether every character of `s` satisfies `p`.
+
+`True` for the empty string.
+
+```medaka
+> all isDigit "2024"
+True
+> all isDigit "20x4"
+False
+```
+
+### `any`
+
+```
+any : (Char -> Bool) -> String -> Bool
+any p s
+```
+
+Whether some character of `s` satisfies `p`.
+
+`False` for the empty string.
+
+```medaka
+> any isDigit "ab1"
+True
+> any isDigit "abc"
+False
+```
+
+### `find`
+
+```
+find : (Char -> Bool) -> String -> Option Char
+find p s
+```
+
+The first character of `s` that satisfies `p`, or `None`.
+
+```medaka
+> find isUpperAscii "abCd"
+Some 'C'
+> find isUpperAscii "abcd"
+None
+```
+
+### `findIndex`
+
+```
+findIndex : (Char -> Bool) -> String -> Option Int
+findIndex p s
+```
+
+The position of the first character of `s` that satisfies `p`, or
+`None`.
+
+Positions count characters, as `indexOf` does.
+
+```medaka
+> findIndex isDigit "ab1d2"
+Some 2
+> findIndex isDigit "abc"
+None
+```
+
+### `countWhere`
+
+```
+countWhere : (Char -> Bool) -> String -> Int
+countWhere p s
+```
+
+The number of characters of `s` that satisfy `p`.
+
+```medaka
+> countWhere isDigit "a1b22"
+3
+```
+
+### `chars`
+
+```
+chars : String -> List Char
+chars s
+```
+
+The characters of `s` in order.
+
+```medaka
+> chars "héy"
+['h', 'é', 'y']
+> chars ""
+[]
 ```
 
 ## Cursors

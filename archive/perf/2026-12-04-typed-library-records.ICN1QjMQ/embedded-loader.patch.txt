@@ -1,0 +1,86 @@
+diff --git a/compiler/driver/interface_files.mdk b/compiler/driver/interface_files.mdk
+index 94433d961..0e8d37881 100644
+--- a/compiler/driver/interface_files.mdk
++++ b/compiler/driver/interface_files.mdk
+@@ -1,3 +1,4 @@
++import driver.prepared_module_facts.{preparedFileCodec, preparedHits}
+ -- compiler/driver/interface_files.mdk: which interface files a process reads for
+ -- its stdlib modules, their verdicts and stale lines, and the caches they seed.
+
+@@ -1067,15 +1068,19 @@ readSeedSection source path key join receiver text =
+         (joins => any (j => joinKey j == joinKey join) joins)
+         receiver
+         text
+-  match source
+-    FactFiles None => decode factsFileCodec
++  let policy = getEnv "VM_FACTORY_MODE"
++  let codecForFacts =
++    if policy == Some "off" then factsFileCodec else preparedFileCodec
++  let count = !preparedHits
++  let result = match source
++    FactFiles None => decode codecForFacts
+     FactFiles (Some (FactMemo old kept)) =>
+       let decoded = match omLookup key.fkModule old
+         Some (FactReceipt bytes valid high mi carried) if bytes == text
+           && isNone (keyDifference key valid)
+           && mi.miKeyText == moduleKeyText receiver =>
+           Ok (high, Some (mi, carried))
+-        _ => decode factsFileCodec
++        _ => decode codecForFacts
+       match decoded
+         Ok (high, Some (mi, carried)) =>
+           kept :=
+@@ -1087,6 +1092,9 @@ readSeedSection source path key join receiver text =
+         (_ => StaleKey "interface (.mdki) missing")
+         (readFile (moduleInterfacePath path))
+       decode (treeFileCodec facts)
++  if policy == Some "trace" && !preparedHits > count then
++    ePutStrLn ("prepared facts " ++ key.fkModule)
++  result
+
+ seedValue : SeedFiles ->
+   LoadedModule ->
+diff --git a/compiler/types/module_interface_sexp.mdk b/compiler/types/module_interface_sexp.mdk
+index a413925cd..5f9bb3987 100644
+--- a/compiler/types/module_interface_sexp.mdk
++++ b/compiler/types/module_interface_sexp.mdk
+@@ -104,7 +104,7 @@ public export data ModuleSection = ModuleSection {
+ public export data ModuleFileCodec = ModuleFileCodec {
+   mfTag : String,
+   mfEncode : ModuleSection -> String,
+-  mfDecode : ModuleKey -> String -> String -> Result InterfaceFault ModuleSection,
++  mfDecode : ModuleKey -> String -> String -> String -> Result InterfaceFault ModuleSection,
+ }
+
+ export
+@@ -113,7 +113,7 @@ factsFileCodec = ModuleFileCodec {
+   mfTag = fileTag,
+   mfEncode = sectionLine,
+   mfDecode =
+-    key path text => mapErr Malformed (do
++    key path _ text => mapErr Malformed (do
+       node <- parseSExp text
+       decSection key path node),
+ }
+@@ -669,7 +669,7 @@ readSection codec receiver rest e =
+   if sha256Hex text /= e.ieDigest then
+     F.refuse path "the section does not match its digest"
+   else do
+-    section <- codec.mfDecode receiver path text
++    section <- codec.mfDecode receiver path e.ieDigest text
+     if map joinKey section.msJoins /= map joinKey e.ieJoins then
+       F.refuse path "the section's joins are not the index's"
+     else
+diff --git a/compiler/types/module_tree_sexp.mdk b/compiler/types/module_tree_sexp.mdk
+index 4f0784bee..e1061cd16 100644
+--- a/compiler/types/module_tree_sexp.mdk
++++ b/compiler/types/module_tree_sexp.mdk
+@@ -216,7 +216,7 @@ treeFileCodec facts =
+   ModuleFileCodec {
+     mfTag = treeFileTag,
+     mfEncode = treeSectionLine digest,
+-    mfDecode = readTreeSection facts digest,
++    mfDecode = key path _ text => readTreeSection facts digest key path text,
+   }
+
+ treeSectionLine : String -> ModuleSection -> String

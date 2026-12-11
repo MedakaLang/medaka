@@ -96,6 +96,8 @@ unfoldingRow row = match row.luTarget
 shapeNode : Unfolding -> SExp
 shapeNode (Literal l) = SList [SAtom "lit", litNode l]
 shapeNode Identity = SAtom "id"
+shapeNode (ForwardWithLiteral lit n head loc) =
+  SList [SAtom "with-literal", litNode lit, shapeNode (Forward n head loc)]
 shapeNode (ForwardAtLeast slot lower n head loc) =
   SList [SAtom "at-least", int slot, int lower, shapeNode (Forward n head loc)]
 shapeNode (Forward n head (Loc "" _ _ _ _)) =
@@ -212,6 +214,12 @@ readUnfolding _ = shapeErr "invalid unfolding row"
 readShape : SExp -> Result String Unfolding
 readShape (SList [SAtom "lit", l]) = map Literal (readLit l)
 readShape (SAtom "id") = Ok Identity
+readShape (SList [SAtom "with-literal", literal, fwd]) = do
+  lit <- readLit literal
+  target <- readForwardShape fwd
+  match target
+    Forward n head loc if n > 0 => Ok (ForwardWithLiteral lit n head loc)
+    _ => shapeErr "invalid literal forwarding arity"
 readShape (SList [SAtom "at-least", index, bound, fwd]) = do
   slot <- sexpErr (atomInt "guard parameter" index)
   lower <- sexpErr (atomInt "guard lower bound" bound)
@@ -378,16 +386,6 @@ decodeInterface text = map snd (decodeInterfaceWithDigest text)
 export
 linkedRowsOfPackage : String -> PackageInterface -> LinkedRows
 linkedRowsOfPackage stdlibRoot p =
-  let byKey =
-    fold
-      (acc (m : PackageMethod) =>
-        M.set
-          m.pmKey
-          (LinkedMethod { lmMethod = m.pmMethod, lmArity = m.pmArity }
-            :: optionOr [] (M.get m.pmKey acc))
-          acc)
-      M.Tip
-      p.plan.methods
   linkedRowsOf
     (map
       ((b : PackageBinding) => LinkedBinding {
@@ -399,17 +397,36 @@ linkedRowsOfPackage stdlibRoot p =
         lbDicts = b.dicts,
       })
       p.plan.bindings)
-    (map
-      ((i : PackageInstance) => LinkedInstance {
-        liKey = i.key,
-        liIface = i.iface,
-        liSupers = i.supers,
-        liRequires = i.requirements,
-        liSlots = i.slots,
-        liMethods = reverse (optionOr [] (M.get i.key byKey)),
-      })
-      p.plan.instances)
+    (linkedInstancesOf p.plan.instances p.plan.methods)
     (map (relocateUnfolding stdlibRoot) p.unfoldings)
+
+-- Each of [instances] as the row a program links it by, holding the entries
+-- [methods] lists under its key.
+export
+linkedInstancesOf : List PackageInstance ->
+  List PackageMethod ->
+  List LinkedInstance
+linkedInstancesOf instances methods =
+  let byKey =
+    fold
+      (acc (m : PackageMethod) =>
+        M.set
+          m.pmKey
+          (LinkedMethod { lmMethod = m.pmMethod, lmArity = m.pmArity }
+            :: optionOr [] (M.get m.pmKey acc))
+          acc)
+      M.Tip
+      methods
+  map
+    ((i : PackageInstance) => LinkedInstance {
+      liKey = i.key,
+      liIface = i.iface,
+      liSupers = i.supers,
+      liRequires = i.requirements,
+      liSlots = i.slots,
+      liMethods = reverse (optionOr [] (M.get i.key byKey)),
+    })
+    instances
 
 relocateUnfolding : String -> LinkedUnfolding -> LinkedUnfolding
 relocateUnfolding stdlibRoot row =
@@ -421,6 +438,8 @@ relocateUnfolding stdlibRoot row =
       None => row
   match row.luUnfolding
     Forward n head loc => moved (Forward n head) loc
+    ForwardWithLiteral lit n head loc =>
+      moved (ForwardWithLiteral lit n head) loc
     ForwardAtLeast slot lower n head loc =>
       moved (ForwardAtLeast slot lower n head) loc
     _ => row

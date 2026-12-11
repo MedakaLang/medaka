@@ -34,6 +34,38 @@ test "index links the type and the function to distinct anchors" =
     ["[`HmacKey`](m.md#hmackey)", "[`hmacKey`](m.md#hmackey-1)"]
     (renderIndex [collidingPage])
 
+test "the index gives a value's type and a type's declaration line after the link" =
+  expectTextContainsAll
+    [
+      "- [`HmacKey`](m.md#hmackey): `data HmacKey = HmacKey`\n",
+      "- [`hmacKey`](m.md#hmackey-1): `Int -> HmacKey`\n",
+    ]
+    (renderIndex [collidingPage])
+
+interfacePage : ModuleDoc
+interfacePage =
+  ModuleDoc
+    "m"
+    ""
+    [
+      DocEntry
+        "Walk"
+        "interface Walk (t : Type -> Type)\n  walk : (b -> a -> <e> b) -> b -> t a -> <e> b\n  size : t a -> Int\n  gather : Monoid w => (a -> w) -> t a -> w\n  size : _"
+        ""
+        "The interface."
+        KPlain
+        3,
+      DocEntry "walkAll" "walkAll : Walk t => t a -> Int" "" "A fn." KPlain 9,
+    ]
+    []
+
+test "the index lists an interface's methods under it, typed as functions and linked to the interface" =
+  expectTextContainsAll
+    [
+      "- [`Walk`](m.md#walk): `interface Walk (t : Type -> Type)`\n  - [`walk`](m.md#walk): `Walk t => (b -> a -> <e> b) -> b -> t a -> <e> b`\n  - [`size`](m.md#walk): `Walk t => t a -> Int`\n  - [`gather`](m.md#walk): `(Walk t, Monoid w) => (a -> w) -> t a -> w`\n- [`walkAll`](m.md#walkall): `Walk t => t a -> Int`\n",
+    ]
+    (renderIndex [interfacePage])
+
 -- A function named like its module collides with the page title heading.
 titlePage : ModuleDoc
 titlePage = ModuleDoc "m" "" [DocEntry "m" "m : Int" "" "A value." KPlain 2] []

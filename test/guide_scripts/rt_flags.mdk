@@ -1,0 +1,14 @@
+import args.{flag, flagValue, intValue, parseOrExit, script, switch}
+import string.{join}
+
+-- census [--all] [--top N] <directory>...
+census = script "census" [
+  switch ["--all", "-a"] "count hidden files too",
+  intValue ["--top"] "N" "show only the N largest",
+]
+
+main =
+  let given = parseOrExit census
+  let top = optionOr "10" (flagValue "--top" given)
+  println "all=\{debug (flag "--all" given)} top=\{top}"
+  println (join " " ("directories:" :: given.positionals))

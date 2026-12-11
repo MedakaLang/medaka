@@ -10,7 +10,7 @@ import tools.doctest.{
 import tools.test_cmd.{
   treesUnread, childJobsPrefix, childGcMarkersPrefix, helperElabDiags, runTest,
   besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
-  armResultsFor, noSelectedResult, skipEngineClause, cliGradedTestReportJson,
+  armResultsFor, noSelectedResult, typecheckFirst, cliGradedTestReportJson,
   childDied
 }
 import tools.native_probe.{NativeArmResults(..)}
@@ -58,18 +58,11 @@ test "a compiled engine's rows name the engine that ran them" = expectAll [
   expectEqual
     (erroredText (noSelectedResult "wasm"))
     "wasm test runner returned no selected result",
-  expectEqual
-    (skipEngineClause [EngNative])
-    "the native build typechecks it strictly and reports a type error below as a build error",
-  expectEqual
-    (skipEngineClause [EngWasm])
-    "the wasm build typechecks it strictly and reports a type error below as a build error",
-  expectEqual
-    (skipEngineClause [EngInterp, EngWasm])
-    "`medaka test` runs it untyped under `--engines eval`, and the wasm build typechecks it strictly, so a runtime error below may be an uncaught type error",
-  expectEqual
-    (skipEngineClause [EngInterp])
-    "`medaka test` runs it untyped and a runtime error below may be an uncaught type error",
+  expectTrue (typecheckFirst [EngNative]),
+  expectTrue (typecheckFirst [EngWasm]),
+  expectTrue (typecheckFirst [EngVm]),
+  expectTrue (typecheckFirst [EngInterp, EngWasm]),
+  expectFalse (typecheckFirst [EngInterp]),
 ]
 
 test "a native-only run with no props leaves the trees unread" =
@@ -1402,28 +1395,33 @@ test "an allocation failure is reported as out of memory with exit 1, built and 
         Err e => fail e),
     ])
 
-test "medaka run of the evaluator-panic and stack-overflow programs prints no seed, seeded" =
+test "seeded run reports errors without a test seed and the VM completes deep recursion" =
   withFixtures
     [
       ("typeerr.mdk", "main = println (debug (1 == \"a\"))\n"),
       ("cstack.mdk", cStackMainSrc),
     ]
     (dir =>
-      expectAll
-        (map
-          (name =>
-            labelFail
-              name
-              (withSpawn (runVerb "env" [
-                "MEDAKA_SEED=7",
-                medakaBin (),
-                "run",
-                "\{dir}/\{name}",
-              ]) ((code, out, err) => expectAll [
-                expectNotEqual 0 code,
-                expectEqual [] (seedLines (lines "\{out}\n\{err}")),
-              ])))
-          ["typeerr.mdk", "cstack.mdk"]))
+      let run flags name =
+        runVerb
+          "env"
+          (["MEDAKA_SEED=7", medakaBin (), "run"]
+            ++ flags
+            ++ ["\{dir}/\{name}"])
+      expectAll [
+        withSpawn (run [] "typeerr.mdk") ((code, out, err) => expectAll [
+          expectNotEqual 0 code,
+          expectEqual [] (seedLines (lines "\{out}\n\{err}")),
+        ]),
+        withSpawn (run
+          ["--engine=eval"]
+          "cstack.mdk") ((code, out, err) => expectAll [
+          expectNotEqual 0 code,
+          expectTextContainsAll ["E-STACK-OVERFLOW"] err,
+          expectEqual [] (seedLines (lines "\{out}\n\{err}")),
+        ]),
+        expectEqual (Ok (0, "2400000\n", "")) (run [] "cstack.mdk"),
+      ])
 
 parseTestSrc : String
 parseTestSrc = """

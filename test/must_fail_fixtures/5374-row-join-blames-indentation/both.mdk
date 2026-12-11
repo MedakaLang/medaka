@@ -1,6 +1,0 @@
-both : (Unit -> <a> Unit) -> (Unit -> <b> Unit) -> <a, b> Unit
-both f g =
-  let _ = f ()
-  g ()
-
-main = println "ok"

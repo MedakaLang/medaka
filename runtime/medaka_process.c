@@ -20,6 +20,7 @@
 #ifdef __linux__
 #include <linux/close_range.h>
 #include <linux/sched.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <limits.h>
 #endif
@@ -43,10 +44,13 @@ struct MdkProcess {
   int stop_requested;
   /* Nonzero only for an owned group: the leader's pid, pinned by its unreaped zombie. */
   pid_t pgid;
+  /* The address of owner_mark: no block this file did not allocate holds it. */
+  const void *mark;
 #ifdef MDK_PROCESS_TESTING
   pid_t test_pid;
 #endif
 };
+static const char owner_mark;
 static pthread_mutex_t process_lock = PTHREAD_MUTEX_INITIALIZER;
 static MdkProcess *process_roots;
 #ifdef MDK_PROCESS_TESTING
@@ -221,6 +225,106 @@ static void submission_hold(int stage) {
   }
 }
 #endif
+/* What the child needs to become the program: prepared by the parent before
+   the child exists, and only read by the child. */
+typedef struct {
+  const MdkSpawnSpec *spec;
+  int child[3], error_fd;
+  sigset_t mask;
+#ifdef MDK_PROCESS_TESTING
+  int gate, ready;
+#endif
+} ChildSetup;
+
+/* The child, from its first instruction to execve. It may be running in the
+   parent's address space (`borrowed_clone3`), so it makes system calls and
+   writes nothing but its own stack. It does not return. */
+static int child_main(void *arg) {
+  const ChildSetup *c = arg;
+  const MdkSpawnSpec *s = c->spec;
+  int failure[2] = {1, 0};
+#ifdef MDK_PROCESS_TESTING
+  if (c->gate >= 0) {
+    char byte = 1;
+    if (write(c->ready, &byte, 1) != 1 || read(c->gate, &byte, 1) != 1) _exit(126);
+  }
+#endif
+  for (int sig = 1; sig < NSIG; ++sig) {
+    if (sig == SIGKILL || sig == SIGSTOP) continue;
+    struct sigaction prior;
+    if (sigaction(sig, NULL, &prior)) { if (errno == EINVAL) continue; goto child_failure; }
+    if (prior.sa_handler != SIG_DFL && (sig == SIGPIPE || prior.sa_handler != SIG_IGN)) {
+      struct sigaction reset = {0}; reset.sa_handler = SIG_DFL; sigemptyset(&reset.sa_mask);
+      if (sigaction(sig, &reset, NULL)) goto child_failure;
+    }
+  }
+  if (sigprocmask(SIG_SETMASK, &c->mask, NULL)) goto child_failure;
+  for (int i = 0; i < 3; ++i) if (dup2(c->child[i], i) < 0) goto child_failure;
+  failure[0] = 10; if (s->group && setpgid(0, 0)) goto child_failure;
+  if (syscall(SYS_close_range, 3U, UINT_MAX, CLOSE_RANGE_CLOEXEC) < 0) goto child_failure;
+  failure[0] = 3; if (chdir(s->cwd) < 0) goto child_failure;
+  failure[0] = 4; execve(s->program, s->argv, s->env);
+child_failure:
+  failure[1] = errno;
+  while (write(c->error_fd, failure, sizeof(failure)) < 0 && errno == EINTR) {}
+  _exit(127);
+}
+
+#if defined(__x86_64__)
+/* clone3 for a child that starts on the stack `args` names. The kernel resumes
+   such a child with that stack empty, so there is no frame for C to return
+   into: the child calls `fn(arg)` here and exits with what it returns. The
+   parent gets the system call's result, a negated errno on failure. */
+long mdk_process_clone3_call(struct clone_args *args, size_t size, int (*fn)(void *), void *arg);
+__asm__(
+  ".text\n"
+  ".globl mdk_process_clone3_call\n"
+  ".hidden mdk_process_clone3_call\n"
+  ".type mdk_process_clone3_call,@function\n"
+  "mdk_process_clone3_call:\n"
+  "  movq %rdx, %r8\n"
+  "  movq %rcx, %r9\n"
+  "  movl $435, %eax\n"
+  "  syscall\n"
+  "  testq %rax, %rax\n"
+  "  jnz 1f\n"
+  "  xorl %ebp, %ebp\n"
+  "  movq %r9, %rdi\n"
+  "  callq *%r8\n"
+  "  movl %eax, %edi\n"
+  "  movl $60, %eax\n"
+  "  syscall\n"
+  "  hlt\n"
+  "1:\n"
+  "  ret\n"
+  ".size mdk_process_clone3_call, .-mdk_process_clone3_call\n");
+enum { CHILD_STACK_BYTES = 65536 };
+
+/* Creates the child in this process's address space, on a stack of its own,
+   and returns once it has called execve or exited (CLONE_VM | CLONE_VFORK).
+   A child with a copy of the address space costs the copy of the page tables
+   at clone3 and their release at execve, which grows with the parent's heap.
+   The calling thread does not run again until then, so this is for a caller
+   that waits for the outcome of the launch anyway: a submitted launch keeps
+   the copying child, whose descriptor the owner holds at once and can signal
+   while execve is still under way.
+   -2 when no stack could be mapped: the caller then makes the copying child. */
+static long borrowed_clone3(struct clone_args *args, ChildSetup *setup) {
+  void *stack = mmap(NULL, CHILD_STACK_BYTES, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+  if (stack == MAP_FAILED) return -2;
+  struct clone_args borrowed = *args;
+  borrowed.flags |= CLONE_VM | CLONE_VFORK;
+  borrowed.stack = (uintptr_t)stack; borrowed.stack_size = CHILD_STACK_BYTES;
+  long pid = mdk_process_clone3_call(&borrowed, sizeof(borrowed), child_main, setup);
+  int saved = pid < 0 ? (int)-pid : 0;
+  /* The child is past execve or gone, or was never made. */
+  munmap(stack, CHILD_STACK_BYTES);
+  if (pid < 0) { errno = saved; return -1; }
+  return pid;
+}
+#endif
+
 static void *construct_native(void *arg) {
   NativeLaunch *p = arg;
   const MdkSpawnSpec *s = &p->spec;
@@ -263,41 +367,27 @@ static void *construct_native(void *arg) {
 #ifdef MDK_PROCESS_TESTING
   if (p->stop) submission_hold(2);
 #endif
-  long pid = syscall(SYS_clone3, &args, sizeof(args));
-  if (pid) {
-    int saved = errno;
-    pthread_sigmask(SIG_SETMASK, &old_mask, NULL);
-    errno = saved;
-  }
-  if (pid < 0) { int e = errno; *error = (MdkProcessError){e == ENOSYS || e == EPERM ? 10 : 2, e, "clone3"}; goto cleanup; }
-  if (!pid) {
-    int failure[2] = {1, 0};
+  ChildSetup setup = {.spec = s, .child = {child[0], child[1], child[2]}, .error_fd = ep[1], .mask = old_mask};
+  /* A submitted launch can be stopped while its child is not yet past execve. */
+  int copied = p->stop != NULL;
 #ifdef MDK_PROCESS_TESTING
-    if (p->child_gate >= 0) {
-      char byte = 1;
-      if (write(p->child_ready, &byte, 1) != 1 || read(p->child_gate, &byte, 1) != 1) _exit(126);
-    }
+  /* A test that holds the child before its execve needs this thread running. */
+  setup.gate = p->child_gate; setup.ready = p->child_ready;
+  if (p->child_gate >= 0) copied = 1;
 #endif
-    for (int sig = 1; sig < NSIG; ++sig) {
-      if (sig == SIGKILL || sig == SIGSTOP) continue;
-      struct sigaction prior;
-      if (sigaction(sig, NULL, &prior)) { if (errno == EINVAL) continue; goto child_failure; }
-      if (prior.sa_handler != SIG_DFL && (sig == SIGPIPE || prior.sa_handler != SIG_IGN)) {
-        struct sigaction reset = {0}; reset.sa_handler = SIG_DFL; sigemptyset(&reset.sa_mask);
-        if (sigaction(sig, &reset, NULL)) goto child_failure;
-      }
-    }
-    if (sigprocmask(SIG_SETMASK, &old_mask, NULL)) goto child_failure;
-    for (int i = 0; i < 3; ++i) if (dup2(child[i], i) < 0) goto child_failure;
-    failure[0] = 10; if (s->group && setpgid(0, 0)) goto child_failure;
-    if (syscall(SYS_close_range, 3U, UINT_MAX, CLOSE_RANGE_CLOEXEC) < 0) goto child_failure;
-    failure[0] = 3; if (chdir(s->cwd) < 0) goto child_failure;
-    failure[0] = 4; execve(s->program, s->argv, s->env);
-  child_failure:
-    failure[1] = errno;
-    while (write(ep[1], failure, sizeof(failure)) < 0 && errno == EINTR) {}
-    _exit(127);
+  long pid = -2;
+#if defined(__x86_64__)
+  if (!copied) pid = borrowed_clone3(&args, &setup);
+#endif
+  if (pid == -2) {
+    (void)copied;
+    pid = syscall(SYS_clone3, &args, sizeof(args));
+    if (!pid) child_main(&setup);
   }
+  int saved = errno;
+  pthread_sigmask(SIG_SETMASK, &old_mask, NULL);
+  errno = saved;
+  if (pid < 0) { int e = errno; *error = (MdkProcessError){e == ENOSYS || e == EPERM ? 10 : 2, e, "clone3"}; goto cleanup; }
 #ifdef MDK_PROCESS_TESTING
   if (p->stop) submission_hold(3);
 #endif
@@ -320,6 +410,7 @@ cleanup:
 static MdkProcess *new_owner(void) {
   MdkProcess *p = mdk_alloc(sizeof(*p));
   memset(p, 0, sizeof(*p));
+  p->mark = &owner_mark;
   p->pidfd = p->error_fd = -1;
   for (int i = 0; i < 3; ++i) p->streams[i] = -1;
   return p;
@@ -686,6 +777,18 @@ int mdk_process_test_abort(long long word) {
 #endif
 #endif
 
+/* The typechecker lets only a producer below make a Process or a LaunchTicket.
+   The bytecode VM does not take that on trust: before a guest's word reaches
+   an entry below as one, it asks whether the word is the start of a collector
+   block large enough to be an owner and carrying the mark. A disposed owner
+   still is one; each entry answers for its state. */
+int mdk_process_owner(long long word) {
+  if (!word || (word & 7)) return 0;
+  void *block = (void *)word;
+  return GC_base(block) == block && GC_size(block) >= sizeof(MdkProcess) &&
+         ((const MdkProcess *)block)->mark == &owner_mark;
+}
+
 void mdk_process_submission_init(void) {
 #ifdef __linux__
 #ifdef MDK_PROCESS_TESTING
@@ -706,6 +809,8 @@ void mdk_process_submission_init(void) {
 }
 long long mdk_process_submit_group(long long program, long long argv, long long cwd, long long env,
                                   long long in, long long out, long long err, long long group) {
+  mdk_session_withheld("start a subprocess", MDK_SESSION_BUILD_INSTEAD);
+  mdk_stdout_sync();
 #ifndef __linux__
   (void)program; (void)argv; (void)cwd; (void)env; (void)in; (void)out; (void)err; (void)group;
   return error_result(10, 0, "native process submission unsupported");
@@ -746,6 +851,8 @@ long long mdk_process_submit(long long program, long long argv, long long cwd, l
 
 long long mdk_process_start_group(long long program, long long argv, long long cwd, long long env,
                                  long long in, long long out, long long err, long long group) {
+  mdk_session_withheld("start a subprocess", MDK_SESSION_BUILD_INSTEAD);
+  mdk_stdout_sync();
   MdkSpawnSpec spec = {0};
   if ((group != 1 && group != 3) || !fill_spec(&spec, program, argv, cwd, env, in, out, err)) {
     free_spec(&spec); return start_error((MdkProcessError){0, 0, "invalid spawn options"}, NULL);

@@ -10,7 +10,7 @@ import hash_map.{HashMap, new, setInPlace, has, getOr}
 import ir.sexp.{exprSexp, patSexp}
 import tools.lint_core.{DupClause(..), Finding(..), noFix}
 import tools.lint_shared.{
-  isCtorName, ruleNameDuplicateBody, sortUniqS, unwrapLoc
+  lineLoc, isCtorName, ruleNameDuplicateBody, sortUniqS, unwrapLoc
 }
 
 -- minimum body complexity (count of AST nodes) to be eligible.  Calibrated so the
@@ -367,7 +367,7 @@ dupFinding distinctFiles occ =
     message =
       "function '\{occName occ}' has a body structurally identical to a definition in \{joinWith ", " others} — consolidate into a shared module",
     severity = SevWarning,
-    loc = Some (Loc file line 1 line 1),
+    loc = Some (lineLoc file line),
     fix = noFix,
   }
 

@@ -1,0 +1,16 @@
+-- Stack-depth tests for the character-predicate functions of `stdlib/string.mdk`.
+--
+-- These walk a million-character string, which the interpreter cannot run: it
+-- has no tail-call optimisation and caps call depth at 25000. The module is
+-- therefore rostered native-only in `test/stdlib_suite_test.mdk`.
+
+import string as S
+import test.{expectAll, expectEqual, expectTrue}
+
+test "the loops run over a million characters" =
+  let big = S.repeat 1000000 "a"
+  expectAll [
+    expectTrue (S.all (== 'a') big),
+    expectEqual 1000000 (S.countWhere (== 'a') big),
+    expectEqual 1000000 (stringLength (S.takeWhile (== 'a') big)),
+  ]

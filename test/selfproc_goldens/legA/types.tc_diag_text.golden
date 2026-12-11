@@ -6,7 +6,8 @@ allDigitsFrom : Array Char -> Int -> Bool
 ambigReexportHelp : String -> String -> List String -> String
 ambigReexportMsg : String -> String -> List String -> String
 ambiguousAliasUseMsg : String -> Int -> List String -> String
-ambiguousFieldDeclsMsg : String -> List String -> List (String, RecordInfo) -> String
+ambiguousFieldDeclsMsg : String -> String -> List String -> List (String, RecordInfo) -> String
+ambiguousFieldExampleMsg : String -> List String -> String -> String
 ambiguousFieldMsg : String -> List String -> String
 ambiguousImplMsg : String -> String
 ambiguousOverlapMsg : String -> List Mono -> List KeyEntry -> String
@@ -48,7 +49,7 @@ cohUnrelatedMsg : String -> List Mono -> List Mono -> String -> String -> String
 collapsesEffvarsMsg : String -> Ty -> String
 collapsesTyvarsMsg : String -> Ty -> String
 constrainedApplicationText : Mono -> Mono -> List String -> String
-containerArgHint : String -> String
+containerArgHint : Option String -> String -> String
 containerArgMsg : Option String -> String -> String
 contraRowMsg : List Atom -> List Atom -> List Atom -> String
 countTypeArguments : Int -> String
@@ -90,6 +91,7 @@ firstMid : List String -> String
 givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 groundedSigVarMsg : String -> String -> Mono -> String
 headL : List String -> String
+helpText : String -> Option String
 i64RangeText : String
 idConflictHelp : (String, TyConOrigin, TyConOrigin) -> String
 ifaceParamAuthorityKindMsg : String -> String -> String
@@ -142,6 +144,7 @@ ordinaryInPatternSlotMsg : String -> String -> String
 originPhrase : TyConOrigin -> String
 orphanImplMsg : String -> String -> List String -> String
 overAppliedMsg : String -> Int -> Int -> String
+ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
 paramVarianceMismatchMsg : List Atom -> List Atom -> String
 partialExistentialUpdateMsg : String -> List String -> String
 patternDomainMsg : String -> String -> String
@@ -173,6 +176,7 @@ sigOverExpansiveMsg : String -> Ty -> String
 sigTooGeneralMsg : String -> Ty -> String
 sigVarGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> List Int -> IfaceRef -> List Mono -> String
 sigVarOwner : List (String, Ty, List (String, Mono)) -> Int -> List (String, (Int, String))
+signatureRowHelp : String -> List Atom -> List Atom -> String
 starSpelling : String -> Option String -> String
 stickyDiagsInPushOrder : List (String, TcDiag) -> List (String, TcDiag)
 superContextNoImplMsg : String -> Bool -> String -> String -> String -> String

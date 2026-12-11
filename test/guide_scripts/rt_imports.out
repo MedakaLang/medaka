@@ -1,5 +1,8 @@
 "main.mdk"
 "padded"
+guide.md
+True
+['a', 'b', 'c']
 ...ab
 ababab
 ["a", "b"]

@@ -189,7 +189,8 @@ slotFrame state key iface supers requirements slots slot callee info =
               slot.valueArity
               info.target
               slot.contextDicts
-              cells)
+              cells
+              info.arity)
             !state.staticMethods)
     let arity = 1 + slot.contextDicts + values
     let cellLoads =

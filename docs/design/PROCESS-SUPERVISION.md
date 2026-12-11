@@ -97,6 +97,17 @@ only prepared async-signal-safe syscall operations and execve/_exit: no GC,
 allocation, stdio, locks or foreign pthread_atfork callbacks. Parent boxing
 remains permitted. GC/catalog integration must be tested against the real owner.
 
+**Address space:** a waiting start (`start`, and `run` over it) blocks its caller
+until the launch has an outcome, so its child borrows the parent's address space
+on a stack of its own until execve (clone3 with CLONE_VM | CLONE_VFORK added, on
+x86-64). A child with a copy pays for the copy of the page tables at clone3 and
+their release at execve, a cost that grows with the parent's heap and was most of
+the time of starting a short command. A submitted launch keeps the copying child:
+its owner holds the pidfd as soon as the child exists and can stop a launch whose
+execve has not returned, which a parent suspended until execve could not. The
+borrowed child obeys the same rule as the copied one and writes only its own
+stack; signal dispositions, descriptors and the working directory are not shared.
+
 Missing or denied clone3, pidfd wait/signal or atomic descriptor facilities
 returns Unsupported, unwinding local resources. This is an explicit Linux
 capability boundary; macOS remains #4820. Validate non-creating facilities before

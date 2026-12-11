@@ -1,3 +1,4 @@
+import bytes as B
 import process.{
   PipeChoice(..),
   GroupChoice(..),
@@ -6,14 +7,32 @@ import process.{
   ProcessError(..),
   ProcessOperation(..),
   StartError(..),
+  LaunchProgress(..),
   ExitStatus(..),
+  RunEnd(..),
+  RunOptions(..),
+  RunResult(..),
   start,
   pollExit,
   closeStdin,
   dispose,
   signal,
+  streamFd,
+  run,
+  runBytes,
+  inheritOptions,
+  runOptions,
 }
-import test.{Expectation(..), expectTrue, fail, pass}
+import string.{contains, repeat, toInt, trim}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectEqualLines,
+  expectTrue,
+  fail,
+  pass,
+}
 
 options : SpawnOptions
 options = SpawnOptions {
@@ -77,6 +96,28 @@ test "native process retains an owner until stdin closes and exit is reaped" =
           _ => fail "child was not live"
         _ => fail "owner container lost"
 
+test "a failed start prints as its constructors" =
+  match start "/medaka-no-such-image" options
+    Err e =>
+      expectEqual
+        "StartRejected (SpawnFailed ExecImage 2 \"child setup\")"
+        (debug e)
+    Ok _ => fail "missing image started"
+
+-- A ticket and a process have no text, so `()` stands for each.
+test "process results print as their constructors" = expectAll [
+  expectEqual
+    "StartCleanupPending StillRunning <ticket>"
+    (debug (StartCleanupPending StillRunning ())),
+  expectEqual "LaunchStarted <process>" (debug (LaunchStarted ())),
+  expectEqual
+    "LaunchFailed (WaitFailed 10 \"waitid\")"
+    (debug (LaunchFailed (WaitFailed 10 "waitid") : LaunchProgress Unit)),
+  expectEqual "Some (Signalled 9 False)" (debug (Some (Signalled 9 False))),
+  expectEqual "Piped" (debug options.stdin),
+  expectTrue (Exited 0 == Exited 0 && Exited 0 /= Signalled 0 False),
+]
+
 reap : Process p -> Int -> <Exec p> Bool
 reap _ 0 = False
 reap p n = match pollExit p
@@ -99,3 +140,280 @@ test "signal on a disposed handle is ProcessClosed" =
         _ => fail "signal after dispose was not ProcessClosed"
       else
         fail "child did not exit"
+
+-- # run
+
+-- A shell script, with a `PATH` so that it can start `head`, `tr` and `sleep`.
+sh : String -> RunOptions
+sh script = { runOptions |
+  arguments = ["-c", script],
+  environment = [("PATH", "/usr/bin:/bin")],
+}
+
+ended : Int -> String -> String -> RunResult String
+ended code o e = RunResult { outcome = Ended (Exited code), out = o, err = e }
+
+-- Seconds taken by `go`, with its answer.
+timed : (Unit -> <Exec "/bin/sh", Clock> a) ->
+  <Exec "/bin/sh", Clock> (a, Float)
+timed go =
+  let t0 = monotonicSec ()
+  let answer = go ()
+  (answer, monotonicSec () - t0)
+
+test "run answers the status, output and error of a program" = expectAll [
+  expectEqual
+    (Ok (ended 0 "a b\n" ""))
+    (run "/bin/echo" { runOptions | arguments = ["a", "b"] }),
+  expectEqual
+    (Ok (ended 3 "out\n" "err\n"))
+    (run "/bin/sh" (sh "echo out; echo err >&2; exit 3")),
+  expectEqual
+    (Ok RunResult { outcome = Ended (Signalled 9 False), out = "", err = "" })
+    (run "/bin/sh" (sh "kill -9 $$")),
+]
+
+test "run gives the child the working directory and the environment" =
+  let opts = { sh "pwd; echo \"[$FOO]\"" |
+    workDir = "/usr",
+    environment = [("PATH", "/usr/bin:/bin"), ("FOO", "bar")],
+  }
+  expectAll [
+    expectEqual (Ok (ended 0 "/usr\n[bar]\n" "")) (run "/bin/sh" opts),
+    expectEqual
+      (Ok (ended 0 "" ""))
+      (run "/usr/bin/env" { runOptions | environment = [] }),
+    expectEqual
+      (Ok (ended 0 "FOO=1\n" ""))
+      (run "/usr/bin/env" { runOptions | environment = [("FOO", "1")] }),
+  ]
+
+test "run sends the input and then closes standard input" = expectAll [
+  expectEqual
+    (Ok (ended 0 "hello" ""))
+    (run "/bin/cat" { runOptions | input = Some "hello" }),
+  expectEqual
+    (Ok (ended 0 "" ""))
+    (run "/bin/cat" { runOptions | input = Some "" }),
+  expectEqual
+    (Ok (ended 0 "héllo→" ""))
+    (run "/bin/cat" { runOptions | input = Some "héllo→" }),
+]
+
+test "run without input gives the child no input to read" =
+  expectEqual (Ok (ended 0 "" "")) (run "/bin/cat" runOptions)
+
+test "run reads a megabyte from each stream while the child runs" =
+  let script =
+    "head -c 1048576 /dev/zero | tr '\\0' a; head -c 1048576 /dev/zero | tr '\\0' b >&2"
+  match run "/bin/sh" (sh script)
+    Ok r => expectAll [
+      expectEqual (Ended (Exited 0)) r.outcome,
+      expectEqualLines (repeat 1048576 "a") r.out,
+      expectEqualLines (repeat 1048576 "b") r.err,
+    ]
+    Err e => fail (debug e)
+
+test "run writes a megabyte of input while the child writes it back" =
+  let text = repeat 1048576 "x"
+  match run "/bin/cat" { runOptions | input = Some text }
+    Ok r => expectAll [
+      expectEqual (Ended (Exited 0)) r.outcome,
+      expectEqualLines text r.out,
+    ]
+    Err e => fail (debug e)
+
+test "run does not wait for input a child never reads" =
+  let text = repeat 1048576 "x"
+  expectAll [
+    expectEqual
+      (Ok (ended 0 "" ""))
+      (run "/bin/sh" { sh "exit 0" | input = Some text }),
+    expectEqual
+      (Ok (ended 0 "" ""))
+      (run "/bin/sh" { sh "head -c 1 > /dev/null" | input = Some text }),
+  ]
+
+test "run at the time limit ends the child and keeps what it wrote" =
+  let (answer, took) = timed
+    (_ => run "/bin/sh" { sh "echo before; echo oops >&2; sleep 30" |
+      timeoutMs = Some 200,
+    })
+  expectAll [
+    expectEqual
+      (Ok RunResult {
+        outcome = TimedOut (Signalled 15 False),
+        out = "before\n",
+        err = "oops\n",
+      })
+      answer,
+    expectTrue (took >= 0.2),
+    expectTrue (took < 5.0),
+  ]
+
+test "run lets a child that finishes inside the limit end by itself" =
+  expectEqual
+    (Ok (ended 0 "quick\n" ""))
+    (run "/bin/sh" { sh "echo quick" | timeoutMs = Some 5000 })
+
+test "a time limit of zero ends the child at the first look" =
+  match run "/bin/sh" { sh "sleep 30" | timeoutMs = Some 0 }
+    Ok r => expectEqual (TimedOut (Signalled 15 False)) r.outcome
+    Err e => fail (debug e)
+
+test "run ends a child that never reads while its input is pending" =
+  match run "/bin/sh" { sh "sleep 30" |
+    input = Some (repeat 1048576 "x"),
+    timeoutMs = Some 200,
+  }
+    Ok r => expectEqual (TimedOut (Signalled 15 False)) r.outcome
+    Err e => fail (debug e)
+
+-- Whether the process `pid` has gone: it has no entry, or it is a zombie
+-- that only awaits its parent.
+gone : Int -> Int -> <FileRead, Clock> Bool
+gone _ 0 = False
+gone pid tries = match readFile "/proc/\{pid}/stat"
+  Err _ => True
+  Ok stat =>
+    if contains ") Z " stat then
+      True
+    else
+      sleepMs 20
+      gone pid (tries - 1)
+
+-- Starts a background `sleep` that prints its process number, runs the
+-- script under a limit, and says whether the `sleep` was gone afterwards.
+survivor : String -> ExitStatus -> <Exec "/bin/sh", Clock, FileRead> Expectation
+survivor script status =
+  let (answer, took) =
+    timed (_ => run "/bin/sh" { sh script | timeoutMs = Some 200 })
+  match answer
+    Err e => fail (debug e)
+    Ok r => match toInt (trim r.out)
+      None => fail "no process number in \{debug r.out}"
+      Some pid => expectAll [
+        expectEqual (TimedOut status) r.outcome,
+        expectTrue (took < 5.0),
+        expectTrue (gone pid 100),
+      ]
+
+test "run at the time limit ends the whole process group" =
+  survivor "sleep 30 & echo $!; wait" (Signalled 15 False)
+
+test "run kills a group that ignores the request to stop" =
+  survivor "trap '' TERM; sleep 30 & echo $!; wait" (Signalled 9 False)
+
+test "run ends what a finished child left running in its group" =
+  let (answer, took) = timed (_ => run "/bin/sh" (sh "sleep 30 & echo hi"))
+  expectAll [
+    expectEqual (Ok (ended 0 "hi\n" "")) answer,
+    expectTrue (took < 5.0),
+  ]
+
+test "run answers a program that does not exist with an error" = expectAll [
+  expectTrue (match run "/medaka-no-such-image" runOptions
+    Err (SpawnFailed ExecImage _ _) => True
+    _ => False),
+  expectTrue (match run "relative/path" runOptions
+    Err (InvalidSpawn _) => True
+    _ => False),
+]
+
+test "run answers an unreadable working directory with an error" = expectTrue
+  (match run "/bin/sh" { sh "exit 0" | workDir = "/medaka-no-such-dir" }
+    Err (SpawnFailed Chdir _ _) => True
+    _ => False)
+
+test "run replaces bytes that are not UTF-8 and runBytes keeps them" =
+  let raw = B.fromArrayAssumeByteDomain [|255, 97|]
+  expectAll [
+    expectEqual (Ok (ended 0 "�a" "")) (run "/bin/sh" (sh "printf '\\377a'")),
+    expectEqual
+      (Ok RunResult { outcome = Ended (Exited 0), out = raw, err = empty })
+      (runBytes "/bin/sh" (sh "printf '\\377a'")),
+  ]
+
+shRuns : Int -> String -> Option Int -> <Exec "/bin/sh", Clock> Unit
+shRuns n0 script limit = go n0
+  where
+    go 0 = ()
+    go n =
+      bestEffort
+        "only the descriptors left behind are looked at"
+        (run "/bin/sh" { sh script | timeoutMs = limit })
+      go (n - 1)
+
+missingRuns : Int -> <Exec "/medaka-no-such-image", Clock> Unit
+missingRuns 0 = ()
+missingRuns n =
+  bestEffort
+    "only the descriptors left behind are looked at"
+    (run "/medaka-no-such-image" runOptions)
+  missingRuns (n - 1)
+
+-- The descriptor number of a new child's standard output pipe. The lowest
+-- free number is taken, so it grows when earlier runs left descriptors open.
+nextFd : Unit -> <Exec "/bin/sh"> Int
+nextFd () =
+  let opts = { options |
+    argv = ["-c", "exit 0"],
+    stdin = Null,
+    stdout = Piped,
+    stderr = Piped,
+    group = OwnGroup,
+  }
+  match start "/bin/sh" opts
+    Err _ => 0 - 1
+    Ok p =>
+      let fd = match streamFd p 1
+        Ok n => n
+        Err _ => 0 - 1
+      let _ = reap p 1000000
+      bestEffort "the child has exited" (dispose p)
+      fd
+
+test "run releases the child's descriptors on every path" =
+  let before = nextFd ()
+  shRuns 60 "echo done" None
+  shRuns 5 "sleep 30" (Some 20)
+  shRuns 20 "exit 0" None
+  missingRuns 20
+  expectAll [expectTrue (before > 2), expectEqual before (nextFd ())]
+
+-- # inheritOptions
+
+envValue : String -> List (String, String) -> Option String
+envValue _ [] = None
+envValue name ((n, v) :: rest) =
+  if n == name then Some v else envValue name rest
+
+test "inheritOptions starts the child in the directory the program is in" =
+  match currentDir ()
+    Err e => fail "currentDir failed: \{e}"
+    Ok dir => expectAll [
+      expectEqual dir (inheritOptions ()).workDir,
+      expectEqual
+        (Ok (ended 0 "\{dir}\n" ""))
+        (run "/bin/sh" { inheritOptions () | arguments = ["-c", "pwd -P"] }),
+    ]
+
+test "inheritOptions gives the child the program's variables and one more" =
+  let opts = { inheritOptions () |
+    arguments = ["-c", "printenv MDK_INHERIT_TEST"],
+    environment = ("MDK_INHERIT_TEST", "v=w") :: (inheritOptions ()).environment,
+  }
+  expectEqual (Ok (ended 0 "v=w\n" "")) (run "/bin/sh" opts)
+
+test "inheritOptions keeps the other fields of runOptions" = expectAll [
+  expectEqual runOptions.arguments (inheritOptions ()).arguments,
+  expectEqual runOptions.input (inheritOptions ()).input,
+  expectEqual runOptions.timeoutMs (inheritOptions ()).timeoutMs,
+  expectEqual (environment ()) (inheritOptions ()).environment,
+]
+
+test "environment lists PATH with the value getEnv gives" =
+  expectEqual (getEnv "PATH") (envValue "PATH" (environment ()))
+
+test "environment has no entry with an empty name" =
+  expectTrue (all (entry => fst entry /= "") (environment ()))

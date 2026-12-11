@@ -9,10 +9,14 @@ mdk_vm_word *mdk_vm_cell(mdk_vm_word, size_t minimum_words);
 int mdk_vm_string(mdk_vm_word);
 int mdk_vm_byteblock(mdk_vm_word, size_t *length);
 int mdk_vm_array(mdk_vm_word, size_t *length);
-int mdk_vm_field(mdk_vm_word, uint32_t index, mdk_vm_word *result);
+size_t mdk_vm_storage_words(mdk_vm_word);
 int mdk_vm_tuple(mdk_vm_word, uint32_t fields);
 int mdk_vm_cons(mdk_vm_word);
 int mdk_vm_list(mdk_vm_word);
+/* `result` is what appending a proper list onto `right` gave, after
+   `mdk_vm_list` accepted both operands: a long `right` makes `result` a list
+   the next check need not walk. */
+void mdk_vm_list_appended(mdk_vm_word result, mdk_vm_word right);
 int mdk_vm_string_list(mdk_vm_word);
 mdk_vm_word mdk_vm_make_cell(mdk_vm_word header, size_t count, const mdk_vm_word *fields);
 mdk_vm_word mdk_vm_list_builder_new(void);

@@ -60,7 +60,7 @@ static mdk_vm_word heap_closure(long long arity, void *code, void *vector, long 
 
 static int refused(mdk_vm_word word) {
   mdk_vm_callable_info info;
-  return !mdk_vm_callable(word, &info);
+  return !mdk_vm_callable(word, NULL, &info);
 }
 
 static int rejected(const void *bytes, size_t length, const mdk_vm_native_export *exports,

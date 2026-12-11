@@ -7,8 +7,13 @@ afterPublicFor : Int -> Token -> ParserE <> Decl
 aliasName : ParserE <> String
 aliasNameFor : Token -> ParserE <> String
 allNames : List EffParamTy -> List String -> Option (List String)
+annotConstraint : ParseContext -> Ty -> Int -> Token -> PR Ty
+annotConstraintEnd : Ty -> Int -> Token -> PR Ty
 annotOpt : Expr -> ParserE <> Expr
 annotTail : Expr -> ParserE <> Expr
+annotTy : ParserE <> Ty
+annotatedParamFail : PFail -> PFail
+annotatedParamMsg : String -> String
 anyField : List KvItem -> Bool
 anyKV : List KvItem -> Bool
 appArg : Expr -> ParserE <> Expr
@@ -23,6 +28,7 @@ armAltEnd : List Pat -> Token -> ParserE <> Pat
 armGuardFor : Token -> ParserE <> (List Guard)
 armGuardOpt : ParserE <> (List Guard)
 armPatAlts : List Pat -> Token -> ParserE <> Pat
+armsAfterFirst : Int -> ParserE <> (List Arm)
 armsCons : Int -> ParserE <> (List Arm)
 armsLoop : Int -> ParserE <> (List Arm)
 arrayAfterComma : Expr -> Token -> ParserE <> Expr
@@ -153,9 +159,9 @@ finishSingletonArray : Expr -> ParserE <> Expr
 finishSingletonList : Expr -> ParserE <> Expr
 firstLexError : Array Token -> Int -> Option (Int, ParseDiagnosticKind)
 flattenFieldPath : Expr -> Option (String, List String)
+followsNoAnnotation : Token -> Bool
 guardArmsCons : ParserE <> (List GuardArm)
 guardArmsLoop : ParserE <> (List GuardArm)
-guardArmsWhereFor : List GuardArm -> Token -> ParserE <> Expr
 guardArmsWhereOpt : List GuardArm -> ParserE <> Expr
 guardFor : Expr -> Token -> ParserE <> Guard
 headIsNumeric : Expr -> Bool
@@ -305,6 +311,7 @@ orAlts : Pat -> List Pat
 orExprOf : Expr -> List Expr -> Expr
 orLevel : Int
 orPatOf : List Pat -> Pat
+ownLineWhereFor : Expr -> Token -> ParserE <> Expr
 paramsForCtor : String -> Expr -> List Pat
 paramsForHead : Expr -> Expr -> List Pat
 parenFor : Token -> ParserE <> Expr
@@ -472,6 +479,7 @@ recordPatFieldRest : String -> Loc -> Token -> ParserE <> RecPatField
 recordPatFields : ParserE <> (List RecPatField, Bool)
 recordPatFieldsFor : Token -> ParserE <> (List RecPatField, Bool)
 recordPatFieldsRest : RecPatField -> Token -> ParserE <> (List RecPatField, Bool)
+recordUpdateBar : Token -> ParserE <> Unit
 recordUpdateText : String -> List String -> String
 reservedIdentKeyword : Token -> Option String
 reservedKeywordMsg : String -> ParseDiagnosticKind
@@ -479,11 +487,14 @@ reservedOrPatFail : Token -> ParserE <> Pat
 resultDecls : Array Token -> PR (List Decl) -> List Decl
 resultDeclsResult : ParseContext -> String -> (Unit -> SourceIndex) -> Array Token -> Array Int -> (Unit -> Array Int) -> Int -> PR (List Decl) -> Result ParseError (List Decl)
 rngPatRest : Lit -> ParserE <> Lit -> Token -> ParserE <> Pat
+rowVariablesEnd : Token -> ParserE <> Unit
 sameLineWhereIfaceMsg : ParseDiagnosticKind
 sameLineWhereImplMsg : ParseDiagnosticKind
 sectionOpStr : Token -> Option String
 sectionTail : String -> Token -> ParserE <> Expr
 setLitToPat : String -> Option (List String) -> Pat
+sigTy : ParserE <> Ty
+sigTyLayout : Token -> ParserE <> Bool
 skipNewlines : ParserE <> Unit
 skipNlFor : Token -> ParserE <> Unit
 skipNoise : ParserE <> Unit
@@ -500,7 +511,6 @@ stringLitFor : Token -> ParserE <> String
 stringLitP : ParserE <> String
 stripLoc : Expr -> Expr
 stripLoc1 : Expr -> Expr
-trailingArrowLeftoverMsg : Token -> String -> String
 tupleCtorTailFor : Int -> Int -> Token -> ParserE <> Ty
 tupleCtorTyName : Int -> String
 tupleCtorTyOfArity : Option Loc -> Int -> ParserE <> Ty
@@ -545,3 +555,4 @@ widePatMsg : String -> ParseDiagnosticKind
 withAllFor : Int -> String -> Token -> ParserE <> UseMember
 withAllOrNot : Int -> String -> ParserE <> UseMember
 withBindSite : Loc -> (String, List Pat, Expr) -> (String, List Pat, Expr, Loc)
+wrappedLineFollows : Token -> ParserE <> Unit

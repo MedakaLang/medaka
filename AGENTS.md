@@ -29,9 +29,9 @@ here? Add the rule and the command; put the story in the dossier.**
 `frontend/ types/ ir/ backend/ eval/ driver/ tools/`, plus `support/` (compiler-private
 mini-stdlib), `entries/` (per-stage probes), `seed/` (LLVM IR seed for cold bootstrap).
 
-Order (`compiler/driver/medaka_cli.mdk`): `lexer → parser → ast → desugar → resolve →
-typecheck (calls exhaust per EMatch) → eval`. All in `compiler/frontend/` except
-`types/` (entry `typecheck.mdk`, the rest `tc_*`) and `eval/eval.mdk`.
+`medaka run` follows lexer → parser → desugar → resolve → typecheck → Core IR →
+bytecode → VM. Select the tree evaluator with `medaka run --engine eval`.
+The driver is `compiler/tools/run_cmd.mdk` and the VM executes in `runtime/vm/`.
 
 - ⚠️ **[P-DESUGAR-FIRST]** `desugar.mdk` runs before resolve/typecheck. Sugar-shape checks must
   run on the raw AST (`checkGuardExhaustiveness`, `compiler/frontend/exhaust.mdk`).

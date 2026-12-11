@@ -450,14 +450,17 @@ Field access resolves by the **record type inferred for the receiver**: in
 When a field name is declared by **only one** record, access still resolves
 even if the receiver's type isn't yet known — the single owner drives
 inference (`getName p = p.name` infers `p : Person`). When a field name is
-**shared** by several records, the receiver's type must be determinable at the
-access site; otherwise the compiler reports an *ambiguous field access* error.
-The receiver type is known when it comes from construction (`(Person { … }).name`)
-or an annotation (`(p : Person).name`). A top-level function signature does
-**not** yet disambiguate (`getName : Person -> String; getName p = p.name`
-fails on a shared field), because signatures are unified against the body
-*after* it is inferred rather than pushed into the parameters — see the
-bidirectional-checking phase (Phase 73) in PLAN-ARCHIVE.md.
+**shared** by several records, the receiver's type decides, and it may come
+from anywhere in the same top-level declaration: construction
+(`(Person { … }).name`), an annotation (`(p : Person).name`), the declaration's
+signature (`getName : Person -> String; getName p = p.name`), or a later
+application (in `map (p => p.name) people` the read waits until `map` is
+applied to `people`). A record update, `{ p | name = n }`, is resolved the
+same way. A local function that reads or updates a shared field through a
+parameter of no known type is fixed to one record by its first use; it is not
+generalized over the records that declare the field. Where nothing in the
+declaration gives the receiver a type, the compiler reports an *ambiguous
+field* error.
 
 We deliberately stop there. We do **not** support *row polymorphism* — i.e.
 inferring `\r => r.x` as "any record with a field `x`" via row variables. That

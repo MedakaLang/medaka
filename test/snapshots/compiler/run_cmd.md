@@ -1,11 +1,17 @@
 # META
-source_lines=445
+source_lines=665
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{
-  RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
+  RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven,
+  runPolicyFlag
 }
 import tools.run_finish.{finishRun, RunOptions(..), checkedRunProgram}
+import tools.run_cache.{
+  CachedRun(..), runCacheDir, runCacheKey, framedFields, binaryIdentity,
+  readCachedRun, writeCachedRun
+}
+import tools.vm_run.{PreparedVm(..), runPreparedVm}
 import tools.vm_test_probe.{executeVmProbe, writeVmProbe}
 import tools.run_drive.{
   RunDrive(..), DriveFacts(..), runDriveFor, runLinkVerdict, servedFor, seedRun,
@@ -17,27 +23,34 @@ import driver.build_cmd.{defaultMedakaRoot, readPreludeSources}
 import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   PreludeInputs(..), reportStaleLine, interfacesDisabled, stdlibModuleParser,
-  loadsStdlibModule, packageSourceDigests
+  loadsStdlibModule, packageSourceDigests, preludeSourceHash, staleLinesReported
 }
 import support.util.{envOr, joinNl, endsWith, lookupAssoc}
+import support.ordmap.{omKeys}
+import frontend.resolve.{TrustClasses(..), TrustClass(..)}
 import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageExit}
 import support.timer.{
   perfEnabled, now, emitPhase, emitPhaseAO, allocSnap, emitTotal, perfArm,
   emitAbortTotal, perfSinkOn
 }
-import list.{last}
+import list.{last, take}
 import driver.profile_select.{carryVerbProfile}
 import types.target_profile.{runProfile, selectedProfile}
-import tools.target_check.{targetRefusal, ppTargetDiag, foldTargetDiags}
+import tools.target_check.{
+  RunTerms(..), runRefusal, ppTargetDiag, foldTargetDiags
+}
+import tools.run_policy.{readPolicy}
+import support.path.{hostText}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
-import frontend.ast.{Decl(..)}
+import frontend.ast.{Decl(..), SiblingPair(..)}
 import frontend.parser.{parseResult}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
-  targetEntryRoots, dropPathTriple, modIdToPath, projectTrust, stdlibOwnership
+  targetEntryRoots, dropPathTriple, modIdToPath, projectTrust, stdlibOwnership,
+  LoadedDecls, loadedSourceOf, loadedSourceDigest
 }
 import driver.front_gate.{cliStdlibExports, ppParseError}
 import driver.diagnostics.{
@@ -62,7 +75,7 @@ export
 runHelpText : String
 runHelpText = stringConcat [
   "medaka run — Type-check and run a program (interpreter)\n", "\n", "Usage:\n",
-  "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]\n",
+  "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] [--policy <file>] <file.mdk | -> [args...]\n",
   "\n",
   "  --json            emit the Diag JSON envelope on stderr instead of human\n",
   "                    text, for a runtime panic, a static (resolve/type) error\n",
@@ -74,7 +87,15 @@ runHelpText = stringConcat [
   "                    failure (bad import, malformed source) still prints human\n",
   "                    text on stderr and exits 1 with no envelope, so a\n",
   "                    consumer must handle both.\n",
-  "  --engine <name>   eval (default) or vm (experimental)\n",
+  "  --engine <name>   vm (default) or eval (tree-walking interpreter)\n",
+  "  --policy <file>   hold the run to the policy in <file>: a TOML file whose\n",
+  "                    [agent.capabilities] table has one key per effect label\n",
+  "                    the program may perform (`Stdout = true`, `Exec = [\"git\"]`).\n",
+  "                    A program whose `main` performs more is refused before\n",
+  "                    any of it runs, with the effect and the calls that reach\n",
+  "                    it. Under a policy that grants `Exec`, `runCommand` and\n",
+  "                    `runCommandBatch` start subprocesses; without one, `run`\n",
+  "                    refuses a program that reaches them.\n",
   "  --allow-internal  permit internal-only externs outside stdlib/\n",
   "  --target <name>   target profile `main` must also fit; every run is\n",
   "                    checked against eval/run (default: [target] profile in\n",
@@ -83,8 +104,11 @@ runHelpText = stringConcat [
   "                    There is no `build --release`; a native build is always\n",
   "                    optimized. Kept so a `--release` in a shared script does\n",
   "                    not make `medaka run` fail.\n", "\n",
-  "`run` is the interpreter: it starts at once but runs slowly. For speed, use\n",
-  "`medaka build`, the fast native path.\n", "\n",
+  "`run` checks the source and executes it on the bytecode VM by default.\n",
+  "Use `medaka build` to compile a native executable for repeated runs.\n",
+  "A VM run keeps the bytecode it prepared in the cache directory, so the next\n",
+  "run of an unchanged program does not check it again. MEDAKA_NO_RUN_CACHE=1\n",
+  "turns that off.\n", "\n",
   "Args after <file.mdk> are passed through to the program's own `args`.\n",
   "`medaka run -` reads the program from standard input (a heredoc), so the\n",
   "program's own `readAll`/`readLine` see end-of-file; a script that is also a\n",
@@ -96,9 +120,10 @@ runArgSpec : ArgSpec
 runArgSpec = spec "run" [
   switch ["--json"] "emit the structured-diagnostics envelope on stderr",
   switch ["--allow-internal"] "permit internal-only externs outside stdlib/",
-  switch ["--release"] "accepted and ignored (eval is never optimized)",
+  switch ["--release"] "accepted and ignored by both interpreters",
   value ["--target"] "NAME" "target profile `main` must also fit",
-  value ["--engine"] "eval|vm" "interpreter engine (default: eval)",
+  value ["--engine"] "eval|vm" "interpreter engine (default: vm)",
+  value ["--policy"] "FILE" "policy the program's effects must fit",
 ]
 
 data PerfMarks = PerfMarks {
@@ -120,20 +145,22 @@ runEvalPerf perfOn target marks _ =
     (opSnap () - marks.marksOps)
   emitTotal perfOn (perfTEval - marks.marksStart)
 
-runTargetGate : Bool ->
+runTargetGate : RunTerms ->
+  Bool ->
   ((String, String, List Diag) -> (String, String, List Diag)) ->
   String ->
   List (String, String) ->
   List (String, List Decl) ->
   EntryAnalysis ->
   <IO> Unit
-runTargetGate jsonMode rel target pathMap mods analysis =
+runTargetGate terms jsonMode rel target pathMap mods analysis =
   let startable = match last mods
     Some (_, edecls) => isNone (mainEntryError edecls)
     None => False
   let refusal =
     if startable then
-      targetRefusal
+      runRefusal
+        terms
         (runProfile !selectedProfile)
         target
         pathMap
@@ -229,8 +256,138 @@ export
 runRunCmd : Bool -> List String -> <IO> Unit
 runRunCmd = runInvocation UserRun
 
+-- The text of the policy file at [path]; a run given one it cannot read
+-- stops here.
+readPolicyFile : String -> <IO> String
+readPolicyFile path = match readFile path
+  Ok text => text
+  Err reason =>
+    dieMsg "error: cannot read the policy \{path}: \{hostText reason}"
+    ""
+
+-- What the object a run prepares, and the warnings it prints first, are a
+-- function of beside the running binary and its environment: the flags given,
+-- the text of the policy the run is held to,
+-- the entry and the roots its imports are searched under, the prelude texts,
+-- each loaded module's source, and what the loader judged of the modules'
+-- trust, stdlib ownership and test siblings.
+data RunSlotFacts = RunSlotFacts {
+  slotFlags : List String,
+  slotPolicy : Option String,
+  slotTarget : String,
+  slotStdlib : String,
+  slotRoots : List String,
+  slotSourcesMatch : Bool,
+  slotPrelude : PreludeInputs,
+  slotModules : List LoadedDecls,
+  slotTrusted : List String,
+  slotClasses : TrustClasses,
+  slotFlatStdlib : Bool,
+  slotOwnedStdlib : List String,
+  slotSiblings : List SiblingPair,
+}
+
+-- Where this run's object is kept (`tools/run_cache`): the cache directory and
+-- the run's key. None when there is no cache directory, when a module's source
+-- is not the loader's to digest, and when the run does something an entry does
+-- not replay: it counts stages, writes a link report, checks against a selected
+-- target profile or has reported a stale file.
+runSlot : RunSlotFacts -> <IO> Option (String, String)
+runSlot facts = do
+  dir <- runCacheDir ()
+  binary <- binaryIdentity ()
+  modules <- traverse moduleField facts.slotModules
+  let replayable =
+    envOr "MEDAKA_STAGE_COUNTS" "" == ""
+      && envOr "MEDAKA_VM_LINK_REPORT" "" == ""
+      && isNone !selectedProfile
+      && !staleLinesReported == 0
+  if replayable then
+    Some (
+      dir,
+      runCacheKey [
+        binary,
+        framedFields facts.slotFlags,
+        framedFields (match facts.slotPolicy
+          Some text => [text]
+          None => []),
+        facts.slotTarget,
+        facts.slotStdlib,
+        framedFields facts.slotRoots,
+        envOr "MEDAKA_VM_LINK" "",
+        boolField (interfacesDisabled ()),
+        boolField facts.slotSourcesMatch,
+        preludeSourceHash facts.slotPrelude.pnRuntimeSrc,
+        preludeSourceHash facts.slotPrelude.pnCoreSrc,
+        framedFields modules,
+        framedFields facts.slotTrusted,
+        classesField facts.slotClasses,
+        boolField facts.slotFlatStdlib,
+        framedFields facts.slotOwnedStdlib,
+        framedFields
+          (flatMap
+            (pair => [pair.spSibling, pair.spSubject])
+            facts.slotSiblings),
+      ],
+    )
+  else
+    None
+
+moduleField : LoadedDecls -> Option String
+moduleField (mid, path, _) =
+  map
+    (src => framedFields [mid, path, loadedSourceDigest path src])
+    (loadedSourceOf path)
+
+boolField : Bool -> String
+boolField flag = if flag then "1" else "0"
+
+classesField : TrustClasses -> String
+classesField (TrustClasses entry dependencies) =
+  let entryClass = match entry
+    TrustOwnProject => "own"
+    TrustDependency => "dependency"
+    TrustNoProject => "none"
+  framedFields (entryClass :: omKeys dependencies)
+
+-- The entry kept in [slot].
+keptRun : Option (String, String) -> <IO> Option CachedRun
+keptRun slot = do
+  (dir, key) <- slot
+  readCachedRun dir key
+
+-- A kept run given [arguments]: the warnings the run that prepared the object
+-- printed, then the program. The warnings come first because loading the
+-- object evaluates the program's top-level values, which can end the run.
+runKept : List String -> CachedRun -> <IO> Unit
+runKept arguments kept =
+  if kept.warnings /= "" then ePutStr kept.warnings
+  let prepared = PreparedVm { entry = kept.entry, bytes = kept.object }
+  match runPreparedVm arguments prepared
+    Ok () => ()
+    Err reason => runAbort ("VM: " ++ reason)
+
+-- Keeps the object this run prepared in [slot], with the warnings it printed.
+keepRun : Option (String, String) -> String -> PreparedVm -> <IO> Unit
+keepRun None _ _ = ()
+keepRun (Some (dir, key)) warnings prepared =
+  if !staleLinesReported == 0 then
+    writeCachedRun dir key CachedRun {
+      entry = prepared.entry,
+      warnings = warnings,
+      object = prepared.bytes,
+    }
+
 runInvocation : RunInvocation -> Bool -> List String -> <IO> Unit
 runInvocation invocation sourcesMatch argv =
+  let run = prepareInvocation invocation sourcesMatch argv
+  run ()
+
+prepareInvocation : RunInvocation ->
+  Bool ->
+  List String ->
+  <IO> (Unit -> <IO> Unit)
+prepareInvocation invocation sourcesMatch argv =
   let perfOn = perfEnabled ()
   setOpCounting perfOn
   let perfT0 = now ()
@@ -241,18 +398,20 @@ runInvocation invocation sourcesMatch argv =
       runAbort reason
       EvalEngine
   perfSinkOn := jsonMode && perfOn
+  let rejected message _ = runAbort message
+  let rejectedJson triples _ = runAbortJson triples
   match runArgvFilter argv
     [] =>
-      runAbort
-        "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] [--engine eval|vm] <file.mdk | -> [args...]"
+      rejected
+        "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] [--engine eval|vm] [--policy <file>] <file.mdk | -> [args...]"
     target :: _ if target /= "-"
       && stringLength target > 0
       && stringSlice 0 1 target == "-" =>
-      runAbort (unknownFlagMessage runArgSpec target)
+      rejected (unknownFlagMessage runArgSpec target)
     target :: _ if (isSome (stringIndexOf "/" target) || endsWith ".mdk" target)
-      && not (fileExists target) => runAbort ("error: no such file: " ++ target)
+      && not (fileExists target) => rejected ("error: no such file: " ++ target)
     target :: _ if target == stdinEntry =>
-      runAbort
+      rejected
         "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input"
     rawTarget :: progArgs =>
       let isStdin = rawTarget == "-"
@@ -267,6 +426,23 @@ runInvocation invocation sourcesMatch argv =
         ProbeBuild { extraRoots } => extraRoots
       let roots = targetEntryRoots stdlibDir target ++ extra ++ [stdlibDir]
       let allowInternal = runFlagGiven "--allow-internal" argv
+      let policyText =
+        map
+          (path => (path, readPolicyFile path))
+          (orExit (mapErr (reason => "error: \{reason}") (runPolicyFlag argv)))
+      let terms = RunTerms {
+        policy =
+          map
+            ((path, text) =>
+              orExit
+                (mapErr
+                  (reason => "error: the policy \{reason}")
+                  (readPolicy path text)))
+            policyText,
+        vm = match engine
+          VmEngine => True
+          EvalEngine => False,
+      }
       progArgsRef := progArgs
       let prelude = orExit (readPreludeSources stdlibDir)
       let rsrc = prelude.pnRuntimeSrc
@@ -292,185 +468,236 @@ runInvocation invocation sourcesMatch argv =
       let mods = map dropPathTriple modsWithPath
       let pathMap = map modIdToPath modsWithPath
       modulePathMap := pathMap
-      let rtD = desugaredPrelude rsrc
-      let coreD = desugaredPrelude csrc
-      let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods
-      takeShippedPrelude (deferredInto jsonMode) prelude
+      -- A run that reports, measures or builds a probe prepares its program
+      -- itself, and a program read from standard input has no file to key.
+      let cacheable = match (invocation, engine)
+        (UserRun, VmEngine) => not (jsonMode || perfOn || isStdin)
+        _ => False
       let (trusted, classes) = projectTrust target roots stdlibDir mods
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership target roots stdlibDir mods
-      let inputs = preludeDriveInputs
-        !selectedProfile
-        rsrc
-        csrc
-        flatStdlib
-        ownedStdlib
-        (match invocation
-          UserRun => siblingPairsOf roots modsWithPath
-          ProbeBuild { sourceTarget } =>
-            siblingPairsAt sourceTarget roots modsWithPath)
-      let link = runLinkVerdict engine stdlibDir (_ =>
-        if sourcesMatch && not (interfacesDisabled ()) then
-          packageSourceDigests prelude modsWithPath
-        else
-          None)
-      let drive = runDriveFor DriveFacts {
-        dfEngine = engine,
-        dfLink = link,
-        dfJson = jsonMode,
-        dfInterfaces = not (interfacesDisabled ()),
-        dfStdlibImport = loadsStdlibModule stdlibDir ownedStdlib modsWithPath,
-      }
-      let seeded = seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
-      let perfTLoad = now ()
-      emitPhase perfOn "load" (perfTLoad - perfT0) target
-      let program = match modsWithPath
-        [m] => frontNamedFile m
-        _ => FrontGraph modsWithPath modsD
-      let executionDriver =
-        EntryKey { moduleId = "async", binding = "runAsyncMain" }
-      let frontOf drove =
-        frontEnd
-          (cliStdlibExports stdlibDir)
-          (d => elaborateRun runAbort drove seeded.slIds d executionDriver)
-          FrontInput {
-            fiInputs = inputs,
-            fiAllowInternal = allowInternal,
-            fiTrusted = trusted,
-            fiClasses = classes,
-            fiRuntimeSrc = rsrc,
-            fiCoreSrc = csrc,
-            fiPolicy =
-              if drove == ServeStdlib then
-                PlainRunLibraries seeded
-              else
-                NeverDriveRejected,
-            fiProgram = program,
+      let siblings = match invocation
+        UserRun => siblingPairsOf roots modsWithPath
+        ProbeBuild { sourceTarget } =>
+          siblingPairsAt sourceTarget roots modsWithPath
+      let slot =
+        if cacheable then
+          runSlot RunSlotFacts {
+            slotFlags = take (length argv - length progArgs - 1) argv,
+            slotPolicy = map snd policyText,
+            slotTarget = target,
+            slotStdlib = stdlibDir,
+            slotRoots = roots,
+            slotSourcesMatch = sourcesMatch,
+            slotPrelude = prelude,
+            slotModules = modsWithPath,
+            slotTrusted = trusted,
+            slotClasses = classes,
+            slotFlatStdlib = flatStdlib,
+            slotOwnedStdlib = ownedStdlib,
+            slotSiblings = siblings,
           }
-      let front = frontOf drive
-      let report = front.foReport
-      let programFrom = checkedRunProgram
-        pathMap
-        rtD
-        inputs.diSibling
-        executionDriver
-        (coreD, modsD)
-      let options = RunOptions {
-        engine = engine,
-        saveProbe = match invocation
-          UserRun => None
-          ProbeBuild { output } => Some (writeVmProbe output),
-        stdlibRoot = stdlibDir,
-        arguments = !progArgsRef,
-        target = target,
-        jsonMode = jsonMode,
-        link = link,
-        served = servedFor drive (optionOr
-          []
-          (map (a => a.eaStdlibDecls) front.foDriven)) (_ =>
-          programFrom (frontOf CheckAll)),
-      }
-      let execute warnings =
-        let perfTCheck = now ()
-        let allocCheck = allocSnap ()
-        let opCheck = opSnap ()
-        emitPhase perfOn "check" (perfTCheck - perfTLoad) target
-        match programFrom front
-          Err msg => runAbort msg
-          Ok executed =>
-            finishRun
-              options
-              executed
-              (last mods)
-              warnings
-              runAbort
-              runAbortJson
-              (runEvalPerf
-                perfOn
-                target
-                (PerfMarks perfT0 perfTCheck allocCheck opCheck))
-      -- A single file reports every warning. An import graph keeps the
-      -- project warning policy and reports paths relative to the root.
-      match mods
-        [_] =>
-          let tsrc = if isStdin then stdinText else readFileSafe target
-          let diags = flatMap snd front.foDiags
-          match (filter diagIsError diags, front.foDriven)
-            ([], Some analysis) =>
-              let residual = analysis.eaElab.erResidual
-              match isNone report.trChecked
-                True => match jsonMode
-                  True =>
-                    runAbortJson (residualJsonTriples target pathMap residual)
-                  False => runAbort (residualOrGeneric pathMap target residual)
-                False =>
-                  runTargetGate jsonMode (t => t) target pathMap mods analysis
-                  execute (allWarnTriples tsrc target diags)
-            (errs, _) => match jsonMode
-              True => runAbortJson [(target, tsrc, diags)]
-              False =>
-                runAbort
-                  (joinNl (map (ppDiagCliLines (srcLinesArr tsrc) target) errs))
-        _ => match front.foDriven
-          None => match jsonMode
-            True =>
-              runAbortJson
-                (map
-                  (relDiagTriple root)
-                  (resolveErrorJsonTriples front.foDiags))
-            False => runAbort (ppDiagBuckets front.foDiags)
-          Some analysis =>
-            let residual = analysis.eaElab.erResidual
-            match locatedProjectDiags front.foDiags
-              (Some errText, _, _) => match jsonMode
-                True =>
-                  let jsonTriples =
-                    map
-                      (relDiagTriple root)
-                      (nonEmptyTriples (map readDiagSrc front.foDiags))
-                  runAbortJson jsonTriples
-                False => runAbort errText
-              (None, projWarns, _) => match isNone report.trChecked
-                True => match jsonMode
-                  True =>
-                    runAbortJson
-                      (map
-                        (relDiagTriple root)
-                        (residualJsonTriples target pathMap residual))
-                  False => runAbort (residualOrGeneric pathMap target residual)
-                False =>
-                  runTargetGate
-                    jsonMode
-                    (relDiagTriple root)
+        else
+          None
+      match keptRun slot
+        Some kept => _ => runKept progArgs kept
+        None =>
+          let rtD = desugaredPrelude rsrc
+          let coreD = desugaredPrelude csrc
+          let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods
+          takeShippedPrelude (deferredInto jsonMode) prelude
+          let inputs =
+            preludeDriveInputs
+              !selectedProfile
+              rsrc
+              csrc
+              flatStdlib
+              ownedStdlib
+              siblings
+          let link = runLinkVerdict engine stdlibDir (_ =>
+            if sourcesMatch && not (interfacesDisabled ()) then
+              packageSourceDigests prelude modsWithPath
+            else
+              None)
+          let drive = runDriveFor DriveFacts {
+            dfEngine = engine,
+            dfLink = link,
+            dfJson = jsonMode,
+            dfInterfaces = not (interfacesDisabled ()),
+            dfStdlibImport =
+              loadsStdlibModule stdlibDir ownedStdlib modsWithPath,
+          }
+          let seeded =
+            seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
+          let perfTLoad = now ()
+          emitPhase perfOn "load" (perfTLoad - perfT0) target
+          let program = match modsWithPath
+            [m] => frontNamedFile m
+            _ => FrontGraph modsWithPath modsD
+          let executionDriver =
+            EntryKey { moduleId = "async", binding = "runAsyncMain" }
+          let frontOf drove =
+            frontEnd
+              (cliStdlibExports stdlibDir)
+              (d => elaborateRun runAbort drove seeded.slIds d executionDriver)
+              FrontInput {
+                fiInputs = inputs,
+                fiAllowInternal = allowInternal,
+                fiTrusted = trusted,
+                fiClasses = classes,
+                fiRuntimeSrc = rsrc,
+                fiCoreSrc = csrc,
+                fiPolicy =
+                  if drove == ServeStdlib then
+                    PlainRunLibraries seeded
+                  else
+                    NeverDriveRejected,
+                fiProgram = program,
+              }
+          let front = frontOf drive
+          let report = front.foReport
+          let programFrom = checkedRunProgram
+            pathMap
+            rtD
+            inputs.diSibling
+            executionDriver
+            (coreD, modsD)
+          let options = RunOptions {
+            engine = engine,
+            saveProbe = match invocation
+              UserRun => None
+              ProbeBuild { output } => Some (writeVmProbe output),
+            keep = keepRun slot,
+            stdlibRoot = stdlibDir,
+            arguments = !progArgsRef,
+            target = target,
+            jsonMode = jsonMode,
+            link = link,
+            served = servedFor drive (optionOr
+              []
+              (map (a => a.eaStdlibDecls) front.foDriven)) (_ =>
+              programFrom (frontOf CheckAll)),
+          }
+          let execute warnings =
+            let perfTCheck = now ()
+            let allocCheck = allocSnap ()
+            let opCheck = opSnap ()
+            emitPhase perfOn "check" (perfTCheck - perfTLoad) target
+            match programFrom front
+              Err msg => rejected msg
+              Ok executed =>
+                finishRun
+                  options
+                  executed
+                  (last mods)
+                  warnings
+                  runAbort
+                  runAbortJson
+                  (runEvalPerf
+                    perfOn
                     target
-                    pathMap
-                    mods
-                    analysis
-                  execute projWarns
+                    (PerfMarks perfT0 perfTCheck allocCheck opCheck))
+          -- A single file reports every warning. An import graph keeps the
+          -- project warning policy and reports paths relative to the root.
+          match mods
+            [_] =>
+              let tsrc = if isStdin then stdinText else readFileSafe target
+              let diags = flatMap snd front.foDiags
+              match (filter diagIsError diags, front.foDriven)
+                ([], Some analysis) =>
+                  let residual = analysis.eaElab.erResidual
+                  match isNone report.trChecked
+                    True => match jsonMode
+                      True =>
+                        rejectedJson
+                          (residualJsonTriples target pathMap residual)
+                      False =>
+                        rejected (residualOrGeneric pathMap target residual)
+                    False =>
+                      runTargetGate
+                        terms
+                        jsonMode
+                        (t => t)
+                        target
+                        pathMap
+                        mods
+                        analysis
+                      execute (allWarnTriples tsrc target diags)
+                (errs, _) => match jsonMode
+                  True => rejectedJson [(target, tsrc, diags)]
+                  False =>
+                    rejected
+                      (joinNl
+                        (map (ppDiagCliLines (srcLinesArr tsrc) target) errs))
+            _ => match front.foDriven
+              None => match jsonMode
+                True =>
+                  rejectedJson
+                    (map
+                      (relDiagTriple root)
+                      (resolveErrorJsonTriples front.foDiags))
+                False => rejected (ppDiagBuckets front.foDiags)
+              Some analysis =>
+                let residual = analysis.eaElab.erResidual
+                match locatedProjectDiags front.foDiags
+                  (Some errText, _, _) => match jsonMode
+                    True =>
+                      let jsonTriples =
+                        map
+                          (relDiagTriple root)
+                          (nonEmptyTriples (map readDiagSrc front.foDiags))
+                      rejectedJson jsonTriples
+                    False => rejected errText
+                  (None, projWarns, _) => match isNone report.trChecked
+                    True => match jsonMode
+                      True =>
+                        rejectedJson
+                          (map
+                            (relDiagTriple root)
+                            (residualJsonTriples target pathMap residual))
+                      False =>
+                        rejected (residualOrGeneric pathMap target residual)
+                    False =>
+                      runTargetGate
+                        terms
+                        jsonMode
+                        (relDiagTriple root)
+                        target
+                        pathMap
+                        mods
+                        analysis
+                      execute projWarns
 # DESUGAR
-(DUse false (UseGroup ("tools" "run_args") ((mem "RunEngine" true) (mem "runEngine" false) (mem "runArgvFilter" false) (mem "runTargetFlag" false) (mem "runFlagGiven" false))))
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("tools" "run_args") ((mem "RunEngine" true) (mem "runEngine" false) (mem "runArgvFilter" false) (mem "runTargetFlag" false) (mem "runFlagGiven" false) (mem "runPolicyFlag" false))))
 (DUse false (UseGroup ("tools" "run_finish") ((mem "finishRun" false) (mem "RunOptions" true) (mem "checkedRunProgram" false))))
+(DUse false (UseGroup ("tools" "run_cache") ((mem "CachedRun" true) (mem "runCacheDir" false) (mem "runCacheKey" false) (mem "framedFields" false) (mem "binaryIdentity" false) (mem "readCachedRun" false) (mem "writeCachedRun" false))))
+(DUse false (UseGroup ("tools" "vm_run") ((mem "PreparedVm" true) (mem "runPreparedVm" false))))
 (DUse false (UseGroup ("tools" "vm_test_probe") ((mem "executeVmProbe" false) (mem "writeVmProbe" false))))
 (DUse false (UseGroup ("tools" "run_drive") ((mem "RunDrive" true) (mem "DriveFacts" true) (mem "runDriveFor" false) (mem "runLinkVerdict" false) (mem "servedFor" false) (mem "seedRun" false) (mem "elaborateRun" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "defaultMedakaRoot" false) (mem "readPreludeSources" false))))
 (DUse false (UseGroup ("types" "serve_policy") ((mem "ServedLibraries" true))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "reportStaleLine" false) (mem "interfacesDisabled" false) (mem "stdlibModuleParser" false) (mem "loadsStdlibModule" false) (mem "packageSourceDigests" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "reportStaleLine" false) (mem "interfacesDisabled" false) (mem "stdlibModuleParser" false) (mem "loadsStdlibModule" false) (mem "packageSourceDigests" false) (mem "preludeSourceHash" false) (mem "staleLinesReported" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "endsWith" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omKeys" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "TrustClasses" true) (mem "TrustClass" true))))
 (DUse false (UseGroup ("support" "opcount") ((mem "setOpCounting" false) (mem "opSnap" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false) (mem "emitPhaseAO" false) (mem "allocSnap" false) (mem "emitTotal" false) (mem "perfArm" false) (mem "emitAbortTotal" false) (mem "perfSinkOn" false))))
-(DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryVerbProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "runProfile" false) (mem "selectedProfile" false))))
-(DUse false (UseGroup ("tools" "target_check") ((mem "targetRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
+(DUse false (UseGroup ("tools" "target_check") ((mem "RunTerms" true) (mem "runRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
+(DUse false (UseGroup ("tools" "run_policy") ((mem "readPolicy" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "unknownFlagMessage" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "SiblingPair" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesUsing" false) (mem "stdinEntry" false) (mem "readStdinProgram" false) (mem "stdinReadOverride" false) (mem "targetEntryRoots" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "projectTrust" false) (mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesUsing" false) (mem "stdinEntry" false) (mem "readStdinProgram" false) (mem "stdinReadOverride" false) (mem "targetEntryRoots" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "projectTrust" false) (mem "stdlibOwnership" false) (mem "LoadedDecls" false) (mem "loadedSourceOf" false) (mem "loadedSourceDigest" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "cliStdlibExports" false) (mem "ppParseError" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "loadErrorText" false) (mem "preludeDriveInputs" false) (mem "frontEnd" false) (mem "FrontProgram" true) (mem "frontNamedFile" false) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "FrontOutput" true) (mem "ppDiagCliLines" false) (mem "ppDiagBuckets" false) (mem "diagOfTypeError" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "Severity" true) (mem "flushRunEnvelope" false) (mem "readDiagSrc" false) (mem "mkDiag" false) (mem "emitOverrideNotes" false) (mem "siblingPairsOf" false) (mem "siblingPairsAt" false) (mem "readFileSafe" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "residualOrGeneric" false) (mem "mainEntryError" false) (mem "relDiagTriple" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" true))))
@@ -480,14 +707,14 @@ runInvocation invocation sourcesMatch argv =
 (DUse false (UseGroup ("tools" "check_policy") ((mem "EntryAnalysis" true))))
 (DUse false (UseGroup ("driver" "cli_diagnostics") ((mem "deferredInto" false) (mem "takeShippedPrelude" false) (mem "reportShippedHeaders" false) (mem "dieMsg" false) (mem "runAbort" false) (mem "orExit" false) (mem "locatedProjectDiags" false))))
 (DTypeSig true "runHelpText" (TyCon "String"))
-(DFunDef false "runHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka run — Type-check and run a program (interpreter)\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]\n")) (ELit (LString "\n")) (ELit (LString "  --json            emit the Diag JSON envelope on stderr instead of human\n")) (ELit (LString "                    text, for a runtime panic, a static (resolve/type) error\n")) (ELit (LString "                    in the program, or a warning in a SINGLE-FILE program. A\n")) (ELit (LString "                    clean run emits no envelope at all; a multi-module\n")) (ELit (LString "                    program's warnings are not reported by `run` (issue\n")) (ELit (LString "                    #2818) — use `medaka check --json` for those. KNOWN GAP:\n")) (ELit (LString "                    a usage error (bad flag, missing file) or a load/parse\n")) (ELit (LString "                    failure (bad import, malformed source) still prints human\n")) (ELit (LString "                    text on stderr and exits 1 with no envelope, so a\n")) (ELit (LString "                    consumer must handle both.\n")) (ELit (LString "  --engine <name>   eval (default) or vm (experimental)\n")) (ELit (LString "  --allow-internal  permit internal-only externs outside stdlib/\n")) (ELit (LString "  --target <name>   target profile `main` must also fit; every run is\n")) (ELit (LString "                    checked against eval/run (default: [target] profile in\n")) (ELit (LString "                    medaka.toml)\n")) (ELit (LString "  --release         accepted, ignored — the interpreter has no release mode.\n")) (ELit (LString "                    There is no `build --release`; a native build is always\n")) (ELit (LString "                    optimized. Kept so a `--release` in a shared script does\n")) (ELit (LString "                    not make `medaka run` fail.\n")) (ELit (LString "\n")) (ELit (LString "`run` is the interpreter: it starts at once but runs slowly. For speed, use\n")) (ELit (LString "`medaka build`, the fast native path.\n")) (ELit (LString "\n")) (ELit (LString "Args after <file.mdk> are passed through to the program's own `args`.\n")) (ELit (LString "`medaka run -` reads the program from standard input (a heredoc), so the\n")) (ELit (LString "program's own `readAll`/`readLine` see end-of-file; a script that is also a\n")) (ELit (LString "filter must be run from a file. Imports resolve against the current directory.\n")) (ELit (LString "Inline-eval (`-e <expr>`) is NOT supported; use `medaka run -` and a heredoc.\n")))))
+(DFunDef false "runHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka run — Type-check and run a program (interpreter)\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] [--policy <file>] <file.mdk | -> [args...]\n")) (ELit (LString "\n")) (ELit (LString "  --json            emit the Diag JSON envelope on stderr instead of human\n")) (ELit (LString "                    text, for a runtime panic, a static (resolve/type) error\n")) (ELit (LString "                    in the program, or a warning in a SINGLE-FILE program. A\n")) (ELit (LString "                    clean run emits no envelope at all; a multi-module\n")) (ELit (LString "                    program's warnings are not reported by `run` (issue\n")) (ELit (LString "                    #2818) — use `medaka check --json` for those. KNOWN GAP:\n")) (ELit (LString "                    a usage error (bad flag, missing file) or a load/parse\n")) (ELit (LString "                    failure (bad import, malformed source) still prints human\n")) (ELit (LString "                    text on stderr and exits 1 with no envelope, so a\n")) (ELit (LString "                    consumer must handle both.\n")) (ELit (LString "  --engine <name>   vm (default) or eval (tree-walking interpreter)\n")) (ELit (LString "  --policy <file>   hold the run to the policy in <file>: a TOML file whose\n")) (ELit (LString "                    [agent.capabilities] table has one key per effect label\n")) (ELit (LString "                    the program may perform (`Stdout = true`, `Exec = [\"git\"]`).\n")) (ELit (LString "                    A program whose `main` performs more is refused before\n")) (ELit (LString "                    any of it runs, with the effect and the calls that reach\n")) (ELit (LString "                    it. Under a policy that grants `Exec`, `runCommand` and\n")) (ELit (LString "                    `runCommandBatch` start subprocesses; without one, `run`\n")) (ELit (LString "                    refuses a program that reaches them.\n")) (ELit (LString "  --allow-internal  permit internal-only externs outside stdlib/\n")) (ELit (LString "  --target <name>   target profile `main` must also fit; every run is\n")) (ELit (LString "                    checked against eval/run (default: [target] profile in\n")) (ELit (LString "                    medaka.toml)\n")) (ELit (LString "  --release         accepted, ignored — the interpreter has no release mode.\n")) (ELit (LString "                    There is no `build --release`; a native build is always\n")) (ELit (LString "                    optimized. Kept so a `--release` in a shared script does\n")) (ELit (LString "                    not make `medaka run` fail.\n")) (ELit (LString "\n")) (ELit (LString "`run` checks the source and executes it on the bytecode VM by default.\n")) (ELit (LString "Use `medaka build` to compile a native executable for repeated runs.\n")) (ELit (LString "A VM run keeps the bytecode it prepared in the cache directory, so the next\n")) (ELit (LString "run of an unchanged program does not check it again. MEDAKA_NO_RUN_CACHE=1\n")) (ELit (LString "turns that off.\n")) (ELit (LString "\n")) (ELit (LString "Args after <file.mdk> are passed through to the program's own `args`.\n")) (ELit (LString "`medaka run -` reads the program from standard input (a heredoc), so the\n")) (ELit (LString "program's own `readAll`/`readLine` see end-of-file; a script that is also a\n")) (ELit (LString "filter must be run from a file. Imports resolve against the current directory.\n")) (ELit (LString "Inline-eval (`-e <expr>`) is NOT supported; use `medaka run -` and a heredoc.\n")))))
 (DTypeSig false "runArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "runArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "run"))) (EListLit (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--json")))) (ELit (LString "emit the structured-diagnostics envelope on stderr"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--allow-internal")))) (ELit (LString "permit internal-only externs outside stdlib/"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--release")))) (ELit (LString "accepted and ignored (eval is never optimized)"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--target")))) (ELit (LString "NAME"))) (ELit (LString "target profile `main` must also fit"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--engine")))) (ELit (LString "eval|vm"))) (ELit (LString "interpreter engine (default: eval)"))))))
+(DFunDef false "runArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "run"))) (EListLit (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--json")))) (ELit (LString "emit the structured-diagnostics envelope on stderr"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--allow-internal")))) (ELit (LString "permit internal-only externs outside stdlib/"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--release")))) (ELit (LString "accepted and ignored by both interpreters"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--target")))) (ELit (LString "NAME"))) (ELit (LString "target profile `main` must also fit"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--engine")))) (ELit (LString "eval|vm"))) (ELit (LString "interpreter engine (default: vm)"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--policy")))) (ELit (LString "FILE"))) (ELit (LString "policy the program's effects must fit"))))))
 (DData Private "PerfMarks" () ((variant "PerfMarks" (ConNamed (field "marksStart" (TyCon "Float")) (field "marksCheck" (TyCon "Float")) (field "marksAlloc" (TyCon "Float")) (field "marksOps" (TyCon "Int"))))) ())
 (DTypeSig false "runEvalPerf" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "PerfMarks") (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "runEvalPerf" ((PVar "perfOn") (PVar "target") (PVar "marks") PWild) (EBlock (DoLet false false (PVar "perfTEval") (EApp (EVar "now") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitPhaseAO") (EVar "perfOn")) (ELit (LString "eval"))) (EBinOp "-" (EVar "perfTEval") (EFieldAccess (EVar "marks") "marksCheck"))) (EBinOp "-" (EApp (EVar "allocSnap") (ELit LUnit)) (EFieldAccess (EVar "marks") "marksAlloc"))) (EVar "target")) (EBinOp "-" (EApp (EVar "opSnap") (ELit LUnit)) (EFieldAccess (EVar "marks") "marksOps")))) (DoExpr (EApp (EApp (EVar "emitTotal") (EVar "perfOn")) (EBinOp "-" (EVar "perfTEval") (EFieldAccess (EVar "marks") "marksStart"))))))
-(DTypeSig false "runTargetGate" (TyFun (TyCon "Bool") (TyFun (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "EntryAnalysis") (TyEffect ("IO") None (TyCon "Unit")))))))))
-(DFunDef false "runTargetGate" ((PVar "jsonMode") (PVar "rel") (PVar "target") (PVar "pathMap") (PVar "mods") (PVar "analysis")) (EBlock (DoLet false false (PVar "startable") (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "Some" (PTuple PWild (PVar "edecls"))) () (EApp (EVar "isNone") (EApp (EVar "mainEntryError") (EVar "edecls")))) (arm (PCon "None") () (EVar "False")))) (DoLet false false (PVar "refusal") (EIf (EVar "startable") (EApp (EApp (EApp (EApp (EVar "targetRefusal") (EApp (EVar "runProfile") (EUnOp "!" (EVar "selectedProfile")))) (EVar "target")) (EVar "pathMap")) (EFieldAccess (EVar "analysis") "eaTarget")) (EListLit))) (DoExpr (EMatch (EVar "refusal") (arm (PList) () (ELit LUnit)) (arm (PVar "ds") () (EBlock (DoLet false false (PVar "src") (EApp (EVar "readFileSafe") (EVar "target"))) (DoExpr (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EApp (EApp (EVar "map") (EVar "rel")) (EApp (EApp (EApp (EApp (EVar "foldTargetDiags") (EVar "target")) (EVar "src")) (EVar "ds")) (EListLit))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppTargetDiag") (EVar "target")) (EVar "src"))) (EVar "ds")))))))))))))
+(DTypeSig false "runTargetGate" (TyFun (TyCon "RunTerms") (TyFun (TyCon "Bool") (TyFun (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "EntryAnalysis") (TyEffect ("IO") None (TyCon "Unit"))))))))))
+(DFunDef false "runTargetGate" ((PVar "terms") (PVar "jsonMode") (PVar "rel") (PVar "target") (PVar "pathMap") (PVar "mods") (PVar "analysis")) (EBlock (DoLet false false (PVar "startable") (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "Some" (PTuple PWild (PVar "edecls"))) () (EApp (EVar "isNone") (EApp (EVar "mainEntryError") (EVar "edecls")))) (arm (PCon "None") () (EVar "False")))) (DoLet false false (PVar "refusal") (EIf (EVar "startable") (EApp (EApp (EApp (EApp (EApp (EVar "runRefusal") (EVar "terms")) (EApp (EVar "runProfile") (EUnOp "!" (EVar "selectedProfile")))) (EVar "target")) (EVar "pathMap")) (EFieldAccess (EVar "analysis") "eaTarget")) (EListLit))) (DoExpr (EMatch (EVar "refusal") (arm (PList) () (ELit LUnit)) (arm (PVar "ds") () (EBlock (DoLet false false (PVar "src") (EApp (EVar "readFileSafe") (EVar "target"))) (DoExpr (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EApp (EApp (EVar "map") (EVar "rel")) (EApp (EApp (EApp (EApp (EVar "foldTargetDiags") (EVar "target")) (EVar "src")) (EVar "ds")) (EListLit))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppTargetDiag") (EVar "target")) (EVar "src"))) (EVar "ds")))))))))))))
 (DTypeSig false "runAbortJson" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runAbortJson" ((PVar "triples")) (EBlock (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "pendingRunDiags")) (EApp (EVar "nonEmptyTriples") (EVar "triples")))) (DoExpr (EApp (EVar "flushRunEnvelope") (EUnOp "!" (EVar "pendingRunDiags")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "resolveErrorJsonTriples" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
@@ -513,32 +740,59 @@ runInvocation invocation sourcesMatch argv =
 (DFunDef false "runVmProbeCmd" (PWild PWild) (EApp (EVar "runAbort") (ELit (LString "medaka test --vm-probe: invalid worker arguments"))))
 (DTypeSig true "runRunCmd" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "runRunCmd" () (EApp (EVar "runInvocation") (EVar "UserRun")))
+(DTypeSig false "readPolicyFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "readPolicyFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the policy ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "reason")))) (ELit (LString ""))))) (DoExpr (ELit (LString "")))))))
+(DData Private "RunSlotFacts" () ((variant "RunSlotFacts" (ConNamed (field "slotFlags" (TyApp (TyCon "List") (TyCon "String"))) (field "slotPolicy" (TyApp (TyCon "Option") (TyCon "String"))) (field "slotTarget" (TyCon "String")) (field "slotStdlib" (TyCon "String")) (field "slotRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "slotSourcesMatch" (TyCon "Bool")) (field "slotPrelude" (TyCon "PreludeInputs")) (field "slotModules" (TyApp (TyCon "List") (TyCon "LoadedDecls"))) (field "slotTrusted" (TyApp (TyCon "List") (TyCon "String"))) (field "slotClasses" (TyCon "TrustClasses")) (field "slotFlatStdlib" (TyCon "Bool")) (field "slotOwnedStdlib" (TyApp (TyCon "List") (TyCon "String"))) (field "slotSiblings" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
+(DTypeSig false "runSlot" (TyFun (TyCon "RunSlotFacts") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "runSlot" ((PVar "facts")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runCacheDir") (ELit LUnit))) (ELam ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "binaryIdentity") (ELit LUnit))) (ELam ((PVar "binary")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EVar "moduleField")) (EFieldAccess (EVar "facts") "slotModules"))) (ELam ((PVar "modules")) (ELet false (PVar "replayable") (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (ELit (LString ""))) (ELit (LString ""))) (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_VM_LINK_REPORT"))) (ELit (LString ""))) (ELit (LString "")))) (EApp (EVar "isNone") (EUnOp "!" (EVar "selectedProfile")))) (EBinOp "==" (EUnOp "!" (EVar "staleLinesReported")) (ELit (LInt 0)))) (EIf (EVar "replayable") (EApp (EVar "Some") (ETuple (EVar "dir") (EApp (EVar "runCacheKey") (EListLit (EVar "binary") (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotFlags")) (EApp (EVar "framedFields") (EMatch (EFieldAccess (EVar "facts") "slotPolicy") (arm (PCon "Some" (PVar "text")) () (EListLit (EVar "text"))) (arm (PCon "None") () (EListLit)))) (EFieldAccess (EVar "facts") "slotTarget") (EFieldAccess (EVar "facts") "slotStdlib") (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotRoots")) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_VM_LINK"))) (ELit (LString ""))) (EApp (EVar "boolField") (EApp (EVar "interfacesDisabled") (ELit LUnit))) (EApp (EVar "boolField") (EFieldAccess (EVar "facts") "slotSourcesMatch")) (EApp (EVar "preludeSourceHash") (EFieldAccess (EFieldAccess (EVar "facts") "slotPrelude") "pnRuntimeSrc")) (EApp (EVar "preludeSourceHash") (EFieldAccess (EFieldAccess (EVar "facts") "slotPrelude") "pnCoreSrc")) (EApp (EVar "framedFields") (EVar "modules")) (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotTrusted")) (EApp (EVar "classesField") (EFieldAccess (EVar "facts") "slotClasses")) (EApp (EVar "boolField") (EFieldAccess (EVar "facts") "slotFlatStdlib")) (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotOwnedStdlib")) (EApp (EVar "framedFields") (EApp (EApp (EVar "flatMap") (ELam ((PVar "pair")) (EListLit (EFieldAccess (EVar "pair") "spSibling") (EFieldAccess (EVar "pair") "spSubject")))) (EFieldAccess (EVar "facts") "slotSiblings"))))))) (EVar "None"))))))))))
+(DTypeSig false "moduleField" (TyFun (TyCon "LoadedDecls") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "moduleField" ((PTuple (PVar "mid") (PVar "path") PWild)) (EApp (EApp (EVar "map") (ELam ((PVar "src")) (EApp (EVar "framedFields") (EListLit (EVar "mid") (EVar "path") (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src")))))) (EApp (EVar "loadedSourceOf") (EVar "path"))))
+(DTypeSig false "boolField" (TyFun (TyCon "Bool") (TyCon "String")))
+(DFunDef false "boolField" ((PVar "flag")) (EIf (EVar "flag") (ELit (LString "1")) (ELit (LString "0"))))
+(DTypeSig false "classesField" (TyFun (TyCon "TrustClasses") (TyCon "String")))
+(DFunDef false "classesField" ((PCon "TrustClasses" (PVar "entry") (PVar "dependencies"))) (EBlock (DoLet false false (PVar "entryClass") (EMatch (EVar "entry") (arm (PCon "TrustOwnProject") () (ELit (LString "own"))) (arm (PCon "TrustDependency") () (ELit (LString "dependency"))) (arm (PCon "TrustNoProject") () (ELit (LString "none"))))) (DoExpr (EApp (EVar "framedFields") (EBinOp "::" (EVar "entryClass") (EApp (EVar "omKeys") (EVar "dependencies")))))))
+(DTypeSig false "keptRun" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "CachedRun")))))
+(DFunDef false "keptRun" ((PVar "slot")) (EApp (EApp (EVar "$core.andThen") (EVar "slot")) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "dir") (PVar "key")) () (EApp (EApp (EVar "readCachedRun") (EVar "dir")) (EVar "key")))))))
+(DTypeSig false "runKept" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CachedRun") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "runKept" ((PVar "arguments") (PVar "kept")) (EBlock (DoExpr (EIf (EBinOp "/=" (EFieldAccess (EVar "kept") "warnings") (ELit (LString ""))) (EApp (EVar "ePutStr") (EFieldAccess (EVar "kept") "warnings")) (ELit LUnit))) (DoLet false false (PVar "prepared") (ERecordCreate "PreparedVm" ((fa "entry" (EFieldAccess (EVar "kept") "entry")) (fa "bytes" (EFieldAccess (EVar "kept") "object"))))) (DoExpr (EMatch (EApp (EApp (EVar "runPreparedVm") (EVar "arguments")) (EVar "prepared")) (arm (PCon "Ok" (PLit LUnit)) () (ELit LUnit)) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "runAbort") (EBinOp "++" (ELit (LString "VM: ")) (EVar "reason"))))))))
+(DTypeSig false "keepRun" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "PreparedVm") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "keepRun" ((PCon "None") PWild PWild) (ELit LUnit))
+(DFunDef false "keepRun" ((PCon "Some" (PTuple (PVar "dir") (PVar "key"))) (PVar "warnings") (PVar "prepared")) (EIf (EBinOp "==" (EUnOp "!" (EVar "staleLinesReported")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "writeCachedRun") (EVar "dir")) (EVar "key")) (ERecordCreate "CachedRun" ((fa "entry" (EFieldAccess (EVar "prepared") "entry")) (fa "warnings" (EVar "warnings")) (fa "object" (EFieldAccess (EVar "prepared") "bytes"))))) (ELit LUnit)))
 (DTypeSig false "runInvocation" (TyFun (TyCon "RunInvocation") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "runInvocation" ((PVar "invocation") (PVar "sourcesMatch") (PVar "argv")) (EBlock (DoLet false false (PVar "perfOn") (EApp (EVar "perfEnabled") (ELit LUnit))) (DoExpr (EApp (EVar "setOpCounting") (EVar "perfOn"))) (DoLet false false (PVar "perfT0") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "jsonMode") (EApp (EApp (EVar "runFlagGiven") (ELit (LString "--json"))) (EVar "argv"))) (DoLet false false (PVar "engine") (EMatch (EApp (EVar "runEngine") (EVar "argv")) (arm (PCon "Ok" (PVar "engine")) () (EVar "engine")) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EVar "runAbort") (EVar "reason"))) (DoExpr (EVar "EvalEngine")))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "perfSinkOn")) (EBinOp "&&" (EVar "jsonMode") (EVar "perfOn")))) (DoExpr (EMatch (EApp (EVar "runArgvFilter") (EVar "argv")) (arm (PList) () (EApp (EVar "runAbort") (ELit (LString "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] [--engine eval|vm] <file.mdk | -> [args...]")))) (arm (PCons (PVar "target") PWild) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "target") (ELit (LString "-"))) (EBinOp ">" (EApp (EVar "stringLength") (EVar "target")) (ELit (LInt 0)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "target")) (ELit (LString "-")))))) (EApp (EVar "runAbort") (EApp (EApp (EVar "unknownFlagMessage") (EVar "runArgSpec")) (EVar "target")))) (arm (PCons (PVar "target") PWild) ((GBool (EBinOp "&&" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "target"))) (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "target"))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "target")))))) (EApp (EVar "runAbort") (EBinOp "++" (ELit (LString "error: no such file: ")) (EVar "target")))) (arm (PCons (PVar "target") PWild) ((GBool (EBinOp "==" (EVar "target") (EVar "stdinEntry")))) (EApp (EVar "runAbort") (ELit (LString "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input")))) (arm (PCons (PVar "rawTarget") (PVar "progArgs")) () (EBlock (DoLet false false (PVar "isStdin") (EBinOp "==" (EVar "rawTarget") (ELit (LString "-")))) (DoLet false false (PVar "target") (EIf (EVar "isStdin") (EVar "stdinEntry") (EVar "rawTarget"))) (DoLet false false (PVar "stdinText") (EIf (EVar "isStdin") (EApp (EVar "orExit") (EApp (EVar "readStdinProgram") (ELit LUnit))) (ELit (LString "")))) (DoExpr (EApp (EVar "perfArm") (EVar "perfT0"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "carryVerbProfile") (EVar "dieMsg")) (EApp (EVar "runTargetFlag") (EVar "argv"))) (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "extra") (EMatch (EVar "invocation") (arm (PCon "UserRun") () (EListLit)) (arm (PRec "ProbeBuild" ((rf "extraRoots" None)) false) () (EVar "extraRoots")))) (DoLet false false (PVar "roots") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "target")) (EVar "extra")) (EListLit (EVar "stdlibDir")))) (DoLet false false (PVar "allowInternal") (EApp (EApp (EVar "runFlagGiven") (ELit (LString "--allow-internal"))) (EVar "argv"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "progArgsRef")) (EVar "progArgs"))) (DoLet false false (PVar "prelude") (EApp (EVar "orExit") (EApp (EVar "readPreludeSources") (EVar "stdlibDir")))) (DoLet false false (PVar "rsrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (DoLet false false (PVar "csrc") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (DoLet false false (PVar "tsrc") (EIf (EVar "isStdin") (EVar "stdinText") (EApp (EVar "readFileSafe") (EVar "target")))) (DoLet false false (PVar "readEntry") (EApp (EVar "stdinReadOverride") (EVar "stdinText"))) (DoLet false false (PVar "parseModule") (EApp (EApp (EApp (EVar "stdlibModuleParser") (EApp (EVar "not") (EVar "jsonMode"))) (ELam ((PVar "msg")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "runAbort")) (EVar "None")) (EApp (EVar "Some") (EVar "msg"))))) (EVar "prelude"))) (DoLet false false (PVar "modsWithPath") (EMatch (EApp (EApp (EApp (EApp (EVar "loadProgramFilesUsing") (EVar "parseModule")) (EVar "readEntry")) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "lerr")) () (EBlock (DoExpr (EApp (EApp (EVar "reportShippedHeaders") (EApp (EVar "deferredInto") (EVar "jsonMode"))) (EVar "prelude"))) (DoLet false false PWild (EApp (EVar "orExit") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "ppParseError") (EVar "tsrc")) (EVar "target"))) (EApp (EVar "parseResult") (EVar "tsrc"))))) (DoExpr (EApp (EVar "runAbort") (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))) (DoExpr (EApp (EVar "panic") (ELit (LString "unreachable")))))) (arm (PCon "Ok" (PTuple (PVar "mp") (PVar "notes"))) () (EBlock (DoExpr (EIf (EApp (EVar "not") (EVar "jsonMode")) (EApp (EVar "emitOverrideNotes") (EVar "notes")) (ELit LUnit))) (DoExpr (EVar "mp")))))) (DoLet false false (PVar "mods") (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "modsWithPath"))) (DoLet false false (PVar "pathMap") (EApp (EApp (EVar "map") (EVar "modIdToPath")) (EVar "modsWithPath"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "modulePathMap")) (EVar "pathMap"))) (DoLet false false (PVar "rtD") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreD") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoLet false false (PVar "modsD") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "ds"))) (ETuple (EVar "mid") (EApp (EApp (EVar "desugarIn") (EVar "mid")) (EVar "ds"))))) (EVar "mods"))) (DoExpr (EApp (EApp (EVar "takeShippedPrelude") (EApp (EVar "deferredInto") (EVar "jsonMode"))) (EVar "prelude"))) (DoLet false false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "projectTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PTuple (PVar "flatStdlib") (PVar "ownedStdlib")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "preludeDriveInputs") (EUnOp "!" (EVar "selectedProfile"))) (EVar "rsrc")) (EVar "csrc")) (EVar "flatStdlib")) (EVar "ownedStdlib")) (EMatch (EVar "invocation") (arm (PCon "UserRun") () (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "modsWithPath"))) (arm (PRec "ProbeBuild" ((rf "sourceTarget" None)) false) () (EApp (EApp (EApp (EVar "siblingPairsAt") (EVar "sourceTarget")) (EVar "roots")) (EVar "modsWithPath")))))) (DoLet false false (PVar "link") (EApp (EApp (EApp (EVar "runLinkVerdict") (EVar "engine")) (EVar "stdlibDir")) (ELam (PWild) (EIf (EBinOp "&&" (EVar "sourcesMatch") (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))) (EApp (EApp (EVar "packageSourceDigests") (EVar "prelude")) (EVar "modsWithPath")) (EVar "None"))))) (DoLet false false (PVar "drive") (EApp (EVar "runDriveFor") (ERecordCreate "DriveFacts" ((fa "dfEngine" (EVar "engine")) (fa "dfLink" (EVar "link")) (fa "dfJson" (EVar "jsonMode")) (fa "dfInterfaces" (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))) (fa "dfStdlibImport" (EApp (EApp (EApp (EVar "loadsStdlibModule") (EVar "stdlibDir")) (EVar "ownedStdlib")) (EVar "modsWithPath"))))))) (DoLet false false (PVar "seeded") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "seedRun") (EVar "runAbort")) (EVar "drive")) (EVar "prelude")) (EVar "ownedStdlib")) (EVar "modsWithPath")) (EVar "modsD"))) (DoLet false false (PVar "perfTLoad") (EApp (EVar "now") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "load"))) (EBinOp "-" (EVar "perfTLoad") (EVar "perfT0"))) (EVar "target"))) (DoLet false false (PVar "program") (EMatch (EVar "modsWithPath") (arm (PList (PVar "m")) () (EApp (EVar "frontNamedFile") (EVar "m"))) (arm PWild () (EApp (EApp (EVar "FrontGraph") (EVar "modsWithPath")) (EVar "modsD"))))) (DoLet false false (PVar "executionDriver") (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString "async"))) (fa "binding" (ELit (LString "runAsyncMain")))))) (DoLet false true (PVar "frontOf") (ELam ((PVar "drove")) (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "cliStdlibExports") (EVar "stdlibDir"))) (ELam ((PVar "d")) (EApp (EApp (EApp (EApp (EApp (EVar "elaborateRun") (EVar "runAbort")) (EVar "drove")) (EFieldAccess (EVar "seeded") "slIds")) (EVar "d")) (EVar "executionDriver")))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EVar "inputs")) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EVar "trusted")) (fa "fiClasses" (EVar "classes")) (fa "fiRuntimeSrc" (EVar "rsrc")) (fa "fiCoreSrc" (EVar "csrc")) (fa "fiPolicy" (EIf (EBinOp "==" (EVar "drove") (EVar "ServeStdlib")) (EApp (EVar "PlainRunLibraries") (EVar "seeded")) (EVar "NeverDriveRejected"))) (fa "fiProgram" (EVar "program"))))))) (DoLet false false (PVar "front") (EApp (EVar "frontOf") (EVar "drive"))) (DoLet false false (PVar "report") (EFieldAccess (EVar "front") "foReport")) (DoLet false false (PVar "programFrom") (EApp (EApp (EApp (EApp (EApp (EVar "checkedRunProgram") (EVar "pathMap")) (EVar "rtD")) (EFieldAccess (EVar "inputs") "diSibling")) (EVar "executionDriver")) (ETuple (EVar "coreD") (EVar "modsD")))) (DoLet false false (PVar "options") (ERecordCreate "RunOptions" ((fa "engine" (EVar "engine")) (fa "saveProbe" (EMatch (EVar "invocation") (arm (PCon "UserRun") () (EVar "None")) (arm (PRec "ProbeBuild" ((rf "output" None)) false) () (EApp (EVar "Some") (EApp (EVar "writeVmProbe") (EVar "output")))))) (fa "stdlibRoot" (EVar "stdlibDir")) (fa "arguments" (EUnOp "!" (EVar "progArgsRef"))) (fa "target" (EVar "target")) (fa "jsonMode" (EVar "jsonMode")) (fa "link" (EVar "link")) (fa "served" (EApp (EApp (EApp (EVar "servedFor") (EVar "drive")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EFieldAccess (EVar "a") "eaStdlibDecls"))) (EFieldAccess (EVar "front") "foDriven")))) (ELam (PWild) (EApp (EVar "programFrom") (EApp (EVar "frontOf") (EVar "CheckAll"))))))))) (DoLet false true (PVar "execute") (ELam ((PVar "warnings")) (EBlock (DoLet false false (PVar "perfTCheck") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "allocCheck") (EApp (EVar "allocSnap") (ELit LUnit))) (DoLet false false (PVar "opCheck") (EApp (EVar "opSnap") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "check"))) (EBinOp "-" (EVar "perfTCheck") (EVar "perfTLoad"))) (EVar "target"))) (DoExpr (EMatch (EApp (EVar "programFrom") (EVar "front")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "runAbort") (EVar "msg"))) (arm (PCon "Ok" (PVar "executed")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "finishRun") (EVar "options")) (EVar "executed")) (EApp (EVar "last") (EVar "mods"))) (EVar "warnings")) (EVar "runAbort")) (EVar "runAbortJson")) (EApp (EApp (EApp (EVar "runEvalPerf") (EVar "perfOn")) (EVar "target")) (EApp (EApp (EApp (EApp (EVar "PerfMarks") (EVar "perfT0")) (EVar "perfTCheck")) (EVar "allocCheck")) (EVar "opCheck")))))))))) (DoExpr (EMatch (EVar "mods") (arm (PList PWild) () (EBlock (DoLet false false (PVar "tsrc") (EIf (EVar "isStdin") (EVar "stdinText") (EApp (EVar "readFileSafe") (EVar "target")))) (DoLet false false (PVar "diags") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags")) (EFieldAccess (EVar "front") "foDriven")) (arm (PTuple (PList) (PCon "Some" (PVar "analysis"))) () (EBlock (DoLet false false (PVar "residual") (EFieldAccess (EFieldAccess (EVar "analysis") "eaElab") "erResidual")) (DoExpr (EMatch (EApp (EVar "isNone") (EFieldAccess (EVar "report") "trChecked")) (arm (PCon "True") () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EApp (EApp (EApp (EVar "residualJsonTriples") (EVar "target")) (EVar "pathMap")) (EVar "residual")))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EApp (EApp (EVar "residualOrGeneric") (EVar "pathMap")) (EVar "target")) (EVar "residual")))))) (arm (PCon "False") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTargetGate") (EVar "jsonMode")) (ELam ((PVar "t")) (EVar "t"))) (EVar "target")) (EVar "pathMap")) (EVar "mods")) (EVar "analysis"))) (DoExpr (EApp (EVar "execute") (EApp (EApp (EApp (EVar "allWarnTriples") (EVar "tsrc")) (EVar "target")) (EVar "diags")))))))))) (arm (PTuple (PVar "errs") PWild) () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EListLit (ETuple (EVar "target") (EVar "tsrc") (EVar "diags"))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "tsrc"))) (EVar "target"))) (EVar "errs"))))))))))) (arm PWild () (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "None") () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EApp (EApp (EVar "map") (EApp (EVar "relDiagTriple") (EVar "root"))) (EApp (EVar "resolveErrorJsonTriples") (EFieldAccess (EVar "front") "foDiags"))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EVar "ppDiagBuckets") (EFieldAccess (EVar "front") "foDiags")))))) (arm (PCon "Some" (PVar "analysis")) () (EBlock (DoLet false false (PVar "residual") (EFieldAccess (EFieldAccess (EVar "analysis") "eaElab") "erResidual")) (DoExpr (EMatch (EApp (EVar "locatedProjectDiags") (EFieldAccess (EVar "front") "foDiags")) (arm (PTuple (PCon "Some" (PVar "errText")) PWild PWild) () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EBlock (DoLet false false (PVar "jsonTriples") (EApp (EApp (EVar "map") (EApp (EVar "relDiagTriple") (EVar "root"))) (EApp (EVar "nonEmptyTriples") (EApp (EApp (EVar "map") (EVar "readDiagSrc")) (EFieldAccess (EVar "front") "foDiags"))))) (DoExpr (EApp (EVar "runAbortJson") (EVar "jsonTriples"))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EVar "errText"))))) (arm (PTuple (PCon "None") (PVar "projWarns") PWild) () (EMatch (EApp (EVar "isNone") (EFieldAccess (EVar "report") "trChecked")) (arm (PCon "True") () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EApp (EApp (EVar "map") (EApp (EVar "relDiagTriple") (EVar "root"))) (EApp (EApp (EApp (EVar "residualJsonTriples") (EVar "target")) (EVar "pathMap")) (EVar "residual"))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EApp (EApp (EVar "residualOrGeneric") (EVar "pathMap")) (EVar "target")) (EVar "residual")))))) (arm (PCon "False") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTargetGate") (EVar "jsonMode")) (EApp (EVar "relDiagTriple") (EVar "root"))) (EVar "target")) (EVar "pathMap")) (EVar "mods")) (EVar "analysis"))) (DoExpr (EApp (EVar "execute") (EVar "projWarns")))))))))))))))))))))
+(DFunDef false "runInvocation" ((PVar "invocation") (PVar "sourcesMatch") (PVar "argv")) (EBlock (DoLet false false (PVar "run") (EApp (EApp (EApp (EVar "prepareInvocation") (EVar "invocation")) (EVar "sourcesMatch")) (EVar "argv"))) (DoExpr (EApp (EVar "run") (ELit LUnit)))))
+(DTypeSig false "prepareInvocation" (TyFun (TyCon "RunInvocation") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "prepareInvocation" ((PVar "invocation") (PVar "sourcesMatch") (PVar "argv")) (EBlock (DoLet false false (PVar "perfOn") (EApp (EVar "perfEnabled") (ELit LUnit))) (DoExpr (EApp (EVar "setOpCounting") (EVar "perfOn"))) (DoLet false false (PVar "perfT0") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "jsonMode") (EApp (EApp (EVar "runFlagGiven") (ELit (LString "--json"))) (EVar "argv"))) (DoLet false false (PVar "engine") (EMatch (EApp (EVar "runEngine") (EVar "argv")) (arm (PCon "Ok" (PVar "engine")) () (EVar "engine")) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EVar "runAbort") (EVar "reason"))) (DoExpr (EVar "EvalEngine")))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "perfSinkOn")) (EBinOp "&&" (EVar "jsonMode") (EVar "perfOn")))) (DoLet false true (PVar "rejected") (ELam ((PVar "message")) (ELam (PWild) (EApp (EVar "runAbort") (EVar "message"))))) (DoLet false true (PVar "rejectedJson") (ELam ((PVar "triples")) (ELam (PWild) (EApp (EVar "runAbortJson") (EVar "triples"))))) (DoExpr (EMatch (EApp (EVar "runArgvFilter") (EVar "argv")) (arm (PList) () (EApp (EVar "rejected") (ELit (LString "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] [--engine eval|vm] [--policy <file>] <file.mdk | -> [args...]")))) (arm (PCons (PVar "target") PWild) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "target") (ELit (LString "-"))) (EBinOp ">" (EApp (EVar "stringLength") (EVar "target")) (ELit (LInt 0)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "target")) (ELit (LString "-")))))) (EApp (EVar "rejected") (EApp (EApp (EVar "unknownFlagMessage") (EVar "runArgSpec")) (EVar "target")))) (arm (PCons (PVar "target") PWild) ((GBool (EBinOp "&&" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "target"))) (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "target"))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "target")))))) (EApp (EVar "rejected") (EBinOp "++" (ELit (LString "error: no such file: ")) (EVar "target")))) (arm (PCons (PVar "target") PWild) ((GBool (EBinOp "==" (EVar "target") (EVar "stdinEntry")))) (EApp (EVar "rejected") (ELit (LString "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input")))) (arm (PCons (PVar "rawTarget") (PVar "progArgs")) () (EBlock (DoLet false false (PVar "isStdin") (EBinOp "==" (EVar "rawTarget") (ELit (LString "-")))) (DoLet false false (PVar "target") (EIf (EVar "isStdin") (EVar "stdinEntry") (EVar "rawTarget"))) (DoLet false false (PVar "stdinText") (EIf (EVar "isStdin") (EApp (EVar "orExit") (EApp (EVar "readStdinProgram") (ELit LUnit))) (ELit (LString "")))) (DoExpr (EApp (EVar "perfArm") (EVar "perfT0"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "carryVerbProfile") (EVar "dieMsg")) (EApp (EVar "runTargetFlag") (EVar "argv"))) (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "extra") (EMatch (EVar "invocation") (arm (PCon "UserRun") () (EListLit)) (arm (PRec "ProbeBuild" ((rf "extraRoots" None)) false) () (EVar "extraRoots")))) (DoLet false false (PVar "roots") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "target")) (EVar "extra")) (EListLit (EVar "stdlibDir")))) (DoLet false false (PVar "allowInternal") (EApp (EApp (EVar "runFlagGiven") (ELit (LString "--allow-internal"))) (EVar "argv"))) (DoLet false false (PVar "policyText") (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EVar "readPolicyFile") (EVar "path"))))) (EApp (EVar "orExit") (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (EApp (EVar "runPolicyFlag") (EVar "argv")))))) (DoLet false false (PVar "terms") (ERecordCreate "RunTerms" ((fa "policy" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "path") (PVar "text"))) (EApp (EVar "orExit") (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (ELit (LString "error: the policy ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (EApp (EApp (EVar "readPolicy") (EVar "path")) (EVar "text")))))) (EVar "policyText"))) (fa "vm" (EMatch (EVar "engine") (arm (PCon "VmEngine") () (EVar "True")) (arm (PCon "EvalEngine") () (EVar "False"))))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "progArgsRef")) (EVar "progArgs"))) (DoLet false false (PVar "prelude") (EApp (EVar "orExit") (EApp (EVar "readPreludeSources") (EVar "stdlibDir")))) (DoLet false false (PVar "rsrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (DoLet false false (PVar "csrc") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (DoLet false false (PVar "tsrc") (EIf (EVar "isStdin") (EVar "stdinText") (EApp (EVar "readFileSafe") (EVar "target")))) (DoLet false false (PVar "readEntry") (EApp (EVar "stdinReadOverride") (EVar "stdinText"))) (DoLet false false (PVar "parseModule") (EApp (EApp (EApp (EVar "stdlibModuleParser") (EApp (EVar "not") (EVar "jsonMode"))) (ELam ((PVar "msg")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "runAbort")) (EVar "None")) (EApp (EVar "Some") (EVar "msg"))))) (EVar "prelude"))) (DoLet false false (PVar "modsWithPath") (EMatch (EApp (EApp (EApp (EApp (EVar "loadProgramFilesUsing") (EVar "parseModule")) (EVar "readEntry")) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "lerr")) () (EBlock (DoExpr (EApp (EApp (EVar "reportShippedHeaders") (EApp (EVar "deferredInto") (EVar "jsonMode"))) (EVar "prelude"))) (DoLet false false PWild (EApp (EVar "orExit") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "ppParseError") (EVar "tsrc")) (EVar "target"))) (EApp (EVar "parseResult") (EVar "tsrc"))))) (DoExpr (EApp (EVar "runAbort") (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))) (DoExpr (EApp (EVar "panic") (ELit (LString "unreachable")))))) (arm (PCon "Ok" (PTuple (PVar "mp") (PVar "notes"))) () (EBlock (DoExpr (EIf (EApp (EVar "not") (EVar "jsonMode")) (EApp (EVar "emitOverrideNotes") (EVar "notes")) (ELit LUnit))) (DoExpr (EVar "mp")))))) (DoLet false false (PVar "mods") (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "modsWithPath"))) (DoLet false false (PVar "pathMap") (EApp (EApp (EVar "map") (EVar "modIdToPath")) (EVar "modsWithPath"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "modulePathMap")) (EVar "pathMap"))) (DoLet false false (PVar "cacheable") (EMatch (ETuple (EVar "invocation") (EVar "engine")) (arm (PTuple (PCon "UserRun") (PCon "VmEngine")) () (EApp (EVar "not") (EBinOp "||" (EBinOp "||" (EVar "jsonMode") (EVar "perfOn")) (EVar "isStdin")))) (arm PWild () (EVar "False")))) (DoLet false false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "projectTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PTuple (PVar "flatStdlib") (PVar "ownedStdlib")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PVar "siblings") (EMatch (EVar "invocation") (arm (PCon "UserRun") () (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "modsWithPath"))) (arm (PRec "ProbeBuild" ((rf "sourceTarget" None)) false) () (EApp (EApp (EApp (EVar "siblingPairsAt") (EVar "sourceTarget")) (EVar "roots")) (EVar "modsWithPath"))))) (DoLet false false (PVar "slot") (EIf (EVar "cacheable") (EApp (EVar "runSlot") (ERecordCreate "RunSlotFacts" ((fa "slotFlags" (EApp (EApp (EVar "take") (EBinOp "-" (EBinOp "-" (EApp (EVar "length") (EVar "argv")) (EApp (EVar "length") (EVar "progArgs"))) (ELit (LInt 1)))) (EVar "argv"))) (fa "slotPolicy" (EApp (EApp (EVar "map") (EVar "snd")) (EVar "policyText"))) (fa "slotTarget" (EVar "target")) (fa "slotStdlib" (EVar "stdlibDir")) (fa "slotRoots" (EVar "roots")) (fa "slotSourcesMatch" (EVar "sourcesMatch")) (fa "slotPrelude" (EVar "prelude")) (fa "slotModules" (EVar "modsWithPath")) (fa "slotTrusted" (EVar "trusted")) (fa "slotClasses" (EVar "classes")) (fa "slotFlatStdlib" (EVar "flatStdlib")) (fa "slotOwnedStdlib" (EVar "ownedStdlib")) (fa "slotSiblings" (EVar "siblings"))))) (EVar "None"))) (DoExpr (EMatch (EApp (EVar "keptRun") (EVar "slot")) (arm (PCon "Some" (PVar "kept")) () (ELam (PWild) (EApp (EApp (EVar "runKept") (EVar "progArgs")) (EVar "kept")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "rtD") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreD") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoLet false false (PVar "modsD") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "ds"))) (ETuple (EVar "mid") (EApp (EApp (EVar "desugarIn") (EVar "mid")) (EVar "ds"))))) (EVar "mods"))) (DoExpr (EApp (EApp (EVar "takeShippedPrelude") (EApp (EVar "deferredInto") (EVar "jsonMode"))) (EVar "prelude"))) (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "preludeDriveInputs") (EUnOp "!" (EVar "selectedProfile"))) (EVar "rsrc")) (EVar "csrc")) (EVar "flatStdlib")) (EVar "ownedStdlib")) (EVar "siblings"))) (DoLet false false (PVar "link") (EApp (EApp (EApp (EVar "runLinkVerdict") (EVar "engine")) (EVar "stdlibDir")) (ELam (PWild) (EIf (EBinOp "&&" (EVar "sourcesMatch") (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))) (EApp (EApp (EVar "packageSourceDigests") (EVar "prelude")) (EVar "modsWithPath")) (EVar "None"))))) (DoLet false false (PVar "drive") (EApp (EVar "runDriveFor") (ERecordCreate "DriveFacts" ((fa "dfEngine" (EVar "engine")) (fa "dfLink" (EVar "link")) (fa "dfJson" (EVar "jsonMode")) (fa "dfInterfaces" (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))) (fa "dfStdlibImport" (EApp (EApp (EApp (EVar "loadsStdlibModule") (EVar "stdlibDir")) (EVar "ownedStdlib")) (EVar "modsWithPath"))))))) (DoLet false false (PVar "seeded") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "seedRun") (EVar "runAbort")) (EVar "drive")) (EVar "prelude")) (EVar "ownedStdlib")) (EVar "modsWithPath")) (EVar "modsD"))) (DoLet false false (PVar "perfTLoad") (EApp (EVar "now") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "load"))) (EBinOp "-" (EVar "perfTLoad") (EVar "perfT0"))) (EVar "target"))) (DoLet false false (PVar "program") (EMatch (EVar "modsWithPath") (arm (PList (PVar "m")) () (EApp (EVar "frontNamedFile") (EVar "m"))) (arm PWild () (EApp (EApp (EVar "FrontGraph") (EVar "modsWithPath")) (EVar "modsD"))))) (DoLet false false (PVar "executionDriver") (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString "async"))) (fa "binding" (ELit (LString "runAsyncMain")))))) (DoLet false true (PVar "frontOf") (ELam ((PVar "drove")) (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "cliStdlibExports") (EVar "stdlibDir"))) (ELam ((PVar "d")) (EApp (EApp (EApp (EApp (EApp (EVar "elaborateRun") (EVar "runAbort")) (EVar "drove")) (EFieldAccess (EVar "seeded") "slIds")) (EVar "d")) (EVar "executionDriver")))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EVar "inputs")) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EVar "trusted")) (fa "fiClasses" (EVar "classes")) (fa "fiRuntimeSrc" (EVar "rsrc")) (fa "fiCoreSrc" (EVar "csrc")) (fa "fiPolicy" (EIf (EBinOp "==" (EVar "drove") (EVar "ServeStdlib")) (EApp (EVar "PlainRunLibraries") (EVar "seeded")) (EVar "NeverDriveRejected"))) (fa "fiProgram" (EVar "program"))))))) (DoLet false false (PVar "front") (EApp (EVar "frontOf") (EVar "drive"))) (DoLet false false (PVar "report") (EFieldAccess (EVar "front") "foReport")) (DoLet false false (PVar "programFrom") (EApp (EApp (EApp (EApp (EApp (EVar "checkedRunProgram") (EVar "pathMap")) (EVar "rtD")) (EFieldAccess (EVar "inputs") "diSibling")) (EVar "executionDriver")) (ETuple (EVar "coreD") (EVar "modsD")))) (DoLet false false (PVar "options") (ERecordCreate "RunOptions" ((fa "engine" (EVar "engine")) (fa "saveProbe" (EMatch (EVar "invocation") (arm (PCon "UserRun") () (EVar "None")) (arm (PRec "ProbeBuild" ((rf "output" None)) false) () (EApp (EVar "Some") (EApp (EVar "writeVmProbe") (EVar "output")))))) (fa "keep" (EApp (EVar "keepRun") (EVar "slot"))) (fa "stdlibRoot" (EVar "stdlibDir")) (fa "arguments" (EUnOp "!" (EVar "progArgsRef"))) (fa "target" (EVar "target")) (fa "jsonMode" (EVar "jsonMode")) (fa "link" (EVar "link")) (fa "served" (EApp (EApp (EApp (EVar "servedFor") (EVar "drive")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EFieldAccess (EVar "a") "eaStdlibDecls"))) (EFieldAccess (EVar "front") "foDriven")))) (ELam (PWild) (EApp (EVar "programFrom") (EApp (EVar "frontOf") (EVar "CheckAll"))))))))) (DoLet false true (PVar "execute") (ELam ((PVar "warnings")) (EBlock (DoLet false false (PVar "perfTCheck") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "allocCheck") (EApp (EVar "allocSnap") (ELit LUnit))) (DoLet false false (PVar "opCheck") (EApp (EVar "opSnap") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "check"))) (EBinOp "-" (EVar "perfTCheck") (EVar "perfTLoad"))) (EVar "target"))) (DoExpr (EMatch (EApp (EVar "programFrom") (EVar "front")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "rejected") (EVar "msg"))) (arm (PCon "Ok" (PVar "executed")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "finishRun") (EVar "options")) (EVar "executed")) (EApp (EVar "last") (EVar "mods"))) (EVar "warnings")) (EVar "runAbort")) (EVar "runAbortJson")) (EApp (EApp (EApp (EVar "runEvalPerf") (EVar "perfOn")) (EVar "target")) (EApp (EApp (EApp (EApp (EVar "PerfMarks") (EVar "perfT0")) (EVar "perfTCheck")) (EVar "allocCheck")) (EVar "opCheck")))))))))) (DoExpr (EMatch (EVar "mods") (arm (PList PWild) () (EBlock (DoLet false false (PVar "tsrc") (EIf (EVar "isStdin") (EVar "stdinText") (EApp (EVar "readFileSafe") (EVar "target")))) (DoLet false false (PVar "diags") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags")) (EFieldAccess (EVar "front") "foDriven")) (arm (PTuple (PList) (PCon "Some" (PVar "analysis"))) () (EBlock (DoLet false false (PVar "residual") (EFieldAccess (EFieldAccess (EVar "analysis") "eaElab") "erResidual")) (DoExpr (EMatch (EApp (EVar "isNone") (EFieldAccess (EVar "report") "trChecked")) (arm (PCon "True") () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "rejectedJson") (EApp (EApp (EApp (EVar "residualJsonTriples") (EVar "target")) (EVar "pathMap")) (EVar "residual")))) (arm (PCon "False") () (EApp (EVar "rejected") (EApp (EApp (EApp (EVar "residualOrGeneric") (EVar "pathMap")) (EVar "target")) (EVar "residual")))))) (arm (PCon "False") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTargetGate") (EVar "terms")) (EVar "jsonMode")) (ELam ((PVar "t")) (EVar "t"))) (EVar "target")) (EVar "pathMap")) (EVar "mods")) (EVar "analysis"))) (DoExpr (EApp (EVar "execute") (EApp (EApp (EApp (EVar "allWarnTriples") (EVar "tsrc")) (EVar "target")) (EVar "diags")))))))))) (arm (PTuple (PVar "errs") PWild) () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "rejectedJson") (EListLit (ETuple (EVar "target") (EVar "tsrc") (EVar "diags"))))) (arm (PCon "False") () (EApp (EVar "rejected") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "tsrc"))) (EVar "target"))) (EVar "errs"))))))))))) (arm PWild () (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "None") () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "rejectedJson") (EApp (EApp (EVar "map") (EApp (EVar "relDiagTriple") (EVar "root"))) (EApp (EVar "resolveErrorJsonTriples") (EFieldAccess (EVar "front") "foDiags"))))) (arm (PCon "False") () (EApp (EVar "rejected") (EApp (EVar "ppDiagBuckets") (EFieldAccess (EVar "front") "foDiags")))))) (arm (PCon "Some" (PVar "analysis")) () (EBlock (DoLet false false (PVar "residual") (EFieldAccess (EFieldAccess (EVar "analysis") "eaElab") "erResidual")) (DoExpr (EMatch (EApp (EVar "locatedProjectDiags") (EFieldAccess (EVar "front") "foDiags")) (arm (PTuple (PCon "Some" (PVar "errText")) PWild PWild) () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EBlock (DoLet false false (PVar "jsonTriples") (EApp (EApp (EVar "map") (EApp (EVar "relDiagTriple") (EVar "root"))) (EApp (EVar "nonEmptyTriples") (EApp (EApp (EVar "map") (EVar "readDiagSrc")) (EFieldAccess (EVar "front") "foDiags"))))) (DoExpr (EApp (EVar "rejectedJson") (EVar "jsonTriples"))))) (arm (PCon "False") () (EApp (EVar "rejected") (EVar "errText"))))) (arm (PTuple (PCon "None") (PVar "projWarns") PWild) () (EMatch (EApp (EVar "isNone") (EFieldAccess (EVar "report") "trChecked")) (arm (PCon "True") () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "rejectedJson") (EApp (EApp (EVar "map") (EApp (EVar "relDiagTriple") (EVar "root"))) (EApp (EApp (EApp (EVar "residualJsonTriples") (EVar "target")) (EVar "pathMap")) (EVar "residual"))))) (arm (PCon "False") () (EApp (EVar "rejected") (EApp (EApp (EApp (EVar "residualOrGeneric") (EVar "pathMap")) (EVar "target")) (EVar "residual")))))) (arm (PCon "False") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTargetGate") (EVar "terms")) (EVar "jsonMode")) (EApp (EVar "relDiagTriple") (EVar "root"))) (EVar "target")) (EVar "pathMap")) (EVar "mods")) (EVar "analysis"))) (DoExpr (EApp (EVar "execute") (EVar "projWarns")))))))))))))))))))))))))
 # MARK
-(DUse false (UseGroup ("tools" "run_args") ((mem "RunEngine" true) (mem "runEngine" false) (mem "runArgvFilter" false) (mem "runTargetFlag" false) (mem "runFlagGiven" false))))
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("tools" "run_args") ((mem "RunEngine" true) (mem "runEngine" false) (mem "runArgvFilter" false) (mem "runTargetFlag" false) (mem "runFlagGiven" false) (mem "runPolicyFlag" false))))
 (DUse false (UseGroup ("tools" "run_finish") ((mem "finishRun" false) (mem "RunOptions" true) (mem "checkedRunProgram" false))))
+(DUse false (UseGroup ("tools" "run_cache") ((mem "CachedRun" true) (mem "runCacheDir" false) (mem "runCacheKey" false) (mem "framedFields" false) (mem "binaryIdentity" false) (mem "readCachedRun" false) (mem "writeCachedRun" false))))
+(DUse false (UseGroup ("tools" "vm_run") ((mem "PreparedVm" true) (mem "runPreparedVm" false))))
 (DUse false (UseGroup ("tools" "vm_test_probe") ((mem "executeVmProbe" false) (mem "writeVmProbe" false))))
 (DUse false (UseGroup ("tools" "run_drive") ((mem "RunDrive" true) (mem "DriveFacts" true) (mem "runDriveFor" false) (mem "runLinkVerdict" false) (mem "servedFor" false) (mem "seedRun" false) (mem "elaborateRun" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "defaultMedakaRoot" false) (mem "readPreludeSources" false))))
 (DUse false (UseGroup ("types" "serve_policy") ((mem "ServedLibraries" true))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "reportStaleLine" false) (mem "interfacesDisabled" false) (mem "stdlibModuleParser" false) (mem "loadsStdlibModule" false) (mem "packageSourceDigests" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "reportStaleLine" false) (mem "interfacesDisabled" false) (mem "stdlibModuleParser" false) (mem "loadsStdlibModule" false) (mem "packageSourceDigests" false) (mem "preludeSourceHash" false) (mem "staleLinesReported" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "endsWith" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omKeys" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "TrustClasses" true) (mem "TrustClass" true))))
 (DUse false (UseGroup ("support" "opcount") ((mem "setOpCounting" false) (mem "opSnap" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false) (mem "emitPhaseAO" false) (mem "allocSnap" false) (mem "emitTotal" false) (mem "perfArm" false) (mem "emitAbortTotal" false) (mem "perfSinkOn" false))))
-(DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryVerbProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "runProfile" false) (mem "selectedProfile" false))))
-(DUse false (UseGroup ("tools" "target_check") ((mem "targetRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
+(DUse false (UseGroup ("tools" "target_check") ((mem "RunTerms" true) (mem "runRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
+(DUse false (UseGroup ("tools" "run_policy") ((mem "readPolicy" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "unknownFlagMessage" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "SiblingPair" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesUsing" false) (mem "stdinEntry" false) (mem "readStdinProgram" false) (mem "stdinReadOverride" false) (mem "targetEntryRoots" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "projectTrust" false) (mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesUsing" false) (mem "stdinEntry" false) (mem "readStdinProgram" false) (mem "stdinReadOverride" false) (mem "targetEntryRoots" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "projectTrust" false) (mem "stdlibOwnership" false) (mem "LoadedDecls" false) (mem "loadedSourceOf" false) (mem "loadedSourceDigest" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "cliStdlibExports" false) (mem "ppParseError" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "loadErrorText" false) (mem "preludeDriveInputs" false) (mem "frontEnd" false) (mem "FrontProgram" true) (mem "frontNamedFile" false) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "FrontOutput" true) (mem "ppDiagCliLines" false) (mem "ppDiagBuckets" false) (mem "diagOfTypeError" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "Severity" true) (mem "flushRunEnvelope" false) (mem "readDiagSrc" false) (mem "mkDiag" false) (mem "emitOverrideNotes" false) (mem "siblingPairsOf" false) (mem "siblingPairsAt" false) (mem "readFileSafe" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "residualOrGeneric" false) (mem "mainEntryError" false) (mem "relDiagTriple" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" true))))
@@ -548,14 +802,14 @@ runInvocation invocation sourcesMatch argv =
 (DUse false (UseGroup ("tools" "check_policy") ((mem "EntryAnalysis" true))))
 (DUse false (UseGroup ("driver" "cli_diagnostics") ((mem "deferredInto" false) (mem "takeShippedPrelude" false) (mem "reportShippedHeaders" false) (mem "dieMsg" false) (mem "runAbort" false) (mem "orExit" false) (mem "locatedProjectDiags" false))))
 (DTypeSig true "runHelpText" (TyCon "String"))
-(DFunDef false "runHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka run — Type-check and run a program (interpreter)\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]\n")) (ELit (LString "\n")) (ELit (LString "  --json            emit the Diag JSON envelope on stderr instead of human\n")) (ELit (LString "                    text, for a runtime panic, a static (resolve/type) error\n")) (ELit (LString "                    in the program, or a warning in a SINGLE-FILE program. A\n")) (ELit (LString "                    clean run emits no envelope at all; a multi-module\n")) (ELit (LString "                    program's warnings are not reported by `run` (issue\n")) (ELit (LString "                    #2818) — use `medaka check --json` for those. KNOWN GAP:\n")) (ELit (LString "                    a usage error (bad flag, missing file) or a load/parse\n")) (ELit (LString "                    failure (bad import, malformed source) still prints human\n")) (ELit (LString "                    text on stderr and exits 1 with no envelope, so a\n")) (ELit (LString "                    consumer must handle both.\n")) (ELit (LString "  --engine <name>   eval (default) or vm (experimental)\n")) (ELit (LString "  --allow-internal  permit internal-only externs outside stdlib/\n")) (ELit (LString "  --target <name>   target profile `main` must also fit; every run is\n")) (ELit (LString "                    checked against eval/run (default: [target] profile in\n")) (ELit (LString "                    medaka.toml)\n")) (ELit (LString "  --release         accepted, ignored — the interpreter has no release mode.\n")) (ELit (LString "                    There is no `build --release`; a native build is always\n")) (ELit (LString "                    optimized. Kept so a `--release` in a shared script does\n")) (ELit (LString "                    not make `medaka run` fail.\n")) (ELit (LString "\n")) (ELit (LString "`run` is the interpreter: it starts at once but runs slowly. For speed, use\n")) (ELit (LString "`medaka build`, the fast native path.\n")) (ELit (LString "\n")) (ELit (LString "Args after <file.mdk> are passed through to the program's own `args`.\n")) (ELit (LString "`medaka run -` reads the program from standard input (a heredoc), so the\n")) (ELit (LString "program's own `readAll`/`readLine` see end-of-file; a script that is also a\n")) (ELit (LString "filter must be run from a file. Imports resolve against the current directory.\n")) (ELit (LString "Inline-eval (`-e <expr>`) is NOT supported; use `medaka run -` and a heredoc.\n")))))
+(DFunDef false "runHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka run — Type-check and run a program (interpreter)\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] [--policy <file>] <file.mdk | -> [args...]\n")) (ELit (LString "\n")) (ELit (LString "  --json            emit the Diag JSON envelope on stderr instead of human\n")) (ELit (LString "                    text, for a runtime panic, a static (resolve/type) error\n")) (ELit (LString "                    in the program, or a warning in a SINGLE-FILE program. A\n")) (ELit (LString "                    clean run emits no envelope at all; a multi-module\n")) (ELit (LString "                    program's warnings are not reported by `run` (issue\n")) (ELit (LString "                    #2818) — use `medaka check --json` for those. KNOWN GAP:\n")) (ELit (LString "                    a usage error (bad flag, missing file) or a load/parse\n")) (ELit (LString "                    failure (bad import, malformed source) still prints human\n")) (ELit (LString "                    text on stderr and exits 1 with no envelope, so a\n")) (ELit (LString "                    consumer must handle both.\n")) (ELit (LString "  --engine <name>   vm (default) or eval (tree-walking interpreter)\n")) (ELit (LString "  --policy <file>   hold the run to the policy in <file>: a TOML file whose\n")) (ELit (LString "                    [agent.capabilities] table has one key per effect label\n")) (ELit (LString "                    the program may perform (`Stdout = true`, `Exec = [\"git\"]`).\n")) (ELit (LString "                    A program whose `main` performs more is refused before\n")) (ELit (LString "                    any of it runs, with the effect and the calls that reach\n")) (ELit (LString "                    it. Under a policy that grants `Exec`, `runCommand` and\n")) (ELit (LString "                    `runCommandBatch` start subprocesses; without one, `run`\n")) (ELit (LString "                    refuses a program that reaches them.\n")) (ELit (LString "  --allow-internal  permit internal-only externs outside stdlib/\n")) (ELit (LString "  --target <name>   target profile `main` must also fit; every run is\n")) (ELit (LString "                    checked against eval/run (default: [target] profile in\n")) (ELit (LString "                    medaka.toml)\n")) (ELit (LString "  --release         accepted, ignored — the interpreter has no release mode.\n")) (ELit (LString "                    There is no `build --release`; a native build is always\n")) (ELit (LString "                    optimized. Kept so a `--release` in a shared script does\n")) (ELit (LString "                    not make `medaka run` fail.\n")) (ELit (LString "\n")) (ELit (LString "`run` checks the source and executes it on the bytecode VM by default.\n")) (ELit (LString "Use `medaka build` to compile a native executable for repeated runs.\n")) (ELit (LString "A VM run keeps the bytecode it prepared in the cache directory, so the next\n")) (ELit (LString "run of an unchanged program does not check it again. MEDAKA_NO_RUN_CACHE=1\n")) (ELit (LString "turns that off.\n")) (ELit (LString "\n")) (ELit (LString "Args after <file.mdk> are passed through to the program's own `args`.\n")) (ELit (LString "`medaka run -` reads the program from standard input (a heredoc), so the\n")) (ELit (LString "program's own `readAll`/`readLine` see end-of-file; a script that is also a\n")) (ELit (LString "filter must be run from a file. Imports resolve against the current directory.\n")) (ELit (LString "Inline-eval (`-e <expr>`) is NOT supported; use `medaka run -` and a heredoc.\n")))))
 (DTypeSig false "runArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "runArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "run"))) (EListLit (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--json")))) (ELit (LString "emit the structured-diagnostics envelope on stderr"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--allow-internal")))) (ELit (LString "permit internal-only externs outside stdlib/"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--release")))) (ELit (LString "accepted and ignored (eval is never optimized)"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--target")))) (ELit (LString "NAME"))) (ELit (LString "target profile `main` must also fit"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--engine")))) (ELit (LString "eval|vm"))) (ELit (LString "interpreter engine (default: eval)"))))))
+(DFunDef false "runArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "run"))) (EListLit (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--json")))) (ELit (LString "emit the structured-diagnostics envelope on stderr"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--allow-internal")))) (ELit (LString "permit internal-only externs outside stdlib/"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--release")))) (ELit (LString "accepted and ignored by both interpreters"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--target")))) (ELit (LString "NAME"))) (ELit (LString "target profile `main` must also fit"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--engine")))) (ELit (LString "eval|vm"))) (ELit (LString "interpreter engine (default: vm)"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--policy")))) (ELit (LString "FILE"))) (ELit (LString "policy the program's effects must fit"))))))
 (DData Private "PerfMarks" () ((variant "PerfMarks" (ConNamed (field "marksStart" (TyCon "Float")) (field "marksCheck" (TyCon "Float")) (field "marksAlloc" (TyCon "Float")) (field "marksOps" (TyCon "Int"))))) ())
 (DTypeSig false "runEvalPerf" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "PerfMarks") (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "runEvalPerf" ((PVar "perfOn") (PVar "target") (PVar "marks") PWild) (EBlock (DoLet false false (PVar "perfTEval") (EApp (EVar "now") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitPhaseAO") (EVar "perfOn")) (ELit (LString "eval"))) (EBinOp "-" (EVar "perfTEval") (EFieldAccess (EVar "marks") "marksCheck"))) (EBinOp "-" (EApp (EVar "allocSnap") (ELit LUnit)) (EFieldAccess (EVar "marks") "marksAlloc"))) (EVar "target")) (EBinOp "-" (EApp (EVar "opSnap") (ELit LUnit)) (EFieldAccess (EVar "marks") "marksOps")))) (DoExpr (EApp (EApp (EVar "emitTotal") (EVar "perfOn")) (EBinOp "-" (EVar "perfTEval") (EFieldAccess (EVar "marks") "marksStart"))))))
-(DTypeSig false "runTargetGate" (TyFun (TyCon "Bool") (TyFun (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "EntryAnalysis") (TyEffect ("IO") None (TyCon "Unit")))))))))
-(DFunDef false "runTargetGate" ((PVar "jsonMode") (PVar "rel") (PVar "target") (PVar "pathMap") (PVar "mods") (PVar "analysis")) (EBlock (DoLet false false (PVar "startable") (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "Some" (PTuple PWild (PVar "edecls"))) () (EApp (EVar "isNone") (EApp (EVar "mainEntryError") (EVar "edecls")))) (arm (PCon "None") () (EVar "False")))) (DoLet false false (PVar "refusal") (EIf (EVar "startable") (EApp (EApp (EApp (EApp (EVar "targetRefusal") (EApp (EVar "runProfile") (EUnOp "!" (EVar "selectedProfile")))) (EVar "target")) (EVar "pathMap")) (EFieldAccess (EVar "analysis") "eaTarget")) (EListLit))) (DoExpr (EMatch (EVar "refusal") (arm (PList) () (ELit LUnit)) (arm (PVar "ds") () (EBlock (DoLet false false (PVar "src") (EApp (EVar "readFileSafe") (EVar "target"))) (DoExpr (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EApp (EApp (EMethodRef "map") (EVar "rel")) (EApp (EApp (EApp (EApp (EVar "foldTargetDiags") (EVar "target")) (EVar "src")) (EVar "ds")) (EListLit))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppTargetDiag") (EVar "target")) (EVar "src"))) (EVar "ds")))))))))))))
+(DTypeSig false "runTargetGate" (TyFun (TyCon "RunTerms") (TyFun (TyCon "Bool") (TyFun (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "EntryAnalysis") (TyEffect ("IO") None (TyCon "Unit"))))))))))
+(DFunDef false "runTargetGate" ((PVar "terms") (PVar "jsonMode") (PVar "rel") (PVar "target") (PVar "pathMap") (PVar "mods") (PVar "analysis")) (EBlock (DoLet false false (PVar "startable") (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "Some" (PTuple PWild (PVar "edecls"))) () (EApp (EVar "isNone") (EApp (EVar "mainEntryError") (EVar "edecls")))) (arm (PCon "None") () (EVar "False")))) (DoLet false false (PVar "refusal") (EIf (EVar "startable") (EApp (EApp (EApp (EApp (EApp (EVar "runRefusal") (EVar "terms")) (EApp (EVar "runProfile") (EUnOp "!" (EVar "selectedProfile")))) (EVar "target")) (EVar "pathMap")) (EFieldAccess (EVar "analysis") "eaTarget")) (EListLit))) (DoExpr (EMatch (EVar "refusal") (arm (PList) () (ELit LUnit)) (arm (PVar "ds") () (EBlock (DoLet false false (PVar "src") (EApp (EVar "readFileSafe") (EVar "target"))) (DoExpr (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EApp (EApp (EMethodRef "map") (EVar "rel")) (EApp (EApp (EApp (EApp (EVar "foldTargetDiags") (EVar "target")) (EVar "src")) (EVar "ds")) (EListLit))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppTargetDiag") (EVar "target")) (EVar "src"))) (EVar "ds")))))))))))))
 (DTypeSig false "runAbortJson" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runAbortJson" ((PVar "triples")) (EBlock (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "pendingRunDiags")) (EApp (EVar "nonEmptyTriples") (EVar "triples")))) (DoExpr (EApp (EVar "flushRunEnvelope") (EUnOp "!" (EVar "pendingRunDiags")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "resolveErrorJsonTriples" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
@@ -581,5 +835,25 @@ runInvocation invocation sourcesMatch argv =
 (DFunDef false "runVmProbeCmd" (PWild PWild) (EApp (EVar "runAbort") (ELit (LString "medaka test --vm-probe: invalid worker arguments"))))
 (DTypeSig true "runRunCmd" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "runRunCmd" () (EApp (EVar "runInvocation") (EVar "UserRun")))
+(DTypeSig false "readPolicyFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "readPolicyFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the policy ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "reason")))) (ELit (LString ""))))) (DoExpr (ELit (LString "")))))))
+(DData Private "RunSlotFacts" () ((variant "RunSlotFacts" (ConNamed (field "slotFlags" (TyApp (TyCon "List") (TyCon "String"))) (field "slotPolicy" (TyApp (TyCon "Option") (TyCon "String"))) (field "slotTarget" (TyCon "String")) (field "slotStdlib" (TyCon "String")) (field "slotRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "slotSourcesMatch" (TyCon "Bool")) (field "slotPrelude" (TyCon "PreludeInputs")) (field "slotModules" (TyApp (TyCon "List") (TyCon "LoadedDecls"))) (field "slotTrusted" (TyApp (TyCon "List") (TyCon "String"))) (field "slotClasses" (TyCon "TrustClasses")) (field "slotFlatStdlib" (TyCon "Bool")) (field "slotOwnedStdlib" (TyApp (TyCon "List") (TyCon "String"))) (field "slotSiblings" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
+(DTypeSig false "runSlot" (TyFun (TyCon "RunSlotFacts") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "runSlot" ((PVar "facts")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runCacheDir") (ELit LUnit))) (ELam ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "binaryIdentity") (ELit LUnit))) (ELam ((PVar "binary")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EVar "moduleField")) (EFieldAccess (EVar "facts") "slotModules"))) (ELam ((PVar "modules")) (ELet false (PVar "replayable") (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (ELit (LString ""))) (ELit (LString ""))) (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_VM_LINK_REPORT"))) (ELit (LString ""))) (ELit (LString "")))) (EApp (EVar "isNone") (EUnOp "!" (EVar "selectedProfile")))) (EBinOp "==" (EUnOp "!" (EVar "staleLinesReported")) (ELit (LInt 0)))) (EIf (EVar "replayable") (EApp (EVar "Some") (ETuple (EVar "dir") (EApp (EVar "runCacheKey") (EListLit (EVar "binary") (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotFlags")) (EApp (EVar "framedFields") (EMatch (EFieldAccess (EVar "facts") "slotPolicy") (arm (PCon "Some" (PVar "text")) () (EListLit (EVar "text"))) (arm (PCon "None") () (EListLit)))) (EFieldAccess (EVar "facts") "slotTarget") (EFieldAccess (EVar "facts") "slotStdlib") (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotRoots")) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_VM_LINK"))) (ELit (LString ""))) (EApp (EVar "boolField") (EApp (EVar "interfacesDisabled") (ELit LUnit))) (EApp (EVar "boolField") (EFieldAccess (EVar "facts") "slotSourcesMatch")) (EApp (EVar "preludeSourceHash") (EFieldAccess (EFieldAccess (EVar "facts") "slotPrelude") "pnRuntimeSrc")) (EApp (EVar "preludeSourceHash") (EFieldAccess (EFieldAccess (EVar "facts") "slotPrelude") "pnCoreSrc")) (EApp (EVar "framedFields") (EVar "modules")) (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotTrusted")) (EApp (EVar "classesField") (EFieldAccess (EVar "facts") "slotClasses")) (EApp (EVar "boolField") (EFieldAccess (EVar "facts") "slotFlatStdlib")) (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotOwnedStdlib")) (EApp (EVar "framedFields") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "pair")) (EListLit (EFieldAccess (EVar "pair") "spSibling") (EFieldAccess (EVar "pair") "spSubject")))) (EFieldAccess (EVar "facts") "slotSiblings"))))))) (EVar "None"))))))))))
+(DTypeSig false "moduleField" (TyFun (TyCon "LoadedDecls") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "moduleField" ((PTuple (PVar "mid") (PVar "path") PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "src")) (EApp (EVar "framedFields") (EListLit (EVar "mid") (EVar "path") (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src")))))) (EApp (EVar "loadedSourceOf") (EVar "path"))))
+(DTypeSig false "boolField" (TyFun (TyCon "Bool") (TyCon "String")))
+(DFunDef false "boolField" ((PVar "flag")) (EIf (EVar "flag") (ELit (LString "1")) (ELit (LString "0"))))
+(DTypeSig false "classesField" (TyFun (TyCon "TrustClasses") (TyCon "String")))
+(DFunDef false "classesField" ((PCon "TrustClasses" (PVar "entry") (PVar "dependencies"))) (EBlock (DoLet false false (PVar "entryClass") (EMatch (EVar "entry") (arm (PCon "TrustOwnProject") () (ELit (LString "own"))) (arm (PCon "TrustDependency") () (ELit (LString "dependency"))) (arm (PCon "TrustNoProject") () (ELit (LString "none"))))) (DoExpr (EApp (EVar "framedFields") (EBinOp "::" (EVar "entryClass") (EApp (EVar "omKeys") (EVar "dependencies")))))))
+(DTypeSig false "keptRun" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "CachedRun")))))
+(DFunDef false "keptRun" ((PVar "slot")) (EApp (EApp (EVar "$core.andThen") (EVar "slot")) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "dir") (PVar "key")) () (EApp (EApp (EVar "readCachedRun") (EVar "dir")) (EVar "key")))))))
+(DTypeSig false "runKept" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CachedRun") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "runKept" ((PVar "arguments") (PVar "kept")) (EBlock (DoExpr (EIf (EBinOp "/=" (EFieldAccess (EVar "kept") "warnings") (ELit (LString ""))) (EApp (EVar "ePutStr") (EFieldAccess (EVar "kept") "warnings")) (ELit LUnit))) (DoLet false false (PVar "prepared") (ERecordCreate "PreparedVm" ((fa "entry" (EFieldAccess (EVar "kept") "entry")) (fa "bytes" (EFieldAccess (EVar "kept") "object"))))) (DoExpr (EMatch (EApp (EApp (EVar "runPreparedVm") (EVar "arguments")) (EVar "prepared")) (arm (PCon "Ok" (PLit LUnit)) () (ELit LUnit)) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "runAbort") (EBinOp "++" (ELit (LString "VM: ")) (EVar "reason"))))))))
+(DTypeSig false "keepRun" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "PreparedVm") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "keepRun" ((PCon "None") PWild PWild) (ELit LUnit))
+(DFunDef false "keepRun" ((PCon "Some" (PTuple (PVar "dir") (PVar "key"))) (PVar "warnings") (PVar "prepared")) (EIf (EBinOp "==" (EUnOp "!" (EVar "staleLinesReported")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "writeCachedRun") (EVar "dir")) (EVar "key")) (ERecordCreate "CachedRun" ((fa "entry" (EFieldAccess (EVar "prepared") "entry")) (fa "warnings" (EVar "warnings")) (fa "object" (EFieldAccess (EVar "prepared") "bytes"))))) (ELit LUnit)))
 (DTypeSig false "runInvocation" (TyFun (TyCon "RunInvocation") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "runInvocation" ((PVar "invocation") (PVar "sourcesMatch") (PVar "argv")) (EBlock (DoLet false false (PVar "perfOn") (EApp (EVar "perfEnabled") (ELit LUnit))) (DoExpr (EApp (EVar "setOpCounting") (EVar "perfOn"))) (DoLet false false (PVar "perfT0") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "jsonMode") (EApp (EApp (EVar "runFlagGiven") (ELit (LString "--json"))) (EVar "argv"))) (DoLet false false (PVar "engine") (EMatch (EApp (EVar "runEngine") (EVar "argv")) (arm (PCon "Ok" (PVar "engine")) () (EVar "engine")) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EVar "runAbort") (EVar "reason"))) (DoExpr (EVar "EvalEngine")))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "perfSinkOn")) (EBinOp "&&" (EVar "jsonMode") (EVar "perfOn")))) (DoExpr (EMatch (EApp (EVar "runArgvFilter") (EVar "argv")) (arm (PList) () (EApp (EVar "runAbort") (ELit (LString "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] [--engine eval|vm] <file.mdk | -> [args...]")))) (arm (PCons (PVar "target") PWild) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "target") (ELit (LString "-"))) (EBinOp ">" (EApp (EVar "stringLength") (EVar "target")) (ELit (LInt 0)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "target")) (ELit (LString "-")))))) (EApp (EVar "runAbort") (EApp (EApp (EVar "unknownFlagMessage") (EVar "runArgSpec")) (EVar "target")))) (arm (PCons (PVar "target") PWild) ((GBool (EBinOp "&&" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "target"))) (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "target"))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "target")))))) (EApp (EVar "runAbort") (EBinOp "++" (ELit (LString "error: no such file: ")) (EVar "target")))) (arm (PCons (PVar "target") PWild) ((GBool (EBinOp "==" (EVar "target") (EVar "stdinEntry")))) (EApp (EVar "runAbort") (ELit (LString "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input")))) (arm (PCons (PVar "rawTarget") (PVar "progArgs")) () (EBlock (DoLet false false (PVar "isStdin") (EBinOp "==" (EVar "rawTarget") (ELit (LString "-")))) (DoLet false false (PVar "target") (EIf (EVar "isStdin") (EVar "stdinEntry") (EVar "rawTarget"))) (DoLet false false (PVar "stdinText") (EIf (EVar "isStdin") (EApp (EVar "orExit") (EApp (EVar "readStdinProgram") (ELit LUnit))) (ELit (LString "")))) (DoExpr (EApp (EVar "perfArm") (EVar "perfT0"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "carryVerbProfile") (EVar "dieMsg")) (EApp (EVar "runTargetFlag") (EVar "argv"))) (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "extra") (EMatch (EVar "invocation") (arm (PCon "UserRun") () (EListLit)) (arm (PRec "ProbeBuild" ((rf "extraRoots" None)) false) () (EVar "extraRoots")))) (DoLet false false (PVar "roots") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "target")) (EVar "extra")) (EListLit (EVar "stdlibDir")))) (DoLet false false (PVar "allowInternal") (EApp (EApp (EVar "runFlagGiven") (ELit (LString "--allow-internal"))) (EVar "argv"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "progArgsRef")) (EVar "progArgs"))) (DoLet false false (PVar "prelude") (EApp (EVar "orExit") (EApp (EVar "readPreludeSources") (EVar "stdlibDir")))) (DoLet false false (PVar "rsrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (DoLet false false (PVar "csrc") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (DoLet false false (PVar "tsrc") (EIf (EVar "isStdin") (EVar "stdinText") (EApp (EVar "readFileSafe") (EVar "target")))) (DoLet false false (PVar "readEntry") (EApp (EVar "stdinReadOverride") (EVar "stdinText"))) (DoLet false false (PVar "parseModule") (EApp (EApp (EApp (EVar "stdlibModuleParser") (EApp (EVar "not") (EVar "jsonMode"))) (ELam ((PVar "msg")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "runAbort")) (EVar "None")) (EApp (EVar "Some") (EVar "msg"))))) (EVar "prelude"))) (DoLet false false (PVar "modsWithPath") (EMatch (EApp (EApp (EApp (EApp (EVar "loadProgramFilesUsing") (EVar "parseModule")) (EVar "readEntry")) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "lerr")) () (EBlock (DoExpr (EApp (EApp (EVar "reportShippedHeaders") (EApp (EVar "deferredInto") (EVar "jsonMode"))) (EVar "prelude"))) (DoLet false false PWild (EApp (EVar "orExit") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "ppParseError") (EVar "tsrc")) (EVar "target"))) (EApp (EVar "parseResult") (EVar "tsrc"))))) (DoExpr (EApp (EVar "runAbort") (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))) (DoExpr (EApp (EVar "panic") (ELit (LString "unreachable")))))) (arm (PCon "Ok" (PTuple (PVar "mp") (PVar "notes"))) () (EBlock (DoExpr (EIf (EApp (EVar "not") (EVar "jsonMode")) (EApp (EVar "emitOverrideNotes") (EVar "notes")) (ELit LUnit))) (DoExpr (EVar "mp")))))) (DoLet false false (PVar "mods") (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "modsWithPath"))) (DoLet false false (PVar "pathMap") (EApp (EApp (EMethodRef "map") (EVar "modIdToPath")) (EVar "modsWithPath"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "modulePathMap")) (EVar "pathMap"))) (DoLet false false (PVar "rtD") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreD") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoLet false false (PVar "modsD") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "ds"))) (ETuple (EVar "mid") (EApp (EApp (EVar "desugarIn") (EVar "mid")) (EVar "ds"))))) (EVar "mods"))) (DoExpr (EApp (EApp (EVar "takeShippedPrelude") (EApp (EVar "deferredInto") (EVar "jsonMode"))) (EVar "prelude"))) (DoLet false false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "projectTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PTuple (PVar "flatStdlib") (PVar "ownedStdlib")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "preludeDriveInputs") (EUnOp "!" (EVar "selectedProfile"))) (EVar "rsrc")) (EVar "csrc")) (EVar "flatStdlib")) (EVar "ownedStdlib")) (EMatch (EVar "invocation") (arm (PCon "UserRun") () (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "modsWithPath"))) (arm (PRec "ProbeBuild" ((rf "sourceTarget" None)) false) () (EApp (EApp (EApp (EVar "siblingPairsAt") (EVar "sourceTarget")) (EVar "roots")) (EVar "modsWithPath")))))) (DoLet false false (PVar "link") (EApp (EApp (EApp (EVar "runLinkVerdict") (EVar "engine")) (EVar "stdlibDir")) (ELam (PWild) (EIf (EBinOp "&&" (EVar "sourcesMatch") (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))) (EApp (EApp (EVar "packageSourceDigests") (EVar "prelude")) (EVar "modsWithPath")) (EVar "None"))))) (DoLet false false (PVar "drive") (EApp (EVar "runDriveFor") (ERecordCreate "DriveFacts" ((fa "dfEngine" (EVar "engine")) (fa "dfLink" (EVar "link")) (fa "dfJson" (EVar "jsonMode")) (fa "dfInterfaces" (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))) (fa "dfStdlibImport" (EApp (EApp (EApp (EVar "loadsStdlibModule") (EVar "stdlibDir")) (EVar "ownedStdlib")) (EVar "modsWithPath"))))))) (DoLet false false (PVar "seeded") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "seedRun") (EVar "runAbort")) (EVar "drive")) (EVar "prelude")) (EVar "ownedStdlib")) (EVar "modsWithPath")) (EVar "modsD"))) (DoLet false false (PVar "perfTLoad") (EApp (EVar "now") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "load"))) (EBinOp "-" (EVar "perfTLoad") (EVar "perfT0"))) (EVar "target"))) (DoLet false false (PVar "program") (EMatch (EVar "modsWithPath") (arm (PList (PVar "m")) () (EApp (EVar "frontNamedFile") (EVar "m"))) (arm PWild () (EApp (EApp (EVar "FrontGraph") (EVar "modsWithPath")) (EVar "modsD"))))) (DoLet false false (PVar "executionDriver") (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString "async"))) (fa "binding" (ELit (LString "runAsyncMain")))))) (DoLet false true (PVar "frontOf") (ELam ((PVar "drove")) (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "cliStdlibExports") (EVar "stdlibDir"))) (ELam ((PVar "d")) (EApp (EApp (EApp (EApp (EApp (EVar "elaborateRun") (EVar "runAbort")) (EVar "drove")) (EFieldAccess (EVar "seeded") "slIds")) (EVar "d")) (EVar "executionDriver")))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EVar "inputs")) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EVar "trusted")) (fa "fiClasses" (EVar "classes")) (fa "fiRuntimeSrc" (EVar "rsrc")) (fa "fiCoreSrc" (EVar "csrc")) (fa "fiPolicy" (EIf (EBinOp "==" (EVar "drove") (EVar "ServeStdlib")) (EApp (EVar "PlainRunLibraries") (EVar "seeded")) (EVar "NeverDriveRejected"))) (fa "fiProgram" (EVar "program"))))))) (DoLet false false (PVar "front") (EApp (EVar "frontOf") (EVar "drive"))) (DoLet false false (PVar "report") (EFieldAccess (EVar "front") "foReport")) (DoLet false false (PVar "programFrom") (EApp (EApp (EApp (EApp (EApp (EVar "checkedRunProgram") (EVar "pathMap")) (EVar "rtD")) (EFieldAccess (EVar "inputs") "diSibling")) (EVar "executionDriver")) (ETuple (EVar "coreD") (EVar "modsD")))) (DoLet false false (PVar "options") (ERecordCreate "RunOptions" ((fa "engine" (EVar "engine")) (fa "saveProbe" (EMatch (EVar "invocation") (arm (PCon "UserRun") () (EVar "None")) (arm (PRec "ProbeBuild" ((rf "output" None)) false) () (EApp (EVar "Some") (EApp (EVar "writeVmProbe") (EVar "output")))))) (fa "stdlibRoot" (EVar "stdlibDir")) (fa "arguments" (EUnOp "!" (EVar "progArgsRef"))) (fa "target" (EVar "target")) (fa "jsonMode" (EVar "jsonMode")) (fa "link" (EVar "link")) (fa "served" (EApp (EApp (EApp (EVar "servedFor") (EVar "drive")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EFieldAccess (EVar "a") "eaStdlibDecls"))) (EFieldAccess (EVar "front") "foDriven")))) (ELam (PWild) (EApp (EVar "programFrom") (EApp (EVar "frontOf") (EVar "CheckAll"))))))))) (DoLet false true (PVar "execute") (ELam ((PVar "warnings")) (EBlock (DoLet false false (PVar "perfTCheck") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "allocCheck") (EApp (EVar "allocSnap") (ELit LUnit))) (DoLet false false (PVar "opCheck") (EApp (EVar "opSnap") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "check"))) (EBinOp "-" (EVar "perfTCheck") (EVar "perfTLoad"))) (EVar "target"))) (DoExpr (EMatch (EApp (EVar "programFrom") (EVar "front")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "runAbort") (EVar "msg"))) (arm (PCon "Ok" (PVar "executed")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "finishRun") (EVar "options")) (EVar "executed")) (EApp (EVar "last") (EVar "mods"))) (EVar "warnings")) (EVar "runAbort")) (EVar "runAbortJson")) (EApp (EApp (EApp (EVar "runEvalPerf") (EVar "perfOn")) (EVar "target")) (EApp (EApp (EApp (EApp (EVar "PerfMarks") (EVar "perfT0")) (EVar "perfTCheck")) (EVar "allocCheck")) (EVar "opCheck")))))))))) (DoExpr (EMatch (EVar "mods") (arm (PList PWild) () (EBlock (DoLet false false (PVar "tsrc") (EIf (EVar "isStdin") (EVar "stdinText") (EApp (EVar "readFileSafe") (EVar "target")))) (DoLet false false (PVar "diags") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags"))) (DoExpr (EMatch (ETuple (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EVar "diags")) (EFieldAccess (EVar "front") "foDriven")) (arm (PTuple (PList) (PCon "Some" (PVar "analysis"))) () (EBlock (DoLet false false (PVar "residual") (EFieldAccess (EFieldAccess (EVar "analysis") "eaElab") "erResidual")) (DoExpr (EMatch (EApp (EVar "isNone") (EFieldAccess (EVar "report") "trChecked")) (arm (PCon "True") () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EApp (EApp (EApp (EVar "residualJsonTriples") (EVar "target")) (EVar "pathMap")) (EVar "residual")))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EApp (EApp (EVar "residualOrGeneric") (EVar "pathMap")) (EVar "target")) (EVar "residual")))))) (arm (PCon "False") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTargetGate") (EVar "jsonMode")) (ELam ((PVar "t")) (EVar "t"))) (EVar "target")) (EVar "pathMap")) (EVar "mods")) (EVar "analysis"))) (DoExpr (EApp (EVar "execute") (EApp (EApp (EApp (EVar "allWarnTriples") (EVar "tsrc")) (EVar "target")) (EVar "diags")))))))))) (arm (PTuple (PVar "errs") PWild) () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EListLit (ETuple (EVar "target") (EVar "tsrc") (EVar "diags"))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "tsrc"))) (EVar "target"))) (EVar "errs"))))))))))) (arm PWild () (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "None") () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EApp (EApp (EMethodRef "map") (EApp (EVar "relDiagTriple") (EVar "root"))) (EApp (EVar "resolveErrorJsonTriples") (EFieldAccess (EVar "front") "foDiags"))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EVar "ppDiagBuckets") (EFieldAccess (EVar "front") "foDiags")))))) (arm (PCon "Some" (PVar "analysis")) () (EBlock (DoLet false false (PVar "residual") (EFieldAccess (EFieldAccess (EVar "analysis") "eaElab") "erResidual")) (DoExpr (EMatch (EApp (EVar "locatedProjectDiags") (EFieldAccess (EVar "front") "foDiags")) (arm (PTuple (PCon "Some" (PVar "errText")) PWild PWild) () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EBlock (DoLet false false (PVar "jsonTriples") (EApp (EApp (EMethodRef "map") (EApp (EVar "relDiagTriple") (EVar "root"))) (EApp (EVar "nonEmptyTriples") (EApp (EApp (EMethodRef "map") (EVar "readDiagSrc")) (EFieldAccess (EVar "front") "foDiags"))))) (DoExpr (EApp (EVar "runAbortJson") (EVar "jsonTriples"))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EVar "errText"))))) (arm (PTuple (PCon "None") (PVar "projWarns") PWild) () (EMatch (EApp (EVar "isNone") (EFieldAccess (EVar "report") "trChecked")) (arm (PCon "True") () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "runAbortJson") (EApp (EApp (EMethodRef "map") (EApp (EVar "relDiagTriple") (EVar "root"))) (EApp (EApp (EApp (EVar "residualJsonTriples") (EVar "target")) (EVar "pathMap")) (EVar "residual"))))) (arm (PCon "False") () (EApp (EVar "runAbort") (EApp (EApp (EApp (EVar "residualOrGeneric") (EVar "pathMap")) (EVar "target")) (EVar "residual")))))) (arm (PCon "False") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTargetGate") (EVar "jsonMode")) (EApp (EVar "relDiagTriple") (EVar "root"))) (EVar "target")) (EVar "pathMap")) (EVar "mods")) (EVar "analysis"))) (DoExpr (EApp (EVar "execute") (EVar "projWarns")))))))))))))))))))))
+(DFunDef false "runInvocation" ((PVar "invocation") (PVar "sourcesMatch") (PVar "argv")) (EBlock (DoLet false false (PVar "run") (EApp (EApp (EApp (EVar "prepareInvocation") (EVar "invocation")) (EVar "sourcesMatch")) (EVar "argv"))) (DoExpr (EApp (EVar "run") (ELit LUnit)))))
+(DTypeSig false "prepareInvocation" (TyFun (TyCon "RunInvocation") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "prepareInvocation" ((PVar "invocation") (PVar "sourcesMatch") (PVar "argv")) (EBlock (DoLet false false (PVar "perfOn") (EApp (EVar "perfEnabled") (ELit LUnit))) (DoExpr (EApp (EVar "setOpCounting") (EVar "perfOn"))) (DoLet false false (PVar "perfT0") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "jsonMode") (EApp (EApp (EVar "runFlagGiven") (ELit (LString "--json"))) (EVar "argv"))) (DoLet false false (PVar "engine") (EMatch (EApp (EVar "runEngine") (EVar "argv")) (arm (PCon "Ok" (PVar "engine")) () (EVar "engine")) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EVar "runAbort") (EVar "reason"))) (DoExpr (EVar "EvalEngine")))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "perfSinkOn")) (EBinOp "&&" (EVar "jsonMode") (EVar "perfOn")))) (DoLet false true (PVar "rejected") (ELam ((PVar "message")) (ELam (PWild) (EApp (EVar "runAbort") (EVar "message"))))) (DoLet false true (PVar "rejectedJson") (ELam ((PVar "triples")) (ELam (PWild) (EApp (EVar "runAbortJson") (EVar "triples"))))) (DoExpr (EMatch (EApp (EVar "runArgvFilter") (EVar "argv")) (arm (PList) () (EApp (EVar "rejected") (ELit (LString "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] [--engine eval|vm] [--policy <file>] <file.mdk | -> [args...]")))) (arm (PCons (PVar "target") PWild) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "target") (ELit (LString "-"))) (EBinOp ">" (EApp (EVar "stringLength") (EVar "target")) (ELit (LInt 0)))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "target")) (ELit (LString "-")))))) (EApp (EVar "rejected") (EApp (EApp (EVar "unknownFlagMessage") (EVar "runArgSpec")) (EVar "target")))) (arm (PCons (PVar "target") PWild) ((GBool (EBinOp "&&" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "target"))) (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "target"))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "target")))))) (EApp (EVar "rejected") (EBinOp "++" (ELit (LString "error: no such file: ")) (EVar "target")))) (arm (PCons (PVar "target") PWild) ((GBool (EBinOp "==" (EVar "target") (EVar "stdinEntry")))) (EApp (EVar "rejected") (ELit (LString "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input")))) (arm (PCons (PVar "rawTarget") (PVar "progArgs")) () (EBlock (DoLet false false (PVar "isStdin") (EBinOp "==" (EVar "rawTarget") (ELit (LString "-")))) (DoLet false false (PVar "target") (EIf (EVar "isStdin") (EVar "stdinEntry") (EVar "rawTarget"))) (DoLet false false (PVar "stdinText") (EIf (EVar "isStdin") (EApp (EVar "orExit") (EApp (EVar "readStdinProgram") (ELit LUnit))) (ELit (LString "")))) (DoExpr (EApp (EVar "perfArm") (EVar "perfT0"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "carryVerbProfile") (EVar "dieMsg")) (EApp (EVar "runTargetFlag") (EVar "argv"))) (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "extra") (EMatch (EVar "invocation") (arm (PCon "UserRun") () (EListLit)) (arm (PRec "ProbeBuild" ((rf "extraRoots" None)) false) () (EVar "extraRoots")))) (DoLet false false (PVar "roots") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "target")) (EVar "extra")) (EListLit (EVar "stdlibDir")))) (DoLet false false (PVar "allowInternal") (EApp (EApp (EVar "runFlagGiven") (ELit (LString "--allow-internal"))) (EVar "argv"))) (DoLet false false (PVar "policyText") (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EVar "readPolicyFile") (EVar "path"))))) (EApp (EVar "orExit") (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (EApp (EVar "runPolicyFlag") (EVar "argv")))))) (DoLet false false (PVar "terms") (ERecordCreate "RunTerms" ((fa "policy" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "path") (PVar "text"))) (EApp (EVar "orExit") (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (ELit (LString "error: the policy ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (EApp (EApp (EVar "readPolicy") (EVar "path")) (EVar "text")))))) (EVar "policyText"))) (fa "vm" (EMatch (EVar "engine") (arm (PCon "VmEngine") () (EVar "True")) (arm (PCon "EvalEngine") () (EVar "False"))))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "progArgsRef")) (EVar "progArgs"))) (DoLet false false (PVar "prelude") (EApp (EVar "orExit") (EApp (EVar "readPreludeSources") (EVar "stdlibDir")))) (DoLet false false (PVar "rsrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (DoLet false false (PVar "csrc") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (DoLet false false (PVar "tsrc") (EIf (EVar "isStdin") (EVar "stdinText") (EApp (EVar "readFileSafe") (EVar "target")))) (DoLet false false (PVar "readEntry") (EApp (EVar "stdinReadOverride") (EVar "stdinText"))) (DoLet false false (PVar "parseModule") (EApp (EApp (EApp (EVar "stdlibModuleParser") (EApp (EVar "not") (EVar "jsonMode"))) (ELam ((PVar "msg")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "runAbort")) (EVar "None")) (EApp (EVar "Some") (EVar "msg"))))) (EVar "prelude"))) (DoLet false false (PVar "modsWithPath") (EMatch (EApp (EApp (EApp (EApp (EVar "loadProgramFilesUsing") (EVar "parseModule")) (EVar "readEntry")) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "lerr")) () (EBlock (DoExpr (EApp (EApp (EVar "reportShippedHeaders") (EApp (EVar "deferredInto") (EVar "jsonMode"))) (EVar "prelude"))) (DoLet false false PWild (EApp (EVar "orExit") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "ppParseError") (EVar "tsrc")) (EVar "target"))) (EApp (EVar "parseResult") (EVar "tsrc"))))) (DoExpr (EApp (EVar "runAbort") (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))) (DoExpr (EApp (EVar "panic") (ELit (LString "unreachable")))))) (arm (PCon "Ok" (PTuple (PVar "mp") (PVar "notes"))) () (EBlock (DoExpr (EIf (EApp (EVar "not") (EVar "jsonMode")) (EApp (EVar "emitOverrideNotes") (EVar "notes")) (ELit LUnit))) (DoExpr (EVar "mp")))))) (DoLet false false (PVar "mods") (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "modsWithPath"))) (DoLet false false (PVar "pathMap") (EApp (EApp (EMethodRef "map") (EVar "modIdToPath")) (EVar "modsWithPath"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "modulePathMap")) (EVar "pathMap"))) (DoLet false false (PVar "cacheable") (EMatch (ETuple (EVar "invocation") (EVar "engine")) (arm (PTuple (PCon "UserRun") (PCon "VmEngine")) () (EApp (EVar "not") (EBinOp "||" (EBinOp "||" (EVar "jsonMode") (EVar "perfOn")) (EVar "isStdin")))) (arm PWild () (EVar "False")))) (DoLet false false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "projectTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PTuple (PVar "flatStdlib") (PVar "ownedStdlib")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PVar "siblings") (EMatch (EVar "invocation") (arm (PCon "UserRun") () (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "modsWithPath"))) (arm (PRec "ProbeBuild" ((rf "sourceTarget" None)) false) () (EApp (EApp (EApp (EVar "siblingPairsAt") (EVar "sourceTarget")) (EVar "roots")) (EVar "modsWithPath"))))) (DoLet false false (PVar "slot") (EIf (EVar "cacheable") (EApp (EVar "runSlot") (ERecordCreate "RunSlotFacts" ((fa "slotFlags" (EApp (EApp (EVar "take") (EBinOp "-" (EBinOp "-" (EApp (EMethodRef "length") (EVar "argv")) (EApp (EMethodRef "length") (EVar "progArgs"))) (ELit (LInt 1)))) (EVar "argv"))) (fa "slotPolicy" (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "policyText"))) (fa "slotTarget" (EVar "target")) (fa "slotStdlib" (EVar "stdlibDir")) (fa "slotRoots" (EVar "roots")) (fa "slotSourcesMatch" (EVar "sourcesMatch")) (fa "slotPrelude" (EVar "prelude")) (fa "slotModules" (EVar "modsWithPath")) (fa "slotTrusted" (EVar "trusted")) (fa "slotClasses" (EVar "classes")) (fa "slotFlatStdlib" (EVar "flatStdlib")) (fa "slotOwnedStdlib" (EVar "ownedStdlib")) (fa "slotSiblings" (EVar "siblings"))))) (EVar "None"))) (DoExpr (EMatch (EApp (EVar "keptRun") (EVar "slot")) (arm (PCon "Some" (PVar "kept")) () (ELam (PWild) (EApp (EApp (EVar "runKept") (EVar "progArgs")) (EVar "kept")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "rtD") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreD") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoLet false false (PVar "modsD") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "ds"))) (ETuple (EVar "mid") (EApp (EApp (EVar "desugarIn") (EVar "mid")) (EVar "ds"))))) (EVar "mods"))) (DoExpr (EApp (EApp (EVar "takeShippedPrelude") (EApp (EVar "deferredInto") (EVar "jsonMode"))) (EVar "prelude"))) (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "preludeDriveInputs") (EUnOp "!" (EVar "selectedProfile"))) (EVar "rsrc")) (EVar "csrc")) (EVar "flatStdlib")) (EVar "ownedStdlib")) (EVar "siblings"))) (DoLet false false (PVar "link") (EApp (EApp (EApp (EVar "runLinkVerdict") (EVar "engine")) (EVar "stdlibDir")) (ELam (PWild) (EIf (EBinOp "&&" (EVar "sourcesMatch") (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))) (EApp (EApp (EVar "packageSourceDigests") (EVar "prelude")) (EVar "modsWithPath")) (EVar "None"))))) (DoLet false false (PVar "drive") (EApp (EVar "runDriveFor") (ERecordCreate "DriveFacts" ((fa "dfEngine" (EVar "engine")) (fa "dfLink" (EVar "link")) (fa "dfJson" (EVar "jsonMode")) (fa "dfInterfaces" (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))) (fa "dfStdlibImport" (EApp (EApp (EApp (EVar "loadsStdlibModule") (EVar "stdlibDir")) (EVar "ownedStdlib")) (EVar "modsWithPath"))))))) (DoLet false false (PVar "seeded") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "seedRun") (EVar "runAbort")) (EVar "drive")) (EVar "prelude")) (EVar "ownedStdlib")) (EVar "modsWithPath")) (EVar "modsD"))) (DoLet false false (PVar "perfTLoad") (EApp (EVar "now") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "load"))) (EBinOp "-" (EVar "perfTLoad") (EVar "perfT0"))) (EVar "target"))) (DoLet false false (PVar "program") (EMatch (EVar "modsWithPath") (arm (PList (PVar "m")) () (EApp (EVar "frontNamedFile") (EVar "m"))) (arm PWild () (EApp (EApp (EVar "FrontGraph") (EVar "modsWithPath")) (EVar "modsD"))))) (DoLet false false (PVar "executionDriver") (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString "async"))) (fa "binding" (ELit (LString "runAsyncMain")))))) (DoLet false true (PVar "frontOf") (ELam ((PVar "drove")) (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "cliStdlibExports") (EVar "stdlibDir"))) (ELam ((PVar "d")) (EApp (EApp (EApp (EApp (EApp (EVar "elaborateRun") (EVar "runAbort")) (EVar "drove")) (EFieldAccess (EVar "seeded") "slIds")) (EVar "d")) (EVar "executionDriver")))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EVar "inputs")) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EVar "trusted")) (fa "fiClasses" (EVar "classes")) (fa "fiRuntimeSrc" (EVar "rsrc")) (fa "fiCoreSrc" (EVar "csrc")) (fa "fiPolicy" (EIf (EBinOp "==" (EVar "drove") (EVar "ServeStdlib")) (EApp (EVar "PlainRunLibraries") (EVar "seeded")) (EVar "NeverDriveRejected"))) (fa "fiProgram" (EVar "program"))))))) (DoLet false false (PVar "front") (EApp (EVar "frontOf") (EVar "drive"))) (DoLet false false (PVar "report") (EFieldAccess (EVar "front") "foReport")) (DoLet false false (PVar "programFrom") (EApp (EApp (EApp (EApp (EApp (EVar "checkedRunProgram") (EVar "pathMap")) (EVar "rtD")) (EFieldAccess (EVar "inputs") "diSibling")) (EVar "executionDriver")) (ETuple (EVar "coreD") (EVar "modsD")))) (DoLet false false (PVar "options") (ERecordCreate "RunOptions" ((fa "engine" (EVar "engine")) (fa "saveProbe" (EMatch (EVar "invocation") (arm (PCon "UserRun") () (EVar "None")) (arm (PRec "ProbeBuild" ((rf "output" None)) false) () (EApp (EVar "Some") (EApp (EVar "writeVmProbe") (EVar "output")))))) (fa "keep" (EApp (EVar "keepRun") (EVar "slot"))) (fa "stdlibRoot" (EVar "stdlibDir")) (fa "arguments" (EUnOp "!" (EVar "progArgsRef"))) (fa "target" (EVar "target")) (fa "jsonMode" (EVar "jsonMode")) (fa "link" (EVar "link")) (fa "served" (EApp (EApp (EApp (EVar "servedFor") (EVar "drive")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EFieldAccess (EVar "a") "eaStdlibDecls"))) (EFieldAccess (EVar "front") "foDriven")))) (ELam (PWild) (EApp (EVar "programFrom") (EApp (EVar "frontOf") (EVar "CheckAll"))))))))) (DoLet false true (PVar "execute") (ELam ((PVar "warnings")) (EBlock (DoLet false false (PVar "perfTCheck") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "allocCheck") (EApp (EVar "allocSnap") (ELit LUnit))) (DoLet false false (PVar "opCheck") (EApp (EVar "opSnap") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "check"))) (EBinOp "-" (EVar "perfTCheck") (EVar "perfTLoad"))) (EVar "target"))) (DoExpr (EMatch (EApp (EVar "programFrom") (EVar "front")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "rejected") (EVar "msg"))) (arm (PCon "Ok" (PVar "executed")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "finishRun") (EVar "options")) (EVar "executed")) (EApp (EVar "last") (EVar "mods"))) (EVar "warnings")) (EVar "runAbort")) (EVar "runAbortJson")) (EApp (EApp (EApp (EVar "runEvalPerf") (EVar "perfOn")) (EVar "target")) (EApp (EApp (EApp (EApp (EVar "PerfMarks") (EVar "perfT0")) (EVar "perfTCheck")) (EVar "allocCheck")) (EVar "opCheck")))))))))) (DoExpr (EMatch (EVar "mods") (arm (PList PWild) () (EBlock (DoLet false false (PVar "tsrc") (EIf (EVar "isStdin") (EVar "stdinText") (EApp (EVar "readFileSafe") (EVar "target")))) (DoLet false false (PVar "diags") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags"))) (DoExpr (EMatch (ETuple (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EVar "diags")) (EFieldAccess (EVar "front") "foDriven")) (arm (PTuple (PList) (PCon "Some" (PVar "analysis"))) () (EBlock (DoLet false false (PVar "residual") (EFieldAccess (EFieldAccess (EVar "analysis") "eaElab") "erResidual")) (DoExpr (EMatch (EApp (EVar "isNone") (EFieldAccess (EVar "report") "trChecked")) (arm (PCon "True") () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "rejectedJson") (EApp (EApp (EApp (EVar "residualJsonTriples") (EVar "target")) (EVar "pathMap")) (EVar "residual")))) (arm (PCon "False") () (EApp (EVar "rejected") (EApp (EApp (EApp (EVar "residualOrGeneric") (EVar "pathMap")) (EVar "target")) (EVar "residual")))))) (arm (PCon "False") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTargetGate") (EVar "terms")) (EVar "jsonMode")) (ELam ((PVar "t")) (EVar "t"))) (EVar "target")) (EVar "pathMap")) (EVar "mods")) (EVar "analysis"))) (DoExpr (EApp (EVar "execute") (EApp (EApp (EApp (EVar "allWarnTriples") (EVar "tsrc")) (EVar "target")) (EVar "diags")))))))))) (arm (PTuple (PVar "errs") PWild) () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "rejectedJson") (EListLit (ETuple (EVar "target") (EVar "tsrc") (EVar "diags"))))) (arm (PCon "False") () (EApp (EVar "rejected") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "tsrc"))) (EVar "target"))) (EVar "errs"))))))))))) (arm PWild () (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "None") () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "rejectedJson") (EApp (EApp (EMethodRef "map") (EApp (EVar "relDiagTriple") (EVar "root"))) (EApp (EVar "resolveErrorJsonTriples") (EFieldAccess (EVar "front") "foDiags"))))) (arm (PCon "False") () (EApp (EVar "rejected") (EApp (EVar "ppDiagBuckets") (EFieldAccess (EVar "front") "foDiags")))))) (arm (PCon "Some" (PVar "analysis")) () (EBlock (DoLet false false (PVar "residual") (EFieldAccess (EFieldAccess (EVar "analysis") "eaElab") "erResidual")) (DoExpr (EMatch (EApp (EVar "locatedProjectDiags") (EFieldAccess (EVar "front") "foDiags")) (arm (PTuple (PCon "Some" (PVar "errText")) PWild PWild) () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EBlock (DoLet false false (PVar "jsonTriples") (EApp (EApp (EMethodRef "map") (EApp (EVar "relDiagTriple") (EVar "root"))) (EApp (EVar "nonEmptyTriples") (EApp (EApp (EMethodRef "map") (EVar "readDiagSrc")) (EFieldAccess (EVar "front") "foDiags"))))) (DoExpr (EApp (EVar "rejectedJson") (EVar "jsonTriples"))))) (arm (PCon "False") () (EApp (EVar "rejected") (EVar "errText"))))) (arm (PTuple (PCon "None") (PVar "projWarns") PWild) () (EMatch (EApp (EVar "isNone") (EFieldAccess (EVar "report") "trChecked")) (arm (PCon "True") () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "rejectedJson") (EApp (EApp (EMethodRef "map") (EApp (EVar "relDiagTriple") (EVar "root"))) (EApp (EApp (EApp (EVar "residualJsonTriples") (EVar "target")) (EVar "pathMap")) (EVar "residual"))))) (arm (PCon "False") () (EApp (EVar "rejected") (EApp (EApp (EApp (EVar "residualOrGeneric") (EVar "pathMap")) (EVar "target")) (EVar "residual")))))) (arm (PCon "False") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTargetGate") (EVar "terms")) (EVar "jsonMode")) (EApp (EVar "relDiagTriple") (EVar "root"))) (EVar "target")) (EVar "pathMap")) (EVar "mods")) (EVar "analysis"))) (DoExpr (EApp (EVar "execute") (EVar "projWarns")))))))))))))))))))))))))

@@ -595,7 +595,45 @@ once and chooses source fallback or strict refusal. The parent of a plain multi-
 sibling's subject is checked from source so its private bindings are available.
 When interpreter doctests add examples to the entry, both elaborations share
 the relocated stdlib trees and the first drive's source-import recordings.
-The 100 ms startup target remains open in MedakaLang/medaka#4792.
+The 100 ms startup target remains open in MedakaLang/medaka#4792 for a program's
+first run. Later runs of the same program meet it through the run cache (§3.7).
+
+### 3.7 The run cache
+
+A plain `medaka run` on the VM keeps the object step 4 produced, and the next run of
+the same program executes it after step 1 alone (`compiler/tools/run_cache.mdk`,
+D5). The loader still runs, so module resolution is always the live one: a file that
+appears earlier on a search root, a dependency or root changed in `medaka.toml` or
+an edited import is seen because the modules the loader returns differ.
+
+An entry is found by a SHA-256 over every input the object and the warnings printed
+before the program starts are a function of:
+
+- the binary: its build fingerprint and its file's path, size and modification time;
+- the flags before the entry, the entry path, the stdlib directory and the search
+  roots;
+- the prelude texts and, for each module the loader returned, its id, path and source
+  digest;
+- the loader's verdicts on those modules: trusted roots, trust classes, stdlib
+  ownership and test siblings;
+- `MEDAKA_VM_LINK` and whether interface files are disabled.
+
+The program's own arguments are not part of the key. An entry is two files under
+`run/` in the cache directory: the object's bytes, and a header carrying the entry
+function's index, the object's SHA-256 and the warnings. Each is written beside its
+target and renamed into place, so a concurrent run reads a whole entry or none. A
+damaged entry reads as none and is replaced. The directory holds 512 programs; past
+that the older half is removed.
+
+A hit prints the kept warnings and then loads the object. The order matters: loading
+evaluates the program's top-level values, and one that traps ends the run.
+
+Runs that produce something an entry does not hold bypass the cache in both
+directions: `--json`, `MEDAKA_PERF`, `MEDAKA_STAGE_COUNTS`, `MEDAKA_VM_LINK_REPORT`, a
+selected target profile, a probe build, a program read from standard input, and any
+run that reported a stale interface file. `MEDAKA_NO_RUN_CACHE=1` turns it off;
+`make` and `test/run_gates.sh` export it so that a test or gate always prepares the
+program it runs.
 
 ## 4. The ABI is a contract (V0)
 
@@ -785,6 +823,13 @@ After V4 there are four engines:
   refused until #4414 rules the exec gate, and the refusal message says "refused by
   policy" rather than "the engine lacks it". Widening silently would be a severity
   increase (`[W-QUIETER]`).
+  `medaka run --policy <file>` is the gate's opt-in form (`compiler/tools/run_policy.mdk`):
+  the file's `[agent.capabilities]` must admit the manifest of `main`, or the run is
+  refused before evaluation (`T-RUN-POLICY`), and under an admitting policy the VM
+  starts `runCommand` and `runCommandBatch`. Without a policy the set is refused as
+  before. A REPL session takes no policy and links the standard library's callers
+  natively, so the runtime withholds a subprocess, a socket and the stdio channel from
+  a session's inputs at the point of acquisition (`mdk_session_withheld`).
 - The interpreter-specific gates (`diff_compiler_eval_scaling.sh`, the `eval_*` fixture
   corpora, `profile_eval_main`) keep running on `eval`; `vm` gets its own scaling arm
   with a recursion-depth shape, which #1033 notes no arm has today.
@@ -810,6 +855,22 @@ heuristic, cannot import, cannot load a file, and has six open issues (#4320, #4
   JSON reply) sits beside the human prompt, and `medaka mcp` exposes it as a session
   tool. Line editing and history for humans are a separate, later item (§11, D8).
 
+`medaka repl` runs as such a session on the VM (`compiler/tools/repl_vm.mdk`,
+`repl_session.mdk`, `repl_compile.mdk`; `compileSessionObject` in `vm_run.mdk`), against the
+stdlib package linked into the binary; `medaka repl --engine eval` keeps the tree-evaluator
+loop of `repl.mdk` described above. Each input is compiled as an object of its own and loaded
+into one runtime session. A runtime error is the failing input's error and the session goes on
+(`mdk_recover_enter`/`mdk_recover_leave`). Types, interfaces and instances an input declares
+serve the later inputs, an `impl` may be an input of its own, and a type declared again leaves
+the earlier type's values working. Stdlib imports work at the prompt, and a module of the
+working directory's project is compiled from source as a session input of its own. SIGINT
+stops a running input at its next step deadline as the abort `interrupted`, which the recover
+scope takes like any other (`mdk_vm_interrupt_arm` in `runtime/vm/budget.c`); an input held in
+native code is not stopped until it returns to bytecode and reaches a deadline there, and a
+second signal before then ends the process. The rest of this section is not built: a module file edited after
+its import is read again only by `:reset` and a second import (there is no `:load` or
+`:reload`), and the session has no `:info`, no JSON protocol and no `medaka mcp` tool.
+
 ## 9. Acceptance
 
 V4 is met when, on the build box:
@@ -823,9 +884,41 @@ V4 is met when, on the build box:
 | engines differential | eval, vm, native, wasm agree on every corpus |
 | [Performance report](../../archive/perf/README.md) | an independent dated report with the method and results, as #4758's historical measurement |
 
-The December 2 linked VM met both survey-port targets and completed both large
-inputs. Four-import startup took 230 ms and `fib 25` took 27 times native.
-[Measurements and reproduction commands](../../archive/perf/2026-12-02-linked-run-acceptance.xm1fvRlY/REPORT.md).
+The December 2 linked VM ran the regex census in 164 ms (7.24× Python) and the
+TOML grouping in 193 ms (5.39× Python). It reversed a million strings and walked
+100,000 files. Four-import startup took 162 ms and `fib 25` took 61 ms (16.9×
+native). Both still exceeded their targets in that acceptance run.
+[Measurements and reproduction commands](../../archive/perf/2026-12-02-default-run-acceptance.cnRuXc8n/REPORT.md).
+
+Subsequent dispatch work reduced median `fib 35` from 975 to 796 ms. In that
+paired comparison `fib 0` took 64 ms and `fib 25` took 70 ms. Most elapsed
+time on the smaller Fibonacci command came before the recursive workload.
+[Dispatch measurements](../../archive/perf/2026-12-02-vm-decoded-unary-calls.1oqp4bg_/REPORT.md).
+
+With ordinary and interface callback transfers integrated, bare `medaka run`
+selected the linked VM for all six acceptance programs. Four-import startup
+took 156 ms and `fib 25` took 70 ms (25.3× native). Both survey scripts and
+both large inputs passed.
+[Packaged rehearsal and collector controls](../../archive/perf/2026-12-02-default-run-callbacks.B5igCO/REPORT.md).
+
+The rehearsal with captured callbacks and project imports also ran the million-byte
+fallback parser and a grouped SQLite query with bare `medaka run`. Startup and Fibonacci
+still exceeded their targets in the release archive. With shared Core validation and resolved
+native frames, those two probes took 154 ms and 67 ms (22.8× native). The archive also
+passed the SQL parser corpus, gzip decompression and a self-hosted typechecker example.
+[Application checks and release timings](../../archive/perf/2026-12-02-default-run-applications.dLrtyh/REPORT.md).
+
+Resolving exact native calls at bytecode load time nearly halved the elapsed time for a 256 KiB checksum on two CPUs. The release rehearsal still took 159 ms for four-import startup and 69 ms for Fibonacci 25 (17.3× native). [Checksum comparison](../../archive/perf/2026-12-02-prelinked-native-calls.reysi9oy/REPORT.md) · [Release measurements](../../archive/perf/2026-12-02-default-run-applications.dLrtyh/REPORT.md#release-archive-with-native-calls-resolved-at-load-time).
+
+A prepared bytecode object ran the four-import probe in 10–11 ms and a Fibonacci 25
+variant in 17 ms in fresh processes. These timings exclude validating a reusable source
+cache entry. [Source and prepared-object comparison](../../archive/perf/2026-12-02-prebuilt-vm-startup.w8dsac9x/REPORT.md).
+
+A native prototype validated the installed package, interface files, source graph, execution options and bytecode before replay in one fresh process. Four-import startup took 19.5–23.1 ms on repeat and 285–376 ms for the first preparation and execution. The release rehearsal still misses both first-use budgets. A subsequent prototype records the compiler's actual reads and publishes the bytecode before executing the already prepared program. The four-import probe took 193–211 ms on first use and 32 ms on repeat. Changes between compilation and publication invalidated the entry.
+[Input validation, first-use measurements and reproduction](../../archive/perf/2026-12-03-observed-bytecode-inputs.9zhYM4wP/REPORT.md).
+[Installed-input validation](../../archive/perf/2026-12-02-vm-repeat-source-validation.TCLvw8Ib/REPORT.md) · [Native replay and first-use measurements](../../archive/perf/2026-12-02-validated-vm-replay.KO5AQFTP/REPORT.md).
+
+The first-use body-omission experiment saved 18–25 ms on four-import startup and exposed two cases that require live library bodies. With only the installed prelude prepared in advance, the four-import program still took 127–137 ms from entry into the run driver. [First-use measurements and correctness controls](../../archive/perf/2026-12-03-first-use-library-bodies.Kay2oOap/REPORT.md).
 
 V5 is met when every scenario in the six open REPL issues passes as a pinned test and an
 agent can drive a session through `medaka mcp`.
@@ -912,12 +1005,16 @@ named so overturning is cheap.
   replace it on a V4 number without an ABI change.
 - **D5. Bytecode stays in memory through V5** (not a decision: a measurement). An
   on-disk cache (GHC's `.gbc`, 2025) is taken in V6 only if V4's startup numbers ask.
+  They asked: preparation alone put the first run of §9's startup and `fib 25` probes
+  over their budgets, so `run` keeps each prepared object on disk (§3.7). The package
+  itself is still linked, not cached.
 - **D6. The stdlib package is statically linked into `medaka`** (adopted; Q1, Q2). One
   artifact, no `dlopen`, one answer on Linux and macOS, staleness already guarded by the
   baked fingerprint; OCaml's toplevel links its stdlib the same way. Alternative: a
   shared library, if binary size proves a problem.
 - **D7. Exec posture** is #4414's decision in the policy epic, not this design's; not
-  re-raised. The VM rewords the refusal as policy rather than an engine gap.
+  re-raised. The VM rewords the refusal as policy rather than an engine gap, and starts
+  a subprocess only under `medaka run --policy <file>`.
 - **D8. The REPL's agent surface is an MCP session tool over a JSON-lines protocol**
   (adopted; Q2, Q3). Jupyter's kernel protocol is the precedent; `medaka mcp` is already
   the repo's agent surface. The `repl --json` mode is the same protocol on stdio, not an
@@ -940,6 +1037,10 @@ named so overturning is cheap.
   replaces it); nothing to decide, unsequenced.
 
 ## 12. Milestones
+
+The table records the November 11 plan. By December 2 the installed VM could link
+the stdlib package, call its closures and interface methods, and lower only user
+modules for both survey programs. Section 9 tracks the default-switch results.
 
 | milestone | delivers | done when | issues | state 2026-11-11 |
 |---|---|---|---|---|

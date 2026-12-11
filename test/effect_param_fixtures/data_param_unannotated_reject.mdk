@@ -1,0 +1,8 @@
+-- A parameter of a data type that fills an `Authority` slot is declared with
+-- that kind in the head, `data Job (p : Authority Exec)`. Left unannotated it
+-- is a type variable: the report is at the declaration and names the head form.
+
+data Job p = Job { child : Process p, name : String }
+
+main : <IO> Unit
+main = println "should not typecheck"

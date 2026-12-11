@@ -225,6 +225,7 @@ splitOnFirstEq cs n i0 = go i0
 
 -- The policy as the reject report renders it (`{…}`): a bare entry as the
 -- label, a parameterized one as an atom writes it (`L "pat"`).
+export
 policyLabels : List (String, EffParamTy) -> List String
 policyLabels [] = []
 policyLabels ((l, p) :: rest) =
@@ -258,6 +259,8 @@ stubSource = stringConcat
     "getEnv k = None\n",
     "args u = []\n",
     "executablePath u = \"\"\n",
+    "currentDir u = Err \"\"\n",
+    "environment u = []\n",
     -- file read: each file extern takes its path's grant last
     "readFile p g = Err \"\"\n",
     "readFileBytes p g = Err \"\"\n",

@@ -94,6 +94,18 @@ export
 inlineBudget : Int
 inlineBudget = 48
 
+-- The node budget of a body P6 inlines at every call.
+export
+smallBodyBudget : Int
+smallBodyBudget = 16
+
+-- Which calls the pass takes: those that pay by P1 to P5, or those and every
+-- call of a small body (P6).
+public export data InlineReach =
+  | PayingCalls
+  | EverySmallCall
+  deriving (Eq, Debug)
+
 -- How many inlinings may nest inside one inlined body.
 export
 inlineDepth : Int
@@ -114,6 +126,7 @@ inlineSiteBudget = 64
 data Callee = Callee {
   ceParams : List Pat,
   ceBody : CExpr,
+  ceSize : Int,
   ceFree : List String,
   ceSigned : Option RuntimeType,
   ceBranches : Bool,
@@ -129,6 +142,7 @@ data Callee = Callee {
 -- call has a key that names the same call in every run of the trial; [refused]
 -- holds the keys a run refuses (`trialCall`).
 data Inliner = Inliner {
+  inReach : InlineReach,
   inCallees : OrdMap Callee,
   inEntries : OrdMap Callee,
   inFacts : SimplifyFacts,
@@ -144,9 +158,19 @@ data Inliner = Inliner {
 -- program's facts (`pfBinders`).
 export
 inlineSmallCalls : List String -> Option BinderTypeTable -> CProgram -> CProgram
-inlineSmallCalls noInline table prog =
+inlineSmallCalls = inlineCallsFor PayingCalls
+
+-- `inlineSmallCalls` with the calls it takes chosen by [reach].
+export
+inlineCallsFor : InlineReach ->
+  List String ->
+  Option BinderTypeTable ->
+  CProgram ->
+  CProgram
+inlineCallsFor reach noInline table prog =
   let facts = programFacts table prog
   let inliner = Inliner {
+    inReach = reach,
     inCallees = calleeTable noInline table facts prog,
     inEntries = entryTable facts prog,
     inFacts = facts,
@@ -176,18 +200,18 @@ data Site = SiteTuple Int | SiteScrutinee (List CArm) CTree | SitePlain
 --   arm, so the constructor the body builds is never allocated;
 -- - P5 (`trialled`, at any site): the block the call expands to, with its own
 --   calls inlined and then simplified, allocates fewer closures and constructor
---   cells than the call's arguments and body did.
-profitable : SimplifyFacts ->
-  OrdMap Unit ->
-  Site ->
-  Callee ->
-  List CExpr ->
-  Bool
-profitable facts scope site callee args =
+--   cells than the call's arguments and body did;
+-- - P6 (`EverySmallCall` only): the body has at most `smallBodyBudget` nodes.
+--   The LLVM emitter's output is inlined again by clang, so there P1 to P5 are
+--   the calls only this pass can settle; bytecode runs as emitted, and a call
+--   it keeps costs a frame every time it runs.
+profitable : Inliner -> OrdMap Unit -> Site -> Callee -> List CExpr -> Bool
+profitable inliner scope site callee args =
   returnsRaw32 callee
     || isTupleSite site callee
-    || settledByLiterals facts scope callee args
-    || settlesDecision facts scope site callee args
+    || settledByLiterals inliner.inFacts scope callee args
+    || settlesDecision inliner.inFacts scope site callee args
+    || inliner.inReach == EverySmallCall && callee.ceSize <= smallBodyBudget
 
 isTupleSite : Site -> Callee -> Bool
 isTupleSite (SiteTuple n) callee = tupleArity callee.ceBody == Some n
@@ -474,7 +498,7 @@ inlineAt inliner depth spent scope site call found args =
     trialCall inliner depth spent scope site call found args
   else do
     callee <- admitted inliner depth spent scope found args
-    if profitable inliner.inFacts scope site callee args then
+    if profitable inliner scope site callee args then
       Some (expand inliner depth spent scope (calleeAt call callee) args)
     else if callee.ceEntry then
       trialled inliner depth spent scope (calleeAt call callee) args
@@ -884,6 +908,7 @@ candidate facts pats body =
     Some Callee {
       ceParams = pats,
       ceBody = guarded,
+      ceSize = coreSize guarded,
       ceFree = freeNames (flatMap patBinders pats) guarded,
       ceSigned = None,
       ceBranches = hasBranch guarded,

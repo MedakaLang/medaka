@@ -270,6 +270,9 @@ combinedDecls newDecls = flatMap snd !accumulatedRef ++ newDecls
 printErr : String -> <IO> Unit
 printErr msg = ePutStrLn ("<repl>: " ++ msg)
 
+-- A parse error of text that followed [prefix] columns the user did not type
+-- on its first line.
+export
 printParseErr : Int -> ParseError -> <IO> Unit
 printParseErr prefix e =
   let line = parseErrorLine e

@@ -21,10 +21,12 @@ import ir.core_ir_lower.{noInlineFnNames}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_inline.{
   Callee(..),
+  InlineReach(..),
   coreOtherwise,
   coreSize,
   inheritCalls,
   fallsThrough,
+  inlineCallsFor,
   inlineSmallCalls,
   readsFallthrough,
   settledByLiterals,
@@ -205,6 +207,63 @@ f a b =
 main = f 1 2
 """)
 
+smallSource : String
+smallSource =
+  """
+isThird : Int -> Bool
+isThird i = i - 3 == 0
+count : Int -> Int
+count n = if isThird n then 1 else 0
+main = count 3
+"""
+
+test "P6: a small function's call is inlined for an interpreted program, and only for one" =
+  let (before, paying, _, outPaying) =
+    passCase inlineSmallCalls "count" smallSource
+  let (_, every, _, outEvery) =
+    passCase (inlineCallsFor EverySmallCall) "count" smallSource
+  expectAll [
+    expectTrue (contains "(CVar \"isThird\" AGlobal)" before),
+    expectEqual before paying,
+    expectFalse (contains "isThird" every),
+    expectEqual "1" outPaying,
+    expectEqual "1" outEvery,
+  ]
+
+wideSource : String
+wideSource =
+  """
+wide : Int -> Int
+wide x = x + x + x + x + x + x + x + x + x + x
+user : Int -> Int
+user n = wide n - 1
+main = user 2
+"""
+
+test "P6: a body over the small-body budget keeps its call" =
+  let (before, every, _, out) =
+    passCase (inlineCallsFor EverySmallCall) "user" wideSource
+  expectAll [
+    expectTrue (contains "(CVar \"wide\" AGlobal)" before),
+    expectEqual before every,
+    expectEqual "19" out,
+  ]
+
+test "P6: a @noinline function keeps its call in an interpreted program" =
+  let (before, every, _, out) =
+    passCase
+      (inlineCallsFor EverySmallCall)
+      "count"
+      """
+@noinline
+isThird : Int -> Bool
+isThird i = i - 3 == 0
+count : Int -> Int
+count n = if isThird n then 1 else 0
+main = count 3
+"""
+  expectAll [expectEqual before every, expectEqual "1" out]
+
 test "a @noinline function keeps its call" =
   expectKept
     "(CBlock (CSLet false (PTuple (PVar \"p\") (PVar \"q\")) (CApp (CVar \"pair\" AGlobal) ((CVar \"n\" AGlobal) (CVar \"n\" AGlobal)) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"p\" AGlobal) (CVar \"q\" AGlobal) \"Int\") (CLit (LInt 1)) \"Int\")))"
@@ -305,6 +364,7 @@ shiftWith body = Callee {
     PVar "k" noDeclLoc (BinderId "t" 900002),
   ],
   ceBody = body,
+  ceSize = coreSize body,
   ceFree = ["kern", "panic", coreOtherwise, fallthroughName],
   ceSigned = None,
   ceBranches = True,

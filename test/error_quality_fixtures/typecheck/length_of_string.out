@@ -1,0 +1,8 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/typecheck/length_of_string.mdk:1:30: `length` expects a container such as `List` here but got `String`; a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`
+  |
+1 | main = println (debug (length "abc"))
+  |                               ^
+  help: a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`

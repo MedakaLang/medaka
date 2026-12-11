@@ -1,0 +1,29 @@
+-- `debug` of a String or a Char holds no control character: each is written
+-- as an escape the lexer reads back.
+-- Read with no engine in the loop.  Newline, tab and NUL keep their
+-- two-character escapes.  U+0001, U+001B, U+007F, U+0085 and U+009F have none,
+-- so each is `\u{h}` in lower-case hex with no leading zero: U+000F is one
+-- digit and U+0010 two.  U+00A1, `é` and `€` are not controls and print as
+-- themselves, though U+00A1 starts with the byte that starts U+0085 and `€`
+-- holds the byte 0x82.  A Char follows the same rule inside single quotes.
+-- The two lengths count characters of the rendering: `"\u{1b}"` is two quotes
+-- and six characters, and `"\u{85}€"` is two quotes, six and one.
+import string as S
+
+main =
+  println (debug "a\tb\n")
+  println (debug "\u{1}")
+  println (debug "\u{1b}[0m")
+  println (debug "\u{7f}")
+  println (debug "\u{85}\u{9f}")
+  println (debug "\u{80}¡é€")
+  println (debug "\u{f}\u{10}")
+  println (debug "\0\u{2}")
+  println (debug '\u{1b}')
+  println (debug '\u{85}')
+  println (debug '\n')
+  println (debug '\'')
+  println (debug 'é')
+  println (debug ["\u{1}", "x"])
+  println (S.length (debug "\u{1b}"))
+  println (S.length (debug "\u{85}€"))

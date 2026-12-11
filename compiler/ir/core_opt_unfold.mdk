@@ -44,6 +44,7 @@ import ir.core_walk.{
 --   is left out.  Values initialise at startup, so unfolding would no longer force
 --   one early and the exclusion is conservative.
 --
+-- A forwarding body may also pass a final scalar literal.
 -- A primitive Int lower-bound check can guard the same forwarding body. A
 -- saturated call can use that body when its literal argument passes the check.
 -- A trailing guard can select it when the guard reads a constant true global.
@@ -85,6 +86,7 @@ renameCapturingLocals prog =
 
 tableHeadNames : Option Unfolding -> List String
 tableHeadNames (Some (Forward _ head _)) = [headName head]
+tableHeadNames (Some (ForwardWithLiteral _ _ head _)) = [headName head]
 tableHeadNames (Some (ForwardAtLeast _ _ _ head _)) = [headName head]
 tableHeadNames _ = []
 
@@ -140,23 +142,19 @@ siteTarget _ _ = None
 -- [u] at a call with [args], when the call is saturated.
 unfoldAt : Unfolding -> List CExpr -> CallSite -> Option CExpr
 unfoldAt Identity [arg] _ = Some arg
-unfoldAt (Forward n head loc) args site = applyForward n head loc args site
+unfoldAt (Forward n head loc) args site
+  | n == length args = Some (forwardCall head loc args site)
+unfoldAt (ForwardWithLiteral lit n head loc) args site
+  | n == length args = Some (forwardCall head loc (args ++ [CLit lit]) site)
 unfoldAt (ForwardAtLeast slot lower n head loc) args site = match get slot args
-  Some (CLit (LInt k)) if k >= lower => applyForward n head loc args site
+  Some (CLit (LInt k)) if k >= lower && n == length args =>
+    Some (forwardCall head loc args site)
   _ => None
 unfoldAt _ _ _ = None
 
-applyForward : Int ->
-  UnfoldHead ->
-  Loc ->
-  List CExpr ->
-  CallSite ->
-  Option CExpr
-applyForward n head loc args (CallSite mode tail caller) =
-  if n == length args then
-    Some (CApp (headExpr head) args (CallSite mode tail (bodyLoc loc caller)))
-  else
-    None
+forwardCall : UnfoldHead -> Loc -> List CExpr -> CallSite -> CExpr
+forwardCall head loc args (CallSite mode tail caller) =
+  CApp (headExpr head) args (CallSite mode tail (bodyLoc loc caller))
 
 -- An unlocated forwarding body inherits the application that entered it.
 bodyLoc : Loc -> Loc -> Loc
@@ -167,6 +165,7 @@ unfoldingArity : Unfolding -> Int
 unfoldingArity (Literal _) = 0
 unfoldingArity Identity = 1
 unfoldingArity (Forward n _ _) = n
+unfoldingArity (ForwardWithLiteral _ n _ _) = n
 unfoldingArity (ForwardAtLeast _ _ n _ _) = n
 
 -- ── the table ──────────────────────────────────────────────────────────────
@@ -336,8 +335,11 @@ forwardArm _ params body = directArm params body
 
 directArm : List String -> CExpr -> Option Unfolding
 directArm params (CApp head args (CallSite _ _ loc)) = match plainHead head
-  Some h if not (elem (headName h) params) && sameVars params args =>
-    Some (Forward (length params) h loc)
+  Some h if not (elem (headName h) params) => match afterParameters params args
+    Some [] => Some (Forward (length params) h loc)
+    Some [CLit lit] if scalarLit lit =>
+      Some (ForwardWithLiteral lit (length params) h loc)
+    _ => None
   _ => None
 directArm _ _ = None
 
@@ -351,11 +353,11 @@ isVarNamed : String -> CExpr -> Bool
 isVarNamed x (CVar y _) = x == y
 isVarNamed _ _ = False
 
--- [args] are exactly the variables [params], in order.
-sameVars : List String -> List CExpr -> Bool
-sameVars [] [] = True
-sameVars (p :: ps) (a :: rest) = isVarNamed p a && sameVars ps rest
-sameVars _ _ = False
+afterParameters : List String -> List CExpr -> Option (List CExpr)
+afterParameters [] args = Some args
+afterParameters (p :: ps) (a :: rest)
+  | isVarNamed p a = afterParameters ps rest
+afterParameters _ _ = None
 
 -- [e] as a head an unfolding may carry: a name, or a method or
 -- constrained-function occurrence whose routes read no given dictionary and name
@@ -424,6 +426,8 @@ followLink raw path (u@(Forward n head loc)) memo = match headTarget head
     match found
       Some (Forward m h inner) if m == n =>
         (Forward m h (bodyLoc inner loc), memo2)
+      Some (ForwardWithLiteral lit m h inner) if m == n =>
+        (ForwardWithLiteral lit m h (bodyLoc inner loc), memo2)
       Some (ForwardAtLeast slot lower m h inner) if m == n =>
         (ForwardAtLeast slot lower m h (bodyLoc inner loc), memo2)
       Some v if unfoldingArity v == n => (v, memo2)
@@ -441,6 +445,7 @@ keepResolved : (String -> Bool) ->
   OrdMap Unfolding
 keepResolved isValue key resolved acc = match omLookup key resolved
   Some (u@(Forward _ head _)) => keepHead isValue key head u acc
+  Some (u@(ForwardWithLiteral _ _ head _)) => keepHead isValue key head u acc
   Some (u@(ForwardAtLeast _ _ _ head _)) => keepHead isValue key head u acc
   Some u => omInsert key u acc
   None => acc

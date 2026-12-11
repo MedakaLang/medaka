@@ -1,0 +1,41 @@
+"""Build the typed-source comparison using only checked Medaka on the consumer side."""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
+
+source, installation, generated, objects, out = [Path(p).resolve() for p in sys.argv[1:]]
+report = Path(__file__).resolve().parent
+prior = report.parent / '2026-12-04-typed-library-producer.59YHKqKx'
+modules = sorted(p.stem.removeprefix('facts-') for p in generated.glob('facts-*.sexp'))
+assert len(modules) == 59
+compiler = out / "compiler"
+lib = installation / "stdlib"
+out.mkdir()
+shutil.copytree(source / "compiler", compiler, ignore=shutil.ignore_patterns("seed", "*_test.mdk"))
+for mid in modules:
+    subprocess.run([sys.executable, report/"generate.py.txt", generated/"facts.schema",
+                    generated/f"facts-{mid}.sexp", lib/(mid.replace(".","/")+".mdki"), compiler/("driver/prepared_"+mid.replace(".","_")+"_facts.mdk")], check=True)
+shutil.copyfile(report/"prepared_module_facts.mdk.txt", compiler/"driver/prepared_module_facts.mdk")
+for law in ("factory_roundtrip", "factory_laws"):
+    shutil.copyfile(prior/f"{law}.mdk.txt", compiler/f"entries/{law}.mdk")
+with (report/"verified-codec.patch.txt").open("rb") as patch:
+    subprocess.run(["patch", "--batch", "-p1"], cwd=out, stdin=patch, check=True)
+binary = source / "medaka"
+entry = compiler / "driver/medaka_cli.mdk"
+subprocess.run([binary, "check", entry], check=True, stdout=subprocess.DEVNULL)
+subprocess.run([binary, "run", "--engine", "vm", compiler/"entries/factory_roundtrip.mdk", lib, *modules], check=True)
+subprocess.run([binary, "run", "--engine", "vm", compiler/"entries/factory_laws.mdk", lib/"file_mode.mdki"], check=True)
+ir = out / "cli.ll"
+with ir.open("xb") as stream:
+    subprocess.run([source/"medaka_emitter", lib/"runtime.mdk", lib/"core.mdk", entry, compiler, lib], stdout=stream, check=True)
+with ir.open("rb+") as stream:
+    stream.seek(-3, 2)
+    if stream.read() == b"()\n":
+        stream.seek(-3, 2)
+        stream.truncate()
+cc = os.environ.get("CC", "clang-21")
+subprocess.run([cc, "-O2", "-c", ir, "-o", out/"cli.o"], check=True)
+subprocess.run([cc, "-O2", "-g", "-pthread", out/"cli.o", objects/"package.o", objects/"provenance.c",
+                *sorted(objects.glob("rt-*.o")), "-Wl,-u,mdk_pkg", "-lgc", "-lm", "-ldl", "-o", out/"medaka"], check=True)

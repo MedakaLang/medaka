@@ -12,6 +12,7 @@ pushBoundaryAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> Option Loc 
 pushNoImplError : ModuleCtx -> String -> Option Loc -> List Mono -> Unit
 pushTypeError : ModuleCtx -> DiagCode -> String -> Unit
 pushTypeErrorAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
+pushTypeErrorHelp : ModuleCtx -> DiagCode -> String -> String -> Unit
 pushTypeErrorHelpFixAt : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Option (Loc, String) -> Unit
 pushTypeErrorOnce : ModuleCtx -> DiagCode -> String -> Unit
 pushTypeErrorOnceAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit

@@ -38,7 +38,7 @@ import tools.lint_index.{
   rootRowsNamed,
   rootKnowsWord,
 }
-import tools.lint_shared.{ruleNameCommentStaleBacktick}
+import tools.lint_shared.{lineLoc, ruleNameCommentStaleBacktick}
 
 export
 rule : Rule
@@ -159,7 +159,7 @@ finding line name = Finding {
   message =
     "`\{name}` in this comment names nothing declared in this file's project or the stdlib",
   severity = SevWarning,
-  loc = Some (Loc "" line 1 line 1),
+  loc = Some (lineLoc "" line),
   fix = noFix,
 }
 

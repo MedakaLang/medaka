@@ -12,7 +12,7 @@
    works directly. -}
 
 import core.{Debug, Display, Result, optionOr}
-import string.{stripCR}
+import string.{lines}
 
 -- # File permissions
 
@@ -56,19 +56,19 @@ inspect x = putStrLn (debug x)
 
 -- # Files
 
--- Line splitting is done here over the global `string*` kernel externs (in
--- runtime.mdk) rather than `import string.{lines}`, because `string.lines`
--- deliberately keeps the final empty line a trailing newline produces,
--- whereas readLines drops it.  Splits on `\n`, dropping a trailing `\r` (so
--- CRLF files work) and the final empty line a trailing newline would
--- otherwise produce.  `stripCR` is `string.stripCR`, imported.
+-- `string.lines` keeps the empty line a final newline produces and reads an
+-- empty text as one empty line; `readLines` gives neither, so one final `\n`
+-- is removed before the split.
 splitLines : String -> List String
 -- lint-disable-next-line rule-stdlib-reimpl
-splitLines s = match stringIndexOf "\n" s
-  None => if s == "" then [] else [stripCR s]
-  Some i =>
-    stripCR (stringSlice 0 i s)
-      :: splitLines (stringSlice (i + 1) (stringLength s) s)
+splitLines s =
+  let n = stringByteLength s
+  if n == 0 then
+    []
+  else if stringEndsWith "\n" s then
+    lines (stringSliceBytes 0 (n - 1) s)
+  else
+    lines s
 
 {- | The lines of a file, or `Err` with the host's message when the file
    cannot be read.

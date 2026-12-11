@@ -260,3 +260,21 @@ statically knowable — S-2/S-3's exemption list, still current).
   be a worse lie than a help block that omits it.
 * **Everything else**: `trailing = TrailingReject`, which gives `--` no special meaning, so it
   rejects through the ordinary unknown-flag path with no special case.
+
+---
+
+## 10. Scripts
+
+A script written against this module is its own command, so its sentences cannot start with
+`medaka <verb>`. `ArgSpec` carries a `program` beside the `verb`: `spec` sets it to `medaka`,
+and `script name flags` builds a specification whose sentences and usage text start with
+`name` alone. Every rendering reads the name through `commandOf`, so the two forms cannot
+drift apart.
+
+`outcomeOf` adds the one thing a script's argument list can ask for that a parse cannot
+express, the usage text: an undeclared `--help` or `-h` among the command's own arguments is
+`HelpAsked`, anything `parseArgs` refuses is `Refused` with the same sentence, and the rest is
+`Parsed`. `parseOrExit` is the caller every script would otherwise write: usage on
+standard output with status 0, the refusal on standard error with status 2
+(`scriptUsageExitCode`). The compiler's own verbs keep C3's status 1 and their own help
+texts; nothing in the driver calls `parseOrExit`.

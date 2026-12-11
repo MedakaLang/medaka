@@ -25,6 +25,7 @@ import types.tc_types.{
   DynCtx(..),
   EnvBinding(..),
   GoalKind(..),
+  HeldFieldRead(..),
   JoinContext(..),
   NumBoundary(..),
   NumBoundaryDisposition(..),
@@ -139,6 +140,7 @@ import types.tc_unify.{
   predicateSlotCSlots,
   recordFileValueFlow,
   refStored,
+  settleFieldReads,
   unify,
   unifyIn,
   unifyIntoOrd,
@@ -250,6 +252,7 @@ import types.tc_infer_records.{
   assignedFieldNames,
   checkMissingFields,
   fieldAssignNamePair,
+  fieldReadWaits,
   fieldSelectionWellTyped,
   firstFieldName,
   inferFieldOfRecord,
@@ -257,11 +260,13 @@ import types.tc_infer_records.{
   instantiateRecordUpdate,
   recordFieldMap,
   recordFieldNames,
+  receiverDeclaresField,
   recordUpdateWellTyped,
   resolveFieldRecord,
   stampedRecordHead,
   substRecordField,
   unknownRecordFresh,
+  valueReadWaits,
 }
 import frontend.ast.{
   Arm(..),
@@ -864,13 +869,28 @@ unifyFieldAssignIdx : TcEnv ->
   Expr ->
   Unit
 unifyFieldAssignIdx env rname ri subst fn val =
+  flowFieldAssign env rname ri subst fn val None
+
+-- One supplied field into its slot.  The value's type is inferred here unless
+-- it was inferred before the record was picked (`holdRecordUpdate`).
+flowFieldAssign : TcEnv ->
+  String ->
+  RecordInfo ->
+  RecordSubst ->
+  String ->
+  Expr ->
+  Option Mono ->
+  Unit
+flowFieldAssign env rname ri subst fn val known =
   match omLookup fn (recordFieldMap ri)
     None =>
       pushTypeError env.teDyn.dcModule TUnknownField (unknownFieldMsg fn rname)
     Some fm =>
       -- A supplied field flows into its slot at the value's span.
       let at = envAtIfSome (exprSpanLoc val) env
-      let vt = infer at val
+      let vt = match known
+        Some t => t
+        None => infer at val
       argumentIntoOrd
         True
         at
@@ -881,32 +901,69 @@ unifyFieldAssignIdx env rname ri subst fn val =
 -- Receiver-directed field resolution.  Infer the
 -- receiver FIRST, then pick the owning record by its head tycon when known; if
 -- the receiver is still an unbound var and the field is owned by several
--- records, the access is ambiguous.  `value` keeps the Ref-projection special case (no
--- record in compiler/stdlib declares a `value` field, so this matches the
--- oracle's structural `(Ref a).value → a`).
+-- records, the read waits for the receiver's type (`holdFieldRead`).  `value`
+-- is also the `Ref` read (`inferValueField`).
 inferFieldAccess : TcEnv -> Expr -> String -> EvId -> Mono
 inferFieldAccess env e fname ev
-  | fname == "value" = inferValueField env e
+  | fname == "value" = inferValueField env e ev
   | otherwise =
     let te = normalize (infer env e)
-    match resolveFieldRecord env.teDyn.dcModule te fname
-      None => freshVar env.teDyn.dcModule ()
-      Some (rname, ri) =>
-        siteHeadCell env.teDyn.dcModule.mcGraph ev := stampedRecordHead rname ri
-        let ft = inferFieldOfRecord env.teDyn te rname ri fname
-        -- #1468: the WELL-TYPEDNESS half, and it runs AFTER `inferFieldOfRecord`
-        -- on purpose — that call is what unifies `te` with the record's result
-        -- type, so only here does the receiver's head name the type whose
-        -- constructor set has to be asked about.
-        fieldSelectionWellTyped env.teDyn.dcModule te rname ri fname ft
+    if fieldReadWaits env.teDyn.dcModule te fname then
+      holdFieldRead env te False (t => readFieldOf env t fname ev)
+    else
+      readFieldOf env te fname ev
 
--- `cell.value` projects a Ref's contents.  Unify the receiver with `Ref a`
--- (forcing it, like the reference's `(Ref a).value → a` special case) and return
--- `a` — done by unification, not a structural match, so it also works when the
--- receiver's type is still an unsolved tyvar at this point (the self-hosted
--- typecheck infers function params as fresh vars, not yet pinned to their sig).
-inferValueField : TcEnv -> Expr -> Mono
-inferValueField env e = refStored env.teDyn (infer env e)
+-- The type of `.fname` read off a receiver of type [te], which resolves the
+-- record that owns the field and stamps it on the node.
+readFieldOf : TcEnv -> Mono -> String -> EvId -> Mono
+readFieldOf env te fname ev =
+  match resolveFieldRecord env.teDyn.dcModule te fname
+    None => freshVar env.teDyn.dcModule ()
+    Some (rname, ri) =>
+      siteHeadCell env.teDyn.dcModule.mcGraph ev := stampedRecordHead rname ri
+      let ft = inferFieldOfRecord env.teDyn te rname ri fname
+      -- #1468: the WELL-TYPEDNESS half, and it runs AFTER `inferFieldOfRecord`
+      -- on purpose — that call is what unifies `te` with the record's result
+      -- type, so only here does the receiver's head name the type whose
+      -- constructor set has to be asked about.
+      fieldSelectionWellTyped env.teDyn.dcModule te rname ri fname ft
+
+-- A read whose receiver type is not known yet (`fieldReadWaits`,
+-- `valueReadWaits`) answers a fresh variable and is held: `settleFieldReads`
+-- resolves it with [read], as the read would have been resolved on the spot,
+-- once the receiver has its type or its binding is closed.  [env] keeps the
+-- read's own span for whatever the resolution reports.
+holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
+holdFieldRead env te isValue read =
+  let result = freshVar env.teDyn.dcModule ()
+  let settle _ = unifyIn env.teDyn result (read (normalize te))
+  env.teDyn.dcModule.mcCells.fieldReadsHeld :=
+    HeldFieldRead te [result] isValue settle
+      :: env.teDyn.dcModule.mcCells.fieldReadsHeld.value
+  result
+
+-- `x.value` is two reads.  On a record that declares a field `value` it is
+-- that field.  On anything else it projects a `Ref`'s contents, by unifying the
+-- receiver with `Ref a`: a receiver that never gets a type is a `Ref`, as it
+-- was before a record's own `value` could be read.
+--
+-- A receiver that has no type yet waits for one only where some record in reach
+-- declares `value` (`valueReadWaits`); in every other module the read is the
+-- `Ref` read on the spot.
+inferValueField : TcEnv -> Expr -> EvId -> Mono
+inferValueField env e ev =
+  let te = normalize (infer env e)
+  if valueReadWaits env.teDyn.dcModule te then
+    holdFieldRead env te True (t => readValueOf env t ev)
+  else
+    readValueOf env te ev
+
+readValueOf : TcEnv -> Mono -> EvId -> Mono
+readValueOf env te ev =
+  if receiverDeclaresField env.teDyn.dcModule te "value" then
+    readFieldOf env te "value" ev
+  else
+    refStored env.teDyn te
 
 inferRecordUpdate : TcEnv -> Expr -> List FieldAssign -> EvId -> Mono
 inferRecordUpdate env base fields ev = match firstFieldName fields
@@ -939,7 +996,9 @@ inferRecordUpdateField : TcEnv ->
   Mono
 inferRecordUpdateField env base fields fn ev =
   let bt = normalize (infer env base)
-  match resolveFieldRecord env.teDyn.dcModule bt fn
+  if fieldReadWaits env.teDyn.dcModule bt fn then
+    holdRecordUpdate env bt fields fn ev
+  else match resolveFieldRecord env.teDyn.dcModule bt fn
     None => freshVar env.teDyn.dcModule ()
     Some (rname, ri) =>
       -- stamp the RESOLVED receiver record onto the node (bug #38): both emitters
@@ -948,6 +1007,57 @@ inferRecordUpdateField env base fields fn ev =
       -- two records share a field name at different indices).
       siteHeadCell env.teDyn.dcModule.mcGraph ev := stampedRecordHead rname ri
       inferRecordUpdatePicked rname bt env fields ri
+
+-- An update whose base has no type yet, where several records declare its
+-- first field (`fieldReadWaits`), is held as a read is (`holdFieldRead`).  The
+-- assigned values are inferred where they stand; `settleRecordUpdate` picks
+-- the record once the base has its type and flows each value into its field.
+-- An update has its base's type, so that is the answer here.
+holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
+holdRecordUpdate env bt fields fn ev =
+  let typed = map (inferFieldAssign env) fields
+  let settle _ = settleRecordUpdate env (normalize bt) typed fn ev
+  env.teDyn.dcModule.mcCells.fieldReadsHeld :=
+    HeldFieldRead bt (map snd typed) False settle
+      :: env.teDyn.dcModule.mcCells.fieldReadsHeld.value
+  bt
+
+inferFieldAssign : TcEnv -> FieldAssign -> (FieldAssign, Mono)
+inferFieldAssign env (FieldAssign fn val) =
+  (FieldAssign fn val, infer (envAtIfSome (exprSpanLoc val) env) val)
+
+-- `inferRecordUpdateField` for a held update, over values already inferred.
+-- A base that still has no type is reported by `resolveFieldRecord`, as the
+-- update on the spot would have been.
+settleRecordUpdate : TcEnv ->
+  Mono ->
+  List (FieldAssign, Mono) ->
+  String ->
+  EvId ->
+  Unit
+settleRecordUpdate env bt typed fn ev =
+  match resolveFieldRecord env.teDyn.dcModule bt fn
+    None => ()
+    Some (rname, ri) =>
+      siteHeadCell env.teDyn.dcModule.mcGraph ev := stampedRecordHead rname ri
+      let sr =
+        instantiateRecordUpdate
+          env.teDyn.dcModule
+          rname
+          ri
+          (assignedFieldNames (map fst typed))
+      unifyIn env.teDyn bt (snd sr)
+      recordUpdateWellTyped env.teDyn.dcModule bt rname ri fn
+      each (flowTypedAssign env rname ri (fst sr)) typed
+
+flowTypedAssign : TcEnv ->
+  String ->
+  RecordInfo ->
+  RecordSubst ->
+  (FieldAssign, Mono) ->
+  Unit
+flowTypedAssign env rname ri subst (FieldAssign fn val, vt) =
+  flowFieldAssign env rname ri subst fn val (Some vt)
 
 inferRecordUpdatePicked : String ->
   Mono ->
@@ -1311,9 +1421,10 @@ inferUnop _dyn op _ = panic ("typecheck: unsupported unary op " ++ op)
 
 -- #1739 half A: `!x` is Ref-DEREFERENCE, not boolean negation — `not` is the sole
 -- boolean negation (it is already a prelude fn).  The unify is the same one
--- `inferValueField` does for `x.value`, and deliberately so: the two spellings must
--- infer identically, since desugar-free lowering sends both to `CFieldAccess _
--- "value"`.  Unification rather than a structural match, so it also works when the
+-- `inferValueField` does for `x.value` on a `Ref`, and deliberately so: the two
+-- spellings of the `Ref` read must infer identically, since desugar-free lowering
+-- sends both to an unstamped `CFieldAccess _ "value"`.  `!x` is never a record's
+-- field.  Unification rather than a structural match, so it also works when the
 -- receiver is still an unsolved tyvar (a param not yet pinned to its signature).
 --
 -- The `Bool` arm is the REQUIRED diagnostic (user, 2026-07-10).  `!aBool` is the OLD
@@ -1371,7 +1482,9 @@ inferInfix env op l r =
   -- reconstruct the equivalent app spine so a hole-bearing extern fills from
   -- its FIRST arg (l) — mirror of the EApp path (v2 Stage 2b).
   let inner = EApp (EVar op) l
-  inferApp env (EApp inner r) (inferApp env inner ft lt) rt
+  let res = inferApp env (EApp inner r) (inferApp env inner ft lt) rt
+  settleFieldReads env.teDyn.dcModule False
+  res
 
 inferVar : TcEnv -> String -> Mono
 inferVar env x = inferVarId env x 0
@@ -1535,7 +1648,9 @@ inferAppResultFirst env hd args expected =
   match resultAfterArrows (listLen args) ft
     Some res => unifyIn env.teDyn res expected
     None => ()
-  inferAppArgsAgainst env hd ft args
+  let res = inferAppArgsAgainst env hd ft args
+  settleFieldReads env.teDyn.dcModule False
+  res
 
 inferAppArgsAgainst : TcEnv -> Expr -> Mono -> List Expr -> Mono
 inferAppArgsAgainst _env _ ft [] = ft
@@ -1559,7 +1674,9 @@ inferAppExpr env f x = match lamUnderLoc x
     -- type.  Peel that, then peel the lambda type itself for its per-param types.
     let lamExpected = funDomain env.teDyn.dcModule (normalize ft)
     let xt = inferLamChecked (envAtIfSome loc env) (Some lamExpected) pats body
-    inferApp env (EApp f x) ft xt
+    let res = inferApp env (EApp f x) ft xt
+    settleFieldReads env.teDyn.dcModule False
+    res
   None =>
     let ft = infer env f
     let xt = infer env x
@@ -1568,6 +1685,9 @@ inferAppExpr env f x = match lamUnderLoc x
     -- downstream no-impl / mismatch can surface the tailored hint.
     let pend = tupleCallShapeHint f x ft
     let res = inferApp env (EApp f x) ft xt
+    -- An argument fixes what an earlier one left open: the receiver of a field
+    -- read inside a lambda takes its type from the list the lambda is mapped over.
+    settleFieldReads env.teDyn.dcModule False
     match pend
       Some (help, fix) =>
         env.teDyn.dcModule.mcCells.tupleCallCandidates :=
@@ -1797,7 +1917,7 @@ inferApp env appExpr ft xt =
           else if isThenable then
             thenableArgHint scalarTy
           else
-            containerArgHint scalarTy
+            containerArgHint (appSpineName appExpr) scalarTy
         pushTypeErrorHelpFixAt
           env.teDyn.dcModule
           TTypeMismatch
@@ -1882,9 +2002,10 @@ applicationRow env appExpr ft xt result = match normalize ft
     let callee = match appSpineName appExpr
       Some name if not (lookupLocalFlag env name) => Some name
       _ => None
-    let calleeEnv = { env | teDyn = { env.teDyn | dcCallee = callee } }
-    argumentInto calleeEnv (appArgExpr appExpr) dom xt
-    bindFrom calleeEnv.teDyn result res
+    let calleeDyn = { env.teDyn | dcCallee = callee }
+    let argEnv = { env | teDyn = { calleeDyn | dcArgument = Some (dom, xt) } }
+    argumentInto argEnv (appArgExpr appExpr) dom xt
+    bindFrom calleeDyn result res
     row
   _ =>
     let unknown = openRow env.teDyn.dcModule ()

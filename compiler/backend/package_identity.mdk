@@ -310,6 +310,16 @@ planIdentityFrom base fingerprint cp =
     })
     (planProgramIdentity base cp)
 
+-- [base] once a program planned against it has its types: every assignment of
+-- [plan], which keeps each of [base]'s. Its files stay [base]'s, since each
+-- object carries its own.
+export
+withPlannedTypes : PackageIdentity -> IdentityPlan -> PackageIdentity
+withPlannedTypes base plan = { base |
+  types = plan.types,
+  typeHigh = highWater base.typeHigh plan.types,
+}
+
 highWater : Int -> OrdMap Int -> Int
 highWater initial table =
   fold (n pair => max n (snd pair)) initial (entries table)

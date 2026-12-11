@@ -1,5 +1,5 @@
 # META
-source_lines=1237
+source_lines=1243
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -410,7 +410,7 @@ firstLoc e = findMap firstLoc (childExprs e)
 
 -- ── per-decl source locations (Task B) ─────────────────────────────────────────
 -- `Positions` carries one `DeclPos` per top-level decl, parallel to the decl
--- list.  We pair each decl with `Some (Loc … startLine 1 startLine 1)` so a rule
+-- list.  We pair each decl with `Some (Loc … startLine 0 startLine 0)` so a rule
 -- can stamp its finding with the decl's REAL start line (decls themselves carry
 -- no `Loc`).  This is the only location source the carat path (CLI) needs; the
 -- golden line format (`findingLine`) ignores it, so goldens stay location-stripped.
@@ -424,7 +424,13 @@ zipDeclLoc (d :: ds) [] = (d, None) :: zipDeclLoc ds []
 zipDeclLoc (d :: ds) (p :: ps) = (d, Some (declPosToLoc p)) :: zipDeclLoc ds ps
 
 declPosToLoc : DeclPos -> Loc
-declPosToLoc p = let l = declPosLine p in Loc "" l 1 l 1
+declPosToLoc p = lineLoc "" (declPosLine p)
+
+-- The location of a finding that has a line and no column: the start of the
+-- line, at column 0 as every other location counts.
+export
+lineLoc : String -> Int -> Loc
+lineLoc file line = Loc file line 0 line 0
 
 -- ── helpers used by two or more rules ───────────────────────────────────────────
 
@@ -1411,7 +1417,9 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "zipDeclLoc" ((PCons (PVar "d") (PVar "ds")) (PList)) (EBinOp "::" (ETuple (EVar "d") (EVar "None")) (EApp (EApp (EVar "zipDeclLoc") (EVar "ds")) (EListLit))))
 (DFunDef false "zipDeclLoc" ((PCons (PVar "d") (PVar "ds")) (PCons (PVar "p") (PVar "ps"))) (EBinOp "::" (ETuple (EVar "d") (EApp (EVar "Some") (EApp (EVar "declPosToLoc") (EVar "p")))) (EApp (EApp (EVar "zipDeclLoc") (EVar "ds")) (EVar "ps"))))
 (DTypeSig false "declPosToLoc" (TyFun (TyCon "DeclPos") (TyCon "Loc")))
-(DFunDef false "declPosToLoc" ((PVar "p")) (ELet false (PVar "l") (EApp (EVar "declPosLine") (EVar "p")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "l")) (ELit (LInt 1))) (EVar "l")) (ELit (LInt 1)))))
+(DFunDef false "declPosToLoc" ((PVar "p")) (EApp (EApp (EVar "lineLoc") (ELit (LString ""))) (EApp (EVar "declPosLine") (EVar "p"))))
+(DTypeSig true "lineLoc" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Loc"))))
+(DFunDef false "lineLoc" ((PVar "file") (PVar "line")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "line")) (ELit (LInt 0))) (EVar "line")) (ELit (LInt 0))))
 (DTypeSig true "isBareParam" (TyFun (TyCon "String") (TyFun (TyCon "Pat") (TyCon "Bool"))))
 (DFunDef false "isBareParam" ((PVar "p") (PCon "PVar" (PVar "q") PWild PWild)) (EBinOp "==" (EVar "p") (EVar "q")))
 (DFunDef false "isBareParam" (PWild PWild) (EVar "False"))
@@ -1821,7 +1829,9 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "zipDeclLoc" ((PCons (PVar "d") (PVar "ds")) (PList)) (EBinOp "::" (ETuple (EVar "d") (EVar "None")) (EApp (EApp (EVar "zipDeclLoc") (EVar "ds")) (EListLit))))
 (DFunDef false "zipDeclLoc" ((PCons (PVar "d") (PVar "ds")) (PCons (PVar "p") (PVar "ps"))) (EBinOp "::" (ETuple (EVar "d") (EApp (EVar "Some") (EApp (EVar "declPosToLoc") (EVar "p")))) (EApp (EApp (EVar "zipDeclLoc") (EVar "ds")) (EVar "ps"))))
 (DTypeSig false "declPosToLoc" (TyFun (TyCon "DeclPos") (TyCon "Loc")))
-(DFunDef false "declPosToLoc" ((PVar "p")) (ELet false (PVar "l") (EApp (EVar "declPosLine") (EVar "p")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "l")) (ELit (LInt 1))) (EVar "l")) (ELit (LInt 1)))))
+(DFunDef false "declPosToLoc" ((PVar "p")) (EApp (EApp (EVar "lineLoc") (ELit (LString ""))) (EApp (EVar "declPosLine") (EVar "p"))))
+(DTypeSig true "lineLoc" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Loc"))))
+(DFunDef false "lineLoc" ((PVar "file") (PVar "line")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "line")) (ELit (LInt 0))) (EVar "line")) (ELit (LInt 0))))
 (DTypeSig true "isBareParam" (TyFun (TyCon "String") (TyFun (TyCon "Pat") (TyCon "Bool"))))
 (DFunDef false "isBareParam" ((PVar "p") (PCon "PVar" (PVar "q") PWild PWild)) (EBinOp "==" (EVar "p") (EVar "q")))
 (DFunDef false "isBareParam" (PWild PWild) (EVar "False"))

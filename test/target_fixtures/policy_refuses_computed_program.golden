@@ -1,0 +1,7 @@
+exit=1
+--- stdout
+--- stderr
+error: <fixtures>/policy/computed.mdk:3:0: `main` performs <Exec>, which the policy `<fixtures>/policy/env_echo.toml` does not grant; the policy grants Exec "echo"
+  |
+3 | main =
+  | ^

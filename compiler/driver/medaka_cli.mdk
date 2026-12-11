@@ -36,7 +36,7 @@ import tools.snapshot.{
   parseStages,
   SnapMode(..),
 }
-import tools.fmt.{formatSourceChecked, FmtMode(..)}
+import tools.fmt.{formatSourceChecked, formattedParseFault, FmtMode(..)}
 import tools.gate_cmd.{gateHelpText, runGateCmd}
 import tools.interface_cmd.{interfaceHelpText, runInterfaceCmd}
 import tools.new_cmd.{runNewCmd}
@@ -86,6 +86,7 @@ import support.timer.{
 }
 import list.{sortOn, head, last}
 import driver.profile_select.{carryVerbProfile, selectProjectProfile}
+import driver.source_stamp.{sourceFingerprint}
 import types.target_profile.{
   Backend(..),
   buildableNames,
@@ -95,7 +96,7 @@ import types.target_profile.{
   selectedProfile,
 }
 import tools.target_check.{targetRefusal, ppTargetDiag, foldTargetDiags}
-import string.{toInt, trimAscii}
+import string.{lines, toInt, trimAscii}
 -- The ONE argument parser.  Every verb's flag
 -- vocabulary below is an `ArgSpec` value, so its `(known: …)` roster, its
 -- rejection sentences and what it actually parses are three renderings of one
@@ -107,6 +108,7 @@ import args.{
   switch,
   value,
   internal,
+  oneOf,
   parseArgs,
   flag,
   flagValue,
@@ -189,6 +191,7 @@ import tools.probe_transcript.{testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
 import tools.doctest.{Engine(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}
+import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
 import tools.mcp.{runMcpServer}
 import tools.doc.{
@@ -354,7 +357,7 @@ buildSources _ =
   let compilerDir = joinPath root "compiler"
   if baked == "" || not (fileExists compilerDir) then
     UnknownSources
-  else match liveSourceFingerprint root
+  else match sourceFingerprint root liveSourceFingerprint
     None => UnknownSources
     Some live =>
       if live == baked then MatchingSources else StaleSources compilerDir
@@ -1599,7 +1602,7 @@ fmtOneReport mode file = match readSourceE file
           if formatted == src then
             (False, False)
           else
-            ePutStrLn (file ++ ": not formatted")
+            ePutStrLn (notFormattedMsg file src formatted)
             (True, False)
         FmtWrite =>
           if formatted == src then
@@ -1608,11 +1611,21 @@ fmtOneReport mode file = match readSourceE file
             Some refusal =>
               ePutStrLn refusal
               (True, False)
-            None => match writeFile file formatted
-              Err msg =>
-                ePutStrLn "\{file}: \{hostText msg}"
+            None => match formattedParseFault formatted
+              Some fault =>
+                ePutStrLn (fmtFaultLine file fault)
                 (True, False)
-              Ok _ => (False, True)
+              None => match writeFile file formatted
+                Err msg =>
+                  ePutStrLn "\{file}: \{hostText msg}"
+                  (True, False)
+                Ok _ => (False, True)
+
+-- What `fmt --write` says in place of rewriting [file] with text that does
+-- not parse.
+fmtFaultLine : String -> String -> String
+fmtFaultLine file fault =
+  "\{file}: not rewritten: the formatted text does not parse (\{fault}). This is a fault in `medaka fmt`, and the file is unchanged; `medaka fmt --stdout \{file}` prints the text"
 
 fmtArgSpec : ArgSpec
 fmtArgSpec = spec "fmt" [
@@ -1635,6 +1648,18 @@ fmtModeConflict argv =
   let named = filterList (f => contains f argv) ["--check", "--stdout"]
   if writeOn then named ++ ["--write"] else named
 
+-- What `fmt --check` says about a file that is not formatted: the first line
+-- at which it differs from its formatted text, in the `file:line:` form an
+-- editor jumps to.
+notFormattedMsg : String -> String -> String -> String
+notFormattedMsg file src formatted =
+  "\{file}:\{firstChangedLine 1 (lines src) (lines formatted)}: not formatted"
+
+firstChangedLine : Int -> List String -> List String -> Int
+firstChangedLine n (x :: xs) (y :: ys) =
+  if x == y then firstChangedLine (n + 1) xs ys else n
+firstChangedLine n _ _ = n
+
 fmtOne : FmtMode -> String -> <IO> Unit
 fmtOne mode file = match readSourceE file
   Err e => dieMsg (sourceReadLine file e)
@@ -1647,15 +1672,20 @@ fmtOne mode file = match readSourceE file
       Ok formatted => match mode
         FmtStdout => putStr formatted
         FmtCheck =>
-          if formatted == src then () else dieMsg (file ++ ": not formatted")
+          if formatted == src then
+            ()
+          else
+            dieMsg (notFormattedMsg file src formatted)
         FmtWrite =>
           if formatted == src then
             putStrLn "already formatted"
           else match pinnedRefusal file
             Some refusal => dieMsg refusal
-            None => match writeFile file formatted
-              Err msg => dieMsg "\{file}: \{hostText msg}"
-              Ok _ => putStrLn "formatted 1 file"
+            None => match formattedParseFault formatted
+              Some fault => dieMsg (fmtFaultLine file fault)
+              None => match writeFile file formatted
+                Err msg => dieMsg "\{file}: \{hostText msg}"
+                Ok _ => putStrLn "formatted 1 file"
 
 -- ── codemod ────────────────────────────────────────────────────────────────
 -- `medaka codemod <name> [codemod-flags] [--write|--stdout] <paths...>`.
@@ -3580,18 +3610,19 @@ snapshotStages a = match flagValue "--stages" a
 -- Usage text for `medaka repl --help` / `-h` — mirrors lspUsageLine's shape
 -- (#321), adapted to describe the interactive session instead of a stdio
 -- protocol server.
--- `repl` takes no flags.  Not routed through `requireArgs`: it rejects ANY
--- argument, flag-shaped or not, so its rule is a positional-shape rule and
--- only the SENTENCE is shared.
+-- `repl` takes one flag and no positional argument.
 replArgSpec : ArgSpec
-replArgSpec = spec "repl" []
+replArgSpec = spec "repl" [
+  oneOf ["--engine"] ["eval", "vm"] "evaluation engine (default: vm)",
+]
 
 replUsageLine : String
 replUsageLine = stringConcat [
   "medaka repl — Start the interactive REPL\n", "\n", "Usage:\n",
   "  medaka repl     Start an interactive session that reads expressions\n",
   "                 from stdin, evaluates them, and prints results until\n",
-  "                 stdin closes (EOF) or you enter :quit.\n"
+  "                 stdin closes (EOF) or you enter :quit.\n", "\n",
+  "Options:\n", "  --engine eval|vm   evaluation engine (default: vm)\n"
 ]
 
 -- The working directory's project, judged before the prompt: a fault stops
@@ -3607,7 +3638,25 @@ judgeReplCwd stdlibDir = orExit (judgeReplProject stdlibDir)
 -- on stdin with NO args is correct (that's the actual REPL); only an
 -- explicit/unknown arg needs handling before the loop starts.
 runReplCmd : List String -> <IO> Unit
-runReplCmd [] =
+runReplCmd ("--help" :: _) =
+  putStrLn replUsageLine
+  stageExit 0
+runReplCmd ("-h" :: _) =
+  putStrLn replUsageLine
+  stageExit 0
+runReplCmd argv =
+  let a = requireArgs replArgSpec argv
+  match a.positionals
+    [] => startRepl (lastValue "--engine" a /= Some "eval")
+    stray :: _ =>
+      ePutStrLn (unknownFlagMessage replArgSpec stray)
+      dieMsg replUsageLine
+
+-- The prompt over a VM session of the linked standard library when [session],
+-- else over the tree evaluator, which re-runs the accumulated declarations for
+-- each input.
+startRepl : Bool -> <IO> Unit
+startRepl session =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let trusted = judgeReplCwd (root ++ "/stdlib")
   let r = do
@@ -3618,20 +3667,15 @@ runReplCmd [] =
     let preludeDecls = desugaredPrelude prelude.pnCoreSrc
     let _ = initSession runtimeDecls preludeDecls trusted
     let _ = takeShippedPrelude unstaged prelude
-    Ok (replLoop ())
+    if session then do
+      host <- openHost (root ++ "/stdlib") prelude trusted
+      opened <- newSession host
+      Ok (sessionLoop host opened)
+    else
+      Ok (replLoop ())
   match r
     Err msg => dieMsg msg
     Ok v => v
-runReplCmd ("--help" :: _) =
-  putStrLn replUsageLine
-  stageExit 0
-runReplCmd ("-h" :: _) =
-  putStrLn replUsageLine
-  stageExit 0
-runReplCmd (bad :: _) =
-  -- C2: `repl` takes no flags, so its known set is empty.
-  ePutStrLn (unknownFlagMessage replArgSpec bad)
-  dieMsg replUsageLine
 
 -- ── lsp ───────────────────────────────────────────────────────────────────
 -- Mirrors bin/main.ml's `lsp` arm (Lsp_server.run) + lsp_main.mdk: read

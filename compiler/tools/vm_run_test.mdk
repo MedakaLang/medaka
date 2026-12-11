@@ -29,10 +29,10 @@ import tools.vm_run.{
   writeLinkReportFile, executedUnits, LinkedUnits(..), lowerUserVm,
   linkedConfig, linkLowered, UserLowered(..), driverPins, libraryDeclaration,
   bodilessIn, ServedStdlib(..), prepareServedVm, VmCompileInput(..),
-  LinkVerdict(..), compileSessionObject
+  LinkVerdict(..), SessionObject(..), compileSessionObject
 }
 import backend.bc_object.{
-  BytecodeObject, FunctionCode, Reference(..), SiteFile(..)
+  BytecodeObject, FunctionCode, Reference(..), SiteFile(..), decodeObject
 }
 import ir.core_ir.{noLinkedRows}
 import backend.bc_native_exports.{HeldInBytecode(..), foreignNameSet}
@@ -499,7 +499,7 @@ test "VM CLI traps preserve prior output and coded errors" = expectAll [
   trapCase "exit 7" 7 [],
 ]
 
--- The target policy refuses `ioPoll` for every engine, so it is the probe of a
+-- No engine of `medaka run` binds `netResolve`, so it is the probe of a
 -- refusal before the first effect.
 test "VM CLI rejects unavailable operations before effects" = withScratchDir
   (dir =>
@@ -509,7 +509,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
       """
     main =
       putStrLn "must not run"
-      println (display (ioPoll [|1|] [|1|] 0))
+      println (debug (netResolve "localhost"))
     """)
       Err reason => fail reason
       Ok () =>
@@ -517,7 +517,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
           Ok (code, out, err) => expectAll [
             expectEqual 1 code,
             expectEqual "" out,
-            expectTextContainsAll ["ioPoll", "does not provide"] err,
+            expectTextContainsAll ["netResolve", "does not provide"] err,
           ]
           Err reason => fail reason)
 
@@ -1145,7 +1145,7 @@ test "VM JSON refusals precede program effects" = withScratchDir (dir =>
     """
 main =
   putStrLn "must not run"
-  println (display (ioPoll [|1|] [|1|] 0))
+  println (debug (netResolve "localhost"))
 """)
     Err reason => fail reason
     Ok () =>
@@ -1156,7 +1156,7 @@ main =
         Ok (code, out, err) => expectAll [
           expectEqual 1 code,
           expectEqual "" out,
-          expectTextContainsAll ["T-TARGET-NOT-PROVIDED", "ioPoll"] err,
+          expectTextContainsAll ["T-TARGET-NOT-PROVIDED", "netResolve"] err,
           expectOkThen (_ => pass) (parse err),
         ])
 
@@ -1319,10 +1319,15 @@ withArity owner name arity package = { package |
   },
 }
 
+decodePrepared : PreparedVm -> Result String BytecodeObject
+decodePrepared program = mapErr display (decodeObject program.bytes)
+
 test "a program is linked by reference to the package it was prepared against" =
   expectOkThen
     ((program, counts) => expectAll [
-      expectEqual ["core", "a", "b"] program.object.needs,
+      expectOkThen
+        (object => expectEqual ["core", "a", "b"] object.needs)
+        (decodePrepared program),
       expectEqual 0 counts.libraryFrames,
       expectEqual 1 counts.instances,
       expectEqual 0 counts.held.kept,
@@ -1353,7 +1358,10 @@ test "a session input keeps an uncalled function and links imported package decl
           checked.core
           modules
       let link = LinkVerdict LinkRequire (Some (digest, pkg)) (Ok ())
-      let build l = compileSessionObject "/lib" l noLinkedRows input
+      let build l =
+        map
+          ((built : SessionObject) => built.object)
+          (compileSessionObject "/lib" l noLinkedRows None input)
       expectAll [
         expectOkThen
           ((object : BytecodeObject) => expectAll [
@@ -1389,17 +1397,18 @@ test "a session input keeps an uncalled function and links imported package decl
 
 test "the object names the digest of the interface and only the modules the program loads" =
   expectOkThen
-    ((digest, program) => expectAll [
-      expectEqual (Some digest) program.object.package,
-      expectEqual ["core", "a"] program.object.needs,
+    ((digest, object) => expectAll [
+      expectEqual (Some digest) object.package,
+      expectEqual ["core", "a"] object.needs,
     ])
     (digestAndLinked ())
 
-digestAndLinked : Unit -> <IO, FileRead> Result String (String, PreparedVm)
+digestAndLinked : Unit -> <IO, FileRead> Result String (String, BytecodeObject)
 digestAndLinked () = do
   (program, _) <- linkedAgainst untouched ["a"] programOnlyA libraryPaths
   (_, artifact) <- libraryBuilt ()
-  Ok (interfaceDigest artifact.packageInterface, program)
+  object <- decodePrepared program
+  Ok (interfaceDigest artifact.packageInterface, object)
 
 test "a library row the package lacks that the program calls is refused before emission" = expectAll
   [
@@ -1509,7 +1518,7 @@ userObjects () = do
           units
       let lowered = UserLowered unit pins program (foreignNameSet program)
       (prepared, _) <- linkLowered (interfaceDigest pkg) pkg "/lib" lowered
-      Ok prepared.object
+      decodePrepared prepared
   let (coreW, modulesW, originsW) =
     mangleUnitsEvFor facts.pfSibling checked.core modules
   let declarationsOnly =
@@ -1548,9 +1557,12 @@ test "a library global the program reads is imported from the package row" =
   expectOkThen
     ((program, counts) => expectAll [
       expectEqual LoweredUser counts.lowering,
-      expectEqual
-        [GlobalImport "g" (mangledName "g" "boxed")]
-        (filter isGlobalImport program.object.references),
+      expectOkThen
+        ((object : BytecodeObject) =>
+          expectEqual
+            [GlobalImport "g" (mangledName "g" "boxed")]
+            (filter isGlobalImport object.references))
+        (decodePrepared program),
     ])
     (do
       (artifact, checked, _) <- checkedAgainst
@@ -1951,11 +1963,11 @@ test "the report line carries the path, the counts and a one-line reason" = expe
 test "the needed library modules follow the program's initialisation order" = expectAll
   [
     expectEqual
-      ["c", "core", "b", "a"]
+      ["c", "core", "b", "z"]
       (needsInProgramOrder
-        ["core", "a", "b", "c"]
+        ["core", "b", "c", "z"]
         ["c", "core", "b"]
-        ["core", "a", "b", "c"]),
+        ["core", "b", "c", "z"]),
     expectEqual
       ["b", "a"]
       (needsInProgramOrder
@@ -1969,6 +1981,36 @@ test "the needed library modules follow the program's initialisation order" = ex
         ["core", "a", "b", "app"]
         ["core", "a", "app"]),
   ]
+
+-- `time` is checked from source and builds a regex in a top-level value; the
+-- modules it imports are served, so the plan places `time` alone.
+test "a placed library module is not initialised before an unplaced one the package orders first" = expectAll
+  [
+    expectEqual
+      ["core", "string", "regex", "time", "io"]
+      (needsInProgramOrder
+        ["core", "string", "regex", "time", "io"]
+        ["core", "time", "app"]
+        ["core", "string", "regex", "time", "io", "app"]),
+    expectEqual
+      ["core", "a", "b", "c"]
+      (needsInProgramOrder
+        ["core", "a", "b", "c"]
+        ["c", "core", "b"]
+        ["core", "a", "b", "c"]),
+  ]
+
+-- The same order end to end. A test sibling named under the stdlib root has
+-- its subject checked from source while the modules `time` imports are served,
+-- and `time` builds a regex in a top-level value.
+test "a stdlib test sibling named under the stdlib root runs on the VM" =
+  let sibling = underRoot "stdlib/time_test.mdk"
+  let spawned = boundedVerbSeconds 300 (underRoot "medaka") [
+    "test", "--engines", "vm", sibling
+  ]
+  match spawned
+    Ok (0, _, _) => pass
+    other => fail "expected exit 0, got \{debug other}"
 
 -- A program whose `main` returns `main`'s own function as its value: the entry
 -- type is Unit, so the result carries no value and eval prints nothing more.

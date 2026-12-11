@@ -86,6 +86,7 @@ checkTypeIn : List String -> Option Loc -> Env -> Ty -> List ResError
 checkTypesGo : List String -> Option Loc -> Env -> List Ty -> (List ResError, List String)
 checkVar : Option Loc -> Env -> Scope -> String -> List ResError
 checkVariant : Env -> List String -> Variant -> List ResError
+checkVariantUpdate : Option Loc -> Env -> Scope -> String -> List FieldAssign -> List ResError
 checkVariants : Env -> List String -> List Variant -> List (List (String, KindAnn)) -> List ResError
 clauseArityErrors : String -> List (Int, Option Loc) -> List ResError
 collectImports : Map String ModuleExports -> List Decl -> ImportAdds
@@ -230,9 +231,11 @@ moduleErrorPair : ResolvedModule -> (String, List ResError)
 moduleGuard : List String -> Map String Unit -> List Decl -> Map String Unit
 moduleTrusted : Bool -> List String -> String -> Bool
 modulesExportingName : Env -> String -> List String
+modulesExportingType : Env -> String -> List String
 namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
 newtypeCtorRemedy : String
 noClasses : TrustClasses
+notExported : ModuleExports -> String -> Option Loc -> ResError
 oneImport : Map String ModuleExports -> UsePath -> Loc -> ImportAdds
 oneImportEffects : Map String ModuleExports -> UsePath -> List String
 oneImportIfaceMethods : Map String ModuleExports -> UsePath -> List (String, List String)
@@ -252,6 +255,7 @@ ownModuleOrigin : String -> TyConOrigin
 ownedBy : String -> List (String, String) -> List (String, (String, String))
 ownedFieldOwners : ModuleExports -> List (String, String) -> List (String, (String, String))
 ownersOf : String -> Map String (List (String, String)) -> List (String, String)
+ownsAField : (String, String) -> Map String (List (String, String)) -> Bool
 padBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String, KindAnn))
 patGroupDupErrors : Option Loc -> String -> List Pat -> List ResError
 pathNameOrigins : Map String ModuleExports -> List UsePath -> List (UsePath, List (String, String, List String))
@@ -400,6 +404,7 @@ typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
 typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unknownTypeErrors : Env -> String -> Option Loc -> List ResError
 unmergedDecl : (String -> String) -> (String, String, List String) -> List (String, String)
 unqualAliasDecl : List String -> (Ns -> String -> Option NameRef) -> (String -> Option NameRef) -> Decl -> Decl
 unqualAliasTyName : List String -> String -> String

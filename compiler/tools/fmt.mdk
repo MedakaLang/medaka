@@ -66,7 +66,7 @@ import frontend.parser.{
 }
 import frontend.parse_result.{
   ParsedSource, parsedDecls, parsedPositions, parsedMetadata,
-  metadataTrailingCommas, metadataUnitStarts
+  metadataTrailingCommas, metadataUnitStarts, parseErrorMessage
 }
 import support.util.{
   listLen,
@@ -765,6 +765,17 @@ formatSourceChecked src toks pairs = match prescanErrorPairs src toks pairs
       map
         (_ => formatSourcePairs src toks pairs)
         (parseResultPairs src toks pairs)
+
+-- What the parser says of [formatted], when it does not parse.  `medaka fmt
+-- --write` asks this of the text it is about to put in a file's place: text
+-- the parser refuses is a fault of the formatter, and the file is worth more
+-- than the rewrite.
+export
+formattedParseFault : String -> Option String
+formattedParseFault formatted = match tokenizeWithOffsetPairs formatted
+  (toks, pairs) => match parseResultPairs formatted toks pairs
+    Err e => Some (parseErrorMessage e)
+    Ok _ => None
 
 -- ── Verbatim-spelled literal preservation ─────────────
 -- `formatProgram` re-renders every string literal in the canonical

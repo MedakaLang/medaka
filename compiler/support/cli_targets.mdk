@@ -48,32 +48,40 @@ lintPathJoin dir name =
 -- Recursively collect every `.mdk` file under `dir`, sorted (deterministic).
 -- Walks SUBDIRECTORIES; skips dot-entries (dotfiles AND dot-directories like
 -- `.git`/`.claude`).  A failed top-level `listDir` reports once and yields [].
+-- A link to a directory is followed, except back into a directory the walk
+-- is already inside: the host gives up on such a loop only some forty levels
+-- down, and every level would collect the whole tree again.
 export
 collectMdkFiles : String -> <IO> List String
 collectMdkFiles dir = match listDir dir
   Err msg =>
     ePutStrLn (pathFailure "medaka lint: cannot list directory" dir msg)
     []
-  Ok _ => sortUniqS (collectMdkFilesRec dir)
+  Ok _ => sortUniqS (collectMdkFilesRec [] dir)
 
-collectMdkFilesRec : String -> <IO> List String
-collectMdkFilesRec dir = match listDir dir
+-- [inside] holds the resolved paths of the directories from the root of the
+-- walk down to [dir]'s parent.
+collectMdkFilesRec : List String -> String -> <IO> List String
+collectMdkFilesRec inside dir = match listDir dir
   Err _ => []
-  Ok entries => collectMdkEntries dir (filterNonDot entries)
-
-collectMdkEntries : String -> List String -> <IO> List String
-collectMdkEntries _ [] = []
-collectMdkEntries dir (name :: rest) =
-  collectMdkEntry dir name ++ collectMdkEntries dir rest
+  Ok entries =>
+    let names = filterNonDot entries
+    match canonicalizePath dir
+      Ok real =>
+        if elem real inside then
+          []
+        else
+          flatMap (collectMdkEntry (real :: inside) dir) names
+      Err _ => flatMap (collectMdkEntry inside dir) names
 
 -- One entry: a listable path is a subdirectory (recurse); otherwise a file,
 -- kept iff it ends in `.mdk`.  Mirrors the dir/file discriminator used elsewhere
 -- (listDir Ok = dir, Err = file).
-collectMdkEntry : String -> String -> <IO> List String
-collectMdkEntry dir name =
+collectMdkEntry : List String -> String -> String -> <IO> List String
+collectMdkEntry inside dir name =
   let full = lintPathJoin dir name
   match listDir full
-    Ok _ => collectMdkFilesRec full
+    Ok _ => collectMdkFilesRec inside full
     Err _ => if endsWith ".mdk" name then [full] else []
 
 -- Drop dot-entries (dotfiles and dot-directories) from a listDir result.

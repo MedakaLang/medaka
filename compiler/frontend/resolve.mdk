@@ -241,17 +241,27 @@ public export data ResError =
   -- trailing `Option String` = nearest in-scope TYPE name suggestion (same
   -- did-you-mean policy as UnboundVariable, candidates drawn from env.types)
   | UnknownType String (Option Loc) (Option String)
+  -- an unknown type that a module the file already `import`s exports: name,
+  -- exporting module ids (never empty).  The remedy is to select it from the
+  -- import, as `UnboundVariableExported` is for a value.
+  | UnknownTypeExported String (List String) (Option Loc)
   | UnknownEffect String (Option Loc)
   | UnknownField String (Option Loc)
   | FieldNotInRecord String String (Option Loc)
+  -- `C { e | f = v }` where the constructor `C` declares no named field
+  | UpdateOfPositionalCtor String (Option Loc)
   | DuplicateDefinition String String (Option Loc)
   | UnknownInterface String (Option Loc)
+  -- a constraint whose head names a type in scope and no interface
+  | TypeAsInterface String (Option Loc)
   | MethodNotInInterface String String (Option Loc)
   | ExternWithBody String (Option Loc)
   -- multi-module path (resolve_module): import validation against real exports
   | PrivateNameAccess String String (Option Loc) (Option String)
   -- name, owning module; trailing `Option String` = the nearest name that module
   -- does export (same did-you-mean policy as UnboundVariable)
+  -- name, owning module: the module declares the name and does not export it
+  | UnexportedName String String (Option Loc)
   | NoExportedConstructors String String (Option Loc) (Option (String, TypeDeclKind))
   -- type, owning module; trailing option = the type's declaring module and
   -- the kind of declaration it has there (`typeDeclOf`), None when no surface
@@ -450,14 +460,18 @@ resErrorLoc (UnboundVariableIsModule _ l) = l
 resErrorLoc (UnboundQualifiedElsewhere _ _ _ l) = l
 resErrorLoc (UnknownConstructor _ l _) = l
 resErrorLoc (UnknownType _ l _) = l
+resErrorLoc (UnknownTypeExported _ _ l) = l
 resErrorLoc (UnknownEffect _ l) = l
 resErrorLoc (UnknownField _ l) = l
 resErrorLoc (FieldNotInRecord _ _ l) = l
+resErrorLoc (UpdateOfPositionalCtor _ l) = l
 resErrorLoc (DuplicateDefinition _ _ l) = l
 resErrorLoc (UnknownInterface _ l) = l
+resErrorLoc (TypeAsInterface _ l) = l
 resErrorLoc (MethodNotInInterface _ _ l) = l
 resErrorLoc (ExternWithBody _ l) = l
 resErrorLoc (PrivateNameAccess _ _ l _) = l
+resErrorLoc (UnexportedName _ _ l) = l
 resErrorLoc (NoExportedConstructors _ _ l _) = l
 resErrorLoc (NewtypeCtorNotExported _ _ l) = l
 resErrorLoc (PrivilegedReexport _ _ l) = l
@@ -562,12 +576,12 @@ internalExterns = [
   "u64BitXor", "u64ShiftLeft", "u64ShiftRight", "u64MulHigh", "i32Truncate",
   "i32ToInt", "i64FromBits", "i64ToBits", "indexErrorAtSite", "panicAt",
   "setAbortReport", "stashRunStdout", "enableRunStdoutFlush",
-  "stringCodepointAtByte", "stringSliceBytes", "vmLoadObject", "vmRunInt",
-  "vmPackageInterface", "vmRunScalar", "vmExecuteReported", "vmOpenSession",
-  "vmLoadInput", "vmRunValue", "vmReadBinding", "vmValueScalar",
-  "fileOpenReadRaw", "fileOpenWriteRaw", "createPrivateEntryRaw", "fileReadRaw",
-  "fileWriteRaw", "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw",
-  "fileCloseWriteRaw"
+  "stringCodepointAtByte", "stringFindBytesFrom", "stringSliceBytes",
+  "vmLoadObject", "vmRunInt", "vmPackageInterface", "vmRunScalar",
+  "vmExecuteReported", "vmOpenSession", "vmLoadInput", "vmRunValue",
+  "vmReadBinding", "vmValueScalar", "fileOpenReadRaw", "fileOpenWriteRaw",
+  "createPrivateEntryRaw", "fileReadRaw", "fileWriteRaw", "fileSeekReadRaw",
+  "fileSeekWriteRaw", "fileCloseReadRaw", "fileCloseWriteRaw"
 ]
 
 -- Whether a module is exempt from the internal-extern guard: internal access is
@@ -725,7 +739,7 @@ checkTypeGo bound0 cur env x0 = go bound0 x0
           -- on a genuine import collision.  Exactly the ctor peer's guard in `checkPat`'s PCon arm.
           ambiguousTypeErrors env n (orElseLoc loc cur)
         else
-          [UnknownType n (orElseLoc loc cur) (suggestType env n)]
+          unknownTypeErrors env n (orElseLoc loc cur)
       (errs, bound)
     -- (helper below `checkType`) — accept the bare tuple type constructors
     -- `(,)`…`(,,,,)` (which the parser lowers to `TyCon "__tupleN__"`, arities 2–5)
@@ -925,6 +939,8 @@ checkConstraint : Option Loc -> Env -> Constraint -> List ResError
 checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = args }) =
   (if contains iface env.interfaces then
       ambiguousIfaceErrors env iface (orElseLoc (firstTyLocList args) cur)
+    else if omHasKey iface env.types || omHasKey iface env.imported then
+      [TypeAsInterface iface cur]
     else
       [UnknownInterface iface cur])
     ++ flatMap (checkType cur env) args
@@ -1149,7 +1165,7 @@ checkExpr cur env scope (ERecordCreate name _ fs) =
 checkExpr cur env scope (ERecordUpdate e0 fs _) =
   checkRecordUpdate cur env scope e0 fs
 checkExpr cur env scope (EVariantUpdate con _ e0 fs) =
-  checkExpr cur env scope e0 ++ checkRecordCreate cur env scope con fs
+  checkExpr cur env scope e0 ++ checkVariantUpdate cur env scope con fs
 checkExpr cur env scope (EAsPat _ e0) =
   AsPatternMisplaced cur :: checkExpr cur env scope e0
 checkExpr cur env scope (EOrPat es) =
@@ -1194,8 +1210,8 @@ unboundVarErrors cur env scope n = match splitOnChar '.' n
   [alias, bare] if lookupValue env scope bare
     && not (localBinding env scope bare) =>
     [UnboundQualifiedElsewhere n alias bare cur]
-  _ => match modulesExportingName env n
-    m :: _ => [UnboundVariableExported n [m] cur]
+  _ => match dedup (modulesExportingName env n)
+    mods@(_ :: _) => [UnboundVariableExported n mods cur]
     [] =>
       if isImportedModuleName env n then
         [UnboundVariableIsModule n cur]
@@ -1208,7 +1224,10 @@ unboundVarErrors cur env scope n = match splitOnChar '.' n
 -- `UnboundVariable` whose name a module of `exports` exports becomes the
 -- import hint, naming every such module, ahead of any edit-distance guess.
 -- `exports` is (module id, exported value names) for modules this file does
--- not import, so the import arm of `unboundVarErrors` cannot have fired.
+-- not import, so the import arm of `unboundVarErrors` cannot have fired for
+-- them.  Where it fired for a module the file does import, the others follow
+-- it: an import made for another name says nothing about which module this
+-- one was meant to come from.
 export
 withStdlibExports : List (String, List String) -> List ResError -> List ResError
 withStdlibExports [] errs = errs
@@ -1219,6 +1238,12 @@ hintFromExports exports (UnboundVariable n l s) =
   match sortUniqS (flatMap (matchesExport n) exports)
     [] => UnboundVariable n l s
     mods => UnboundVariableExported n mods l
+hintFromExports exports (UnboundVariableExported n imported l) =
+  let others = sortUniqS (flatMap (matchesExport n) exports)
+  UnboundVariableExported
+    n
+    (imported ++ filter (m => not (contains m imported)) others)
+    l
 hintFromExports _ e = e
 
 -- The names `withStdlibExports` could hint, deduplicated.  Empty means the
@@ -1232,6 +1257,7 @@ hintableName : ResError -> List String
 hintableName (UnboundVariable n _ _) = match splitOnChar '.' n
   [_] => [n]
   _ => []
+hintableName (UnboundVariableExported n _ _) = [n]
 hintableName _ = []
 
 -- The value names a module's own declarations export: the direct half of
@@ -1471,13 +1497,30 @@ haskellValueAliases = [
   ("mempty", "empty"),
   ("foldr", "foldRight"),
   ("foldl", "fold"),
+  ("concatMap", "flatMap"),
+  ("mapM_", "each"),
+  ("forM_", "each"),
+  ("traverse_", "each"),
+  ("fromMaybe", "optionOr"),
+  ("isJust", "isSome"),
+  ("isNothing", "isNone"),
+  ("print", "println"),
   ("error", "panic"),
   ("undefined", "panic"),
+  ("id", "identity"),
+  ("null", "isEmpty"),
 ]
 
 haskellCtorAliases : List (String, String)
-haskellCtorAliases =
-  [("Just", "Some"), ("Nothing", "None"), ("Left", "Err"), ("Right", "Ok")]
+haskellCtorAliases = [
+  ("Just", "Some"),
+  ("Nothing", "None"),
+  ("Left", "Err"),
+  ("Right", "Ok"),
+  ("LT", "Lt"),
+  ("EQ", "Eq"),
+  ("GT", "Gt"),
+]
 
 -- Was `sug` produced by looking `bad` up in one of the three alias tables
 -- above (as opposed to falling out of generic edit-distance search)?  Used by
@@ -1557,6 +1600,23 @@ suggestExportName exp n =
 -- edit distance, ≤ min(2, len/3), names shorter than 3 chars never suggest),
 -- candidates drawn from the in-scope type names (builtins + user
 -- `data`/`type`/`record` + imported) rather than value names.
+-- The error for [n], a type name nothing in scope answers: the import that
+-- would bind it when a module the file imports exports it, and otherwise the
+-- nearest type name in scope.
+unknownTypeErrors : Env -> String -> Option Loc -> List ResError
+unknownTypeErrors env n loc = match dedup (modulesExportingType env n)
+  [] => [UnknownType n loc (suggestType env n)]
+  mods => [UnknownTypeExported n mods loc]
+
+-- module ids, of the modules this file imports, that export a type [n]
+modulesExportingType : Env -> String -> List String
+modulesExportingType env n =
+  filter
+    (mid => match env.exportsOf mid
+      Some exp => omHasKey n exp.typeSet
+      None => False)
+    (map fst env.importedModuleValues)
+
 suggestType : Env -> String -> Option String
 suggestType env n = match lookupAssoc n haskellTypeAliases
   Some sug => Some sug
@@ -2071,6 +2131,35 @@ checkRecordCreate : Option Loc ->
   List ResError
 checkRecordCreate cur env scope name fs =
   recCreateHead cur env name fs ++ flatMap (checkFieldAssign cur env scope) fs
+
+-- variant update `C { e | f = v, … }`: the fields are `C`'s, as in a create.
+-- A constructor with positional arguments has none to update, and what was
+-- written is usually `C` applied to an updated record: one report says so, in
+-- place of one per field.
+checkVariantUpdate : Option Loc ->
+  Env ->
+  Scope ->
+  String ->
+  List FieldAssign ->
+  List ResError
+checkVariantUpdate cur env scope name fs = match recCreateHead cur env name fs
+  [] => flatMap (checkFieldAssign cur env scope) fs
+  errs =>
+    let head =
+      if isEmptyL (headCtorErrs env name cur)
+        && not (ownsAField (headOwner env name) env.fieldOwnersIdx) then
+        [UpdateOfPositionalCtor name cur]
+      else
+        errs
+    head ++ flatMap (checkFieldAssign cur env scope) fs
+
+-- Whether any field is registered to [owner]. Read on the error path only:
+-- it visits every field name.
+ownsAField : (String, String) -> OrdMap (List (String, String)) -> Bool
+ownsAField owner idx =
+  anyList
+    (field => anyList (== owner) (optionOr [] (omLookup field idx)))
+    (omKeys idx)
 
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
 recCreateHead cur env name fs = match headCtorErrs env name cur
@@ -3079,20 +3168,26 @@ resErrorSexp (UnknownConstructor n _ _) =
 -- NOTE: the suggestion field is deliberately NOT serialized here either (mirrors
 -- UnboundVariable above) — keeps the resolve_modules gate's sexp stable.
 resErrorSexp (UnknownType n _ _) = "(UnknownType " ++ escStr n ++ ")"
+resErrorSexp (UnknownTypeExported n ms _) =
+  "(UnknownTypeExported \{escStr n} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnknownEffect n _) = "(UnknownEffect " ++ escStr n ++ ")"
 resErrorSexp (UnknownField n _) = "(UnknownField " ++ escStr n ++ ")"
 resErrorSexp (FieldNotInRecord f r _) =
   "(FieldNotInRecord \{escStr f} \{escStr r})"
+resErrorSexp (UpdateOfPositionalCtor c _) =
+  "(UpdateOfPositionalCtor \{escStr c})"
 resErrorSexp (DuplicateDefinition k n _) =
   "(DuplicateDefinition \{escStr k} \{escStr n})"
 resErrorSexp (InternalExternAccess n _ _) =
   "(InternalExternAccess " ++ escStr n ++ ")"
 resErrorSexp (UnknownInterface n _) = "(UnknownInterface " ++ escStr n ++ ")"
+resErrorSexp (TypeAsInterface n _) = "(TypeAsInterface " ++ escStr n ++ ")"
 resErrorSexp (MethodNotInInterface m i _) =
   "(MethodNotInInterface \{escStr m} \{escStr i})"
 resErrorSexp (ExternWithBody n _) = "(ExternWithBody " ++ escStr n ++ ")"
 resErrorSexp (PrivateNameAccess n m _ _) =
   "(PrivateNameAccess \{escStr n} \{escStr m})"
+resErrorSexp (UnexportedName n m _) = "(UnexportedName \{escStr n} \{escStr m})"
 resErrorSexp (NoExportedConstructors n m _ _) =
   "(NoExportedConstructors \{escStr n} \{escStr m})"
 resErrorSexp (NewtypeCtorNotExported n m _) =
@@ -3297,6 +3392,8 @@ ppResError (UnknownConstructor n _ s) = match s
   Some sug =>
     "unknown constructor `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug
   None => "unknown constructor `\{n}`"
+ppResError (UnknownTypeExported n ms _) =
+  "unknown type `\{n}`; add \{importChoices n ms}"
 ppResError (UnknownType n _ s) = match s
   Some sug => "unknown type `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug
   None => "unknown type `\{n}`"
@@ -3307,6 +3404,8 @@ ppResError (UnknownEffect n _) =
     "unknown effect `\{n}`"
 ppResError (UnknownField n _) = "unknown field `\{n}`"
 ppResError (FieldNotInRecord f r _) = "no field `\{f}` in `\{r}`"
+ppResError (UpdateOfPositionalCtor c _) =
+  "`\{c}` has no named fields, so `\{c} { … | … }` has nothing to update; to apply `\{c}` to an updated record, put the update in parentheses: `\{c} ({ … | … })`"
 ppResError (DuplicateDefinition "built-in type" n _) =
   "`\{n}` is a built-in type; rename the declaration"
 ppResError (DuplicateDefinition "built-in constructor" n _) =
@@ -3318,6 +3417,8 @@ ppResError (DuplicateDefinition "prelude interface" n _) =
 ppResError (DuplicateDefinition k n _) =
   "duplicate definition of `\{n}`; rename this \{k}"
 ppResError (UnknownInterface n _) = "unknown interface `\{n}`"
+ppResError (TypeAsInterface n _) =
+  "`\{n}` is a type, not an interface: in a type, `=>` follows a constraint. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
 ppResError (MethodNotInInterface m i _) =
   "interface `\{i}` has no method `\{m}`"
 ppResError (ExternWithBody n _) = "extern `\{n}` must not have a body"
@@ -3326,6 +3427,8 @@ ppResError (PrivateNameAccess n m _ s) = match s
     "module `\{m}` has no export `\{n}`; did you mean `\{sug}`?"
       ++ haskellNote n sug
   None => "module `\{m}` has no export `\{n}`"
+ppResError (UnexportedName n m _) =
+  "module `\{m}` has no export `\{n}`: `\{n}` is declared there without `export`; add `export` to its declaration to import it"
 ppResError (NoExportedConstructors n m _ via) = match via
   Some (d, DeclData) =>
     "`\{n}` exports no constructors from module `\{m}`, which re-exports it without `(..)`; remove `(..)` or write `export import \{d}.{\{n}(..)}` in `\{m}`"
@@ -3461,14 +3564,18 @@ resErrorCode (UnboundVariableIsModule _ _) = RUnbound
 resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
 resErrorCode (UnknownConstructor _ _ _) = RUnknownCtor
 resErrorCode (UnknownType _ _ _) = RUnknownType
+resErrorCode (UnknownTypeExported _ _ _) = RUnknownType
 resErrorCode (UnknownEffect _ _) = RUnknownEffect
 resErrorCode (UnknownField _ _) = RUnknownField
 resErrorCode (FieldNotInRecord _ _ _) = RFieldNotInRecord
+resErrorCode (UpdateOfPositionalCtor _ _) = RFieldNotInRecord
 resErrorCode (DuplicateDefinition _ _ _) = RDuplicateDef
 resErrorCode (UnknownInterface _ _) = RUnknownInterface
+resErrorCode (TypeAsInterface _ _) = RUnknownInterface
 resErrorCode (MethodNotInInterface _ _ _) = RMethodNotInInterface
 resErrorCode (ExternWithBody _ _) = RExternWithBody
 resErrorCode (PrivateNameAccess _ _ _ _) = RPrivateName
+resErrorCode (UnexportedName _ _ _) = RPrivateName
 resErrorCode (NoExportedConstructors _ _ _ _) = RNoExportedCtors
 resErrorCode (NewtypeCtorNotExported _ _ _) = RNewtypeCtorPrivate
 resErrorCode (PrivilegedReexport _ _ _) = RPrivilegedReexport
@@ -3625,21 +3732,23 @@ importNameErrors declarer (UseGroup _ members) exp =
 importNameErrors _ _ _ = []
 
 pubErr : ModuleExports -> String -> List ResError
-pubErr exp n =
-  if isPubExp exp n then
-    []
+pubErr exp n = if isPubExp exp n then [] else [notExported exp n None]
+
+-- The refusal of [n], a name `exp` does not export: that the module declares
+-- it, when it does, and otherwise the nearest name it exports.
+notExported : ModuleExports -> String -> Option Loc -> ResError
+notExported exp n loc =
+  if contains n (exp.unexportedNames ()) then
+    UnexportedName n exp.modId loc
   else
-    [PrivateNameAccess n exp.modId None (suggestExportName exp n)]
+    PrivateNameAccess n exp.modId loc (suggestExportName exp n)
 
 -- Like pubErr but carries the offending member's own source Loc (from a
 -- UseGroup member) so the diagnostic squiggles just that name, not the whole
 -- import statement (RESOLVER-DIAG-LOCATION-DESIGN.md F3 follow-up).
 pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
 pubErrLoc exp (n, loc) =
-  if isPubExp exp n then
-    []
-  else
-    [PrivateNameAccess n exp.modId (Some loc) (suggestExportName exp n)]
+  if isPubExp exp n then [] else [notExported exp n (Some loc)]
 
 expandMemberErrs : (String -> Option ModuleExports) ->
   ModuleExports ->
@@ -4185,6 +4294,7 @@ withResErrorLoc loc (PrivateNameAccess n m None s) =
   PrivateNameAccess n m (Some loc) s
 withResErrorLoc _ (PrivateNameAccess n m (Some l) s) =
   PrivateNameAccess n m (Some l) s
+withResErrorLoc loc (UnexportedName n m None) = UnexportedName n m (Some loc)
 withResErrorLoc loc (NoExportedConstructors n m None d) =
   NoExportedConstructors n m (Some loc) d
 withResErrorLoc _ e = e

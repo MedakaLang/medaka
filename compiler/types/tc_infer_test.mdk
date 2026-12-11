@@ -72,7 +72,9 @@ import types.tc_mono.{
   tconFrom,
   tconUnresolved,
 }
-import types.tc_unify.{captureScope, freshVar, closeScope, openScope}
+import types.tc_unify.{
+  captureScope, freshVar, closeScope, openScope, settleFieldReads
+}
 import types.tc_test_support.{
   at,
   boolM,
@@ -1514,7 +1516,7 @@ recShows extra src ty codes =
   let m = scopedWith (recordShapes ++ extra)
   let env = envWithData m (recordShapes ++ extra)
   withMain m src (e =>
-    let t = infer env e
+    let t = inferDeclared m env e
     expectEqual (ty, codes) (ppMono t, codesOf m))
 
 -- The same, with the messages.
@@ -1523,8 +1525,16 @@ recSays extra src ty messages =
   let m = scopedWith (recordShapes ++ extra)
   let env = envWithData m (recordShapes ++ extra)
   withMain m src (e =>
-    let t = infer env e
+    let t = inferDeclared m env e
     expectEqual (ty, messages) (ppMono t, messagesOf m))
+
+-- The type of [e] as the body of a top-level declaration, whose end resolves the
+-- field reads still waiting for their receiver's type.
+inferDeclared : ModuleCtx -> TcEnv -> Expr -> Mono
+inferDeclared m env e =
+  let t = infer env e
+  settleFieldReads m True
+  t
 
 -- Two records that both declare `shared`.
 twoShared : String
@@ -1618,6 +1628,63 @@ test "a field that two records declare is not ambiguous at a known receiver" = e
 
 test "the value field of a reference reads the stored type" =
   recShows "" "main = r => r.value" "Ref a -> a" []
+
+-- A record whose second field is `value`.
+valued : String
+valued = "data Kept = Kept { label : Bool, value : Char }"
+
+test "the value field of a record that declares one is that field" = expectAll [
+  recShows valued "main = (Kept { label = True, value = 'x' }).value" "Char" [],
+  recShows
+    valued
+    "main = (r => r.value) (Kept { label = True, value = 'x' })"
+    "Char"
+    [],
+  recShows
+    valued
+    "main = (f x => f x) (r => r.value) (Kept { label = True, value = 'x' })"
+    "Char"
+    [],
+  recShows
+    "data Shape = Circle { name : Bool, value : Char }"
+    "main = (Circle { name = True, value = 'x' }).value"
+    "Char"
+    [],
+]
+
+test "a value read whose receiver never gets a type is the reference read" = expectAll
+  [
+    recShows valued "main = r => r.value" "Ref a -> a" [],
+    recShows valued "main = let get c = c.value in get" "Ref a -> a" [],
+    recShows
+      valued
+      "main = (r => !r) (Kept { label = True, value = 'x' })"
+      "a"
+      ["T-TYPE-MISMATCH"],
+  ]
+
+-- The helper closes over no outer variable, so its own binding is the last
+-- thing that could have named its receiver's type.
+test "a local helper that reads value generalizes over the cell it reads" =
+  recShows
+    valued
+    "main = let get c = c.value in (get, get)"
+    "(Ref a -> a, Ref b -> b)"
+    []
+
+-- The lambda's parameter belongs to the application around the block, which
+-- names its type after the inner binding has closed.
+test "a value read under an inner binding still waits for its receiver" =
+  recShows
+    valued
+    """
+main =
+  (r =>
+    let v = r.value
+    v) (Kept { label = True, value = 'x' })
+"""
+    "Char"
+    []
 
 -- ── record update ─────────────────────────────────────────────────────────
 
@@ -1803,6 +1870,125 @@ test "an ambiguous field at an unknown receiver names the records that declare i
   "a -> b"
   [
     "ambiguous field `.shared`: it is declared by `L` and `R` and the record type is undetermined; annotate the record, as in `(r : L).shared`",
+  ]
+
+test "a field two records declare is read off the record its receiver turns out to be" = expectAll
+  [
+    recShows twoShared "main = (r => r.shared) (L { shared = 1 })" "Int" [],
+    recShows twoShared "main = (r => r.shared) (R { shared = True })" "Bool" [],
+    recShows
+      twoShared
+      "main = (f x => f x) (r => r.shared) (R { shared = True })"
+      "Bool"
+      [],
+  ]
+
+test "a read of the field of a held read follows it" =
+  recShows
+    "data In = In { shared : Int, depth : Bool }\ndata Out = Out { shared : In }"
+    "main = (r => r.shared.depth) (Out { shared = In { shared = 1, depth = True } })"
+    "Bool"
+    []
+
+test "a local function that reads a shared field is fixed by its first use" = expectAll
+  [
+    recShows
+      twoShared
+      "main = let get r = r.shared in get (L { shared = 1 })"
+      "Int"
+      [],
+    recShows
+      twoShared
+      "main = let get r = r.shared in (get (L { shared = 1 }), get (R { shared = True }))"
+      "(Int, Int)"
+      ["T-TYPE-MISMATCH"],
+  ]
+
+-- `Crate` is parametric, and the match that shows `c` is one comes after the
+-- read, with no application between them.
+test "a held read resolved as its binding closes leaves the binding polymorphic" =
+  recShows
+    "data Crate a = Crate { shared : Int, held : a }\ndata Other = Other { shared : Bool }"
+    """
+main =
+  let pack c =
+    let n = c.shared
+    match c
+      Crate { held = h } => (n, h)
+  (pack (Crate { shared = 1, held = True }), pack (Crate { shared = 2, held = 'x' }))
+"""
+    "((Int, Bool), (Int, Char))"
+    []
+
+-- `count` is the second field of `Lc` and the first of `Rc`.
+twoCounted : String
+twoCounted =
+  """
+data Lc = Lc { kept : Bool, count : Int }
+data Rc = Rc { count : Char }
+"""
+
+test "an update of a field two records declare is of the record its base turns out to be" = expectAll
+  [
+    recShows
+      twoCounted
+      "main = (r => { r | count = 2 }) (Lc { kept = True, count = 1 })"
+      "Lc"
+      [],
+    recShows
+      twoCounted
+      "main = (r => { r | count = 'y' }) (Rc { count = 'x' })"
+      "Rc"
+      [],
+    recShows
+      twoCounted
+      "main = (f x => f x) (r => { r | count = r.count, kept = False }) (Lc { kept = True, count = 1 })"
+      "Lc"
+      [],
+  ]
+
+test "a held update checks its values against the record it settles on" = expectAll
+  [
+    recShows
+      twoCounted
+      "main = (r => { r | count = 'y' }) (Lc { kept = True, count = 1 })"
+      "Lc"
+      ["T-TYPE-MISMATCH"],
+    recShows
+      twoCounted
+      "main = (r => { r | count = 'y', kept = True }) (Rc { count = 'x' })"
+      "Rc"
+      ["T-UNKNOWN-FIELD"],
+  ]
+
+test "a local function that updates a shared field is fixed by its first use" = expectAll
+  [
+    recShows
+      twoCounted
+      "main = let set r = { r | count = 0 } in set (Lc { kept = True, count = 1 })"
+      "Lc"
+      [],
+    recShows
+      twoCounted
+      "main = let set r v = { r | count = v } in (set (Rc { count = 'x' }) 'y', set (Rc { count = 'x' }) True)"
+      "(Rc, Rc)"
+      ["T-TYPE-MISMATCH"],
+  ]
+
+test "a held update reports its ambiguity at the end of its declaration" = recShows
+  twoCounted
+  "main = r => { r | count = 0 }"
+  "a -> a"
+  ["T-AMBIGUOUS-FIELD"]
+
+test "a held read reports its ambiguity once, at the end of its declaration" = expectAll
+  [
+    recShows twoShared "main = let get r = r.shared in True" "Bool" [
+      "T-AMBIGUOUS-FIELD",
+    ],
+    recShows twoShared "main = (r => r.shared, True)" "(a -> b, Bool)" [
+      "T-AMBIGUOUS-FIELD",
+    ],
   ]
 
 test "a field type that differs only in its effect row is rejected by code" = recShows

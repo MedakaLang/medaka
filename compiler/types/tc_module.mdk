@@ -173,8 +173,8 @@ import types.tc_global.{
 import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshTvMap,
-  freshVar, generalize, resolvePendingJoins, rowInto, unifyIn, unifyInto,
-  widenOpenedFor
+  freshVar, generalize, resolvePendingJoins, rowInto, settleFieldReads, unifyIn,
+  unifyInto, widenOpenedFor
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, kindScopeOf, checkDeclAuthorityUses,
@@ -1117,6 +1117,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- reach codegen through `build`'s own elaboration.  `setNumlitFloatsGo` is not called
   -- here on any driver any more: the Float literal stamp is `SSNumlitFloats`,
   -- first step of the graph-end drain every Module-arm driver now runs.
+  settleFieldReads mctx True
   recordLiveRoots mctx ()
   judgeQuiescentGoals mctx ()
   refileDeterminedRows mctx ()
@@ -1567,6 +1568,7 @@ processTopGroups env sigs defs names exported =
   let unsolvedIds = IdMap.unions (map snd unsolved)
   reportEffectSummaryFailures
     env.teDyn.dcModule
+    None
     (filterList (f => not (failureMentions unsolvedIds f)) failures)
   let _ =
     fold
@@ -1693,7 +1695,10 @@ processSCC outer sigs grouped0 members =
       savedRigidAuths
       scopedMembers
   let env2 = extendBindings env (map scopedMemberBinding scopedMembers)
-  let groupCtx = GroupCtx { gcPendingEscapes = Ref [] }
+  let groupCtx = GroupCtx {
+    gcPendingEscapes = Ref [],
+    gcDeferredEscapes = Ref [],
+  }
   let groupEnv = { env2 | teDyn = { env2.teDyn | dcGroup = Some groupCtx } }
   -- #837: the schemeObligationsRef snapshot/restore window is RETIRED.  It existed
   -- because registerLocalScheme entries were NAME-KEYED and body-scoped: a prelude
@@ -1702,11 +1707,16 @@ processSCC outer sigs grouped0 members =
   -- signed fn).  Registration/lookup now key by (name, binding-id), so a top-level
   -- `g`'s use keys (g, its-id) and can never match a where-helper `g`'s (g, 0) entry.
   inferMembers groupEnv sigs grouped scopedMembers
+  -- A field read still waiting for its receiver's type is resolved by the end
+  -- of the declaration it is written in: a later declaration does not choose
+  -- the record an earlier one reads.
+  settleFieldReads env.teDyn.dcModule True
   each (member => checkRecursiveValue env.teDyn member.smOwned) scopedMembers
   resolvePendingJoins env.teDyn env.teDyn.dcModule.mcCells.currentLevel.value
   let residuals =
     finishEffectSummaryScopeKeeping
       env.teDyn.dcModule
+      (Some groupCtx)
       (quantifiableAuthorities env2 grouped scopedMembers)
       (fold (acc member => memberEffectRoots member acc) Tip scopedMembers)
       (fold

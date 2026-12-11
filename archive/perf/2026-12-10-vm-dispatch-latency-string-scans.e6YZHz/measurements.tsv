@@ -1,0 +1,20 @@
+run	workload	metric	before	after	before_source	after_source
+dispatch_min_of_10	list-walk	user_cycles_G	0.5464	0.5656	0fe879126	working tree: frame fields + word zeroing + dense dispatch table
+dispatch_min_of_10	linked-fold-callback	user_cycles_G	0.5824	0.6104	0fe879126	working tree: frame fields + word zeroing + dense dispatch table
+dispatch_min_of_10	cons-and-sum	user_cycles_G	0.4878	0.5008	0fe879126	working tree: frame fields + word zeroing + dense dispatch table
+dispatch_min_of_10	list-walk	user_instructions_G	3.229	3.033	0fe879126	working tree: frame fields + word zeroing + dense dispatch table
+dispatch_min_of_10	linked-fold-callback	user_instructions_G	3.418	3.341	0fe879126	working tree: frame fields + word zeroing + dense dispatch table
+control_min_of_6	list-walk	user_cycles_G	0.5441	0.5462	0fe879126	69be3d9dc
+control_min_of_6	linked-fold-callback	user_cycles_G	0.5810	0.5929	0fe879126	69be3d9dc
+control_median_of_6	list-walk	user_cycles_G	0.5648	0.5715	0fe879126	69be3d9dc
+control_median_of_6	linked-fold-callback	user_cycles_G	0.6019	0.6073	0fe879126	69be3d9dc
+stlf	88-byte block, word stores	ns_per_iteration	1.8		stlf.c
+stlf	88-byte block, 16-byte vector stores	ns_per_iteration	1.5		stlf.c, baseline x86-64
+stlf	88-byte block, 64-byte vector stores	ns_per_iteration	4.7		stlf.c, -march=native
+split_one_run	split "," ten-byte pieces	ms_for_5_calls	64.9	45.3	0fe879126	8f1a5ccca
+split_one_run	split "\n" 540-byte lines	ms_for_5_calls	40.1	30.8	0fe879126	8f1a5ccca
+split_one_run	split multibyte separator	ms_for_5_calls	28.0	28.3	0fe879126	8f1a5ccca
+split_one_run	split two-character separator	ms_for_5_calls	53.5	34.2	0fe879126	8f1a5ccca
+split_one_run	replaceAll "," ";"	ms_for_5_calls	77.2	61.3	0fe879126	8f1a5ccca
+json_report_3_runs	built natively	wall_s	1.5	0.97 0.99 1.00	0fe879126	8f1a5ccca
+json_report_3_runs	medaka run	user_s	3.5	3.12 3.15 3.41	0fe879126	8f1a5ccca

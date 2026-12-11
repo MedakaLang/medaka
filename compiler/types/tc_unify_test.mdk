@@ -250,6 +250,53 @@ test "a clash at a head imported from a user module carries no import note" =
     (tconBuiltin "Bool")
   expectEqual ["type mismatch: Int vs Bool"] (messagesOf m)
 
+test "a clash inside an argument names the argument's whole type and the slot's" =
+  let m = fresh ()
+  let int = tconBuiltin "Int"
+  let bool = tconBuiltin "Bool"
+  let listOf = TApp (tconBuiltin "List")
+  let arrayOf = TApp (tconBuiltin "Array")
+  let inSlot = slot arg => { dynFor m | dcArgument = Some (slot, arg) }
+  -- A part of each type clashes: the note carries both whole types.
+  unifyIn (inSlot (listOf int) (arrayOf int)) (listOf int) (arrayOf int)
+  unifyIn
+    { inSlot (listOf int) (listOf bool) | dcCallee = Some "sum" }
+    (listOf int)
+    (listOf bool)
+  -- The clash is the two whole types, in either order: nothing to add.
+  unifyIn (inSlot int bool) int bool
+  unifyIn (inSlot int bool) bool int
+  -- A head desugar wrote has no argument the program wrote.
+  unifyIn
+    { inSlot (listOf int) (arrayOf int) | dcCallee = Some "$core.deferThen" }
+    (listOf int)
+    (arrayOf int)
+  -- With a selectively imported head the import note moves to the help line.
+  let imp = importingTake True
+  unifyIn
+    { dynFor imp |
+      dcCallee = Some "take",
+      dcArgument = Some (listOf int, arrayOf int),
+    }
+    (listOf int)
+    (arrayOf int)
+  expectAll [
+    expectEqual
+      [
+        "type mismatch: List vs Array; the argument is `Array Int` where `List Int` is expected",
+        "type mismatch: Int vs Bool; the argument is `List Bool` where `sum` takes `List Int`",
+        "type mismatch: Int vs Bool",
+        "type mismatch: Bool vs Int",
+        "type mismatch: List vs Array",
+      ]
+      (messagesOf m),
+    expectEqual
+      [
+        "type mismatch: List vs Array; the argument is `Array Int` where `take` takes `List Int`",
+      ]
+      (messagesOf imp),
+  ]
+
 test "unification descends applications and arrows and binds the variables it meets" =
   let m = fresh ()
   let a = freshVar m ()

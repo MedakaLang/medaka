@@ -1,0 +1,65 @@
+"""Measure post-entry collector activity in two installed Medaka commands on Linux."""
+import csv
+import os
+import random
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+
+source, baseline, candidate, out = (Path(arg).resolve() for arg in sys.argv[1:])
+out.mkdir()
+shutil.copytree(source / 'pds', out / 'pds')
+entry = out / 'pds/test/repo_vectors_main.mdk'
+corpus = source / 'pds/test/vectors/repo_reference_corpus.txt'
+marker = 'VM_USER_ENTRY'
+original = 'main : <Env, FileRead, IO, Sign "commit"> Unit\nmain = runMain (args ())'
+marked = f'main : <Env, FileRead, IO, Stderr, Sign "commit"> Unit\nmain =\n  ePutStrLn "{marker}"\n  runMain (args ())'
+text = entry.read_text()
+assert text.count(original) == 1
+entry.write_text(text.replace(original, marked))
+
+env = {k: v for k, v in os.environ.items() if not k.startswith(('MEDAKA_', 'GC_'))}
+reference = out / 'native'
+subprocess.run([baseline / 'medaka', 'build', source / 'pds/test/repo_vectors_main.mdk', '-o', reference],
+               cwd=out, env=dict(env, MEDAKA_ROOT=str(baseline), MEDAKA_STRICT='1'), check=True)
+cases = {'representative': ['--representative', corpus], 'full': [corpus]}
+expected = {name: subprocess.run([reference, *args], capture_output=True, check=True).stdout
+            for name, args in cases.items()}
+arms = {'before': baseline, 'after': candidate}
+rng = random.Random(420221)
+with (out / 'results.tsv').open('w', buffering=1) as stream:
+    writer = csv.writer(stream, delimiter='\t', lineterminator='\n')
+    writer.writerow(['round', 'case', 'arm', 'collections', 'pointer_KiB', 'other_KiB',
+                     'median_pause_ms', 'total_pause_ms', 'peak_rss_KiB', 'wall_s'])
+    for i in range(3):
+        work = [(name, arm) for name in cases for arm in arms]
+        rng.shuffle(work)
+        for name, arm in work:
+            root = arms[arm]
+            log = out / f'{i}-{name}-{arm}.gc'
+            route = log.with_suffix('.route')
+            usage = log.with_suffix('.usage')
+            cmd = ['/usr/bin/time', '-f', '%M %e', '-o', usage, root / 'medaka', 'run',
+                   '--engine=vm', entry, *cases[name]]
+            trial = dict(env, MEDAKA_ROOT=str(root), MEDAKA_STRICT='1', MEDAKA_VM_LINK='require',
+                         MEDAKA_VM_LINK_REPORT=str(route), GC_PRINT_STATS='1', GC_MARKERS='1',
+                         GC_INITIAL_HEAP_SIZE='134217728')
+            with log.open('wb') as err:
+                p = subprocess.run(cmd, cwd=out, env=trial, stdout=subprocess.PIPE,
+                                   stderr=err, timeout=240, check=True)
+            assert p.stdout == expected[name]
+            receipt = route.read_text()
+            assert 'path=linked' in receipt and 'libraryFrames=0' in receipt
+            _, active = log.read_text().split(marker + '\n')
+            sizes = re.findall(r'In-use heap: \d+% \((\d+) KiB pointers \+ (\d+) KiB other\)', active)
+            pauses = [int(ms) + int(ns) / 1e6 for ms, ns in
+                      re.findall(r'Complete collection took (\d+) ms (\d+) ns', active)]
+            assert len(sizes) == len(pauses) > 1
+            writer.writerow([i, name, arm, len(sizes),
+                             *(statistics.median(map(int, column)) for column in zip(*sizes)),
+                             round(statistics.median(pauses), 3), round(sum(pauses), 3),
+                             *usage.read_text().split()])
+        print('finished', i, flush=True)

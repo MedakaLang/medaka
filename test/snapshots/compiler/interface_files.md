@@ -1,5 +1,5 @@
 # META
-source_lines=1136
+source_lines=1146
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
@@ -99,6 +99,7 @@ preludeSourceHashesRef = Ref []
 
 -- The SHA-256 of a prelude source, computed once per text per process: a
 -- long-lived process must not hash the same text on every request.
+export
 preludeSourceHash : String -> String
 preludeSourceHash src = match lookupAssoc src !preludeSourceHashesRef
   Some h => h
@@ -351,11 +352,20 @@ reportStaleLine : (String -> <IO> Unit) ->
   Option String ->
   <IO> Unit
 reportStaleLine _ _ None = ()
-reportStaleLine stop staging (Some msg)
-  | envOr "MEDAKA_STRICT" "" /= "" = stop msg
-  | otherwise = match staging
+reportStaleLine stop staging (Some msg) =
+  staleLinesReported := !staleLinesReported + 1
+  if envOr "MEDAKA_STRICT" "" /= "" then
+    stop msg
+  else match staging
     Some stage => stage msg
     None => ePutStrLn msg
+
+-- How many stale lines this process has reported. A run that reported one read
+-- a file its binary did not write, so it neither takes nor keeps a cached
+-- object (`tools/run_cache`): the line is not among what an entry replays.
+export
+staleLinesReported : Ref Int
+staleLinesReported = Ref 0
 
 -- ---- the prelude's elaborated trees ----
 -- `<stdlib>/core.mdke`, written beside `core.mdki` by the same `medaka interface
@@ -1178,7 +1188,7 @@ staleModule _ = None
 (DImpl true "Eq" ((TyCon "PreludeInputs")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "PreludeInputs" ((rf "pnStdlibDir" (PVar "$der$a0")) (rf "pnRuntimeSrc" (PVar "$der$a1")) (rf "pnCoreSrc" (PVar "$der$a2")) (rf "pnCompiler" (PVar "$der$a3"))) false) (PRec "PreludeInputs" ((rf "pnStdlibDir" (PVar "$der$b0")) (rf "pnRuntimeSrc" (PVar "$der$b1")) (rf "pnCoreSrc" (PVar "$der$b2")) (rf "pnCompiler" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
 (DTypeSig false "preludeSourceHashesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "preludeSourceHashesRef" () (EApp (EVar "Ref") (EListLit)))
-(DTypeSig false "preludeSourceHash" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "preludeSourceHash" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "preludeSourceHash" ((PVar "src")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "src")) (EUnOp "!" (EVar "preludeSourceHashesRef"))) (arm (PCon "Some" (PVar "h")) () (EVar "h")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "h") (EApp (EVar "sha256Hex") (EVar "src"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "preludeSourceHashesRef")) (EApp (EApp (EVar "take") (ELit (LInt 4))) (EBinOp "::" (ETuple (EVar "src") (EVar "h")) (EUnOp "!" (EVar "preludeSourceHashesRef")))))) (DoExpr (EVar "h"))))))
 (DTypeSig true "preludeInterfaceKey" (TyFun (TyCon "String") (TyFun (TyCon "PreludeInputs") (TyCon "InterfaceKey"))))
 (DFunDef false "preludeInterfaceKey" ((PVar "coreName") (PVar "inputs")) (EApp (EApp (EApp (EVar "interfaceKeyOf") (EVar "interfaceFormatVersion")) (EListLit (ETuple (ELit (LString "runtime.mdk")) (EApp (EVar "preludeSourceHash") (EFieldAccess (EVar "inputs") "pnRuntimeSrc"))) (ETuple (EVar "coreName") (EApp (EVar "preludeSourceHash") (EFieldAccess (EVar "inputs") "pnCoreSrc"))))) (EFieldAccess (EVar "inputs") "pnCompiler")))
@@ -1229,7 +1239,9 @@ staleModule _ = None
 (DFunDef false "preludeDeclsVerdict" ((PVar "inputs")) (EMatch (EUnOp "!" (EVar "preludeDeclsRef")) (arm (PCon "Some" (PTuple (PVar "seen") (PVar "verdict"))) ((GBool (EBinOp "==" (EVar "seen") (EVar "inputs")))) (EVar "verdict")) (arm PWild () (EApp (EVar "fst") (EApp (EVar "readPreludeDecls") (EVar "inputs"))))))
 (DTypeSig true "reportStaleLine" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportStaleLine" (PWild PWild (PCon "None")) (ELit LUnit))
-(DFunDef false "reportStaleLine" ((PVar "stop") (PVar "staging") (PCon "Some" (PVar "msg"))) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "stop") (EVar "msg")) (EIf (EVar "otherwise") (EMatch (EVar "staging") (arm (PCon "Some" (PVar "stage")) () (EApp (EVar "stage") (EVar "msg"))) (arm (PCon "None") () (EApp (EVar "ePutStrLn") (EVar "msg")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "reportStaleLine" ((PVar "stop") (PVar "staging") (PCon "Some" (PVar "msg"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "staleLinesReported")) (EBinOp "+" (EUnOp "!" (EVar "staleLinesReported")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "stop") (EVar "msg")) (EMatch (EVar "staging") (arm (PCon "Some" (PVar "stage")) () (EApp (EVar "stage") (EVar "msg"))) (arm (PCon "None") () (EApp (EVar "ePutStrLn") (EVar "msg"))))))))
+(DTypeSig true "staleLinesReported" (TyApp (TyCon "Ref") (TyCon "Int")))
+(DFunDef false "staleLinesReported" () (EApp (EVar "Ref") (ELit (LInt 0))))
 (DTypeSig true "preludeCompilerEnv" (TyCon "String"))
 (DFunDef false "preludeCompilerEnv" () (ELit (LString "MEDAKA_PRELUDE_COMPILER")))
 (DTypeSig false "readPreludeTrees" (TyFun (TyCon "Bool") (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyTuple (TyCon "FileVerdict") (TyApp (TyCon "Option") (TyCon "PreludeElab")))))))
@@ -1390,7 +1402,7 @@ staleModule _ = None
 (DImpl true "Eq" ((TyCon "PreludeInputs")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "PreludeInputs" ((rf "pnStdlibDir" (PVar "$der$a0")) (rf "pnRuntimeSrc" (PVar "$der$a1")) (rf "pnCoreSrc" (PVar "$der$a2")) (rf "pnCompiler" (PVar "$der$a3"))) false) (PRec "PreludeInputs" ((rf "pnStdlibDir" (PVar "$der$b0")) (rf "pnRuntimeSrc" (PVar "$der$b1")) (rf "pnCoreSrc" (PVar "$der$b2")) (rf "pnCompiler" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
 (DTypeSig false "preludeSourceHashesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "preludeSourceHashesRef" () (EApp (EVar "Ref") (EListLit)))
-(DTypeSig false "preludeSourceHash" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "preludeSourceHash" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "preludeSourceHash" ((PVar "src")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "src")) (EUnOp "!" (EVar "preludeSourceHashesRef"))) (arm (PCon "Some" (PVar "h")) () (EVar "h")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "h") (EApp (EVar "sha256Hex") (EVar "src"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "preludeSourceHashesRef")) (EApp (EApp (EVar "take") (ELit (LInt 4))) (EBinOp "::" (ETuple (EVar "src") (EVar "h")) (EUnOp "!" (EVar "preludeSourceHashesRef")))))) (DoExpr (EVar "h"))))))
 (DTypeSig true "preludeInterfaceKey" (TyFun (TyCon "String") (TyFun (TyCon "PreludeInputs") (TyCon "InterfaceKey"))))
 (DFunDef false "preludeInterfaceKey" ((PVar "coreName") (PVar "inputs")) (EApp (EApp (EApp (EVar "interfaceKeyOf") (EVar "interfaceFormatVersion")) (EListLit (ETuple (ELit (LString "runtime.mdk")) (EApp (EVar "preludeSourceHash") (EFieldAccess (EVar "inputs") "pnRuntimeSrc"))) (ETuple (EVar "coreName") (EApp (EVar "preludeSourceHash") (EFieldAccess (EVar "inputs") "pnCoreSrc"))))) (EFieldAccess (EVar "inputs") "pnCompiler")))
@@ -1441,7 +1453,9 @@ staleModule _ = None
 (DFunDef false "preludeDeclsVerdict" ((PVar "inputs")) (EMatch (EUnOp "!" (EVar "preludeDeclsRef")) (arm (PCon "Some" (PTuple (PVar "seen") (PVar "verdict"))) ((GBool (EBinOp "==" (EVar "seen") (EVar "inputs")))) (EVar "verdict")) (arm PWild () (EApp (EVar "fst") (EApp (EVar "readPreludeDecls") (EVar "inputs"))))))
 (DTypeSig true "reportStaleLine" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportStaleLine" (PWild PWild (PCon "None")) (ELit LUnit))
-(DFunDef false "reportStaleLine" ((PVar "stop") (PVar "staging") (PCon "Some" (PVar "msg"))) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "stop") (EVar "msg")) (EIf (EVar "otherwise") (EMatch (EVar "staging") (arm (PCon "Some" (PVar "stage")) () (EApp (EVar "stage") (EVar "msg"))) (arm (PCon "None") () (EApp (EVar "ePutStrLn") (EVar "msg")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "reportStaleLine" ((PVar "stop") (PVar "staging") (PCon "Some" (PVar "msg"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "staleLinesReported")) (EBinOp "+" (EUnOp "!" (EVar "staleLinesReported")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "stop") (EVar "msg")) (EMatch (EVar "staging") (arm (PCon "Some" (PVar "stage")) () (EApp (EVar "stage") (EVar "msg"))) (arm (PCon "None") () (EApp (EVar "ePutStrLn") (EVar "msg"))))))))
+(DTypeSig true "staleLinesReported" (TyApp (TyCon "Ref") (TyCon "Int")))
+(DFunDef false "staleLinesReported" () (EApp (EVar "Ref") (ELit (LInt 0))))
 (DTypeSig true "preludeCompilerEnv" (TyCon "String"))
 (DFunDef false "preludeCompilerEnv" () (ELit (LString "MEDAKA_PRELUDE_COMPILER")))
 (DTypeSig false "readPreludeTrees" (TyFun (TyCon "Bool") (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyTuple (TyCon "FileVerdict") (TyApp (TyCon "Option") (TyCon "PreludeElab")))))))

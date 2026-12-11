@@ -70,6 +70,39 @@ which takes its own settings:
   value to each gate unchanged and divides the cores between the gates only
   when it is unset.
 
+## The run cache
+
+`medaka run` on the VM engine keeps the bytecode it prepared for a program, and
+the next run of the same program executes it without checking or lowering
+anything. The cache lives in `run/` under the same directory as the runtime
+object cache, as two small files per program. An entry is found by a hash of
+everything the bytecode depends on:
+
+- the `medaka` binary (the sources it was built from, and its file's path, size
+  and modification time);
+- the flags given to `run`, the entry file's path and the directories its
+  imports are searched in;
+- the text of every module the program loads, the standard library's included;
+- the project settings the loader read for those modules, and
+  `MEDAKA_VM_LINK`.
+
+So an edit to the program, to a module it imports or to its `medaka.toml`, a
+new flag or a rebuilt `medaka` prepares the program again. The program's own
+arguments are not part of the key. Warnings the first run printed are printed
+again by the runs that reuse its bytecode.
+
+- `MEDAKA_NO_RUN_CACHE=1` disables it. `make` and `test/run_gates.sh` set this,
+  so a test or gate always prepares the program it runs.
+- `MEDAKA_CACHE_DIR=<dir>` relocates it, with the runtime object cache.
+- A run with `--json`, with `MEDAKA_PERF`, `MEDAKA_STAGE_COUNTS` or
+  `MEDAKA_VM_LINK_REPORT` set, with a target profile selected, of a program
+  read from standard input, or one that reported a stale interface file neither
+  reads nor writes an entry.
+- The directory keeps at most 512 programs; past that the oldest half is
+  removed. It is safe to delete at any time.
+- Every cache failure is fail-open: the run prepares its program as it would
+  with no cache.
+
 ## Projects and `medaka.toml`
 
 `medaka new myproj` creates `myproj/` containing `medaka.toml`, `main.mdk`,

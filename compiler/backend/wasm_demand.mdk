@@ -1551,7 +1551,7 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
     go acc env (CRangeList lo hi _) = fold (a x => go a env x) acc [lo, hi]
     go acc env (CRangeArray lo hi _) = fold (a x => go a env x) acc [lo, hi]
     go acc env (CRecord _ fs) = fold (a (CField _ _ x) => go a env x) acc fs
-    go acc env (CFieldAccess x "value" _ _) = go { acc | refRead = True } env x
+    go acc env (CFieldAccess x "value" "" _) = go { acc | refRead = True } env x
     go acc env (CFieldAccess x _ _ _) = go acc env x
     go acc env (CRecordUpdate _ x fs) =
       fold (a (CField _ _ e) => go a env e) (go acc env x) fs
@@ -2061,6 +2061,7 @@ helperManifestWith _ _ _ "strSearchRuntimeLines" =
     [
       ("mdk_str_index_of", 2),
       ("mdk_str_count_occ", 2),
+      ("mdk_str_find_from", 3),
       ("mdk_str_last_index_of", 2),
       ("mdk_str_compare", 2),
     ]
@@ -2363,7 +2364,7 @@ helperNamedUses _ "ioRuntimeLines" = [(WasmType "boxint", 3)]
 helperNamedUses _ "ioStrRuntimeLines" =
   [(WasmType "str", 5), (WasmType "u8arr", 6)]
 helperNamedUses _ "strLeafRuntimeLines" =
-  [(WasmType "str", 52), (WasmType "u8arr", 71)]
+  [(WasmType "str", 52), (WasmType "u8arr", 83)]
 helperNamedUses _ "strConcatRuntimeLines" =
   [(WasmType "C_Cons", 9), (WasmType "str", 8), (WasmType "u8arr", 5)]
 helperNamedUses _ "appendRuntimeLines" =
@@ -2377,7 +2378,7 @@ helperNamedUses _ "floatRuntimeLines" =
 helperNamedUses _ "hashFloatRuntimeLines" = [(WasmType "float", 2)]
 helperNamedUses _ "randomFloatRuntimeLines" = [(WasmType "float", 2)]
 helperNamedUses _ "strSearchRuntimeLines" =
-  [(WasmType "C_Some", 4), (WasmType "str", 17), (WasmType "u8arr", 12)]
+  [(WasmType "C_Some", 4), (WasmType "str", 21), (WasmType "u8arr", 14)]
 helperNamedUses _ "strToIntRuntimeLines" =
   [(WasmType "C_Some", 1), (WasmType "str", 2), (WasmType "u8arr", 3)]
 helperNamedUses _ "strReverseRuntimeLines" =

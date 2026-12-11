@@ -387,11 +387,8 @@ exemptNativeRow target =
     "test"
     ["--engines", "native", target]
     1
-    ""
-    [
-      "native test runner: could not build \{target} natively",
-      "type mismatch: Int vs String",
-    ]
+    "type error in \{target}; `medaka test` requires it to `medaka check` first:"
+    ["type mismatch: Int vs String"]
 
 -- The eval pass skips the type pre-check and initialises every top-level value
 -- before any test runs, so the ill-typed `bad` aborts startup: a value whose
@@ -417,14 +414,14 @@ refusalProbes dir =
       Ok _ => expectEach [
         ("non-exempt refused, native", gatedRefusalRow "native" gated),
         ("non-exempt refused, eval", gatedRefusalRow "eval" gated),
-        ("exempt probe fails to build, native", exemptNativeRow exempt),
+        ("exempt typechecked first, native", exemptNativeRow exempt),
         (
           "exempt aborts at startup (I5, no type pre-check), eval",
           exemptEvalRow exempt,
         ),
       ]
 
-test "ill-typed targets: non-exempt refused by the parent under either engine; exempt keeps the child's row and the eval startup abort" =
+test "ill-typed targets: non-exempt refused by the parent under either engine; exempt typechecked first under native and aborting at startup under eval" =
   withScratchDir refusalProbes
 
 -- ── check 11: native_test_abort.mdk (tests 2-4 are errors, never dropped) ─────

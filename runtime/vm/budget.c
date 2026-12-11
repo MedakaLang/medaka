@@ -1,10 +1,80 @@
+/* sigaction and SA_RESTART, which strict C11 leaves undeclared. */
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE 1
+#endif
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "budget.h"
+#include "../medaka_runtime.h"
+#include <signal.h>
+#include <stddef.h>
 #include <string.h>
 #include <gc.h>
 #include <gc/gc_inline.h>
 #include <gc/gc_mark.h>
 
 static _Thread_local mdk_vm_budget *active;
+
+/* An armed execution ticks at most this many steps between two looks at the
+   request, a few milliseconds of bytecode. */
+enum { INTERRUPT_QUANTUM = 1 << 20 };
+static volatile sig_atomic_t interrupt_requested;
+/* Per thread: the signal may be delivered on any thread, and only the one
+   that armed has a recover scope to stop into. One thread arms at a time. */
+static _Thread_local int interrupt_armed;
+/* In a block the collector does not scan: sigaction fills the tail of the
+   earlier disposition's mask from its caller's stack, and a pointer left
+   there would keep a released session alive. */
+static struct sigaction *interrupt_previous;
+
+/* A second signal before the first was honoured ends the process: the way
+   out of an input that is stuck in native code and reaches no deadline. */
+static void request_interrupt(int number) {
+  if (interrupt_requested) {
+    signal(number, SIG_DFL);
+    raise(number);
+  }
+  interrupt_requested = 1;
+}
+
+void mdk_vm_interrupt_arm(void) {
+  if (interrupt_armed++) return;
+  if (!interrupt_previous) interrupt_previous = GC_malloc_atomic_uncollectable(sizeof(*interrupt_previous));
+  if (!interrupt_previous) return;
+  interrupt_requested = 0;
+  struct sigaction take;
+  memset(&take, 0, sizeof(take));
+  take.sa_handler = request_interrupt;
+  sigemptyset(&take.sa_mask);
+  /* A system call the signal lands in is restarted: the runtime's writes and
+     reads do not expect to be cut short. */
+  take.sa_flags = SA_RESTART;
+  sigaction(SIGINT, &take, interrupt_previous);
+}
+
+void mdk_vm_interrupt_disarm(void) {
+  if (--interrupt_armed || !interrupt_previous) return;
+  sigaction(SIGINT, interrupt_previous, NULL);
+  interrupt_requested = 0;
+}
+
+static void next_deadline(mdk_vm_budget *scope) {
+  uint64_t now = scope->root->steps;
+  scope->deadline = interrupt_armed && scope->limit > now && scope->limit - now > INTERRUPT_QUANTUM
+    ? now + INTERRUPT_QUANTUM : scope->limit;
+}
+
+int mdk_vm_budget_extend(mdk_vm_budget *scope) {
+  if (!interrupt_armed) return 0;
+  if (interrupt_requested) {
+    interrupt_requested = 0;
+    mdk_vm_interrupted();
+  }
+  if (scope->root->steps >= scope->limit) return 0;
+  next_deadline(scope);
+  return 1;
+}
 
 /* The sites follow live applications across native callbacks. Tail transfers
    at one depth replace its entry; returning exposes the enclosing call. */
@@ -43,11 +113,19 @@ static const struct mdk_source_location *call_source(const struct mdk_call_scope
 static mdk_vm_call_site *call_site(mdk_vm_budget *scope, size_t depth) {
   if (scope->site_count && scope->sites[scope->site_count - 1].depth == depth)
     return &scope->sites[scope->site_count - 1];
-  if (scope->site_count == scope->site_capacity) {
-    size_t capacity = scope->site_capacity ? scope->site_capacity * 2 : 8;
+  if (!scope->site_capacity) {
+    scope->sites = scope->first_sites;
+    scope->site_capacity = MDK_VM_FIRST_SITES;
+  } else if (scope->site_count == scope->site_capacity) {
+    size_t capacity = scope->site_capacity * 2;
     if (capacity < scope->site_capacity || capacity > SIZE_MAX / sizeof(*scope->sites)) return 0;
-    mdk_vm_call_site *sites = GC_realloc(scope->sites, capacity * sizeof(*sites));
+    /* The budget's own sites are not a collector block: they are copied out. */
+    mdk_vm_call_site *sites = scope->sites == scope->first_sites
+      ? GC_malloc(capacity * sizeof(*sites))
+      : GC_realloc(scope->sites, capacity * sizeof(*sites));
     if (!sites) return 0;
+    if (scope->sites == scope->first_sites)
+      memcpy(sites, scope->first_sites, sizeof(scope->first_sites));
     scope->sites = sites;
     scope->site_capacity = capacity;
   }
@@ -102,13 +180,13 @@ static size_t ceiling(size_t base, size_t local, size_t parent) {
 
 int mdk_vm_budget_enter(mdk_vm_budget *scope, mdk_vm_stack *stack,
                          const mdk_vm_program *program, uint64_t steps) {
-  memset(scope, 0, sizeof(*scope));
+  memset(scope, 0, offsetof(mdk_vm_budget, first_sites));
   scope->parent = active;
   scope->root = active ? active->root : scope;
   scope->stack = stack;
   scope->program = scope->current_program = program;
   scope->start = scope->root->steps;
-  scope->deadline = steps && steps < UINT64_MAX - scope->start
+  scope->limit = steps && steps < UINT64_MAX - scope->start
     ? scope->start + steps : UINT64_MAX;
   scope->word_ceiling = stack->word_limit;
   scope->frame_ceiling = stack->frame_limit;
@@ -120,8 +198,9 @@ int mdk_vm_budget_enter(mdk_vm_budget *scope, mdk_vm_stack *stack,
         scope->frame_base >= active->frame_ceiling) return 0;
     scope->word_ceiling = ceiling(scope->word_base, stack->word_limit, active->word_ceiling);
     scope->frame_ceiling = ceiling(scope->frame_base, stack->frame_limit, active->frame_ceiling);
-    if (active->deadline < scope->deadline) scope->deadline = active->deadline;
+    if (active->limit < scope->limit) scope->limit = active->limit;
   }
+  next_deadline(scope);
   stack->word_limit = scope->word_ceiling - scope->word_base;
   stack->frame_limit = scope->frame_ceiling - scope->frame_base;
   scope->source_scope.lookup = call_source;
@@ -152,20 +231,38 @@ int mdk_vm_transfer_owns(const mdk_vm_word *arguments, uint64_t words) {
   return 1;
 }
 
+mdk_vm_budget *mdk_vm_budget_checkpoint(void) { return active; }
+
+void mdk_vm_budget_abandon(mdk_vm_budget *checkpoint) {
+  while (active && active != checkpoint) {
+    mdk_vm_budget *scope = active;
+    active = scope->parent;
+    mdk_vm_stack_destroy(scope->stack);
+  }
+  if (active) next_deadline(active);
+}
+
 void mdk_vm_budget_leave(mdk_vm_budget *scope, mdk_vm_result *result) {
   size_t words = scope->word_base + scope->stack->peak_words;
+  /* The two peaks were last stored one at a time. */
+  MDK_VM_NARROW_LOADS();
   size_t frames = scope->frame_base + scope->stack->peak_frames;
-  if (words > scope->peak_words) scope->peak_words = words;
-  if (frames > scope->peak_frames) scope->peak_frames = frames;
+  if (words < scope->peak_words) words = scope->peak_words;
+  if (frames < scope->peak_frames) frames = scope->peak_frames;
+  scope->peak_words = words;
+  scope->peak_frames = frames;
   if (scope->parent) {
-    if (scope->peak_words > scope->parent->peak_words) scope->parent->peak_words = scope->peak_words;
-    if (scope->peak_frames > scope->parent->peak_frames) scope->parent->peak_frames = scope->peak_frames;
+    if (words > scope->parent->peak_words) scope->parent->peak_words = words;
+    if (frames > scope->parent->peak_frames) scope->parent->peak_frames = frames;
   }
   if (result) {
     result->steps = scope->root->steps - scope->start;
-    result->peak_words = scope->peak_words - scope->word_base;
-    result->peak_frames = scope->peak_frames - scope->frame_base;
+    result->peak_words = words - scope->word_base;
+    result->peak_frames = frames - scope->frame_base;
   }
   mdk_leave_call_scope(&scope->source_scope);
   active = scope->parent;
+  /* The execution that returns ran past the deadline its parent had set, and
+     the interpreter's fast paths subtract the step count from it. */
+  if (active) next_deadline(active);
 }

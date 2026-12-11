@@ -8,8 +8,8 @@ The primitives are in scope without an import: `readFile`, `writeFile`,
 `canonicalizePath`. This module adds a `FileStat` record over
 `statFile`'s tuple and the composed operations `copyFile`, `editFile`,
 `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
-`walkFilesSkipping`, `glob`, `copyTree`, `isDir`, `isFile`, and
-`fileSize`, with a few helpers for tests that walk a directory of
+`walkFilesSkipping`, `glob`, `copyTree`, `isDir`, `isFile`,
+`fileSize`, and `findProgram`, with a few helpers for tests that walk a directory of
 fixtures: `fixtureFiles` (recursive), `fixtureFilesIn` (one level), and
 `fixtureDirs`.
 
@@ -22,9 +22,9 @@ reads it. A message that names a path (`editFile`, `copyTree`, `walkDir`,
 A path that holds a NUL is refused with `Err "EINVAL: …"` before any grant is
 judged or any file is touched, and `fileExists` answers `False`.
 
-`medaka run`, `medaka test` and a built program touch the real filesystem.
-Only `medaka test --engines eval` and `medaka repl` do not bind the file
-primitives, so a doctest that reaches one is rejected there; see
+`medaka run`, `medaka repl`, `medaka test` and a built program touch the real
+filesystem. Only `medaka test --engines eval` and `medaka repl --engine eval`
+do not bind the file primitives, so a doctest that reaches one is rejected there; see
 [ENGINES](ENGINES.md) for every engine.
 
 ## Metadata
@@ -59,7 +59,8 @@ isDir : (path : String) -> <FileRead path> Result String Bool
 isDir p
 ```
 
-Whether a path exists and is a directory.
+Whether a path is a directory, or `Err` when the path cannot be
+examined, for instance because it does not exist.
 
 ### `isFile`
 
@@ -68,7 +69,8 @@ isFile : (path : String) -> <FileRead path> Result String Bool
 isFile p
 ```
 
-Whether a path exists and is a regular file.
+Whether a path is a regular file, or `Err` when the path cannot be
+examined, for instance because it does not exist.
 
 ### `fileSize`
 
@@ -78,6 +80,32 @@ fileSize p
 ```
 
 The size of a file in bytes.
+
+## Programs
+
+### `findProgram`
+
+```
+findProgram : String -> <Env, FileRead> Option String
+findProgram name
+```
+
+The path of a program, found as a shell finds it, or `None` when there is
+no such program.
+
+A name that contains a `/` is not searched for: it is returned as given when
+it names a program, and is `None` otherwise. Any other name is looked up in
+the directories of the `PATH` variable, in order, and the answer is the
+first directory's entry of that name that is a program. An empty `PATH`
+entry means the current directory, and a relative one is taken from it, so
+an answer found that way is still an absolute path. With `PATH` unset, or
+for the empty name, the answer is `None`.
+
+A program here is a regular file with at least one execute permission bit
+set. The check does not ask whether the current user may run it, so a file
+that is executable only for another user is still found.
+
+On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some "/bin/sh"`.
 
 ## Operations
 

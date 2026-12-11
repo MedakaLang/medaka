@@ -5897,6 +5897,22 @@ emitStrExternRef prog env d "stringCountOccurrences" [n, h] =
     ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_count_occ" 2, "ref.i31"]
 emitStrExternRef prog _env _d "stringCountOccurrences" _ =
   gapLP prog "wasm W8c: stringCountOccurrences takes exactly two arguments"
+-- stringFindBytesFrom needle hay from : two $str and an i31 Int byte offset; the
+-- byte offset of the match, or -1, comes back as an i31 Int.
+emitStrExternRef prog env d "stringFindBytesFrom" [n, h, from] =
+  emitRefExpr prog env d n
+    ++ ["ref.cast (ref $str)"]
+    ++ emitRefExpr prog env d h
+    ++ ["ref.cast (ref $str)"]
+    ++ emitRefExpr prog env d from
+    ++ [
+      "ref.cast (ref i31)",
+      "i31.get_s",
+      rtCallW prog "mdk_str_find_from" 3,
+      "ref.i31",
+    ]
+emitStrExternRef prog _env _d "stringFindBytesFrom" _ =
+  gapLP prog "wasm: stringFindBytesFrom takes exactly three arguments"
 emitStrExternRef prog env d "stringLastIndexOf" [n, h] =
   emitRefExpr prog env d n
     ++ ["ref.cast (ref $str)"]
@@ -9489,8 +9505,7 @@ emitRecordRef prog env d name fields =
 
 -- field access `r.label`: cast to the record's ctor struct and struct.get the field
 -- at index (1 + its declared ordinal), both stamped by `core_ir_lower`.  The label
--- `value` is always a `Ref` read (the typechecker refuses `.value` on a record),
--- whatever ordinal it carries, as in llvm_emit's `emitFieldAccess`.
+-- `value` with no ordinal is the `Ref` read, as in llvm_emit's `emitFieldAccess`.
 emitFieldAccessRef : Prog ->
   Env ->
   Int ->
@@ -9500,7 +9515,7 @@ emitFieldAccessRef : Prog ->
   Int ->
   List String
 emitFieldAccessRef prog env d ex label recName ord =
-  if label == "value" then
+  if label == "value" && ord < 0 then
     -- a $refbox read: cast to $refbox and read the mutable field at slot 0.
     emitRefExpr prog env d ex
       ++ ["ref.cast (ref $refbox)", "struct.get $refbox 0"]

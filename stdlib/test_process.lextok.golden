@@ -36,6 +36,8 @@ IDENT "endsWith"
 COMMA
 IDENT "indexOf"
 COMMA
+IDENT "indexOfFrom"
+COMMA
 IDENT "lines"
 COMMA
 IDENT "startsWith"
@@ -2342,34 +2344,27 @@ IDENT "callOpen"
 IDENT "line"
 NEWLINE
 LET
-IDENT "rest"
+IDENT "nameStart"
 EQUAL
-IDENT "stringSlice"
-LPAREN
 IDENT "i"
 PLUS
 IDENT "stringLength"
 IDENT "callOpen"
-RPAREN
-LPAREN
-IDENT "stringLength"
-IDENT "line"
-RPAREN
-IDENT "line"
 NEWLINE
 IDENT "map"
 LPAREN
 IDENT "j"
 FAT_ARROW
 IDENT "stringSlice"
-INT 0
+IDENT "nameStart"
 IDENT "j"
-IDENT "rest"
+IDENT "line"
 RPAREN
 LPAREN
-IDENT "indexOf"
+IDENT "indexOfFrom"
+IDENT "nameStart"
 STRING "\""
-IDENT "rest"
+IDENT "line"
 RPAREN
 NEWLINE
 DEDENT

@@ -95,6 +95,7 @@ preludeSourceHashesRef = Ref []
 
 -- The SHA-256 of a prelude source, computed once per text per process: a
 -- long-lived process must not hash the same text on every request.
+export
 preludeSourceHash : String -> String
 preludeSourceHash src = match lookupAssoc src !preludeSourceHashesRef
   Some h => h
@@ -347,11 +348,20 @@ reportStaleLine : (String -> <IO> Unit) ->
   Option String ->
   <IO> Unit
 reportStaleLine _ _ None = ()
-reportStaleLine stop staging (Some msg)
-  | envOr "MEDAKA_STRICT" "" /= "" = stop msg
-  | otherwise = match staging
+reportStaleLine stop staging (Some msg) =
+  staleLinesReported := !staleLinesReported + 1
+  if envOr "MEDAKA_STRICT" "" /= "" then
+    stop msg
+  else match staging
     Some stage => stage msg
     None => ePutStrLn msg
+
+-- How many stale lines this process has reported. A run that reported one read
+-- a file its binary did not write, so it neither takes nor keeps a cached
+-- object (`tools/run_cache`): the line is not among what an entry replays.
+export
+staleLinesReported : Ref Int
+staleLinesReported = Ref 0
 
 -- ---- the prelude's elaborated trees ----
 -- `<stdlib>/core.mdke`, written beside `core.mdki` by the same `medaka interface

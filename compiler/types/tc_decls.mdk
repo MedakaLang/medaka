@@ -69,6 +69,8 @@ import types.tc_mono.{
 import types.tc_state.{
   carryModuleCtx,
   emptyBuiltinClasses,
+  envAt,
+  envAtIfSome,
   freshSubRecordsOf,
   mctxAtIfSome,
 }
@@ -1411,8 +1413,10 @@ registerData : TcEnv -> Decl -> TcEnv
 -- it locally and kept it opaque cross-module, which is the mirror of the widening
 -- that guard was added to prevent.
 registerData env (DAttrib _ d) = registerData env d
-registerData env (DData { dataName = name, dataParams = params, dataParamKinds = anns, dataCtors = variants, dataCtorBinders = binders, dataOrigin = o, dataExtern = ext }) =
-  registerVariants o env ext name params anns variants binders
+registerData env (DData { dataName = name, dataParams = params, dataParamKinds = anns, dataCtors = variants, dataCtorBinders = binders, dataOrigin = o, dataExtern = ext, dataNameLoc = nloc }) = registeringAt
+  nloc
+  env
+  (at => registerVariants o at ext name params anns variants binders)
 -- DECLARATION MINT: `tyAliasOrigin` is the alias's own
 -- identity, stamped by `stampDeclOrigins` at the module that declared it — the
 -- same source `registerVariants` takes `dataOrigin`/`newtypeOrigin` from, and
@@ -1428,16 +1432,19 @@ registerData env (DTypeAlias { tyAliasName = name, tyAliasParams = params, tyAli
     (tyTabKey o name, (params, rhs))
       :: env.teDyn.dcModule.mcCells.aliasTableRef.value
   env
-registerData env (DNewtype { newtypeName = name, newtypeParams = params, newtypeParamKinds = anns, newtypeCtor = con, newtypeCtorBinders = binders, newtypeFieldTy = fty, newtypeOrigin = o }) =
-  registerVariants
-    o
-    env
-    False
-    name
-    params
-    anns
-    [Variant con (ConPos [fty])]
-    [binders]
+registerData env (DNewtype { newtypeName = name, newtypeParams = params, newtypeParamKinds = anns, newtypeCtor = con, newtypeCtorBinders = binders, newtypeFieldTy = fty, newtypeOrigin = o, newtypeNameLoc = nloc }) = registeringAt
+  nloc
+  env
+  (at =>
+    registerVariants
+      o
+      at
+      False
+      name
+      params
+      anns
+      [Variant con (ConPos [fty])]
+      [binders])
 -- THE `DInterface` arm is gone, and its absence is the point.
 -- #822 registered each interface type-parameter's slot kinds here, into
 -- a ref table, *"because every consumer must see the table BEFORE the first
@@ -1448,6 +1455,13 @@ registerData env (DNewtype { newtypeName = name, newtypeParams = params, newtype
 -- walks.  An interface therefore contributes nothing to `registerData` and falls
 -- through to the catch-all below.
 registerData env _ = env
+
+-- A declaration's field types are read outside every construct, so a report
+-- raised while reading them is placed at the declaration's name. The
+-- environment handed back is at the caller's position again.
+registeringAt : Option Loc -> TcEnv -> (TcEnv -> TcEnv) -> TcEnv
+registeringAt loc env register =
+  envAt env.teDyn.dcModule.mcLoc (register (envAtIfSome loc env))
 
 -- ── record metadata registration & instantiation ──────────────────────────
 -- `registerRecordInfoKeyed` is the sole registration writer of `recordByNameRef` and

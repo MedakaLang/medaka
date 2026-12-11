@@ -770,6 +770,33 @@ GT
 UPPER "String"
 NEWLINE
 EXTERN
+IDENT "currentDir"
+COLON
+UPPER "Unit"
+ARROW
+LT
+UPPER "Env"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "String"
+NEWLINE
+EXTERN
+IDENT "environment"
+COLON
+UPPER "Unit"
+ARROW
+LT
+UPPER "Env"
+GT
+UPPER "List"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "String"
+RPAREN
+NEWLINE
+EXTERN
 IDENT "buildFingerprint"
 COLON
 UPPER "Unit"
@@ -2751,6 +2778,17 @@ COLON
 UPPER "String"
 ARROW
 UPPER "String"
+ARROW
+UPPER "Int"
+NEWLINE
+EXTERN
+IDENT "stringFindBytesFrom"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Int"
 ARROW
 UPPER "Int"
 NEWLINE

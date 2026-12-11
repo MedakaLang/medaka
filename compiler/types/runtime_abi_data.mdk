@@ -450,6 +450,26 @@ runtimeAbiRows = [
     },
   ),
   (
+    "currentDir",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["Unit"],
+      resultHead = "Result",
+      canonicalSignature = "v1:Unit -> <Env> Result String String",
+    },
+  ),
+  (
+    "environment",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["Unit"],
+      resultHead = "List",
+      canonicalSignature = "v1:Unit -> <Env> List (String, String)",
+    },
+  ),
+  (
     "buildFingerprint",
     CallableShape {
       writtenValueArity = 1,
@@ -2294,6 +2314,16 @@ runtimeAbiRows = [
       parameterHeads = ["String", "String"],
       resultHead = "Int",
       canonicalSignature = "v1:String -> String -> Int",
+    },
+  ),
+  (
+    "stringFindBytesFrom",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "String", "Int"],
+      resultHead = "Int",
+      canonicalSignature = "v1:String -> String -> Int -> Int",
     },
   ),
   (

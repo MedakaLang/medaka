@@ -1,5 +1,5 @@
 # META
-source_lines=3751
+source_lines=3795
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
@@ -40,7 +40,7 @@ import tools.snapshot.{
   parseStages,
   SnapMode(..),
 }
-import tools.fmt.{formatSourceChecked, FmtMode(..)}
+import tools.fmt.{formatSourceChecked, formattedParseFault, FmtMode(..)}
 import tools.gate_cmd.{gateHelpText, runGateCmd}
 import tools.interface_cmd.{interfaceHelpText, runInterfaceCmd}
 import tools.new_cmd.{runNewCmd}
@@ -90,6 +90,7 @@ import support.timer.{
 }
 import list.{sortOn, head, last}
 import driver.profile_select.{carryVerbProfile, selectProjectProfile}
+import driver.source_stamp.{sourceFingerprint}
 import types.target_profile.{
   Backend(..),
   buildableNames,
@@ -99,7 +100,7 @@ import types.target_profile.{
   selectedProfile,
 }
 import tools.target_check.{targetRefusal, ppTargetDiag, foldTargetDiags}
-import string.{toInt, trimAscii}
+import string.{lines, toInt, trimAscii}
 -- The ONE argument parser.  Every verb's flag
 -- vocabulary below is an `ArgSpec` value, so its `(known: …)` roster, its
 -- rejection sentences and what it actually parses are three renderings of one
@@ -111,6 +112,7 @@ import args.{
   switch,
   value,
   internal,
+  oneOf,
   parseArgs,
   flag,
   flagValue,
@@ -193,6 +195,7 @@ import tools.probe_transcript.{testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
 import tools.doctest.{Engine(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}
+import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
 import tools.mcp.{runMcpServer}
 import tools.doc.{
@@ -358,7 +361,7 @@ buildSources _ =
   let compilerDir = joinPath root "compiler"
   if baked == "" || not (fileExists compilerDir) then
     UnknownSources
-  else match liveSourceFingerprint root
+  else match sourceFingerprint root liveSourceFingerprint
     None => UnknownSources
     Some live =>
       if live == baked then MatchingSources else StaleSources compilerDir
@@ -1603,7 +1606,7 @@ fmtOneReport mode file = match readSourceE file
           if formatted == src then
             (False, False)
           else
-            ePutStrLn (file ++ ": not formatted")
+            ePutStrLn (notFormattedMsg file src formatted)
             (True, False)
         FmtWrite =>
           if formatted == src then
@@ -1612,11 +1615,21 @@ fmtOneReport mode file = match readSourceE file
             Some refusal =>
               ePutStrLn refusal
               (True, False)
-            None => match writeFile file formatted
-              Err msg =>
-                ePutStrLn "\{file}: \{hostText msg}"
+            None => match formattedParseFault formatted
+              Some fault =>
+                ePutStrLn (fmtFaultLine file fault)
                 (True, False)
-              Ok _ => (False, True)
+              None => match writeFile file formatted
+                Err msg =>
+                  ePutStrLn "\{file}: \{hostText msg}"
+                  (True, False)
+                Ok _ => (False, True)
+
+-- What `fmt --write` says in place of rewriting [file] with text that does
+-- not parse.
+fmtFaultLine : String -> String -> String
+fmtFaultLine file fault =
+  "\{file}: not rewritten: the formatted text does not parse (\{fault}). This is a fault in `medaka fmt`, and the file is unchanged; `medaka fmt --stdout \{file}` prints the text"
 
 fmtArgSpec : ArgSpec
 fmtArgSpec = spec "fmt" [
@@ -1639,6 +1652,18 @@ fmtModeConflict argv =
   let named = filterList (f => contains f argv) ["--check", "--stdout"]
   if writeOn then named ++ ["--write"] else named
 
+-- What `fmt --check` says about a file that is not formatted: the first line
+-- at which it differs from its formatted text, in the `file:line:` form an
+-- editor jumps to.
+notFormattedMsg : String -> String -> String -> String
+notFormattedMsg file src formatted =
+  "\{file}:\{firstChangedLine 1 (lines src) (lines formatted)}: not formatted"
+
+firstChangedLine : Int -> List String -> List String -> Int
+firstChangedLine n (x :: xs) (y :: ys) =
+  if x == y then firstChangedLine (n + 1) xs ys else n
+firstChangedLine n _ _ = n
+
 fmtOne : FmtMode -> String -> <IO> Unit
 fmtOne mode file = match readSourceE file
   Err e => dieMsg (sourceReadLine file e)
@@ -1651,15 +1676,20 @@ fmtOne mode file = match readSourceE file
       Ok formatted => match mode
         FmtStdout => putStr formatted
         FmtCheck =>
-          if formatted == src then () else dieMsg (file ++ ": not formatted")
+          if formatted == src then
+            ()
+          else
+            dieMsg (notFormattedMsg file src formatted)
         FmtWrite =>
           if formatted == src then
             putStrLn "already formatted"
           else match pinnedRefusal file
             Some refusal => dieMsg refusal
-            None => match writeFile file formatted
-              Err msg => dieMsg "\{file}: \{hostText msg}"
-              Ok _ => putStrLn "formatted 1 file"
+            None => match formattedParseFault formatted
+              Some fault => dieMsg (fmtFaultLine file fault)
+              None => match writeFile file formatted
+                Err msg => dieMsg "\{file}: \{hostText msg}"
+                Ok _ => putStrLn "formatted 1 file"
 
 -- ── codemod ────────────────────────────────────────────────────────────────
 -- `medaka codemod <name> [codemod-flags] [--write|--stdout] <paths...>`.
@@ -3584,18 +3614,19 @@ snapshotStages a = match flagValue "--stages" a
 -- Usage text for `medaka repl --help` / `-h` — mirrors lspUsageLine's shape
 -- (#321), adapted to describe the interactive session instead of a stdio
 -- protocol server.
--- `repl` takes no flags.  Not routed through `requireArgs`: it rejects ANY
--- argument, flag-shaped or not, so its rule is a positional-shape rule and
--- only the SENTENCE is shared.
+-- `repl` takes one flag and no positional argument.
 replArgSpec : ArgSpec
-replArgSpec = spec "repl" []
+replArgSpec = spec "repl" [
+  oneOf ["--engine"] ["eval", "vm"] "evaluation engine (default: vm)",
+]
 
 replUsageLine : String
 replUsageLine = stringConcat [
   "medaka repl — Start the interactive REPL\n", "\n", "Usage:\n",
   "  medaka repl     Start an interactive session that reads expressions\n",
   "                 from stdin, evaluates them, and prints results until\n",
-  "                 stdin closes (EOF) or you enter :quit.\n"
+  "                 stdin closes (EOF) or you enter :quit.\n", "\n",
+  "Options:\n", "  --engine eval|vm   evaluation engine (default: vm)\n"
 ]
 
 -- The working directory's project, judged before the prompt: a fault stops
@@ -3611,7 +3642,25 @@ judgeReplCwd stdlibDir = orExit (judgeReplProject stdlibDir)
 -- on stdin with NO args is correct (that's the actual REPL); only an
 -- explicit/unknown arg needs handling before the loop starts.
 runReplCmd : List String -> <IO> Unit
-runReplCmd [] =
+runReplCmd ("--help" :: _) =
+  putStrLn replUsageLine
+  stageExit 0
+runReplCmd ("-h" :: _) =
+  putStrLn replUsageLine
+  stageExit 0
+runReplCmd argv =
+  let a = requireArgs replArgSpec argv
+  match a.positionals
+    [] => startRepl (lastValue "--engine" a /= Some "eval")
+    stray :: _ =>
+      ePutStrLn (unknownFlagMessage replArgSpec stray)
+      dieMsg replUsageLine
+
+-- The prompt over a VM session of the linked standard library when [session],
+-- else over the tree evaluator, which re-runs the accumulated declarations for
+-- each input.
+startRepl : Bool -> <IO> Unit
+startRepl session =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let trusted = judgeReplCwd (root ++ "/stdlib")
   let r = do
@@ -3622,20 +3671,15 @@ runReplCmd [] =
     let preludeDecls = desugaredPrelude prelude.pnCoreSrc
     let _ = initSession runtimeDecls preludeDecls trusted
     let _ = takeShippedPrelude unstaged prelude
-    Ok (replLoop ())
+    if session then do
+      host <- openHost (root ++ "/stdlib") prelude trusted
+      opened <- newSession host
+      Ok (sessionLoop host opened)
+    else
+      Ok (replLoop ())
   match r
     Err msg => dieMsg msg
     Ok v => v
-runReplCmd ("--help" :: _) =
-  putStrLn replUsageLine
-  stageExit 0
-runReplCmd ("-h" :: _) =
-  putStrLn replUsageLine
-  stageExit 0
-runReplCmd (bad :: _) =
-  -- C2: `repl` takes no flags, so its known set is empty.
-  ePutStrLn (unknownFlagMessage replArgSpec bad)
-  dieMsg replUsageLine
 
 -- ── lsp ───────────────────────────────────────────────────────────────────
 -- Mirrors bin/main.ml's `lsp` arm (Lsp_server.run) + lsp_main.mdk: read
@@ -3763,7 +3807,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestSelector" true) (mem "InvocationProtocol" true))))
 (DUse false (UseGroup ("tools" "check") ((mem "checkModulesReport" false) (mem "entryExhaust" false))))
 (DUse false (UseGroup ("tools" "snapshot") ((mem "runSnapshotWorker" false) (mem "runSnapshotSupervisor" false) (mem "parseStages" false) (mem "SnapMode" true))))
-(DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false) (mem "FmtMode" true))))
+(DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false) (mem "formattedParseFault" false) (mem "FmtMode" true))))
 (DUse false (UseGroup ("tools" "gate_cmd") ((mem "gateHelpText" false) (mem "runGateCmd" false))))
 (DUse false (UseGroup ("tools" "interface_cmd") ((mem "interfaceHelpText" false) (mem "runInterfaceCmd" false))))
 (DUse false (UseGroup ("tools" "new_cmd") ((mem "runNewCmd" false))))
@@ -3780,10 +3824,11 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false) (mem "emitTotal" false) (mem "perfArm" false) (mem "emitAbortTotal" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false) (mem "head" false) (mem "last" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryVerbProfile" false) (mem "selectProjectProfile" false))))
+(DUse false (UseGroup ("driver" "source_stamp") ((mem "sourceFingerprint" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "targetRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
-(DUse false (UseGroup ("string") ((mem "toInt" false) (mem "trimAscii" false))))
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("string") ((mem "lines" false) (mem "toInt" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "oneOf" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "letBindName" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Loc" true) (mem "LetBind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositions" false) (mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
@@ -3806,6 +3851,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "seedPropRng" false) (mem "PropRequest" true))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true))))
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
+(DUse false (UseGroup ("tools" "repl_vm") ((mem "openHost" false) (mem "newSession" false) (mem "sessionLoop" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "runServer" false))))
 (DUse false (UseGroup ("tools" "mcp") ((mem "runMcpServer" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "docHelpText" false) (mem "docArgSpec" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "libraryInventoryJson" false) (mem "rebucketLibraryImpls" false))))
@@ -3827,7 +3873,7 @@ runMcpServerFromEnv _ =
 (DData Private "BuildSources" () ((variant "UnknownSources" (ConPos)) (variant "MatchingSources" (ConPos)) (variant "StaleSources" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "BuildSources")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnknownSources") (PCon "UnknownSources")) () (EVar "True")) (arm (PTuple (PCon "MatchingSources") (PCon "MatchingSources")) () (EVar "True")) (arm (PTuple (PCon "StaleSources" (PVar "$der$a0")) (PCon "StaleSources" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "buildSources" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))))
-(DFunDef false "buildSources" (PWild) (EBlock (DoLet false false (PVar "baked") (EApp (EVar "buildFingerprint") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "compilerDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler")))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "baked") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "compilerDir")))) (EVar "UnknownSources") (EMatch (EApp (EVar "liveSourceFingerprint") (EVar "root")) (arm (PCon "None") () (EVar "UnknownSources")) (arm (PCon "Some" (PVar "live")) () (EIf (EBinOp "==" (EVar "live") (EVar "baked")) (EVar "MatchingSources") (EApp (EVar "StaleSources") (EVar "compilerDir")))))))))
+(DFunDef false "buildSources" (PWild) (EBlock (DoLet false false (PVar "baked") (EApp (EVar "buildFingerprint") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "compilerDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler")))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "baked") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "compilerDir")))) (EVar "UnknownSources") (EMatch (EApp (EApp (EVar "sourceFingerprint") (EVar "root")) (EVar "liveSourceFingerprint")) (arm (PCon "None") () (EVar "UnknownSources")) (arm (PCon "Some" (PVar "live")) () (EIf (EBinOp "==" (EVar "live") (EVar "baked")) (EVar "MatchingSources") (EApp (EVar "StaleSources") (EVar "compilerDir")))))))))
 (DTypeSig false "sourceStalenessVerdict" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sourceStalenessVerdict" (PWild) (EMatch (EApp (EVar "buildSources") (ELit LUnit)) (arm (PCon "StaleSources" (PVar "dir")) () (EApp (EVar "Some") (EVar "dir"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "checkSourceStaleness" (TyFun (TyCon "BuildSources") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
@@ -3971,13 +4017,20 @@ runMcpServerFromEnv _ =
 (DFunDef false "sourceReadLine" ((PVar "file") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EApp (EVar "sourceNotUtf8Message") (EVar "file")))) (ELit (LString ""))))
 (DFunDef false "sourceReadLine" ((PVar "file") (PCon "Some" (PVar "msg"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
 (DTypeSig false "fmtOneReport" (TyFun (TyCon "FmtMode") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Bool"))))))
-(DFunDef false "fmtOneReport" ((PVar "mode") (PVar "file")) (EMatch (EApp (EVar "readSourceE") (EVar "file")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "sourceReadLine") (EVar "file")) (EVar "e")))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "formatSourceChecked") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppParseError") (EVar "src")) (EVar "file")) (EVar "e")))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "Ok" (PVar "formatted")) () (EMatch (EVar "mode") (arm (PCon "FmtStdout") () (EBlock (DoExpr (EApp (EVar "putStr") (EVar "formatted"))) (DoExpr (ETuple (EVar "False") (EVar "False"))))) (arm (PCon "FmtCheck") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (ETuple (EVar "False") (EVar "False")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EVar "file") (ELit (LString ": not formatted"))))) (DoExpr (ETuple (EVar "True") (EVar "False")))))) (arm (PCon "FmtWrite") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (ETuple (EVar "False") (EVar "False")) (EMatch (EApp (EVar "pinnedRefusal") (EVar "file")) (arm (PCon "Some" (PVar "refusal")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "refusal"))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "formatted")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "msg")))) (ELit (LString ""))))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "Ok" PWild) () (ETuple (EVar "False") (EVar "True"))))))))))))))))
+(DFunDef false "fmtOneReport" ((PVar "mode") (PVar "file")) (EMatch (EApp (EVar "readSourceE") (EVar "file")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "sourceReadLine") (EVar "file")) (EVar "e")))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "formatSourceChecked") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppParseError") (EVar "src")) (EVar "file")) (EVar "e")))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "Ok" (PVar "formatted")) () (EMatch (EVar "mode") (arm (PCon "FmtStdout") () (EBlock (DoExpr (EApp (EVar "putStr") (EVar "formatted"))) (DoExpr (ETuple (EVar "False") (EVar "False"))))) (arm (PCon "FmtCheck") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (ETuple (EVar "False") (EVar "False")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "notFormattedMsg") (EVar "file")) (EVar "src")) (EVar "formatted")))) (DoExpr (ETuple (EVar "True") (EVar "False")))))) (arm (PCon "FmtWrite") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (ETuple (EVar "False") (EVar "False")) (EMatch (EApp (EVar "pinnedRefusal") (EVar "file")) (arm (PCon "Some" (PVar "refusal")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "refusal"))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "None") () (EMatch (EApp (EVar "formattedParseFault") (EVar "formatted")) (arm (PCon "Some" (PVar "fault")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "fmtFaultLine") (EVar "file")) (EVar "fault")))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "formatted")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "msg")))) (ELit (LString ""))))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "Ok" PWild) () (ETuple (EVar "False") (EVar "True"))))))))))))))))))
+(DTypeSig false "fmtFaultLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "fmtFaultLine" ((PVar "file") (PVar "fault")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": not rewritten: the formatted text does not parse ("))) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString "). This is a fault in `medaka fmt`, and the file is unchanged; `medaka fmt --stdout "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "` prints the text"))))
 (DTypeSig false "fmtArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "fmtArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "fmt"))) (EListLit (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--check")))) (ELit (LString "report unformatted files; write nothing"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--stdout")))) (ELit (LString "print the formatted source of one file"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--write")) (ELit (LString "-w")))) (ELit (LString "rewrite the file in place"))))))
 (DTypeSig false "fmtModeConflict" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "fmtModeConflict" ((PVar "argv")) (EBlock (DoLet false false (PVar "writeOn") (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "--write"))) (EVar "argv")) (EApp (EApp (EVar "contains") (ELit (LString "-w"))) (EVar "argv")))) (DoLet false false (PVar "named") (EApp (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EApp (EVar "contains") (EVar "f")) (EVar "argv")))) (EListLit (ELit (LString "--check")) (ELit (LString "--stdout"))))) (DoExpr (EIf (EVar "writeOn") (EBinOp "++" (EVar "named") (EListLit (ELit (LString "--write")))) (EVar "named")))))
+(DTypeSig false "notFormattedMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "notFormattedMsg" ((PVar "file") (PVar "src") (PVar "formatted")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "firstChangedLine") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "src"))) (EApp (EVar "lines") (EVar "formatted"))))) (ELit (LString ": not formatted"))))
+(DTypeSig false "firstChangedLine" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int")))))
+(DFunDef false "firstChangedLine" ((PVar "n") (PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EApp (EVar "firstChangedLine") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "xs")) (EVar "ys")) (EVar "n")))
+(DFunDef false "firstChangedLine" ((PVar "n") PWild PWild) (EVar "n"))
 (DTypeSig false "fmtOne" (TyFun (TyCon "FmtMode") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "fmtOne" ((PVar "mode") (PVar "file")) (EMatch (EApp (EVar "readSourceE") (EVar "file")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "dieMsg") (EApp (EApp (EVar "sourceReadLine") (EVar "file")) (EVar "e")))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "formatSourceChecked") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "dieMsg") (EApp (EApp (EApp (EVar "ppParseError") (EVar "src")) (EVar "file")) (EVar "e")))) (arm (PCon "Ok" (PVar "formatted")) () (EMatch (EVar "mode") (arm (PCon "FmtStdout") () (EApp (EVar "putStr") (EVar "formatted"))) (arm (PCon "FmtCheck") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (ELit LUnit) (EApp (EVar "dieMsg") (EBinOp "++" (EVar "file") (ELit (LString ": not formatted")))))) (arm (PCon "FmtWrite") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (EApp (EVar "putStrLn") (ELit (LString "already formatted"))) (EMatch (EApp (EVar "pinnedRefusal") (EVar "file")) (arm (PCon "Some" (PVar "refusal")) () (EApp (EVar "dieMsg") (EVar "refusal"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "formatted")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "msg")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "putStrLn") (ELit (LString "formatted 1 file")))))))))))))))))
+(DFunDef false "fmtOne" ((PVar "mode") (PVar "file")) (EMatch (EApp (EVar "readSourceE") (EVar "file")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "dieMsg") (EApp (EApp (EVar "sourceReadLine") (EVar "file")) (EVar "e")))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "formatSourceChecked") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "dieMsg") (EApp (EApp (EApp (EVar "ppParseError") (EVar "src")) (EVar "file")) (EVar "e")))) (arm (PCon "Ok" (PVar "formatted")) () (EMatch (EVar "mode") (arm (PCon "FmtStdout") () (EApp (EVar "putStr") (EVar "formatted"))) (arm (PCon "FmtCheck") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (ELit LUnit) (EApp (EVar "dieMsg") (EApp (EApp (EApp (EVar "notFormattedMsg") (EVar "file")) (EVar "src")) (EVar "formatted"))))) (arm (PCon "FmtWrite") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (EApp (EVar "putStrLn") (ELit (LString "already formatted"))) (EMatch (EApp (EVar "pinnedRefusal") (EVar "file")) (arm (PCon "Some" (PVar "refusal")) () (EApp (EVar "dieMsg") (EVar "refusal"))) (arm (PCon "None") () (EMatch (EApp (EVar "formattedParseFault") (EVar "formatted")) (arm (PCon "Some" (PVar "fault")) () (EApp (EVar "dieMsg") (EApp (EApp (EVar "fmtFaultLine") (EVar "file")) (EVar "fault")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "formatted")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "msg")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "putStrLn") (ELit (LString "formatted 1 file")))))))))))))))))))
 (DTypeSig false "codemodHelpText" (TyCon "String"))
 (DFunDef false "codemodHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka codemod — Apply a named source-preserving AST transform\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka codemod <name> [flags] [--write|--stdout] <paths...>\n")) (ELit (LString "\n")) (ELit (LString "  (default)  dry-run: prints \"would rewrite: <file>\" per changed file,\n")) (ELit (LString "             exits 1 if any file would change. Never writes.\n")) (ELit (LString "  --write    rewrite only the files that actually change\n")) (ELit (LString "  --stdout   print one file's result (single file only)\n")) (ELit (LString "\n")) (ELit (LString "Any other --flag consumes the next token as its value, passed to the\n")) (ELit (LString "named codemod. Run `medaka codemod` with no arguments to list the\n")) (ELit (LString "available codemods.\n")) (ELit (LString "\n")) (ELit (LString "NOTE: `--help`/`-h` is only recognized in the FIRST position — as\n")) (ELit (LString "`medaka codemod --help`, before a codemod name. `medaka codemod <name>\n")) (ELit (LString "--help` is NOT special-cased (it is a codemod flag) and codemod-specific\n")) (ELit (LString "help does not exist yet.\n")))))
 (DTypeSig false "runCodemodCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4195,16 +4248,17 @@ runMcpServerFromEnv _ =
 (DTypeSig false "snapshotStages" (TyFun (TyCon "Args") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "snapshotStages" ((PVar "a")) (EMatch (EApp (EApp (EVar "flagValue") (ELit (LString "--stages"))) (EVar "a")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "spec")) () (EMatch (EApp (EVar "parseStages") (EVar "spec")) (arm (PCon "Ok" (PVar "names")) () (EVar "names")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka snapshot: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))) (DoExpr (EListLit))))))))
 (DTypeSig false "replArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "replArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "repl"))) (EListLit)))
+(DFunDef false "replArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "repl"))) (EListLit (EApp (EApp (EApp (EVar "oneOf") (EListLit (ELit (LString "--engine")))) (EListLit (ELit (LString "eval")) (ELit (LString "vm")))) (ELit (LString "evaluation engine (default: vm)"))))))
 (DTypeSig false "replUsageLine" (TyCon "String"))
-(DFunDef false "replUsageLine" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka repl — Start the interactive REPL\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka repl     Start an interactive session that reads expressions\n")) (ELit (LString "                 from stdin, evaluates them, and prints results until\n")) (ELit (LString "                 stdin closes (EOF) or you enter :quit.\n")))))
+(DFunDef false "replUsageLine" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka repl — Start the interactive REPL\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka repl     Start an interactive session that reads expressions\n")) (ELit (LString "                 from stdin, evaluates them, and prints results until\n")) (ELit (LString "                 stdin closes (EOF) or you enter :quit.\n")) (ELit (LString "\n")) (ELit (LString "Options:\n")) (ELit (LString "  --engine eval|vm   evaluation engine (default: vm)\n")))))
 (DTypeSig false "judgeReplCwd" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "EntryTrust"))))
 (DFunDef false "judgeReplCwd" ((PVar "stdlibDir")) (EApp (EVar "orExit") (EApp (EVar "judgeReplProject") (EVar "stdlibDir"))))
 (DTypeSig false "runReplCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runReplCmd" ((PList)) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "trusted") (EApp (EVar "judgeReplCwd") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (ELet false (PVar "preludeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (ELet false PWild (EApp (EApp (EApp (EVar "initSession") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "trusted")) (ELet false PWild (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude")) (EApp (EVar "Ok") (EApp (EVar "replLoop") (ELit LUnit)))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 (DFunDef false "runReplCmd" ((PCons (PLit (LString "--help")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "replUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runReplCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "replUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
-(DFunDef false "runReplCmd" ((PCons (PVar "bad") PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "replArgSpec")) (EVar "bad")))) (DoExpr (EApp (EVar "dieMsg") (EVar "replUsageLine")))))
+(DFunDef false "runReplCmd" ((PVar "argv")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "replArgSpec")) (EVar "argv"))) (DoExpr (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EApp (EVar "startRepl") (EBinOp "/=" (EApp (EApp (EVar "lastValue") (ELit (LString "--engine"))) (EVar "a")) (EApp (EVar "Some") (ELit (LString "eval")))))) (arm (PCons (PVar "stray") PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "replArgSpec")) (EVar "stray")))) (DoExpr (EApp (EVar "dieMsg") (EVar "replUsageLine")))))))))
+(DTypeSig false "startRepl" (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "startRepl" ((PVar "session")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "trusted") (EApp (EVar "judgeReplCwd") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (ELet false (PVar "preludeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (ELet false PWild (EApp (EApp (EApp (EVar "initSession") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "trusted")) (ELet false PWild (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude")) (EIf (EVar "session") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openHost") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (EVar "prelude")) (EVar "trusted"))) (ELam ((PVar "host")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "newSession") (EVar "host"))) (ELam ((PVar "opened")) (EApp (EVar "Ok") (EApp (EApp (EVar "sessionLoop") (EVar "host")) (EVar "opened"))))))) (EApp (EVar "Ok") (EApp (EVar "replLoop") (ELit LUnit))))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 (DTypeSig false "lspArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "lspArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "lsp"))) (EListLit)))
 (DTypeSig false "lspUsageLine" (TyCon "String"))
@@ -4237,7 +4291,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestSelector" true) (mem "InvocationProtocol" true))))
 (DUse false (UseGroup ("tools" "check") ((mem "checkModulesReport" false) (mem "entryExhaust" false))))
 (DUse false (UseGroup ("tools" "snapshot") ((mem "runSnapshotWorker" false) (mem "runSnapshotSupervisor" false) (mem "parseStages" false) (mem "SnapMode" true))))
-(DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false) (mem "FmtMode" true))))
+(DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false) (mem "formattedParseFault" false) (mem "FmtMode" true))))
 (DUse false (UseGroup ("tools" "gate_cmd") ((mem "gateHelpText" false) (mem "runGateCmd" false))))
 (DUse false (UseGroup ("tools" "interface_cmd") ((mem "interfaceHelpText" false) (mem "runInterfaceCmd" false))))
 (DUse false (UseGroup ("tools" "new_cmd") ((mem "runNewCmd" false))))
@@ -4254,10 +4308,11 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false) (mem "emitTotal" false) (mem "perfArm" false) (mem "emitAbortTotal" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false) (mem "head" false) (mem "last" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryVerbProfile" false) (mem "selectProjectProfile" false))))
+(DUse false (UseGroup ("driver" "source_stamp") ((mem "sourceFingerprint" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "targetRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
-(DUse false (UseGroup ("string") ((mem "toInt" false) (mem "trimAscii" false))))
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("string") ((mem "lines" false) (mem "toInt" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "oneOf" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "letBindName" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Loc" true) (mem "LetBind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositions" false) (mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
@@ -4280,6 +4335,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "seedPropRng" false) (mem "PropRequest" true))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true))))
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
+(DUse false (UseGroup ("tools" "repl_vm") ((mem "openHost" false) (mem "newSession" false) (mem "sessionLoop" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "runServer" false))))
 (DUse false (UseGroup ("tools" "mcp") ((mem "runMcpServer" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "docHelpText" false) (mem "docArgSpec" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "libraryInventoryJson" false) (mem "rebucketLibraryImpls" false))))
@@ -4301,7 +4357,7 @@ runMcpServerFromEnv _ =
 (DData Private "BuildSources" () ((variant "UnknownSources" (ConPos)) (variant "MatchingSources" (ConPos)) (variant "StaleSources" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "BuildSources")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnknownSources") (PCon "UnknownSources")) () (EVar "True")) (arm (PTuple (PCon "MatchingSources") (PCon "MatchingSources")) () (EVar "True")) (arm (PTuple (PCon "StaleSources" (PVar "$der$a0")) (PCon "StaleSources" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "buildSources" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))))
-(DFunDef false "buildSources" (PWild) (EBlock (DoLet false false (PVar "baked") (EApp (EVar "buildFingerprint") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "compilerDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler")))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "baked") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "compilerDir")))) (EVar "UnknownSources") (EMatch (EApp (EVar "liveSourceFingerprint") (EVar "root")) (arm (PCon "None") () (EVar "UnknownSources")) (arm (PCon "Some" (PVar "live")) () (EIf (EBinOp "==" (EVar "live") (EVar "baked")) (EVar "MatchingSources") (EApp (EVar "StaleSources") (EVar "compilerDir")))))))))
+(DFunDef false "buildSources" (PWild) (EBlock (DoLet false false (PVar "baked") (EApp (EVar "buildFingerprint") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "compilerDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler")))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "baked") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "compilerDir")))) (EVar "UnknownSources") (EMatch (EApp (EApp (EVar "sourceFingerprint") (EVar "root")) (EVar "liveSourceFingerprint")) (arm (PCon "None") () (EVar "UnknownSources")) (arm (PCon "Some" (PVar "live")) () (EIf (EBinOp "==" (EVar "live") (EVar "baked")) (EVar "MatchingSources") (EApp (EVar "StaleSources") (EVar "compilerDir")))))))))
 (DTypeSig false "sourceStalenessVerdict" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sourceStalenessVerdict" (PWild) (EMatch (EApp (EVar "buildSources") (ELit LUnit)) (arm (PCon "StaleSources" (PVar "dir")) () (EApp (EVar "Some") (EVar "dir"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "checkSourceStaleness" (TyFun (TyCon "BuildSources") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
@@ -4445,13 +4501,20 @@ runMcpServerFromEnv _ =
 (DFunDef false "sourceReadLine" ((PVar "file") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EApp (EVar "sourceNotUtf8Message") (EVar "file")))) (ELit (LString ""))))
 (DFunDef false "sourceReadLine" ((PVar "file") (PCon "Some" (PVar "msg"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
 (DTypeSig false "fmtOneReport" (TyFun (TyCon "FmtMode") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Bool"))))))
-(DFunDef false "fmtOneReport" ((PVar "mode") (PVar "file")) (EMatch (EApp (EVar "readSourceE") (EVar "file")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "sourceReadLine") (EVar "file")) (EVar "e")))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "formatSourceChecked") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppParseError") (EVar "src")) (EVar "file")) (EVar "e")))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "Ok" (PVar "formatted")) () (EMatch (EVar "mode") (arm (PCon "FmtStdout") () (EBlock (DoExpr (EApp (EVar "putStr") (EVar "formatted"))) (DoExpr (ETuple (EVar "False") (EVar "False"))))) (arm (PCon "FmtCheck") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (ETuple (EVar "False") (EVar "False")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EVar "file") (ELit (LString ": not formatted"))))) (DoExpr (ETuple (EVar "True") (EVar "False")))))) (arm (PCon "FmtWrite") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (ETuple (EVar "False") (EVar "False")) (EMatch (EApp (EVar "pinnedRefusal") (EVar "file")) (arm (PCon "Some" (PVar "refusal")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "refusal"))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "formatted")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "msg")))) (ELit (LString ""))))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "Ok" PWild) () (ETuple (EVar "False") (EVar "True"))))))))))))))))
+(DFunDef false "fmtOneReport" ((PVar "mode") (PVar "file")) (EMatch (EApp (EVar "readSourceE") (EVar "file")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "sourceReadLine") (EVar "file")) (EVar "e")))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "formatSourceChecked") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppParseError") (EVar "src")) (EVar "file")) (EVar "e")))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "Ok" (PVar "formatted")) () (EMatch (EVar "mode") (arm (PCon "FmtStdout") () (EBlock (DoExpr (EApp (EVar "putStr") (EVar "formatted"))) (DoExpr (ETuple (EVar "False") (EVar "False"))))) (arm (PCon "FmtCheck") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (ETuple (EVar "False") (EVar "False")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "notFormattedMsg") (EVar "file")) (EVar "src")) (EVar "formatted")))) (DoExpr (ETuple (EVar "True") (EVar "False")))))) (arm (PCon "FmtWrite") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (ETuple (EVar "False") (EVar "False")) (EMatch (EApp (EVar "pinnedRefusal") (EVar "file")) (arm (PCon "Some" (PVar "refusal")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "refusal"))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "None") () (EMatch (EApp (EVar "formattedParseFault") (EVar "formatted")) (arm (PCon "Some" (PVar "fault")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "fmtFaultLine") (EVar "file")) (EVar "fault")))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "formatted")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "msg")))) (ELit (LString ""))))) (DoExpr (ETuple (EVar "True") (EVar "False"))))) (arm (PCon "Ok" PWild) () (ETuple (EVar "False") (EVar "True"))))))))))))))))))
+(DTypeSig false "fmtFaultLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "fmtFaultLine" ((PVar "file") (PVar "fault")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": not rewritten: the formatted text does not parse ("))) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString "). This is a fault in `medaka fmt`, and the file is unchanged; `medaka fmt --stdout "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "` prints the text"))))
 (DTypeSig false "fmtArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "fmtArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "fmt"))) (EListLit (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--check")))) (ELit (LString "report unformatted files; write nothing"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--stdout")))) (ELit (LString "print the formatted source of one file"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--write")) (ELit (LString "-w")))) (ELit (LString "rewrite the file in place"))))))
 (DTypeSig false "fmtModeConflict" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "fmtModeConflict" ((PVar "argv")) (EBlock (DoLet false false (PVar "writeOn") (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "--write"))) (EVar "argv")) (EApp (EApp (EVar "contains") (ELit (LString "-w"))) (EVar "argv")))) (DoLet false false (PVar "named") (EApp (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EApp (EVar "contains") (EVar "f")) (EVar "argv")))) (EListLit (ELit (LString "--check")) (ELit (LString "--stdout"))))) (DoExpr (EIf (EVar "writeOn") (EBinOp "++" (EVar "named") (EListLit (ELit (LString "--write")))) (EVar "named")))))
+(DTypeSig false "notFormattedMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "notFormattedMsg" ((PVar "file") (PVar "src") (PVar "formatted")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "firstChangedLine") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "src"))) (EApp (EVar "lines") (EVar "formatted"))))) (ELit (LString ": not formatted"))))
+(DTypeSig false "firstChangedLine" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int")))))
+(DFunDef false "firstChangedLine" ((PVar "n") (PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EApp (EVar "firstChangedLine") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "xs")) (EVar "ys")) (EVar "n")))
+(DFunDef false "firstChangedLine" ((PVar "n") PWild PWild) (EVar "n"))
 (DTypeSig false "fmtOne" (TyFun (TyCon "FmtMode") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "fmtOne" ((PVar "mode") (PVar "file")) (EMatch (EApp (EVar "readSourceE") (EVar "file")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "dieMsg") (EApp (EApp (EVar "sourceReadLine") (EVar "file")) (EVar "e")))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "formatSourceChecked") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "dieMsg") (EApp (EApp (EApp (EVar "ppParseError") (EVar "src")) (EVar "file")) (EVar "e")))) (arm (PCon "Ok" (PVar "formatted")) () (EMatch (EVar "mode") (arm (PCon "FmtStdout") () (EApp (EVar "putStr") (EVar "formatted"))) (arm (PCon "FmtCheck") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (ELit LUnit) (EApp (EVar "dieMsg") (EBinOp "++" (EVar "file") (ELit (LString ": not formatted")))))) (arm (PCon "FmtWrite") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (EApp (EVar "putStrLn") (ELit (LString "already formatted"))) (EMatch (EApp (EVar "pinnedRefusal") (EVar "file")) (arm (PCon "Some" (PVar "refusal")) () (EApp (EVar "dieMsg") (EVar "refusal"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "formatted")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "msg")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "putStrLn") (ELit (LString "formatted 1 file")))))))))))))))))
+(DFunDef false "fmtOne" ((PVar "mode") (PVar "file")) (EMatch (EApp (EVar "readSourceE") (EVar "file")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "dieMsg") (EApp (EApp (EVar "sourceReadLine") (EVar "file")) (EVar "e")))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "formatSourceChecked") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "dieMsg") (EApp (EApp (EApp (EVar "ppParseError") (EVar "src")) (EVar "file")) (EVar "e")))) (arm (PCon "Ok" (PVar "formatted")) () (EMatch (EVar "mode") (arm (PCon "FmtStdout") () (EApp (EVar "putStr") (EVar "formatted"))) (arm (PCon "FmtCheck") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (ELit LUnit) (EApp (EVar "dieMsg") (EApp (EApp (EApp (EVar "notFormattedMsg") (EVar "file")) (EVar "src")) (EVar "formatted"))))) (arm (PCon "FmtWrite") () (EIf (EBinOp "==" (EVar "formatted") (EVar "src")) (EApp (EVar "putStrLn") (ELit (LString "already formatted"))) (EMatch (EApp (EVar "pinnedRefusal") (EVar "file")) (arm (PCon "Some" (PVar "refusal")) () (EApp (EVar "dieMsg") (EVar "refusal"))) (arm (PCon "None") () (EMatch (EApp (EVar "formattedParseFault") (EVar "formatted")) (arm (PCon "Some" (PVar "fault")) () (EApp (EVar "dieMsg") (EApp (EApp (EVar "fmtFaultLine") (EVar "file")) (EVar "fault")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "formatted")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "msg")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "putStrLn") (ELit (LString "formatted 1 file")))))))))))))))))))
 (DTypeSig false "codemodHelpText" (TyCon "String"))
 (DFunDef false "codemodHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka codemod — Apply a named source-preserving AST transform\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka codemod <name> [flags] [--write|--stdout] <paths...>\n")) (ELit (LString "\n")) (ELit (LString "  (default)  dry-run: prints \"would rewrite: <file>\" per changed file,\n")) (ELit (LString "             exits 1 if any file would change. Never writes.\n")) (ELit (LString "  --write    rewrite only the files that actually change\n")) (ELit (LString "  --stdout   print one file's result (single file only)\n")) (ELit (LString "\n")) (ELit (LString "Any other --flag consumes the next token as its value, passed to the\n")) (ELit (LString "named codemod. Run `medaka codemod` with no arguments to list the\n")) (ELit (LString "available codemods.\n")) (ELit (LString "\n")) (ELit (LString "NOTE: `--help`/`-h` is only recognized in the FIRST position — as\n")) (ELit (LString "`medaka codemod --help`, before a codemod name. `medaka codemod <name>\n")) (ELit (LString "--help` is NOT special-cased (it is a codemod flag) and codemod-specific\n")) (ELit (LString "help does not exist yet.\n")))))
 (DTypeSig false "runCodemodCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4669,16 +4732,17 @@ runMcpServerFromEnv _ =
 (DTypeSig false "snapshotStages" (TyFun (TyCon "Args") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "snapshotStages" ((PVar "a")) (EMatch (EApp (EApp (EVar "flagValue") (ELit (LString "--stages"))) (EVar "a")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "spec")) () (EMatch (EApp (EVar "parseStages") (EVar "spec")) (arm (PCon "Ok" (PVar "names")) () (EVar "names")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka snapshot: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))) (DoExpr (EListLit))))))))
 (DTypeSig false "replArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "replArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "repl"))) (EListLit)))
+(DFunDef false "replArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "repl"))) (EListLit (EApp (EApp (EApp (EVar "oneOf") (EListLit (ELit (LString "--engine")))) (EListLit (ELit (LString "eval")) (ELit (LString "vm")))) (ELit (LString "evaluation engine (default: vm)"))))))
 (DTypeSig false "replUsageLine" (TyCon "String"))
-(DFunDef false "replUsageLine" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka repl — Start the interactive REPL\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka repl     Start an interactive session that reads expressions\n")) (ELit (LString "                 from stdin, evaluates them, and prints results until\n")) (ELit (LString "                 stdin closes (EOF) or you enter :quit.\n")))))
+(DFunDef false "replUsageLine" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka repl — Start the interactive REPL\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka repl     Start an interactive session that reads expressions\n")) (ELit (LString "                 from stdin, evaluates them, and prints results until\n")) (ELit (LString "                 stdin closes (EOF) or you enter :quit.\n")) (ELit (LString "\n")) (ELit (LString "Options:\n")) (ELit (LString "  --engine eval|vm   evaluation engine (default: vm)\n")))))
 (DTypeSig false "judgeReplCwd" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "EntryTrust"))))
 (DFunDef false "judgeReplCwd" ((PVar "stdlibDir")) (EApp (EVar "orExit") (EApp (EVar "judgeReplProject") (EVar "stdlibDir"))))
 (DTypeSig false "runReplCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runReplCmd" ((PList)) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "trusted") (EApp (EVar "judgeReplCwd") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (ELet false (PVar "preludeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (ELet false PWild (EApp (EApp (EApp (EVar "initSession") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "trusted")) (ELet false PWild (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude")) (EApp (EVar "Ok") (EApp (EVar "replLoop") (ELit LUnit)))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 (DFunDef false "runReplCmd" ((PCons (PLit (LString "--help")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "replUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runReplCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "replUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
-(DFunDef false "runReplCmd" ((PCons (PVar "bad") PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "replArgSpec")) (EVar "bad")))) (DoExpr (EApp (EVar "dieMsg") (EVar "replUsageLine")))))
+(DFunDef false "runReplCmd" ((PVar "argv")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "replArgSpec")) (EVar "argv"))) (DoExpr (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EApp (EVar "startRepl") (EBinOp "/=" (EApp (EApp (EVar "lastValue") (ELit (LString "--engine"))) (EVar "a")) (EApp (EVar "Some") (ELit (LString "eval")))))) (arm (PCons (PVar "stray") PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "replArgSpec")) (EVar "stray")))) (DoExpr (EApp (EVar "dieMsg") (EVar "replUsageLine")))))))))
+(DTypeSig false "startRepl" (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "startRepl" ((PVar "session")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "trusted") (EApp (EVar "judgeReplCwd") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (ELet false (PVar "preludeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (ELet false PWild (EApp (EApp (EApp (EVar "initSession") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "trusted")) (ELet false PWild (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude")) (EIf (EVar "session") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openHost") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (EVar "prelude")) (EVar "trusted"))) (ELam ((PVar "host")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "newSession") (EVar "host"))) (ELam ((PVar "opened")) (EApp (EVar "Ok") (EApp (EApp (EVar "sessionLoop") (EVar "host")) (EVar "opened"))))))) (EApp (EVar "Ok") (EApp (EVar "replLoop") (ELit LUnit))))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 (DTypeSig false "lspArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "lspArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "lsp"))) (EListLit)))
 (DTypeSig false "lspUsageLine" (TyCon "String"))

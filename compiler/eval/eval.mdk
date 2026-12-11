@@ -1035,7 +1035,7 @@ apply f x =
     if d > evalDepthLimit then
       runtimePanic
         EStackOverflow
-        "recursion too deep: evaluator call depth exceeded \{intToString evalDepthLimit}; `medaka run` has no tail-call optimisation, so build a native binary with `medaka build`"
+        "recursion too deep: evaluator call depth exceeded \{intToString evalDepthLimit}; try `medaka run --engine=vm` or build a native binary with `medaka build`"
   let r = applyDispatch f x
   evalDepthRef := d - 1
   r
@@ -3638,6 +3638,7 @@ externBindings _ = [
   ("stringJoin", prim2 pStringJoin),
   ("stringSlice", prim3 pStringSlice),
   ("stringCodepointAtByte", prim2 pStringCodepointAtByte),
+  ("stringFindBytesFrom", prim3 pStringFindBytesFrom),
   ("stringSliceBytes", prim3 pStringSliceBytes),
   ("arrayLength", prim1 pArrayLength),
   ("arrayFromList", prim1 pArrayFromList),
@@ -4122,6 +4123,11 @@ pStringSlice _ _ _ = panic "stringSlice: bad operands"
 pStringCodepointAtByte : Value e -> Value e -> <e> Value e
 pStringCodepointAtByte (VString s) (VInt b) = VInt (stringCodepointAtByte s b)
 pStringCodepointAtByte _ _ = panic "stringCodepointAtByte: bad operands"
+
+pStringFindBytesFrom : Value e -> Value e -> Value e -> <e> Value e
+pStringFindBytesFrom (VString n) (VString h) (VInt from) =
+  VInt (stringFindBytesFrom n h from)
+pStringFindBytesFrom _ _ _ = panic "stringFindBytesFrom: bad operands"
 
 pStringSliceBytes : Value e -> Value e -> Value e -> <e> Value e
 pStringSliceBytes (VInt lo) (VInt hi) (VString s) =
@@ -5487,6 +5493,13 @@ pGetEnv _ = panic "getEnv: not a String"
 pExecutablePath : Value e -> <Env | e> Value e
 pExecutablePath _ = VString (executablePath ())
 
+pCurrentDir : Value e -> <Env | e> Value e
+pCurrentDir _ = resultToValue (mapResultOk VString (currentDir ()))
+
+pEnvironment : Value e -> <Env | e> Value e
+pEnvironment _ =
+  VList (map ((n, v) => VTuple [VString n, VString v]) (environment ()))
+
 pBuildFingerprint : Value e -> Value e
 pBuildFingerprint _ = VString (buildFingerprint ())
 
@@ -5658,6 +5671,8 @@ ioHostExterns _ = [
   ("args", prim1M pArgs),
   ("getEnv", prim1 pGetEnv),
   ("executablePath", prim1M pExecutablePath),
+  ("currentDir", prim1M pCurrentDir),
+  ("environment", prim1M pEnvironment),
   -- Stdin
   ("readLine", prim1M pReadLine),
   ("readLineOpt", prim1M pReadLineOpt),

@@ -53,6 +53,7 @@ where the system is known not to express something yet.
 | `medaka check file.mdk` | the inferred scheme, row included, of every top-level binding |
 | `medaka manifest file.mdk [--fn name]` | the entry's verified capability row as TOML |
 | `medaka check-policy file.mdk --fn name --allow L1,L2=param,…` | accept or reject against an allow list |
+| `medaka run --policy policy.toml file.mdk` | run the program only if the row of `main` fits the policy file ([Engines and targets](engines-and-targets.md#running-under-a-policy)) |
 
 ## Diagnostics
 

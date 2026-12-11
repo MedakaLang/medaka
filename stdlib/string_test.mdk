@@ -7,13 +7,16 @@ import string.{
   StrCursor, caseChunk, isSpace, isAlphaAscii, isAlphaNumAscii, isUpperAscii,
   isLowerAscii, isPunctAscii, toChars, byteLength, center, countOccurrences,
   cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
-  replaceOnce, indexOf, join, lastIndexOf, lines, padLeft, padRight, replace,
-  replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
-  toSeq, startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower,
-  toUpper, toFixed, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
-  trimRight, unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii,
-  fromIntRadix, toIntRadix, capitalize
+  replaceOnce, indexOf, indexOfFrom, indicesOf, join, lastIndexOf, lines,
+  padLeft, padRight, replace, replaceAll, reverse, nextChar, sliceBetween,
+  startCursor, split, splitAt, toSeq, startsWith, stripCR, stripPrefix,
+  stripSuffix, take, toInt, toLower, toUpper, toFixed, toLowerAscii,
+  toUpperAscii, trim, trimAscii, trimLeft, trimRight, unlines, unwords,
+  utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix, toIntRadix,
+  capitalize
 }
+import string as S
+import list as L
 import math.{floorMod}
 import seq as Q
 import test.{
@@ -169,6 +172,35 @@ test "split starts at the first matching codepoint and resumes after the whole s
     expectEqual ["前🐟"] (split "" "前🐟"),
     expectEqual ["前🐟"] (split "β" "前🐟"),
   ]
+
+test "split tells a separator from text that begins like it" = expectAll [
+  expectEqual ["è", ""] (split "é" "èé"),
+  expectEqual ["a", ""] (split "ab" "aab"),
+  expectEqual ["xa"] (split "ab" "xa"),
+  expectEqual ["a", "b"] (split "日" "a日b"),
+  expectEqual ["", "é", ""] (split "日本" "日本é日本"),
+  expectEqual ["日", "本"] (split "é" "日é本"),
+]
+
+-- Separators over `linePool`'s characters: one and two codepoints, of one,
+-- two and three bytes.
+sepPool : List String
+sepPool = ["a", "\n", "é", "日", "aa", "a\n", "éa", "日é", "\r日"]
+
+prop "the pieces of a split, joined with the separator, are the string" (ks : List Int) =
+  let s = lineSample ks
+  all (sep => join sep (split sep s) == s) sepPool
+
+prop "split yields one more piece than there are separators" (ks : List Int) =
+  let s = lineSample ks
+  all (sep => length (split sep s) == countOccurrences sep s + 1) sepPool
+
+prop "replaceAll is a split joined with the replacement" (ks : List Int) =
+  let s = lineSample ks
+  all (sep => replaceAll sep "<>" s == join "<>" (split sep s)) sepPool
+
+test "replaceAll keeps the text around a needle that begins twice" =
+  expectEqual "aXX a" (replaceAll "ab" "X" "aabab a")
 
 test "splitAt 0 gives an empty head" = expectEqual ("", "日本") (splitAt 0 "日本")
 
@@ -1567,6 +1599,194 @@ test "indent prefixes a line that starts with a tab" =
 test "indent with an empty prefix leaves the text alone" =
   expectEqual "a\n b" (indent "" "a\n b")
 
+-- # Characters by predicate
+
+-- A character outside ASCII: two, three and four bytes wide in UTF-8.
+isWide : Char -> Bool
+isWide c = charCode c >= 128
+
+isNarrow : Char -> Bool
+isNarrow c = charCode c < 128
+
+test "the character predicates on the empty string" = expectAll [
+  expectEqual "" (S.takeWhile S.isDigit ""),
+  expectEqual "" (S.dropWhile S.isDigit ""),
+  expectEqual ("", "") (S.span S.isDigit ""),
+  expectEqual "" (S.takeWhileEnd S.isDigit ""),
+  expectEqual "" (S.dropWhileEnd S.isDigit ""),
+  expectTrue (S.all S.isDigit ""),
+  expectFalse (S.any S.isDigit ""),
+  expectEqual None (S.find S.isDigit ""),
+  expectEqual None (S.findIndex S.isDigit ""),
+  expectEqual 0 (S.countWhere S.isDigit ""),
+  expectEqual [] (S.chars ""),
+]
+
+test "the character predicates when every character satisfies it" = expectAll [
+  expectEqual "123" (S.takeWhile S.isDigit "123"),
+  expectEqual "" (S.dropWhile S.isDigit "123"),
+  expectEqual ("123", "") (S.span S.isDigit "123"),
+  expectEqual "123" (S.takeWhileEnd S.isDigit "123"),
+  expectEqual "" (S.dropWhileEnd S.isDigit "123"),
+  expectTrue (S.all S.isDigit "123"),
+  expectTrue (S.any S.isDigit "123"),
+  expectEqual (Some '1') (S.find S.isDigit "123"),
+  expectEqual (Some 0) (S.findIndex S.isDigit "123"),
+  expectEqual 3 (S.countWhere S.isDigit "123"),
+  expectEqual ['1', '2', '3'] (S.chars "123"),
+]
+
+test "the character predicates when no character satisfies it" = expectAll [
+  expectEqual "" (S.takeWhile S.isDigit "abc"),
+  expectEqual "abc" (S.dropWhile S.isDigit "abc"),
+  expectEqual ("", "abc") (S.span S.isDigit "abc"),
+  expectEqual "" (S.takeWhileEnd S.isDigit "abc"),
+  expectEqual "abc" (S.dropWhileEnd S.isDigit "abc"),
+  expectFalse (S.all S.isDigit "abc"),
+  expectFalse (S.any S.isDigit "abc"),
+  expectEqual None (S.find S.isDigit "abc"),
+  expectEqual None (S.findIndex S.isDigit "abc"),
+  expectEqual 0 (S.countWhere S.isDigit "abc"),
+  expectEqual ['a', 'b', 'c'] (S.chars "abc"),
+]
+
+test "a prefix run ends exactly after a two-, three- or four-byte character" = expectAll
+  [
+    expectEqual "é" (S.takeWhile isWide "éa"),
+    expectEqual "a" (S.dropWhile isWide "éa"),
+    expectEqual ("é", "a") (S.span isWide "éa"),
+    expectEqual "€" (S.takeWhile isWide "€a"),
+    expectEqual "a" (S.dropWhile isWide "€a"),
+    expectEqual ("€", "a") (S.span isWide "€a"),
+    expectEqual "😀" (S.takeWhile isWide "😀a"),
+    expectEqual "a" (S.dropWhile isWide "😀a"),
+    expectEqual ("😀", "a") (S.span isWide "😀a"),
+    expectEqual "é€😀" (S.takeWhile isWide "é€😀x"),
+    expectEqual "x" (S.dropWhile isWide "é€😀x"),
+  ]
+
+test "a suffix run starts exactly at a two-, three- or four-byte character" = expectAll
+  [
+    expectEqual "é" (S.takeWhileEnd isWide "aé"),
+    expectEqual "a" (S.dropWhileEnd isWide "aé"),
+    expectEqual "€" (S.takeWhileEnd isWide "a€"),
+    expectEqual "a" (S.dropWhileEnd isWide "a€"),
+    expectEqual "😀" (S.takeWhileEnd isWide "a😀"),
+    expectEqual "a" (S.dropWhileEnd isWide "a😀"),
+    expectEqual "é€😀" (S.takeWhileEnd isWide "xé€😀"),
+    expectEqual "x" (S.dropWhileEnd isWide "xé€😀"),
+  ]
+
+test "a run of ASCII around wide characters is cut at the wide ones" = expectAll
+  [
+    expectEqual "a" (S.takeWhile isNarrow "aé€😀b"),
+    expectEqual "é€😀b" (S.dropWhile isNarrow "aé€😀b"),
+    expectEqual ("a", "é€😀b") (S.span isNarrow "aé€😀b"),
+    expectEqual "b" (S.takeWhileEnd isNarrow "aé€😀b"),
+    expectEqual "aé€😀" (S.dropWhileEnd isNarrow "aé€😀b"),
+    expectEqual "" (S.takeWhile isWide "aé€😀b"),
+    expectEqual "aé€😀b" (S.dropWhile isWide "aé€😀b"),
+  ]
+
+test "all, any and find see wide characters" = expectAll [
+  expectTrue (S.all isWide "é€😀"),
+  expectFalse (S.all isWide "é€😀x"),
+  expectTrue (S.any isWide "ab😀"),
+  expectFalse (S.any isWide "abc"),
+  expectEqual (Some 'é') (S.find isWide "abé"),
+  expectEqual (Some '€') (S.find isWide "ab€c"),
+  expectEqual (Some '😀') (S.find isWide "ab😀"),
+]
+
+test "findIndex counts characters, not bytes" = expectAll [
+  expectEqual (Some 3) (S.findIndex S.isDigit "é€😀7"),
+  expectEqual (Some 2) (S.findIndex (== '😀') "é€😀7"),
+  expectEqual (Some 4) (S.findIndex (== '7') "aé€😀7"),
+  expectEqual (Some 1) (S.findIndex isWide "a😀"),
+  expectEqual None (S.findIndex S.isDigit "é€😀"),
+]
+
+test "countWhere counts wide characters once each" = expectAll [
+  expectEqual 3 (S.countWhere isWide "aé€😀b"),
+  expectEqual 4 (S.countWhere isWide "😀😀é€"),
+  expectEqual 3 (S.countWhere S.isDigit "é1€2😀3"),
+]
+
+test "chars of a string with two-, three- and four-byte characters" =
+  expectEqual ['a', 'é', '€', '😀'] (S.chars "aé€😀")
+
+-- Characters drawn from ASCII letters, digits, a space and the three
+-- multibyte widths.
+samplePool : Array Char
+samplePool = arrayFromList ['a', 'b', '1', '2', ' ', 'é', '€', '😀']
+
+sample : List Int -> String
+sample ks =
+  fromChars
+    (map (k => arrayGetUnsafe (abs k % arrayLength samplePool) samplePool) ks)
+
+predPool : List (Char -> Bool)
+predPool = [S.isDigit, isWide, isNarrow, (== 'a'), (/= 'a'), (== '€'), (/= '😀')]
+
+-- Whether `f` holds for every predicate in `predPool`.
+forEachPred : ((Char -> Bool) -> Bool) -> Bool
+forEachPred f = all f predPool
+
+prop "a prefix and what follows it are the string" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.takeWhile p s ++ S.dropWhile p s == s)
+
+prop "span is takeWhile and dropWhile together" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.span p s == (S.takeWhile p s, S.dropWhile p s))
+
+prop "what precedes a suffix and the suffix are the string" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.dropWhileEnd p s ++ S.takeWhileEnd p s == s)
+
+prop "takeWhile agrees with the list function on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.takeWhile p s == fromChars (L.takeWhile p (S.chars s)))
+
+prop "dropWhile agrees with the list function on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.dropWhile p s == fromChars (L.dropWhile p (S.chars s)))
+
+prop "span agrees with the list function on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p =>
+    let (a, b) = L.span p (S.chars s)
+    S.span p s == (fromChars a, fromChars b))
+
+prop "takeWhileEnd agrees with the list function on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p =>
+    S.takeWhileEnd p s == fromChars (L.takeWhileEnd p (S.chars s)))
+
+prop "dropWhileEnd agrees with the list function on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p =>
+    S.dropWhileEnd p s == fromChars (L.dropWhileEnd p (S.chars s)))
+
+prop "all, any and find agree with the list functions on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p =>
+    S.all p s == all p (S.chars s)
+      && S.any p s == any p (S.chars s)
+      && S.find p s == find p (S.chars s))
+
+prop "findIndex agrees with the list function on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.findIndex p s == L.findIndex p (S.chars s))
+
+prop "countWhere agrees with count on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.countWhere p s == count p (S.chars s))
+
+prop "chars is the character array as a list" (ks : List Int) =
+  let s = sample ks
+  S.chars s == toList (toChars s)
+
 -- # Radix conversion
 
 test "fromIntRadix writes the digits of a value in the radix" = expectAll [
@@ -1778,3 +1998,160 @@ test "string toSeq over a string of 100000 code points" =
 
 prop "string toSeq yields the code points that toChars does" (s : String) =
   toList (toSeq s) == toList (toChars s)
+
+-- # indexOfFrom and indicesOf
+
+test "indexOfFrom walks the occurrences of a needle one by one" =
+  expectEqual
+    [Some 2, Some 2, Some 3, None]
+    (map (k => indexOfFrom k "l" "hello") [0, 2, 3, 4])
+
+test "indexOfFrom reports a position in the whole string, not from the offset" =
+  expectEqual (Some 6) (indexOfFrom 5 "ab" "ab xx ab")
+
+test "indexOfFrom treats a negative offset as 0" =
+  expectEqual (Some 0) (indexOfFrom (0 - 5) "h" "hello")
+
+test "indexOfFrom past the end finds nothing" =
+  expectEqual
+    [None, None, None]
+    [
+      indexOfFrom 5 "o" "hello",
+      indexOfFrom 6 "o" "hello",
+      indexOfFrom 99 "" "hello",
+    ]
+
+test "indexOfFrom of an empty needle is the offset, clamped below, none past the end" =
+  expectEqual
+    [Some 0, Some 0, Some 2, Some 5, None]
+    [
+      indexOfFrom (0 - 3) "" "hello",
+      indexOfFrom 0 "" "hello",
+      indexOfFrom 2 "" "hello",
+      indexOfFrom 5 "" "hello",
+      indexOfFrom 6 "" "hello",
+    ]
+
+test "indexOfFrom of an empty needle in an empty string" =
+  expectEqual [Some 0, None] [indexOfFrom 0 "" "", indexOfFrom 1 "" ""]
+
+test "indexOfFrom of a needle longer than the rest of the string is None" =
+  expectEqual None (indexOfFrom 3 "lo!" "hello")
+
+test "indexOfFrom agrees with indexOf from offset 0" =
+  expectEqual
+    (map (n => indexOf n "abcabc") ["a", "ca", "c!", ""])
+    (map (n => indexOfFrom 0 n "abcabc") ["a", "ca", "c!", ""])
+
+test "indexOfFrom counts codepoints past two-, three- and four-byte characters" =
+  expectEqual
+    [Some 1, Some 2, Some 3, Some 4, None, None]
+    [
+      indexOfFrom 0 "é" "aé€😀b",
+      indexOfFrom 2 "€" "aé€😀b",
+      indexOfFrom 3 "😀" "aé€😀b",
+      indexOfFrom 1 "b" "aé€😀b",
+      indexOfFrom 2 "é" "aé€😀b",
+      indexOfFrom 1 "a" "aé€😀b",
+    ]
+
+test "indexOfFrom skips earlier multibyte occurrences" =
+  expectEqual
+    [Some 1, Some 3, Some 5, Some 4]
+    [
+      indexOfFrom 1 "é" "ééé€€😀😀",
+      indexOfFrom 3 "€" "ééé€€😀😀",
+      indexOfFrom 5 "😀" "ééé€€😀😀",
+      indexOfFrom 2 "€😀" "ééé€€😀😀",
+    ]
+
+test "indexOfFrom finds a needle that straddles the end of the first window" =
+  expectEqual
+    [Some 65, Some 65]
+    [
+      indexOfFrom 0 "abc" (repeat 65 "." ++ "abc"),
+      indexOfFrom 0 "abc" (repeat 65 "é" ++ "abc"),
+    ]
+
+test "indexOfFrom finds a hit far past the first window" =
+  expectEqual (Some 5000) (indexOfFrom 3 "xy" (repeat 5000 "." ++ "xy" ++ ".."))
+
+test "indexOfFrom finds a multibyte hit far past the first window" =
+  expectEqual (Some 3001) (indexOfFrom 7 "日本" (repeat 3000 "é" ++ "a日本é"))
+
+test "indexOfFrom misses an absent needle in a long string" =
+  expectEqual
+    [None, None]
+    [
+      indexOfFrom 10 "xy" (repeat 5000 "x"),
+      indexOfFrom 10 "xy" (repeat 5000 "é"),
+    ]
+
+test "indicesOf finds each occurrence" =
+  expectEqual [0, 3, 5] (indicesOf "ab" "abxabab")
+
+test "indicesOf does not report overlapping matches" =
+  expectEqual
+    [[0, 2], [0, 2], [0]]
+    (map (h => indicesOf "aa" h) ["aaaa", "aaaaa", "aaa"])
+
+test "indicesOf of an empty needle is empty" =
+  expectEqual [[], []] [indicesOf "" "hello", indicesOf "" ""]
+
+test "indicesOf of an absent or too long needle is empty" =
+  expectEqual
+    [[], [], []]
+    [indicesOf "z" "hello", indicesOf "hello!" "hello", indicesOf "a" ""]
+
+test "indicesOf counts codepoints past multibyte characters" =
+  expectEqual
+    [[0, 2, 3], [0, 3, 5], [1, 3], [4, 5]]
+    [
+      indicesOf "é" "éaéé",
+      indicesOf "日本" "日本語日本日本",
+      indicesOf "😀" "a😀b😀",
+      indicesOf "b" "aé€😀bb",
+    ]
+
+test "indicesOf finds every match of a dense long string" =
+  expectEqual
+    (map (* 100) [0..=199])
+    (indicesOf "x" (repeat 200 ("x" ++ repeat 99 "é")))
+
+test "indicesOf finds a match that straddles a window end" =
+  expectEqual
+    [[65, 200], [65, 200]]
+    (map
+      (c => indicesOf "abc" (join "abc" [repeat 65 c, repeat 132 c, ""]))
+      [".", "é"])
+
+-- A string of the characters `pieceAt` names: ASCII and two-, three- and
+-- four-byte characters.
+searchSample : List Int -> String
+searchSample ks = join "" (map (k => pieceAt (abs k % 5)) ks)
+
+pieceAt : Int -> String
+pieceAt 0 = "a"
+pieceAt 1 = "b"
+pieceAt 2 = "é"
+pieceAt 3 = "日"
+pieceAt _ = "😀"
+
+searchNeedles : List String
+searchNeedles = ["a", "aa", "ab", "ba", "é", "éé", "日a", "😀", "b😀a", "abab"]
+
+prop "indicesOf has as many positions as countOccurrences counts" (ks : List Int) =
+  let h = searchSample ks
+  all (n => length (indicesOf n h) == countOccurrences n h) searchNeedles
+
+prop "every position indicesOf returns holds the needle, and they do not overlap" (ks : List Int) =
+  let h = searchSample ks
+  all (n => matchesAt n h (indicesOf n h)) searchNeedles
+
+-- Whether `h` holds `n` at each of the positions, and no two of them are
+-- closer together than the length of `n`.
+matchesAt : String -> String -> List Int -> Bool
+matchesAt n h ps =
+  let m = stringLength n
+  all (p => stringSlice p (p + m) h == n) ps
+    && all (p => all (q => q <= p || q >= p + m) ps) ps

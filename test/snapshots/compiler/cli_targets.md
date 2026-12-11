@@ -1,5 +1,5 @@
 # META
-source_lines=84
+source_lines=92
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/support/cli_targets.mdk — the shared CLI TARGET walk.
@@ -52,32 +52,40 @@ lintPathJoin dir name =
 -- Recursively collect every `.mdk` file under `dir`, sorted (deterministic).
 -- Walks SUBDIRECTORIES; skips dot-entries (dotfiles AND dot-directories like
 -- `.git`/`.claude`).  A failed top-level `listDir` reports once and yields [].
+-- A link to a directory is followed, except back into a directory the walk
+-- is already inside: the host gives up on such a loop only some forty levels
+-- down, and every level would collect the whole tree again.
 export
 collectMdkFiles : String -> <IO> List String
 collectMdkFiles dir = match listDir dir
   Err msg =>
     ePutStrLn (pathFailure "medaka lint: cannot list directory" dir msg)
     []
-  Ok _ => sortUniqS (collectMdkFilesRec dir)
+  Ok _ => sortUniqS (collectMdkFilesRec [] dir)
 
-collectMdkFilesRec : String -> <IO> List String
-collectMdkFilesRec dir = match listDir dir
+-- [inside] holds the resolved paths of the directories from the root of the
+-- walk down to [dir]'s parent.
+collectMdkFilesRec : List String -> String -> <IO> List String
+collectMdkFilesRec inside dir = match listDir dir
   Err _ => []
-  Ok entries => collectMdkEntries dir (filterNonDot entries)
-
-collectMdkEntries : String -> List String -> <IO> List String
-collectMdkEntries _ [] = []
-collectMdkEntries dir (name :: rest) =
-  collectMdkEntry dir name ++ collectMdkEntries dir rest
+  Ok entries =>
+    let names = filterNonDot entries
+    match canonicalizePath dir
+      Ok real =>
+        if elem real inside then
+          []
+        else
+          flatMap (collectMdkEntry (real :: inside) dir) names
+      Err _ => flatMap (collectMdkEntry inside dir) names
 
 -- One entry: a listable path is a subdirectory (recurse); otherwise a file,
 -- kept iff it ends in `.mdk`.  Mirrors the dir/file discriminator used elsewhere
 -- (listDir Ok = dir, Err = file).
-collectMdkEntry : String -> String -> <IO> List String
-collectMdkEntry dir name =
+collectMdkEntry : List String -> String -> String -> <IO> List String
+collectMdkEntry inside dir name =
   let full = lintPathJoin dir name
   match listDir full
-    Ok _ => collectMdkFilesRec full
+    Ok _ => collectMdkFilesRec inside full
     Err _ => if endsWith ".mdk" name then [full] else []
 
 -- Drop dot-entries (dotfiles and dot-directories) from a listDir result.
@@ -97,14 +105,11 @@ filterNonDot (n :: rest)
 (DTypeSig false "lintPathJoin" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "lintPathJoin" ((PVar "dir") (PVar "name")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "dir")) (EBinOp "++" (EVar "dir") (EVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DTypeSig true "collectMdkFiles" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "collectMdkFiles" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "pathFailure") (ELit (LString "medaka lint: cannot list directory"))) (EVar "dir")) (EVar "msg")))) (DoExpr (EListLit)))) (arm (PCon "Ok" PWild) () (EApp (EVar "sortUniqS") (EApp (EVar "collectMdkFilesRec") (EVar "dir"))))))
-(DTypeSig false "collectMdkFilesRec" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "collectMdkFilesRec" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "entries")) () (EApp (EApp (EVar "collectMdkEntries") (EVar "dir")) (EApp (EVar "filterNonDot") (EVar "entries"))))))
-(DTypeSig false "collectMdkEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "collectMdkEntries" (PWild (PList)) (EListLit))
-(DFunDef false "collectMdkEntries" ((PVar "dir") (PCons (PVar "name") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "collectMdkEntry") (EVar "dir")) (EVar "name")) (EApp (EApp (EVar "collectMdkEntries") (EVar "dir")) (EVar "rest"))))
-(DTypeSig false "collectMdkEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "collectMdkEntry" ((PVar "dir") (PVar "name")) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "lintPathJoin") (EVar "dir")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Ok" PWild) () (EApp (EVar "collectMdkFilesRec") (EVar "full"))) (arm (PCon "Err" PWild) () (EIf (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "name")) (EListLit (EVar "full")) (EListLit)))))))
+(DFunDef false "collectMdkFiles" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "pathFailure") (ELit (LString "medaka lint: cannot list directory"))) (EVar "dir")) (EVar "msg")))) (DoExpr (EListLit)))) (arm (PCon "Ok" PWild) () (EApp (EVar "sortUniqS") (EApp (EApp (EVar "collectMdkFilesRec") (EListLit)) (EVar "dir"))))))
+(DTypeSig false "collectMdkFilesRec" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "collectMdkFilesRec" ((PVar "inside") (PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "entries")) () (EBlock (DoLet false false (PVar "names") (EApp (EVar "filterNonDot") (EVar "entries"))) (DoExpr (EMatch (EApp (EVar "canonicalizePath") (EVar "dir")) (arm (PCon "Ok" (PVar "real")) () (EIf (EApp (EApp (EVar "elem") (EVar "real")) (EVar "inside")) (EListLit) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "collectMdkEntry") (EBinOp "::" (EVar "real") (EVar "inside"))) (EVar "dir"))) (EVar "names")))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "collectMdkEntry") (EVar "inside")) (EVar "dir"))) (EVar "names")))))))))
+(DTypeSig false "collectMdkEntry" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "collectMdkEntry" ((PVar "inside") (PVar "dir") (PVar "name")) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "lintPathJoin") (EVar "dir")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "collectMdkFilesRec") (EVar "inside")) (EVar "full"))) (arm (PCon "Err" PWild) () (EIf (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "name")) (EListLit (EVar "full")) (EListLit)))))))
 (DTypeSig false "filterNonDot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "filterNonDot" ((PList)) (EListLit))
 (DFunDef false "filterNonDot" ((PCons (PVar "n") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "n")) (EApp (EVar "filterNonDot") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "n") (EApp (EVar "filterNonDot") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -119,14 +124,11 @@ filterNonDot (n :: rest)
 (DTypeSig false "lintPathJoin" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "lintPathJoin" ((PVar "dir") (PVar "name")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "dir")) (EBinOp "++" (EVar "dir") (EVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DTypeSig true "collectMdkFiles" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "collectMdkFiles" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "pathFailure") (ELit (LString "medaka lint: cannot list directory"))) (EVar "dir")) (EVar "msg")))) (DoExpr (EListLit)))) (arm (PCon "Ok" PWild) () (EApp (EVar "sortUniqS") (EApp (EVar "collectMdkFilesRec") (EVar "dir"))))))
-(DTypeSig false "collectMdkFilesRec" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "collectMdkFilesRec" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "entries")) () (EApp (EApp (EVar "collectMdkEntries") (EVar "dir")) (EApp (EVar "filterNonDot") (EVar "entries"))))))
-(DTypeSig false "collectMdkEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "collectMdkEntries" (PWild (PList)) (EListLit))
-(DFunDef false "collectMdkEntries" ((PVar "dir") (PCons (PVar "name") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "collectMdkEntry") (EVar "dir")) (EVar "name")) (EApp (EApp (EVar "collectMdkEntries") (EVar "dir")) (EVar "rest"))))
-(DTypeSig false "collectMdkEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "collectMdkEntry" ((PVar "dir") (PVar "name")) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "lintPathJoin") (EVar "dir")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Ok" PWild) () (EApp (EVar "collectMdkFilesRec") (EVar "full"))) (arm (PCon "Err" PWild) () (EIf (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "name")) (EListLit (EVar "full")) (EListLit)))))))
+(DFunDef false "collectMdkFiles" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "pathFailure") (ELit (LString "medaka lint: cannot list directory"))) (EVar "dir")) (EVar "msg")))) (DoExpr (EListLit)))) (arm (PCon "Ok" PWild) () (EApp (EVar "sortUniqS") (EApp (EApp (EVar "collectMdkFilesRec") (EListLit)) (EVar "dir"))))))
+(DTypeSig false "collectMdkFilesRec" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "collectMdkFilesRec" ((PVar "inside") (PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "entries")) () (EBlock (DoLet false false (PVar "names") (EApp (EVar "filterNonDot") (EVar "entries"))) (DoExpr (EMatch (EApp (EVar "canonicalizePath") (EVar "dir")) (arm (PCon "Ok" (PVar "real")) () (EIf (EApp (EApp (EDictApp "elem") (EVar "real")) (EVar "inside")) (EListLit) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "collectMdkEntry") (EBinOp "::" (EVar "real") (EVar "inside"))) (EVar "dir"))) (EVar "names")))) (arm (PCon "Err" PWild) () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "collectMdkEntry") (EVar "inside")) (EVar "dir"))) (EVar "names")))))))))
+(DTypeSig false "collectMdkEntry" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "collectMdkEntry" ((PVar "inside") (PVar "dir") (PVar "name")) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "lintPathJoin") (EVar "dir")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "collectMdkFilesRec") (EVar "inside")) (EVar "full"))) (arm (PCon "Err" PWild) () (EIf (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "name")) (EListLit (EVar "full")) (EListLit)))))))
 (DTypeSig false "filterNonDot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "filterNonDot" ((PList)) (EListLit))
 (DFunDef false "filterNonDot" ((PCons (PVar "n") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "n")) (EApp (EVar "filterNonDot") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "n") (EApp (EVar "filterNonDot") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))

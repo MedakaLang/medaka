@@ -203,6 +203,24 @@ test "parseLines returns a bad line as an Err and goes on" =
     [Err "line 1: unexpected character 'x'", Ok (JInt 2)]
     (parseLines "x\n2\n")
 
+test "parse names a character with no glyph by its code point" =
+  expectEqual
+    [
+      Err
+        "the text starts with a byte order mark (U+FEFF), which JSON does not allow",
+      Err "unexpected character U+FEFF",
+      Err "unexpected character U+0001",
+      Err "unexpected character U+007F",
+      Err "unexpected character 'x'",
+    ]
+    [
+      parse "﻿{}",
+      parse "[﻿]",
+      parse "\u{01}",
+      parse "[1, ]",
+      parse "x",
+    ]
+
 test "parseLines of nothing is empty" = expectAll [
   expectEqual [] (parseLines ""),
   expectEqual [] (parseLines "\n \n\n"),
@@ -460,6 +478,26 @@ test "parse reads 30000 escapes in one string" = expectAll [
   expectEqual
     (Ok (JString (repeat 30000 "A")))
     (parse (quoted (repeat 30000 "\\u0041"))),
+]
+
+test "parse joins the runs and escapes of a string in order" = expectAll [
+  expectEqual (Ok (JString "")) (parse "\"\""),
+  expectEqual (Ok (JString "\n")) (parse "\"\\n\""),
+  expectEqual (Ok (JString "\n\tx")) (parse "\"\\n\\tx\""),
+  expectEqual (Ok (JString "ab\"cd\\")) (parse "\"ab\\\"cd\\\\\""),
+  expectEqual (Ok (JString "日\n本é")) (parse "\"日\\n本é\""),
+]
+
+test "parse reads 600 runs and escapes in turn" =
+  expectEqual
+    (Ok (JString (repeat 600 "ab\n")))
+    (parse (quoted (repeat 600 "ab\\n")))
+
+test "parse names what cuts a string short after an escape" = expectAll [
+  expectErrContains "unterminated string" (parse "\"a\\nb"),
+  expectErrContains "unterminated escape" (parse "\"a\\"),
+  expectErrContains "control character" (parse "\"a\\nb\tc\""),
+  expectErrContains "invalid escape" (parse "\"ab\\qc\""),
 ]
 
 test "parse skips 600000 spaces before a value" =

@@ -1,11 +1,11 @@
-# backend/ — Core IR to LLVM text and WAT, plus the checks that gate emission
+# backend/ — Core IR to LLVM, WAT and bytecode
 
 **Status:** CURRENT — re-derived from source at the P5.15 documentation cut. When it drifts, re-derive; do not patch.
 
 ## What this directory is
 The last stage (`ARCHITECTURE.md` section 1), layer `backend` in A1: above `ir/`. It consumes
-Core IR and the per-emission Plan and produces LLVM text (handed to `clang`) or a WAT module
-for WasmGC. Name mangling (`private_mangle`) moved to `types/` (P0-D6), so backend consumes
+Core IR and the per-emission Plan and produces LLVM IR for `clang`, WAT for
+WasmGC, or a bytecode object for the VM. Name mangling (`private_mangle`) moved to `types/` (P0-D6), so backend consumes
 Core IR and the Plan rather than reaching for a mangling module of its own.
 
 ## Parts
@@ -33,7 +33,7 @@ Core IR and the Plan rather than reaching for a mangling module of its own.
 | `wasm_preamble.mdk` | The fixed lines heading every WAT module, as helper blocks; the registry is seeded from the `HelperManifest` rows in `wasm_demand.mdk` (`helperManifest`), which state per block the functions it defines, external calls and counted named type/global Uses, so a helper call is judged without reading helper text | `declarePlannedHelpers`, `checkPlannedHelperUses`, `plannedHelperBlock` |
 | `dispatch_reach.mdk` | Dispatch-rooted Core reachability; open programs retain method candidates, closed programs retain complete instances constructed by reachable dictionary routes | `reachProgram`, `reachClosedProgram` |
 | `wasm_reach.mdk` | Wasm modules adapter to the shared method reachability pass | `wasmReachFilter` |
-| `bc_emit.mdk` | Checked Core to bytecode, either one source module or a closed program containing all supplied definitions | `emitObject`, `emitProgramObject` |
+| `bc_emit.mdk` | Checked Core to bytecode for a module, a closed program or a program linked against package exports | `emitObject`, `emitProgramObject`, `emitProgramObjectLinked` |
 | `wasm_file_grants.mdk` | Wasm file-capability prerequisites on the elaborated AST, shared with the in-browser compiler | `moduleGrantDiags` |
 
 ## Laws that bind it

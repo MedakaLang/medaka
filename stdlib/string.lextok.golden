@@ -1201,6 +1201,319 @@ IDENT "haystack"
 NEWLINE
 EXPORT
 NEWLINE
+IDENT "indexOfFrom"
+COLON
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Option"
+UPPER "Int"
+NEWLINE
+IDENT "indexOfFrom"
+IDENT "from"
+IDENT "needle"
+IDENT "haystack"
+EQUAL
+INDENT
+LET
+IDENT "n"
+EQUAL
+IDENT "stringLength"
+IDENT "haystack"
+NEWLINE
+IF
+IDENT "from"
+GT
+IDENT "n"
+THEN
+INDENT
+UPPER "None"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "lo"
+EQUAL
+IF
+IDENT "from"
+LT
+INT 0
+THEN
+INT 0
+ELSE
+IDENT "from"
+NEWLINE
+IF
+IDENT "needle"
+EQ_EQ
+STRING ""
+THEN
+UPPER "Some"
+IDENT "lo"
+ELSE
+IDENT "findFrom"
+IDENT "needle"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "indicesOf"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "Int"
+NEWLINE
+IDENT "indicesOf"
+IDENT "needle"
+IDENT "haystack"
+EQUAL
+INDENT
+IF
+IDENT "needle"
+EQ_EQ
+STRING ""
+THEN
+INDENT
+LBRACKET
+RBRACKET
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "indicesFrom"
+IDENT "needle"
+LPAREN
+IDENT "stringLength"
+IDENT "needle"
+RPAREN
+LPAREN
+IDENT "stringLength"
+IDENT "haystack"
+RPAREN
+INT 0
+IDENT "haystack"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "findWindow"
+COLON
+UPPER "Int"
+NEWLINE
+IDENT "findWindow"
+EQUAL
+INT 64
+NEWLINE
+IDENT "indicesFrom"
+COLON
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "Int"
+NEWLINE
+IDENT "indicesFrom"
+IDENT "needle"
+IDENT "m"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+EQUAL
+MATCH
+IDENT "findFrom"
+IDENT "needle"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+INDENT
+UPPER "None"
+FAT_ARROW
+LBRACKET
+RBRACKET
+NEWLINE
+UPPER "Some"
+IDENT "i"
+FAT_ARROW
+IDENT "i"
+CONS
+IDENT "indicesFrom"
+IDENT "needle"
+IDENT "m"
+IDENT "n"
+LPAREN
+IDENT "i"
+PLUS
+IDENT "m"
+RPAREN
+IDENT "haystack"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "findFrom"
+COLON
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Option"
+UPPER "Int"
+NEWLINE
+IDENT "findFrom"
+IDENT "needle"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+EQUAL
+INDENT
+IF
+IDENT "stringByteLength"
+IDENT "haystack"
+EQ_EQ
+IDENT "n"
+THEN
+INDENT
+LET
+IDENT "i"
+EQUAL
+IDENT "stringFindBytesFrom"
+IDENT "needle"
+IDENT "haystack"
+IDENT "lo"
+NEWLINE
+IF
+IDENT "i"
+LT
+INT 0
+THEN
+UPPER "None"
+ELSE
+UPPER "Some"
+IDENT "i"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "findWindowed"
+IDENT "needle"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+LPAREN
+IDENT "stringLength"
+IDENT "needle"
+PLUS
+IDENT "findWindow"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "findWindowed"
+COLON
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Option"
+UPPER "Int"
+NEWLINE
+IDENT "findWindowed"
+IDENT "needle"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+IDENT "w"
+EQUAL
+INDENT
+LET
+IDENT "hi"
+EQUAL
+IDENT "min"
+LPAREN
+IDENT "lo"
+PLUS
+IDENT "w"
+RPAREN
+IDENT "n"
+NEWLINE
+MATCH
+IDENT "stringIndexOf"
+IDENT "needle"
+LPAREN
+IDENT "stringSlice"
+IDENT "lo"
+IDENT "hi"
+IDENT "haystack"
+RPAREN
+INDENT
+UPPER "Some"
+IDENT "i"
+FAT_ARROW
+UPPER "Some"
+LPAREN
+IDENT "lo"
+PLUS
+IDENT "i"
+RPAREN
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IF
+IDENT "hi"
+GEQ
+IDENT "n"
+THEN
+UPPER "None"
+ELSE
+IDENT "findWindowed"
+IDENT "needle"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+LPAREN
+IDENT "w"
+STAR
+INT 2
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
 IDENT "prepend"
 COLON
 UPPER "String"
@@ -2257,21 +2570,18 @@ IDENT "i"
 FAT_ARROW
 INDENT
 LET
-IDENT "afterStart"
+IDENT "bodyStart"
 EQUAL
-IDENT "drop"
-LPAREN
 IDENT "i"
 PLUS
 IDENT "stringLength"
 IDENT "start"
-RPAREN
-IDENT "s"
 NEWLINE
 MATCH
-IDENT "indexOf"
+IDENT "indexOfFrom"
+IDENT "bodyStart"
 IDENT "end"
-IDENT "afterStart"
+IDENT "s"
 INDENT
 UPPER "None"
 FAT_ARROW
@@ -2289,9 +2599,10 @@ IDENT "take"
 IDENT "i"
 IDENT "s"
 COMMA
-IDENT "take"
+IDENT "sliceClamped"
+IDENT "bodyStart"
 IDENT "j"
-IDENT "afterStart"
+IDENT "s"
 COMMA
 IDENT "drop"
 LPAREN
@@ -2300,7 +2611,7 @@ PLUS
 IDENT "stringLength"
 IDENT "end"
 RPAREN
-IDENT "afterStart"
+IDENT "s"
 COMMA
 RPAREN
 NEWLINE
@@ -2354,52 +2665,21 @@ IDENT "old"
 IDENT "new"
 IDENT "s"
 EQUAL
-MATCH
-IDENT "indexOf"
-IDENT "old"
-IDENT "s"
 INDENT
-UPPER "None"
-FAT_ARROW
-IDENT "s"
-NEWLINE
-UPPER "Some"
-UNDERSCORE
-FAT_ARROW
-INDENT
-LET
-IDENT "a"
-EQUAL
-IDENT "toChars"
-IDENT "s"
-NEWLINE
-LET
-IDENT "n"
-EQUAL
-IDENT "arrayLength"
-IDENT "a"
-NEWLINE
-LET
-IDENT "oA"
-EQUAL
-IDENT "toChars"
-IDENT "old"
-NEWLINE
-LET
-IDENT "ol"
-EQUAL
-IDENT "arrayLength"
-IDENT "oA"
-NEWLINE
 IDENT "stringConcat"
 LPAREN
 IDENT "replaceAllGoFrom"
-IDENT "a"
-IDENT "n"
-IDENT "oA"
-IDENT "ol"
+IDENT "s"
+LPAREN
+IDENT "stringByteLength"
+IDENT "s"
+RPAREN
+IDENT "old"
+LPAREN
+IDENT "stringByteLength"
+IDENT "old"
+RPAREN
 IDENT "new"
-INT 0
 INT 0
 LBRACKET
 RBRACKET
@@ -2407,28 +2687,21 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-DEDENT
-NEWLINE
 IDENT "replaceAllGoFrom"
 COLON
-UPPER "Array"
-UPPER "Char"
+UPPER "String"
 ARROW
 INDENT
 UPPER "Int"
 ARROW
 NEWLINE
-UPPER "Array"
-UPPER "Char"
+UPPER "String"
 ARROW
 NEWLINE
 UPPER "Int"
 ARROW
 NEWLINE
 UPPER "String"
-ARROW
-NEWLINE
-UPPER "Int"
 ARROW
 NEWLINE
 UPPER "Int"
@@ -2444,56 +2717,68 @@ NEWLINE
 DEDENT
 NEWLINE
 IDENT "replaceAllGoFrom"
-IDENT "a"
+IDENT "s"
 IDENT "n"
-IDENT "oA"
+IDENT "old"
 IDENT "ol"
 IDENT "new"
 IDENT "start0"
-IDENT "from0"
 IDENT "acc0"
 EQUAL
 IDENT "go"
 IDENT "start0"
-IDENT "from0"
 IDENT "acc0"
 INDENT
 WHERE
 INDENT
 IDENT "go"
 IDENT "start"
-IDENT "from"
 IDENT "acc"
 EQUAL
-MATCH
-IDENT "sepFrom"
-IDENT "a"
-IDENT "n"
-IDENT "oA"
-IDENT "ol"
-IDENT "from"
 INDENT
-UPPER "None"
-FAT_ARROW
+LET
+IDENT "i"
+EQUAL
+IDENT "stringFindBytesFrom"
+IDENT "old"
+IDENT "s"
+IDENT "start"
+NEWLINE
+IF
+IDENT "i"
+LT
+INT 0
+THEN
+INDENT
+IF
+IDENT "start"
+EQ_EQ
+INT 0
+THEN
+INDENT
+LBRACKET
+IDENT "s"
+RBRACKET
+NEWLINE
+DEDENT
+ELSE
+INDENT
 IDENT "reverseStrings"
 LPAREN
-IDENT "subChars"
-IDENT "a"
+IDENT "stringSliceBytes"
 IDENT "start"
 IDENT "n"
+IDENT "s"
 CONS
 IDENT "acc"
 RPAREN
 NEWLINE
-UPPER "Some"
-IDENT "i"
-FAT_ARROW
+DEDENT
+NEWLINE
+DEDENT
+ELSE
+INDENT
 IDENT "go"
-LPAREN
-IDENT "i"
-PLUS
-IDENT "ol"
-RPAREN
 LPAREN
 IDENT "i"
 PLUS
@@ -2502,13 +2787,15 @@ RPAREN
 LPAREN
 IDENT "new"
 CONS
-IDENT "subChars"
-IDENT "a"
+IDENT "stringSliceBytes"
 IDENT "start"
 IDENT "i"
+IDENT "s"
 CONS
 IDENT "acc"
 RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -2685,59 +2972,19 @@ RBRACKET
 NEWLINE
 DEDENT
 ELSE
-MATCH
-IDENT "indexOf"
-IDENT "sep"
-IDENT "s"
 INDENT
-UPPER "None"
-FAT_ARROW
-LBRACKET
-IDENT "s"
-RBRACKET
-NEWLINE
-UPPER "Some"
-IDENT "first"
-FAT_ARROW
-INDENT
-LET
-IDENT "a"
-EQUAL
-IDENT "toChars"
-IDENT "s"
-NEWLINE
-LET
-IDENT "sepA"
-EQUAL
-IDENT "toChars"
-IDENT "sep"
-NEWLINE
-LET
-IDENT "width"
-EQUAL
-IDENT "arrayLength"
-IDENT "sepA"
-NEWLINE
-IDENT "subChars"
-IDENT "a"
-INT 0
-IDENT "first"
-CONS
 IDENT "splitFrom"
-IDENT "a"
+IDENT "s"
 LPAREN
-IDENT "arrayLength"
-IDENT "a"
+IDENT "stringByteLength"
+IDENT "s"
 RPAREN
-IDENT "sepA"
-IDENT "width"
+IDENT "sep"
 LPAREN
-IDENT "first"
-PLUS
-IDENT "width"
+IDENT "stringByteLength"
+IDENT "sep"
 RPAREN
-NEWLINE
-DEDENT
+INT 0
 NEWLINE
 DEDENT
 NEWLINE
@@ -2745,13 +2992,11 @@ DEDENT
 NEWLINE
 IDENT "splitFrom"
 COLON
-UPPER "Array"
-UPPER "Char"
+UPPER "String"
 ARROW
 UPPER "Int"
 ARROW
-UPPER "Array"
-UPPER "Char"
+UPPER "String"
 ARROW
 UPPER "Int"
 ARROW
@@ -2761,41 +3006,53 @@ UPPER "List"
 UPPER "String"
 NEWLINE
 IDENT "splitFrom"
-IDENT "a"
+IDENT "s"
 IDENT "n"
-IDENT "sepA"
+IDENT "sep"
 IDENT "sepLen"
 IDENT "start"
 EQUAL
-MATCH
-IDENT "sepFrom"
-IDENT "a"
-IDENT "n"
-IDENT "sepA"
-IDENT "sepLen"
-IDENT "start"
 INDENT
-UPPER "None"
-FAT_ARROW
+LET
+IDENT "i"
+EQUAL
+IDENT "stringFindBytesFrom"
+IDENT "sep"
+IDENT "s"
+IDENT "start"
+NEWLINE
+IF
+IDENT "i"
+LT
+INT 0
+THEN
+INDENT
 LBRACKET
-IDENT "subChars"
-IDENT "a"
+IF
+IDENT "start"
+EQ_EQ
+INT 0
+THEN
+IDENT "s"
+ELSE
+IDENT "stringSliceBytes"
 IDENT "start"
 IDENT "n"
+IDENT "s"
 RBRACKET
 NEWLINE
-UPPER "Some"
-IDENT "i"
-FAT_ARROW
-IDENT "subChars"
-IDENT "a"
+DEDENT
+ELSE
+INDENT
+IDENT "stringSliceBytes"
 IDENT "start"
 IDENT "i"
+IDENT "s"
 CONS
 IDENT "splitFrom"
-IDENT "a"
+IDENT "s"
 IDENT "n"
-IDENT "sepA"
+IDENT "sep"
 IDENT "sepLen"
 LPAREN
 IDENT "i"
@@ -2804,128 +3061,6 @@ IDENT "sepLen"
 RPAREN
 NEWLINE
 DEDENT
-NEWLINE
-IDENT "sepFrom"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Option"
-UPPER "Int"
-NEWLINE
-IDENT "sepFrom"
-IDENT "a"
-IDENT "n"
-IDENT "sepA"
-IDENT "sepLen"
-IDENT "i"
-INDENT
-PIPE
-IDENT "i"
-PLUS
-IDENT "sepLen"
-GT
-IDENT "n"
-EQUAL
-UPPER "None"
-NEWLINE
-PIPE
-IDENT "sepAt"
-IDENT "a"
-IDENT "sepA"
-IDENT "sepLen"
-IDENT "i"
-INT 0
-EQUAL
-UPPER "Some"
-IDENT "i"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "sepFrom"
-IDENT "a"
-IDENT "n"
-IDENT "sepA"
-IDENT "sepLen"
-LPAREN
-IDENT "i"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "sepAt"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "sepAt"
-IDENT "a"
-IDENT "sepA"
-IDENT "sepLen"
-IDENT "i"
-IDENT "k"
-INDENT
-PIPE
-IDENT "k"
-GEQ
-IDENT "sepLen"
-EQUAL
-UPPER "True"
-NEWLINE
-PIPE
-IDENT "arrayGetUnsafe"
-LPAREN
-IDENT "i"
-PLUS
-IDENT "k"
-RPAREN
-IDENT "a"
-EQ_EQ
-IDENT "arrayGetUnsafe"
-IDENT "k"
-IDENT "sepA"
-EQUAL
-INDENT
-IDENT "sepAt"
-IDENT "a"
-IDENT "sepA"
-IDENT "sepLen"
-IDENT "i"
-LPAREN
-IDENT "k"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-UPPER "False"
 NEWLINE
 DEDENT
 NEWLINE
@@ -2946,26 +3081,43 @@ IDENT "lo"
 IDENT "hi"
 EQUAL
 INDENT
-IDENT "stringFromChars"
-LPAREN
-IDENT "arrayMakeWith"
+IF
+IDENT "hi"
+LEQ
+IDENT "lo"
+THEN
+INDENT
+STRING ""
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "out"
+EQUAL
+IDENT "arrayMake"
 LPAREN
 IDENT "hi"
 MINUS
 IDENT "lo"
 RPAREN
-LPAREN
-IDENT "i"
-FAT_ARROW
-IDENT "arrayGetUnsafe"
-LPAREN
-IDENT "lo"
-PLUS
-IDENT "i"
-RPAREN
+CHAR " "
+NEWLINE
+IDENT "arrayBlit"
 IDENT "a"
+IDENT "lo"
+IDENT "out"
+INT 0
+LPAREN
+IDENT "hi"
+MINUS
+IDENT "lo"
 RPAREN
-RPAREN
+NEWLINE
+IDENT "stringFromChars"
+IDENT "out"
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -3086,62 +3238,23 @@ IDENT "s"
 IDENT "n"
 IDENT "i0"
 EQUAL
-IDENT "go"
-IDENT "i0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "i"
-INDENT
-PIPE
-IDENT "i"
-GEQ
-IDENT "n"
-EQUAL
-IDENT "n"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
 INDENT
 LET
-IDENT "packed"
+IDENT "i"
 EQUAL
-IDENT "stringCodepointAtByte"
+IDENT "stringFindBytesFrom"
+STRING "\n"
 IDENT "s"
-IDENT "i"
-NEWLINE
-LET
-IDENT "c"
-EQUAL
-IDENT "packed"
-SLASH
-INT 8
+IDENT "i0"
 NEWLINE
 IF
-IDENT "c"
-EQ_EQ
-INT 10
+IDENT "i"
+LT
+INT 0
 THEN
-IDENT "i"
+IDENT "n"
 ELSE
-IDENT "go"
-LPAREN
 IDENT "i"
-PLUS
-IDENT "packed"
-MINUS
-IDENT "c"
-STAR
-INT 8
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -4190,6 +4303,739 @@ IDENT "c"
 RPAREN
 NEWLINE
 DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "takeWhile"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "takeWhile"
+IDENT "p"
+IDENT "s"
+EQUAL
+IDENT "stringSliceBytes"
+INT 0
+LPAREN
+IDENT "prefixEnd"
+IDENT "p"
+IDENT "s"
+RPAREN
+IDENT "s"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "dropWhile"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "dropWhile"
+IDENT "p"
+IDENT "s"
+EQUAL
+IDENT "stringSliceBytes"
+LPAREN
+IDENT "prefixEnd"
+IDENT "p"
+IDENT "s"
+RPAREN
+LPAREN
+IDENT "stringByteLength"
+IDENT "s"
+RPAREN
+IDENT "s"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "span"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "String"
+ARROW
+LPAREN
+UPPER "String"
+COMMA
+UPPER "String"
+RPAREN
+NEWLINE
+IDENT "span"
+IDENT "p"
+IDENT "s"
+EQUAL
+INDENT
+LET
+IDENT "at"
+EQUAL
+IDENT "prefixEnd"
+IDENT "p"
+IDENT "s"
+NEWLINE
+LPAREN
+IDENT "stringSliceBytes"
+INT 0
+IDENT "at"
+IDENT "s"
+COMMA
+IDENT "stringSliceBytes"
+IDENT "at"
+LPAREN
+IDENT "stringByteLength"
+IDENT "s"
+RPAREN
+IDENT "s"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "takeWhileEnd"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "takeWhileEnd"
+IDENT "p"
+IDENT "s"
+EQUAL
+IDENT "stringSliceBytes"
+LPAREN
+IDENT "suffixStart"
+IDENT "p"
+IDENT "s"
+RPAREN
+LPAREN
+IDENT "stringByteLength"
+IDENT "s"
+RPAREN
+IDENT "s"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "dropWhileEnd"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "dropWhileEnd"
+IDENT "p"
+IDENT "s"
+EQUAL
+IDENT "stringSliceBytes"
+INT 0
+LPAREN
+IDENT "suffixStart"
+IDENT "p"
+IDENT "s"
+RPAREN
+IDENT "s"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "all"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "String"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "all"
+IDENT "p"
+IDENT "s"
+EQUAL
+IDENT "prefixEnd"
+IDENT "p"
+IDENT "s"
+GEQ
+IDENT "stringByteLength"
+IDENT "s"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "any"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "String"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "any"
+IDENT "p"
+IDENT "s"
+EQUAL
+IDENT "isSome"
+LPAREN
+IDENT "find"
+IDENT "p"
+IDENT "s"
+RPAREN
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "find"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "String"
+ARROW
+UPPER "Option"
+UPPER "Char"
+NEWLINE
+IDENT "find"
+IDENT "p"
+IDENT "s"
+EQUAL
+IDENT "go"
+INT 0
+INDENT
+WHERE
+INDENT
+IDENT "n"
+EQUAL
+IDENT "stringByteLength"
+IDENT "s"
+NEWLINE
+IDENT "go"
+IDENT "off"
+INDENT
+PIPE
+IDENT "off"
+GEQ
+IDENT "n"
+EQUAL
+UPPER "None"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+LET
+IDENT "packed"
+EQUAL
+IDENT "stringCodepointAtByte"
+IDENT "s"
+IDENT "off"
+NEWLINE
+LET
+IDENT "c"
+EQUAL
+IDENT "scalarChar"
+LPAREN
+IDENT "packed"
+SLASH
+INT 8
+RPAREN
+NEWLINE
+IF
+IDENT "p"
+IDENT "c"
+THEN
+UPPER "Some"
+IDENT "c"
+ELSE
+IDENT "go"
+LPAREN
+IDENT "off"
+PLUS
+IDENT "packed"
+MOD
+INT 8
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "findIndex"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "String"
+ARROW
+UPPER "Option"
+UPPER "Int"
+NEWLINE
+IDENT "findIndex"
+IDENT "p"
+IDENT "s"
+EQUAL
+IDENT "go"
+INT 0
+INT 0
+INDENT
+WHERE
+INDENT
+IDENT "n"
+EQUAL
+IDENT "stringByteLength"
+IDENT "s"
+NEWLINE
+IDENT "go"
+IDENT "off"
+IDENT "i"
+INDENT
+PIPE
+IDENT "off"
+GEQ
+IDENT "n"
+EQUAL
+UPPER "None"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+LET
+IDENT "packed"
+EQUAL
+IDENT "stringCodepointAtByte"
+IDENT "s"
+IDENT "off"
+NEWLINE
+IF
+IDENT "p"
+LPAREN
+IDENT "scalarChar"
+LPAREN
+IDENT "packed"
+SLASH
+INT 8
+RPAREN
+RPAREN
+THEN
+INDENT
+UPPER "Some"
+IDENT "i"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "go"
+LPAREN
+IDENT "off"
+PLUS
+IDENT "packed"
+MOD
+INT 8
+RPAREN
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "countWhere"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "String"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "countWhere"
+IDENT "p"
+IDENT "s"
+EQUAL
+IDENT "go"
+INT 0
+INT 0
+INDENT
+WHERE
+INDENT
+IDENT "n"
+EQUAL
+IDENT "stringByteLength"
+IDENT "s"
+NEWLINE
+IDENT "go"
+IDENT "off"
+IDENT "k"
+INDENT
+PIPE
+IDENT "off"
+GEQ
+IDENT "n"
+EQUAL
+IDENT "k"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+LET
+IDENT "packed"
+EQUAL
+IDENT "stringCodepointAtByte"
+IDENT "s"
+IDENT "off"
+NEWLINE
+IDENT "go"
+LPAREN
+IDENT "off"
+PLUS
+IDENT "packed"
+MOD
+INT 8
+RPAREN
+LPAREN
+IF
+IDENT "p"
+LPAREN
+IDENT "scalarChar"
+LPAREN
+IDENT "packed"
+SLASH
+INT 8
+RPAREN
+RPAREN
+THEN
+IDENT "k"
+PLUS
+INT 1
+ELSE
+IDENT "k"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "chars"
+COLON
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "Char"
+NEWLINE
+IDENT "chars"
+IDENT "s"
+EQUAL
+IDENT "charsFrom"
+IDENT "s"
+LPAREN
+IDENT "stringByteLength"
+IDENT "s"
+RPAREN
+INT 0
+NEWLINE
+IDENT "charsFrom"
+COLON
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "List"
+UPPER "Char"
+NEWLINE
+IDENT "charsFrom"
+IDENT "s"
+IDENT "n"
+IDENT "off"
+INDENT
+PIPE
+IDENT "off"
+GEQ
+IDENT "n"
+EQUAL
+LBRACKET
+RBRACKET
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+LET
+IDENT "packed"
+EQUAL
+IDENT "stringCodepointAtByte"
+IDENT "s"
+IDENT "off"
+NEWLINE
+IDENT "scalarChar"
+LPAREN
+IDENT "packed"
+SLASH
+INT 8
+RPAREN
+CONS
+IDENT "charsFrom"
+IDENT "s"
+IDENT "n"
+LPAREN
+IDENT "off"
+PLUS
+IDENT "packed"
+MOD
+INT 8
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "prefixEnd"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "String"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "prefixEnd"
+IDENT "p"
+IDENT "s"
+EQUAL
+IDENT "go"
+INT 0
+INDENT
+WHERE
+INDENT
+IDENT "n"
+EQUAL
+IDENT "stringByteLength"
+IDENT "s"
+NEWLINE
+IDENT "go"
+IDENT "off"
+INDENT
+PIPE
+IDENT "off"
+GEQ
+IDENT "n"
+EQUAL
+IDENT "n"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+LET
+IDENT "packed"
+EQUAL
+IDENT "stringCodepointAtByte"
+IDENT "s"
+IDENT "off"
+NEWLINE
+IF
+IDENT "p"
+LPAREN
+IDENT "scalarChar"
+LPAREN
+IDENT "packed"
+SLASH
+INT 8
+RPAREN
+RPAREN
+THEN
+IDENT "go"
+LPAREN
+IDENT "off"
+PLUS
+IDENT "packed"
+MOD
+INT 8
+RPAREN
+ELSE
+IDENT "off"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "suffixStart"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "String"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "suffixStart"
+IDENT "p"
+IDENT "s"
+EQUAL
+IDENT "go"
+INT 0
+INT 0
+INDENT
+WHERE
+INDENT
+IDENT "n"
+EQUAL
+IDENT "stringByteLength"
+IDENT "s"
+NEWLINE
+IDENT "go"
+IDENT "off"
+IDENT "start"
+INDENT
+PIPE
+IDENT "off"
+GEQ
+IDENT "n"
+EQUAL
+IDENT "start"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+LET
+IDENT "packed"
+EQUAL
+IDENT "stringCodepointAtByte"
+IDENT "s"
+IDENT "off"
+NEWLINE
+LET
+IDENT "next"
+EQUAL
+IDENT "off"
+PLUS
+IDENT "packed"
+MOD
+INT 8
+NEWLINE
+IDENT "go"
+IDENT "next"
+LPAREN
+IF
+IDENT "p"
+LPAREN
+IDENT "scalarChar"
+LPAREN
+IDENT "packed"
+SLASH
+INT 8
+RPAREN
+RPAREN
+THEN
+IDENT "start"
+ELSE
+IDENT "next"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "scalarChar"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Char"
+NEWLINE
+IDENT "scalarChar"
+IDENT "cp"
+EQUAL
+INDENT
+IDENT "optionOrPanic"
+STRING "string: the string holds a non-scalar codepoint"
+LPAREN
+IDENT "charFromCode"
+IDENT "cp"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -5911,7 +6757,7 @@ IDENT "specialRows"
 EQUAL
 INDENT
 IDENT "stringToChars"
-STRING "ͼSS󿿿;Ss󿿿Ӂi̇󿿿ԤʼN󿿿ԦʼN󿿿߀J̌󿿿߂J̌󿿿เΪ́โΪ́ເΫ́ໂΫ́ᘜԵՒ󿿿ᘞԵւ󿿿穘H̱󿿿穚H̱󿿿穜T̈󿿿穞T̈󿿿穠W̊󿿿穢W̊󿿿穤Y̊󿿿穦Y̊󿿿穨Aʾ󿿿穪Aʾ󿿿絀Υ̓󿿿終Υ̓󿿿絈Υ̓̀絊Υ̓̀結Υ̓́絒Υ̓́絘Υ̓͂絚Υ̓͂縀ἈΙ󿿿縄ἉΙ󿿿縈ἊΙ󿿿縌ἋΙ󿿿縐ἌΙ󿿿縔ἍΙ󿿿縘ἎΙ󿿿縜ἏΙ󿿿縠ἈΙ󿿿縤ἉΙ󿿿縨ἊΙ󿿿縬ἋΙ󿿿縰ἌΙ󿿿縴ἍΙ󿿿縸ἎΙ󿿿縼ἏΙ󿿿繀ἨΙ󿿿繄ἩΙ󿿿繈ἪΙ󿿿繌ἫΙ󿿿繐ἬΙ󿿿織ἭΙ󿿿繘ἮΙ󿿿繜ἯΙ󿿿繠ἨΙ󿿿繤ἩΙ󿿿繨ἪΙ󿿿繬ἫΙ󿿿繰ἬΙ󿿿繴ἭΙ󿿿繸ἮΙ󿿿繼ἯΙ󿿿纀ὨΙ󿿿纄ὩΙ󿿿纈ὪΙ󿿿續ὫΙ󿿿纐ὬΙ󿿿纔ὭΙ󿿿纘ὮΙ󿿿纜ὯΙ󿿿纠ὨΙ󿿿纤ὩΙ󿿿纨ὪΙ󿿿纬ὫΙ󿿿纰ὬΙ󿿿纴ὭΙ󿿿纸ὮΙ󿿿纼ὯΙ󿿿终ᾺΙ󿿿绊Ὰͅ󿿿绌ΑΙ󿿿绐ΆΙ󿿿绒Άͅ󿿿绘Α͂󿿿绚Α͂󿿿络Α͂Ι绞ᾼ͂绰ΑΙ󿿿缈ῊΙ󿿿缊Ὴͅ󿿿缌ΗΙ󿿿缐ΉΙ󿿿缒Ήͅ󿿿缘Η͂󿿿缚Η͂󿿿缜Η͂Ι缞ῌ͂缰ΗΙ󿿿罈Ϊ̀罊Ϊ̀罌Ϊ́罎Ϊ́罘Ι͂󿿿罚Ι͂󿿿罜Ϊ͂罞Ϊ͂羈Ϋ̀羊Ϋ̀羌Ϋ́美Ϋ́羐Ρ̓󿿿羒Ρ̓󿿿羘Υ͂󿿿羚Υ͂󿿿羜Ϋ͂羞Ϋ͂翈ῺΙ󿿿翊Ὼͅ󿿿翌ΩΙ󿿿翐ΏΙ󿿿習Ώͅ󿿿翘Ω͂󿿿翚Ω͂󿿿翜Ω͂Ι翞ῼ͂翰ΩΙ󿿿𾰀FF󿿿𾰂Ff󿿿𾰄FI󿿿𾰆Fi󿿿𾰈FL󿿿𾰊Fl󿿿𾰌FFI𾰎Ffi𾰐FFL𾰒Ffl𾰔ST󿿿𾰖St󿿿𾰘ST󿿿𾰚St󿿿𾱌ՄՆ󿿿𾱎Մն󿿿𾱐ՄԵ󿿿𾱒Մե󿿿𾱔ՄԻ󿿿𾱖Մի󿿿𾱘ՎՆ󿿿𾱚Վն󿿿𾱜ՄԽ󿿿𾱞Մխ󿿿"
+STRING "ͼ\u{2}SS󿿿;\u{2}Ss󿿿Ӂ\u{2}i̇󿿿Ԥ\u{2}ʼN󿿿Ԧ\u{2}ʼN󿿿߀\u{2}J̌󿿿߂\u{2}J̌󿿿เ\u{3}Ϊ́โ\u{3}Ϊ́ເ\u{3}Ϋ́ໂ\u{3}Ϋ́ᘜ\u{2}ԵՒ󿿿ᘞ\u{2}Եւ󿿿穘\u{2}H̱󿿿穚\u{2}H̱󿿿穜\u{2}T̈󿿿穞\u{2}T̈󿿿穠\u{2}W̊󿿿穢\u{2}W̊󿿿穤\u{2}Y̊󿿿穦\u{2}Y̊󿿿穨\u{2}Aʾ󿿿穪\u{2}Aʾ󿿿絀\u{2}Υ̓󿿿終\u{2}Υ̓󿿿絈\u{3}Υ̓̀絊\u{3}Υ̓̀結\u{3}Υ̓́絒\u{3}Υ̓́絘\u{3}Υ̓͂絚\u{3}Υ̓͂縀\u{2}ἈΙ󿿿縄\u{2}ἉΙ󿿿縈\u{2}ἊΙ󿿿縌\u{2}ἋΙ󿿿縐\u{2}ἌΙ󿿿縔\u{2}ἍΙ󿿿縘\u{2}ἎΙ󿿿縜\u{2}ἏΙ󿿿縠\u{2}ἈΙ󿿿縤\u{2}ἉΙ󿿿縨\u{2}ἊΙ󿿿縬\u{2}ἋΙ󿿿縰\u{2}ἌΙ󿿿縴\u{2}ἍΙ󿿿縸\u{2}ἎΙ󿿿縼\u{2}ἏΙ󿿿繀\u{2}ἨΙ󿿿繄\u{2}ἩΙ󿿿繈\u{2}ἪΙ󿿿繌\u{2}ἫΙ󿿿繐\u{2}ἬΙ󿿿織\u{2}ἭΙ󿿿繘\u{2}ἮΙ󿿿繜\u{2}ἯΙ󿿿繠\u{2}ἨΙ󿿿繤\u{2}ἩΙ󿿿繨\u{2}ἪΙ󿿿繬\u{2}ἫΙ󿿿繰\u{2}ἬΙ󿿿繴\u{2}ἭΙ󿿿繸\u{2}ἮΙ󿿿繼\u{2}ἯΙ󿿿纀\u{2}ὨΙ󿿿纄\u{2}ὩΙ󿿿纈\u{2}ὪΙ󿿿續\u{2}ὫΙ󿿿纐\u{2}ὬΙ󿿿纔\u{2}ὭΙ󿿿纘\u{2}ὮΙ󿿿纜\u{2}ὯΙ󿿿纠\u{2}ὨΙ󿿿纤\u{2}ὩΙ󿿿纨\u{2}ὪΙ󿿿纬\u{2}ὫΙ󿿿纰\u{2}ὬΙ󿿿纴\u{2}ὭΙ󿿿纸\u{2}ὮΙ󿿿纼\u{2}ὯΙ󿿿终\u{2}ᾺΙ󿿿绊\u{2}Ὰͅ󿿿绌\u{2}ΑΙ󿿿绐\u{2}ΆΙ󿿿绒\u{2}Άͅ󿿿绘\u{2}Α͂󿿿绚\u{2}Α͂󿿿络\u{3}Α͂Ι绞\u{3}ᾼ͂绰\u{2}ΑΙ󿿿缈\u{2}ῊΙ󿿿缊\u{2}Ὴͅ󿿿缌\u{2}ΗΙ󿿿缐\u{2}ΉΙ󿿿缒\u{2}Ήͅ󿿿缘\u{2}Η͂󿿿缚\u{2}Η͂󿿿缜\u{3}Η͂Ι缞\u{3}ῌ͂缰\u{2}ΗΙ󿿿罈\u{3}Ϊ̀罊\u{3}Ϊ̀罌\u{3}Ϊ́罎\u{3}Ϊ́罘\u{2}Ι͂󿿿罚\u{2}Ι͂󿿿罜\u{3}Ϊ͂罞\u{3}Ϊ͂羈\u{3}Ϋ̀羊\u{3}Ϋ̀羌\u{3}Ϋ́美\u{3}Ϋ́羐\u{2}Ρ̓󿿿羒\u{2}Ρ̓󿿿羘\u{2}Υ͂󿿿羚\u{2}Υ͂󿿿羜\u{3}Ϋ͂羞\u{3}Ϋ͂翈\u{2}ῺΙ󿿿翊\u{2}Ὼͅ󿿿翌\u{2}ΩΙ󿿿翐\u{2}ΏΙ󿿿習\u{2}Ώͅ󿿿翘\u{2}Ω͂󿿿翚\u{2}Ω͂󿿿翜\u{3}Ω͂Ι翞\u{3}ῼ͂翰\u{2}ΩΙ󿿿𾰀\u{2}FF󿿿𾰂\u{2}Ff󿿿𾰄\u{2}FI󿿿𾰆\u{2}Fi󿿿𾰈\u{2}FL󿿿𾰊\u{2}Fl󿿿𾰌\u{3}FFI𾰎\u{3}Ffi𾰐\u{3}FFL𾰒\u{3}Ffl𾰔\u{2}ST󿿿𾰖\u{2}St󿿿𾰘\u{2}ST󿿿𾰚\u{2}St󿿿𾱌\u{2}ՄՆ󿿿𾱎\u{2}Մն󿿿𾱐\u{2}ՄԵ󿿿𾱒\u{2}Մե󿿿𾱔\u{2}ՄԻ󿿿𾱖\u{2}Մի󿿿𾱘\u{2}ՎՆ󿿿𾱚\u{2}Վն󿿿𾱜\u{2}ՄԽ󿿿𾱞\u{2}Մխ󿿿"
 NEWLINE
 DEDENT
 NEWLINE
@@ -5924,7 +6770,7 @@ IDENT "propRows"
 EQUAL
 INDENT
 IDENT "stringToChars"
-STRING "''..::AZ^^``az¨¨ªª­­¯¯´´µµ·¸ººÀÖØöøƺƼƿǄʓʖʯʰʸʹʿˀˁ˂˟ˠˤ˥̈́ͅͅ͆ͯͰͳʹ͵ͶͷͺͺͻͽͿͿ΄΅ΆΆ··ΈΊΌΌΎΡΣϵϷҁ҃҉ҊԯԱՖՙՙ՟՟ՠֈֽ֑ֿֿׁׂׅׄׇׇ״״؀؅ؚؐ؜؜ــًٟٰٰۖ۝۟ۨ۪ۭ܏܏ܑܑܰ݊ަް߫ߵߺߺ߽߽ࠖ࠭࡙࡛࢈࢈࢐࢑ࢗ࢟ࣉंऺऺ़़ुै््॑ॗॢॣॱॱঁঁ়়ুৄ্্ৢৣ৾৾ਁਂ਼਼ੁੂੇੈੋ੍ੑੑੰੱੵੵઁં઼઼ુૅેૈ્્ૢૣૺ૿ଁଁ଼଼ିିୁୄ୍୍୕ୖୢୣஂஂீீ்்ఀఀఄఄ఼఼ాీెైొ్ౕౖౢౣಁಁ಼಼ಿಿೆೆೌ್ೢೣഀഁ഻഼ുൄ്്ൢൣඁඁ්්ිුූූััิฺๆ๎ັັິຼໆໆ່໎༘༙༵༵༷༷༹༹ཱཾ྄ྀ྆྇ྍྗྙྼ࿆࿆ိူဲ့္်ွှၘၙၞၠၱၴႂႂႅႆႍႍႝႝႠჅჇჇჍჍაჺჼჼჽჿ፝፟ᎠᏵᏸᏽᜒ᜔ᜲᜳᝒᝓᝲᝳ឴឵ិួំំ៉៓ៗៗ៝៝᠋᠏ᡃᡃᢅᢆᢩᢩᤠᤢᤧᤨᤲᤲ᤻᤹ᨘᨗᨛᨛᩖᩖᩘᩞ᩠᩠ᩢᩢᩥᩬᩳ᩼᩿᩿ᪧᪧ᪰᫝᫠᫫ᬀᬃ᬴᬴ᬶᬺᬼᬼᭂᭂ᭫᭳ᮀᮁᮢᮥᮨᮩ᮫ᮭ᯦᯦ᯨᯩᯭᯭᯯᯱᰬᰳᰶ᰷ᱸᱽᲀᲊᲐᲺᲽᲿ᳐᳒᳔᳠᳢᳨᳭᳭᳴᳴᳸᳹ᴀᴫᴬᵪᵫᵷᵸᵸᵹᶚᶛᶿ᷿᷀ḀἕἘἝἠὅὈὍὐὗὙὙὛὛὝὝὟώᾀᾴᾶᾼ᾽᾽ιι᾿῁ῂῄῆῌ῍῏ῐΐῖΊ῝῟ῠῬ῭`ῲῴῶῼ´῾​‏‘’․․‧‧‪‮⁠⁤⁦⁯ⁱⁱⁿⁿₐₜ⃐⃰ℂℂℇℇℊℓℕℕℙℝℤℤΩΩℨℨKℭℯℴℹℹℼℿⅅⅉⅎⅎⅠⅿↃↄⒶⓩⰀⱻⱼⱽⱾⳤⳫⳮ⳯⳱Ⳳⳳⴀⴥⴧⴧⴭⴭⵯⵯ⵿⵿ⷠⷿⸯⸯ々々〪〭〱〵〻〻゙ゞーヾꀕꀕꓸꓽꘌꘌꙀꙭ꙯꙲ꙴ꙽ꙿꙿꚀꚛꚜꚝꚞꚟ꛰꛱꜀꜡Ꜣꝯꝰꝰꝱꞇꞈ꞊ꞋꞎꞐꟜ꟱ꟴꟵꟶꟸꟹꟺꟺꠂꠂ꠆꠆ꠋꠋꠥꠦ꠬꠬꣄ꣅ꣠꣱ꣿꣿꤦ꤭ꥇꥑꦀꦂ꦳꦳ꦶꦹꦼꦽꧏꧏꧥꧦꨩꨮꨱꨲꨵꨶꩃꩃꩌꩌꩰꩰꩼꩼꪰꪰꪴꪲꪷꪸꪾ꪿꫁꫁ꫝꫝꫬꫭꫳꫴ꫶꫶ꬰꭚ꭛꭛ꭜꭟꭠꭨꭩꭩ꭪꭫ꭰꮿꯥꯥꯨꯨ꯭꯭ﬀﬆﬓﬗﬞﬞ﮲﯂︀️︓︓︠︯﹒﹒﹕﹕﻿﻿＇＇．．：：ＡＺ＾＾｀｀ａｚｰｰﾞﾟ￣￣￹￻𐇽𐇽𐋠𐋠𐍶𐍺𐐀𐑏𐒰𐓓𐓘𐓻𐕰𐕺𐕼𐖊𐖌𐖒𐖔𐖕𐖗𐖡𐖣𐖱𐖳𐖹𐖻𐖼𐞀𐞀𐞁𐞂𐞃𐞅𐞇𐞰𐞲𐞺𐨁𐨃𐨅𐨆𐨌𐨏𐨺𐨸𐨿𐨿𐫦𐫥𐲀𐲲𐳀𐳲𐴤𐴧𐵎𐵎𐵐𐵥𐵩𐵭𐵯𐵯𐵰𐶅𐺫𐺬𐻅𐻅𐻺𐻿𐽆𐽐𐾅𐾂𑀁𑀁𑀸𑁆𑁰𑁰𑁳𑁴𑁿𑂁𑂳𑂶𑂺𑂹𑂽𑂽𑃂𑃂𑃍𑃍𑄀𑄂𑄧𑄫𑄭𑄴𑅳𑅳𑆀𑆁𑆶𑆾𑇉𑇌𑇏𑇏𑈯𑈱𑈴𑈴𑈶𑈷𑈾𑈾𑉁𑉁𑋟𑋟𑋣𑋪𑌀𑌁𑌻𑌼𑍀𑍀𑍦𑍬𑍰𑍴𑎻𑏀𑏎𑏎𑏐𑏐𑏒𑏒𑏡𑏢𑐸𑐿𑑂𑑄𑑆𑑆𑑞𑑞𑒳𑒸𑒺𑒺𑒿𑓀𑓃𑓂𑖲𑖵𑖼𑖽𑗀𑖿𑗜𑗝𑘳𑘺𑘽𑘽𑘿𑙀𑚫𑚫𑚭𑚭𑚰𑚵𑚷𑚷𑜝𑜝𑜟𑜟𑜢𑜥𑜧𑜫𑠯𑠷𑠺𑠹𑢠𑣟𑤻𑤼𑤾𑤾𑥃𑥃𑧔𑧗𑧚𑧛𑧠𑧠𑨁𑨊𑨳𑨸𑨻𑨾𑩇𑩇𑩑𑩖𑩙𑩛𑪊𑪖𑪘𑪙𑭠𑭠𑭢𑭤𑭦𑭦𑰰𑰶𑰸𑰽𑰿𑰿𑲒𑲧𑲪𑲰𑲲𑲳𑲵𑲶𑴱𑴶𑴺𑴺𑴼𑴽𑴿𑵅𑵇𑵇𑶐𑶑𑶕𑶕𑶗𑶗𑷙𑷙𑻳𑻴𑼀𑼁𑼶𑼺𑽀𑽀𑽂𑽂𑽚𑽚𓐰𓑀𓑇𓑕𖄢𖄭𖄯𖫰𖫴𖬰𖬶𖭀𖭃𖵀𖵂𖵫𖵬𖹀𖹿𖺠𖺸𖺻𖻓𖽏𖽏𖾏𖾟𖿠𖿡𖿣𖿤𖿲𖿳𚿰𚿳𚿵𚿻𚿽𚿾𛲝𛲞𛲠𛲣𜼀𜼭𜼰𜽆𝅧𝅩𝅳𝆂𝆋𝆅𝆪𝆭𝉂𝉄𝐀𝑔𝑖𝒜𝒞𝒟𝒢𝒢𝒥𝒦𝒩𝒬𝒮𝒹𝒻𝒻𝒽𝓃𝓅𝔅𝔇𝔊𝔍𝔔𝔖𝔜𝔞𝔹𝔻𝔾𝕀𝕄𝕆𝕆𝕊𝕐𝕒𝚥𝚨𝛀𝛂𝛚𝛜𝛺𝛼𝜔𝜖𝜴𝜶𝝎𝝐𝝮𝝰𝞈𝞊𝞨𝞪𝟂𝟄𝟋𝨀𝨶𝨻𝩬𝩵𝩵𝪄𝪄𝪛𝪟𝪡𝪯𝼀𝼉𝼋𝼞𝼥𝼪𞀀𞀆𞀈𞀘𞀛𞀡𞀣𞀤𞀦𞀪𞀰𞁭𞂏𞂏𞄰𞄽𞊮𞊮𞋬𞋯𞓫𞓯𞗯𞗮𞛣𞛣𞛦𞛦𞛮𞛯𞛵𞛵𞛿𞛿𞣐𞣖𞤀𞥃𞥄𞥋🄰🅉🅐🅩🅰🆉🏻🏿󠀁󠀁󠀠󠁿󠄀󠇯"
+STRING "''\u{2}..\u{2}::\u{2}AZ\u{1}^^\u{2}``\u{2}az\u{1}¨¨\u{2}ªª\u{1}­­\u{2}¯¯\u{2}´´\u{2}µµ\u{1}·¸\u{2}ºº\u{1}ÀÖ\u{1}Øö\u{1}øƺ\u{1}Ƽƿ\u{1}Ǆʓ\u{1}ʖʯ\u{1}ʰʸ\u{3}ʹʿ\u{2}ˀˁ\u{3}˂˟\u{2}ˠˤ\u{3}˥̈́\u{2}ͅͅ\u{3}͆ͯ\u{2}Ͱͳ\u{1}ʹ͵\u{2}Ͷͷ\u{1}ͺͺ\u{3}ͻͽ\u{1}ͿͿ\u{1}΄΅\u{2}ΆΆ\u{1}··\u{2}ΈΊ\u{1}ΌΌ\u{1}ΎΡ\u{1}Σϵ\u{1}Ϸҁ\u{1}҃҉\u{2}Ҋԯ\u{1}ԱՖ\u{1}ՙՙ\u{2}՟՟\u{2}ՠֈ\u{1}ֽ֑\u{2}ֿֿ\u{2}ׁׂ\u{2}ׅׄ\u{2}ׇׇ\u{2}״״\u{2}؀؅\u{2}ؚؐ\u{2}؜؜\u{2}ــ\u{2}ًٟ\u{2}ٰٰ\u{2}ۖ۝\u{2}۟ۨ\u{2}۪ۭ\u{2}܏܏\u{2}ܑܑ\u{2}ܰ݊\u{2}ަް\u{2}߫ߵ\u{2}ߺߺ\u{2}߽߽\u{2}ࠖ࠭\u{2}࡙࡛\u{2}࢈࢈\u{2}࢐࢑\u{2}ࢗ࢟\u{2}ࣉं\u{2}ऺऺ\u{2}़़\u{2}ुै\u{2}््\u{2}॑ॗ\u{2}ॢॣ\u{2}ॱॱ\u{2}ঁঁ\u{2}়়\u{2}ুৄ\u{2}্্\u{2}ৢৣ\u{2}৾৾\u{2}ਁਂ\u{2}਼਼\u{2}ੁੂ\u{2}ੇੈ\u{2}ੋ੍\u{2}ੑੑ\u{2}ੰੱ\u{2}ੵੵ\u{2}ઁં\u{2}઼઼\u{2}ુૅ\u{2}ેૈ\u{2}્્\u{2}ૢૣ\u{2}ૺ૿\u{2}ଁଁ\u{2}଼଼\u{2}ିି\u{2}ୁୄ\u{2}୍୍\u{2}୕ୖ\u{2}ୢୣ\u{2}ஂஂ\u{2}ீீ\u{2}்்\u{2}ఀఀ\u{2}ఄఄ\u{2}఼఼\u{2}ాీ\u{2}ెై\u{2}ొ్\u{2}ౕౖ\u{2}ౢౣ\u{2}ಁಁ\u{2}಼಼\u{2}ಿಿ\u{2}ೆೆ\u{2}ೌ್\u{2}ೢೣ\u{2}ഀഁ\u{2}഻഼\u{2}ുൄ\u{2}്്\u{2}ൢൣ\u{2}ඁඁ\u{2}්්\u{2}ිු\u{2}ූූ\u{2}ัั\u{2}ิฺ\u{2}ๆ๎\u{2}ັັ\u{2}ິຼ\u{2}ໆໆ\u{2}່໎\u{2}༘༙\u{2}༵༵\u{2}༷༷\u{2}༹༹\u{2}ཱཾ\u{2}྄ྀ\u{2}྆྇\u{2}ྍྗ\u{2}ྙྼ\u{2}࿆࿆\u{2}ိူ\u{2}ဲ့\u{2}္်\u{2}ွှ\u{2}ၘၙ\u{2}ၞၠ\u{2}ၱၴ\u{2}ႂႂ\u{2}ႅႆ\u{2}ႍႍ\u{2}ႝႝ\u{2}ႠჅ\u{1}ჇჇ\u{1}ჍჍ\u{1}აჺ\u{1}ჼჼ\u{3}ჽჿ\u{1}፝፟\u{2}ᎠᏵ\u{1}ᏸᏽ\u{1}ᜒ᜔\u{2}ᜲᜳ\u{2}ᝒᝓ\u{2}ᝲᝳ\u{2}឴឵\u{2}ិួ\u{2}ំំ\u{2}៉៓\u{2}ៗៗ\u{2}៝៝\u{2}᠋᠏\u{2}ᡃᡃ\u{2}ᢅᢆ\u{2}ᢩᢩ\u{2}ᤠᤢ\u{2}ᤧᤨ\u{2}ᤲᤲ\u{2}᤻᤹\u{2}ᨘᨗ\u{2}ᨛᨛ\u{2}ᩖᩖ\u{2}ᩘᩞ\u{2}᩠᩠\u{2}ᩢᩢ\u{2}ᩥᩬ\u{2}ᩳ᩼\u{2}᩿᩿\u{2}ᪧᪧ\u{2}᪰᫝\u{2}᫠᫫\u{2}ᬀᬃ\u{2}᬴᬴\u{2}ᬶᬺ\u{2}ᬼᬼ\u{2}ᭂᭂ\u{2}᭫᭳\u{2}ᮀᮁ\u{2}ᮢᮥ\u{2}ᮨᮩ\u{2}᮫ᮭ\u{2}᯦᯦\u{2}ᯨᯩ\u{2}ᯭᯭ\u{2}ᯯᯱ\u{2}ᰬᰳ\u{2}ᰶ᰷\u{2}ᱸᱽ\u{2}ᲀᲊ\u{1}ᲐᲺ\u{1}ᲽᲿ\u{1}᳐᳒\u{2}᳔᳠\u{2}᳢᳨\u{2}᳭᳭\u{2}᳴᳴\u{2}᳸᳹\u{2}ᴀᴫ\u{1}ᴬᵪ\u{3}ᵫᵷ\u{1}ᵸᵸ\u{3}ᵹᶚ\u{1}ᶛᶿ\u{3}᷿᷀\u{2}Ḁἕ\u{1}ἘἝ\u{1}ἠὅ\u{1}ὈὍ\u{1}ὐὗ\u{1}ὙὙ\u{1}ὛὛ\u{1}ὝὝ\u{1}Ὗώ\u{1}ᾀᾴ\u{1}ᾶᾼ\u{1}᾽᾽\u{2}ιι\u{1}᾿῁\u{2}ῂῄ\u{1}ῆῌ\u{1}῍῏\u{2}ῐΐ\u{1}ῖΊ\u{1}῝῟\u{2}ῠῬ\u{1}῭`\u{2}ῲῴ\u{1}ῶῼ\u{1}´῾\u{2}​‏\u{2}‘’\u{2}․․\u{2}‧‧\u{2}‪‮\u{2}⁠⁤\u{2}⁦⁯\u{2}ⁱⁱ\u{3}ⁿⁿ\u{3}ₐₜ\u{3}⃐⃰\u{2}ℂℂ\u{1}ℇℇ\u{1}ℊℓ\u{1}ℕℕ\u{1}ℙℝ\u{1}ℤℤ\u{1}ΩΩ\u{1}ℨℨ\u{1}Kℭ\u{1}ℯℴ\u{1}ℹℹ\u{1}ℼℿ\u{1}ⅅⅉ\u{1}ⅎⅎ\u{1}Ⅰⅿ\u{1}Ↄↄ\u{1}Ⓐⓩ\u{1}Ⰰⱻ\u{1}ⱼⱽ\u{3}Ȿⳤ\u{1}Ⳬⳮ\u{1}⳯⳱\u{2}Ⳳⳳ\u{1}ⴀⴥ\u{1}ⴧⴧ\u{1}ⴭⴭ\u{1}ⵯⵯ\u{2}⵿⵿\u{2}ⷠⷿ\u{2}ⸯⸯ\u{2}々々\u{2}〪〭\u{2}〱〵\u{2}〻〻\u{2}゙ゞ\u{2}ーヾ\u{2}ꀕꀕ\u{2}ꓸꓽ\u{2}ꘌꘌ\u{2}Ꙁꙭ\u{1}꙯꙲\u{2}ꙴ꙽\u{2}ꙿꙿ\u{2}Ꚁꚛ\u{1}ꚜꚝ\u{3}ꚞꚟ\u{2}꛰꛱\u{2}꜀꜡\u{2}Ꜣꝯ\u{1}ꝰꝰ\u{3}ꝱꞇ\u{1}ꞈ꞊\u{2}Ꞌꞎ\u{1}ꞐꟜ\u{1}꟱ꟴ\u{3}Ꟶꟶ\u{1}ꟸꟹ\u{3}ꟺꟺ\u{1}ꠂꠂ\u{2}꠆꠆\u{2}ꠋꠋ\u{2}ꠥꠦ\u{2}꠬꠬\u{2}꣄ꣅ\u{2}꣠꣱\u{2}ꣿꣿ\u{2}ꤦ꤭\u{2}ꥇꥑ\u{2}ꦀꦂ\u{2}꦳꦳\u{2}ꦶꦹ\u{2}ꦼꦽ\u{2}ꧏꧏ\u{2}ꧥꧦ\u{2}ꨩꨮ\u{2}ꨱꨲ\u{2}ꨵꨶ\u{2}ꩃꩃ\u{2}ꩌꩌ\u{2}ꩰꩰ\u{2}ꩼꩼ\u{2}ꪰꪰ\u{2}ꪴꪲ\u{2}ꪷꪸ\u{2}ꪾ꪿\u{2}꫁꫁\u{2}ꫝꫝ\u{2}ꫬꫭ\u{2}ꫳꫴ\u{2}꫶꫶\u{2}ꬰꭚ\u{1}꭛꭛\u{2}ꭜꭟ\u{3}ꭠꭨ\u{1}ꭩꭩ\u{3}꭪꭫\u{2}ꭰꮿ\u{1}ꯥꯥ\u{2}ꯨꯨ\u{2}꯭꯭\u{2}ﬀﬆ\u{1}ﬓﬗ\u{1}ﬞﬞ\u{2}﮲﯂\u{2}︀️\u{2}︓︓\u{2}︠︯\u{2}﹒﹒\u{2}﹕﹕\u{2}﻿﻿\u{2}＇＇\u{2}．．\u{2}：：\u{2}ＡＺ\u{1}＾＾\u{2}｀｀\u{2}ａｚ\u{1}ｰｰ\u{2}ﾞﾟ\u{2}￣￣\u{2}￹￻\u{2}𐇽𐇽\u{2}𐋠𐋠\u{2}𐍶𐍺\u{2}𐐀𐑏\u{1}𐒰𐓓\u{1}𐓘𐓻\u{1}𐕰𐕺\u{1}𐕼𐖊\u{1}𐖌𐖒\u{1}𐖔𐖕\u{1}𐖗𐖡\u{1}𐖣𐖱\u{1}𐖳𐖹\u{1}𐖻𐖼\u{1}𐞀𐞀\u{3}𐞁𐞂\u{2}𐞃𐞅\u{3}𐞇𐞰\u{3}𐞲𐞺\u{3}𐨁𐨃\u{2}𐨅𐨆\u{2}𐨌𐨏\u{2}𐨺𐨸\u{2}𐨿𐨿\u{2}𐫦𐫥\u{2}𐲀𐲲\u{1}𐳀𐳲\u{1}𐴤𐴧\u{2}𐵎𐵎\u{2}𐵐𐵥\u{1}𐵩𐵭\u{2}𐵯𐵯\u{2}𐵰𐶅\u{1}𐺫𐺬\u{2}𐻅𐻅\u{2}𐻺𐻿\u{2}𐽆𐽐\u{2}𐾅𐾂\u{2}𑀁𑀁\u{2}𑀸𑁆\u{2}𑁰𑁰\u{2}𑁳𑁴\u{2}𑁿𑂁\u{2}𑂳𑂶\u{2}𑂺𑂹\u{2}𑂽𑂽\u{2}𑃂𑃂\u{2}𑃍𑃍\u{2}𑄀𑄂\u{2}𑄧𑄫\u{2}𑄭𑄴\u{2}𑅳𑅳\u{2}𑆀𑆁\u{2}𑆶𑆾\u{2}𑇉𑇌\u{2}𑇏𑇏\u{2}𑈯𑈱\u{2}𑈴𑈴\u{2}𑈶𑈷\u{2}𑈾𑈾\u{2}𑉁𑉁\u{2}𑋟𑋟\u{2}𑋣𑋪\u{2}𑌀𑌁\u{2}𑌻𑌼\u{2}𑍀𑍀\u{2}𑍦𑍬\u{2}𑍰𑍴\u{2}𑎻𑏀\u{2}𑏎𑏎\u{2}𑏐𑏐\u{2}𑏒𑏒\u{2}𑏡𑏢\u{2}𑐸𑐿\u{2}𑑂𑑄\u{2}𑑆𑑆\u{2}𑑞𑑞\u{2}𑒳𑒸\u{2}𑒺𑒺\u{2}𑒿𑓀\u{2}𑓃𑓂\u{2}𑖲𑖵\u{2}𑖼𑖽\u{2}𑗀𑖿\u{2}𑗜𑗝\u{2}𑘳𑘺\u{2}𑘽𑘽\u{2}𑘿𑙀\u{2}𑚫𑚫\u{2}𑚭𑚭\u{2}𑚰𑚵\u{2}𑚷𑚷\u{2}𑜝𑜝\u{2}𑜟𑜟\u{2}𑜢𑜥\u{2}𑜧𑜫\u{2}𑠯𑠷\u{2}𑠺𑠹\u{2}𑢠𑣟\u{1}𑤻𑤼\u{2}𑤾𑤾\u{2}𑥃𑥃\u{2}𑧔𑧗\u{2}𑧚𑧛\u{2}𑧠𑧠\u{2}𑨁𑨊\u{2}𑨳𑨸\u{2}𑨻𑨾\u{2}𑩇𑩇\u{2}𑩑𑩖\u{2}𑩙𑩛\u{2}𑪊𑪖\u{2}𑪘𑪙\u{2}𑭠𑭠\u{2}𑭢𑭤\u{2}𑭦𑭦\u{2}𑰰𑰶\u{2}𑰸𑰽\u{2}𑰿𑰿\u{2}𑲒𑲧\u{2}𑲪𑲰\u{2}𑲲𑲳\u{2}𑲵𑲶\u{2}𑴱𑴶\u{2}𑴺𑴺\u{2}𑴼𑴽\u{2}𑴿𑵅\u{2}𑵇𑵇\u{2}𑶐𑶑\u{2}𑶕𑶕\u{2}𑶗𑶗\u{2}𑷙𑷙\u{2}𑻳𑻴\u{2}𑼀𑼁\u{2}𑼶𑼺\u{2}𑽀𑽀\u{2}𑽂𑽂\u{2}𑽚𑽚\u{2}𓐰𓑀\u{2}𓑇𓑕\u{2}𖄢\u{2}𖄭𖄯\u{2}𖫰𖫴\u{2}𖬰𖬶\u{2}𖭀𖭃\u{2}𖵀𖵂\u{2}𖵫𖵬\u{2}𖹀𖹿\u{1}𖺠𖺸\u{1}𖺻𖻓\u{1}𖽏𖽏\u{2}𖾏𖾟\u{2}𖿠𖿡\u{2}𖿣𖿤\u{2}𖿲𖿳\u{2}𚿰𚿳\u{2}𚿵𚿻\u{2}𚿽𚿾\u{2}𛲝𛲞\u{2}𛲠𛲣\u{2}𜼀𜼭\u{2}𜼰𜽆\u{2}𝅧𝅩\u{2}𝅳𝆂\u{2}𝆋𝆅\u{2}𝆪𝆭\u{2}𝉂𝉄\u{2}𝐀𝑔\u{1}𝑖𝒜\u{1}𝒞𝒟\u{1}𝒢𝒢\u{1}𝒥𝒦\u{1}𝒩𝒬\u{1}𝒮𝒹\u{1}𝒻𝒻\u{1}𝒽𝓃\u{1}𝓅𝔅\u{1}𝔇𝔊\u{1}𝔍𝔔\u{1}𝔖𝔜\u{1}𝔞𝔹\u{1}𝔻𝔾\u{1}𝕀𝕄\u{1}𝕆𝕆\u{1}𝕊𝕐\u{1}𝕒𝚥\u{1}𝚨𝛀\u{1}𝛂𝛚\u{1}𝛜𝛺\u{1}𝛼𝜔\u{1}𝜖𝜴\u{1}𝜶𝝎\u{1}𝝐𝝮\u{1}𝝰𝞈\u{1}𝞊𝞨\u{1}𝞪𝟂\u{1}𝟄𝟋\u{1}𝨀𝨶\u{2}𝨻𝩬\u{2}𝩵𝩵\u{2}𝪄𝪄\u{2}𝪛𝪟\u{2}𝪡𝪯\u{2}𝼀𝼉\u{1}𝼋𝼞\u{1}𝼥𝼪\u{1}𞀀𞀆\u{2}𞀈𞀘\u{2}𞀛𞀡\u{2}𞀣𞀤\u{2}𞀦𞀪\u{2}𞀰𞁭\u{3}𞂏𞂏\u{2}𞄰𞄽\u{2}𞊮𞊮\u{2}𞋬𞋯\u{2}𞓫𞓯\u{2}𞗯𞗮\u{2}𞛣𞛣\u{2}𞛦𞛦\u{2}𞛮𞛯\u{2}𞛵𞛵\u{2}𞛿𞛿\u{2}𞣐𞣖\u{2}𞤀𞥃\u{1}𞥄𞥋\u{2}🄰🅉\u{1}🅐🅩\u{1}🅰🆉\u{1}🏻🏿\u{2}󠀁󠀁\u{2}󠀠󠁿\u{2}󠄀󠇯\u{2}"
 NEWLINE
 DEDENT
 NEWLINE

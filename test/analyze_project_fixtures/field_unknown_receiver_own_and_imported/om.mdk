@@ -1,0 +1,6 @@
+-- A public record of another module that declares `size`.
+public export data Entry = { size : Int, mode : Int }
+
+export
+mkEntry : Entry
+mkEntry = Entry { size = 1, mode = 0 }

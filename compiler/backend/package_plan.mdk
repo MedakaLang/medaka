@@ -89,6 +89,7 @@ planPackage emission program =
 -- with the value arity of the group's first entry (`entryValueArity`, the arity
 -- the call stamp reads; `core_validate.validateCalls` holds every entry of a
 -- group to it).
+export
 methodRows : List CImplEntry -> List PackageMethod
 methodRows impls =
   M.values
@@ -111,6 +112,7 @@ methodRows impls =
 
 -- One row per instance of `EmitPlan.methodTables` whose impl has a recorded
 -- owner, in key order. An instance with no owner (untyped Core) has no row.
+export
 instanceRows : EmitPlan -> DeclFacts -> List PackageInstance
 instanceRows emission facts =
   flatMap

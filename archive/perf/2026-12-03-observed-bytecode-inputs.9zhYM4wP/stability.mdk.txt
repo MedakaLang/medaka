@@ -1,0 +1,27 @@
+import support.observed_read.{readObserved}
+import tools.vm_read_receipt.{ActiveVmReads(..), beginVmReads, checkVmReadFile}
+
+must (Ok result) = result
+must (Err msg) = panic (display msg)
+
+exercise path receipt =
+  let _ = must (writeFile path "first")
+  let (ActiveVmReads finish) = beginVmReads ()
+  let first = must (readObserved path)
+  let _ = must (writeFile path "other")
+  let second = must (readObserved path)
+  let _ = must (writeFile path "first")
+  match finish receipt
+    Ok _ => panic "mixed inputs accepted"
+    Err msg =>
+      let _ = println (first, second, msg)
+      let (ActiveVmReads stable) = beginVmReads ()
+      let _ = must (readObserved path)
+      let _ = must (readObserved path)
+      let _ = must (stable receipt)
+      must (checkVmReadFile (must (readFile receipt)))
+      println "stable inputs accepted"
+
+main = match args ()
+  [path, receipt] => exercise path receipt
+  _ => panic "input, receipt"

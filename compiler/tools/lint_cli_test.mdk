@@ -16,6 +16,7 @@ import test_process.{
 import string.{concat, contains, split, unwords}
 import list.{replicate}
 import support.path.{canonicalOrSelf}
+import support.cli_targets.{collectMdkFiles}
 
 -- `f` matches on a bare parameter: `rule-match-on-param`, an internal rule.
 fixtureSrc : String
@@ -86,6 +87,32 @@ test "internal activation follows the target's project, not the working director
           (lintIn "\{dir}/p5" ["user.mdk"]),
       ),
     ])
+
+stageLinkLoop : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageLinkLoop dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/tree/a/b"]
+  _ <- writeFile "\{dir}/tree/top.mdk" fixtureSrc
+  _ <- writeFile "\{dir}/tree/a/one.mdk" fixtureSrc
+  _ <- writeFile "\{dir}/tree/a/b/two.mdk" fixtureSrc
+  _ <- makeSymlink ".." "\{dir}/tree/a/b/up"
+  makeSymlink "a" "\{dir}/tree/again"
+
+-- `a/b/up` links back to `a`, which the walk is inside when it meets the link;
+-- `again` links to `a` from beside it, so its files are collected under that
+-- name too.
+test "the target walk lists a file once per path and does not descend a link back into its own directory" = withScratchDir
+  (dir => match stageLinkLoop dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      expectEqual
+        [
+          "\{dir}/tree/a/b/two.mdk",
+          "\{dir}/tree/a/one.mdk",
+          "\{dir}/tree/again/b/two.mdk",
+          "\{dir}/tree/again/one.mdk",
+          "\{dir}/tree/top.mdk",
+        ]
+        (collectMdkFiles "\{dir}/tree"))
 
 stageNestedLink : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 stageNestedLink dir = do

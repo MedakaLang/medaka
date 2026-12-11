@@ -37,11 +37,12 @@ source text
   -> CheckedProgram                  types/        typed program + schemes + evidence table
                                                    + downstream facts; or a diagnostics-only
                                                    TcReport when checking fails
-       |-> interpreter               eval/         reads CheckedProgram; the pure oracle
+       |-> tree evaluator            eval/         oracle, explicit run --engine eval
        |-> Core IR (CProgram)        ir/           target-neutral; one fact, one producer
              + Plan                  backend/      whole-program analyses, computed once
                  |-> LLVM text       backend/llvm_emit   physical only
                  |-> WAT             backend/wasm_emit   physical only
+                 |-> bytecode object backend/bc_emit     runtime/vm executes it
 
 ModuleInterface                      driver/       the serialized export surface of a
                                                    CheckedProgram, keyed by fingerprint;
@@ -250,8 +251,9 @@ decodable encoding, in the backend. This is A4 applied to names; the contract is
 | `frontend/` | lexer, parser, desugar, resolve (identity: every name resolved to its declaration before typechecking) | `docs/spec/SYNTAX.md`, `docs/spec/LAYOUT-SEMANTICS.md`, M-IDENTITY | #1122 |
 | `types/` | K declaration analysis, I inference, Sh shadow resolution, S one solver, E elaboration, G global checks, Dg diagnostics data, X state lifetime; published as `CheckedProgram` | `TYPECHECK-CONTRACTS.md` | #1122, #2549, #2547, #2586 |
 | `ir/` | Core IR as the contract (one fact, one producer), `core_validate`, the Plan record | `EMITTER-TARGET-ARCHITECTURE.md` R3 to R6 | #1398 |
-| `backend/` | two physical lowerings over Core plus Plan, nothing semantic | `EMITTER-TARGET-ARCHITECTURE.md` | #1398 |
-| `eval/` | the interpreter as a consumer of `CheckedProgram`; the pure deterministic oracle | `RUNTIME-DESIGN.md`, [T-EVAL-LOCKSTEP] | #1122 |
+| `backend/` | Core and Plan to LLVM IR, WAT or bytecode objects | `EMITTER-TARGET-ARCHITECTURE.md` | #1398 |
+| `../runtime/` | shared native heap and calling convention, bytecode loading and execution | [Runtime map](../runtime/ARCHITECTURE.md) | MedakaLang/medaka#4811 |
+| `eval/` | tree evaluator for explicit runs and the deterministic reference used by gates | `RUNTIME-DESIGN.md`, [T-EVAL-LOCKSTEP] | #1122 |
 | `driver/` | the session: module graph, `ModuleInterface` cache, verb dispatch, no implementation | `TYPECHECK-CONTRACTS.md` §5, #4141 | #2732, #4141 |
 | `tools/` | one file per user-facing tool, all reading the same memoized entries | `docs/ops/CLI-CONFORMANCE.md` | #4141 |
 | `support/` | the compiler-private mini-stdlib and the one hooks record | this file, A6 | #4201, #4202 |
@@ -293,7 +295,7 @@ Six decisions sat under these laws when they were drafted. Val ruled all six on
 - The file split is in the refactor and is sequenced behind the state-lifetime split
   (ruling 8, #2586).
 - `RNone` stays a pinned refining optimisation until its owning evidence work replaces it.
-- The interpreter stays a pure deterministic oracle.
+- The tree evaluator keeps its pure deterministic oracle entry points.
 - No tree-wide size gate (#2289). A8's growth rule is a different instrument, ruled
   separately as D1.
 

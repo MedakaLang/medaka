@@ -24,7 +24,7 @@ change the exit code.
 
 ```
 $ medaka fmt --check file.mdk
-file.mdk: not formatted
+file.mdk:12: not formatted
 ```
 
 ```
@@ -33,8 +33,8 @@ formatted 1 file
 ```
 
 `fmt` produces one canonical layout, preserves comments, and is idempotent. With no
-flag or with `--check`, it reports which files are not formatted and changes
-nothing. `--stdout` prints the formatted result. `--write` rewrites the file in
+flag or with `--check`, it reports which files are not formatted, each with the
+first line that would change, and changes nothing. `--stdout` prints the formatted result. `--write` rewrites the file in
 place. There are no configuration options. Every example in this guide is in `fmt`'s
 layout.
 
@@ -42,10 +42,10 @@ layout.
 
 ```
 $ medaka lint file.mdk
-warning: file.mdk:1:1: [rule-missing-signature] top-level 'double' has no type signature. Add a `double : …` declaration
+warning: file.mdk:1:0: [rule-missing-signature] top-level 'double' has no type signature. Add a `double : …` declaration
   |
 1 | double x = x + x
-  |  ^
+  | ^
 ```
 
 `lint` runs more than thirty rules over your source: missing signatures, dead code,
@@ -57,8 +57,9 @@ the names in it.
 
 ## `test`
 
-`medaka test` runs three kinds of test, all of which live in the source file next
-to the code they test:
+`medaka test` runs three kinds of test. All three can live in the source file,
+next to the code they test, and the last two can also go in a test file beside
+it ([below](#a-test-file-beside-a-module)):
 
 - **Doctests.** A comment of the form `-- > expr` followed by `-- expected`, above a
   definition. `medaka test` evaluates the expression, renders the result with
@@ -115,12 +116,14 @@ total.mdk: total 4/4 passed
 
 Both doctests matched, the property held for its 100 generated pairs, and the named
 test passed. The last line counts all four. The `main` at the bottom is there
-only so the file also runs with `medaka run`.
+only so the file also runs with `medaka run`. That command executes `main`
+on the bytecode VM. To compare its result with the tree evaluator, run
+`medaka run --engine eval total.mdk`.
 
 `test` compiles the file with the native backend, the same one `medaka build`
 uses, and runs the doctests, properties and named tests through that binary,
 which is what the `[native]` on each line records. `--engines eval` runs them in
-the interpreter instead, and `--engines eval,native` runs them under both and
+the tree evaluator, and `--engines eval,native` runs them under both and
 fails if either engine fails. `--engines vm` runs the same doctests, properties
 and named tests on the bytecode VM. Each test section gets a fresh process.
 `--engines wasm` builds them for WebAssembly and
@@ -140,6 +143,96 @@ Run from a subdirectory, it still covers the whole project. Outside any
 project it exits with an error and asks for a target. `--json` needs a single
 file target.
 
+A file is typechecked before any of its tests run, so a type error in a test is
+reported as `check` reports it, once and at its line, and no test of that file
+runs. The exception is `--engines eval` on a file with tests or properties and
+no doctests: the tree evaluator runs it untyped, and `medaka test` says so.
+
+### Generated inputs
+
+A property's parameters can have any type the runner knows how to build: `Int`,
+`Bool`, `Float`, `Char`, `String`, `Unit`, lists, arrays, `Option`, `Result`,
+tuples, and any data type of yours made of those. A data type needs no
+generator written for it:
+
+```medaka
+data Shape = Dot | Box Int Int deriving (Eq, Debug)
+
+area : Shape -> Int
+area Dot = 0
+area (Box w h) = side w * side h
+
+side : Int -> Int
+side n = if n < 0 then 0 - n else n
+
+prop "area is never negative" (s : Shape) = area s >= 0
+
+main = println (area (Box 2 3))
+```
+
+```medaka-expect
+6
+```
+
+Each of the hundred `Shape`s is a `Dot` or a `Box` of two generated numbers.
+When a property fails, the runner makes the failing input smaller before it
+reports it. With `area (Box w h) = w * h` in place of the line above, the run
+ends:
+
+```
+Testing "area is never negative" [native] ... FAILED (s = Box (-1, 1))
+  Seed: 123456789; Cases: 100
+```
+
+A type whose values must obey a rule the constructors do not enforce, such as a
+day of the month, takes an `impl Arbitrary` in the module that declares it, and
+a property over that type then draws from the impl:
+
+```medaka
+data Day = Day Int deriving (Eq, Debug)
+
+impl Arbitrary Day where
+  arbitrary () = Day (randomInt 1 31)
+
+next : Day -> Day
+next (Day 31) = Day 1
+next (Day d) = Day (d + 1)
+
+number : Day -> Int
+number (Day d) = d
+
+prop "the next day is a day of the month" (d : Day) =
+  number (next d) >= 1 && number (next d) <= 31
+
+main = println (number (next (Day 31)))
+```
+
+```medaka-expect
+1
+```
+
+### A test file beside a module
+
+Tests that would crowd a module go in a file of their own. `shape_test.mdk`
+beside `shape.mdk` is the test file of the module `shape`: its imports may name
+what `shape` does not export, so a private helper is tested without being
+exported. No other module can import from a `_test` file, and no other module
+gets to see `shape`'s private names.
+
+```medaka-nocheck: a test file for a module shape that exports Shape and area and keeps side private
+import shape.{Shape(..), area, side}
+import test.{expectEqual}
+
+test "side drops the sign" = expectEqual 3 (side (0 - 3))
+
+prop "a box is as large as its sides" (w : Int) (h : Int) =
+  area (Box w h) == side w * side h
+```
+
+`medaka test shape_test.mdk` runs that file, and `medaka test` on the directory
+runs it and `shape.mdk` both. A module's doctests are part of the module:
+`medaka test shape.mdk` runs them, and running the test file alone does not.
+
 ## `repl`
 
 ```
@@ -147,20 +240,69 @@ $ medaka repl
 medaka repl (:quit to exit, :reset to clear session)
 > 1 + 1
 2 : Int
-> "hi" ++ " there"
-hi there : String
+> double x = x * 2
+val double : Num a => a -> a
+> double 21
+42 : Int
+> :type double
+Num a => a -> a
+> 10 / 0
+<repl>: runtime error [E-DIV-ZERO]: division by zero
+> double 4
+8 : Int
+> import list.{reverse}
+> reverse [1, 2, 3]
+[3, 2, 1] : List Int
 > :quit
 ```
 
-Each line is evaluated and printed with its type. `:reset` forgets everything bound
-so far and `:quit` exits. There is no module loading and nothing persists between
-sessions. It is for finding out what an expression does, not for building anything.
+Each line is checked, compiled and run on the same bytecode VM as `medaka run`, against
+the standard library linked into the `medaka` binary, and its value is printed with its
+type. A value prints the way `debug` shows it, so a `String` carries its quotes, and a
+`Unit` result prints no line. `:type` prints the general type of an expression, and
+`:browse` lists what the session has defined. `:reset` forgets everything defined so far
+and `:quit` exits. Nothing persists between sessions.
+
+A runtime error is the error of the line that caused it. The session reports it and goes
+on, with everything defined before that line still in place, as `double 4` shows above.
+
+Ctrl-C stops a line that is still running. The session reports `interrupted` and prompts
+again, with everything defined before that line still in place. A line that is waiting
+inside the runtime (a read, a sleep) is not stopped while it waits: it stops once it is
+running Medaka code again, or finishes if little was left to run. Pressing Ctrl-C a second
+time before then ends `medaka repl`, as it does at the prompt.
+Types, interfaces and `impl`s declared on one line serve the lines after it, and an
+`impl` may be entered on a line of its own.
+
+`import` works at the prompt, for the standard library and for the modules of the
+project the prompt was started in. A project module is compiled from its source as a
+line of its own:
+
+```
+$ medaka repl
+medaka repl (:quit to exit, :reset to clear session)
+> import shapes.{Shape(..), area}
+> area (Square 4)
+16 : Int
+> Circle 2
+Circle 2 : Shape
+```
+
+A module file is read when it is imported. To pick up an edit made after that, enter
+`:reset` and import the module again.
+
+`medaka repl --engine eval` runs the older tree evaluator in place of the VM. It
+re-checks every earlier declaration on each line, cannot import a module, and binds
+the stricter set of primitives that [Engines and Targets](../advanced/engines-and-targets.md)
+describes for `medaka test --engines eval`. Reach for it only to compare the two
+engines. The REPL is for finding out what an expression does, not for building
+anything.
 
 ## The playground
 
 The [playground](https://medaka-lang.dev) is the same compiler, compiled to
 WebAssembly and running in your browser with no server. It offers one action: edit,
-run, read the output. That is `medaka run` in a sandbox. There is no `fmt`, `lint`,
+run, read the output. The browser executes the WebAssembly build. There is no `fmt`, `lint`,
 `test`, or project layout there, because there is no filesystem. Use it to try
 something in a few seconds, and switch to the command line once you are keeping the
 code.

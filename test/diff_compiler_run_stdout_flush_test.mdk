@@ -51,15 +51,25 @@ import compiler_cli_test_support.{
   EngineDeath(..),
   binaryRanClean,
   RuntimeOutcome(..),
+  boundedInTree,
   checkRunBuildAll,
   fatalOutcomeSweep,
   rosterAgreement,
 }
 import io.{runVerb}
 import list.{somes, zipWith}
-import string.{trim}
-import test.{Expectation, expectAll, expectEach, expectEqual, fail}
-import test_process.{medakaRoot}
+import string.{contains, trim}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectFalse,
+  expectTextContainsAll,
+  fail,
+  labelFail,
+}
+import test_process.{medakaBin, medakaRoot}
 
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/run_stdout_flush_fixtures"
@@ -190,5 +200,185 @@ test "run and build+exec print text and writeStdoutBytes in program order on eve
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
       let result = expectEach (orderExpectations dir)
+      let _ = runVerb "rm" ["-rf", dir]
+      result
+
+-- # Order against the other streams
+--
+-- Standard output is block buffered when it is not a terminal, so text a
+-- program printed could reach its reader after something the program did
+-- later.  The runtime hands standard output over before a write to standard
+-- error, a read of standard input, a sleep and the start of a child.  Each
+-- program below is built and then run both ways by one `sh` script whose
+-- `$1` is the compiler, `$2` the program, `$3` its binary and `$4` a file of
+-- the program's own.
+
+streamPaths : String -> String -> (String, String, String)
+streamPaths dir name =
+  ("\{dir}/\{name}.mdk", "\{dir}/\{name}.bin", "\{dir}/\{name}.seen")
+
+-- [script] after a build of `$2` into `$3`; a failed build prints its log and
+-- exits 9.
+afterBuild : String -> String
+afterBuild script =
+  "\"$1\" build \"$2\" -o \"$3\" > \"$3.log\" 2>&1 || { cat \"$3.log\"; exit 9; }\n\{script}"
+
+-- What [script] wrote to standard output and to standard error, over the
+-- program [source] written as [name] in [dir].  Every script ends in a
+-- command that succeeds, so one that does not exit 0 did not run as written
+-- (a failed build exits 9), and that is an error here.
+streamRun : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, FileWrite, IO> Result String (String, String)
+streamRun dir name source script =
+  let (entry, bin, seen) = streamPaths dir name
+  let argv = ["-c", afterBuild script, "sh", medakaBin (), entry, bin, seen]
+  match writeFile entry source
+    Err e => Err "could not write \{entry}: \{e}"
+    Ok _ => match boundedInTree 300 "sh" argv
+      Ok (0, out, err) => Ok (out, err)
+      Ok (code, out, err) => Err "the script exited \{code}: \{out}\{err}"
+      Err e => Err e
+
+-- Two lines on each stream, alternating.
+alternatingSource : String
+alternatingSource =
+  "main =\n  println \"out 1\"\n  ePutStrLn \"err 1\"\n  println \"out 2\"\n  ePutStrLn \"err 2\"\n"
+
+alternatingLines : String
+alternatingLines = "out 1\nerr 1\nout 2\nerr 2\n"
+
+-- Both streams into the one pipe this test reads.
+alternatingScript : String
+alternatingScript =
+  "\"$1\" run \"$2\" 2>&1; echo \"run=$?\"; \"$3\" 2>&1; echo \"bin=$?\""
+
+-- Prints `A` with no newline, does [action], and then reports on standard
+-- error what has reached the file its standard output is.
+seenSource : String -> String -> String
+seenSource seen action =
+  "main =\n  putStr \"A\"\n  \{action}\n  match readFile \"\{seen}\"\n    Ok text => ePutStr (\"[\" ++ text ++ \"]\")\n    Err e => ePutStr (\"unreadable: \" ++ e)\n"
+
+-- Standard output is the program's own file `$4`; standard input is empty.
+seenRunScript : String
+seenRunScript = "\"$1\" run \"$2\" > \"$4\" < /dev/null; echo \" run=$?\" >&2"
+
+seenBinScript : String
+seenBinScript = "\"$3\" > \"$4\" < /dev/null; echo \" bin=$?\" >&2"
+
+-- `(name, action, runs under run)`.  `medaka run` refuses a child process
+-- without a policy, so that row is asked of the binary alone.
+seenRows : List (String, String, Bool)
+seenRows = [
+  ("seen_read_line", "let _ = readLine ()", True),
+  ("seen_read_line_opt", "let _ = readLineOpt ()", True),
+  ("seen_read_all", "let _ = readAll ()", True),
+  ("seen_sleep", "sleepMs 1", True),
+  ("seen_child", "let _ = runCommand \"true\" []", False),
+]
+
+seenExpectation : String ->
+  (String, String, Bool) ->
+  <Exec, FileWrite, IO> (String, Expectation)
+seenExpectation dir (name, action, underRun) =
+  let (_, _, seen) = streamPaths dir name
+  let script =
+    if underRun then "\{seenRunScript}\n\{seenBinScript}" else seenBinScript
+  let reported = if underRun then "[A] run=0\n[A] bin=0\n" else "[A] bin=0\n"
+  (
+    name,
+    expectEqual
+      (Ok ("", reported))
+      (streamRun dir name (seenSource seen action) script),
+  )
+
+-- # A write that fails
+--
+-- Standard output opened for reading refuses every write.  The program has
+-- nothing else to say, so its one line is lost at the flush on exit: that is
+-- reported, and the exit code is 1.
+--
+-- A reader that went away is not reported.  The program prints more than a
+-- pipe holds, so its write is still waiting when `head` leaves, and it ends
+-- there as any tool does on SIGPIPE: the shell reads 141, and the line the
+-- program writes to standard error after its output is never written.
+
+lostScript : String
+lostScript =
+  "\"$1\" run \"$2\" 1< /dev/null; echo \"run=$?\" >&2; \"$3\" 1< /dev/null; echo \"bin=$?\" >&2"
+
+goneSource : String
+goneSource =
+  "import string.{repeat}\n\nmain =\n  putStr (repeat 100000 \"gone\\n\")\n  ePutStr \"END\"\n"
+
+goneScript : String
+goneScript =
+  "{ \"$1\" run \"$2\"; echo \"run=$?\" >&2; } | head -1; { \"$3\"; echo \"bin=$?\" >&2; } | head -1"
+
+-- A child of `runCommand` is stopped by SIGPIPE as it would be from a shell:
+-- `yes` ends when `head` leaves and says nothing on standard error.
+pipelineSource : String
+pipelineSource =
+  "main = match runCommand \"sh\" [\"-c\", \"yes | head -1\"]\n  Ok (code, out, err) => putStr \"code=\\{code} out=\\{out}err=[\\{err}]\\n\"\n  Err e => putStr \"failed: \\{e}\\n\"\n"
+
+pipelineScript : String
+pipelineScript = "\"$3\"; echo \"bin=$?\" >&2"
+
+lostExpectation : Result String (String, String) -> Expectation
+lostExpectation (Err e) = fail e
+lostExpectation (Ok (out, err)) = expectAll [
+  expectEqual "" out,
+  expectTextContainsAll
+    [
+      "[E-STDOUT-WRITE]: a write to standard output failed: ",
+      "run=1",
+      "bin=1",
+    ]
+    err,
+]
+
+goneExpectation : Result String (String, String) -> Expectation
+goneExpectation (Err e) = fail e
+goneExpectation (Ok (out, err)) = expectAll [
+  expectEqual "gone\ngone\n" out,
+  expectTextContainsAll ["run=141", "bin=141"] err,
+  labelFail "reported" (expectFalse (contains "E-STDOUT-WRITE" err)),
+  labelFail "ran on" (expectFalse (contains "END" err)),
+]
+
+streamExpectations : String -> <Exec, FileWrite, IO> List (String, Expectation)
+streamExpectations dir =
+  [
+      (
+        "alternating",
+        expectEqual
+          (Ok ("\{alternatingLines}run=0\n\{alternatingLines}bin=0\n", ""))
+          (streamRun dir "alternating" alternatingSource alternatingScript),
+      ),
+      (
+        "lost",
+        lostExpectation
+          (streamRun dir "lost" "main = println \"lost\"\n" lostScript),
+      ),
+      (
+        "gone",
+        goneExpectation (streamRun dir "gone" goneSource goneScript),
+      ),
+      (
+        "pipeline",
+        expectEqual
+          (Ok ("code=0 out=y\nerr=[]\n", "bin=0\n"))
+          (streamRun dir "pipeline" pipelineSource pipelineScript),
+      ),
+    ]
+    ++ map (seenExpectation dir) seenRows
+
+test "run and build+exec hand standard output over before another stream, a read, a sleep and a child, and report a failed write" =
+  match orderDir ()
+    Err e => fail "no scratch directory: \{e}"
+    Ok dir =>
+      let result = expectEach (streamExpectations dir)
       let _ = runVerb "rm" ["-rf", dir]
       result

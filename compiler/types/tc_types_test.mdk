@@ -54,6 +54,7 @@ sampleElab = ElabResult {
 
 sampleInputs : Option EntryKey -> DriveInputs
 sampleInputs driver = DriveInputs {
+  diIncrements = omEmpty,
   diExecutedMainDriver = driver,
   diManifestRequests = [],
   diStdlibOwned = omEmpty,

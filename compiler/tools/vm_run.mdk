@@ -28,14 +28,17 @@ import backend.bc_validate.{validateObject}
 import backend.emit_plan.{EmitPlan, buildEmitPlan, buildEmitPlanWithIdentity}
 import backend.extern_requirements.{planExterns}
 import backend.package_identity.{
-  PackageIdentity(..), IdentityPlan(..), renderIdentityDefect, packageFileMark
+  PackageIdentity(..), IdentityPlan(..), renderIdentityDefect, packageFileMark,
+  withPlannedTypes
 }
 import backend.package_interface.{
   PackageInterface(..), missingExports, decodeInterfaceWithDigest,
-  linkedRowsOfPackage
+  linkedRowsOfPackage, linkedInstancesOf
 }
 import tools.stdlib_fingerprint.{stdlibFingerprint}
-import backend.package_plan.{planPackage, PackagePlan(..), PackageInstance(..)}
+import backend.package_plan.{
+  planPackage, PackagePlan(..), PackageInstance(..), instanceRows, methodRows
+}
 import backend.emit_target.{Backend(..)}
 import backend.dispatch_reach.{reachClosedProgram}
 import backend.extern_catalog.{runtimeDomain}
@@ -51,7 +54,7 @@ import ir.core_pass.{PassConfig, defaultPassConfig}
 import ir.core_ir.{
   CProgram(..), CBind(..), CImplEntry(..), DeclFacts(..), originModule,
   isModuleMain, implOwner, entryKey, LinkedRows(..), LinkedInstance(..),
-  extendLinkedBindings
+  extendLinkedBindings, extendLinkedInstances
 }
 import support.ordmap.{omKeys, omFromNames, omEmpty, omHasKey, omLookup}
 import ir.dce.{dceFilter, valueRoots}
@@ -59,7 +62,7 @@ import bytes as B
 import set as Elems
 import string as S
 import string.{join, replaceAll, stripPrefix}
-import list.{partitionResults, nub, lookup}
+import list.{partitionResults, nub, lookup, dropWhileEnd}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 export
@@ -95,7 +98,7 @@ compilePreparedVm input = do
   let owner = input.inputOwner
   let program =
     lowerPreparedVm
-      wholeProgramConfig
+      { wholeProgramConfig | interpreted = True }
       owner
       input.inputFacts
       input.inputCore
@@ -261,11 +264,7 @@ public export data RunProgram = RunProgram {
   modules : List (String, List Decl),
 }
 
-public export data PreparedVm = PreparedVm {
-  object : BytecodeObject,
-  entry : Int,
-  bytes : B.Bytes,
-}
+public export data PreparedVm = PreparedVm { entry : Int, bytes : B.Bytes }
 
 export
 prepareExecutedVm : RunProgram -> Result String PreparedVm
@@ -286,7 +285,7 @@ prepareExecutedVm checked = do
     inputModules = modules,
   }
   bytes <- runtimeObjectBytes object
-  Ok (PreparedVm object entry bytes)
+  Ok (PreparedVm entry bytes)
 
 -- The program's modules with the paths they were read from stamped, the facts
 -- its lowering reads, and the id of its entry module.
@@ -431,7 +430,7 @@ lowerUserOnly stdlibRoot pkg checked =
     lowerUserVm
       (linkedRowsOfPackage stdlibRoot pkg)
       libs
-      linkedConfig
+      userConfig
       owner
       (withSymbolOrigins origins executedFacts)
       pins
@@ -491,6 +490,13 @@ data LinkedUnits = LinkedUnits {
 linkedConfig : PassConfig
 linkedConfig = { defaultPassConfig | noInline = indexTwinNames }
 
+-- `linkedConfig` for a lowering that holds no library body: every function its
+-- inliner reads is one the program runs as bytecode. The whole lowering reads
+-- the library's bodies too, and a call of one is a reference to the package's
+-- row, which the link checks; it keeps `linkedConfig`.
+userConfig : PassConfig
+userConfig = { linkedConfig | interpreted = True }
+
 -- Why a program `lowerUserVm` lowered against [pkg] cannot be linked so, by
 -- rule; None when it can. `synthesized`: a library unit holds a digit-named
 -- binding that is not a driver pin. `kept`: the program names a library
@@ -547,16 +553,29 @@ wholeLoweringClass pkg pins units origins program named =
   else
     None
 
+-- A session input's object with what the input adds to the lowering of the
+-- inputs after it: the instances it defines, as the rows they link them by,
+-- and the session's type identities once the input's own types have theirs.
+public export data SessionObject = SessionObject {
+  object : BytecodeObject,
+  instances : List LinkedInstance,
+  identity : PackageIdentity,
+}
+
 -- A session object keeps every definition of its current input, including a
 -- function that no expression has called yet. Earlier session modules supply
--- names to the mangle and values to the VM through their linked rows.
+-- names to the mangle, their type and interface declarations to the lowering,
+-- and their values and instances to the VM through their linked rows. The
+-- identity is the one an earlier input of the session returned, or None for
+-- the package's own.
 -- Applying this to a root and link verdict prepares the shared package tables.
 export
 compileSessionObject : String ->
   LinkVerdict ->
   LinkedRows ->
+  Option PackageIdentity ->
   VmCompileInput ->
-  Result String BytecodeObject
+  Result String SessionObject
 compileSessionObject root link =
   let compiler = do
     _ <- link.linkApplicable
@@ -570,9 +589,9 @@ compileSessionObject root link =
         pkg
         (omFromNames pkg.modules omEmpty)
         (linkedRowsOfPackage root pkg))
-  session input => do
+  session known input => do
     emit <- compiler
-    emit session input
+    emit session known input
 
 nativeSiteEncoding : PackageInterface -> NativeSiteEncoding
 nativeSiteEncoding pkg = if pkg.nativeRanges then ObjectRanges else PackedStarts
@@ -583,10 +602,14 @@ compileSessionWith : String ->
   M.Map String Unit ->
   LinkedRows ->
   LinkedRows ->
+  Option PackageIdentity ->
   VmCompileInput ->
-  Result String BytecodeObject
-compileSessionWith root digest pkg libs lib session input = do
-  let rows = extendLinkedBindings lib session.linkedBindings
+  Result String SessionObject
+compileSessionWith root digest pkg libs lib session known input = do
+  let rows =
+    extendLinkedInstances
+      (extendLinkedBindings lib session.linkedBindings)
+      session.linkedInstances
   let (coreD, renamed, origins) =
     mangleUnitsEvFor
       input.inputFacts.pfSibling
@@ -598,23 +621,29 @@ compileSessionWith root digest pkg libs lib session input = do
   current <- match lookup input.inputOwner renamed
     Some decls => Ok decls
     None => Err "the checked session input has no module"
-  let libraryHeads =
+  -- A library module and an earlier input of the session each give their
+  -- declarations with no body: the rows answer for everything else of theirs.
+  let heads =
     flatMap
       ((mid, decls) =>
-        if omHasKey mid libs then filter (libraryDeclaration []) decls else [])
+        if mid == input.inputOwner then
+          []
+        else
+          filter (libraryDeclaration []) decls)
       (("core", coreD) :: renamed)
-  let declarations = libraryHeads ++ current
+  let declarations = heads ++ current
   let lowered =
     lowerProgramEmitLinked
       rows
-      linkedConfig
+      userConfig
       (withSymbolOrigins origins input.inputFacts)
       declarations
   let named = foreignNameSet lowered
   let program = withNamedInstances named lowered
   let (CProgram _ _ _ _ _ facts) = program
   let domain = runtimeDomain (externDecls input.inputRuntime)
-  let plan = buildEmitPlanWithIdentity VmBackend domain pkg.identity program
+  let base = optionOr pkg.identity known
+  let plan = buildEmitPlanWithIdentity VmBackend domain base program
   identity <- linkedIdentity [] pkg plan program
   emitted <- mapErr
     display
@@ -626,14 +655,29 @@ compileSessionWith root digest pkg libs lib session input = do
       program
       plan)
   _ <- checkRuntimeExterns emitted.references
-  linkedObject
+  object <- linkedObject
     digest
     pkg
     root
-    (map fst input.inputModules)
+    (filter (mid => omHasKey mid libs) (map fst input.inputModules))
     plan
     identity
     emitted
+  Ok SessionObject {
+    object = object,
+    instances = definedInstances input.inputOwner plan program,
+    identity = withPlannedTypes base identity,
+  }
+
+-- The instances the impls of [owner] define in [program], as the rows a later
+-- input of the session links them by.
+definedInstances : String -> EmitPlan -> CProgram -> List LinkedInstance
+definedInstances owner plan (CProgram _ _ _ impls _ facts) =
+  linkedInstancesOf
+    (filter
+      ((row : PackageInstance) => row.owner == owner)
+      (instanceRows plan facts))
+    (methodRows impls)
 
 -- The object of the user-only lowering: each library function and value it
 -- names is a native reference to its package row, each library instance it
@@ -826,7 +870,7 @@ finishLinked digest pkg stdlibRoot unit plan identity program emitted = do
   let (CProgram _ _ _ _ _ declared) = program
   entry <- entryIndex unit.unitOwner declared object.functions
   bytes <- runtimeObjectBytes object
-  Ok (PreparedVm object entry bytes)
+  Ok (PreparedVm entry bytes)
 
 linkedObject : String ->
   PackageInterface ->
@@ -923,6 +967,7 @@ runPreparedVm arguments prepared = do
   _ <- vmRunScalar program prepared.entry 11
   Ok ()
 
+export
 runPreparedReporting : Option VmReportSpec ->
   List String ->
   PreparedVm ->
@@ -944,12 +989,26 @@ runPreparedReporting (Some spec) arguments prepared =
 -- any loaded library module the plan does not place, in package order. The
 -- object's `needs` carries this order and the loader keeps it, so an
 -- initialiser runs after the modules it reads exactly as in a native program.
+--
+-- A plan places only the modules its drive typechecked. When a library module
+-- is checked from source and the modules it imports are served from their
+-- interface files, the plan places the importer alone, and putting it first
+-- would run its initialiser before theirs. The package's order is an
+-- initialisation order of every library module, so an unplaced module that
+-- precedes a placed one in it may be one the placed module reads: the whole
+-- list then takes the package's order.
 export
 needsInProgramOrder : List String -> List String -> List String -> List String
 needsInProgramOrder libs programOrder loaded =
   let wanted = names => filter (m => elem m libs && elem m loaded) names
   let placed = nub (wanted programOrder)
-  placed ++ filter (m => not (elem m placed)) (wanted libs)
+  let isPlaced m = elem m placed
+  let packaged = wanted libs
+  let throughLastPlaced = dropWhileEnd (m => not (isPlaced m)) packaged
+  if all isPlaced throughLastPlaced then
+    placed ++ filter (m => not (isPlaced m)) packaged
+  else
+    packaged
 
 -- Auto uses an applicable package. Require refuses a run that would need a
 -- closed object. Closed embeds all program and library code in bytecode.
@@ -1117,23 +1176,6 @@ vmLinkVerdict stdlibRoot loaded = do
     linkPackage = package,
     linkApplicable = applicable,
   }
-
--- Runs the checked program on the VM against the package in this binary when
--- [link] says it applies, as the closed object when it does not (unless
--- `MEDAKA_VM_LINK=require`), and refuses when it applies but disagrees with the
--- program. [stdlibRoot] is the directory the loader read the library modules
--- from; [served] is set when the drive served them (`ServedStdlib`).
-export
-runVmProgram : String ->
-  Result String LinkVerdict ->
-  Option ServedStdlib ->
-  RunProgram ->
-  Option VmReportSpec ->
-  List String ->
-  <IO, FileRead> Result String Unit
-runVmProgram stdlibRoot link served checked reporting arguments = do
-  prepared <- prepareRunVm stdlibRoot link served checked (isSome reporting)
-  runPreparedReporting reporting arguments prepared
 
 -- A test probe prepares once and executes its sections in separate processes.
 -- Its package selection and link report must agree with an ordinary VM run.

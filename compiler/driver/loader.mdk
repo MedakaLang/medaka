@@ -1737,6 +1737,16 @@ rewrittenPath (EdgeMissing _ _ _) path = path
 cycleChain : String -> List String -> List String
 cycleChain modId stack = reverseL (takeTo modId stack) ++ [modId]
 
+-- What to add to the cycle of a file that imports its own spelling, when
+-- another search root holds a module of that name: the import was meant for
+-- that one, and the nearer file took it.
+selfImportClause : List String -> String -> String -> <IO> String
+selfImportClause roots written file =
+  match find (holdsOtherFile (canonicalOrSelf file) written) roots
+    Some r =>
+      "; `import \{written}` reads this file, not `\{fileOfModuleId r written}`: rename this file to import that module"
+    None => ""
+
 takeTo : String -> List String -> List String
 takeTo _ [] = []
 takeTo target (x :: xs) = if x == target then [x] else x :: takeTo target xs
@@ -2407,9 +2417,12 @@ visitModChecked parseFn read scope graph roots stack visited acc importer (EdgeT
   if elem id visited then
     Ok (visited, acc)
   else if elem id stack then
+    let aside = match stack
+      top :: _ if top == id => selfImportClause roots written file
+      _ => ""
     Err
       (LoadCycle
-        "cyclic dependency: \{joinArrow (cycleChain key (map moduleKey stack))}"
+        "cyclic dependency: \{joinArrow (cycleChain key (map moduleKey stack))}\{aside}"
         importer
         (importSiteOf importer written))
   else do

@@ -1,0 +1,39 @@
+from pathlib import Path
+import os,shutil,subprocess as sp,sys,tempfile
+installation,validator,checkout,trace,temp=map(Path,sys.argv[1:])
+d=Path(tempfile.mkdtemp(dir=temp,prefix="vm-input-controls-"));print(d,flush=True)
+rows=d/"rows";rows.mkdir();lib=d/"stdlib";shutil.copytree(installation/"stdlib",lib)
+program=checkout/"test/stage_count_fixtures/startup4.mdk"
+env={k:v for k,v in os.environ.items() if not k.startswith(('VM_TEST_','MEDAKA_','GC_'))}
+env.update(MEDAKA_ROOT=str(d),MEDAKA_STRICT='1',MEDAKA_VM_LINK='require')
+def run(mode,env=env):
+    p=sp.run([validator,mode,rows,program,lib],cwd=d,env=env,capture_output=True,timeout=30)
+    assert p.returncode==0 and not p.stderr,(mode,p.stderr);return p.stdout
+def invoked(opts=[]):
+    return sp.run([installation/'medaka','run',*opts,program],cwd=d,env=env,capture_output=True,timeout=30)
+def check():
+    p=invoked();assert (p.returncode,p.stdout,p.stderr)==(0,b'hi\n',b''),p
+check();original=run('record')
+assert run('warm')==original
+import re
+opened={m[1] for l in trace.read_text().splitlines() if (m:=re.search(r'"([^"]+\.mdk[ide])"',l))}
+saved={str(installation/"stdlib"/Path(l.split(', ')[1]).relative_to(lib)) for l in original.decode().splitlines() if l.startswith('(side, ')}
+assert len(opened)==len(saved)==25 and opened==saved,(opened-saved,saved-opened)
+print('all 25 interface files seen in installed CLI trace matched by validation',flush=True)
+for path in [lib/'core.mdki',lib/'core.mdkd',lib/'core.mdke',lib/'list.mdki',lib/'list.mdkd',lib/'async.mdk']:
+    data=path.read_bytes();stat=path.stat()
+    if path.suffix=='.mdk':
+        path.write_bytes(data+b'\n')
+    else:
+        path.write_bytes(b'X'+data[1:]);os.utime(path,ns=(stat.st_atime_ns,stat.st_mtime_ns))
+    assert run('warm')!=original,path
+    p=invoked();assert p.returncode and not p.stdout and p.stderr,(path,p)
+    print(path.name,'changed validation and source CLI refused:',p.stderr.splitlines()[0][:130],flush=True)
+    path.write_bytes(data);assert run('warm')==original,path;check()
+path=lib/'list.mdkd';backup=path.with_suffix('.hold');path.rename(backup)
+assert run('warm')!=original
+p=invoked();print('missing list.mdkd: source returned',p.returncode,'stdout',p.stdout[:30],flush=True)
+backup.rename(path);check()
+assert run('warm',{**env,'VM_TEST_TARGET':'native'})!=original
+assert run('warm',{**env,'VM_TEST_ALLOW_INTERNAL':'1'})!=original
+print('target and allow-internal key controls passed',flush=True)

@@ -74,6 +74,54 @@ static int root_test(void) {
   return ok;
 }
 
+/* A released block of the first capacity is the next stack's, and comes back
+   cleared: the collector scans it, and a stale word would hold its referent.
+   A stack that outgrew the first capacity, or whose limit is below it, neither
+   leaves a spare nor takes one. */
+static int reuse_test(void) {
+  mdk_vm_stack first, second, small, large;
+  mdk_vm_frame frame = {7, 11, 13, 17};
+  if (!mdk_vm_stack_init(&first, 256, 64) || !mdk_vm_stack_push(&first, 41) ||
+      !mdk_vm_stack_push(&first, 43) || !mdk_vm_stack_frame(&first, frame)) return 0;
+  mdk_vm_word *words = first.words;
+  mdk_vm_frame *frames = first.frames;
+  mdk_vm_stack_destroy(&first);
+  if (!mdk_vm_stack_init(&small, 8, 2) || !mdk_vm_stack_push(&small, 5) ||
+      !mdk_vm_stack_frame(&small, frame)) return 0;
+  int ok = small.words != words && small.word_capacity == 8 && small.frames != frames;
+  if (!mdk_vm_stack_init(&second, 256, 64) || !mdk_vm_stack_push(&second, 7) ||
+      !mdk_vm_stack_frame(&second, frame)) return 0;
+  ok = ok && second.words == words && second.frames == frames && second.words[0] == 7;
+  for (size_t i = 1; ok && i < second.word_capacity; ++i) ok = second.words[i] == 0;
+  if (!mdk_vm_stack_init(&large, 256, 8)) return 0;
+  for (int i = 0; ok && i < 100; ++i) ok = mdk_vm_stack_push(&large, i + 1);
+  mdk_vm_word *grown = large.words;
+  mdk_vm_stack_destroy(&large);
+  mdk_vm_stack_destroy(&second);
+  mdk_vm_stack_destroy(&small);
+  if (!mdk_vm_stack_init(&first, 256, 8) || !mdk_vm_stack_push(&first, 1)) return 0;
+  ok = ok && first.words == words && first.words != grown;
+  mdk_vm_stack_destroy(&first);
+  return ok;
+}
+
+/* A few words move one at a time and many in one call; either way the
+   regions may overlap in the stated direction. */
+static int move_test(void) {
+  enum { MANY = 3 * MDK_VM_FEW_WORDS };
+  for (size_t count = 0; count <= MANY; ++count) {
+    mdk_vm_word down[MANY + 2], up[MANY + 2];
+    for (size_t i = 0; i < MANY + 2; ++i) down[i] = up[i] = (mdk_vm_word)(100 + i);
+    mdk_vm_move_down(down, down + 1, count);
+    mdk_vm_move_up(up + 1, up, count);
+    for (size_t i = 0; i < count; ++i)
+      if (down[i] != (mdk_vm_word)(101 + i) || up[i + 1] != (mdk_vm_word)(100 + i)) return 0;
+    if (down[count] != (mdk_vm_word)(100 + count) || up[0] != 100 ||
+        up[count + 1] != (mdk_vm_word)(101 + count)) return 0;
+  }
+  return 1;
+}
+
 int vm_stack_tests(void) {
   mdk_vm_stack stack;
   mdk_vm_frame frame = {7, 11, 13, 17};
@@ -92,7 +140,7 @@ int vm_stack_tests(void) {
       stack.frames[0].function != 7 || stack.frames[1].operands != 17)
     goto fail_stack;
   mdk_vm_stack_destroy(&stack);
-  if (!root_test()) goto fail;
+  if (!root_test() || !reuse_test() || !move_test()) goto fail;
   return 0;
 fail_stack:
   mdk_vm_stack_destroy(&stack);

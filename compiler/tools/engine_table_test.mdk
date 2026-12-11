@@ -95,7 +95,8 @@ test "VM capability cells follow executable adapters and inline opcodes" =
       expectEqual (Some "canned") (vmText "setAbortReport" rows),
       expectEqual (Some "refused") (vmText "socketFd" rows),
       expectEqual (Some "refused") (vmText "listenSocketFd" rows),
-      expectEqual (Some "refused") (vmText "runCommand" rows),
+      expectEqual (Some "policy") (vmText "runCommand" rows),
+      expectEqual (Some "policy") (vmText "runCommandBatch" rows),
       expectEqual (Some "refused") (vmText "vmLoadObject" rows),
     ]
 

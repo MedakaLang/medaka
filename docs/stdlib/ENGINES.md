@@ -10,25 +10,28 @@ is left out; so is any extern the compiler's backend table does not list.
 
 - **oracle**: the compiler's internal reference interpreter, which its own
   differential tests use; you never run it directly.
-- **run**: `medaka run --engine eval` (the current default).
-- **test --engines eval, repl**: `medaka test --engines eval` and `medaka repl`.
+- **run (eval)** selects the tree evaluator with `medaka run --engine eval`.
+- **test --engines eval, repl --engine eval**: `medaka test --engines eval` and
+  `medaka repl --engine eval`.
   Plain `medaka test` runs natively, so read the **native** column for it.
 - **native**: a program built with `medaka build`, and the default `medaka test`.
 - **wasm**: a program built for the wasm target (the browser playground),
   and `medaka test --engines wasm`.
-- **vm**: `medaka run --engine vm`, the bytecode engine, which is opt-in. An
-  extern is `real` there only when the engine has a binding for it. File grants
-  and capability checks apply to those as they do under the other engines.
+- **run (vm)** executes bytecode with `medaka run`, `medaka run --engine vm` or
+  `medaka repl`.
+  File grants and capability checks apply to its extern bindings.
 
 ## Cells
 
 `real` is the extern's actual effect; `canned` is bound but does not
 perform the effect (a fixed value, a no-op or a captured buffer); `refused` is
-not bound, so the call is rejected or aborts.
+not bound, so the call is rejected or aborts; `policy` is performed only by
+`medaka run --policy <file>` when the policy grants it, and refused by
+`medaka run` without one and by `medaka repl`.
 
 ## Externs that differ
 
-| extern | oracle | run | test --engines eval, repl | native | wasm | vm |
+| extern | oracle | run (eval) | test --engines eval, repl --engine eval | native | wasm | run (vm) |
 |---|---|---|---|---|---|---|
 | `putStr` | canned | real | canned | real | real | real |
 | `putStrLn` | canned | real | canned | real | real | real |
@@ -70,11 +73,13 @@ not bound, so the call is rejected or aborts.
 | `args` | refused | real | refused | real | real | real |
 | `getEnv` | refused | real | refused | real | real | real |
 | `executablePath` | refused | real | refused | real | real | real |
+| `currentDir` | refused | real | refused | real | refused | real |
+| `environment` | refused | real | refused | real | refused | real |
 | `buildFingerprint` | refused | real | refused | real | refused | real |
 | `buildCommit` | refused | real | refused | real | refused | real |
 | `buildDate` | refused | real | refused | real | refused | real |
-| `runCommand` | refused | refused | refused | real | refused | refused |
-| `runCommandBatch` | refused | refused | refused | real | refused | refused |
+| `runCommand` | refused | refused | refused | real | refused | policy |
+| `runCommandBatch` | refused | refused | refused | real | refused | policy |
 | `exit` | refused | real | refused | real | real | real |
 | `stashRunStdout` | real | real | real | real | refused | real |
 | `enableRunStdoutFlush` | real | real | real | real | refused | real |
@@ -104,9 +109,9 @@ not bound, so the call is rejected or aborts.
 | `netSetTimeout` | refused | refused | refused | real | refused | refused |
 | `socketFd` | refused | refused | refused | real | refused | refused |
 | `listenSocketFd` | refused | refused | refused | real | refused | refused |
-| `pdsSignalStart` | refused | refused | refused | real | refused | refused |
-| `pdsSignalRequested` | refused | refused | refused | real | refused | refused |
-| `ioPoll` | refused | refused | refused | real | refused | refused |
+| `pdsSignalStart` | refused | refused | refused | real | refused | real |
+| `pdsSignalRequested` | refused | refused | refused | real | refused | real |
+| `ioPoll` | refused | refused | refused | real | refused | real |
 | `netSetNonblock` | refused | refused | refused | real | refused | refused |
 | `netSetNonblockListener` | refused | refused | refused | real | refused | refused |
 | `netTryAccept` | refused | refused | refused | real | refused | refused |
@@ -134,18 +139,18 @@ not bound, so the call is rejected or aborts.
 | `hashStringHex` | real | real | real | real | refused | real |
 | `hashFile` | refused | real | refused | real | refused | real |
 | `byteBlockWriteStdout` | canned | real | canned | real | real | real |
-| `processSubmitRaw` | refused | refused | refused | real | refused | refused |
-| `processStartRaw` | refused | refused | refused | real | refused | refused |
-| `processRetryStartRaw` | refused | refused | refused | real | refused | refused |
-| `processCheckStartRaw` | refused | refused | refused | real | refused | refused |
-| `processAbortStartRaw` | refused | refused | refused | real | refused | refused |
-| `processPollExitRaw` | refused | refused | refused | real | refused | refused |
-| `processCloseStdinRaw` | refused | refused | refused | real | refused | refused |
-| `processDisposeRaw` | refused | refused | refused | real | refused | refused |
-| `processSignalRaw` | refused | refused | refused | real | refused | refused |
-| `processTryReadRaw` | refused | refused | refused | real | refused | refused |
-| `processTryWriteRaw` | refused | refused | refused | real | refused | refused |
-| `processStreamFdRaw` | refused | refused | refused | real | refused | refused |
+| `processSubmitRaw` | refused | refused | refused | real | refused | policy |
+| `processStartRaw` | refused | refused | refused | real | refused | policy |
+| `processRetryStartRaw` | refused | refused | refused | real | refused | policy |
+| `processCheckStartRaw` | refused | refused | refused | real | refused | policy |
+| `processAbortStartRaw` | refused | refused | refused | real | refused | policy |
+| `processPollExitRaw` | refused | refused | refused | real | refused | policy |
+| `processCloseStdinRaw` | refused | refused | refused | real | refused | policy |
+| `processDisposeRaw` | refused | refused | refused | real | refused | policy |
+| `processSignalRaw` | refused | refused | refused | real | refused | policy |
+| `processTryReadRaw` | refused | refused | refused | real | refused | policy |
+| `processTryWriteRaw` | refused | refused | refused | real | refused | policy |
+| `processStreamFdRaw` | refused | refused | refused | real | refused | policy |
 | `stdioOpenRaw` | refused | refused | refused | real | refused | refused |
 | `stdioTryReadRaw` | refused | refused | refused | real | refused | refused |
 | `stdioTryWriteRaw` | refused | refused | refused | real | refused | refused |

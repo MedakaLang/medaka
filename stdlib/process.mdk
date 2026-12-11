@@ -8,6 +8,9 @@
    reports what is true now. The `process_async` module adds the waiting
    forms, with deadlines and cancellation.
 
+   `Process` and `LaunchTicket` are prelude types, in scope without an
+   import. Each carries the program's path, the one its `Exec` effect names.
+
    The child inherits nothing. The program is an absolute path, run directly
    with no shell and no search of `PATH`. Its environment is exactly the
    `env` list, and each of its standard streams is either a pipe to this
@@ -17,29 +20,36 @@
    `io.runCommandOk` are simpler. Use this module when the child is long
    lived, or when the program talks to it while it runs.
 
-   The operations work in a program built with `medaka build` on Linux. On
-   another platform they answer `Unsupported`, and `medaka run` refuses a
-   program that reaches them. -}
+   The operations work on Linux, in a program built with `medaka build` and
+   under `medaka run --policy <file>` when the policy grants `Exec` for the
+   program. Without a policy `medaka run` refuses a program that reaches
+   them, and on another platform they answer `Unsupported`. -}
 
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
+import bytes as B
+import list.{reverse}
 
 -- # Spawn options
 
 {- | What one of the child's standard streams is connected to: `Piped` for a
    pipe this program reads or writes, `Null` for the null device. -}
-public export data PipeChoice = Piped | Null
+public export data PipeChoice = Piped | Null deriving (Eq, Debug)
 
 {- | Whether the child shares this program's process group.
 
    `OwnGroup` makes the child the leader of a new group. A `signal` then
-   reaches every process in the group, and collecting the child's exit
-   status kills whatever is left of the group first. A descendant that
-   leaves the group is not covered. -}
-public export data GroupChoice = SameGroup | OwnGroup
+   reaches every process in the group. The group ends with its leader: when
+   the child's exit is collected, by `pollExit` or by a wait of
+   `process_async`, whatever is left of the group is killed first, with no
+   time to finish. So the program whose exit matters must be the child
+   itself: a shell wrapper replaces itself with it, by the shell's exec, and
+   does not run it as a command. A descendant that leaves the group is not
+   covered. -}
+public export data GroupChoice = SameGroup | OwnGroup deriving (Eq, Debug)
 
 {- | The signals `signal` can deliver: `Terminate` asks the child to exit,
    and `Kill` ends it without asking. -}
-public export data ProcessSignal = Terminate | Kill
+public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
 
 {- | How to start a child.
 
@@ -60,7 +70,7 @@ public export data SpawnOptions = SpawnOptions {
   stdout : PipeChoice,
   stderr : PipeChoice,
   group : GroupChoice,
-}
+} deriving (Eq, Debug)
 
 -- # Results
 
@@ -84,6 +94,7 @@ public export data ProcessOperation =
   | Read
   | Write
   | StreamLookup
+  deriving (Eq, Debug)
 
 {- | Why a process operation failed.
 
@@ -121,13 +132,17 @@ public export data ProcessError =
   | StreamFailed ProcessOperation Int String
   | SubmissionQueueFull
   | ProcessBusy
+  deriving (Eq, Debug)
 
 -- | The two streams a child writes: its standard output and standard error.
-public export data OutputStream = ChildStdout | ChildStderr
+public export data OutputStream = ChildStdout | ChildStderr deriving (Eq, Debug)
 
 {- | How a child ended: `Exited` with its exit code, or `Signalled` with the
    number of the signal that killed it and whether it left a core dump. -}
-public export data ExitStatus = Exited Int | Signalled Int Bool
+public export data ExitStatus =
+  | Exited Int
+  | Signalled Int Bool
+  deriving (Eq, Debug)
 
 {- | Why `start` produced no process.
 
@@ -149,6 +164,18 @@ public export data LaunchProgress process =
   | LaunchStarted process
   | LaunchFailed ProcessError
   | LaunchAborted
+
+-- A ticket and a process are claims on a child, with no text of their own.
+export impl Debug (StartError ticket) where
+  debug (StartRejected e) = "StartRejected \{derivedShowWrap (debug e)}"
+  debug (StartCleanupPending e _) =
+    "StartCleanupPending \{derivedShowWrap (debug e)} <ticket>"
+
+export impl Debug (LaunchProgress process) where
+  debug LaunchPending = "LaunchPending"
+  debug (LaunchStarted _) = "LaunchStarted <process>"
+  debug (LaunchFailed e) = "LaunchFailed \{derivedShowWrap (debug e)}"
+  debug LaunchAborted = "LaunchAborted"
 
 choice : PipeChoice -> Int
 choice Piped = 0
@@ -373,6 +400,415 @@ tryWrite p bytes offset count =
 export
 streamFd : Process p -> Int -> <Exec p> Result ProcessError Int
 streamFd p stream = mapErr rawError (processStreamFdRaw p stream)
+
+-- # Running to the end
+
+{- | What `run` is asked to do, read from `runOptions` and changed field by
+   field: `{ runOptions | arguments = ["-l"], timeoutMs = Some 5000 }`.
+
+   `arguments`, `workDir` and `environment` mean what `argv`, `cwd` and `env`
+   mean in `SpawnOptions`: the arguments after the program name, the child's
+   working directory as an absolute path, and its whole environment, so an
+   empty list starts it with no variables. `input` is text written to the
+   child's standard input, after which the input is closed; `None` connects
+   standard input to the null device. `timeoutMs` is the time limit in
+   milliseconds, counted from the start of the child; `None` sets no limit,
+   and a limit of zero or less ends the child at the first look. -}
+public export data RunOptions = RunOptions {
+  arguments : List String,
+  workDir : String,
+  environment : List (String, String),
+  input : Option String,
+  timeoutMs : Option Int,
+} deriving (Eq, Debug)
+
+{- | The options `run` starts from: no arguments, the working directory `/`,
+   an empty environment, no input and no time limit.
+
+   `inheritOptions ()` starts from the caller's own directory and environment
+   instead.
+
+   > runOptions.timeoutMs
+   None
+   > runOptions.arguments
+   [] -}
+export
+runOptions : RunOptions
+runOptions = RunOptions {
+  arguments = [],
+  workDir = "/",
+  environment = [],
+  input = None,
+  timeoutMs = None,
+}
+
+{- | `runOptions` with the working directory set to this program's current
+   directory and the environment set to this program's environment, which
+   is how a shell starts a command: `{ inheritOptions () | arguments = ["-l"] }`.
+
+   When the current directory cannot be read, for instance because it has
+   been removed, `workDir` stays `/`. -}
+export
+inheritOptions : Unit -> <Env> RunOptions
+inheritOptions _ =
+  let here = match currentDir ()
+    Ok dir => dir
+    Err _ => runOptions.workDir
+  { runOptions | workDir = here, environment = environment () }
+
+{- | How a run ended, with the status the child ended with: `Ended` for a child
+   that finished before the time limit, `TimedOut` for one that was still
+   running when the limit passed and was then stopped. Its status is the
+   signal that stopped it, or an exit code if it exited as the request
+   arrived. -}
+-- Neither constructor is a failure: both carry a finished run's status.
+-- lint-disable-next-line rule-clone-type
+public export data RunEnd =
+  | Ended ExitStatus
+  | TimedOut ExitStatus
+  deriving (Eq, Debug)
+
+{- | What a run produced: how it ended, and what the child wrote to its
+   standard output (`out`) and standard error (`err`). After a `TimedOut` the
+   two hold what was written before the child's group was ended. -}
+public export data RunResult text = RunResult {
+  outcome : RunEnd,
+  out : text,
+  err : text,
+} deriving (Eq, Debug)
+
+-- What the loop knows between two looks at the child. `pending` is the input
+-- still to be written, with the offset reached. `stopAt` is the moment the
+-- limit passed; the child is asked to stop then and killed `graceSec` later.
+-- `idle` counts the looks in a row that left nothing to watch but the exit.
+data Watch = Watch {
+  outChunks : List Bytes,
+  errChunks : List Bytes,
+  outOpen : Bool,
+  errOpen : Bool,
+  status : Option ExitStatus,
+  pending : Option (Bytes, Int),
+  stopAt : Option Float,
+  killed : Bool,
+  idle : Int,
+}
+
+-- The time between asking a child to stop and killing it.
+graceSec : Float
+graceSec = 0.2
+
+-- The longest wait between two looks at a child. A child's exit is not a
+-- readable event, so a wait on its pipes alone could miss it.
+sliceMs : Int
+sliceMs = 20
+
+-- The chunks of one stream read before the loop looks at the clock again, so
+-- a child that never stops writing cannot hide its deadline.
+readRounds : Int
+readRounds = 16
+
+spawnOptions : RunOptions -> SpawnOptions
+spawnOptions opts = SpawnOptions {
+  argv = opts.arguments,
+  cwd = opts.workDir,
+  env = opts.environment,
+  stdin = if isSome opts.input then Piped else Null,
+  stdout = Piped,
+  stderr = Piped,
+  group = OwnGroup,
+}
+
+-- Reads what one stream holds now. The `Bool` is whether it is still open.
+drain : Process p ->
+  OutputStream ->
+  List Bytes ->
+  <Exec p> Result ProcessError (List Bytes, Bool)
+drain child stream chunks0 = go readRounds chunks0
+  where
+    go 0 chunks = Ok (chunks, True)
+    go n chunks = match tryRead child stream 65536
+      Err e => Err e
+      Ok None => Ok (chunks, True)
+      Ok (Some bytes) =>
+        if B.isEmpty bytes then
+          Ok (chunks, False)
+        else
+          go (n - 1) (bytes :: chunks)
+
+pump : Process p -> Watch -> <Exec p> Result ProcessError Watch
+pump child w = do
+  w1 <- pumpOut child w
+  pumpErr child w1
+
+pumpOut : Process p -> Watch -> <Exec p> Result ProcessError Watch
+pumpOut child w =
+  if w.outOpen then
+    map
+      ((chunks, open) => { w | outChunks = chunks, outOpen = open })
+      (drain child ChildStdout w.outChunks)
+  else
+    Ok w
+
+pumpErr : Process p -> Watch -> <Exec p> Result ProcessError Watch
+pumpErr child w =
+  if w.errOpen then
+    map
+      ((chunks, open) => { w | errChunks = chunks, errOpen = open })
+      (drain child ChildStderr w.errChunks)
+  else
+    Ok w
+
+-- Writes the next piece of the input, and closes the child's standard input
+-- once all of it is written. A child that has closed its end gives up the
+-- rest of the input without making the run fail.
+feed : Process p -> Watch -> <Exec p> Result ProcessError Watch
+feed child w = match w.pending
+  None => Ok w
+  Some (bytes, offset) =>
+    if isSome w.status || offset >= B.length bytes then
+      endInput child w
+    else match tryWrite child bytes offset (min 65536 (B.length bytes - offset))
+      Ok (Some n) => Ok ({ w | pending = Some (bytes, offset + n) })
+      Ok None => Ok w
+      Err (StreamFailed Write _ _) => endInput child w
+      Err e => Err e
+
+endInput : Process p -> Watch -> <Exec p> Result ProcessError Watch
+endInput child w = map (_ => { w | pending = None }) (closeStdin child)
+
+reap : Process p -> Watch -> <Exec p> Result ProcessError Watch
+reap child w = match w.status
+  Some _ => Ok w
+  None => map (status => { w | status = status }) (pollExit child)
+
+-- Asks the child to stop when the limit has passed, and kills it when it has
+-- not stopped `graceSec` later. A child that has already been collected has
+-- nothing to receive either signal.
+enforce : Process p -> Option Float -> Float -> Watch -> <Exec p> Watch
+enforce child limit now w = match (w.stopAt, limit)
+  (None, Some deadline) =>
+    if now >= deadline then
+      if isNone w.status then
+        bestEffort
+          "a child that just exited has nothing to stop"
+          (signal child Terminate)
+      { w | stopAt = Some now }
+    else
+      w
+  (Some t, _) =>
+    if not w.killed && isNone w.status && now >= t + graceSec then
+      bestEffort
+        "a child that just exited has nothing to kill"
+        (signal child Kill)
+      { w | killed = True }
+    else
+      w
+  _ => w
+
+-- The child's status, once the loop has what it came for: the exit and the
+-- end of both streams, or, after the limit, the exit and the grace period.
+finished : Float -> Watch -> Option ExitStatus
+finished now w =
+  if not w.outOpen && not w.errOpen || graceOver now w then w.status else None
+
+graceOver : Float -> Watch -> Bool
+graceOver now w = match w.stopAt
+  Some t => now >= t + graceSec
+  None => False
+
+-- Milliseconds until the loop must act on the clock, if it must.
+untilClock : Option Float -> Float -> Watch -> Option Int
+untilClock limit now w = match (w.stopAt, limit)
+  (None, Some deadline) => Some (ceilMs (deadline - now))
+  (Some t, _) => if w.killed then None else Some (ceilMs (t + graceSec - now))
+  _ => None
+
+ceilMs : Float -> Int
+ceilMs sec = floatToInt (sec * 1000.0) + 1
+
+-- The descriptors the loop has a reason to wake for, with what it wants of
+-- each: bit 1 readable, bit 2 writable.
+interests : (Int, Int, Int) -> Watch -> List (Int, Int)
+interests (fin, fout, ferr) w =
+  (if w.outOpen then [(fout, 1)] else [])
+    ++ (if w.errOpen then [(ferr, 1)] else [])
+    ++ (if isSome w.pending then [(fin, 2)] else [])
+
+-- Waits until a watched descriptor is ready or the next look is due, and
+-- answers the watch for the next look. With nothing to watch, only the
+-- child's exit is left to notice, and the wait is `idleMs`.
+nap : (Int, Int, Int) -> Option Float -> Float -> Watch -> <Clock> Watch
+nap fds limit now w =
+  let due = match untilClock limit now w
+    Some ms => max 1 (min sliceMs ms)
+    None => sliceMs
+  match interests fds w
+    [] =>
+      sleepMs (idleMs w.idle due)
+      { w | idle = w.idle + 1 }
+    wanted =>
+      let fdArray = arrayFromList (map fst wanted)
+      let wantArray = arrayFromList (map snd wanted)
+      match ioPoll fdArray wantArray due
+        Ok _ => { w | idle = 0 }
+        Err _ =>
+          sleepMs 1
+          { w | idle = 0 }
+
+-- The sleep before look number `idle` of a run of looks with nothing to
+-- watch, when the next look is due in `due` milliseconds. A child's pipes
+-- close a moment before its exit can be collected, so the first looks follow
+-- at once; a child that closed its streams and runs on is looked at ever
+-- more rarely.
+idleMs : Int -> Int -> Int
+idleMs idle due
+  | idle < 40 = 0
+  | idle < 60 = 1
+  | otherwise = min due 5
+
+-- One look at the child: what it wrote, what is left to send it, whether it
+-- has exited.
+look : Process p -> Watch -> <Exec p> Result ProcessError Watch
+look child w = do
+  w1 <- pump child w
+  w2 <- feed child w1
+  reap child w2
+
+supervise : Process p ->
+  (Int, Int, Int) ->
+  Option Float ->
+  Watch ->
+  <Exec p, Clock> Result ProcessError (ExitStatus, Watch)
+supervise child fds limit w0 = go w0
+  where
+    go w = match look child w
+      Err e => Err e
+      Ok w1 =>
+        let now = monotonicSec ()
+        match finished now w1
+          Some status => Ok (status, w1)
+          None => go (nap fds limit now (enforce child limit now w1))
+
+-- Waits for a killed child's exit, so that its handle can be released.
+awaitExit : Process p -> Int -> <Exec p, Clock> Unit
+awaitExit _ 0 = ()
+awaitExit child n = match pollExit child
+  Ok None =>
+    sleepMs 2
+    awaitExit child (n - 1)
+  _ => ()
+
+-- Ends a child that the run cannot finish with, and releases its handle.
+abandon : Process p -> <Exec p, Clock> Unit
+abandon child =
+  bestEffort
+    "a child that already exited has nothing to kill"
+    (signal child Kill)
+  awaitExit child 500
+  bestEffort "the handle is released when the child has exited" (dispose child)
+
+-- Settles a launch that `start` left unfinished.
+cancelLaunch : LaunchTicket p -> Int -> <Exec p, Clock> Unit
+cancelLaunch _ 0 = ()
+cancelLaunch ticket n = match abortStart ticket
+  Ok LaunchPending =>
+    sleepMs 1
+    cancelLaunch ticket (n - 1)
+  Ok (LaunchStarted child) => abandon child
+  _ => ()
+
+watchOf : Option Bytes -> Watch
+watchOf input = Watch {
+  outChunks = [],
+  errChunks = [],
+  outOpen = True,
+  errOpen = True,
+  status = None,
+  pending = map (bytes => (bytes, 0)) input,
+  stopAt = None,
+  killed = False,
+  idle = 0,
+}
+
+-- The run of a child that has started, up to but not including its release.
+drive : Process p ->
+  RunOptions ->
+  <Exec p, Clock> Result ProcessError (RunResult Bytes)
+drive child opts =
+  let input = map B.encodeUtf8 opts.input
+  let t0 = monotonicSec ()
+  let limit = map (ms => t0 + intToFloat ms / 1000.0) opts.timeoutMs
+  do
+    fds <- streamFds child (isSome input)
+    ended <- supervise child fds limit (watchOf input)
+    let (status, w) = ended
+    Ok RunResult {
+      outcome = if isSome w.stopAt then TimedOut status else Ended status,
+      out = B.concat (reverse w.outChunks),
+      err = B.concat (reverse w.errChunks),
+    }
+
+-- The descriptors of the child's standard input, output and error. The input
+-- has none when the child was given the null device.
+streamFds : Process p -> Bool -> <Exec p> Result ProcessError (Int, Int, Int)
+streamFds child hasInput = do
+  fout <- streamFd child 1
+  ferr <- streamFd child 2
+  fin <- if hasInput then streamFd child 0 else Ok (0 - 1)
+  Ok (fin, fout, ferr)
+
+{- | Runs `program` to its end and answers how it ended with the bytes it
+   wrote, as `run` does with text.
+
+   The same as `run`, except that `out` and `err` are the child's output
+   unchanged. -}
+export
+runBytes : (program : String) ->
+  RunOptions ->
+  <Exec program, Clock> Result ProcessError (RunResult Bytes)
+runBytes program opts = match start program (spawnOptions opts)
+  Err (StartRejected e) => Err e
+  Err (StartCleanupPending e ticket) =>
+    cancelLaunch ticket 1000
+    Err e
+  Ok child => match drive child opts
+    Err e =>
+      abandon child
+      Err e
+    Ok result => map (_ => result) (dispose child)
+
+{- | Runs `program` to its end and answers how it ended, with what it wrote to
+   its standard output and standard error.
+
+   The child runs with the arguments, working directory, environment and
+   input that `opts` names. Both of its output streams are read while it
+   runs, so a child that writes a great deal does not wait on this program.
+   It starts in a process group of its own. When the time limit passes the
+   group is asked to stop, and killed 200 ms later if it has not; the result
+   is then `TimedOut` and carries what was written until then. A child that
+   ends before the limit gives `Ended`, and whatever it left running in its
+   group is killed with it.
+
+   `Err (SpawnFailed ExecImage _ _)` when the program does not exist, and
+   another `Err` when the options are refused or a pipe fails. The child's
+   handle is released on every path. Output that is not UTF-8 is decoded
+   with U+FFFD in place of each invalid byte, as `bytes.decodeUtf8Lossy`
+   does; `runBytes` keeps the bytes.
+
+   The effect is `Exec program` and `Clock`, so a policy for `medaka run`
+   grants both. -}
+export
+run : (program : String) ->
+  RunOptions ->
+  <Exec program, Clock> Result ProcessError (RunResult String)
+run program opts =
+  map
+    (r => RunResult {
+      outcome = r.outcome,
+      out = B.decodeUtf8Lossy r.out,
+      err = B.decodeUtf8Lossy r.err,
+    })
+    (runBytes program opts)
 
 import test.{expectTrue}
 

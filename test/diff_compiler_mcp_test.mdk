@@ -431,7 +431,7 @@ bad = )
               "EOF clamp",
               expectTextContainsAll ["\"character\":11,\"line\":0"] eof,
             ),
-            ("formatter astral", expectTextContainsAll ["line 0, col 12"] fmt),
+            ("formatter astral", expectTextContainsAll ["line 0, col 14"] fmt),
             (
               "missing source",
               expectTextContainsAll ["cannot read file"] absent,

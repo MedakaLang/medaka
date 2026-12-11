@@ -28,8 +28,8 @@ because a plain string literal accepts only `\n`, `\t`, `\r`, `\0`, `\\`,
 
 The syntax accepted is:
 
-- `x`, `\.`, `\\`, `\n`, `\t`, `\r`, `\xHH`, `\u{HEX}`: one literal
-codepoint.
+- `x`, `\.`, `\\`, `\n`, `\t`, `\r`, `\f`, `\v`, `\a`, `\xHH`,
+`\u{HEX}`: one literal codepoint.
 - `.`: any codepoint but `\n`, or any at all under `(?s)`.
 - `[abc]`, `[a-z0-9]`, `[^...]`, with `\d`, `\w`, `\s` and their
 complements usable inside.
@@ -75,7 +75,7 @@ Why a pattern would not compile, and where.
 `position` is the codepoint offset in the pattern at which the parser
 gave up.
 
-Instances: `Eq`, `Debug`
+Instances: `Eq`, `Debug`, [`Display`](#display-regexerror)
 
 ### `Group`
 
@@ -421,4 +421,15 @@ subject. A subject with no match is returned whole.
 > split (mustCompile ",") ",a,"
 ["", "a", ""]
 ```
+
+## Instances
+
+### `Display RegexError`
+
+```
+impl Display RegexError
+```
+
+`display` renders the message and the position, as `mustCompile` words
+them.
 

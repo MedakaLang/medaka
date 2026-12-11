@@ -1,0 +1,7 @@
+exit=1
+--- stdout
+--- stderr
+error: <fixtures>/policy/io_declared.mdk:2:0: `main` performs <IO>, which the policy `<fixtures>/policy/echo_stdout.toml` does not grant; `IO` stands for every host effect, so write the labels performed in its place
+  |
+2 | main : <IO> Unit
+  | ^

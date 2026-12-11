@@ -1,0 +1,26 @@
+import tools.run_cmd.{runRunCmd}
+import driver.build_cmd.{readPreludeSources}
+import driver.cli_diagnostics.{orExit, takeShippedPrelude, deferredInto}
+import driver.interface_files.{PreludeInputs(..)}
+import frontend.desugar_cache.{desugaredPrelude}
+import support.timer.{now}
+import support.util.{envOr}
+
+warmPrelude root =
+  let prelude = orExit (readPreludeSources (root ++ "/stdlib"))
+  let _ = desugaredPrelude prelude.pnRuntimeSrc
+  let _ = desugaredPrelude prelude.pnCoreSrc
+  takeShippedPrelude (deferredInto False) prelude
+
+main =
+  let root = envOr "MEDAKA_ROOT" "."
+  let t0 = now ()
+  match getEnv "VM_STUDY_WARM"
+    Some "prelude" => warmPrelude root
+    Some "program" => runRunCmd False ["--engine=vm", envOr "VM_STUDY_EMPTY" ""]
+    _ => ()
+  let t1 = now ()
+  let a = allocBytes ()
+  runRunCmd False (args ())
+  let done = now ()
+  ePutStrLn ("study " ++ floatToString (t1 - t0) ++ " " ++ floatToString (done - t1) ++ " " ++ floatToString (allocBytes () - a))

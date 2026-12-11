@@ -355,12 +355,14 @@ pCopyFile : Value a -> Value a -> <FileRead, FileWrite | a> Value a
 pCos : Value a -> <a> Value a
 pCosh : Value a -> <a> Value a
 pCreatePrivateEntry : Value a -> Value a -> <FileWrite | a> Value a
+pCurrentDir : Value a -> <Env | a> Value a
 pDebugCharLit : Value a -> <a> Value a
 pDebugStringLit : Value a -> <a> Value a
 pDiscard : Value a -> <a> Value a
 pEPutStr : Value a -> <Stderr | a> Value a
 pEPutStrLn : Value a -> <Stderr | a> Value a
 pEnableRunStdoutFlush : Value a -> <a> Value a
+pEnvironment : Value a -> <Env | a> Value a
 pExecutablePath : Value a -> <Env | a> Value a
 pExit : Value a -> <Stderr | a> Value a
 pExp : Value a -> <a> Value a
@@ -451,6 +453,7 @@ pStringCompare : Value a -> Value a -> <a> Value a
 pStringConcat : Value a -> <a> Value a
 pStringCountOccurrences : Value a -> Value a -> <a> Value a
 pStringEndsWith : Value a -> Value a -> <a> Value a
+pStringFindBytesFrom : Value a -> Value a -> Value a -> <a> Value a
 pStringFromChars : Value a -> <a> Value a
 pStringFromUtf8Bytes : Value a -> <a> Value a
 pStringIndexOf : Value a -> Value a -> <a> Value a

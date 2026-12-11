@@ -1,0 +1,13 @@
+round	case	arm	collections	live_pointer_KiB	live_atomic_KiB	total_gc_ms
+0	representative	saved	7	718	1637	25.817
+0	representative	source	13	36204	12164	727.764
+0	full	saved	18	714.5	1640.5	75.178
+0	full	source	32	36210.0	12168.0	2066.085
+1	representative	source	13	36205	12166	810.548
+1	representative	saved	7	718	1637	29.186
+1	full	source	32	36205.5	12167.0	1969.763
+1	full	saved	18	714.5	1640.5	70.462
+2	representative	saved	7	715	1635	26.232
+2	representative	source	13	36203	12162	711.236
+2	full	saved	18	714.5	1640.5	66.118
+2	full	source	32	36205.0	12169.5	1682.486

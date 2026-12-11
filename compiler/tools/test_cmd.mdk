@@ -271,7 +271,6 @@ import driver.diagnostics.{
   FrontProgram(..),
   FrontNaming(..),
   ChainSteps(..),
-  noStdlibExports,
   siblingPairsOf,
   chainKeyOf,
   graphIdOf,
@@ -289,6 +288,7 @@ import driver.diagnostics.{
   parseErrDiag,
   Diag(..),
   diagIsError,
+  diagIdKind,
   diagOfResError,
   hintResErrors,
   hintResErrorPairs,
@@ -441,8 +441,8 @@ runTestUnderProfile engines runtimeP target roots cases filterOpt =
           let userDecls = targetDesugared tsrc
           let exempt =
             typecheckExempt target userDecls tsrc
-              && not (typecheckFirst engines filterOpt)
-          exemptNotice engines exempt target userDecls
+              && not (typecheckFirst engines)
+          exemptNotice exempt target userDecls
           match pinIndexForTarget target userDecls
             Err err =>
               ePutStrLn err
@@ -705,20 +705,23 @@ underMedakaRepoTestDir target =
 -- The exemption ANNOUNCEMENT, on the printing arm only (#1680).  The silent
 -- twin (`runTestReport`, for MCP/`--json`) has no stderr channel of its own and
 -- makes the same decision without it.
-exemptNotice : List Engine -> Bool -> String -> List Decl -> <IO> Unit
-exemptNotice _ False _ _ = ()
-exemptNotice engines True target userDecls =
-  ePutStrLn (typecheckSkipNotice engines target userDecls)
+exemptNotice : Bool -> String -> List Decl -> <IO> Unit
+exemptNotice False _ _ = ()
+exemptNotice True target userDecls =
+  ePutStrLn (typecheckSkipNotice target userDecls)
 
--- Does the run typecheck an exempt file whole before it selects tests?  A
--- compiled engine builds only the selected tests, so under `--filter` an
--- unselected ill-typed file would never meet a typechecker; both arms gate it
--- as `medaka check` does (`gateFail`) and the skip note is not printed for it.
--- The interpreter arm stays exempt: it runs the file untyped, so an unselected
--- ill-typed test is never read.  A mixed run takes the compiled engine's rule.
-typecheckFirst : List Engine -> Option String -> Bool
-typecheckFirst engines filterOpt =
-  isSome filterOpt && isSome (compiledBuildName engines)
+-- Does the run typecheck an exempt file whole before any engine runs it?  A
+-- compiled engine cannot run an ill-typed file: its build enforces the
+-- typechecker's verdict, and under `--filter` it builds only the selected
+-- tests, so an unselected ill-typed one would never meet a typechecker.  Both
+-- arms therefore gate the file as `medaka check` does (`gateRefusal`): each error
+-- is reported once, at its place in the source, where the build would report
+-- it at a position in the generated probe and fail every test of the file with
+-- it.  The skip note is not printed for such a run.  The interpreter arm stays
+-- exempt: it runs the file untyped.  A mixed run takes the compiled engine's
+-- rule.
+typecheckFirst : List Engine -> Bool
+typecheckFirst engines = isSome (compiledBuildName engines)
 
 -- Setup failures have no structured location; diagnostic failures retain per-file source.
 -- lint-disable-next-line rule-clone-type
@@ -744,7 +747,7 @@ renderTestReportError (TestDiagnosticError triples) =
 -- ONE elaboration the phases already need.
 -- Returns two components: the structured diagnostics, non-empty iff the module has an error,
 -- and the held pair, `None` for an exempt module (one that is not type-checked).
--- An exempt module is refused on resolve's errors alone (`exemptGateFail`),
+-- An exempt module is refused on resolve's errors alone (`nameGateFail`),
 -- an unbound name with `check`'s import remedy.
 singleFileGateParts : Bool ->
   List Decl ->
@@ -780,7 +783,7 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc
   let trust = entryTrust target stdlibDir
   let front = perfRow "test-gate" "single" (_ =>
     frontEnd
-      noStdlibExports
+      (stdlibExportsReader stdlibDir)
       (d =>
         singlePairDrive
           runtimeDecls
@@ -808,6 +811,7 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc
   else
     (None, front.foDriven)
 
+-- `singleFileGateParts` with its error as the refusal to print (`gateRefusal`).
 singleFileGate : Bool ->
   List Decl ->
   List Decl ->
@@ -832,7 +836,10 @@ singleFileGate exempt runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roo
       tsrc
       roots
       userDecls
-  (map renderTestReportError err, held)
+  (
+    map (gateRefusal exempt (typecheckExempt target userDecls tsrc) target) err,
+    held,
+  )
 
 -- The prelude a single-file elaboration runs against: none when the file under
 -- test is the prelude.
@@ -909,10 +916,12 @@ singleDoctestPhase phase =
 -- errors already are the verdict and a drive would add nothing to them.  An
 -- admitted graph is driven by [drive], and its per-module diagnostics are
 -- bucketed by the fold `check` uses.  The elaboration is `None` exactly when
--- resolve rejected the graph, and the gate is then an error.  The verdict is
+-- resolve rejected the graph, and the gate is then an error.  An unbound name
+-- a module under [stdlibDir] exports carries `check`'s import remedy.  The verdict is
 -- read off [written], the graph as `prepareMultiParts` resolved it once, with
 -- the internal-extern guard lifted for the modules [trusted] names.
-gatedDrive : List SiblingPair ->
+gatedDrive : String ->
+  List SiblingPair ->
   List String ->
   TrustClasses ->
   String ->
@@ -923,10 +932,10 @@ gatedDrive : List SiblingPair ->
   ResolvedProgram ->
   (ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)) ->
   <IO> (Option TestReportError, Option ElabResult)
-gatedDrive sibling trusted classes rsrc csrc chainKey sources mods written drive =
+gatedDrive stdlibDir sibling trusted classes rsrc csrc chainKey sources mods written drive =
   let front =
     frontEnd
-      noStdlibExports
+      (stdlibExportsReader stdlibDir)
       (d => drive d.fdResolved)
       FrontInput {
         fiInputs = { driveInputsFor !selectedProfile False [] |
@@ -990,15 +999,40 @@ typecheckGateHead : String -> String
 typecheckGateHead target =
   "type error in \{target}; `medaka test` requires it to `medaka check` first:"
 
--- An exempt module's gate is resolve alone, so its refusal names a scope fault,
--- not a type error.
-exemptGateFail : String -> String -> String
-exemptGateFail target errText =
-  "name error in \{target}; `medaka test` requires its names to resolve, as `medaka check` reports:\n\{errText}"
+-- The refusal of a file whose names do not resolve: a scope fault is not
+-- called a type error.
+nameGateFail : String -> String -> String
+nameGateFail target errText = "\{nameGateHead target}\n\{errText}"
 
-gateFail : Bool -> String -> String -> String
-gateFail True target errText = exemptGateFail target errText
-gateFail False target errText = typecheckGateFail target errText
+-- The first line of `nameGateFail`; a directory run reads it as it reads
+-- `typecheckGateHead`.
+nameGateHead : String -> String
+nameGateHead target =
+  "name error in \{target}; `medaka test` requires its names to resolve, as `medaka check` reports:"
+
+-- What a gate's refusal prints: [err]'s diagnostics under the line that says
+-- which kind of fault refused the file.  An exempt module's gate is resolve
+-- alone.  A module of the exempt class that a compiled engine has typechecked
+-- first (`typecheckFirst`) keeps that line for a refusal that is resolve's
+-- alone, so its scope fault reads the same under every engine.
+gateRefusal : Bool -> Bool -> String -> TestReportError -> String
+gateRefusal exempt exemptClass target err =
+  let text = renderTestReportError err
+  if exempt || exemptClass && namesAlone err then
+    nameGateFail target text
+  else
+    typecheckGateFail target text
+
+-- Is every error of [err] one of resolve's?
+namesAlone : TestReportError -> Bool
+namesAlone (TestSetupError _) = False
+namesAlone (TestDiagnosticError triples) =
+  match filter diagIsError (flatMap ((_, _, ds) => ds) triples)
+    [] => False
+    errors => all isNameDiag errors
+
+isNameDiag : Diag -> Bool
+isNameDiag (Diag _ ident _ _ _ _) = diagIdKind ident == "resolve"
 
 -- The exempt gate over a loaded graph: the errors of [written], the graph as
 -- `prepareMultiParts` resolved it with the gated arm's guard and sibling view,
@@ -1137,27 +1171,12 @@ resErrorText e = "name error: \{ppResError e}"
 -- The announcement for the `test "…"`/`prop "…"` exemption (issue #1680).  Names
 -- the module, the disjunct of `hasProps || hasTests` that exempted it, and the
 -- command that DOES type-check it.  The note is printed before the resolve gate
--- runs, so it says a name error is refused as one.  What happens to the file
--- depends on the engine: the eval arm runs it untyped, so an ensuing panic may
--- be an uncaught type error; the native arm builds the probe with the emitter's
--- strict gate armed, so a type error comes back as a build error instead.
-typecheckSkipNotice : List Engine -> String -> List Decl -> String
-typecheckSkipNotice engines target userDecls =
-  "note: typechecking was skipped for \{target}: it declares \{skipReasonDecls userDecls} and no doctests, so an unresolved name is still refused as a name error, but \{skipEngineClause engines}; to type-check it, run `medaka check \{target}`"
-
--- The engine-dependent clause of `typecheckSkipNotice`.  Only the interpreter arm
--- runs the file untyped, so only that clause may say so.
-skipEngineClause : List Engine -> String
-skipEngineClause engines
-  | hasInterpEngine engines && isSome built =
-    "`medaka test` runs it untyped under `--engines eval`, and the \{builtName} build typechecks it strictly, so a runtime error below may be an uncaught type error"
-  | hasInterpEngine engines =
-    "`medaka test` runs it untyped and a runtime error below may be an uncaught type error"
-  | otherwise =
-    "the \{builtName} build typechecks it strictly and reports a type error below as a build error"
-  where
-    built = compiledBuildName engines
-    builtName = engineName (optionOr EngNative built)
+-- runs, so it says a name error is refused as one.  Only an interpreter-only
+-- run is exempt (`typecheckFirst`), and that run evaluates the file untyped, so
+-- an ensuing panic may be an uncaught type error.
+typecheckSkipNotice : String -> List Decl -> String
+typecheckSkipNotice target userDecls =
+  "note: typechecking was skipped for \{target}: it declares \{skipReasonDecls userDecls} and no doctests, so an unresolved name is still refused as a name error, but `medaka test` runs it untyped and a runtime error below may be an uncaught type error; to type-check it, run `medaka check \{target}`"
 
 -- Keep native and wasm first in mixed-engine notices.
 compiledBuildName : List Engine -> Option Engine
@@ -1255,6 +1274,8 @@ data MultiRequest = MultiRequest {
   mrTarget : String,
   mrRoots : List String,
   mrExempt : Bool,
+  -- `typecheckExempt` of the target, which `mrExempt` narrows by engine
+  mrExemptClass : Bool,
   mrTreesUnread : Bool,
   mrInjectDoctests : Bool,
   mrExamples : List Example,
@@ -1278,6 +1299,7 @@ multiRequestOf stdlibDir rsrc csrc target roots exempt = MultiRequest {
   mrTarget = target,
   mrRoots = roots,
   mrExempt = exempt,
+  mrExemptClass = exempt,
   mrTreesUnread = False,
   mrInjectDoctests = False,
   mrExamples = [],
@@ -1382,7 +1404,13 @@ prepareMulti : MultiRequest ->
   <IO> (Option String, Prepared, List (Result String (List Decl)))
 prepareMulti request =
   let (gate, prepared, resolved) = prepareMultiParts request
-  (map renderTestReportError gate, prepared, resolved)
+  (
+    map
+      (gateRefusal request.mrExempt request.mrExemptClass request.mrTarget)
+      gate,
+    prepared,
+    resolved,
+  )
 
 elaborateFor : MultiRequest ->
   ResolveWalk ->
@@ -1409,6 +1437,7 @@ elaborateFor request walk sources mods written synthDecls injectedProgram =
       else
         fst
           (gatedDrive
+            stdlibDir
             sibling
             walk.rwTrusted
             walk.rwClasses
@@ -1450,6 +1479,7 @@ elaborateFor request walk sources mods written synthDecls injectedProgram =
     else
       let (gate, elaborated) =
         gatedDrive
+          stdlibDir
           sibling
           walk.rwTrusted
           walk.rwClasses
@@ -1744,8 +1774,8 @@ driveAll engines runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots ca
         roots
         userDecls
     match gate
-      Some errText =>
-        ePutStrLn (gateFail exempt target errText)
+      Some refusal =>
+        ePutStrLn refusal
         False
       None =>
         driveSingle
@@ -1784,6 +1814,7 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
   let examples = filterExamplesByName filterOpt allExamples
   let gated = prepareMulti
     { multiRequestOf stdlibDir rsrc csrc target roots exempt |
+      mrExemptClass = typecheckExempt target userDecls tsrc,
       mrShipped = Some (shippedInputs stdlibDir rsrc csrc),
       mrTreesUnread = treesUnread engines userDecls,
       mrInjectDoctests = hasInterpEngine engines && isNonEmptyL allExamples,
@@ -1791,8 +1822,8 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
       mrSynthResults = buildSynthResults userDecls examples,
     }
   match gated
-    (Some errText, _, _) =>
-      ePutStrLn (gateFail exempt target errText)
+    (Some refusal, _, _) =>
+      ePutStrLn refusal
       False
     (None, prepared, synthResults) =>
       if filterMatchedNothing filterOpt tsrc userDecls then
@@ -3128,8 +3159,7 @@ runTestReportPinned engines runtimeSrc coreSrc target tsrc userDecls stdlibDir c
   let coreDecls = desugaredPrelude coreSrc
   let roots = targetSearchRoots stdlibDir target
   let exempt =
-    typecheckExempt target userDecls tsrc
-      && not (typecheckFirst engines filterOpt)
+    typecheckExempt target userDecls tsrc && not (typecheckFirst engines)
   -- A panic during a graded run names the target, as `driveSingle`/`driveMulti`
   -- do for the printing arm.
   currentEvalFile := target
@@ -3919,7 +3949,7 @@ runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
       prepareMulti
         (multiRequestOf stdlibDir runtimeSrc coreSrc target roots exempt)
     match prepared
-      (Some message, _, _) => evalWorkerDie (gateFail exempt target message)
+      (Some refusal, _, _) => evalWorkerDie refusal
       (None, work, _) =>
         runEvalRequestRows nonce (work ()) None target tsrc userDecls requests
         emitEvalPropEnd nonce
@@ -5842,7 +5872,10 @@ childMatchedNothing file code out err =
 -- refusal line; the located error above it is that file's failure, so it is
 -- not also a dead runner.
 childGateFailed : String -> String -> Bool
-childGateFailed file err = anyList (== typecheckGateHead file) (splitNl err)
+childGateFailed file err =
+  anyList
+    (l => l == typecheckGateHead file || l == nameGateHead file)
+    (splitNl err)
 
 -- A child that exits 1 after closing its report only found failing tests; any
 -- other status, or no closing line on its stdout, means it did not finish.

@@ -15,14 +15,14 @@ after the check.
 
 ## `run` and `build`
 
-`medaka run` starts at once and executes the program by walking it. `medaka build`
+`medaka run` executes bytecode and can call compiled library code. `medaka build`
 spends a few seconds compiling, and the result runs at native speed. For a script
 that finishes in a moment the interpreter is the better choice, and for anything
 that computes it is not.
 
-The second difference is recursion. The interpreter gives every call a frame,
-including a call in tail position, and stops at a depth of 25,000. Compiled code
-turns a tail call into a jump. This program shows both kinds of recursion:
+The bytecode VM reuses its frame for tail calls. The optional tree evaluator
+(`--engine=eval`) gives each call a frame and stops at depth 25,000. Native
+code turns a tail call into a jump. This program shows both kinds of recursion:
 
 ```medaka
 count : Int -> Int
@@ -40,19 +40,23 @@ main =
 ```
 
 `count` is not tail-recursive: it still has an addition to do after each call
-returns. `loop` is, because its recursive call is the whole result. Under
-`medaka run` the difference does not help:
+returns. `loop` is, because its recursive call is the whole result. The tree
+evaluator reaches its depth limit on the last line.
+
+```
+$ medaka run --engine=eval deep.mdk
+20000
+20000
+deep.mdk:7:25: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; try `medaka run --engine=vm` or build a native binary with `medaka build`
+```
+
+Both the default VM and the native build complete the same program.
 
 ```
 $ medaka run deep.mdk
 20000
 20000
-deep.mdk:7:25: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; `medaka run` has no tail-call optimisation, so build a native binary with `medaka build`
-```
-
-Built, the same program finishes:
-
-```
+30000
 $ medaka build deep.mdk -o deep
 built deep.mdk -> deep
 $ ./deep
@@ -63,13 +67,13 @@ $ ./deep
 
 A compiled `loop` runs in constant stack space however large `n` is. A compiled
 `count` still uses a frame per call, and a native stack is far deeper than the
-interpreter's limit but not endless: `count 1000000` returns, and
+tree evaluator's limit. In the native build, `count 1000000` returns, and
 `count 100000000` ends with `runtime error [E-STACK-OVERFLOW]: stack overflow
 (recursion too deep)`. For a loop over a large input, write it tail-recursively
 or use a fold, and build it.
 
 This is also why some standard library functions that are fine when compiled
-overflow under `run` on a large input. The guide's
+overflow under `--engine=eval` on a large input. The guide's
 [scripts chapter](../guide/11-writing-scripts.md#limits-of-medaka-run) has
 measured limits for the common ones.
 
@@ -81,7 +85,7 @@ every engine implements all of them. The type checker does not know which engine
 you will use, so this is checked separately, before the program starts.
 
 The clearest case is running a subprocess. `runCommand` is implemented natively
-and deliberately left out of the interpreter:
+and by the VM, and `medaka run` starts a subprocess only when a policy says it may:
 
 ```medaka
 main = match runCommand "/bin/echo" ["hi"]
@@ -91,8 +95,8 @@ main = match runCommand "/bin/echo" ["hi"]
 
 ```
 $ medaka run echo.mdk
-error: echo.mdk:1:0: the built-in `runCommand` is reached via `main → runCommand`, and `medaka run` refuses it on purpose (implemented by llvm; running a subprocess from the interpreter waits on a security decision)
-help: build it with `medaka build echo.mdk -o <bin>`, then run `<bin>`
+error: echo.mdk:1:0: the built-in `runCommand` is reached via `main → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
+help: run it under a policy that grants it, `medaka run --policy <file> echo.mdk`, or build it with `medaka build echo.mdk -o <bin>`, then run `<bin>`
   |
 1 | main = match runCommand "/bin/echo" ["hi"]
   | ^
@@ -102,20 +106,64 @@ The refusal comes before anything runs, and it names the chain of calls from
 `main` that reaches the primitive, so a `runCommand` buried in a library function
 is reported the same way. Built, the program prints `hi`.
 
+### Running under a policy
+
+A policy is a TOML file that lists the effects a run may perform, in the notation
+[`medaka manifest`](effects-3-labels.md#the-manifest) prints, under a heading of
+its own. The manifest's `[package.capabilities]` states what a program needs; a
+policy's `[agent.capabilities]` states what a run is granted:
+
+```toml
+[agent.capabilities]
+Stdout = true
+Exec = ["/bin/echo"]
+```
+
+```
+$ medaka run --policy policy.toml echo.mdk
+hi
+```
+
+A label granted `true` is granted whole. A string or an array of strings grants
+those values of the label's parameter, and a label with several parameters takes a
+table, `[agent.capabilities.Net]`, with one key for each. A label the file does not
+name is not granted. The file may hold other tables, so the policy can live in a
+project's `medaka.toml`.
+
+`medaka run --policy` compares the file with the row of `main` before the program
+starts, the comparison `--target` makes with a profile's grants. A program that
+performs anything the policy leaves out does not run, and the message names the
+effect and the calls that reach it:
+
+```
+$ medaka run --policy git.toml echo.mdk
+error: echo.mdk:1:0: `main` performs <Exec "/bin/echo">, which the policy `git.toml` does not grant; the policy grants Exec "git"
+  |
+1 | main = match runCommand "/bin/echo" ["hi"]
+  | ^
+```
+
+An effect whose parameter is computed while the program runs has no value to
+compare, so `runCommand name []` needs `Exec = true`. `medaka repl` takes no policy
+and starts no subprocess.
+
 The [engines table](../stdlib/ENGINES.md) is the full account. It has a row for
 each extern that does not behave the same everywhere and a column for each way of
-running a program. A cell is one of three words:
+running a program. A cell is one of four words:
 
 - `real`: the operation does what its documentation says.
 - `canned`: the name is bound, but the effect is not performed. The call returns
   a fixed value, does nothing, or writes to a buffer.
 - `refused`: the name is not bound, and a program that reaches it is rejected or
   stopped.
+- `policy`: the operation is performed only by `medaka run --policy <file>`, when
+  the policy grants it. `medaka run` without a policy and `medaka repl` refuse it.
 
-Two columns are worth knowing by name. **run** is `medaka run`, and
-**test --engines eval, repl** is the stricter interpreter that `medaka repl` and
-`medaka test --engines eval` use. In that column the file and environment
-primitives are `refused`, printing is `canned` because the output is captured,
+Read **run (vm)** for bare `medaka run` and for plain `medaka repl`, and
+**run (eval)** for `medaka run --engine=eval`. The column
+**test --engines eval, repl --engine eval** is the stricter interpreter that
+`medaka repl --engine eval` and `medaka test --engines eval` use. In that column
+the file and environment primitives are `refused`, printing is `canned` because the output is captured,
 and `sleepMs` returns at once, so that an example cannot depend on the machine it
 runs on. Plain `medaka test` compiles the file and runs it natively, which is the
 **native** column; `medaka test --engines wasm` is the **wasm** column.
@@ -135,8 +183,8 @@ program is for, and which effect labels that host grants. The profiles are:
 
 `native` is accepted as a short name for `llvm/native-posix`, and `wasm` for
 `wasmgc/node`. The browser profile's files live in an in-memory file system, and
-the edge profile's `Net` is an HTTP `fetch`, not a socket. Subprocesses and raw
-sockets exist only natively.
+the edge profile's `Net` is an HTTP `fetch`, not a socket. Raw sockets exist only
+natively, and subprocesses natively and under `medaka run --policy`.
 
 Because a program's effects are in its type, whether it fits a profile is a
 question the compiler can answer without running anything. `--target` on

@@ -127,22 +127,24 @@ pcg_partition() {
     if (f in opened) print l >> f
     else { print l > f; opened[f] = 1 }
   }
-  function emit(l,   s, sym) {
+  function emit(l,   names, count, i, sym) {
     # The preamble belongs to every partition. Buffered rather than broadcast, so
     # it costs one append per partition at END instead of NPARTS open files here.
     if (tp < 0) { pre[++npre] = l; return }
     put(OF[tp], l)
     if (index(l, "@")) {
-      s = l
-      while (match(s, /@[-a-zA-Z$._0-9]+/)) {
-        sym = substr(s, RSTART, RLENGTH)
+      # The static cell table can name every global on one line. Copying its
+      # remaining suffix after each reference makes partitioning quadratic.
+      count = split(l, names, "@")
+      for (i = 2; i <= count; i++) {
+        if (!match(names[i], /^[-a-zA-Z$._0-9]+/)) continue
+        sym = "@" substr(names[i], 1, RLENGTH)
         # Remember the ORDER of first reference, not just the fact of it. The
         # declarations below are written in this order, so the partition bytes do not
         # depend on which awk ran: `for (k in ref)` is hash order, and gawk, mawk and
         # busybox awk each give a different one — which would give the same source
         # three different sets of ThinLTO cache keys.
         if (!((tp, sym) in ref)) { ref[tp, sym] = 1; rlist[tp, ++rn[tp]] = sym }
-        s = substr(s, RSTART + RLENGTH)
       }
     }
   }

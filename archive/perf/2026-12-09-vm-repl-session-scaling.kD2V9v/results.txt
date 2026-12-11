@@ -1,0 +1,17 @@
+medaka repl (VM engine), whole process wall time, one run per row, 6941586100755ffa947e5f030df285ce5d78d370
+
+expr n=100 rc=0 2367 ms (23670 us per line), 0 err lines
+defs n=100 rc=0 2328 ms (23280 us per line), 0 err lines
+expr n=200 rc=0 4527 ms (22635 us per line), 0 err lines
+defs n=200 rc=0 8110 ms (40550 us per line), 0 err lines
+expr n=400 rc=0 9040 ms (22600 us per line), 0 err lines
+defs n=400 rc=0 50557 ms (126392 us per line), 0 err lines
+expr n=800 rc=0 18613 ms (23266 us per line), 0 err lines
+defs n=800 rc=0 405744 ms (507180 us per line), 0 err lines
+
+one line `1 + 2` and 201 lines `i + 2`, both engines
+
+vm one rc=0 96 ms, 2 lines out
+vm many rc=0 4486 ms, 202 lines out
+eval one rc=0 30 ms, 2 lines out
+eval many rc=0 1567 ms, 202 lines out

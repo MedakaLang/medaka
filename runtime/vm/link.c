@@ -237,14 +237,16 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       if (r->failed) break;
       ref->external = mdk_vm_extern_find(name, length);
       if (!ref->external) return reject(r, "unsupported runtime extern");
-    } else if (ref->kind == 5 && exports) {
-      /* A library instance: the template is the export row's slot words. */
+    } else if (ref->kind == 5 && (exports || inputs)) {
+      /* An instance of the library or of an earlier session input: the
+         template is the row's slot words. */
       uint32_t size;
       identity(r, &size);
       const unsigned char *key = identity(r, &size);
       uint32_t supers = word(r), requirements = word(r), slots = word(r);
       if (r->failed) break;
-      const mdk_vm_native_export *row = mdk_vm_exports_find_instance(exports, key, size);
+      const mdk_vm_native_export *row = exports ? mdk_vm_exports_find_instance(exports, key, size) : NULL;
+      if (!row && inputs) row = mdk_vm_exports_find_instance(inputs, key, size);
       if (!row) return reject_key(r, "unresolved native instance", key, size);
       if (row->supers != supers || row->requirements != requirements || row->slot_count != slots)
         return reject_key(r, "native instance counts disagree with the reference", key, size);
@@ -705,8 +707,8 @@ static void specialize_unary_call(mdk_vm_program *p, unary_call_table *calls,
   for (unsigned i = 0; i < 4; ++i) load[1 + i] = (unsigned char)(index >> (8 * i));
 }
 
-/* Each marker identifies an original producer whose next instruction consumes
-   its result as U64. Every marked instruction remains a valid branch entry. */
+/* Each marker names an original U64 producer. A branch to that byte offset
+   can start execution there with ordinary boxed operands. */
 static unsigned u64_producer(const unsigned char *code) {
   switch (*code) {
     case MDK_BC_ADD: return mdk_vm_u32(code + 1) == MDK_BC_KIND_U64 ? MDK_VM_U64_CHAIN_ADD : 0;
@@ -722,6 +724,19 @@ static unsigned u64_producer(const unsigned char *code) {
   }
 }
 
+static int u64_binary_producer(unsigned opcode) {
+  return opcode >= MDK_VM_U64_CHAIN_ADD && opcode <= MDK_VM_U64_CHAIN_XOR;
+}
+
+/* After a binary producer the temporary load fits in the operand space just
+   vacated. A unary truncate alone does not provide that stack word. */
+static int u64_loaded_right(const unsigned char *code, uint32_t remaining) {
+  if (remaining <= 5 || (*code != MDK_BC_CONST && *code != MDK_BC_LOAD_SLOT)) return 0;
+  unsigned consumer = u64_producer(code + 5);
+  return u64_binary_producer(consumer) ||
+         consumer == MDK_VM_U64_CHAIN_SHL || consumer == MDK_VM_U64_CHAIN_SHR;
+}
+
 /* Keep every byte offset and instruction entry point. Branches into the
    middle of a sequence still execute the original constant or binary op. */
 static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f,
@@ -732,9 +747,9 @@ static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f
   for (uint32_t at = 0; at < f->code_size;) {
     unsigned operands = (f->layout[at] - 1u) & 3u;
     unsigned producer = u64_producer(code + at);
-    /* A shift or truncate takes an Int on top, so it can only begin a chain. */
-    if (previous && ((producer >= MDK_VM_U64_CHAIN_ADD && producer <= MDK_VM_U64_CHAIN_XOR) ||
-                     code[at] == MDK_BC_U64_TO_INT))
+    if (previous && (u64_binary_producer(producer) || code[at] == MDK_BC_U64_TO_INT ||
+                     (previous != MDK_VM_U64_CHAIN_TRUNCATE &&
+                      u64_loaded_right(code + at, f->code_size - at))))
       code[previous_at] = (unsigned char)previous;
     previous = producer;
     previous_at = at;
@@ -760,6 +775,58 @@ static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f
     }
     at += 1 + 4 * operands;
   }
+}
+
+static int int_binary(const unsigned char *code) {
+  return *code >= MDK_BC_ADD && *code <= MDK_BC_GE && mdk_vm_u32(code + 1) == MDK_BC_KIND_INT;
+}
+
+static int branch_at(const mdk_vm_function *f, const unsigned char *code, uint32_t at) {
+  return at < f->code_size && code[at] == MDK_BC_BRANCH_FALSE;
+}
+
+/* What the slot load at `at` and the instructions after it run as, or 0. */
+static unsigned slot_sequence(const mdk_vm_program *p, const mdk_vm_function *f,
+                              const unsigned char *code, uint32_t at) {
+  uint32_t next = at + 5;
+  if (next >= f->code_size) return 0;
+  switch (code[next]) {
+    case MDK_BC_STORE_SLOT: return MDK_VM_SLOT_MOVE;
+    case MDK_BC_FIELD_GET:
+      return next + 5 < f->code_size && code[next + 5] == MDK_BC_STORE_SLOT
+        ? MDK_VM_SLOT_FIELD_STORE : MDK_VM_SLOT_FIELD;
+    case MDK_BC_TEST_LITERAL:
+      return (p->constants[mdk_vm_u32(code + next + 1)].value & 1) && branch_at(f, code, next + 5)
+        ? MDK_VM_SLOT_TEST_BRANCH : 0;
+    case MDK_BC_TEST_TAG: case MDK_BC_TEST_TUPLE:
+      return branch_at(f, code, next + 5) ? MDK_VM_SLOT_TEST_BRANCH : 0;
+    case MDK_BC_TEST_NIL: case MDK_BC_TEST_CONS: case MDK_BC_TEST_UNIT:
+      return branch_at(f, code, next + 1) ? MDK_VM_SLOT_TEST_BRANCH : 0;
+    case MDK_BC_LOAD_SLOT:
+      return next + 5 < f->code_size && int_binary(code + next + 5) ? MDK_VM_SLOT_SLOT_INT : 0;
+    default: return int_binary(code + next) ? MDK_VM_SLOT_INT_RIGHT : 0;
+  }
+}
+
+/* A slot load and the instructions that consume its value run as one
+   instruction, dispatched where the load was. As above, every byte offset,
+   operand and entry point stays: only the load's opcode changes, so a branch
+   into the sequence runs the original instructions. A load that a U64
+   sequence reads as its right operand is followed by a U64 consumer, which
+   is none of the consumers here, and so keeps its opcode.
+
+   Two loads in a row run as one last, and only where the second starts no
+   sequence of its own: running that one whole saves more. */
+static void specialize_slot_sequences(mdk_vm_program *p, const mdk_vm_function *f) {
+  unsigned char *code = p->image + (f->code - p->image);
+  for (uint32_t at = 0; at < f->code_size; at += 1 + 4 * ((f->layout[at] - 1u) & 3u))
+    if (code[at] == MDK_BC_LOAD_SLOT) {
+      unsigned sequence = slot_sequence(p, f, code, at);
+      if (sequence) code[at] = (unsigned char)sequence;
+    }
+  for (uint32_t at = 0; at < f->code_size; at += 1 + 4 * ((f->layout[at] - 1u) & 3u))
+    if (code[at] == MDK_BC_LOAD_SLOT && at + 5 < f->code_size && code[at + 5] == MDK_BC_LOAD_SLOT)
+      code[at] = MDK_VM_SLOT_PAIR;
 }
 
 static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_budget, mdk_vm_fault *fault) {
@@ -1014,8 +1081,10 @@ mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
     if (!validate_function(p, i, &switch_budget, fault)) r.failed = 1;
   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
   unary_call_table calls = {0};
-  for (uint32_t i = 0; i < p->function_count; ++i)
+  for (uint32_t i = 0; i < p->function_count; ++i) {
     specialize_int_sequences(p, &p->functions[i], &calls);
+    specialize_slot_sequences(p, &p->functions[i]);
+  }
   p->unary_calls = calls.rows;
   p->init_state = p->initializer == UINT32_MAX && !p->needed_count ? MDK_VM_READY : MDK_VM_LOADED;
   return p;

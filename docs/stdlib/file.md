@@ -30,9 +30,9 @@ write failure before closing. Both scoped operations report a close failure
 when the callback succeeded. `FileError.kind` gives a portable category and
 `FileError.message` carries the host's detail.
 
-Stream operations run in native programs, native tests, and `medaka run`
-with the eval engine. The VM and Wasm targets do not currently provide
-stream handles. Wasm target checking rejects programs that reach them.
+Stream operations run in native programs, native tests and `medaka run`.
+The Wasm target does not provide stream handles, and its target check
+rejects programs that reach them.
 
 ## `FileErrorKind`
 

@@ -1,5 +1,5 @@
 # META
-source_lines=1166
+source_lines=1179
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..)}
@@ -976,10 +976,23 @@ singleOp ctx src _len pos depth id '@' =
   emit ctx pos depth id (atToken src pos) 1 0
 singleOp ctx _src _len pos _depth _id '\\' =
   lexErrorTok ctx pos (pos + 1) HsLambda
-singleOp ctx _src _len pos _depth _id '$' =
-  lexErrorTok ctx pos (pos + 1) HsDollar
+singleOp ctx src len pos _depth _id '$' =
+  lexErrorTok ctx pos (pos + 1) (dollarProblem src len pos)
+singleOp ctx _src _len pos _depth _id '^' =
+  lexErrorTok ctx pos (pos + 1) (HsOperator "^" "pow x y")
 singleOp ctx _src _len pos _depth _id c =
   lexErrorTok ctx pos (pos + 1) (UnexpectedCharacter (charToStr c))
+
+-- `<$>` is named whole: the advice for a lone `$` does not fit it.
+dollarProblem : Array Char -> Int -> Int -> ParseDiagnosticKind
+dollarProblem src len pos =
+  if pos > 0
+    && at src (pos - 1) == '<'
+    && pos + 1 < len
+    && at src (pos + 1) == '>' then
+    HsOperator "<$>" "map f xs"
+  else
+    HsDollar
 
 bracketTok : Array Char -> Int -> Token
 bracketTok src pos
@@ -1447,8 +1460,11 @@ emitOne cursor token next depth frame =
 (DFunDef false "singleOp" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "depth") (PVar "id") (PLit (LChar "%"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emit") (EVar "ctx")) (EVar "pos")) (EVar "depth")) (EVar "id")) (EVar "TMod")) (ELit (LInt 1))) (ELit (LInt 0))))
 (DFunDef false "singleOp" ((PVar "ctx") (PVar "src") (PVar "_len") (PVar "pos") (PVar "depth") (PVar "id") (PLit (LChar "@"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emit") (EVar "ctx")) (EVar "pos")) (EVar "depth")) (EVar "id")) (EApp (EApp (EVar "atToken") (EVar "src")) (EVar "pos"))) (ELit (LInt 1))) (ELit (LInt 0))))
 (DFunDef false "singleOp" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "_depth") (PVar "_id") (PLit (LChar "\\"))) (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "HsLambda")))
-(DFunDef false "singleOp" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "_depth") (PVar "_id") (PLit (LChar "$"))) (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "HsDollar")))
+(DFunDef false "singleOp" ((PVar "ctx") (PVar "src") (PVar "len") (PVar "pos") (PVar "_depth") (PVar "_id") (PLit (LChar "$"))) (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "dollarProblem") (EVar "src")) (EVar "len")) (EVar "pos"))))
+(DFunDef false "singleOp" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "_depth") (PVar "_id") (PLit (LChar "^"))) (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EVar "HsOperator") (ELit (LString "^"))) (ELit (LString "pow x y")))))
 (DFunDef false "singleOp" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "_depth") (PVar "_id") (PVar "c")) (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EVar "UnexpectedCharacter") (EApp (EVar "charToStr") (EVar "c")))))
+(DTypeSig false "dollarProblem" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "ParseDiagnosticKind")))))
+(DFunDef false "dollarProblem" ((PVar "src") (PVar "len") (PVar "pos")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "pos") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (ELit (LChar "<")))) (EBinOp "<" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "len"))) (EBinOp "==" (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (ELit (LChar ">")))) (EApp (EApp (EVar "HsOperator") (ELit (LString "<$>"))) (ELit (LString "map f xs"))) (EVar "HsDollar")))
 (DTypeSig false "bracketTok" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Token"))))
 (DFunDef false "bracketTok" ((PVar "src") (PVar "pos")) (EIf (EBinOp "&&" (EBinOp ">" (EVar "pos") (ELit (LInt 0))) (EApp (EVar "isExprEnd") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))))) (EVar "TLBracketTight") (EIf (EVar "otherwise") (EVar "TLBracket") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "isExprEnd" (TyFun (TyCon "Char") (TyCon "Bool")))
@@ -1767,8 +1783,11 @@ emitOne cursor token next depth frame =
 (DFunDef false "singleOp" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "depth") (PVar "id") (PLit (LChar "%"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emit") (EVar "ctx")) (EVar "pos")) (EVar "depth")) (EVar "id")) (EVar "TMod")) (ELit (LInt 1))) (ELit (LInt 0))))
 (DFunDef false "singleOp" ((PVar "ctx") (PVar "src") (PVar "_len") (PVar "pos") (PVar "depth") (PVar "id") (PLit (LChar "@"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emit") (EVar "ctx")) (EVar "pos")) (EVar "depth")) (EVar "id")) (EApp (EApp (EVar "atToken") (EVar "src")) (EVar "pos"))) (ELit (LInt 1))) (ELit (LInt 0))))
 (DFunDef false "singleOp" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "_depth") (PVar "_id") (PLit (LChar "\\"))) (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "HsLambda")))
-(DFunDef false "singleOp" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "_depth") (PVar "_id") (PLit (LChar "$"))) (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "HsDollar")))
+(DFunDef false "singleOp" ((PVar "ctx") (PVar "src") (PVar "len") (PVar "pos") (PVar "_depth") (PVar "_id") (PLit (LChar "$"))) (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "dollarProblem") (EVar "src")) (EVar "len")) (EVar "pos"))))
+(DFunDef false "singleOp" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "_depth") (PVar "_id") (PLit (LChar "^"))) (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EVar "HsOperator") (ELit (LString "^"))) (ELit (LString "pow x y")))))
 (DFunDef false "singleOp" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "_depth") (PVar "_id") (PVar "c")) (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EVar "UnexpectedCharacter") (EApp (EVar "charToStr") (EVar "c")))))
+(DTypeSig false "dollarProblem" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "ParseDiagnosticKind")))))
+(DFunDef false "dollarProblem" ((PVar "src") (PVar "len") (PVar "pos")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "pos") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (ELit (LChar "<")))) (EBinOp "<" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "len"))) (EBinOp "==" (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (ELit (LChar ">")))) (EApp (EApp (EVar "HsOperator") (ELit (LString "<$>"))) (ELit (LString "map f xs"))) (EVar "HsDollar")))
 (DTypeSig false "bracketTok" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Token"))))
 (DFunDef false "bracketTok" ((PVar "src") (PVar "pos")) (EIf (EBinOp "&&" (EBinOp ">" (EVar "pos") (ELit (LInt 0))) (EApp (EVar "isExprEnd") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))))) (EVar "TLBracketTight") (EIf (EVar "otherwise") (EVar "TLBracket") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "isExprEnd" (TyFun (TyCon "Char") (TyCon "Bool")))

@@ -1,5 +1,5 @@
 # META
-source_lines=1648
+source_lines=1683
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -653,7 +653,7 @@ authorityTermAsTypeMsg p =
 export
 typeVarAsAuthorityMsg : String -> String -> String
 typeVarAsAuthorityMsg n l =
-  "`\{n}` is a type variable, but this slot is `Authority \{l}`; write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"
+  "`\{n}` is a type variable, but this slot is `Authority \{l}`; declare a parameter of the type as one in its head, `(\{n} : Authority \{l})`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"
 
 export
 typeAsAuthorityMsg : String -> String -> String
@@ -738,19 +738,30 @@ updateMultiCtorMsg fn tname rname others ctors =
 -- Distinct owner keys keep the owner-list message.  When one key holds two of the
 -- declarations, the key alone cannot tell them apart, so each is named by its type
 -- and declaring module, sorted so the text does not depend on import-clause order.
+--
+-- [own] is the module being checked.  The annotation the message shows names a
+-- type that module declares when one is a candidate: a record of an imported
+-- module can be one this module has no name for.
 export
 ambiguousFieldDeclsMsg : String ->
+  String ->
   List String ->
   List (String, RecordInfo) ->
   String
-ambiguousFieldDeclsMsg fname owners cands =
+ambiguousFieldDeclsMsg own fname owners cands =
   let keys = map fst cands
   if listLen (dedup keys) == listLen keys then
-    ambiguousFieldMsg fname owners
+    ambiguousFieldExampleMsg fname owners (ownedKeyOr (headL owners) own cands)
   else
     let tys = sortUniqS (map fieldDeclTypeName cands)
     let descrs = sortUniqS (map fieldDeclDescr cands)
     "ambiguous field `.\{fname}`: it is declared by \{joinWith " and by " descrs} and the record type is undetermined; annotate the record, as in `(r : \{headL tys}).\{fname}`"
+
+ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
+ownedKeyOr fallback own cands =
+  match filter ((_, ri) => recordOwnerModule ri == Some own) cands
+    (k, _) :: _ => k
+    [] => fallback
 
 fieldDeclTypeName : (String, RecordInfo) -> String
 fieldDeclTypeName (k, ri) = optionOr k (headTyconNameMono (recordResultMono ri))
@@ -805,7 +816,11 @@ missingFieldMsg fname rname = "missing field `\{fname}` in `\{rname}`"
 export
 ambiguousFieldMsg : String -> List String -> String
 ambiguousFieldMsg fname owners =
-  "ambiguous field `.\{fname}`: it is declared by \{joinAnd (map backticked owners)} and the record type is undetermined; annotate the record, as in `(r : \{headL owners}).\{fname}`"
+  ambiguousFieldExampleMsg fname owners (headL owners)
+
+ambiguousFieldExampleMsg : String -> List String -> String -> String
+ambiguousFieldExampleMsg fname owners example =
+  "ambiguous field `.\{fname}`: it is declared by \{joinAnd (map backticked owners)} and the record type is undetermined; annotate the record, as in `(r : \{example}).\{fname}`"
 
 -- TYPECHECK-AUDIT D1: convert resolve-not-pre-screened error shapes (unknown
 -- record / constructor, unbound variable) from uncatchable interpreter panics
@@ -889,16 +904,20 @@ calleeLabel None = "this function"
 export
 containerArgMsg : Option String -> String -> String
 containerArgMsg fn argTy =
-  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint argTy}"
+  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint fn argTy}"
 
 -- Actionable-fix hint appended to `containerArgMsg`.  Special-cases `String`
 -- (the most common scalar handed to `map`): a String's characters are reachable
 -- via `string.toChars`, so name that conversion rather than a generic one.
+-- `length` of a string is not a walk over its characters: the `string` module
+-- has the function, under the name the prelude's `length` already holds.
 export
-containerArgHint : String -> String
-containerArgHint "String" =
+containerArgHint : Option String -> String -> String
+containerArgHint (Some "length") "String" =
+  "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`"
+containerArgHint _ "String" =
   "to work over the string's characters, convert it with `string.toChars` first"
-containerArgHint argTy = "convert the `\{argTy}` to a `List` first"
+containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
 
 -- #894: `containerArgMsg` above hard-codes "a container (like List or Array)",
 -- which is right for a genuine container-consuming HOF (`map`, `filter`, …) but
@@ -1343,6 +1362,15 @@ effectEscapeMsg : String -> List Atom -> List String -> List Atom -> String
 effectEscapeMsg name declared tail extras =
   "`\{name}` performs <\{renderAtoms extras}> but its signature allows only \{renderDeclaredRow declared tail}; add <\{renderAtoms extras}> to the declared row"
 
+-- The `help:` line of an effect that a binding performs beyond the closed
+-- row of its own signature.
+export
+signatureRowHelp : String -> List Atom -> List Atom -> String
+signatureRowHelp name [] extras =
+  "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras}>` before its result type, or leave the signature off"
+signatureRowHelp name declared _ =
+  "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
+
 renderDeclaredRow : List Atom -> List String -> String
 renderDeclaredRow declared [] = "<\{renderAtoms declared}>"
 renderDeclaredRow [] tails = "<\{joinWith " | " tails}>"
@@ -1650,6 +1678,13 @@ orphanImplMsg : String -> String -> List String -> String
 orphanImplMsg iface head homes =
   let named = if isEmptyL homes then "" else " (\{quotedNames homes})"
   "impl of `\{iface}` for `\{head}` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `\{iface}` or of one of the head's types\{named}, or wrap the type in a local `data`"
+
+-- The help a diagnostic carries for [help].  A caller with nothing to add
+-- passes `""`, and every `Some` is rendered as a `help:` line.
+export
+helpText : String -> Option String
+helpText "" = None
+helpText help = Some help
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
@@ -1829,7 +1864,7 @@ orphanImplMsg iface head homes =
 (DTypeSig true "authorityTermAsTypeMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String")))
 (DFunDef false "authorityTermAsTypeMsg" ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the authority term `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "authTermsSurface") (EVar "escStr")) (EVar "p")))) (ELit (LString "` is written where a type goes; it belongs in an `Authority`-kinded type argument such as `Handle "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "authTermsSurface") (EVar "escStr")) (EVar "p")))) (ELit (LString "`"))))
 (DTypeSig true "typeVarAsAuthorityMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "typeVarAsAuthorityMsg" ((PVar "n") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type variable, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"))))
+(DFunDef false "typeVarAsAuthorityMsg" ((PVar "n") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type variable, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; declare a parameter of the type as one in its head, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ")`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"))))
 (DTypeSig true "typeAsAuthorityMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "typeAsAuthorityMsg" ((PVar "ty") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "` is a type, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; write an authority here: a binder's name, a literal of the label's domain, or `*`"))))
 (DTypeSig true "typeInRowSlotMsg" (TyFun (TyCon "Ty") (TyCon "String")))
@@ -1851,8 +1886,10 @@ orphanImplMsg iface head homes =
 (DFunDef false "fieldTypeDiffersMsg" ((PVar "fname") (PVar "tname") (PVar "a") (PVar "ta") (PVar "b") (PVar "tb")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "sa") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "ta"))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "tb"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` has different types in the constructors of `"))) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "`: it is `"))) (EApp (EVar "$core.display") (EVar "sa"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "` but `"))) (EApp (EVar "$core.display") (EVar "sb"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString "`; match on the constructor instead of using `."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))))))
 (DTypeSig true "updateMultiCtorMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "updateMultiCtorMsg" ((PVar "fn") (PVar "tname") (PVar "rname") (PVar "others") (PVar "ctors")) (EBlock (DoLet false false (PVar "pat") (EIf (EApp (EVar "isEmptyL") (EVar "others")) (ELit (LString "...")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "others")))) (DoLet false false (PVar "rebuilt") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString " = ..."))) (EVar "others")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot update field `")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "` on `"))) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "`, which has more than one constructor ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "ctors"))))) (ELit (LString "); match on the constructor and rebuild the value in its arm, as in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EVar "pat"))) (ELit (LString " } => "))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EVar "rebuilt"))) (ELit (LString " }`"))))))
-(DTypeSig true "ambiguousFieldDeclsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyCon "String")))))
-(DFunDef false "ambiguousFieldDeclsMsg" ((PVar "fname") (PVar "owners") (PVar "cands")) (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "cands"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EApp (EVar "dedup") (EVar "keys"))) (EApp (EVar "listLen") (EVar "keys"))) (EApp (EApp (EVar "ambiguousFieldMsg") (EVar "fname")) (EVar "owners")) (EBlock (DoLet false false (PVar "tys") (EApp (EVar "sortUniqS") (EApp (EApp (EVar "map") (EVar "fieldDeclTypeName")) (EVar "cands")))) (DoLet false false (PVar "descrs") (EApp (EVar "sortUniqS") (EApp (EApp (EVar "map") (EVar "fieldDeclDescr")) (EVar "cands")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous field `.")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`: it is declared by "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and by "))) (EVar "descrs")))) (ELit (LString " and the record type is undetermined; annotate the record, as in `(r : "))) (EApp (EVar "$core.display") (EApp (EVar "headL") (EVar "tys")))) (ELit (LString ")."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`")))))))))
+(DTypeSig true "ambiguousFieldDeclsMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyCon "String"))))))
+(DFunDef false "ambiguousFieldDeclsMsg" ((PVar "own") (PVar "fname") (PVar "owners") (PVar "cands")) (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "cands"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EApp (EVar "dedup") (EVar "keys"))) (EApp (EVar "listLen") (EVar "keys"))) (EApp (EApp (EApp (EVar "ambiguousFieldExampleMsg") (EVar "fname")) (EVar "owners")) (EApp (EApp (EApp (EVar "ownedKeyOr") (EApp (EVar "headL") (EVar "owners"))) (EVar "own")) (EVar "cands"))) (EBlock (DoLet false false (PVar "tys") (EApp (EVar "sortUniqS") (EApp (EApp (EVar "map") (EVar "fieldDeclTypeName")) (EVar "cands")))) (DoLet false false (PVar "descrs") (EApp (EVar "sortUniqS") (EApp (EApp (EVar "map") (EVar "fieldDeclDescr")) (EVar "cands")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous field `.")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`: it is declared by "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and by "))) (EVar "descrs")))) (ELit (LString " and the record type is undetermined; annotate the record, as in `(r : "))) (EApp (EVar "$core.display") (EApp (EVar "headL") (EVar "tys")))) (ELit (LString ")."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`")))))))))
+(DTypeSig false "ownedKeyOr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyCon "String")))))
+(DFunDef false "ownedKeyOr" ((PVar "fallback") (PVar "own") (PVar "cands")) (EMatch (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "ri"))) (EBinOp "==" (EApp (EVar "recordOwnerModule") (EVar "ri")) (EApp (EVar "Some") (EVar "own"))))) (EVar "cands")) (arm (PCons (PTuple (PVar "k") PWild) PWild) () (EVar "k")) (arm (PList) () (EVar "fallback"))))
 (DTypeSig false "fieldDeclTypeName" (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "String")))
 (DFunDef false "fieldDeclTypeName" ((PTuple (PVar "k") (PVar "ri"))) (EApp (EApp (EVar "optionOr") (EVar "k")) (EApp (EVar "headTyconNameMono") (EApp (EVar "recordResultMono") (EVar "ri")))))
 (DTypeSig false "fieldDeclDescr" (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "String")))
@@ -1870,7 +1907,9 @@ orphanImplMsg iface head homes =
 (DTypeSig true "missingFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "missingFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "missing field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "`"))))
 (DTypeSig true "ambiguousFieldMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "ambiguousFieldMsg" ((PVar "fname") (PVar "owners")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous field `.")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`: it is declared by "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "owners"))))) (ELit (LString " and the record type is undetermined; annotate the record, as in `(r : "))) (EApp (EVar "$core.display") (EApp (EVar "headL") (EVar "owners")))) (ELit (LString ")."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))))
+(DFunDef false "ambiguousFieldMsg" ((PVar "fname") (PVar "owners")) (EApp (EApp (EApp (EVar "ambiguousFieldExampleMsg") (EVar "fname")) (EVar "owners")) (EApp (EVar "headL") (EVar "owners"))))
+(DTypeSig false "ambiguousFieldExampleMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "ambiguousFieldExampleMsg" ((PVar "fname") (PVar "owners") (PVar "example")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous field `.")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`: it is declared by "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "owners"))))) (ELit (LString " and the record type is undetermined; annotate the record, as in `(r : "))) (EApp (EVar "$core.display") (EVar "example"))) (ELit (LString ")."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))))
 (DTypeSig true "unknownRecordMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unknownRecordMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown record type `")) (EVar "name")) (ELit (LString "`"))))
 (DTypeSig true "unknownCtorMsg" (TyFun (TyCon "String") (TyCon "String")))
@@ -1903,10 +1942,11 @@ orphanImplMsg iface head homes =
 (DFunDef false "calleeLabel" ((PCon "Some" (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "calleeLabel" ((PCon "None")) (ELit (LString "this function")))
 (DTypeSig true "containerArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "containerArgHint") (EVar "argTy")))) (ELit (LString ""))))
-(DTypeSig true "containerArgHint" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "containerArgHint" ((PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
-(DFunDef false "containerArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
+(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "containerArgHint") (EVar "fn")) (EVar "argTy")))) (ELit (LString ""))))
+(DTypeSig true "containerArgHint" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "length"))) (PLit (LString "String"))) (ELit (LString "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`")))
+(DFunDef false "containerArgHint" (PWild (PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
+(DFunDef false "containerArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "doBindArgMsg" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "doBindArgHint") (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "doBindArgHint" (TyFun (TyCon "String") (TyCon "String")))
@@ -2045,6 +2085,9 @@ orphanImplMsg iface head homes =
 (DFunDef false "ffiArrowNote" ((PVar "i") (PVar "arrows")) (EIf (EBinOp ">" (EVar "arrows") (ELit (LInt 1))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " on the result of argument ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "i")))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "arrows")))) (ELit (LString ""))) (ELit (LString ""))))
 (DTypeSig true "effectEscapeMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))))
 (DFunDef false "effectEscapeMsg" ((PVar "name") (PVar "declared") (PVar "tail") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> but its signature allows only "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "renderDeclaredRow") (EVar "declared")) (EVar "tail")))) (ELit (LString "; add <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> to the declared row"))))
+(DTypeSig true "signatureRowHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
+(DFunDef false "signatureRowHelp" ((PVar "name") (PList) (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString ">` before its result type, or leave the signature off"))))
+(DFunDef false "signatureRowHelp" ((PVar "name") (PVar "declared") PWild) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">, and a signature names every effect its body performs"))))
 (DTypeSig false "renderDeclaredRow" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "renderDeclaredRow" ((PVar "declared") (PList)) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">"))))
 (DFunDef false "renderDeclaredRow" ((PList) (PVar "tails")) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EVar "tails")))) (ELit (LString ">"))))
@@ -2151,6 +2194,9 @@ orphanImplMsg iface head homes =
 (DFunDef false "cyclicValueMsg" ((PVar "name") (PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "top-level value `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` evaluates itself while it is initialised, through `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EVar "path")))) (ELit (LString "`; a top-level value is initialised once, in dependency order, so it cannot depend on itself. Make it a function, `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = ...`, or move the recursive reference under a `defer` block or a lambda that initialisation does not call"))))
 (DTypeSig true "orphanImplMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "orphanImplMsg" ((PVar "iface") (PVar "head") (PVar "homes")) (EBlock (DoLet false false (PVar "named") (EIf (EApp (EVar "isEmptyL") (EVar "homes")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "homes")))) (ELit (LString ")"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl of `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` for `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` or of one of the head's types"))) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ", or wrap the type in a local `data`"))))))
+(DTypeSig true "helpText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "helpText" ((PLit (LString ""))) (EVar "None"))
+(DFunDef false "helpText" ((PVar "help")) (EApp (EVar "Some") (EVar "help")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
@@ -2330,7 +2376,7 @@ orphanImplMsg iface head homes =
 (DTypeSig true "authorityTermAsTypeMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String")))
 (DFunDef false "authorityTermAsTypeMsg" ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the authority term `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "authTermsSurface") (EVar "escStr")) (EVar "p")))) (ELit (LString "` is written where a type goes; it belongs in an `Authority`-kinded type argument such as `Handle "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "authTermsSurface") (EVar "escStr")) (EVar "p")))) (ELit (LString "`"))))
 (DTypeSig true "typeVarAsAuthorityMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "typeVarAsAuthorityMsg" ((PVar "n") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type variable, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"))))
+(DFunDef false "typeVarAsAuthorityMsg" ((PVar "n") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type variable, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; declare a parameter of the type as one in its head, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ")`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"))))
 (DTypeSig true "typeAsAuthorityMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "typeAsAuthorityMsg" ((PVar "ty") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "` is a type, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; write an authority here: a binder's name, a literal of the label's domain, or `*`"))))
 (DTypeSig true "typeInRowSlotMsg" (TyFun (TyCon "Ty") (TyCon "String")))
@@ -2352,8 +2398,10 @@ orphanImplMsg iface head homes =
 (DFunDef false "fieldTypeDiffersMsg" ((PVar "fname") (PVar "tname") (PVar "a") (PVar "ta") (PVar "b") (PVar "tb")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "sa") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "ta"))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "tb"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` has different types in the constructors of `"))) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "`: it is `"))) (EApp (EVar "$core.display") (EVar "sa"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "` but `"))) (EApp (EVar "$core.display") (EVar "sb"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString "`; match on the constructor instead of using `."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))))))
 (DTypeSig true "updateMultiCtorMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "updateMultiCtorMsg" ((PVar "fn") (PVar "tname") (PVar "rname") (PVar "others") (PVar "ctors")) (EBlock (DoLet false false (PVar "pat") (EIf (EApp (EVar "isEmptyL") (EVar "others")) (ELit (LString "...")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "others")))) (DoLet false false (PVar "rebuilt") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString " = ..."))) (EVar "others")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot update field `")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "` on `"))) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "`, which has more than one constructor ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "ctors"))))) (ELit (LString "); match on the constructor and rebuild the value in its arm, as in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EVar "pat"))) (ELit (LString " } => "))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EVar "rebuilt"))) (ELit (LString " }`"))))))
-(DTypeSig true "ambiguousFieldDeclsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyCon "String")))))
-(DFunDef false "ambiguousFieldDeclsMsg" ((PVar "fname") (PVar "owners") (PVar "cands")) (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "cands"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EApp (EVar "dedup") (EVar "keys"))) (EApp (EVar "listLen") (EVar "keys"))) (EApp (EApp (EVar "ambiguousFieldMsg") (EVar "fname")) (EVar "owners")) (EBlock (DoLet false false (PVar "tys") (EApp (EVar "sortUniqS") (EApp (EApp (EMethodRef "map") (EVar "fieldDeclTypeName")) (EVar "cands")))) (DoLet false false (PVar "descrs") (EApp (EVar "sortUniqS") (EApp (EApp (EMethodRef "map") (EVar "fieldDeclDescr")) (EVar "cands")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous field `.")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`: it is declared by "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and by "))) (EVar "descrs")))) (ELit (LString " and the record type is undetermined; annotate the record, as in `(r : "))) (EApp (EVar "$core.display") (EApp (EVar "headL") (EVar "tys")))) (ELit (LString ")."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`")))))))))
+(DTypeSig true "ambiguousFieldDeclsMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyCon "String"))))))
+(DFunDef false "ambiguousFieldDeclsMsg" ((PVar "own") (PVar "fname") (PVar "owners") (PVar "cands")) (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "cands"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EApp (EVar "dedup") (EVar "keys"))) (EApp (EVar "listLen") (EVar "keys"))) (EApp (EApp (EApp (EVar "ambiguousFieldExampleMsg") (EVar "fname")) (EVar "owners")) (EApp (EApp (EApp (EVar "ownedKeyOr") (EApp (EVar "headL") (EVar "owners"))) (EVar "own")) (EVar "cands"))) (EBlock (DoLet false false (PVar "tys") (EApp (EVar "sortUniqS") (EApp (EApp (EMethodRef "map") (EVar "fieldDeclTypeName")) (EVar "cands")))) (DoLet false false (PVar "descrs") (EApp (EVar "sortUniqS") (EApp (EApp (EMethodRef "map") (EVar "fieldDeclDescr")) (EVar "cands")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous field `.")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`: it is declared by "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and by "))) (EVar "descrs")))) (ELit (LString " and the record type is undetermined; annotate the record, as in `(r : "))) (EApp (EVar "$core.display") (EApp (EVar "headL") (EVar "tys")))) (ELit (LString ")."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`")))))))))
+(DTypeSig false "ownedKeyOr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyCon "String")))))
+(DFunDef false "ownedKeyOr" ((PVar "fallback") (PVar "own") (PVar "cands")) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "ri"))) (EBinOp "==" (EApp (EVar "recordOwnerModule") (EVar "ri")) (EApp (EVar "Some") (EVar "own"))))) (EVar "cands")) (arm (PCons (PTuple (PVar "k") PWild) PWild) () (EVar "k")) (arm (PList) () (EVar "fallback"))))
 (DTypeSig false "fieldDeclTypeName" (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "String")))
 (DFunDef false "fieldDeclTypeName" ((PTuple (PVar "k") (PVar "ri"))) (EApp (EApp (EVar "optionOr") (EVar "k")) (EApp (EVar "headTyconNameMono") (EApp (EVar "recordResultMono") (EVar "ri")))))
 (DTypeSig false "fieldDeclDescr" (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "String")))
@@ -2371,7 +2419,9 @@ orphanImplMsg iface head homes =
 (DTypeSig true "missingFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "missingFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "missing field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "`"))))
 (DTypeSig true "ambiguousFieldMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "ambiguousFieldMsg" ((PVar "fname") (PVar "owners")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous field `.")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`: it is declared by "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "owners"))))) (ELit (LString " and the record type is undetermined; annotate the record, as in `(r : "))) (EApp (EVar "$core.display") (EApp (EVar "headL") (EVar "owners")))) (ELit (LString ")."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))))
+(DFunDef false "ambiguousFieldMsg" ((PVar "fname") (PVar "owners")) (EApp (EApp (EApp (EVar "ambiguousFieldExampleMsg") (EVar "fname")) (EVar "owners")) (EApp (EVar "headL") (EVar "owners"))))
+(DTypeSig false "ambiguousFieldExampleMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "ambiguousFieldExampleMsg" ((PVar "fname") (PVar "owners") (PVar "example")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous field `.")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`: it is declared by "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "owners"))))) (ELit (LString " and the record type is undetermined; annotate the record, as in `(r : "))) (EApp (EVar "$core.display") (EVar "example"))) (ELit (LString ")."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))))
 (DTypeSig true "unknownRecordMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unknownRecordMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown record type `")) (EVar "name")) (ELit (LString "`"))))
 (DTypeSig true "unknownCtorMsg" (TyFun (TyCon "String") (TyCon "String")))
@@ -2404,10 +2454,11 @@ orphanImplMsg iface head homes =
 (DFunDef false "calleeLabel" ((PCon "Some" (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "calleeLabel" ((PCon "None")) (ELit (LString "this function")))
 (DTypeSig true "containerArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "containerArgHint") (EVar "argTy")))) (ELit (LString ""))))
-(DTypeSig true "containerArgHint" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "containerArgHint" ((PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
-(DFunDef false "containerArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
+(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "containerArgHint") (EVar "fn")) (EVar "argTy")))) (ELit (LString ""))))
+(DTypeSig true "containerArgHint" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "length"))) (PLit (LString "String"))) (ELit (LString "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`")))
+(DFunDef false "containerArgHint" (PWild (PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
+(DFunDef false "containerArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "doBindArgMsg" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "doBindArgHint") (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "doBindArgHint" (TyFun (TyCon "String") (TyCon "String")))
@@ -2546,6 +2597,9 @@ orphanImplMsg iface head homes =
 (DFunDef false "ffiArrowNote" ((PVar "i") (PVar "arrows")) (EIf (EBinOp ">" (EVar "arrows") (ELit (LInt 1))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " on the result of argument ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "i")))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "arrows")))) (ELit (LString ""))) (ELit (LString ""))))
 (DTypeSig true "effectEscapeMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))))
 (DFunDef false "effectEscapeMsg" ((PVar "name") (PVar "declared") (PVar "tail") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> but its signature allows only "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "renderDeclaredRow") (EVar "declared")) (EVar "tail")))) (ELit (LString "; add <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> to the declared row"))))
+(DTypeSig true "signatureRowHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
+(DFunDef false "signatureRowHelp" ((PVar "name") (PList) (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString ">` before its result type, or leave the signature off"))))
+(DFunDef false "signatureRowHelp" ((PVar "name") (PVar "declared") PWild) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">, and a signature names every effect its body performs"))))
 (DTypeSig false "renderDeclaredRow" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "renderDeclaredRow" ((PVar "declared") (PList)) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">"))))
 (DFunDef false "renderDeclaredRow" ((PList) (PVar "tails")) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EVar "tails")))) (ELit (LString ">"))))
@@ -2652,3 +2706,6 @@ orphanImplMsg iface head homes =
 (DFunDef false "cyclicValueMsg" ((PVar "name") (PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "top-level value `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` evaluates itself while it is initialised, through `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EVar "path")))) (ELit (LString "`; a top-level value is initialised once, in dependency order, so it cannot depend on itself. Make it a function, `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = ...`, or move the recursive reference under a `defer` block or a lambda that initialisation does not call"))))
 (DTypeSig true "orphanImplMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "orphanImplMsg" ((PVar "iface") (PVar "head") (PVar "homes")) (EBlock (DoLet false false (PVar "named") (EIf (EApp (EVar "isEmptyL") (EVar "homes")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "homes")))) (ELit (LString ")"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl of `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` for `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` or of one of the head's types"))) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ", or wrap the type in a local `data`"))))))
+(DTypeSig true "helpText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "helpText" ((PLit (LString ""))) (EVar "None"))
+(DFunDef false "helpText" ((PVar "help")) (EApp (EVar "Some") (EVar "help")))

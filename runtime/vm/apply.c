@@ -7,7 +7,7 @@ extern void *mdk_alloc(long long);
 
 _Static_assert(MDK_PAP_ARGS_SLOT == MDK_CLOSURE_CAPTURE_START, "callable header size");
 
-int mdk_vm_callable(mdk_vm_word value, mdk_vm_callable_info *info) {
+int mdk_vm_callable(mdk_vm_word value, const mdk_vm_program *current, mdk_vm_callable_info *info) {
   memset(info, 0, sizeof(*info));
   const mdk_vm_word *cell = mdk_vm_cell(value, MDK_CLOSURE_CAPTURE_START);
   if (!cell) return 0;
@@ -24,7 +24,7 @@ int mdk_vm_callable(mdk_vm_word value, mdk_vm_callable_info *info) {
   }
   mdk_vm_word vector = cell[MDK_CLOSURE_VECTOR_SLOT];
   if (vector == (mdk_vm_word)(uintptr_t)mdk_vm_enter_closure) {
-    if (!mdk_vm_closure_target(info->closure, &info->owner, &info->target)) return 0;
+    if (!mdk_vm_closure_target(info->closure, current, &info->owner, &info->target)) return 0;
     info->arity = info->owner->functions[info->target].arguments;
   } else if (vector == (mdk_vm_word)(uintptr_t)mdk_vm_enter_native) {
     if (!mdk_vm_native_target(info->closure, &info->owner, &info->arity, &info->native)) return 0;

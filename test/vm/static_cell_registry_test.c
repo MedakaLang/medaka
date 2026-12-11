@@ -1,6 +1,7 @@
 #include "medaka_abi.h"
 #include "medaka_runtime.h"
 #include "vm/value.h"
+#include "vm/constructor.h"
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -10,6 +11,8 @@ const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 
 static const mdk_vm_word tuple[] = {MDK_TUPLE_TAG, 41, 45};
 static const mdk_vm_word short_tuple[] = {MDK_TUPLE_TAG, 41};
+static const mdk_vm_word pair[] = {101, 41, 45};
+static const mdk_vm_word short_pair[] = {101, 41};
 static const mdk_vm_word list[] = {MDK_TAG_CONS, 85, MDK_TAG_NIL * 2 + 1};
 static const mdk_vm_word short_list[] = {MDK_TAG_CONS, 85};
 static const struct {
@@ -39,7 +42,7 @@ static void *register_many(void *rows) {
 int mdk_program_main(int argc, char **argv) {
   (void)argc; (void)argv;
   struct mdk_static_cell rows[] = {
-    {tuple, 3}, {short_tuple, 2}, {list, 3}, {short_list, 2},
+    {tuple, 3}, {short_tuple, 2}, {pair, 3}, {short_pair, 2}, {list, 3}, {short_list, 2},
     {&text, 4}, {&bad_text, 4}, {static_array, 3}, {static_block, 2},
     {tuple, 3},
   };
@@ -72,9 +75,16 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(!mdk_vm_tuple(word(unregistered), 2), "unregistered tuple");
   CHECK(!mdk_vm_cell(word(tuple + 1), 1), "interior pointer");
   CHECK(!mdk_vm_cell(2, 1) && !mdk_vm_cell(0, 1) && !mdk_vm_cell(3, 1), "forged pointers");
+  mdk_vm_constructor pair_ctor = {.arity = 2, .header = pair[0]};
+  mdk_vm_constructor *constructors[] = {&pair_ctor};
+  mdk_vm_program program = {.constructors = constructors, .constructor_count = 1};
   mdk_vm_word field = 0;
-  CHECK(mdk_vm_field(word(tuple), 1, &field) && field == 45, "tuple field");
-  CHECK(!mdk_vm_field(word(tuple), 2, &field), "tuple field bound");
+  CHECK(mdk_vm_project_field(&program, word(pair), 0, &field) && field == 41, "constructor first field");
+  CHECK(mdk_vm_project_field(&program, word(pair), 1, &field) && field == 45, "constructor last field");
+  CHECK(!mdk_vm_project_field(&program, word(short_pair), 0, &field), "constructor requires its full extent");
+  CHECK(!mdk_vm_project_field(&program, word(pair), UINT32_MAX, &field), "field index bound");
+  CHECK(mdk_vm_project_field(&program, word(tuple), 1, &field) && field == 45, "tuple field");
+  CHECK(!mdk_vm_project_field(&program, word(tuple), 2, &field), "tuple field bound");
   CHECK(mdk_vm_list(word(list)) && mdk_vm_cons(word(list)), "registered list");
   CHECK(!mdk_vm_list(word(short_list)), "short list");
   CHECK(mdk_vm_string(word(&text)), "registered string");

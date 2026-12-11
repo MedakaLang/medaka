@@ -272,6 +272,24 @@ p1 = 5 : Int  -- annotation in expression position
 p2 = let y : Int = 5 in y + 1  -- annotated let
 ```
 
+A signature wraps after an arrow, with the continuation lines indented, and its
+type may begin on the line after the `:`. `medaka fmt` starts the type on the
+`:` line and wraps only a signature too long for one line.
+
+```medaka-nocheck: accepted, but not fmt's canonical rendering
+between : Int ->
+  Int ->
+  Int ->
+  Bool
+between lo hi n = lo <= n && n <= hi
+inside :
+  Int ->
+  Int ->
+  Int ->
+  Bool
+inside lo hi n = lo < n && n < hi
+```
+
 Effect rows in signatures (see Effects):
 
 ```medaka
@@ -482,6 +500,18 @@ f x = g x
 f x = g x
   where
     g y = y * 2
+```
+
+When the body begins on the line after `=`, the `where` sits at the
+indentation of the body's statements and scopes over all of them:
+
+```medaka
+area w h =
+  let total = scale w * scale h
+  total + border
+  where
+    scale n = n * 2
+    border = 4
 ```
 
 A `where` on its own line may also scope over *all* arms of a guarded function
@@ -1598,6 +1628,12 @@ type error. `setRef` may still be called directly.
 `f (!x)` — no parentheses needed in argument position. `.value` remains a valid
 spelling of the same read (`!x` and `x.value` are the same operation), but `!`
 is the canonical one.
+
+A record may declare a field named `value`. On a value of that record type
+`r.value` is the record's field; `!r` is always the `Ref` read. The type of `r`
+may come from later in the same expression, as in `map (r => r.value) rows`.
+Where nothing gives `r` a type by the end of the declaration, or `r` is the
+parameter of a local function that is closed first, `r.value` is the `Ref` read.
 
 ⚠️ `!` is NOT boolean negation — `not` is, and it is the only spelling. Applying
 `!` to a `Bool` is a located error (`T-BANG-ON-BOOL`) naming `not`.

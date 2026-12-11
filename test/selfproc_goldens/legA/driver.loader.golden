@@ -165,6 +165,7 @@ rootSpelling : String -> String -> <IO> List (List String)
 searchRootsAt : String -> String -> List String
 segmentsBelow : List String -> String -> List String
 segmentsUnder : String -> String -> List String
+selfImportClause : List String -> String -> String -> <IO> String
 settleLoad : List (String, String, List Decl) -> List String
 shadowText : PackageNotes -> String -> Shadowed -> String
 shadowedManifest : String -> String

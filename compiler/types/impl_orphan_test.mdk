@@ -3,7 +3,9 @@
 import frontend.ast.{Ty(..), TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
 import test.{expectEqual}
-import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacement}
+import types.impl_orphan.{
+  ImplOwner(..), ImplPlacement(..), implPlacement, implPlacementAmong
+}
 import types.tc_diag_text.{orphanImplMsg}
 
 tyIn : String -> String -> Ty
@@ -172,3 +174,20 @@ test "the message names the modules that may declare the impl, and no list when 
       "impl of `I` for `T` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `I` or of one of the head's types, or wrap the type in a local `data`",
     ]
     [orphanImplMsg "I" "T" ["x", "core"], orphanImplMsg "I" "T" []]
+
+test "an increment of a module declares what the other increments declare" =
+  let earlier mid = mid == "@repl1" || mid == "@repl2"
+  expectEqual
+    [PlacedByIface, PlacedByType "T", Orphan ["core"], Orphan ["x", "u8"]]
+    [
+      implPlacementAmong earlier (UserModule "@repl3") (ifaceIn "@repl1" "I") [
+        builtin "Int",
+      ],
+      implPlacementAmong earlier (UserModule "@repl3") display [
+        tyIn "@repl2" "T",
+      ],
+      implPlacementAmong earlier (UserModule "@repl3") display [builtin "Int"],
+      implPlacementAmong earlier (UserModule "@repl3") (ifaceIn "x" "I") [
+        builtin "U8",
+      ],
+    ]

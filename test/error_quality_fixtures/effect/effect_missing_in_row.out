@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/effect/effect_missing_in_row.mdk:2:21: perfor
   |
 2 | greet name = println name
   |                      ^
+  help: `greet`'s signature declares <Stderr>, and a signature names every effect its body performs

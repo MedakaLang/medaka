@@ -749,6 +749,44 @@ resolveFieldByOwners mctx te fname =
         TVar _ => resolveFieldUnknownReceiver mctx fname owners
         _ => resolveFieldAmbiguous mctx te fname owners
 
+-- Whether `.fname` on a receiver of type [te] waits for that type: the receiver
+-- is still a variable and more than one record type declares the field, which
+-- `resolveFieldUnknownReceiver` could only report as ambiguous.  A later
+-- argument of the same application usually fixes the receiver
+-- (`map (r => r.f) rows`), so the read is held for it (`holdFieldRead`).
+export
+fieldReadWaits : ModuleCtx -> Mono -> String -> Bool
+fieldReadWaits mctx (TVar _) fname =
+  let owners = fieldOwnerNames mctx fname
+  match visibleFieldDecls mctx fname owners
+    [_] => False
+    [] => listLen owners > 1
+    _ => True
+fieldReadWaits _ _ _ = False
+
+-- Whether `.value` on a receiver of type [te] waits for that type: the
+-- receiver is still a variable and some record in reach declares a field
+-- `value`, so the read may yet be that field and not the `Ref` read.
+export
+valueReadWaits : ModuleCtx -> Mono -> Bool
+valueReadWaits mctx (TVar _) = match fieldOwnerNames mctx "value"
+  [] => False
+  _ => True
+valueReadWaits _ _ = False
+
+-- Whether [te] is a type one of whose constructors declares a field [fname]:
+-- its head is the head of a declaration in reach that declares the field.  The
+-- comparison is `recordCandIsReceiverDecl`'s, on identity, so a receiver that
+-- only shares a declaration's spelling is not one.
+export
+receiverDeclaresField : ModuleCtx -> Mono -> String -> Bool
+receiverDeclaresField mctx te fname = match fieldOwnerNames mctx fname
+  [] => False
+  owners => match headTyconMono te
+    None => False
+    rk =>
+      any (recordCandIsReceiverDecl rk) (visibleFieldDecls mctx fname owners)
+
 -- An unannotated receiver says nothing about its type, so the candidates are the
 -- record declarations visible here that declare `fname`.  An owner key names a
 -- SPELLING, and `recordByNameRef` holds one declaration per spelling: the one this
@@ -777,7 +815,11 @@ resolveFieldUnknownReceiver mctx fname owners =
       pushTypeError
         mctx
         TAmbiguousField
-        (ambiguousFieldDeclsMsg fname owners cands)
+        (ambiguousFieldDeclsMsg
+          mctx.mcCells.currentModuleRef.value
+          fname
+          owners
+          cands)
       None
 
 -- The declarations under the owner keys that declare `fname`, reachable from this
