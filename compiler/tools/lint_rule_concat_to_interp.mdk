@@ -19,15 +19,20 @@
 -- text already contains a `\{` sequence is SKIPPED (would collide with the
 -- interpolation syntax).
 --
+-- An interpolated string cannot stand inside a hole (the lexer refuses nested
+-- interpolation).  So an operand that is itself an interpolated string gives
+-- its parts to the result; a chain with a hole operand that holds an
+-- interpolated string does not fire; and nothing is searched for inside a
+-- hole, of an existing interpolated string or of a chain that fired.
+--
 -- `++` is left-associative, so a chain nests leftward and a sub-chain
--- would fire again under the shared bottom-up driver; this rule therefore uses a
--- bespoke TOP-DOWN rewrite that fires once at the maximal chain and descends only
--- into hole operands (`rewriteConcatExpr`).
+-- would fire again under the shared bottom-up driver; this rule therefore
+-- fires once, top-down, at the maximal chain (`concatChainPick`).
 
 import frontend.ast.{Loc(..), Lit(..), InterpPart(..), Expr(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{listLen, anyList, isNonEmptyL}
+import support.util.{listLen, anyList}
 import tools.printer.{exprToString}
 import tools.lint_core.{
   Applicability(..),
@@ -48,11 +53,12 @@ import tools.lint_core.{
   fixLater,
   mkVisitorRule,
 }
+import list.{somes}
 import tools.lint_shared.{
   bindingOf,
   rebinds,
+  childExprs,
   declHeadHits,
-  mapChildExprs,
   replaceFix,
   ruleNameConcatToInterp,
   tightSpan,
@@ -90,15 +96,6 @@ concatOperandsOnto e acc = match unwrapLoc e
   EBinOp "++" l r _ => concatOperandsOnto l (r :: acc)
   _ => e :: acc
 
--- an operand that is a string literal (possibly under ELoc); the decoded value.
-strLitValueOf : Expr -> Option String
-strLitValueOf e = match unwrapLoc e
-  ELit (LString s) => Some s
-  _ => None
-
-isStrLitOperand : Expr -> Bool
-isStrLitOperand e = isSome (strLitValueOf e)
-
 -- decoded literal value contains the 2-char sequence `\{` (would open an interp
 -- hole) — such a literal is unsafe to inline into an interpolated string.
 hasBackslashBrace : String -> Bool
@@ -114,33 +111,49 @@ backslashBraceGo cs n i0 = go i0
       | arrayGetUnsafe i cs == '\\' && arrayGetUnsafe (i + 1) cs == '{' = True
       | otherwise = go (i + 1)
 
--- the chain qualifies: ≥1 literal, ≥2 non-literals, no literal already holds `\{`.
+isStrLitOperand : Expr -> Bool
+isStrLitOperand e = match unwrapLoc e
+  ELit (LString _) => True
+  _ => False
+
+-- an operand that becomes a hole: neither a string literal nor an interpolated
+-- string, which gives its parts.
+isHoleOperand : Expr -> Bool
+isHoleOperand e = match unwrapLoc e
+  ELit (LString _) => False
+  EStringInterp _ => False
+  _ => True
+
+-- [e] is, or holds somewhere inside it, an interpolated string.
+holdsInterp : Expr -> Bool
+holdsInterp e = match unwrapLoc e
+  EStringInterp _ => True
+  inner => anyList holdsInterp (childExprs inner)
+
+-- the chain qualifies: ≥1 literal, ≥2 non-literals, no text that already holds
+-- `\{`, and no hole that would hold an interpolated string.
 concatChainQualifies : List Expr -> Bool
 concatChainQualifies ops =
-  let lits = filterExprs isStrLitOperand ops
-  let holes = filterExprs (e => not (isStrLitOperand e)) ops
-  isNonEmptyL lits
-    && listLen holes >= 2
-    && not (anyList litHasBackslashBrace lits)
+  anyList isStrLitOperand ops
+    && listLen (filter (e => not (isStrLitOperand e)) ops) >= 2
+    && not (anyList textHasBackslashBrace (buildInterpParts ops))
+    && not (anyList holdsInterp (filter isHoleOperand ops))
 
-litHasBackslashBrace : Expr -> Bool
-litHasBackslashBrace e = match strLitValueOf e
-  Some s => hasBackslashBrace s
-  None => False
-
-filterExprs : (Expr -> Bool) -> List Expr -> List Expr
-filterExprs p es = filter p es
+textHasBackslashBrace : InterpPart -> Bool
+textHasBackslashBrace (InterpStr s) = hasBackslashBrace s
+textHasBackslashBrace (InterpExpr _) = False
 
 -- build the interpolated-string parts, merging adjacent literal text.  A literal
--- operand contributes its decoded text; a non-literal operand `e` becomes the hole
--- `\{e}` with `e` recursively rewritten (so a nested chain inside a hole is fixed).
+-- operand contributes its decoded text, an interpolated string its own parts,
+-- and any other operand `e` becomes the hole `\{e}`.
 buildInterpParts : List Expr -> List InterpPart
-buildInterpParts ops = mergeInterpStr (map operandToInterp ops)
+buildInterpParts ops = mergeInterpStr (flatMap operandParts ops)
 
-operandToInterp : Expr -> InterpPart
-operandToInterp e = match strLitValueOf e
-  Some s => InterpStr s
-  None => InterpExpr (rewriteConcatExpr e)
+operandParts : Expr -> List InterpPart
+operandParts e = match unwrapLoc e
+  ELit (LString s) => [InterpStr s]
+  EStringInterp parts => parts
+  _ => [InterpExpr e]
 
 -- coalesce consecutive `InterpStr` parts into one (cosmetic + matches how the
 -- lexer would re-tokenise the emitted string).
@@ -161,17 +174,12 @@ concatChainOf (EBinOp "++" l r rf) =
     None
 concatChainOf _ = None
 
--- top-down rewrite: fire once at the maximal chain, else descend into children.
-rewriteConcatExpr : Expr -> Expr
-rewriteConcatExpr e = match concatChainOf e
-  Some e2 => e2
-  None => mapChildExprs rewriteConcatExpr e
-
--- One rewritten node per maximal chain, with the chain's span: the search continues
--- into the hole operands, not the consumed `++` spine.
-concatChainPick : Expr -> Option ((Expr, Option Loc), List Expr)
-concatChainPick e =
-  map (e2 => ((e2, tightSpan e), concatOperands e)) (concatChainOf e)
+-- One rewritten node per maximal chain, with the chain's span.  The search
+-- ends at a chain that fired and at an interpolated string, which answers no
+-- hit: a chain inside a hole could only become a nested interpolation.
+concatChainPick : Expr -> Option (Option (Expr, Option Loc), List Expr)
+concatChainPick (EStringInterp _) = Some (None, [])
+concatChainPick e = map (e2 => (Some (e2, tightSpan e), [])) (concatChainOf e)
 
 ruleConcatToInterp : StdlibIndex ->
   String ->
@@ -183,7 +191,7 @@ ruleConcatToInterp idx _ facts _ _ = [OnDecl (concatToInterpAt idx facts)]
 
 concatToInterpAt : StdlibIndex -> FileFacts -> Ctx -> Decl -> List Finding
 concatToInterpAt idx facts ctx d =
-  map (concatToInterpHit idx facts ctx) (declHeadHits concatChainPick d)
+  map (concatToInterpHit idx facts ctx) (somes (declHeadHits concatChainPick d))
 
 concatToInterpHit : StdlibIndex ->
   FileFacts ->

@@ -68,6 +68,17 @@ commentOutside x y =
   -- explains the choice
   "a\{x}b\{y}"
 
+-- An operand that is an interpolated string gives its parts: a hole cannot
+-- hold one.
+-- expect-next-line rule-concat-to-interp
+interpOperand n word = "\{n} \{word}s"
+
+-- A hole that would hold an interpolated string: the chain is left alone.
+interpInHole n word = "a" ++ show "\{n}!" ++ word ++ "s"
+
+-- A chain inside a hole of an interpolated string is left alone.
+chainInHole x y = "got \{show ("a" ++ x ++ "b" ++ y)}"
+
 -- A directive that silences a finding silences its fix too.
 -- lint-disable-next-line rule-concat-to-interp
 suppressedChain x y = "a" ++ x ++ "b" ++ y
