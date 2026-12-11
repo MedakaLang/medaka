@@ -553,6 +553,37 @@ test "an effect leak names the signature only when the binding's own body exceed
         "data Box = Box (Unit -> Unit)\nf : Unit -> Box\nf () = Box emitAudit\n",
     ]
 
+-- A label that takes a parameter is performed at an authority the solver reads
+-- from the argument, after the escape walk has compared the body with the
+-- signature.  The report still names the signature, for a variable argument
+-- and for a literal one, and still does not for a callback slot.
+test "an effect leak names the signature when the label's parameter comes from an argument" =
+  let reader = "extern readIt : (path : String) -> <FileRead path> String\n"
+  expectEqual
+    [
+      [
+        Some
+          "`f`'s signature declares no effects; write `<FileRead>` before its result type, or leave the signature off",
+      ],
+      [
+        Some
+          "`f`'s signature declares no effects; write `<FileRead \"a.txt\">` before its result type, or leave the signature off",
+      ],
+      [
+        Some
+          "`f`'s signature declares <Audit>, and a signature names every effect its body performs",
+      ],
+      [None],
+    ]
+    [
+      helpsFor (reader ++ "f : String -> String\nf p = readIt p\n"),
+      helpsFor (reader ++ "f : Unit -> String\nf () = readIt \"a.txt\"\n"),
+      helpsFor (reader ++ "f : String -> <Audit> String\nf p = readIt p\n"),
+      helpsFor
+        (reader
+          ++ "callsIt : (String -> String) -> String\ncallsIt g = g \"a\"\nf : Unit -> String\nf () = callsIt readIt\n"),
+    ]
+
 moduleErrors : String -> String -> List String
 moduleErrors provider entry = moduleErrorsChain [
   ("provider", provider),

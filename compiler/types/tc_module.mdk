@@ -1695,7 +1695,10 @@ processSCC outer sigs grouped0 members =
       savedRigidAuths
       scopedMembers
   let env2 = extendBindings env (map scopedMemberBinding scopedMembers)
-  let groupCtx = GroupCtx { gcPendingEscapes = Ref [] }
+  let groupCtx = GroupCtx {
+    gcPendingEscapes = Ref [],
+    gcDeferredEscapes = Ref [],
+  }
   let groupEnv = { env2 | teDyn = { env2.teDyn | dcGroup = Some groupCtx } }
   -- #837: the schemeObligationsRef snapshot/restore window is RETIRED.  It existed
   -- because registerLocalScheme entries were NAME-KEYED and body-scoped: a prelude

@@ -22,6 +22,8 @@ declaredArgEffNames : ModuleCtx -> Ty -> List String
 declaredEffectTail : Ty -> List String
 declaredEffects : GraphCtx -> Ty -> List Atom
 declaredEffectsOpen : ModuleCtx -> Ty -> Bool
+deferEscapes : GroupCtx -> String -> List Atom -> Unit
+deferredOf : GroupCtx -> String -> List Atom
 displayIsPrelude : TcEnv -> Bool
 displayOperands : Expr -> List Expr
 eagerIndexOnlyVars : List String -> List (String, Ref Effvar) -> List EffRow -> Mono -> Mono -> List String
@@ -48,6 +50,7 @@ krowSlotVarOccs : ModuleCtx -> List (String, List Kind) -> Bool -> String -> Lis
 launderEscapeFromLog : GraphCtx -> List EffRow -> List EffRow -> List AbsorptionEvent -> List Atom
 launderOpenActualArrow : GraphCtx -> EffRow -> List AbsorptionEvent -> List Atom
 leftmostPart : Expr -> Expr
+lessDeferred : List Atom -> List Atom -> List Atom
 localBindingSummary : ModuleCtx -> LetBind -> (String, BindingSummary)
 localRole : Bool -> BindingRole
 markBinders : Ref (Map Int Unit) -> List (Ref Authvar) -> Unit

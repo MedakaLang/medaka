@@ -121,6 +121,7 @@ import types.effect_rows.{
   EffRow(..),
   Effvar(..),
   atomAuth,
+  atomKey,
   atomsDiff,
   effrowLabels,
   findAtom,
@@ -410,7 +411,10 @@ failureBound failure = match failure.esfAuthority
 -- does not say so: a callback slot, a constructor field or an index can
 -- carry the same row.  The escape walk does, having compared what the body
 -- performs with the signature, and its finding is in [group] by the time
--- the group's scope closes.  A scope that closes inside the body is reported
+-- the group's scope closes.  An atom whose authority the walk could not yet
+-- read is not in that finding, and the walk's record that the body performs
+-- its label stands for it: the solver has since read the authority and is
+-- the one reporting.  A scope that closes inside the body is reported
 -- before the walk has run, and names no signature.
 signatureRow : ModuleCtx ->
   Option GroupCtx ->
@@ -420,15 +424,34 @@ signatureRow : ModuleCtx ->
   Option (List Atom)
 signatureRow mctx group fn escaping upper = do
   ctx <- group
-  found <- find (entry => entry.peMember == fn) ctx.gcPendingEscapes.value
   written <- omLookup fn mctx.mcCells.sigTyMapRef.value
   let declared = declaredEffects mctx.mcGraph (expandReturnSpine mctx written)
-  if isEmptyL (atomsEscape mctx.mcGraph escaping found.peExtras)
+  let extras =
+    match find (entry => entry.peMember == fn) ctx.gcPendingEscapes.value
+      Some found => found.peExtras
+      None => []
+  let unread = lessDeferred (deferredOf ctx fn) escaping
+  if isEmptyL (atomsEscape mctx.mcGraph unread extras)
     && isEmptyL (atomsEscape mctx.mcGraph upper declared)
     && isEmptyL (atomsEscape mctx.mcGraph declared upper) then
     Some declared
   else
     None
+
+-- The atoms the walk set aside in [fn]'s body.
+deferredOf : GroupCtx -> String -> List Atom
+deferredOf ctx fn =
+  flatMap
+    snd
+    (filterList (entry => fst entry == fn) ctx.gcDeferredEscapes.value)
+
+-- [escaping] less each atom whose label is among [deferred].
+lessDeferred : List Atom -> List Atom -> List Atom
+lessDeferred [] escaping = escaping
+lessDeferred deferred escaping =
+  filterList
+    (atom => not (anyList (seen => atomKey seen == atomKey atom) deferred))
+    escaping
 
 -- [escaping] performed in [fn] beyond the closed row [upper].  The report
 -- names the signature when that row is the one it declares.
@@ -1612,29 +1635,36 @@ checkEffectEscapeIn mctx group _sigs m effs =
       let ty = expandReturnSpine mctx written
       if declaredEffectsOpen mctx ty then
         ()
-      else match (atomsEscape
-        mctx.mcGraph
-        (filterList concreteAtom effs)
-        (declaredEffects mctx.mcGraph ty))
-        -- An atom whose authority is still symbolic is the scoped solver's to
-        -- decide once the binding's arguments have bounded it; comparing it
-        -- here would report a variable a later solution resolves.
+      else
+        deferEscapes group m (filterList (atom => not (concreteAtom atom)) effs)
+        match (atomsEscape
+          mctx.mcGraph
+          (filterList concreteAtom effs)
+          (declaredEffects mctx.mcGraph ty))
+          -- An atom whose authority is still symbolic is the scoped solver's to
+          -- decide once the binding's arguments have bounded it; comparing it
+          -- here would report a variable a later solution resolves.
 
-        [] => ()
-        extras =>
-          group.gcPendingEscapes :=
-            PendingEscape {
-                peMember = m,
-                peLoc = mctx.mcLoc,
-                peMessage =
-                  effectEscapeMsg
-                    m
-                    (declaredEffects mctx.mcGraph ty)
-                    (declaredEffectTail ty)
-                    extras,
-                peExtras = extras,
-              }
-              :: group.gcPendingEscapes.value
+          [] => ()
+          extras =>
+            group.gcPendingEscapes :=
+              PendingEscape {
+                  peMember = m,
+                  peLoc = mctx.mcLoc,
+                  peMessage =
+                    effectEscapeMsg
+                      m
+                      (declaredEffects mctx.mcGraph ty)
+                      (declaredEffectTail ty)
+                      extras,
+                  peExtras = extras,
+                }
+                :: group.gcPendingEscapes.value
+
+deferEscapes : GroupCtx -> String -> List Atom -> Unit
+deferEscapes _ _ [] = ()
+deferEscapes group m atoms =
+  group.gcDeferredEscapes := (m, atoms) :: group.gcDeferredEscapes.value
 
 -- After a group's solver scope has closed: report the walk's finding for a
 -- member the solver said nothing about, and drop it for one it reported.
@@ -1644,6 +1674,7 @@ flushPendingEscapes _mctx None = ()
 flushPendingEscapes mctx (Some group) =
   let pending = reverseL group.gcPendingEscapes.value
   group.gcPendingEscapes := []
+  group.gcDeferredEscapes := []
   each
     (entry =>
       if omHasKey entry.peMember mctx.mcCells.rowFailureReportedRef.value then

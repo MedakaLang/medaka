@@ -318,7 +318,10 @@ signatureOf src = match firstSig src
 
 -- A group record holding the walk's findings [pending], newest first.
 groupWith : List (String, Option Loc, String) -> GroupCtx
-groupWith pending = GroupCtx { gcPendingEscapes = Ref (map finding pending) }
+groupWith pending = GroupCtx {
+  gcPendingEscapes = Ref (map finding pending),
+  gcDeferredEscapes = Ref [],
+}
   where
     finding (member, loc, message) = PendingEscape {
       peMember = member,
