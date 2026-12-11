@@ -47,12 +47,9 @@ scriptDistance (x :: xs) (y :: ys) =
   let insert = 1 + scriptDistance (x :: xs) ys
   min replace (min delete insert)
 
-shortChars : String -> List Char
-shortChars text = take 4 (toList (stringToChars text))
-
 prop "edit distance equals the minimum cost of independent edit scripts" (a : String) (b : String) =
-  let xs = shortChars a
-  let ys = shortChars b
+  let xs = take 4 (toList (stringToChars a))
+  let ys = take 4 (toList (stringToChars b))
   editDistance
       (stringFromChars (arrayFromList xs))
       (stringFromChars (arrayFromList ys))
