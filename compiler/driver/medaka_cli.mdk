@@ -96,7 +96,7 @@ import types.target_profile.{
   selectedProfile,
 }
 import tools.target_check.{targetRefusal, ppTargetDiag, foldTargetDiags}
-import string.{toInt, trimAscii}
+import string.{lines, toInt, trimAscii}
 -- The ONE argument parser.  Every verb's flag
 -- vocabulary below is an `ArgSpec` value, so its `(known: …)` roster, its
 -- rejection sentences and what it actually parses are three renderings of one
@@ -1602,7 +1602,7 @@ fmtOneReport mode file = match readSourceE file
           if formatted == src then
             (False, False)
           else
-            ePutStrLn (file ++ ": not formatted")
+            ePutStrLn (notFormattedMsg file src formatted)
             (True, False)
         FmtWrite =>
           if formatted == src then
@@ -1648,6 +1648,18 @@ fmtModeConflict argv =
   let named = filterList (f => contains f argv) ["--check", "--stdout"]
   if writeOn then named ++ ["--write"] else named
 
+-- What `fmt --check` says about a file that is not formatted: the first line
+-- at which it differs from its formatted text, in the `file:line:` form an
+-- editor jumps to.
+notFormattedMsg : String -> String -> String -> String
+notFormattedMsg file src formatted =
+  "\{file}:\{firstChangedLine 1 (lines src) (lines formatted)}: not formatted"
+
+firstChangedLine : Int -> List String -> List String -> Int
+firstChangedLine n (x :: xs) (y :: ys) =
+  if x == y then firstChangedLine (n + 1) xs ys else n
+firstChangedLine n _ _ = n
+
 fmtOne : FmtMode -> String -> <IO> Unit
 fmtOne mode file = match readSourceE file
   Err e => dieMsg (sourceReadLine file e)
@@ -1660,7 +1672,10 @@ fmtOne mode file = match readSourceE file
       Ok formatted => match mode
         FmtStdout => putStr formatted
         FmtCheck =>
-          if formatted == src then () else dieMsg (file ++ ": not formatted")
+          if formatted == src then
+            ()
+          else
+            dieMsg (notFormattedMsg file src formatted)
         FmtWrite =>
           if formatted == src then
             putStrLn "already formatted"

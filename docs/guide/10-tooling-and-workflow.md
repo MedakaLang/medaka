@@ -24,7 +24,7 @@ change the exit code.
 
 ```
 $ medaka fmt --check file.mdk
-file.mdk: not formatted
+file.mdk:12: not formatted
 ```
 
 ```
@@ -33,8 +33,8 @@ formatted 1 file
 ```
 
 `fmt` produces one canonical layout, preserves comments, and is idempotent. With no
-flag or with `--check`, it reports which files are not formatted and changes
-nothing. `--stdout` prints the formatted result. `--write` rewrites the file in
+flag or with `--check`, it reports which files are not formatted, each with the
+first line that would change, and changes nothing. `--stdout` prints the formatted result. `--write` rewrites the file in
 place. There are no configuration options. Every example in this guide is in `fmt`'s
 layout.
 
