@@ -1263,6 +1263,23 @@ test "a monomorphic local binding's row is solved by the scope that uses it" =
         (errorsFor
           (apply
             ++ "sly : Unit -> Unit\nsly x =\n  let g = apply emitAudit\n  g x\n")),
+      -- The binding's own scope hands the row on, through a nested binding
+      -- and to a local function that uses it.
+      expectEqual
+        []
+        (errorsFor
+          (apply
+            ++ "nested : Bool -> Bool\nnested x =\n  let g =\n    let k = apply flip\n    k\n  g x\n")),
+      expectEqual
+        []
+        (errorsFor
+          (apply
+            ++ "viaLocal : Bool -> Bool\nviaLocal x =\n  let g = apply flip\n  let inner y = g y\n  inner x\n")),
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (errorsFor
+          (apply
+            ++ "slyNested : Unit -> Unit\nslyNested x =\n  let g =\n    let k = apply emitAudit\n    k\n  g x\n")),
       -- A row the caller chooses is not the scope's to solve.
       expectEqual
         ["T-EFFECT-LAUNDER"]

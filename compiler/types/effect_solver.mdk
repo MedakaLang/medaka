@@ -96,6 +96,10 @@ public export data SummaryFailure c = SummaryFailure {
 public export data ScopeRoles = ScopeRoles {
   rlQuantified : Map Int Int,
   rlOutward : Map Int Unit,
+  -- the effect rows in the types of the members that stay monomorphic: the
+  -- scope's inference choices among them go to the enclosing scope with the
+  -- member (`transferOutwardChoices`)
+  rlOutwardRows : Map Int Unit,
   rlTyped : Option (Map Int Unit),
   -- each member's authorities in group order, read when asked: a solve links
   -- one member's variable to another's, and membership must follow the link
@@ -107,6 +111,7 @@ noScopeRoles : ScopeRoles
 noScopeRoles = ScopeRoles {
   rlQuantified = Tip,
   rlOutward = Tip,
+  rlOutwardRows = Tip,
   rlTyped = None,
   rlMemberAuths = _ => [],
 }
@@ -326,34 +331,6 @@ relationNodes scope protected xs0 nodes0 = go xs0 nodes0
           _ => nodes
         _ => nodes
       go rest nodes2
-
--- A variable this scope owns that a lower row names is a vertex as well: a
--- row a body performs, or the lower side of a relation. No relation need
--- bound such a variable below: the row of a monomorphic local binding whose
--- callback performs nothing (`let f = map not`) reaches the enclosing scope
--- with no lower bound, and the scope's only sight of it is the use that
--- performs it (`f xs`, a lower bound of the body's summary). Its least
--- solution is then the empty row, and it is written like any other; left a
--- leaf, the summary would carry a variable nobody solves.
-lowerNodes : SummaryScope c ->
-  Map Int Unit ->
-  List EffRow ->
-  Map Int WorkNode ->
-  Map Int WorkNode
-lowerNodes scope protected lowers nodes0 =
-  fold
-    (nodes row =>
-      fold
-        (acc cell =>
-          if eligibleUpper scope protected cell
-            && not (M.has (effvarId cell) acc) then
-            M.set (effvarId cell) (newWorkNode cell) acc
-          else
-            acc)
-        nodes
-        (snd (rowFlat row)))
-    nodes0
-    lowers
 
 enqueue : SolveWork -> Int -> Unit
 enqueue work id =
@@ -715,6 +692,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   let outward = outerRelationLeaves scope untransferred
   let pending = transferAllowanceRelations solver frozen outward untransferred
   transferAllowances solver initialAllowances
+  transferOutwardChoices solver roles.rlOutwardRows
   let retained2 = collapseInclusionCycles scope frozen retained pending
   let allowanceCells =
     snd (rowFlatMembers [] (M.values scope.essAllowances.value))
@@ -740,15 +718,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   -- the input by solving both vertices from bottom.
   let leastFrozen =
     M.foldlWithKey (acc id _ => M.set id () acc) frozen retained2
-  let lowers =
-    flatMap (node => node.esnLowers.value) summaries
-      ++ map (rel => rel.esrLower) relations
-  let nodes =
-    lowerNodes
-      scope
-      leastFrozen
-      lowers
-      (relationNodes scope leastFrozen relations initial)
+  let nodes = relationNodes scope leastFrozen relations initial
   solveEquations
     scope.essOwner
     nodes
@@ -1549,6 +1519,24 @@ transferAllowances solver cells = match solver.essStack.value
         _ => ())
       ()
       cells
+  _ => ()
+
+-- A member that stays monomorphic keeps the open rows of its type as it
+-- leaves the scope, and no scheme quantifies them.  The inference choices
+-- among them (the row of a callee instantiated in `let f = map g`) are then
+-- the enclosing scope's, as the choices of its own instantiations are: it
+-- solves each from what bounds it there, and one that nothing bounds takes the
+-- empty row.  Only a registered choice moves; a tail the scope merely observed
+-- stays a leaf.
+transferOutwardChoices : SummarySolver c -> Map Int Unit -> Unit
+transferOutwardChoices solver outward = match solver.essStack.value
+  scope :: parent :: _ =>
+    M.foldlWithKey
+      (_ id cell =>
+        if M.has id outward then
+          parent.essExistentials := M.set id cell parent.essExistentials.value)
+      ()
+      scope.essExistentials.value
   _ => ()
 
 summaryFreeRelation : RowRelation c -> Bool

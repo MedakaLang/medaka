@@ -318,6 +318,13 @@ scopeRolesOf members =
           _ => acc)
         Tip
         members,
+    rlOutwardRows =
+      fold
+        (acc (role, mono) => match role
+          RoleMonomorphic => effectRoots mono acc
+          _ => acc)
+        Tip
+        members,
     rlTyped = Some (fold (acc (_, mono) => authIdsIn mono acc) Tip members),
     rlMemberAuths = _ => map ((_, mono) => authIdsIn mono Tip) members,
   }
