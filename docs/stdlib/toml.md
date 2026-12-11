@@ -82,6 +82,8 @@ Ok (Toml [("package.name", TString "hello"), ("package.version", TString "0.1.0"
 Ok (Toml [("gate.0.name", TString "a"), ("gate.1.name", TString "b")])
 > parse "port = 80\nport = 8080"
 Err "line 2: key 'port' is defined twice (first on line 1); a TOML document defines a key once"
+> parse "log = \"brief\"\n[log]\nlevel = 2"
+Err "line 2: 'log' is written as a key on line 1 and as the table `log` on line 2; a TOML document gives a name one meaning"
 ```
 
 ### `parseKeepingRepeats`

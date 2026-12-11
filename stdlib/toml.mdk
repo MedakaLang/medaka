@@ -39,7 +39,7 @@ import list.{reverse}
 import map.{Map(..), get, has, insertWith, set}
 import string.{
   lines, split, toInt, startsWith, endsWith, take, drop, indexOf, contains,
-  trimAscii, fromDigit, toDigit, padLeft, isAlphaNumAscii
+  trimAscii, fromDigit, toDigit, padLeft, isAlphaNumAscii, isDigit
 }
 import core.{Display}
 
@@ -287,9 +287,11 @@ parseArrayItems key arr i0 acc = go i0
       | otherwise =
         Err
           (stringConcat [
-            "unexpected char in array: '",
+            "array for key '",
+            key,
+            "' holds an item that is not a quoted string (it starts with '",
             charToStr (arrayGetUnsafe i arr),
-            "'",
+            "'); only an array of strings is read",
           ])
 
 parseArrayItemStr : String ->
@@ -524,9 +526,61 @@ parseKvScalar tok key
     None =>
       Err
         (stringConcat [
-          "unsupported value for key '", key, "': ", tok,
-          " (expected a quoted string, a string array, an integer, or true/false)"
+          "unsupported value for key '",
+          key,
+          "': ",
+          tok,
+          " (",
+          unreadForm tok,
+          ")",
         ])
+
+-- Why an unquoted token that is no boolean and no integer in range is not
+-- read, by the TOML form it has.
+unreadForm : String -> String
+unreadForm tok =
+  let body =
+    if startsWith "+" tok || startsWith "-" tok then drop 1 tok else tok
+  let chars = stringToChars body
+  if digitAt chars 0 && all isDigit chars then
+    "an integer outside -4611686018427387904 to 4611686018427387903 is not read"
+  else if dateShaped chars then
+    "a date or a time is not read; quote it to carry its text"
+  else if floatShaped body chars then
+    "a float is not read; quote it to carry its text"
+  else
+    "expected a quoted string, a string array, an integer, or true/false"
+
+digitAt : Array Char -> Int -> Bool
+digitAt arr i = i < arrayLength arr && isDigit (arrayGetUnsafe i arr)
+
+isCharAt : Char -> Array Char -> Int -> Bool
+isCharAt c arr i = i < arrayLength arr && arrayGetUnsafe i arr == c
+
+-- `1979-05-27…` or `07:32…`: a year and a dash, or an hour and a colon.
+dateShaped : Array Char -> Bool
+dateShaped arr =
+  digitAt arr 0
+    && digitAt arr 1
+    && (isCharAt ':' arr 2
+      || digitAt arr 2 && digitAt arr 3 && isCharAt '-' arr 4)
+
+-- `3.14`, `1e6`, `6.02e+23`, and the two words TOML gives a float.
+floatShaped : String -> Array Char -> Bool
+floatShaped body arr =
+  body == "inf"
+    || body == "nan"
+    || digitAt arr 0 && all isFloatChar arr && not (all isDigit arr)
+
+isFloatChar : Char -> Bool
+isFloatChar c =
+  isDigit c
+    || c == '.'
+    || c == 'e'
+    || c == 'E'
+    || c == '+'
+    || c == '-'
+    || c == '_'
 
 -- ── Document parser ──────────────────────────────────────────────────────────
 
@@ -666,12 +720,45 @@ parseLinesAcc ln (l :: ls) section counts headers acc =
 
 -- Why a document defines a name twice, or None when it defines none twice: a
 -- `[table]` opened twice, a name opened both as a `[table]` and as an
--- `[[array of tables]]`, or a key written twice in one table.  The reason is
--- about the line of the second definition and names the line of the first.
+-- `[[array of tables]]`, a key written twice in one table, or a name written
+-- both as a key and as a table.  The reason is about the line of the second
+-- definition and names the line of the first.
 repeatReason : List Header -> List Entry -> Option String
-repeatReason headers entries = match repeatedTable headers Tip Tip
-  Some why => Some why
-  None => firstRepeat entries Tip
+repeatReason headers entries = orElseWith (orElseWith (repeatedTable
+  headers
+  Tip
+  Tip) (_ =>
+  firstRepeat entries Tip)) (_ =>
+  keyAsTable headers (keyLines entries Tip))
+
+-- Each key with the line that defines it.
+keyLines : List Entry -> Map String Int -> Map String Int
+keyLines [] seen = seen
+keyLines ((ln, name, _) :: rest) seen = keyLines rest (set name ln seen)
+
+-- A header whose table, or a table that holds it, is also written as a key:
+-- `a = 1` with `[a]`, or with `[a.b]`, which makes `a` a table too.
+keyAsTable : List Header -> Map String Int -> Option String
+keyAsTable [] _ = None
+keyAsTable (header :: rest) keys =
+  let (ln, table) = headerAt header
+  match keyOnPath (split "." table) "" keys
+    Some (key, first) => Some (keyAndTable key table first ln)
+    None => keyAsTable rest keys
+
+headerAt : Header -> (Int, String)
+headerAt (HTable ln name) = (ln, name)
+headerAt (HArrayTable ln name) = (ln, name)
+
+-- The first run of leading segments that `keys` holds, with its line. A
+-- segment holds no `.`, so a table's name splits back into its segments.
+keyOnPath : List String -> String -> Map String Int -> Option (String, Int)
+keyOnPath [] _ _ = None
+keyOnPath (segment :: rest) before keys =
+  let here = qualifyKey before segment
+  match get here keys
+    Some first => Some (here, first)
+    None => keyOnPath rest here keys
 
 -- `seen` maps each key met so far to the line that defined it.
 firstRepeat : List Entry -> Map String Int -> Option String
@@ -731,6 +818,12 @@ tableTwice name (Some array) ln first =
     ln
     "table '\{name}' is opened twice (first on line \{first}) (`[\{name}]`); a table inside an element of `[[\{array}]]` is not read, so give each element its keys directly"
 
+keyAndTable : String -> String -> Int -> Int -> String
+keyAndTable key table keyLine tableLine =
+  atLine
+    (max keyLine tableLine)
+    "'\{key}' is written as a key on line \{keyLine} and as the table `\{table}` on line \{tableLine}; a TOML document gives a name one meaning"
+
 tableAndArray : String -> Int -> Int -> String
 tableAndArray name ln first =
   atLine
@@ -755,7 +848,9 @@ entryPair (_, k, v) = (k, v)
    > parse "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
    Ok (Toml [("gate.0.name", TString "a"), ("gate.1.name", TString "b")])
    > parse "port = 80\nport = 8080"
-   Err "line 2: key 'port' is defined twice (first on line 1); a TOML document defines a key once" -}
+   Err "line 2: key 'port' is defined twice (first on line 1); a TOML document defines a key once"
+   > parse "log = \"brief\"\n[log]\nlevel = 2"
+   Err "line 2: 'log' is written as a key on line 1 and as the table `log` on line 2; a TOML document gives a name one meaning" -}
 export
 parse : String -> Result String Toml
 parse s = do
@@ -796,6 +891,20 @@ parseKeepingRepeats s =
 
    > parse "[package]\nname = unterminated"
    Err "line 2: unsupported value for key 'name': unterminated (expected a quoted string, a string array, an integer, or true/false)"
+
+   An integer too large for `Int`, a float and a date each say what they are:
+
+   > parse "n = 4611686018427387904"
+   Err "line 1: unsupported value for key 'n': 4611686018427387904 (an integer outside -4611686018427387904 to 4611686018427387903 is not read)"
+
+   > parse "ratio = 0.75"
+   Err "line 1: unsupported value for key 'ratio': 0.75 (a float is not read; quote it to carry its text)"
+
+   > parse "at = 2026-03-05T09:08:09Z"
+   Err "line 1: unsupported value for key 'at': 2026-03-05T09:08:09Z (a date or a time is not read; quote it to carry its text)"
+
+   > parse "ports = [80, 443]"
+   Err "line 1: array for key 'ports' holds an item that is not a quoted string (it starts with '8'); only an array of strings is read"
 
    An inline table is rejected loudly rather than dropped:
 

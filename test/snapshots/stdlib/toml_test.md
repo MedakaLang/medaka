@@ -1,5 +1,5 @@
 # META
-source_lines=765
+source_lines=840
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the array-of-tables readers in `stdlib/toml.mdk`.
@@ -541,6 +541,81 @@ test "the same key in two tables, and in two elements, is two keys" = expectEach
     ),
   ]
 
+test "a name written both as a key and as a table is refused" = expectEach [
+  (
+    "a key, then its table",
+    expectEqual
+      (Err
+        "line 2: 'a' is written as a key on line 1 and as the table `a` on line 2; a TOML document gives a name one meaning")
+      (parse "a = \"x\"\n[a]\ny = 1"),
+  ),
+  (
+    "a key, then a table inside it",
+    expectErrContains
+      "'a' is written as a key on line 1 and as the table `a.b.c` on line 3"
+      (parse "a = 1\n\n[a.b.c]\ny = 1"),
+  ),
+  (
+    "a table, then the key in its parent",
+    expectErrContains
+      "line 4: 'x.a' is written as a key on line 4 and as the table `x.a` on line 1"
+      (parse "[x.a]\nk = 1\n[x]\na = 2"),
+  ),
+  (
+    "a key and an array of tables",
+    expectErrContains
+      "'gate' is written as a key on line 1 and as the table `gate` on line 2"
+      (parse "gate = 1\n[[gate]]\nname = \"a\""),
+  ),
+  (
+    "a key that only starts like a table's name is no clash",
+    expectEqual
+      (Ok (Toml [("ab", TInt 1), ("a.k", TInt 2)]))
+      (parse "ab = 1\n[a]\nk = 2"),
+  ),
+]
+
+test "a scalar that is not read says which form it has" = expectEach [
+  (
+    "an integer one past the largest",
+    expectErrContains
+      "an integer outside -4611686018427387904 to 4611686018427387903 is not read"
+      (parse "n = 4611686018427387904"),
+  ),
+  (
+    "a negative integer one past the smallest",
+    expectErrContains "an integer outside" (parse "n = -4611686018427387905"),
+  ),
+  (
+    "the largest integer is read",
+    expectEqual
+      (Ok (Toml [("n", TInt 4611686018427387903)]))
+      (parse "n = 4611686018427387903"),
+  ),
+  ("a float", expectErrContains "(a float is not read" (parse "x = 6.02e+23")),
+  ("a float word", expectErrContains "(a float is not read" (parse "x = -inf")),
+  (
+    "a date",
+    expectErrContains "(a date or a time is not read" (parse "d = 1979-05-27"),
+  ),
+  (
+    "a time",
+    expectErrContains "(a date or a time is not read" (parse "t = 07:32:00"),
+  ),
+  (
+    "a bare word keeps the list of what is read",
+    expectErrContains
+      "(expected a quoted string, a string array, an integer, or true/false)"
+      (parse "k = vendor"),
+  ),
+  (
+    "an array of integers",
+    expectErrContains
+      "array for key 'p' holds an item that is not a quoted string (it starts with '1')"
+      (parse "p = [1, 2]"),
+  ),
+]
+
 test "a table opened twice is refused and names the array-of-tables form" = expectEach
   [
     (
@@ -818,6 +893,8 @@ prop "a bad line after n good lines is reported as line n + 1" (n : Int) =
 (DProp false "parse reads back what display writes for an array of strings" ((pp "ns" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ms" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "xs") (EListLit (EApp (EVar "stringOfCodes") (EVar "ns")) (EApp (EVar "stringOfCodes") (EVar "ms")))) (DoExpr (EBinOp "==" (EApp (EVar "parse") (EBinOp "++" (ELit (LString "xs = ")) (EApp (EVar "display") (EApp (EVar "TArray") (EVar "xs"))))) (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "xs")) (EApp (EVar "TArray") (EVar "xs"))))))))))
 (DTest false "a key defined twice in one table is refused, by its qualified name" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "at the top")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'a' is defined twice"))) (EApp (EVar "parse") (ELit (LString "a = 1\na = 2"))))) (ETuple (ELit (LString "in a table")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'package.name' is defined twice"))) (EApp (EVar "parse") (ELit (LString "[package]\nname = \"a\"\nversion = \"1\"\nname = \"b\""))))) (ETuple (ELit (LString "in an element of an array of tables")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'gate.1.name' is defined twice"))) (EApp (EVar "parse") (ELit (LString "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\"\nname = \"c\""))))) (ETuple (ELit (LString "under two spellings of one key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'a' is defined twice"))) (EApp (EVar "parse") (ELit (LString "a = 1\n\"a\" = 2"))))) (ETuple (ELit (LString "with the same value")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'a' is defined twice"))) (EApp (EVar "parse") (ELit (LString "a = 1\na = 1"))))))))
 (DTest false "the same key in two tables, and in two elements, is two keys" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "two tables")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.name")) (EApp (EVar "TString") (ELit (LString "x")))) (ETuple (ELit (LString "b.name")) (EApp (EVar "TString") (ELit (LString "y")))))))) (EApp (EVar "parse") (ELit (LString "[a]\nname = \"x\"\n[b]\nname = \"y\""))))) (ETuple (ELit (LString "two elements")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "t.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "t.1.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[t]]\nk = 1\n[[t]]\nk = 1"))))) (ETuple (ELit (LString "a table and the top level")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "k")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "k = 1\n[a]\nk = 2"))))))))
+(DTest false "a name written both as a key and as a table is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a key, then its table")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: 'a' is written as a key on line 1 and as the table `a` on line 2; a TOML document gives a name one meaning")))) (EApp (EVar "parse") (ELit (LString "a = \"x\"\n[a]\ny = 1"))))) (ETuple (ELit (LString "a key, then a table inside it")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "'a' is written as a key on line 1 and as the table `a.b.c` on line 3"))) (EApp (EVar "parse") (ELit (LString "a = 1\n\n[a.b.c]\ny = 1"))))) (ETuple (ELit (LString "a table, then the key in its parent")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "line 4: 'x.a' is written as a key on line 4 and as the table `x.a` on line 1"))) (EApp (EVar "parse") (ELit (LString "[x.a]\nk = 1\n[x]\na = 2"))))) (ETuple (ELit (LString "a key and an array of tables")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "'gate' is written as a key on line 1 and as the table `gate` on line 2"))) (EApp (EVar "parse") (ELit (LString "gate = 1\n[[gate]]\nname = \"a\""))))) (ETuple (ELit (LString "a key that only starts like a table's name is no clash")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "ab")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "ab = 1\n[a]\nk = 2"))))))))
+(DTest false "a scalar that is not read says which form it has" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "an integer one past the largest")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an integer outside -4611686018427387904 to 4611686018427387903 is not read"))) (EApp (EVar "parse") (ELit (LString "n = 4611686018427387904"))))) (ETuple (ELit (LString "a negative integer one past the smallest")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an integer outside"))) (EApp (EVar "parse") (ELit (LString "n = -4611686018427387905"))))) (ETuple (ELit (LString "the largest integer is read")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "n")) (EApp (EVar "TInt") (ELit (LInt 4611686018427387903)))))))) (EApp (EVar "parse") (ELit (LString "n = 4611686018427387903"))))) (ETuple (ELit (LString "a float")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "(a float is not read"))) (EApp (EVar "parse") (ELit (LString "x = 6.02e+23"))))) (ETuple (ELit (LString "a float word")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "(a float is not read"))) (EApp (EVar "parse") (ELit (LString "x = -inf"))))) (ETuple (ELit (LString "a date")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "(a date or a time is not read"))) (EApp (EVar "parse") (ELit (LString "d = 1979-05-27"))))) (ETuple (ELit (LString "a time")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "(a date or a time is not read"))) (EApp (EVar "parse") (ELit (LString "t = 07:32:00"))))) (ETuple (ELit (LString "a bare word keeps the list of what is read")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "(expected a quoted string, a string array, an integer, or true/false)"))) (EApp (EVar "parse") (ELit (LString "k = vendor"))))) (ETuple (ELit (LString "an array of integers")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "array for key 'p' holds an item that is not a quoted string (it starts with '1')"))) (EApp (EVar "parse") (ELit (LString "p = [1, 2]"))))))))
 (DTest false "a table opened twice is refused and names the array-of-tables form" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "with different keys")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "line 5: table 'task' is opened twice (first on line 1) (`[task]`)"))) (EApp (EVar "parse") (ELit (LString "[task]\na = 1\n[other]\nb = 2\n[task]\nc = 3"))))) (ETuple (ELit (LString "the way out")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an array of tables is written `[[task]]`"))) (EApp (EVar "parse") (ELit (LString "[task]\n[task]"))))) (ETuple (ELit (LString "a dotted name")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table 'task.build' is opened twice"))) (EApp (EVar "parse") (ELit (LString "[task.build]\na = 1\n[task.build]\nb = 2"))))) (ETuple (ELit (LString "under two spellings")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table 'a' is opened twice"))) (EApp (EVar "parse") (ELit (LString "[a]\n[\"a\"]"))))))))
 (DTest false "a table and its sub-table are two tables" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "[a.b]\nk = 1\n[a]\nk = 2")))))
 (DTest false "the top-level table may be opened again" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "k")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 2)))) (ETuple (ELit (LString "j")) (EApp (EVar "TInt") (ELit (LInt 3)))))))) (EApp (EVar "parse") (ELit (LString "k = 1\n[a]\nk = 2\n[ ]\nj = 3")))))
@@ -884,6 +961,8 @@ prop "a bad line after n good lines is reported as line n + 1" (n : Int) =
 (DProp false "parse reads back what display writes for an array of strings" ((pp "ns" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ms" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "xs") (EListLit (EApp (EVar "stringOfCodes") (EVar "ns")) (EApp (EVar "stringOfCodes") (EVar "ms")))) (DoExpr (EBinOp "==" (EApp (EVar "parse") (EBinOp "++" (ELit (LString "xs = ")) (EApp (EMethodRef "display") (EApp (EVar "TArray") (EVar "xs"))))) (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "xs")) (EApp (EVar "TArray") (EVar "xs"))))))))))
 (DTest false "a key defined twice in one table is refused, by its qualified name" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "at the top")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'a' is defined twice"))) (EApp (EVar "parse") (ELit (LString "a = 1\na = 2"))))) (ETuple (ELit (LString "in a table")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'package.name' is defined twice"))) (EApp (EVar "parse") (ELit (LString "[package]\nname = \"a\"\nversion = \"1\"\nname = \"b\""))))) (ETuple (ELit (LString "in an element of an array of tables")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'gate.1.name' is defined twice"))) (EApp (EVar "parse") (ELit (LString "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\"\nname = \"c\""))))) (ETuple (ELit (LString "under two spellings of one key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'a' is defined twice"))) (EApp (EVar "parse") (ELit (LString "a = 1\n\"a\" = 2"))))) (ETuple (ELit (LString "with the same value")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'a' is defined twice"))) (EApp (EVar "parse") (ELit (LString "a = 1\na = 1"))))))))
 (DTest false "the same key in two tables, and in two elements, is two keys" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "two tables")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.name")) (EApp (EVar "TString") (ELit (LString "x")))) (ETuple (ELit (LString "b.name")) (EApp (EVar "TString") (ELit (LString "y")))))))) (EApp (EVar "parse") (ELit (LString "[a]\nname = \"x\"\n[b]\nname = \"y\""))))) (ETuple (ELit (LString "two elements")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "t.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "t.1.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[t]]\nk = 1\n[[t]]\nk = 1"))))) (ETuple (ELit (LString "a table and the top level")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "k")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "k = 1\n[a]\nk = 2"))))))))
+(DTest false "a name written both as a key and as a table is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a key, then its table")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: 'a' is written as a key on line 1 and as the table `a` on line 2; a TOML document gives a name one meaning")))) (EApp (EVar "parse") (ELit (LString "a = \"x\"\n[a]\ny = 1"))))) (ETuple (ELit (LString "a key, then a table inside it")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "'a' is written as a key on line 1 and as the table `a.b.c` on line 3"))) (EApp (EVar "parse") (ELit (LString "a = 1\n\n[a.b.c]\ny = 1"))))) (ETuple (ELit (LString "a table, then the key in its parent")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "line 4: 'x.a' is written as a key on line 4 and as the table `x.a` on line 1"))) (EApp (EVar "parse") (ELit (LString "[x.a]\nk = 1\n[x]\na = 2"))))) (ETuple (ELit (LString "a key and an array of tables")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "'gate' is written as a key on line 1 and as the table `gate` on line 2"))) (EApp (EVar "parse") (ELit (LString "gate = 1\n[[gate]]\nname = \"a\""))))) (ETuple (ELit (LString "a key that only starts like a table's name is no clash")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "ab")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "ab = 1\n[a]\nk = 2"))))))))
+(DTest false "a scalar that is not read says which form it has" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "an integer one past the largest")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an integer outside -4611686018427387904 to 4611686018427387903 is not read"))) (EApp (EVar "parse") (ELit (LString "n = 4611686018427387904"))))) (ETuple (ELit (LString "a negative integer one past the smallest")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an integer outside"))) (EApp (EVar "parse") (ELit (LString "n = -4611686018427387905"))))) (ETuple (ELit (LString "the largest integer is read")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "n")) (EApp (EVar "TInt") (ELit (LInt 4611686018427387903)))))))) (EApp (EVar "parse") (ELit (LString "n = 4611686018427387903"))))) (ETuple (ELit (LString "a float")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "(a float is not read"))) (EApp (EVar "parse") (ELit (LString "x = 6.02e+23"))))) (ETuple (ELit (LString "a float word")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "(a float is not read"))) (EApp (EVar "parse") (ELit (LString "x = -inf"))))) (ETuple (ELit (LString "a date")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "(a date or a time is not read"))) (EApp (EVar "parse") (ELit (LString "d = 1979-05-27"))))) (ETuple (ELit (LString "a time")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "(a date or a time is not read"))) (EApp (EVar "parse") (ELit (LString "t = 07:32:00"))))) (ETuple (ELit (LString "a bare word keeps the list of what is read")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "(expected a quoted string, a string array, an integer, or true/false)"))) (EApp (EVar "parse") (ELit (LString "k = vendor"))))) (ETuple (ELit (LString "an array of integers")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "array for key 'p' holds an item that is not a quoted string (it starts with '1')"))) (EApp (EVar "parse") (ELit (LString "p = [1, 2]"))))))))
 (DTest false "a table opened twice is refused and names the array-of-tables form" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "with different keys")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "line 5: table 'task' is opened twice (first on line 1) (`[task]`)"))) (EApp (EVar "parse") (ELit (LString "[task]\na = 1\n[other]\nb = 2\n[task]\nc = 3"))))) (ETuple (ELit (LString "the way out")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an array of tables is written `[[task]]`"))) (EApp (EVar "parse") (ELit (LString "[task]\n[task]"))))) (ETuple (ELit (LString "a dotted name")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table 'task.build' is opened twice"))) (EApp (EVar "parse") (ELit (LString "[task.build]\na = 1\n[task.build]\nb = 2"))))) (ETuple (ELit (LString "under two spellings")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table 'a' is opened twice"))) (EApp (EVar "parse") (ELit (LString "[a]\n[\"a\"]"))))))))
 (DTest false "a table and its sub-table are two tables" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "[a.b]\nk = 1\n[a]\nk = 2")))))
 (DTest false "the top-level table may be opened again" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "k")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 2)))) (ETuple (ELit (LString "j")) (EApp (EVar "TInt") (ELit (LInt 3)))))))) (EApp (EVar "parse") (ELit (LString "k = 1\n[a]\nk = 2\n[ ]\nj = 3")))))

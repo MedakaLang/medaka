@@ -537,6 +537,81 @@ test "the same key in two tables, and in two elements, is two keys" = expectEach
     ),
   ]
 
+test "a name written both as a key and as a table is refused" = expectEach [
+  (
+    "a key, then its table",
+    expectEqual
+      (Err
+        "line 2: 'a' is written as a key on line 1 and as the table `a` on line 2; a TOML document gives a name one meaning")
+      (parse "a = \"x\"\n[a]\ny = 1"),
+  ),
+  (
+    "a key, then a table inside it",
+    expectErrContains
+      "'a' is written as a key on line 1 and as the table `a.b.c` on line 3"
+      (parse "a = 1\n\n[a.b.c]\ny = 1"),
+  ),
+  (
+    "a table, then the key in its parent",
+    expectErrContains
+      "line 4: 'x.a' is written as a key on line 4 and as the table `x.a` on line 1"
+      (parse "[x.a]\nk = 1\n[x]\na = 2"),
+  ),
+  (
+    "a key and an array of tables",
+    expectErrContains
+      "'gate' is written as a key on line 1 and as the table `gate` on line 2"
+      (parse "gate = 1\n[[gate]]\nname = \"a\""),
+  ),
+  (
+    "a key that only starts like a table's name is no clash",
+    expectEqual
+      (Ok (Toml [("ab", TInt 1), ("a.k", TInt 2)]))
+      (parse "ab = 1\n[a]\nk = 2"),
+  ),
+]
+
+test "a scalar that is not read says which form it has" = expectEach [
+  (
+    "an integer one past the largest",
+    expectErrContains
+      "an integer outside -4611686018427387904 to 4611686018427387903 is not read"
+      (parse "n = 4611686018427387904"),
+  ),
+  (
+    "a negative integer one past the smallest",
+    expectErrContains "an integer outside" (parse "n = -4611686018427387905"),
+  ),
+  (
+    "the largest integer is read",
+    expectEqual
+      (Ok (Toml [("n", TInt 4611686018427387903)]))
+      (parse "n = 4611686018427387903"),
+  ),
+  ("a float", expectErrContains "(a float is not read" (parse "x = 6.02e+23")),
+  ("a float word", expectErrContains "(a float is not read" (parse "x = -inf")),
+  (
+    "a date",
+    expectErrContains "(a date or a time is not read" (parse "d = 1979-05-27"),
+  ),
+  (
+    "a time",
+    expectErrContains "(a date or a time is not read" (parse "t = 07:32:00"),
+  ),
+  (
+    "a bare word keeps the list of what is read",
+    expectErrContains
+      "(expected a quoted string, a string array, an integer, or true/false)"
+      (parse "k = vendor"),
+  ),
+  (
+    "an array of integers",
+    expectErrContains
+      "array for key 'p' holds an item that is not a quoted string (it starts with '1')"
+      (parse "p = [1, 2]"),
+  ),
+]
+
 test "a table opened twice is refused and names the array-of-tables form" = expectEach
   [
     (
