@@ -1,5 +1,5 @@
 # META
-source_lines=250
+source_lines=264
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_backend.mdk — how one `medaka test` probe is built and
@@ -32,7 +32,10 @@ import tools.probe_transcript.{runUnderSeed}
 import tools.doctest.{Engine(..), engineName}
 import support.path.{joinPath}
 import support.util.{envOr}
-import string.{drop, fromChars, indexOf, isDigit, stripPrefix, take, toChars}
+import string.{
+  drop, fromChars, indexOf, isDigit, startsWith, stripPrefix, take, toChars,
+  toInt
+}
 import list.{span}
 
 public export data ProbeBackend =
@@ -191,6 +194,17 @@ probePosition s = match stripPrefix ":" s
         else
           (" (in the generated probe, \{line}:\{col})", after)
 
+-- The line of the first `<probePath>:LINE:` in [text]: where in the generated
+-- probe a tool's message stands.  `None` when [text] names the probe at no
+-- position.
+export
+probeLineIn : String -> String -> Option Int
+probeLineIn probePath text = do
+  at <- indexOf probePath text
+  fromLine <- stripPrefix ":" (drop (at + stringLength probePath) text)
+  let (line, afterLine) = digitRun fromLine
+  if startsWith ":" afterLine then toInt line else None
+
 digitRun : String -> (String, String)
 digitRun s =
   let (digits, rest) = span isDigit (toList (toChars s))
@@ -259,7 +273,7 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
-(DUse false (UseGroup ("string") ((mem "drop" false) (mem "fromChars" false) (mem "indexOf" false) (mem "isDigit" false) (mem "stripPrefix" false) (mem "take" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "drop" false) (mem "fromChars" false) (mem "indexOf" false) (mem "isDigit" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "take" false) (mem "toChars" false) (mem "toInt" false))))
 (DUse false (UseGroup ("list") ((mem "span" false))))
 (DData Public "ProbeBackend" () ((variant "NativeProbe" (ConPos)) (variant "WasmProbe" (ConPos)) (variant "VmProbe" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ProbeBackend")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NativeProbe") (PCon "NativeProbe")) () (EVar "True")) (arm (PTuple (PCon "WasmProbe") (PCon "WasmProbe")) () (EVar "True")) (arm (PTuple (PCon "VmProbe") (PCon "VmProbe")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -301,6 +315,8 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DFunDef false "probeNamed" ((PVar "probePath") (PVar "target") (PVar "text")) (ELetGroup ((lgb "go" (clause ((PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "probePath")) (EVar "s")) (arm (PCon "None") () (EVar "s")) (arm (PCon "Some" (PVar "at")) () (EBlock (DoLet false false (PTuple (PVar "position") (PVar "after")) (EApp (EVar "probePosition") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "probePath")))) (EVar "s")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "take") (EVar "at")) (EVar "s")) (EVar "target")) (EVar "position")) (EApp (EVar "go") (EVar "after")))))))))) (EIf (EBinOp "==" (EVar "probePath") (ELit (LString ""))) (EVar "text") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "text")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "probePosition" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "probePosition" ((PVar "s")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "s")) (arm (PCon "None") () (ETuple (ELit (LString "")) (EVar "s"))) (arm (PCon "Some" (PVar "fromLine")) () (EBlock (DoLet false false (PTuple (PVar "line") (PVar "afterLine")) (EApp (EVar "digitRun") (EVar "fromLine"))) (DoExpr (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "afterLine")) (arm (PCon "None") () (ETuple (ELit (LString "")) (EVar "s"))) (arm (PCon "Some" (PVar "fromCol")) () (EBlock (DoLet false false (PTuple (PVar "col") (PVar "after")) (EApp (EVar "digitRun") (EVar "fromCol"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "line") (ELit (LString ""))) (EBinOp "==" (EVar "col") (ELit (LString "")))) (ETuple (ELit (LString "")) (EVar "s")) (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (in the generated probe, ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ")"))) (EVar "after"))))))))))))
+(DTypeSig true "probeLineIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "probeLineIn" ((PVar "probePath") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexOf") (EVar "probePath")) (EVar "text"))) (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "probePath")))) (EVar "text")))) (ELam ((PVar "fromLine")) (ELet false (PTuple (PVar "line") (PVar "afterLine")) (EApp (EVar "digitRun") (EVar "fromLine")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString ":"))) (EVar "afterLine")) (EApp (EVar "toInt") (EVar "line")) (EVar "None"))))))))
 (DTypeSig false "digitRun" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "digitRun" ((PVar "s")) (EBlock (DoLet false false (PTuple (PVar "digits") (PVar "rest")) (EApp (EApp (EVar "span") (EVar "isDigit")) (EApp (EVar "toList") (EApp (EVar "toChars") (EVar "s"))))) (DoExpr (ETuple (EApp (EVar "fromChars") (EVar "digits")) (EApp (EVar "fromChars") (EVar "rest"))))))
 (DTypeSig true "probeBackendReady" (TyFun (TyCon "ProbeBackend") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
@@ -323,7 +339,7 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
-(DUse false (UseGroup ("string") ((mem "drop" false) (mem "fromChars" false) (mem "indexOf" false) (mem "isDigit" false) (mem "stripPrefix" false) (mem "take" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "drop" false) (mem "fromChars" false) (mem "indexOf" false) (mem "isDigit" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "take" false) (mem "toChars" false) (mem "toInt" false))))
 (DUse false (UseGroup ("list") ((mem "span" false))))
 (DData Public "ProbeBackend" () ((variant "NativeProbe" (ConPos)) (variant "WasmProbe" (ConPos)) (variant "VmProbe" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ProbeBackend")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NativeProbe") (PCon "NativeProbe")) () (EVar "True")) (arm (PTuple (PCon "WasmProbe") (PCon "WasmProbe")) () (EVar "True")) (arm (PTuple (PCon "VmProbe") (PCon "VmProbe")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -365,6 +381,8 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DFunDef false "probeNamed" ((PVar "probePath") (PVar "target") (PVar "text")) (ELetGroup ((lgb "go" (clause ((PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "probePath")) (EVar "s")) (arm (PCon "None") () (EVar "s")) (arm (PCon "Some" (PVar "at")) () (EBlock (DoLet false false (PTuple (PVar "position") (PVar "after")) (EApp (EVar "probePosition") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "probePath")))) (EVar "s")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "take") (EVar "at")) (EVar "s")) (EVar "target")) (EVar "position")) (EApp (EVar "go") (EVar "after")))))))))) (EIf (EBinOp "==" (EVar "probePath") (ELit (LString ""))) (EVar "text") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "text")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "probePosition" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "probePosition" ((PVar "s")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "s")) (arm (PCon "None") () (ETuple (ELit (LString "")) (EVar "s"))) (arm (PCon "Some" (PVar "fromLine")) () (EBlock (DoLet false false (PTuple (PVar "line") (PVar "afterLine")) (EApp (EVar "digitRun") (EVar "fromLine"))) (DoExpr (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "afterLine")) (arm (PCon "None") () (ETuple (ELit (LString "")) (EVar "s"))) (arm (PCon "Some" (PVar "fromCol")) () (EBlock (DoLet false false (PTuple (PVar "col") (PVar "after")) (EApp (EVar "digitRun") (EVar "fromCol"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "line") (ELit (LString ""))) (EBinOp "==" (EVar "col") (ELit (LString "")))) (ETuple (ELit (LString "")) (EVar "s")) (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (in the generated probe, ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ")"))) (EVar "after"))))))))))))
+(DTypeSig true "probeLineIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "probeLineIn" ((PVar "probePath") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexOf") (EVar "probePath")) (EVar "text"))) (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "probePath")))) (EVar "text")))) (ELam ((PVar "fromLine")) (ELet false (PTuple (PVar "line") (PVar "afterLine")) (EApp (EVar "digitRun") (EVar "fromLine")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString ":"))) (EVar "afterLine")) (EApp (EVar "toInt") (EVar "line")) (EVar "None"))))))))
 (DTypeSig false "digitRun" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "digitRun" ((PVar "s")) (EBlock (DoLet false false (PTuple (PVar "digits") (PVar "rest")) (EApp (EApp (EVar "span") (EVar "isDigit")) (EApp (EMethodRef "toList") (EApp (EVar "toChars") (EVar "s"))))) (DoExpr (ETuple (EApp (EVar "fromChars") (EVar "digits")) (EApp (EVar "fromChars") (EVar "rest"))))))
 (DTypeSig true "probeBackendReady" (TyFun (TyCon "ProbeBackend") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))

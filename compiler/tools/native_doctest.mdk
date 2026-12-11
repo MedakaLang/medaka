@@ -53,6 +53,8 @@ import driver.build_cmd.{
   cleanupTempDir,
   probeBuildPaths,
   BuildOptions(..),
+  BuildReport,
+  ppBuildReport,
   probeBuildOptions,
 }
 import driver.loader.{targetEntryRoots}
@@ -61,11 +63,16 @@ import tools.probe_backend.{
   ProbeBackend(..),
   buildProbe,
   probeBuildFailure,
+  probeBuiltHow,
   probeLabel,
+  probeLineIn,
   probeLinksLibraries,
   probeNamed,
   runProbe,
 }
+import list.{dropWhile, mapWithIndex, span}
+import string.{indexOf, startsWith, take}
+import map as M
 import tools.probe_transcript.{
   Chunk(..),
   Section(..),
@@ -244,8 +251,16 @@ runInTmp : ProbeBackend ->
   String ->
   <IO> Result String (List (Result String String))
 runInTmp backend target tsrc examples synthResults tmpDir nonce =
-  let entryPath = joinPath tmpDir (scratchEntryName target)
-  let outPath = joinPath tmpDir "dt_probe"
+  let probe = DoctestProbe {
+    dpBackend = backend,
+    dpTarget = target,
+    dpSource = tsrc,
+    dpEntry = joinPath tmpDir (scratchEntryName target),
+    dpOut = joinPath tmpDir "dt_probe",
+    dpTmp = tmpDir,
+    dpExamples = examples,
+    dpNonce = nonce,
+  }
   match scratchProbeManifest ScratchProbe {
     spName = "medaka_native_doctest",
     spTarget = target,
@@ -261,33 +276,47 @@ runInTmp backend target tsrc examples synthResults tmpDir nonce =
       Err e =>
         Err
           "\{probeLabel backend} doctest runner: could not write the scratch manifest: \{hostText e}"
-      Ok _ =>
-        match writeFile entryPath (probeSource nonce tsrc examples synthResults)
-          Err e =>
-            Err
-              "\{probeLabel backend} doctest runner: could not write the probe source: \{hostText e}"
-          Ok _ =>
-            buildAndRun
-              backend
-              target
-              entryPath
-              outPath
-              tmpDir
-              examples
-              synthResults
-              nonce
+      Ok _ => writeAndRun probe True synthResults
 
-buildAndRun : ProbeBackend ->
-  String ->
-  String ->
-  String ->
-  String ->
-  List Example ->
+-- One file's doctest probe: what it is a probe of, and where it is written
+-- and built.
+data DoctestProbe = DoctestProbe {
+  dpBackend : ProbeBackend,
+  dpTarget : String,
+  dpSource : String,
+  dpEntry : String,
+  dpOut : String,
+  dpTmp : String,
+  dpExamples : List Example,
+  dpNonce : String,
+}
+
+-- Write the probe that holds the examples [synthResults] keeps, and run it.
+-- [mayRetry] lets a failed build be laid at the examples it names
+-- (`runWithout`), once.
+writeAndRun : DoctestProbe ->
+  Bool ->
   List (Result String (List Decl)) ->
-  String ->
   <IO> Result String (List (Result String String))
-buildAndRun backend target entryPath outPath tmpDir examples synthResults nonce =
-  let paths = probeBuildPaths entryPath outPath
+writeAndRun probe mayRetry synthResults =
+  let source =
+    probeSource probe.dpNonce probe.dpSource probe.dpExamples synthResults
+  match writeFile probe.dpEntry source
+    Err e =>
+      Err
+        "\{probeLabel probe.dpBackend} doctest runner: could not write the probe source: \{hostText e}"
+    Ok _ => buildAndRun probe source mayRetry synthResults
+
+buildAndRun : DoctestProbe ->
+  String ->
+  Bool ->
+  List (Result String (List Decl)) ->
+  <IO> Result String (List (Result String String))
+buildAndRun probe source mayRetry synthResults =
+  let backend = probe.dpBackend
+  let target = probe.dpTarget
+  let entryPath = probe.dpEntry
+  let paths = probeBuildPaths entryPath probe.dpOut
   -- The scratch entry's OWN search roots resolve nothing useful (it sits in a
   -- `mktemp -d`), so the target's real roots are passed as extraRoots — the
   -- exact case Stage 0 added that parameter for.  The compiler and stdlib roots are
@@ -299,10 +328,13 @@ buildAndRun backend target entryPath outPath tmpDir examples synthResults nonce 
     boExtraRoots = extraRoots,
     boRealTarget = Some target,
   }
-  match buildProbe backend paths tmpDir options
+  match buildProbe backend paths probe.dpTmp options
     Err rep =>
-      Err
+      let whole =
         "\{probeLabel backend} doctest runner: \{probeBuildFailure backend paths target rep}"
+      match blamedExamples probe source mayRetry rep
+        Some blames => runWithout probe blames whole synthResults
+        None => Err whole
     -- The report's notes are deliberately dropped on SUCCESS even though
     -- MEDAKA_KEEP_IR=1 can still force this runner to keep IR
     -- (effectiveKeepIr ORs the env var in regardless of the False passed
@@ -316,12 +348,138 @@ buildAndRun backend target entryPath outPath tmpDir examples synthResults nonce 
       Ok (code, out, errOut) =>
         doctestRendered
           backend
-          nonce
-          examples
+          probe.dpNonce
+          probe.dpExamples
           synthResults
           code
           out
           (probeNamed entryPath target errOut)
+
+-- ── a build failure that is one example's ───────────────────────────────────
+-- The probe holds every example of the file, so an example whose own line does
+-- not build (`debug` of a type with no `Debug`, an ill-typed call) fails the
+-- build for all of them.  When each error of the build report stands inside an
+-- example's binding, those examples take their errors and the probe is built
+-- once more without them, so the others are still judged.  An error that
+-- stands anywhere else leaves the failure the whole file's.
+
+blamedExamples : DoctestProbe ->
+  String ->
+  Bool ->
+  BuildReport ->
+  Option (M.Map Int String)
+blamedExamples _ _ False _ = None
+blamedExamples probe source True rep =
+  exampleBlames
+    (bindingLines probe.dpNonce (length probe.dpExamples) (splitNl source))
+    probe.dpEntry
+    (ppBuildReport rep)
+
+-- The blamed examples error with their own part of the report; the others run
+-- in a probe built without them.  That build is not retried: if it fails too,
+-- the file's failure is the first report, [whole].
+runWithout : DoctestProbe ->
+  M.Map Int String ->
+  String ->
+  List (Result String (List Decl)) ->
+  <IO> Result String (List (Result String String))
+runWithout probe blames whole synthResults =
+  let kept = mapWithIndex (unlessBlamed blames) synthResults
+  let others =
+    if any isBuilt kept then
+      writeAndRun probe False kept
+    else
+      Ok (map (_ => Err "not built") kept)
+  match others
+    Err _ => Err whole
+    Ok rendered => Ok (mapWithIndex (blameAt probe blames) rendered)
+
+unlessBlamed : M.Map Int String ->
+  Int ->
+  Result String (List Decl) ->
+  Result String (List Decl)
+unlessBlamed blames i synth = match M.get i blames
+  Some _ => Err "not built"
+  None => synth
+
+isBuilt : Result String (List Decl) -> Bool
+isBuilt (Ok _) = True
+isBuilt (Err _) = False
+
+blameAt : DoctestProbe ->
+  M.Map Int String ->
+  Int ->
+  Result String String ->
+  Result String String
+blameAt probe blames i rendered = match M.get i blames
+  Some text =>
+    Err
+      "\{probeLabel probe.dpBackend} doctest runner: could not build this example \{probeBuiltHow probe.dpBackend}\n\{probeNamed probe.dpEntry probe.dpTarget text}"
+  None => rendered
+
+-- The example each line of a probe belongs to, by line number from 1: the
+-- lines from an example's binding up to the next binding or the probe's
+-- `main`.  [count] is the number of examples.
+export
+bindingLines : String -> Int -> List String -> M.Map Int Int
+bindingLines nonce count lines =
+  let names =
+    M.fromList (map (i => (probeBindingName nonce i, i)) [0..=count - 1])
+  go names 1 None lines (M.fromList [])
+  where
+    go _ _ _ [] out = out
+    go names n owner (line :: rest) out =
+      let now = lineOwner names owner line
+      let marked = match now
+        Some i => M.set n i out
+        None => out
+      go names (n + 1) now rest marked
+
+lineOwner : M.Map String Int -> Option Int -> String -> Option Int
+lineOwner names owner line =
+  if line == "main =" then
+    None
+  else match M.get (firstWord line) names
+    Some i => Some i
+    None => owner
+
+firstWord : String -> String
+firstWord line = match indexOf " " line
+  Some at => take at line
+  None => line
+
+-- The examples a failed build's [report] blames, each with its errors:
+-- [owners] is `bindingLines` of the probe written at [entry].  `None` when the
+-- report has no error, or one that does not stand in an example's binding.
+export
+exampleBlames : M.Map Int Int -> String -> String -> Option (M.Map Int String)
+exampleBlames owners entry report = match errorBlocks (splitNl report)
+  [] => None
+  blocks => go blocks (M.fromList [])
+  where
+    go [] out = Some out
+    go (block :: rest) out = do
+      line <- blockLine entry block
+      example <- M.get line owners
+      let text = match M.get example out
+        Some before => "\{before}\n\{joinNl block}"
+        None => joinNl block
+      go rest (M.set example text out)
+
+blockLine : String -> List String -> Option Int
+blockLine _ [] = None
+blockLine entry (first :: _) = probeLineIn entry first
+
+-- A report's errors: each `error` line with the lines after it, up to the next.
+errorBlocks : List String -> List (List String)
+errorBlocks lines = match dropWhile insideError lines
+  [] => []
+  first :: rest =>
+    let (body, others) = span insideError rest
+    (first :: body) :: errorBlocks others
+
+insideError : String -> Bool
+insideError line = not (startsWith "error" line)
 
 -- One probe run's exit code, stdout and stderr, read back as one rendered
 -- actual per example, or the whole-file error a forged transcript is.
