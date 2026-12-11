@@ -234,6 +234,11 @@ public export data ResError =
   -- aliased module defines/re-exports itself (#1287). Fields: full qualified
   -- name, alias, bare member name.
   | UnboundQualifiedElsewhere String String String (Option Loc)
+  -- an alias-qualified reference (`Alias.name`) to a name the aliased module
+  -- does not export and nothing else in scope binds.  Fields: full qualified
+  -- name, the aliased module's id, bare member name, and the nearest name the
+  -- module does export, spelled with the alias.
+  | UnboundQualifiedMember String String String (Option Loc) (Option String)
   -- trailing `Option String` = suggested constructor name: today ONLY a
   -- curated Haskell-alias exact match (`Just`→`Some`, …; see
   -- `haskellCtorAliases`), None otherwise — there is no general edit-distance
@@ -441,6 +446,7 @@ public export data ResError =
 export
 resErrorDidYouMean : ResError -> Option (String, String)
 resErrorDidYouMean (UnboundVariable n _ (Some sug)) = Some (n, sug)
+resErrorDidYouMean (UnboundQualifiedMember n _ _ _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (PrivateNameAccess n _ _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (UnknownConstructor n _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (UnknownType n _ (Some sug)) = Some (n, sug)
@@ -462,6 +468,7 @@ resErrorLoc (UnboundVariable _ l _) = l
 resErrorLoc (UnboundVariableExported _ _ l) = l
 resErrorLoc (UnboundVariableIsModule _ l) = l
 resErrorLoc (UnboundQualifiedElsewhere _ _ _ l) = l
+resErrorLoc (UnboundQualifiedMember _ _ _ l _) = l
 resErrorLoc (UnknownConstructor _ l _) = l
 resErrorLoc (UnknownType _ l _) = l
 resErrorLoc (UnknownTypeExported _ _ l) = l
@@ -534,6 +541,7 @@ public export data Env = Env {
   effects : List String,
   imported : OrdMap Unit,
   importedModuleValues : List (String, List String),
+  aliasModules : List (String, String),  -- (alias, module id) of every `import m as A`
   bareScope : NameScope,  -- the module's bare-name ladder
   exportsOf : String -> Option ModuleExports,  -- a module's export surface by id, for an ambiguity's remedy
   strippedCtorAmbiguous : List (String, List String),
@@ -1215,15 +1223,45 @@ unboundVarErrors cur env scope n = match splitOnChar '.' n
   [alias, bare] if lookupValue env scope bare
     && not (localBinding env scope bare) =>
     [UnboundQualifiedElsewhere n alias bare cur]
-  _ => match dedup (modulesExportingName env n)
-    mods@(_ :: _) => [UnboundVariableExported n mods cur]
-    [] =>
-      if isImportedModuleName env n then
-        [UnboundVariableIsModule n cur]
-      else if isSome (lookupAssoc n foreignKeywordNotes) then
-        [UnboundVariable n cur None]
-      else
-        [UnboundVariable n cur (suggestName env scope n)]
+  [alias, bare] =>
+    match andThen (lookupAssoc alias env.aliasModules) env.exportsOf
+      Some exp => [missingMember exp n alias bare cur]
+      None => unboundBareErrors cur env scope n
+  _ => unboundBareErrors cur env scope n
+
+-- The error for `alias.bare`, a name the module `exp` aliased as [alias] does
+-- not export: that the module declares it, when it does, and otherwise the
+-- nearest value or constructor it exports.  The candidates are that module's
+-- alone: a near name under another alias is another module's function.
+missingMember : ModuleExports ->
+  String ->
+  String ->
+  String ->
+  Option Loc ->
+  ResError
+missingMember exp n alias bare cur =
+  if contains bare (exp.unexportedNames ()) then
+    UnexportedName bare exp.modId cur
+  else
+    UnboundQualifiedMember
+      n
+      exp.modId
+      bare
+      cur
+      (map
+        (qualifiedLocal alias)
+        (suggestAmong (exp.expValues ++ exp.expCtors) bare))
+
+unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unboundBareErrors cur env scope n = match dedup (modulesExportingName env n)
+  mods@(_ :: _) => [UnboundVariableExported n mods cur]
+  [] =>
+    if isImportedModuleName env n then
+      [UnboundVariableIsModule n cur]
+    else if isSome (lookupAssoc n foreignKeywordNotes) then
+      [UnboundVariable n cur None]
+    else
+      [UnboundVariable n cur (suggestName env scope n)]
 
 -- The driver's post-pass over a module's resolve errors: an
 -- `UnboundVariable` whose name a module of `exports` exports becomes the
@@ -1594,12 +1632,16 @@ foreignKeywordNotes =
 -- by edit distance), over the names that module exports.
 suggestExportName : ModuleExports -> String -> Option String
 suggestExportName exp n =
-  let names =
-    exp.expValues
+  suggestAmong
+    (exp.expValues
       ++ exp.expTypes
       ++ exp.expCtors
       ++ exp.expInterfaces
-      ++ exp.expEffects
+      ++ exp.expEffects)
+    n
+
+suggestAmong : List String -> String -> Option String
+suggestAmong names n =
   match (lookupAssoc
     n
     (haskellValueAliases ++ haskellCtorAliases ++ haskellTypeAliases))
@@ -2551,6 +2593,7 @@ buildEnv scope runtimeDecls preludeDecls prog (InternalGuard cls guardedNames) =
     effects = effectNames prog,
     imported = importedM,
     importedModuleValues = [],
+    aliasModules = [],
     bareScope = scope,
     exportsOf = _ => None,
     strippedCtorAmbiguous = [],
@@ -3174,6 +3217,8 @@ resErrorSexp (UnboundVariableIsModule n _) =
   "(UnboundVariableIsModule \{escStr n})"
 resErrorSexp (UnboundQualifiedElsewhere n a b _) =
   "(UnboundQualifiedElsewhere \{escStr n} \{escStr a} \{escStr b})"
+resErrorSexp (UnboundQualifiedMember n m b _ _) =
+  "(UnboundQualifiedMember \{escStr n} \{escStr m} \{escStr b})"
 resErrorSexp (UnknownConstructor n _ _) =
   "(UnknownConstructor " ++ escStr n ++ ")"
 -- NOTE: the suggestion field is deliberately NOT serialized here either (mirrors
@@ -3403,6 +3448,11 @@ ppResError (UnboundVariableIsModule n _) =
   "unbound variable `\{n}`: `\{n}` is an imported module, not a value; write `import \{n}.{name}` to bind what you need"
 ppResError (UnboundQualifiedElsewhere n a b _) =
   "unbound variable `\{n}`: the module aliased as `\{a}` does not define `\{b}`; write `\{b}` unqualified"
+ppResError (UnboundQualifiedMember n m b _ s) =
+  let missing = "unbound variable `\{n}`: module `\{m}` has no export `\{b}`"
+  match s
+    Some sug => "\{missing}; did you mean `\{sug}`?"
+    None => missing
 ppResError (UnknownConstructor n _ s) = match s
   Some sug =>
     "unknown constructor `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug
@@ -3579,6 +3629,7 @@ resErrorCode (UnboundVariable _ _ _) = RUnbound
 resErrorCode (UnboundVariableExported _ _ _) = RUnbound
 resErrorCode (UnboundVariableIsModule _ _) = RUnbound
 resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
+resErrorCode (UnboundQualifiedMember _ _ _ _ _) = RUnbound
 resErrorCode (UnknownConstructor _ _ _) = RUnknownCtor
 resErrorCode (UnknownType _ _ _) = RUnknownType
 resErrorCode (UnknownTypeExported _ _ _) = RUnknownType
@@ -4544,6 +4595,7 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
     effects = effectNames prog ++ impEffects,
     imported = importedM,
     importedModuleValues = impModValues,
+    aliasModules = flatMap aliasModuleOf (usePathsOf prog),
     bareScope = scope,
     exportsOf = surfaceOfModule ps known,
     strippedCtorAmbiguous = strippedCtorAmbiguity known prog,
@@ -5585,6 +5637,10 @@ moduleAliasNames decls = flatMap aliasOfUsePath (usePathsOf decls)
 aliasOfUsePath : UsePath -> List String
 aliasOfUsePath (UseAlias _ a) = [a]
 aliasOfUsePath _ = []
+
+aliasModuleOf : UsePath -> List (String, String)
+aliasModuleOf (path@(UseAlias _ a)) = [(a, useModId path)]
+aliasModuleOf _ = []
 
 -- ⚠️ ONE WALK, BOTH OCCURRENCE LAYERS (#1110 PR C).  `mapOriginsInDecl` takes the
 -- Ty-position callback AND the interface-occurrence callback, so the type heads and
