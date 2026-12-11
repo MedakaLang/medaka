@@ -327,6 +327,34 @@ relationNodes scope protected xs0 nodes0 = go xs0 nodes0
         _ => nodes
       go rest nodes2
 
+-- A variable this scope owns that a lower row names is a vertex as well: a
+-- row a body performs, or the lower side of a relation. No relation need
+-- bound such a variable below: the row of a monomorphic local binding whose
+-- callback performs nothing (`let f = map not`) reaches the enclosing scope
+-- with no lower bound, and the scope's only sight of it is the use that
+-- performs it (`f xs`, a lower bound of the body's summary). Its least
+-- solution is then the empty row, and it is written like any other; left a
+-- leaf, the summary would carry a variable nobody solves.
+lowerNodes : SummaryScope c ->
+  Map Int Unit ->
+  List EffRow ->
+  Map Int WorkNode ->
+  Map Int WorkNode
+lowerNodes scope protected lowers nodes0 =
+  fold
+    (nodes row =>
+      fold
+        (acc cell =>
+          if eligibleUpper scope protected cell
+            && not (M.has (effvarId cell) acc) then
+            M.set (effvarId cell) (newWorkNode cell) acc
+          else
+            acc)
+        nodes
+        (snd (rowFlat row)))
+    nodes0
+    lowers
+
 enqueue : SolveWork -> Int -> Unit
 enqueue work id =
   if not (M.has id work.eswQueued.value) then
@@ -712,7 +740,15 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   -- the input by solving both vertices from bottom.
   let leastFrozen =
     M.foldlWithKey (acc id _ => M.set id () acc) frozen retained2
-  let nodes = relationNodes scope leastFrozen relations initial
+  let lowers =
+    flatMap (node => node.esnLowers.value) summaries
+      ++ map (rel => rel.esrLower) relations
+  let nodes =
+    lowerNodes
+      scope
+      leastFrozen
+      lowers
+      (relationNodes scope leastFrozen relations initial)
   solveEquations
     scope.essOwner
     nodes

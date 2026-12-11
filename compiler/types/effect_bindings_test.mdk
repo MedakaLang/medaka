@@ -1236,6 +1236,41 @@ test "partial application is pure and saturation charges the source body" =
     expectEqual 0 (forcingTailCount source "full"),
   ]
 
+test "a monomorphic local binding's row is solved by the scope that uses it" =
+  let apply =
+    "apply : (a -> <e> b) -> a -> <e> b\napply f x = f x\nextern flip : Bool -> Bool\n"
+  expectAll
+    [
+      -- Nothing bounds the row below, so it is the empty row.
+      expectEqual
+        []
+        (errorsFor
+          (apply
+            ++ "quiet : Bool -> Bool\nquiet x =\n  let g = apply flip\n  g x\n")),
+      expectEqual
+        []
+        (errorsFor
+          (apply
+            ++ "twice : Bool -> Bool\ntwice x =\n  let g = apply flip\n  let h = g\n  h (g x)\n")),
+      -- A performing callback bounds it below, and the signature answers for that.
+      expectEqual
+        []
+        (errorsFor
+          (apply
+            ++ "loud : Unit -> <Audit> Unit\nloud x =\n  let g = apply emitAudit\n  g x\n")),
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (errorsFor
+          (apply
+            ++ "sly : Unit -> Unit\nsly x =\n  let g = apply emitAudit\n  g x\n")),
+      -- A row the caller chooses is not the scope's to solve.
+      expectEqual
+        ["T-EFFECT-LAUNDER"]
+        (errorsFor
+          (apply
+            ++ "relay : (Bool -> <e> Bool) -> Bool -> Bool\nrelay f x =\n  let g = apply f\n  g x\n")),
+    ]
+
 test "invariant effect indices preserve universals and permit fresh instantiation" =
   let declaration = "data Box (e : Effect) a = Box (Unit -> <e> a)\n"
   expectAll [
