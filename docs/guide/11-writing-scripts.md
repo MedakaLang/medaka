@@ -1064,7 +1064,7 @@ file compared byte for byte with `diff -u` output can differ. For these inputs:
 ```medaka
 import diff.{unified}
 
-main = print (unified 3 ("A", "c\na\n") ("B", "b\nc\nc\na\na\n"))
+main = print (unified 3 ("A", "b\na\na\na\na\n") ("B", "a\na\nb\n"))
 ```
 
 Medaka prints:
@@ -1072,12 +1072,13 @@ Medaka prints:
 ```medaka-expect
 --- A
 +++ B
-@@ -1,2 +1,5 @@
-+b
- c
-+c
+@@ -1,5 +1,3 @@
+-b
  a
-+a
+ a
+-a
+-a
++b
 ```
 
 GNU `diff -U3 --label A --label B` prints:
@@ -1085,12 +1086,13 @@ GNU `diff -U3 --label A --label B` prints:
 ```
 --- A
 +++ B
-@@ -1,2 +1,5 @@
-+b
- c
-+c
-+a
+@@ -1,5 +1,3 @@
+-b
+-a
+-a
  a
+ a
++b
 ```
 
 ## Python and shell idioms in Medaka

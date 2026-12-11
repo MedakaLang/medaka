@@ -593,7 +593,7 @@ test "diff.unified and GNU diff -u pick different shortest scripts for one tie" 
   gradedAs
     "tie.gnu"
     "tie"
-    "printf 'c\\na\\n' > a; printf 'b\\nc\\nc\\na\\na\\n' > b; diff -U3 --label A --label B a b; true"
+    "printf 'b\\na\\na\\na\\na\\n' > a; printf 'a\\na\\nb\\n' > b; diff -U3 --label A --label B a b; true"
 
 -- # The page
 
