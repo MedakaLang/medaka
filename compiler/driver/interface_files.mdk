@@ -23,6 +23,7 @@ import types.module_interface.{
 }
 import types.module_interface_sexp.{
   moduleFormatVersion, keyDifference, ModuleFileCodec(..), factsFileCodec,
+  factsFileCodecReading, factsSectionReader, fullSectionReader,
   decodeModuleSectionCarriedWith, decodeModuleFileGatedWith,
   readModuleFileKeyWith
 }
@@ -780,8 +781,9 @@ driveJoin _ =
     gctx.effectDomains.value
     (driveInputsFor !selectedProfile False [])).tcIoJoin
 
--- A fully decoded facts section was written after the module and its imports
--- passed resolution. Missing sections and stale dependencies need source checks.
+-- A facts section was written after the module and its imports passed
+-- resolution; the reader of the facts doors does not decode two of its fields
+-- (`factsSectionReader`). Missing sections and stale dependencies need source checks.
 export
 seedCheckedLibraries : (String -> <IO> Unit) ->
   PreludeInputs ->
@@ -1078,14 +1080,14 @@ readSeedSection source path key join receiver text =
         receiver
         text
   match source
-    FactFiles None => decode factsFileCodec
+    FactFiles None => decode (factsFileCodecReading factsSectionReader)
     FactFiles (Some (FactMemo old kept)) =>
       let decoded = match omLookup key.fkModule old
         Some (FactReceipt bytes valid high mi carried) if bytes == text
           && isNone (keyDifference key valid)
           && mi.miKeyText == moduleKeyText receiver =>
           Ok (high, Some (mi, carried))
-        _ => decode factsFileCodec
+        _ => decode (factsFileCodecReading fullSectionReader)
       match decoded
         Ok (high, Some (mi, carried)) =>
           kept :=

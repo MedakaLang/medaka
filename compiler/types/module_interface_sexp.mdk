@@ -43,15 +43,21 @@
 --   (moddiags <id> (<binding> ...) (<tcdiag> ...) (<tcdiag> ...))
 --   (tcdiag <code> <severity> <loc-opt> <message> <opt> <fix-opt>)
 --   (loc <file> <int> <int> <int> <int>)      a fix is a `(<loc> <text>)` pair
---   (export <pub> <pub-opt> <extern> <dictionary>)           `FrozenExport`
+--   (export <pub> <alt> <extern> <dictionary>)   `FrozenExport`
+--   none | (some <pub>) | same                the <alt>: `same` is the standalone
+--                                             alternative that renders as <pub>
 --   (grant <arity> (<name> ...))              `MethodGrant`
 --   (<id> <name> <type> (<type>?) <bool>)     `BinderRow`; an id of module
 --                                             `""` is its bare ordinal
 -- A file whose key the reader's gate calls stale is refused before its digest
 -- is checked and before any section is decoded.  A reader returns `Err`, never a
 -- partial value, for a stale key, a lying digest, a torn or extended text, a
--- version other than `moduleFormatVersion`, an unknown tag or a truncated list.
--- What the served reader (`decodeModuleSectionGated`) guarantees: the header, the
+-- version other than `moduleFormatVersion`, an unknown tag or a truncated list;
+-- the facts doors' reader (`factsSectionReader`) is the exception inside the two
+-- fields it steps over: there a malformed node is not seen, and it returns `Ok`
+-- with both fields empty.
+-- What a section reader (`decodeModuleSectionGated`, over the full reader; the
+-- facts doors serve through `factsSectionReader`) guarantees: the header, the
 -- index, the file's length and the chosen section are intact.  It never hashes
 -- the other sections, so one whose bytes lie is not noticed there;
 -- `decodeModuleFileGated` verifies every section and refuses such a file.
@@ -61,7 +67,9 @@ import list.{mapAccumL, zipWith}
 import string as S
 import support.diag_codes.{codeOfText, codeText}
 import support.sexp_value.{
-  SExp(..), SexpError(..), atomBool, atomInt, expectAtom, parseSExp, renderSExp
+  SExp(..), SexpCursor, SexpError(..), atomBool, atomInt, cursorAtEnd,
+  cursorAtom, cursorClose, cursorOf, cursorOffset, cursorOpen, cursorPeek,
+  cursorSkip, cursorSkipText, expectAtom, isCloseByte, parseSExp, renderSExp
 }
 import types.effect_rows.{Atom}
 import types.interface_frame as F
@@ -70,22 +78,21 @@ import types.interface_frame.{
   verifyDigest
 }
 import types.interface_sexp.{
-  Reader, at, atomSExp, decJoins, decPairAtoms, pairAtoms, boolNode,
-  bindingOfSExp, bindingSExp, cDeclaredPrefixOfSExp, cDeclaredPrefixSExp,
-  dataVisOfSExp, dataVisSExp, ifaceRefOfSExp, ifaceRefSExp, intNode, listOfSExp,
-  listSExp, methodPredicateSlotOfSExp, methodPredicateSlotSExp, misfit, nested,
-  optionOfSExp, optionSExp, pairOfSExp, pairSExp, predicateSlotOfSExp,
-  predicateSlotSExp, pubSchemeOfSExp, pubSchemeSExp, recordInfoOfSExp,
-  recordInfoSExp, refuse, spellingPopOfSExp, spellingPopSExp, tabKeyOfSExp,
-  tabKeySExp, tagged, tripleOfSExp, tripleSExp, variantOfSExp, variantSExp,
-  vecOblOfSExp, vecOblSExp
+  Reader, at, atomSExp, decCtorPop, decDataCtors, decDeclared, decDeclaredQual,
+  decDispatch, decFunSlots, decFunSlotsQual, decJoins, decMethodSlots,
+  decMethodSlotsQual, decPairAtoms, decRecordPop, pairAtoms, boolNode,
+  bindingUnder, bindingSExp, cDeclaredPrefixSExp, dataVisSExp, ifaceRefSExp,
+  intNode, listOfSExp, listSExp, methodPredicateSlotSExp, misfit, optionOfSExp,
+  optionSExp, pairOfSExp, pairSExp, predicateSlotSExp, pubSchemeUnder,
+  pubSchemeSExp, recordInfoSExp, refuse, spellingPopSExp, tabKeySExp, tagged,
+  tripleSExp, variantSExp, vecOblUnder, vecOblSExp, withoutPaths
 }
 import types.module_interface.{
   FileKey(..), FrozenExport(..), ModuleInterface(..), ModuleKey(..),
   freshModuleSerial, moduleKeyText
 }
 import types.prelude_interface.{joinKey}
-import types.publish.{ModDiags, TcDiag(..)}
+import types.publish.{ModDiags, PubScheme, TcDiag(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
@@ -104,23 +111,31 @@ public export data ModuleSection = ModuleSection {
 public export data ModuleFileCodec = ModuleFileCodec {
   mfTag : String,
   mfEncode : ModuleSection -> String,
-  mfDecode : ModuleKey -> String -> String -> Result InterfaceFault ModuleSection,
+  mfDecode : SectionReader,
 }
 
+-- A reader of one section line [text] of a facts file, over the receiver's
+-- [key], whose refusals are named under [path].
+export type SectionReader = ModuleKey -> String -> String -> Result InterfaceFault ModuleSection
+
+-- The facts file's codec as the writer uses it.  A decoder names the section
+-- reader it reads with through `factsFileCodecReading`.
 export
 factsFileCodec : ModuleFileCodec
-factsFileCodec = ModuleFileCodec {
+factsFileCodec = factsFileCodecReading fullSectionReader
+
+-- The facts file's codec reading its sections with [reader].
+export
+factsFileCodecReading : SectionReader -> ModuleFileCodec
+factsFileCodecReading reader = ModuleFileCodec {
   mfTag = fileTag,
   mfEncode = sectionLine,
-  mfDecode =
-    key path text => mapErr Malformed (do
-      node <- parseSExp text
-      decSection key path node),
+  mfDecode = reader,
 }
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 12
+moduleFormatVersion = 13
 
 fileTag : String
 fileTag = "medaka-module"
@@ -172,12 +187,22 @@ modDiagsNode (mid, (schemes, errs, warns)) = tagged "moddiags" [
 ]
 
 exportNode : FrozenExport -> SExp
-exportNode fe = tagged "export" [
-  pubSchemeSExp fe.feScheme,
-  optionSExp pubSchemeSExp fe.feStandalone,
-  boolNode fe.feExtern,
-  boolNode fe.feDictionary,
-]
+exportNode fe =
+  let scheme = pubSchemeSExp fe.feScheme
+  tagged "export" [
+    scheme,
+    standaloneNode scheme fe.feStandalone,
+    boolNode fe.feExtern,
+    boolNode fe.feDictionary,
+  ]
+
+-- An export's standalone alternative beside its scheme's node [scheme]: the atom
+-- `same` when it renders as the scheme does, `none` or `(some <pub>)` otherwise.
+standaloneNode : SExp -> Option PubScheme -> SExp
+standaloneNode scheme (Some alt) =
+  let node = pubSchemeSExp alt
+  if node == scheme then SAtom "same" else tagged "some" [node]
+standaloneNode _ None = SAtom "none"
 
 export
 grantNode : MethodGrant -> SExp
@@ -327,16 +352,25 @@ decDiag path node = misfit path [("tcdiag", 6)] node
 decModDiags : Reader ModDiags
 decModDiags path (SList [SAtom "moddiags", m, ss, es, ws]) = do
   mid <- expectAtom (at path "moddiags" 1) m
-  schemes <- listOfSExp (nested bindingOfSExp) (at path "moddiags" 2) ss
+  schemes <- listOfSExp bindingUnder (at path "moddiags" 2) ss
   errs <- listOfSExp decDiag (at path "moddiags" 3) es
   warns <- listOfSExp decDiag (at path "moddiags" 4) ws
   Ok (mid, (schemes, errs, warns))
 decModDiags path node = misfit path [("moddiags", 4)] node
 
+-- A standalone alternative: `none`, `(some <pub>)`, or `same` for [scheme] itself.
+decStandalone : PubScheme -> Reader (Option PubScheme)
+decStandalone scheme _ (SAtom "same") = Ok (Some scheme)
+decStandalone _ _ (SAtom "none") = Ok None
+decStandalone _ path (SList [SAtom "some", x]) =
+  map Some (pubSchemeUnder (at path "some" 1) x)
+decStandalone _ path node =
+  misfit path [("none", 0), ("same", 0), ("some", 1)] node
+
 decExport : Reader FrozenExport
 decExport path (SList [SAtom "export", s, alt, ext, dict]) = do
-  scheme <- nested pubSchemeOfSExp (at path "export" 1) s
-  standalone <- optionOfSExp (nested pubSchemeOfSExp) (at path "export" 2) alt
+  scheme <- pubSchemeUnder (at path "export" 1) s
+  standalone <- decStandalone scheme (at path "export" 2) alt
   isExtern <- atomBool (at path "export" 3) ext
   dictionary <- atomBool (at path "export" 4) dict
   Ok FrozenExport {
@@ -396,53 +430,24 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
     let p = at path "module-interface"
     row <- decModDiags (p 1) n1
     exports <- listOfSExp (pairOfSExp expectAtom decExport) (p 2) n2
-    dispatchIdx <- listOfSExp
-      (pairOfSExp (pairOfSExp (nested ifaceRefOfSExp) expectAtom) atomInt)
-      (p 3)
-      n3
-    dataCtors <- listOfSExp
-      (pairOfSExp
-        (nested tabKeyOfSExp)
-        (tripleOfSExp
-          (nested dataVisOfSExp)
-          (listOfSExp expectAtom)
-          (listOfSExp (nested variantOfSExp))))
-      (p 4)
-      n4
-    ctorPop <- spellingPopOfSExp (nested pubSchemeOfSExp) (p 5) n5
-    recordPop <- spellingPopOfSExp (nested recordInfoOfSExp) (p 6) n6
-    funSlots <- listOfSExp
-      (pairOfSExp expectAtom (listOfSExp (nested predicateSlotOfSExp)))
-      (p 7)
-      n7
-    funSlotsQual <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp (nested predicateSlotOfSExp)))
-      (p 8)
-      n8
-    declared <- listOfSExp
-      (pairOfSExp expectAtom (nested cDeclaredPrefixOfSExp))
-      (p 9)
-      n9
-    declaredQual <- listOfSExp
-      (pairOfSExp decPairAtoms (nested cDeclaredPrefixOfSExp))
-      (p 10)
-      n10
-    methodSlots <- listOfSExp
-      (pairOfSExp expectAtom (listOfSExp (nested methodPredicateSlotOfSExp)))
-      (p 11)
-      n11
-    methodSlotsQual <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp (nested methodPredicateSlotOfSExp)))
-      (p 12)
-      n12
+    dispatchIdx <- decDispatch (p 3) n3
+    dataCtors <- decDataCtors (p 4) n4
+    ctorPop <- decCtorPop (p 5) n5
+    recordPop <- decRecordPop (p 6) n6
+    funSlots <- decFunSlots (p 7) n7
+    funSlotsQual <- decFunSlotsQual (p 8) n8
+    declared <- decDeclared (p 9) n9
+    declaredQual <- decDeclaredQual (p 10) n10
+    methodSlots <- decMethodSlots (p 11) n11
+    methodSlotsQual <- decMethodSlotsQual (p 12) n12
     schemeObls <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp (nested vecOblOfSExp)))
+      (pairOfSExp decPairAtoms (listOfSExp vecOblUnder))
       (p 13)
       n13
     existentials <- listOfSExp atomInt (p 14) n14
     patternAuth <- listOfSExp atomInt (p 15) n15
     anyEx <- atomBool (p 16) n16
-    binders <- listOfSExp decBinder (p 17) n17
+    binders <- listOfSExp decBinder (p binderField) n17
     topIds <- listOfSExp (pairOfSExp expectAtom (listOfSExp atomInt)) (p 18) n18
     grants <- listOfSExp (pairOfSExp expectAtom decGrant) (p 19) n19
     sticky <- listOfSExp (pairOfSExp expectAtom decDiag) (p 20) n20
@@ -483,6 +488,98 @@ decSection key path (SList [SAtom "section", js, i]) = do
   value <- decInterface key (at path "section" 2) i
   Ok ModuleSection { msJoins = joins, msInterface = value }
 decSection _ path node = misfit path [("section", 2)] node
+
+-- Every field of the section, decoded: the reader of every door but the facts
+-- doors.
+export
+fullSectionReader : SectionReader
+fullSectionReader key path text = mapErr Malformed (do
+  node <- parseSExp text
+  decSection key path node)
+
+-- The facts doors' reader (`check`, `check --json`, the MCP check tool and
+-- `run --engine vm`, through `interface_files.readSeedSection`).  It steps over
+-- two fields without building them and gives each the empty value
+-- `decInterface` gives a field no file holds:
+--   the diagnostics row's scheme list, read back as `[]`: its only readers are
+--   keyed by the entry module (`typecheck.setMainSchemeIfEntry`,
+--   `diagnostics.publishedEntrySchemes`), which is never served from a file,
+--   and `publish.graphCells` finds no live cell in a scheme decoded from one;
+--   the binder rows (`miBinders`), read back as `[]`: their only reader is
+--   `cpBinders` (the tree drives and `interface write`), and the VM's policy
+--   empties them before replay (`serve_policy.fileServed`).
+-- A section it refuses is read again by `fullSectionReader`, whose refusal it
+-- returns; a malformed node inside a field it steps over is not seen.
+export
+factsSectionReader : SectionReader
+factsSectionReader key path text = match skimSection key path text
+  Ok section => Ok section
+  Err _ => fullSectionReader key path text
+
+-- The interface field that holds the binder rows, and the first field after the
+-- diagnostics row: the positions `decInterface` reads and `skimSection` steps
+-- over.
+binderField : Int
+binderField = 17
+
+firstSkimmedField : Int
+firstSkimmedField = 2
+
+-- The section of [text] with the diagnostics row's schemes and the binder rows
+-- stepped over: every other node is parsed from its own slice of the text.
+skimSection : ModuleKey -> String -> String -> Result SexpError ModuleSection
+skimSection key path text =
+  let cur = cursorOf text
+  cursorOpen cur
+  let sectionTag = cursorAtom cur
+  let joins = cursorSkipText cur
+  cursorOpen cur
+  let interfaceTag = cursorAtom cur
+  cursorOpen cur
+  let rowTag = cursorAtom cur
+  let rowId = cursorAtom cur
+  cursorSkip cur
+  let errs = cursorSkipText cur
+  let warns = cursorSkipText cur
+  cursorClose cur
+  let fields = skimFields cur firstSkimmedField
+  cursorClose cur
+  cursorClose cur
+  if not (cursorAtEnd cur) then
+    Err SexpError {
+      seOffset = cursorOffset cur,
+      sePath = path,
+      seWhat = "not a section the facts reader can step through",
+    }
+  else do
+    joinsNode <- parseSExp joins
+    errsNode <- parseSExp errs
+    warnsNode <- parseSExp warns
+    rest <- fields
+    let row = SList [SAtom rowTag, SAtom rowId, SList [], errsNode, warnsNode]
+    decSection
+      key
+      path
+      (SList [
+        SAtom sectionTag,
+        joinsNode,
+        SList (SAtom interfaceTag :: row :: rest),
+      ])
+
+-- The interface's fields from field [i] to its close, each parsed from its own
+-- slice of the text, the binder rows stepped over and read as `()`.
+skimFields : SexpCursor -> Int -> Result SexpError (List SExp)
+skimFields cur i =
+  let c = cursorPeek cur
+  if c < 0 || isCloseByte c then
+    Ok []
+  else if i == binderField then
+    cursorSkip cur
+    map (SList [] :: _) (skimFields cur (i + 1))
+  else do
+    node <- parseSExp (cursorSkipText cur)
+    rest <- skimFields cur (i + 1)
+    Ok (node :: rest)
 
 -- The file key of the header's fields, the writer's high-water and the section
 -- count after it.
@@ -615,8 +712,8 @@ readIndex high count prefix = do
     SList ((SAtom "index") :: n :: h :: c :: entries) => do
       declared <- atomInt "index/index.1" n
       indexHigh <- atomInt "index/index.2" h
-      carried <- decCarried "index/index.3" c
-      rows <- listOfSExp decEntry "index" (SList entries)
+      carried <- withoutPaths (p => decCarried p c) "index/index.3"
+      rows <- withoutPaths (p => listOfSExp decEntry p (SList entries)) "index"
       if declared /= count || length rows /= count then
         Err SexpError {
           seOffset = 0,
@@ -669,7 +766,7 @@ readSection codec receiver rest e =
   if sha256Hex text /= e.ieDigest then
     F.refuse path "the section does not match its digest"
   else do
-    section <- codec.mfDecode receiver path text
+    section <- withoutPaths (p => codec.mfDecode receiver p text) path
     if map joinKey section.msJoins /= map joinKey e.ieJoins then
       F.refuse path "the section's joins are not the index's"
     else
@@ -688,7 +785,8 @@ readCarried carried rest
       mapErr Malformed (do
         node <- parseSExp text
         match node
-          SList [SAtom "carried", ds] => listOfSExp decDiag "carried" ds
+          SList [SAtom "carried", ds] =>
+            withoutPaths (p => listOfSExp decDiag p ds) "carried"
           _ => misfit "carried" [("carried", 1)] node)
 
 -- The writer's high-water, the index's carried entry and entries and the text
@@ -720,7 +818,8 @@ decodeModuleFileGated : (FileKey -> Option String) ->
   ModuleKey ->
   String ->
   Result InterfaceFault (Int, List ModuleSection)
-decodeModuleFileGated = decodeModuleFileGatedWith factsFileCodec
+decodeModuleFileGated =
+  decodeModuleFileGatedWith (factsFileCodecReading fullSectionReader)
 
 export
 decodeModuleFileGatedWith : ModuleFileCodec ->
@@ -746,7 +845,8 @@ decodeModuleSectionGated : (FileKey -> Option String) ->
   ModuleKey ->
   String ->
   Result InterfaceFault (Int, Option ModuleInterface)
-decodeModuleSectionGated = decodeModuleSectionGatedWith factsFileCodec
+decodeModuleSectionGated =
+  decodeModuleSectionGatedWith (factsFileCodecReading fullSectionReader)
 
 export
 decodeModuleSectionGatedWith : ModuleFileCodec ->

@@ -1,5 +1,5 @@
 # META
-source_lines=1680
+source_lines=1879
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -51,12 +51,12 @@ stages=DESUGAR,MARK
 --   none | (some <str>)                       an optional string
 --
 -- The prelude interface's other components.  A container decoder takes its
--- element decoders and the path it reads at, as `atomInt` does; `nested` lets
--- a component's own decoder stand as an element.  A map is written as its
--- pairs in key order, and a decoded map whose keys do not ascend strictly is
--- refused.  A surface type is written without its locations, which decode as
--- `None`, so two types that differ only in a location encode alike.  A
--- record, a slot and a method slot are one value each for the cell rule above,
+-- element decoders and the path it reads at, as `atomInt` does; a `...Under`
+-- reader lets a component's own decoder stand as an element.  A map is written
+-- as its pairs in key order, and a decoded map whose keys do not ascend
+-- strictly is refused.  A surface type is written without its locations, which
+-- decode as `None`, so two types that differ only in a location encode alike.
+-- A record, a slot and a method slot are one value each for the cell rule above,
 -- as their freeze zonks each from an empty state; a population's payloads are
 -- one value each.
 --   (<x> ...) | (<a> <b>) | (<a> <b> <c>)    list, pair, triple
@@ -560,9 +560,33 @@ misfit path heads node = match find (h => fst h == headOf node) heads
       node
       "unknown head; expected one of \{stringJoin ", " (map fst heads)}"
 
+-- The root a read is handed to build no path text: every path below it is the
+-- same value, and no real root is empty (`withoutPaths` re-reads under the
+-- real one when a read refuses).
+untrackedPath : String
+untrackedPath = ""
+
+-- Whether [path] is [untrackedPath]; a length test is one load per node, where
+-- `==` is a call into the runtime.
+isUntracked : String -> Bool
+isUntracked path = stringByteLength path == 0
+
+-- Reads [attempt] under [untrackedPath], and under [path] only if that refuses, so
+-- a read that succeeds builds no path text and a refusal is the one a read
+-- under [path] gives.
+export
+withoutPaths : (String -> Result e a) -> String -> Result e a
+withoutPaths attempt path = match attempt untrackedPath
+  Ok v => Ok v
+  Err _ => attempt path
+
+-- The path of the [i]th child of [path].
+sub : String -> Int -> String
+sub path i = if isUntracked path then path else "\{path}/\{i}"
+
 export
 at : String -> String -> Int -> String
-at path head i = "\{path}/\{head}.\{i}"
+at path head i = if isUntracked path then path else "\{path}/\{head}.\{i}"
 
 stateless : (String -> SExp -> Result SexpError a) ->
   ZState ->
@@ -589,7 +613,7 @@ decItems : (ZState -> String -> SExp -> Dec a) ->
 -- lint-disable-next-line rule-threaded-invariant
 decItems _ z _ _ [] = Ok (z, [])
 decItems f z path i (x :: rest) = do
-  (z1, y) <- f z "\{path}/\{i}" x
+  (z1, y) <- f z (sub path i) x
   (z2, ys) <- decItems f z1 path (i + 1) rest
   Ok (z2, y :: ys)
 
@@ -600,7 +624,7 @@ decList : (String -> SExp -> Result SexpError a) ->
 decList f path (SList items) = go 0 [] items
   where
     go _ found [] = Ok (reverse found)
-    go i found (x :: rest) = match f "\{path}/\{i}" x
+    go i found (x :: rest) = match f (sub path i) x
       Err e => Err e
       Ok value => go (i + 1) (value :: found) rest
 decList _ path node = refuse path node "expected a list"
@@ -614,8 +638,8 @@ decNamed : String ->
   SExp ->
   Dec (String, a)
 decNamed _ f z path (SList [n, x]) = do
-  name <- expectAtom "\{path}/0" n
-  (z1, v) <- f z "\{path}/1" x
+  name <- expectAtom (sub path 0) n
+  (z1, v) <- f z (sub path 1) x
   Ok (z1, (name, v))
 decNamed what _ _ path node = refuse path node what
 
@@ -848,62 +872,154 @@ decPub z path (SList [SAtom "pub", s, ctx]) = do
   Ok (z2, PubScheme { psScheme = scheme, psContext = obls })
 decPub _ path node = misfit path [("pub", 2)] node
 
--- A whole value from its root node, its cells minted fresh.
+-- A whole value from its root node, read at [path] (its own root name, or the
+-- path of a child), its cells minted fresh.
 rooted : (ZState -> String -> SExp -> Dec a) ->
   String ->
   SExp ->
   Result SexpError a
-rooted dec root node = map snd (dec emptyZonk root node)
+rooted dec path node = map snd (dec emptyZonk path node)
+
+-- The path of a node read from its own root [root] as a child of [path]; while
+-- paths go unbuilt it is [path] itself.
+rootUnder : String -> String -> String
+rootUnder path root = if isUntracked path then path else "\{path}/\{root}"
+
+-- A component's decoder of a whole value and the name of its own root node: the
+-- two readers of it, from its root (`readFixed`) and as a child of a path
+-- (`readFixedUnder`), are derived from this one pair.
+data FixedRoot a = FixedRoot String (Reader a)
+
+readFixed : FixedRoot a -> SExp -> Result SexpError a
+readFixed (FixedRoot root dec) node = dec root node
+
+readFixedUnder : FixedRoot a -> Reader a
+readFixedUnder (FixedRoot root dec) path node = dec (rootUnder path root) node
+
+atomRoot : FixedRoot Atom
+atomRoot = FixedRoot "atom" (rooted decAtom)
 
 export
 atomOfSExp : SExp -> Result SexpError Atom
-atomOfSExp = rooted decAtom "atom"
+atomOfSExp = readFixed atomRoot
+
+-- [atomOfSExp] read as a child of the path given.
+atomUnder : Reader Atom
+atomUnder path node = readFixedUnder atomRoot path node
+
+effLabelRoot : FixedRoot EffLabel
+effLabelRoot = FixedRoot "label" decLabel
 
 export
 effLabelOfSExp : SExp -> Result SexpError EffLabel
-effLabelOfSExp = decLabel "label"
+effLabelOfSExp = readFixed effLabelRoot
+
+-- [effLabelOfSExp] read as a child of the path given.
+effLabelUnder : Reader EffLabel
+effLabelUnder path node = readFixedUnder effLabelRoot path node
+
+monoRoot : FixedRoot Mono
+monoRoot = FixedRoot "mono" (rooted decMono)
 
 export
 monoOfSExp : SExp -> Result SexpError Mono
-monoOfSExp = rooted decMono "mono"
+monoOfSExp = readFixed monoRoot
+
+-- [monoOfSExp] read as a child of the path given.
+export
+monoUnder : Reader Mono
+monoUnder path node = readFixedUnder monoRoot path node
+
+effRowRoot : FixedRoot EffRow
+effRowRoot = FixedRoot "row" (rooted decRow)
 
 export
 effRowOfSExp : SExp -> Result SexpError EffRow
-effRowOfSExp = rooted decRow "row"
+effRowOfSExp = readFixed effRowRoot
+
+-- [effRowOfSExp] read as a child of the path given.
+export
+effRowUnder : Reader EffRow
+effRowUnder path node = readFixedUnder effRowRoot path node
+
+authorityRoot : FixedRoot Authority
+authorityRoot = FixedRoot "authority" (rooted decAuth)
 
 export
 authorityOfSExp : SExp -> Result SexpError Authority
-authorityOfSExp = rooted decAuth "authority"
+authorityOfSExp = readFixed authorityRoot
+
+-- [authorityOfSExp] read as a child of the path given.
+export
+authorityUnder : Reader Authority
+authorityUnder path node = readFixedUnder authorityRoot path node
 
 export
 authResidualOfSExp : SExp -> Result SexpError AuthResidual
 authResidualOfSExp = rooted decResidual "residual"
 
+vecOblRoot : FixedRoot VecObl
+vecOblRoot = FixedRoot "obl" (rooted decObl)
+
 export
 vecOblOfSExp : SExp -> Result SexpError VecObl
-vecOblOfSExp = rooted decObl "obl"
+vecOblOfSExp = readFixed vecOblRoot
+
+-- [vecOblOfSExp] read as a child of the path given.
+export
+vecOblUnder : Reader VecObl
+vecOblUnder path node = readFixedUnder vecOblRoot path node
+
+pubSchemeRoot : FixedRoot PubScheme
+pubSchemeRoot = FixedRoot "pub" (rooted decPub)
 
 export
 pubSchemeOfSExp : SExp -> Result SexpError PubScheme
-pubSchemeOfSExp = rooted decPub "pub"
+pubSchemeOfSExp = readFixed pubSchemeRoot
+
+-- [pubSchemeOfSExp] read as a child of the path given.
+export
+pubSchemeUnder : Reader PubScheme
+pubSchemeUnder path node = readFixedUnder pubSchemeRoot path node
+
+ifaceRefRoot : FixedRoot IfaceRef
+ifaceRefRoot = FixedRoot "iface" decIface
 
 export
 ifaceRefOfSExp : SExp -> Result SexpError IfaceRef
-ifaceRefOfSExp = decIface "iface"
+ifaceRefOfSExp = readFixed ifaceRefRoot
+
+-- [ifaceRefOfSExp] read as a child of the path given.
+export
+ifaceRefUnder : Reader IfaceRef
+ifaceRefUnder path node = readFixedUnder ifaceRefRoot path node
+
+decBinding : Reader (String, PubScheme)
+decBinding path (SList [SAtom "binding", n, p]) = do
+  name <- expectAtom (at path "binding" 1) n
+  (_, pub) <- decPub emptyZonk (at path "binding" 2) p
+  Ok (name, pub)
+decBinding path node = misfit path [("binding", 2)] node
+
+bindingRoot : FixedRoot (String, PubScheme)
+bindingRoot = FixedRoot "binding" decBinding
 
 export
 bindingOfSExp : SExp -> Result SexpError (String, PubScheme)
-bindingOfSExp (SList [SAtom "binding", n, p]) = do
-  name <- expectAtom (at "binding" "binding" 1) n
-  (_, pub) <- decPub emptyZonk (at "binding" "binding" 2) p
-  Ok (name, pub)
-bindingOfSExp node = misfit "binding" [("binding", 2)] node
+bindingOfSExp = readFixed bindingRoot
+
+-- [bindingOfSExp] read as a child of the path given.
+export
+bindingUnder : Reader (String, PubScheme)
+bindingUnder path node = readFixedUnder bindingRoot path node
 
 -- ── reading the other components ────────────────────────────────────────────
 
 export type Reader a = String -> SExp -> Result SexpError a
 
--- [dec] read at [path]: its refusal's path is put under [path].
+-- [dec] read at [path]: its refusal's path is put under [path].  A read that
+-- builds paths goes through a `...Under` reader instead, which starts the
+-- child's path from [path] and so builds no text while paths go unbuilt.
 export
 nested : (SExp -> Result SexpError a) -> Reader a
 nested dec path node =
@@ -916,17 +1032,17 @@ listOfSExp item path node = decList item path node
 export
 pairOfSExp : Reader a -> Reader b -> Reader (a, b)
 pairOfSExp first second path (SList [a, b]) = do
-  x <- first "\{path}/0" a
-  y <- second "\{path}/1" b
+  x <- first (sub path 0) a
+  y <- second (sub path 1) b
   Ok (x, y)
 pairOfSExp _ _ path node = refuse path node "expected a pair"
 
 export
 tripleOfSExp : Reader a -> Reader b -> Reader c -> Reader (a, b, c)
 tripleOfSExp first second third path (SList [a, b, c]) = do
-  x <- first "\{path}/0" a
-  y <- second "\{path}/1" b
-  w <- third "\{path}/2" c
+  x <- first (sub path 0) a
+  y <- second (sub path 1) b
+  w <- third (sub path 2) c
   Ok (x, y, w)
 tripleOfSExp _ _ _ path node = refuse path node "expected a triple"
 
@@ -1219,36 +1335,101 @@ spellingPopOfSExp payload path (SList [SAtom "pop", rows, floor, collided]) = do
   Ok (spFromProjections rows1 floor1 collided1)
 spellingPopOfSExp _ path node = misfit path [("pop", 3)] node
 
+surfaceTyRoot : FixedRoot Ty
+surfaceTyRoot = FixedRoot "ty" decSurface
+
+export
 surfaceTyOfSExp : SExp -> Result SexpError Ty
-surfaceTyOfSExp = decSurface "ty"
+surfaceTyOfSExp = readFixed surfaceTyRoot
+
+-- [surfaceTyOfSExp] read as a child of the path given.
+surfaceTyUnder : Reader Ty
+surfaceTyUnder path node = readFixedUnder surfaceTyRoot path node
+
+variantRoot : FixedRoot Variant
+variantRoot = FixedRoot "variant" decVariant
 
 export
 variantOfSExp : SExp -> Result SexpError Variant
-variantOfSExp = decVariant "variant"
+variantOfSExp = readFixed variantRoot
+
+-- [variantOfSExp] read as a child of the path given.
+export
+variantUnder : Reader Variant
+variantUnder path node = readFixedUnder variantRoot path node
+
+tabKeyRoot : FixedRoot TabKey
+tabKeyRoot = FixedRoot "tabkey" decTabKey
 
 export
 tabKeyOfSExp : SExp -> Result SexpError TabKey
-tabKeyOfSExp = decTabKey "tabkey"
+tabKeyOfSExp = readFixed tabKeyRoot
+
+-- [tabKeyOfSExp] read as a child of the path given.
+export
+tabKeyUnder : Reader TabKey
+tabKeyUnder path node = readFixedUnder tabKeyRoot path node
+
+dataVisRoot : FixedRoot DataVis
+dataVisRoot = FixedRoot "vis" decDataVis
 
 export
 dataVisOfSExp : SExp -> Result SexpError DataVis
-dataVisOfSExp = decDataVis "vis"
+dataVisOfSExp = readFixed dataVisRoot
+
+-- [dataVisOfSExp] read as a child of the path given.
+export
+dataVisUnder : Reader DataVis
+dataVisUnder path node = readFixedUnder dataVisRoot path node
+
+recordInfoRoot : FixedRoot RecordInfo
+recordInfoRoot = FixedRoot "record" (rooted decRecord)
 
 export
 recordInfoOfSExp : SExp -> Result SexpError RecordInfo
-recordInfoOfSExp = rooted decRecord "record"
+recordInfoOfSExp = readFixed recordInfoRoot
+
+-- [recordInfoOfSExp] read as a child of the path given.
+export
+recordInfoUnder : Reader RecordInfo
+recordInfoUnder path node = readFixedUnder recordInfoRoot path node
+
+predicateSlotRoot : FixedRoot PredicateSlot
+predicateSlotRoot = FixedRoot "slot" (rooted decSlot)
 
 export
 predicateSlotOfSExp : SExp -> Result SexpError PredicateSlot
-predicateSlotOfSExp = rooted decSlot "slot"
+predicateSlotOfSExp = readFixed predicateSlotRoot
+
+-- [predicateSlotOfSExp] read as a child of the path given.
+export
+predicateSlotUnder : Reader PredicateSlot
+predicateSlotUnder path node = readFixedUnder predicateSlotRoot path node
+
+methodPredicateSlotRoot : FixedRoot MethodPredicateSlot
+methodPredicateSlotRoot = FixedRoot "mslot" (rooted decMethodSlot)
 
 export
 methodPredicateSlotOfSExp : SExp -> Result SexpError MethodPredicateSlot
-methodPredicateSlotOfSExp = rooted decMethodSlot "mslot"
+methodPredicateSlotOfSExp = readFixed methodPredicateSlotRoot
+
+-- [methodPredicateSlotOfSExp] read as a child of the path given.
+export
+methodPredicateSlotUnder : Reader MethodPredicateSlot
+methodPredicateSlotUnder path node =
+  readFixedUnder methodPredicateSlotRoot path node
+
+cDeclaredPrefixRoot : FixedRoot CDeclaredPrefix
+cDeclaredPrefixRoot = FixedRoot "prefix" decPrefix
 
 export
 cDeclaredPrefixOfSExp : SExp -> Result SexpError CDeclaredPrefix
-cDeclaredPrefixOfSExp = decPrefix "prefix"
+cDeclaredPrefixOfSExp = readFixed cDeclaredPrefixRoot
+
+-- [cDeclaredPrefixOfSExp] read as a child of the path given.
+export
+cDeclaredPrefixUnder : Reader CDeclaredPrefix
+cDeclaredPrefixUnder path node = readFixedUnder cDeclaredPrefixRoot path node
 
 -- ── the whole file ──────────────────────────────────────────────────────────
 
@@ -1362,7 +1543,7 @@ decKind : Reader Kind
 decKind _ (SAtom "type") = Ok KType
 decKind _ (SAtom "row") = Ok KRow
 decKind path (SList [SAtom "auth-kind", label, pattern]) = do
-  l <- nested effLabelOfSExp (at path "auth-kind" 1) label
+  l <- effLabelUnder (at path "auth-kind" 1) label
   p <- atomBool (at path "auth-kind" 2) pattern
   Ok (KAuth l p)
 decKind path (SList [SAtom "arrow", domain, result]) = do
@@ -1375,16 +1556,13 @@ decKind path node =
 decInvocationView : Reader PublishedInvocationView
 decInvocationView path (SList [SAtom "invocation-view", ctors, pols, kinds]) =
   do
-    cs <- listOfSExp
-      (nested pubSchemeOfSExp)
-      (at path "invocation-view" 1)
-      ctors
+    cs <- listOfSExp pubSchemeUnder (at path "invocation-view" 1) ctors
     ps <- listOfSExp
-      (pairOfSExp (nested tabKeyOfSExp) (listOfSExp decPolarity))
+      (pairOfSExp tabKeyUnder (listOfSExp decPolarity))
       (at path "invocation-view" 2)
       pols
     ks <- listOfSExp
-      (pairOfSExp (nested tabKeyOfSExp) (listOfSExp decKind))
+      (pairOfSExp tabKeyUnder (listOfSExp decKind))
       (at path "invocation-view" 3)
       kinds
     if any (c => not (isEmpty c.psContext)) cs then
@@ -1482,64 +1660,83 @@ export
 decPairAtoms : Reader (String, String)
 decPairAtoms = pairOfSExp expectAtom expectAtom
 
+-- The field decoders the prelude's interface and a module's interface share:
+-- each reads the field at the path its caller gives it.
+export
+decDispatch : Reader (List ((IfaceRef, String), Int))
+decDispatch =
+  listOfSExp (pairOfSExp (pairOfSExp ifaceRefUnder expectAtom) atomInt)
+
+export
+decDataCtors : Reader (List (TabKey, (DataVis, List String, List Variant)))
+decDataCtors =
+  listOfSExp
+    (pairOfSExp
+      tabKeyUnder
+      (tripleOfSExp
+        dataVisUnder
+        (listOfSExp expectAtom)
+        (listOfSExp variantUnder)))
+
+export
+decCtorPop : Reader (SpellingPop PubScheme)
+decCtorPop = spellingPopOfSExp pubSchemeUnder
+
+export
+decRecordPop : Reader (SpellingPop RecordInfo)
+decRecordPop = spellingPopOfSExp recordInfoUnder
+
+export
+decFunSlots : Reader (List (String, List PredicateSlot))
+decFunSlots = listOfSExp (pairOfSExp expectAtom (listOfSExp predicateSlotUnder))
+
+export
+decFunSlotsQual : Reader (List ((String, String), List PredicateSlot))
+decFunSlotsQual =
+  listOfSExp (pairOfSExp decPairAtoms (listOfSExp predicateSlotUnder))
+
+export
+decDeclared : Reader (List (String, CDeclaredPrefix))
+decDeclared = listOfSExp (pairOfSExp expectAtom cDeclaredPrefixUnder)
+
+export
+decDeclaredQual : Reader (List ((String, String), CDeclaredPrefix))
+decDeclaredQual = listOfSExp (pairOfSExp decPairAtoms cDeclaredPrefixUnder)
+
+export
+decMethodSlots : Reader (List (String, List MethodPredicateSlot))
+decMethodSlots =
+  listOfSExp (pairOfSExp expectAtom (listOfSExp methodPredicateSlotUnder))
+
+export
+decMethodSlotsQual : Reader (List ((String, String), List MethodPredicateSlot))
+decMethodSlotsQual =
+  listOfSExp (pairOfSExp decPairAtoms (listOfSExp methodPredicateSlotUnder))
+
 decInterface : Reader PreludeInterface
 decInterface path (SList [SAtom "interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20]) =
   do
     let p = at path "interface"
-    dispatch <- listOfSExp
-      (pairOfSExp (pairOfSExp (nested ifaceRefOfSExp) expectAtom) atomInt)
-      (p 1)
-      n1
-    ctors <- listOfSExp
-      (pairOfSExp
-        (nested tabKeyOfSExp)
-        (tripleOfSExp
-          (nested dataVisOfSExp)
-          (listOfSExp expectAtom)
-          (listOfSExp (nested variantOfSExp))))
-      (p 2)
-      n2
-    ctorPop <- spellingPopOfSExp (nested pubSchemeOfSExp) (p 3) n3
-    recordPop <- spellingPopOfSExp (nested recordInfoOfSExp) (p 4) n4
+    dispatch <- decDispatch (p 1) n1
+    ctors <- decDataCtors (p 2) n2
+    ctorPop <- decCtorPop (p 3) n3
+    recordPop <- decRecordPop (p 4) n4
     classes <- decClasses (p 5) n5
-    funSlots <- listOfSExp
-      (pairOfSExp expectAtom (listOfSExp (nested predicateSlotOfSExp)))
-      (p 6)
-      n6
-    funSlotsQual <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp (nested predicateSlotOfSExp)))
-      (p 7)
-      n7
-    declared <- listOfSExp
-      (pairOfSExp expectAtom (nested cDeclaredPrefixOfSExp))
-      (p 8)
-      n8
-    declaredQual <- listOfSExp
-      (pairOfSExp decPairAtoms (nested cDeclaredPrefixOfSExp))
-      (p 9)
-      n9
-    methodSlots <- listOfSExp
-      (pairOfSExp expectAtom (listOfSExp (nested methodPredicateSlotOfSExp)))
-      (p 10)
-      n10
-    methodSlotsQual <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp (nested methodPredicateSlotOfSExp)))
-      (p 11)
-      n11
+    funSlots <- decFunSlots (p 6) n6
+    funSlotsQual <- decFunSlotsQual (p 7) n7
+    declared <- decDeclared (p 8) n8
+    declaredQual <- decDeclaredQual (p 9) n9
+    methodSlots <- decMethodSlots (p 10) n10
+    methodSlotsQual <- decMethodSlotsQual (p 11) n11
     ctorEx <- intMapOfSExp unitOfSExp (p 12) n12
     anyEx <- atomBool (p 13) n13
     externs <- ordMapOfSExp
-      (pairOfSExp
-        (nested surfaceTyOfSExp)
-        (listOfSExp (pairOfSExp expectAtom atomInt)))
+      (pairOfSExp surfaceTyUnder (listOfSExp (pairOfSExp expectAtom atomInt)))
       (p 14)
       n14
     tyvarNext <- atomInt (p 15) n15
     effvarNext <- atomInt (p 16) n16
-    core <- listOfSExp
-      (pairOfSExp expectAtom (nested pubSchemeOfSExp))
-      (p 17)
-      n17
+    core <- listOfSExp (pairOfSExp expectAtom pubSchemeUnder) (p 17) n17
     standalone <- ordMapOfSExp unitOfSExp (p 18) n18
     invocation <- decInvocationView (p 19) n19
     initOrder <- listOfSExp expectAtom (p 20) n20
@@ -1570,7 +1767,7 @@ decInterface path node = misfit path [("interface", 20)] node
 export
 decJoins : Reader (List (List Atom))
 decJoins path (SList [SAtom "joins", js]) =
-  listOfSExp (listOfSExp (nested atomOfSExp)) (at path "joins" 1) js
+  listOfSExp (listOfSExp atomUnder) (at path "joins" 1) js
 decJoins path node = misfit path [("joins", 1)] node
 
 decSection : Reader InterfaceSection
@@ -1662,7 +1859,9 @@ decodeParsed : KeyGate ->
 decodeParsed gate body (SList (header :: sections)) = do
   (key, count, claimed) <- mapErr Malformed (decHeader "header" header)
   _ <- gated gate key
-  secs <- mapErr Malformed (decList decSection "file" (SList sections))
+  secs <- mapErr
+    Malformed
+    (withoutPaths (p => decList decSection p (SList sections)) "file")
   let found = sha256Hex body
   if length secs /= count then
     mapErr
@@ -1895,8 +2094,16 @@ decodeParsed _ _ top =
 (DFunDef false "refuse" ((PVar "path") (PVar "node") (PVar "what")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (EVar "path")) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "headOf") (EVar "node")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ""))))))))
 (DTypeSig true "misfit" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a"))))))
 (DFunDef false "misfit" ((PVar "path") (PVar "heads") (PVar "node")) (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "h")) (EBinOp "==" (EApp (EVar "fst") (EVar "h")) (EApp (EVar "headOf") (EVar "node"))))) (EVar "heads")) (arm (PCon "Some" (PTuple PWild (PVar "n"))) () (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " field(s)"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown head; expected one of ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "stringJoin") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "heads"))))) (ELit (LString "")))))))
+(DTypeSig false "untrackedPath" (TyCon "String"))
+(DFunDef false "untrackedPath" () (ELit (LString "")))
+(DTypeSig false "isUntracked" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isUntracked" ((PVar "path")) (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "path")) (ELit (LInt 0))))
+(DTypeSig true "withoutPaths" (TyFun (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")))))
+(DFunDef false "withoutPaths" ((PVar "attempt") (PVar "path")) (EMatch (EApp (EVar "attempt") (EVar "untrackedPath")) (arm (PCon "Ok" (PVar "v")) () (EApp (EVar "Ok") (EVar "v"))) (arm (PCon "Err" PWild) () (EApp (EVar "attempt") (EVar "path")))))
+(DTypeSig false "sub" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "sub" ((PVar "path") (PVar "i")) (EIf (EApp (EVar "isUntracked") (EVar "path")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))))
 (DTypeSig true "at" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "at" ((PVar "path") (PVar "head") (PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString ""))))
+(DFunDef false "at" ((PVar "path") (PVar "head") (PVar "i")) (EIf (EApp (EVar "isUntracked") (EVar "path")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))))
 (DTypeSig false "stateless" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a")))))))
 (DFunDef false "stateless" ((PVar "f") (PVar "z") (PVar "path") (PVar "node")) (EApp (EApp (EVar "map") (ELam ((PVar "v")) (ETuple (EVar "z") (EVar "v")))) (EApp (EApp (EVar "f") (EVar "path")) (EVar "node"))))
 (DTypeSig false "decEach" (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyApp (TyCon "List") (TyVar "a"))))))))
@@ -1904,12 +2111,12 @@ decodeParsed _ _ top =
 (DFunDef false "decEach" (PWild PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a list"))))
 (DTypeSig false "decItems" (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyApp (TyCon "Dec") (TyApp (TyCon "List") (TyVar "a")))))))))
 (DFunDef false "decItems" (PWild (PVar "z") PWild PWild (PList)) (EApp (EVar "Ok") (ETuple (EVar "z") (EListLit))))
-(DFunDef false "decItems" ((PVar "f") (PVar "z") (PVar "path") (PVar "i") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "y")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decItems") (EVar "f")) (EVar "z1")) (EVar "path")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z2") (PVar "ys")) () (EApp (EVar "Ok") (ETuple (EVar "z2") (EBinOp "::" (EVar "y") (EVar "ys")))))))))))))
+(DFunDef false "decItems" ((PVar "f") (PVar "z") (PVar "path") (PVar "i") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "sub") (EVar "path")) (EVar "i"))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "y")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decItems") (EVar "f")) (EVar "z1")) (EVar "path")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z2") (PVar "ys")) () (EApp (EVar "Ok") (ETuple (EVar "z2") (EBinOp "::" (EVar "y") (EVar "ys")))))))))))))
 (DTypeSig false "decList" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))) (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "decList" ((PVar "f") (PVar "path") (PCon "SList" (PVar "items"))) (ELetGroup ((lgb "go" (clause (PWild (PVar "found") (PList)) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "found")))) (clause ((PVar "i") (PVar "found") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))) (EVar "x")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "value")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "value") (EVar "found"))) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EListLit)) (EVar "items"))))
+(DFunDef false "decList" ((PVar "f") (PVar "path") (PCon "SList" (PVar "items"))) (ELetGroup ((lgb "go" (clause (PWild (PVar "found") (PList)) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "found")))) (clause ((PVar "i") (PVar "found") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EApp (EApp (EVar "sub") (EVar "path")) (EVar "i"))) (EVar "x")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "value")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "value") (EVar "found"))) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EListLit)) (EVar "items"))))
 (DFunDef false "decList" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a list"))))
 (DTypeSig false "decNamed" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyTuple (TyCon "String") (TyVar "a")))))))))
-(DFunDef false "decNamed" (PWild (PVar "f") (PVar "z") (PVar "path") (PCon "SList" (PList (PVar "n") (PVar "x")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/0")))) (EVar "n"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/1")))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "v")) () (EApp (EVar "Ok") (ETuple (EVar "z1") (ETuple (EVar "name") (EVar "v")))))))))))
+(DFunDef false "decNamed" (PWild (PVar "f") (PVar "z") (PVar "path") (PCon "SList" (PList (PVar "n") (PVar "x")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EVar "sub") (EVar "path")) (ELit (LInt 0)))) (EVar "n"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "sub") (EVar "path")) (ELit (LInt 1)))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "v")) () (EApp (EVar "Ok") (ETuple (EVar "z1") (ETuple (EVar "name") (EVar "v")))))))))))
 (DFunDef false "decNamed" ((PVar "what") PWild PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (EVar "what")))
 (DTypeSig false "same" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyFun (TyCon "SExp") (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))))
 (DFunDef false "same" ((PVar "path") (PVar "node") (PVar "first") (PVar "v")) (EIf (EBinOp "==" (EVar "node") (EVar "first")) (EApp (EVar "Ok") (EVar "v")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "this id was written differently before")))))
@@ -1992,38 +2199,83 @@ decodeParsed _ _ top =
 (DFunDef false "decPub" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "pub"))) (PVar "s") (PVar "ctx")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decScheme") (EVar "z")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "pub"))) (ELit (LInt 1)))) (EVar "s"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "scheme")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "decEach") (EVar "decObl")) (EVar "z1")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "pub"))) (ELit (LInt 2)))) (EVar "ctx"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z2") (PVar "obls")) () (EApp (EVar "Ok") (ETuple (EVar "z2") (ERecordCreate "PubScheme" ((fa "psScheme" (EVar "scheme")) (fa "psContext" (EVar "obls")))))))))))))))
 (DFunDef false "decPub" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "pub")) (ELit (LInt 2))))) (EVar "node")))
 (DTypeSig false "rooted" (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a"))))))
-(DFunDef false "rooted" ((PVar "dec") (PVar "root") (PVar "node")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EApp (EVar "dec") (EVar "emptyZonk")) (EVar "root")) (EVar "node"))))
+(DFunDef false "rooted" ((PVar "dec") (PVar "path") (PVar "node")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EApp (EVar "dec") (EVar "emptyZonk")) (EVar "path")) (EVar "node"))))
+(DTypeSig false "rootUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "rootUnder" ((PVar "path") (PVar "root")) (EIf (EApp (EVar "isUntracked") (EVar "path")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "")))))
+(DData Private "FixedRoot" ("a") ((variant "FixedRoot" (ConPos (TyCon "String") (TyApp (TyCon "Reader") (TyVar "a"))))) ())
+(DTypeSig false "readFixed" (TyFun (TyApp (TyCon "FixedRoot") (TyVar "a")) (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))
+(DFunDef false "readFixed" ((PCon "FixedRoot" (PVar "root") (PVar "dec")) (PVar "node")) (EApp (EApp (EVar "dec") (EVar "root")) (EVar "node")))
+(DTypeSig false "readFixedUnder" (TyFun (TyApp (TyCon "FixedRoot") (TyVar "a")) (TyApp (TyCon "Reader") (TyVar "a"))))
+(DFunDef false "readFixedUnder" ((PCon "FixedRoot" (PVar "root") (PVar "dec")) (PVar "path") (PVar "node")) (EApp (EApp (EVar "dec") (EApp (EApp (EVar "rootUnder") (EVar "path")) (EVar "root"))) (EVar "node")))
+(DTypeSig false "atomRoot" (TyApp (TyCon "FixedRoot") (TyCon "Atom")))
+(DFunDef false "atomRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "atom"))) (EApp (EVar "rooted") (EVar "decAtom"))))
 (DTypeSig true "atomOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Atom"))))
-(DFunDef false "atomOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAtom")) (ELit (LString "atom"))))
+(DFunDef false "atomOfSExp" () (EApp (EVar "readFixed") (EVar "atomRoot")))
+(DTypeSig false "atomUnder" (TyApp (TyCon "Reader") (TyCon "Atom")))
+(DFunDef false "atomUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "atomRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "effLabelRoot" (TyApp (TyCon "FixedRoot") (TyCon "EffLabel")))
+(DFunDef false "effLabelRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "label"))) (EVar "decLabel")))
 (DTypeSig true "effLabelOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "EffLabel"))))
-(DFunDef false "effLabelOfSExp" () (EApp (EVar "decLabel") (ELit (LString "label"))))
+(DFunDef false "effLabelOfSExp" () (EApp (EVar "readFixed") (EVar "effLabelRoot")))
+(DTypeSig false "effLabelUnder" (TyApp (TyCon "Reader") (TyCon "EffLabel")))
+(DFunDef false "effLabelUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "effLabelRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "monoRoot" (TyApp (TyCon "FixedRoot") (TyCon "Mono")))
+(DFunDef false "monoRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "mono"))) (EApp (EVar "rooted") (EVar "decMono"))))
 (DTypeSig true "monoOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Mono"))))
-(DFunDef false "monoOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decMono")) (ELit (LString "mono"))))
+(DFunDef false "monoOfSExp" () (EApp (EVar "readFixed") (EVar "monoRoot")))
+(DTypeSig true "monoUnder" (TyApp (TyCon "Reader") (TyCon "Mono")))
+(DFunDef false "monoUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "monoRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "effRowRoot" (TyApp (TyCon "FixedRoot") (TyCon "EffRow")))
+(DFunDef false "effRowRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "row"))) (EApp (EVar "rooted") (EVar "decRow"))))
 (DTypeSig true "effRowOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "EffRow"))))
-(DFunDef false "effRowOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decRow")) (ELit (LString "row"))))
+(DFunDef false "effRowOfSExp" () (EApp (EVar "readFixed") (EVar "effRowRoot")))
+(DTypeSig true "effRowUnder" (TyApp (TyCon "Reader") (TyCon "EffRow")))
+(DFunDef false "effRowUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "effRowRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "authorityRoot" (TyApp (TyCon "FixedRoot") (TyCon "Authority")))
+(DFunDef false "authorityRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "authority"))) (EApp (EVar "rooted") (EVar "decAuth"))))
 (DTypeSig true "authorityOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Authority"))))
-(DFunDef false "authorityOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAuth")) (ELit (LString "authority"))))
+(DFunDef false "authorityOfSExp" () (EApp (EVar "readFixed") (EVar "authorityRoot")))
+(DTypeSig true "authorityUnder" (TyApp (TyCon "Reader") (TyCon "Authority")))
+(DFunDef false "authorityUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "authorityRoot")) (EVar "path")) (EVar "node")))
 (DTypeSig true "authResidualOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "AuthResidual"))))
 (DFunDef false "authResidualOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decResidual")) (ELit (LString "residual"))))
+(DTypeSig false "vecOblRoot" (TyApp (TyCon "FixedRoot") (TyCon "VecObl")))
+(DFunDef false "vecOblRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "obl"))) (EApp (EVar "rooted") (EVar "decObl"))))
 (DTypeSig true "vecOblOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "VecObl"))))
-(DFunDef false "vecOblOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decObl")) (ELit (LString "obl"))))
+(DFunDef false "vecOblOfSExp" () (EApp (EVar "readFixed") (EVar "vecOblRoot")))
+(DTypeSig true "vecOblUnder" (TyApp (TyCon "Reader") (TyCon "VecObl")))
+(DFunDef false "vecOblUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "vecOblRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "pubSchemeRoot" (TyApp (TyCon "FixedRoot") (TyCon "PubScheme")))
+(DFunDef false "pubSchemeRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "pub"))) (EApp (EVar "rooted") (EVar "decPub"))))
 (DTypeSig true "pubSchemeOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "PubScheme"))))
-(DFunDef false "pubSchemeOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decPub")) (ELit (LString "pub"))))
+(DFunDef false "pubSchemeOfSExp" () (EApp (EVar "readFixed") (EVar "pubSchemeRoot")))
+(DTypeSig true "pubSchemeUnder" (TyApp (TyCon "Reader") (TyCon "PubScheme")))
+(DFunDef false "pubSchemeUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "pubSchemeRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "ifaceRefRoot" (TyApp (TyCon "FixedRoot") (TyCon "IfaceRef")))
+(DFunDef false "ifaceRefRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "iface"))) (EVar "decIface")))
 (DTypeSig true "ifaceRefOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "IfaceRef"))))
-(DFunDef false "ifaceRefOfSExp" () (EApp (EVar "decIface") (ELit (LString "iface"))))
+(DFunDef false "ifaceRefOfSExp" () (EApp (EVar "readFixed") (EVar "ifaceRefRoot")))
+(DTypeSig true "ifaceRefUnder" (TyApp (TyCon "Reader") (TyCon "IfaceRef")))
+(DFunDef false "ifaceRefUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "ifaceRefRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "decBinding" (TyApp (TyCon "Reader") (TyTuple (TyCon "String") (TyCon "PubScheme"))))
+(DFunDef false "decBinding" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "binding"))) (PVar "n") (PVar "p")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "binding"))) (ELit (LInt 1)))) (EVar "n"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decPub") (EVar "emptyZonk")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "binding"))) (ELit (LInt 2)))) (EVar "p"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "pub")) () (EApp (EVar "Ok") (ETuple (EVar "name") (EVar "pub"))))))))))
+(DFunDef false "decBinding" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "binding")) (ELit (LInt 2))))) (EVar "node")))
+(DTypeSig false "bindingRoot" (TyApp (TyCon "FixedRoot") (TyTuple (TyCon "String") (TyCon "PubScheme"))))
+(DFunDef false "bindingRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "binding"))) (EVar "decBinding")))
 (DTypeSig true "bindingOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "String") (TyCon "PubScheme")))))
-(DFunDef false "bindingOfSExp" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "binding"))) (PVar "n") (PVar "p")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (ELit (LString "binding"))) (ELit (LString "binding"))) (ELit (LInt 1)))) (EVar "n"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decPub") (EVar "emptyZonk")) (EApp (EApp (EApp (EVar "at") (ELit (LString "binding"))) (ELit (LString "binding"))) (ELit (LInt 2)))) (EVar "p"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "pub")) () (EApp (EVar "Ok") (ETuple (EVar "name") (EVar "pub"))))))))))
-(DFunDef false "bindingOfSExp" ((PVar "node")) (EApp (EApp (EApp (EVar "misfit") (ELit (LString "binding"))) (EListLit (ETuple (ELit (LString "binding")) (ELit (LInt 2))))) (EVar "node")))
+(DFunDef false "bindingOfSExp" () (EApp (EVar "readFixed") (EVar "bindingRoot")))
+(DTypeSig true "bindingUnder" (TyApp (TyCon "Reader") (TyTuple (TyCon "String") (TyCon "PubScheme"))))
+(DFunDef false "bindingUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "bindingRoot")) (EVar "path")) (EVar "node")))
 (DTypeAlias true "Reader" ("a") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))
 (DTypeSig true "nested" (TyFun (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a"))) (TyApp (TyCon "Reader") (TyVar "a"))))
 (DFunDef false "nested" ((PVar "dec") (PVar "path") (PVar "node")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (ERecordUpdate (EVar "e") ((fa "sePath" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "sePath"))) (ELit (LString "")))))))) (EApp (EVar "dec") (EVar "node"))))
 (DTypeSig true "listOfSExp" (TyFun (TyApp (TyCon "Reader") (TyVar "a")) (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "listOfSExp" ((PVar "item") (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "decList") (EVar "item")) (EVar "path")) (EVar "node")))
 (DTypeSig true "pairOfSExp" (TyFun (TyApp (TyCon "Reader") (TyVar "a")) (TyFun (TyApp (TyCon "Reader") (TyVar "b")) (TyApp (TyCon "Reader") (TyTuple (TyVar "a") (TyVar "b"))))))
-(DFunDef false "pairOfSExp" ((PVar "first") (PVar "second") (PVar "path") (PCon "SList" (PList (PVar "a") (PVar "b")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "first") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/0")))) (EVar "a"))) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "second") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/1")))) (EVar "b"))) (ELam ((PVar "y")) (EApp (EVar "Ok") (ETuple (EVar "x") (EVar "y"))))))))
+(DFunDef false "pairOfSExp" ((PVar "first") (PVar "second") (PVar "path") (PCon "SList" (PList (PVar "a") (PVar "b")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "first") (EApp (EApp (EVar "sub") (EVar "path")) (ELit (LInt 0)))) (EVar "a"))) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "second") (EApp (EApp (EVar "sub") (EVar "path")) (ELit (LInt 1)))) (EVar "b"))) (ELam ((PVar "y")) (EApp (EVar "Ok") (ETuple (EVar "x") (EVar "y"))))))))
 (DFunDef false "pairOfSExp" (PWild PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a pair"))))
 (DTypeSig true "tripleOfSExp" (TyFun (TyApp (TyCon "Reader") (TyVar "a")) (TyFun (TyApp (TyCon "Reader") (TyVar "b")) (TyFun (TyApp (TyCon "Reader") (TyVar "c")) (TyApp (TyCon "Reader") (TyTuple (TyVar "a") (TyVar "b") (TyVar "c")))))))
-(DFunDef false "tripleOfSExp" ((PVar "first") (PVar "second") (PVar "third") (PVar "path") (PCon "SList" (PList (PVar "a") (PVar "b") (PVar "c")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "first") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/0")))) (EVar "a"))) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "second") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/1")))) (EVar "b"))) (ELam ((PVar "y")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "third") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/2")))) (EVar "c"))) (ELam ((PVar "w")) (EApp (EVar "Ok") (ETuple (EVar "x") (EVar "y") (EVar "w"))))))))))
+(DFunDef false "tripleOfSExp" ((PVar "first") (PVar "second") (PVar "third") (PVar "path") (PCon "SList" (PList (PVar "a") (PVar "b") (PVar "c")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "first") (EApp (EApp (EVar "sub") (EVar "path")) (ELit (LInt 0)))) (EVar "a"))) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "second") (EApp (EApp (EVar "sub") (EVar "path")) (ELit (LInt 1)))) (EVar "b"))) (ELam ((PVar "y")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "third") (EApp (EApp (EVar "sub") (EVar "path")) (ELit (LInt 2)))) (EVar "c"))) (ELam ((PVar "w")) (EApp (EVar "Ok") (ETuple (EVar "x") (EVar "y") (EVar "w"))))))))))
 (DFunDef false "tripleOfSExp" (PWild PWild PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a triple"))))
 (DTypeSig true "optionOfSExp" (TyFun (TyApp (TyCon "Reader") (TyVar "a")) (TyApp (TyCon "Reader") (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "optionOfSExp" (PWild PWild (PCon "SAtom" (PLit (LString "none")))) (EApp (EVar "Ok") (EVar "None")))
@@ -2131,22 +2383,54 @@ decodeParsed _ _ top =
 (DTypeSig true "spellingPopOfSExp" (TyFun (TyApp (TyCon "Reader") (TyVar "a")) (TyApp (TyCon "Reader") (TyApp (TyCon "SpellingPop") (TyVar "a")))))
 (DFunDef false "spellingPopOfSExp" ((PVar "payload") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "pop"))) (PVar "rows") (PVar "floor") (PVar "collided")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ordMapOfSExp") (EApp (EVar "decList") (EApp (EVar "decPopRow") (EVar "payload")))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "pop"))) (ELit (LInt 1)))) (EVar "rows"))) (ELam ((PVar "rows1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ordMapOfSExp") (EVar "payload")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "pop"))) (ELit (LInt 2)))) (EVar "floor"))) (ELam ((PVar "floor1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "pop"))) (ELit (LInt 3)))) (EVar "collided"))) (ELam ((PVar "collided1")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "spFromProjections") (EVar "rows1")) (EVar "floor1")) (EVar "collided1"))))))))))
 (DFunDef false "spellingPopOfSExp" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "pop")) (ELit (LInt 3))))) (EVar "node")))
-(DTypeSig false "surfaceTyOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Ty"))))
-(DFunDef false "surfaceTyOfSExp" () (EApp (EVar "decSurface") (ELit (LString "ty"))))
+(DTypeSig false "surfaceTyRoot" (TyApp (TyCon "FixedRoot") (TyCon "Ty")))
+(DFunDef false "surfaceTyRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "ty"))) (EVar "decSurface")))
+(DTypeSig true "surfaceTyOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Ty"))))
+(DFunDef false "surfaceTyOfSExp" () (EApp (EVar "readFixed") (EVar "surfaceTyRoot")))
+(DTypeSig false "surfaceTyUnder" (TyApp (TyCon "Reader") (TyCon "Ty")))
+(DFunDef false "surfaceTyUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "surfaceTyRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "variantRoot" (TyApp (TyCon "FixedRoot") (TyCon "Variant")))
+(DFunDef false "variantRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "variant"))) (EVar "decVariant")))
 (DTypeSig true "variantOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Variant"))))
-(DFunDef false "variantOfSExp" () (EApp (EVar "decVariant") (ELit (LString "variant"))))
+(DFunDef false "variantOfSExp" () (EApp (EVar "readFixed") (EVar "variantRoot")))
+(DTypeSig true "variantUnder" (TyApp (TyCon "Reader") (TyCon "Variant")))
+(DFunDef false "variantUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "variantRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "tabKeyRoot" (TyApp (TyCon "FixedRoot") (TyCon "TabKey")))
+(DFunDef false "tabKeyRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "tabkey"))) (EVar "decTabKey")))
 (DTypeSig true "tabKeyOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "TabKey"))))
-(DFunDef false "tabKeyOfSExp" () (EApp (EVar "decTabKey") (ELit (LString "tabkey"))))
+(DFunDef false "tabKeyOfSExp" () (EApp (EVar "readFixed") (EVar "tabKeyRoot")))
+(DTypeSig true "tabKeyUnder" (TyApp (TyCon "Reader") (TyCon "TabKey")))
+(DFunDef false "tabKeyUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "tabKeyRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "dataVisRoot" (TyApp (TyCon "FixedRoot") (TyCon "DataVis")))
+(DFunDef false "dataVisRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "vis"))) (EVar "decDataVis")))
 (DTypeSig true "dataVisOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "DataVis"))))
-(DFunDef false "dataVisOfSExp" () (EApp (EVar "decDataVis") (ELit (LString "vis"))))
+(DFunDef false "dataVisOfSExp" () (EApp (EVar "readFixed") (EVar "dataVisRoot")))
+(DTypeSig true "dataVisUnder" (TyApp (TyCon "Reader") (TyCon "DataVis")))
+(DFunDef false "dataVisUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "dataVisRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "recordInfoRoot" (TyApp (TyCon "FixedRoot") (TyCon "RecordInfo")))
+(DFunDef false "recordInfoRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "record"))) (EApp (EVar "rooted") (EVar "decRecord"))))
 (DTypeSig true "recordInfoOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "RecordInfo"))))
-(DFunDef false "recordInfoOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decRecord")) (ELit (LString "record"))))
+(DFunDef false "recordInfoOfSExp" () (EApp (EVar "readFixed") (EVar "recordInfoRoot")))
+(DTypeSig true "recordInfoUnder" (TyApp (TyCon "Reader") (TyCon "RecordInfo")))
+(DFunDef false "recordInfoUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "recordInfoRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "predicateSlotRoot" (TyApp (TyCon "FixedRoot") (TyCon "PredicateSlot")))
+(DFunDef false "predicateSlotRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "slot"))) (EApp (EVar "rooted") (EVar "decSlot"))))
 (DTypeSig true "predicateSlotOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "PredicateSlot"))))
-(DFunDef false "predicateSlotOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decSlot")) (ELit (LString "slot"))))
+(DFunDef false "predicateSlotOfSExp" () (EApp (EVar "readFixed") (EVar "predicateSlotRoot")))
+(DTypeSig true "predicateSlotUnder" (TyApp (TyCon "Reader") (TyCon "PredicateSlot")))
+(DFunDef false "predicateSlotUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "predicateSlotRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "methodPredicateSlotRoot" (TyApp (TyCon "FixedRoot") (TyCon "MethodPredicateSlot")))
+(DFunDef false "methodPredicateSlotRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "mslot"))) (EApp (EVar "rooted") (EVar "decMethodSlot"))))
 (DTypeSig true "methodPredicateSlotOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "MethodPredicateSlot"))))
-(DFunDef false "methodPredicateSlotOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decMethodSlot")) (ELit (LString "mslot"))))
+(DFunDef false "methodPredicateSlotOfSExp" () (EApp (EVar "readFixed") (EVar "methodPredicateSlotRoot")))
+(DTypeSig true "methodPredicateSlotUnder" (TyApp (TyCon "Reader") (TyCon "MethodPredicateSlot")))
+(DFunDef false "methodPredicateSlotUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "methodPredicateSlotRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "cDeclaredPrefixRoot" (TyApp (TyCon "FixedRoot") (TyCon "CDeclaredPrefix")))
+(DFunDef false "cDeclaredPrefixRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "prefix"))) (EVar "decPrefix")))
 (DTypeSig true "cDeclaredPrefixOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "CDeclaredPrefix"))))
-(DFunDef false "cDeclaredPrefixOfSExp" () (EApp (EVar "decPrefix") (ELit (LString "prefix"))))
+(DFunDef false "cDeclaredPrefixOfSExp" () (EApp (EVar "readFixed") (EVar "cDeclaredPrefixRoot")))
+(DTypeSig true "cDeclaredPrefixUnder" (TyApp (TyCon "Reader") (TyCon "CDeclaredPrefix")))
+(DFunDef false "cDeclaredPrefixUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "cDeclaredPrefixRoot")) (EVar "path")) (EVar "node")))
 (DData Public "InterfaceSection" () ((variant "InterfaceSection" (ConNamed (field "isJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "isInterface" (TyCon "PreludeInterface"))))) ())
 (DData Public "PreludeInterfaceFile" () ((variant "PreludeInterfaceFile" (ConNamed (field "ifKey" (TyCon "InterfaceKey")) (field "ifSections" (TyApp (TyCon "List") (TyCon "InterfaceSection")))))) ())
 (DTypeSig true "interfaceFormatVersion" (TyCon "Int"))
@@ -2194,11 +2478,11 @@ decodeParsed _ _ top =
 (DTypeSig false "decKind" (TyApp (TyCon "Reader") (TyCon "Kind")))
 (DFunDef false "decKind" (PWild (PCon "SAtom" (PLit (LString "type")))) (EApp (EVar "Ok") (EVar "KType")))
 (DFunDef false "decKind" (PWild (PCon "SAtom" (PLit (LString "row")))) (EApp (EVar "Ok") (EVar "KRow")))
-(DFunDef false "decKind" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "auth-kind"))) (PVar "label") (PVar "pattern")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "nested") (EVar "effLabelOfSExp")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "auth-kind"))) (ELit (LInt 1)))) (EVar "label"))) (ELam ((PVar "l")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "auth-kind"))) (ELit (LInt 2)))) (EVar "pattern"))) (ELam ((PVar "p")) (EApp (EVar "Ok") (EApp (EApp (EVar "KAuth") (EVar "l")) (EVar "p"))))))))
+(DFunDef false "decKind" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "auth-kind"))) (PVar "label") (PVar "pattern")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "effLabelUnder") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "auth-kind"))) (ELit (LInt 1)))) (EVar "label"))) (ELam ((PVar "l")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "auth-kind"))) (ELit (LInt 2)))) (EVar "pattern"))) (ELam ((PVar "p")) (EApp (EVar "Ok") (EApp (EApp (EVar "KAuth") (EVar "l")) (EVar "p"))))))))
 (DFunDef false "decKind" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "arrow"))) (PVar "domain") (PVar "result")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decKind") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "arrow"))) (ELit (LInt 1)))) (EVar "domain"))) (ELam ((PVar "d")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decKind") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "arrow"))) (ELit (LInt 2)))) (EVar "result"))) (ELam ((PVar "r")) (EApp (EVar "Ok") (EApp (EApp (EVar "KArrow") (EVar "d")) (EVar "r"))))))))
 (DFunDef false "decKind" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "type")) (ELit (LInt 0))) (ETuple (ELit (LString "row")) (ELit (LInt 0))) (ETuple (ELit (LString "auth-kind")) (ELit (LInt 2))) (ETuple (ELit (LString "arrow")) (ELit (LInt 2))))) (EVar "node")))
 (DTypeSig false "decInvocationView" (TyApp (TyCon "Reader") (TyCon "PublishedInvocationView")))
-(DFunDef false "decInvocationView" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "invocation-view"))) (PVar "ctors") (PVar "pols") (PVar "kinds")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "pubSchemeOfSExp"))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "invocation-view"))) (ELit (LInt 1)))) (EVar "ctors"))) (ELam ((PVar "cs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EVar "nested") (EVar "tabKeyOfSExp"))) (EApp (EVar "listOfSExp") (EVar "decPolarity")))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "invocation-view"))) (ELit (LInt 2)))) (EVar "pols"))) (ELam ((PVar "ps")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EVar "nested") (EVar "tabKeyOfSExp"))) (EApp (EVar "listOfSExp") (EVar "decKind")))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "invocation-view"))) (ELit (LInt 3)))) (EVar "kinds"))) (ELam ((PVar "ks")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EVar "c") "psContext"))))) (EVar "cs")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "ctors")) (ELit (LString "invocation constructors must have empty contexts"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "PublishedInvocationView") (EVar "cs")) (EVar "ps")) (EVar "ks")))))))))))
+(DFunDef false "decInvocationView" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "invocation-view"))) (PVar "ctors") (PVar "pols") (PVar "kinds")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "pubSchemeUnder")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "invocation-view"))) (ELit (LInt 1)))) (EVar "ctors"))) (ELam ((PVar "cs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "tabKeyUnder")) (EApp (EVar "listOfSExp") (EVar "decPolarity")))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "invocation-view"))) (ELit (LInt 2)))) (EVar "pols"))) (ELam ((PVar "ps")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "tabKeyUnder")) (EApp (EVar "listOfSExp") (EVar "decKind")))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "invocation-view"))) (ELit (LInt 3)))) (EVar "kinds"))) (ELam ((PVar "ks")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EVar "c") "psContext"))))) (EVar "cs")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "ctors")) (ELit (LString "invocation constructors must have empty contexts"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "PublishedInvocationView") (EVar "cs")) (EVar "ps")) (EVar "ks")))))))))))
 (DFunDef false "decInvocationView" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "invocation-view")) (ELit (LInt 3))))) (EVar "node")))
 (DTypeSig true "invocationViewOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "PublishedInvocationView"))))
 (DFunDef false "invocationViewOfSExp" () (EApp (EVar "decInvocationView") (ELit (LString "invocation-view"))))
@@ -2214,11 +2498,31 @@ decodeParsed _ _ top =
 (DFunDef false "encodeInterface" ((PVar "f")) (EMatch (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EApp (EVar "interfaceFaults") (EFieldAccess (EVar "s") "isInterface")))) (EFieldAccess (EVar "f") "ifSections")) (arm (PList) () (EBlock (DoLet false false (PVar "body") (EApp (EApp (EVar "stringJoin") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "sectionLine")) (EFieldAccess (EVar "f") "ifSections")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "framedFile") (EVar "headerTag")) (EVar "interfaceFormatVersion")) (EBinOp "++" (EApp (EVar "keyFields") (EFieldAccess (EVar "f") "ifKey")) (EListLit (EApp (EVar "sectionsField") (EApp (EVar "length") (EFieldAccess (EVar "f") "ifSections")))))) (EVar "body"))))) (arm (PVar "faults") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "interface row is not frozen: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "faults")))) (ELit (LString "")))))))
 (DTypeSig true "decPairAtoms" (TyApp (TyCon "Reader") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "decPairAtoms" () (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "expectAtom")))
+(DTypeSig true "decDispatch" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int")))))
+(DFunDef false "decDispatch" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "ifaceRefUnder")) (EVar "expectAtom"))) (EVar "atomInt"))))
+(DTypeSig true "decDataCtors" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyCon "DataVis") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Variant")))))))
+(DFunDef false "decDataCtors" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "tabKeyUnder")) (EApp (EApp (EApp (EVar "tripleOfSExp") (EVar "dataVisUnder")) (EApp (EVar "listOfSExp") (EVar "expectAtom"))) (EApp (EVar "listOfSExp") (EVar "variantUnder"))))))
+(DTypeSig true "decCtorPop" (TyApp (TyCon "Reader") (TyApp (TyCon "SpellingPop") (TyCon "PubScheme"))))
+(DFunDef false "decCtorPop" () (EApp (EVar "spellingPopOfSExp") (EVar "pubSchemeUnder")))
+(DTypeSig true "decRecordPop" (TyApp (TyCon "Reader") (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo"))))
+(DFunDef false "decRecordPop" () (EApp (EVar "spellingPopOfSExp") (EVar "recordInfoUnder")))
+(DTypeSig true "decFunSlots" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
+(DFunDef false "decFunSlots" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EApp (EVar "listOfSExp") (EVar "predicateSlotUnder")))))
+(DTypeSig true "decFunSlotsQual" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
+(DFunDef false "decFunSlotsQual" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decPairAtoms")) (EApp (EVar "listOfSExp") (EVar "predicateSlotUnder")))))
+(DTypeSig true "decDeclared" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix")))))
+(DFunDef false "decDeclared" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "cDeclaredPrefixUnder"))))
+(DTypeSig true "decDeclaredQual" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "CDeclaredPrefix")))))
+(DFunDef false "decDeclaredQual" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decPairAtoms")) (EVar "cDeclaredPrefixUnder"))))
+(DTypeSig true "decMethodSlots" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))))
+(DFunDef false "decMethodSlots" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EApp (EVar "listOfSExp") (EVar "methodPredicateSlotUnder")))))
+(DTypeSig true "decMethodSlotsQual" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))))
+(DFunDef false "decMethodSlotsQual" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decPairAtoms")) (EApp (EVar "listOfSExp") (EVar "methodPredicateSlotUnder")))))
 (DTypeSig false "decInterface" (TyApp (TyCon "Reader") (TyCon "PreludeInterface")))
-(DFunDef false "decInterface" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "interface"))) (PVar "n1") (PVar "n2") (PVar "n3") (PVar "n4") (PVar "n5") (PVar "n6") (PVar "n7") (PVar "n8") (PVar "n9") (PVar "n10") (PVar "n11") (PVar "n12") (PVar "n13") (PVar "n14") (PVar "n15") (PVar "n16") (PVar "n17") (PVar "n18") (PVar "n19") (PVar "n20")))) (ELet false (PVar "p") (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "interface"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EVar "nested") (EVar "ifaceRefOfSExp"))) (EVar "expectAtom"))) (EVar "atomInt"))) (EApp (EVar "p") (ELit (LInt 1)))) (EVar "n1"))) (ELam ((PVar "dispatch")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EVar "nested") (EVar "tabKeyOfSExp"))) (EApp (EApp (EApp (EVar "tripleOfSExp") (EApp (EVar "nested") (EVar "dataVisOfSExp"))) (EApp (EVar "listOfSExp") (EVar "expectAtom"))) (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "variantOfSExp")))))) (EApp (EVar "p") (ELit (LInt 2)))) (EVar "n2"))) (ELam ((PVar "ctors")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "spellingPopOfSExp") (EApp (EVar "nested") (EVar "pubSchemeOfSExp"))) (EApp (EVar "p") (ELit (LInt 3)))) (EVar "n3"))) (ELam ((PVar "ctorPop")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "spellingPopOfSExp") (EApp (EVar "nested") (EVar "recordInfoOfSExp"))) (EApp (EVar "p") (ELit (LInt 4)))) (EVar "n4"))) (ELam ((PVar "recordPop")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decClasses") (EApp (EVar "p") (ELit (LInt 5)))) (EVar "n5"))) (ELam ((PVar "classes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "predicateSlotOfSExp"))))) (EApp (EVar "p") (ELit (LInt 6)))) (EVar "n6"))) (ELam ((PVar "funSlots")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decPairAtoms")) (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "predicateSlotOfSExp"))))) (EApp (EVar "p") (ELit (LInt 7)))) (EVar "n7"))) (ELam ((PVar "funSlotsQual")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EApp (EVar "nested") (EVar "cDeclaredPrefixOfSExp")))) (EApp (EVar "p") (ELit (LInt 8)))) (EVar "n8"))) (ELam ((PVar "declared")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decPairAtoms")) (EApp (EVar "nested") (EVar "cDeclaredPrefixOfSExp")))) (EApp (EVar "p") (ELit (LInt 9)))) (EVar "n9"))) (ELam ((PVar "declaredQual")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "methodPredicateSlotOfSExp"))))) (EApp (EVar "p") (ELit (LInt 10)))) (EVar "n10"))) (ELam ((PVar "methodSlots")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decPairAtoms")) (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "methodPredicateSlotOfSExp"))))) (EApp (EVar "p") (ELit (LInt 11)))) (EVar "n11"))) (ELam ((PVar "methodSlotsQual")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "intMapOfSExp") (EVar "unitOfSExp")) (EApp (EVar "p") (ELit (LInt 12)))) (EVar "n12"))) (ELam ((PVar "ctorEx")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EVar "p") (ELit (LInt 13)))) (EVar "n13"))) (ELam ((PVar "anyEx")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ordMapOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EVar "nested") (EVar "surfaceTyOfSExp"))) (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "atomInt"))))) (EApp (EVar "p") (ELit (LInt 14)))) (EVar "n14"))) (ELam ((PVar "externs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EVar "p") (ELit (LInt 15)))) (EVar "n15"))) (ELam ((PVar "tyvarNext")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EVar "p") (ELit (LInt 16)))) (EVar "n16"))) (ELam ((PVar "effvarNext")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EApp (EVar "nested") (EVar "pubSchemeOfSExp")))) (EApp (EVar "p") (ELit (LInt 17)))) (EVar "n17"))) (ELam ((PVar "core")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ordMapOfSExp") (EVar "unitOfSExp")) (EApp (EVar "p") (ELit (LInt 18)))) (EVar "n18"))) (ELam ((PVar "standalone")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decInvocationView") (EApp (EVar "p") (ELit (LInt 19)))) (EVar "n19"))) (ELam ((PVar "invocation")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "expectAtom")) (EApp (EVar "p") (ELit (LInt 20)))) (EVar "n20"))) (ELam ((PVar "initOrder")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PreludeInterface") (EVar "dispatch")) (EVar "ctors")) (EVar "ctorPop")) (EVar "recordPop")) (EVar "classes")) (EVar "funSlots")) (EVar "funSlotsQual")) (EVar "declared")) (EVar "declaredQual")) (EVar "methodSlots")) (EVar "methodSlotsQual")) (EVar "ctorEx")) (EVar "anyEx")) (EVar "externs")) (EVar "tyvarNext")) (EVar "effvarNext")) (EVar "core")) (EVar "standalone")) (EVar "invocation")) (EVar "initOrder")))))))))))))))))))))))))))))))))))))))))))))
+(DFunDef false "decInterface" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "interface"))) (PVar "n1") (PVar "n2") (PVar "n3") (PVar "n4") (PVar "n5") (PVar "n6") (PVar "n7") (PVar "n8") (PVar "n9") (PVar "n10") (PVar "n11") (PVar "n12") (PVar "n13") (PVar "n14") (PVar "n15") (PVar "n16") (PVar "n17") (PVar "n18") (PVar "n19") (PVar "n20")))) (ELet false (PVar "p") (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "interface"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decDispatch") (EApp (EVar "p") (ELit (LInt 1)))) (EVar "n1"))) (ELam ((PVar "dispatch")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decDataCtors") (EApp (EVar "p") (ELit (LInt 2)))) (EVar "n2"))) (ELam ((PVar "ctors")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decCtorPop") (EApp (EVar "p") (ELit (LInt 3)))) (EVar "n3"))) (ELam ((PVar "ctorPop")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decRecordPop") (EApp (EVar "p") (ELit (LInt 4)))) (EVar "n4"))) (ELam ((PVar "recordPop")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decClasses") (EApp (EVar "p") (ELit (LInt 5)))) (EVar "n5"))) (ELam ((PVar "classes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decFunSlots") (EApp (EVar "p") (ELit (LInt 6)))) (EVar "n6"))) (ELam ((PVar "funSlots")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decFunSlotsQual") (EApp (EVar "p") (ELit (LInt 7)))) (EVar "n7"))) (ELam ((PVar "funSlotsQual")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decDeclared") (EApp (EVar "p") (ELit (LInt 8)))) (EVar "n8"))) (ELam ((PVar "declared")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decDeclaredQual") (EApp (EVar "p") (ELit (LInt 9)))) (EVar "n9"))) (ELam ((PVar "declaredQual")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decMethodSlots") (EApp (EVar "p") (ELit (LInt 10)))) (EVar "n10"))) (ELam ((PVar "methodSlots")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decMethodSlotsQual") (EApp (EVar "p") (ELit (LInt 11)))) (EVar "n11"))) (ELam ((PVar "methodSlotsQual")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "intMapOfSExp") (EVar "unitOfSExp")) (EApp (EVar "p") (ELit (LInt 12)))) (EVar "n12"))) (ELam ((PVar "ctorEx")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EVar "p") (ELit (LInt 13)))) (EVar "n13"))) (ELam ((PVar "anyEx")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ordMapOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "surfaceTyUnder")) (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "atomInt"))))) (EApp (EVar "p") (ELit (LInt 14)))) (EVar "n14"))) (ELam ((PVar "externs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EVar "p") (ELit (LInt 15)))) (EVar "n15"))) (ELam ((PVar "tyvarNext")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EVar "p") (ELit (LInt 16)))) (EVar "n16"))) (ELam ((PVar "effvarNext")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "pubSchemeUnder"))) (EApp (EVar "p") (ELit (LInt 17)))) (EVar "n17"))) (ELam ((PVar "core")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ordMapOfSExp") (EVar "unitOfSExp")) (EApp (EVar "p") (ELit (LInt 18)))) (EVar "n18"))) (ELam ((PVar "standalone")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decInvocationView") (EApp (EVar "p") (ELit (LInt 19)))) (EVar "n19"))) (ELam ((PVar "invocation")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "expectAtom")) (EApp (EVar "p") (ELit (LInt 20)))) (EVar "n20"))) (ELam ((PVar "initOrder")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PreludeInterface") (EVar "dispatch")) (EVar "ctors")) (EVar "ctorPop")) (EVar "recordPop")) (EVar "classes")) (EVar "funSlots")) (EVar "funSlotsQual")) (EVar "declared")) (EVar "declaredQual")) (EVar "methodSlots")) (EVar "methodSlotsQual")) (EVar "ctorEx")) (EVar "anyEx")) (EVar "externs")) (EVar "tyvarNext")) (EVar "effvarNext")) (EVar "core")) (EVar "standalone")) (EVar "invocation")) (EVar "initOrder")))))))))))))))))))))))))))))))))))))))))))))
 (DFunDef false "decInterface" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "interface")) (ELit (LInt 20))))) (EVar "node")))
 (DTypeSig true "decJoins" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))))
-(DFunDef false "decJoins" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "joins"))) (PVar "js")))) (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "atomOfSExp")))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "joins"))) (ELit (LInt 1)))) (EVar "js")))
+(DFunDef false "decJoins" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "joins"))) (PVar "js")))) (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EVar "listOfSExp") (EVar "atomUnder"))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "joins"))) (ELit (LInt 1)))) (EVar "js")))
 (DFunDef false "decJoins" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "joins")) (ELit (LInt 1))))) (EVar "node")))
 (DTypeSig false "decSection" (TyApp (TyCon "Reader") (TyCon "InterfaceSection")))
 (DFunDef false "decSection" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "section"))) (PVar "js") (PVar "i")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decJoins") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "section"))) (ELit (LInt 1)))) (EVar "js"))) (ELam ((PVar "joins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decInterface") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "section"))) (ELit (LInt 2)))) (EVar "i"))) (ELam ((PVar "value")) (EApp (EVar "Ok") (ERecordCreate "InterfaceSection" ((fa "isJoins" (EVar "joins")) (fa "isInterface" (EVar "value"))))))))))
@@ -2244,7 +2548,7 @@ decodeParsed _ _ top =
 (DFunDef false "topVersion" ((PCon "SList" (PCons (PVar "header") PWild))) (EApp (EApp (EVar "declaredVersion") (EVar "headerTag")) (EVar "header")))
 (DFunDef false "topVersion" (PWild) (EVar "None"))
 (DTypeSig false "decodeParsed" (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "PreludeInterfaceFile") (TyCon "String")))))))
-(DFunDef false "decodeParsed" ((PVar "gate") (PVar "body") (PCon "SList" (PCons (PVar "header") (PVar "sections")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "decHeader") (ELit (LString "header"))) (EVar "header")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "count") (PVar "claimed")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gated") (EVar "gate")) (EVar "key"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "decList") (EVar "decSection")) (ELit (LString "file"))) (EApp (EVar "SList") (EVar "sections"))))) (ELam ((PVar "secs")) (ELet false (PVar "found") (EApp (EVar "sha256Hex") (EVar "body")) (EIf (EBinOp "/=" (EApp (EVar "length") (EVar "secs")) (EVar "count")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "header/sections.1"))) (EVar "header")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header counts ")) (EApp (EVar "$core.display") (EVar "count"))) (ELit (LString " section(s), the file holds "))) (EApp (EVar "$core.display") (EApp (EVar "length") (EVar "secs")))) (ELit (LString ""))))) (EIf (EBinOp "/=" (EVar "found") (EVar "claimed")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "header/digest.1"))) (EVar "header")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "digest ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.take") (ELit (LInt 12))) (EVar "claimed")))) (ELit (LString " expected, "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.take") (ELit (LInt 12))) (EVar "found")))) (ELit (LString " found"))))) (EApp (EVar "Ok") (ETuple (ERecordCreate "PreludeInterfaceFile" ((fa "ifKey" (EVar "key")) (fa "ifSections" (EVar "secs")))) (EVar "claimed")))))))))))))))
+(DFunDef false "decodeParsed" ((PVar "gate") (PVar "body") (PCon "SList" (PCons (PVar "header") (PVar "sections")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "decHeader") (ELit (LString "header"))) (EVar "header")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "count") (PVar "claimed")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gated") (EVar "gate")) (EVar "key"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "withoutPaths") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "decList") (EVar "decSection")) (EVar "p")) (EApp (EVar "SList") (EVar "sections"))))) (ELit (LString "file"))))) (ELam ((PVar "secs")) (ELet false (PVar "found") (EApp (EVar "sha256Hex") (EVar "body")) (EIf (EBinOp "/=" (EApp (EVar "length") (EVar "secs")) (EVar "count")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "header/sections.1"))) (EVar "header")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header counts ")) (EApp (EVar "$core.display") (EVar "count"))) (ELit (LString " section(s), the file holds "))) (EApp (EVar "$core.display") (EApp (EVar "length") (EVar "secs")))) (ELit (LString ""))))) (EIf (EBinOp "/=" (EVar "found") (EVar "claimed")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "header/digest.1"))) (EVar "header")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "digest ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.take") (ELit (LInt 12))) (EVar "claimed")))) (ELit (LString " expected, "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.take") (ELit (LInt 12))) (EVar "found")))) (ELit (LString " found"))))) (EApp (EVar "Ok") (ETuple (ERecordCreate "PreludeInterfaceFile" ((fa "ifKey" (EVar "key")) (fa "ifSections" (EVar "secs")))) (EVar "claimed")))))))))))))))
 (DFunDef false "decodeParsed" (PWild PWild (PVar "top")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "file"))) (EVar "top")) (ELit (LString "expected a header node")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
@@ -2459,8 +2763,16 @@ decodeParsed _ _ top =
 (DFunDef false "refuse" ((PVar "path") (PVar "node") (PVar "what")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (EVar "path")) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "headOf") (EVar "node")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ""))))))))
 (DTypeSig true "misfit" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a"))))))
 (DFunDef false "misfit" ((PVar "path") (PVar "heads") (PVar "node")) (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "h")) (EBinOp "==" (EApp (EVar "fst") (EVar "h")) (EApp (EVar "headOf") (EVar "node"))))) (EVar "heads")) (arm (PCon "Some" (PTuple PWild (PVar "n"))) () (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " field(s)"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown head; expected one of ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "stringJoin") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "heads"))))) (ELit (LString "")))))))
+(DTypeSig false "untrackedPath" (TyCon "String"))
+(DFunDef false "untrackedPath" () (ELit (LString "")))
+(DTypeSig false "isUntracked" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isUntracked" ((PVar "path")) (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "path")) (ELit (LInt 0))))
+(DTypeSig true "withoutPaths" (TyFun (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")))))
+(DFunDef false "withoutPaths" ((PVar "attempt") (PVar "path")) (EMatch (EApp (EVar "attempt") (EVar "untrackedPath")) (arm (PCon "Ok" (PVar "v")) () (EApp (EVar "Ok") (EVar "v"))) (arm (PCon "Err" PWild) () (EApp (EVar "attempt") (EVar "path")))))
+(DTypeSig false "sub#shadow" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "sub#shadow" ((PVar "path") (PVar "i")) (EIf (EApp (EVar "isUntracked") (EVar "path")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))))
 (DTypeSig true "at" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "at" ((PVar "path") (PVar "head") (PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString ""))))
+(DFunDef false "at" ((PVar "path") (PVar "head") (PVar "i")) (EIf (EApp (EVar "isUntracked") (EVar "path")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))))
 (DTypeSig false "stateless" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a")))))))
 (DFunDef false "stateless" ((PVar "f") (PVar "z") (PVar "path") (PVar "node")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (ETuple (EVar "z") (EVar "v")))) (EApp (EApp (EVar "f") (EVar "path")) (EVar "node"))))
 (DTypeSig false "decEach" (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyApp (TyCon "List") (TyVar "a"))))))))
@@ -2468,12 +2780,12 @@ decodeParsed _ _ top =
 (DFunDef false "decEach" (PWild PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a list"))))
 (DTypeSig false "decItems" (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyApp (TyCon "Dec") (TyApp (TyCon "List") (TyVar "a")))))))))
 (DFunDef false "decItems" (PWild (PVar "z") PWild PWild (PList)) (EApp (EVar "Ok") (ETuple (EVar "z") (EListLit))))
-(DFunDef false "decItems" ((PVar "f") (PVar "z") (PVar "path") (PVar "i") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "y")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decItems") (EVar "f")) (EVar "z1")) (EVar "path")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z2") (PVar "ys")) () (EApp (EVar "Ok") (ETuple (EVar "z2") (EBinOp "::" (EVar "y") (EVar "ys")))))))))))))
+(DFunDef false "decItems" ((PVar "f") (PVar "z") (PVar "path") (PVar "i") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "sub#shadow") (EVar "path")) (EVar "i"))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "y")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decItems") (EVar "f")) (EVar "z1")) (EVar "path")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z2") (PVar "ys")) () (EApp (EVar "Ok") (ETuple (EVar "z2") (EBinOp "::" (EVar "y") (EVar "ys")))))))))))))
 (DTypeSig false "decList" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))) (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "decList" ((PVar "f") (PVar "path") (PCon "SList" (PVar "items"))) (ELetGroup ((lgb "go" (clause (PWild (PVar "found") (PList)) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "found")))) (clause ((PVar "i") (PVar "found") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))) (EVar "x")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "value")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "value") (EVar "found"))) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EListLit)) (EVar "items"))))
+(DFunDef false "decList" ((PVar "f") (PVar "path") (PCon "SList" (PVar "items"))) (ELetGroup ((lgb "go" (clause (PWild (PVar "found") (PList)) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "found")))) (clause ((PVar "i") (PVar "found") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EApp (EApp (EVar "sub#shadow") (EVar "path")) (EVar "i"))) (EVar "x")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "value")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "value") (EVar "found"))) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EListLit)) (EVar "items"))))
 (DFunDef false "decList" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a list"))))
 (DTypeSig false "decNamed" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyTuple (TyCon "String") (TyVar "a")))))))))
-(DFunDef false "decNamed" (PWild (PVar "f") (PVar "z") (PVar "path") (PCon "SList" (PList (PVar "n") (PVar "x")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/0")))) (EVar "n"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/1")))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "v")) () (EApp (EVar "Ok") (ETuple (EVar "z1") (ETuple (EVar "name") (EVar "v")))))))))))
+(DFunDef false "decNamed" (PWild (PVar "f") (PVar "z") (PVar "path") (PCon "SList" (PList (PVar "n") (PVar "x")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EVar "sub#shadow") (EVar "path")) (ELit (LInt 0)))) (EVar "n"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "sub#shadow") (EVar "path")) (ELit (LInt 1)))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "v")) () (EApp (EVar "Ok") (ETuple (EVar "z1") (ETuple (EVar "name") (EVar "v")))))))))))
 (DFunDef false "decNamed" ((PVar "what") PWild PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (EVar "what")))
 (DTypeSig false "same" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyFun (TyCon "SExp") (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))))
 (DFunDef false "same" ((PVar "path") (PVar "node") (PVar "first") (PVar "v")) (EIf (EBinOp "==" (EVar "node") (EVar "first")) (EApp (EVar "Ok") (EVar "v")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "this id was written differently before")))))
@@ -2556,38 +2868,83 @@ decodeParsed _ _ top =
 (DFunDef false "decPub" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "pub"))) (PVar "s") (PVar "ctx")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decScheme") (EVar "z")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "pub"))) (ELit (LInt 1)))) (EVar "s"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "scheme")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "decEach") (EVar "decObl")) (EVar "z1")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "pub"))) (ELit (LInt 2)))) (EVar "ctx"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z2") (PVar "obls")) () (EApp (EVar "Ok") (ETuple (EVar "z2") (ERecordCreate "PubScheme" ((fa "psScheme" (EVar "scheme")) (fa "psContext" (EVar "obls")))))))))))))))
 (DFunDef false "decPub" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "pub")) (ELit (LInt 2))))) (EVar "node")))
 (DTypeSig false "rooted" (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a"))))))
-(DFunDef false "rooted" ((PVar "dec") (PVar "root") (PVar "node")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EApp (EVar "dec") (EVar "emptyZonk")) (EVar "root")) (EVar "node"))))
+(DFunDef false "rooted" ((PVar "dec") (PVar "path") (PVar "node")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EApp (EVar "dec") (EVar "emptyZonk")) (EVar "path")) (EVar "node"))))
+(DTypeSig false "rootUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "rootUnder" ((PVar "path") (PVar "root")) (EIf (EApp (EVar "isUntracked") (EVar "path")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "")))))
+(DData Private "FixedRoot" ("a") ((variant "FixedRoot" (ConPos (TyCon "String") (TyApp (TyCon "Reader") (TyVar "a"))))) ())
+(DTypeSig false "readFixed" (TyFun (TyApp (TyCon "FixedRoot") (TyVar "a")) (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))
+(DFunDef false "readFixed" ((PCon "FixedRoot" (PVar "root") (PVar "dec")) (PVar "node")) (EApp (EApp (EVar "dec") (EVar "root")) (EVar "node")))
+(DTypeSig false "readFixedUnder" (TyFun (TyApp (TyCon "FixedRoot") (TyVar "a")) (TyApp (TyCon "Reader") (TyVar "a"))))
+(DFunDef false "readFixedUnder" ((PCon "FixedRoot" (PVar "root") (PVar "dec")) (PVar "path") (PVar "node")) (EApp (EApp (EVar "dec") (EApp (EApp (EVar "rootUnder") (EVar "path")) (EVar "root"))) (EVar "node")))
+(DTypeSig false "atomRoot" (TyApp (TyCon "FixedRoot") (TyCon "Atom")))
+(DFunDef false "atomRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "atom"))) (EApp (EVar "rooted") (EVar "decAtom"))))
 (DTypeSig true "atomOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Atom"))))
-(DFunDef false "atomOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAtom")) (ELit (LString "atom"))))
+(DFunDef false "atomOfSExp" () (EApp (EVar "readFixed") (EVar "atomRoot")))
+(DTypeSig false "atomUnder" (TyApp (TyCon "Reader") (TyCon "Atom")))
+(DFunDef false "atomUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "atomRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "effLabelRoot" (TyApp (TyCon "FixedRoot") (TyCon "EffLabel")))
+(DFunDef false "effLabelRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "label"))) (EVar "decLabel")))
 (DTypeSig true "effLabelOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "EffLabel"))))
-(DFunDef false "effLabelOfSExp" () (EApp (EVar "decLabel") (ELit (LString "label"))))
+(DFunDef false "effLabelOfSExp" () (EApp (EVar "readFixed") (EVar "effLabelRoot")))
+(DTypeSig false "effLabelUnder" (TyApp (TyCon "Reader") (TyCon "EffLabel")))
+(DFunDef false "effLabelUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "effLabelRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "monoRoot" (TyApp (TyCon "FixedRoot") (TyCon "Mono")))
+(DFunDef false "monoRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "mono"))) (EApp (EVar "rooted") (EVar "decMono"))))
 (DTypeSig true "monoOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Mono"))))
-(DFunDef false "monoOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decMono")) (ELit (LString "mono"))))
+(DFunDef false "monoOfSExp" () (EApp (EVar "readFixed") (EVar "monoRoot")))
+(DTypeSig true "monoUnder" (TyApp (TyCon "Reader") (TyCon "Mono")))
+(DFunDef false "monoUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "monoRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "effRowRoot" (TyApp (TyCon "FixedRoot") (TyCon "EffRow")))
+(DFunDef false "effRowRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "row"))) (EApp (EVar "rooted") (EVar "decRow"))))
 (DTypeSig true "effRowOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "EffRow"))))
-(DFunDef false "effRowOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decRow")) (ELit (LString "row"))))
+(DFunDef false "effRowOfSExp" () (EApp (EVar "readFixed") (EVar "effRowRoot")))
+(DTypeSig true "effRowUnder" (TyApp (TyCon "Reader") (TyCon "EffRow")))
+(DFunDef false "effRowUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "effRowRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "authorityRoot" (TyApp (TyCon "FixedRoot") (TyCon "Authority")))
+(DFunDef false "authorityRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "authority"))) (EApp (EVar "rooted") (EVar "decAuth"))))
 (DTypeSig true "authorityOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Authority"))))
-(DFunDef false "authorityOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAuth")) (ELit (LString "authority"))))
+(DFunDef false "authorityOfSExp" () (EApp (EVar "readFixed") (EVar "authorityRoot")))
+(DTypeSig true "authorityUnder" (TyApp (TyCon "Reader") (TyCon "Authority")))
+(DFunDef false "authorityUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "authorityRoot")) (EVar "path")) (EVar "node")))
 (DTypeSig true "authResidualOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "AuthResidual"))))
 (DFunDef false "authResidualOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decResidual")) (ELit (LString "residual"))))
+(DTypeSig false "vecOblRoot" (TyApp (TyCon "FixedRoot") (TyCon "VecObl")))
+(DFunDef false "vecOblRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "obl"))) (EApp (EVar "rooted") (EVar "decObl"))))
 (DTypeSig true "vecOblOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "VecObl"))))
-(DFunDef false "vecOblOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decObl")) (ELit (LString "obl"))))
+(DFunDef false "vecOblOfSExp" () (EApp (EVar "readFixed") (EVar "vecOblRoot")))
+(DTypeSig true "vecOblUnder" (TyApp (TyCon "Reader") (TyCon "VecObl")))
+(DFunDef false "vecOblUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "vecOblRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "pubSchemeRoot" (TyApp (TyCon "FixedRoot") (TyCon "PubScheme")))
+(DFunDef false "pubSchemeRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "pub"))) (EApp (EVar "rooted") (EVar "decPub"))))
 (DTypeSig true "pubSchemeOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "PubScheme"))))
-(DFunDef false "pubSchemeOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decPub")) (ELit (LString "pub"))))
+(DFunDef false "pubSchemeOfSExp" () (EApp (EVar "readFixed") (EVar "pubSchemeRoot")))
+(DTypeSig true "pubSchemeUnder" (TyApp (TyCon "Reader") (TyCon "PubScheme")))
+(DFunDef false "pubSchemeUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "pubSchemeRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "ifaceRefRoot" (TyApp (TyCon "FixedRoot") (TyCon "IfaceRef")))
+(DFunDef false "ifaceRefRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "iface"))) (EVar "decIface")))
 (DTypeSig true "ifaceRefOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "IfaceRef"))))
-(DFunDef false "ifaceRefOfSExp" () (EApp (EVar "decIface") (ELit (LString "iface"))))
+(DFunDef false "ifaceRefOfSExp" () (EApp (EVar "readFixed") (EVar "ifaceRefRoot")))
+(DTypeSig true "ifaceRefUnder" (TyApp (TyCon "Reader") (TyCon "IfaceRef")))
+(DFunDef false "ifaceRefUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "ifaceRefRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "decBinding" (TyApp (TyCon "Reader") (TyTuple (TyCon "String") (TyCon "PubScheme"))))
+(DFunDef false "decBinding" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "binding"))) (PVar "n") (PVar "p")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "binding"))) (ELit (LInt 1)))) (EVar "n"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decPub") (EVar "emptyZonk")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "binding"))) (ELit (LInt 2)))) (EVar "p"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "pub")) () (EApp (EVar "Ok") (ETuple (EVar "name") (EVar "pub"))))))))))
+(DFunDef false "decBinding" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "binding")) (ELit (LInt 2))))) (EVar "node")))
+(DTypeSig false "bindingRoot" (TyApp (TyCon "FixedRoot") (TyTuple (TyCon "String") (TyCon "PubScheme"))))
+(DFunDef false "bindingRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "binding"))) (EVar "decBinding")))
 (DTypeSig true "bindingOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "String") (TyCon "PubScheme")))))
-(DFunDef false "bindingOfSExp" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "binding"))) (PVar "n") (PVar "p")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (ELit (LString "binding"))) (ELit (LString "binding"))) (ELit (LInt 1)))) (EVar "n"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decPub") (EVar "emptyZonk")) (EApp (EApp (EApp (EVar "at") (ELit (LString "binding"))) (ELit (LString "binding"))) (ELit (LInt 2)))) (EVar "p"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "pub")) () (EApp (EVar "Ok") (ETuple (EVar "name") (EVar "pub"))))))))))
-(DFunDef false "bindingOfSExp" ((PVar "node")) (EApp (EApp (EApp (EVar "misfit") (ELit (LString "binding"))) (EListLit (ETuple (ELit (LString "binding")) (ELit (LInt 2))))) (EVar "node")))
+(DFunDef false "bindingOfSExp" () (EApp (EVar "readFixed") (EVar "bindingRoot")))
+(DTypeSig true "bindingUnder" (TyApp (TyCon "Reader") (TyTuple (TyCon "String") (TyCon "PubScheme"))))
+(DFunDef false "bindingUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "bindingRoot")) (EVar "path")) (EVar "node")))
 (DTypeAlias true "Reader" ("a") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))
 (DTypeSig true "nested" (TyFun (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a"))) (TyApp (TyCon "Reader") (TyVar "a"))))
 (DFunDef false "nested" ((PVar "dec") (PVar "path") (PVar "node")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (ERecordUpdate (EVar "e") ((fa "sePath" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "sePath"))) (ELit (LString "")))))))) (EApp (EVar "dec") (EVar "node"))))
 (DTypeSig true "listOfSExp" (TyFun (TyApp (TyCon "Reader") (TyVar "a")) (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "listOfSExp" ((PVar "item") (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "decList") (EVar "item")) (EVar "path")) (EVar "node")))
 (DTypeSig true "pairOfSExp" (TyFun (TyApp (TyCon "Reader") (TyVar "a")) (TyFun (TyApp (TyCon "Reader") (TyVar "b")) (TyApp (TyCon "Reader") (TyTuple (TyVar "a") (TyVar "b"))))))
-(DFunDef false "pairOfSExp" ((PVar "first") (PVar "second") (PVar "path") (PCon "SList" (PList (PVar "a") (PVar "b")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "first") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/0")))) (EVar "a"))) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "second") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/1")))) (EVar "b"))) (ELam ((PVar "y")) (EApp (EVar "Ok") (ETuple (EVar "x") (EVar "y"))))))))
+(DFunDef false "pairOfSExp" ((PVar "first") (PVar "second") (PVar "path") (PCon "SList" (PList (PVar "a") (PVar "b")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "first") (EApp (EApp (EVar "sub#shadow") (EVar "path")) (ELit (LInt 0)))) (EVar "a"))) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "second") (EApp (EApp (EVar "sub#shadow") (EVar "path")) (ELit (LInt 1)))) (EVar "b"))) (ELam ((PVar "y")) (EApp (EVar "Ok") (ETuple (EVar "x") (EVar "y"))))))))
 (DFunDef false "pairOfSExp" (PWild PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a pair"))))
 (DTypeSig true "tripleOfSExp" (TyFun (TyApp (TyCon "Reader") (TyVar "a")) (TyFun (TyApp (TyCon "Reader") (TyVar "b")) (TyFun (TyApp (TyCon "Reader") (TyVar "c")) (TyApp (TyCon "Reader") (TyTuple (TyVar "a") (TyVar "b") (TyVar "c")))))))
-(DFunDef false "tripleOfSExp" ((PVar "first") (PVar "second") (PVar "third") (PVar "path") (PCon "SList" (PList (PVar "a") (PVar "b") (PVar "c")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "first") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/0")))) (EVar "a"))) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "second") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/1")))) (EVar "b"))) (ELam ((PVar "y")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "third") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/2")))) (EVar "c"))) (ELam ((PVar "w")) (EApp (EVar "Ok") (ETuple (EVar "x") (EVar "y") (EVar "w"))))))))))
+(DFunDef false "tripleOfSExp" ((PVar "first") (PVar "second") (PVar "third") (PVar "path") (PCon "SList" (PList (PVar "a") (PVar "b") (PVar "c")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "first") (EApp (EApp (EVar "sub#shadow") (EVar "path")) (ELit (LInt 0)))) (EVar "a"))) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "second") (EApp (EApp (EVar "sub#shadow") (EVar "path")) (ELit (LInt 1)))) (EVar "b"))) (ELam ((PVar "y")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "third") (EApp (EApp (EVar "sub#shadow") (EVar "path")) (ELit (LInt 2)))) (EVar "c"))) (ELam ((PVar "w")) (EApp (EVar "Ok") (ETuple (EVar "x") (EVar "y") (EVar "w"))))))))))
 (DFunDef false "tripleOfSExp" (PWild PWild PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a triple"))))
 (DTypeSig true "optionOfSExp" (TyFun (TyApp (TyCon "Reader") (TyVar "a")) (TyApp (TyCon "Reader") (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "optionOfSExp" (PWild PWild (PCon "SAtom" (PLit (LString "none")))) (EApp (EVar "Ok") (EVar "None")))
@@ -2695,22 +3052,54 @@ decodeParsed _ _ top =
 (DTypeSig true "spellingPopOfSExp" (TyFun (TyApp (TyCon "Reader") (TyVar "a")) (TyApp (TyCon "Reader") (TyApp (TyCon "SpellingPop") (TyVar "a")))))
 (DFunDef false "spellingPopOfSExp" ((PVar "payload") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "pop"))) (PVar "rows") (PVar "floor") (PVar "collided")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ordMapOfSExp") (EApp (EVar "decList") (EApp (EVar "decPopRow") (EVar "payload")))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "pop"))) (ELit (LInt 1)))) (EVar "rows"))) (ELam ((PVar "rows1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ordMapOfSExp") (EVar "payload")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "pop"))) (ELit (LInt 2)))) (EVar "floor"))) (ELam ((PVar "floor1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "pop"))) (ELit (LInt 3)))) (EVar "collided"))) (ELam ((PVar "collided1")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "spFromProjections") (EVar "rows1")) (EVar "floor1")) (EVar "collided1"))))))))))
 (DFunDef false "spellingPopOfSExp" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "pop")) (ELit (LInt 3))))) (EVar "node")))
-(DTypeSig false "surfaceTyOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Ty"))))
-(DFunDef false "surfaceTyOfSExp" () (EApp (EVar "decSurface") (ELit (LString "ty"))))
+(DTypeSig false "surfaceTyRoot" (TyApp (TyCon "FixedRoot") (TyCon "Ty")))
+(DFunDef false "surfaceTyRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "ty"))) (EVar "decSurface")))
+(DTypeSig true "surfaceTyOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Ty"))))
+(DFunDef false "surfaceTyOfSExp" () (EApp (EVar "readFixed") (EVar "surfaceTyRoot")))
+(DTypeSig false "surfaceTyUnder" (TyApp (TyCon "Reader") (TyCon "Ty")))
+(DFunDef false "surfaceTyUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "surfaceTyRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "variantRoot" (TyApp (TyCon "FixedRoot") (TyCon "Variant")))
+(DFunDef false "variantRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "variant"))) (EVar "decVariant")))
 (DTypeSig true "variantOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Variant"))))
-(DFunDef false "variantOfSExp" () (EApp (EVar "decVariant") (ELit (LString "variant"))))
+(DFunDef false "variantOfSExp" () (EApp (EVar "readFixed") (EVar "variantRoot")))
+(DTypeSig true "variantUnder" (TyApp (TyCon "Reader") (TyCon "Variant")))
+(DFunDef false "variantUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "variantRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "tabKeyRoot" (TyApp (TyCon "FixedRoot") (TyCon "TabKey")))
+(DFunDef false "tabKeyRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "tabkey"))) (EVar "decTabKey")))
 (DTypeSig true "tabKeyOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "TabKey"))))
-(DFunDef false "tabKeyOfSExp" () (EApp (EVar "decTabKey") (ELit (LString "tabkey"))))
+(DFunDef false "tabKeyOfSExp" () (EApp (EVar "readFixed") (EVar "tabKeyRoot")))
+(DTypeSig true "tabKeyUnder" (TyApp (TyCon "Reader") (TyCon "TabKey")))
+(DFunDef false "tabKeyUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "tabKeyRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "dataVisRoot" (TyApp (TyCon "FixedRoot") (TyCon "DataVis")))
+(DFunDef false "dataVisRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "vis"))) (EVar "decDataVis")))
 (DTypeSig true "dataVisOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "DataVis"))))
-(DFunDef false "dataVisOfSExp" () (EApp (EVar "decDataVis") (ELit (LString "vis"))))
+(DFunDef false "dataVisOfSExp" () (EApp (EVar "readFixed") (EVar "dataVisRoot")))
+(DTypeSig true "dataVisUnder" (TyApp (TyCon "Reader") (TyCon "DataVis")))
+(DFunDef false "dataVisUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "dataVisRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "recordInfoRoot" (TyApp (TyCon "FixedRoot") (TyCon "RecordInfo")))
+(DFunDef false "recordInfoRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "record"))) (EApp (EVar "rooted") (EVar "decRecord"))))
 (DTypeSig true "recordInfoOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "RecordInfo"))))
-(DFunDef false "recordInfoOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decRecord")) (ELit (LString "record"))))
+(DFunDef false "recordInfoOfSExp" () (EApp (EVar "readFixed") (EVar "recordInfoRoot")))
+(DTypeSig true "recordInfoUnder" (TyApp (TyCon "Reader") (TyCon "RecordInfo")))
+(DFunDef false "recordInfoUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "recordInfoRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "predicateSlotRoot" (TyApp (TyCon "FixedRoot") (TyCon "PredicateSlot")))
+(DFunDef false "predicateSlotRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "slot"))) (EApp (EVar "rooted") (EVar "decSlot"))))
 (DTypeSig true "predicateSlotOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "PredicateSlot"))))
-(DFunDef false "predicateSlotOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decSlot")) (ELit (LString "slot"))))
+(DFunDef false "predicateSlotOfSExp" () (EApp (EVar "readFixed") (EVar "predicateSlotRoot")))
+(DTypeSig true "predicateSlotUnder" (TyApp (TyCon "Reader") (TyCon "PredicateSlot")))
+(DFunDef false "predicateSlotUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "predicateSlotRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "methodPredicateSlotRoot" (TyApp (TyCon "FixedRoot") (TyCon "MethodPredicateSlot")))
+(DFunDef false "methodPredicateSlotRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "mslot"))) (EApp (EVar "rooted") (EVar "decMethodSlot"))))
 (DTypeSig true "methodPredicateSlotOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "MethodPredicateSlot"))))
-(DFunDef false "methodPredicateSlotOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decMethodSlot")) (ELit (LString "mslot"))))
+(DFunDef false "methodPredicateSlotOfSExp" () (EApp (EVar "readFixed") (EVar "methodPredicateSlotRoot")))
+(DTypeSig true "methodPredicateSlotUnder" (TyApp (TyCon "Reader") (TyCon "MethodPredicateSlot")))
+(DFunDef false "methodPredicateSlotUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "methodPredicateSlotRoot")) (EVar "path")) (EVar "node")))
+(DTypeSig false "cDeclaredPrefixRoot" (TyApp (TyCon "FixedRoot") (TyCon "CDeclaredPrefix")))
+(DFunDef false "cDeclaredPrefixRoot" () (EApp (EApp (EVar "FixedRoot") (ELit (LString "prefix"))) (EVar "decPrefix")))
 (DTypeSig true "cDeclaredPrefixOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "CDeclaredPrefix"))))
-(DFunDef false "cDeclaredPrefixOfSExp" () (EApp (EVar "decPrefix") (ELit (LString "prefix"))))
+(DFunDef false "cDeclaredPrefixOfSExp" () (EApp (EVar "readFixed") (EVar "cDeclaredPrefixRoot")))
+(DTypeSig true "cDeclaredPrefixUnder" (TyApp (TyCon "Reader") (TyCon "CDeclaredPrefix")))
+(DFunDef false "cDeclaredPrefixUnder" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "readFixedUnder") (EVar "cDeclaredPrefixRoot")) (EVar "path")) (EVar "node")))
 (DData Public "InterfaceSection" () ((variant "InterfaceSection" (ConNamed (field "isJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "isInterface" (TyCon "PreludeInterface"))))) ())
 (DData Public "PreludeInterfaceFile" () ((variant "PreludeInterfaceFile" (ConNamed (field "ifKey" (TyCon "InterfaceKey")) (field "ifSections" (TyApp (TyCon "List") (TyCon "InterfaceSection")))))) ())
 (DTypeSig true "interfaceFormatVersion" (TyCon "Int"))
@@ -2758,11 +3147,11 @@ decodeParsed _ _ top =
 (DTypeSig false "decKind" (TyApp (TyCon "Reader") (TyCon "Kind")))
 (DFunDef false "decKind" (PWild (PCon "SAtom" (PLit (LString "type")))) (EApp (EVar "Ok") (EVar "KType")))
 (DFunDef false "decKind" (PWild (PCon "SAtom" (PLit (LString "row")))) (EApp (EVar "Ok") (EVar "KRow")))
-(DFunDef false "decKind" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "auth-kind"))) (PVar "label") (PVar "pattern")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "nested") (EVar "effLabelOfSExp")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "auth-kind"))) (ELit (LInt 1)))) (EVar "label"))) (ELam ((PVar "l")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "auth-kind"))) (ELit (LInt 2)))) (EVar "pattern"))) (ELam ((PVar "p")) (EApp (EVar "Ok") (EApp (EApp (EVar "KAuth") (EVar "l")) (EVar "p"))))))))
+(DFunDef false "decKind" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "auth-kind"))) (PVar "label") (PVar "pattern")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "effLabelUnder") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "auth-kind"))) (ELit (LInt 1)))) (EVar "label"))) (ELam ((PVar "l")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "auth-kind"))) (ELit (LInt 2)))) (EVar "pattern"))) (ELam ((PVar "p")) (EApp (EVar "Ok") (EApp (EApp (EVar "KAuth") (EVar "l")) (EVar "p"))))))))
 (DFunDef false "decKind" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "arrow"))) (PVar "domain") (PVar "result")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decKind") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "arrow"))) (ELit (LInt 1)))) (EVar "domain"))) (ELam ((PVar "d")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decKind") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "arrow"))) (ELit (LInt 2)))) (EVar "result"))) (ELam ((PVar "r")) (EApp (EVar "Ok") (EApp (EApp (EVar "KArrow") (EVar "d")) (EVar "r"))))))))
 (DFunDef false "decKind" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "type")) (ELit (LInt 0))) (ETuple (ELit (LString "row")) (ELit (LInt 0))) (ETuple (ELit (LString "auth-kind")) (ELit (LInt 2))) (ETuple (ELit (LString "arrow")) (ELit (LInt 2))))) (EVar "node")))
 (DTypeSig false "decInvocationView" (TyApp (TyCon "Reader") (TyCon "PublishedInvocationView")))
-(DFunDef false "decInvocationView" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "invocation-view"))) (PVar "ctors") (PVar "pols") (PVar "kinds")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "pubSchemeOfSExp"))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "invocation-view"))) (ELit (LInt 1)))) (EVar "ctors"))) (ELam ((PVar "cs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EVar "nested") (EVar "tabKeyOfSExp"))) (EApp (EVar "listOfSExp") (EVar "decPolarity")))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "invocation-view"))) (ELit (LInt 2)))) (EVar "pols"))) (ELam ((PVar "ps")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EVar "nested") (EVar "tabKeyOfSExp"))) (EApp (EVar "listOfSExp") (EVar "decKind")))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "invocation-view"))) (ELit (LInt 3)))) (EVar "kinds"))) (ELam ((PVar "ks")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "c") "psContext"))))) (EVar "cs")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "ctors")) (ELit (LString "invocation constructors must have empty contexts"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "PublishedInvocationView") (EVar "cs")) (EVar "ps")) (EVar "ks")))))))))))
+(DFunDef false "decInvocationView" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "invocation-view"))) (PVar "ctors") (PVar "pols") (PVar "kinds")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "pubSchemeUnder")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "invocation-view"))) (ELit (LInt 1)))) (EVar "ctors"))) (ELam ((PVar "cs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "tabKeyUnder")) (EApp (EVar "listOfSExp") (EVar "decPolarity")))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "invocation-view"))) (ELit (LInt 2)))) (EVar "pols"))) (ELam ((PVar "ps")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "tabKeyUnder")) (EApp (EVar "listOfSExp") (EVar "decKind")))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "invocation-view"))) (ELit (LInt 3)))) (EVar "kinds"))) (ELam ((PVar "ks")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "c") "psContext"))))) (EVar "cs")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "ctors")) (ELit (LString "invocation constructors must have empty contexts"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "PublishedInvocationView") (EVar "cs")) (EVar "ps")) (EVar "ks")))))))))))
 (DFunDef false "decInvocationView" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "invocation-view")) (ELit (LInt 3))))) (EVar "node")))
 (DTypeSig true "invocationViewOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "PublishedInvocationView"))))
 (DFunDef false "invocationViewOfSExp" () (EApp (EVar "decInvocationView") (ELit (LString "invocation-view"))))
@@ -2778,11 +3167,31 @@ decodeParsed _ _ top =
 (DFunDef false "encodeInterface" ((PVar "f")) (EMatch (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EApp (EVar "interfaceFaults") (EFieldAccess (EVar "s") "isInterface")))) (EFieldAccess (EVar "f") "ifSections")) (arm (PList) () (EBlock (DoLet false false (PVar "body") (EApp (EApp (EVar "stringJoin") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "sectionLine")) (EFieldAccess (EVar "f") "ifSections")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "framedFile") (EVar "headerTag")) (EVar "interfaceFormatVersion")) (EBinOp "++" (EApp (EVar "keyFields") (EFieldAccess (EVar "f") "ifKey")) (EListLit (EApp (EVar "sectionsField") (EApp (EMethodRef "length") (EFieldAccess (EVar "f") "ifSections")))))) (EVar "body"))))) (arm (PVar "faults") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "interface row is not frozen: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "faults")))) (ELit (LString "")))))))
 (DTypeSig true "decPairAtoms" (TyApp (TyCon "Reader") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "decPairAtoms" () (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "expectAtom")))
+(DTypeSig true "decDispatch" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int")))))
+(DFunDef false "decDispatch" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "ifaceRefUnder")) (EVar "expectAtom"))) (EVar "atomInt"))))
+(DTypeSig true "decDataCtors" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyCon "DataVis") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Variant")))))))
+(DFunDef false "decDataCtors" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "tabKeyUnder")) (EApp (EApp (EApp (EVar "tripleOfSExp") (EVar "dataVisUnder")) (EApp (EVar "listOfSExp") (EVar "expectAtom"))) (EApp (EVar "listOfSExp") (EVar "variantUnder"))))))
+(DTypeSig true "decCtorPop" (TyApp (TyCon "Reader") (TyApp (TyCon "SpellingPop") (TyCon "PubScheme"))))
+(DFunDef false "decCtorPop" () (EApp (EVar "spellingPopOfSExp") (EVar "pubSchemeUnder")))
+(DTypeSig true "decRecordPop" (TyApp (TyCon "Reader") (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo"))))
+(DFunDef false "decRecordPop" () (EApp (EVar "spellingPopOfSExp") (EVar "recordInfoUnder")))
+(DTypeSig true "decFunSlots" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
+(DFunDef false "decFunSlots" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EApp (EVar "listOfSExp") (EVar "predicateSlotUnder")))))
+(DTypeSig true "decFunSlotsQual" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
+(DFunDef false "decFunSlotsQual" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decPairAtoms")) (EApp (EVar "listOfSExp") (EVar "predicateSlotUnder")))))
+(DTypeSig true "decDeclared" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix")))))
+(DFunDef false "decDeclared" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "cDeclaredPrefixUnder"))))
+(DTypeSig true "decDeclaredQual" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "CDeclaredPrefix")))))
+(DFunDef false "decDeclaredQual" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decPairAtoms")) (EVar "cDeclaredPrefixUnder"))))
+(DTypeSig true "decMethodSlots" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))))
+(DFunDef false "decMethodSlots" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EApp (EVar "listOfSExp") (EVar "methodPredicateSlotUnder")))))
+(DTypeSig true "decMethodSlotsQual" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))))
+(DFunDef false "decMethodSlotsQual" () (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decPairAtoms")) (EApp (EVar "listOfSExp") (EVar "methodPredicateSlotUnder")))))
 (DTypeSig false "decInterface" (TyApp (TyCon "Reader") (TyCon "PreludeInterface")))
-(DFunDef false "decInterface" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "interface"))) (PVar "n1") (PVar "n2") (PVar "n3") (PVar "n4") (PVar "n5") (PVar "n6") (PVar "n7") (PVar "n8") (PVar "n9") (PVar "n10") (PVar "n11") (PVar "n12") (PVar "n13") (PVar "n14") (PVar "n15") (PVar "n16") (PVar "n17") (PVar "n18") (PVar "n19") (PVar "n20")))) (ELet false (PVar "p") (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "interface"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EVar "nested") (EVar "ifaceRefOfSExp"))) (EVar "expectAtom"))) (EVar "atomInt"))) (EApp (EVar "p") (ELit (LInt 1)))) (EVar "n1"))) (ELam ((PVar "dispatch")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EVar "nested") (EVar "tabKeyOfSExp"))) (EApp (EApp (EApp (EVar "tripleOfSExp") (EApp (EVar "nested") (EVar "dataVisOfSExp"))) (EApp (EVar "listOfSExp") (EVar "expectAtom"))) (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "variantOfSExp")))))) (EApp (EVar "p") (ELit (LInt 2)))) (EVar "n2"))) (ELam ((PVar "ctors")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "spellingPopOfSExp") (EApp (EVar "nested") (EVar "pubSchemeOfSExp"))) (EApp (EVar "p") (ELit (LInt 3)))) (EVar "n3"))) (ELam ((PVar "ctorPop")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "spellingPopOfSExp") (EApp (EVar "nested") (EVar "recordInfoOfSExp"))) (EApp (EVar "p") (ELit (LInt 4)))) (EVar "n4"))) (ELam ((PVar "recordPop")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decClasses") (EApp (EVar "p") (ELit (LInt 5)))) (EVar "n5"))) (ELam ((PVar "classes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "predicateSlotOfSExp"))))) (EApp (EVar "p") (ELit (LInt 6)))) (EVar "n6"))) (ELam ((PVar "funSlots")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decPairAtoms")) (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "predicateSlotOfSExp"))))) (EApp (EVar "p") (ELit (LInt 7)))) (EVar "n7"))) (ELam ((PVar "funSlotsQual")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EApp (EVar "nested") (EVar "cDeclaredPrefixOfSExp")))) (EApp (EVar "p") (ELit (LInt 8)))) (EVar "n8"))) (ELam ((PVar "declared")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decPairAtoms")) (EApp (EVar "nested") (EVar "cDeclaredPrefixOfSExp")))) (EApp (EVar "p") (ELit (LInt 9)))) (EVar "n9"))) (ELam ((PVar "declaredQual")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "methodPredicateSlotOfSExp"))))) (EApp (EVar "p") (ELit (LInt 10)))) (EVar "n10"))) (ELam ((PVar "methodSlots")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decPairAtoms")) (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "methodPredicateSlotOfSExp"))))) (EApp (EVar "p") (ELit (LInt 11)))) (EVar "n11"))) (ELam ((PVar "methodSlotsQual")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "intMapOfSExp") (EVar "unitOfSExp")) (EApp (EVar "p") (ELit (LInt 12)))) (EVar "n12"))) (ELam ((PVar "ctorEx")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EVar "p") (ELit (LInt 13)))) (EVar "n13"))) (ELam ((PVar "anyEx")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ordMapOfSExp") (EApp (EApp (EVar "pairOfSExp") (EApp (EVar "nested") (EVar "surfaceTyOfSExp"))) (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "atomInt"))))) (EApp (EVar "p") (ELit (LInt 14)))) (EVar "n14"))) (ELam ((PVar "externs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EVar "p") (ELit (LInt 15)))) (EVar "n15"))) (ELam ((PVar "tyvarNext")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EVar "p") (ELit (LInt 16)))) (EVar "n16"))) (ELam ((PVar "effvarNext")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EApp (EVar "nested") (EVar "pubSchemeOfSExp")))) (EApp (EVar "p") (ELit (LInt 17)))) (EVar "n17"))) (ELam ((PVar "core")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ordMapOfSExp") (EVar "unitOfSExp")) (EApp (EVar "p") (ELit (LInt 18)))) (EVar "n18"))) (ELam ((PVar "standalone")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decInvocationView") (EApp (EVar "p") (ELit (LInt 19)))) (EVar "n19"))) (ELam ((PVar "invocation")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "expectAtom")) (EApp (EVar "p") (ELit (LInt 20)))) (EVar "n20"))) (ELam ((PVar "initOrder")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PreludeInterface") (EVar "dispatch")) (EVar "ctors")) (EVar "ctorPop")) (EVar "recordPop")) (EVar "classes")) (EVar "funSlots")) (EVar "funSlotsQual")) (EVar "declared")) (EVar "declaredQual")) (EVar "methodSlots")) (EVar "methodSlotsQual")) (EVar "ctorEx")) (EVar "anyEx")) (EVar "externs")) (EVar "tyvarNext")) (EVar "effvarNext")) (EVar "core")) (EVar "standalone")) (EVar "invocation")) (EVar "initOrder")))))))))))))))))))))))))))))))))))))))))))))
+(DFunDef false "decInterface" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "interface"))) (PVar "n1") (PVar "n2") (PVar "n3") (PVar "n4") (PVar "n5") (PVar "n6") (PVar "n7") (PVar "n8") (PVar "n9") (PVar "n10") (PVar "n11") (PVar "n12") (PVar "n13") (PVar "n14") (PVar "n15") (PVar "n16") (PVar "n17") (PVar "n18") (PVar "n19") (PVar "n20")))) (ELet false (PVar "p") (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "interface"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decDispatch") (EApp (EVar "p") (ELit (LInt 1)))) (EVar "n1"))) (ELam ((PVar "dispatch")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decDataCtors") (EApp (EVar "p") (ELit (LInt 2)))) (EVar "n2"))) (ELam ((PVar "ctors")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decCtorPop") (EApp (EVar "p") (ELit (LInt 3)))) (EVar "n3"))) (ELam ((PVar "ctorPop")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decRecordPop") (EApp (EVar "p") (ELit (LInt 4)))) (EVar "n4"))) (ELam ((PVar "recordPop")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decClasses") (EApp (EVar "p") (ELit (LInt 5)))) (EVar "n5"))) (ELam ((PVar "classes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decFunSlots") (EApp (EVar "p") (ELit (LInt 6)))) (EVar "n6"))) (ELam ((PVar "funSlots")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decFunSlotsQual") (EApp (EVar "p") (ELit (LInt 7)))) (EVar "n7"))) (ELam ((PVar "funSlotsQual")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decDeclared") (EApp (EVar "p") (ELit (LInt 8)))) (EVar "n8"))) (ELam ((PVar "declared")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decDeclaredQual") (EApp (EVar "p") (ELit (LInt 9)))) (EVar "n9"))) (ELam ((PVar "declaredQual")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decMethodSlots") (EApp (EVar "p") (ELit (LInt 10)))) (EVar "n10"))) (ELam ((PVar "methodSlots")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decMethodSlotsQual") (EApp (EVar "p") (ELit (LInt 11)))) (EVar "n11"))) (ELam ((PVar "methodSlotsQual")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "intMapOfSExp") (EVar "unitOfSExp")) (EApp (EVar "p") (ELit (LInt 12)))) (EVar "n12"))) (ELam ((PVar "ctorEx")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EVar "p") (ELit (LInt 13)))) (EVar "n13"))) (ELam ((PVar "anyEx")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ordMapOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "surfaceTyUnder")) (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "atomInt"))))) (EApp (EVar "p") (ELit (LInt 14)))) (EVar "n14"))) (ELam ((PVar "externs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EVar "p") (ELit (LInt 15)))) (EVar "n15"))) (ELam ((PVar "tyvarNext")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EVar "p") (ELit (LInt 16)))) (EVar "n16"))) (ELam ((PVar "effvarNext")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "pubSchemeUnder"))) (EApp (EVar "p") (ELit (LInt 17)))) (EVar "n17"))) (ELam ((PVar "core")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ordMapOfSExp") (EVar "unitOfSExp")) (EApp (EVar "p") (ELit (LInt 18)))) (EVar "n18"))) (ELam ((PVar "standalone")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decInvocationView") (EApp (EVar "p") (ELit (LInt 19)))) (EVar "n19"))) (ELam ((PVar "invocation")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "expectAtom")) (EApp (EVar "p") (ELit (LInt 20)))) (EVar "n20"))) (ELam ((PVar "initOrder")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PreludeInterface") (EVar "dispatch")) (EVar "ctors")) (EVar "ctorPop")) (EVar "recordPop")) (EVar "classes")) (EVar "funSlots")) (EVar "funSlotsQual")) (EVar "declared")) (EVar "declaredQual")) (EVar "methodSlots")) (EVar "methodSlotsQual")) (EVar "ctorEx")) (EVar "anyEx")) (EVar "externs")) (EVar "tyvarNext")) (EVar "effvarNext")) (EVar "core")) (EVar "standalone")) (EVar "invocation")) (EVar "initOrder")))))))))))))))))))))))))))))))))))))))))))))
 (DFunDef false "decInterface" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "interface")) (ELit (LInt 20))))) (EVar "node")))
 (DTypeSig true "decJoins" (TyApp (TyCon "Reader") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))))
-(DFunDef false "decJoins" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "joins"))) (PVar "js")))) (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EVar "listOfSExp") (EApp (EVar "nested") (EVar "atomOfSExp")))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "joins"))) (ELit (LInt 1)))) (EVar "js")))
+(DFunDef false "decJoins" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "joins"))) (PVar "js")))) (EApp (EApp (EApp (EVar "listOfSExp") (EApp (EVar "listOfSExp") (EVar "atomUnder"))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "joins"))) (ELit (LInt 1)))) (EVar "js")))
 (DFunDef false "decJoins" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "joins")) (ELit (LInt 1))))) (EVar "node")))
 (DTypeSig false "decSection" (TyApp (TyCon "Reader") (TyCon "InterfaceSection")))
 (DFunDef false "decSection" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "section"))) (PVar "js") (PVar "i")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decJoins") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "section"))) (ELit (LInt 1)))) (EVar "js"))) (ELam ((PVar "joins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decInterface") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "section"))) (ELit (LInt 2)))) (EVar "i"))) (ELam ((PVar "value")) (EApp (EVar "Ok") (ERecordCreate "InterfaceSection" ((fa "isJoins" (EVar "joins")) (fa "isInterface" (EVar "value"))))))))))
@@ -2808,5 +3217,5 @@ decodeParsed _ _ top =
 (DFunDef false "topVersion" ((PCon "SList" (PCons (PVar "header") PWild))) (EApp (EApp (EVar "declaredVersion") (EVar "headerTag")) (EVar "header")))
 (DFunDef false "topVersion" (PWild) (EVar "None"))
 (DTypeSig false "decodeParsed" (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "PreludeInterfaceFile") (TyCon "String")))))))
-(DFunDef false "decodeParsed" ((PVar "gate") (PVar "body") (PCon "SList" (PCons (PVar "header") (PVar "sections")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "decHeader") (ELit (LString "header"))) (EVar "header")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "count") (PVar "claimed")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gated") (EVar "gate")) (EVar "key"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "decList") (EVar "decSection")) (ELit (LString "file"))) (EApp (EVar "SList") (EVar "sections"))))) (ELam ((PVar "secs")) (ELet false (PVar "found") (EApp (EVar "sha256Hex") (EVar "body")) (EIf (EBinOp "/=" (EApp (EMethodRef "length") (EVar "secs")) (EDictApp "count")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "header/sections.1"))) (EVar "header")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header counts ")) (EApp (EVar "$core.display") (EDictApp "count"))) (ELit (LString " section(s), the file holds "))) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EVar "secs")))) (ELit (LString ""))))) (EIf (EBinOp "/=" (EVar "found") (EVar "claimed")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "header/digest.1"))) (EVar "header")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "digest ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.take") (ELit (LInt 12))) (EVar "claimed")))) (ELit (LString " expected, "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.take") (ELit (LInt 12))) (EVar "found")))) (ELit (LString " found"))))) (EApp (EVar "Ok") (ETuple (ERecordCreate "PreludeInterfaceFile" ((fa "ifKey" (EVar "key")) (fa "ifSections" (EVar "secs")))) (EVar "claimed")))))))))))))))
+(DFunDef false "decodeParsed" ((PVar "gate") (PVar "body") (PCon "SList" (PCons (PVar "header") (PVar "sections")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "decHeader") (ELit (LString "header"))) (EVar "header")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "count") (PVar "claimed")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gated") (EVar "gate")) (EVar "key"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "withoutPaths") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "decList") (EVar "decSection")) (EVar "p")) (EApp (EVar "SList") (EVar "sections"))))) (ELit (LString "file"))))) (ELam ((PVar "secs")) (ELet false (PVar "found") (EApp (EVar "sha256Hex") (EVar "body")) (EIf (EBinOp "/=" (EApp (EMethodRef "length") (EVar "secs")) (EDictApp "count")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "header/sections.1"))) (EVar "header")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header counts ")) (EApp (EVar "$core.display") (EDictApp "count"))) (ELit (LString " section(s), the file holds "))) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EVar "secs")))) (ELit (LString ""))))) (EIf (EBinOp "/=" (EVar "found") (EVar "claimed")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "header/digest.1"))) (EVar "header")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "digest ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.take") (ELit (LInt 12))) (EVar "claimed")))) (ELit (LString " expected, "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.take") (ELit (LInt 12))) (EVar "found")))) (ELit (LString " found"))))) (EApp (EVar "Ok") (ETuple (ERecordCreate "PreludeInterfaceFile" ((fa "ifKey" (EVar "key")) (fa "ifSections" (EVar "secs")))) (EVar "claimed")))))))))))))))
 (DFunDef false "decodeParsed" (PWild PWild (PVar "top")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "file"))) (EVar "top")) (ELit (LString "expected a header node")))))
