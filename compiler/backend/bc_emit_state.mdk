@@ -31,6 +31,8 @@ public export data StaticMethod = StaticMethod {
   target : Int,
   contexts : Int,
   requirements : Int,
+  -- every parameter of the implementing function, its dictionaries included
+  parameters : Int,
 }
 public export data EmitState = EmitState {
   binderTypes : Ref BinderTypeTable,

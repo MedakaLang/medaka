@@ -631,13 +631,19 @@ test "closed program emission accepts foreign definitions while module emission 
   ]
 
 test "lazy constructor references remain distinct from function indices beside lambda frames" = withObject
-  "data T = Box Int\nmake x = y => x\nmain = (Box 1, Box 2, make)\n"
+  "data T = Box Int Int\nmake x = y => x\nmain = (Box 1, Box 2, make)\n"
   (object => expectAll [
     expectEqual
-      (BytecodeFunction 3)
-      (getAt 5 (object : BytecodeObject).references),
+      [BytecodeFunction 3]
+      (filter (== BytecodeFunction 3) (object : BytecodeObject).references),
     expectEqual 4 (length object.functions),
-    expectTrue (elem (Instruction 29 [5, 1]) (instructions object 2)),
+    expectEqual
+      [30]
+      (filterMap
+        (instruction => match instruction
+          Instruction 30 [reference, 1] if reference /= 3 => Some 30
+          _ => None)
+        (instructions object 2)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -648,7 +654,8 @@ test "a user Nil constructor does not replace the empty-list opcode" = withObjec
       (ConstructorReference 1 "Nil" 0 1)
       (getAt 2 (object : BytecodeObject).references),
     expectTrue (elem (Instruction 14 []) (instructions object 0)),
-    expectEqual 2 (length object.functions),
+    expectEqual 1 (constructions (instructions object 0)),
+    expectEqual 1 (length object.functions),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1246,16 +1253,17 @@ test "conflicting reserved option owners are rejected before emission" =
 
 test "declared Cons and Nil remain constructors rather than builtin list values" = withObject
   "data Chain = Nil | Cons Int Chain\nmain = Cons 1 Nil\n"
-  (object => expectAll [
-    expectTrue
-      (elem
-        (TypeDefinition "sample" "Chain" 1)
-        (object : BytecodeObject).references),
-    expectTrue
-      (any ((Instruction opcode _) => opcode == 11) (instructions object 1)),
-    expectEqual 0 (count (== Instruction 13 []) (instructions object 1)),
-    expectEqual (Ok ()) (validateObject object),
-  ])
+  (object => expectAll
+    [
+      expectTrue
+        (elem
+          (TypeDefinition "sample" "Chain" 1)
+          (object : BytecodeObject).references),
+      -- the nullary `Nil` and the `Cons` that holds it
+      expectEqual 2 (constructions (allInstructions object)),
+      expectEqual 0 (count (== Instruction 13 []) (allInstructions object)),
+      expectEqual (Ok ()) (validateObject object),
+    ])
 
 compileTyped : String -> Result EmitFault BytecodeObject
 compileTyped = compileTypedWith (cp => cp)
@@ -1486,6 +1494,114 @@ test "bytecode dictionaries evaluate arguments before saturating a constrained p
   (object => expectAll [
     expectEqual [29, 32] (applicationOrder (namedInstructions object "main")),
     expectEqual (Ok ()) (validateObject object),
+  ])
+
+-- How each function value is made and applied: 7 a closure built, 29 an exact
+-- call (tail or not, sited or not), 32 a dynamic one.
+callShapes : List Instruction -> List Int
+callShapes code =
+  filterMap
+    (instruction => match instruction
+      Instruction 7 _ => Some 7
+      Instruction 29 _ | Instruction 33 _ => Some 29
+      Instruction 111 _ | Instruction 112 _ => Some 29
+      Instruction 32 _ | Instruction 34 _ => Some 32
+      Instruction 109 _ | Instruction 110 _ => Some 32
+      _ => None)
+    code
+
+countedSource : String
+countedSource =
+  """
+data Nat = Z | S Nat
+interface Flip a where
+  flip : a -> a
+impl Flip Bool where
+  flip x = if x then False else True
+flips : Flip a => Nat -> a -> a
+flips Z x = x
+flips (S n) x = flips n (flip x)
+main = flips (S (S Z)) True
+"""
+
+test "a saturated call of a constrained function is exact and builds no closure" = withTypedObject
+  countedSource
+  (object => expectAll
+    [
+      expectEqual (Ok ()) (validateObject object),
+      expectEqual [29] (callShapes (namedInstructions object "main")),
+      -- the program has one `Flip` instance, so the method inside is selected too
+      expectEqual [29, 29] (callShapes (namedInstructions object "flips")),
+    ])
+
+selectedSource : String
+selectedSource =
+  """
+data Nat = Z | S Nat
+interface Count a where
+  down : a -> Nat -> Nat
+impl Count Bool where
+  down x Z = Z
+  down x (S n) = down x n
+main = down True (S Z)
+"""
+
+test "a saturated call of a selected method is exact and builds no closure" = withTypedObject
+  selectedSource
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectEqual [29] (callShapes (namedInstructions object "main")),
+    expectEqual [] (filter (/= 29) (callShapes (allInstructions object))),
+  ])
+
+test "a constrained function short of its arguments is still applied as a value" = withTypedObject
+  """
+interface Flip a where
+  flip : a -> a
+impl Flip Bool where
+  flip x = if x then False else True
+both : Flip a => a -> a -> a
+@noinline
+both x y = flip y
+twice : (a -> a) -> a -> a
+@noinline
+twice f x = f (f x)
+main = twice (both True) False
+"""
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectEqual [7, 32, 29] (callShapes (namedInstructions object "main")),
+  ])
+
+constructions : List Instruction -> Int
+constructions code = count ((Instruction opcode _) => opcode == 11) code
+
+test "a constructor applied to all its fields is built in place" = withTypedObject
+  """
+data Pair = Pair Bool Bool
+swap : Pair -> Pair
+@noinline
+swap (Pair a b) = Pair b a
+main = swap (Pair True False)
+"""
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectEqual [] (callShapes (namedInstructions object "swap")),
+    expectEqual 1 (constructions (namedInstructions object "swap")),
+  ])
+
+test "a constructor short of its fields is still a function value" = withTypedObject
+  """
+data Pair = Pair Bool Bool
+finish : (Bool -> Pair) -> Pair
+@noinline
+finish f = f False
+main = finish (Pair True)
+"""
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectEqual 0 (constructions (namedInstructions object "main")),
+    expectEqual [32] (callShapes (namedInstructions object "finish")),
   ])
 
 test "bytecode dictionaries project inherited requirements past all method slots" = withTypedObject

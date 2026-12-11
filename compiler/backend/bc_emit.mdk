@@ -2,7 +2,7 @@ import backend.bc_emit_state.*
 import backend.bc_native_exports.{
   partitionNativeBindings, reserveNativeReferences, NativeSelection(..)
 }
-import backend.bc_emit_dicts.{emitConstrained, emitMethod}
+import backend.bc_emit_dicts.{Apply(..), emitConstrained, emitMethod}
 import backend.bc_emit_impls.{reserveImplFrames, reserveDictionaryTables}
 import backend.bc_emit_extern.{reserveRuntimeExterns}
 import backend.bc_emit_globals.{
@@ -225,7 +225,7 @@ emitCall state output node (CallSite mode requestedTail loc) = do
         name
         evidence
         slots
-        (emitDynamicCall state output loc tail)
+        (callApply state output loc tail)
     CDict _ routes => do
       slots <- saveCallArguments state output args
       emitConstrained
@@ -235,8 +235,23 @@ emitCall state output node (CallSite mode requestedTail loc) = do
         head
         routes
         slots
-        (emitDynamicCall state output loc tail)
+        (callApply state output loc tail)
     _ => emitOrdinaryCall state output head args mode tail loc
+
+callApply : EmitState -> FunctionEmit -> Loc -> Bool -> Apply
+callApply state output loc tail =
+  Apply
+    (emitDynamicCall state output loc tail)
+    (Some (emitExactCall state output loc tail))
+
+-- The exact call of function reference [index] with [count] operands.
+emitExactCall : EmitState -> FunctionEmit -> Loc -> Bool -> Int -> Int -> Unit
+emitExactCall state output loc tail index count =
+  let site = sourceSite state loc
+  if site == 0 then
+    instruction output (if tail then 33 else 29) [index, count]
+  else
+    instruction output (if tail then 112 else 111) [index, count, site]
 
 -- Unsited calls in compiler-generated wrappers inherit their enclosing call.
 emitDynamicCall : EmitState -> FunctionEmit -> Loc -> Bool -> Int -> Unit
@@ -269,6 +284,41 @@ emitOrdinaryCall : EmitState ->
   Loc ->
   Result EmitFault Unit
 emitOrdinaryCall state output head args mode tail loc =
+  match builtInPlace state head (length args)
+    Some (opcode, operands) => do
+      emitMany state output args
+      Ok (instruction output opcode operands)
+    None => emitFunctionCall state output head args mode tail loc
+
+-- The instruction that builds the value of [head] applied to [count] operands,
+-- when [head] is a constructor of exactly that many fields: the instruction its
+-- wrapper function runs, without the call.  The name is resolved as
+-- `emitOrdinaryGlobal` resolves it, and no function shares a constructor's
+-- name, so an entry of `globals` under it is that constructor's wrapper.
+builtInPlace : EmitState -> FramedNode -> Int -> Option (Int, List Int)
+builtInPlace state head count = match (head.source, head.reads)
+  (CVar _ _, [read]) => match read.access
+    GlobalName name if count > 0
+      && not (M.has name !state.runtimeConstants)
+      && not
+        (M.has name !state.globalValues) => match constructorInfo state name
+      Some (constant, arity) =>
+        if arity == count then Some (11, [constant, arity]) else None
+      None => match namedRuntimeCtor name
+        Some RuntimeCons if count == 2 => Some (13, [])
+        _ => None
+    _ => None
+  _ => None
+
+emitFunctionCall : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  List (ChildRole, FramedNode) ->
+  CallMode ->
+  Bool ->
+  Loc ->
+  Result EmitFault Unit
+emitFunctionCall state output head args mode tail loc =
   let count = length args
   let direct = match (head.source, head.reads)
     (CVar _ _, [read]) => match read.access
@@ -618,15 +668,31 @@ emitFramed state output node = match node.source
     emitChild state output node RangeEnd
     emitArrayRange state output inclusive
   CBlock statements => emitBlock state output node statements
-  CMethod name evidence => emitMethod (emitRead
-    state
-    output) state output node name evidence [] (count => instruction output 32 [
-    count,
-  ])
-  CDict _ routes => emitConstrained (emitRead
-    state
-    output) state output node routes [] (count => instruction output 32 [count])
+  CMethod name evidence =>
+    emitMethod
+      (emitRead state output)
+      state
+      output
+      node
+      name
+      evidence
+      []
+      (valueApply output)
+  CDict _ routes =>
+    emitConstrained
+      (emitRead state output)
+      state
+      output
+      node
+      routes
+      []
+      (valueApply output)
   CStatic _ => failure output "static marker survived framing"
+
+-- A method or constrained function standing as a value is applied to its
+-- dictionaries alone, which leaves a partial application.
+valueApply : FunctionEmit -> Apply
+valueApply output = Apply (count => instruction output 32 [count]) None
 
 parameters : EmitState ->
   FunctionEmit ->
