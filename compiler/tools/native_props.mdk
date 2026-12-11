@@ -839,6 +839,13 @@ plannedSection nonce kind spellings modules env jobs =
           "\{generatedPrefix nonce}join_strings _ (x :: []) = x",
           "\{generatedPrefix nonce}join_strings sep (x :: xs) = x ++ sep ++ \{generatedPrefix nonce}join_strings sep xs",
           "",
+          "\{generatedPrefix nonce}arg s = if \{generatedPrefix nonce}needs_parens s then \"(\" ++ s ++ \")\" else s",
+          "\{generatedPrefix nonce}needs_parens s = \{runtimeAlias nonce}.stringStartsWith \"-\" s || \{generatedPrefix nonce}capital_with_space s",
+          "\{generatedPrefix nonce}capital_with_space s =",
+          "  let first = \{runtimeAlias nonce}.stringSlice 0 1 s",
+          "  first >= \"A\" && first <= \"Z\" && \{generatedPrefix nonce}has_space s 0 (\{runtimeAlias nonce}.stringLength s)",
+          "\{generatedPrefix nonce}has_space s i n = if i >= n then False else if \{runtimeAlias nonce}.stringSlice i (i + 1) s == \" \" then True else \{generatedPrefix nonce}has_space s (i + 1) n",
+          "",
           "\{generatedPrefix nonce}array_to_list arr = \{generatedPrefix nonce}array_to_list_go arr 0",
           "\{generatedPrefix nonce}array_to_list_go arr i = if i >= \{runtimeAlias nonce}.arrayLength arr then [] else \{subscript nonce kind "arr" "i"} :: \{generatedPrefix nonce}array_to_list_go arr (i + 1)",
           "",
@@ -1752,10 +1759,10 @@ displayNodeBody nonce _ _ graph prefix (GList p) name =
   "\"[\" ++ \{generatedPrefix nonce}join_strings \", \" (\{coreAlias nonce}.map (x => \{graphDisplayRef graph prefix p "x"}) \{name}) ++ \"]\""
 displayNodeBody nonce _ _ graph prefix (GArray p) name =
   "\"[|\" ++ \{generatedPrefix nonce}join_strings \", \" (\{coreAlias nonce}.map (x => \{graphDisplayRef graph prefix p "x"}) (\{generatedPrefix nonce}array_to_list \{name})) ++ \"|]\""
-displayNodeBody _ _ _ graph prefix (GOption p) name =
-  "match \{name}\n  None => \"None\"\n  Some x => \"Some (\" ++ \{graphDisplayRef graph prefix p "x"} ++ \")\""
-displayNodeBody _ _ _ graph prefix (GResult err ok) name =
-  "match \{name}\n  Err x => \"Err (\" ++ \{graphDisplayRef graph prefix err "x"} ++ \")\"\n  Ok x => \"Ok (\" ++ \{graphDisplayRef graph prefix ok "x"} ++ \")\""
+displayNodeBody nonce _ _ graph prefix (GOption p) name =
+  "match \{name}\n  None => \"None\"\n  Some x => \"Some \" ++ \{graphArgDisplay nonce graph prefix p "x"}"
+displayNodeBody nonce _ _ graph prefix (GResult err ok) name =
+  "match \{name}\n  Err x => \"Err \" ++ \{graphArgDisplay nonce graph prefix err "x"}\n  Ok x => \"Ok \" ++ \{graphArgDisplay nonce graph prefix ok "x"}"
 displayNodeBody _ _ _ graph prefix (GTuple ps) name =
   let vars = tupleVars (listLen ps)
   "match \{name}\n  (\{joinWith ", " vars}) => \"(\" ++ \{graphJoinDisplays graph prefix ps vars} ++ \")\""
@@ -2154,7 +2161,7 @@ graphNominalDisplayArm nonce modules env graph prefix plan owner (ctor@(PlanCtor
         else if listLen values == 0 then
           "\"\{source}\""
         else
-          "\"\{source} (\" ++ \{graphJoinDisplays graph prefix (map snd fields) values} ++ \")\""
+          "\"\{source}\"\{graphArgDisplays nonce graph prefix (map snd fields) values}"
       let pat =
         if hasNamedField fields then
           "\{ref} { \{joinWith ", " (namedAssignments fields values)} }"
@@ -2163,6 +2170,32 @@ graphNominalDisplayArm nonce modules env graph prefix plan owner (ctor@(PlanCtor
         else
           "\{ref} \{joinWith " " values}"
       "  \{pat} => \{text}"
+
+-- A constructor argument as `debug` writes it: parenthesised when it is itself
+-- a constructor applied to something or a negative number. The generated `arg`
+-- decides from the rendered text alone, and that is exact for the texts the
+-- display functions produce: a negative number starts with `-`; a constructor
+-- applied to something starts with a capital and holds a space; a nullary
+-- constructor, `True`, `False`, `None` and `NaN` hold no space; a string, char,
+-- tuple, list, array, `()` and a `<...>` placeholder start with their own quote
+-- or bracket and are already atomic.
+graphArgDisplay : String -> NativeGraph -> String -> GenPlan -> String -> String
+graphArgDisplay nonce graph prefix plan value =
+  "\{generatedPrefix nonce}arg (\{graphDisplayRef graph prefix plan value})"
+
+-- Each argument is preceded by one space, so the result continues a constructor
+-- name already written.
+graphArgDisplays : String ->
+  NativeGraph ->
+  String ->
+  List GenPlan ->
+  List String ->
+  String
+graphArgDisplays nonce graph prefix xs0 xs1 = go xs0 xs1
+  where
+    go (plan :: plans) (value :: values) =
+      " ++ \" \" ++ \{graphArgDisplay nonce graph prefix plan value}\{go plans values}"
+    go _ _ = ""
 
 graphNamedDisplays : NativeGraph ->
   String ->

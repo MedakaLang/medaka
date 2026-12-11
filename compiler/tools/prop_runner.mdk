@@ -25,7 +25,7 @@ import eval.eval.{
   force, lookupEnv, lookupRuntimeBinding, ppValue, recordCreateValue
 }
 import types.program_facts.{ProgramFacts}
-import support.util.{listLen, lookupAssoc, isEmptyL}
+import support.util.{joinWith, listLen, lookupAssoc, isEmptyL, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 import tools.prop_plan.{
   deleteEach,
@@ -1657,35 +1657,61 @@ renderCounterexample _ _ [(name, _)] = name ++ " = <unplanned>"
 renderCounterexample env [] ((name, _) :: rest) =
   "\{name} = <unplanned>, \{renderCounterexample env [] rest}"
 
+-- A witness is written as `debug` writes the value. A piece that is a
+-- constructor applied to something, or a negative number, is `Applied`: it
+-- takes parentheses where it is a constructor argument and nowhere else.
+-- lint-disable-next-line rule-clone-type
+data Shown = Atom String | Applied String
+
+shownText : Shown -> String
+shownText (Atom text) = text
+shownText (Applied text) = text
+
+shownArg : Shown -> String
+shownArg (Atom text) = text
+shownArg (Applied text) = "(" ++ text ++ ")"
+
 renderPlanValue : PlanEnv -> GenPlan -> Value e -> String
-renderPlanValue _ GInt value = ppValue value
-renderPlanValue _ GBool (VBool True) = "True"
-renderPlanValue _ GBool (VBool False) = "False"
-renderPlanValue _ GBool value = ppValue value
-renderPlanValue _ GFloat value = ppValue value
-renderPlanValue _ GChar value = ppValue value
-renderPlanValue _ GString value = ppValue value
-renderPlanValue _ GUnit value = ppValue value
-renderPlanValue env (GList plan) (VList values) =
-  "[" ++ renderPlanValues env plan values ++ "]"
-renderPlanValue env (GArray plan) (VArray values) =
-  "[" ++ renderPlanValues env plan (arrayValues values) ++ "]"
-renderPlanValue _ (GOption _) (VCon "None" []) = "None"
-renderPlanValue env (GOption plan) (VCon "Some" [value]) =
-  "Some(" ++ renderPlanValue env plan value ++ ")"
-renderPlanValue env (GResult err _) (VCon "Err" [value]) =
-  "Err(" ++ renderPlanValue env err value ++ ")"
-renderPlanValue env (GResult _ ok) (VCon "Ok" [value]) =
-  "Ok(" ++ renderPlanValue env ok value ++ ")"
-renderPlanValue env (GTuple plans) (VTuple values) =
-  "(" ++ renderPlanValuePairs env plans values ++ ")"
-renderPlanValue env (nominal@(GNominal key _)) value =
+renderPlanValue env plan value = shownText (renderShown env plan value)
+
+renderShown : PlanEnv -> GenPlan -> Value e -> Shown
+renderShown _ GInt value = shownNumber value
+renderShown _ GBool (VBool True) = Atom "True"
+renderShown _ GBool (VBool False) = Atom "False"
+renderShown _ GBool value = Atom (ppValue value)
+renderShown _ GFloat value = shownNumber value
+renderShown _ GChar (VChar c) =
+  Atom (debugCharLit (arrayGetUnsafe 0 (stringToChars c)))
+renderShown _ GChar value = Atom (ppValue value)
+renderShown _ GString (VString s) = Atom (debugStringLit s)
+renderShown _ GString value = Atom (ppValue value)
+renderShown _ GUnit value = Atom (ppValue value)
+renderShown env (GList plan) (VList values) =
+  Atom ("[" ++ renderPlanValues env plan values ++ "]")
+renderShown env (GArray plan) (VArray values) =
+  Atom ("[|" ++ renderPlanValues env plan (arrayValues values) ++ "|]")
+renderShown _ (GOption _) (VCon "None" []) = Atom "None"
+renderShown env (GOption plan) (VCon "Some" [value]) =
+  Applied ("Some " ++ shownArg (renderShown env plan value))
+renderShown env (GResult err _) (VCon "Err" [value]) =
+  Applied ("Err " ++ shownArg (renderShown env err value))
+renderShown env (GResult _ ok) (VCon "Ok" [value]) =
+  Applied ("Ok " ++ shownArg (renderShown env ok value))
+renderShown env (GTuple plans) (VTuple values) =
+  Atom ("(" ++ renderPlanValuePairs env plans values ++ ")")
+renderShown env (nominal@(GNominal key _)) value =
   renderNominalValue env nominal key value
-renderPlanValue env (GCustom (CustomPlan key carrier _)) value =
+renderShown env (GCustom (CustomPlan key carrier _)) value =
   match displayCarrierPlans env (carrierArgs carrier)
     Some args => renderNominalValue env (GNominal key args) key value
     None => hiddenType key
-renderPlanValue _ _ _ = "<value>"
+renderShown _ _ _ = Atom "<value>"
+
+-- A number renders as `debug` does, in parentheses when it is negative.
+shownNumber : Value e -> Shown
+shownNumber value =
+  let text = ppValue value
+  if startsWith "-" text then Applied text else Atom text
 
 renderPlanValues : PlanEnv -> GenPlan -> List (Value e) -> String
 renderPlanValues env plan xs0 = go xs0
@@ -1714,7 +1740,7 @@ renderPlanValuePairs env (plan :: plans) (value :: values) =
     "\{rendered}, \{renderPlanValuePairs env plans values}"
 renderPlanValuePairs _ _ _ = "<value>"
 
-renderNominalValue : PlanEnv -> GenPlan -> TypeKey -> Value e -> String
+renderNominalValue : PlanEnv -> GenPlan -> TypeKey -> Value e -> Shown
 renderNominalValue env nominal key value = match planDef env key
   Ok (PlanDef _ owner _ visibility ctors) =>
     if nominalVisible env owner visibility then
@@ -1728,15 +1754,15 @@ nominalVisible _ _ PlanPublicCtors = True
 nominalVisible (PlanEnv root _ _ _ _) owner PlanLocal = owner == root
 nominalVisible (PlanEnv root _ _ _ _) owner PlanAbstract = owner == root
 
-hiddenType : TypeKey -> String
-hiddenType (TypeKey name _) = "<" ++ name ++ ">"
+hiddenType : TypeKey -> Shown
+hiddenType (TypeKey name _) = Atom ("<" ++ name ++ ">")
 
 renderVisibleNominal : PlanEnv ->
   GenPlan ->
   TypeKey ->
   List PlanCtor ->
   Value e ->
-  String
+  Shown
 renderVisibleNominal env nominal key ctors (VCon runtime values) =
   match runtimeCtor runtime ctors
     Some ctor => match instantiateCtor env nominal ctor
@@ -1763,30 +1789,31 @@ renderPositionalCtor : PlanEnv ->
   PlanCtor ->
   List (Option String, GenPlan) ->
   List (Value e) ->
-  String
+  Shown
+renderPositionalCtor _ (PlanCtor source _ _) [] [] = Atom source
 renderPositionalCtor env (PlanCtor source _ _) fields values =
-  "\{source}(\{renderFields env fields values})"
+  match renderArgs env fields values
+    Some args => Applied (joinWith " " (source :: args))
+    None => Atom "<value>"
 
 renderNamedCtor : PlanEnv ->
   PlanCtor ->
   List (Option String, GenPlan) ->
   List (String, Value e) ->
-  String
+  Shown
 renderNamedCtor env (PlanCtor source _ _) fields values =
-  "\{source} { \{renderNamedFields env fields values} }"
+  Applied "\{source} { \{renderNamedFields env fields values} }"
 
-renderFields : PlanEnv ->
+-- The constructor arguments, each parenthesised where `debug` parenthesises it;
+-- `None` when the fields and the values disagree in number.
+renderArgs : PlanEnv ->
   List (Option String, GenPlan) ->
   List (Value e) ->
-  String
-renderFields _ [] [] = ""
-renderFields env ((_, plan) :: plans) (value :: values) =
-  let rendered = renderPlanValue env plan value
-  if isEmptyL plans || isEmptyL values then
-    rendered
-  else
-    "\{rendered}, \{renderFields env plans values}"
-renderFields _ _ _ = "<value>"
+  Option (List String)
+renderArgs _ [] [] = Some []
+renderArgs env ((_, plan) :: plans) (value :: values) =
+  map (shownArg (renderShown env plan value) :: _) (renderArgs env plans values)
+renderArgs _ _ _ = None
 
 renderNamedFields : PlanEnv ->
   List (Option String, GenPlan) ->

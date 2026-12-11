@@ -186,7 +186,7 @@ reports it. With `area (Box w h) = w * h` in place of the line above, the run
 ends:
 
 ```
-Testing "area is never negative" [native] ... FAILED (s = Box (-1, 1))
+Testing "area is never negative" [native] ... FAILED (s = Box (-1) 1)
   Seed: 123456789; Cases: 100
 ```
 

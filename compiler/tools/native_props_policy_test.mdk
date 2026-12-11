@@ -127,7 +127,7 @@ test "eval and native consume the shared structural shrink policy" = withFixture
         lawFailureDetail "native" "positive integer floor" "n = 11" False rows,
         lawFailureDetail "eval" "list integer floor" "xs = [-11]" False rows,
         lawFailureDetail "native" "list integer floor" "xs = [-11]" False rows,
-        lawFailureDetail "eval" "array integer floor" "xs = [-11]" False rows,
+        lawFailureDetail "eval" "array integer floor" "xs = [|-11|]" False rows,
         lawFailureDetail
           "native"
           "array integer floor"
@@ -137,7 +137,7 @@ test "eval and native consume the shared structural shrink policy" = withFixture
         lawFailureDetail
           "eval"
           "single nullary terminates"
-          "value = One()"
+          "value = One"
           False
           rows,
         lawFailureDetail
@@ -149,7 +149,7 @@ test "eval and native consume the shared structural shrink policy" = withFixture
         lawFailureDetail
           "eval"
           "multiple nullaries terminate"
-          "value = First()"
+          "value = First"
           False
           rows,
         lawFailureDetail
@@ -161,13 +161,13 @@ test "eval and native consume the shared structural shrink policy" = withFixture
         lawFailureDetail
           "eval"
           "custom self cycle warns"
-          "value = Wrap(1) (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)"
+          "value = Wrap 1 (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)"
           True
           rows,
         lawFailureDetail
           "native"
           "custom self cycle warns"
-          "value = Wrap (1) (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)"
+          "value = Wrap 1 (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)"
           True
           rows,
       ])

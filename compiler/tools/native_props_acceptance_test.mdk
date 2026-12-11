@@ -6,7 +6,7 @@ import test.{
   expectTextContainsAll, labelFail, fail
 }
 import json.{Json, parse, stringify, get, asArray, asString, asInt}
-import string.{contains, lines, replaceAll, unlines}
+import string.{contains, endsWith, lines, replaceAll, unlines}
 
 withFixtures : List (String, String) ->
   (String -> <Exec, IO> Expectation) ->
@@ -1548,6 +1548,9 @@ test "abstract custom counterexamples preserve module privacy on both engines" =
         unlines [
           "import hidden.{Hidden}",
           "prop \"private counterexample\" (value : Hidden) = False",
+          "prop \"private inside Some\" (w : Option Hidden) = match w",
+          "  Some _ => False",
+          "  None => True",
         ],
       ),
     ]
@@ -1558,9 +1561,18 @@ test "abstract custom counterexamples preserve module privacy on both engines" =
           1
           [
             ("eval", "private counterexample", "fail"),
+            ("eval", "private inside Some", "fail"),
             ("native", "private counterexample", "fail"),
+            ("native", "private inside Some", "fail"),
           ]
           (Ok (code, report)),
+        expectAll
+          (map
+            (engine => gradeWitness report engine (
+              "private inside Some",
+              "Some <Hidden>",
+            ))
+            ["eval", "native"]),
         expectTrue
           (all
             (row => match field "detail" row
@@ -1945,8 +1957,7 @@ test "custom shrinking traverses nominal fields, list elements, and tuple compon
           (all
             (row => match field "detail" row
               Some detail =>
-                contains "Box(1)" (replaceAll " " "" detail)
-                  && not (contains "500000" detail)
+                contains "Box 1" detail && not (contains "500000" detail)
               None => False)
             (propertyReports report)),
       ])
@@ -2103,7 +2114,7 @@ test "a custom carrier over a prelude Option builds natively and agrees with eva
           ]
           (Ok (code, report)),
         expectTextContainsAll
-          ["b = Box (994)"]
+          ["b = Box 994"]
           (optionOr "" (detailOf "box of an int" report)),
       ])
 
@@ -2173,3 +2184,141 @@ test "a custom carrier keeps the module alias for a payload type an imported mod
           ("native", "box of an optional imported point", "pass"),
         ]
         (runWideReport 42 target))
+
+-- A failing property reports its witness as `debug` writes the value, on the
+-- tree evaluator, the VM and the native backend alike. Each type here derives
+-- `Debug` and has one fixed generated value, so the expected text is `debug`
+-- of that value computed in this module.
+data WitPair = WitPair Int Int deriving (Debug)
+
+data WitNeg = WitNeg Float deriving (Debug)
+
+data WitColor = WitRed | WitGreen deriving (Debug)
+
+data WitHolder = WitHolder WitColor deriving (Debug)
+
+data WitRec = WitRec { x : Int, y : Option Int } deriving (Debug)
+
+data WitAtoms = WitAtoms Bool Bool (Option Int) Char Unit deriving (Debug)
+
+data WitBag = WitBag (Int, Bool) (List Int) String (Array Int) deriving (Debug)
+
+witnessFixture : String
+witnessFixture = unlines [
+  "data WitPair = WitPair Int Int deriving (Debug)",
+  "impl Arbitrary WitPair where",
+  "  arbitrary () = WitPair (0 - 1) 2",
+  "data WitNeg = WitNeg Float deriving (Debug)",
+  "impl Arbitrary WitNeg where",
+  "  arbitrary () = WitNeg (0.0 - 1.5)",
+  "data WitColor = WitRed | WitGreen deriving (Debug)",
+  "data WitHolder = WitHolder WitColor deriving (Debug)",
+  "impl Arbitrary WitHolder where",
+  "  arbitrary () = WitHolder WitGreen",
+  "data WitRec = WitRec { x : Int, y : Option Int } deriving (Debug)",
+  "impl Arbitrary WitRec where",
+  "  arbitrary () = WitRec { x = 1, y = Some (0 - 2) }",
+  "data WitAtoms = WitAtoms Bool Bool (Option Int) Char Unit deriving (Debug)",
+  "impl Arbitrary WitAtoms where",
+  "  arbitrary () = WitAtoms True False None 'c' ()",
+  "data WitBag = WitBag (Int, Bool) (List Int) String (Array Int) deriving (Debug)",
+  "impl Arbitrary WitBag where",
+  "  arbitrary () = WitBag (3, True) [1, 2] \"a b\" [| 4, 5 |]",
+  "prop \"positional ints, one negative\" (w : WitPair) = False",
+  "prop \"negative float argument\" (w : WitNeg) = False",
+  "prop \"nullary constructor argument\" (w : WitHolder) = False",
+  "prop \"record constructor\" (w : WitRec) = False",
+  "prop \"record inside Some\" (w : Option WitRec) = match w",
+  "  Some _ => False",
+  "  None => True",
+  "prop \"atomic arguments\" (w : WitAtoms) = False",
+  "prop \"tuple, list, string with a space and array\" (w : WitBag) = False",
+  "prop \"Some of Some\" (w : Option (Option Int)) = match w",
+  "  Some (Some _) => False",
+  "  _ => True",
+  "prop \"Ok\" (w : Result String Int) = match w",
+  "  Ok _ => False",
+  "  Err _ => True",
+  "prop \"Err of a constructor\" (w : Result WitPair Int) = match w",
+  "  Err _ => False",
+  "  Ok _ => True",
+  "prop \"array\" (w : Array Int) = False",
+  "prop \"negative float in Some\" (w : Option Float) = match w",
+  "  Some v => v >= 0.0",
+  "  None => True",
+]
+
+witnessExpected : List (String, String)
+witnessExpected = [
+  ("positional ints, one negative", debug (WitPair (0 - 1) 2)),
+  ("negative float argument", debug (WitNeg (0.0 - 1.5))),
+  ("nullary constructor argument", debug (WitHolder WitGreen)),
+  ("record constructor", debug WitRec { x = 1, y = Some (0 - 2) }),
+  (
+    "record inside Some",
+    debug (Some WitRec { x = 1, y = Some (0 - 2) }),
+  ),
+  ("atomic arguments", debug (WitAtoms True False None 'c' ())),
+  (
+    "tuple, list, string with a space and array",
+    debug (WitBag (3, True) [1, 2] "a b" [|4, 5|]),
+  ),
+  ("Some of Some", debug (Some (Some 0))),
+  ("Ok", debug (Ok 0 : Result String Int)),
+  (
+    "Err of a constructor",
+    debug (Err (WitPair (0 - 1) 2) : Result WitPair Int),
+  ),
+  ("array", debug ([||] : Array Int)),
+]
+
+witnessRow : String -> String -> Json -> Option Json
+witnessRow engine name report = go (propertyReports report)
+  where
+    go [] = None
+    go (row :: rows) =
+      if field "engine" row == Some engine && field "name" row == Some name then
+        Some row
+      else
+        go rows
+
+gradeWitness : Json -> String -> (String, String) -> Expectation
+gradeWitness report engine (name, text) = labelFail
+  "\{engine}: \{name}"
+  (match witnessRow engine name report
+    None => fail "no row"
+    Some row => match field "detail" row
+      None => fail "the row carries no detail"
+      Some detail => expectAll [
+        expectEqual (Some "fail") (field "status" row),
+        labelFail detail (expectTrue (endsWith "w = \{text}" detail)),
+      ])
+
+-- A negative `Float` is shrunk until the shrink fuel runs out, so its text is
+-- not fixed; its shape is.
+gradeNegativeFloat : Json -> String -> Expectation
+gradeNegativeFloat report engine = labelFail
+  "\{engine}: negative float in Some"
+  (match witnessRow engine "negative float in Some" report
+    None => fail "no row"
+    Some row => match field "detail" row
+      None => fail "the row carries no detail"
+      Some detail => expectAll [
+        expectEqual (Some "fail") (field "status" row),
+        expectTrue (contains "w = Some (-" detail),
+        expectTrue (not (contains "Some(" detail)),
+      ])
+
+test "a failing property prints its witness as debug prints the value on every engine" =
+  withFixtures
+    [("main.mdk", witnessFixture)]
+    (target => match runReport ["--engines", "eval,vm,native"] target
+      Err message => fail message
+      Ok (code, report) =>
+        expectAll
+          ([labelFail (stringify report) (expectEqual 1 code)]
+            ++ flatMap
+              (engine =>
+                gradeNegativeFloat report engine
+                  :: map (gradeWitness report engine) witnessExpected)
+              ["eval", "vm", "native"]))
