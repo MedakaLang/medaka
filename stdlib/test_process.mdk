@@ -26,6 +26,7 @@ import string.{
   drop,
   endsWith,
   indexOf,
+  indexOfFrom,
   lines,
   startsWith,
   stripPrefix,
@@ -661,8 +662,8 @@ titledFloorName titlePrefix line = do
 gradedFloorName : String -> String -> Option String
 gradedFloorName callOpen line = do
   i <- indexOf callOpen line
-  let rest = stringSlice (i + stringLength callOpen) (stringLength line) line
-  map (j => stringSlice 0 j rest) (indexOf "\"" rest)
+  let nameStart = i + stringLength callOpen
+  map (j => stringSlice nameStart j line) (indexOfFrom nameStart "\"" line)
 
 -- | The unit graded by the body following a title line: the lines up to the
 -- next top-level `test` declaration, so a block that grades nothing cannot

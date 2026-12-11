@@ -546,6 +546,87 @@ export
 countOccurrences : String -> String -> Int
 countOccurrences needle haystack = stringCountOccurrences needle haystack
 
+{- | The position of the first occurrence of `needle` in `haystack` at or
+   after position `from`, or `None`.
+
+   The position is counted from the start of `haystack`, as `indexOf`
+   counts it, not from `from`, so a loop that resumes after each hit passes
+   the hit's position plus one as `from`. A `from` below `0` counts as `0`.
+   An empty needle is found at `from`, and nowhere when `from` is past the
+   end of the string.
+
+   > indexOfFrom 2 "l" "hello"
+   Some 2
+   > indexOfFrom 3 "l" "hello"
+   Some 3
+   > indexOfFrom 4 "l" "hello"
+   None -}
+export
+indexOfFrom : Int -> String -> String -> Option Int
+indexOfFrom from needle haystack =
+  let n = stringLength haystack
+  if from > n then
+    None
+  else
+    let lo = if from < 0 then 0 else from
+    if needle == "" then
+      Some lo
+    else
+      findFrom needle n lo haystack (stringLength needle + findWindow)
+
+{- | The positions of every occurrence of `needle` in `haystack`, in
+   increasing order.
+
+   Occurrences are counted as `countOccurrences` counts them: each search
+   resumes after the end of the previous match, so matches do not overlap.
+   An empty needle has none.
+
+   > indicesOf "l" "hello"
+   [2, 3]
+   > indicesOf "aa" "aaaaa"
+   [0, 2]
+   > indicesOf "z" "hello"
+   [] -}
+export
+indicesOf : String -> String -> List Int
+indicesOf needle haystack =
+  if needle == "" then
+    []
+  else
+    indicesFrom needle (stringLength needle) (stringLength haystack) 0 haystack
+
+-- The characters a first `findFrom` window spans beyond the needle's length.
+findWindow : Int
+findWindow = 64
+
+-- The positions of the occurrences at or after `lo`, with the length of
+-- the needle `m` and of the haystack `n`.
+indicesFrom : String -> Int -> Int -> Int -> String -> List Int
+-- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+indicesFrom needle m n lo haystack =
+  match findFrom needle n lo haystack (m + findWindow)
+    None => []
+    Some i => i :: indicesFrom needle m n (i + m) haystack
+
+-- The first occurrence of a non-empty needle at or after `lo`, searching
+-- the `w` characters from `lo` and doubling `w` on a miss until the window
+-- reaches the end of the haystack (`n` characters). A needle that fits in
+-- the window and starts first is found by the window's own search, so the
+-- first hit in a window is the first hit in the string, and a hit at
+-- distance d is found after copying O(d) characters rather than the whole
+-- suffix.
+findFrom : String -> Int -> Int -> String -> Int -> Option Int
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+findFrom needle n lo haystack w =
+  let hi = min (lo + w) n
+  -- Bound: the window doubles on a miss, so the slices sum to O(distance to the hit); the cursor cache resumes the codepoint walk at the previous slice.
+  -- lint-disable-next-line rule-reslice-in-loop
+  match stringIndexOf needle (stringSlice lo hi haystack)
+    Some i => Some (lo + i)
+    None => if hi >= n then None else findFrom needle n lo haystack (w * 2)
+
 -- # Building
 
 {- | `pre` followed by `s`.
@@ -914,13 +995,13 @@ cutBetween : String ->
 cutBetween start end s = match indexOf start s
   None => Err "start anchor `\{start}` not found"
   Some i =>
-    let afterStart = drop (i + stringLength start) s
-    match indexOf end afterStart
+    let bodyStart = i + stringLength start
+    match indexOfFrom bodyStart end s
       None => Err "end anchor `\{end}` not found after start"
       Some j => Ok (
         take i s,
-        take j afterStart,
-        drop (j + stringLength end) afterStart,
+        sliceClamped bodyStart j s,
+        drop (j + stringLength end) s,
       )
 
 {- | The string with every non-overlapping occurrence of `old` replaced by

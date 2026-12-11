@@ -1737,8 +1737,25 @@ static void mdk_build_stdout_flushed(void) { mdk_build_stdout_len = 0; }
    output did not all arrive must not exit 0 (mdk_stdout_report_at_exit). */
 static int mdk_stdout_errno = 0;
 
+/* The reader of standard output has gone away (`prog | head`).  Nothing more
+   the program prints can arrive, so it ends here, the way a C program ends on
+   SIGPIPE and Go ends a program on a broken pipe at descriptor 1: at once,
+   with no report, and with the status a shell reads as SIGPIPE (141), so a
+   pipeline sees what it sees from any other tool.  The runtime ignores
+   SIGPIPE for its sockets and for the pipes of its children, where a closed
+   peer is a result the program handles; the disposition is restored for this
+   one raise.  A host that holds the signal blocked gets the same status from
+   the exit. */
+static void mdk_stdout_reader_gone(void) {
+  signal(SIGPIPE, SIG_DFL);
+  raise(SIGPIPE);
+  _exit(128 + SIGPIPE);
+}
+
 static void mdk_stdout_note_error(void) {
-  if (!mdk_stdout_errno) mdk_stdout_errno = errno ? errno : EIO;
+  int failure = errno ? errno : EIO;
+  if (failure == EPIPE) mdk_stdout_reader_gone();
+  if (!mdk_stdout_errno) mdk_stdout_errno = failure;
 }
 
 /* Standard output is block buffered when it is not a terminal, so a line the
@@ -4796,6 +4813,10 @@ static int mdk_cmd_start(const char *prog, long long args_w, mdk_cmd_child *c,
     dup2(out_fd, STDOUT_FILENO);
     dup2(err_fd, STDERR_FILENO);
     close(out_fd); close(err_fd);
+    /* An ignored signal stays ignored across exec.  A tool that inherited
+       this runtime's ignored SIGPIPE would meet a closed reader as a write
+       error it may never check, where it expects to be stopped. */
+    signal(SIGPIPE, SIG_DFL);
     execvp(prog, argv);
     const char *msg = strerror(errno);
     write(STDERR_FILENO, msg, strlen(msg));
@@ -5440,14 +5461,13 @@ __attribute__((constructor)) static void mdk_net_sigpipe_init(void) {
    libc flushes its streams.  A program whose standard output did not all
    arrive (a full device, a closed descriptor) reports it and exits 1, where
    libc's own flush would fail in silence behind exit 0.  A reader that went
-   away (EPIPE; SIGPIPE is ignored above) is not this program's error, and
-   stays silent.  The report is written without the recover path: nothing is
-   left to resume. */
+   away is not reported: the program ends as on SIGPIPE, here as at any
+   earlier write (mdk_stdout_note_error).  The report is written without the
+   recover path: nothing is left to resume. */
 static void mdk_stdout_report_at_exit(void) {
   if (fflush(stdout) != 0) mdk_stdout_note_error();
   if (!mdk_stdout_errno && !ferror(stdout)) return;
   int failure = mdk_stdout_errno ? mdk_stdout_errno : EIO;
-  if (failure == EPIPE) return;
   const char *why = strerror(failure);
   mdk_abort_coded_report(0, NULL, "E-STDOUT-WRITE",
                          "a write to standard output failed: ", why, strlen(why), NULL);

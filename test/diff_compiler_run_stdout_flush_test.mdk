@@ -298,16 +298,33 @@ seenExpectation dir (name, action, underRun) =
 --
 -- Standard output opened for reading refuses every write.  The program has
 -- nothing else to say, so its one line is lost at the flush on exit: that is
--- reported, and the exit code is 1.  A reader that went away is not the
--- program's error and stays silent.
+-- reported, and the exit code is 1.
+--
+-- A reader that went away is not reported.  The program prints more than a
+-- pipe holds, so its write is still waiting when `head` leaves, and it ends
+-- there as any tool does on SIGPIPE: the shell reads 141, and the line the
+-- program writes to standard error after its output is never written.
 
 lostScript : String
 lostScript =
   "\"$1\" run \"$2\" 1< /dev/null; echo \"run=$?\" >&2; \"$3\" 1< /dev/null; echo \"bin=$?\" >&2"
 
+goneSource : String
+goneSource =
+  "import string.{repeat}\n\nmain =\n  putStr (repeat 100000 \"gone\\n\")\n  ePutStr \"END\"\n"
+
 goneScript : String
 goneScript =
-  "{ \"$1\" run \"$2\"; echo \"run=$?\" >&2; } | true; { \"$3\"; echo \"bin=$?\" >&2; } | true"
+  "{ \"$1\" run \"$2\"; echo \"run=$?\" >&2; } | head -1; { \"$3\"; echo \"bin=$?\" >&2; } | head -1"
+
+-- A child of `runCommand` is stopped by SIGPIPE as it would be from a shell:
+-- `yes` ends when `head` leaves and says nothing on standard error.
+pipelineSource : String
+pipelineSource =
+  "main = match runCommand \"sh\" [\"-c\", \"yes | head -1\"]\n  Ok (code, out, err) => putStr \"code=\\{code} out=\\{out}err=[\\{err}]\\n\"\n  Err e => putStr \"failed: \\{e}\\n\"\n"
+
+pipelineScript : String
+pipelineScript = "\"$3\"; echo \"bin=$?\" >&2"
 
 lostExpectation : Result String (String, String) -> Expectation
 lostExpectation (Err e) = fail e
@@ -325,9 +342,10 @@ lostExpectation (Ok (out, err)) = expectAll [
 goneExpectation : Result String (String, String) -> Expectation
 goneExpectation (Err e) = fail e
 goneExpectation (Ok (out, err)) = expectAll [
-  expectEqual "" out,
-  expectTextContainsAll ["run=0", "bin=0"] err,
+  expectEqual "gone\ngone\n" out,
+  expectTextContainsAll ["run=141", "bin=141"] err,
   labelFail "reported" (expectFalse (contains "E-STDOUT-WRITE" err)),
+  labelFail "ran on" (expectFalse (contains "END" err)),
 ]
 
 streamExpectations : String -> <Exec, FileWrite, IO> List (String, Expectation)
@@ -346,8 +364,13 @@ streamExpectations dir =
       ),
       (
         "gone",
-        goneExpectation
-          (streamRun dir "gone" "main = println \"gone\"\n" goneScript),
+        goneExpectation (streamRun dir "gone" goneSource goneScript),
+      ),
+      (
+        "pipeline",
+        expectEqual
+          (Ok ("code=0 out=y\nerr=[]\n", "bin=0\n"))
+          (streamRun dir "pipeline" pipelineSource pipelineScript),
       ),
     ]
     ++ map (seenExpectation dir) seenRows

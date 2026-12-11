@@ -839,7 +839,10 @@ is written before a line goes to standard error, before a read of standard input
 before `sleepMs` and before a child process starts. A long computation that prints
 progress with none of those in between can call `flushStdout ()` to show a line at
 once. When standard output cannot be written, as on a full disk, the script says so
-on standard error and exits with status 1.
+on standard error and exits with status 1. When its reader has gone away, as in
+`script | head -1`, the script stops at its next write without a message, and the
+shell sees status 141, as from any other tool. A program started with `runCommand`
+or `process` is stopped the same way when the reader of its own output leaves.
 
 ### Which engine
 
