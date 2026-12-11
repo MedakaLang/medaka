@@ -644,7 +644,9 @@ module's function without either gives `` unbound variable `walkDir`; add `impor
 Most of what scripts need is not in the prelude. Where the common names live:
 
 - `string`: `trim`, `padLeft`, `padRight`, `repeat`, `lines`, `split`, `join`,
-  `contains`, `replace`, `replaceAll`, `replaceOnce`, `toFixed`.
+  `contains`, `replace`, `replaceAll`, `replaceOnce`, `toFixed`, `chars`, and the
+  questions about a string's characters: `all`, `any`, `find`, `countWhere`,
+  `takeWhile`, `dropWhile`, `span`.
 - `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `last`, `reverse`, `zip`.
 - `path`: `basename`, `dirname`, `extname`.
 - `map`: `countBy`, `groupByKey`, `entries`.
@@ -656,19 +658,29 @@ Most of what scripts need is not in the prelude. Where the common names live:
 The [library index](../stdlib/index.md) lists every name of every module with its
 type, one to a line, so a search of that one file for a name or for part of a type
 (`zip`, `-> Array Char`) says where the function lives and how it is called. Search
-it before writing a helper. `string.toChars` gives an `Array Char`; the prelude's
-`toList` turns it into a list.
+it before writing a helper.
+
+`string.chars` gives a string's characters as a `List Char`, for a function that
+walks them with pattern matching (`string.toChars` gives an `Array Char`). A question
+about the characters needs no list: `string.all`, `any`, `find`, `countWhere`,
+`takeWhile`, `dropWhile` and `span` take the string itself. Several of those names
+are also the prelude's list functions, so import the module under a name
+(`import string as S`) and write `S.all`.
 
 ```medaka
 import fs as F
 import fs.{walkDir}
 import list.{sortOn, tally}
 import path.{basename}
+import string as S
 import string.{lines, padLeft, repeat, trim}
 
 main =
   println (debug (basename "src/lib/main.mdk"))
   println (debug (trim "  padded  "))
+  println (S.takeWhile (c => c /= '#') "guide.md#imports")
+  println (debug (S.all S.isDigit "2026"))
+  println (debug (S.chars "abc"))
   println (padLeft 5 '.' "ab")
   println (repeat 3 "ab")
   println (debug (lines "a\nb"))
@@ -684,6 +696,9 @@ main =
 ```medaka-expect
 "main.mdk"
 "padded"
+guide.md
+True
+['a', 'b', 'c']
 ...ab
 ababab
 ["a", "b"]
