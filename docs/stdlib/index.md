@@ -18,18 +18,25 @@ A command-line argument parser.
 - [`intValue`](args.md#intvalue): `List String -> String -> String -> FlagSpec`
 - [`internal`](args.md#internal): `FlagSpec -> FlagSpec`
 - [`spec`](args.md#spec): `String -> List FlagSpec -> ArgSpec`
+- [`script`](args.md#script): `String -> List FlagSpec -> ArgSpec`
 - [`withTrailing`](args.md#withtrailing): `Trailing -> ArgSpec -> ArgSpec`
 - [`withUnknown`](args.md#withunknown): `Unknown -> ArgSpec -> ArgSpec`
 - [`withStrictDash`](args.md#withstrictdash): `ArgSpec -> ArgSpec`
 - [`canonical`](args.md#canonical): `FlagSpec -> String`
 - [`rosterOf`](args.md#rosterof): `ArgSpec -> List String`
+- [`commandOf`](args.md#commandof): `ArgSpec -> String`
 - [`unknownFlagMessage`](args.md#unknownflagmessage): `ArgSpec -> String -> String`
 - [`missingValueMessage`](args.md#missingvaluemessage): `ArgSpec -> String -> String`
 - [`invalidValueMessage`](args.md#invalidvaluemessage): `ArgSpec -> String -> String -> String`
 - [`helpBlockOf`](args.md#helpblockof): `ArgSpec -> String`
 - [`flagLabel`](args.md#flaglabel): `FlagSpec -> String`
+- [`usageOf`](args.md#usageof): `ArgSpec -> String`
 - [`usageExitCode`](args.md#usageexitcode): `Int`
 - [`parseArgs`](args.md#parseargs): `ArgSpec -> List String -> Result String Args`
+- [`Outcome`](args.md#outcome): `data Outcome`
+- [`outcomeOf`](args.md#outcomeof): `ArgSpec -> List String -> Outcome`
+- [`scriptUsageExitCode`](args.md#scriptusageexitcode): `Int`
+- [`parseOrExit`](args.md#parseorexit): `ArgSpec -> <Stdout, Stderr> Args`
 - [`flag`](args.md#flag): `String -> Args -> Bool`
 - [`flagValue`](args.md#flagvalue): `String -> Args -> Option String`
 - [`lastValue`](args.md#lastvalue): `String -> Args -> Option String`

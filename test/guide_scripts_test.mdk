@@ -170,6 +170,7 @@ interpreted = [
   "rt_regex",
   "rt_replace",
   "rt_discard",
+  "rt_flags",
   "hello_script",
   "inline_stdin",
   "tie",
@@ -216,6 +217,7 @@ shownSources = [
   "rt_lines",
   "rt_checksum",
   "rt_stdin",
+  "rt_flags",
   "limit_csv",
   "float_exponent",
   "tie",
@@ -241,6 +243,7 @@ shownOutputs = [
   "rt_lines",
   "rt_checksum",
   "rt_stdin",
+  "rt_flags",
   "limit_csv_ok",
   "float_exponent",
   "float_exponent.py",
@@ -380,6 +383,47 @@ test "a script reads its standard input and ends with the exit code it chose" = 
           hookRefusal
           (spawnBody bin file (buildIn (hookInput hookRefused))))),
   ]
+
+flagsUsage : String
+flagsUsage =
+  "usage: census [options] [arguments]\n\noptions:\n  --all, -a   count hidden files too\n  --top <N>   show only the N largest\n"
+
+-- `rt_flags` with arguments after its name, interpreted and built.
+flagsRun : String -> String
+flagsRun given = "MEDAKA_STRICT=1 \"$0\" run \"$1\" \{given}"
+
+flagsBuilt : String -> String
+flagsBuilt given =
+  "MEDAKA_STRICT=1 \"$0\" build \"$1\" -o prog >/dev/null && ./prog \{given}"
+
+flagsCases : List String
+flagsCases = ["--top 3 src docs", "-a", "--help", "--top many", "--zzz"]
+
+flagsWant : List (Result String (Int, String, String))
+flagsWant = [
+  Ok (0, "all=False top=3\ndirectories: src docs\n", ""),
+  Ok (0, "all=True top=10\ndirectories:\n", ""),
+  Ok (0, flagsUsage, ""),
+  Ok (2, "", "census: --top: expected an integer, got 'many'\n"),
+  Ok (2, "", "census: unrecognized flag '--zzz' (known: --all, -a, --top)\n"),
+]
+
+test "a script's flags, its --help and its refusal are what the page shows" =
+  withBinAndFile
+    "rt_flags"
+    (bin file =>
+      expectAll [
+        labelFail
+          "run"
+          (expectEqual
+            flagsWant
+            (map (given => spawnBody bin file (flagsRun given)) flagsCases)),
+        labelFail
+          "built"
+          (expectEqual
+            flagsWant
+            (map (given => spawnBody bin file (flagsBuilt given)) flagsCases)),
+      ])
 
 test "readAll puts U+FFFD in place of a byte that is not UTF-8" = withBinAndFile
   "stdin_bytes"

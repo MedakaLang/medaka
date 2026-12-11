@@ -844,6 +844,56 @@ on standard error and exits with status 1. When its reader has gone away, as in
 shell sees status 141, as from any other tool. A program started with `runCommand`
 or `process` is stopped the same way when the reader of its own output leaves.
 
+### Flags and `--help`
+
+`args ()` is the list of arguments after the script's name. For a script with
+flags, describe them once with the `args` module: `script` names the script and
+lists its flags, and `parseOrExit` reads the arguments against that list.
+
+```medaka
+import args.{flag, flagValue, intValue, parseOrExit, script, switch}
+import string.{join}
+
+-- census [--all] [--top N] <directory>...
+census = script "census" [
+  switch ["--all", "-a"] "count hidden files too",
+  intValue ["--top"] "N" "show only the N largest",
+]
+
+main =
+  let given = parseOrExit census
+  let top = optionOr "10" (flagValue "--top" given)
+  println "all=\{debug (flag "--all" given)} top=\{top}"
+  println (join " " ("directories:" :: given.positionals))
+```
+
+```medaka-expect
+all=False top=10
+directories:
+```
+
+```
+$ medaka run rt_flags.mdk --top 3 src docs
+all=False top=3
+directories: src docs
+$ medaka run rt_flags.mdk --help
+usage: census [options] [arguments]
+
+options:
+  --all, -a   count hidden files too
+  --top <N>   show only the N largest
+$ medaka run rt_flags.mdk --top many; echo "exit $?"
+census: --top: expected an integer, got 'many'
+exit 2
+```
+
+`--help` and `-h` print that usage text and exit with status 0. An argument the
+list refuses is reported on standard error under the script's name, with exit
+status 2. `flag`, `flagValue` and `flagValues` then ask what was given, and
+`.positionals` holds the arguments no flag claimed. A script that wants to decide
+for itself calls `outcomeOf` on `args ()` and matches on `Parsed`, `HelpAsked` and
+`Refused`.
+
 ### Which engine
 
 Use `medaka run` to execute a script on the bytecode VM. The first run of a

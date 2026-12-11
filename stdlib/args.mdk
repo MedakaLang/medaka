@@ -90,12 +90,17 @@ public export data FlagSpec = FlagSpec {
 
 {- | A command's whole argument vocabulary.
 
+   `program` and `verb` name the command in an error sentence and in
+   `usageOf`: `medaka fmt` for a specification built with `spec "fmt"`, and
+   the script's own name for one built with `script`.
+
    `strictDash` controls an undeclared single-dash token such as `-x`.
    When `False`, the default, it is a positional, so a file name starting
    with `-` still reaches the command. When `True`, it is flag-shaped and
    goes to the `unknown` policy like an undeclared `--x`. A lone `-` is a
    positional either way. -}
 public export data ArgSpec = ArgSpec {
+  program : String,
   verb : String,
   flags : List FlagSpec,
   trailing : Trailing,
@@ -192,12 +197,25 @@ internal f = { f | visibility = Internal }
 export
 spec : String -> List FlagSpec -> ArgSpec
 spec v fs = ArgSpec {
+  program = "medaka",
   verb = v,
   flags = fs,
   trailing = TrailingReject,
   unknown = RejectUnknown,
   strictDash = False,
 }
+
+{- | A specification for a script called `name`, with the given flags, no
+   trailing section, and unknown flags rejected. Its error sentences and
+   its usage text start with `name` alone.
+
+   > unknownFlagMessage (script "census" [switch ["--all"] "count every file"]) "--zzz"
+   "census: unrecognized flag '--zzz' (known: --all)" -}
+export
+script : String -> List FlagSpec -> ArgSpec
+script name fs =
+  let base = spec "" fs
+  { base | program = name }
 
 -- | The specification with a trailing-section policy.
 export
@@ -245,6 +263,16 @@ rosterGo : List FlagSpec -> List String
 rosterGo [] = []
 rosterGo (f :: rest) = f.names ++ rosterGo rest
 
+{- | The name a specification's messages start with.
+
+   > commandOf (spec "fmt" [])
+   "medaka fmt"
+   > commandOf (script "census" [])
+   "census" -}
+export
+commandOf : ArgSpec -> String
+commandOf sp = if sp.verb == "" then sp.program else "\{sp.program} \{sp.verb}"
+
 -- Render a name set the way every rejection sentence does: a verb with no
 -- flags at all says `none`, not an empty parenthesis.
 knownSet : List String -> String
@@ -258,7 +286,7 @@ knownSet ns = join ", " ns
 export
 unknownFlagMessage : ArgSpec -> String -> String
 unknownFlagMessage sp tok =
-  "medaka \{sp.verb}: unrecognized flag '\{tok}' (known: \{knownSet (rosterOf sp)})"
+  "\{commandOf sp}: unrecognized flag '\{tok}' (known: \{knownSet (rosterOf sp)})"
 
 -- > unknownFlagMessage (spec "doc" []) "--zzz"
 -- "medaka doc: unrecognized flag '--zzz' (known: none)"
@@ -270,7 +298,7 @@ unknownFlagMessage sp tok =
    "medaka build: -o requires a value" -}
 export
 missingValueMessage : ArgSpec -> String -> String
-missingValueMessage sp flg = "medaka \{sp.verb}: \{flg} requires a value"
+missingValueMessage sp flg = "\{commandOf sp}: \{flg} requires a value"
 
 {- | The error for a value a `OneOf` or `IntValue` flag does not accept.
 
@@ -281,15 +309,15 @@ missingValueMessage sp flg = "medaka \{sp.verb}: \{flg} requires a value"
 export
 invalidValueMessage : ArgSpec -> String -> String -> String
 invalidValueMessage sp flg v = match findFlag flg sp.flags
-  Some f => arityValueMessage sp.verb flg v f.arity
-  None => "medaka \{sp.verb}: \{flg}: unrecognized value '\{v}'"
+  Some f => arityValueMessage (commandOf sp) flg v f.arity
+  None => "\{commandOf sp}: \{flg}: unrecognized value '\{v}'"
 
 arityValueMessage : String -> String -> String -> Arity -> String
 arityValueMessage vb flg v (OneOf ms _) =
-  "medaka \{vb}: \{flg}: unrecognized value '\{v}' (known: \{knownSet ms})"
+  "\{vb}: \{flg}: unrecognized value '\{v}' (known: \{knownSet ms})"
 arityValueMessage vb flg v (IntValue _) =
-  "medaka \{vb}: \{flg}: expected an integer, got '\{v}'"
-arityValueMessage vb flg v _ = "medaka \{vb}: \{flg}: unrecognized value '\{v}'"
+  "\{vb}: \{flg}: expected an integer, got '\{v}'"
+arityValueMessage vb flg v _ = "\{vb}: \{flg}: unrecognized value '\{v}'"
 
 {- | The flag table of a help message: one row per public flag, in two
    columns, with no trailing newline.
@@ -340,6 +368,19 @@ helpLines (f :: rest) w =
   match rest
     [] => line
     _ => "\{line}\n\{helpLines rest w}"
+
+{- | The usage text of a command: its name, then the flag table of
+   `helpBlockOf` when it has a public flag. No trailing newline.
+
+   > usageOf (script "census" [switch ["--all", "-a"] "count every file"])
+   "usage: census [options] [arguments]\n\noptions:\n  --all, -a   count every file"
+   > usageOf (script "census" [])
+   "usage: census [arguments]" -}
+export
+usageOf : ArgSpec -> String
+usageOf sp = match helpBlockOf sp
+  "" => "usage: \{commandOf sp} [arguments]"
+  block => "usage: \{commandOf sp} [options] [arguments]\n\noptions:\n\{block}"
 
 {- | The exit code for a usage error.
 
@@ -539,6 +580,81 @@ splitEq t = do
     None
   else
     Some (stringSlice 0 i t, stringSlice (i + 1) (stringLength t) t)
+
+-- # A script's own arguments
+
+{- | What a script does with its argument list: go on with the parsed
+   arguments, print the usage text, or stop on an error sentence. -}
+public export data Outcome =
+  | Parsed Args
+  | HelpAsked
+  | Refused String
+  deriving (Eq, Debug)
+
+{- | The outcome of an argument list against a specification.
+
+   `--help` or `-h` before any `--` asks for the usage text, unless the
+   specification declares a flag of that name itself.
+
+   > outcomeOf (script "census" [switch ["--all"] "a"]) ["x", "--help"]
+   HelpAsked
+   > outcomeOf (script "census" [switch ["--all"] "a"]) ["--zzz"]
+   Refused "census: unrecognized flag '--zzz' (known: --all)" -}
+export
+outcomeOf : ArgSpec -> List String -> Outcome
+outcomeOf sp argv =
+  if asksHelp sp argv then
+    HelpAsked
+  else match parseArgs sp argv
+    Ok parsed => Parsed parsed
+    Err sentence => Refused sentence
+
+-- Whether an undeclared `--help` or `-h` stands among the command's own
+-- arguments: before a `--`, and before the first positional of a command
+-- whose trailing section starts there.
+asksHelp : ArgSpec -> List String -> Bool
+asksHelp sp argv = go argv
+  where
+    declared = rosterOf sp
+    go [] = False
+    go ("--" :: _) = False
+    go (tok :: rest)
+      | isHelpToken tok && not (elem tok declared) = True
+      | isRaw sp.trailing && not (isFlagToken sp tok) = False
+      | otherwise = go rest
+
+isHelpToken : String -> Bool
+isHelpToken tok = tok == "--help" || tok == "-h"
+
+{- | The exit code of a script whose arguments were refused.
+
+   > scriptUsageExitCode
+   2 -}
+export
+scriptUsageExitCode : Int
+scriptUsageExitCode = 2
+
+{- | The program's own arguments parsed against a specification.
+
+   On `--help` or `-h` it prints `usageOf` on standard output and exits
+   with status 0. On an argument the specification refuses it prints the
+   error sentence on standard error and exits with `scriptUsageExitCode`. -}
+export
+parseOrExit : ArgSpec -> <Stdout, Stderr> Args
+parseOrExit sp = match outcomeOf sp (args ())
+  Parsed parsed => parsed
+  HelpAsked =>
+    putStrLn (usageOf sp)
+    exit 0
+    noArgs
+  Refused sentence =>
+    ePutStrLn sentence
+    exit scriptUsageExitCode
+    noArgs
+
+-- What `parseOrExit` is typed to return after `exit`, which does not return.
+noArgs : Args
+noArgs = Args { given = [], positionals = [], rest = [] }
 
 -- # Querying a parse
 
