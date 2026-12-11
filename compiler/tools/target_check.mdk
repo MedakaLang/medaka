@@ -362,7 +362,7 @@ grantedText entries labels =
   let io =
     if contains "IO" missing then
       [
-        "`IO` stands for every host effect, so write the labels performed in its place",
+        "`IO` stands for every host effect, so write the labels performed in its place: with `<IO>` taken off a signature, `medaka check` names the labels its body performs",
       ]
     else
       []
