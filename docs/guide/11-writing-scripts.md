@@ -914,17 +914,21 @@ or `process` is stopped the same way when the reader of its own output leaves.
 
 `args ()` is the list of arguments after the script's name. For a script with
 flags, describe them once with the `args` module: `script` names the script and
-lists its flags, and `parseOrExit` reads the arguments against that list.
+lists its flags, `withOperands` says what else it takes, and `parseOrExit` reads
+the arguments against that list.
 
 ```medaka
-import args.{flag, flagValue, intValue, parseOrExit, script, switch}
+import args.{
+  flag, flagValue, intValue, parseOrExit, script, switch, withOperands
+}
 import string.{join}
 
--- census [--all] [--top N] <directory>...
-census = script "census" [
+flags = [
   switch ["--all", "-a"] "count hidden files too",
   intValue ["--top"] "N" "show only the N largest",
 ]
+
+census = withOperands "<directory>..." (script "census" flags)
 
 main =
   let given = parseOrExit census
@@ -943,7 +947,7 @@ $ medaka run rt_flags.mdk --top 3 src docs
 all=False top=3
 directories: src docs
 $ medaka run rt_flags.mdk --help
-usage: census [options] [arguments]
+usage: census [options] <directory>...
 
 options:
   --all, -a   count hidden files too

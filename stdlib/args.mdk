@@ -94,6 +94,10 @@ public export data FlagSpec = FlagSpec {
    `usageOf`: `medaka fmt` for a specification built with `spec "fmt"`, and
    the script's own name for one built with `script`.
 
+   `operands` is what the usage line says the command takes after its
+   flags. It is text for the reader, set by `withOperands`, and the parse
+   does not read it.
+
    `strictDash` controls an undeclared single-dash token such as `-x`.
    When `False`, the default, it is a positional, so a file name starting
    with `-` still reaches the command. When `True`, it is flag-shaped and
@@ -106,6 +110,7 @@ public export data ArgSpec = ArgSpec {
   trailing : Trailing,
   unknown : Unknown,
   strictDash : Bool,
+  operands : String,
 } deriving (Eq, Debug)
 
 {- | The result of a successful parse.
@@ -203,6 +208,7 @@ spec v fs = ArgSpec {
   trailing = TrailingReject,
   unknown = RejectUnknown,
   strictDash = False,
+  operands = "[arguments]",
 }
 
 {- | A specification for a script called `name`, with the given flags, no
@@ -236,6 +242,15 @@ withUnknown u sp = { sp | unknown = u }
 export
 withStrictDash : ArgSpec -> ArgSpec
 withStrictDash sp = { sp | strictDash = True }
+
+{- | The specification with `text` as what its usage line says the command
+   takes, in place of `[arguments]`.
+
+   > usageOf (withOperands "<directory>..." (script "census" []))
+   "usage: census <directory>..." -}
+export
+withOperands : String -> ArgSpec -> ArgSpec
+withOperands text sp = { sp | operands = text }
 
 -- # Renderings of a specification
 
@@ -369,8 +384,8 @@ helpLines (f :: rest) w =
     [] => line
     _ => "\{line}\n\{helpLines rest w}"
 
-{- | The usage text of a command: its name, then the flag table of
-   `helpBlockOf` when it has a public flag. No trailing newline.
+{- | The usage text of a command: its name and what it takes, then the flag
+   table of `helpBlockOf` when it has a public flag. No trailing newline.
 
    > usageOf (script "census" [switch ["--all", "-a"] "count every file"])
    "usage: census [options] [arguments]\n\noptions:\n  --all, -a   count every file"
@@ -379,8 +394,9 @@ helpLines (f :: rest) w =
 export
 usageOf : ArgSpec -> String
 usageOf sp = match helpBlockOf sp
-  "" => "usage: \{commandOf sp} [arguments]"
-  block => "usage: \{commandOf sp} [options] [arguments]\n\noptions:\n\{block}"
+  "" => "usage: \{commandOf sp} \{sp.operands}"
+  block =>
+    "usage: \{commandOf sp} [options] \{sp.operands}\n\noptions:\n\{block}"
 
 {- | The exit code for a usage error.
 

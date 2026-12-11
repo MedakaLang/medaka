@@ -104,7 +104,7 @@ Instances: `Eq`, `Debug`
 
 ```
 data ArgSpec
-  = ArgSpec { program : String, verb : String, flags : List FlagSpec, trailing : Trailing, unknown : Unknown, strictDash : Bool }
+  = ArgSpec { program : String, verb : String, flags : List FlagSpec, trailing : Trailing, unknown : Unknown, strictDash : Bool, operands : String }
 ```
 
 A command's whole argument vocabulary.
@@ -112,6 +112,10 @@ A command's whole argument vocabulary.
 `program` and `verb` name the command in an error sentence and in
 `usageOf`: `medaka fmt` for a specification built with `spec "fmt"`, and
 the script's own name for one built with `script`.
+
+`operands` is what the usage line says the command takes after its
+flags. It is text for the reader, set by `withOperands`, and the parse
+does not read it.
 
 `strictDash` controls an undeclared single-dash token such as `-x`.
 When `False`, the default, it is a positional, so a file name starting
@@ -294,6 +298,21 @@ See `ArgSpec`.
 Err "medaka x: unrecognized flag '-foo' (known: none)"
 ```
 
+### `withOperands`
+
+```
+withOperands : String -> ArgSpec -> ArgSpec
+withOperands text sp
+```
+
+The specification with `text` as what its usage line says the command
+takes, in place of `[arguments]`.
+
+```medaka
+> usageOf (withOperands "<directory>..." (script "census" []))
+"usage: census <directory>..."
+```
+
 ## Renderings of a specification
 
 ### `canonical`
@@ -426,8 +445,8 @@ usageOf : ArgSpec -> String
 usageOf sp
 ```
 
-The usage text of a command: its name, then the flag table of
-`helpBlockOf` when it has a public flag. No trailing newline.
+The usage text of a command: its name and what it takes, then the flag
+table of `helpBlockOf` when it has a public flag. No trailing newline.
 
 ```medaka
 > usageOf (script "census" [switch ["--all", "-a"] "count every file"])

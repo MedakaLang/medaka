@@ -169,6 +169,10 @@ IDENT "strictDash"
 COLON
 UPPER "Bool"
 COMMA
+IDENT "operands"
+COLON
+UPPER "String"
+COMMA
 RBRACE
 DERIVING
 LPAREN
@@ -475,6 +479,10 @@ IDENT "strictDash"
 EQUAL
 UPPER "False"
 COMMA
+IDENT "operands"
+EQUAL
+STRING "[arguments]"
+COMMA
 RBRACE
 NEWLINE
 EXPORT
@@ -571,6 +579,28 @@ PIPE
 IDENT "strictDash"
 EQUAL
 UPPER "True"
+RBRACE
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "withOperands"
+COLON
+UPPER "String"
+ARROW
+UPPER "ArgSpec"
+ARROW
+UPPER "ArgSpec"
+NEWLINE
+IDENT "withOperands"
+IDENT "text"
+IDENT "sp"
+EQUAL
+LBRACE
+IDENT "sp"
+PIPE
+IDENT "operands"
+EQUAL
+IDENT "text"
 RBRACE
 NEWLINE
 EXPORT
@@ -1153,16 +1183,27 @@ FAT_ARROW
 INTERP_OPEN "usage: "
 IDENT "commandOf"
 IDENT "sp"
-INTERP_END " [arguments]"
+INTERP_MID " "
+IDENT "sp"
+DOT
+IDENT "operands"
+INTERP_END ""
 NEWLINE
 IDENT "block"
 FAT_ARROW
+INDENT
 INTERP_OPEN "usage: "
 IDENT "commandOf"
 IDENT "sp"
-INTERP_MID " [options] [arguments]\n\noptions:\n"
+INTERP_MID " [options] "
+IDENT "sp"
+DOT
+IDENT "operands"
+INTERP_MID "\n\noptions:\n"
 IDENT "block"
 INTERP_END ""
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE

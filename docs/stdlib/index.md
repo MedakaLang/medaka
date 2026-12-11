@@ -22,6 +22,7 @@ A command-line argument parser.
 - [`withTrailing`](args.md#withtrailing): `Trailing -> ArgSpec -> ArgSpec`
 - [`withUnknown`](args.md#withunknown): `Unknown -> ArgSpec -> ArgSpec`
 - [`withStrictDash`](args.md#withstrictdash): `ArgSpec -> ArgSpec`
+- [`withOperands`](args.md#withoperands): `String -> ArgSpec -> ArgSpec`
 - [`canonical`](args.md#canonical): `FlagSpec -> String`
 - [`rosterOf`](args.md#rosterof): `ArgSpec -> List String`
 - [`commandOf`](args.md#commandof): `ArgSpec -> String`

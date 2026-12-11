@@ -388,7 +388,7 @@ test "a script reads its standard input and ends with the exit code it chose" = 
 
 flagsUsage : String
 flagsUsage =
-  "usage: census [options] [arguments]\n\noptions:\n  --all, -a   count hidden files too\n  --top <N>   show only the N largest\n"
+  "usage: census [options] <directory>...\n\noptions:\n  --all, -a   count hidden files too\n  --top <N>   show only the N largest\n"
 
 -- `rt_flags` with arguments after its name, interpreted and built.
 flagsRun : String -> String
@@ -410,22 +410,20 @@ flagsWant = [
   Ok (2, "", "census: unrecognized flag '--zzz' (known: --all, -a, --top)\n"),
 ]
 
-test "a script's flags, its --help and its refusal are what the page shows" =
-  withBinAndFile
-    "rt_flags"
-    (bin file =>
-      expectAll [
-        labelFail
-          "run"
-          (expectEqual
-            flagsWant
-            (map (given => spawnBody bin file (flagsRun given)) flagsCases)),
-        labelFail
-          "built"
-          (expectEqual
-            flagsWant
-            (map (given => spawnBody bin file (flagsBuilt given)) flagsCases)),
-      ])
+test "a script's flags, its --help and its refusal are what the page shows" = withBinAndFile
+  "rt_flags"
+  (bin file => expectAll [
+    labelFail
+      "run"
+      (expectEqual
+        flagsWant
+        (map (given => spawnBody bin file (flagsRun given)) flagsCases)),
+    labelFail
+      "built"
+      (expectEqual
+        flagsWant
+        (map (given => spawnBody bin file (flagsBuilt given)) flagsCases)),
+  ])
 
 test "readAll puts U+FFFD in place of a byte that is not UTF-8" = withBinAndFile
   "stdin_bytes"
