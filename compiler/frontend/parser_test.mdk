@@ -375,10 +375,23 @@ test "match advice suppresses tabs and root type arrows" =
 """),
     ]
 
+test "an operator before a closing parenthesis is told how a section is written" =
+  expectEqual
+    [
+      "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`",
+      "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`",
+      "expected an expression after the binary operator",
+    ]
+    [
+      parseMsg "f xs = map (1 +) xs\n",
+      parseMsg "f x xs = map (x ::) xs\n",
+      parseMsg "f xs = [1 +, 2]\n",
+    ]
+
 test "malformed operands retain their enclosing context" =
   expectEqual
     [
-      "expected an expression after the binary operator",
+      "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`",
       "expected a record field value after `=`",
       "expected a complete parenthesized expression",
     ]

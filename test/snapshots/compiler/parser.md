@@ -1,5 +1,5 @@
 # META
-source_lines=5475
+source_lines=5483
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -616,7 +616,7 @@ binRhs saved _ ctx _ pos _ (PErr _ q)
       || peekTok (contextTokens ctx) q == TComma) =
     rewind saved
     PFatal
-      (FailMsg "expected an expression after the binary operator")
+      (FailMsg (missingOperandMsg (peekTok (contextTokens ctx) q)))
       (committedErrorPos ctx q)
 binRhs saved _ _ x pos _ (PErr _ _) =
   rewind saved
@@ -624,6 +624,14 @@ binRhs saved _ _ x pos _ (PErr _ _) =
 binRhs saved _ _ _ _ _ ry =
   rewind saved
   ry
+
+-- What to say when nothing follows a binary operator, given the token that
+-- stands where the operand should. Before a `)` the writer most likely meant
+-- a section, which other languages write by leaving the operand out.
+missingOperandMsg : Token -> String
+missingOperandMsg TRParen =
+  "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`"
+missingOperandMsg _ = "expected an expression after the binary operator"
 
 binNext : Int -> ParseContext -> PR Expr -> PR Expr
 binNext lvl ctx r
@@ -5701,9 +5709,12 @@ parseResultWith mode src tokList offList =
 (DFunDef false "binRhsLevel" ((PVar "lvl")) (EIf (EBinOp "==" (EVar "lvl") (EVar "consLevel")) (EVar "lvl") (EIf (EVar "otherwise") (EBinOp "+" (EVar "lvl") (ELit (LInt 1))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "binRhs" (TyFun (TyCon "ParseMark") (TyFun (TyCon "Int") (TyFun (TyCon "ParseContext") (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyFun (TyCon "Token") (TyFun (TyApp (TyCon "PR") (TyCon "Expr")) (TyApp (TyCon "PR") (TyCon "Expr"))))))))))
 (DFunDef false "binRhs" (PWild (PVar "lvl") (PVar "ctx") (PVar "x") PWild (PVar "t") (PCon "POk" (PVar "y") (PVar "q"))) (EApp (EApp (EApp (EVar "binNext") (EVar "lvl")) (EVar "ctx")) (EApp (EApp (EVar "POk") (EApp (EApp (EApp (EApp (EVar "EBinOp") (EApp (EVar "binOpName") (EVar "t"))) (EVar "x")) (EVar "y")) (EVar "unminted"))) (EVar "q"))))
-(DFunDef false "binRhs" ((PVar "saved") PWild (PVar "ctx") PWild (PVar "pos") PWild (PCon "PErr" PWild (PVar "q"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "q") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EBinOp "||" (EBinOp "||" (EApp (EVar "isLineEndTok") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q"))) (EApp (EVar "isCloseDelim") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q")))) (EBinOp "==" (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q")) (EVar "TComma")))) (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EApp (EApp (EVar "PFatal") (EApp (EVar "FailMsg") (ELit (LString "expected an expression after the binary operator")))) (EApp (EApp (EVar "committedErrorPos") (EVar "ctx")) (EVar "q"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "binRhs" ((PVar "saved") PWild (PVar "ctx") PWild (PVar "pos") PWild (PCon "PErr" PWild (PVar "q"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "q") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EBinOp "||" (EBinOp "||" (EApp (EVar "isLineEndTok") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q"))) (EApp (EVar "isCloseDelim") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q")))) (EBinOp "==" (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q")) (EVar "TComma")))) (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EApp (EApp (EVar "PFatal") (EApp (EVar "FailMsg") (EApp (EVar "missingOperandMsg") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q"))))) (EApp (EApp (EVar "committedErrorPos") (EVar "ctx")) (EVar "q"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "binRhs" ((PVar "saved") PWild PWild (PVar "x") (PVar "pos") PWild (PCon "PErr" PWild PWild)) (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EApp (EApp (EVar "POk") (EVar "x")) (EVar "pos")))))
 (DFunDef false "binRhs" ((PVar "saved") PWild PWild PWild PWild PWild (PVar "ry")) (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EVar "ry"))))
+(DTypeSig false "missingOperandMsg" (TyFun (TyCon "Token") (TyCon "String")))
+(DFunDef false "missingOperandMsg" ((PCon "TRParen")) (ELit (LString "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`")))
+(DFunDef false "missingOperandMsg" (PWild) (ELit (LString "expected an expression after the binary operator")))
 (DTypeSig false "binNext" (TyFun (TyCon "Int") (TyFun (TyCon "ParseContext") (TyFun (TyApp (TyCon "PR") (TyCon "Expr")) (TyApp (TyCon "PR") (TyCon "Expr"))))))
 (DFunDef false "binNext" ((PVar "lvl") (PVar "ctx") (PVar "r")) (EIf (EBinOp "==" (EVar "lvl") (EVar "consLevel")) (EVar "r") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "binLevelRest") (EVar "lvl")) (EVar "ctx")) (EVar "r")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "intMinLit" (TyCon "Int"))
@@ -7260,9 +7271,12 @@ parseResultWith mode src tokList offList =
 (DFunDef false "binRhsLevel" ((PVar "lvl")) (EIf (EBinOp "==" (EVar "lvl") (EVar "consLevel")) (EVar "lvl") (EIf (EVar "otherwise") (EBinOp "+" (EVar "lvl") (ELit (LInt 1))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "binRhs" (TyFun (TyCon "ParseMark") (TyFun (TyCon "Int") (TyFun (TyCon "ParseContext") (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyFun (TyCon "Token") (TyFun (TyApp (TyCon "PR") (TyCon "Expr")) (TyApp (TyCon "PR") (TyCon "Expr"))))))))))
 (DFunDef false "binRhs" (PWild (PVar "lvl") (PVar "ctx") (PVar "x") PWild (PVar "t") (PCon "POk" (PVar "y") (PVar "q"))) (EApp (EApp (EApp (EVar "binNext") (EVar "lvl")) (EVar "ctx")) (EApp (EApp (EVar "POk") (EApp (EApp (EApp (EApp (EVar "EBinOp") (EApp (EVar "binOpName") (EVar "t"))) (EVar "x")) (EVar "y")) (EVar "unminted"))) (EVar "q"))))
-(DFunDef false "binRhs" ((PVar "saved") PWild (PVar "ctx") PWild (PVar "pos") PWild (PCon "PErr" PWild (PVar "q"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "q") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EBinOp "||" (EBinOp "||" (EApp (EVar "isLineEndTok") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q"))) (EApp (EVar "isCloseDelim") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q")))) (EBinOp "==" (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q")) (EVar "TComma")))) (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EApp (EApp (EVar "PFatal") (EApp (EVar "FailMsg") (ELit (LString "expected an expression after the binary operator")))) (EApp (EApp (EVar "committedErrorPos") (EVar "ctx")) (EVar "q"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "binRhs" ((PVar "saved") PWild (PVar "ctx") PWild (PVar "pos") PWild (PCon "PErr" PWild (PVar "q"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "q") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EBinOp "||" (EBinOp "||" (EApp (EVar "isLineEndTok") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q"))) (EApp (EVar "isCloseDelim") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q")))) (EBinOp "==" (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q")) (EVar "TComma")))) (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EApp (EApp (EVar "PFatal") (EApp (EVar "FailMsg") (EApp (EVar "missingOperandMsg") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q"))))) (EApp (EApp (EVar "committedErrorPos") (EVar "ctx")) (EVar "q"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "binRhs" ((PVar "saved") PWild PWild (PVar "x") (PVar "pos") PWild (PCon "PErr" PWild PWild)) (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EApp (EApp (EVar "POk") (EVar "x")) (EVar "pos")))))
 (DFunDef false "binRhs" ((PVar "saved") PWild PWild PWild PWild PWild (PVar "ry")) (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EVar "ry"))))
+(DTypeSig false "missingOperandMsg" (TyFun (TyCon "Token") (TyCon "String")))
+(DFunDef false "missingOperandMsg" ((PCon "TRParen")) (ELit (LString "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`")))
+(DFunDef false "missingOperandMsg" (PWild) (ELit (LString "expected an expression after the binary operator")))
 (DTypeSig false "binNext" (TyFun (TyCon "Int") (TyFun (TyCon "ParseContext") (TyFun (TyApp (TyCon "PR") (TyCon "Expr")) (TyApp (TyCon "PR") (TyCon "Expr"))))))
 (DFunDef false "binNext" ((PVar "lvl") (PVar "ctx") (PVar "r")) (EIf (EBinOp "==" (EVar "lvl") (EVar "consLevel")) (EVar "r") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "binLevelRest") (EVar "lvl")) (EVar "ctx")) (EVar "r")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "intMinLit" (TyCon "Int"))

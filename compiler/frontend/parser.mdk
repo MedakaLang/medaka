@@ -612,7 +612,7 @@ binRhs saved _ ctx _ pos _ (PErr _ q)
       || peekTok (contextTokens ctx) q == TComma) =
     rewind saved
     PFatal
-      (FailMsg "expected an expression after the binary operator")
+      (FailMsg (missingOperandMsg (peekTok (contextTokens ctx) q)))
       (committedErrorPos ctx q)
 binRhs saved _ _ x pos _ (PErr _ _) =
   rewind saved
@@ -620,6 +620,14 @@ binRhs saved _ _ x pos _ (PErr _ _) =
 binRhs saved _ _ _ _ _ ry =
   rewind saved
   ry
+
+-- What to say when nothing follows a binary operator, given the token that
+-- stands where the operand should. Before a `)` the writer most likely meant
+-- a section, which other languages write by leaving the operand out.
+missingOperandMsg : Token -> String
+missingOperandMsg TRParen =
+  "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`"
+missingOperandMsg _ = "expected an expression after the binary operator"
 
 binNext : Int -> ParseContext -> PR Expr -> PR Expr
 binNext lvl ctx r

@@ -276,6 +276,7 @@ memberAliasFor : Int -> String -> Bool -> Token -> ParserE <> UseMember
 memberAliasName : ParserE <> String
 memberAliasNameFor : Token -> ParserE <> String
 memberAliasOrNot : Int -> String -> Bool -> ParserE <> UseMember
+missingOperandMsg : Token -> String
 missingWhereIfaceMsg : ParseDiagnosticKind
 missingWhereImplMsg : ParseDiagnosticKind
 mixedByteBoundMsg : String

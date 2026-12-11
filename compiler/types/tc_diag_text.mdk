@@ -948,6 +948,8 @@ doBindArgMsg argTy =
 
 export
 doBindArgHint : String -> String
+doBindArgHint "Unit" =
+  "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`"
 doBindArgHint argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
 
 -- The same container-vs-scalar shape, when the parameter's head variable carries

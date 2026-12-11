@@ -126,7 +126,7 @@ rejections : List (String, String)
 rejections = [
   (
     "bad/do_block",
-    "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`; bind a plain `Unit` with `let` instead of `<-`",
+    "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`; a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`",
   ),
   (
     "bad/result_statement",

@@ -145,7 +145,8 @@ a `do` block is an error:
 
 ```
 error: probe.mdk:3:12: this `do` block needs a `Thenable` value here, such as `Option` or
-`Result`, but got `Unit`; bind a plain `Unit` with `let` instead of `<-`
+`Result`, but got `Unit`; a `Unit` statement belongs in a plain block, and inside a `do`
+block it is written `let _ = …`
   |
 3 |     println "step one"
   |             ^
