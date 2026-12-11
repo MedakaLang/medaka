@@ -262,6 +262,7 @@ pathNameOrigins : Map String ModuleExports -> List UsePath -> List (UsePath, Lis
 patsBindings : List Pat -> List String
 placeholderNote : String
 ppResError : ResError -> String
+preludeNameImport : PreludeNames -> ResError -> ResError
 preludeScopeFor : Option (Int, Int) -> List Decl -> List Decl -> PreludeScope
 preludeScopeMemoRef : Ref (Option ((Int, Int), PreludeScope))
 preludeScopeOf : List Decl -> List Decl -> PreludeScope

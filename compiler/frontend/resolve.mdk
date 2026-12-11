@@ -180,6 +180,7 @@ import frontend.name_scope.{
   importedSurfaces,
   BuiltinNames(..),
   PreludeNames,
+  preludeBinds,
   nameScopeWith,
   ambiguousSpaceImporters,
   occurrenceBinding,
@@ -262,6 +263,9 @@ public export data ResError =
   -- does export (same did-you-mean policy as UnboundVariable)
   -- name, owning module: the module declares the name and does not export it
   | UnexportedName String String (Option Loc)
+  -- name, imported module: the module does not export the name, and the
+  -- prelude binds it in every module
+  | PreludeNameImport String String (Option Loc)
   | NoExportedConstructors String String (Option Loc) (Option (String, TypeDeclKind))
   -- type, owning module; trailing option = the type's declaring module and
   -- the kind of declaration it has there (`typeDeclOf`), None when no surface
@@ -472,6 +476,7 @@ resErrorLoc (MethodNotInInterface _ _ l) = l
 resErrorLoc (ExternWithBody _ l) = l
 resErrorLoc (PrivateNameAccess _ _ l _) = l
 resErrorLoc (UnexportedName _ _ l) = l
+resErrorLoc (PreludeNameImport _ _ l) = l
 resErrorLoc (NoExportedConstructors _ _ l _) = l
 resErrorLoc (NewtypeCtorNotExported _ _ l) = l
 resErrorLoc (PrivilegedReexport _ _ l) = l
@@ -3194,6 +3199,8 @@ resErrorSexp (ExternWithBody n _) = "(ExternWithBody " ++ escStr n ++ ")"
 resErrorSexp (PrivateNameAccess n m _ _) =
   "(PrivateNameAccess \{escStr n} \{escStr m})"
 resErrorSexp (UnexportedName n m _) = "(UnexportedName \{escStr n} \{escStr m})"
+resErrorSexp (PreludeNameImport n m _) =
+  "(PreludeNameImport \{escStr n} \{escStr m})"
 resErrorSexp (NoExportedConstructors n m _ _) =
   "(NoExportedConstructors \{escStr n} \{escStr m})"
 resErrorSexp (NewtypeCtorNotExported n m _) =
@@ -3437,6 +3444,8 @@ ppResError (PrivateNameAccess n m _ s) = match s
   None => "module `\{m}` has no export `\{n}`"
 ppResError (UnexportedName n m _) =
   "module `\{m}` has no export `\{n}`: `\{n}` is declared there without `export`; add `export` to its declaration to import it"
+ppResError (PreludeNameImport n m _) =
+  "module `\{m}` has no export `\{n}`: `\{n}` is in the prelude, so every module has it without an import; delete it from this import"
 ppResError (NoExportedConstructors n m _ via) = match via
   Some (d, DeclData) =>
     "`\{n}` exports no constructors from module `\{m}`, which re-exports it without `(..)`; remove `(..)` or write `export import \{d}.{\{n}(..)}` in `\{m}`"
@@ -3584,6 +3593,7 @@ resErrorCode (MethodNotInInterface _ _ _) = RMethodNotInInterface
 resErrorCode (ExternWithBody _ _) = RExternWithBody
 resErrorCode (PrivateNameAccess _ _ _ _) = RPrivateName
 resErrorCode (UnexportedName _ _ _) = RPrivateName
+resErrorCode (PreludeNameImport _ _ _) = RPrivateName
 resErrorCode (NoExportedConstructors _ _ _ _) = RNoExportedCtors
 resErrorCode (NewtypeCtorNotExported _ _ _) = RNewtypeCtorPrivate
 resErrorCode (PrivilegedReexport _ _ _) = RPrivilegedReexport
@@ -4628,6 +4638,14 @@ resolveModuleG : InternalGuard ->
   (ModuleExports, List ResError, NameScope)
 resolveModuleG = resolveModuleUnder False
 
+-- A name a module does not export may be one the prelude binds: the import was
+-- written for a name that needs none, and the nearest export of the module is
+-- no help then.
+preludeNameImport : PreludeNames -> ResError -> ResError
+preludeNameImport prelude (PrivateNameAccess n m loc _)
+  | preludeBinds prelude n = PreludeNameImport n m loc
+preludeNameImport _ e = e
+
 resolveModuleUnder : Bool ->
   InternalGuard ->
   Option (String, List Decl) ->
@@ -4650,7 +4668,7 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
       (flatMap (importedSurfaces (surfaceOfModule ps seen)) prog)
   let adds = collectImports seen prog
   let importErrs =
-    adds.iaErrors
+    map (preludeNameImport ps.psNames) adds.iaErrors
       ++ importOwnNameErrors scope
       ++ privilegedReexportErrors known seen subject prog
   let errors =
