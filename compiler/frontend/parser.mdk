@@ -3061,7 +3061,14 @@ parseFunOrSig pub = defer
       arm <- parseGuardArm
       skipNewlines
       deferPure (DFunDef pub name params (EGuards [arm]) site noBinderId)
+    TIf => failP clauseGuardIf
     _ => failP "expected `:` or `=` after the definition head"
+
+-- An `if` where a clause's `=` was due: the guard of a `match` arm, written on
+-- a clause.
+clauseGuardIf : String
+clauseGuardIf =
+  "a clause is guarded with `|`, as in `f x | x > 0 = …`; `if` guards a `match` arm"
 
 -- ── extern + import declarations ─────────────────────────────────────────
 parseExtern : Bool -> Parser Decl
@@ -4552,6 +4559,7 @@ whereBindRest name pats TIndent = defer
 whereBindRest name pats TPipe = defer
   arm <- parseGuardArm
   deferPure (name, pats, EGuards [arm])
+whereBindRest _ _ TIf = failP clauseGuardIf
 whereBindRest _ _ _ = failP "expected a body for the `where` binding"
 
 -- group CONSECUTIVE same-name bindings into one LetBind (mirrors the reference

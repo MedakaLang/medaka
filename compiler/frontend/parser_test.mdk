@@ -311,6 +311,19 @@ test "an operator with no right operand reports the missing expression" =
       parseMsg "x = (a > b) >\n",
     ]
 
+test "a clause guarded with `if` is told how a clause is guarded" =
+  expectEqual
+    [
+      "a clause is guarded with `|`, as in `f x | x > 0 = …`; `if` guards a `match` arm",
+      "a clause is guarded with `|`, as in `f x | x > 0 = …`; `if` guards a `match` arm",
+      "expected `:` or `=` after the definition head",
+    ]
+    [
+      parseMsg "sign x if x > 0 = 1\nsign _ = 0\n",
+      parseMsg "main = go 1\n  where\n    go x if x > 0 = 1\n    go _ = 0\n",
+      parseMsg "sign x then 1\n",
+    ]
+
 test "match advice requires a parenthesized arrow island and a following arm" =
   expectEqual
     [
