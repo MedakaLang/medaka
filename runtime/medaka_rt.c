@@ -62,6 +62,7 @@ const long long MDK_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <unistd.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <spawn.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -4855,6 +4856,43 @@ static void mdk_cmd_sigchld_restore(const struct sigaction *old) {
   sigaction(SIGCHLD, old, NULL);
 }
 
+extern char **environ;
+
+/* Starts prog as posix_spawnp does, with its stdout and stderr on the two
+ * descriptors: the child borrows this process's address space until it execs,
+ * so a start costs the same from a large heap as from a small one, where fork
+ * copies the page tables.  Returns the pid, or -1 when the child could not be
+ * made this way, whatever the reason; the caller then forks, so an exec
+ * failure keeps its one account (the child's own, on its captured stderr). */
+static pid_t mdk_cmd_spawn(const char *prog, char **argv, int out_fd, int err_fd) {
+  /* A descriptor at or below stderr would be closed by its own redirection. */
+  if (out_fd <= STDERR_FILENO || err_fd <= STDERR_FILENO) return -1;
+  posix_spawn_file_actions_t actions;
+  posix_spawnattr_t attr;
+  if (posix_spawn_file_actions_init(&actions)) return -1;
+  if (posix_spawnattr_init(&attr)) {
+    posix_spawn_file_actions_destroy(&actions);
+    return -1;
+  }
+  /* An ignored signal stays ignored across exec.  A tool that inherited
+     this runtime's ignored SIGPIPE would meet a closed reader as a write
+     error it may never check, where it expects to be stopped. */
+  sigset_t dfl;
+  sigemptyset(&dfl);
+  sigaddset(&dfl, SIGPIPE);
+  pid_t pid = -1;
+  int set_up = !posix_spawn_file_actions_adddup2(&actions, out_fd, STDOUT_FILENO)
+            && !posix_spawn_file_actions_adddup2(&actions, err_fd, STDERR_FILENO)
+            && !posix_spawn_file_actions_addclose(&actions, out_fd)
+            && !posix_spawn_file_actions_addclose(&actions, err_fd)
+            && !posix_spawnattr_setsigdefault(&attr, &dfl)
+            && !posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF);
+  if (!set_up || posix_spawnp(&pid, prog, &actions, &attr, argv, environ)) pid = -1;
+  posix_spawnattr_destroy(&attr);
+  posix_spawn_file_actions_destroy(&actions);
+  return pid;
+}
+
 /* Starts prog with the Medaka List String args, its stdout and stderr
  * redirected to fresh temp files.  Returns 0 once the child is running.
  * Otherwise stores in *err the Err value runCommand reports and returns
@@ -4880,7 +4918,8 @@ static int mdk_cmd_start(const char *prog, long long args_w, mdk_cmd_child *c,
     return -1;
   }
 
-  pid_t pid = fork();
+  pid_t pid = mdk_cmd_spawn(prog, argv, out_fd, err_fd);
+  if (pid < 0) pid = fork();
   if (pid < 0) {
     int saved_errno = errno;
     close(out_fd); close(err_fd);
@@ -4893,9 +4932,6 @@ static int mdk_cmd_start(const char *prog, long long args_w, mdk_cmd_child *c,
     dup2(out_fd, STDOUT_FILENO);
     dup2(err_fd, STDERR_FILENO);
     close(out_fd); close(err_fd);
-    /* An ignored signal stays ignored across exec.  A tool that inherited
-       this runtime's ignored SIGPIPE would meet a closed reader as a write
-       error it may never check, where it expects to be stopped. */
     signal(SIGPIPE, SIG_DFL);
     execvp(prog, argv);
     const char *msg = strerror(errno);
