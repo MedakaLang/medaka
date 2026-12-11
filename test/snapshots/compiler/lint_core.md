@@ -1,5 +1,5 @@
 # META
-source_lines=732
+source_lines=744
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_core.mdk — the lint framework's data types: `Finding`,
@@ -146,7 +146,9 @@ public export data ProseComments = ProseComments {
 -- What every rule may ask of the one file being linted, each derived at most
 -- once per file and only if some active rule asks: the source text, its comment
 -- side channel, the constructor `Oracle`, every top-level decl paired with its
--- start location (`ffDeclLocs`, `declLocList`), the per-clause duplicate-body keys
+-- start location (`ffDeclLocs`, `declLocList`), the suppression directives with a
+-- next-line directive on a declaration widened to its lines (`ffDirectives`),
+-- the per-clause duplicate-body keys
 -- shared by the same-file rule and the cross-file occurrence list, and the scope
 -- model (`tools/lint_scope.mdk`), built only for a rule whose metadata says
 -- `NeedsScopes`.  `ffLines` is the source split into lines, built when a fix
@@ -170,6 +172,7 @@ public export data FileFacts = FileFacts {
   ffProseComments : Memo ProseComments,
   ffOracle : Memo Oracle,
   ffDeclLocs : Memo (List (Decl, Option Loc)),
+  ffDirectives : Memo (List Directive),
   ffDupClauses : Memo (List DupClause),
   ffScopes : Memo FileScopes,
   ffLines : Memo (Array String),
@@ -350,7 +353,9 @@ isScopesNeed NeedsWildIndex = False
 -- span of the outermost of the `ELoc`s that directly wrap the node, which takes
 -- in the brackets of a parenthesised node; `None` for a node no `ELoc` wraps (an
 -- application or operator expression the parser leaves bare).  `ctxDeclLoc` is
--- always the declaration's start line, where an inline suppression sits.
+-- always the declaration's start line, where a finding about the whole
+-- declaration points; a finding about an expression points at the expression, and
+-- a directive on the declaration's start line still silences it (`DScopeSpan`).
 -- `ctxBinding` is the name and site of the nearest `let` or `where` binding
 -- whose clause the node sits in, `None` outside every one; a node in the body
 -- a `let` scopes is not in its bindings.
@@ -694,8 +699,15 @@ public export data StdlibIndexError = StdlibIndexError {
 -- `public export` (not bare `data`) because a Directive is one of the four
 -- things `medaka lint --cache` persists per file (#395): the cache round-trips
 -- these values through its sexp codec, so tools/lint_cache.mdk needs the constructors.
+-- `DScopeSpan a b` covers lines `a` to `b`: a next-line directive on a
+-- declaration's first line covers the whole declaration, so it reaches a finding
+-- located at an expression inside it.
 -- lint-disable-next-line rule-clone-type
-public export data DirScope = DScopeLine Int | DScopeFile deriving (Eq, Debug)
+public export data DirScope =
+  | DScopeLine Int
+  | DScopeSpan Int Int
+  | DScopeFile
+  deriving (Eq, Debug)
 
 -- one parsed directive: which source lines it covers + which rule ids it names
 -- (empty list = all rules).
@@ -775,7 +787,7 @@ public export data DupClause = DupClause {
 (DFunDef false "findingFixOf" ((PVar "f")) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix")))
 (DData Public "CommentBlock" () ((variant "CommentBlock" (ConNamed (field "blockFirst" (TyCon "Int")) (field "blockLast" (TyCon "Int")) (field "blockTrailing" (TyCon "Bool")) (field "blockText" (TyCon "String"))))) ())
 (DData Public "ProseComments" () ((variant "ProseComments" (ConNamed (field "proseBlocks" (TyApp (TyCon "List") (TyCon "Comment"))) (field "proseLines" (TyApp (TyCon "List") (TyCon "Comment")))))) ())
-(DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffCodeLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffCommentBlocks" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "CommentBlock")))) (field "ffProseComments" (TyApp (TyCon "Memo") (TyCon "ProseComments"))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String")) (field "ffStdlibRel" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffCodeLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffCommentBlocks" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "CommentBlock")))) (field "ffProseComments" (TyApp (TyCon "Memo") (TyCon "ProseComments"))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDirectives" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Directive")))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String")) (field "ffStdlibRel" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig true "factComments" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "Comment"))))
 (DFunDef false "factComments" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffComments")))
 (DTypeSig true "factCodeLines" (TyFun (TyCon "FileFacts") (TyApp (TyCon "Array") (TyCon "String"))))
@@ -908,9 +920,9 @@ public export data DupClause = DupClause {
 (DTypeSig true "stdlibAmbiguousNames" (TyFun (TyCon "StdlibIndex") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "stdlibAmbiguousNames" ((PVar "idx")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EApp (EVar "stdlibEntriesOf") (EVar "idx")) (EVar "n"))) (ELit (LInt 1))))) (EApp (EVar "stdlibIndexNames") (EVar "idx"))))
 (DData Public "StdlibIndexError" () ((variant "StdlibIndexError" (ConNamed (field "path" (TyCon "String")) (field "source" (TyCon "String")) (field "diagnostic" (TyCon "Diag"))))) ())
-(DData Public "DirScope" () ((variant "DScopeLine" (ConPos (TyCon "Int"))) (variant "DScopeFile" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "DirScope")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DScopeLine" (PVar "$der$a0")) (PCon "DScopeLine" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "DScopeFile") (PCon "DScopeFile")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "DirScope")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DScopeLine" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DScopeLine ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "DScopeFile") () (ELit (LString "DScopeFile")))))))
+(DData Public "DirScope" () ((variant "DScopeLine" (ConPos (TyCon "Int"))) (variant "DScopeSpan" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "DScopeFile" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "DirScope")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DScopeLine" (PVar "$der$a0")) (PCon "DScopeLine" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "DScopeSpan" (PVar "$der$a0") (PVar "$der$a1")) (PCon "DScopeSpan" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "DScopeFile") (PCon "DScopeFile")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "DirScope")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DScopeLine" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DScopeLine ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "DScopeSpan" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DScopeSpan ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "DScopeFile") () (ELit (LString "DScopeFile")))))))
 (DData Public "Directive" () ((variant "Directive" (ConPos (TyCon "DirScope") (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "Directive")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Directive" (PVar "$der$a0") (PVar "$der$a1")) (PCon "Directive" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Debug" ((TyCon "Directive")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Directive" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Directive ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
@@ -956,7 +968,7 @@ public export data DupClause = DupClause {
 (DFunDef false "findingFixOf" ((PVar "f")) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix")))
 (DData Public "CommentBlock" () ((variant "CommentBlock" (ConNamed (field "blockFirst" (TyCon "Int")) (field "blockLast" (TyCon "Int")) (field "blockTrailing" (TyCon "Bool")) (field "blockText" (TyCon "String"))))) ())
 (DData Public "ProseComments" () ((variant "ProseComments" (ConNamed (field "proseBlocks" (TyApp (TyCon "List") (TyCon "Comment"))) (field "proseLines" (TyApp (TyCon "List") (TyCon "Comment")))))) ())
-(DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffCodeLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffCommentBlocks" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "CommentBlock")))) (field "ffProseComments" (TyApp (TyCon "Memo") (TyCon "ProseComments"))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String")) (field "ffStdlibRel" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffCodeLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffCommentBlocks" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "CommentBlock")))) (field "ffProseComments" (TyApp (TyCon "Memo") (TyCon "ProseComments"))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDirectives" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Directive")))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String")) (field "ffStdlibRel" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig true "factComments" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "Comment"))))
 (DFunDef false "factComments" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffComments")))
 (DTypeSig true "factCodeLines" (TyFun (TyCon "FileFacts") (TyApp (TyCon "Array") (TyCon "String"))))
@@ -1089,9 +1101,9 @@ public export data DupClause = DupClause {
 (DTypeSig true "stdlibAmbiguousNames" (TyFun (TyCon "StdlibIndex") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "stdlibAmbiguousNames" ((PVar "idx")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EApp (EVar "stdlibEntriesOf") (EVar "idx")) (EVar "n"))) (ELit (LInt 1))))) (EApp (EVar "stdlibIndexNames") (EVar "idx"))))
 (DData Public "StdlibIndexError" () ((variant "StdlibIndexError" (ConNamed (field "path" (TyCon "String")) (field "source" (TyCon "String")) (field "diagnostic" (TyCon "Diag"))))) ())
-(DData Public "DirScope" () ((variant "DScopeLine" (ConPos (TyCon "Int"))) (variant "DScopeFile" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "DirScope")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DScopeLine" (PVar "$der$a0")) (PCon "DScopeLine" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "DScopeFile") (PCon "DScopeFile")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "DirScope")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DScopeLine" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DScopeLine ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "DScopeFile") () (ELit (LString "DScopeFile")))))))
+(DData Public "DirScope" () ((variant "DScopeLine" (ConPos (TyCon "Int"))) (variant "DScopeSpan" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "DScopeFile" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "DirScope")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DScopeLine" (PVar "$der$a0")) (PCon "DScopeLine" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "DScopeSpan" (PVar "$der$a0") (PVar "$der$a1")) (PCon "DScopeSpan" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "DScopeFile") (PCon "DScopeFile")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "DirScope")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DScopeLine" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DScopeLine ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "DScopeSpan" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DScopeSpan ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "DScopeFile") () (ELit (LString "DScopeFile")))))))
 (DData Public "Directive" () ((variant "Directive" (ConPos (TyCon "DirScope") (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "Directive")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Directive" (PVar "$der$a0") (PVar "$der$a1")) (PCon "Directive" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Debug" ((TyCon "Directive")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Directive" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Directive ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))

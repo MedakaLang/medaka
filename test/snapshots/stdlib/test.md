@@ -1,5 +1,5 @@
 # META
-source_lines=679
+source_lines=706
 stages=DESUGAR,MARK
 # SOURCE
 {- | Assertions for unit tests.
@@ -552,9 +552,31 @@ expectFindings _ (Ok hits) =
 
 -- # Reading an expectation
 
--- These four read an `Expectation` without naming its constructors, which a
+-- These read an `Expectation` without naming its constructors, which a
 -- caller that also declares a `Pass` or a `Fail` of its own cannot otherwise
 -- do: the constructors resolve in this module, the accessors travel.
+
+{- | Whether an expectation passed.
+
+   The body of a `prop` is a `Bool`, so an assertion from this module becomes
+   one with `holds`:
+
+   ```medaka
+   import list.{reverse}
+   import test.{expectEqual, holds}
+
+   prop "reversing twice gives the list back" (xs : List Int) =
+     holds (expectEqual xs (reverse (reverse xs)))
+   ```
+
+   > holds (expectEqual 1 1)
+   True
+   > holds (expectEqual 1 2)
+   False -}
+export
+holds : Expectation -> Bool
+holds (Pass _ _) = True
+holds (Fail _ _ _) = False
 
 {- | The name of the outcome's constructor, `"Pass"` or `"Fail"`.
 
@@ -681,6 +703,11 @@ prop "expectEqualText never conflates a value with that value plus a digit" (n :
   match expectEqualText s (s ++ "0")
     Pass _ _ => False
     Fail _ _ _ => True
+
+-- LAW: `holds` reads the outcome and nothing else, so it is True for `pass`
+-- and for every assertion that passed, and False for every `fail`.
+prop "holds is True for a pass and False for a fail" (n : Int) (m : String) =
+  holds pass && holds (expectEqual n n) && not (holds (fail m))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "last" false))))
@@ -776,6 +803,9 @@ prop "expectEqualText never conflates a value with that value plus a digit" (n :
 (DFunDef false "expectFindings" ((PVar "what") (PCon "Err" (PVar "e"))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "a finding"))) (ELit (LString "the check could not run"))))
 (DFunDef false "expectFindings" ((PVar "what") (PCon "Ok" (PList))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ": nothing was reported")))) (ELit (LString "a finding"))) (ELit (LString "no findings"))))
 (DFunDef false "expectFindings" (PWild (PCon "Ok" (PVar "hits"))) (EApp (EApp (EVar "Pass") (ELit (LString "a finding"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "length") (EVar "hits"))))) (ELit (LString " findings")))))
+(DTypeSig true "holds" (TyFun (TyCon "Expectation") (TyCon "Bool")))
+(DFunDef false "holds" ((PCon "Pass" PWild PWild)) (EVar "True"))
+(DFunDef false "holds" ((PCon "Fail" PWild PWild PWild)) (EVar "False"))
 (DTypeSig true "expectationTag" (TyFun (TyCon "Expectation") (TyCon "String")))
 (DFunDef false "expectationTag" ((PCon "Pass" PWild PWild)) (ELit (LString "Pass")))
 (DFunDef false "expectationTag" ((PCon "Fail" PWild PWild PWild)) (ELit (LString "Fail")))
@@ -801,6 +831,7 @@ prop "expectEqualText never conflates a value with that value plus a digit" (n :
 (DProp false "labelFail is identity on Pass and prefixes the message on Fail" ((pp "l" (TyCon "String")) (pp "m" (TyCon "String"))) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "labelFail") (EVar "l")) (EVar "pass")) (EVar "pass")) (EBinOp "==" (EApp (EApp (EVar "labelFail") (EVar "l")) (EApp (EVar "fail") (EVar "m"))) (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))))
 (DProp false "expectAtLeast passes when actual equals the floor" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "expectationTag") (EApp (EApp (EVar "expectAtLeast") (EVar "n")) (EVar "n"))) (ELit (LString "Pass"))))
 (DProp false "expectEqualText never conflates a value with that value plus a digit" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "intToString") (EApp (EVar "abs") (EVar "n")))) (DoExpr (EMatch (EApp (EApp (EVar "expectEqualText") (EVar "s")) (EBinOp "++" (EVar "s") (ELit (LString "0")))) (arm (PCon "Pass" PWild PWild) () (EVar "False")) (arm (PCon "Fail" PWild PWild PWild) () (EVar "True"))))))
+(DProp false "holds is True for a pass and False for a fail" ((pp "n" (TyCon "Int")) (pp "m" (TyCon "String"))) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "holds") (EVar "pass")) (EApp (EVar "holds") (EApp (EApp (EVar "expectEqual") (EVar "n")) (EVar "n")))) (EApp (EVar "not") (EApp (EVar "holds") (EApp (EVar "fail") (EVar "m"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "last" false))))
@@ -896,6 +927,9 @@ prop "expectEqualText never conflates a value with that value plus a digit" (n :
 (DFunDef false "expectFindings" ((PVar "what") (PCon "Err" (PVar "e"))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "a finding"))) (ELit (LString "the check could not run"))))
 (DFunDef false "expectFindings" ((PVar "what") (PCon "Ok" (PList))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ": nothing was reported")))) (ELit (LString "a finding"))) (ELit (LString "no findings"))))
 (DFunDef false "expectFindings" (PWild (PCon "Ok" (PVar "hits"))) (EApp (EApp (EVar "Pass") (ELit (LString "a finding"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EMethodRef "length") (EVar "hits"))))) (ELit (LString " findings")))))
+(DTypeSig true "holds" (TyFun (TyCon "Expectation") (TyCon "Bool")))
+(DFunDef false "holds" ((PCon "Pass" PWild PWild)) (EVar "True"))
+(DFunDef false "holds" ((PCon "Fail" PWild PWild PWild)) (EVar "False"))
 (DTypeSig true "expectationTag" (TyFun (TyCon "Expectation") (TyCon "String")))
 (DFunDef false "expectationTag" ((PCon "Pass" PWild PWild)) (ELit (LString "Pass")))
 (DFunDef false "expectationTag" ((PCon "Fail" PWild PWild PWild)) (ELit (LString "Fail")))
@@ -921,3 +955,4 @@ prop "expectEqualText never conflates a value with that value plus a digit" (n :
 (DProp false "labelFail is identity on Pass and prefixes the message on Fail" ((pp "l" (TyCon "String")) (pp "m" (TyCon "String"))) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "labelFail") (EVar "l")) (EVar "pass")) (EVar "pass")) (EBinOp "==" (EApp (EApp (EVar "labelFail") (EVar "l")) (EApp (EVar "fail") (EVar "m"))) (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))))
 (DProp false "expectAtLeast passes when actual equals the floor" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "expectationTag") (EApp (EApp (EDictApp "expectAtLeast") (EVar "n")) (EVar "n"))) (ELit (LString "Pass"))))
 (DProp false "expectEqualText never conflates a value with that value plus a digit" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "intToString") (EApp (EMethodRef "abs") (EVar "n")))) (DoExpr (EMatch (EApp (EApp (EVar "expectEqualText") (EVar "s")) (EBinOp "++" (EVar "s") (ELit (LString "0")))) (arm (PCon "Pass" PWild PWild) () (EVar "False")) (arm (PCon "Fail" PWild PWild PWild) () (EVar "True"))))))
+(DProp false "holds is True for a pass and False for a fail" ((pp "n" (TyCon "Int")) (pp "m" (TyCon "String"))) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "holds") (EVar "pass")) (EApp (EVar "holds") (EApp (EApp (EDictApp "expectEqual") (EVar "n")) (EVar "n")))) (EApp (EVar "not") (EApp (EVar "holds") (EApp (EVar "fail") (EVar "m"))))))

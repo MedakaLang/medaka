@@ -395,7 +395,7 @@ presentForbidden file ((label, pattern) :: rest) = do
 scratchCell : Ref (Option (Result String String))
 scratchCell = Ref None
 
-scratch : Unit -> <Exec> Result String String
+scratch : Unit -> <FileWrite> Result String String
 scratch () = match !scratchCell
   Some v => v
   None =>
@@ -404,7 +404,7 @@ scratch () = match !scratchCell
     v
 
 -- | `content` written to `name` under `scratch`, and the path it landed at.
-scratchFile : String -> String -> <Exec, FileWrite> Result String String
+scratchFile : String -> String -> <FileWrite> Result String String
 scratchFile name content = match scratch ()
   Err e => Err "could not make a scratch directory: \{e}"
   Ok dir =>

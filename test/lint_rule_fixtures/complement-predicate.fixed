@@ -52,9 +52,9 @@ negPlain xs = isEmptyL xs
 argCmp xs = g (isNone xs)
 
 -- POSITIVE: a comment above the body, inside the declaration, survives the fix.
--- expect-next-line rule-complement-predicate
 commentOutC xs =
   -- keep this note
+  -- expect-next-line rule-complement-predicate
   isNonEmptyL xs
 
 -- POSITIVE, unfixed: a comment inside the matched span withholds the fix.

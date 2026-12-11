@@ -887,7 +887,14 @@ containsSub sub (xs@(_ :: rest))
    [3, 2, 1] -}
 export
 sortBy : (a -> a -> <e> Ordering) -> List a -> <e> List a
-sortBy cmp xs = sortMergeAll cmp (sortRuns cmp xs)
+sortBy cmp (xs@(first :: _ :: _)) =
+  let arr = arrayFromList xs
+  let n = arrayLength arr
+  let bounds = arrayMake (n / sortMinRun + 2) 0
+  let runs = sortFindRuns cmp arr n bounds
+  let sorted = sortMergePasses cmp arr (arrayMake n first) bounds runs
+  sortToList sorted (n - 1) []
+sortBy _ xs = xs
 
 -- > sortBy compare ([] : List Int)
 -- []
@@ -898,59 +905,198 @@ sortBy cmp xs = sortMergeAll cmp (sortRuns cmp xs)
 -- > sortBy compare [1, 2, 3, 2, 1]
 -- [1, 1, 2, 2, 3]
 
--- Maximal non-decreasing prefix, accumulated reversed; the caller reverses it.
-sortRunAsc : (a -> a -> <e> Ordering) ->
-  List a ->
-  a ->
-  List a ->
-  <e> (List a, List a)
-sortRunAsc _ acc x [] = (x :: acc, [])
-sortRunAsc cmp acc x (y :: ys) = match cmp x y
-  Gt => (x :: acc, y :: ys)
-  _ => sortRunAsc cmp (x :: acc) y ys
+-- A run found shorter than this is extended by insertion; so every run but the
+-- last is at least this long, whatever the comparator answers, which bounds the
+-- run count (and so the size of the boundary array) by `n / sortMinRun + 1`.
+sortMinRun : Int
+sortMinRun = 12
 
--- Maximal strictly descending prefix; prepending while descending leaves it ascending.
-sortRunDesc : (a -> a -> <e> Ordering) ->
-  List a ->
-  a ->
-  List a ->
-  <e> (List a, List a)
-sortRunDesc _ acc x [] = (x :: acc, [])
-sortRunDesc cmp acc x (y :: ys) = match cmp x y
-  Gt => sortRunDesc cmp (x :: acc) y ys
-  _ => (x :: acc, y :: ys)
+-- Splits `arr` into sorted runs in place and records where each starts in
+-- `bounds`, with `n` after the last; returns the number of runs.
+-- The sort bounds its indices with comparisons and not with `min` and `max`:
+-- those are methods of `Ord Int`, and a Wasm program that reaches the sort
+-- would carry the dictionary and both defaults for every `Ord` instance.
+sortFindRuns : (a -> a -> <e> Ordering) ->
+  Array a ->
+  Int ->
+  Array Int ->
+  <e> Int
+sortFindRuns cmp arr n bounds = go 0 0
+  where
+    go lo count =
+      if lo >= n then
+        arraySetUnsafe count n bounds
+        count
+      else
+        let hi = sortExtendRun cmp arr n lo (sortRunEnd cmp arr n lo)
+        arraySetUnsafe count lo bounds
+        go hi (count + 1)
 
-sortRunsFrom : (a -> a -> <e> Ordering) -> a -> List a -> <e> List (List a)
-sortRunsFrom _ x [] = [[x]]
-sortRunsFrom cmp x (y :: ys) = match cmp x y
-  Gt => let (run, after) = sortRunDesc cmp [x] y ys in run :: sortRuns cmp after
-  _ =>
-    let (run, after) = sortRunAsc cmp [x] y ys in
-      reverse run :: sortRuns cmp after
+-- The end of the run that starts at `lo`: the longest non-decreasing prefix of
+-- `arr[lo, n)`, or the longest strictly descending one, which is reversed in
+-- place. Strictness keeps equal elements in their input order.
+sortRunEnd : (a -> a -> <e> Ordering) -> Array a -> Int -> Int -> <e> Int
+sortRunEnd cmp arr n lo =
+  if lo + 1 >= n then
+    n
+  else if sortGtAt cmp arr (lo + 1) then
+    sortReversed arr lo (sortDescEnd cmp arr n (lo + 2))
+  else
+    sortAscEnd cmp arr n (lo + 2)
 
--- The maximal runs of `xs`, in input order. A strictly descending run is the only
--- one reversed, so no equal elements change their relative order.
-sortRuns : (a -> a -> <e> Ordering) -> List a -> <e> List (List a)
-sortRuns _ [] = []
-sortRuns cmp (x :: rest) = sortRunsFrom cmp x rest
+-- The first index from `i0` on that does not continue a non-decreasing run.
+sortAscEnd : (a -> a -> <e> Ordering) -> Array a -> Int -> Int -> <e> Int
+sortAscEnd cmp arr n i0 = go i0
+  where
+    go i = if i >= n then n else if sortGtAt cmp arr i then i else go (i + 1)
 
--- Merge two sorted runs, taking from the left on ties so the sort stays stable.
-merge : (a -> a -> <e> Ordering) -> List a -> List a -> <e> List a
-merge _ [] ys = ys
-merge _ xs [] = xs
-merge cmp (xs@(x :: xs')) (ys@(y :: ys')) = match cmp x y
-  Gt => y :: merge cmp xs ys'
-  _ => x :: merge cmp xs' ys
+-- The first index from `i0` on that does not continue a strictly descending run.
+sortDescEnd : (a -> a -> <e> Ordering) -> Array a -> Int -> Int -> <e> Int
+sortDescEnd cmp arr n i0 = go i0
+  where
+    go i = if i >= n then n else if sortGtAt cmp arr i then go (i + 1) else i
 
--- Merge adjacent pairs of runs; an odd trailing run passes through unchanged.
-sortMergePairs : (a -> a -> <e> Ordering) -> List (List a) -> <e> List (List a)
-sortMergePairs cmp (a :: b :: rest) = merge cmp a b :: sortMergePairs cmp rest
-sortMergePairs _ rs = rs
+-- Whether `arr[i - 1]` compares greater than `arr[i]`.
+sortGtAt : (a -> a -> <e> Ordering) -> Array a -> Int -> <e> Bool
+sortGtAt cmp arr i =
+  match cmp (arrayGetUnsafe (i - 1) arr) (arrayGetUnsafe i arr)
+    Gt => True
+    _ => False
 
-sortMergeAll : (a -> a -> <e> Ordering) -> List (List a) -> <e> List a
-sortMergeAll _ [] = []
-sortMergeAll _ [r] = r
-sortMergeAll cmp rs = sortMergeAll cmp (sortMergePairs cmp rs)
+-- Reverses `arr[lo, hi)` in place and returns `hi`.
+sortReversed : Array a -> Int -> Int -> Int
+sortReversed arr lo hi =
+  sortReverseRange arr lo (hi - 1)
+  hi
+
+-- Reverses `arr[i..=j]` in place.
+sortReverseRange : Array a -> Int -> Int -> Unit
+sortReverseRange arr i j =
+  if i >= j then
+    ()
+  else
+    let x = arrayGetUnsafe i arr
+    arraySetUnsafe i (arrayGetUnsafe j arr) arr
+    arraySetUnsafe j x arr
+    sortReverseRange arr (i + 1) (j - 1)
+
+-- `arr[lo, hi)` is sorted; inserts the elements after it one by one until the
+-- run is `sortMinRun` long or `arr` ends at `n`, and returns where the run ends.
+-- An element moves left only past strictly greater ones, so the sort stays stable.
+sortExtendRun : (a -> a -> <e> Ordering) ->
+  Array a ->
+  Int ->
+  Int ->
+  Int ->
+  <e> Int
+sortExtendRun cmp arr n lo hi = go hi
+  where
+    go i =
+      if i >= n || i >= lo + sortMinRun then
+        i
+      else
+        sortInsert cmp arr lo i (arrayGetUnsafe i arr)
+        go (i + 1)
+
+sortInsert : (a -> a -> <e> Ordering) -> Array a -> Int -> Int -> a -> <e> Unit
+sortInsert cmp arr lo j0 x = go j0
+  where
+    go j =
+      if j <= lo then
+        arraySetUnsafe j x arr
+      else
+        let prev = arrayGetUnsafe (j - 1) arr
+        match cmp prev x
+          Gt =>
+            arraySetUnsafe j prev arr
+            go (j - 1)
+          _ => arraySetUnsafe j x arr
+
+-- Merges adjacent runs from one buffer into the other and swaps their roles
+-- until a single run is left; returns the buffer holding it. `bounds` is
+-- rewritten in place for each pass: pair `p` reads three slots from `2 * p` on
+-- and writes slot `p`, which is never ahead of a slot still to be read.
+sortMergePasses : (a -> a -> <e> Ordering) ->
+  Array a ->
+  Array a ->
+  Array Int ->
+  Int ->
+  <e> Array a
+sortMergePasses cmp src0 dst0 bounds runs0 = go src0 dst0 runs0
+  where
+    go src dst runs =
+      if runs <= 1 then
+        src
+      else
+        sortMergePass cmp src dst bounds runs
+        go dst src ((runs + 1) / 2)
+
+sortMergePass : (a -> a -> <e> Ordering) ->
+  Array a ->
+  Array a ->
+  Array Int ->
+  Int ->
+  <e> Unit
+sortMergePass cmp src dst bounds runs = go 0
+  where
+    go p =
+      let i = p * 2
+      if i >= runs then
+        arraySetUnsafe p (arrayGetUnsafe runs bounds) bounds
+      else
+        let lo = arrayGetUnsafe i bounds
+        let mid = arrayGetUnsafe (i + 1) bounds
+        -- An odd run out has no partner: its pair ends where it does.
+        let hi = arrayGetUnsafe (if i + 1 == runs then runs else i + 2) bounds
+        sortMergePair cmp src dst lo mid hi
+        arraySetUnsafe p lo bounds
+        go (p + 1)
+
+-- Merges the sorted `src[lo, mid)` and `src[mid, hi)` into `dst[lo, hi)`. When
+-- the left run's last element is not greater than the right run's first, the
+-- merge is a plain copy.
+sortMergePair : (a -> a -> <e> Ordering) ->
+  Array a ->
+  Array a ->
+  Int ->
+  Int ->
+  Int ->
+  <e> Unit
+sortMergePair cmp src dst lo mid hi =
+  if mid >= hi || not (sortGtAt cmp src mid) then
+    arrayBlit src lo dst lo (hi - lo)
+  else
+    sortMergeRuns cmp src dst mid hi lo mid lo
+
+-- Merges `src[i0, mid)` and `src[j0, hi)` into `dst` from index `k0` on.
+sortMergeRuns : (a -> a -> <e> Ordering) ->
+  Array a ->
+  Array a ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  <e> Unit
+sortMergeRuns cmp src dst mid hi i0 j0 k0 = go i0 j0 k0
+  where
+    go i j k =
+      if i >= mid then
+        arrayBlit src j dst k (hi - j)
+      else if j >= hi then
+        arrayBlit src i dst k (mid - i)
+      else match cmp (arrayGetUnsafe i src) (arrayGetUnsafe j src)
+        Gt =>
+          arraySetUnsafe k (arrayGetUnsafe j src) dst
+          go i (j + 1) (k + 1)
+        _ =>
+          arraySetUnsafe k (arrayGetUnsafe i src) dst
+          go (i + 1) j (k + 1)
+
+-- `arr[0..=i]` consed onto `acc`.
+sortToList : Array a -> Int -> List a -> List a
+sortToList arr i acc =
+  if i < 0 then acc else sortToList arr (i - 1) (arrayGetUnsafe i arr :: acc)
 
 {- | The list sorted in ascending order.
 

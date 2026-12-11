@@ -14,11 +14,14 @@ import map as M
 
 -- Matching reads an immutable saved value. Every failed alternative can reuse
 -- it, and every exit preserves the operand stack below the matched value.
+-- `proven` says the value is known to match, so a head is not tested: the
+-- pattern only binds.
 data PatternEmit = PatternEmit {
   state : EmitState,
   output : FunctionEmit,
   bindings : M.Map String Int,
   failure : Int,
+  proven : Bool,
 }
 
 export
@@ -37,14 +40,20 @@ bindSlot env name input = match M.get name env.bindings
 
 checkHead : PatternEmit -> Int -> Int -> List Int -> Unit
 checkHead env input opcode operands =
-  instruction env.output 1 [input]
-  instruction env.output opcode operands
-  write env.output (Emit 20 [LabelTarget env.failure])
+  if env.proven then
+    ()
+  else
+    instruction env.output 1 [input]
+    instruction env.output opcode operands
+    write env.output (Emit 20 [LabelTarget env.failure])
 
 checkLiteral : PatternEmit -> Int -> Lit -> Result EmitFault Unit
-checkLiteral env input value = do
-  index <- literal env.state value
-  Ok (checkHead env input 22 [index])
+checkLiteral env input value =
+  if env.proven then
+    Ok ()
+  else do
+    index <- literal env.state value
+    Ok (checkHead env input 22 [index])
 
 fieldPattern : PatternEmit -> Int -> Int -> Pat -> Result EmitFault Unit
 fieldPattern env input ordinal = go
@@ -52,9 +61,12 @@ fieldPattern env input ordinal = go
     go PWild = Ok ()
     go (PAnn pattern _) = go pattern
     go pattern =
-      instruction env.output 1 [input]
-      instruction env.output 16 [ordinal]
-      consumePattern env pattern
+      if env.proven && isEmpty (patBinders pattern) then
+        Ok ()
+      else
+        instruction env.output 1 [input]
+        instruction env.output 16 [ordinal]
+        consumePattern env pattern
 
 fieldPatterns : PatternEmit -> Int -> List Pat -> Result EmitFault Unit
 fieldPatterns env input = go 0
@@ -155,9 +167,12 @@ matchPattern env input = go
     go (PAs name _ _ pattern) = do
       bindSlot env name input
       go pattern
-    go (POr patterns) = alternatives env input patterns
+    -- Which alternative holds, and whether a value is in a range, is not
+    -- something a proven match says: these test as an unproven one does.
+    go (POr patterns) = alternatives { env | proven = False } input patterns
     go (PAnn pattern _) = go pattern
-    go (PRng lo hi inclusive) = rangePattern env input lo hi inclusive
+    go (PRng lo hi inclusive) =
+      rangePattern { env | proven = False } input lo hi inclusive
     go (PRec _ _ _ _) =
       failure
         env.output
@@ -173,7 +188,7 @@ patternEnv state output pattern bindings failed =
   let slots =
     M.fromList
       (map (binding => ((binding : SlotBinding).name, binding.slot)) bindings)
-  let env = PatternEmit state output slots failed
+  let env = PatternEmit state output slots failed False
   if any (binding => (binding : SlotBinding).cell) bindings then
     failure
       env.output
@@ -197,7 +212,21 @@ emitParameter state output slot pattern bindings failed = do
   env <- patternEnv state output pattern bindings failed
   matchPattern env slot pattern
 
--- A let or match consumes its input from the operand stack.
+-- The pattern of an arm that a decision tree has selected outright: the path to
+-- the leaf tested every head of it, so the slot's value is only taken apart.
+export
+emitProven : EmitState ->
+  FunctionEmit ->
+  Int ->
+  Pat ->
+  List SlotBinding ->
+  Int ->
+  Result EmitFault Unit
+emitProven state output slot pattern bindings failed = do
+  env <- patternEnv state output pattern bindings failed
+  matchPattern { env | proven = True } slot pattern
+
+-- A let or a guard's bind consumes its input from the operand stack.
 export
 emitPattern : EmitState ->
   FunctionEmit ->

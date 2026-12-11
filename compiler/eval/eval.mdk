@@ -3000,7 +3000,7 @@ confineEnclosing write entry path modes0 = go modes0
 confinePath : Bool -> List String -> String -> <FileRead | e> Option String
 confinePath entry elems path =
   let admitted = match canonPath entry path
-    Some canon => anyAdmits canon elems
+    Some canon => anyAdmits entry canon elems
     None => False
   if admitted then
     None
@@ -3008,13 +3008,16 @@ confinePath entry elems path =
     let quoted = map (s => "\"\{s}\"") elems
     Some "\{path} is outside the granted authority [\{joinWith ", " quoted}]"
 
-anyAdmits : String -> List String -> <FileRead | e> Bool
-anyAdmits _ [] = False
-anyAdmits canon (el :: rest) =
-  if elementAdmits canon el then True else anyAdmits canon rest
+anyAdmits : Bool -> String -> List String -> <FileRead | e> Bool
+anyAdmits entry canon elems = go elems
+  where
+    go [] = False
+    go (el :: rest) = elementAdmits entry canon el || go rest
 
-elementAdmits : String -> String -> <FileRead | e> Bool
-elementAdmits canon el =
+-- With `entry`, `canon` was taken as an entry's, and an exact element also
+-- admits the entry it names.
+elementAdmits : Bool -> String -> String -> <FileRead | e> Bool
+elementAdmits entry canon el =
   if endsWith "*" el then
     let concrete = stringSlice 0 (stringLength el - 1) el
     match reverseL (splitOnChar '/' concrete)
@@ -3032,9 +3035,8 @@ elementAdmits canon el =
               || startsWith (appendComponent dir stem) canon
           None => False
       [] => True
-  else match canonPath False el
-    Some c => c == canon
-    None => False
+  else
+    canonPath False el == Some canon || entry && canonPath True el == Some canon
 
 -- Components of a path split on `/`, with the empty and `.` ones dropped.
 pathComponents : String -> List String
@@ -5253,7 +5255,7 @@ pSleepMsIO (VInt n) =
   VUnit
 pSleepMsIO _ = panic "sleepMs: expected Int"
 
--- The `exit` extern (stdlib/runtime.mdk: `exit : Int -> <Panic> Unit`) is
+-- The `exit` extern (stdlib/runtime.mdk: `exit : Int -> a`) is
 -- declared in the catalog but had NO binding anywhere in eval.mdk, so a user
 -- program's `exit 0`/`exit 1` hit "unbound identifier: exit" under `medaka
 -- run` while the native `medaka build` binary already handled it correctly
@@ -5400,6 +5402,34 @@ pFileMode : Value e -> <FileRead | e> Value e
 pFileMode (VString path) = resultToValue (mapResultOk VInt (fileMode path))
 pFileMode _ = panic "fileMode: not a String"
 
+pIsSymlink : Value e -> <FileRead | e> Value e
+pIsSymlink (VString path) = resultToValue (mapResultOk VBool (isSymlink path))
+pIsSymlink _ = panic "isSymlink: not a String"
+
+pSetFileMode : Value e -> Value e -> <FileWrite | e> Value e
+pSetFileMode (VString path) (VInt mode) =
+  unitResultToValue (setFileMode path mode)
+pSetFileMode _ _ = panic "setFileMode: expected String Int"
+
+pMakeTempDir : Value e -> <FileWrite | e> Value e
+pMakeTempDir (VString prefix) =
+  resultToValue (mapResultOk VString (makeTempDir prefix))
+pMakeTempDir _ = panic "makeTempDir: not a String"
+
+pReadLink : Value e -> <FileRead | e> Value e
+pReadLink (VString path) = resultToValue (mapResultOk VString (readLink path))
+pReadLink _ = panic "readLink: not a String"
+
+pCreateSymlink : Value e -> Value e -> <FileWrite | e> Value e
+pCreateSymlink (VString target) (VString path) =
+  unitResultToValue (createSymlink target path)
+pCreateSymlink _ _ = panic "createSymlink: expected String String"
+
+pSetModifiedTime : Value e -> Value e -> <FileWrite | e> Value e
+pSetModifiedTime (VString path) (VFloat seconds) =
+  unitResultToValue (setModifiedTime path seconds)
+pSetModifiedTime _ _ = panic "setModifiedTime: expected String Float"
+
 pCanonicalizePath : Value e -> <FileRead | e> Value e
 pCanonicalizePath (VString path) =
   resultToValue (mapResultOk VString (canonicalizePath path))
@@ -5453,6 +5483,14 @@ grantedEntry2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedEntry2 f = VPrim
   (path => VPrim (kind => VPrim (grant => confined True Entry grant path (_ =>
     f path kind))))
+
+-- `createSymlink` names its one authority second, after the target text.
+grantedLink : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedLink f = VPrim (target => VPrim (path => VPrim (grant =>
+  if holdsNul target then
+    nulRefused Entry
+  else
+    confined True Entry grant path (_ => f target path))))
 
 pMakeDir : Value e -> <FileWrite | e> Value e
 pMakeDir (VString path) = unitResultToValue (makeDir path)
@@ -5655,6 +5693,12 @@ ioHostExterns _ = [
   ("fileExists", granted1 False (Presence False) pFileExists),
   ("pathEntryExists", granted1 False (Presence True) pPathEntryExists),
   ("fileMode", granted1 False Follow pFileMode),
+  ("isSymlink", granted1 False Entry pIsSymlink),
+  ("setFileMode", grantedEntry2 pSetFileMode),
+  ("makeTempDir", prim1 pMakeTempDir),
+  ("readLink", granted1 False Entry pReadLink),
+  ("createSymlink", grantedLink pCreateSymlink),
+  ("setModifiedTime", granted2 pSetModifiedTime),
   ("canonicalizePath", granted1 False Follow pCanonicalizePath),
   ("listDir", granted1 False Follow pListDir),
   ("statFile", granted1 False Follow pStatFile),

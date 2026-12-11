@@ -1,11 +1,14 @@
-import args.{flag, flagValue, intValue, parseOrExit, script, switch}
+import args.{
+  flag, flagValue, intValue, parseOrExit, script, switch, withOperands
+}
 import string.{join}
 
--- census [--all] [--top N] <directory>...
-census = script "census" [
+flags = [
   switch ["--all", "-a"] "count hidden files too",
   intValue ["--top"] "N" "show only the N largest",
 ]
+
+census = withOperands "<directory>..." (script "census" flags)
 
 main =
   let given = parseOrExit census

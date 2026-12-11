@@ -940,15 +940,28 @@ kvForced loc kvs = literalForced loc (map (kv => snd kv) kvs)
 
 -- ── Literals ──────────────────────────────────────
 
+-- A char literal's body. A character that reads as nothing between two
+-- quotes, or as an ordinary space, is written as its escape.
 escapeCharLit : String -> String
-escapeCharLit c
-  | c == "'" = "\\'"
-  | c == "\\" = "\\\\"
-  | c == "\n" = "\\n"
-  | c == "\t" = "\\t"
-  | c == "\r" = "\\r"
-  | c == "\0" = "\\0"
-  | otherwise = c
+escapeCharLit c = match shortCharEscape c
+  Some escaped => escaped
+  None =>
+    let cs = stringToChars c
+    if arrayLength cs == 1 && hiddenAlone (charCode (arrayGetUnsafe 0 cs)) then
+      unicodeEscape (charCode (arrayGetUnsafe 0 cs))
+    else
+      c
+
+-- The escapes a char literal and a byte literal share.
+shortCharEscape : String -> Option String
+shortCharEscape c
+  | c == "'" = Some "\\'"
+  | c == "\\" = Some "\\\\"
+  | c == "\n" = Some "\\n"
+  | c == "\t" = Some "\\t"
+  | c == "\r" = Some "\\r"
+  | c == "\0" = Some "\\0"
+  | otherwise = None
 
 -- A byte literal body: the char-literal escapes, then printable ASCII as itself,
 -- everything else as `\xNN` in uppercase hex.
@@ -956,16 +969,67 @@ escapeByteLit : Int -> String
 escapeByteLit n = match charFromCode n
   Some c =>
     let s = charToStr c
-    let escaped = escapeCharLit s
-    if escaped /= s || n >= 32 && n < 127 then escaped else byteHexEscape n
+    match shortCharEscape s
+      Some escaped => escaped
+      None => if n >= 32 && n < 127 then s else byteHexEscape n
   None => byteHexEscape n
 
 byteHexEscape : Int -> String
 byteHexEscape n = "\\x" ++ Hex.encodeUpper (B.fromArrayAssumeByteDomain [|n|])
 
--- String-literal escaping: quote, backslash, \n \t \r, NUL, and any other C0
--- control char as `\u{XX}` — never a raw control byte (a raw NUL once landed in
--- this file's own source and made it invisible to grep).
+-- Written raw, the character cannot be seen in source, moves the text around
+-- it, or ends the line: a control (C0, DEL, C1), the soft hyphen, the zero
+-- width space, a directional mark or control, a line or paragraph separator,
+-- the word joiner and the invisible operators, the byte order mark, an
+-- interlinear annotation character. The printer writes a literal from its
+-- value, so this decides the spelling whatever the author wrote. The ranges
+-- are tests in the function, not a table: a top-level value of this module is
+-- initialised after the globals of modules that reach the printer.
+hiddenInSource : Int -> Bool
+hiddenInSource n
+  | n < 127 = n < 32
+  | n < 160 = True
+  | otherwise =
+    n == 0xAD
+      || n == 0x61C
+      || n == 0x180E
+      || n == 0x200B
+      || within 0x200E 0x200F n
+      || within 0x2028 0x202E n
+      || within 0x2060 0x206F n
+      || n == 0xFEFF
+      || within 0xFFF9 0xFFFB n
+
+-- Also hidden when it is a char literal's whole content, though it belongs
+-- raw in running text: a space other than U+0020, a joiner (emoji sequences,
+-- Indic and Persian text), a variation selector, a tag character.
+hiddenAlone : Int -> Bool
+hiddenAlone n =
+  hiddenInSource n
+    || n == 0xA0
+    || n == 0x1680
+    || within 0x2000 0x200A n
+    || within 0x200C 0x200D n
+    || n == 0x202F
+    || n == 0x205F
+    || n == 0x3000
+    || within 0xFE00 0xFE0F n
+    || within 0xE0000 0xE0FFF n
+
+within : Int -> Int -> Int -> Bool
+within lo hi n = n >= lo && n <= hi
+
+-- `\u{...}` with an even number of hex digits.
+unicodeEscape : Int -> String
+unicodeEscape n = "\\u{\{codeHex n}}"
+
+codeHex : Int -> String
+codeHex n =
+  if n < 256 then escOneHex2 n else codeHex (n / 256) ++ escOneHex2 (n % 256)
+
+-- String-literal escaping: quote, backslash, \n \t \r, NUL, and every other
+-- character `hiddenInSource` names as `\u{XX}`, never the raw character (a
+-- raw NUL once landed in this file's own source and made it invisible to grep).
 escStringLit : String -> String
 escStringLit s = "\"" ++ stringConcat (escSChars (stringToChars s) 0) ++ "\""
 
@@ -974,14 +1038,10 @@ escSChars cs i
   | i >= arrayLength cs = []
   | otherwise = escSOne (arrayGetUnsafe i cs) :: escSChars cs (i + 1)
 
+-- `escOne` in compiler/support/util.mdk escapes for the dumps and messages
+-- that module renders and stops at the C0 controls; this one writes source,
+-- where every character a reader cannot see is escaped too.
 escSOne : Char -> String
--- Cross-file duplicate of util.mdk's `escOne`, held byte-identical to it on
--- purpose (util.mdk's note records what the last divergence cost: a literal
--- NUL written into this file's own source). The copy exists because `escOne`
--- is private to util.mdk and `escSOne` is private here, and neither escaping
--- helper is something either module's public surface wants. Exporting one and
--- deleting the other is a real consolidation, not a suppression.
--- lint-disable-next-line rule-duplicate-body
 escSOne c
   | c == '\\' = "\\\\"
   | c == '"' = "\\\""
@@ -989,7 +1049,7 @@ escSOne c
   | c == '\t' = "\\t"
   | c == '\r' = "\\r"
   | c == '\0' = "\\0"
-  | charCode c < 32 = "\\u{\{escOneHex2 (charCode c)}}"
+  | hiddenInSource (charCode c) = unicodeEscape (charCode c)
   | otherwise = charToStr c
 
 printLit : Lit -> Doc
@@ -1607,8 +1667,9 @@ escEChars cs i
 sepBody : String -> Expr -> Doc
 sepBody sep body = sepBodyAt False sep body
 
--- `sameLine` pins the body to the separator's line: a `where` clause only
--- parses after a body that starts on the `=` line.
+-- `sameLine` keeps a body that fits on one line on the separator's line, with
+-- the `where` clause that follows it below. A body that holds a block cannot
+-- be one line, and goes below the separator like any other.
 sepBodyAt : Bool -> String -> Expr -> Doc
 sepBodyAt sameLine sep body
   | isGuardsBody body = printExprBody body
@@ -1638,7 +1699,12 @@ sepBodyAt sameLine sep body
     else if isDelimitedBody body || appHugsLast body then
       Hang sep (soloDoc body (_ => printExprBody body))
     else if sameLine then
-      Cat (text (sep ++ " ")) (flatDoc (soloDoc body (_ => printExprBody body)))
+      let solo = soloDoc body (_ => printExprBody body)
+      let flat = flatDoc solo
+      if docHasHardline flat then
+        Cat (text sep) (group (nest (Cat Line solo)))
+      else
+        Cat (text (sep ++ " ")) flat
     else
       Cat
         (text sep)
@@ -1910,8 +1976,9 @@ armPiece arm = match armSpan arm
 -- bare constructor pattern `None =>`, a `let` keyword, a method name) — the
 -- parser records the start position of every arm, statement, method and
 -- where-clause (`setUnitStarts`, tagged by kind: 0 arm, 1 statement, 2 impl
--- method, 3 where-clause), and the latest recorded start OF THAT KIND at or
--- before a unit's first located token is the unit's own.
+-- method, 3 where-clause, 4 record field, 5 the `where` keyword of a
+-- declaration), and the latest recorded start of that kind at or before a
+-- unit's first located token is the unit's own.
 -- Sorted by (kind, line, col) so each unit's lookup is a binary search; a
 -- scan per unit made a file with N units cost N^2, in `fmt` and in every
 -- `declToString` call lint makes after a parse.
@@ -2164,7 +2231,7 @@ printAppSpine e = match collectApp [] e
       let initOuts = pieceDocs noSep (argPiecesIndexed head (initOf args))
       let initDocs = map pieceOutDoc initOuts
       match last args
-        Some lastArg => match lastArgDocs head (isEmptyL (initOf args)) lastArg
+        Some lastArg => match lastArgDocs head (argBefore head args) lastArg
           (openD, closedD) =>
             let explode =
               group
@@ -2188,15 +2255,18 @@ printAppSpine e = match collectApp [] e
           2
           (Cat headD (concatD (map (o => Cat Line (pieceOutDoc o)) outs))))
 
+-- What the spine prints just ahead of its last argument.
+argBefore : Expr -> List Expr -> Expr
+argBefore head args = optionOr head (last (initOf args))
+
 -- The last argument of a hugging application, as (open, closed): the open
 -- form renders broken (`(x =>` with the body below, `[` with the elements
 -- below); the closed form is the ordinary one-line-when-it-fits doc.  Both
 -- share one body doc, so comments inside it are placed exactly once.
--- `isFirst` is True when this argument is also the FIRST (sole) argument of
--- the spine, the only position where a bare constructor head can fuse with a
--- following `{` (#2909).
-lastArgDocs : Expr -> Bool -> Expr -> (Doc, Doc)
-lastArgDocs head isFirst arg = match stripLocE arg
+-- `before` is what the spine prints just ahead of this argument: the argument
+-- before it, or the head when it is the sole argument (`appArgDoc`).
+lastArgDocs : Expr -> Expr -> Expr -> (Doc, Doc)
+lastArgDocs head before arg = match stripLocE arg
   ELam pats body =>
     let patsD = sepBy (text " ") (map printPatAtom pats)
     let bodyPart = sepBody " =>" body
@@ -2205,7 +2275,7 @@ lastArgDocs head isFirst arg = match stripLocE arg
     (openD, closedD)
 
   _ =>
-    let d = appArgDoc head isFirst arg
+    let d = appArgDoc head before arg
     (openDoc d, d)
 
 -- A separator+body doc with its width group removed, so the body always
@@ -2223,28 +2293,29 @@ openDoc (Cat (Text "(") (Cat (Group d) (Text ")"))) =
 openDoc (Cat (Text "(") (Cat d (Text ")"))) = Cat (text "(") (Cat d (text ")"))
 openDoc d = d
 
-argPieceAt : Expr -> Bool -> Expr -> Piece
-argPieceAt head isFirst arg = match exprSpan arg
-  (s, sc, en, ec) => Piece s sc en ec (_ => appArgDoc head isFirst arg)
+argPieceAt : Expr -> Expr -> Expr -> Piece
+argPieceAt head before arg = match exprSpan arg
+  (s, sc, en, ec) => Piece s sc en ec (_ => appArgDoc head before arg)
 
--- Piece a whole argument list, marking only the FIRST element — the one
--- position where a bare constructor head can fuse with a following `{`.
+-- Piece a whole argument list, each argument with what the spine prints just
+-- ahead of it: the head for the first, the argument before it for the rest.
 argPiecesIndexed : Expr -> List Expr -> List Piece
-argPiecesIndexed _head [] = []
-argPiecesIndexed head (a :: rest) =
-  argPieceAt head True a :: map (argPieceAt head False) rest
+argPiecesIndexed head args = go head args
+  where
+    go _ [] = []
+    go before (a :: rest) = argPieceAt head before a :: go a rest
 
 -- An application argument: atom-parenthesized by precedence, EXCEPT a tight
 -- negative literal (`f -1`) under a non-numeric head and a Ref deref (`f !r`),
 -- which the parser reads as arguments in their own right and which must print
--- bare to round-trip to the same node.  A record-update/create or variant-
--- update as the FIRST argument of a bare constructor head is force-
--- parenthesized regardless of its own precedence: `Con { … }` reparses as a
--- brace attached to `Con` itself (`upperBrace`, parser.mdk), not as `Con`
--- applied to a record-shaped argument (#2909).
-appArgDoc : Expr -> Bool -> Expr -> Doc
-appArgDoc head isFirst x =
-  if isFirst && ctorArgNeedsParens head x then
+-- bare to round-trip to the same node.  A record update that follows a bare
+-- constructor, the head or the argument `before` it, is force-parenthesized
+-- regardless of its own precedence: `Con { … }` reparses as a brace attached
+-- to `Con` itself (`upperBrace`, parser.mdk), not as a record-shaped argument
+-- after `Con` (#2909).
+appArgDoc : Expr -> Expr -> Expr -> Doc
+appArgDoc head before x =
+  if ctorArgNeedsParens before x then
     Cat (text "(") (Cat (printExpr precTop x) (text ")"))
   else if isTightNegLitArg x && not (headIsNumericHead (stripLocE head)) then
     printExprRaw None (stripLocE x)
@@ -2254,7 +2325,7 @@ appArgDoc head isFirst x =
     printExpr precPostfix x
 
 ctorArgNeedsParens : Expr -> Expr -> Bool
-ctorArgNeedsParens head arg = isBareCtorHead head && isBraceGlueArg arg
+ctorArgNeedsParens before arg = isBareCtorHead before && isBraceGlueArg arg
 
 isBareCtorHead : Expr -> Bool
 isBareCtorHead e = match stripLocE e
@@ -2312,19 +2383,42 @@ printDefRhs body = match stripLocE body
   ELetGroup binds inner => printWhere binds inner
   _ => sepBody " =" body
 
--- `body` + an indented `where` block (decl-body position only).
+-- `body` + an indented `where` block (decl-body position only). The body's
+-- comments stop at the `where` line: a comment after it belongs to the block,
+-- and one between the body and `where` stays between them.
 printWhere : List LetBind -> Expr -> Doc
 printWhere binds inner =
-  let bodyD =
+  let whereLine = whereKeywordLine binds inner
+  let bodyD = withBound whereLine (_ =>
     if isGuardsBody inner then
       printGuardArms (guardArmsOf inner)
     else
-      sepBodyAt True " =" inner
+      sepBodyAt True " =" inner)
+  let above = if whereLine > 0 then popBefore whereLine else []
+  let aboveD = concatD (map (c => Cat Hardline (text (pcText c))) above)
   Cat
     bodyD
     (Nest
       2
-      (Cat Hardline (Cat (text "where") (Nest 2 (letGroupClauses binds)))))
+      (Cat
+        aboveD
+        (Cat Hardline (Cat (text "where") (Nest 2 (letGroupClauses binds))))))
+
+-- The line of the `where` keyword that opens [binds], or 0 when the parser
+-- recorded none after the body (a tree that was not parsed from this source).
+whereKeywordLine : List LetBind -> Expr -> Int
+whereKeywordLine ((LetBind _ (clause :: _) _ _) :: _) inner = match (
+  clauseSpan clause,
+  exprSpan inner,
+)
+  ((s, sc, _, _), (_, _, bodyEnd, _)) => match unitStartAt 3 s sc
+    (first, firstCol) => match unitStartAt 5 first firstCol
+      (line, col) =>
+        if first == 0 || line == first && col == firstCol || line < bodyEnd then
+          0
+        else
+          line
+whereKeywordLine _ _ = 0
 
 guardArmsOf : Expr -> List GuardArm
 guardArmsOf e = match stripLocE e

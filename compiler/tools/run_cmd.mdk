@@ -34,7 +34,7 @@ import list.{last, take}
 import driver.profile_select.{carryVerbProfile}
 import types.target_profile.{runProfile, selectedProfile}
 import tools.target_check.{
-  RunTerms(..), runRefusal, ppTargetDiag, foldTargetDiags
+  RunTerms(..), RunAsker(..), runRefusal, ppTargetDiag, foldTargetDiags
 }
 import tools.run_policy.{readPolicy}
 import support.path.{hostText}
@@ -286,8 +286,8 @@ data RunSlotFacts = RunSlotFacts {
 -- Where this run's object is kept (`tools/run_cache`): the cache directory and
 -- the run's key. None when there is no cache directory, when a module's source
 -- is not the loader's to digest, and when the run does something an entry does
--- not replay: it counts stages, writes a link report, checks against a selected
--- target profile or has reported a stale file.
+-- not replay: it counts stages, writes a link report or a listing, checks
+-- against a selected target profile or has reported a stale file.
 runSlot : RunSlotFacts -> <IO> Option (String, String)
 runSlot facts = do
   dir <- runCacheDir ()
@@ -296,6 +296,7 @@ runSlot facts = do
   let replayable =
     envOr "MEDAKA_STAGE_COUNTS" "" == ""
       && envOr "MEDAKA_VM_LINK_REPORT" "" == ""
+      && envOr "MEDAKA_VM_LISTING" "" == ""
       && isNone !selectedProfile
       && !staleLinesReported == 0
   if replayable then
@@ -438,6 +439,9 @@ prepareInvocation invocation sourcesMatch argv =
         vm = match engine
           VmEngine => True
           EvalEngine => False,
+        asker = match invocation
+          UserRun => RunVerb
+          ProbeBuild { output } => TestVerb,
       }
       progArgsRef := progArgs
       let prelude = orExit (readPreludeSources stdlibDir)

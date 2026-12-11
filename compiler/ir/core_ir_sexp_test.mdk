@@ -473,7 +473,7 @@ test "a String literal survives the round trip, control and wide characters incl
         "\u{01}",
         "\u{02}SS",
         "\u{1f}",
-        "xy",
+        "x\u{7f}y",
         "line\nbreak \"q\" back\\slash\ttab\r",
         "é世",
         "😀x",

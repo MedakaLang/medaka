@@ -1,5 +1,5 @@
 # META
-source_lines=1337
+source_lines=1379
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -220,10 +220,51 @@ extern fsync : (path : String) -> <FileWrite path> Result String Unit
 extern removeDir : (path : String) -> <FileWrite path> Result String Unit
 
 -- | A path's size in bytes, whether it is a directory, whether it is a
--- regular file, and its modification time in seconds. `fs.stat` returns the
--- same as a record.
+-- regular file, and its modification time in seconds since the Unix epoch,
+-- with the fraction the host keeps. `fs.stat` returns the same as a record.
 extern statFile : (path : String) ->
   <FileRead path> Result String (Int, Bool, Bool, Float)
+
+-- | Whether the entry at a path is itself a symbolic link, judged without
+-- following it: `Ok True` for a link, a dangling one included, `Ok False` for
+-- a file, a directory or anything else, and `Err` with the host's message
+-- when the entry cannot be examined (a missing path is `ENOENT`).
+extern isSymlink : (path : String) -> <FileRead path> Result String Bool
+
+-- | Sets a path's permission bits to the integer, which names them
+-- (`0o755` is `rwxr-xr-x`) and must lie in `0` to `4095`, else it is an `Err`.
+-- It acts on the entry itself and never follows a symbolic link: a path
+-- that is a link is an `Err` on Linux and has its own mode changed on macOS.
+extern setFileMode : (path : String) ->
+  Int ->
+  <FileWrite path> Result String Unit
+
+-- | Makes a new, empty directory that only its owner can use, and returns
+-- its absolute path. The directory is made under the one the `TMPDIR`
+-- variable names (`/tmp` when it is unset or empty) and its name starts with
+-- `prefix`, which must not contain `/`. The caller removes it.
+extern makeTempDir : (prefix : String) -> <FileWrite> Result String String
+
+-- | The text a symbolic link holds, as it was stored: a relative target stays
+-- relative and is not resolved, and a target of any length comes back whole.
+-- It is `Err` with the host's message when the path is not a link (`EINVAL`) or
+-- cannot be examined (a missing path is `ENOENT`).
+extern readLink : (path : String) -> <FileRead path> Result String String
+
+-- | Makes `path` a symbolic link that holds `target`, which is stored as
+-- written and need not exist. It never replaces: a `path` that exists, of any
+-- kind, is an `Err` (`EEXIST`).
+extern createSymlink : (target : String) ->
+  (path : String) ->
+  <FileWrite path> Result String Unit
+
+-- | Sets a file's modification time, and its access time to the same instant,
+-- to a number of seconds since the Unix epoch, with the fraction the host
+-- keeps (nanoseconds on Linux and macOS). It follows a symbolic link, as
+-- `statFile` does. A time that is negative or not finite is an `Err`.
+extern setModifiedTime : (path : String) ->
+  Float ->
+  <FileWrite path> Result String Unit
 
 -- # Processes and environment
 
@@ -300,8 +341,9 @@ extern runCommandBatch : (program : String) ->
 -- > map (r => map ((c, o, _) => (c, stringLength o, stringSlice 1048560 1048576 o)) r) (runCommandBatch "sh" 2 [["-c", "yes 0123456789abcde | head -c 1048576"], ["-c", "yes 0123456789abcde | head -c 1048576"]])
 -- [Ok (0, 1048576, "0123456789abcde\n"), Ok (0, 1048576, "0123456789abcde\n")]
 
--- | Ends the program with an exit code.
-extern exit : Int -> Unit
+-- | Ends the program with an exit code. The call does not return, so it
+-- stands where a value of any type is due, as `panic` does.
+extern exit : Int -> a
 
 -- | Aborts the program with a message. Panics cannot be caught.
 extern panic : String -> a
@@ -1295,7 +1337,7 @@ extern processTryWriteRaw : Process p ->
   Int ->
   <Exec p> Result (Int, Int, String) (Option Int)
 
--- | The primitive behind `process.streamFd`.
+-- | The primitive behind `process.streamFd` and `process.exitFd`.
 extern processStreamFdRaw : Process p ->
   Int ->
   <Exec p> Result (Int, Int, String) Int
@@ -1379,6 +1421,12 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "fsync" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DExtern false "removeDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DExtern false "statFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "Bool") (TyCon "Bool") (TyCon "Float"))))))
+(DExtern false "isSymlink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))
+(DExtern false "setFileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DExtern false "makeTempDir" (TyFun (TyNamed "prefix" (TyCon "String")) (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DExtern false "readLink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DExtern false "createSymlink" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DExtern false "setModifiedTime" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Float") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DExtern false "getEnv" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
@@ -1389,7 +1437,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "buildDate" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "runCommand" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))
 (DExtern false "runCommandBatch" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))
-(DExtern false "exit" (TyFun (TyCon "Int") (TyCon "Unit")))
+(DExtern false "exit" (TyFun (TyCon "Int") (TyVar "a")))
 (DExtern false "panic" (TyFun (TyCon "String") (TyVar "a")))
 (DExtern false "indexError" (TyFun (TyCon "String") (TyVar "a")))
 (DExtern false "indexErrorAt" (TyFun (TyCon "Int") (TyVar "a")))
@@ -1640,6 +1688,12 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "fsync" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DExtern false "removeDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DExtern false "statFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "Bool") (TyCon "Bool") (TyCon "Float"))))))
+(DExtern false "isSymlink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))
+(DExtern false "setFileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DExtern false "makeTempDir" (TyFun (TyNamed "prefix" (TyCon "String")) (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DExtern false "readLink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DExtern false "createSymlink" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DExtern false "setModifiedTime" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Float") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DExtern false "getEnv" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
@@ -1650,7 +1704,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "buildDate" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "runCommand" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))
 (DExtern false "runCommandBatch" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))
-(DExtern false "exit" (TyFun (TyCon "Int") (TyCon "Unit")))
+(DExtern false "exit" (TyFun (TyCon "Int") (TyVar "a")))
 (DExtern false "panic" (TyFun (TyCon "String") (TyVar "a")))
 (DExtern false "indexError" (TyFun (TyCon "String") (TyVar "a")))
 (DExtern false "indexErrorAt" (TyFun (TyCon "Int") (TyVar "a")))

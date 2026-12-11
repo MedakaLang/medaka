@@ -1,5 +1,5 @@
 # META
-source_lines=105
+source_lines=150
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the script-facing part of `stdlib/args.mdk`: the name a
@@ -9,7 +9,8 @@ stages=DESUGAR,MARK
 import args.{
   ArgSpec, Args(..), Outcome(..), Trailing(..), commandOf, intValue,
   invalidValueMessage, missingValueMessage, oneOf, outcomeOf, script, spec,
-  switch, unknownFlagMessage, usageOf, value, withTrailing
+  switch, unknownFlagMessage, usageOf, value, withNoOperands, withOperands,
+  withTrailing
 }
 import string.{join}
 import test.{expectAll, expectEqual}
@@ -107,8 +108,52 @@ test "help for a command with a raw trailing section stops at its first position
 restOf : Outcome -> Option (List String)
 restOf (Parsed parsed) = Some parsed.rest
 restOf _ = None
+
+-- A script that takes only flags.
+flagsOnly : ArgSpec
+flagsOnly =
+  withNoOperands (script "tidy" [switch ["--dry-run", "-n"] "change nothing"])
+
+test "a command without operands names none in its usage" =
+  expectEqual
+    [
+      "usage: tidy [options]\n\noptions:\n  --dry-run, -n   change nothing",
+      "usage: tidy",
+    ]
+    [usageOf flagsOnly, usageOf (withNoOperands (script "tidy" []))]
+
+test "a command without operands refuses the first argument no flag claims" =
+  expectEqual
+    [
+      Parsed Args {
+        given = [("--dry-run", None)],
+        positionals = [],
+        rest = [],
+      },
+      Refused "tidy: unexpected argument 'src' (tidy takes no arguments)",
+      Refused "tidy: unexpected argument 'a' (tidy takes no arguments)",
+      Refused "tidy: unexpected argument '-' (tidy takes no arguments)",
+      HelpAsked,
+    ]
+    [
+      outcomeOf flagsOnly ["-n"],
+      outcomeOf flagsOnly ["src"],
+      outcomeOf flagsOnly ["--dry-run", "a", "b"],
+      outcomeOf flagsOnly ["-"],
+      outcomeOf flagsOnly ["src", "--help"],
+    ]
+
+test "an unknown flag is reported before an unexpected argument" =
+  expectEqual
+    (Refused "tidy: unrecognized flag '--zzz' (known: --dry-run, -n)")
+    (outcomeOf flagsOnly ["src", "--zzz"])
+
+test "naming the operands again makes the command take them" =
+  expectEqual
+    (Parsed Args { given = [], positionals = ["src"], rest = [] })
+    (outcomeOf (withOperands "<directory>" flagsOnly) ["src"])
 # DESUGAR
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "Outcome" true) (mem "Trailing" true) (mem "commandOf" false) (mem "intValue" false) (mem "invalidValueMessage" false) (mem "missingValueMessage" false) (mem "oneOf" false) (mem "outcomeOf" false) (mem "script" false) (mem "spec" false) (mem "switch" false) (mem "unknownFlagMessage" false) (mem "usageOf" false) (mem "value" false) (mem "withTrailing" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "Outcome" true) (mem "Trailing" true) (mem "commandOf" false) (mem "intValue" false) (mem "invalidValueMessage" false) (mem "missingValueMessage" false) (mem "oneOf" false) (mem "outcomeOf" false) (mem "script" false) (mem "spec" false) (mem "switch" false) (mem "unknownFlagMessage" false) (mem "usageOf" false) (mem "value" false) (mem "withNoOperands" false) (mem "withOperands" false) (mem "withTrailing" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DTypeSig false "census" (TyCon "ArgSpec"))
@@ -125,8 +170,14 @@ restOf _ = None
 (DTypeSig false "restOf" (TyFun (TyCon "Outcome") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "restOf" ((PCon "Parsed" (PVar "parsed"))) (EApp (EVar "Some") (EFieldAccess (EVar "parsed") "rest")))
 (DFunDef false "restOf" (PWild) (EVar "None"))
+(DTypeSig false "flagsOnly" (TyCon "ArgSpec"))
+(DFunDef false "flagsOnly" () (EApp (EVar "withNoOperands") (EApp (EApp (EVar "script") (ELit (LString "tidy"))) (EListLit (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--dry-run")) (ELit (LString "-n")))) (ELit (LString "change nothing")))))))
+(DTest false "a command without operands names none in its usage" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "usage: tidy [options]\n\noptions:\n  --dry-run, -n   change nothing")) (ELit (LString "usage: tidy")))) (EListLit (EApp (EVar "usageOf") (EVar "flagsOnly")) (EApp (EVar "usageOf") (EApp (EVar "withNoOperands") (EApp (EApp (EVar "script") (ELit (LString "tidy"))) (EListLit)))))))
+(DTest false "a command without operands refuses the first argument no flag claims" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Parsed") (ERecordCreate "Args" ((fa "given" (EListLit (ETuple (ELit (LString "--dry-run")) (EVar "None")))) (fa "positionals" (EListLit)) (fa "rest" (EListLit))))) (EApp (EVar "Refused") (ELit (LString "tidy: unexpected argument 'src' (tidy takes no arguments)"))) (EApp (EVar "Refused") (ELit (LString "tidy: unexpected argument 'a' (tidy takes no arguments)"))) (EApp (EVar "Refused") (ELit (LString "tidy: unexpected argument '-' (tidy takes no arguments)"))) (EVar "HelpAsked"))) (EListLit (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "-n")))) (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "src")))) (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "--dry-run")) (ELit (LString "a")) (ELit (LString "b")))) (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "-")))) (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "src")) (ELit (LString "--help")))))))
+(DTest false "an unknown flag is reported before an unexpected argument" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Refused") (ELit (LString "tidy: unrecognized flag '--zzz' (known: --dry-run, -n)")))) (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "src")) (ELit (LString "--zzz"))))))
+(DTest false "naming the operands again makes the command take them" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Parsed") (ERecordCreate "Args" ((fa "given" (EListLit)) (fa "positionals" (EListLit (ELit (LString "src")))) (fa "rest" (EListLit)))))) (EApp (EApp (EVar "outcomeOf") (EApp (EApp (EVar "withOperands") (ELit (LString "<directory>"))) (EVar "flagsOnly"))) (EListLit (ELit (LString "src"))))))
 # MARK
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "Outcome" true) (mem "Trailing" true) (mem "commandOf" false) (mem "intValue" false) (mem "invalidValueMessage" false) (mem "missingValueMessage" false) (mem "oneOf" false) (mem "outcomeOf" false) (mem "script" false) (mem "spec" false) (mem "switch" false) (mem "unknownFlagMessage" false) (mem "usageOf" false) (mem "value" false) (mem "withTrailing" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "Outcome" true) (mem "Trailing" true) (mem "commandOf" false) (mem "intValue" false) (mem "invalidValueMessage" false) (mem "missingValueMessage" false) (mem "oneOf" false) (mem "outcomeOf" false) (mem "script" false) (mem "spec" false) (mem "switch" false) (mem "unknownFlagMessage" false) (mem "usageOf" false) (mem "value" false) (mem "withNoOperands" false) (mem "withOperands" false) (mem "withTrailing" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DTypeSig false "census" (TyCon "ArgSpec"))
@@ -143,3 +194,9 @@ restOf _ = None
 (DTypeSig false "restOf" (TyFun (TyCon "Outcome") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "restOf" ((PCon "Parsed" (PVar "parsed"))) (EApp (EVar "Some") (EFieldAccess (EVar "parsed") "rest")))
 (DFunDef false "restOf" (PWild) (EVar "None"))
+(DTypeSig false "flagsOnly" (TyCon "ArgSpec"))
+(DFunDef false "flagsOnly" () (EApp (EVar "withNoOperands") (EApp (EApp (EVar "script") (ELit (LString "tidy"))) (EListLit (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--dry-run")) (ELit (LString "-n")))) (ELit (LString "change nothing")))))))
+(DTest false "a command without operands names none in its usage" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "usage: tidy [options]\n\noptions:\n  --dry-run, -n   change nothing")) (ELit (LString "usage: tidy")))) (EListLit (EApp (EVar "usageOf") (EVar "flagsOnly")) (EApp (EVar "usageOf") (EApp (EVar "withNoOperands") (EApp (EApp (EVar "script") (ELit (LString "tidy"))) (EListLit)))))))
+(DTest false "a command without operands refuses the first argument no flag claims" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Parsed") (ERecordCreate "Args" ((fa "given" (EListLit (ETuple (ELit (LString "--dry-run")) (EVar "None")))) (fa "positionals" (EListLit)) (fa "rest" (EListLit))))) (EApp (EVar "Refused") (ELit (LString "tidy: unexpected argument 'src' (tidy takes no arguments)"))) (EApp (EVar "Refused") (ELit (LString "tidy: unexpected argument 'a' (tidy takes no arguments)"))) (EApp (EVar "Refused") (ELit (LString "tidy: unexpected argument '-' (tidy takes no arguments)"))) (EVar "HelpAsked"))) (EListLit (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "-n")))) (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "src")))) (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "--dry-run")) (ELit (LString "a")) (ELit (LString "b")))) (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "-")))) (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "src")) (ELit (LString "--help")))))))
+(DTest false "an unknown flag is reported before an unexpected argument" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Refused") (ELit (LString "tidy: unrecognized flag '--zzz' (known: --dry-run, -n)")))) (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "src")) (ELit (LString "--zzz"))))))
+(DTest false "naming the operands again makes the command take them" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Parsed") (ERecordCreate "Args" ((fa "given" (EListLit)) (fa "positionals" (EListLit (ELit (LString "src")))) (fa "rest" (EListLit)))))) (EApp (EApp (EVar "outcomeOf") (EApp (EApp (EVar "withOperands") (ELit (LString "<directory>"))) (EVar "flagsOnly"))) (EListLit (ELit (LString "src"))))))

@@ -22,10 +22,13 @@ A command-line argument parser.
 - [`withTrailing`](args.md#withtrailing): `Trailing -> ArgSpec -> ArgSpec`
 - [`withUnknown`](args.md#withunknown): `Unknown -> ArgSpec -> ArgSpec`
 - [`withStrictDash`](args.md#withstrictdash): `ArgSpec -> ArgSpec`
+- [`withOperands`](args.md#withoperands): `String -> ArgSpec -> ArgSpec`
+- [`withNoOperands`](args.md#withnooperands): `ArgSpec -> ArgSpec`
 - [`canonical`](args.md#canonical): `FlagSpec -> String`
 - [`rosterOf`](args.md#rosterof): `ArgSpec -> List String`
 - [`commandOf`](args.md#commandof): `ArgSpec -> String`
 - [`unknownFlagMessage`](args.md#unknownflagmessage): `ArgSpec -> String -> String`
+- [`unexpectedOperandMessage`](args.md#unexpectedoperandmessage): `ArgSpec -> String -> String`
 - [`missingValueMessage`](args.md#missingvaluemessage): `ArgSpec -> String -> String`
 - [`invalidValueMessage`](args.md#invalidvaluemessage): `ArgSpec -> String -> String -> String`
 - [`helpBlockOf`](args.md#helpblockof): `ArgSpec -> String`
@@ -100,6 +103,10 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`expiredNow`](async.md#expirednow): `Wait e -> <e> Bool`
 - [`await`](async.md#await): `Task a -> Async e a`
 - [`concurrent`](async.md#concurrent): `List (Async e a) -> Async e (List a)`
+- [`concurrentAtMost`](async.md#concurrentatmost): `Int -> List (Async e a) -> Async e (List a)`
+- [`Semaphore`](async.md#semaphore): `data Semaphore  -- abstract: the constructors are not exported`
+- [`newSemaphore`](async.md#newsemaphore): `Int -> Async e Semaphore`
+- [`withPermit`](async.md#withpermit): `Semaphore -> Async e a -> Async e a`
 - [`runAsync`](async.md#runasync): `Async e a -> <e> a`
 - [`runAsyncMain`](async.md#runasyncmain): `Async e Unit -> <e> Unit`
 
@@ -507,8 +514,11 @@ Filesystem helpers built on the host file primitives.
 - [`isDir`](fs.md#isdir): `(path : String) -> <FileRead path> Result String Bool`
 - [`isFile`](fs.md#isfile): `(path : String) -> <FileRead path> Result String Bool`
 - [`fileSize`](fs.md#filesize): `(path : String) -> <FileRead path> Result String Int`
+- [`FileKind`](fs.md#filekind): `data FileKind`
+- [`entryKind`](fs.md#entrykind): `(path : String) -> <FileRead path> Result String FileKind`
 - [`findProgram`](fs.md#findprogram): `String -> <Env, FileRead> Option String`
 - [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit`
+- [`sameContent`](fs.md#samecontent): `(a : String) -> (b : String) -> <FileRead a, FileRead b> Result String Bool`
 - [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result String Unit`
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`
 - [`errCode`](fs.md#errcode): `String -> String`
@@ -518,6 +528,9 @@ Filesystem helpers built on the host file primitives.
 - [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result String (List String)`
 - [`walkFiles`](fs.md#walkfiles): `String -> <FileRead> Result String (List String)`
 - [`walkFilesSkipping`](fs.md#walkfilesskipping): `(String -> Bool) -> String -> <FileRead> Result String (List String)`
+- [`walkFilesLenient`](fs.md#walkfileslenient): `String -> <FileRead> (List String, List String)`
+- [`removeTree`](fs.md#removetree): `String -> <FileRead, FileWrite> Result String Unit`
+- [`withTempDir`](fs.md#withtempdir): `String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result String a`
 - [`glob`](fs.md#glob): `String -> <FileRead> Result String (List String)`
 - [`fixtureFiles`](fs.md#fixturefiles): `String -> <FileRead> Result String (List String)`
 - [`fixtureFilesIn`](fs.md#fixturefilesin): `String -> <FileRead> Result String (List String)`
@@ -1080,6 +1093,7 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`tryRead`](process.md#tryread): `Process p -> OutputStream -> Int -> <Exec p> Result ProcessError (Option Bytes)`
 - [`tryWrite`](process.md#trywrite): `Process p -> Bytes -> Int -> Int -> <Exec p> Result ProcessError (Option Int)`
 - [`streamFd`](process.md#streamfd): `Process p -> Int -> <Exec p> Result ProcessError Int`
+- [`exitFd`](process.md#exitfd): `Process p -> <Exec p> Result ProcessError Int`
 - [`RunOptions`](process.md#runoptions): `data RunOptions`
 - [`runOptions`](process.md#runoptions-1): `RunOptions`
 - [`inheritOptions`](process.md#inheritoptions): `Unit -> <Env> RunOptions`
@@ -1185,6 +1199,12 @@ The host primitives.
 - [`fsync`](runtime.md#fsync): `(path : String) -> <FileWrite path> Result String Unit`
 - [`removeDir`](runtime.md#removedir): `(path : String) -> <FileWrite path> Result String Unit`
 - [`statFile`](runtime.md#statfile): `(path : String) -> <FileRead path> Result String (Int, Bool, Bool, Float)`
+- [`isSymlink`](runtime.md#issymlink): `(path : String) -> <FileRead path> Result String Bool`
+- [`setFileMode`](runtime.md#setfilemode): `(path : String) -> Int -> <FileWrite path> Result String Unit`
+- [`makeTempDir`](runtime.md#maketempdir): `(prefix : String) -> <FileWrite> Result String String`
+- [`readLink`](runtime.md#readlink): `(path : String) -> <FileRead path> Result String String`
+- [`createSymlink`](runtime.md#createsymlink): `(target : String) -> (path : String) -> <FileWrite path> Result String Unit`
+- [`setModifiedTime`](runtime.md#setmodifiedtime): `(path : String) -> Float -> <FileWrite path> Result String Unit`
 - [`args`](runtime.md#args): `Unit -> List String`
 - [`getEnv`](runtime.md#getenv): `(name : String) -> <Env name> Option String`
 - [`executablePath`](runtime.md#executablepath): `Unit -> <Env> String`
@@ -1192,7 +1212,7 @@ The host primitives.
 - [`environment`](runtime.md#environment): `Unit -> <Env> List (String, String)`
 - [`runCommand`](runtime.md#runcommand): `(program : String) -> List String -> <Exec program> Result String (Int, String, String)`
 - [`runCommandBatch`](runtime.md#runcommandbatch): `(program : String) -> Int -> List (List String) -> <Exec program> List (Result String (Int, String, String))`
-- [`exit`](runtime.md#exit): `Int -> Unit`
+- [`exit`](runtime.md#exit): `Int -> a`
 - [`panic`](runtime.md#panic): `String -> a`
 - [`netResolve`](runtime.md#netresolve): `(host : String) -> <Net host> Result String (List String)`
 - [`netTcpConnect`](runtime.md#nettcpconnect): `(host : String) -> Int -> <Net host> Result String (Socket host)`
@@ -1535,6 +1555,7 @@ Assertions for unit tests.
 - [`expectEach`](test.md#expecteach): `List (String, Expectation) -> Expectation`
 - [`expectNoFindings`](test.md#expectnofindings): `String -> Result String (List String) -> Expectation`
 - [`expectFindings`](test.md#expectfindings): `String -> Result String (List String) -> Expectation`
+- [`holds`](test.md#holds): `Expectation -> Bool`
 - [`expectationTag`](test.md#expectationtag): `Expectation -> String`
 - [`expectationMessage`](test.md#expectationmessage): `Expectation -> String`
 - [`expectationExpected`](test.md#expectationexpected): `Expectation -> String`
@@ -1553,9 +1574,9 @@ Assertions for a test that runs a program.
 - [`boundedVerb`](test_process.md#boundedverb): `String -> List String -> <Exec> Result String (Int, String, String)`
 - [`boundedVerbSeconds`](test_process.md#boundedverbseconds): `Int -> String -> List String -> <Exec> Result String (Int, String, String)`
 - [`buildWithGc`](test_process.md#buildwithgc): `Int -> String -> List String -> <Exec> Result String (Int, String, String)`
-- [`scratchDir`](test_process.md#scratchdir): `Unit -> <Exec "mktemp*"> Result String String`
-- [`withScratchDir`](test_process.md#withscratchdir): `(String -> <Exec, IO, FileRead, FileWrite> Expectation) -> <Exec, IO, FileRead, FileWrite> Expectation`
-- [`makeSymlink`](test_process.md#makesymlink): `String -> String -> <Exec> Result String Unit`
+- [`scratchDir`](test_process.md#scratchdir): `Unit -> <FileWrite> Result String String`
+- [`withScratchDir`](test_process.md#withscratchdir): `(String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation`
+- [`makeSymlink`](test_process.md#makesymlink): `String -> String -> <FileWrite> Result String Unit`
 - [`expectSpawnOk`](test_process.md#expectspawnok): `(cmd : String) -> List String -> <Exec cmd> Expectation`
 - [`expectSpawnFails`](test_process.md#expectspawnfails): `(cmd : String) -> List String -> String -> <Exec cmd> Expectation`
 - [`expectSpawnFailsAll`](test_process.md#expectspawnfailsall): `(cmd : String) -> List String -> List String -> <Exec cmd> Expectation`
@@ -1602,6 +1623,7 @@ Durations, a UTC calendar, and the clock.
 - [`dayOfYear`](time.md#dayofyear): `DateTime -> Int`
 - [`formatIso`](time.md#formatiso): `DateTime -> String`
 - [`parseIso`](time.md#parseiso): `String -> Option DateTime`
+- [`parseRfc3339`](time.md#parserfc3339): `String -> Option DateTime`
 - [`now`](time.md#now): `Unit -> <Clock> Float`
 - [`nowEpochSeconds`](time.md#nowepochseconds): `Unit -> <Clock> Int`
 - [`nowEpochMillis`](time.md#nowepochmillis): `Unit -> <Clock> Int`
@@ -1617,6 +1639,7 @@ A reader for a subset of TOML.
 - [`TomlValue`](toml.md#tomlvalue): `data TomlValue`
 - [`Toml`](toml.md#toml-1): `data Toml`
 - [`parse`](toml.md#parse): `String -> Result String Toml`
+- [`parseKeepingRepeats`](toml.md#parsekeepingrepeats): `String -> Result String Toml`
 - [`getString`](toml.md#getstring): `String -> Toml -> Option String`
 - [`getArray`](toml.md#getarray): `String -> Toml -> Option (List String)`
 - [`getInt`](toml.md#getint): `String -> Toml -> Option Int`

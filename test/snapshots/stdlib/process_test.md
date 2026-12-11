@@ -1,5 +1,5 @@
 # META
-source_lines=419
+source_lines=463
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
@@ -22,6 +22,7 @@ import process.{
   dispose,
   signal,
   streamFd,
+  exitFd,
   run,
   runBytes,
   inheritOptions,
@@ -144,6 +145,49 @@ test "signal on a disposed handle is ProcessClosed" =
         _ => fail "signal after dispose was not ProcessClosed"
       else
         fail "child did not exit"
+
+-- # exitFd
+
+-- What a poll that waits `ms` milliseconds for `fd` to be readable answers
+-- for it: 0 when it is not, and None when the poll itself failed.
+readableWithin : Int -> Int -> <Clock> Option Int
+readableWithin ms fd = match ioPoll (arrayFromList [fd]) (arrayFromList [1]) ms
+  Ok ready => match toList ready
+    [bits] => Some bits
+    _ => None
+  Err _ => None
+
+test "exitFd is ready once the child has exited and gone once the exit is collected" =
+  let opts = { options | argv = ["-c", "read line"], group = OwnGroup }
+  match start "/bin/sh" opts
+    Err _ => fail "process start failed"
+    Ok p => match exitFd p
+      Err _ => fail "a running child has no exit descriptor"
+      Ok fd =>
+        let running = readableWithin 0 fd
+        let closed = closeStdin p
+        let exited = readableWithin 5000 fd
+        let collected = reap p 1000000
+        let gone = exitFd p
+        bestEffort "the child has exited" (dispose p)
+        expectAll [
+          expectEqual (Some 0) running,
+          expectTrue (isOk closed),
+          expectTrue (exited /= Some 0 && isSome exited),
+          expectTrue collected,
+          expectEqual (Err ProcessClosed) gone,
+        ]
+
+test "streamFd names the three pipes and no other descriptor of the child" =
+  let opts =
+    { options | argv = ["-c", "exit 0"], stdin = Null, group = OwnGroup }
+  match start "/bin/sh" opts
+    Err _ => fail "process start failed"
+    Ok p =>
+      let asked = map (n => isOk (streamFd p n)) [0 - 1, 3, 4]
+      let _ = reap p 1000000
+      bestEffort "the child has exited" (dispose p)
+      expectEqual [False, False, False] asked
 
 -- # run
 
@@ -424,7 +468,7 @@ test "environment has no entry with an empty name" =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("process") ((mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "run" false) (mem "runBytes" false) (mem "inheritOptions" false) (mem "runOptions" false))))
+(DUse false (UseGroup ("process") ((mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "run" false) (mem "runBytes" false) (mem "inheritOptions" false) (mem "runOptions" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "toInt" false) (mem "trim" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
@@ -441,6 +485,10 @@ test "environment has no entry with an empty name" =
 (DFunDef false "reap" (PWild (PLit (LInt 0))) (EVar "False"))
 (DFunDef false "reap" ((PVar "p") (PVar "n")) (EMatch (EApp (EVar "pollExit") (EVar "p")) (arm (PCon "Ok" (PCon "Some" PWild)) () (EVar "True")) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "reap") (EVar "p")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (arm (PCon "Err" PWild) () (EVar "False"))))
 (DTest false "signal on a disposed handle is ProcessClosed" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "exit 0")))) (fa "stdin" (EVar "Null")) (fa "group" (EVar "OwnGroup"))))) (DoExpr (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "process start failed")))) (arm (PCon "Ok" (PVar "p")) () (EIf (EApp (EApp (EVar "reap") (EVar "p")) (ELit (LInt 1000000))) (EMatch (ETuple (EApp (EVar "dispose") (EVar "p")) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "Terminate")) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "Kill"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Err" (PCon "ProcessClosed")) (PCon "Err" (PCon "ProcessClosed"))) () (EVar "pass")) (arm PWild () (EApp (EVar "fail") (ELit (LString "signal after dispose was not ProcessClosed"))))) (EApp (EVar "fail") (ELit (LString "child did not exit")))))))))
+(DTypeSig false "readableWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "readableWithin" ((PVar "ms") (PVar "fd")) (EMatch (EApp (EApp (EApp (EVar "ioPoll") (EApp (EVar "arrayFromList") (EListLit (EVar "fd")))) (EApp (EVar "arrayFromList") (EListLit (ELit (LInt 1))))) (EVar "ms")) (arm (PCon "Ok" (PVar "ready")) () (EMatch (EApp (EVar "toList") (EVar "ready")) (arm (PList (PVar "bits")) () (EApp (EVar "Some") (EVar "bits"))) (arm PWild () (EVar "None")))) (arm (PCon "Err" PWild) () (EVar "None"))))
+(DTest false "exitFd is ready once the child has exited and gone once the exit is collected" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "read line")))) (fa "group" (EVar "OwnGroup"))))) (DoExpr (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "process start failed")))) (arm (PCon "Ok" (PVar "p")) () (EMatch (EApp (EVar "exitFd") (EVar "p")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "a running child has no exit descriptor")))) (arm (PCon "Ok" (PVar "fd")) () (EBlock (DoLet false false (PVar "running") (EApp (EApp (EVar "readableWithin") (ELit (LInt 0))) (EVar "fd"))) (DoLet false false (PVar "closed") (EApp (EVar "closeStdin") (EVar "p"))) (DoLet false false (PVar "exited") (EApp (EApp (EVar "readableWithin") (ELit (LInt 5000))) (EVar "fd"))) (DoLet false false (PVar "collected") (EApp (EApp (EVar "reap") (EVar "p")) (ELit (LInt 1000000)))) (DoLet false false (PVar "gone") (EApp (EVar "exitFd") (EVar "p"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child has exited"))) (EApp (EVar "dispose") (EVar "p")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EVar "running")) (EApp (EVar "expectTrue") (EApp (EVar "isOk") (EVar "closed"))) (EApp (EVar "expectTrue") (EBinOp "&&" (EBinOp "/=" (EVar "exited") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EVar "isSome") (EVar "exited")))) (EApp (EVar "expectTrue") (EVar "collected")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "ProcessClosed"))) (EVar "gone")))))))))))))
+(DTest false "streamFd names the three pipes and no other descriptor of the child" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "exit 0")))) (fa "stdin" (EVar "Null")) (fa "group" (EVar "OwnGroup"))))) (DoExpr (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "process start failed")))) (arm (PCon "Ok" (PVar "p")) () (EBlock (DoLet false false (PVar "asked") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EVar "isOk") (EApp (EApp (EVar "streamFd") (EVar "p")) (EVar "n"))))) (EListLit (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (ELit (LInt 3)) (ELit (LInt 4))))) (DoLet false false PWild (EApp (EApp (EVar "reap") (EVar "p")) (ELit (LInt 1000000)))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child has exited"))) (EApp (EVar "dispose") (EVar "p")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EVar "False") (EVar "False") (EVar "False"))) (EVar "asked")))))))))
 (DTypeSig false "sh" (TyFun (TyCon "String") (TyCon "RunOptions")))
 (DFunDef false "sh" ((PVar "script")) (ERecordUpdate (EVar "runOptions") ((fa "arguments" (EListLit (ELit (LString "-c")) (EVar "script"))) (fa "environment" (EListLit (ETuple (ELit (LString "PATH")) (ELit (LString "/usr/bin:/bin"))))))))
 (DTypeSig false "ended" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "RunResult") (TyCon "String"))))))
@@ -488,7 +536,7 @@ test "environment has no entry with an empty name" =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("process") ((mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "run" false) (mem "runBytes" false) (mem "inheritOptions" false) (mem "runOptions" false))))
+(DUse false (UseGroup ("process") ((mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "run" false) (mem "runBytes" false) (mem "inheritOptions" false) (mem "runOptions" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "toInt" false) (mem "trim" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
@@ -505,6 +553,10 @@ test "environment has no entry with an empty name" =
 (DFunDef false "reap" (PWild (PLit (LInt 0))) (EVar "False"))
 (DFunDef false "reap" ((PVar "p") (PVar "n")) (EMatch (EApp (EVar "pollExit") (EVar "p")) (arm (PCon "Ok" (PCon "Some" PWild)) () (EVar "True")) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "reap") (EVar "p")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (arm (PCon "Err" PWild) () (EVar "False"))))
 (DTest false "signal on a disposed handle is ProcessClosed" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "exit 0")))) (fa "stdin" (EVar "Null")) (fa "group" (EVar "OwnGroup"))))) (DoExpr (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "process start failed")))) (arm (PCon "Ok" (PVar "p")) () (EIf (EApp (EApp (EVar "reap") (EVar "p")) (ELit (LInt 1000000))) (EMatch (ETuple (EApp (EVar "dispose") (EVar "p")) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "Terminate")) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "Kill"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Err" (PCon "ProcessClosed")) (PCon "Err" (PCon "ProcessClosed"))) () (EVar "pass")) (arm PWild () (EApp (EVar "fail") (ELit (LString "signal after dispose was not ProcessClosed"))))) (EApp (EVar "fail") (ELit (LString "child did not exit")))))))))
+(DTypeSig false "readableWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "readableWithin" ((PVar "ms") (PVar "fd")) (EMatch (EApp (EApp (EApp (EVar "ioPoll") (EApp (EVar "arrayFromList") (EListLit (EVar "fd")))) (EApp (EVar "arrayFromList") (EListLit (ELit (LInt 1))))) (EVar "ms")) (arm (PCon "Ok" (PVar "ready")) () (EMatch (EApp (EMethodRef "toList") (EVar "ready")) (arm (PList (PVar "bits")) () (EApp (EVar "Some") (EVar "bits"))) (arm PWild () (EVar "None")))) (arm (PCon "Err" PWild) () (EVar "None"))))
+(DTest false "exitFd is ready once the child has exited and gone once the exit is collected" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "read line")))) (fa "group" (EVar "OwnGroup"))))) (DoExpr (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "process start failed")))) (arm (PCon "Ok" (PVar "p")) () (EMatch (EApp (EVar "exitFd") (EVar "p")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "a running child has no exit descriptor")))) (arm (PCon "Ok" (PVar "fd")) () (EBlock (DoLet false false (PVar "running") (EApp (EApp (EVar "readableWithin") (ELit (LInt 0))) (EVar "fd"))) (DoLet false false (PVar "closed") (EApp (EVar "closeStdin") (EVar "p"))) (DoLet false false (PVar "exited") (EApp (EApp (EVar "readableWithin") (ELit (LInt 5000))) (EVar "fd"))) (DoLet false false (PVar "collected") (EApp (EApp (EVar "reap") (EVar "p")) (ELit (LInt 1000000)))) (DoLet false false (PVar "gone") (EApp (EVar "exitFd") (EVar "p"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child has exited"))) (EApp (EVar "dispose") (EVar "p")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EVar "running")) (EApp (EVar "expectTrue") (EApp (EVar "isOk") (EVar "closed"))) (EApp (EVar "expectTrue") (EBinOp "&&" (EBinOp "/=" (EVar "exited") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EVar "isSome") (EVar "exited")))) (EApp (EVar "expectTrue") (EVar "collected")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "ProcessClosed"))) (EVar "gone")))))))))))))
+(DTest false "streamFd names the three pipes and no other descriptor of the child" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "exit 0")))) (fa "stdin" (EVar "Null")) (fa "group" (EVar "OwnGroup"))))) (DoExpr (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Err" PWild) () (EApp (EVar "fail") (ELit (LString "process start failed")))) (arm (PCon "Ok" (PVar "p")) () (EBlock (DoLet false false (PVar "asked") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EVar "isOk") (EApp (EApp (EVar "streamFd") (EVar "p")) (EVar "n"))))) (EListLit (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (ELit (LInt 3)) (ELit (LInt 4))))) (DoLet false false PWild (EApp (EApp (EVar "reap") (EVar "p")) (ELit (LInt 1000000)))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child has exited"))) (EApp (EVar "dispose") (EVar "p")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EVar "False") (EVar "False") (EVar "False"))) (EVar "asked")))))))))
 (DTypeSig false "sh" (TyFun (TyCon "String") (TyCon "RunOptions")))
 (DFunDef false "sh" ((PVar "script")) (ERecordUpdate (EVar "runOptions") ((fa "arguments" (EListLit (ELit (LString "-c")) (EVar "script"))) (fa "environment" (EListLit (ETuple (ELit (LString "PATH")) (ELit (LString "/usr/bin:/bin"))))))))
 (DTypeSig false "ended" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "RunResult") (TyCon "String"))))))

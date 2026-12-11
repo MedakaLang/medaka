@@ -138,6 +138,7 @@ readFieldOf : TcEnv -> Mono -> String -> EvId -> Mono
 readValueOf : TcEnv -> Mono -> EvId -> Mono
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
 registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> Unit
+reportedRead : ModuleCtx -> Mono
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit
 sourceBindingArity : Expr -> Int

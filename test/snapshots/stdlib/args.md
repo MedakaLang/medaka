@@ -1,5 +1,5 @@
 # META
-source_lines=762
+source_lines=813
 stages=DESUGAR,MARK
 # SOURCE
 {- | A command-line argument parser.
@@ -98,6 +98,11 @@ public export data FlagSpec = FlagSpec {
    `usageOf`: `medaka fmt` for a specification built with `spec "fmt"`, and
    the script's own name for one built with `script`.
 
+   `operands` is what the usage line says the command takes after its
+   flags. It is text for the reader, set by `withOperands`, and the parse
+   does not read it. `takesOperands` is whether the parse accepts an
+   argument no flag claims; `withNoOperands` turns it off.
+
    `strictDash` controls an undeclared single-dash token such as `-x`.
    When `False`, the default, it is a positional, so a file name starting
    with `-` still reaches the command. When `True`, it is flag-shaped and
@@ -110,6 +115,8 @@ public export data ArgSpec = ArgSpec {
   trailing : Trailing,
   unknown : Unknown,
   strictDash : Bool,
+  operands : String,
+  takesOperands : Bool,
 } deriving (Eq, Debug)
 
 {- | The result of a successful parse.
@@ -207,6 +214,8 @@ spec v fs = ArgSpec {
   trailing = TrailingReject,
   unknown = RejectUnknown,
   strictDash = False,
+  operands = "[arguments]",
+  takesOperands = True,
 }
 
 {- | A specification for a script called `name`, with the given flags, no
@@ -240,6 +249,26 @@ withUnknown u sp = { sp | unknown = u }
 export
 withStrictDash : ArgSpec -> ArgSpec
 withStrictDash sp = { sp | strictDash = True }
+
+{- | The specification with `text` as what its usage line says the command
+   takes, in place of `[arguments]`.
+
+   > usageOf (withOperands "<directory>..." (script "census" []))
+   "usage: census <directory>..." -}
+export
+withOperands : String -> ArgSpec -> ArgSpec
+withOperands text sp = { sp | operands = text, takesOperands = True }
+
+{- | The specification of a command that takes nothing but its flags. Its
+   usage line names no operands, and an argument no flag claims is refused.
+
+   > usageOf (withNoOperands (script "census" []))
+   "usage: census"
+   > parseArgs (withNoOperands (script "census" [])) ["src"]
+   Err "census: unexpected argument 'src' (census takes no arguments)" -}
+export
+withNoOperands : ArgSpec -> ArgSpec
+withNoOperands sp = { sp | operands = "", takesOperands = False }
 
 -- # Renderings of a specification
 
@@ -294,6 +323,16 @@ unknownFlagMessage sp tok =
 
 -- > unknownFlagMessage (spec "doc" []) "--zzz"
 -- "medaka doc: unrecognized flag '--zzz' (known: none)"
+
+{- | The error for an argument no flag claims, given to a command that
+   takes none.
+
+   > unexpectedOperandMessage (script "census" []) "src"
+   "census: unexpected argument 'src' (census takes no arguments)" -}
+export
+unexpectedOperandMessage : ArgSpec -> String -> String
+unexpectedOperandMessage sp tok =
+  "\{commandOf sp}: unexpected argument '\{tok}' (\{commandOf sp} takes no arguments)"
 
 {- | The error for a flag given without its value. `flg` is the flag as
    typed.
@@ -373,8 +412,8 @@ helpLines (f :: rest) w =
     [] => line
     _ => "\{line}\n\{helpLines rest w}"
 
-{- | The usage text of a command: its name, then the flag table of
-   `helpBlockOf` when it has a public flag. No trailing newline.
+{- | The usage text of a command: its name and what it takes, then the flag
+   table of `helpBlockOf` when it has a public flag. No trailing newline.
 
    > usageOf (script "census" [switch ["--all", "-a"] "count every file"])
    "usage: census [options] [arguments]\n\noptions:\n  --all, -a   count every file"
@@ -383,8 +422,15 @@ helpLines (f :: rest) w =
 export
 usageOf : ArgSpec -> String
 usageOf sp = match helpBlockOf sp
-  "" => "usage: \{commandOf sp} [arguments]"
-  block => "usage: \{commandOf sp} [options] [arguments]\n\noptions:\n\{block}"
+  "" => usageLine sp []
+  block => "\{usageLine sp ["[options]"]}\n\noptions:\n\{block}"
+
+-- `usage:`, the command, `options` and what the command takes, when it takes
+-- anything.
+usageLine : ArgSpec -> List String -> String
+usageLine sp options =
+  let taken = if sp.operands == "" then [] else [sp.operands]
+  join " " ("usage:" :: commandOf sp :: options ++ taken)
 
 {- | The exit code for a usage error.
 
@@ -408,10 +454,15 @@ usageExitCode = 1
    Err "medaka fmt: unrecognized flag '--zzz' (known: --write, -w)" -}
 export
 parseArgs : ArgSpec -> List String -> Result String Args
-parseArgs sp argv =
-  map
-    ((gs, ps, rs) => Args { given = gs, positionals = ps, rest = rs })
-    (scanArgs sp argv)
+parseArgs sp argv = do
+  (gs, ps, rs) <- scanArgs sp argv
+  _ <- operandsAllowed sp ps
+  Ok Args { given = gs, positionals = ps, rest = rs }
+
+operandsAllowed : ArgSpec -> List String -> Result String Unit
+operandsAllowed sp (tok :: _)
+  | not sp.takesOperands = Err (unexpectedOperandMessage sp tok)
+operandsAllowed _ _ = Ok ()
 
 -- A known switch, then the same flag by its short spelling:
 -- > map (a => flag "--write" a) (parseArgs (spec "fmt" [switch ["--write", "-w"] "w"]) ["--write"])
@@ -782,9 +833,9 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DData Public "FlagSpec" () ((variant "FlagSpec" (ConNamed (field "names" (TyApp (TyCon "List") (TyCon "String"))) (field "arity" (TyCon "Arity")) (field "summary" (TyCon "String")) (field "visibility" (TyCon "Visibility"))))) ())
 (DImpl true "Eq" ((TyCon "FlagSpec")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "FlagSpec" ((rf "names" (PVar "$der$a0")) (rf "arity" (PVar "$der$a1")) (rf "summary" (PVar "$der$a2")) (rf "visibility" (PVar "$der$a3"))) false) (PRec "FlagSpec" ((rf "names" (PVar "$der$b0")) (rf "arity" (PVar "$der$b1")) (rf "summary" (PVar "$der$b2")) (rf "visibility" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
 (DImpl true "Debug" ((TyCon "FlagSpec")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "FlagSpec" ((rf "names" (PVar "$der$a0")) (rf "arity" (PVar "$der$a1")) (rf "summary" (PVar "$der$a2")) (rf "visibility" (PVar "$der$a3"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FlagSpec {")) (ELit (LString " names = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", arity = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", summary = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", visibility = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString " }"))))))))
-(DData Public "ArgSpec" () ((variant "ArgSpec" (ConNamed (field "program" (TyCon "String")) (field "verb" (TyCon "String")) (field "flags" (TyApp (TyCon "List") (TyCon "FlagSpec"))) (field "trailing" (TyCon "Trailing")) (field "unknown" (TyCon "Unknown")) (field "strictDash" (TyCon "Bool"))))) ())
-(DImpl true "Eq" ((TyCon "ArgSpec")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "ArgSpec" ((rf "program" (PVar "$der$a0")) (rf "verb" (PVar "$der$a1")) (rf "flags" (PVar "$der$a2")) (rf "trailing" (PVar "$der$a3")) (rf "unknown" (PVar "$der$a4")) (rf "strictDash" (PVar "$der$a5"))) false) (PRec "ArgSpec" ((rf "program" (PVar "$der$b0")) (rf "verb" (PVar "$der$b1")) (rf "flags" (PVar "$der$b2")) (rf "trailing" (PVar "$der$b3")) (rf "unknown" (PVar "$der$b4")) (rf "strictDash" (PVar "$der$b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
-(DImpl true "Debug" ((TyCon "ArgSpec")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "ArgSpec" ((rf "program" (PVar "$der$a0")) (rf "verb" (PVar "$der$a1")) (rf "flags" (PVar "$der$a2")) (rf "trailing" (PVar "$der$a3")) (rf "unknown" (PVar "$der$a4")) (rf "strictDash" (PVar "$der$a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ArgSpec {")) (ELit (LString " program = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", verb = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", flags = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", trailing = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", unknown = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", strictDash = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString " }"))))))))
+(DData Public "ArgSpec" () ((variant "ArgSpec" (ConNamed (field "program" (TyCon "String")) (field "verb" (TyCon "String")) (field "flags" (TyApp (TyCon "List") (TyCon "FlagSpec"))) (field "trailing" (TyCon "Trailing")) (field "unknown" (TyCon "Unknown")) (field "strictDash" (TyCon "Bool")) (field "operands" (TyCon "String")) (field "takesOperands" (TyCon "Bool"))))) ())
+(DImpl true "Eq" ((TyCon "ArgSpec")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "ArgSpec" ((rf "program" (PVar "$der$a0")) (rf "verb" (PVar "$der$a1")) (rf "flags" (PVar "$der$a2")) (rf "trailing" (PVar "$der$a3")) (rf "unknown" (PVar "$der$a4")) (rf "strictDash" (PVar "$der$a5")) (rf "operands" (PVar "$der$a6")) (rf "takesOperands" (PVar "$der$a7"))) false) (PRec "ArgSpec" ((rf "program" (PVar "$der$b0")) (rf "verb" (PVar "$der$b1")) (rf "flags" (PVar "$der$b2")) (rf "trailing" (PVar "$der$b3")) (rf "unknown" (PVar "$der$b4")) (rf "strictDash" (PVar "$der$b5")) (rf "operands" (PVar "$der$b6")) (rf "takesOperands" (PVar "$der$b7"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a7")) (EVar "$der$b7"))))))))
+(DImpl true "Debug" ((TyCon "ArgSpec")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "ArgSpec" ((rf "program" (PVar "$der$a0")) (rf "verb" (PVar "$der$a1")) (rf "flags" (PVar "$der$a2")) (rf "trailing" (PVar "$der$a3")) (rf "unknown" (PVar "$der$a4")) (rf "strictDash" (PVar "$der$a5")) (rf "operands" (PVar "$der$a6")) (rf "takesOperands" (PVar "$der$a7"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ArgSpec {")) (ELit (LString " program = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", verb = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", flags = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", trailing = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", unknown = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", strictDash = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", operands = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString ", takesOperands = "))) (EApp (EVar "$core.debug") (EVar "$der$a7"))) (ELit (LString " }"))))))))
 (DData Public "Args" () ((variant "Args" (ConNamed (field "given" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))) (field "positionals" (TyApp (TyCon "List") (TyCon "String"))) (field "rest" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DImpl true "Eq" ((TyCon "Args")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Args" ((rf "given" (PVar "$der$a0")) (rf "positionals" (PVar "$der$a1")) (rf "rest" (PVar "$der$a2"))) false) (PRec "Args" ((rf "given" (PVar "$der$b0")) (rf "positionals" (PVar "$der$b1")) (rf "rest" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "Args")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Args" ((rf "given" (PVar "$der$a0")) (rf "positionals" (PVar "$der$a1")) (rf "rest" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Args {")) (ELit (LString " given = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", positionals = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", rest = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
@@ -801,7 +852,7 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig true "internal" (TyFun (TyCon "FlagSpec") (TyCon "FlagSpec")))
 (DFunDef false "internal" ((PVar "f")) (ERecordUpdate (EVar "f") ((fa "visibility" (EVar "Internal")))))
 (DTypeSig true "spec" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyCon "ArgSpec"))))
-(DFunDef false "spec" ((PVar "v") (PVar "fs")) (ERecordCreate "ArgSpec" ((fa "program" (ELit (LString "medaka"))) (fa "verb" (EVar "v")) (fa "flags" (EVar "fs")) (fa "trailing" (EVar "TrailingReject")) (fa "unknown" (EVar "RejectUnknown")) (fa "strictDash" (EVar "False")))))
+(DFunDef false "spec" ((PVar "v") (PVar "fs")) (ERecordCreate "ArgSpec" ((fa "program" (ELit (LString "medaka"))) (fa "verb" (EVar "v")) (fa "flags" (EVar "fs")) (fa "trailing" (EVar "TrailingReject")) (fa "unknown" (EVar "RejectUnknown")) (fa "strictDash" (EVar "False")) (fa "operands" (ELit (LString "[arguments]"))) (fa "takesOperands" (EVar "True")))))
 (DTypeSig true "script" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyCon "ArgSpec"))))
 (DFunDef false "script" ((PVar "name") (PVar "fs")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "spec") (ELit (LString ""))) (EVar "fs"))) (DoExpr (ERecordUpdate (EVar "base") ((fa "program" (EVar "name")))))))
 (DTypeSig true "withTrailing" (TyFun (TyCon "Trailing") (TyFun (TyCon "ArgSpec") (TyCon "ArgSpec"))))
@@ -810,6 +861,10 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DFunDef false "withUnknown" ((PVar "u") (PVar "sp")) (ERecordUpdate (EVar "sp") ((fa "unknown" (EVar "u")))))
 (DTypeSig true "withStrictDash" (TyFun (TyCon "ArgSpec") (TyCon "ArgSpec")))
 (DFunDef false "withStrictDash" ((PVar "sp")) (ERecordUpdate (EVar "sp") ((fa "strictDash" (EVar "True")))))
+(DTypeSig true "withOperands" (TyFun (TyCon "String") (TyFun (TyCon "ArgSpec") (TyCon "ArgSpec"))))
+(DFunDef false "withOperands" ((PVar "text") (PVar "sp")) (ERecordUpdate (EVar "sp") ((fa "operands" (EVar "text")) (fa "takesOperands" (EVar "True")))))
+(DTypeSig true "withNoOperands" (TyFun (TyCon "ArgSpec") (TyCon "ArgSpec")))
+(DFunDef false "withNoOperands" ((PVar "sp")) (ERecordUpdate (EVar "sp") ((fa "operands" (ELit (LString ""))) (fa "takesOperands" (EVar "False")))))
 (DTypeSig true "canonical" (TyFun (TyCon "FlagSpec") (TyCon "String")))
 (DFunDef false "canonical" ((PVar "f")) (EMatch (EFieldAccess (EVar "f") "names") (arm (PCons (PVar "n") PWild) () (EVar "n")) (arm (PList) () (ELit (LString "")))))
 (DTypeSig true "rosterOf" (TyFun (TyCon "ArgSpec") (TyApp (TyCon "List") (TyCon "String"))))
@@ -824,6 +879,8 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DFunDef false "knownSet" ((PVar "ns")) (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "ns")))
 (DTypeSig true "unknownFlagMessage" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "unknownFlagMessage" ((PVar "sp") (PVar "tok")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "commandOf") (EVar "sp")))) (ELit (LString ": unrecognized flag '"))) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "' (known: "))) (EApp (EVar "$core.display") (EApp (EVar "knownSet") (EApp (EVar "rosterOf") (EVar "sp"))))) (ELit (LString ")"))))
+(DTypeSig true "unexpectedOperandMessage" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "unexpectedOperandMessage" ((PVar "sp") (PVar "tok")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "commandOf") (EVar "sp")))) (ELit (LString ": unexpected argument '"))) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "' ("))) (EApp (EVar "$core.display") (EApp (EVar "commandOf") (EVar "sp")))) (ELit (LString " takes no arguments)"))))
 (DTypeSig true "missingValueMessage" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "missingValueMessage" ((PVar "sp") (PVar "flg")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "commandOf") (EVar "sp")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "flg"))) (ELit (LString " requires a value"))))
 (DTypeSig true "invalidValueMessage" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -846,11 +903,16 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DFunDef false "helpLines" ((PList) PWild) (ELit (LString "")))
 (DFunDef false "helpLines" ((PCons (PVar "f") (PVar "rest")) (PVar "w")) (EBlock (DoLet false false (PVar "lbl") (EApp (EVar "flagLabel") (EVar "f"))) (DoLet false false (PVar "line") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "lbl"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (EBinOp "+" (EBinOp "-" (EVar "w") (EApp (EVar "stringLength") (EVar "lbl"))) (ELit (LInt 3)))) (ELit (LString " "))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "summary"))) (ELit (LString "")))) (DoExpr (EMatch (EVar "rest") (arm (PList) () (EVar "line")) (arm PWild () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "helpLines") (EVar "rest")) (EVar "w")))) (ELit (LString ""))))))))
 (DTypeSig true "usageOf" (TyFun (TyCon "ArgSpec") (TyCon "String")))
-(DFunDef false "usageOf" ((PVar "sp")) (EMatch (EApp (EVar "helpBlockOf") (EVar "sp")) (arm (PLit (LString "")) () (EBinOp "++" (EBinOp "++" (ELit (LString "usage: ")) (EApp (EVar "$core.display") (EApp (EVar "commandOf") (EVar "sp")))) (ELit (LString " [arguments]")))) (arm (PVar "block") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "usage: ")) (EApp (EVar "$core.display") (EApp (EVar "commandOf") (EVar "sp")))) (ELit (LString " [options] [arguments]\n\noptions:\n"))) (EApp (EVar "$core.display") (EVar "block"))) (ELit (LString ""))))))
+(DFunDef false "usageOf" ((PVar "sp")) (EMatch (EApp (EVar "helpBlockOf") (EVar "sp")) (arm (PLit (LString "")) () (EApp (EApp (EVar "usageLine") (EVar "sp")) (EListLit))) (arm (PVar "block") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "usageLine") (EVar "sp")) (EListLit (ELit (LString "[options]")))))) (ELit (LString "\n\noptions:\n"))) (EApp (EVar "$core.display") (EVar "block"))) (ELit (LString ""))))))
+(DTypeSig false "usageLine" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "usageLine" ((PVar "sp") (PVar "options")) (EBlock (DoLet false false (PVar "taken") (EIf (EBinOp "==" (EFieldAccess (EVar "sp") "operands") (ELit (LString ""))) (EListLit) (EListLit (EFieldAccess (EVar "sp") "operands")))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString " "))) (EBinOp "::" (ELit (LString "usage:")) (EBinOp "::" (EApp (EVar "commandOf") (EVar "sp")) (EBinOp "++" (EVar "options") (EVar "taken"))))))))
 (DTypeSig true "usageExitCode" (TyCon "Int"))
 (DFunDef false "usageExitCode" () (ELit (LInt 1)))
 (DTypeSig true "parseArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Args")))))
-(DFunDef false "parseArgs" ((PVar "sp") (PVar "argv")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "gs") (PVar "ps") (PVar "rs"))) (ERecordCreate "Args" ((fa "given" (EVar "gs")) (fa "positionals" (EVar "ps")) (fa "rest" (EVar "rs")))))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "argv"))))
+(DFunDef false "parseArgs" ((PVar "sp") (PVar "argv")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "argv"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "gs") (PVar "ps") (PVar "rs")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "operandsAllowed") (EVar "sp")) (EVar "ps"))) (ELam (PWild) (EApp (EVar "Ok") (ERecordCreate "Args" ((fa "given" (EVar "gs")) (fa "positionals" (EVar "ps")) (fa "rest" (EVar "rs"))))))))))))
+(DTypeSig false "operandsAllowed" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "operandsAllowed" ((PVar "sp") (PCons (PVar "tok") PWild)) (EIf (EApp (EVar "not") (EFieldAccess (EVar "sp") "takesOperands")) (EApp (EVar "Err") (EApp (EApp (EVar "unexpectedOperandMessage") (EVar "sp")) (EVar "tok"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "operandsAllowed" (PWild PWild) (EApp (EVar "Ok") (ELit LUnit)))
 (DTypeAlias false "Scan" () (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DTypeSig false "scanArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Scan"))))
 (DFunDef false "scanArgs" (PWild (PList)) (EApp (EVar "Ok") (ETuple (EListLit) (EListLit) (EListLit))))
@@ -947,9 +1009,9 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DData Public "FlagSpec" () ((variant "FlagSpec" (ConNamed (field "names" (TyApp (TyCon "List") (TyCon "String"))) (field "arity" (TyCon "Arity")) (field "summary" (TyCon "String")) (field "visibility" (TyCon "Visibility"))))) ())
 (DImpl true "Eq" ((TyCon "FlagSpec")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "FlagSpec" ((rf "names" (PVar "$der$a0")) (rf "arity" (PVar "$der$a1")) (rf "summary" (PVar "$der$a2")) (rf "visibility" (PVar "$der$a3"))) false) (PRec "FlagSpec" ((rf "names" (PVar "$der$b0")) (rf "arity" (PVar "$der$b1")) (rf "summary" (PVar "$der$b2")) (rf "visibility" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
 (DImpl true "Debug" ((TyCon "FlagSpec")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "FlagSpec" ((rf "names" (PVar "$der$a0")) (rf "arity" (PVar "$der$a1")) (rf "summary" (PVar "$der$a2")) (rf "visibility" (PVar "$der$a3"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FlagSpec {")) (ELit (LString " names = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", arity = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", summary = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", visibility = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString " }"))))))))
-(DData Public "ArgSpec" () ((variant "ArgSpec" (ConNamed (field "program" (TyCon "String")) (field "verb" (TyCon "String")) (field "flags" (TyApp (TyCon "List") (TyCon "FlagSpec"))) (field "trailing" (TyCon "Trailing")) (field "unknown" (TyCon "Unknown")) (field "strictDash" (TyCon "Bool"))))) ())
-(DImpl true "Eq" ((TyCon "ArgSpec")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "ArgSpec" ((rf "program" (PVar "$der$a0")) (rf "verb" (PVar "$der$a1")) (rf "flags" (PVar "$der$a2")) (rf "trailing" (PVar "$der$a3")) (rf "unknown" (PVar "$der$a4")) (rf "strictDash" (PVar "$der$a5"))) false) (PRec "ArgSpec" ((rf "program" (PVar "$der$b0")) (rf "verb" (PVar "$der$b1")) (rf "flags" (PVar "$der$b2")) (rf "trailing" (PVar "$der$b3")) (rf "unknown" (PVar "$der$b4")) (rf "strictDash" (PVar "$der$b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
-(DImpl true "Debug" ((TyCon "ArgSpec")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "ArgSpec" ((rf "program" (PVar "$der$a0")) (rf "verb" (PVar "$der$a1")) (rf "flags" (PVar "$der$a2")) (rf "trailing" (PVar "$der$a3")) (rf "unknown" (PVar "$der$a4")) (rf "strictDash" (PVar "$der$a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ArgSpec {")) (ELit (LString " program = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", verb = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", flags = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", trailing = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", unknown = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", strictDash = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString " }"))))))))
+(DData Public "ArgSpec" () ((variant "ArgSpec" (ConNamed (field "program" (TyCon "String")) (field "verb" (TyCon "String")) (field "flags" (TyApp (TyCon "List") (TyCon "FlagSpec"))) (field "trailing" (TyCon "Trailing")) (field "unknown" (TyCon "Unknown")) (field "strictDash" (TyCon "Bool")) (field "operands" (TyCon "String")) (field "takesOperands" (TyCon "Bool"))))) ())
+(DImpl true "Eq" ((TyCon "ArgSpec")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "ArgSpec" ((rf "program" (PVar "$der$a0")) (rf "verb" (PVar "$der$a1")) (rf "flags" (PVar "$der$a2")) (rf "trailing" (PVar "$der$a3")) (rf "unknown" (PVar "$der$a4")) (rf "strictDash" (PVar "$der$a5")) (rf "operands" (PVar "$der$a6")) (rf "takesOperands" (PVar "$der$a7"))) false) (PRec "ArgSpec" ((rf "program" (PVar "$der$b0")) (rf "verb" (PVar "$der$b1")) (rf "flags" (PVar "$der$b2")) (rf "trailing" (PVar "$der$b3")) (rf "unknown" (PVar "$der$b4")) (rf "strictDash" (PVar "$der$b5")) (rf "operands" (PVar "$der$b6")) (rf "takesOperands" (PVar "$der$b7"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a7")) (EVar "$der$b7"))))))))
+(DImpl true "Debug" ((TyCon "ArgSpec")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "ArgSpec" ((rf "program" (PVar "$der$a0")) (rf "verb" (PVar "$der$a1")) (rf "flags" (PVar "$der$a2")) (rf "trailing" (PVar "$der$a3")) (rf "unknown" (PVar "$der$a4")) (rf "strictDash" (PVar "$der$a5")) (rf "operands" (PVar "$der$a6")) (rf "takesOperands" (PVar "$der$a7"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ArgSpec {")) (ELit (LString " program = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", verb = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", flags = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", trailing = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", unknown = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", strictDash = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", operands = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString ", takesOperands = "))) (EApp (EVar "$core.debug") (EVar "$der$a7"))) (ELit (LString " }"))))))))
 (DData Public "Args" () ((variant "Args" (ConNamed (field "given" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))) (field "positionals" (TyApp (TyCon "List") (TyCon "String"))) (field "rest" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DImpl true "Eq" ((TyCon "Args")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Args" ((rf "given" (PVar "$der$a0")) (rf "positionals" (PVar "$der$a1")) (rf "rest" (PVar "$der$a2"))) false) (PRec "Args" ((rf "given" (PVar "$der$b0")) (rf "positionals" (PVar "$der$b1")) (rf "rest" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "Args")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Args" ((rf "given" (PVar "$der$a0")) (rf "positionals" (PVar "$der$a1")) (rf "rest" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Args {")) (ELit (LString " given = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", positionals = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", rest = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
@@ -966,7 +1028,7 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig true "internal" (TyFun (TyCon "FlagSpec") (TyCon "FlagSpec")))
 (DFunDef false "internal" ((PVar "f")) (ERecordUpdate (EVar "f") ((fa "visibility" (EVar "Internal")))))
 (DTypeSig true "spec" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyCon "ArgSpec"))))
-(DFunDef false "spec" ((PVar "v") (PVar "fs")) (ERecordCreate "ArgSpec" ((fa "program" (ELit (LString "medaka"))) (fa "verb" (EVar "v")) (fa "flags" (EVar "fs")) (fa "trailing" (EVar "TrailingReject")) (fa "unknown" (EVar "RejectUnknown")) (fa "strictDash" (EVar "False")))))
+(DFunDef false "spec" ((PVar "v") (PVar "fs")) (ERecordCreate "ArgSpec" ((fa "program" (ELit (LString "medaka"))) (fa "verb" (EVar "v")) (fa "flags" (EVar "fs")) (fa "trailing" (EVar "TrailingReject")) (fa "unknown" (EVar "RejectUnknown")) (fa "strictDash" (EVar "False")) (fa "operands" (ELit (LString "[arguments]"))) (fa "takesOperands" (EVar "True")))))
 (DTypeSig true "script" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyCon "ArgSpec"))))
 (DFunDef false "script" ((PVar "name") (PVar "fs")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "spec") (ELit (LString ""))) (EVar "fs"))) (DoExpr (ERecordUpdate (EVar "base") ((fa "program" (EVar "name")))))))
 (DTypeSig true "withTrailing" (TyFun (TyCon "Trailing") (TyFun (TyCon "ArgSpec") (TyCon "ArgSpec"))))
@@ -975,6 +1037,10 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DFunDef false "withUnknown" ((PVar "u") (PVar "sp")) (ERecordUpdate (EVar "sp") ((fa "unknown" (EVar "u")))))
 (DTypeSig true "withStrictDash" (TyFun (TyCon "ArgSpec") (TyCon "ArgSpec")))
 (DFunDef false "withStrictDash" ((PVar "sp")) (ERecordUpdate (EVar "sp") ((fa "strictDash" (EVar "True")))))
+(DTypeSig true "withOperands" (TyFun (TyCon "String") (TyFun (TyCon "ArgSpec") (TyCon "ArgSpec"))))
+(DFunDef false "withOperands" ((PVar "text") (PVar "sp")) (ERecordUpdate (EVar "sp") ((fa "operands" (EVar "text")) (fa "takesOperands" (EVar "True")))))
+(DTypeSig true "withNoOperands" (TyFun (TyCon "ArgSpec") (TyCon "ArgSpec")))
+(DFunDef false "withNoOperands" ((PVar "sp")) (ERecordUpdate (EVar "sp") ((fa "operands" (ELit (LString ""))) (fa "takesOperands" (EVar "False")))))
 (DTypeSig true "canonical" (TyFun (TyCon "FlagSpec") (TyCon "String")))
 (DFunDef false "canonical" ((PVar "f")) (EMatch (EFieldAccess (EVar "f") "names") (arm (PCons (PVar "n") PWild) () (EVar "n")) (arm (PList) () (ELit (LString "")))))
 (DTypeSig true "rosterOf" (TyFun (TyCon "ArgSpec") (TyApp (TyCon "List") (TyCon "String"))))
@@ -989,6 +1055,8 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DFunDef false "knownSet" ((PVar "ns")) (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "ns")))
 (DTypeSig true "unknownFlagMessage" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "unknownFlagMessage" ((PVar "sp") (PVar "tok")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "commandOf") (EVar "sp")))) (ELit (LString ": unrecognized flag '"))) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "' (known: "))) (EApp (EVar "$core.display") (EApp (EVar "knownSet") (EApp (EVar "rosterOf") (EVar "sp"))))) (ELit (LString ")"))))
+(DTypeSig true "unexpectedOperandMessage" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "unexpectedOperandMessage" ((PVar "sp") (PVar "tok")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "commandOf") (EVar "sp")))) (ELit (LString ": unexpected argument '"))) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "' ("))) (EApp (EVar "$core.display") (EApp (EVar "commandOf") (EVar "sp")))) (ELit (LString " takes no arguments)"))))
 (DTypeSig true "missingValueMessage" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "missingValueMessage" ((PVar "sp") (PVar "flg")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "commandOf") (EVar "sp")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "flg"))) (ELit (LString " requires a value"))))
 (DTypeSig true "invalidValueMessage" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -1011,11 +1079,16 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DFunDef false "helpLines" ((PList) PWild) (ELit (LString "")))
 (DFunDef false "helpLines" ((PCons (PVar "f") (PVar "rest")) (PVar "w")) (EBlock (DoLet false false (PVar "lbl") (EApp (EVar "flagLabel") (EVar "f"))) (DoLet false false (PVar "line") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "lbl"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (EBinOp "+" (EBinOp "-" (EVar "w") (EApp (EVar "stringLength") (EVar "lbl"))) (ELit (LInt 3)))) (ELit (LString " "))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "summary"))) (ELit (LString "")))) (DoExpr (EMatch (EVar "rest") (arm (PList) () (EVar "line")) (arm PWild () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "helpLines") (EVar "rest")) (EVar "w")))) (ELit (LString ""))))))))
 (DTypeSig true "usageOf" (TyFun (TyCon "ArgSpec") (TyCon "String")))
-(DFunDef false "usageOf" ((PVar "sp")) (EMatch (EApp (EVar "helpBlockOf") (EVar "sp")) (arm (PLit (LString "")) () (EBinOp "++" (EBinOp "++" (ELit (LString "usage: ")) (EApp (EVar "$core.display") (EApp (EVar "commandOf") (EVar "sp")))) (ELit (LString " [arguments]")))) (arm (PVar "block") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "usage: ")) (EApp (EVar "$core.display") (EApp (EVar "commandOf") (EVar "sp")))) (ELit (LString " [options] [arguments]\n\noptions:\n"))) (EApp (EVar "$core.display") (EVar "block"))) (ELit (LString ""))))))
+(DFunDef false "usageOf" ((PVar "sp")) (EMatch (EApp (EVar "helpBlockOf") (EVar "sp")) (arm (PLit (LString "")) () (EApp (EApp (EVar "usageLine") (EVar "sp")) (EListLit))) (arm (PVar "block") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "usageLine") (EVar "sp")) (EListLit (ELit (LString "[options]")))))) (ELit (LString "\n\noptions:\n"))) (EApp (EVar "$core.display") (EVar "block"))) (ELit (LString ""))))))
+(DTypeSig false "usageLine" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "usageLine" ((PVar "sp") (PVar "options")) (EBlock (DoLet false false (PVar "taken") (EIf (EBinOp "==" (EFieldAccess (EVar "sp") "operands") (ELit (LString ""))) (EListLit) (EListLit (EFieldAccess (EVar "sp") "operands")))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString " "))) (EBinOp "::" (ELit (LString "usage:")) (EBinOp "::" (EApp (EVar "commandOf") (EVar "sp")) (EBinOp "++" (EVar "options") (EVar "taken"))))))))
 (DTypeSig true "usageExitCode" (TyCon "Int"))
 (DFunDef false "usageExitCode" () (ELit (LInt 1)))
 (DTypeSig true "parseArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Args")))))
-(DFunDef false "parseArgs" ((PVar "sp") (PVar "argv")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "gs") (PVar "ps") (PVar "rs"))) (ERecordCreate "Args" ((fa "given" (EVar "gs")) (fa "positionals" (EVar "ps")) (fa "rest" (EVar "rs")))))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "argv"))))
+(DFunDef false "parseArgs" ((PVar "sp") (PVar "argv")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "argv"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "gs") (PVar "ps") (PVar "rs")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "operandsAllowed") (EVar "sp")) (EVar "ps"))) (ELam (PWild) (EApp (EVar "Ok") (ERecordCreate "Args" ((fa "given" (EVar "gs")) (fa "positionals" (EVar "ps")) (fa "rest" (EVar "rs"))))))))))))
+(DTypeSig false "operandsAllowed" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "operandsAllowed" ((PVar "sp") (PCons (PVar "tok") PWild)) (EIf (EApp (EVar "not") (EFieldAccess (EVar "sp") "takesOperands")) (EApp (EVar "Err") (EApp (EApp (EVar "unexpectedOperandMessage") (EVar "sp")) (EVar "tok"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "operandsAllowed" (PWild PWild) (EApp (EVar "Ok") (ELit LUnit)))
 (DTypeAlias false "Scan" () (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DTypeSig false "scanArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Scan"))))
 (DFunDef false "scanArgs" (PWild (PList)) (EApp (EVar "Ok") (ETuple (EListLit) (EListLit) (EListLit))))

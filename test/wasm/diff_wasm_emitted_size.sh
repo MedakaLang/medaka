@@ -174,7 +174,7 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # function is in the string-leaf group every modules fixture carries, so the
 # corpus grows by about 285 B a fixture: 1610058 -> 1628268 B.  No function is
 # added, so the counts and the ratio stand.
-MODULES_BYTES_CEIL=1640000   # measured 1628268 B; the bytes include absolute trap paths, so the ceiling keeps room
+MODULES_BYTES_CEIL=1640000   # measured 1634572 B; the bytes include absolute trap paths, so the ceiling keeps room
 # `map`, `set` and `string` import `seq` for their `toSeq` / `toSeqFrom`
 # adapters, which pulls `seq`'s instances and the private tree enumerations of
 # `map` and `set` into the modules corpus: 7062 -> 7085 funcs (+23).  `Eq` and
@@ -186,7 +186,16 @@ MODULES_BYTES_CEIL=1640000   # measured 1628268 B; the bytes include absolute tr
 # extern `stringFindBytesFrom`, which lowers to the runtime function
 # `$mdk_str_find_from` in the string-search group: 7090 -> 7149 funcs (+59), and
 # 1595118 -> 1610058 B.  The F1-floor ratio goes 4670 -> 4709.
-MODULES_FUNCS_CEIL=7149   # measured, exact (7062 + 23 + 5 + 59, see the blocks above)
+# `sortBy` in `list` is a merge sort over the natural runs of an array, and
+# `sort` and `sortOn` go through it.  Two modules fixtures reach `list`, through
+# `map` (`w7_map_key_not_found.mdk`) and through `hash_map`
+# (`user_list_beside_hash_map/`), and each gains the sort's 14 functions:
+# 7149 -> 7177 funcs (+28), and 1628268 -> 1634572 B.  The F1-floor ratio goes
+# 4709 -> 4727.  The sort bounds its indices with comparisons: `min` and `max`
+# are methods of `Ord Int`, an impl is kept whole and so is every default of an
+# interface once one instance reaches it, and with them the two fixtures gained
+# 112 functions (7261).
+MODULES_FUNCS_CEIL=7177   # measured, exact (7062 + 23 + 5 + 59 + 28, see the blocks above)
 MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
@@ -232,7 +241,7 @@ TYPED_OK_EXACT=13
 # ("emitted-vs-reachable FUNCTION ratio") — the existing reach-ratio is a UNIT
 # ratio (S1's own notion), not this.
 F1_MODULES_FUNCS_FLOOR=1518
-MODULES_F1_RATIO_CEIL_X1000=4709  # 7149 * 1000 / 1518 = 4709.5, see the ceilings above
+MODULES_F1_RATIO_CEIL_X1000=4727  # 7177 * 1000 / 1518 = 4727.9, see the ceilings above
 
 command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skipping S5 emitted-size gate"; exit 2; }
 NODE=node

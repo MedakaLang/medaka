@@ -212,6 +212,12 @@ the one documented exception to the empty-env-var-reads-as-SET trap.
 ⚠️ **[D-EMITTER-CLI]** `./medaka_emitter <file>` is NOT how to get IR (CLI:
 `<runtime.mdk> <core.mdk> <entry.mdk> [root...]`). Use `medaka build --keep-ir`.
 
+**[D-VM-LISTING]** `MEDAKA_VM_LISTING=<file> medaka run <program>` writes the bytecode the VM
+is about to load: one block per function, one instruction per line at its byte offset, operands
+shown with what they name (`compiler/backend/bc_listing.mdk`). A linked run lists only the
+program's own functions; add `MEDAKA_VM_LINK=closed` to list the library's as well. The loader
+fuses some instruction pairs afterwards, so the VM can execute fewer than a block lists.
+
 **[D-RUN-VS-BUILD]** `run`/`build` share the typechecker; differ only in engine. **NOT** two
 independent observations of resolve/typecheck behavior.
 

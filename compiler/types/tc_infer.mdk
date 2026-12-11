@@ -919,7 +919,7 @@ inferFieldAccess env e fname ev
 readFieldOf : TcEnv -> Mono -> String -> EvId -> Mono
 readFieldOf env te fname ev =
   match resolveFieldRecord env.teDyn.dcModule te fname
-    None => freshVar env.teDyn.dcModule ()
+    None => reportedRead env.teDyn.dcModule
     Some (rname, ri) =>
       siteHeadCell env.teDyn.dcModule.mcGraph ev := stampedRecordHead rname ri
       let ft = inferFieldOfRecord env.teDyn te rname ri fname
@@ -928,6 +928,15 @@ readFieldOf env te fname ev =
       -- type, so only here does the receiver's head name the type whose
       -- constructor set has to be asked about.
       fieldSelectionWellTyped env.teDyn.dcModule te rname ri fname ft
+
+-- The type of a read `resolveFieldRecord` could not resolve. Each of its `None`
+-- answers has reported the read, so the variable is marked as already
+-- explained and a use of it adds no ambiguous-instance error of its own.
+reportedRead : ModuleCtx -> Mono
+reportedRead mctx =
+  let v = freshVar mctx ()
+  poisonMismatchVars mctx v v
+  v
 
 -- A read whose receiver type is not known yet (`fieldReadWaits`,
 -- `valueReadWaits`) answers a fresh variable and is held: `settleFieldReads`

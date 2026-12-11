@@ -17,14 +17,14 @@
 
    The ruling that put it here is "manifest-schema accessors do not live in a
    general TOML module", so this file stays correct whichever general module
-   supplies `Toml` and `parse` — `stdlib/toml.mdk` today, parsec if #2240
+   supplies `Toml` and its reading — `stdlib/toml.mdk` today, parsec if #2240
    retires it. -}
 
-import toml.{Toml(..), TomlValue(..), parse}
+import toml.{Toml(..), TomlValue(..), parseKeepingRepeats}
 import list as L
 import string.{
   startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
-  toChars, toUpperAscii
+  chars, toUpperAscii
 }
 import support.char.{isControlChar}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
@@ -86,7 +86,7 @@ readManifestText text = readFrom 1 "" omEmpty (lines (withoutBom text))
    "[package]" -}
 export
 withoutBom : String -> String
-withoutBom text = optionOr text (stripPrefix "﻿" text)
+withoutBom text = optionOr text (stripPrefix "\u{feff}" text)
 
 -- The lines from [n] on, in [section], with the count of `[[name]]` headers
 -- seen so far for each name.
@@ -115,10 +115,15 @@ data Reading =
 
 -- `toml` exports the reading of a whole document only, and its grammar is
 -- line-local: each line is read on its own, in its section.  So a line's
--- reading is that of the document holding the line alone.
+-- reading is that of the document holding the line alone.  The reading is
+-- `parseKeepingRepeats`, which is `toml.parse` without its refusal of a name
+-- defined twice: `headerReading` writes a header twice to tell its kind, and a
+-- key a manifest repeats is reported by the module that reads its section.
+-- A refusal of the one-line document starts with `line 1: `; the refused line
+-- carries its own number, so that prefix is dropped from the reason.
 lineReading : String -> Reading
-lineReading l = match parse l
-  Err why => Refused why
+lineReading l = match parseKeepingRepeats l
+  Err why => Refused (optionOr why (stripPrefix "line 1: " why))
   Ok (Toml [(k, v)]) => Key k v
   Ok _ => headerReading l
 
@@ -144,7 +149,7 @@ headerReading l =
 
 -- The first key of the document [text], qualified, or `None` when it has none.
 probedKey : String -> Option String
-probedKey text = match parse text
+probedKey text = match parseKeepingRepeats text
   Ok (Toml ((k, _) :: _)) => Some k
   _ => None
 
@@ -159,10 +164,10 @@ openerOf line = do
   if startsWith "\"\"\"" value
     || startsWith
       "'''"
-      value then match afterTriple (quote == "\"") (charsOf (drop 3 value))
+      value then match afterTriple (quote == "\"") (chars (drop 3 value))
     None => Some (OpensString key)
     Some _ => None
-  else if startsWith "[" value && not (arrayCloses 0 (charsOf value)) then
+  else if startsWith "[" value && not (arrayCloses 0 (chars value)) then
     Some (OpensArray key)
   else
     None
@@ -175,7 +180,7 @@ openerOf line = do
 -- of this module.
 keyAndValue : String -> Option (String, String)
 keyAndValue line = do
-  (keyText, value) <- cutAtKeyEnd [] (charsOf line)
+  (keyText, value) <- cutAtKeyEnd [] (chars line)
   key <- probedKey "\{trimAscii (fromChars keyText)} = 0"
   Some (key, trimAscii (fromChars value))
 
@@ -212,9 +217,6 @@ cutAtKeyEnd seen (c :: rest)
 export
 lineKey : String -> Option String
 lineKey line = map fst (keyAndValue line)
-
-charsOf : String -> List Char
-charsOf s = toList (toChars s)
 
 -- Whether an array closes on its line: its brackets, [depth] of them open
 -- before [cs], balance outside quoted strings and before a comment.
@@ -274,7 +276,7 @@ afterTriple basic cs = go cs
    None -}
 export
 controlIn : String -> Option Int
-controlIn value = map charCode (find isControlChar (charsOf value))
+controlIn value = map charCode (find isControlChar (chars value))
 
 {- | [text] with each control character (`controlIn`) spelled as TOML spells it
    in a string, and every other character as it is, `"` and `\` included, so a
@@ -290,7 +292,7 @@ controlIn value = map charCode (find isControlChar (charsOf value))
    "\\t" -}
 export
 controlsEscaped : String -> String
-controlsEscaped text = stringConcat (map spelled (charsOf text))
+controlsEscaped text = stringConcat (map spelled (chars text))
   where
     spelled c =
       if isControlChar c then
@@ -299,7 +301,7 @@ controlsEscaped text = stringConcat (map spelled (charsOf text))
         fromChars [c]
     -- `display` of a string is its escaped text between two quotes.
     unquoted quoted =
-      let inner = L.drop 1 (charsOf quoted)
+      let inner = L.drop 1 (chars quoted)
       fromChars (L.take (length inner - 1) inner)
 
 {- | The lines of `<dir>/medaka.toml`, or `None` when there is no manifest or
@@ -376,7 +378,7 @@ keyValueLine key value = "\{keyText key} = \{display (TString value)}"
 -- [key] as a line writes it: bare when `toml.parse` reads the bare text as the
 -- key itself, a basic string otherwise.
 keyText : String -> String
-keyText key = match parse "\{key} = \"\""
+keyText key = match parseKeepingRepeats "\{key} = \"\""
   Ok (Toml [(k, TString "")]) if k == key => key
   _ => display (TString key)
 

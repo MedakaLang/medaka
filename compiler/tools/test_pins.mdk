@@ -4,7 +4,9 @@
 -- rejects every shape it cannot explain, so a typo cannot turn a real failure
 -- into a green run.
 
-import toml.{Toml(..), TomlValue, parse, getString, getInt, getArray}
+import toml.{
+  Toml(..), TomlValue, parseKeepingRepeats, getString, getInt, getArray
+}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
 }
@@ -320,7 +322,7 @@ parsePins src = parsePinsHeaders (sourceHeadersBad src) src
 
 parsePinsHeaders : Bool -> String -> Result String (List TestPin)
 parsePinsHeaders True _ = Err "\{pinOrigin}: only [[pin]] tables are allowed"
-parsePinsHeaders False src = match parse src
+parsePinsHeaders False src = match parseKeepingRepeats src
   Err err => Err "\{pinOrigin}: not valid TOML: \{err}"
   Ok doc => parsePinsDoc src doc
 

@@ -797,6 +797,16 @@ export
 unknownFieldMsg : String -> String -> String
 unknownFieldMsg fname rname = "no field `\{fname}` in `\{rname}`"
 
+-- A field read that no record type in scope can answer, whatever the
+-- receiver; [receiver] is the receiver's type when it has one.
+export
+undeclaredFieldMsg : String -> Option String -> String
+undeclaredFieldMsg fname receiver =
+  let whose = match receiver
+    Some ty => " in `\{ty}`"
+    None => ""
+  "no field `\{fname}`\{whose}: no record type in scope declares a field of that name"
+
 -- Dot-access (`p.x`) on a value of a type exported abstractly.  A record head
 -- over such a type (`Point { x }`) never reaches here: it is a constructor
 -- occurrence the import does not bind, refused in resolve.
@@ -946,6 +956,8 @@ doBindArgMsg argTy =
 
 export
 doBindArgHint : String -> String
+doBindArgHint "Unit" =
+  "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`"
 doBindArgHint argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
 
 -- The same container-vs-scalar shape, when the parameter's head variable carries
@@ -1577,11 +1589,22 @@ noImplFoundMsg iface args = "no impl of \{iface} for \{ppPredArgsShared args}"
 -- pre-existing user-interface case (`No impl of Printable for Foo`).  For those the
 -- only real fix is to write the impl, so that is all we advise.
 export
-noImplAdvice : String -> String -> String
-noImplAdvice iface n
+noImplAdvice : String -> String -> Int -> String
+noImplAdvice iface n applied
   | derivableIface iface =
-    "add `deriving \{iface}` to `\{n}` or write `impl \{iface} \{n}`"
-  | otherwise = "write `impl \{iface} \{n}`"
+    "add `deriving \{iface}` to `\{n}` or write `impl \{iface} \{head}`"
+  | otherwise = "write `impl \{iface} \{head}`"
+  where
+    head = implHeadText n applied
+
+-- The head an `impl` for the type [n] is written with, for a goal that has
+-- [n] applied to [applied] arguments: an impl head takes a variable for each,
+-- and the bare name is the head only of a goal at the constructor itself
+-- (`Mappable Option`).
+implHeadText : String -> Int -> String
+implHeadText n applied
+  | applied <= 0 = n
+  | otherwise = "(\{n} \{joinWith " " (take applied missingArgNames)})"
 
 -- The interfaces desugar.mdk can actually synthesize an impl for (deriveForData /
 -- deriveForNewtype).  `Generic` is data-only; the other four cover both.

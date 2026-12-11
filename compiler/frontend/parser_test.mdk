@@ -62,6 +62,11 @@ parseMsg src = match parseResult src
   Err e => parseErrorMessage e
   Ok _ => "parsed"
 
+test "`export public` is told which word comes first" =
+  expectEqual
+    "`public` goes before `export`: write `public export data`"
+    (parseMsg "export public data T = A\n")
+
 -- Reverting to eager rendering leaves these equal; they pin the TEXT, which
 -- must not move when rendering is deferred.
 test "expect failure text: layout tokens" =
@@ -306,6 +311,19 @@ test "an operator with no right operand reports the missing expression" =
       parseMsg "x = (a > b) >\n",
     ]
 
+test "a clause guarded with `if` is told how a clause is guarded" =
+  expectEqual
+    [
+      "a clause is guarded with `|`, as in `f x | x > 0 = …`; `if` guards a `match` arm",
+      "a clause is guarded with `|`, as in `f x | x > 0 = …`; `if` guards a `match` arm",
+      "expected `:` or `=` after the definition head",
+    ]
+    [
+      parseMsg "sign x if x > 0 = 1\nsign _ = 0\n",
+      parseMsg "main = go 1\n  where\n    go x if x > 0 = 1\n    go _ = 0\n",
+      parseMsg "sign x then 1\n",
+    ]
+
 test "match advice requires a parenthesized arrow island and a following arm" =
   expectEqual
     [
@@ -357,10 +375,23 @@ test "match advice suppresses tabs and root type arrows" =
 """),
     ]
 
+test "an operator before a closing parenthesis is told how a section is written" =
+  expectEqual
+    [
+      "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`",
+      "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`",
+      "expected an expression after the binary operator",
+    ]
+    [
+      parseMsg "f xs = map (1 +) xs\n",
+      parseMsg "f x xs = map (x ::) xs\n",
+      parseMsg "f xs = [1 +, 2]\n",
+    ]
+
 test "malformed operands retain their enclosing context" =
   expectEqual
     [
-      "expected an expression after the binary operator",
+      "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`",
       "expected a record field value after `=`",
       "expected a complete parenthesized expression",
     ]
@@ -486,8 +517,16 @@ test "a failure inside a statement or an argument is reported where it lies" =
       Some (2, 16, "expected an expression"),
       Some (5, 0, "unexpected line break; expected `]`"),
       Some (4, 14, "expected an expression"),
-      Some (1, 18, "expected an expression"),
-      Some (1, 15, "expected an expression"),
+      Some (
+        1,
+        18,
+        "`..` already stops before its upper bound: write `lo..hi`, or `lo..=hi` to include it",
+      ),
+      Some (
+        1,
+        15,
+        "`..` already stops before its upper bound: write `lo..hi`, or `lo..=hi` to include it",
+      ),
       Some (2, 6, "unexpected line break; expected `then`"),
     ]
     (map parseVerdict [
@@ -1106,6 +1145,50 @@ test "a where at the column of a match's arms ends the arms and scopes over the 
     expectEqual
       "error: `where` is a reserved keyword and cannot name a variable or pattern; rename it to `where_`"
       (parseStatus "f n = match n\n  where\n    g y = 1\n"),
+  ]
+
+-- `fmt` writes a `where` under a body that is one `do` at the statements' column.
+test "a where at the column of a do block's statements ends them and scopes over the block" =
+  let under = """f x = do
+  y <- g x
+  Ok (h y)
+  where
+    h z = z + 1
+"""
+  let hung =
+    """f x =
+  do
+    y <- g x
+    Ok (h y)
+  where
+    h z = z + 1
+"""
+  let deferred =
+    """f x = defer
+  y <- g x
+  deferPure (h y)
+  where
+    h z = z + 1
+"""
+  let inner =
+    """f x = match x
+  0 => do
+    y <- g x
+    Ok (h y)
+    where
+      h z = z + 1
+  _ => Err "no"
+"""
+  expectAll [
+    expectEqual "ok" (parseStatus under),
+    expectEqual "ok" (parseStatus deferred),
+    expectEqual "ok" (parseStatus inner),
+    expectEqual under (formatSource hung),
+    expectEqual under (formatSource under),
+    expectEqual deferred (formatSource deferred),
+    expectEqual
+      "error: a `do` block must end in an expression, not a binding; add the expression whose value the block should have"
+      (parseStatus "f x = do\n  y <- g x\n  where\n    h z = 1\n"),
   ]
 
 test "a brace-opened record with no base is answered with the constructor form" = expectAll

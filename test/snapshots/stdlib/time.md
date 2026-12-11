@@ -1,5 +1,5 @@
 # META
-source_lines=612
+source_lines=684
 stages=DESUGAR,MARK
 # SOURCE
 {- | Durations, a UTC calendar, and the clock.
@@ -8,10 +8,11 @@ stages=DESUGAR,MARK
    `seconds`, `minutes`, `hours`, and `days`. `DateTime` is a civil date
    and time in UTC, to the millisecond; `fromEpochSeconds` and
    `toEpochSeconds` convert to and from Unix time, `formatIso` and
-   `parseIso` convert to and from ISO 8601 text, and `shiftDateTime` and
-   `durationBetween` do exact arithmetic with durations, and `weekday` and
-   `dayOfYear` read the calendar. There is no time zone support: every
-   `DateTime` is UTC.
+   `parseIso` convert to and from ISO 8601 text, `parseRfc3339` reads the
+   RFC 3339 timestamps other tools write (an offset, any fraction),
+   `shiftDateTime` and `durationBetween` do exact arithmetic with
+   durations, and `weekday` and `dayOfYear` read the calendar. There is no
+   time zone support: every `DateTime` is UTC.
 
    `now`, `nowEpochSeconds`, `nowEpochMillis`, `monotonic`, `elapsedSince`,
    and `sleep` read and wait on the host clock. `medaka run`, `medaka repl`,
@@ -33,7 +34,7 @@ stages=DESUGAR,MARK
 
 import math.{floorDiv, floorMod}
 import string.{padLeft, sliceClamped, toInt}
-import regex.{Regex, mustCompile, find as reFind}
+import regex.{Group, Regex, mustCompile, find as reFind}
 
 -- # Durations
 
@@ -463,6 +464,77 @@ parseIso s = do
 -- > parseIso "not a date"
 -- None
 
+rfc3339Re : Regex
+rfc3339Re =
+  mustCompile
+    "^(\\d{4})-(\\d{2})-(\\d{2})[Tt ](\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d+))?(?:[Zz]|([+-])(\\d{2}):(\\d{2}))$"
+
+-- Minutes east of UTC from the sign, hour and minute groups of the offset;
+-- all three are absent for `Z`. A group is digits, so `toInt` always answers.
+rfc3339Offset : Option Group -> Option Group -> Option Group -> Option Int
+rfc3339Offset (Some gsign) (Some goh) (Some gom) = do
+  oh <- toInt goh.text
+  om <- toInt gom.text
+  if oh <= 23 && om <= 59 then
+    Some (if gsign.text == "-" then 0 - (oh * 60 + om) else oh * 60 + om)
+  else
+    None
+rfc3339Offset _ _ _ = Some 0
+
+{- | The instant written in an RFC 3339 timestamp, as a UTC date and time, or
+   `None`.
+
+   The text is `YYYY-MM-DD`, a separator that is `T` or one space,
+   `hh:mm:ss`, an optional fraction of a second (a `.` and one or more
+   digits), and the offset from UTC: `Z`, or a sign with `hh:mm`. The two
+   letters are read in either case. The offset is applied, so the result is
+   the same instant in UTC and can fall on another day, month or year than
+   the text; `-00:00` is UTC. The fraction
+   is cut to the millisecond, never rounded up. This is the form that logs,
+   `git log --date=iso-strict` and JSON from other tools write; where
+   `parseIso` reads only what `formatIso` writes, this reads any year from
+   0000 to 9999 and every timestamp `parseIso` reads for such a year, with
+   the same answer.
+
+   Three refusals are worth knowing. A timestamp with no offset is `None`,
+   because it names no instant. A leap second, `23:59:60`, is `None`:
+   `DateTime` has no second 60. Text around the timestamp, blanks and a
+   trailing newline included, is `None`; trim it first. A date the calendar
+   does not have, an offset hour above 23 or minute above 59, and an offset
+   written without its colon or its leading zero are `None` too.
+
+   > parseRfc3339 "2024-03-05T09:08:09+02:00"
+   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
+   > parseRfc3339 "2024-01-01 00:30:00.123456-01:00"
+   Some (DateTime { year = 2024, month = 1, day = 1, hour = 1, minute = 30, second = 0, millisecond = 123 })
+   > parseRfc3339 "2024-03-05t07:08:09.5z"
+   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 500 })
+   > parseRfc3339 "2024-03-05T07:08:09"
+   None
+   > parseRfc3339 "2016-12-31T23:59:60Z"
+   None -}
+export
+parseRfc3339 : String -> Option DateTime
+parseRfc3339 s = do
+  m <- reFind rfc3339Re s
+  match m.groups
+    (Some gy) :: (Some gmo) :: (Some gd) :: (Some gh) :: (Some gmi) :: (Some gs) :: gfrac :: gsign :: goh :: gom :: [] =>
+      let ms = match gfrac
+        Some g => toInt (sliceClamped 0 3 (g.text ++ "000"))
+        None => Some 0
+      do
+        dt <- isoFields
+          (toInt gy.text)
+          (toInt gmo.text)
+          (toInt gd.text)
+          (toInt gh.text)
+          (toInt gmi.text)
+          (toInt gs.text)
+          ms
+        off <- rfc3339Offset gsign goh gom
+        Some (shiftDateTime (millis (0 - off * 60000)) dt)
+    _ => None
+
 -- ── Instances ───────────────────────────────────────────────────────────
 -- `Eq`/`Ord`/`Debug` are derived on both types (see the `data` decls).
 -- Derived `Ord Duration` compares the stored millisecond count, so it agrees
@@ -618,7 +690,7 @@ prop "Monoid Duration: empty is a two-sided identity" (n : Int) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("math") ((mem "floorDiv" false) (mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "padLeft" false) (mem "sliceClamped" false) (mem "toInt" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind"))))
+(DUse false (UseGroup ("regex") ((mem "Group" false) (mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind"))))
 (DData Public "Duration" () ((variant "Duration" (ConPos (TyCon "Int")))) ())
 (DImpl true "Eq" ((TyCon "Duration")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Duration" (PVar "$der$a0")) (PCon "Duration" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")))))))
 (DImpl true "Ord" ((TyCon "Duration")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Duration" (PVar "$der$a0")) (PCon "Duration" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")))))))
@@ -694,6 +766,13 @@ prop "Monoid Duration: empty is a two-sided identity" (n : Int) =
 (DFunDef false "isoRe" () (EApp (EVar "mustCompile") (ELit (LString "^([+-]?\\d{4,9})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{3}))?Z$"))))
 (DTypeSig true "parseIso" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
 (DFunDef false "parseIso" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "isoRe")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gy")) (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PCons (PVar "gms") (PList)))))))) () (EBlock (DoLet false false (PVar "y") (EApp (EVar "toInt") (EFieldAccess (EVar "gy") "text"))) (DoLet false false (PVar "mo") (EApp (EVar "toInt") (EFieldAccess (EVar "gmo") "text"))) (DoLet false false (PVar "d") (EApp (EVar "toInt") (EFieldAccess (EVar "gd") "text"))) (DoLet false false (PVar "h") (EApp (EVar "toInt") (EFieldAccess (EVar "gh") "text"))) (DoLet false false (PVar "mi") (EApp (EVar "toInt") (EFieldAccess (EVar "gmi") "text"))) (DoLet false false (PVar "sec") (EApp (EVar "toInt") (EFieldAccess (EVar "gs") "text"))) (DoLet false false (PVar "ms") (EMatch (EVar "gms") (arm (PCon "Some" (PVar "g")) () (EApp (EVar "toInt") (EFieldAccess (EVar "g") "text"))) (arm (PCon "None") () (EApp (EVar "Some") (ELit (LInt 0)))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "isoFields") (EVar "y")) (EVar "mo")) (EVar "d")) (EVar "h")) (EVar "mi")) (EVar "sec")) (EVar "ms"))) (ELam ((PVar "dt")) (EIf (EBinOp "==" (EApp (EVar "formatIso") (EVar "dt")) (EVar "s")) (EApp (EVar "Some") (EVar "dt")) (EVar "None"))))))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "rfc3339Re" (TyCon "Regex"))
+(DFunDef false "rfc3339Re" () (EApp (EVar "mustCompile") (ELit (LString "^(\\d{4})-(\\d{2})-(\\d{2})[Tt ](\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d+))?(?:[Zz]|([+-])(\\d{2}):(\\d{2}))$"))))
+(DTypeSig false "rfc3339Offset" (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "rfc3339Offset" ((PCon "Some" (PVar "gsign")) (PCon "Some" (PVar "goh")) (PCon "Some" (PVar "gom"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toInt") (EFieldAccess (EVar "goh") "text"))) (ELam ((PVar "oh")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toInt") (EFieldAccess (EVar "gom") "text"))) (ELam ((PVar "om")) (EIf (EBinOp "&&" (EBinOp "<=" (EVar "oh") (ELit (LInt 23))) (EBinOp "<=" (EVar "om") (ELit (LInt 59)))) (EApp (EVar "Some") (EIf (EBinOp "==" (EFieldAccess (EVar "gsign") "text") (ELit (LString "-"))) (EBinOp "-" (ELit (LInt 0)) (EBinOp "+" (EBinOp "*" (EVar "oh") (ELit (LInt 60))) (EVar "om"))) (EBinOp "+" (EBinOp "*" (EVar "oh") (ELit (LInt 60))) (EVar "om")))) (EVar "None")))))))
+(DFunDef false "rfc3339Offset" (PWild PWild PWild) (EApp (EVar "Some") (ELit (LInt 0))))
+(DTypeSig true "parseRfc3339" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
+(DFunDef false "parseRfc3339" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "rfc3339Re")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gy")) (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PCons (PVar "gfrac") (PCons (PVar "gsign") (PCons (PVar "goh") (PCons (PVar "gom") (PList))))))))))) () (EBlock (DoLet false false (PVar "ms") (EMatch (EVar "gfrac") (arm (PCon "Some" (PVar "g")) () (EApp (EVar "toInt") (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (ELit (LInt 3))) (EBinOp "++" (EFieldAccess (EVar "g") "text") (ELit (LString "000")))))) (arm (PCon "None") () (EApp (EVar "Some") (ELit (LInt 0)))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "isoFields") (EApp (EVar "toInt") (EFieldAccess (EVar "gy") "text"))) (EApp (EVar "toInt") (EFieldAccess (EVar "gmo") "text"))) (EApp (EVar "toInt") (EFieldAccess (EVar "gd") "text"))) (EApp (EVar "toInt") (EFieldAccess (EVar "gh") "text"))) (EApp (EVar "toInt") (EFieldAccess (EVar "gmi") "text"))) (EApp (EVar "toInt") (EFieldAccess (EVar "gs") "text"))) (EVar "ms"))) (ELam ((PVar "dt")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "rfc3339Offset") (EVar "gsign")) (EVar "goh")) (EVar "gom"))) (ELam ((PVar "off")) (EApp (EVar "Some") (EApp (EApp (EVar "shiftDateTime") (EApp (EVar "millis") (EBinOp "-" (ELit (LInt 0)) (EBinOp "*" (EVar "off") (ELit (LInt 60000)))))) (EVar "dt")))))))))) (arm PWild () (EVar "None"))))))
 (DImpl true "Display" ((TyCon "Duration")) () ((im "display" ((PCon "Duration" (PVar "ms"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ms")))) (ELit (LString "ms"))))))
 (DImpl true "Display" ((TyCon "DateTime")) () ((im "display" ((PVar "dt")) (EApp (EVar "formatIso") (EVar "dt")))))
 (DImpl true "Semigroup" ((TyCon "Duration")) () ((im "append" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "addDuration") (EVar "a")) (EVar "b")))))
@@ -730,7 +809,7 @@ prop "Monoid Duration: empty is a two-sided identity" (n : Int) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("math") ((mem "floorDiv" false) (mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "padLeft" false) (mem "sliceClamped" false) (mem "toInt" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind"))))
+(DUse false (UseGroup ("regex") ((mem "Group" false) (mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind"))))
 (DData Public "Duration" () ((variant "Duration" (ConPos (TyCon "Int")))) ())
 (DImpl true "Eq" ((TyCon "Duration")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Duration" (PVar "$der$a0")) (PCon "Duration" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")))))))
 (DImpl true "Ord" ((TyCon "Duration")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Duration" (PVar "$der$a0")) (PCon "Duration" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")))))))
@@ -806,6 +885,13 @@ prop "Monoid Duration: empty is a two-sided identity" (n : Int) =
 (DFunDef false "isoRe" () (EApp (EVar "mustCompile") (ELit (LString "^([+-]?\\d{4,9})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{3}))?Z$"))))
 (DTypeSig true "parseIso" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
 (DFunDef false "parseIso" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "isoRe")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gy")) (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PCons (PVar "gms") (PList)))))))) () (EBlock (DoLet false false (PVar "y") (EApp (EVar "toInt") (EFieldAccess (EVar "gy") "text"))) (DoLet false false (PVar "mo") (EApp (EVar "toInt") (EFieldAccess (EVar "gmo") "text"))) (DoLet false false (PVar "d") (EApp (EVar "toInt") (EFieldAccess (EVar "gd") "text"))) (DoLet false false (PVar "h") (EApp (EVar "toInt") (EFieldAccess (EVar "gh") "text"))) (DoLet false false (PVar "mi") (EApp (EVar "toInt") (EFieldAccess (EVar "gmi") "text"))) (DoLet false false (PVar "sec") (EApp (EVar "toInt") (EFieldAccess (EVar "gs") "text"))) (DoLet false false (PVar "ms") (EMatch (EVar "gms") (arm (PCon "Some" (PVar "g")) () (EApp (EVar "toInt") (EFieldAccess (EVar "g") "text"))) (arm (PCon "None") () (EApp (EVar "Some") (ELit (LInt 0)))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "isoFields") (EVar "y")) (EVar "mo")) (EVar "d")) (EVar "h")) (EVar "mi")) (EVar "sec")) (EVar "ms"))) (ELam ((PVar "dt")) (EIf (EBinOp "==" (EApp (EVar "formatIso") (EVar "dt")) (EVar "s")) (EApp (EVar "Some") (EVar "dt")) (EVar "None"))))))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "rfc3339Re" (TyCon "Regex"))
+(DFunDef false "rfc3339Re" () (EApp (EVar "mustCompile") (ELit (LString "^(\\d{4})-(\\d{2})-(\\d{2})[Tt ](\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d+))?(?:[Zz]|([+-])(\\d{2}):(\\d{2}))$"))))
+(DTypeSig false "rfc3339Offset" (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyFun (TyApp (TyCon "Option") (TyCon "Group")) (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "rfc3339Offset" ((PCon "Some" (PVar "gsign")) (PCon "Some" (PVar "goh")) (PCon "Some" (PVar "gom"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toInt") (EFieldAccess (EVar "goh") "text"))) (ELam ((PVar "oh")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toInt") (EFieldAccess (EVar "gom") "text"))) (ELam ((PVar "om")) (EIf (EBinOp "&&" (EBinOp "<=" (EVar "oh") (ELit (LInt 23))) (EBinOp "<=" (EVar "om") (ELit (LInt 59)))) (EApp (EVar "Some") (EIf (EBinOp "==" (EFieldAccess (EVar "gsign") "text") (ELit (LString "-"))) (EBinOp "-" (ELit (LInt 0)) (EBinOp "+" (EBinOp "*" (EVar "oh") (ELit (LInt 60))) (EVar "om"))) (EBinOp "+" (EBinOp "*" (EVar "oh") (ELit (LInt 60))) (EVar "om")))) (EVar "None")))))))
+(DFunDef false "rfc3339Offset" (PWild PWild PWild) (EApp (EVar "Some") (ELit (LInt 0))))
+(DTypeSig true "parseRfc3339" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
+(DFunDef false "parseRfc3339" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "rfc3339Re")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gy")) (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PCons (PVar "gfrac") (PCons (PVar "gsign") (PCons (PVar "goh") (PCons (PVar "gom") (PList))))))))))) () (EBlock (DoLet false false (PVar "ms") (EMatch (EVar "gfrac") (arm (PCon "Some" (PVar "g")) () (EApp (EVar "toInt") (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (ELit (LInt 3))) (EBinOp "++" (EFieldAccess (EVar "g") "text") (ELit (LString "000")))))) (arm (PCon "None") () (EApp (EVar "Some") (ELit (LInt 0)))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "isoFields") (EApp (EVar "toInt") (EFieldAccess (EVar "gy") "text"))) (EApp (EVar "toInt") (EFieldAccess (EVar "gmo") "text"))) (EApp (EVar "toInt") (EFieldAccess (EVar "gd") "text"))) (EApp (EVar "toInt") (EFieldAccess (EVar "gh") "text"))) (EApp (EVar "toInt") (EFieldAccess (EVar "gmi") "text"))) (EApp (EVar "toInt") (EFieldAccess (EVar "gs") "text"))) (EVar "ms"))) (ELam ((PVar "dt")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "rfc3339Offset") (EVar "gsign")) (EVar "goh")) (EVar "gom"))) (ELam ((PVar "off")) (EApp (EVar "Some") (EApp (EApp (EVar "shiftDateTime") (EApp (EVar "millis") (EBinOp "-" (ELit (LInt 0)) (EBinOp "*" (EVar "off") (ELit (LInt 60000)))))) (EVar "dt")))))))))) (arm PWild () (EVar "None"))))))
 (DImpl true "Display" ((TyCon "Duration")) () ((im "display" ((PCon "Duration" (PVar "ms"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ms")))) (ELit (LString "ms"))))))
 (DImpl true "Display" ((TyCon "DateTime")) () ((im "display" ((PVar "dt")) (EApp (EVar "formatIso") (EVar "dt")))))
 (DImpl true "Semigroup" ((TyCon "Duration")) () ((im "append" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "addDuration") (EVar "a")) (EVar "b")))))

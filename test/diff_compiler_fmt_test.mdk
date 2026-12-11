@@ -1499,7 +1499,7 @@ testBatteryFailures () =
       "\{fix}/shrink_not_called.mdk"
       [fix]
       False
-      ["counterexample: w = Wrap(0)"]
+      ["counterexample: w = Wrap 0"]
       [],
     seedDirectoryReplayFailure (),
     testContentFailure

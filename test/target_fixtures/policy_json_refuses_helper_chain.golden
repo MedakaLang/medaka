@@ -1,4 +1,4 @@
 exit=1
 --- stdout
 --- stderr
-{"files":[{"file":"<fixtures>/policy/helper_chain.mdk","diagnostics":[{"code":"T-RUN-POLICY","kind":"type","message":"`main` performs <Exec \"curl\"> via `main → sync → fetch`, which the policy `<fixtures>/policy/echo_stdout.toml` does not grant; the policy grants Exec \"echo\", Exec \"printf\"","range":{"end":{"character":4,"line":9},"start":{"character":0,"line":9}},"severity":1,"source":"medaka"}]}]}
+{"files":[{"file":"<fixtures>/policy/helper_chain.mdk","diagnostics":[{"code":"T-RUN-POLICY","help":"grant it under `[agent.capabilities]` with `Exec = \"curl\"`; `Exec` takes a list, so keep the values it has","kind":"type","message":"`main` performs <Exec \"curl\"> via `main → sync → fetch`, which the policy `<fixtures>/policy/echo_stdout.toml` does not grant; the policy grants Exec \"echo\", Exec \"printf\"","range":{"end":{"character":4,"line":9},"start":{"character":0,"line":9}},"severity":1,"source":"medaka"}]}]}

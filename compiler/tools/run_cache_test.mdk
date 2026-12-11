@@ -255,15 +255,45 @@ test "runs that an entry would not replay keep nothing" = withScratchDir (dir =>
   let off = runIn dir ["MEDAKA_NO_RUN_CACHE=1"] ["\{dir}/a.mdk"]
   let json = runIn dir [] ["--json", "\{dir}/a.mdk"]
   let report = runIn dir ["MEDAKA_VM_LINK_REPORT=\{dir}/link"] ["\{dir}/a.mdk"]
+  let listed = runIn dir ["MEDAKA_VM_LISTING=\{dir}/listing"] ["\{dir}/a.mdk"]
   let (stagedCode, stagedOut, _) =
     runIn dir ["MEDAKA_STAGE_COUNTS=1"] ["\{dir}/a.mdk"]
   expectAll [
     expectEqual (0, "a\n", "") off,
     expectEqual (0, "a\n", "") json,
     expectEqual (0, "a\n", "") report,
+    expectEqual (0, "a\n", "") listed,
     expectEqual (0, "a\n") (stagedCode, stagedOut),
     expectEqual [] (entries dir),
   ])
+
+test "MEDAKA_VM_LISTING writes the listing of the program that ran" = withScratchDir
+  (dir =>
+    put
+      "\{dir}/a.mdk"
+      "twice : Int -> Int\ntwice n = n + n\n\nmain = println (twice 21)\n"
+    let linked = runIn dir ["MEDAKA_VM_LISTING=\{dir}/linked"] ["\{dir}/a.mdk"]
+    let closed =
+      runIn
+        dir
+        ["MEDAKA_VM_LINK=closed", "MEDAKA_VM_LISTING=\{dir}/closed"]
+        ["\{dir}/a.mdk"]
+    let (refusedCode, _, refusedErr) =
+      runIn dir ["MEDAKA_VM_LISTING=\{dir}/no/such/dir/x"] ["\{dir}/a.mdk"]
+    expectAll [
+      expectEqual (0, "42\n", "") linked,
+      expectEqual (0, "42\n", "") closed,
+      expectTextContainsAll
+        ["function 0 ", ": arguments ", "  0: ", " RETURN"]
+        (resultOrPanic "read the linked listing" (readFile "\{dir}/linked")),
+      expectTextContainsAll
+        ["function 0 ", ": arguments ", "  0: ", " RETURN"]
+        (resultOrPanic "read the closed listing" (readFile "\{dir}/closed")),
+      expectEqual 1 refusedCode,
+      expectTextContainsAll
+        ["MEDAKA_VM_LISTING=\{dir}/no/such/dir/x: cannot write the listing"]
+        refusedErr,
+    ])
 
 test "the link policy is part of the key" = withScratchDir (dir =>
   put "\{dir}/a.mdk" "main = println \"a\"\n"

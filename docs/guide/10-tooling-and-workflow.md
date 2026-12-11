@@ -135,6 +135,12 @@ test that passes natively can fail there.
 `--filter <substring>` narrows a run to the tests whose name, or for a doctest
 whose expression, contains the substring.
 
+`--quiet` keeps the report to what needs reading: a passing doctest, property or
+named test prints no line, while every failure, summary line, refusal and the exit
+code stay as they are. Use it when a script or an agent runs `medaka test` after
+every edit and only wants to hear about what broke. It does not combine with
+`--json`, which prints no per-test lines either.
+
 The target can be a file or a directory. A directory runs every `.mdk` file
 under it and fails if any of them fails. With no target, `medaka test` tests
 the project containing the current directory: it finds the nearest
@@ -147,6 +153,25 @@ A file is typechecked before any of its tests run, so a type error in a test is
 reported as `check` reports it, once and at its line, and no test of that file
 runs. The exception is `--engines eval` on a file with tests or properties and
 no doctests: the tree evaluator runs it untyped, and `medaka test` says so.
+
+The body of a property is a `Bool`, where a named test's is an `Expectation`.
+To state a property with the assertions of the `test` module, wrap the
+assertion in `holds`, which is `True` for a pass and `False` for a failure:
+
+```medaka
+import test.{expectEqual, holds}
+
+prop "lengths add over ++" (xs : List Int) (ys : List Int) =
+  holds (expectEqual (length xs + length ys) (length (xs ++ ys)))
+
+main = println (holds (expectEqual 3 (length [1, 2, 3])))
+```
+
+```medaka-expect
+True
+```
+
+A failing property reports the generated inputs, not the assertion's message.
 
 ### Generated inputs
 
@@ -180,7 +205,7 @@ reports it. With `area (Box w h) = w * h` in place of the line above, the run
 ends:
 
 ```
-Testing "area is never negative" [native] ... FAILED (s = Box (-1, 1))
+Testing "area is never negative" [native] ... FAILED (s = Box (-1) 1)
   Seed: 123456789; Cases: 100
 ```
 
@@ -232,6 +257,9 @@ prop "a box is as large as its sides" (w : Int) (h : Int) =
 `medaka test shape_test.mdk` runs that file, and `medaka test` on the directory
 runs it and `shape.mdk` both. A module's doctests are part of the module:
 `medaka test shape.mdk` runs them, and running the test file alone does not.
+Given a directory, `medaka test` takes every `.mdk` file under it, subdirectories
+included: it runs each test file and the doctests of each module. A script in the
+directory is checked for doctests like any other file, and its `main` is not run.
 
 ## `repl`
 

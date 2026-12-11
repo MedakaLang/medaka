@@ -141,7 +141,10 @@ error: echo.mdk:1:0: `main` performs <Exec "/bin/echo">, which the policy `git.t
   |
 1 | main = match runCommand "/bin/echo" ["hi"]
   | ^
+  help: grant it under `[agent.capabilities]` with `Exec = "/bin/echo"`; `Exec` takes a list, so keep the values it has
 ```
+
+The help line is the line `medaka manifest` prints for the refused effect.
 
 An effect whose parameter is computed while the program runs has no value to
 compare, so `runCommand name []` needs `Exec = true`. `medaka repl` takes no policy

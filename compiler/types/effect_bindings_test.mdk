@@ -1236,6 +1236,58 @@ test "partial application is pure and saturation charges the source body" =
     expectEqual 0 (forcingTailCount source "full"),
   ]
 
+test "a monomorphic local binding's row is solved by the scope that uses it" =
+  let apply =
+    "apply : (a -> <e> b) -> a -> <e> b\napply f x = f x\nextern flip : Bool -> Bool\n"
+  expectAll
+    [
+      -- Nothing bounds the row below, so it is the empty row.
+      expectEqual
+        []
+        (errorsFor
+          (apply
+            ++ "quiet : Bool -> Bool\nquiet x =\n  let g = apply flip\n  g x\n")),
+      expectEqual
+        []
+        (errorsFor
+          (apply
+            ++ "twice : Bool -> Bool\ntwice x =\n  let g = apply flip\n  let h = g\n  h (g x)\n")),
+      -- A performing callback bounds it below, and the signature answers for that.
+      expectEqual
+        []
+        (errorsFor
+          (apply
+            ++ "loud : Unit -> <Audit> Unit\nloud x =\n  let g = apply emitAudit\n  g x\n")),
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (errorsFor
+          (apply
+            ++ "sly : Unit -> Unit\nsly x =\n  let g = apply emitAudit\n  g x\n")),
+      -- The binding's own scope hands the row on, through a nested binding
+      -- and to a local function that uses it.
+      expectEqual
+        []
+        (errorsFor
+          (apply
+            ++ "nested : Bool -> Bool\nnested x =\n  let g =\n    let k = apply flip\n    k\n  g x\n")),
+      expectEqual
+        []
+        (errorsFor
+          (apply
+            ++ "viaLocal : Bool -> Bool\nviaLocal x =\n  let g = apply flip\n  let inner y = g y\n  inner x\n")),
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (errorsFor
+          (apply
+            ++ "slyNested : Unit -> Unit\nslyNested x =\n  let g =\n    let k = apply emitAudit\n    k\n  g x\n")),
+      -- A row the caller chooses is not the scope's to solve.
+      expectEqual
+        ["T-EFFECT-LAUNDER"]
+        (errorsFor
+          (apply
+            ++ "relay : (Bool -> <e> Bool) -> Bool -> Bool\nrelay f x =\n  let g = apply f\n  g x\n")),
+    ]
+
 test "invariant effect indices preserve universals and permit fresh instantiation" =
   let declaration = "data Box (e : Effect) a = Box (Unit -> <e> a)\n"
   expectAll [

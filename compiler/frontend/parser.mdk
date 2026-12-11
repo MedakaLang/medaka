@@ -621,7 +621,7 @@ binRhs saved _ ctx _ pos _ (PErr _ q)
       || peekTok (contextTokens ctx) q == TComma) =
     rewind saved
     PFatal
-      (FailMsg "expected an expression after the binary operator")
+      (FailMsg (missingOperandMsg (peekTok (contextTokens ctx) q)))
       (committedErrorPos ctx q)
 binRhs saved _ _ x pos _ (PErr _ _) =
   rewind saved
@@ -629,6 +629,14 @@ binRhs saved _ _ x pos _ (PErr _ _) =
 binRhs saved _ _ _ _ _ ry =
   rewind saved
   ry
+
+-- What to say when nothing follows a binary operator, given the token that
+-- stands where the operand should. Before a `)` the writer most likely meant
+-- a section, which other languages write by leaving the operand out.
+missingOperandMsg : Token -> String
+missingOperandMsg TRParen =
+  "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`"
+missingOperandMsg _ = "expected an expression after the binary operator"
 
 binNext : Int -> ParseContext -> PR Expr -> PR Expr
 binNext lvl ctx r
@@ -955,7 +963,7 @@ indexOrSliceRest _ _ _ = failP "expected `..`, `..=` or `]` in the index"
 sliceHi : Expr -> Expr -> Bool -> Parser Expr
 sliceHi e lo incl = defer
   advance
-  hi <- parseExpr
+  hi <- rangeHi
   expectTok TRBracket
   postfixTail (ESlice e lo hi incl)
 
@@ -1494,9 +1502,22 @@ listAfterComma first _ = defer
 rangeAfter : Expr -> Bool -> Parser Expr
 rangeAfter lo incl = defer
   advance
-  hi <- parseExpr
+  hi <- rangeHi
   expectTok TRBracket
   deferPure (ERangeList lo hi incl)
+
+-- The upper bound of a range or a slice.  `..<` is how other languages spell
+-- the range `..` is here.
+rangeHi : Parser Expr
+rangeHi = defer
+  t <- peekP
+  rangeHiFor t
+
+rangeHiFor : Token -> Parser Expr
+rangeHiFor TLt =
+  failP
+    "`..` already stops before its upper bound: write `lo..hi`, or `lo..=hi` to include it"
+rangeHiFor _ = parseExpr
 
 -- array literal `[| e, … |]`
 parseArray : Parser Expr
@@ -1543,7 +1564,7 @@ arrayAfterComma first _ = defer
 arrayRangeAfter : Expr -> Bool -> Parser Expr
 arrayRangeAfter lo incl = defer
   advance
-  hi <- parseExpr
+  hi <- rangeHi
   expectTok TRArray
   deferPure (ERangeArray lo hi incl)
 
@@ -3004,6 +3025,7 @@ afterExport = defer
   t <- peekP
   match t
     TImport => parseImport True
+    TPublic => failP "`public` goes before `export`: write `public export data`"
     TData => parseData VisAbstract
     TExtern => parseExtern True
     TProp => parseProp True
@@ -3069,7 +3091,14 @@ parseFunOrSig pub = defer
       arm <- parseGuardArm
       skipNewlines
       deferPure (DFunDef pub name params (EGuards [arm]) site noBinderId)
+    TIf => failP clauseGuardIf
     _ => failP "expected `:` or `=` after the definition head"
+
+-- An `if` where a clause's `=` was due: the guard of a `match` arm, written on
+-- a clause.
+clauseGuardIf : String
+clauseGuardIf =
+  "a clause is guarded with `|`, as in `f x | x > 0 = …`; `if` guards a `match` arm"
 
 -- ── extern + import declarations ─────────────────────────────────────────
 parseExtern : Bool -> Parser Decl
@@ -3962,7 +3991,9 @@ guardArmsWhereOpt arms = defer
 -- guard arms, or a body's statements), scoping over all of it.
 ownLineWhereFor : Expr -> Token -> Parser Expr
 ownLineWhereFor body TWhere = defer
+  p <- getPos
   advance
+  recordUnitStart 5 p
   expectTok TIndent
   binds <- parseWhereBindings
   expectTok TDedent
@@ -4480,7 +4511,9 @@ parseBodyExpr = ParserE (ctx pos =>
 -- `<expr> WHERE INDENT bindings DEDENT` → ELetGroup
 whereEol : Expr -> Parser Expr
 whereEol e = defer
+  p <- getPos
   expectTok TWhere
+  recordUnitStart 5 p
   expectTok TIndent
   binds <- parseWhereBindings
   expectTok TDedent
@@ -4489,7 +4522,9 @@ whereEol e = defer
 whereTail : Expr -> Parser Expr
 whereTail e = defer
   expectTok TIndent
+  p <- getPos
   expectTok TWhere
+  recordUnitStart 5 p
   expectTok TIndent
   binds <- parseWhereBindings
   expectTok TDedent
@@ -4555,6 +4590,7 @@ whereBindRest name pats TIndent = defer
 whereBindRest name pats TPipe = defer
   arm <- parseGuardArm
   deferPure (name, pats, EGuards [arm])
+whereBindRest _ _ TIf = failP clauseGuardIf
 whereBindRest _ _ _ = failP "expected a body for the `where` binding"
 
 -- group CONSECUTIVE same-name bindings into one LetBind (mirrors the reference
@@ -4636,8 +4672,22 @@ parseDoBlock herald _deferred = defer
   expectTok TIndent
   p0 <- getPos
   r <- doStmtsFrom p0
+  t <- peekP
+  doBlockClose herald (fst r) (snd r) t
+
+-- After a statement, a `where` at the statements' column ends them: no
+-- statement starts with it, and it scopes over the whole block
+-- (`ownLineWhereFor`).  This is the shape `fmt` gives a `where` under a body
+-- that is one `do` or `defer`.
+doBlockClose : Token -> Int -> List DoStmt -> Token -> Parser Expr
+doBlockClose herald lastStart (stmts@(_ :: _)) TWhere = defer
+  block <- doBlockResult herald lastStart stmts
+  e <- ownLineWhereFor block TWhere
   expectTok TDedent
-  doBlockResult herald (fst r) (snd r)
+  deferPure e
+doBlockClose herald lastStart stmts _ = defer
+  expectTok TDedent
+  doBlockResult herald lastStart stmts
 
 -- The statements of a `do`/`defer` block, paired with the token index where the
 -- LAST source statement starts (`p0` for an empty block).

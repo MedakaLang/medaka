@@ -11,7 +11,10 @@ Tasks change over only where one of them yields or parks, so the code
 between two such points runs without interruption. `sleep` parks a task
 for a duration, `spawn` and `spawnTask` start a child task, `await` waits
 for a spawned task's value, and `concurrent` runs a list of tasks and
-collects their results in input order.
+collects their results in input order. `concurrentAtMost` does the same
+with a limit on how many of the tasks run at once. A `Semaphore` made
+with `newSemaphore` limits the same way for tasks that wait for each
+other: each takes a permit with `withPermit` only around its own work.
 
 `runAsync` returns once the program and every task it spawned have
 finished, and performs the program's own row `e` and nothing wider. A
@@ -215,6 +218,88 @@ Runs every task in the list and collects their values in input order.
 
 The tasks take turns with each other, and the result arrives once all of
 them have finished.
+
+## `concurrentAtMost`
+
+```
+concurrentAtMost : Int -> List (Async e a) -> Async e (List a)
+concurrentAtMost limit asyncs
+```
+
+Runs the tasks in the list with at most `limit` of them running at
+once, and collects their values in input order.
+
+Tasks start in input order. The first `limit` start together, and each
+later task starts as soon as one that is running finishes. The result
+arrives once every task has finished, in the order of the list and not of
+finishing. A `limit` below 1 is taken as 1, so the tasks run one after
+another, and a `limit` at or above the length of the list runs them all
+together, as `concurrent` does. The empty list gives `[]` without
+starting anything.
+
+A task here holds its place from its start until it finishes, so tasks
+that wait for one another need a `Semaphore` instead.
+
+## `Semaphore`
+
+```
+data Semaphore  -- abstract: the constructors are not exported
+```
+
+A count of permits that tasks take with `withPermit`.
+
+Build one with `newSemaphore`. The type is abstract: a semaphore is only
+made, shared among tasks, and passed to `withPermit`.
+
+## `newSemaphore`
+
+```
+newSemaphore : Int -> Async e Semaphore
+newSemaphore n
+```
+
+A semaphore with `n` permits, made when the program runs.
+
+An `n` below 1 is taken as 1. One `Async` value run twice makes a new
+semaphore each time, so two runs do not share permits.
+
+```medaka
+> runAsync (deferThen (newSemaphore 2) (sem => withPermit sem (Done "in")))
+"in"
+```
+
+## `withPermit`
+
+```
+withPermit : Semaphore -> Async e a -> Async e a
+withPermit sem task
+```
+
+Runs `task` once a permit of `sem` is free, and answers its value.
+
+The task waits until it holds a permit, so at most as many tasks as the
+semaphore has permits are inside `withPermit` at once. The permit goes
+back when `task` finishes. Tasks that wait are served in the order they
+began to wait, and a permit given back while tasks wait goes to the first
+of them, so a task arriving at that moment does not overtake it.
+
+A task that is waiting for another task cannot hold a permit while it
+waits: take the permit only around the work, after the awaits. Using
+`withPermit` on a semaphore of one permit inside a `withPermit` on the
+same semaphore never finishes.
+
+```medaka
+> runAsync (deferThen (newSemaphore 2) (sem => concurrent (map (k => withPermit sem (Done (k * k))) [1, 2, 3, 4])))
+[1, 4, 9, 16]
+```
+
+Counting the tasks inside in a `Ref` shows the limit holding; five tasks
+share two permits and never more than two are inside at once:
+
+```medaka
+> let inside = Ref 0 in let peak = Ref 0 in let enter = liftIO (u => let _ = (inside := !inside + 1) in peak := max !peak !inside) in let leave = liftIO (u => inside := !inside - 1) in let job = (k => deferThen enter (_ => deferThen yield (_ => leave))) in runAsync (deferThen (newSemaphore 2) (sem => deferThen (concurrent (map (k => withPermit sem (job k)) [1..=5])) (_ => liftIO (u => !peak))))
+2
+```
 
 ## `runAsync`
 

@@ -5,3 +5,4 @@ error: <fixtures>/policy/pure.mdk:2:0: `main` performs <Stdout>, which the polic
   |
 2 | main = putStrLn "pure"
   | ^
+  help: grant it under `[agent.capabilities]` with `Stdout = true`

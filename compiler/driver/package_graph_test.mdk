@@ -418,13 +418,13 @@ test "a byte order mark before the first line is not part of it" = expectEach [
     "section header",
     expectEqual
       [("json5", "../json5", 2)]
-      (scanned "﻿[dependencies]\njson5 = \"../json5\"\n"),
+      (scanned "\u{feff}[dependencies]\njson5 = \"../json5\"\n"),
   ),
   (
     "top-level key",
     expectEqual
       [("json5", BadSource OtherSpelling, 1)]
-      (formsOf "﻿dependencies.json5 = \"../json5\"\n"),
+      (formsOf "\u{feff}dependencies.json5 = \"../json5\"\n"),
   ),
 ]
 

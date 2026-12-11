@@ -62,6 +62,7 @@ const long long MDK_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <unistd.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <spawn.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -3783,8 +3784,12 @@ static int mdk_canon_path(const char *p, int entry, char *out) {
   return 1;
 }
 
-/* Whether one grant element admits the canonical path `canon`. */
-static int mdk_element_admits(const char *elem, long long elem_len, const char *canon) {
+/* Whether one grant element admits the canonical path `canon`.  `entry` says
+ * `canon` was taken as an entry's (its last component not followed): an exact
+ * element then also admits the entry it names, so a grant naming a link admits
+ * the extern that removes or inspects that link. */
+static int mdk_element_admits(const char *elem, long long elem_len, const char *canon,
+                              int entry) {
   char e[PATH_MAX], d[PATH_MAX];
   if (elem_len >= PATH_MAX) return 0;
   memcpy(e, elem, (size_t)elem_len);
@@ -3809,8 +3814,8 @@ static int mdk_element_admits(const char *elem, long long elem_len, const char *
     return strncmp(canon, want, strlen(want)) == 0;
   }
   char c[PATH_MAX];
-  if (!mdk_canon_path(e, 0, c)) return 0;
-  return strcmp(c, canon) == 0;
+  if (mdk_canon_path(e, 0, c) && strcmp(c, canon) == 0) return 1;
+  return entry && mdk_canon_path(e, 1, c) && strcmp(c, canon) == 0;
 }
 
 /* NULL when `grant` admits `path`, else the refusal message as a String cell. */
@@ -3821,7 +3826,7 @@ static long long mdk_confine(long long path, long long grant, int entry) {
   int ok = mdk_canon_path(p, entry, canon);
   for (long long g = grant; ok && g != mdk_nil(); g = ((const long long *)g)[2]) {
     long long s = ((const long long *)g)[1];
-    if (mdk_element_admits((const char *)s + 24, ((const long long *)s)[1], canon))
+    if (mdk_element_admits((const char *)s + 24, ((const long long *)s)[1], canon, entry))
       return 0;
   }
   long long msg = mdk_string_append(
@@ -4367,7 +4372,8 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
   MDK_CONFINE(src, src_grant, 0, 0);
   const char *source_path = (const char *)src + 24;
   struct stat source_stat;
-  if (stat(source_path, &source_stat) == 0 && S_ISDIR(source_stat.st_mode))
+  int source_known = stat(source_path, &source_stat) == 0;
+  if (source_known && S_ISDIR(source_stat.st_mode))
     return mdk_err_token("EISDIR", mdk_str_cstr("Is a directory"));
   FILE *source = fopen(source_path, "rb");
   if (!source) return mdk_err_errno(errno);
@@ -4402,9 +4408,21 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
     fclose(staged);
     return mdk_err_token("ENOTCAPABLE", refused);
   }
-  FILE *destination = fopen((const char *)dst + 24, "wb");
+  /* A destination this call creates takes the source's permission bits; one
+     that exists keeps its own.  Opening it exclusively first is how the call
+     knows which it is, with no window between a look and the open.  A path
+     that exists, a link included, is then opened as "wb" opens it. */
+  const char *destination_path = (const char *)dst + 24;
+  int created = 1;
+  int destination_fd = open(destination_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+  if (destination_fd < 0 && errno == EEXIST) {
+    created = 0;
+    destination_fd = open(destination_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+  }
+  FILE *destination = destination_fd < 0 ? NULL : fdopen(destination_fd, "wb");
   if (!destination) {
     failure = errno ? errno : EIO;
+    if (destination_fd >= 0) close(destination_fd);
     fclose(staged);
     return mdk_err_errno(failure);
   }
@@ -4420,6 +4438,10 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
     }
   }
   if (fclose(staged) != 0 && !failure) failure = errno ? errno : EIO;
+  if (!failure && fflush(destination) != 0) failure = errno ? errno : EIO;
+  if (!failure && created && source_known &&
+      fchmod(destination_fd, source_stat.st_mode & 0777) != 0)
+    failure = errno ? errno : EIO;
   if (fclose(destination) != 0 && !failure) failure = errno ? errno : EIO;
   if (failure) return mdk_err_errno(failure);
   return mdk_ok(1);
@@ -4592,7 +4614,7 @@ static long long path_present(long long path, long long grant, int entry) {
   const char *last = entry ? strrchr(name, '/') : NULL;
   const char *leaf = last ? last + 1 : name;
   int inspect_entry = entry && *leaf && strcmp(leaf, ".") != 0;
-  long long refused = mdk_confine_bounds(path, grant, 0, inspect_entry);
+  long long refused = mdk_confine_bounds(path, grant, inspect_entry, 0);
   if (refused) mdk_panic(refused);
   if (!entry) return access(name, F_OK) == 0;
   struct stat st;
@@ -4692,6 +4714,145 @@ long long mdk_remove_dir(long long path, long long grant) {
   return mdk_err_errno(errno);
 }
 
+/* isSymlink : String -> Result String Bool — lstat(2): whether the entry
+ * itself is a symbolic link.  A dangling link is Ok True; the path is judged
+ * as an entry, so a link's own location is what the grant must admit. */
+long long mdk_is_symlink(long long path, long long grant) {
+  MDK_CONFINE(path, grant, 1, 0);
+  const char *p = (const char *)path + 24;
+  struct stat st;
+  if (lstat(p, &st) != 0) return mdk_err_errno(errno);
+  return mdk_ok(S_ISLNK(st.st_mode) ? 3 : 1);  /* Bool: True=3, False=1 */
+}
+
+/* setFileMode : String -> Int -> Result String Unit — chmod(2) on the entry
+ * itself.  fchmodat with AT_SYMLINK_NOFOLLOW never follows a final link: on
+ * Linux it refuses a link (EOPNOTSUPP) and on macOS it changes the link's own
+ * mode.  A libc whose fchmodat refuses the flag for every path gets a chmod
+ * after an lstat that found no link. */
+long long mdk_set_file_mode(long long path, long long mode_tagged, long long grant) {
+  MDK_CONFINE(path, grant, 1, 1);
+  const char *p = (const char *)path + 24;
+  long long bits = mode_tagged >> 1;
+  if (bits < 0 || bits > 07777) return mdk_err_errno(EINVAL);
+  if (fchmodat(AT_FDCWD, p, (mode_t)bits, AT_SYMLINK_NOFOLLOW) == 0) return mdk_ok(1);
+  int failure = errno;
+#ifdef ENOTSUP
+  if (failure == ENOTSUP || failure == EOPNOTSUPP) {
+    struct stat st;
+    if (lstat(p, &st) == 0 && !S_ISLNK(st.st_mode) && chmod(p, (mode_t)bits) == 0)
+      return mdk_ok(1);
+  }
+#endif
+  return mdk_err_errno(failure);
+}
+
+/* makeTempDir : String -> Result String String — mkdtemp(3) under $TMPDIR, or
+ * /tmp when it is unset or empty, named `prefix` followed by six random
+ * characters, mode 0700.  Ok the absolute path.  A prefix holding a `/` or a
+ * NUL is refused, so the directory is always a direct child of the base.  The
+ * variable is read with getenv here, as `getEnv` reads it, so the extern
+ * carries no `Env` effect: it is where the directory goes, never a value the
+ * program receives other than inside the new path. */
+long long mdk_make_temp_dir(long long prefix) {
+  if (mdk_path_has_nul(prefix)) return mdk_err_errno(EINVAL);
+  const char *pre = (const char *)prefix + 24;
+  size_t pre_len = (size_t)((const long long *)prefix)[1];
+  if (memchr(pre, '/', pre_len) != NULL) return mdk_err_errno(EINVAL);
+  const char *base = getenv("TMPDIR");
+  if (base == NULL || *base == '\0') base = "/tmp";
+  size_t base_len = strlen(base);
+  while (base_len > 1 && base[base_len - 1] == '/') base_len--;
+  char cwd[PATH_MAX];
+  size_t cwd_len = 0;
+  if (base[0] != '/') {
+    if (getcwd(cwd, sizeof cwd) == NULL) return mdk_err_errno(errno);
+    cwd_len = strlen(cwd);
+  }
+  size_t cap = cwd_len + base_len + pre_len + 16;
+  char *name = (char *)malloc(cap);
+  if (!name) mdk_gc_oom(cap);
+  size_t at = 0;
+  if (cwd_len > 0) {
+    memcpy(name, cwd, cwd_len);
+    at = cwd_len;
+    name[at++] = '/';
+  }
+  memcpy(name + at, base, base_len);
+  at += base_len;
+  if (name[at - 1] != '/') name[at++] = '/';
+  memcpy(name + at, pre, pre_len);
+  at += pre_len;
+  memcpy(name + at, "XXXXXX", 7);
+  if (mkdtemp(name) == NULL) {
+    int failure = errno;
+    free(name);
+    return mdk_err_errno(failure);
+  }
+  long long made = mdk_str_cstr(name);
+  free(name);
+  return mdk_ok(made);
+}
+
+/* readLink : String -> Result String String — readlink(2): the text the link
+ * at the path holds, as stored.  The buffer doubles until the target fits, so
+ * a target of any length comes back whole.  The path is judged as an entry. */
+long long mdk_read_link(long long path, long long grant) {
+  MDK_CONFINE(path, grant, 1, 0);
+  const char *p = (const char *)path + 24;
+  size_t cap = 256;
+  for (;;) {
+    char *buf = (char *)malloc(cap);
+    if (!buf) mdk_gc_oom(cap);
+    ssize_t n = readlink(p, buf, cap);
+    if (n < 0) {
+      int failure = errno;
+      free(buf);
+      return mdk_err_errno(failure);
+    }
+    if ((size_t)n < cap) {
+      long long text = mdk_str_lossy(buf, (long long)n);
+      free(buf);
+      return mdk_ok(text);
+    }
+    free(buf);
+    cap *= 2;
+  }
+}
+
+/* createSymlink : String -> String -> Result String Unit — symlink(2): makes
+ * the path a link holding the target text.  The target need not exist and is
+ * never resolved; an existing path is EEXIST.  Only the path is an authority. */
+long long mdk_create_symlink(long long target, long long path, long long grant) {
+  if (mdk_path_has_nul(target)) return mdk_err_errno(EINVAL);
+  MDK_CONFINE(path, grant, 1, 1);
+  const char *t = (const char *)target + 24;
+  const char *p = (const char *)path + 24;
+  if (symlink(t, p) == 0) return mdk_ok(1);  /* Ok () */
+  return mdk_err_errno(errno);
+}
+
+/* setModifiedTime : String -> Float -> Result String Unit — utimensat(2) with
+ * the access and the modification time both set to the instant, seconds since
+ * the epoch with their fraction.  It follows a link, as statFile does.  A time
+ * that is not finite, is negative or does not fit a time_t is EINVAL. */
+long long mdk_set_modified_time(long long path, double seconds, long long grant) {
+  MDK_CONFINE(path, grant, 0, 1);
+  const char *p = (const char *)path + 24;
+  if (!isfinite(seconds) || seconds < 0.0 || seconds >= 9.0e18)
+    return mdk_err_token("EINVAL",
+      mdk_str_cstr("modification time must be a finite, non-negative number of seconds"));
+  double whole = floor(seconds);
+  long nanos = (long)((seconds - whole) * 1e9 + 0.5);
+  if (nanos >= 1000000000L) { whole += 1.0; nanos -= 1000000000L; }
+  struct timespec times[2];
+  times[0].tv_sec = (time_t)whole;
+  times[0].tv_nsec = nanos;
+  times[1] = times[0];
+  if (utimensat(AT_FDCWD, p, times, 0) == 0) return mdk_ok(1);  /* Ok () */
+  return mdk_err_errno(errno);
+}
+
 /* fsync : String -> Result String Unit — open(O_RDONLY)+fsync(2)+close.
  * O_RDONLY opens both a regular file and a directory, since the durability
  * of a rename is a property of the containing directory, not either file. */
@@ -4775,6 +4936,43 @@ static void mdk_cmd_sigchld_restore(const struct sigaction *old) {
   sigaction(SIGCHLD, old, NULL);
 }
 
+extern char **environ;
+
+/* Starts prog as posix_spawnp does, with its stdout and stderr on the two
+ * descriptors: the child borrows this process's address space until it execs,
+ * so a start costs the same from a large heap as from a small one, where fork
+ * copies the page tables.  Returns the pid, or -1 when the child could not be
+ * made this way, whatever the reason; the caller then forks, so an exec
+ * failure keeps its one account (the child's own, on its captured stderr). */
+static pid_t mdk_cmd_spawn(const char *prog, char **argv, int out_fd, int err_fd) {
+  /* A descriptor at or below stderr would be closed by its own redirection. */
+  if (out_fd <= STDERR_FILENO || err_fd <= STDERR_FILENO) return -1;
+  posix_spawn_file_actions_t actions;
+  posix_spawnattr_t attr;
+  if (posix_spawn_file_actions_init(&actions)) return -1;
+  if (posix_spawnattr_init(&attr)) {
+    posix_spawn_file_actions_destroy(&actions);
+    return -1;
+  }
+  /* An ignored signal stays ignored across exec.  A tool that inherited
+     this runtime's ignored SIGPIPE would meet a closed reader as a write
+     error it may never check, where it expects to be stopped. */
+  sigset_t dfl;
+  sigemptyset(&dfl);
+  sigaddset(&dfl, SIGPIPE);
+  pid_t pid = -1;
+  int set_up = !posix_spawn_file_actions_adddup2(&actions, out_fd, STDOUT_FILENO)
+            && !posix_spawn_file_actions_adddup2(&actions, err_fd, STDERR_FILENO)
+            && !posix_spawn_file_actions_addclose(&actions, out_fd)
+            && !posix_spawn_file_actions_addclose(&actions, err_fd)
+            && !posix_spawnattr_setsigdefault(&attr, &dfl)
+            && !posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF);
+  if (!set_up || posix_spawnp(&pid, prog, &actions, &attr, argv, environ)) pid = -1;
+  posix_spawnattr_destroy(&attr);
+  posix_spawn_file_actions_destroy(&actions);
+  return pid;
+}
+
 /* Starts prog with the Medaka List String args, its stdout and stderr
  * redirected to fresh temp files.  Returns 0 once the child is running.
  * Otherwise stores in *err the Err value runCommand reports and returns
@@ -4800,7 +4998,8 @@ static int mdk_cmd_start(const char *prog, long long args_w, mdk_cmd_child *c,
     return -1;
   }
 
-  pid_t pid = fork();
+  pid_t pid = mdk_cmd_spawn(prog, argv, out_fd, err_fd);
+  if (pid < 0) pid = fork();
   if (pid < 0) {
     int saved_errno = errno;
     close(out_fd); close(err_fd);
@@ -4813,9 +5012,6 @@ static int mdk_cmd_start(const char *prog, long long args_w, mdk_cmd_child *c,
     dup2(out_fd, STDOUT_FILENO);
     dup2(err_fd, STDERR_FILENO);
     close(out_fd); close(err_fd);
-    /* An ignored signal stays ignored across exec.  A tool that inherited
-       this runtime's ignored SIGPIPE would meet a closed reader as a write
-       error it may never check, where it expects to be stopped. */
     signal(SIGPIPE, SIG_DFL);
     execvp(prog, argv);
     const char *msg = strerror(errno);
@@ -5080,7 +5276,12 @@ long long mdk_stat_file(long long path, long long grant) {
   tup[1] = (((long long)st.st_size) << 1) | 1;   /* tagged Int size */
   tup[2] = S_ISDIR(st.st_mode) ? 3 : 1;          /* Bool isDir */
   tup[3] = S_ISREG(st.st_mode) ? 3 : 1;          /* Bool isFile */
-  tup[4] = mdk_box_float((double)st.st_mtime);   /* Float mtimeSeconds */
+#ifdef __APPLE__
+  struct timespec mtime = st.st_mtimespec;
+#else
+  struct timespec mtime = st.st_mtim;
+#endif
+  tup[4] = mdk_box_float((double)mtime.tv_sec + (double)mtime.tv_nsec / 1e9);   /* Float mtimeSeconds */
   return mdk_ok((long long)tup);
 }
 
@@ -6479,7 +6680,7 @@ static int mdk_stream_grant_admits(const char *canonical, long long grant) {
   for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
     long long element = ((const long long *)g)[1];
     if (mdk_element_admits((const char *)element + 24,
-                           ((const long long *)element)[1], canonical))
+                           ((const long long *)element)[1], canonical, 0))
       return 1;
   }
   return 0;

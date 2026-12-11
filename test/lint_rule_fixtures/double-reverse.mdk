@@ -21,9 +21,9 @@ argOp a b = h (reverse (reverse (a ++ b)))
 listEl xs = [reverse (reverse xs), xs]
 
 -- POSITIVE: a comment above the body, inside the declaration, survives the fix.
--- expect-next-line rule-double-reverse
 commentOut xs =
   -- keep this note
+  -- expect-next-line rule-double-reverse
   reverse (reverse xs)
 
 -- POSITIVE, unfixed: a comment inside the matched span withholds the fix.
@@ -51,13 +51,13 @@ reboundWhere xs = reverse (reverse xs)
     reverse ys = ys
 
 -- POSITIVE, unfixed: so is a `let` binding.
--- expect-next-line rule-double-reverse unfixed
 reboundLet xs =
   let reverse = id
+  -- expect-next-line rule-double-reverse unfixed
   reverse (reverse xs)
 
 -- POSITIVE: a local binding of an unrelated name does not stand in the way.
--- expect-next-line rule-double-reverse
 otherBinder xs =
   let ys = xs
+  -- expect-next-line rule-double-reverse
   reverse (reverse ys)

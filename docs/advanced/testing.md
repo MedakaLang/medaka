@@ -133,7 +133,7 @@ main = println (area (Rect 2 3))
 $ medaka test shapes.mdk
 running doctests in shapes.mdk
   (no doctests found)
-Testing "area is never negative" [native] ... FAILED (s = Rect (-1, 1))
+Testing "area is never negative" [native] ... FAILED (s = Rect (-1) 1)
   Seed: 123456789; Cases: 100
 ```
 
@@ -182,7 +182,7 @@ main = println (cents (Money 10))
 $ medaka test money.mdk
 running doctests in money.mdk
   (no doctests found)
-Testing "fits in a small wallet" [native] ... FAILED (m = Money (500))
+Testing "fits in a small wallet" [native] ... FAILED (m = Money 500)
   Seed: 123456789; Cases: 100
 ```
 
@@ -223,7 +223,7 @@ inputs, pass a different seed:
 $ medaka test --seed 7 --cases 20 money.mdk
 running doctests in money.mdk
   (no doctests found)
-Testing "fits in a small wallet" [native] ... FAILED (m = Money (500))
+Testing "fits in a small wallet" [native] ... FAILED (m = Money 500)
   Seed: 7; Cases: 20
 ```
 

@@ -25,6 +25,13 @@ and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`.
 qualified key; `tableCount` and
 `tableEntry` work with array-of-table entries. There is no writer.
 
+A key defined twice in one table, and a `[table]` opened twice, are errors,
+as TOML has it. `parseKeepingRepeats` reads such a document.
+
+Every error of `parse` starts with `line N: `, N counted from 1, the line
+the error is about. A name defined twice is reported at its second
+definition and says on which line the first was.
+
 ## The document
 
 ### `TomlValue`
@@ -65,13 +72,35 @@ The document written in a TOML string, or `Err` with a message for
 the first line that could not be read.
 
 Keys are qualified by their section. Comments and blank lines are
-ignored.
+ignored. A key defined twice in one table is an error, and so is a
+`[table]` opened twice; each error names its line (see above).
 
 ```medaka
 > parse "[package]\nname = \"hello\"\nversion = \"0.1.0\""
 Ok (Toml [("package.name", TString "hello"), ("package.version", TString "0.1.0")])
 > parse "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
 Ok (Toml [("gate.0.name", TString "a"), ("gate.1.name", TString "b")])
+> parse "port = 80\nport = 8080"
+Err "line 2: key 'port' is defined twice (first on line 1); a TOML document defines a key once"
+> parse "log = \"brief\"\n[log]\nlevel = 2"
+Err "line 2: 'log' is written as a key on line 1 and as the table `log` on line 2; a TOML document gives a name one meaning"
+```
+
+### `parseKeepingRepeats`
+
+```
+parseKeepingRepeats : String -> Result String Toml
+parseKeepingRepeats s
+```
+
+What `parse` reads, without its refusal of a name defined twice: the
+document keeps every key in the order written, a repeated one included,
+and a lookup (`getString` and the others) answers with the first. For a
+reader that reports a repeat in its own words.
+
+```medaka
+> parseKeepingRepeats "port = 80\nport = 8080"
+Ok (Toml [("port", TInt 80), ("port", TInt 8080)])
 ```
 
 ## Accessors

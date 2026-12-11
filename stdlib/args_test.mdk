@@ -5,7 +5,8 @@
 import args.{
   ArgSpec, Args(..), Outcome(..), Trailing(..), commandOf, intValue,
   invalidValueMessage, missingValueMessage, oneOf, outcomeOf, script, spec,
-  switch, unknownFlagMessage, usageOf, value, withTrailing
+  switch, unknownFlagMessage, usageOf, value, withNoOperands, withOperands,
+  withTrailing
 }
 import string.{join}
 import test.{expectAll, expectEqual}
@@ -103,3 +104,47 @@ test "help for a command with a raw trailing section stops at its first position
 restOf : Outcome -> Option (List String)
 restOf (Parsed parsed) = Some parsed.rest
 restOf _ = None
+
+-- A script that takes only flags.
+flagsOnly : ArgSpec
+flagsOnly =
+  withNoOperands (script "tidy" [switch ["--dry-run", "-n"] "change nothing"])
+
+test "a command without operands names none in its usage" =
+  expectEqual
+    [
+      "usage: tidy [options]\n\noptions:\n  --dry-run, -n   change nothing",
+      "usage: tidy",
+    ]
+    [usageOf flagsOnly, usageOf (withNoOperands (script "tidy" []))]
+
+test "a command without operands refuses the first argument no flag claims" =
+  expectEqual
+    [
+      Parsed Args {
+        given = [("--dry-run", None)],
+        positionals = [],
+        rest = [],
+      },
+      Refused "tidy: unexpected argument 'src' (tidy takes no arguments)",
+      Refused "tidy: unexpected argument 'a' (tidy takes no arguments)",
+      Refused "tidy: unexpected argument '-' (tidy takes no arguments)",
+      HelpAsked,
+    ]
+    [
+      outcomeOf flagsOnly ["-n"],
+      outcomeOf flagsOnly ["src"],
+      outcomeOf flagsOnly ["--dry-run", "a", "b"],
+      outcomeOf flagsOnly ["-"],
+      outcomeOf flagsOnly ["src", "--help"],
+    ]
+
+test "an unknown flag is reported before an unexpected argument" =
+  expectEqual
+    (Refused "tidy: unrecognized flag '--zzz' (known: --dry-run, -n)")
+    (outcomeOf flagsOnly ["src", "--zzz"])
+
+test "naming the operands again makes the command take them" =
+  expectEqual
+    (Parsed Args { given = [], positionals = ["src"], rest = [] })
+    (outcomeOf (withOperands "<directory>" flagsOnly) ["src"])

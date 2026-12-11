@@ -5,13 +5,16 @@ Filesystem helpers built on the host file primitives.
 The primitives are in scope without an import: `readFile`, `writeFile`,
 `appendFile`, `readFileBytes`, `writeFileBytes`, `fileExists`, `listDir`,
 `makeDir`, `removeFile`, `rename`, `removeDir`, `statFile`, and
-`canonicalizePath`. This module adds a `FileStat` record over
-`statFile`'s tuple and the composed operations `copyFile`, `editFile`,
+`canonicalizePath`, and for links, permission bits and file times
+`isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `setFileMode`
+and `setModifiedTime`. This module adds a `FileStat` record over
+`statFile`'s tuple, `FileKind` and `entryKind` for what an entry is, and
+the composed operations `copyFile`, `sameContent`, `editFile`,
 `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
-`walkFilesSkipping`, `glob`, `copyTree`, `isDir`, `isFile`,
-`fileSize`, and `findProgram`, with a few helpers for tests that walk a directory of
-fixtures: `fixtureFiles` (recursive), `fixtureFilesIn` (one level), and
-`fixtureDirs`.
+`walkFilesSkipping`, `walkFilesLenient`, `glob`, `copyTree`, `removeTree`,
+`withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
+helpers for tests that walk a directory of fixtures: `fixtureFiles`
+(recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
 
 Every operation returns `Result String a`, with the host's error message
 in `Err`. A message may open with an error token, `E` and then upper-case
@@ -38,7 +41,8 @@ data FileStat
 
 What `stat` reports about a path: its size in bytes, whether it is a
 directory, whether it is a regular file, and its modification time in
-seconds since the Unix epoch.
+seconds since the Unix epoch, with the fraction the file system keeps, so
+two writes in the same second can tell apart.
 
 Instances: `Eq`, `Debug`
 
@@ -81,6 +85,45 @@ fileSize p
 
 The size of a file in bytes.
 
+### `FileKind`
+
+```
+data FileKind
+  = RegularFile
+  | Directory
+  | SymbolicLink
+  | SpecialFile
+```
+
+What an entry is: a regular file, a directory, a symbolic link, or
+anything else (a named pipe, a socket, a device).
+
+Instances: `Eq`, `Debug`
+
+### `entryKind`
+
+```
+entryKind : (path : String) -> <FileRead path> Result String FileKind
+entryKind path
+```
+
+The kind of the entry at a path, judged without following a symbolic
+link: a link is a `SymbolicLink` whatever it points at, a dangling one and
+a link to a directory included.
+
+A path that cannot be examined is the `Err` of the host, for a missing one
+`"ENOENT: …"`. Use it to branch on all four kinds with one call; when only
+links matter, `isSymlink` alone is enough.
+
+```medaka
+> entryKind "stdlib"
+Ok Directory
+> entryKind "stdlib/fs.mdk"
+Ok RegularFile
+> entryKind "stdlib/no-such-entry-doctest"
+Err "ENOENT: No such file or directory"
+```
+
 ## Programs
 
 ### `findProgram`
@@ -118,10 +161,35 @@ copyFile src dst
 
 Copies the bytes of `src` to `dst`, replacing any existing `dst`.
 
+A `dst` that did not exist gets the permission bits of `src`, so a script
+that is executable stays executable. An existing `dst` keeps the mode it
+had. Nothing else is kept: the owner, the group and the times of the copy
+are those of a new file. On Wasm a new `dst` takes the default mode.
+
 A read failure leaves the destination untouched, even when the paths
 refer to the same file. Native programs, the evaluator, and the VM copy
 in fixed-size chunks and need temporary disk space for the source bytes.
 Wasm reads the whole source into memory before writing.
+
+### `sameContent`
+
+```
+sameContent : (a : String) -> (b : String) -> <FileRead a, FileRead b> Result String Bool
+sameContent a b
+```
+
+Whether two regular files hold the same bytes, links followed.
+
+Files of different sizes differ without being read. Otherwise both are read
+in blocks and the answer is `False` at the first block that differs, so a
+file is never held whole. A path that is missing, is a directory or is not
+a regular file is `Err "<TOKEN>: <path>: <message>"`, as `copyTree` words
+it, with no token when the host text has none. Both files are closed on
+every path. A file against itself is `Ok True`.
+
+It reads through the streams of `file`, so it runs in native programs, native
+tests and `medaka run`, and not on Wasm, whose target check rejects a
+program that reaches it.
 
 ### `editFile`
 
@@ -164,9 +232,9 @@ copying or creating as `"<TOKEN>: <path>: <message>"` (`"<path>:
 <message>"` when the host text has no token), and leaves what was already
 copied. Symbolic links are followed, as `walkFiles` does.
 
-Files and directories take the default mode, not the mode of their
-source, so an executable bit is lost; read a source's mode with
-`fileMode`.
+Each file is a new one, so it gets the permission bits of its source, as
+`copyFile` does, and an executable file stays executable. A directory takes
+the default mode, not its source's, and neither owner nor times are kept.
 
 ```medaka
 > copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst"
@@ -293,7 +361,9 @@ does not depend on the host's `listDir` order, so the result is stable.
 Symbolic links are followed through `stat`, as `walkDir` does, so a link
 to a directory is walked and a link loop reports an `Err`. An `Err` names
 the path that failed, as `"<TOKEN>: <path>: <message>"`, or
-`"<path>: <message>"` when the host text has no token.
+`"<path>: <message>"` when the host text has no token. `walkFilesLenient`
+goes on past an entry it cannot read, and does not enter a link to a
+directory.
 
 ```medaka
 > walkFiles "stdlib/no-such-walk-doctest-dir"
@@ -317,6 +387,88 @@ An `Err` has the shape `walkFiles` gives it.
 ```medaka
 > walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
 Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"
+```
+
+### `walkFilesLenient`
+
+```
+walkFilesLenient : String -> <FileRead> (List String, List String)
+walkFilesLenient root
+```
+
+`walkFiles` for a tree that may hold entries it cannot read: the regular
+files under `root`, and a message for each entry that could not be read.
+
+The files are listed as `walkFiles` lists them, each joined onto `root` and
+in the same order. A message has the shape of a `walkFiles` `Err`,
+`"<TOKEN>: <path>: <message>"`, and the messages are in walk order. A
+directory that cannot be read, an entry that cannot be examined and a
+symbolic link whose target cannot be examined (a dangling link) are each
+reported, and the walk goes on. A symbolic link to a file is listed as a
+file. A symbolic link to a directory is neither listed nor entered, so a
+link that points at its own parent cannot trap the walk. A `root` that
+cannot be read gives no files and one message.
+
+```medaka
+> walkFilesLenient "stdlib/no-such-walk-doctest-dir"
+([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"])
+```
+
+### `removeTree`
+
+```
+removeTree : String -> <FileRead, FileWrite> Result String Unit
+removeTree path
+```
+
+Removes a file, a symbolic link, or a directory with everything under it.
+
+A symbolic link is removed and never followed, so what it points at stays.
+A directory the owner cannot read or search is given owner access first, so
+a tree that holds one is still removed. `Ok ()` when the path does not
+exist, as for `rm -rf`. An `Err` names the entry that failed, as
+`walkFiles` does, and the entries not yet reached stay. An entry whose
+name is not UTF-8 has no path a `String` can spell, so it stays, and the
+`Err` (`EILSEQ`) names it as `listDir` reads it.
+
+The path must be absolute and name something below `/`: `""`, `"/"`, a
+relative path and a path with a `.` or `..` component are refused with an
+`Err`, and nothing is touched.
+
+```medaka
+> removeTree ""
+Err "EINVAL: removeTree: the path is empty"
+> removeTree "/"
+Err "EINVAL: removeTree: refusing the root directory"
+> removeTree "tmp/x"
+Err "EINVAL: removeTree: tmp/x is not an absolute path"
+> removeTree "/tmp/../x"
+Err "EINVAL: removeTree: /tmp/../x has a . or .. component"
+> removeTree "/tmp/medaka-doctest-no-such-tree"
+Ok ()
+```
+
+### `withTempDir`
+
+```
+withTempDir : String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result String a
+withTempDir prefix body
+```
+
+Runs `body` with the path of a new, empty directory, removes the directory
+and everything `body` left in it, and returns what `body` returned.
+
+The directory is made as `makeTempDir` makes it, with a name that starts
+with `prefix`, and is removed as `removeTree` removes a tree, so a link in
+it is removed and not followed. The result is `Err` when the directory
+cannot be made or cannot be removed. A `body` that returns an `Err` of its
+own still has its directory removed, and the `Err` is the `Ok` value.
+
+```medaka
+> withTempDir "medaka-doctest-" (dir => startsWith "/" dir)
+Ok True
+> withTempDir "medaka-doctest-" (dir => fileExists dir)
+Ok True
 ```
 
 ### `glob`

@@ -6668,7 +6668,7 @@ verbTable = [
     verb = "check",
     assertion =
       AHas
-        "undetermined-nested-class-prelude\\.mdk:12:5: ambiguous instance for .Display.",
+        "undetermined-nested-class-prelude\\.mdk:12:4: ambiguous instance for .Display.",
   },
   VerbRow {
     ventry = "undetermined-nested-class-prelude.mdk",

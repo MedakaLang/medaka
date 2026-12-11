@@ -110,6 +110,16 @@ nodeErrorText =
 ledger : String -> LedgerRow
 ledger input = LedgerRow Doctest input nodeErrorText
 
+{- | Why the tests that read the mode of a copy fail on Wasm only: the Wasm
+   lowering of `copyFile` writes the bytes through the host's file-write
+   seam, which makes the file with the default mode. -}
+copyModeOnWasm : String
+copyModeOnWasm =
+  "a file `copyFile` makes on Wasm takes the default mode (stdlib/fs.mdk, `copyFile`: \"On Wasm a new `dst` takes the default mode\")"
+
+copyLedger : String -> LedgerRow
+copyLedger name = LedgerRow Test name copyModeOnWasm
+
 {- | Every `stdlib/` unit and what its Wasm run must show.
 
    A floor is the `summary.passed` committed when the row was written: adding
@@ -126,8 +136,9 @@ roster = [
   ("args_test", Runs 9),
   ("array", Runs 66),
   ("array_test", Runs 10),
-  ("async", Runs 10),
-  ("async_test", Runs 2),
+  ("async", Runs 16),
+  ("async_stack_test", Runs 4),
+  ("async_test", Runs 41),
   ("base32", Runs 28),
   ("base64", Runs 27),
   ("base32_test", Runs 1),
@@ -148,20 +159,23 @@ roster = [
   ("crypto/sha256_fast", NoAssertions),
   ("crypto/sha256_fast_test", Runs 7),
   ("csv", Runs 7),
+  ("csv_stack_test", Runs 2),
   ("csv_test", Runs 18),
   ("deque", Runs 18),
   ("deque_test", Runs 34),
   ("diff", Runs 7),
+  ("diff_stack_test", Runs 4),
   ("diff_test", Runs 18),
   ("file", NoAssertions),
   ("file_mode", Runs 3),
   (
     "file_test",
-    Refused 0 (externs ["fileOpenReadRaw", "fileOpenWriteRaw", "runCommand"]),
+    Refused 0 (externs ["fileOpenReadRaw", "fileOpenWriteRaw"]),
   ),
   (
     "fs",
-    Ledgered 9 [
+    Ledgered 18 [
+      ledger "entryKind \"stdlib/no-such-entry-doctest\"",
       ledger
         "copyTree \"stdlib/no-such-copytree-doctest-dir\" \"/no-such-copytree-doctest-dst\"",
       ledger
@@ -171,6 +185,7 @@ roster = [
       ledger "walkFiles \"stdlib/no-such-walk-doctest-dir\"",
       ledger
         "walkFilesSkipping (_ => True) \"stdlib/no-such-walk-doctest-dir\"",
+      ledger "walkFilesLenient \"stdlib/no-such-walk-doctest-dir\"",
       ledger "glob \"stdlib/no-such-glob-doctest-dir/*.mdk\"",
       ledger "fixtureFiles \"stdlib/no-such-fixture-doctest-dir\"",
       ledger "fixtureFilesIn \"stdlib/no-such-fixture-doctest-dir\"",
@@ -178,9 +193,23 @@ roster = [
     ],
   ),
   (
+    "fs_content_test",
+    Refused 0 (externs ["fileOpenReadRaw", "fileReadRaw", "fileCloseReadRaw"]),
+  ),
+  ("fs_links_test", Runs 14),
+  (
     "fs_test",
     Refused 1 (externs ["fileOpenReadRaw", "fileOpenWriteRaw", "runCommand"]),
   ),
+  (
+    "fs_times_test",
+    Ledgered 25 [
+      copyLedger "copyFile gives the copy the permission bits of its source",
+      copyLedger "copyFile of a read-only file gives a read-only copy",
+      copyLedger "copyTree keeps the permission bits of the files it copies",
+    ],
+  ),
+  ("fs_tree_test", Runs 16),
   ("grapheme", Runs 5),
   ("grapheme_data", NoAssertions),
   ("grapheme_test", Runs 8),
@@ -200,6 +229,7 @@ roster = [
   ("json_decode_test", Runs 12),
   ("json_test", Runs 105),
   ("list", Runs 191),
+  ("list_stack_test", Runs 2),
   ("list_test", Runs 12),
   ("map", Runs 101),
   ("map_test", Runs 33),
@@ -213,7 +243,7 @@ roster = [
   ("path", Runs 66),
   ("percent", Runs 8),
   ("percent_test", Runs 9),
-  ("process", Runs 2),
+  ("process", Runs 4),
   ("process_async", NoAssertions),
   (
     "process_async_test",
@@ -241,10 +271,10 @@ roster = [
   ("string_stack_test", Runs 1),
   ("string_test", Runs 273),
   ("temp", Runs 7),
-  ("temp_test", Refused 0 (externs ["runCommand"])),
+  ("temp_test", Runs 7),
   (
     "test",
-    Ledgered 73 [
+    Ledgered 76 [
       ledger
         "expectGolden \"stdlib/no-such-golden-doctest-fixture.golden\" \"hello\"",
     ],
@@ -253,11 +283,11 @@ roster = [
     "test_process",
     Refused 0 (externs ["runCommand", "runCommandBatch"]),
   ),
-  ("time", Runs 49),
-  ("time_test", Runs 24),
-  ("toml", Runs 59),
+  ("time", Runs 59),
+  ("time_test", Runs 54),
+  ("toml", Runs 70),
   ("toml_stack_test", Runs 1),
-  ("toml_test", Runs 24),
+  ("toml_test", Runs 49),
   ("u16", Runs 36),
   ("u32", Runs 38),
   ("u64", Runs 33),

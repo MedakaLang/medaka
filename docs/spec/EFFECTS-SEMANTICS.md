@@ -255,11 +255,16 @@ refuses a path unless some granted element admits the path's canonical form:
   components, none of which may be `..`; if the first of them exists but does not
   resolve (a dangling or looping symlink, whose target could lie anywhere) the
   path has no canonical form. An extern that acts on an entry rather than on
-  what it names (`removeFile`, `removeDir`, `rename`, `makeDir`) takes the
-  canonical form of the entry's directory followed by the entry's own name.
+  what it names (`removeFile`, `removeDir`, `rename`, `makeDir`,
+  `setFileMode`, `createSymlink`, `isSymlink`, `readLink`,
+  `pathEntryExists`) takes the canonical form of the entry's directory
+  followed by the entry's own name.
 - Each element is canonicalized the same way, a relative one against the
   working directory at the call. An exact element admits the path whose
-  canonical form equals its own. A pattern `d/s*` admits a canonical path that
+  canonical form equals its own. To an extern that acts on an entry it also
+  admits the entry it names, the element's own canonical form taken as an
+  entry's: `removeFile "latest"` under the grant `"latest"` removes a link
+  of that name, and never what the link points at. A pattern `d/s*` admits a canonical path that
   begins with the canonical `d` followed by `/s`; a pattern whose stem `s` is
   empty also admits `d` itself, and `*` alone admits every path.
 - A path with no canonical form is refused. So is every path under the empty

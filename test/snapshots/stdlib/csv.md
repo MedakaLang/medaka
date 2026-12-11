@@ -1,5 +1,5 @@
 # META
-source_lines=180
+source_lines=186
 stages=DESUGAR,MARK
 # SOURCE
 {- | Reading and writing delimiter-separated text: CSV, and TSV by choosing a
@@ -25,11 +25,9 @@ stages=DESUGAR,MARK
    row as it does in Python. The one error is a quoted field that never
    closes. -}
 
-import core.{Result(..), Option(..)}
+import core.{Result(..)}
 import list.{reverse}
-import string.{
-  split, fromChar, startsWith, drop, contains, replaceAll, join, concat, stripCR
-}
+import string.{fromChar, contains, replaceAll, join, concat, stripCR}
 
 -- # Reading
 
@@ -60,89 +58,97 @@ parseWith d text
   | d == '"' = Err "delimiter cannot be a double quote"
   | d == '\n' = Err "delimiter cannot be a line feed"
   | d == '\r' = Err "delimiter cannot be a carriage return"
-  | otherwise = parseRows (fromChar d) (dropLastEmpty (split "\n" text))
+  | otherwise = readRows (fromChar d) text
 
--- Lines are cut on LF alone (a CR stays in the line); the empty piece after a
--- final LF is not a line.
-dropLastEmpty : List String -> List String
-dropLastEmpty [] = []
-dropLastEmpty [""] = []
-dropLastEmpty (x :: xs) = x :: dropLastEmpty xs
+-- What reading one row gives: its fields in order, the offset where the next
+-- row starts and the two search answers to carry on with (see `readRows`), or
+-- the offset of the quote that opens a field which never closes.
+data RowRead = RowDone (List String) Int Int Int | RowOpen Int
 
--- The reader state: finished rows (newest first), the fields of the current
--- row (newest first), the open quoted field if there is one, as its raw text
--- so far (joiner included) and the line its quote opened on, and the number of
--- lines read.
-data St = St (List (List String)) (List String) (Option (String, Int)) Int
-
-parseRows : String -> List String -> Result String (List (List String))
-parseRows dl ls = match fold (stepLine dl) (St [] [] None 0) ls
-  St rows _ None _ => Ok (reverse rows)
-  St _ _ (Some (_, n)) _ => Err "line \{n}: unterminated quoted field"
-
-stepLine : String -> St -> String -> St
-stepLine dl (St rows fs pend n) line = match pend
-  None =>
-    if stripCR line == "" then
-      St ([] :: rows) [] None (n + 1)
-    else
-      finishLine dl rows [] None (n + 1) line
-  Some _ => finishLine dl rows fs pend (n + 1) line
-
-finishLine : String ->
-  List (List String) ->
-  List String ->
-  Option (String, Int) ->
-  Int ->
-  String ->
-  St
-finishLine dl rows fs pend n line = match scan dl n fs pend (split dl line)
-  (fs2, None) => St (reverse fs2 :: rows) [] None n
-  (fs2, p) => St rows fs2 p n
-
--- Walks the delimiter-separated pieces of one line. A piece that opens a
--- quoted field which does not close on it is carried forward, with the
--- delimiter (between pieces) or LF (at the end of the line) that was cut.
-scan : String ->
-  Int ->
-  List String ->
-  Option (String, Int) ->
-  List String ->
-  (List String, Option (String, Int))
-scan dl n fields0 pending0 xs0 = go fields0 pending0 xs0
+-- One pass over the text by byte offset. Every position is on a character
+-- boundary: it is 0, just past a one-byte LF or quote, or just past a
+-- delimiter found by a byte search, and the delimiter is valid UTF-8. The
+-- searches for the delimiter and for LF remember their last answer (`dlAt`,
+-- `lfAt`, the text length when there is none), so each runs over the text
+-- once however many fields lie before the next hit.
+--
+-- `rowsFrom` reads the rows from a byte offset, newest first, and returns them
+-- unreversed so that the reversal runs once this loop has returned. An LF, or a
+-- CR that ends a line, where a row starts is the empty row; the end of the text
+-- ends the table. `readRow` reads the fields of one row, `fs` holding those so
+-- far, newest first; past the end of the text is the empty field after a final
+-- delimiter. `quotedBody` reads inside a quoted field opened at `open`, from
+-- `s` on, with `acc` holding the pieces of its body so far, newest first, each
+-- ending where a doubled quote gave one quote. `afterQuote` starts past the
+-- closing quote at `t - 1`: whatever follows up to the next delimiter or the
+-- end of the line joins the field, quotes and all, and a CR that ends the line
+-- is dropped.
+--
+-- `rowsFrom` is the only loop that goes deeper with the number of rows: the
+-- loops over the fields of a row hand the row back, so the tree-walking
+-- evaluator, which has no tail calls, spends one call frame per row and not
+-- one per field.
+--
+-- The line number an error reports is not tracked while reading: only the last
+-- quote that opened can be unterminated, and its line is one more than the
+-- number of LFs before it, which `lineOf` counts.
+readRows : String -> String -> Result String (List (List String))
+readRows dl text = map reverse (rowsFrom 0 (0 - 1) (0 - 1) [])
   where
-    go fs pend [] = (fs, pend)
-    go fs pend (p :: rest) =
-      let raw = match pend
-        None => p
-        Some (r, _) => r ++ p
-      let opened = match pend
-        None => n
-        Some (_, m) => m
-      let last = isEmpty rest
-      let shown = if last then stripCR raw else raw
-      match field shown
-        Some v => go (v :: fs) None rest
-        None =>
-          if last then
-            (fs, Some (raw ++ "\n", opened))
-          else
-            go fs (Some (raw ++ dl, opened)) rest
-
--- The value of a complete field, or None when it opens a quote that is still
--- open. An unquoted field is its own value.
-field : String -> Option String
-field raw =
-  if startsWith "\"" raw then quoted (split "\"" (drop 1 raw)) "" else Some raw
-
--- The pieces of a quoted field's body cut at every quote. The first piece is
--- inside the quotes. A quote followed by an empty piece and then more is a
--- doubled quote; any other quote closes the field and the rest is literal.
-quoted : List String -> String -> Option String
-quoted [] _ = None
-quoted [_] _ = None
-quoted (s :: "" :: more@(_ :: _)) acc = quoted more "\{acc}\{s}\""
-quoted (s :: tail) acc = Some (acc ++ s ++ join "\"" tail)
+    n = stringByteLength text
+    dlLen = stringByteLength dl
+    codeAt i = stringCodepointAtByte text i / 8
+    piece a b = if a >= b then "" else stringSliceBytes a b text
+    nextAt needle from =
+      let i = stringFindBytesFrom needle text from
+      if i < 0 then n else i
+    lineOf open = countLf open 0 1
+    countLf open from k =
+      let i = stringFindBytesFrom "\n" text from
+      if i < 0 || i >= open then k else countLf open (i + 1) (k + 1)
+    rowsFrom pos dlAt lfAt rows
+      | pos >= n = Ok rows
+      | otherwise =
+        let c = codeAt pos
+        if c == 10 then
+          rowsFrom (pos + 1) dlAt lfAt ([] :: rows)
+        else if c == 13 && (pos + 1 >= n || codeAt (pos + 1) == 10) then
+          rowsFrom (min n (pos + 2)) dlAt lfAt ([] :: rows)
+        else match readRow pos [] dlAt lfAt
+          RowDone fs next d l => rowsFrom next d l (fs :: rows)
+          RowOpen at => Err "line \{lineOf at}: unterminated quoted field"
+    readRow pos fs dlAt lfAt
+      | pos >= n = RowDone (reverse ("" :: fs)) n dlAt lfAt
+      | codeAt pos == 34 = quotedBody pos (pos + 1) [] fs dlAt lfAt
+      | otherwise =
+        let d = if dlAt < pos then nextAt dl pos else dlAt
+        let l = if lfAt < pos then nextAt "\n" pos else lfAt
+        if d < l then
+          readRow (d + dlLen) (piece pos d :: fs) d l
+        else
+          RowDone (reverse (stripCR (piece pos l) :: fs)) (min n (l + 1)) d l
+    quotedBody open s acc fs dlAt lfAt =
+      let q = stringFindBytesFrom "\"" text s
+      if q < 0 then
+        RowOpen open
+      else if q + 1 < n && codeAt (q + 1) == 34 then
+        quotedBody open (q + 2) (piece s (q + 1) :: acc) fs dlAt lfAt
+      else
+        afterQuote (piece s q) acc (q + 1) fs dlAt lfAt
+    afterQuote body acc t fs dlAt lfAt =
+      let d = if dlAt < t then nextAt dl t else dlAt
+      let l = if lfAt < t then nextAt "\n" t else lfAt
+      let lineEnds = l <= d
+      let e = if lineEnds then l else d
+      let after = if e == t then "" else piece t e
+      let tail = if lineEnds then stripCR after else after
+      let value = match acc
+        [] => if tail == "" then body else body ++ tail
+        _ => concat (reverse (tail :: body :: acc))
+      if lineEnds then
+        RowDone (reverse (value :: fs)) (min n (l + 1)) d l
+      else
+        readRow (d + dlLen) (value :: fs) d l
 
 -- # Writing
 
@@ -184,33 +190,16 @@ quoteField dl f =
     f
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("core") ((mem "Result" true) (mem "Option" true))))
+(DUse false (UseGroup ("core") ((mem "Result" true))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "fromChar" false) (mem "startsWith" false) (mem "drop" false) (mem "contains" false) (mem "replaceAll" false) (mem "join" false) (mem "concat" false) (mem "stripCR" false))))
+(DUse false (UseGroup ("string") ((mem "fromChar" false) (mem "contains" false) (mem "replaceAll" false) (mem "join" false) (mem "concat" false) (mem "stripCR" false))))
 (DTypeSig true "parse" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "parse" () (EApp (EVar "parseWith") (ELit (LChar ","))))
 (DTypeSig true "parseWith" (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "parseWith" ((PVar "d") (PVar "text")) (EIf (EBinOp "==" (EVar "d") (ELit (LChar "\""))) (EApp (EVar "Err") (ELit (LString "delimiter cannot be a double quote"))) (EIf (EBinOp "==" (EVar "d") (ELit (LChar "\n"))) (EApp (EVar "Err") (ELit (LString "delimiter cannot be a line feed"))) (EIf (EBinOp "==" (EVar "d") (ELit (LChar "\r"))) (EApp (EVar "Err") (ELit (LString "delimiter cannot be a carriage return"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "parseRows") (EApp (EVar "fromChar") (EVar "d"))) (EApp (EVar "dropLastEmpty") (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "text")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
-(DTypeSig false "dropLastEmpty" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "dropLastEmpty" ((PList)) (EListLit))
-(DFunDef false "dropLastEmpty" ((PList (PLit (LString "")))) (EListLit))
-(DFunDef false "dropLastEmpty" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (EVar "x") (EApp (EVar "dropLastEmpty") (EVar "xs"))))
-(DData Private "St" () ((variant "St" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "Int")))) ())
-(DTypeSig false "parseRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "parseRows" ((PVar "dl") (PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "fold") (EApp (EVar "stepLine") (EVar "dl"))) (EApp (EApp (EApp (EApp (EVar "St") (EListLit)) (EListLit)) (EVar "None")) (ELit (LInt 0)))) (EVar "ls")) (arm (PCon "St" (PVar "rows") PWild (PCon "None") PWild) () (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "rows")))) (arm (PCon "St" PWild PWild (PCon "Some" (PTuple PWild (PVar "n"))) PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ": unterminated quoted field")))))))
-(DTypeSig false "stepLine" (TyFun (TyCon "String") (TyFun (TyCon "St") (TyFun (TyCon "String") (TyCon "St")))))
-(DFunDef false "stepLine" ((PVar "dl") (PCon "St" (PVar "rows") (PVar "fs") (PVar "pend") (PVar "n")) (PVar "line")) (EMatch (EVar "pend") (arm (PCon "None") () (EIf (EBinOp "==" (EApp (EVar "stripCR") (EVar "line")) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EVar "St") (EBinOp "::" (EListLit) (EVar "rows"))) (EListLit)) (EVar "None")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "finishLine") (EVar "dl")) (EVar "rows")) (EListLit)) (EVar "None")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "line")))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "finishLine") (EVar "dl")) (EVar "rows")) (EVar "fs")) (EVar "pend")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "line")))))
-(DTypeSig false "finishLine" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "St"))))))))
-(DFunDef false "finishLine" ((PVar "dl") (PVar "rows") (PVar "fs") (PVar "pend") (PVar "n") (PVar "line")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "scan") (EVar "dl")) (EVar "n")) (EVar "fs")) (EVar "pend")) (EApp (EApp (EVar "split") (EVar "dl")) (EVar "line"))) (arm (PTuple (PVar "fs2") (PCon "None")) () (EApp (EApp (EApp (EApp (EVar "St") (EBinOp "::" (EApp (EVar "reverse") (EVar "fs2")) (EVar "rows"))) (EListLit)) (EVar "None")) (EVar "n"))) (arm (PTuple (PVar "fs2") (PVar "p")) () (EApp (EApp (EApp (EApp (EVar "St") (EVar "rows")) (EVar "fs2")) (EVar "p")) (EVar "n")))))
-(DTypeSig false "scan" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))))))))))
-(DFunDef false "scan" ((PVar "dl") (PVar "n") (PVar "fields0") (PVar "pending0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "fs") (PVar "pend") (PList)) (ETuple (EVar "fs") (EVar "pend"))) (clause ((PVar "fs") (PVar "pend") (PCons (PVar "p") (PVar "rest"))) (EBlock (DoLet false false (PVar "raw") (EMatch (EVar "pend") (arm (PCon "None") () (EVar "p")) (arm (PCon "Some" (PTuple (PVar "r") PWild)) () (EBinOp "++" (EVar "r") (EVar "p"))))) (DoLet false false (PVar "opened") (EMatch (EVar "pend") (arm (PCon "None") () (EVar "n")) (arm (PCon "Some" (PTuple PWild (PVar "m"))) () (EVar "m")))) (DoLet false false (PVar "last") (EApp (EVar "isEmpty") (EVar "rest"))) (DoLet false false (PVar "shown") (EIf (EVar "last") (EApp (EVar "stripCR") (EVar "raw")) (EVar "raw"))) (DoExpr (EMatch (EApp (EVar "field") (EVar "shown")) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EApp (EVar "go") (EBinOp "::" (EVar "v") (EVar "fs"))) (EVar "None")) (EVar "rest"))) (arm (PCon "None") () (EIf (EVar "last") (ETuple (EVar "fs") (EApp (EVar "Some") (ETuple (EBinOp "++" (EVar "raw") (ELit (LString "\n"))) (EVar "opened")))) (EApp (EApp (EApp (EVar "go") (EVar "fs")) (EApp (EVar "Some") (ETuple (EBinOp "++" (EVar "raw") (EVar "dl")) (EVar "opened")))) (EVar "rest")))))))))) (EApp (EApp (EApp (EVar "go") (EVar "fields0")) (EVar "pending0")) (EVar "xs0"))))
-(DTypeSig false "field" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "field" ((PVar "raw")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "\""))) (EVar "raw")) (EApp (EApp (EVar "quoted") (EApp (EApp (EVar "split") (ELit (LString "\""))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "raw")))) (ELit (LString ""))) (EApp (EVar "Some") (EVar "raw"))))
-(DTypeSig false "quoted" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "quoted" ((PList) PWild) (EVar "None"))
-(DFunDef false "quoted" ((PList PWild) PWild) (EVar "None"))
-(DFunDef false "quoted" ((PCons (PVar "s") (PCons (PLit (LString "")) (PAs "more" (PCons PWild PWild)))) (PVar "acc")) (EApp (EApp (EVar "quoted") (EVar "more")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "acc"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\"")))))
-(DFunDef false "quoted" ((PCons (PVar "s") (PVar "tail")) (PVar "acc")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EVar "acc") (EVar "s")) (EApp (EApp (EVar "join") (ELit (LString "\""))) (EVar "tail")))))
+(DFunDef false "parseWith" ((PVar "d") (PVar "text")) (EIf (EBinOp "==" (EVar "d") (ELit (LChar "\""))) (EApp (EVar "Err") (ELit (LString "delimiter cannot be a double quote"))) (EIf (EBinOp "==" (EVar "d") (ELit (LChar "\n"))) (EApp (EVar "Err") (ELit (LString "delimiter cannot be a line feed"))) (EIf (EBinOp "==" (EVar "d") (ELit (LChar "\r"))) (EApp (EVar "Err") (ELit (LString "delimiter cannot be a carriage return"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "readRows") (EApp (EVar "fromChar") (EVar "d"))) (EVar "text")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DData Private "RowRead" () ((variant "RowDone" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (variant "RowOpen" (ConPos (TyCon "Int")))) ())
+(DTypeSig false "readRows" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "readRows" ((PVar "dl") (PVar "text")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "text")))) (lgb "dlLen" (clause () (EApp (EVar "stringByteLength") (EVar "dl")))) (lgb "codeAt" (clause ((PVar "i")) (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "text")) (EVar "i")) (ELit (LInt 8))))) (lgb "piece" (clause ((PVar "a") (PVar "b")) (EIf (EBinOp ">=" (EVar "a") (EVar "b")) (ELit (LString "")) (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "a")) (EVar "b")) (EVar "text"))))) (lgb "nextAt" (clause ((PVar "needle") (PVar "from")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "needle")) (EVar "text")) (EVar "from"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "n") (EVar "i")))))) (lgb "lineOf" (clause ((PVar "open")) (EApp (EApp (EApp (EVar "countLf") (EVar "open")) (ELit (LInt 0))) (ELit (LInt 1))))) (lgb "countLf" (clause ((PVar "open") (PVar "from") (PVar "k")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (ELit (LString "\n"))) (EVar "text")) (EVar "from"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EVar "open"))) (EVar "k") (EApp (EApp (EApp (EVar "countLf") (EVar "open")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "k") (ELit (LInt 1))))))))) (lgb "rowsFrom" (clause ((PVar "pos") (PVar "dlAt") (PVar "lfAt") (PVar "rows")) (EIf (EBinOp ">=" (EVar "pos") (EVar "n")) (EApp (EVar "Ok") (EVar "rows")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EVar "codeAt") (EVar "pos"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LInt 10))) (EApp (EApp (EApp (EApp (EVar "rowsFrom") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "dlAt")) (EVar "lfAt")) (EBinOp "::" (EListLit) (EVar "rows"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LInt 13))) (EBinOp "||" (EBinOp ">=" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "n")) (EBinOp "==" (EApp (EVar "codeAt") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (ELit (LInt 10))))) (EApp (EApp (EApp (EApp (EVar "rowsFrom") (EApp (EApp (EVar "min") (EVar "n")) (EBinOp "+" (EVar "pos") (ELit (LInt 2))))) (EVar "dlAt")) (EVar "lfAt")) (EBinOp "::" (EListLit) (EVar "rows"))) (EMatch (EApp (EApp (EApp (EApp (EVar "readRow") (EVar "pos")) (EListLit)) (EVar "dlAt")) (EVar "lfAt")) (arm (PCon "RowDone" (PVar "fs") (PVar "next") (PVar "d") (PVar "l")) () (EApp (EApp (EApp (EApp (EVar "rowsFrom") (EVar "next")) (EVar "d")) (EVar "l")) (EBinOp "::" (EVar "fs") (EVar "rows")))) (arm (PCon "RowOpen" (PVar "at")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EApp (EVar "lineOf") (EVar "at")))) (ELit (LString ": unterminated quoted field")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "readRow" (clause ((PVar "pos") (PVar "fs") (PVar "dlAt") (PVar "lfAt")) (EIf (EBinOp ">=" (EVar "pos") (EVar "n")) (EApp (EApp (EApp (EApp (EVar "RowDone") (EApp (EVar "reverse") (EBinOp "::" (ELit (LString "")) (EVar "fs")))) (EVar "n")) (EVar "dlAt")) (EVar "lfAt")) (EIf (EBinOp "==" (EApp (EVar "codeAt") (EVar "pos")) (ELit (LInt 34))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "quotedBody") (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EListLit)) (EVar "fs")) (EVar "dlAt")) (EVar "lfAt")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "d") (EIf (EBinOp "<" (EVar "dlAt") (EVar "pos")) (EApp (EApp (EVar "nextAt") (EVar "dl")) (EVar "pos")) (EVar "dlAt"))) (DoLet false false (PVar "l") (EIf (EBinOp "<" (EVar "lfAt") (EVar "pos")) (EApp (EApp (EVar "nextAt") (ELit (LString "\n"))) (EVar "pos")) (EVar "lfAt"))) (DoExpr (EIf (EBinOp "<" (EVar "d") (EVar "l")) (EApp (EApp (EApp (EApp (EVar "readRow") (EBinOp "+" (EVar "d") (EVar "dlLen"))) (EBinOp "::" (EApp (EApp (EVar "piece") (EVar "pos")) (EVar "d")) (EVar "fs"))) (EVar "d")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "RowDone") (EApp (EVar "reverse") (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EVar "piece") (EVar "pos")) (EVar "l"))) (EVar "fs")))) (EApp (EApp (EVar "min") (EVar "n")) (EBinOp "+" (EVar "l") (ELit (LInt 1))))) (EVar "d")) (EVar "l"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (lgb "quotedBody" (clause ((PVar "open") (PVar "s") (PVar "acc") (PVar "fs") (PVar "dlAt") (PVar "lfAt")) (EBlock (DoLet false false (PVar "q") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (ELit (LString "\""))) (EVar "text")) (EVar "s"))) (DoExpr (EIf (EBinOp "<" (EVar "q") (ELit (LInt 0))) (EApp (EVar "RowOpen") (EVar "open")) (EIf (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "q") (ELit (LInt 1))) (EVar "n")) (EBinOp "==" (EApp (EVar "codeAt") (EBinOp "+" (EVar "q") (ELit (LInt 1)))) (ELit (LInt 34)))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "quotedBody") (EVar "open")) (EBinOp "+" (EVar "q") (ELit (LInt 2)))) (EBinOp "::" (EApp (EApp (EVar "piece") (EVar "s")) (EBinOp "+" (EVar "q") (ELit (LInt 1)))) (EVar "acc"))) (EVar "fs")) (EVar "dlAt")) (EVar "lfAt")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "afterQuote") (EApp (EApp (EVar "piece") (EVar "s")) (EVar "q"))) (EVar "acc")) (EBinOp "+" (EVar "q") (ELit (LInt 1)))) (EVar "fs")) (EVar "dlAt")) (EVar "lfAt")))))))) (lgb "afterQuote" (clause ((PVar "body") (PVar "acc") (PVar "t") (PVar "fs") (PVar "dlAt") (PVar "lfAt")) (EBlock (DoLet false false (PVar "d") (EIf (EBinOp "<" (EVar "dlAt") (EVar "t")) (EApp (EApp (EVar "nextAt") (EVar "dl")) (EVar "t")) (EVar "dlAt"))) (DoLet false false (PVar "l") (EIf (EBinOp "<" (EVar "lfAt") (EVar "t")) (EApp (EApp (EVar "nextAt") (ELit (LString "\n"))) (EVar "t")) (EVar "lfAt"))) (DoLet false false (PVar "lineEnds") (EBinOp "<=" (EVar "l") (EVar "d"))) (DoLet false false (PVar "e") (EIf (EVar "lineEnds") (EVar "l") (EVar "d"))) (DoLet false false (PVar "after") (EIf (EBinOp "==" (EVar "e") (EVar "t")) (ELit (LString "")) (EApp (EApp (EVar "piece") (EVar "t")) (EVar "e")))) (DoLet false false (PVar "tail") (EIf (EVar "lineEnds") (EApp (EVar "stripCR") (EVar "after")) (EVar "after"))) (DoLet false false (PVar "value") (EMatch (EVar "acc") (arm (PList) () (EIf (EBinOp "==" (EVar "tail") (ELit (LString ""))) (EVar "body") (EBinOp "++" (EVar "body") (EVar "tail")))) (arm PWild () (EApp (EVar "concat") (EApp (EVar "reverse") (EBinOp "::" (EVar "tail") (EBinOp "::" (EVar "body") (EVar "acc")))))))) (DoExpr (EIf (EVar "lineEnds") (EApp (EApp (EApp (EApp (EVar "RowDone") (EApp (EVar "reverse") (EBinOp "::" (EVar "value") (EVar "fs")))) (EApp (EApp (EVar "min") (EVar "n")) (EBinOp "+" (EVar "l") (ELit (LInt 1))))) (EVar "d")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "readRow") (EBinOp "+" (EVar "d") (EVar "dlLen"))) (EBinOp "::" (EVar "value") (EVar "fs"))) (EVar "d")) (EVar "l")))))))) (EApp (EApp (EVar "map") (EVar "reverse")) (EApp (EApp (EApp (EApp (EVar "rowsFrom") (ELit (LInt 0))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EListLit)))))
 (DTypeSig true "render" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))
 (DFunDef false "render" () (EApp (EVar "renderWith") (ELit (LChar ","))))
 (DTypeSig true "renderWith" (TyFun (TyCon "Char") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String"))))
@@ -222,33 +211,16 @@ quoteField dl f =
 (DFunDef false "quoteField" ((PVar "dl") (PVar "f")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "dl")) (EVar "f")) (EApp (EApp (EVar "contains") (ELit (LString "\""))) (EVar "f"))) (EApp (EApp (EVar "contains") (ELit (LString "\r"))) (EVar "f"))) (EApp (EApp (EVar "contains") (ELit (LString "\n"))) (EVar "f"))) (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "\""))) (ELit (LString "\"\""))) (EVar "f"))) (ELit (LString "\""))) (EVar "f")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("core") ((mem "Result" true) (mem "Option" true))))
+(DUse false (UseGroup ("core") ((mem "Result" true))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "fromChar" false) (mem "startsWith" false) (mem "drop" false) (mem "contains" false) (mem "replaceAll" false) (mem "join" false) (mem "concat" false) (mem "stripCR" false))))
+(DUse false (UseGroup ("string") ((mem "fromChar" false) (mem "contains" false) (mem "replaceAll" false) (mem "join" false) (mem "concat" false) (mem "stripCR" false))))
 (DTypeSig true "parse" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "parse" () (EApp (EVar "parseWith") (ELit (LChar ","))))
 (DTypeSig true "parseWith" (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "parseWith" ((PVar "d") (PVar "text")) (EIf (EBinOp "==" (EVar "d") (ELit (LChar "\""))) (EApp (EVar "Err") (ELit (LString "delimiter cannot be a double quote"))) (EIf (EBinOp "==" (EVar "d") (ELit (LChar "\n"))) (EApp (EVar "Err") (ELit (LString "delimiter cannot be a line feed"))) (EIf (EBinOp "==" (EVar "d") (ELit (LChar "\r"))) (EApp (EVar "Err") (ELit (LString "delimiter cannot be a carriage return"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "parseRows") (EApp (EVar "fromChar") (EVar "d"))) (EApp (EVar "dropLastEmpty") (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "text")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
-(DTypeSig false "dropLastEmpty" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "dropLastEmpty" ((PList)) (EListLit))
-(DFunDef false "dropLastEmpty" ((PList (PLit (LString "")))) (EListLit))
-(DFunDef false "dropLastEmpty" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (EVar "x") (EApp (EVar "dropLastEmpty") (EVar "xs"))))
-(DData Private "St" () ((variant "St" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "Int")))) ())
-(DTypeSig false "parseRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "parseRows" ((PVar "dl") (PVar "ls")) (EMatch (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "stepLine") (EVar "dl"))) (EApp (EApp (EApp (EApp (EVar "St") (EListLit)) (EListLit)) (EVar "None")) (ELit (LInt 0)))) (EVar "ls")) (arm (PCon "St" (PVar "rows") PWild (PCon "None") PWild) () (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "rows")))) (arm (PCon "St" PWild PWild (PCon "Some" (PTuple PWild (PVar "n"))) PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ": unterminated quoted field")))))))
-(DTypeSig false "stepLine" (TyFun (TyCon "String") (TyFun (TyCon "St") (TyFun (TyCon "String") (TyCon "St")))))
-(DFunDef false "stepLine" ((PVar "dl") (PCon "St" (PVar "rows") (PVar "fs") (PVar "pend") (PVar "n")) (PVar "line")) (EMatch (EVar "pend") (arm (PCon "None") () (EIf (EBinOp "==" (EApp (EVar "stripCR") (EVar "line")) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EVar "St") (EBinOp "::" (EListLit) (EVar "rows"))) (EListLit)) (EVar "None")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "finishLine") (EVar "dl")) (EVar "rows")) (EListLit)) (EVar "None")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "line")))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "finishLine") (EVar "dl")) (EVar "rows")) (EVar "fs")) (EVar "pend")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "line")))))
-(DTypeSig false "finishLine" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "St"))))))))
-(DFunDef false "finishLine" ((PVar "dl") (PVar "rows") (PVar "fs") (PVar "pend") (PVar "n") (PVar "line")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "scan") (EVar "dl")) (EVar "n")) (EVar "fs")) (EVar "pend")) (EApp (EApp (EVar "split") (EVar "dl")) (EVar "line"))) (arm (PTuple (PVar "fs2") (PCon "None")) () (EApp (EApp (EApp (EApp (EVar "St") (EBinOp "::" (EApp (EVar "reverse") (EVar "fs2")) (EVar "rows"))) (EListLit)) (EVar "None")) (EVar "n"))) (arm (PTuple (PVar "fs2") (PVar "p")) () (EApp (EApp (EApp (EApp (EVar "St") (EVar "rows")) (EVar "fs2")) (EVar "p")) (EVar "n")))))
-(DTypeSig false "scan" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))))))))))
-(DFunDef false "scan" ((PVar "dl") (PVar "n") (PVar "fields0") (PVar "pending0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "fs") (PVar "pend") (PList)) (ETuple (EVar "fs") (EVar "pend"))) (clause ((PVar "fs") (PVar "pend") (PCons (PVar "p") (PVar "rest"))) (EBlock (DoLet false false (PVar "raw") (EMatch (EVar "pend") (arm (PCon "None") () (EVar "p")) (arm (PCon "Some" (PTuple (PVar "r") PWild)) () (EBinOp "++" (EVar "r") (EVar "p"))))) (DoLet false false (PVar "opened") (EMatch (EVar "pend") (arm (PCon "None") () (EVar "n")) (arm (PCon "Some" (PTuple PWild (PVar "m"))) () (EVar "m")))) (DoLet false false (PVar "last") (EApp (EMethodRef "isEmpty") (EVar "rest"))) (DoLet false false (PVar "shown") (EIf (EVar "last") (EApp (EVar "stripCR") (EVar "raw")) (EVar "raw"))) (DoExpr (EMatch (EApp (EVar "field") (EVar "shown")) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EApp (EVar "go") (EBinOp "::" (EVar "v") (EVar "fs"))) (EVar "None")) (EVar "rest"))) (arm (PCon "None") () (EIf (EVar "last") (ETuple (EVar "fs") (EApp (EVar "Some") (ETuple (EBinOp "++" (EVar "raw") (ELit (LString "\n"))) (EVar "opened")))) (EApp (EApp (EApp (EVar "go") (EVar "fs")) (EApp (EVar "Some") (ETuple (EBinOp "++" (EVar "raw") (EVar "dl")) (EVar "opened")))) (EVar "rest")))))))))) (EApp (EApp (EApp (EVar "go") (EVar "fields0")) (EVar "pending0")) (EVar "xs0"))))
-(DTypeSig false "field" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "field" ((PVar "raw")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "\""))) (EVar "raw")) (EApp (EApp (EVar "quoted") (EApp (EApp (EVar "split") (ELit (LString "\""))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "raw")))) (ELit (LString ""))) (EApp (EVar "Some") (EVar "raw"))))
-(DTypeSig false "quoted" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "quoted" ((PList) PWild) (EVar "None"))
-(DFunDef false "quoted" ((PList PWild) PWild) (EVar "None"))
-(DFunDef false "quoted" ((PCons (PVar "s") (PCons (PLit (LString "")) (PAs "more" (PCons PWild PWild)))) (PVar "acc")) (EApp (EApp (EVar "quoted") (EVar "more")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "acc"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\"")))))
-(DFunDef false "quoted" ((PCons (PVar "s") (PVar "tail")) (PVar "acc")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EVar "acc") (EVar "s")) (EApp (EApp (EVar "join") (ELit (LString "\""))) (EVar "tail")))))
+(DFunDef false "parseWith" ((PVar "d") (PVar "text")) (EIf (EBinOp "==" (EVar "d") (ELit (LChar "\""))) (EApp (EVar "Err") (ELit (LString "delimiter cannot be a double quote"))) (EIf (EBinOp "==" (EVar "d") (ELit (LChar "\n"))) (EApp (EVar "Err") (ELit (LString "delimiter cannot be a line feed"))) (EIf (EBinOp "==" (EVar "d") (ELit (LChar "\r"))) (EApp (EVar "Err") (ELit (LString "delimiter cannot be a carriage return"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "readRows") (EApp (EVar "fromChar") (EVar "d"))) (EVar "text")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DData Private "RowRead" () ((variant "RowDone" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (variant "RowOpen" (ConPos (TyCon "Int")))) ())
+(DTypeSig false "readRows" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "readRows" ((PVar "dl") (PVar "text")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "text")))) (lgb "dlLen" (clause () (EApp (EVar "stringByteLength") (EVar "dl")))) (lgb "codeAt" (clause ((PVar "i")) (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "text")) (EVar "i")) (ELit (LInt 8))))) (lgb "piece" (clause ((PVar "a") (PVar "b")) (EIf (EBinOp ">=" (EVar "a") (EVar "b")) (ELit (LString "")) (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "a")) (EVar "b")) (EVar "text"))))) (lgb "nextAt" (clause ((PVar "needle") (PVar "from")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "needle")) (EVar "text")) (EVar "from"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "n") (EVar "i")))))) (lgb "lineOf" (clause ((PVar "open")) (EApp (EApp (EApp (EVar "countLf") (EVar "open")) (ELit (LInt 0))) (ELit (LInt 1))))) (lgb "countLf" (clause ((PVar "open") (PVar "from") (PVar "k")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (ELit (LString "\n"))) (EVar "text")) (EVar "from"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EVar "open"))) (EVar "k") (EApp (EApp (EApp (EVar "countLf") (EVar "open")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "k") (ELit (LInt 1))))))))) (lgb "rowsFrom" (clause ((PVar "pos") (PVar "dlAt") (PVar "lfAt") (PVar "rows")) (EIf (EBinOp ">=" (EVar "pos") (EVar "n")) (EApp (EVar "Ok") (EVar "rows")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EVar "codeAt") (EVar "pos"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LInt 10))) (EApp (EApp (EApp (EApp (EVar "rowsFrom") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "dlAt")) (EVar "lfAt")) (EBinOp "::" (EListLit) (EVar "rows"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LInt 13))) (EBinOp "||" (EBinOp ">=" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "n")) (EBinOp "==" (EApp (EVar "codeAt") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (ELit (LInt 10))))) (EApp (EApp (EApp (EApp (EVar "rowsFrom") (EApp (EApp (EMethodRef "min") (EVar "n")) (EBinOp "+" (EVar "pos") (ELit (LInt 2))))) (EVar "dlAt")) (EVar "lfAt")) (EBinOp "::" (EListLit) (EVar "rows"))) (EMatch (EApp (EApp (EApp (EApp (EVar "readRow") (EVar "pos")) (EListLit)) (EVar "dlAt")) (EVar "lfAt")) (arm (PCon "RowDone" (PVar "fs") (PVar "next") (PVar "d") (PVar "l")) () (EApp (EApp (EApp (EApp (EVar "rowsFrom") (EVar "next")) (EVar "d")) (EVar "l")) (EBinOp "::" (EVar "fs") (EVar "rows")))) (arm (PCon "RowOpen" (PVar "at")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EApp (EVar "lineOf") (EVar "at")))) (ELit (LString ": unterminated quoted field")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "readRow" (clause ((PVar "pos") (PVar "fs") (PVar "dlAt") (PVar "lfAt")) (EIf (EBinOp ">=" (EVar "pos") (EVar "n")) (EApp (EApp (EApp (EApp (EVar "RowDone") (EApp (EVar "reverse") (EBinOp "::" (ELit (LString "")) (EVar "fs")))) (EVar "n")) (EVar "dlAt")) (EVar "lfAt")) (EIf (EBinOp "==" (EApp (EVar "codeAt") (EVar "pos")) (ELit (LInt 34))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "quotedBody") (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EListLit)) (EVar "fs")) (EVar "dlAt")) (EVar "lfAt")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "d") (EIf (EBinOp "<" (EVar "dlAt") (EVar "pos")) (EApp (EApp (EVar "nextAt") (EVar "dl")) (EVar "pos")) (EVar "dlAt"))) (DoLet false false (PVar "l") (EIf (EBinOp "<" (EVar "lfAt") (EVar "pos")) (EApp (EApp (EVar "nextAt") (ELit (LString "\n"))) (EVar "pos")) (EVar "lfAt"))) (DoExpr (EIf (EBinOp "<" (EVar "d") (EVar "l")) (EApp (EApp (EApp (EApp (EVar "readRow") (EBinOp "+" (EVar "d") (EVar "dlLen"))) (EBinOp "::" (EApp (EApp (EVar "piece") (EVar "pos")) (EVar "d")) (EVar "fs"))) (EVar "d")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "RowDone") (EApp (EVar "reverse") (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EVar "piece") (EVar "pos")) (EVar "l"))) (EVar "fs")))) (EApp (EApp (EMethodRef "min") (EVar "n")) (EBinOp "+" (EVar "l") (ELit (LInt 1))))) (EVar "d")) (EVar "l"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (lgb "quotedBody" (clause ((PVar "open") (PVar "s") (PVar "acc") (PVar "fs") (PVar "dlAt") (PVar "lfAt")) (EBlock (DoLet false false (PVar "q") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (ELit (LString "\""))) (EVar "text")) (EVar "s"))) (DoExpr (EIf (EBinOp "<" (EVar "q") (ELit (LInt 0))) (EApp (EVar "RowOpen") (EVar "open")) (EIf (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "q") (ELit (LInt 1))) (EVar "n")) (EBinOp "==" (EApp (EVar "codeAt") (EBinOp "+" (EVar "q") (ELit (LInt 1)))) (ELit (LInt 34)))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "quotedBody") (EVar "open")) (EBinOp "+" (EVar "q") (ELit (LInt 2)))) (EBinOp "::" (EApp (EApp (EVar "piece") (EVar "s")) (EBinOp "+" (EVar "q") (ELit (LInt 1)))) (EVar "acc"))) (EVar "fs")) (EVar "dlAt")) (EVar "lfAt")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "afterQuote") (EApp (EApp (EVar "piece") (EVar "s")) (EVar "q"))) (EVar "acc")) (EBinOp "+" (EVar "q") (ELit (LInt 1)))) (EVar "fs")) (EVar "dlAt")) (EVar "lfAt")))))))) (lgb "afterQuote" (clause ((PVar "body") (PVar "acc") (PVar "t") (PVar "fs") (PVar "dlAt") (PVar "lfAt")) (EBlock (DoLet false false (PVar "d") (EIf (EBinOp "<" (EVar "dlAt") (EVar "t")) (EApp (EApp (EVar "nextAt") (EVar "dl")) (EVar "t")) (EVar "dlAt"))) (DoLet false false (PVar "l") (EIf (EBinOp "<" (EVar "lfAt") (EVar "t")) (EApp (EApp (EVar "nextAt") (ELit (LString "\n"))) (EVar "t")) (EVar "lfAt"))) (DoLet false false (PVar "lineEnds") (EBinOp "<=" (EVar "l") (EVar "d"))) (DoLet false false (PVar "e") (EIf (EVar "lineEnds") (EVar "l") (EVar "d"))) (DoLet false false (PVar "after") (EIf (EBinOp "==" (EVar "e") (EVar "t")) (ELit (LString "")) (EApp (EApp (EVar "piece") (EVar "t")) (EVar "e")))) (DoLet false false (PVar "tail") (EIf (EVar "lineEnds") (EApp (EVar "stripCR") (EVar "after")) (EVar "after"))) (DoLet false false (PVar "value") (EMatch (EVar "acc") (arm (PList) () (EIf (EBinOp "==" (EVar "tail") (ELit (LString ""))) (EVar "body") (EBinOp "++" (EVar "body") (EVar "tail")))) (arm PWild () (EApp (EVar "concat") (EApp (EVar "reverse") (EBinOp "::" (EVar "tail") (EBinOp "::" (EVar "body") (EVar "acc")))))))) (DoExpr (EIf (EVar "lineEnds") (EApp (EApp (EApp (EApp (EVar "RowDone") (EApp (EVar "reverse") (EBinOp "::" (EVar "value") (EVar "fs")))) (EApp (EApp (EMethodRef "min") (EVar "n")) (EBinOp "+" (EVar "l") (ELit (LInt 1))))) (EVar "d")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "readRow") (EBinOp "+" (EVar "d") (EVar "dlLen"))) (EBinOp "::" (EVar "value") (EVar "fs"))) (EVar "d")) (EVar "l")))))))) (EApp (EApp (EMethodRef "map") (EVar "reverse")) (EApp (EApp (EApp (EApp (EVar "rowsFrom") (ELit (LInt 0))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EListLit)))))
 (DTypeSig true "render" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))
 (DFunDef false "render" () (EApp (EVar "renderWith") (ELit (LChar ","))))
 (DTypeSig true "renderWith" (TyFun (TyCon "Char") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String"))))

@@ -23,7 +23,7 @@ import bytes.{Bytes}
 import bytes as B
 import process.{
   ProcessError(..), OutputStream, outputStreamCode, ExitStatus, tryRead,
-  tryWrite, streamFd, pollExit, SpawnOptions, StartError(..),
+  tryWrite, streamFd, exitFd, pollExit, SpawnOptions, StartError(..),
   LaunchProgress(..), submit, checkStart, abortStart, ProcessSignal(..), signal
 }
 import time.{Duration, millis, toMillis}
@@ -51,6 +51,7 @@ public export data ReadResult =
   | EndOfStream
   | ReadTimedOut
   | ReadCancelled
+  deriving (Eq, Debug)
 
 {- | How a write ended. Every case carries the number of bytes written
    before it ended, which for `Written` is all of them. -}
@@ -58,6 +59,7 @@ public export data WriteResult =
   | Written Int
   | WriteTimedOut Int
   | WriteCancelled Int
+  deriving (Eq, Debug)
 
 {- | How a wait ended: `ChildExited` with the child's exit status, or the
    reason the wait stopped early. -}
@@ -65,6 +67,7 @@ public export data WaitResult =
   | ChildExited ExitStatus
   | WaitTimedOut
   | WaitCancelled
+  deriving (Eq, Debug)
 
 {- | A new token, not yet cancelled. -}
 export
@@ -112,8 +115,24 @@ park : Deadline <Clock | e> ->
   CancelToken ->
   List (Wait <Clock | e>) ->
   Async <Clock | e> Unit
-park deadline token extra = deferThen (deadlineAfter (millis 10)) (tick =>
+park deadline token extra = parkFor (millis 10) deadline token extra
+
+-- `park` with the tick the caller chooses: how long the task sleeps when
+-- nothing in `extra` wakes it first.
+parkFor : Duration ->
+  Deadline <Clock | e> ->
+  CancelToken ->
+  List (Wait <Clock | e>) ->
+  Async <Clock | e> Unit
+parkFor nap deadline token extra = deferThen (deadlineAfter nap) (tick =>
   awaitAny (deadlineWait deadline :: cancelWait token :: tick :: extra))
+
+-- How long to sleep before look number `looks` at a launch. Nothing the
+-- scheduler can poll becomes ready when a launch settles, so the wait is a
+-- nap: a millisecond for the first looks, since a child is usually running
+-- well inside one, then the ordinary tick for a program that is slow to load.
+launchNap : Int -> Duration
+launchNap looks = if looks < 50 then millis 1 else millis 10
 
 -- # Reading and writing
 
@@ -221,10 +240,21 @@ waitBounded p deadline limits token = go ()
               deferPure (Ok WaitTimedOut)
             else match pollExit p
               Ok (Some status) => deferPure (Ok (ChildExited status))
-              Ok None | Err ProcessBusy =>
-                deferThen (park deadline token (limitWaits limits)) (_ => go ())
+              Ok None | Err ProcessBusy => deferThen (park
+                deadline
+                token
+                (exitWaits p ++ limitWaits limits)) (_ =>
+                go ())
               Err err => deferPure (Err err)))
         identity
+
+-- The child's own descriptor reads as ready when it exits, so a parked wait
+-- wakes then and not at its next tick. The tick is what is left for a child
+-- whose descriptor cannot be had.
+exitWaits : Process p -> <Exec p> List (Wait <Clock | e>)
+exitWaits p = match exitFd p
+  Ok fd => [waitRead fd]
+  Err _ => []
 
 -- # Launching
 
@@ -253,23 +283,32 @@ public export data StartResult process ticket =
    The parking form of `process.start`. When the deadline passes or the
    token is cancelled first, the launch is aborted, and the result says
    whether that finished. An `Err` is a launch that failed on its own, as
-   `process.start` reports it. -}
+   `process.start` reports it.
+
+   Any number of tasks may be starting a program at one time. The runtime
+   queues a few launches at once, and a call that finds the queue full
+   parks until there is room. -}
 export
 startUntil : (program : String) ->
   SpawnOptions ->
   Deadline <Clock, Exec program | e> ->
   CancelToken ->
   Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))
-startUntil program opts deadline token = go ()
+startUntil program opts deadline token = go 0
   where
-    go _ =
+    go looks =
       deferThen
         (liftIO (_ => match stop deadline token
           Some True => deferPure (Ok (StartCancelled LaunchStopped))
           Some False => deferPure (Ok (StartTimedOut LaunchStopped))
           None => match submit program opts
             Ok ticket => startPoll ticket deadline token
-            Err ProcessBusy => deferThen (park deadline token []) (_ => go ())
+            Err ProcessBusy | Err SubmissionQueueFull => deferThen (parkFor
+              (launchNap looks)
+              deadline
+              token
+              []) (_ =>
+              go (looks + 1))
             Err err => deferPure (Err (StartRejected err))))
         identity
 
@@ -277,17 +316,21 @@ startPoll : LaunchTicket p ->
   Deadline <Clock, Exec p | e> ->
   CancelToken ->
   Async <Clock, Exec p | e> (Result (StartError (LaunchTicket p)) (StartResult (Process p) (LaunchTicket p)))
-startPoll ticket deadline token = go ()
+startPoll ticket deadline token = go 0
   where
-    go _ =
+    go looks =
       deferThen
         (liftIO (_ => match stop deadline token
           Some True => deferPure (Ok (StartCancelled (stopLaunch ticket)))
           Some False => deferPure (Ok (StartTimedOut (stopLaunch ticket)))
           None => match checkStart ticket
             Ok (LaunchStarted p) => deferPure (Ok (Started p))
-            Ok LaunchPending | Err ProcessBusy =>
-              deferThen (park deadline token []) (_ => go ())
+            Ok LaunchPending | Err ProcessBusy => deferThen (parkFor
+              (launchNap looks)
+              deadline
+              token
+              []) (_ =>
+              go (looks + 1))
             Ok (LaunchFailed err) => deferPure (Err (StartRejected err))
             Ok LaunchAborted => deferPure (Err (StartRejected LaunchCancelled))
             Err err => deferPure (Err (StartCleanupPending err ticket))))
@@ -312,6 +355,7 @@ public export data StopResult =
   | Stopped ExitStatus
   | Killed ExitStatus
   | KillTimedOut
+  deriving (Eq, Debug)
 
 {- | Stops the child: asks it to exit, waits up to `grace`, and kills it
    when it has not.

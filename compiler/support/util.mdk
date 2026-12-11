@@ -241,19 +241,10 @@ escFrom cs i
   | otherwise = escOne (arrayGetUnsafe i cs) :: escFrom cs (i + 1)
 
 escOne : Char -> String
--- Escapes NUL and every other C0 control char rather than passing it through raw.
--- Its twin in printer.mdk did NOT, and `medaka fmt` consequently wrote a literal NUL
--- byte into printer.mdk's own source — which made the file BINARY to grep, so
--- `grep printDecl printer.mdk` silently found nothing on a file with 34 matches.
--- See the long note at printer.mdk's escStringLit. Keep these two in lockstep.
---
--- Cross-file duplicate of printer.mdk's `escSOne`, which the two are REQUIRED
--- to be (the lockstep above), so the constraint is not "these may diverge" —
--- it is that `escOne` is private to this module while `escSOne` is private to
--- printer.mdk, and neither module's escaping helper is part of a public
--- surface either wants to grow. Exporting one and deleting the other is a real
--- consolidation, not a suppression, and it is not what this directive is for.
--- lint-disable-next-line rule-duplicate-body
+-- Escapes NUL and every other C0 control char rather than passing it through
+-- raw. `escSOne` in compiler/tools/printer.mdk writes source text and escapes
+-- more: every character a reader of the source cannot see. Neither may write
+-- a raw control: a raw NUL in a `.mdk` file makes it binary to grep.
 escOne c
   | c == '\\' = "\\\\"
   | c == '"' = "\\\""
@@ -264,9 +255,7 @@ escOne c
   | charCode c < 32 = "\\u{\{escOneHex2 (charCode c)}}"
   | otherwise = charToStr c
 
--- Shared with printer.mdk's escSOne (which imports it). escOne/escSOne are
--- private-per-module copies held in lockstep; the hex digits are neither —
--- one exported copy, used by both.
+-- Shared with the escapes of compiler/tools/printer.mdk, which imports it.
 export
 escOneHex2 : Int -> String
 escOneHex2 b = escOneHexDigit (b / 16) ++ escOneHexDigit (b % 16)

@@ -1611,8 +1611,19 @@ test "a near miss of a declared field is offered as the fix" = recSays
   "a"
   ["no field `nmae` in `Cfg`; did you mean `name`?"]
 
-test "a field that no record declares is unknown at an unknown receiver" =
-  recSays "" "main = r => r.zzz" "a -> b" ["no field `zzz` in `<unknown>`"]
+test "a field that no record declares is unknown at an unknown receiver" = recSays
+  ""
+  "main = r => r.zzz"
+  "a -> b"
+  ["no field `zzz`: no record type in scope declares a field of that name"]
+
+test "a field that no record declares names the type of a receiver that has one" = recSays
+  ""
+  "main = \"abc\".zzz"
+  "a"
+  [
+    "no field `zzz` in `String`: no record type in scope declares a field of that name",
+  ]
 
 test "a field only one record declares selects that record at an unknown receiver" =
   recShows "" "main = r => r.count" "Cfg -> Int" []

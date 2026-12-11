@@ -629,6 +629,18 @@ joinMembers (EffRow _ (Some cell)) = match !cell
   _ => []
 joinMembers _ = []
 
+rowAtoms : EffRow -> List Atom
+rowAtoms (EffRow atoms _) = atoms
+
+atomIds : Atom -> List Int
+atomIds (Atom _ auth) = sort (authIds auth)
+
+authIds : Authority -> List Int
+authIds (AVar c) = [authvarId c]
+authIds (AJoin ms) = flatMap authIds ms
+authIds (AConst _) = []
+authIds (AProduct axes) = flatMap (axis => authIds (snd axis)) axes
+
 tailId : EffRow -> Option Int
 tailId (EffRow _ (Some cell)) = Some (effvarId cell)
 tailId _ = None
@@ -700,6 +712,15 @@ test "an ELink tail is followed to the unbound cell" =
     ("tail is the leaf id", expectEqual (Some 4) (tailId (arrowRow t))),
     ("no live cell", expectEqual [] (liveCells "f" p)),
   ]
+
+test "the atoms a linked tail carried are unioned into the row's own" =
+  let a = Ref (AUnbound 6 1 PUnit False None)
+  let b = Ref (AUnbound 7 1 PUnit False None)
+  let label = EffLabel "FileRead" OriginBuiltin
+  let link = Ref (ELink 3 (EffRow [Atom label (AJoin [AVar a, AVar b])] None))
+  let body = TFun intM (EffRow [Atom label (AVar a)] (Some link)) intM
+  let (_, Forall _ _ _ _ _ t) = zonkScheme emptyZonk (plainScheme body)
+  expectEqual [[6, 7]] (map atomIds (rowAtoms (arrowRow t)))
 
 test "an unlinked ELink in tail position is a LinkCell" =
   let link = Ref (ELink 3 (EffRow [] None))

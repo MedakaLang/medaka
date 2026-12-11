@@ -1,5 +1,5 @@
 # META
-source_lines=516
+source_lines=518
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_pins.mdk -- the typed known-red ledger shared by test
@@ -8,7 +8,9 @@ stages=DESUGAR,MARK
 -- rejects every shape it cannot explain, so a typo cannot turn a real failure
 -- into a green run.
 
-import toml.{Toml(..), TomlValue, parse, getString, getInt, getArray}
+import toml.{
+  Toml(..), TomlValue, parseKeepingRepeats, getString, getInt, getArray
+}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
 }
@@ -324,7 +326,7 @@ parsePins src = parsePinsHeaders (sourceHeadersBad src) src
 
 parsePinsHeaders : Bool -> String -> Result String (List TestPin)
 parsePinsHeaders True _ = Err "\{pinOrigin}: only [[pin]] tables are allowed"
-parsePinsHeaders False src = match parse src
+parsePinsHeaders False src = match parseKeepingRepeats src
   Err err => Err "\{pinOrigin}: not valid TOML: \{err}"
   Ok doc => parsePinsDoc src doc
 
@@ -520,7 +522,7 @@ pinVerdictDetail (PinChanged issue detail) =
   "known-red issue #\{intToString issue} changed: \{detail}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" false) (mem "parse" false) (mem "getString" false) (mem "getInt" false) (mem "getArray" false))))
+(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" false) (mem "parseKeepingRepeats" false) (mem "getString" false) (mem "getInt" false) (mem "getArray" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "joinNl" false) (mem "lenKey" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false "stringContains") (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "split" false) (mem "startsWith" false) (mem "toInt" false) (mem "trim" false) (mem "lines" false))))
@@ -620,7 +622,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "parsePins" ((PVar "src")) (EApp (EApp (EVar "parsePinsHeaders") (EApp (EVar "sourceHeadersBad") (EVar "src"))) (EVar "src")))
 (DTypeSig false "parsePinsHeaders" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "TestPin"))))))
 (DFunDef false "parsePinsHeaders" ((PCon "True") PWild) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": only [[pin]] tables are allowed")))))
-(DFunDef false "parsePinsHeaders" ((PCon "False") (PVar "src")) (EMatch (EApp (EVar "parse") (EVar "src")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": not valid TOML: "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "parsePinsDoc") (EVar "src")) (EVar "doc")))))
+(DFunDef false "parsePinsHeaders" ((PCon "False") (PVar "src")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "src")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": not valid TOML: "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "parsePinsDoc") (EVar "src")) (EVar "doc")))))
 (DTypeSig false "parsePinsDoc" (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "TestPin"))))))
 (DFunDef false "parsePinsDoc" ((PVar "src") (PCon "Toml" (PVar "fields"))) (EBlock (DoLet false false (PVar "doc") (EApp (EVar "Toml") (EVar "fields"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "rootKeysOk") (EVar "fields"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": unknown top-level key or table")))) (EIf (EBinOp "/=" (EApp (EVar "rootVersionCount") (EVar "fields")) (ELit (LInt 1))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": exactly one integer version field is required")))) (EMatch (EApp (EApp (EVar "getInt") (ELit (LString "version"))) (EVar "doc")) (arm (PCon "Some" (PLit (LInt 1))) () (EBlock (DoLet false false (PVar "n") (EApp (EVar "pinHeaderCount") (EApp (EVar "lines") (EVar "src")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "readPinsGo") (EApp (EVar "pinRows") (EVar "fields"))) (ELit (LInt 0))) (EVar "n")) (EListLit))) (ELam ((PVar "pins")) (EApp (EApp (EVar "map") (ELam (PWild) (EVar "pins"))) (EApp (EVar "buildPinIndex") (EVar "pins")))))))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": version must be 1"))))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": exactly one integer version field is required")))))))))))
 (DTypeSig false "selectorKey" (TyFun (TyCon "String") (TyFun (TyCon "PinKind") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
@@ -672,7 +674,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "pinVerdictDetail" ((PCon "PinChanged" (PVar "issue") (PVar "detail"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "known-red issue #")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "issue")))) (ELit (LString " changed: "))) (EApp (EVar "$core.display") (EVar "detail"))) (ELit (LString ""))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" false) (mem "parse" false) (mem "getString" false) (mem "getInt" false) (mem "getArray" false))))
+(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" false) (mem "parseKeepingRepeats" false) (mem "getString" false) (mem "getInt" false) (mem "getArray" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "joinNl" false) (mem "lenKey" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false "stringContains") (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "split" false) (mem "startsWith" false) (mem "toInt" false) (mem "trim" false) (mem "lines" false))))
@@ -772,7 +774,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "parsePins" ((PVar "src")) (EApp (EApp (EVar "parsePinsHeaders") (EApp (EVar "sourceHeadersBad") (EVar "src"))) (EVar "src")))
 (DTypeSig false "parsePinsHeaders" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "TestPin"))))))
 (DFunDef false "parsePinsHeaders" ((PCon "True") PWild) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": only [[pin]] tables are allowed")))))
-(DFunDef false "parsePinsHeaders" ((PCon "False") (PVar "src")) (EMatch (EApp (EVar "parse") (EVar "src")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": not valid TOML: "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "parsePinsDoc") (EVar "src")) (EVar "doc")))))
+(DFunDef false "parsePinsHeaders" ((PCon "False") (PVar "src")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "src")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": not valid TOML: "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "parsePinsDoc") (EVar "src")) (EVar "doc")))))
 (DTypeSig false "parsePinsDoc" (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "TestPin"))))))
 (DFunDef false "parsePinsDoc" ((PVar "src") (PCon "Toml" (PVar "fields"))) (EBlock (DoLet false false (PVar "doc") (EApp (EVar "Toml") (EVar "fields"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "rootKeysOk") (EVar "fields"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": unknown top-level key or table")))) (EIf (EBinOp "/=" (EApp (EVar "rootVersionCount") (EVar "fields")) (ELit (LInt 1))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": exactly one integer version field is required")))) (EMatch (EApp (EApp (EVar "getInt") (ELit (LString "version"))) (EVar "doc")) (arm (PCon "Some" (PLit (LInt 1))) () (EBlock (DoLet false false (PVar "n") (EApp (EVar "pinHeaderCount") (EApp (EVar "lines") (EVar "src")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "readPinsGo") (EApp (EVar "pinRows") (EVar "fields"))) (ELit (LInt 0))) (EVar "n")) (EListLit))) (ELam ((PVar "pins")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "pins"))) (EApp (EVar "buildPinIndex") (EVar "pins")))))))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": version must be 1"))))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": exactly one integer version field is required")))))))))))
 (DTypeSig false "selectorKey" (TyFun (TyCon "String") (TyFun (TyCon "PinKind") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))

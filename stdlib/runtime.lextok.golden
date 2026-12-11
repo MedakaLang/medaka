@@ -746,6 +746,126 @@ UPPER "Float"
 RPAREN
 NEWLINE
 EXTERN
+IDENT "isSymlink"
+COLON
+LPAREN
+IDENT "path"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+LT
+UPPER "FileRead"
+IDENT "path"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Bool"
+NEWLINE
+EXTERN
+IDENT "setFileMode"
+COLON
+LPAREN
+IDENT "path"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+LT
+UPPER "FileWrite"
+IDENT "path"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Unit"
+NEWLINE
+DEDENT
+NEWLINE
+EXTERN
+IDENT "makeTempDir"
+COLON
+LPAREN
+IDENT "prefix"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+LT
+UPPER "FileWrite"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "String"
+NEWLINE
+EXTERN
+IDENT "readLink"
+COLON
+LPAREN
+IDENT "path"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+LT
+UPPER "FileRead"
+IDENT "path"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "String"
+NEWLINE
+EXTERN
+IDENT "createSymlink"
+COLON
+LPAREN
+IDENT "target"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+INDENT
+LPAREN
+IDENT "path"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+LT
+UPPER "FileWrite"
+IDENT "path"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Unit"
+NEWLINE
+DEDENT
+NEWLINE
+EXTERN
+IDENT "setModifiedTime"
+COLON
+LPAREN
+IDENT "path"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+INDENT
+UPPER "Float"
+ARROW
+LT
+UPPER "FileWrite"
+IDENT "path"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Unit"
+NEWLINE
+DEDENT
+NEWLINE
+EXTERN
 IDENT "args"
 COLON
 UPPER "Unit"
@@ -899,7 +1019,7 @@ IDENT "exit"
 COLON
 UPPER "Int"
 ARROW
-UPPER "Unit"
+IDENT "a"
 NEWLINE
 EXTERN
 IDENT "panic"

@@ -288,8 +288,73 @@ statFile : (path : String) -> <FileRead path> Result String (Int, Bool, Bool, Fl
 ```
 
 A path's size in bytes, whether it is a directory, whether it is a
-regular file, and its modification time in seconds. `fs.stat` returns the
-same as a record.
+regular file, and its modification time in seconds since the Unix epoch,
+with the fraction the host keeps. `fs.stat` returns the same as a record.
+
+### `isSymlink`
+
+```
+isSymlink : (path : String) -> <FileRead path> Result String Bool
+```
+
+Whether the entry at a path is itself a symbolic link, judged without
+following it: `Ok True` for a link, a dangling one included, `Ok False` for
+a file, a directory or anything else, and `Err` with the host's message
+when the entry cannot be examined (a missing path is `ENOENT`).
+
+### `setFileMode`
+
+```
+setFileMode : (path : String) -> Int -> <FileWrite path> Result String Unit
+```
+
+Sets a path's permission bits to the integer, which names them
+(`0o755` is `rwxr-xr-x`) and must lie in `0` to `4095`, else it is an `Err`.
+It acts on the entry itself and never follows a symbolic link: a path
+that is a link is an `Err` on Linux and has its own mode changed on macOS.
+
+### `makeTempDir`
+
+```
+makeTempDir : (prefix : String) -> <FileWrite> Result String String
+```
+
+Makes a new, empty directory that only its owner can use, and returns
+its absolute path. The directory is made under the one the `TMPDIR`
+variable names (`/tmp` when it is unset or empty) and its name starts with
+`prefix`, which must not contain `/`. The caller removes it.
+
+### `readLink`
+
+```
+readLink : (path : String) -> <FileRead path> Result String String
+```
+
+The text a symbolic link holds, as it was stored: a relative target stays
+relative and is not resolved, and a target of any length comes back whole.
+It is `Err` with the host's message when the path is not a link (`EINVAL`) or
+cannot be examined (a missing path is `ENOENT`).
+
+### `createSymlink`
+
+```
+createSymlink : (target : String) -> (path : String) -> <FileWrite path> Result String Unit
+```
+
+Makes `path` a symbolic link that holds `target`, which is stored as
+written and need not exist. It never replaces: a `path` that exists, of any
+kind, is an `Err` (`EEXIST`).
+
+### `setModifiedTime`
+
+```
+setModifiedTime : (path : String) -> Float -> <FileWrite path> Result String Unit
+```
+
+Sets a file's modification time, and its access time to the same instant,
+to a number of seconds since the Unix epoch, with the fraction the host
+keeps (nanoseconds on Linux and macOS). It follows a symbolic link, as
+`statFile` does. A time that is negative or not finite is an `Err`.
 
 ## Processes and environment
 
@@ -379,10 +444,11 @@ way the other runs still happen.
 ### `exit`
 
 ```
-exit : Int -> Unit
+exit : Int -> a
 ```
 
-Ends the program with an exit code.
+Ends the program with an exit code. The call does not return, so it
+stands where a value of any type is due, as `panic` does.
 
 ### `panic`
 
@@ -1634,7 +1700,7 @@ start at and the number of bytes to write.
 processStreamFdRaw : Process p -> Int -> <Exec p> Result (Int, Int, String) Int
 ```
 
-The primitive behind `process.streamFd`.
+The primitive behind `process.streamFd` and `process.exitFd`.
 
 ## Standard streams as a channel
 

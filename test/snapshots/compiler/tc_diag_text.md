@@ -1,5 +1,5 @@
 # META
-source_lines=1683
+source_lines=1706
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -800,6 +800,16 @@ export
 unknownFieldMsg : String -> String -> String
 unknownFieldMsg fname rname = "no field `\{fname}` in `\{rname}`"
 
+-- A field read that no record type in scope can answer, whatever the
+-- receiver; [receiver] is the receiver's type when it has one.
+export
+undeclaredFieldMsg : String -> Option String -> String
+undeclaredFieldMsg fname receiver =
+  let whose = match receiver
+    Some ty => " in `\{ty}`"
+    None => ""
+  "no field `\{fname}`\{whose}: no record type in scope declares a field of that name"
+
 -- Dot-access (`p.x`) on a value of a type exported abstractly.  A record head
 -- over such a type (`Point { x }`) never reaches here: it is a constructor
 -- occurrence the import does not bind, refused in resolve.
@@ -942,6 +952,8 @@ doBindArgMsg argTy =
 
 export
 doBindArgHint : String -> String
+doBindArgHint "Unit" =
+  "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`"
 doBindArgHint argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
 
 -- The same container-vs-scalar shape, when the parameter's head variable carries
@@ -1573,11 +1585,22 @@ noImplFoundMsg iface args = "no impl of \{iface} for \{ppPredArgsShared args}"
 -- pre-existing user-interface case (`No impl of Printable for Foo`).  For those the
 -- only real fix is to write the impl, so that is all we advise.
 export
-noImplAdvice : String -> String -> String
-noImplAdvice iface n
+noImplAdvice : String -> String -> Int -> String
+noImplAdvice iface n applied
   | derivableIface iface =
-    "add `deriving \{iface}` to `\{n}` or write `impl \{iface} \{n}`"
-  | otherwise = "write `impl \{iface} \{n}`"
+    "add `deriving \{iface}` to `\{n}` or write `impl \{iface} \{head}`"
+  | otherwise = "write `impl \{iface} \{head}`"
+  where
+    head = implHeadText n applied
+
+-- The head an `impl` for the type [n] is written with, for a goal that has
+-- [n] applied to [applied] arguments: an impl head takes a variable for each,
+-- and the bare name is the head only of a goal at the constructor itself
+-- (`Mappable Option`).
+implHeadText : String -> Int -> String
+implHeadText n applied
+  | applied <= 0 = n
+  | otherwise = "(\{n} \{joinWith " " (take applied missingArgNames)})"
 
 -- The interfaces desugar.mdk can actually synthesize an impl for (deriveForData /
 -- deriveForNewtype).  `Generic` is data-only; the other four cover both.
@@ -1902,6 +1925,8 @@ helpText help = Some help
 (DFunDef false "fieldFixFrom" ((PCon "None") PWild PWild) (EVar "None"))
 (DTypeSig true "unknownFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "unknownFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "`"))))
+(DTypeSig true "undeclaredFieldMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "undeclaredFieldMsg" ((PVar "fname") (PVar "receiver")) (EBlock (DoLet false false (PVar "whose") (EMatch (EVar "receiver") (arm (PCon "Some" (PVar "ty")) () (EBinOp "++" (EBinOp "++" (ELit (LString " in `")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "whose"))) (ELit (LString ": no record type in scope declares a field of that name"))))))
 (DTypeSig true "abstractFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "abstractFieldMsg" ((PVar "tname") (PVar "fname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "` is exported abstractly, so its field `"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` is not accessible; declare it `public export` to expose its fields"))))
 (DTypeSig true "missingFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -1950,6 +1975,7 @@ helpText help = Some help
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "doBindArgMsg" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "doBindArgHint") (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "doBindArgHint" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "doBindArgHint" ((PLit (LString "Unit"))) (ELit (LString "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`")))
 (DFunDef false "doBindArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "bind a plain `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` with `let` instead of `<-`"))))
 (DTypeSig true "thenableArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "thenableArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "thenableArgHint") (EVar "argTy")))) (ELit (LString ""))))
@@ -2156,8 +2182,10 @@ helpText help = Some help
 (DTypeSig true "noImplFoundMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String"))))
 (DFunDef false "noImplFoundMsg" ((PVar "iface") (PList (PVar "arg"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppMonosShared") (EListLit (EVar "arg"))))) (ELit (LString ""))))
 (DFunDef false "noImplFoundMsg" ((PVar "iface") (PVar "args")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "args")))) (ELit (LString ""))))
-(DTypeSig true "noImplAdvice" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "noImplAdvice" ((PVar "iface") (PVar "n")) (EIf (EApp (EVar "derivableIface") (EVar "iface")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `deriving ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` to `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` or write `impl "))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "noImplAdvice" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "noImplAdvice" ((PVar "iface") (PVar "n") (PVar "applied")) (ELetGroup ((lgb "head" (clause () (EApp (EApp (EVar "implHeadText") (EVar "n")) (EVar "applied"))))) (EIf (EApp (EVar "derivableIface") (EVar "iface")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `deriving ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` to `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` or write `impl "))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "implHeadText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "implHeadText" ((PVar "n") (PVar "applied")) (EIf (EBinOp "<=" (EVar "applied") (ELit (LInt 0))) (EVar "n") (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "take") (EVar "applied")) (EVar "missingArgNames"))))) (ELit (LString ")"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "derivableIface" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "derivableIface" ((PVar "iface")) (EApp (EApp (EVar "contains") (EVar "iface")) (EListLit (ELit (LString "Eq")) (ELit (LString "Ord")) (ELit (LString "Debug")) (ELit (LString "Display")) (ELit (LString "Generic")))))
 (DTypeSig false "quotedNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -2414,6 +2442,8 @@ helpText help = Some help
 (DFunDef false "fieldFixFrom" ((PCon "None") PWild PWild) (EVar "None"))
 (DTypeSig true "unknownFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "unknownFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "`"))))
+(DTypeSig true "undeclaredFieldMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "undeclaredFieldMsg" ((PVar "fname") (PVar "receiver")) (EBlock (DoLet false false (PVar "whose") (EMatch (EVar "receiver") (arm (PCon "Some" (PVar "ty")) () (EBinOp "++" (EBinOp "++" (ELit (LString " in `")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "whose"))) (ELit (LString ": no record type in scope declares a field of that name"))))))
 (DTypeSig true "abstractFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "abstractFieldMsg" ((PVar "tname") (PVar "fname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "` is exported abstractly, so its field `"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` is not accessible; declare it `public export` to expose its fields"))))
 (DTypeSig true "missingFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -2462,6 +2492,7 @@ helpText help = Some help
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "doBindArgMsg" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "doBindArgHint") (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "doBindArgHint" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "doBindArgHint" ((PLit (LString "Unit"))) (ELit (LString "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`")))
 (DFunDef false "doBindArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "bind a plain `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` with `let` instead of `<-`"))))
 (DTypeSig true "thenableArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "thenableArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "thenableArgHint") (EVar "argTy")))) (ELit (LString ""))))
@@ -2668,8 +2699,10 @@ helpText help = Some help
 (DTypeSig true "noImplFoundMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String"))))
 (DFunDef false "noImplFoundMsg" ((PVar "iface") (PList (PVar "arg"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppMonosShared") (EListLit (EVar "arg"))))) (ELit (LString ""))))
 (DFunDef false "noImplFoundMsg" ((PVar "iface") (PVar "args")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "args")))) (ELit (LString ""))))
-(DTypeSig true "noImplAdvice" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "noImplAdvice" ((PVar "iface") (PVar "n")) (EIf (EApp (EVar "derivableIface") (EVar "iface")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `deriving ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` to `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` or write `impl "))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "noImplAdvice" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "noImplAdvice" ((PVar "iface") (PVar "n") (PVar "applied")) (ELetGroup ((lgb "head" (clause () (EApp (EApp (EVar "implHeadText") (EVar "n")) (EVar "applied"))))) (EIf (EApp (EVar "derivableIface") (EVar "iface")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `deriving ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` to `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` or write `impl "))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "implHeadText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "implHeadText" ((PVar "n") (PVar "applied")) (EIf (EBinOp "<=" (EVar "applied") (ELit (LInt 0))) (EVar "n") (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "take") (EVar "applied")) (EVar "missingArgNames"))))) (ELit (LString ")"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "derivableIface" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "derivableIface" ((PVar "iface")) (EApp (EApp (EVar "contains") (EVar "iface")) (EListLit (ELit (LString "Eq")) (ELit (LString "Ord")) (ELit (LString "Debug")) (ELit (LString "Display")) (ELit (LString "Generic")))))
 (DTypeSig false "quotedNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))

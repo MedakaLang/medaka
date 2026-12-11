@@ -60,7 +60,7 @@ $ medaka build missing.mdk -o missing
 built missing.mdk -> missing
 $ ./missing
 the program could not be run (error 2)
-refused: invalid spawn options
+refused: the program is not an absolute path; `fs.findProgram` looks a name up in PATH
 ```
 
 Every field of the record is required, and the reason is the rule the module is
@@ -284,6 +284,102 @@ first chapter starts both and waits for both.
 
 The deadline is the backstop. An exchange that does stall ends with a timed-out
 result instead of a program that never returns.
+
+## Many children, a few at a time
+
+A script that runs two thousand commands must not start two thousand children
+together. `concurrentAtMost` from the `async` module is `concurrent` with a limit:
+it runs a list of tasks with at most that many started and unfinished at once,
+starts them in the order of the list, and returns their results in that order.
+This program runs five shell commands, two at a time, and reports how each one
+ended:
+
+```medaka
+import async.{Async, concurrentAtMost, liftIO}
+import list.{zip}
+import process.{
+  ExitStatus(..), GroupChoice(..), PipeChoice(..), SpawnOptions(..), dispose
+}
+import process_async.{
+  StartResult(..), WaitResult(..), after, newCancelToken, startUntil, waitUntil
+}
+import time.{seconds}
+
+shell : String -> SpawnOptions
+shell script = SpawnOptions {
+  argv = ["-c", script],
+  cwd = "/",
+  env = [],
+  stdin = Null,
+  stdout = Null,
+  stderr = Null,
+  group = SameGroup,
+}
+
+describe : Result e WaitResult -> String
+describe (Ok (ChildExited (Exited code))) = "exit \{code}"
+describe (Ok (ChildExited (Signalled sig _))) = "signal \{sig}"
+describe _ = "not finished"
+
+statusOf : String -> Async <Clock, Exec "/bin/sh" | e> String
+statusOf script = defer
+  deadline <- after (seconds 10)
+  let token = newCancelToken ()
+  started <- startUntil "/bin/sh" (shell script) deadline token
+  match started
+    Ok (Started child) => defer
+      ended <- waitUntil child deadline token
+      liftIO (_ => bestEffort "nothing to do if it fails" (dispose child))
+      deferPure (describe ended)
+    _ => deferPure "did not start"
+
+main : Async <Clock, Exec "/bin/sh", Stdout> Unit
+main = defer
+  let scripts = ["exit 0", "sleep 1; exit 3", "exit 7", "kill -9 $$", "exit 1"]
+  statuses <- concurrentAtMost 2 (map statusOf scripts)
+  liftIO (_ => each ((s, r) => println "\{s}: \{r}") (zip scripts statuses))
+```
+
+The policy that lets it run grants the three effects in the row of `main`:
+
+```toml
+[agent.capabilities]
+Clock = true
+Stdout = true
+Exec = ["/bin/sh"]
+```
+
+```
+$ medaka run --policy policy.toml pool.mdk
+exit 0: exit 0
+sleep 1; exit 3: exit 3
+exit 7: exit 7
+kill -9 $$: signal 9
+exit 1: exit 1
+```
+
+`statusOf` is one task for one command: it starts the child, waits for it and
+disposes of it. `concurrentAtMost 2` takes the five tasks and keeps two of them
+going. The third command starts as soon as the first or the second has finished,
+and so on down the list. The results are in the order of the commands, not the
+order in which they finished, so the slow second command is still second. A limit
+below 1 is taken as 1, and a limit as large as the list is `concurrent`.
+
+Two things in the program are there for reasons the compiler will not volunteer.
+
+- **Give a helper that returns an `Async` a signature with an open row.** Without
+  one, the row of a helper is inferred from the steps it performs and closed
+  there. `<Clock, Stdout>` inferred for a helper cannot then be used in a program
+  that also performs `Stderr`: the check reports `effect index mismatch`. Written
+  as `Async <Clock, Exec "/bin/sh" | e> String`, `statusOf` fits under any program
+  that performs at least those effects.
+- **Import only the types you use from `process` and `process_async`.** Both
+  modules define a constructor called `Read`. A module that imports both
+  constructors, with `ProcessOperation(..)` and `ReadResult(..)`, is told at each
+  use of `Read` that it is `` brought into scope by both `process` and `process_async` ``,
+  and writing the module name in front, `P.Read`, does not settle it. Import the
+  types the program matches on by name, as the program above does, and leave a
+  module's constructors out of the import when only the other module's are used.
 
 ## The row names the program
 

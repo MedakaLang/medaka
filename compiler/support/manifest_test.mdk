@@ -1,9 +1,11 @@
 -- Sibling test module for `compiler/support/manifest.mdk` ([P-TEST-SIBLING]).
 --
--- The reader against `toml.parse` itself: over texts drawn from the forms a
--- manifest line takes and every header spelling, a text reads with no refused
--- line exactly when `toml.parse` reads it, the keys are `toml.parse`'s, and the
--- first refused line is where `toml.parse` fails.
+-- The reader against `toml` itself: over texts drawn from the forms a manifest
+-- line takes and every header spelling, a text reads with no refused line
+-- exactly when `toml` reads it, the keys are `toml`'s, and the first refused
+-- line is where `toml` fails.  The reading compared with is
+-- `parseKeepingRepeats`: the reader is line-local, so a name a text writes
+-- twice is two lines to it, and the module that reads the section reports it.
 
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFalse, expectLessThan,
@@ -15,7 +17,7 @@ import support.manifest.{
   ManifestLine(..), Opener(..), firstKey, keyValueLine, lineKey, manifestThere,
   readManifestText, targetProfile, tryReadManifestAt
 }
-import toml.{Toml(..), TomlValue(..), parse}
+import toml.{Toml(..), TomlValue(..), parseKeepingRepeats}
 import list.{get, indexed, last, lookup, take}
 import string.{join, lines, stripPrefix}
 
@@ -56,7 +58,7 @@ pool = [
   "allow-internal = True",
   "[ lint ]",
   "internal = true",
-  "﻿[target]",
+  "\u{feff}[target]",
   "[target]",
   "profile = \"x\"",
   "[workspace]",
@@ -118,12 +120,12 @@ pickFrom xs n =
 textOf : List Int -> String
 textOf raw = join "\n" (map (pickFrom pool) raw)
 
--- What `toml.parse` reads of [text], with the one byte order mark the reader
+-- What `toml` reads of [text], with the one byte order mark the reader
 -- drops dropped.  The strip is written out here, not `withoutBom`'s, so that
 -- the property below checks the reader against an oracle that shares no code
 -- with it.
 tomlOf : String -> Result String Toml
-tomlOf text = parse (optionOr text (stripPrefix "﻿" text))
+tomlOf text = parseKeepingRepeats (optionOr text (stripPrefix "\u{feff}" text))
 
 refusedAt : List ManifestLine -> List Int
 refusedAt read =
@@ -148,7 +150,7 @@ qualifiedKeys read =
 readsUpTo : String -> Int -> Bool
 readsUpTo text n = lines text |> take n |> join "\n" |> tomlOf |> isOk
 
-prop "the reader refuses no line exactly when toml.parse reads the text" (raw : List Int) =
+prop "the reader refuses no line exactly when toml reads the text" (raw : List Int) =
   let text = textOf raw
   isOk (tomlOf text) == isEmpty (refusedAt (readManifestText text))
 
@@ -156,15 +158,15 @@ prop "the reader refuses no line exactly when toml.parse reads the text" (raw : 
 -- line-local, so it reads every text drawn from them, and the property below
 -- holds over texts it reads, not vacuously over texts it refuses.
 readable : List String
-readable = filter (l => isOk (parse l)) pool
+readable = filter (l => isOk (parseKeepingRepeats l)) pool
 
-prop "the reader's keys are toml.parse's" (raw : List Int) =
+prop "the reader's keys are toml's" (raw : List Int) =
   let text = join "\n" (map (pickFrom readable) raw)
   match tomlOf text
     Ok (Toml kvs) => qualifiedKeys (readManifestText text) == kvs
     Err _ => False
 
-prop "the first refused line is the first line toml.parse cannot read up to" (raw : List Int) =
+prop "the first refused line is the first line toml cannot read up to" (raw : List Int) =
   let text = textOf raw
   match refusedAt (readManifestText text)
     [] => True
@@ -399,11 +401,11 @@ test "one byte order mark before the text is dropped" = expectEach [
     "first",
     expectEqual
       [HeaderLine 1 "target" False "[target]"]
-      (readManifestText "﻿[target]"),
+      (readManifestText "\u{feff}[target]"),
   ),
   (
     "second",
-    expectEqual [1] (refusedAt (readManifestText "﻿﻿[target]")),
+    expectEqual [1] (refusedAt (readManifestText "\u{feff}\u{feff}[target]")),
   ),
 ]
 
@@ -416,7 +418,7 @@ test "the target profile is read from the lines of [target]" = expectEach [
     "a byte order mark before the header",
     expectEqual
       (Ok (Some "wasmgc/node"))
-      (profileOf "﻿[target]\nprofile = \"wasmgc/node\""),
+      (profileOf "\u{feff}[target]\nprofile = \"wasmgc/node\""),
   ),
   (
     "a spaced and commented header and a comment",

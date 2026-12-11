@@ -157,8 +157,8 @@ engineLabel EvalAndNative = "eval+native"
    count at all.
 
    `async` is `Eval` for a reason that is a bug rather than a policy: its
-   native doctest build fails whole-file, so the native arm runs 0 of its
-   11 assertions rather than some of them. Two examples drive an `Async`
+   native doctest build fails whole-file, so the native arm runs none of its
+   assertions rather than some of them. Two examples drive an `Async`
    program with `sleep`, which performs `<Clock>`, and the doctest runner's
    generated top-level binding admits only `<>` (#3300). No annotation
    inside the example fixes an effect-row rejection, so this is not #3291's
@@ -179,8 +179,9 @@ suites = [
   -- assertions count there.
   ("array", (66, EvalAndNative)),
   ("array_test", (10, EvalAndNative)),
-  ("async", (10, Eval)),
-  ("async_test", (2, NativeCapability)),
+  ("async", (16, Eval)),
+  ("async_stack_test", (4, NativeSpeed)),
+  ("async_test", (41, NativeCapability)),
   ("process_async_test", (12, NativeCapability)),
   ("process", (1, NativeCapability)),
   ("process_test", (3, NativeCapability)),
@@ -211,15 +212,21 @@ suites = [
   ("crypto/sha1_test", (3, EvalAndNative)),
   ("crypto/sha256_fast_test", (7, EvalAndNative)),
   ("csv", (7, EvalAndNative)),
+  ("csv_stack_test", (2, NativeSpeed)),
   ("csv_test", (18, EvalAndNative)),
   ("deque", (18, EvalAndNative)),
   ("deque_test", (28, EvalAndNative)),
   ("diff", (7, EvalAndNative)),
+  ("diff_stack_test", (4, NativeSpeed)),
   ("diff_test", (18, EvalAndNative)),
   ("file_mode", (3, EvalAndNative)),
   ("file_test", (16, NativeCapability)),
-  ("fs", (8, NativeCapability)),
-  ("fs_test", (103, NativeCapability)),
+  ("fs", (30, NativeCapability)),
+  ("fs_content_test", (15, NativeCapability)),
+  ("fs_links_test", (14, NativeCapability)),
+  ("fs_test", (115, NativeCapability)),
+  ("fs_times_test", (28, NativeCapability)),
+  ("fs_tree_test", (16, NativeCapability)),
   ("grapheme", (5, EvalAndNative)),
   ("grapheme_test", (8, EvalAndNative)),
   ("hash_map", (32, EvalAndNative)),
@@ -242,6 +249,7 @@ suites = [
   ("json_decode", (1, EvalAndNative)),
   ("json_decode_test", (12, EvalAndNative)),
   ("list", (191, EvalAndNative)),
+  ("list_stack_test", (2, NativeSpeed)),
   ("list_test", (12, EvalAndNative)),
   ("map_test", (33, EvalAndNative)),
   ("math", (61, EvalAndNative)),
@@ -273,10 +281,10 @@ suites = [
   -- named in the header reaches this module either.
   ("temp", (7, NativeCapability)),
   ("temp_test", (7, NativeCapability)),
-  ("test", (72, NativeCapability)),
+  ("test", (77, NativeCapability)),
   ("test_process", (31, NativeCapability)),
-  ("time", (44, EvalAndNative)),
-  ("time_test", (18, EvalAndNative)),
+  ("time", (49, EvalAndNative)),
+  ("time_test", (48, EvalAndNative)),
   ("toml", (56, EvalAndNative)),
   ("toml_stack_test", (1, NativeSpeed)),
   ("toml_test", (9, EvalAndNative)),
@@ -543,9 +551,12 @@ test "stdlib/array.mdk executed >= 66 assertions" = floorExpectation "array"
 test "stdlib/array_test.mdk executed >= 10 assertions" =
   floorExpectation "array_test"
 
-test "stdlib/async.mdk executed >= 10 assertions" = floorExpectation "async"
+test "stdlib/async.mdk executed >= 16 assertions" = floorExpectation "async"
 
-test "stdlib/async_test.mdk executed >= 2 assertions" =
+test "stdlib/async_stack_test.mdk executed >= 4 assertions" =
+  floorExpectation "async_stack_test"
+
+test "stdlib/async_test.mdk executed >= 41 assertions" =
   floorExpectation "async_test"
 
 test "stdlib/process_async_test.mdk executed >= 12 assertions" =
@@ -597,6 +608,9 @@ test "stdlib/crypto/sha256_fast_test.mdk executed >= 7 assertions" =
 
 test "stdlib/csv.mdk executed >= 7 assertions" = floorExpectation "csv"
 
+test "stdlib/csv_stack_test.mdk executed >= 2 assertions" =
+  floorExpectation "csv_stack_test"
+
 test "stdlib/csv_test.mdk executed >= 18 assertions" =
   floorExpectation "csv_test"
 
@@ -607,6 +621,9 @@ test "stdlib/deque_test.mdk executed >= 28 assertions" =
 
 test "stdlib/diff.mdk executed >= 7 assertions" = floorExpectation "diff"
 
+test "stdlib/diff_stack_test.mdk executed >= 4 assertions" =
+  floorExpectation "diff_stack_test"
+
 test "stdlib/diff_test.mdk executed >= 18 assertions" =
   floorExpectation "diff_test"
 
@@ -616,10 +633,22 @@ test "stdlib/file_mode.mdk executed >= 3 assertions" =
 test "stdlib/file_test.mdk executed >= 16 assertions" =
   floorExpectation "file_test"
 
-test "stdlib/fs.mdk executed >= 8 assertions" = floorExpectation "fs"
+test "stdlib/fs.mdk executed >= 30 assertions" = floorExpectation "fs"
 
-test "stdlib/fs_test.mdk executed >= 103 assertions" =
+test "stdlib/fs_content_test.mdk executed >= 15 assertions" =
+  floorExpectation "fs_content_test"
+
+test "stdlib/fs_links_test.mdk executed >= 14 assertions" =
+  floorExpectation "fs_links_test"
+
+test "stdlib/fs_test.mdk executed >= 115 assertions" =
   floorExpectation "fs_test"
+
+test "stdlib/fs_times_test.mdk executed >= 28 assertions" =
+  floorExpectation "fs_times_test"
+
+test "stdlib/fs_tree_test.mdk executed >= 16 assertions" =
+  floorExpectation "fs_tree_test"
 
 test "stdlib/grapheme.mdk executed >= 5 assertions" =
   floorExpectation "grapheme"
@@ -666,6 +695,9 @@ test "stdlib/json_decode_test.mdk executed >= 12 assertions" =
   floorExpectation "json_decode_test"
 
 test "stdlib/list.mdk executed >= 191 assertions" = floorExpectation "list"
+
+test "stdlib/list_stack_test.mdk executed >= 2 assertions" =
+  floorExpectation "list_stack_test"
 
 test "stdlib/list_test.mdk executed >= 12 assertions" =
   floorExpectation "list_test"
@@ -735,7 +767,7 @@ test "stdlib/temp.mdk executed >= 7 assertions" = floorExpectation "temp"
 test "stdlib/temp_test.mdk executed >= 7 assertions" =
   floorExpectation "temp_test"
 
-test "stdlib/test.mdk executed >= 72 assertions" = floorExpectation "test"
+test "stdlib/test.mdk executed >= 77 assertions" = floorExpectation "test"
 
 test "stdlib/process.mdk executed >= 1 assertions" = floorExpectation "process"
 

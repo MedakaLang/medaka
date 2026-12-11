@@ -48,6 +48,7 @@ import tools.lint_core.{
 import tools.lint_shared.{
   ctorIsSingle,
   detApply,
+  exprLoc,
   exprRuleFix,
   noExcl,
   ruleNameBindThenDestructure,
@@ -146,7 +147,7 @@ ruleBindThenDestructure _ _ facts _ _ =
 bindThenDestructureAt : Oracle -> Ctx -> Expr -> List Finding
 bindThenDestructureAt orc ctx e = match blockStmts e
   Some stmts => match bindMatchTail orc stmts
-    Some (_, v, _, _, _) => [bindDestructureFinding ctx.ctxDeclLoc v]
+    Some (_, v, _, _, _) => [bindDestructureFinding (exprLoc ctx) v]
     None => []
   None => []
 

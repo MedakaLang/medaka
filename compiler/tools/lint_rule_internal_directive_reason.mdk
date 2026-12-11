@@ -130,6 +130,7 @@ directiveReasoned comments blocks declZips c =
         declZips
         (declZipNameAt declZips target)
         (commentLine c)
+    Some (Directive (DScopeSpan _ _) _) => False
     Some (Directive DScopeFile _) => False
     None => False
 

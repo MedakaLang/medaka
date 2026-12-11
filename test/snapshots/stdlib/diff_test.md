@@ -1,13 +1,23 @@
 # META
-source_lines=444
+source_lines=682
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/diff.mdk`: the edit script, and the unified format
 -- against what `diff -u` prints for the same files.
 
-import diff.{Edit(..), editScript, unified}
-import list.{take}
-import string.{concat}
+import diff.{
+  Edit(..),
+  editScript,
+  unified,
+  shortestWithin,
+  splitLines,
+  annotate,
+  runs,
+  hunks,
+  renderHunk,
+}
+import list.{take, drop}
+import string.{concat, split, stripPrefix}
 import test.{Expectation, expectEqual, expectEach, expectNotEqual}
 
 row : String -> Int -> String -> String -> String -> (String, Expectation)
@@ -446,11 +456,239 @@ test "unified is empty for equal texts, including ones without a final newline" 
 
 test "texts that differ only in the final newline are not equal" =
   expectNotEqual "" (unified 3 ("A", "a") ("B", "a\n"))
+
+-- # A search that is cut in two
+
+-- Up to twelve elements from a small alphabet, so that common subsequences
+-- exist and a search of one or two edits is far too short for them.
+medium : List Int -> List Int
+medium xs = map (x => if x < 0 then (0 - x) % 3 else x % 3) (take 12 xs)
+
+prop "a bound of 1: the new side of the script is the second list" (xs : List Int) (ys : List Int) =
+  newSide (shortestWithin 1 (medium xs) (medium ys)) == medium ys
+
+prop "a bound of 1: the old side of the script is the first list" (xs : List Int) (ys : List Int) =
+  oldSide (shortestWithin 1 (medium xs) (medium ys)) == medium xs
+
+prop "a bound of 1: the Keeps are a longest common subsequence" (xs : List Int) (ys : List Int) =
+  keeps (shortestWithin 1 (medium xs) (medium ys))
+    == lcsLength (medium xs) (medium ys)
+
+prop "a bound of 1: the script has no more edits than the shortest possible" (xs : List Int) (ys : List Int) =
+  length (shortestWithin 1 (medium xs) (medium ys))
+    == length (medium xs)
+      + length (medium ys)
+      - lcsLength (medium xs) (medium ys)
+
+prop "a bound of 2: the new side of the script is the second list" (xs : List Int) (ys : List Int) =
+  newSide (shortestWithin 2 (medium xs) (medium ys)) == medium ys
+
+prop "a bound of 2: the old side of the script is the first list" (xs : List Int) (ys : List Int) =
+  oldSide (shortestWithin 2 (medium xs) (medium ys)) == medium xs
+
+prop "a bound of 2: the Keeps are a longest common subsequence" (xs : List Int) (ys : List Int) =
+  keeps (shortestWithin 2 (medium xs) (medium ys))
+    == lcsLength (medium xs) (medium ys)
+
+prop "a bound of 2: the script has no more edits than the shortest possible" (xs : List Int) (ys : List Int) =
+  length (shortestWithin 2 (medium xs) (medium ys))
+    == length (medium xs)
+      + length (medium ys)
+      - lcsLength (medium xs) (medium ys)
+
+-- # Common prefix and suffix
+
+test "a shared prefix, suffix, or both" = expectEach [
+  (
+    "prefix",
+    expectEqual
+      (map Keep [1..=40] ++ [Delete 100, Insert 200])
+      (editScript ([1..=40] ++ [100]) ([1..=40] ++ [200])),
+  ),
+  (
+    "suffix",
+    expectEqual
+      ([Delete 100, Insert 200] ++ map Keep [1..=40])
+      (editScript (100 :: [1..=40]) (200 :: [1..=40])),
+  ),
+  (
+    "both",
+    expectEqual
+      (map Keep [1..=20] ++ [Delete 100, Insert 200] ++ map Keep [21..=40])
+      (editScript
+        ([1..=20] ++ [100] ++ [21..=40])
+        ([1..=20] ++ [200] ++ [21..=40])),
+  ),
+]
+
+test "one input is a prefix or a suffix of the other" = expectEach [
+  (
+    "prefix, second longer",
+    expectEqual
+      [Keep 1, Keep 2, Keep 3, Insert 4, Insert 5]
+      (editScript [1, 2, 3] [1, 2, 3, 4, 5]),
+  ),
+  (
+    "prefix, first longer",
+    expectEqual
+      [Keep 1, Keep 2, Delete 3, Delete 4]
+      (editScript [1, 2, 3, 4] [1, 2]),
+  ),
+  (
+    "suffix, second longer",
+    expectEqual
+      [Insert 7, Insert 8, Keep 1, Keep 2]
+      (editScript [1, 2] [7, 8, 1, 2]),
+  ),
+  (
+    "suffix, first longer",
+    expectEqual [Delete 7, Keep 1, Keep 2] (editScript [7, 1, 2] [1, 2]),
+  ),
+  (
+    "the prefix and the suffix would overlap",
+    expectEqual [Keep 1, Keep 1, Delete 1] (editScript [1, 1, 1] [1, 1]),
+  ),
+  (
+    "the first is empty and the second is not",
+    expectEqual [Insert 1] (editScript [] [1]),
+  ),
+]
+
+prop "a shared prefix and suffix are kept and the middles are compared" (p : List Int) (x : List Int) (y : List Int) (s : List Int) =
+  let pre = small p
+  let suf = small s
+  let script = editScript (pre ++ small x ++ suf) (pre ++ small y ++ suf)
+  oldSide script == pre ++ small x ++ suf
+    && newSide script == pre ++ small y ++ suf
+    && keeps script >= length pre + length suf
+    && length script
+      == length pre
+        + length suf
+        + length (small x)
+        + length (small y)
+        - lcsLength (small x) (small y)
+
+-- # Lines with no partner
+
+-- `unified` on the general path: every line takes part in the search.
+generalUnified : Int -> String -> String -> String
+generalUnified ctx a b =
+  if a == b then
+    ""
+  else
+    let script = editScript (splitLines a) (splitLines b)
+    let hs = hunks (if ctx < 0 then 0 else ctx) (runs (annotate script 0 0 []))
+    concat ("--- A\n+++ B\n" :: map renderHunk hs)
+
+-- Lines drawn from two overlapping alphabets, so some lines of each text have
+-- no partner in the other.
+textFrom : Int -> List Int -> String
+textFrom base xs =
+  concat
+    (map
+      (x => "\{base + (if x < 0 then (0 - x) % 4 else x % 4)}\n")
+      (take 9 xs))
+
+-- Where lines have no partner, the search sees a different problem, and among
+-- several shortest scripts it may pick another than the general path does, so
+-- the two results agree on how many lines they delete and insert and on both
+-- texts, not on which of two equal lines is kept. The one-hunk context makes
+-- every line appear.
+agreesWithGeneral : String -> String -> Bool
+agreesWithGeneral a b =
+  let result = unified 100 ("A", a) ("B", b)
+  let general = generalUnified 100 a b
+  length (sideOf ["-"] result) == length (sideOf ["-"] general)
+    && length (sideOf ["+"] result) == length (sideOf ["+"] general)
+    && (a == b || sideOf [" ", "-"] result == splitLines a)
+    && (a == b || sideOf [" ", "+"] result == splitLines b)
+
+prop "unified is as short as the general path and reproduces both texts, lines with no partner on both sides" (xs : List Int) (ys : List Int) =
+  agreesWithGeneral (textFrom 0 xs) (textFrom 2 ys)
+
+prop "unified is as short as the general path and reproduces both texts, partly shared lines" (xs : List Int) (ys : List Int) =
+  agreesWithGeneral (textFrom 0 xs) (textFrom 1 ys)
+
+prop "unified is as short as the general path and reproduces both texts, one alphabet" (xs : List Int) (ys : List Int) =
+  agreesWithGeneral (textFrom 0 xs) (textFrom 0 ys)
+
+-- The lines of a result that start with one of `signs`, without the sign.
+sideOf : List String -> String -> List String
+sideOf signs result = flatMap (stripSigns signs) (drop 3 (split "\n" result))
+
+stripSigns : List String -> String -> List String
+stripSigns [] _ = []
+stripSigns (sign :: rest) line = match stripPrefix sign line
+  Some content => ["\{content}\n"]
+  None => stripSigns rest line
+
+test "lines with no partner at the start, the middle and the end" = expectEach [
+  row
+    "at the start"
+    3
+    "x\na\nb\n"
+    "a\nb\n"
+    "--- A\n+++ B\n@@ -1,3 +1,2 @@\n-x\n a\n b\n",
+  row
+    "at the start of the new side"
+    3
+    "a\nb\n"
+    "y\na\nb\n"
+    "--- A\n+++ B\n@@ -1,2 +1,3 @@\n+y\n a\n b\n",
+  row
+    "in the middle"
+    3
+    "a\nx\nb\n"
+    "a\ny\nb\n"
+    "--- A\n+++ B\n@@ -1,3 +1,3 @@\n a\n-x\n+y\n b\n",
+  row
+    "at the end"
+    3
+    "a\nb\nx\n"
+    "a\nb\ny\nz\n"
+    "--- A\n+++ B\n@@ -1,3 +1,4 @@\n a\n b\n-x\n+y\n+z\n",
+  row
+    "all three places"
+    1
+    "x\na\nx2\nb\nx3\n"
+    "a\ny\nb\ny2\n"
+    "--- A\n+++ B\n@@ -1,5 +1,4 @@\n-x\n a\n-x2\n+y\n b\n-x3\n+y2\n",
+  row
+    "the new side has two equal lines, the later is kept"
+    0
+    "0\n2\n"
+    "2\n2\n"
+    "--- A\n+++ B\n@@ -1 +1 @@\n-0\n+2\n",
+  row
+    "the old side has two equal lines, the later is kept"
+    3
+    "3\n3\n"
+    "2\n3\n"
+    "--- A\n+++ B\n@@ -1,2 +1,2 @@\n-3\n+2\n 3\n",
+  row
+    "insertions of a line and its partner before the match, as diff prints them"
+    2
+    "0\n1\n"
+    "1\n0\n0\n1\n2\n"
+    "--- A\n+++ B\n@@ -1,2 +1,5 @@\n+1\n+0\n 0\n 1\n+2\n",
+  row
+    "the match at the end of the new side, as diff prints it"
+    0
+    "2\n3\n0\n"
+    "3\n2\n2\n3\n"
+    "--- A\n+++ B\n@@ -0,0 +1,2 @@\n+3\n+2\n@@ -3 +4,0 @@\n-0\n",
+  row
+    "no line has a partner"
+    3
+    "a\nb\n"
+    "c\nd\n"
+    "--- A\n+++ B\n@@ -1,2 +1,2 @@\n-a\n-b\n+c\n+d\n",
+]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("diff") ((mem "Edit" true) (mem "editScript" false) (mem "unified" false))))
-(DUse false (UseGroup ("list") ((mem "take" false))))
-(DUse false (UseGroup ("string") ((mem "concat" false))))
+(DUse false (UseGroup ("diff") ((mem "Edit" true) (mem "editScript" false) (mem "unified" false) (mem "shortestWithin" false) (mem "splitLines" false) (mem "annotate" false) (mem "runs" false) (mem "hunks" false) (mem "renderHunk" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false))))
+(DUse false (UseGroup ("string") ((mem "concat" false) (mem "split" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEqual" false) (mem "expectEach" false) (mem "expectNotEqual" false))))
 (DTypeSig false "row" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Expectation"))))))))
 (DFunDef false "row" ((PVar "label") (PVar "ctx") (PVar "a") (PVar "b") (PVar "expected")) (ETuple (EVar "label") (EApp (EApp (EVar "expectEqual") (EVar "expected")) (EApp (EApp (EApp (EVar "unified") (EVar "ctx")) (ETuple (ELit (LString "A")) (EVar "a"))) (ETuple (ELit (LString "B")) (EVar "b"))))))
@@ -497,11 +735,39 @@ test "texts that differ only in the final newline are not equal" =
 (DProp false "unified is empty exactly when the texts are equal" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EBinOp "==" (EApp (EApp (EApp (EVar "unified") (ELit (LInt 2))) (ETuple (ELit (LString "A")) (EApp (EVar "textOf") (EVar "xs")))) (ETuple (ELit (LString "B")) (EApp (EVar "textOf") (EVar "ys")))) (ELit (LString ""))) (EBinOp "==" (EApp (EVar "small") (EVar "xs")) (EApp (EVar "small") (EVar "ys")))))
 (DTest false "unified is empty for equal texts, including ones without a final newline" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "with")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EApp (EVar "unified") (ELit (LInt 3))) (ETuple (ELit (LString "A")) (ELit (LString "a\nb\n")))) (ETuple (ELit (LString "B")) (ELit (LString "a\nb\n")))))) (ETuple (ELit (LString "without")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EApp (EVar "unified") (ELit (LInt 3))) (ETuple (ELit (LString "A")) (ELit (LString "a\nb")))) (ETuple (ELit (LString "B")) (ELit (LString "a\nb")))))) (ETuple (ELit (LString "empty")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EApp (EVar "unified") (ELit (LInt 3))) (ETuple (ELit (LString "A")) (ELit (LString "")))) (ETuple (ELit (LString "B")) (ELit (LString "")))))))))
 (DTest false "texts that differ only in the final newline are not equal" (EApp (EApp (EVar "expectNotEqual") (ELit (LString ""))) (EApp (EApp (EApp (EVar "unified") (ELit (LInt 3))) (ETuple (ELit (LString "A")) (ELit (LString "a")))) (ETuple (ELit (LString "B")) (ELit (LString "a\n"))))))
+(DTypeSig false "medium" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "medium" ((PVar "xs")) (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EIf (EBinOp "<" (EVar "x") (ELit (LInt 0))) (EBinOp "%" (EBinOp "-" (ELit (LInt 0)) (EVar "x")) (ELit (LInt 3))) (EBinOp "%" (EVar "x") (ELit (LInt 3)))))) (EApp (EApp (EVar "take") (ELit (LInt 12))) (EVar "xs"))))
+(DProp false "a bound of 1: the new side of the script is the second list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "newSide") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 1))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EApp (EVar "medium") (EVar "ys"))))
+(DProp false "a bound of 1: the old side of the script is the first list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "oldSide") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 1))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EApp (EVar "medium") (EVar "xs"))))
+(DProp false "a bound of 1: the Keeps are a longest common subsequence" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "keeps") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 1))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EApp (EApp (EVar "lcsLength") (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))))
+(DProp false "a bound of 1: the script has no more edits than the shortest possible" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "length") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 1))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EBinOp "-" (EBinOp "+" (EApp (EVar "length") (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "length") (EApp (EVar "medium") (EVar "ys")))) (EApp (EApp (EVar "lcsLength") (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys"))))))
+(DProp false "a bound of 2: the new side of the script is the second list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "newSide") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 2))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EApp (EVar "medium") (EVar "ys"))))
+(DProp false "a bound of 2: the old side of the script is the first list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "oldSide") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 2))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EApp (EVar "medium") (EVar "xs"))))
+(DProp false "a bound of 2: the Keeps are a longest common subsequence" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "keeps") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 2))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EApp (EApp (EVar "lcsLength") (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))))
+(DProp false "a bound of 2: the script has no more edits than the shortest possible" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "length") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 2))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EBinOp "-" (EBinOp "+" (EApp (EVar "length") (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "length") (EApp (EVar "medium") (EVar "ys")))) (EApp (EApp (EVar "lcsLength") (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys"))))))
+(DTest false "a shared prefix, suffix, or both" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "prefix")) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "Keep")) (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true)) (EListLit (EApp (EVar "Delete") (ELit (LInt 100))) (EApp (EVar "Insert") (ELit (LInt 200)))))) (EApp (EApp (EVar "editScript") (EBinOp "++" (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true) (EListLit (ELit (LInt 100))))) (EBinOp "++" (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true) (EListLit (ELit (LInt 200))))))) (ETuple (ELit (LString "suffix")) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EListLit (EApp (EVar "Delete") (ELit (LInt 100))) (EApp (EVar "Insert") (ELit (LInt 200)))) (EApp (EApp (EVar "map") (EVar "Keep")) (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true)))) (EApp (EApp (EVar "editScript") (EBinOp "::" (ELit (LInt 100)) (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true))) (EBinOp "::" (ELit (LInt 200)) (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true))))) (ETuple (ELit (LString "both")) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "Keep")) (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true)) (EListLit (EApp (EVar "Delete") (ELit (LInt 100))) (EApp (EVar "Insert") (ELit (LInt 200))))) (EApp (EApp (EVar "map") (EVar "Keep")) (ERangeList (ELit (LInt 21)) (ELit (LInt 40)) true)))) (EApp (EApp (EVar "editScript") (EBinOp "++" (EBinOp "++" (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true) (EListLit (ELit (LInt 100)))) (ERangeList (ELit (LInt 21)) (ELit (LInt 40)) true))) (EBinOp "++" (EBinOp "++" (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true) (EListLit (ELit (LInt 200)))) (ERangeList (ELit (LInt 21)) (ELit (LInt 40)) true))))))))
+(DTest false "one input is a prefix or a suffix of the other" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "prefix, second longer")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Keep") (ELit (LInt 1))) (EApp (EVar "Keep") (ELit (LInt 2))) (EApp (EVar "Keep") (ELit (LInt 3))) (EApp (EVar "Insert") (ELit (LInt 4))) (EApp (EVar "Insert") (ELit (LInt 5))))) (EApp (EApp (EVar "editScript") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))) (ETuple (ELit (LString "prefix, first longer")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Keep") (ELit (LInt 1))) (EApp (EVar "Keep") (ELit (LInt 2))) (EApp (EVar "Delete") (ELit (LInt 3))) (EApp (EVar "Delete") (ELit (LInt 4))))) (EApp (EApp (EVar "editScript") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))) (ETuple (ELit (LString "suffix, second longer")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Insert") (ELit (LInt 7))) (EApp (EVar "Insert") (ELit (LInt 8))) (EApp (EVar "Keep") (ELit (LInt 1))) (EApp (EVar "Keep") (ELit (LInt 2))))) (EApp (EApp (EVar "editScript") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 7)) (ELit (LInt 8)) (ELit (LInt 1)) (ELit (LInt 2)))))) (ETuple (ELit (LString "suffix, first longer")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Delete") (ELit (LInt 7))) (EApp (EVar "Keep") (ELit (LInt 1))) (EApp (EVar "Keep") (ELit (LInt 2))))) (EApp (EApp (EVar "editScript") (EListLit (ELit (LInt 7)) (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))) (ETuple (ELit (LString "the prefix and the suffix would overlap")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Keep") (ELit (LInt 1))) (EApp (EVar "Keep") (ELit (LInt 1))) (EApp (EVar "Delete") (ELit (LInt 1))))) (EApp (EApp (EVar "editScript") (EListLit (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 1)))) (EListLit (ELit (LInt 1)) (ELit (LInt 1)))))) (ETuple (ELit (LString "the first is empty and the second is not")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Insert") (ELit (LInt 1))))) (EApp (EApp (EVar "editScript") (EListLit)) (EListLit (ELit (LInt 1)))))))))
+(DProp false "a shared prefix and suffix are kept and the middles are compared" ((pp "p" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyApp (TyCon "List") (TyCon "Int"))) (pp "y" (TyApp (TyCon "List") (TyCon "Int"))) (pp "s" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "pre") (EApp (EVar "small") (EVar "p"))) (DoLet false false (PVar "suf") (EApp (EVar "small") (EVar "s"))) (DoLet false false (PVar "script") (EApp (EApp (EVar "editScript") (EBinOp "++" (EBinOp "++" (EVar "pre") (EApp (EVar "small") (EVar "x"))) (EVar "suf"))) (EBinOp "++" (EBinOp "++" (EVar "pre") (EApp (EVar "small") (EVar "y"))) (EVar "suf")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "oldSide") (EVar "script")) (EBinOp "++" (EBinOp "++" (EVar "pre") (EApp (EVar "small") (EVar "x"))) (EVar "suf"))) (EBinOp "==" (EApp (EVar "newSide") (EVar "script")) (EBinOp "++" (EBinOp "++" (EVar "pre") (EApp (EVar "small") (EVar "y"))) (EVar "suf")))) (EBinOp ">=" (EApp (EVar "keeps") (EVar "script")) (EBinOp "+" (EApp (EVar "length") (EVar "pre")) (EApp (EVar "length") (EVar "suf"))))) (EBinOp "==" (EApp (EVar "length") (EVar "script")) (EBinOp "-" (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "length") (EVar "pre")) (EApp (EVar "length") (EVar "suf"))) (EApp (EVar "length") (EApp (EVar "small") (EVar "x")))) (EApp (EVar "length") (EApp (EVar "small") (EVar "y")))) (EApp (EApp (EVar "lcsLength") (EApp (EVar "small") (EVar "x"))) (EApp (EVar "small") (EVar "y")))))))))
+(DTypeSig false "generalUnified" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "generalUnified" ((PVar "ctx") (PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit (LString "")) (EBlock (DoLet false false (PVar "script") (EApp (EApp (EVar "editScript") (EApp (EVar "splitLines") (EVar "a"))) (EApp (EVar "splitLines") (EVar "b")))) (DoLet false false (PVar "hs") (EApp (EApp (EVar "hunks") (EIf (EBinOp "<" (EVar "ctx") (ELit (LInt 0))) (ELit (LInt 0)) (EVar "ctx"))) (EApp (EVar "runs") (EApp (EApp (EApp (EApp (EVar "annotate") (EVar "script")) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))))) (DoExpr (EApp (EVar "concat") (EBinOp "::" (ELit (LString "--- A\n+++ B\n")) (EApp (EApp (EVar "map") (EVar "renderHunk")) (EVar "hs"))))))))
+(DTypeSig false "textFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String"))))
+(DFunDef false "textFrom" ((PVar "base") (PVar "xs")) (EApp (EVar "concat") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EBinOp "+" (EVar "base") (EIf (EBinOp "<" (EVar "x") (ELit (LInt 0))) (EBinOp "%" (EBinOp "-" (ELit (LInt 0)) (EVar "x")) (ELit (LInt 4))) (EBinOp "%" (EVar "x") (ELit (LInt 4))))))) (ELit (LString "\n"))))) (EApp (EApp (EVar "take") (ELit (LInt 9))) (EVar "xs")))))
+(DTypeSig false "agreesWithGeneral" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "agreesWithGeneral" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "result") (EApp (EApp (EApp (EVar "unified") (ELit (LInt 100))) (ETuple (ELit (LString "A")) (EVar "a"))) (ETuple (ELit (LString "B")) (EVar "b")))) (DoLet false false (PVar "general") (EApp (EApp (EApp (EVar "generalUnified") (ELit (LInt 100))) (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "length") (EApp (EApp (EVar "sideOf") (EListLit (ELit (LString "-")))) (EVar "result"))) (EApp (EVar "length") (EApp (EApp (EVar "sideOf") (EListLit (ELit (LString "-")))) (EVar "general")))) (EBinOp "==" (EApp (EVar "length") (EApp (EApp (EVar "sideOf") (EListLit (ELit (LString "+")))) (EVar "result"))) (EApp (EVar "length") (EApp (EApp (EVar "sideOf") (EListLit (ELit (LString "+")))) (EVar "general"))))) (EBinOp "||" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "==" (EApp (EApp (EVar "sideOf") (EListLit (ELit (LString " ")) (ELit (LString "-")))) (EVar "result")) (EApp (EVar "splitLines") (EVar "a"))))) (EBinOp "||" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "==" (EApp (EApp (EVar "sideOf") (EListLit (ELit (LString " ")) (ELit (LString "+")))) (EVar "result")) (EApp (EVar "splitLines") (EVar "b"))))))))
+(DProp false "unified is as short as the general path and reproduces both texts, lines with no partner on both sides" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "agreesWithGeneral") (EApp (EApp (EVar "textFrom") (ELit (LInt 0))) (EVar "xs"))) (EApp (EApp (EVar "textFrom") (ELit (LInt 2))) (EVar "ys"))))
+(DProp false "unified is as short as the general path and reproduces both texts, partly shared lines" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "agreesWithGeneral") (EApp (EApp (EVar "textFrom") (ELit (LInt 0))) (EVar "xs"))) (EApp (EApp (EVar "textFrom") (ELit (LInt 1))) (EVar "ys"))))
+(DProp false "unified is as short as the general path and reproduces both texts, one alphabet" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "agreesWithGeneral") (EApp (EApp (EVar "textFrom") (ELit (LInt 0))) (EVar "xs"))) (EApp (EApp (EVar "textFrom") (ELit (LInt 0))) (EVar "ys"))))
+(DTypeSig false "sideOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "sideOf" ((PVar "signs") (PVar "result")) (EApp (EApp (EVar "flatMap") (EApp (EVar "stripSigns") (EVar "signs"))) (EApp (EApp (EVar "drop") (ELit (LInt 3))) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "result")))))
+(DTypeSig false "stripSigns" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "stripSigns" ((PList) PWild) (EListLit))
+(DFunDef false "stripSigns" ((PCons (PVar "sign") (PVar "rest")) (PVar "line")) (EMatch (EApp (EApp (EVar "stripPrefix") (EVar "sign")) (EVar "line")) (arm (PCon "Some" (PVar "content")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "content"))) (ELit (LString "\n"))))) (arm (PCon "None") () (EApp (EApp (EVar "stripSigns") (EVar "rest")) (EVar "line")))))
+(DTest false "lines with no partner at the start, the middle and the end" (EApp (EVar "expectEach") (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "at the start"))) (ELit (LInt 3))) (ELit (LString "x\na\nb\n"))) (ELit (LString "a\nb\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,3 +1,2 @@\n-x\n a\n b\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "at the start of the new side"))) (ELit (LInt 3))) (ELit (LString "a\nb\n"))) (ELit (LString "y\na\nb\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,2 +1,3 @@\n+y\n a\n b\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "in the middle"))) (ELit (LInt 3))) (ELit (LString "a\nx\nb\n"))) (ELit (LString "a\ny\nb\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,3 +1,3 @@\n a\n-x\n+y\n b\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "at the end"))) (ELit (LInt 3))) (ELit (LString "a\nb\nx\n"))) (ELit (LString "a\nb\ny\nz\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,3 +1,4 @@\n a\n b\n-x\n+y\n+z\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "all three places"))) (ELit (LInt 1))) (ELit (LString "x\na\nx2\nb\nx3\n"))) (ELit (LString "a\ny\nb\ny2\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,5 +1,4 @@\n-x\n a\n-x2\n+y\n b\n-x3\n+y2\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "the new side has two equal lines, the later is kept"))) (ELit (LInt 0))) (ELit (LString "0\n2\n"))) (ELit (LString "2\n2\n"))) (ELit (LString "--- A\n+++ B\n@@ -1 +1 @@\n-0\n+2\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "the old side has two equal lines, the later is kept"))) (ELit (LInt 3))) (ELit (LString "3\n3\n"))) (ELit (LString "2\n3\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,2 +1,2 @@\n-3\n+2\n 3\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "insertions of a line and its partner before the match, as diff prints them"))) (ELit (LInt 2))) (ELit (LString "0\n1\n"))) (ELit (LString "1\n0\n0\n1\n2\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,2 +1,5 @@\n+1\n+0\n 0\n 1\n+2\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "the match at the end of the new side, as diff prints it"))) (ELit (LInt 0))) (ELit (LString "2\n3\n0\n"))) (ELit (LString "3\n2\n2\n3\n"))) (ELit (LString "--- A\n+++ B\n@@ -0,0 +1,2 @@\n+3\n+2\n@@ -3 +4,0 @@\n-0\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "no line has a partner"))) (ELit (LInt 3))) (ELit (LString "a\nb\n"))) (ELit (LString "c\nd\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,2 +1,2 @@\n-a\n-b\n+c\n+d\n"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("diff") ((mem "Edit" true) (mem "editScript" false) (mem "unified" false))))
-(DUse false (UseGroup ("list") ((mem "take" false))))
-(DUse false (UseGroup ("string") ((mem "concat" false))))
+(DUse false (UseGroup ("diff") ((mem "Edit" true) (mem "editScript" false) (mem "unified" false) (mem "shortestWithin" false) (mem "splitLines" false) (mem "annotate" false) (mem "runs" false) (mem "hunks" false) (mem "renderHunk" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false))))
+(DUse false (UseGroup ("string") ((mem "concat" false) (mem "split" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEqual" false) (mem "expectEach" false) (mem "expectNotEqual" false))))
 (DTypeSig false "row" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Expectation"))))))))
 (DFunDef false "row" ((PVar "label") (PVar "ctx") (PVar "a") (PVar "b") (PVar "expected")) (ETuple (EVar "label") (EApp (EApp (EVar "expectEqual") (EVar "expected")) (EApp (EApp (EApp (EVar "unified") (EVar "ctx")) (ETuple (ELit (LString "A")) (EVar "a"))) (ETuple (ELit (LString "B")) (EVar "b"))))))
@@ -548,3 +814,31 @@ test "texts that differ only in the final newline are not equal" =
 (DProp false "unified is empty exactly when the texts are equal" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EBinOp "==" (EApp (EApp (EApp (EVar "unified") (ELit (LInt 2))) (ETuple (ELit (LString "A")) (EApp (EVar "textOf") (EVar "xs")))) (ETuple (ELit (LString "B")) (EApp (EVar "textOf") (EVar "ys")))) (ELit (LString ""))) (EBinOp "==" (EApp (EVar "small") (EVar "xs")) (EApp (EVar "small") (EVar "ys")))))
 (DTest false "unified is empty for equal texts, including ones without a final newline" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "with")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EApp (EVar "unified") (ELit (LInt 3))) (ETuple (ELit (LString "A")) (ELit (LString "a\nb\n")))) (ETuple (ELit (LString "B")) (ELit (LString "a\nb\n")))))) (ETuple (ELit (LString "without")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EApp (EVar "unified") (ELit (LInt 3))) (ETuple (ELit (LString "A")) (ELit (LString "a\nb")))) (ETuple (ELit (LString "B")) (ELit (LString "a\nb")))))) (ETuple (ELit (LString "empty")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EApp (EVar "unified") (ELit (LInt 3))) (ETuple (ELit (LString "A")) (ELit (LString "")))) (ETuple (ELit (LString "B")) (ELit (LString "")))))))))
 (DTest false "texts that differ only in the final newline are not equal" (EApp (EApp (EVar "expectNotEqual") (ELit (LString ""))) (EApp (EApp (EApp (EVar "unified") (ELit (LInt 3))) (ETuple (ELit (LString "A")) (ELit (LString "a")))) (ETuple (ELit (LString "B")) (ELit (LString "a\n"))))))
+(DTypeSig false "medium" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "medium" ((PVar "xs")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EIf (EBinOp "<" (EVar "x") (ELit (LInt 0))) (EBinOp "%" (EBinOp "-" (ELit (LInt 0)) (EVar "x")) (ELit (LInt 3))) (EBinOp "%" (EVar "x") (ELit (LInt 3)))))) (EApp (EApp (EVar "take") (ELit (LInt 12))) (EVar "xs"))))
+(DProp false "a bound of 1: the new side of the script is the second list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "newSide") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 1))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EApp (EVar "medium") (EVar "ys"))))
+(DProp false "a bound of 1: the old side of the script is the first list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "oldSide") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 1))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EApp (EVar "medium") (EVar "xs"))))
+(DProp false "a bound of 1: the Keeps are a longest common subsequence" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "keeps") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 1))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EApp (EApp (EVar "lcsLength") (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))))
+(DProp false "a bound of 1: the script has no more edits than the shortest possible" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EMethodRef "length") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 1))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EBinOp "-" (EBinOp "+" (EApp (EMethodRef "length") (EApp (EVar "medium") (EVar "xs"))) (EApp (EMethodRef "length") (EApp (EVar "medium") (EVar "ys")))) (EApp (EApp (EVar "lcsLength") (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys"))))))
+(DProp false "a bound of 2: the new side of the script is the second list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "newSide") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 2))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EApp (EVar "medium") (EVar "ys"))))
+(DProp false "a bound of 2: the old side of the script is the first list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "oldSide") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 2))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EApp (EVar "medium") (EVar "xs"))))
+(DProp false "a bound of 2: the Keeps are a longest common subsequence" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "keeps") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 2))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EApp (EApp (EVar "lcsLength") (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))))
+(DProp false "a bound of 2: the script has no more edits than the shortest possible" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EMethodRef "length") (EApp (EApp (EApp (EVar "shortestWithin") (ELit (LInt 2))) (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys")))) (EBinOp "-" (EBinOp "+" (EApp (EMethodRef "length") (EApp (EVar "medium") (EVar "xs"))) (EApp (EMethodRef "length") (EApp (EVar "medium") (EVar "ys")))) (EApp (EApp (EVar "lcsLength") (EApp (EVar "medium") (EVar "xs"))) (EApp (EVar "medium") (EVar "ys"))))))
+(DTest false "a shared prefix, suffix, or both" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "prefix")) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "Keep")) (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true)) (EListLit (EApp (EVar "Delete") (ELit (LInt 100))) (EApp (EVar "Insert") (ELit (LInt 200)))))) (EApp (EApp (EVar "editScript") (EBinOp "++" (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true) (EListLit (ELit (LInt 100))))) (EBinOp "++" (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true) (EListLit (ELit (LInt 200))))))) (ETuple (ELit (LString "suffix")) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EListLit (EApp (EVar "Delete") (ELit (LInt 100))) (EApp (EVar "Insert") (ELit (LInt 200)))) (EApp (EApp (EMethodRef "map") (EVar "Keep")) (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true)))) (EApp (EApp (EVar "editScript") (EBinOp "::" (ELit (LInt 100)) (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true))) (EBinOp "::" (ELit (LInt 200)) (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true))))) (ETuple (ELit (LString "both")) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "Keep")) (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true)) (EListLit (EApp (EVar "Delete") (ELit (LInt 100))) (EApp (EVar "Insert") (ELit (LInt 200))))) (EApp (EApp (EMethodRef "map") (EVar "Keep")) (ERangeList (ELit (LInt 21)) (ELit (LInt 40)) true)))) (EApp (EApp (EVar "editScript") (EBinOp "++" (EBinOp "++" (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true) (EListLit (ELit (LInt 100)))) (ERangeList (ELit (LInt 21)) (ELit (LInt 40)) true))) (EBinOp "++" (EBinOp "++" (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true) (EListLit (ELit (LInt 200)))) (ERangeList (ELit (LInt 21)) (ELit (LInt 40)) true))))))))
+(DTest false "one input is a prefix or a suffix of the other" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "prefix, second longer")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Keep") (ELit (LInt 1))) (EApp (EVar "Keep") (ELit (LInt 2))) (EApp (EVar "Keep") (ELit (LInt 3))) (EApp (EVar "Insert") (ELit (LInt 4))) (EApp (EVar "Insert") (ELit (LInt 5))))) (EApp (EApp (EVar "editScript") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))) (ETuple (ELit (LString "prefix, first longer")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Keep") (ELit (LInt 1))) (EApp (EVar "Keep") (ELit (LInt 2))) (EApp (EVar "Delete") (ELit (LInt 3))) (EApp (EVar "Delete") (ELit (LInt 4))))) (EApp (EApp (EVar "editScript") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))) (ETuple (ELit (LString "suffix, second longer")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Insert") (ELit (LInt 7))) (EApp (EVar "Insert") (ELit (LInt 8))) (EApp (EVar "Keep") (ELit (LInt 1))) (EApp (EVar "Keep") (ELit (LInt 2))))) (EApp (EApp (EVar "editScript") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 7)) (ELit (LInt 8)) (ELit (LInt 1)) (ELit (LInt 2)))))) (ETuple (ELit (LString "suffix, first longer")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Delete") (ELit (LInt 7))) (EApp (EVar "Keep") (ELit (LInt 1))) (EApp (EVar "Keep") (ELit (LInt 2))))) (EApp (EApp (EVar "editScript") (EListLit (ELit (LInt 7)) (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))) (ETuple (ELit (LString "the prefix and the suffix would overlap")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Keep") (ELit (LInt 1))) (EApp (EVar "Keep") (ELit (LInt 1))) (EApp (EVar "Delete") (ELit (LInt 1))))) (EApp (EApp (EVar "editScript") (EListLit (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 1)))) (EListLit (ELit (LInt 1)) (ELit (LInt 1)))))) (ETuple (ELit (LString "the first is empty and the second is not")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Insert") (ELit (LInt 1))))) (EApp (EApp (EVar "editScript") (EListLit)) (EListLit (ELit (LInt 1)))))))))
+(DProp false "a shared prefix and suffix are kept and the middles are compared" ((pp "p" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyApp (TyCon "List") (TyCon "Int"))) (pp "y" (TyApp (TyCon "List") (TyCon "Int"))) (pp "s" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "pre") (EApp (EVar "small") (EVar "p"))) (DoLet false false (PVar "suf") (EApp (EVar "small") (EVar "s"))) (DoLet false false (PVar "script") (EApp (EApp (EVar "editScript") (EBinOp "++" (EBinOp "++" (EVar "pre") (EApp (EVar "small") (EVar "x"))) (EVar "suf"))) (EBinOp "++" (EBinOp "++" (EVar "pre") (EApp (EVar "small") (EVar "y"))) (EVar "suf")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "oldSide") (EVar "script")) (EBinOp "++" (EBinOp "++" (EVar "pre") (EApp (EVar "small") (EVar "x"))) (EVar "suf"))) (EBinOp "==" (EApp (EVar "newSide") (EVar "script")) (EBinOp "++" (EBinOp "++" (EVar "pre") (EApp (EVar "small") (EVar "y"))) (EVar "suf")))) (EBinOp ">=" (EApp (EVar "keeps") (EVar "script")) (EBinOp "+" (EApp (EMethodRef "length") (EVar "pre")) (EApp (EMethodRef "length") (EVar "suf"))))) (EBinOp "==" (EApp (EMethodRef "length") (EVar "script")) (EBinOp "-" (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EMethodRef "length") (EVar "pre")) (EApp (EMethodRef "length") (EVar "suf"))) (EApp (EMethodRef "length") (EApp (EVar "small") (EVar "x")))) (EApp (EMethodRef "length") (EApp (EVar "small") (EVar "y")))) (EApp (EApp (EVar "lcsLength") (EApp (EVar "small") (EVar "x"))) (EApp (EVar "small") (EVar "y")))))))))
+(DTypeSig false "generalUnified" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "generalUnified" ((PVar "ctx") (PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit (LString "")) (EBlock (DoLet false false (PVar "script") (EApp (EApp (EVar "editScript") (EApp (EVar "splitLines") (EVar "a"))) (EApp (EVar "splitLines") (EVar "b")))) (DoLet false false (PVar "hs") (EApp (EApp (EVar "hunks") (EIf (EBinOp "<" (EVar "ctx") (ELit (LInt 0))) (ELit (LInt 0)) (EVar "ctx"))) (EApp (EVar "runs") (EApp (EApp (EApp (EApp (EVar "annotate") (EVar "script")) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))))) (DoExpr (EApp (EVar "concat") (EBinOp "::" (ELit (LString "--- A\n+++ B\n")) (EApp (EApp (EMethodRef "map") (EVar "renderHunk")) (EVar "hs"))))))))
+(DTypeSig false "textFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String"))))
+(DFunDef false "textFrom" ((PVar "base") (PVar "xs")) (EApp (EVar "concat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EBinOp "+" (EVar "base") (EIf (EBinOp "<" (EVar "x") (ELit (LInt 0))) (EBinOp "%" (EBinOp "-" (ELit (LInt 0)) (EVar "x")) (ELit (LInt 4))) (EBinOp "%" (EVar "x") (ELit (LInt 4))))))) (ELit (LString "\n"))))) (EApp (EApp (EVar "take") (ELit (LInt 9))) (EVar "xs")))))
+(DTypeSig false "agreesWithGeneral" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "agreesWithGeneral" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "result") (EApp (EApp (EApp (EVar "unified") (ELit (LInt 100))) (ETuple (ELit (LString "A")) (EVar "a"))) (ETuple (ELit (LString "B")) (EVar "b")))) (DoLet false false (PVar "general") (EApp (EApp (EApp (EVar "generalUnified") (ELit (LInt 100))) (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "length") (EApp (EApp (EVar "sideOf") (EListLit (ELit (LString "-")))) (EVar "result"))) (EApp (EMethodRef "length") (EApp (EApp (EVar "sideOf") (EListLit (ELit (LString "-")))) (EVar "general")))) (EBinOp "==" (EApp (EMethodRef "length") (EApp (EApp (EVar "sideOf") (EListLit (ELit (LString "+")))) (EVar "result"))) (EApp (EMethodRef "length") (EApp (EApp (EVar "sideOf") (EListLit (ELit (LString "+")))) (EVar "general"))))) (EBinOp "||" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "==" (EApp (EApp (EVar "sideOf") (EListLit (ELit (LString " ")) (ELit (LString "-")))) (EVar "result")) (EApp (EVar "splitLines") (EVar "a"))))) (EBinOp "||" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "==" (EApp (EApp (EVar "sideOf") (EListLit (ELit (LString " ")) (ELit (LString "+")))) (EVar "result")) (EApp (EVar "splitLines") (EVar "b"))))))))
+(DProp false "unified is as short as the general path and reproduces both texts, lines with no partner on both sides" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "agreesWithGeneral") (EApp (EApp (EVar "textFrom") (ELit (LInt 0))) (EVar "xs"))) (EApp (EApp (EVar "textFrom") (ELit (LInt 2))) (EVar "ys"))))
+(DProp false "unified is as short as the general path and reproduces both texts, partly shared lines" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "agreesWithGeneral") (EApp (EApp (EVar "textFrom") (ELit (LInt 0))) (EVar "xs"))) (EApp (EApp (EVar "textFrom") (ELit (LInt 1))) (EVar "ys"))))
+(DProp false "unified is as short as the general path and reproduces both texts, one alphabet" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "agreesWithGeneral") (EApp (EApp (EVar "textFrom") (ELit (LInt 0))) (EVar "xs"))) (EApp (EApp (EVar "textFrom") (ELit (LInt 0))) (EVar "ys"))))
+(DTypeSig false "sideOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "sideOf" ((PVar "signs") (PVar "result")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "stripSigns") (EVar "signs"))) (EApp (EApp (EVar "drop") (ELit (LInt 3))) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "result")))))
+(DTypeSig false "stripSigns" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "stripSigns" ((PList) PWild) (EListLit))
+(DFunDef false "stripSigns" ((PCons (PVar "sign") (PVar "rest")) (PVar "line")) (EMatch (EApp (EApp (EVar "stripPrefix") (EVar "sign")) (EVar "line")) (arm (PCon "Some" (PVar "content")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "content"))) (ELit (LString "\n"))))) (arm (PCon "None") () (EApp (EApp (EVar "stripSigns") (EVar "rest")) (EVar "line")))))
+(DTest false "lines with no partner at the start, the middle and the end" (EApp (EVar "expectEach") (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "at the start"))) (ELit (LInt 3))) (ELit (LString "x\na\nb\n"))) (ELit (LString "a\nb\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,3 +1,2 @@\n-x\n a\n b\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "at the start of the new side"))) (ELit (LInt 3))) (ELit (LString "a\nb\n"))) (ELit (LString "y\na\nb\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,2 +1,3 @@\n+y\n a\n b\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "in the middle"))) (ELit (LInt 3))) (ELit (LString "a\nx\nb\n"))) (ELit (LString "a\ny\nb\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,3 +1,3 @@\n a\n-x\n+y\n b\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "at the end"))) (ELit (LInt 3))) (ELit (LString "a\nb\nx\n"))) (ELit (LString "a\nb\ny\nz\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,3 +1,4 @@\n a\n b\n-x\n+y\n+z\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "all three places"))) (ELit (LInt 1))) (ELit (LString "x\na\nx2\nb\nx3\n"))) (ELit (LString "a\ny\nb\ny2\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,5 +1,4 @@\n-x\n a\n-x2\n+y\n b\n-x3\n+y2\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "the new side has two equal lines, the later is kept"))) (ELit (LInt 0))) (ELit (LString "0\n2\n"))) (ELit (LString "2\n2\n"))) (ELit (LString "--- A\n+++ B\n@@ -1 +1 @@\n-0\n+2\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "the old side has two equal lines, the later is kept"))) (ELit (LInt 3))) (ELit (LString "3\n3\n"))) (ELit (LString "2\n3\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,2 +1,2 @@\n-3\n+2\n 3\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "insertions of a line and its partner before the match, as diff prints them"))) (ELit (LInt 2))) (ELit (LString "0\n1\n"))) (ELit (LString "1\n0\n0\n1\n2\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,2 +1,5 @@\n+1\n+0\n 0\n 1\n+2\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "the match at the end of the new side, as diff prints it"))) (ELit (LInt 0))) (ELit (LString "2\n3\n0\n"))) (ELit (LString "3\n2\n2\n3\n"))) (ELit (LString "--- A\n+++ B\n@@ -0,0 +1,2 @@\n+3\n+2\n@@ -3 +4,0 @@\n-0\n"))) (EApp (EApp (EApp (EApp (EApp (EVar "row") (ELit (LString "no line has a partner"))) (ELit (LInt 3))) (ELit (LString "a\nb\n"))) (ELit (LString "c\nd\n"))) (ELit (LString "--- A\n+++ B\n@@ -1,2 +1,2 @@\n-a\n-b\n+c\n+d\n"))))))

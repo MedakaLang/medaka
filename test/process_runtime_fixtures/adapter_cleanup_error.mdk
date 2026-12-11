@@ -19,13 +19,17 @@ options = SpawnOptions {
   group = SameGroup,
 }
 
-drain : LaunchTicket p -> Int -> <Exec p, Clock> Bool
-drain _ 0 = False
-drain ticket n = match abortStart ticket
-  Ok LaunchAborted => True
+-- The ticket settles after exactly one wait error.  The error comes with the
+-- stop when the child was already published, and from a later `abortStart`
+-- when the child was stopped before its execve returned.
+drain : LaunchTicket p -> Bool -> Int -> <Exec p, Clock> Bool
+drain _ _ 0 = False
+drain ticket failed n = match abortStart ticket
+  Ok LaunchAborted => failed
   Ok LaunchPending =>
     sleepMs 5
-    drain ticket (n - 1)
+    drain ticket failed (n - 1)
+  Err (WaitFailed 13 _) => not failed && drain ticket True (n - 1)
   _ => False
 
 main =
@@ -34,7 +38,9 @@ main =
     runAsync (startUntil "/bin/true" options deadline (newCancelToken ()))
   let passed = match result
     Ok (StartTimedOut (LaunchCleanupPending ticket (Some (WaitFailed 13 _)))) =>
-      drain ticket 400
+      drain ticket True 400
+    Ok (StartTimedOut (LaunchCleanupPending ticket None)) =>
+      drain ticket False 400
     _ => False
   if passed then
     println "adapter cleanup error passed"

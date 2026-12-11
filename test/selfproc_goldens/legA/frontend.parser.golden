@@ -77,6 +77,7 @@ charBound : ParserE <> Lit
 charBoundFor : Token -> ParserE <> Lit
 charPatRest : Lit -> ParserE <> Pat
 classifyBrace : String -> List KvItem -> Expr
+clauseGuardIf : String
 coalesceClauses : List (String, List Pat, Expr, Loc) -> List LetBind
 coalesceGo : String -> Loc -> List FunClause -> List (String, List Pat, Expr, Loc) -> List LetBind
 coalesceStep : String -> Loc -> List FunClause -> String -> List Pat -> Expr -> Loc -> List (String, List Pat, Expr, Loc) -> List LetBind
@@ -110,6 +111,7 @@ derivedNameP : ParserE <> DeriveRef
 derivingClause : ParserE <> (List DeriveRef)
 derivingFor : Token -> ParserE <> (List DeriveRef)
 desugarDottedField : Expr -> (List String, Expr) -> FieldAssign
+doBlockClose : Token -> Int -> List DoStmt -> Token -> ParserE <> Expr
 doBlockResult : Token -> Int -> List DoStmt -> ParserE <> Expr
 doEndsInBindingMsg : Token -> ParseDiagnosticKind
 doStmtsCons : ParserE <> (Int, List DoStmt)
@@ -274,6 +276,7 @@ memberAliasFor : Int -> String -> Bool -> Token -> ParserE <> UseMember
 memberAliasName : ParserE <> String
 memberAliasNameFor : Token -> ParserE <> String
 memberAliasOrNot : Int -> String -> Bool -> ParserE <> UseMember
+missingOperandMsg : Token -> String
 missingWhereIfaceMsg : ParseDiagnosticKind
 missingWhereImplMsg : ParseDiagnosticKind
 mixedByteBoundMsg : String
@@ -470,6 +473,8 @@ punField : String -> RecPatField
 punLabel : Expr -> Option String
 punLabels : List Expr -> Option (List String)
 rangeAfter : Expr -> Bool -> ParserE <> Expr
+rangeHi : ParserE <> Expr
+rangeHiFor : Token -> ParserE <> Expr
 recPatFieldOf : String -> Expr -> RecPatField
 recordFieldExpr : ParserE <> (List String, Expr)
 recordFieldExprRest : List String -> Token -> ParserE <> (List String, Expr)

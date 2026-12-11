@@ -28,7 +28,10 @@ import tools.probe_transcript.{runUnderSeed}
 import tools.doctest.{Engine(..), engineName}
 import support.path.{joinPath}
 import support.util.{envOr}
-import string.{drop, fromChars, indexOf, isDigit, stripPrefix, take, toChars}
+import string.{
+  drop, fromChars, indexOf, isDigit, startsWith, stripPrefix, take, toChars,
+  toInt
+}
 import list.{span}
 
 public export data ProbeBackend =
@@ -186,6 +189,17 @@ probePosition s = match stripPrefix ":" s
           ("", s)
         else
           (" (in the generated probe, \{line}:\{col})", after)
+
+-- The line of the first `<probePath>:LINE:` in [text]: where in the generated
+-- probe a tool's message stands.  `None` when [text] names the probe at no
+-- position.
+export
+probeLineIn : String -> String -> Option Int
+probeLineIn probePath text = do
+  at <- indexOf probePath text
+  fromLine <- stripPrefix ":" (drop (at + stringLength probePath) text)
+  let (line, afterLine) = digitRun fromLine
+  if startsWith ":" afterLine then toInt line else None
 
 digitRun : String -> (String, String)
 digitRun s =

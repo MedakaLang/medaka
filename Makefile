@@ -312,6 +312,7 @@ inlang-backend-runtime-layout-test:
 inlang-backend-bytecode-isa-test:
 	./medaka test compiler/backend/bc_isa_test.mdk
 	./medaka test compiler/backend/bc_object_test.mdk
+	./medaka test compiler/backend/bc_listing_test.mdk
 	./medaka test compiler/backend/bc_asm_test.mdk
 	./medaka test compiler/backend/bc_validate_test.mdk
 	./medaka test compiler/backend/bc_extern_test.mdk
@@ -506,6 +507,7 @@ inlang-tools-repl-test:
 
 inlang-tools-native-probe-printer-test:
 	./medaka test compiler/tools/native_probe_printer_test.mdk
+	./medaka test compiler/tools/printer_test.mdk
 
 inlang-tools-native-probe-tco-test:
 	./medaka test compiler/tools/native_probe_tco_test.mdk
@@ -540,6 +542,9 @@ inlang-tools-probe-transcript-test:
 
 inlang-tools-probe-backend-test:
 	./medaka test compiler/tools/probe_backend_test.mdk
+
+inlang-tools-native-doctest-test:
+	./medaka test compiler/tools/native_doctest_test.mdk
 
 inlang-tools-native-props-acceptance-test:
 	./medaka test compiler/tools/native_props_acceptance_test.mdk

@@ -117,7 +117,7 @@ rejectUndeterminedVectors : ModuleCtx -> Map String Unit -> Map String Unit -> L
 rejectWithheldAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> List UObligation -> Unit
 reportGivenAnswerQualifiers : SiteCtx -> Option Loc -> ScopeId -> ClassPredicate -> Unit
 reportMixedGoalAmbiguity : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> Option Loc -> Unit
-reportNumOrNoImpl : ModuleCtx -> String -> List Mono -> Option Loc -> Unit
+reportNumOrNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportSelectedHeadRows : SiteCtx -> Option Loc -> ClassPredicate -> Option ImplRow -> Unit
 reportUndeterminedGoal : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportUndeterminedNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit

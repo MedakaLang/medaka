@@ -352,6 +352,7 @@ substringMatch needle haystack = isSome (stringIndexOf needle haystack)
 -- `core.mdk` beside it; any other path is refused.
 export
 runTest : List Engine ->
+  Report ->
   String ->
   String ->
   String ->
@@ -359,7 +360,7 @@ runTest : List Engine ->
   Int ->
   Option String ->
   <IO> Bool
-runTest engines runtimeP coreP target roots cases filterOpt
+runTest engines report runtimeP coreP target roots cases filterOpt
   | not (besideRuntime runtimeP coreP) =
     ePutStrLn
       "error: `core.mdk` must be the one beside `runtime.mdk`, got `\{coreP}`"
@@ -368,7 +369,8 @@ runTest engines runtimeP coreP target roots cases filterOpt
     Err failure =>
       ePutStrLn (renderTestReportError failure)
       False
-    Ok _ => runTestUnderProfile engines runtimeP target roots cases filterOpt
+    Ok _ =>
+      runTestUnderProfile engines report runtimeP target roots cases filterOpt
 
 -- What a target needs before anything is built, in the order it is checked:
 -- the package graph of the target's load, judged as `medaka check` judges it
@@ -415,13 +417,14 @@ besideRuntime runtimeP coreP =
 
 -- `runTest` once the target's project profile is the selected one.
 runTestUnderProfile : List Engine ->
+  Report ->
   String ->
   String ->
   List String ->
   Int ->
   Option String ->
   <IO> Bool
-runTestUnderProfile engines runtimeP target roots cases filterOpt =
+runTestUnderProfile engines report runtimeP target roots cases filterOpt =
   match readPreludeSources (dirOf runtimeP)
     Err e =>
       ePutStrLn e
@@ -456,6 +459,7 @@ runTestUnderProfile engines runtimeP target roots cases filterOpt =
               -- memo; only the user source is parsed and desugared fresh here.
               driveAll
                 engines
+                report
                 (desugaredPrelude prelude.pnRuntimeSrc)
                 (desugaredPrelude prelude.pnCoreSrc)
                 prelude.pnRuntimeSrc
@@ -1731,6 +1735,7 @@ planPropRequestsTimed root modules requests rootProps = perfRow
   (_ => preparePlannedPropRequests root modules requests rootProps)
 
 driveAll : List Engine ->
+  Report ->
   List Decl ->
   List Decl ->
   String ->
@@ -1746,10 +1751,11 @@ driveAll : List Engine ->
   String ->
   PinIndex ->
   <IO> Bool
-driveAll engines runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots cases filterOpt userDecls exempt file index
+driveAll engines report runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots cases filterOpt userDecls exempt file index
   | hasUseDecls userDecls =
     driveMulti
       engines
+      report
       rsrc
       csrc
       stdlibDir
@@ -1782,6 +1788,7 @@ driveAll engines runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots ca
       None =>
         driveSingle
           engines
+          report
           runtimeDecls
           coreDecls
           stdlibDir
@@ -1796,6 +1803,7 @@ driveAll engines runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots ca
           index
 
 driveMulti : List Engine ->
+  Report ->
   String ->
   String ->
   String ->
@@ -1809,7 +1817,7 @@ driveMulti : List Engine ->
   String ->
   PinIndex ->
   <IO> Bool
-driveMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt userDecls exempt file index =
+driveMulti engines report rsrc csrc stdlibDir target tsrc roots cases filterOpt userDecls exempt file index =
   currentEvalFile := target
   let allExamples = targetExamples tsrc
   let examples = filterExamplesByName filterOpt allExamples
@@ -1850,6 +1858,7 @@ driveMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt userDec
         let (doctestsOk, doctestsTally) =
           runDoctests
             engines
+            report
             (DtPair pair)
             native
             target
@@ -1873,6 +1882,7 @@ driveMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt userDec
         let (propsOk, propsTally) =
           runPropsPinned
             engines
+            report
             pair
             native
             worker
@@ -1886,6 +1896,7 @@ driveMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt userDec
         let (testsOk, testsTally) =
           runTestDeclsPinned
             engines
+            report
             native
             worker
             target
@@ -1902,6 +1913,7 @@ driveMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt userDec
 -- elaboration; the two PHASES that can share one now do, and neither
 -- elaboration happens for a module that declares nothing for it to run.
 driveSingle : List Engine ->
+  Report ->
   List Decl ->
   List Decl ->
   String ->
@@ -1915,7 +1927,7 @@ driveSingle : List Engine ->
   String ->
   PinIndex ->
   <IO> Bool
-driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases filterOpt userDecls held file index =
+driveSingle engines report runtimeDecls coreDecls stdlibDir target tsrc roots cases filterOpt userDecls held file index =
   currentEvalFile := target
   let examples = filterExamplesByName filterOpt (targetExamples tsrc)
   if filterMatchedNothing filterOpt tsrc userDecls then
@@ -1961,6 +1973,7 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
     let (doctestsOk, doctestsTally) = singleDoctestPhase (_ =>
       runDoctests
         engines
+        report
         (DtSingle runtimeDecls coreDecls target roots userDecls examplesProgram)
         native
         target
@@ -1988,6 +2001,7 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
       let (propsOk, propsTally) =
         runPropsPinned
           engines
+          report
           pair
           native
           worker
@@ -2001,6 +2015,7 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
       let (testsOk, testsTally) =
         runTestDeclsPinned
           engines
+          report
           native
           worker
           target
@@ -2326,6 +2341,7 @@ filterExamplesByName (Some sub) examples =
   filterList (ex => substringMatch sub (exampleInput ex)) examples
 
 runDoctests : List Engine ->
+  Report ->
   DoctestTrees ->
   Option NativeArmResults ->
   String ->
@@ -2334,15 +2350,20 @@ runDoctests : List Engine ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> (Bool, Tally)
-runDoctests engines trees native target tsrc userDecls examples synthResults =
-  putStrLn ("running doctests in " ++ target)
+runDoctests engines report trees native target tsrc userDecls examples synthResults =
+  match report
+    EveryRow => putStrLn ("running doctests in " ++ target)
+    OmitPlainPasses => ()
   match examples
     [] =>
-      putStrLn "  (no doctests found)"
+      match report
+        EveryRow => putStrLn "  (no doctests found)"
+        OmitPlainPasses => ()
       (True, noTally)
     _ =>
       runEngines
         engines
+        report
         trees
         native
         target
@@ -2357,6 +2378,7 @@ runDoctests engines trees native target tsrc userDecls examples synthResults =
 -- With more than one, each engine's block is labelled so the reports (and
 -- their independent pass/fail) don't run together.
 runEngines : List Engine ->
+  Report ->
   DoctestTrees ->
   Option NativeArmResults ->
   String ->
@@ -2365,13 +2387,15 @@ runEngines : List Engine ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> (Bool, Tally)
-runEngines [e] trees native target tsrc userDecls examples synthResults =
+runEngines [e] report trees native target tsrc userDecls examples synthResults =
   reportDoctests
+    report
     target
     (runChosenOn e trees native target tsrc userDecls examples synthResults)
-runEngines engines trees native target tsrc userDecls examples synthResults =
+runEngines engines report trees native target tsrc userDecls examples synthResults =
   runEnginesTagged
     engines
+    report
     trees
     native
     target
@@ -2381,6 +2405,7 @@ runEngines engines trees native target tsrc userDecls examples synthResults =
     synthResults
 
 runEnginesTagged : List Engine ->
+  Report ->
   DoctestTrees ->
   Option NativeArmResults ->
   String ->
@@ -2391,17 +2416,19 @@ runEnginesTagged : List Engine ->
   <IO> (Bool, Tally)
 -- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
 -- lint-disable-next-line rule-threaded-invariant
-runEnginesTagged [] _ _ _ _ _ _ _ = (True, noTally)
-runEnginesTagged (e :: rest) trees native target tsrc userDecls examples synthResults =
+runEnginesTagged [] _ _ _ _ _ _ _ _ = (True, noTally)
+runEnginesTagged (e :: rest) report trees native target tsrc userDecls examples synthResults =
   putStrLn ""
   putStrLn "-- \{engineName e} --"
   let (ok, tally) =
     reportDoctests
+      report
       target
       (runChosenOn e trees native target tsrc userDecls examples synthResults)
   let (restOk, restTally) =
     runEnginesTagged
       rest
+      report
       trees
       native
       target
@@ -2587,9 +2614,9 @@ singleRootId roots target =
 -- `compiler/tools/doctest.mdk` (#81 Stage 2), beside `RunResult`: a native engine must
 -- report a `RunResult` identically to this one, and three copies of the printer
 -- is how that silently stops being true.
-reportDoctests : String -> RunResult -> <IO> (Bool, Tally)
-reportDoctests target result =
-  printDoctestDetails target (runDetails result)
+reportDoctests : Report -> String -> RunResult -> <IO> (Bool, Tally)
+reportDoctests report target result =
+  printDoctestDetails target (quietDoctestRows report (runDetails result))
   let total = runPassed result + runFailed result + runErrors result
   putStr ("\n" ++ summaryLineText target plainKind (runPassed result) total)
   putStr (doctestFailSuffix result)
@@ -2738,6 +2765,7 @@ elaborateModulesMangledReport valueMain resolved =
 -- under-apply the now-dict-passed call and `force` a partial closure, so every
 -- prop would "fail".
 runPropsPinned : List Engine ->
+  Report ->
   TestPair ->
   Option NativeArmResults ->
   EvalWorkerRows ->
@@ -2749,7 +2777,7 @@ runPropsPinned : List Engine ->
   String ->
   PinIndex ->
   <IO> (Bool, Tally)
-runPropsPinned engines pair native worker target tsrc userDecls cases filterOpt file index
+runPropsPinned engines report pair native worker target tsrc userDecls cases filterOpt file index
   | not (hasProps userDecls) = (True, noTally)
   | otherwise = match pair
     TestPairErr err =>
@@ -2777,7 +2805,7 @@ runPropsPinned engines pair native worker target tsrc userDecls cases filterOpt 
               filterOpt
               file
               index))
-      let ok = printGradedPropRows rows
+      let ok = printGradedPropRows (quietPropRows report rows)
       (
         ok,
         Tally {
@@ -2842,6 +2870,7 @@ lastModule (_ :: rest) = lastModule rest
 -- `engines` selects the execution engine(s) the same way the doctest phase's
 -- does, and each engine's block is labelled when there is more than one.
 runTestDeclsPinned : List Engine ->
+  Report ->
   Option NativeArmResults ->
   EvalWorkerRows ->
   String ->
@@ -2851,7 +2880,7 @@ runTestDeclsPinned : List Engine ->
   String ->
   PinIndex ->
   <IO> (Bool, Tally)
-runTestDeclsPinned engines native worker target tsrc userDecls filterOpt file index
+runTestDeclsPinned engines report native worker target tsrc userDecls filterOpt file index
   | not (hasTests userDecls) = (True, noTally)
   | otherwise =
     let rows =
@@ -2869,7 +2898,7 @@ runTestDeclsPinned engines native worker target tsrc userDecls filterOpt file in
             filterOpt
             file
             index))
-    let ok = printGradedTestRows engines target rows
+    let ok = printGradedTestRows engines report target rows
     (
       ok,
       Tally {
@@ -2879,18 +2908,26 @@ runTestDeclsPinned engines native worker target tsrc userDecls filterOpt file in
       },
     )
 
-printGradedTestRows : List Engine -> String -> List GradedTest -> <IO> Bool
-printGradedTestRows [] _ _ = True
-printGradedTestRows [engine] target rows =
-  printGradedTestGroup target (gradedTestsForEngine (engineName engine) rows)
-printGradedTestRows engines target rows =
-  printGradedTestEngineGroups engines target rows
-
-printGradedTestEngineGroups : List Engine ->
+printGradedTestRows : List Engine ->
+  Report ->
   String ->
   List GradedTest ->
   <IO> Bool
-printGradedTestEngineGroups xs0 target rows = go xs0
+printGradedTestRows [] _ _ _ = True
+printGradedTestRows [engine] report target rows =
+  printGradedTestGroup
+    report
+    target
+    (gradedTestsForEngine (engineName engine) rows)
+printGradedTestRows engines report target rows =
+  printGradedTestEngineGroups engines report target rows
+
+printGradedTestEngineGroups : List Engine ->
+  Report ->
+  String ->
+  List GradedTest ->
+  <IO> Bool
+printGradedTestEngineGroups xs0 report target rows = go xs0
   where
     go [] = True
     go (engine :: rest) =
@@ -2898,6 +2935,7 @@ printGradedTestEngineGroups xs0 target rows = go xs0
       putStrLn "-- \{engineName engine} --"
       let passed =
         printGradedTestGroup
+          report
           target
           (gradedTestsForEngine (engineName engine) rows)
       let restPassed = go rest
@@ -2913,9 +2951,9 @@ gradedTestsForEngine engine (row :: rest) =
 -- Reuses the doctest reporting SHAPE (`ok`/`FAIL <f>:<line>: <name>`, then the
 -- `<f>: P/T passed[ (F failed, E errors)]` summary). Returns True iff every
 -- test passed.
-printGradedTestGroup : String -> List GradedTest -> <IO> Bool
-printGradedTestGroup target rows =
-  let passed = printGradedTestLines target rows
+printGradedTestGroup : Report -> String -> List GradedTest -> <IO> Bool
+printGradedTestGroup report target rows =
+  let passed = printGradedTestLines target (quietTestRows report rows)
   let passedCount = cliCountPassedGradedTests rows
   let (failedCount, errorCount) = gradedTestHumanFailureCounts rows
   let knownRed = knownRedCountTests rows
@@ -3070,9 +3108,48 @@ joinCommas (n :: rest) = "`\{n}`, " ++ joinCommas rest
 -- print after the whole phase has run, in the interpreter worker or the
 -- compiled probe, and a panic is uncatchable by design, so the worker or probe
 -- names the test that was running in that test's own errored row.
+-- `--quiet` drops this line together with the `ok` line of a plain pass and
+-- keeps both for every other row.
 printTestRunning : String -> Int -> String -> <IO> Unit
 printTestRunning target line name =
   putStrLn "  running \{target}:\{intToString line}: \{name}"
+
+-- Which rows of the human report print: every row, or (`--quiet`) every row but
+-- a plain pass.  The three report printers (doctests, properties, `test "…"`
+-- decls) take it; nothing else in the report depends on it.
+public export data Report = EveryRow | OmitPlainPasses deriving (Eq, Debug)
+
+-- What `--quiet` leaves of a doctest phase's rows: everything but a pass.
+quietDoctestRows : Report ->
+  List (Example, ExResult) ->
+  List (Example, ExResult)
+quietDoctestRows EveryRow rows = rows
+quietDoctestRows OmitPlainPasses rows =
+  filterList (row => not (isPassResult (snd row))) rows
+
+isPassResult : ExResult -> Bool
+isPassResult (Pass _ _) = True
+isPassResult _ = False
+
+-- A row that passed with no pin verdict attached.  A pin's verdict (held,
+-- drained, changed) is information about the ledger, so it is never plain.
+gradedTestPlainPass : GradedTest -> Bool
+gradedTestPlainPass row =
+  gradedTestPassed row && isNone (gradedTestPinDetail row)
+
+gradedPropPlainPass : GradedProp -> Bool
+gradedPropPlainPass row =
+  gradedPropPassed row && isNone (gradedPropPinDetail row)
+
+quietTestRows : Report -> List GradedTest -> List GradedTest
+quietTestRows EveryRow rows = rows
+quietTestRows OmitPlainPasses rows =
+  filterList (row => not (gradedTestPlainPass row)) rows
+
+quietPropRows : Report -> List GradedProp -> List GradedProp
+quietPropRows EveryRow rows = rows
+quietPropRows OmitPlainPasses rows =
+  filterList (row => not (gradedPropPlainPass row)) rows
 
 -- Prefixes every line of `msg` with the 7-space runner indent, not just the
 -- first — a multi-line message (e.g. `expectNoFindings`'s `unlines`-joined
@@ -5397,7 +5474,7 @@ export
 testHelpText : String
 testHelpText = stringConcat [
   "medaka test — Run doctests + property tests\n", "\n", "Usage:\n",
-  "  medaka test [--native | --engines eval,native,wasm,vm] [--json]\n",
+  "  medaka test [--native | --engines eval,native,wasm,vm] [--json | --quiet]\n",
   "              [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk | dir]\n",
   "\n",
   "  --native            run doctests, properties and `test \"…\"` decls through a\n",
@@ -5413,6 +5490,12 @@ testHelpText = stringConcat [
   "                      object instead of human text (single file.mdk target\n",
   "                      only; agrees with the human report's pass/fail counts\n",
   "                      on all three phases)\n",
+  "  --quiet              print only what is not a plain pass: a passing doctest,\n",
+  "                      property or `test \"…\"` prints no line, and neither does\n",
+  "                      the `running doctests in <file>` header. A failure keeps\n",
+  "                      its `running` line, its detail and its seed; summary\n",
+  "                      lines, refusals and the exit code do not change, on\n",
+  "                      every engine. Cannot be combined with --json\n",
   "  --filter <substring> restrict to doctests/`test \"…\"`/`prop \"…\"` whose\n",
   "                      name (or, for a doctest, input expression) contains\n",
   "                      <substring>\n",
@@ -5465,6 +5548,7 @@ testArgSpec =
     (spec "test" [
       switch ["--native"] "shorthand for --engines native",
       switch ["--json"] "emit the structured-diagnostics envelope",
+      switch ["--quiet"] "print failures and summaries only",
       value
         ["--engines"]
         "eval,native,wasm,vm"
@@ -5523,6 +5607,17 @@ parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
   (Some spec, False) => parseEngineList spec
   (None, True) => Ok [EngNative]
   (None, False) => Ok [EngNative]
+
+-- `--quiet` shortens the human report; `--json` has no human report to
+-- shorten, so asking for both is refused rather than one flag winning.
+export
+parseTestQuiet : Args -> Result String Report
+parseTestQuiet a = match (flag "--quiet" a, flag "--json" a)
+  (True, True) =>
+    Err
+      "--quiet and --json do not combine; --json already prints no per-test lines"
+  (True, False) => Ok OmitPlainPasses
+  (False, _) => Ok EveryRow
 
 -- Comma list of engine names (`eval`/`native`/`wasm`) — mirrors `medaka snapshot
 -- --stages a,b`'s `parseStages`: an unknown name is a hard error naming the
@@ -5640,14 +5735,19 @@ dropSeedLine out = match !testSeedRef
 -- Original single-file path, unchanged: read <MEDAKA_ROOT>/stdlib sources,
 -- build search roots, run `runTest`, exit 1 on any failure/read-error.
 export
-runTestOne : List Engine -> Int -> Option String -> String -> <IO> Unit
-runTestOne engines cases filterOpt target =
+runTestOne : List Engine ->
+  Report ->
+  Int ->
+  Option String ->
+  String ->
+  <IO> Unit
+runTestOne engines report cases filterOpt target =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let rtPath = root ++ "/stdlib/runtime.mdk"
   let corePath = root ++ "/stdlib/core.mdk"
   let stdlibDir = root ++ "/stdlib"
   let roots = targetSearchRoots stdlibDir target
-  let ok = runTest engines rtPath corePath target roots cases filterOpt
+  let ok = runTest engines report rtPath corePath target roots cases filterOpt
   if ok then () else stageExit 1
 
 cliAllDoctestRunsOk : List (Engine, RunResult) -> Bool
@@ -5958,15 +6058,16 @@ stripRootPrefix root p =
 
 -- Reconstructs the argv for a per-file CHILD `medaka test` invocation
 -- (containment, below) from the already-resolved engine list/case
--- count/filter/seed — the same four knobs `runTestCmd` read from its OWN argv,
+-- count/filter/seed/report — the knobs `runTestCmd` read from its OWN argv,
 -- round-tripped rather than re-parsed by the child.
 testChildArgs : List Engine ->
+  Report ->
   Int ->
   Option String ->
   Option Int ->
   String ->
   List String
-testChildArgs engines cases filterOpt seedOpt f =
+testChildArgs engines report cases filterOpt seedOpt f =
   [
       "test",
       f,
@@ -5975,6 +6076,9 @@ testChildArgs engines cases filterOpt seedOpt f =
       "--cases",
       intToString cases,
     ]
+    ++ (match report
+      EveryRow => []
+      OmitPlainPasses => ["--quiet"])
     ++ (match filterOpt
       Some s => ["--filter", s]
       None => [])
@@ -5994,6 +6098,7 @@ testChildArgs engines cases filterOpt seedOpt f =
 -- foreign value would decide every file's verdict.
 export
 testFilesGo : List Engine ->
+  Report ->
   String ->
   String ->
   String ->
@@ -6003,10 +6108,11 @@ testFilesGo : List Engine ->
   List String ->
   (Bool, Bool) ->
   <IO> (Bool, Bool)
-testFilesGo _ _ _ _ _ _ _ [] acc = acc
-testFilesGo engines _ _ _ cases filterOpt seedOpt files acc =
+testFilesGo _ _ _ _ _ _ _ _ [] acc = acc
+testFilesGo engines report _ _ _ cases filterOpt seedOpt files acc =
   let medaka = executablePath ()
-  let childArgvs = map (testChildArgs engines cases filterOpt seedOpt) files
+  let childArgvs =
+    map (testChildArgs engines report cases filterOpt seedOpt) files
   let jobs = testJobs ()
   let prefix =
     childJobsPrefix (min jobs (length files)) jobs

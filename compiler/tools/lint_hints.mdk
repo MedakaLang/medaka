@@ -18,7 +18,8 @@
 -- inside the definition of a function so named, where the rewrite would call
 -- the function from its own body.  A lowercase name the right side writes is
 -- introduced into the file: when the file binds it (or a wildcard import may),
--- or it is the enclosing definition, the finding is reported without a fix.
+-- or it is the enclosing definition, the finding is reported without a fix, and
+-- its message says that the name it writes is the prelude's.
 --
 -- Rows are compiled once per process, on first use; a rule module holds its
 -- compiled rows in an explicit memo, so a run with no hint rule active never
@@ -44,6 +45,7 @@ import tools.lint_core.{
   fixLater,
 }
 import tools.lint_shared.{
+  nodeLoc,
   oneLine,
   rebinds,
   replaceNodeFix,
@@ -382,11 +384,19 @@ hintFinding name severity h found idx facts ctx e =
   Finding {
     rule = name,
     message =
-      "\{h.hintRow.rowMessage}. Rewrite as '\{oneLine (exprToString rewritten)}'",
+      "\{h.hintRow.rowMessage}. Rewrite as '\{oneLine (exprToString rewritten)}'\{reboundNote idx facts ctx h}",
     severity = severity,
-    loc = ctx.ctxSpan,
+    loc = nodeLoc ctx e,
     fix = fixLater (_ => hintFix h found idx facts ctx e rewritten),
   }
+
+-- The rewrite as printed would call the file's binding of a name it writes,
+-- so the message names the binding that is meant and why no fix comes with it.
+reboundNote : StdlibIndex -> FileFacts -> Ctx -> Hint -> String
+reboundNote idx facts ctx h = match filter (rebinds idx facts ctx) h.hintIntro
+  [] => ""
+  n :: _ =>
+    ", meaning the prelude's `\{n}`; this file binds or may import another `\{n}`, so no fix is offered"
 
 hintFix : Hint ->
   Found ->

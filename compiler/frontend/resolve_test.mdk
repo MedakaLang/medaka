@@ -247,6 +247,32 @@ test "an import of a name its module declares and does not export says so" =
     "module `secret` has no export `hidden`: `hidden` is declared there without `export`; add `export` to its declaration to import it"
     (ppResError (UnexportedName "hidden" "secret" None))
 
+-- `tools` exports `step` alone.  The importer names a value core declares, a
+-- runtime primitive, a prelude type, and a name nobody has.
+preludeImportGraph : List (String, List Decl)
+preludeImportGraph = [
+  ("tools", desugar (parse "export\nstep : Int\nstep = 1\n")),
+  (
+    "entry",
+    desugar
+      (parse
+        "import tools.{step, optionOr, intToString, Option, stepp}\nmain = step\n"),
+  ),
+]
+
+test "an import of a prelude name says the name needs no import" =
+  expectEqual
+    [
+      "module `tools` has no export `Option`: `Option` is in the prelude, so every module has it without an import; delete it from this import",
+      "module `tools` has no export `intToString`: `intToString` is in the prelude, so every module has it without an import; delete it from this import",
+      "module `tools` has no export `optionOr`: `optionOr` is in the prelude, so every module has it without an import; delete it from this import",
+      "module `tools` has no export `stepp`; did you mean `step`?",
+    ]
+    (resolvedErrors
+        (resolveGraph (openWalk catalogDecls scopeCore) preludeImportGraph)
+      |> map ppResError
+      |> sort)
+
 test "a misspelled binding is named in the orphan signature's message" =
   expectEqual
     [
@@ -359,6 +385,25 @@ test "only names absent from the previous group reopen a clause run" =
           ]))
     _ =>
       fail "expected three singleton groups, a signature and a data declaration"
+
+test "an unbound `_` says where the placeholder may stand" = expectEach [
+  (
+    "left operand",
+    expectEqual
+      [
+        "unbound variable `_`: `_` stands only for the missing right operand of an operator section, as in `(2 * _)`; for a missing left operand put the operator first, as in `(* 2)`, and anywhere else write a lambda, `x => ...`",
+      ]
+      (splitGroupMessages "f g xs = g (_ == 2) xs\n"),
+  ),
+  (
+    "right operand",
+    expectEqual [] (splitGroupMessages "f g xs = g (2 == _) xs\n"),
+  ),
+  (
+    "operator first",
+    expectEqual [] (splitGroupMessages "f g xs = g (== 2) xs\n"),
+  ),
+]
 
 splitGroupMessages : String -> List String
 splitGroupMessages src =

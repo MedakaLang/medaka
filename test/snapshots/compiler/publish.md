@@ -1,5 +1,5 @@
 # META
-source_lines=781
+source_lines=783
 stages=DESUGAR,MARK
 # SOURCE
 -- The shapes the typechecker publishes, and the pure functions that freeze a
@@ -20,7 +20,7 @@ import frontend.ast.{Loc, Decl, EvTable, EvId}
 import types.repr.{
   Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..), ppSchemeCon
 }
-import types.effect_rows.{EffRow(..), Effvar(..), Atom(..)}
+import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), atomsUnion}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.disposition.{DispositionTable}
 import types.runtime_types.{BinderTypeTable}
@@ -455,7 +455,9 @@ zonkAtom z (Atom lbl auth) =
   (z1, Atom lbl auth1)
 
 -- A row's tail cell is followed through `ELink`; an `EJoin` is rebuilt with each
--- member re-minted.
+-- member re-minted.  The atoms a link carried are unioned into the row's own,
+-- because a row's atom list holds one atom per label (`rowFlat` returns a
+-- single list as it stands).
 export
 zonkRow : ZState -> EffRow -> (ZState, EffRow)
 zonkRow z (EffRow atoms tail) =
@@ -465,7 +467,7 @@ zonkRow z (EffRow atoms tail) =
     Some cell => match !cell
       ELink id row =>
         let (z2, EffRow more rest) = linkedRow z1 id row
-        (z2, EffRow (atoms1 ++ more) rest)
+        (z2, EffRow (atomsUnion atoms1 more) rest)
       _ =>
         let (z2, c) = zonkEffCell z1 cell
         (z2, EffRow atoms1 (Some c))
@@ -788,7 +790,7 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false) (mem "Decl" false) (mem "EvTable" false) (mem "EvId" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "ppSchemeCon" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "atomsUnion" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderTypeTable" false))))
@@ -871,7 +873,7 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DTypeSig false "zonkAtom" (TyFun (TyCon "ZState") (TyFun (TyCon "Atom") (TyTuple (TyCon "ZState") (TyCon "Atom")))))
 (DFunDef false "zonkAtom" ((PVar "z") (PCon "Atom" (PVar "lbl") (PVar "auth"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "auth1")) (EApp (EApp (EVar "zonkAuthority") (EVar "z")) (EVar "auth"))) (DoExpr (ETuple (EVar "z1") (EApp (EApp (EVar "Atom") (EVar "lbl")) (EVar "auth1"))))))
 (DTypeSig true "zonkRow" (TyFun (TyCon "ZState") (TyFun (TyCon "EffRow") (TyTuple (TyCon "ZState") (TyCon "EffRow")))))
-(DFunDef false "zonkRow" ((PVar "z") (PCon "EffRow" (PVar "atoms") (PVar "tail"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "atoms1")) (EApp (EApp (EApp (EVar "mapAccumL") (EVar "zonkAtom")) (EVar "z")) (EVar "atoms"))) (DoExpr (EMatch (EVar "tail") (arm (PCon "None") () (ETuple (EVar "z1") (EApp (EApp (EVar "EffRow") (EVar "atoms1")) (EVar "None")))) (arm (PCon "Some" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ELink" (PVar "id") (PVar "row")) () (EBlock (DoLet false false (PTuple (PVar "z2") (PCon "EffRow" (PVar "more") (PVar "rest"))) (EApp (EApp (EApp (EVar "linkedRow") (EVar "z1")) (EVar "id")) (EVar "row"))) (DoExpr (ETuple (EVar "z2") (EApp (EApp (EVar "EffRow") (EBinOp "++" (EVar "atoms1") (EVar "more"))) (EVar "rest")))))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "z2") (PVar "c")) (EApp (EApp (EVar "zonkEffCell") (EVar "z1")) (EVar "cell"))) (DoExpr (ETuple (EVar "z2") (EApp (EApp (EVar "EffRow") (EVar "atoms1")) (EApp (EVar "Some") (EVar "c")))))))))))))
+(DFunDef false "zonkRow" ((PVar "z") (PCon "EffRow" (PVar "atoms") (PVar "tail"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "atoms1")) (EApp (EApp (EApp (EVar "mapAccumL") (EVar "zonkAtom")) (EVar "z")) (EVar "atoms"))) (DoExpr (EMatch (EVar "tail") (arm (PCon "None") () (ETuple (EVar "z1") (EApp (EApp (EVar "EffRow") (EVar "atoms1")) (EVar "None")))) (arm (PCon "Some" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ELink" (PVar "id") (PVar "row")) () (EBlock (DoLet false false (PTuple (PVar "z2") (PCon "EffRow" (PVar "more") (PVar "rest"))) (EApp (EApp (EApp (EVar "linkedRow") (EVar "z1")) (EVar "id")) (EVar "row"))) (DoExpr (ETuple (EVar "z2") (EApp (EApp (EVar "EffRow") (EApp (EApp (EVar "atomsUnion") (EVar "atoms1")) (EVar "more"))) (EVar "rest")))))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "z2") (PVar "c")) (EApp (EApp (EVar "zonkEffCell") (EVar "z1")) (EVar "cell"))) (DoExpr (ETuple (EVar "z2") (EApp (EApp (EVar "EffRow") (EVar "atoms1")) (EApp (EVar "Some") (EVar "c")))))))))))))
 (DTypeSig false "linkedRow" (TyFun (TyCon "ZState") (TyFun (TyCon "Int") (TyFun (TyCon "EffRow") (TyTuple (TyCon "ZState") (TyCon "EffRow"))))))
 (DFunDef false "linkedRow" ((PVar "z") (PVar "id") (PVar "row")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EVar "z") "zLinks")) (arm (PCon "Some" (PVar "r")) () (ETuple (EVar "z") (EVar "r"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "r")) (EApp (EApp (EVar "zonkRow") (EVar "z")) (EVar "row"))) (DoExpr (ETuple (ERecordUpdate (EVar "z1") ((fa "zLinks" (EApp (EApp (EApp (EVar "IdMap.set") (EVar "id")) (EVar "r")) (EFieldAccess (EVar "z1") "zLinks"))))) (EVar "r")))))))
 (DTypeSig false "zonkEffCell" (TyFun (TyCon "ZState") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyTuple (TyCon "ZState") (TyApp (TyCon "Ref") (TyCon "Effvar"))))))
@@ -941,7 +943,7 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false) (mem "Decl" false) (mem "EvTable" false) (mem "EvId" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "ppSchemeCon" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "atomsUnion" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderTypeTable" false))))
@@ -1024,7 +1026,7 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DTypeSig false "zonkAtom" (TyFun (TyCon "ZState") (TyFun (TyCon "Atom") (TyTuple (TyCon "ZState") (TyCon "Atom")))))
 (DFunDef false "zonkAtom" ((PVar "z") (PCon "Atom" (PVar "lbl") (PVar "auth"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "auth1")) (EApp (EApp (EVar "zonkAuthority") (EVar "z")) (EVar "auth"))) (DoExpr (ETuple (EVar "z1") (EApp (EApp (EVar "Atom") (EVar "lbl")) (EVar "auth1"))))))
 (DTypeSig true "zonkRow" (TyFun (TyCon "ZState") (TyFun (TyCon "EffRow") (TyTuple (TyCon "ZState") (TyCon "EffRow")))))
-(DFunDef false "zonkRow" ((PVar "z") (PCon "EffRow" (PVar "atoms") (PVar "tail"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "atoms1")) (EApp (EApp (EApp (EVar "mapAccumL") (EVar "zonkAtom")) (EVar "z")) (EVar "atoms"))) (DoExpr (EMatch (EVar "tail") (arm (PCon "None") () (ETuple (EVar "z1") (EApp (EApp (EVar "EffRow") (EVar "atoms1")) (EVar "None")))) (arm (PCon "Some" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ELink" (PVar "id") (PVar "row")) () (EBlock (DoLet false false (PTuple (PVar "z2") (PCon "EffRow" (PVar "more") (PVar "rest"))) (EApp (EApp (EApp (EVar "linkedRow") (EVar "z1")) (EVar "id")) (EVar "row"))) (DoExpr (ETuple (EVar "z2") (EApp (EApp (EVar "EffRow") (EBinOp "++" (EVar "atoms1") (EVar "more"))) (EVar "rest")))))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "z2") (PVar "c")) (EApp (EApp (EVar "zonkEffCell") (EVar "z1")) (EVar "cell"))) (DoExpr (ETuple (EVar "z2") (EApp (EApp (EVar "EffRow") (EVar "atoms1")) (EApp (EVar "Some") (EVar "c")))))))))))))
+(DFunDef false "zonkRow" ((PVar "z") (PCon "EffRow" (PVar "atoms") (PVar "tail"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "atoms1")) (EApp (EApp (EApp (EVar "mapAccumL") (EVar "zonkAtom")) (EVar "z")) (EVar "atoms"))) (DoExpr (EMatch (EVar "tail") (arm (PCon "None") () (ETuple (EVar "z1") (EApp (EApp (EVar "EffRow") (EVar "atoms1")) (EVar "None")))) (arm (PCon "Some" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ELink" (PVar "id") (PVar "row")) () (EBlock (DoLet false false (PTuple (PVar "z2") (PCon "EffRow" (PVar "more") (PVar "rest"))) (EApp (EApp (EApp (EVar "linkedRow") (EVar "z1")) (EVar "id")) (EVar "row"))) (DoExpr (ETuple (EVar "z2") (EApp (EApp (EVar "EffRow") (EApp (EApp (EVar "atomsUnion") (EVar "atoms1")) (EVar "more"))) (EVar "rest")))))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "z2") (PVar "c")) (EApp (EApp (EVar "zonkEffCell") (EVar "z1")) (EVar "cell"))) (DoExpr (ETuple (EVar "z2") (EApp (EApp (EVar "EffRow") (EVar "atoms1")) (EApp (EVar "Some") (EVar "c")))))))))))))
 (DTypeSig false "linkedRow" (TyFun (TyCon "ZState") (TyFun (TyCon "Int") (TyFun (TyCon "EffRow") (TyTuple (TyCon "ZState") (TyCon "EffRow"))))))
 (DFunDef false "linkedRow" ((PVar "z") (PVar "id") (PVar "row")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EVar "z") "zLinks")) (arm (PCon "Some" (PVar "r")) () (ETuple (EVar "z") (EVar "r"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "r")) (EApp (EApp (EVar "zonkRow") (EVar "z")) (EVar "row"))) (DoExpr (ETuple (ERecordUpdate (EVar "z1") ((fa "zLinks" (EApp (EApp (EApp (EVar "IdMap.set") (EVar "id")) (EVar "r")) (EFieldAccess (EVar "z1") "zLinks"))))) (EVar "r")))))))
 (DTypeSig false "zonkEffCell" (TyFun (TyCon "ZState") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyTuple (TyCon "ZState") (TyApp (TyCon "Ref") (TyCon "Effvar"))))))

@@ -11,7 +11,8 @@ import types.tc_diag_text.{
   discardedValueFix, discardedValueMsg, kindName, locGoalKey, locKey,
   missingFieldMsg, noImplFoundMsg, ordinalWord, overAppliedMsg, prependDiagOpt,
   quotedNames, renderCallArgs, renderKindArrow, starSpelling, unboundVarMsg,
-  unknownCtorMsg, unknownFieldMsg, wideAnnotateHelp, writtenDiag
+  undeclaredFieldMsg, unknownCtorMsg, unknownFieldMsg, wideAnnotateHelp,
+  writtenDiag
 }
 import types.tc_mono.{tconBuiltin}
 import types.tc_types.{Kind(..)}
@@ -58,6 +59,12 @@ test "unbound variable, unknown constructor and field messages quote the name" =
     expectEqual "unbound variable `x`" (unboundVarMsg "x"),
     expectEqual "unknown constructor `Foo`" (unknownCtorMsg "Foo"),
     expectEqual "no field `f` in `R`" (unknownFieldMsg "f" "R"),
+    expectEqual
+      "no field `f` in `Int`: no record type in scope declares a field of that name"
+      (undeclaredFieldMsg "f" (Some "Int")),
+    expectEqual
+      "no field `f`: no record type in scope declares a field of that name"
+      (undeclaredFieldMsg "f" None),
     expectEqual "missing field `f` in `R`" (missingFieldMsg "f" "R"),
   ]
 

@@ -56,6 +56,8 @@ data ReadResult
 How a read ended: `Read` with the bytes that arrived, `EndOfStream`
 when the other side closed the stream, or the reason it stopped early.
 
+Instances: `Eq`, `Debug`
+
 ### `WriteResult`
 
 ```
@@ -68,6 +70,8 @@ data WriteResult
 How a write ended. Every case carries the number of bytes written
 before it ended, which for `Written` is all of them.
 
+Instances: `Eq`, `Debug`
+
 ### `WaitResult`
 
 ```
@@ -79,6 +83,8 @@ data WaitResult
 
 How a wait ended: `ChildExited` with the child's exit status, or the
 reason the wait stopped early.
+
+Instances: `Eq`, `Debug`
 
 ### `newCancelToken`
 
@@ -221,6 +227,10 @@ token is cancelled first, the launch is aborted, and the result says
 whether that finished. An `Err` is a launch that failed on its own, as
 `process.start` reports it.
 
+Any number of tasks may be starting a program at one time. The runtime
+queues a few launches at once, and a call that finds the queue full
+parks until there is room.
+
 ### `StopResult`
 
 ```
@@ -236,6 +246,8 @@ How `terminateUntil` ended.
 had to be killed. Both carry its exit status. `KillTimedOut` means it was
 still running when the deadline passed, so the caller still owns the
 process.
+
+Instances: `Eq`, `Debug`
 
 ### `terminateUntil`
 

@@ -1,5 +1,5 @@
 # META
-source_lines=1827
+source_lines=1854
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted property-test runner.
@@ -29,7 +29,7 @@ import eval.eval.{
   force, lookupEnv, lookupRuntimeBinding, ppValue, recordCreateValue
 }
 import types.program_facts.{ProgramFacts}
-import support.util.{listLen, lookupAssoc, isEmptyL}
+import support.util.{joinWith, listLen, lookupAssoc, isEmptyL, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 import tools.prop_plan.{
   deleteEach,
@@ -1661,35 +1661,61 @@ renderCounterexample _ _ [(name, _)] = name ++ " = <unplanned>"
 renderCounterexample env [] ((name, _) :: rest) =
   "\{name} = <unplanned>, \{renderCounterexample env [] rest}"
 
+-- A witness is written as `debug` writes the value. A piece that is a
+-- constructor applied to something, or a negative number, is `Applied`: it
+-- takes parentheses where it is a constructor argument and nowhere else.
+-- lint-disable-next-line rule-clone-type
+data Shown = Atom String | Applied String
+
+shownText : Shown -> String
+shownText (Atom text) = text
+shownText (Applied text) = text
+
+shownArg : Shown -> String
+shownArg (Atom text) = text
+shownArg (Applied text) = "(" ++ text ++ ")"
+
 renderPlanValue : PlanEnv -> GenPlan -> Value e -> String
-renderPlanValue _ GInt value = ppValue value
-renderPlanValue _ GBool (VBool True) = "True"
-renderPlanValue _ GBool (VBool False) = "False"
-renderPlanValue _ GBool value = ppValue value
-renderPlanValue _ GFloat value = ppValue value
-renderPlanValue _ GChar value = ppValue value
-renderPlanValue _ GString value = ppValue value
-renderPlanValue _ GUnit value = ppValue value
-renderPlanValue env (GList plan) (VList values) =
-  "[" ++ renderPlanValues env plan values ++ "]"
-renderPlanValue env (GArray plan) (VArray values) =
-  "[" ++ renderPlanValues env plan (arrayValues values) ++ "]"
-renderPlanValue _ (GOption _) (VCon "None" []) = "None"
-renderPlanValue env (GOption plan) (VCon "Some" [value]) =
-  "Some(" ++ renderPlanValue env plan value ++ ")"
-renderPlanValue env (GResult err _) (VCon "Err" [value]) =
-  "Err(" ++ renderPlanValue env err value ++ ")"
-renderPlanValue env (GResult _ ok) (VCon "Ok" [value]) =
-  "Ok(" ++ renderPlanValue env ok value ++ ")"
-renderPlanValue env (GTuple plans) (VTuple values) =
-  "(" ++ renderPlanValuePairs env plans values ++ ")"
-renderPlanValue env (nominal@(GNominal key _)) value =
+renderPlanValue env plan value = shownText (renderShown env plan value)
+
+renderShown : PlanEnv -> GenPlan -> Value e -> Shown
+renderShown _ GInt value = shownNumber value
+renderShown _ GBool (VBool True) = Atom "True"
+renderShown _ GBool (VBool False) = Atom "False"
+renderShown _ GBool value = Atom (ppValue value)
+renderShown _ GFloat value = shownNumber value
+renderShown _ GChar (VChar c) =
+  Atom (debugCharLit (arrayGetUnsafe 0 (stringToChars c)))
+renderShown _ GChar value = Atom (ppValue value)
+renderShown _ GString (VString s) = Atom (debugStringLit s)
+renderShown _ GString value = Atom (ppValue value)
+renderShown _ GUnit value = Atom (ppValue value)
+renderShown env (GList plan) (VList values) =
+  Atom ("[" ++ renderPlanValues env plan values ++ "]")
+renderShown env (GArray plan) (VArray values) =
+  Atom ("[|" ++ renderPlanValues env plan (arrayValues values) ++ "|]")
+renderShown _ (GOption _) (VCon "None" []) = Atom "None"
+renderShown env (GOption plan) (VCon "Some" [value]) =
+  Applied ("Some " ++ shownArg (renderShown env plan value))
+renderShown env (GResult err _) (VCon "Err" [value]) =
+  Applied ("Err " ++ shownArg (renderShown env err value))
+renderShown env (GResult _ ok) (VCon "Ok" [value]) =
+  Applied ("Ok " ++ shownArg (renderShown env ok value))
+renderShown env (GTuple plans) (VTuple values) =
+  Atom ("(" ++ renderPlanValuePairs env plans values ++ ")")
+renderShown env (nominal@(GNominal key _)) value =
   renderNominalValue env nominal key value
-renderPlanValue env (GCustom (CustomPlan key carrier _)) value =
+renderShown env (GCustom (CustomPlan key carrier _)) value =
   match displayCarrierPlans env (carrierArgs carrier)
     Some args => renderNominalValue env (GNominal key args) key value
     None => hiddenType key
-renderPlanValue _ _ _ = "<value>"
+renderShown _ _ _ = Atom "<value>"
+
+-- A number renders as `debug` does, in parentheses when it is negative.
+shownNumber : Value e -> Shown
+shownNumber value =
+  let text = ppValue value
+  if startsWith "-" text then Applied text else Atom text
 
 renderPlanValues : PlanEnv -> GenPlan -> List (Value e) -> String
 renderPlanValues env plan xs0 = go xs0
@@ -1718,7 +1744,7 @@ renderPlanValuePairs env (plan :: plans) (value :: values) =
     "\{rendered}, \{renderPlanValuePairs env plans values}"
 renderPlanValuePairs _ _ _ = "<value>"
 
-renderNominalValue : PlanEnv -> GenPlan -> TypeKey -> Value e -> String
+renderNominalValue : PlanEnv -> GenPlan -> TypeKey -> Value e -> Shown
 renderNominalValue env nominal key value = match planDef env key
   Ok (PlanDef _ owner _ visibility ctors) =>
     if nominalVisible env owner visibility then
@@ -1732,15 +1758,15 @@ nominalVisible _ _ PlanPublicCtors = True
 nominalVisible (PlanEnv root _ _ _ _) owner PlanLocal = owner == root
 nominalVisible (PlanEnv root _ _ _ _) owner PlanAbstract = owner == root
 
-hiddenType : TypeKey -> String
-hiddenType (TypeKey name _) = "<" ++ name ++ ">"
+hiddenType : TypeKey -> Shown
+hiddenType (TypeKey name _) = Atom ("<" ++ name ++ ">")
 
 renderVisibleNominal : PlanEnv ->
   GenPlan ->
   TypeKey ->
   List PlanCtor ->
   Value e ->
-  String
+  Shown
 renderVisibleNominal env nominal key ctors (VCon runtime values) =
   match runtimeCtor runtime ctors
     Some ctor => match instantiateCtor env nominal ctor
@@ -1767,30 +1793,31 @@ renderPositionalCtor : PlanEnv ->
   PlanCtor ->
   List (Option String, GenPlan) ->
   List (Value e) ->
-  String
+  Shown
+renderPositionalCtor _ (PlanCtor source _ _) [] [] = Atom source
 renderPositionalCtor env (PlanCtor source _ _) fields values =
-  "\{source}(\{renderFields env fields values})"
+  match renderArgs env fields values
+    Some args => Applied (joinWith " " (source :: args))
+    None => Atom "<value>"
 
 renderNamedCtor : PlanEnv ->
   PlanCtor ->
   List (Option String, GenPlan) ->
   List (String, Value e) ->
-  String
+  Shown
 renderNamedCtor env (PlanCtor source _ _) fields values =
-  "\{source} { \{renderNamedFields env fields values} }"
+  Applied "\{source} { \{renderNamedFields env fields values} }"
 
-renderFields : PlanEnv ->
+-- The constructor arguments, each parenthesised where `debug` parenthesises it;
+-- `None` when the fields and the values disagree in number.
+renderArgs : PlanEnv ->
   List (Option String, GenPlan) ->
   List (Value e) ->
-  String
-renderFields _ [] [] = ""
-renderFields env ((_, plan) :: plans) (value :: values) =
-  let rendered = renderPlanValue env plan value
-  if isEmptyL plans || isEmptyL values then
-    rendered
-  else
-    "\{rendered}, \{renderFields env plans values}"
-renderFields _ _ _ = "<value>"
+  Option (List String)
+renderArgs _ [] [] = Some []
+renderArgs env ((_, plan) :: plans) (value :: values) =
+  map (shownArg (renderShown env plan value) :: _) (renderArgs env plans values)
+renderArgs _ _ _ = None
 
 renderNamedFields : PlanEnv ->
   List (Option String, GenPlan) ->
@@ -1834,7 +1861,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "PropParam" true) (mem "Ty" true))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "apply" false) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false) (mem "ppValue" false) (mem "recordCreateValue" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "lookupAssoc" false) (mem "isEmptyL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "isEmptyL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "deleteEach" false) (mem "prepend" false) (mem "prependBefore" false) (mem "PlanEnv" true) (mem "PlanError" false) (mem "PlanModule" true) (mem "TypeKey" true) (mem "GenPlan" true) (mem "CustomPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanVisibility" true) (mem "planFor" false) (mem "planErrorText" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "buildPlanEnv" false) (mem "buildPlanEnvModules" false) (mem "listLengthBound" false) (mem "ctorWeights" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngSeed" false) (mem "structuralRngAdvance" false) (mem "structuralRngMix" false) (mem "structuralRngRange" false) (mem "structuralRngChoose" false) (mem "customPlansReachable" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false))))
 (DTypeSig false "substringMatch" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -2203,25 +2230,38 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "renderCounterexample" ((PVar "env") (PCons (PVar "plan") (PVar "plans")) (PCons (PTuple (PVar "name") (PVar "value")) (PVar "rest"))) (EApp (EVar "stringConcat") (EListLit (EVar "name") (ELit (LString " = ")) (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value")) (ELit (LString ", ")) (EApp (EApp (EApp (EVar "renderCounterexample") (EVar "env")) (EVar "plans")) (EVar "rest")))))
 (DFunDef false "renderCounterexample" (PWild PWild (PList (PTuple (PVar "name") PWild))) (EBinOp "++" (EVar "name") (ELit (LString " = <unplanned>"))))
 (DFunDef false "renderCounterexample" ((PVar "env") (PList) (PCons (PTuple (PVar "name") PWild) (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = <unplanned>, "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderCounterexample") (EVar "env")) (EListLit)) (EVar "rest")))) (ELit (LString ""))))
+(DData Private "Shown" () ((variant "Atom" (ConPos (TyCon "String"))) (variant "Applied" (ConPos (TyCon "String")))) ())
+(DTypeSig false "shownText" (TyFun (TyCon "Shown") (TyCon "String")))
+(DFunDef false "shownText" ((PCon "Atom" (PVar "text"))) (EVar "text"))
+(DFunDef false "shownText" ((PCon "Applied" (PVar "text"))) (EVar "text"))
+(DTypeSig false "shownArg" (TyFun (TyCon "Shown") (TyCon "String")))
+(DFunDef false "shownArg" ((PCon "Atom" (PVar "text"))) (EVar "text"))
+(DFunDef false "shownArg" ((PCon "Applied" (PVar "text"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EVar "text")) (ELit (LString ")"))))
 (DTypeSig false "renderPlanValue" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "String")))))
-(DFunDef false "renderPlanValue" (PWild (PCon "GInt") (PVar "value")) (EApp (EVar "ppValue") (EVar "value")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GBool") (PCon "VBool" (PCon "True"))) (ELit (LString "True")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GBool") (PCon "VBool" (PCon "False"))) (ELit (LString "False")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GBool") (PVar "value")) (EApp (EVar "ppValue") (EVar "value")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GFloat") (PVar "value")) (EApp (EVar "ppValue") (EVar "value")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GChar") (PVar "value")) (EApp (EVar "ppValue") (EVar "value")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GString") (PVar "value")) (EApp (EVar "ppValue") (EVar "value")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GUnit") (PVar "value")) (EApp (EVar "ppValue") (EVar "value")))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GList" (PVar "plan")) (PCon "VList" (PVar "values"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EApp (EApp (EVar "renderPlanValues") (EVar "env")) (EVar "plan")) (EVar "values"))) (ELit (LString "]"))))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GArray" (PVar "plan")) (PCon "VArray" (PVar "values"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EApp (EApp (EVar "renderPlanValues") (EVar "env")) (EVar "plan")) (EApp (EVar "arrayValues") (EVar "values")))) (ELit (LString "]"))))
-(DFunDef false "renderPlanValue" (PWild (PCon "GOption" PWild) (PCon "VCon" (PLit (LString "None")) (PList))) (ELit (LString "None")))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GOption" (PVar "plan")) (PCon "VCon" (PLit (LString "Some")) (PList (PVar "value")))) (EBinOp "++" (EBinOp "++" (ELit (LString "Some(")) (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value"))) (ELit (LString ")"))))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GResult" (PVar "err") PWild) (PCon "VCon" (PLit (LString "Err")) (PList (PVar "value")))) (EBinOp "++" (EBinOp "++" (ELit (LString "Err(")) (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "err")) (EVar "value"))) (ELit (LString ")"))))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GResult" PWild (PVar "ok")) (PCon "VCon" (PLit (LString "Ok")) (PList (PVar "value")))) (EBinOp "++" (EBinOp "++" (ELit (LString "Ok(")) (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "ok")) (EVar "value"))) (ELit (LString ")"))))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GTuple" (PVar "plans")) (PCon "VTuple" (PVar "values"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "renderPlanValuePairs") (EVar "env")) (EVar "plans")) (EVar "values"))) (ELit (LString ")"))))
-(DFunDef false "renderPlanValue" ((PVar "env") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild)) (PVar "value")) (EApp (EApp (EApp (EApp (EVar "renderNominalValue") (EVar "env")) (EVar "nominal")) (EVar "key")) (EVar "value")))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GCustom" (PCon "CustomPlan" (PVar "key") (PVar "carrier") PWild)) (PVar "value")) (EMatch (EApp (EApp (EVar "displayCarrierPlans") (EVar "env")) (EApp (EVar "carrierArgs") (EVar "carrier"))) (arm (PCon "Some" (PVar "args")) () (EApp (EApp (EApp (EApp (EVar "renderNominalValue") (EVar "env")) (EApp (EApp (EVar "GNominal") (EVar "key")) (EVar "args"))) (EVar "key")) (EVar "value"))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
-(DFunDef false "renderPlanValue" (PWild PWild PWild) (ELit (LString "<value>")))
+(DFunDef false "renderPlanValue" ((PVar "env") (PVar "plan") (PVar "value")) (EApp (EVar "shownText") (EApp (EApp (EApp (EVar "renderShown") (EVar "env")) (EVar "plan")) (EVar "value"))))
+(DTypeSig false "renderShown" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Shown")))))
+(DFunDef false "renderShown" (PWild (PCon "GInt") (PVar "value")) (EApp (EVar "shownNumber") (EVar "value")))
+(DFunDef false "renderShown" (PWild (PCon "GBool") (PCon "VBool" (PCon "True"))) (EApp (EVar "Atom") (ELit (LString "True"))))
+(DFunDef false "renderShown" (PWild (PCon "GBool") (PCon "VBool" (PCon "False"))) (EApp (EVar "Atom") (ELit (LString "False"))))
+(DFunDef false "renderShown" (PWild (PCon "GBool") (PVar "value")) (EApp (EVar "Atom") (EApp (EVar "ppValue") (EVar "value"))))
+(DFunDef false "renderShown" (PWild (PCon "GFloat") (PVar "value")) (EApp (EVar "shownNumber") (EVar "value")))
+(DFunDef false "renderShown" (PWild (PCon "GChar") (PCon "VChar" (PVar "c"))) (EApp (EVar "Atom") (EApp (EVar "debugCharLit") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EVar "c"))))))
+(DFunDef false "renderShown" (PWild (PCon "GChar") (PVar "value")) (EApp (EVar "Atom") (EApp (EVar "ppValue") (EVar "value"))))
+(DFunDef false "renderShown" (PWild (PCon "GString") (PCon "VString" (PVar "s"))) (EApp (EVar "Atom") (EApp (EVar "debugStringLit") (EVar "s"))))
+(DFunDef false "renderShown" (PWild (PCon "GString") (PVar "value")) (EApp (EVar "Atom") (EApp (EVar "ppValue") (EVar "value"))))
+(DFunDef false "renderShown" (PWild (PCon "GUnit") (PVar "value")) (EApp (EVar "Atom") (EApp (EVar "ppValue") (EVar "value"))))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GList" (PVar "plan")) (PCon "VList" (PVar "values"))) (EApp (EVar "Atom") (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EApp (EApp (EVar "renderPlanValues") (EVar "env")) (EVar "plan")) (EVar "values"))) (ELit (LString "]")))))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GArray" (PVar "plan")) (PCon "VArray" (PVar "values"))) (EApp (EVar "Atom") (EBinOp "++" (EBinOp "++" (ELit (LString "[|")) (EApp (EApp (EApp (EVar "renderPlanValues") (EVar "env")) (EVar "plan")) (EApp (EVar "arrayValues") (EVar "values")))) (ELit (LString "|]")))))
+(DFunDef false "renderShown" (PWild (PCon "GOption" PWild) (PCon "VCon" (PLit (LString "None")) (PList))) (EApp (EVar "Atom") (ELit (LString "None"))))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GOption" (PVar "plan")) (PCon "VCon" (PLit (LString "Some")) (PList (PVar "value")))) (EApp (EVar "Applied") (EBinOp "++" (ELit (LString "Some ")) (EApp (EVar "shownArg") (EApp (EApp (EApp (EVar "renderShown") (EVar "env")) (EVar "plan")) (EVar "value"))))))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GResult" (PVar "err") PWild) (PCon "VCon" (PLit (LString "Err")) (PList (PVar "value")))) (EApp (EVar "Applied") (EBinOp "++" (ELit (LString "Err ")) (EApp (EVar "shownArg") (EApp (EApp (EApp (EVar "renderShown") (EVar "env")) (EVar "err")) (EVar "value"))))))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GResult" PWild (PVar "ok")) (PCon "VCon" (PLit (LString "Ok")) (PList (PVar "value")))) (EApp (EVar "Applied") (EBinOp "++" (ELit (LString "Ok ")) (EApp (EVar "shownArg") (EApp (EApp (EApp (EVar "renderShown") (EVar "env")) (EVar "ok")) (EVar "value"))))))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GTuple" (PVar "plans")) (PCon "VTuple" (PVar "values"))) (EApp (EVar "Atom") (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "renderPlanValuePairs") (EVar "env")) (EVar "plans")) (EVar "values"))) (ELit (LString ")")))))
+(DFunDef false "renderShown" ((PVar "env") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild)) (PVar "value")) (EApp (EApp (EApp (EApp (EVar "renderNominalValue") (EVar "env")) (EVar "nominal")) (EVar "key")) (EVar "value")))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GCustom" (PCon "CustomPlan" (PVar "key") (PVar "carrier") PWild)) (PVar "value")) (EMatch (EApp (EApp (EVar "displayCarrierPlans") (EVar "env")) (EApp (EVar "carrierArgs") (EVar "carrier"))) (arm (PCon "Some" (PVar "args")) () (EApp (EApp (EApp (EApp (EVar "renderNominalValue") (EVar "env")) (EApp (EApp (EVar "GNominal") (EVar "key")) (EVar "args"))) (EVar "key")) (EVar "value"))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
+(DFunDef false "renderShown" (PWild PWild PWild) (EApp (EVar "Atom") (ELit (LString "<value>"))))
+(DTypeSig false "shownNumber" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Shown")))
+(DFunDef false "shownNumber" ((PVar "value")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "ppValue") (EVar "value"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "-"))) (EVar "text")) (EApp (EVar "Applied") (EVar "text")) (EApp (EVar "Atom") (EVar "text"))))))
 (DTypeSig false "renderPlanValues" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "String")))))
 (DFunDef false "renderPlanValues" ((PVar "env") (PVar "plan") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit (LString ""))) (clause ((PList (PVar "value"))) (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value"))) (clause ((PCons (PVar "value") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value")))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "rest")))) (ELit (LString "")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "arrayValues" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
@@ -2232,29 +2272,30 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "renderPlanValuePairs" (PWild (PList) (PList)) (ELit (LString "")))
 (DFunDef false "renderPlanValuePairs" ((PVar "env") (PCons (PVar "plan") (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EBlock (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "plans")) (EApp (EVar "isEmptyL") (EVar "values"))) (EVar "rendered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rendered"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderPlanValuePairs") (EVar "env")) (EVar "plans")) (EVar "values")))) (ELit (LString "")))))))
 (DFunDef false "renderPlanValuePairs" (PWild PWild PWild) (ELit (LString "<value>")))
-(DTypeSig false "renderNominalValue" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "String"))))))
+(DTypeSig false "renderNominalValue" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Shown"))))))
 (DFunDef false "renderNominalValue" ((PVar "env") (PVar "nominal") (PVar "key") (PVar "value")) (EMatch (EApp (EApp (EVar "planDef") (EVar "env")) (EVar "key")) (arm (PCon "Ok" (PCon "PlanDef" PWild (PVar "owner") PWild (PVar "visibility") (PVar "ctors"))) () (EIf (EApp (EApp (EApp (EVar "nominalVisible") (EVar "env")) (EVar "owner")) (EVar "visibility")) (EApp (EApp (EApp (EApp (EApp (EVar "renderVisibleNominal") (EVar "env")) (EVar "nominal")) (EVar "key")) (EVar "ctors")) (EVar "value")) (EApp (EVar "hiddenType") (EVar "key")))) (arm (PCon "Err" PWild) () (EApp (EVar "hiddenType") (EVar "key")))))
 (DTypeSig false "nominalVisible" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyCon "PlanVisibility") (TyCon "Bool")))))
 (DFunDef false "nominalVisible" (PWild PWild (PCon "PlanPublicCtors")) (EVar "True"))
 (DFunDef false "nominalVisible" ((PCon "PlanEnv" (PVar "root") PWild PWild PWild PWild) (PVar "owner") (PCon "PlanLocal")) (EBinOp "==" (EVar "owner") (EVar "root")))
 (DFunDef false "nominalVisible" ((PCon "PlanEnv" (PVar "root") PWild PWild PWild PWild) (PVar "owner") (PCon "PlanAbstract")) (EBinOp "==" (EVar "owner") (EVar "root")))
-(DTypeSig false "hiddenType" (TyFun (TyCon "TypeKey") (TyCon "String")))
-(DFunDef false "hiddenType" ((PCon "TypeKey" (PVar "name") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EVar "name")) (ELit (LString ">"))))
-(DTypeSig false "renderVisibleNominal" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "String")))))))
+(DTypeSig false "hiddenType" (TyFun (TyCon "TypeKey") (TyCon "Shown")))
+(DFunDef false "hiddenType" ((PCon "TypeKey" (PVar "name") PWild)) (EApp (EVar "Atom") (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EVar "name")) (ELit (LString ">")))))
+(DTypeSig false "renderVisibleNominal" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Shown")))))))
 (DFunDef false "renderVisibleNominal" ((PVar "env") (PVar "nominal") (PVar "key") (PVar "ctors") (PCon "VCon" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "runtimeCtor") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PAs "fields" (PCons (PTuple (PCon "Some" PWild) PWild) PWild))) () (EApp (EApp (EApp (EApp (EVar "renderNamedCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EApp (EApp (EVar "zipNames") (EApp (EApp (EVar "filterMap") (EVar "fst")) (EVar "fields"))) (EVar "values")))) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EApp (EApp (EVar "renderPositionalCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EVar "values"))) (arm (PCon "Err" PWild) () (EApp (EVar "hiddenType") (EVar "key"))))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
 (DFunDef false "renderVisibleNominal" ((PVar "env") (PVar "nominal") (PVar "key") (PVar "ctors") (PCon "VRecord" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "runtimeCtor") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EApp (EApp (EVar "renderNamedCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EVar "values"))) (arm (PCon "Err" PWild) () (EApp (EVar "hiddenType") (EVar "key"))))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
 (DFunDef false "renderVisibleNominal" (PWild PWild (PVar "key") PWild PWild) (EApp (EVar "hiddenType") (EVar "key")))
 (DTypeSig false "runtimeCtor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyApp (TyCon "Option") (TyCon "PlanCtor")))))
 (DFunDef false "runtimeCtor" (PWild (PList)) (EVar "None"))
 (DFunDef false "runtimeCtor" ((PVar "runtime") (PCons (PAs "ctor" (PCon "PlanCtor" PWild (PVar "actual") PWild)) (PVar "rest"))) (EIf (EBinOp "==" (EVar "runtime") (EVar "actual")) (EApp (EVar "Some") (EVar "ctor")) (EIf (EVar "otherwise") (EApp (EApp (EVar "runtimeCtor") (EVar "runtime")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "renderPositionalCtor" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "PlanCtor") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "String"))))))
-(DFunDef false "renderPositionalCtor" ((PVar "env") (PCon "PlanCtor" (PVar "source") PWild PWild) (PVar "fields") (PVar "values")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderFields") (EVar "env")) (EVar "fields")) (EVar "values")))) (ELit (LString ")"))))
-(DTypeSig false "renderNamedCtor" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "PlanCtor") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "String"))))))
-(DFunDef false "renderNamedCtor" ((PVar "env") (PCon "PlanCtor" (PVar "source") PWild PWild) (PVar "fields") (PVar "values")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderNamedFields") (EVar "env")) (EVar "fields")) (EVar "values")))) (ELit (LString " }"))))
-(DTypeSig false "renderFields" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "String")))))
-(DFunDef false "renderFields" (PWild (PList) (PList)) (ELit (LString "")))
-(DFunDef false "renderFields" ((PVar "env") (PCons (PTuple PWild (PVar "plan")) (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EBlock (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "plans")) (EApp (EVar "isEmptyL") (EVar "values"))) (EVar "rendered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rendered"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderFields") (EVar "env")) (EVar "plans")) (EVar "values")))) (ELit (LString "")))))))
-(DFunDef false "renderFields" (PWild PWild PWild) (ELit (LString "<value>")))
+(DTypeSig false "renderPositionalCtor" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "PlanCtor") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "Shown"))))))
+(DFunDef false "renderPositionalCtor" (PWild (PCon "PlanCtor" (PVar "source") PWild PWild) (PList) (PList)) (EApp (EVar "Atom") (EVar "source")))
+(DFunDef false "renderPositionalCtor" ((PVar "env") (PCon "PlanCtor" (PVar "source") PWild PWild) (PVar "fields") (PVar "values")) (EMatch (EApp (EApp (EApp (EVar "renderArgs") (EVar "env")) (EVar "fields")) (EVar "values")) (arm (PCon "Some" (PVar "args")) () (EApp (EVar "Applied") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "source") (EVar "args"))))) (arm (PCon "None") () (EApp (EVar "Atom") (ELit (LString "<value>"))))))
+(DTypeSig false "renderNamedCtor" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "PlanCtor") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "Shown"))))))
+(DFunDef false "renderNamedCtor" ((PVar "env") (PCon "PlanCtor" (PVar "source") PWild PWild) (PVar "fields") (PVar "values")) (EApp (EVar "Applied") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderNamedFields") (EVar "env")) (EVar "fields")) (EVar "values")))) (ELit (LString " }")))))
+(DTypeSig false "renderArgs" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "renderArgs" (PWild (PList) (PList)) (EApp (EVar "Some") (EListLit)))
+(DFunDef false "renderArgs" ((PVar "env") (PCons (PTuple PWild (PVar "plan")) (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EVar "shownArg") (EApp (EApp (EApp (EVar "renderShown") (EVar "env")) (EVar "plan")) (EVar "value"))) (EVar "$sec$s")))) (EApp (EApp (EApp (EVar "renderArgs") (EVar "env")) (EVar "plans")) (EVar "values"))))
+(DFunDef false "renderArgs" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "renderNamedFields" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "String")))))
 (DFunDef false "renderNamedFields" ((PVar "env") (PVar "xs0") (PVar "values")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit (LString ""))) (clause ((PCons (PTuple (PCon "Some" (PVar "name")) (PVar "plan")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "values")) (arm (PCon "Some" (PVar "value")) () (EBlock (DoLet false false (PVar "rendered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value")))) (ELit (LString "")))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "rest")) (EVar "rendered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rendered"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "rest")))) (ELit (LString ""))))))) (arm (PCon "None") () (EBinOp "++" (EVar "name") (ELit (LString " = <value>")))))) (clause ((PCons (PTuple (PCon "None") PWild) PWild)) (ELit (LString "<value>"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "carrierArgs" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty"))))
@@ -2275,7 +2316,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "PropParam" true) (mem "Ty" true))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "apply" false) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false) (mem "ppValue" false) (mem "recordCreateValue" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "lookupAssoc" false) (mem "isEmptyL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "isEmptyL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "deleteEach" false) (mem "prepend" false) (mem "prependBefore" false) (mem "PlanEnv" true) (mem "PlanError" false) (mem "PlanModule" true) (mem "TypeKey" true) (mem "GenPlan" true) (mem "CustomPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanVisibility" true) (mem "planFor" false) (mem "planErrorText" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "buildPlanEnv" false) (mem "buildPlanEnvModules" false) (mem "listLengthBound" false) (mem "ctorWeights" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngSeed" false) (mem "structuralRngAdvance" false) (mem "structuralRngMix" false) (mem "structuralRngRange" false) (mem "structuralRngChoose" false) (mem "customPlansReachable" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false))))
 (DTypeSig false "substringMatch" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -2644,25 +2685,38 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "renderCounterexample" ((PVar "env") (PCons (PVar "plan") (PVar "plans")) (PCons (PTuple (PVar "name") (PVar "value")) (PVar "rest"))) (EApp (EVar "stringConcat") (EListLit (EVar "name") (ELit (LString " = ")) (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value")) (ELit (LString ", ")) (EApp (EApp (EApp (EVar "renderCounterexample") (EVar "env")) (EVar "plans")) (EVar "rest")))))
 (DFunDef false "renderCounterexample" (PWild PWild (PList (PTuple (PVar "name") PWild))) (EBinOp "++" (EVar "name") (ELit (LString " = <unplanned>"))))
 (DFunDef false "renderCounterexample" ((PVar "env") (PList) (PCons (PTuple (PVar "name") PWild) (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = <unplanned>, "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderCounterexample") (EVar "env")) (EListLit)) (EVar "rest")))) (ELit (LString ""))))
+(DData Private "Shown" () ((variant "Atom" (ConPos (TyCon "String"))) (variant "Applied" (ConPos (TyCon "String")))) ())
+(DTypeSig false "shownText" (TyFun (TyCon "Shown") (TyCon "String")))
+(DFunDef false "shownText" ((PCon "Atom" (PVar "text"))) (EVar "text"))
+(DFunDef false "shownText" ((PCon "Applied" (PVar "text"))) (EVar "text"))
+(DTypeSig false "shownArg" (TyFun (TyCon "Shown") (TyCon "String")))
+(DFunDef false "shownArg" ((PCon "Atom" (PVar "text"))) (EVar "text"))
+(DFunDef false "shownArg" ((PCon "Applied" (PVar "text"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EVar "text")) (ELit (LString ")"))))
 (DTypeSig false "renderPlanValue" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "String")))))
-(DFunDef false "renderPlanValue" (PWild (PCon "GInt") (PVar "value")) (EApp (EVar "ppValue") (EVar "value")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GBool") (PCon "VBool" (PCon "True"))) (ELit (LString "True")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GBool") (PCon "VBool" (PCon "False"))) (ELit (LString "False")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GBool") (PVar "value")) (EApp (EVar "ppValue") (EVar "value")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GFloat") (PVar "value")) (EApp (EVar "ppValue") (EVar "value")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GChar") (PVar "value")) (EApp (EVar "ppValue") (EVar "value")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GString") (PVar "value")) (EApp (EVar "ppValue") (EVar "value")))
-(DFunDef false "renderPlanValue" (PWild (PCon "GUnit") (PVar "value")) (EApp (EVar "ppValue") (EVar "value")))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GList" (PVar "plan")) (PCon "VList" (PVar "values"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EApp (EApp (EVar "renderPlanValues") (EVar "env")) (EVar "plan")) (EVar "values"))) (ELit (LString "]"))))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GArray" (PVar "plan")) (PCon "VArray" (PVar "values"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EApp (EApp (EVar "renderPlanValues") (EVar "env")) (EVar "plan")) (EApp (EVar "arrayValues") (EVar "values")))) (ELit (LString "]"))))
-(DFunDef false "renderPlanValue" (PWild (PCon "GOption" PWild) (PCon "VCon" (PLit (LString "None")) (PList))) (ELit (LString "None")))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GOption" (PVar "plan")) (PCon "VCon" (PLit (LString "Some")) (PList (PVar "value")))) (EBinOp "++" (EBinOp "++" (ELit (LString "Some(")) (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value"))) (ELit (LString ")"))))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GResult" (PVar "err") PWild) (PCon "VCon" (PLit (LString "Err")) (PList (PVar "value")))) (EBinOp "++" (EBinOp "++" (ELit (LString "Err(")) (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "err")) (EVar "value"))) (ELit (LString ")"))))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GResult" PWild (PVar "ok")) (PCon "VCon" (PLit (LString "Ok")) (PList (PVar "value")))) (EBinOp "++" (EBinOp "++" (ELit (LString "Ok(")) (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "ok")) (EVar "value"))) (ELit (LString ")"))))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GTuple" (PVar "plans")) (PCon "VTuple" (PVar "values"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "renderPlanValuePairs") (EVar "env")) (EVar "plans")) (EVar "values"))) (ELit (LString ")"))))
-(DFunDef false "renderPlanValue" ((PVar "env") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild)) (PVar "value")) (EApp (EApp (EApp (EApp (EVar "renderNominalValue") (EVar "env")) (EVar "nominal")) (EVar "key")) (EVar "value")))
-(DFunDef false "renderPlanValue" ((PVar "env") (PCon "GCustom" (PCon "CustomPlan" (PVar "key") (PVar "carrier") PWild)) (PVar "value")) (EMatch (EApp (EApp (EVar "displayCarrierPlans") (EVar "env")) (EApp (EVar "carrierArgs") (EVar "carrier"))) (arm (PCon "Some" (PVar "args")) () (EApp (EApp (EApp (EApp (EVar "renderNominalValue") (EVar "env")) (EApp (EApp (EVar "GNominal") (EVar "key")) (EVar "args"))) (EVar "key")) (EVar "value"))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
-(DFunDef false "renderPlanValue" (PWild PWild PWild) (ELit (LString "<value>")))
+(DFunDef false "renderPlanValue" ((PVar "env") (PVar "plan") (PVar "value")) (EApp (EVar "shownText") (EApp (EApp (EApp (EVar "renderShown") (EVar "env")) (EVar "plan")) (EVar "value"))))
+(DTypeSig false "renderShown" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Shown")))))
+(DFunDef false "renderShown" (PWild (PCon "GInt") (PVar "value")) (EApp (EVar "shownNumber") (EVar "value")))
+(DFunDef false "renderShown" (PWild (PCon "GBool") (PCon "VBool" (PCon "True"))) (EApp (EVar "Atom") (ELit (LString "True"))))
+(DFunDef false "renderShown" (PWild (PCon "GBool") (PCon "VBool" (PCon "False"))) (EApp (EVar "Atom") (ELit (LString "False"))))
+(DFunDef false "renderShown" (PWild (PCon "GBool") (PVar "value")) (EApp (EVar "Atom") (EApp (EVar "ppValue") (EVar "value"))))
+(DFunDef false "renderShown" (PWild (PCon "GFloat") (PVar "value")) (EApp (EVar "shownNumber") (EVar "value")))
+(DFunDef false "renderShown" (PWild (PCon "GChar") (PCon "VChar" (PVar "c"))) (EApp (EVar "Atom") (EApp (EVar "debugCharLit") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EVar "c"))))))
+(DFunDef false "renderShown" (PWild (PCon "GChar") (PVar "value")) (EApp (EVar "Atom") (EApp (EVar "ppValue") (EVar "value"))))
+(DFunDef false "renderShown" (PWild (PCon "GString") (PCon "VString" (PVar "s"))) (EApp (EVar "Atom") (EApp (EVar "debugStringLit") (EVar "s"))))
+(DFunDef false "renderShown" (PWild (PCon "GString") (PVar "value")) (EApp (EVar "Atom") (EApp (EVar "ppValue") (EVar "value"))))
+(DFunDef false "renderShown" (PWild (PCon "GUnit") (PVar "value")) (EApp (EVar "Atom") (EApp (EVar "ppValue") (EVar "value"))))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GList" (PVar "plan")) (PCon "VList" (PVar "values"))) (EApp (EVar "Atom") (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EApp (EApp (EVar "renderPlanValues") (EVar "env")) (EVar "plan")) (EVar "values"))) (ELit (LString "]")))))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GArray" (PVar "plan")) (PCon "VArray" (PVar "values"))) (EApp (EVar "Atom") (EBinOp "++" (EBinOp "++" (ELit (LString "[|")) (EApp (EApp (EApp (EVar "renderPlanValues") (EVar "env")) (EVar "plan")) (EApp (EVar "arrayValues") (EVar "values")))) (ELit (LString "|]")))))
+(DFunDef false "renderShown" (PWild (PCon "GOption" PWild) (PCon "VCon" (PLit (LString "None")) (PList))) (EApp (EVar "Atom") (ELit (LString "None"))))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GOption" (PVar "plan")) (PCon "VCon" (PLit (LString "Some")) (PList (PVar "value")))) (EApp (EVar "Applied") (EBinOp "++" (ELit (LString "Some ")) (EApp (EVar "shownArg") (EApp (EApp (EApp (EVar "renderShown") (EVar "env")) (EVar "plan")) (EVar "value"))))))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GResult" (PVar "err") PWild) (PCon "VCon" (PLit (LString "Err")) (PList (PVar "value")))) (EApp (EVar "Applied") (EBinOp "++" (ELit (LString "Err ")) (EApp (EVar "shownArg") (EApp (EApp (EApp (EVar "renderShown") (EVar "env")) (EVar "err")) (EVar "value"))))))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GResult" PWild (PVar "ok")) (PCon "VCon" (PLit (LString "Ok")) (PList (PVar "value")))) (EApp (EVar "Applied") (EBinOp "++" (ELit (LString "Ok ")) (EApp (EVar "shownArg") (EApp (EApp (EApp (EVar "renderShown") (EVar "env")) (EVar "ok")) (EVar "value"))))))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GTuple" (PVar "plans")) (PCon "VTuple" (PVar "values"))) (EApp (EVar "Atom") (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "renderPlanValuePairs") (EVar "env")) (EVar "plans")) (EVar "values"))) (ELit (LString ")")))))
+(DFunDef false "renderShown" ((PVar "env") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild)) (PVar "value")) (EApp (EApp (EApp (EApp (EVar "renderNominalValue") (EVar "env")) (EVar "nominal")) (EVar "key")) (EVar "value")))
+(DFunDef false "renderShown" ((PVar "env") (PCon "GCustom" (PCon "CustomPlan" (PVar "key") (PVar "carrier") PWild)) (PVar "value")) (EMatch (EApp (EApp (EVar "displayCarrierPlans") (EVar "env")) (EApp (EVar "carrierArgs") (EVar "carrier"))) (arm (PCon "Some" (PVar "args")) () (EApp (EApp (EApp (EApp (EVar "renderNominalValue") (EVar "env")) (EApp (EApp (EVar "GNominal") (EVar "key")) (EVar "args"))) (EVar "key")) (EVar "value"))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
+(DFunDef false "renderShown" (PWild PWild PWild) (EApp (EVar "Atom") (ELit (LString "<value>"))))
+(DTypeSig false "shownNumber" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Shown")))
+(DFunDef false "shownNumber" ((PVar "value")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "ppValue") (EVar "value"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "-"))) (EVar "text")) (EApp (EVar "Applied") (EVar "text")) (EApp (EVar "Atom") (EVar "text"))))))
 (DTypeSig false "renderPlanValues" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "String")))))
 (DFunDef false "renderPlanValues" ((PVar "env") (PVar "plan") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit (LString ""))) (clause ((PList (PVar "value"))) (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value"))) (clause ((PCons (PVar "value") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value")))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "rest")))) (ELit (LString "")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "arrayValues" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
@@ -2673,29 +2727,30 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "renderPlanValuePairs" (PWild (PList) (PList)) (ELit (LString "")))
 (DFunDef false "renderPlanValuePairs" ((PVar "env") (PCons (PVar "plan") (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EBlock (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "plans")) (EApp (EVar "isEmptyL") (EVar "values"))) (EVar "rendered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rendered"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderPlanValuePairs") (EVar "env")) (EVar "plans")) (EVar "values")))) (ELit (LString "")))))))
 (DFunDef false "renderPlanValuePairs" (PWild PWild PWild) (ELit (LString "<value>")))
-(DTypeSig false "renderNominalValue" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "String"))))))
+(DTypeSig false "renderNominalValue" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Shown"))))))
 (DFunDef false "renderNominalValue" ((PVar "env") (PVar "nominal") (PVar "key") (PVar "value")) (EMatch (EApp (EApp (EVar "planDef") (EVar "env")) (EVar "key")) (arm (PCon "Ok" (PCon "PlanDef" PWild (PVar "owner") PWild (PVar "visibility") (PVar "ctors"))) () (EIf (EApp (EApp (EApp (EVar "nominalVisible") (EVar "env")) (EVar "owner")) (EVar "visibility")) (EApp (EApp (EApp (EApp (EApp (EVar "renderVisibleNominal") (EVar "env")) (EVar "nominal")) (EVar "key")) (EVar "ctors")) (EVar "value")) (EApp (EVar "hiddenType") (EVar "key")))) (arm (PCon "Err" PWild) () (EApp (EVar "hiddenType") (EVar "key")))))
 (DTypeSig false "nominalVisible" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyCon "PlanVisibility") (TyCon "Bool")))))
 (DFunDef false "nominalVisible" (PWild PWild (PCon "PlanPublicCtors")) (EVar "True"))
 (DFunDef false "nominalVisible" ((PCon "PlanEnv" (PVar "root") PWild PWild PWild PWild) (PVar "owner") (PCon "PlanLocal")) (EBinOp "==" (EVar "owner") (EVar "root")))
 (DFunDef false "nominalVisible" ((PCon "PlanEnv" (PVar "root") PWild PWild PWild PWild) (PVar "owner") (PCon "PlanAbstract")) (EBinOp "==" (EVar "owner") (EVar "root")))
-(DTypeSig false "hiddenType" (TyFun (TyCon "TypeKey") (TyCon "String")))
-(DFunDef false "hiddenType" ((PCon "TypeKey" (PVar "name") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EVar "name")) (ELit (LString ">"))))
-(DTypeSig false "renderVisibleNominal" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "String")))))))
+(DTypeSig false "hiddenType" (TyFun (TyCon "TypeKey") (TyCon "Shown")))
+(DFunDef false "hiddenType" ((PCon "TypeKey" (PVar "name") PWild)) (EApp (EVar "Atom") (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EVar "name")) (ELit (LString ">")))))
+(DTypeSig false "renderVisibleNominal" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Shown")))))))
 (DFunDef false "renderVisibleNominal" ((PVar "env") (PVar "nominal") (PVar "key") (PVar "ctors") (PCon "VCon" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "runtimeCtor") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PAs "fields" (PCons (PTuple (PCon "Some" PWild) PWild) PWild))) () (EApp (EApp (EApp (EApp (EVar "renderNamedCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EApp (EApp (EVar "zipNames") (EApp (EApp (EMethodRef "filterMap") (EVar "fst")) (EVar "fields"))) (EVar "values")))) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EApp (EApp (EVar "renderPositionalCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EVar "values"))) (arm (PCon "Err" PWild) () (EApp (EVar "hiddenType") (EVar "key"))))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
 (DFunDef false "renderVisibleNominal" ((PVar "env") (PVar "nominal") (PVar "key") (PVar "ctors") (PCon "VRecord" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "runtimeCtor") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EApp (EApp (EVar "renderNamedCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EVar "values"))) (arm (PCon "Err" PWild) () (EApp (EVar "hiddenType") (EVar "key"))))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
 (DFunDef false "renderVisibleNominal" (PWild PWild (PVar "key") PWild PWild) (EApp (EVar "hiddenType") (EVar "key")))
 (DTypeSig false "runtimeCtor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyApp (TyCon "Option") (TyCon "PlanCtor")))))
 (DFunDef false "runtimeCtor" (PWild (PList)) (EVar "None"))
 (DFunDef false "runtimeCtor" ((PVar "runtime") (PCons (PAs "ctor" (PCon "PlanCtor" PWild (PVar "actual") PWild)) (PVar "rest"))) (EIf (EBinOp "==" (EVar "runtime") (EVar "actual")) (EApp (EVar "Some") (EVar "ctor")) (EIf (EVar "otherwise") (EApp (EApp (EVar "runtimeCtor") (EVar "runtime")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "renderPositionalCtor" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "PlanCtor") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "String"))))))
-(DFunDef false "renderPositionalCtor" ((PVar "env") (PCon "PlanCtor" (PVar "source") PWild PWild) (PVar "fields") (PVar "values")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderFields") (EVar "env")) (EVar "fields")) (EVar "values")))) (ELit (LString ")"))))
-(DTypeSig false "renderNamedCtor" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "PlanCtor") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "String"))))))
-(DFunDef false "renderNamedCtor" ((PVar "env") (PCon "PlanCtor" (PVar "source") PWild PWild) (PVar "fields") (PVar "values")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderNamedFields") (EVar "env")) (EVar "fields")) (EVar "values")))) (ELit (LString " }"))))
-(DTypeSig false "renderFields" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "String")))))
-(DFunDef false "renderFields" (PWild (PList) (PList)) (ELit (LString "")))
-(DFunDef false "renderFields" ((PVar "env") (PCons (PTuple PWild (PVar "plan")) (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EBlock (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "plans")) (EApp (EVar "isEmptyL") (EVar "values"))) (EVar "rendered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rendered"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderFields") (EVar "env")) (EVar "plans")) (EVar "values")))) (ELit (LString "")))))))
-(DFunDef false "renderFields" (PWild PWild PWild) (ELit (LString "<value>")))
+(DTypeSig false "renderPositionalCtor" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "PlanCtor") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "Shown"))))))
+(DFunDef false "renderPositionalCtor" (PWild (PCon "PlanCtor" (PVar "source") PWild PWild) (PList) (PList)) (EApp (EVar "Atom") (EVar "source")))
+(DFunDef false "renderPositionalCtor" ((PVar "env") (PCon "PlanCtor" (PVar "source") PWild PWild) (PVar "fields") (PVar "values")) (EMatch (EApp (EApp (EApp (EVar "renderArgs") (EVar "env")) (EVar "fields")) (EVar "values")) (arm (PCon "Some" (PVar "args")) () (EApp (EVar "Applied") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "source") (EVar "args"))))) (arm (PCon "None") () (EApp (EVar "Atom") (ELit (LString "<value>"))))))
+(DTypeSig false "renderNamedCtor" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "PlanCtor") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "Shown"))))))
+(DFunDef false "renderNamedCtor" ((PVar "env") (PCon "PlanCtor" (PVar "source") PWild PWild) (PVar "fields") (PVar "values")) (EApp (EVar "Applied") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderNamedFields") (EVar "env")) (EVar "fields")) (EVar "values")))) (ELit (LString " }")))))
+(DTypeSig false "renderArgs" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "renderArgs" (PWild (PList) (PList)) (EApp (EVar "Some") (EListLit)))
+(DFunDef false "renderArgs" ((PVar "env") (PCons (PTuple PWild (PVar "plan")) (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EVar "shownArg") (EApp (EApp (EApp (EVar "renderShown") (EVar "env")) (EVar "plan")) (EVar "value"))) (EVar "$sec$s")))) (EApp (EApp (EApp (EVar "renderArgs") (EVar "env")) (EVar "plans")) (EVar "values"))))
+(DFunDef false "renderArgs" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "renderNamedFields" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "String")))))
 (DFunDef false "renderNamedFields" ((PVar "env") (PVar "xs0") (PVar "values")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit (LString ""))) (clause ((PCons (PTuple (PCon "Some" (PVar "name")) (PVar "plan")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "values")) (arm (PCon "Some" (PVar "value")) () (EBlock (DoLet false false (PVar "rendered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value")))) (ELit (LString "")))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "rest")) (EVar "rendered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rendered"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "rest")))) (ELit (LString ""))))))) (arm (PCon "None") () (EBinOp "++" (EVar "name") (ELit (LString " = <value>")))))) (clause ((PCons (PTuple (PCon "None") PWild) PWild)) (ELit (LString "<value>"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "carrierArgs" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty"))))

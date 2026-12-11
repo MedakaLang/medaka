@@ -188,4 +188,4 @@ editFindings : StdlibIndex ->
   List Finding
 editFindings idx rules localMods path src (decls, pos) =
   let facts = withLocalMods localMods (mkFileFacts src decls pos)
-  applySuppressions src (lintProgramFacts idx rules path facts pos decls)
+  applySuppressions facts (lintProgramFacts idx rules path facts pos decls)

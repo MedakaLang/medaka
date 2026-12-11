@@ -377,16 +377,14 @@ export
 parseI64 : String -> Option I64
 parseI64 s =
   let negative = startsWith "-" s
-  let digits = if negative then drop 1 (toChars s) else toChars s
+  let cs = toList (stringToChars s)
+  let digits = if negative then drop 1 cs else cs
   if isEmpty digits then
     None
   else
     map
       (acc => if negative then acc else negate acc)
       (foldDigits digits (Some 0))
-
-toChars : String -> List Char
-toChars s = toList (stringToChars s)
 
 foldDigits : List Char -> Option I64 -> Option I64
 foldDigits _ None = None

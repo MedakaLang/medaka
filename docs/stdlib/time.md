@@ -6,10 +6,11 @@ Durations, a UTC calendar, and the clock.
 `seconds`, `minutes`, `hours`, and `days`. `DateTime` is a civil date
 and time in UTC, to the millisecond; `fromEpochSeconds` and
 `toEpochSeconds` convert to and from Unix time, `formatIso` and
-`parseIso` convert to and from ISO 8601 text, and `shiftDateTime` and
-`durationBetween` do exact arithmetic with durations, and `weekday` and
-`dayOfYear` read the calendar. There is no time zone support: every
-`DateTime` is UTC.
+`parseIso` convert to and from ISO 8601 text, `parseRfc3339` reads the
+RFC 3339 timestamps other tools write (an offset, any fraction),
+`shiftDateTime` and `durationBetween` do exact arithmetic with
+durations, and `weekday` and `dayOfYear` read the calendar. There is no
+time zone support: every `DateTime` is UTC.
 
 `now`, `nowEpochSeconds`, `nowEpochMillis`, `monotonic`, `elapsedSince`,
 and `sleep` read and wait on the host clock. `medaka run`, `medaka repl`,
@@ -418,6 +419,48 @@ None
 > map toEpochSeconds (parseIso "-0044-01-01T00:00:00Z")
 Some (-63555753600)
 > parseIso "+2024-03-05T07:08:09Z"
+None
+```
+
+### `parseRfc3339`
+
+```
+parseRfc3339 : String -> Option DateTime
+parseRfc3339 s
+```
+
+The instant written in an RFC 3339 timestamp, as a UTC date and time, or
+`None`.
+
+The text is `YYYY-MM-DD`, a separator that is `T` or one space,
+`hh:mm:ss`, an optional fraction of a second (a `.` and one or more
+digits), and the offset from UTC: `Z`, or a sign with `hh:mm`. The two
+letters are read in either case. The offset is applied, so the result is
+the same instant in UTC and can fall on another day, month or year than
+the text; `-00:00` is UTC. The fraction
+is cut to the millisecond, never rounded up. This is the form that logs,
+`git log --date=iso-strict` and JSON from other tools write; where
+`parseIso` reads only what `formatIso` writes, this reads any year from
+0000 to 9999 and every timestamp `parseIso` reads for such a year, with
+the same answer.
+
+Three refusals are worth knowing. A timestamp with no offset is `None`,
+because it names no instant. A leap second, `23:59:60`, is `None`:
+`DateTime` has no second 60. Text around the timestamp, blanks and a
+trailing newline included, is `None`; trim it first. A date the calendar
+does not have, an offset hour above 23 or minute above 59, and an offset
+written without its colon or its leading zero are `None` too.
+
+```medaka
+> parseRfc3339 "2024-03-05T09:08:09+02:00"
+Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
+> parseRfc3339 "2024-01-01 00:30:00.123456-01:00"
+Some (DateTime { year = 2024, month = 1, day = 1, hour = 1, minute = 30, second = 0, millisecond = 123 })
+> parseRfc3339 "2024-03-05t07:08:09.5z"
+Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 500 })
+> parseRfc3339 "2024-03-05T07:08:09"
+None
+> parseRfc3339 "2016-12-31T23:59:60Z"
 None
 ```
 

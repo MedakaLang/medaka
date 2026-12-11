@@ -142,7 +142,9 @@ public export data ProseComments = ProseComments {
 -- What every rule may ask of the one file being linted, each derived at most
 -- once per file and only if some active rule asks: the source text, its comment
 -- side channel, the constructor `Oracle`, every top-level decl paired with its
--- start location (`ffDeclLocs`, `declLocList`), the per-clause duplicate-body keys
+-- start location (`ffDeclLocs`, `declLocList`), the suppression directives with a
+-- next-line directive on a declaration widened to its lines (`ffDirectives`),
+-- the per-clause duplicate-body keys
 -- shared by the same-file rule and the cross-file occurrence list, and the scope
 -- model (`tools/lint_scope.mdk`), built only for a rule whose metadata says
 -- `NeedsScopes`.  `ffLines` is the source split into lines, built when a fix
@@ -166,6 +168,7 @@ public export data FileFacts = FileFacts {
   ffProseComments : Memo ProseComments,
   ffOracle : Memo Oracle,
   ffDeclLocs : Memo (List (Decl, Option Loc)),
+  ffDirectives : Memo (List Directive),
   ffDupClauses : Memo (List DupClause),
   ffScopes : Memo FileScopes,
   ffLines : Memo (Array String),
@@ -346,7 +349,9 @@ isScopesNeed NeedsWildIndex = False
 -- span of the outermost of the `ELoc`s that directly wrap the node, which takes
 -- in the brackets of a parenthesised node; `None` for a node no `ELoc` wraps (an
 -- application or operator expression the parser leaves bare).  `ctxDeclLoc` is
--- always the declaration's start line, where an inline suppression sits.
+-- always the declaration's start line, where a finding about the whole
+-- declaration points; a finding about an expression points at the expression, and
+-- a directive on the declaration's start line still silences it (`DScopeSpan`).
 -- `ctxBinding` is the name and site of the nearest `let` or `where` binding
 -- whose clause the node sits in, `None` outside every one; a node in the body
 -- a `let` scopes is not in its bindings.
@@ -690,8 +695,15 @@ public export data StdlibIndexError = StdlibIndexError {
 -- `public export` (not bare `data`) because a Directive is one of the four
 -- things `medaka lint --cache` persists per file (#395): the cache round-trips
 -- these values through its sexp codec, so tools/lint_cache.mdk needs the constructors.
+-- `DScopeSpan a b` covers lines `a` to `b`: a next-line directive on a
+-- declaration's first line covers the whole declaration, so it reaches a finding
+-- located at an expression inside it.
 -- lint-disable-next-line rule-clone-type
-public export data DirScope = DScopeLine Int | DScopeFile deriving (Eq, Debug)
+public export data DirScope =
+  | DScopeLine Int
+  | DScopeSpan Int Int
+  | DScopeFile
+  deriving (Eq, Debug)
 
 -- one parsed directive: which source lines it covers + which rule ids it names
 -- (empty list = all rules).

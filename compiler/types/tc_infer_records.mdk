@@ -44,6 +44,7 @@ import types.tc_diag_text.{
   fieldTypeDiffersMsg,
   missingFieldMsg,
   partialExistentialUpdateMsg,
+  undeclaredFieldMsg,
   unknownFieldMsg,
   unknownRecordMsg,
   updateMultiCtorMsg,
@@ -73,7 +74,7 @@ import types.registry.{
   spCandsOf,
   spRows,
 }
-import types.repr.{Mono(..), normalize}
+import types.repr.{Mono(..), normalize, ppMono}
 import support.ordmap.{omHasKey, omLookup, omSize, OrdMap}
 import types.effect_domain.{Param(..)}
 import map.{Map(..)}
@@ -458,7 +459,7 @@ fieldOwnerNames mctx fname =
     (sortUniqS (optionOr [] (omLookup fname mctx.mcCells.fieldOwnersRef.value)))
 
 -- #1597, and it fails open twice over — deliberately, because the owner half of
--- the seed is the LOUD one (zero owners ⇒ `pushUnknownField`, exit 1), so a filter
+-- the seed is the LOUD one (zero owners ⇒ `undeclaredFieldMsg`, exit 1), so a filter
 -- that could empty a non-empty owner set would convert a silent-wrongness family into
 -- a false-reject one.
 --   1. An owner key the index does not know is KEPT.  Locally minted keys (mangled
@@ -743,11 +744,20 @@ resolveFieldByOwners mctx te fname =
     Some pair => Some pair
     None => match owners
       [] =>
-        pushUnknownField mctx fname "<unknown>"
+        pushTypeError
+          mctx
+          TUnknownField
+          (undeclaredFieldMsg fname (knownReceiver (normalize te)))
         None
       _ => match normalize te
         TVar _ => resolveFieldUnknownReceiver mctx fname owners
         _ => resolveFieldAmbiguous mctx te fname owners
+
+-- The receiver's type as a diagnostic names it, or None while it is still a
+-- variable and so says nothing a reader can use.
+knownReceiver : Mono -> Option String
+knownReceiver (TVar _) = None
+knownReceiver te = Some (ppMono te)
 
 -- Whether `.fname` on a receiver of type [te] waits for that type: the receiver
 -- is still a variable and more than one record type declares the field, which
@@ -1138,10 +1148,6 @@ ownerCandidates mctx (key :: rest) = match lookupRecordByName mctx key
 
 pairRecordByName : ModuleCtx -> String -> Option (String, RecordInfo)
 pairRecordByName mctx r = map (ri => (r, ri)) (lookupRecordByName mctx r)
-
-pushUnknownField : ModuleCtx -> String -> String -> Unit
-pushUnknownField mctx fname rname =
-  pushTypeError mctx TUnknownField (unknownFieldMsg fname rname)
 
 -- `declared`: the record's own field names, so a genuine typo (`aeg` for
 -- `age`) can be suggested (ERROR-QUALITY dim F).  When a close-enough

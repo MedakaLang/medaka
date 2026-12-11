@@ -5,3 +5,4 @@ error: <fixtures>/policy/computed.mdk:3:0: `main` performs <Exec>, which the pol
   |
 3 | main =
   | ^
+  help: grant it under `[agent.capabilities]` with `Exec = true`; `Exec` takes `true` because no narrower value covers what the program does

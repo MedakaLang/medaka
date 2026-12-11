@@ -10,6 +10,7 @@ aliasAbstractCtors : Map String ModuleExports -> List Decl -> List (String, Stri
 aliasAbstractCtorsFrom : Map String ModuleExports -> UsePath -> List (String, String)
 aliasCtx : List String -> (Ns -> String -> Option NameRef) -> AliasCtx
 aliasIfaceMethods : UsePath -> List (String, List String) -> List (String, List String)
+aliasModuleOf : UsePath -> List (String, String)
 aliasOfUsePath : UsePath -> List String
 aliasShadowedCtorMod : Env -> String -> Option String
 aliasShadowedCtors : Map String ModuleExports -> List Decl -> List (String, String)
@@ -223,6 +224,7 @@ mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
 methodSpan : Option Loc -> IfaceMethod -> (String, Option Loc)
 methodValueCollisions : NameScope -> List Decl -> List ResError
 mintTop : TyConOrigin -> Int -> List String -> List (String, Int) -> Map String NameRef -> (List (String, Int), Map String NameRef)
+missingMember : ModuleExports -> String -> String -> String -> Option Loc -> ResError
 mkScope : List String -> Scope
 moduleAliasNames : List Decl -> List String
 moduleBindsValue : Env -> String -> Bool
@@ -260,7 +262,9 @@ padBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String
 patGroupDupErrors : Option Loc -> String -> List Pat -> List ResError
 pathNameOrigins : Map String ModuleExports -> List UsePath -> List (UsePath, List (String, String, List String))
 patsBindings : List Pat -> List String
+placeholderNote : String
 ppResError : ResError -> String
+preludeNameImport : PreludeNames -> ResError -> ResError
 preludeScopeFor : Option (Int, Int) -> List Decl -> List Decl -> PreludeScope
 preludeScopeMemoRef : Ref (Option ((Int, Int), PreludeScope))
 preludeScopeOf : List Decl -> List Decl -> PreludeScope
@@ -386,6 +390,7 @@ sugRejects : SugQuery -> String -> Int -> Int -> Int -> Int -> Bool -> Bool
 sugRejectsName : SugQuery -> String -> Int -> Bool -> Bool
 sugTypePool : Env -> List SugCand
 sugValuePool : Env -> List SugCand
+suggestAmong : List String -> String -> Option String
 suggestCtor : String -> Option String
 suggestExportName : ModuleExports -> String -> Option String
 suggestName : Env -> Scope -> String -> Option String
@@ -402,6 +407,7 @@ tupleCtorTyNames : List String
 typeDeclarer : Env -> String -> String -> String
 typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
 typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
+unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unboundCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unknownTypeErrors : Env -> String -> Option Loc -> List ResError

@@ -539,6 +539,7 @@ An empty source lexes to exactly `NEWLINE EOF`, both at offset zero.
 | `where` at end of body line | implicit | `… body where⏎  defs` — `where` heralds the defs block |
 | `where` on its own indented line | implicit | defs must be **deeper** than `where`; both forms in SYNTAX.md verified |
 | `where` closing a body that began on the next line | implicit | `where` sits at the column of the body's statements and ends them; its defs open a deeper block |
+| `where` closing the arms of a `match` or the statements of a `do`/`defer` | implicit | `where` sits at the column of the arms or statements and ends them; it scopes over the whole `match` or block, and its defs open a deeper block |
 | `match s` arms | implicit | `match` arms `opener` ⟹ arm line opens block; arms are siblings (II) |
 | `Arm => body` (body on next line) | implicit | `=>` heralds the arm-body block |
 | `if / then / else` (multi-line) | none | `then`/`else` leading a line continue the `if` (§5.4); **no** block. Corollary: `else let x = e` with the body on a *following* line is a **parse error by design** — `let x = e`'s RHS (`e`) is the last token (`canEndExpr`, §7.1), so the next line is absorbed as a continuation (§5.0/I.c), not a block; and the inline `let` form requires `in`. Use `else let x = e in body` (one-liner) or `else`-on-its-own-line + an indented `let … ⏎ body` block. Same root as the §11 `x = id⏎ let …` example. |

@@ -407,6 +407,19 @@ and `async.waitWrite`.
 standard error. The number is only for waiting: reads and writes go
 through `tryRead` and `tryWrite`.
 
+### `exitFd`
+
+```
+exitFd : Process p -> <Exec p> Result ProcessError Int
+exitFd p
+```
+
+The descriptor that reads as ready once the child has exited, for
+`async.waitRead`.
+
+The number is only for waiting: `pollExit` collects the exit, and after
+that there is no descriptor and the answer is an `Err`.
+
 ## Running to the end
 
 ### `RunOptions`

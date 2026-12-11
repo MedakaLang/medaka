@@ -54,13 +54,16 @@ import tools.lint.{
   allProjectRules,
   allRuleNames,
   applyFixes,
+  applySuppressions,
   buildStdlibIndexResult,
   projectRuleMetaProblems,
   emptyStdlibIndex,
   fixSource,
   lintParseSource,
   lintProgram,
+  lintProgramFacts,
   mergeProjectIntoTriples,
+  mkFileFacts,
   projectWildMods,
   selectRules,
 }
@@ -260,7 +263,11 @@ sampleEntry = LintEntry {
     Answer { ansQuestion = "as", ansDigest = "4.5.6" },
   ],
   summaries = [("rule-a", DupOccs [(3, "f", "(key)")])],
-  directives = [Directive DScopeFile ["rule-a"], Directive (DScopeLine 7) []],
+  directives = [
+    Directive DScopeFile ["rule-a"],
+    Directive (DScopeLine 7) [],
+    Directive (DScopeSpan 9 12) ["rule-b"],
+  ],
   dirty = True,
 }
 
@@ -272,7 +279,7 @@ test "lint cache rejects pre-sexp format and mismatched identity" =
   let shard = encodeEntry "s" sampleEntry
   let old =
     "{\"version\":2,\"stamp\":\"s\",\"path\":\"p\",\"hash\":\"h\",\"findings\":[],\"dupOccs\":[],\"directives\":[]}"
-  let nextVersion = replace "(3 " "(4 " shard
+  let nextVersion = replace "(4 " "(5 " shard
   expectEach [
     (
       "round trip",
@@ -1016,3 +1023,219 @@ test "projectWildMods names the wildcard imports that are files of the project" 
       expectEqual
         ["support.util"]
         (projectWildMods (underRoot "compiler/tools/probe.mdk") decls)
+
+-- ── a finding about an expression and the directives above its declaration ─────
+-- `rule-lambda-section` locates its finding at the lambda.  A next-line
+-- directive on a declaration's first line covers every line of the declaration,
+-- and one on the line above the lambda covers that line.
+
+-- The `(line, column)` of every finding of `rule` left in `src` after the
+-- directives have been applied.
+findingsAt : String -> String -> List (Int, Int)
+findingsAt rule src = match lintParseSource src
+  Err _ => [(0, 0)]
+  Ok (decls, pos) =>
+    let facts = mkFileFacts src decls pos
+    let found =
+      lintProgramFacts
+        emptyStdlibIndex
+        (selectRules [rule] [])
+        "t.mdk"
+        facts
+        pos
+        decls
+    map findingPlace (applySuppressions facts found)
+
+lambdaFindingAt : String -> List (Int, Int)
+lambdaFindingAt src = findingsAt "rule-lambda-section" src
+
+findingPlace : Finding -> (Int, Int)
+findingPlace f = match f.loc
+  Some (Loc _ line col _ _) => (line, col)
+  None => (0, 0)
+
+lambdaBare : String
+lambdaBare = """f xs =
+  let n = 2
+  map (x => x + n) xs
+"""
+
+lambdaDirectiveAboveDecl : String
+lambdaDirectiveAboveDecl =
+  """-- lint-disable-next-line rule-lambda-section
+f xs =
+  let n = 2
+  map (x => x + n) xs
+"""
+
+lambdaDirectiveAboveLine : String
+lambdaDirectiveAboveLine =
+  """f xs =
+  let n = 2
+  -- lint-disable-next-line rule-lambda-section
+  map (x => x + n) xs
+"""
+
+lambdaDirectiveOtherRule : String
+lambdaDirectiveOtherRule =
+  """-- lint-disable-next-line rule-if-max-min
+f xs =
+  let n = 2
+  map (x => x + n) xs
+"""
+
+lambdaDirectiveFirstOnly : String
+lambdaDirectiveFirstOnly =
+  """-- lint-disable-next-line rule-lambda-section
+f xs =
+  let n = 2
+  map (x => x + n) xs
+
+g xs =
+  let n = 2
+  map (x => x + n) xs
+"""
+
+lambdaDirectiveSameLine : String
+lambdaDirectiveSameLine =
+  """f xs = -- lint-disable-line rule-lambda-section
+  let n = 2
+  map (x => x + n) xs
+"""
+
+test "a lambda finding is reported at the lambda, not at its declaration" =
+  expectEqual [(3, 6)] (lambdaFindingAt lambdaBare)
+
+test "a directive above a declaration silences a lambda finding inside it" =
+  expectEqual [] (lambdaFindingAt lambdaDirectiveAboveDecl)
+
+test "a directive above the lambda's own line silences it" =
+  expectEqual [] (lambdaFindingAt lambdaDirectiveAboveLine)
+
+test "a directive for another rule silences nothing" =
+  expectEqual [(4, 6)] (lambdaFindingAt lambdaDirectiveOtherRule)
+
+test "a directive above one declaration does not cover the declaration below" =
+  expectEqual [(8, 6)] (lambdaFindingAt lambdaDirectiveFirstOnly)
+
+test "a lint-disable-line on a declaration's first line covers that line only" =
+  expectEqual [(3, 6)] (lambdaFindingAt lambdaDirectiveSameLine)
+
+lambdaInImpl : String
+lambdaInImpl =
+  """data Box = Box
+
+-- lint-disable-next-line rule-lambda-section
+impl Show Box where
+  show b =
+    let n = 2
+    toString (map (x => x + n) [1])
+"""
+
+lambdaInTest : String
+lambdaInTest =
+  """-- lint-disable-next-line rule-lambda-section
+test "t" =
+  let n = 2
+  expectEqual [3] (map (x => x + n) [1])
+"""
+
+test "a directive above an impl or a test covers the lambdas in its bodies" = expectEach
+  [
+    ("impl", expectEqual [] (lambdaFindingAt lambdaInImpl)),
+    ("test", expectEqual [] (lambdaFindingAt lambdaInTest)),
+    (
+      "impl without the directive",
+      expectEqual
+        [(6, 18)]
+        (lambdaFindingAt
+          (replace
+            "-- lint-disable-next-line rule-lambda-section\n"
+            ""
+            lambdaInImpl)),
+    ),
+  ]
+
+-- ── a finding of the generic expression visitor points at its node ─────────────
+-- `rule-eager-default` is built with `exprRuleEditVisitors`, so it stands for
+-- every rule that is.  A finding sits at the first token of the node it is
+-- about, however deep in a `do` block or a `match` arm the node is; a node with
+-- no extent of its own sits where the nearest located node around it starts.
+
+eagerNested : String
+eagerNested =
+  """f k xs = match k
+  0 => 1
+  _ => do
+    let a = 2
+    match xs
+      [] => 0
+      _ => do
+        let w = optionOr (fresh k) (lookup k xs)
+        w + a
+"""
+
+eagerNoExtent : String
+eagerNoExtent = """f k r = do
+  x <- r
+  optionOr (fresh k) r.f
+"""
+
+eagerAboveDecl : String
+eagerAboveDecl =
+  """-- lint-disable-next-line rule-eager-default
+f k xs = do
+  x <- xs
+  optionOr (fresh k) (lookup k xs)
+"""
+
+test "a call nested in a do block in a match arm is reported at the call" =
+  expectEqual [(8, 16)] (findingsAt "rule-eager-default" eagerNested)
+
+test "a node with no extent of its own is reported where its enclosing node starts" =
+  expectEqual [(1, 8)] (findingsAt "rule-eager-default" eagerNoExtent)
+
+test "a directive above the declaration still silences a finding inside it" =
+  expectEqual [] (findingsAt "rule-eager-default" eagerAboveDecl)
+
+test "a directive on the line above the call silences it" =
+  expectEqual
+    []
+    (findingsAt
+      "rule-eager-default"
+      (replace
+        "        let w = optionOr"
+        "        -- lint-disable-next-line rule-eager-default\n        let w = optionOr"
+        eagerNested))
+
+-- The rules that read the declaration's head and keep the node they found.
+concatNested : String
+concatNested = """f x y = do
+  let a = 2
+  "a" ++ x ++ "b" ++ y
+"""
+
+bindChainNested : String
+bindChainNested =
+  """f r = do
+  let a = 2
+  match step1 r
+    Err e => Err e
+    Ok a => match step2 a
+      Err e => Err e
+      Ok b => match step3 b
+        Err e => Err e
+        Ok c => combine a b c
+"""
+
+test "a rule that holds the head node it found reports at that node" = expectEach
+  [
+    (
+      "concat-to-interp",
+      expectEqual [(3, 2)] (findingsAt "rule-concat-to-interp" concatNested),
+    ),
+    (
+      "bind-chain-to-do",
+      expectEqual [(3, 2)] (findingsAt "rule-bind-chain-to-do" bindChainNested),
+    ),
+  ]

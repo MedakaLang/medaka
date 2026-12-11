@@ -104,7 +104,7 @@ Instances: `Eq`, `Debug`
 
 ```
 data ArgSpec
-  = ArgSpec { program : String, verb : String, flags : List FlagSpec, trailing : Trailing, unknown : Unknown, strictDash : Bool }
+  = ArgSpec { program : String, verb : String, flags : List FlagSpec, trailing : Trailing, unknown : Unknown, strictDash : Bool, operands : String, takesOperands : Bool }
 ```
 
 A command's whole argument vocabulary.
@@ -112,6 +112,11 @@ A command's whole argument vocabulary.
 `program` and `verb` name the command in an error sentence and in
 `usageOf`: `medaka fmt` for a specification built with `spec "fmt"`, and
 the script's own name for one built with `script`.
+
+`operands` is what the usage line says the command takes after its
+flags. It is text for the reader, set by `withOperands`, and the parse
+does not read it. `takesOperands` is whether the parse accepts an
+argument no flag claims; `withNoOperands` turns it off.
 
 `strictDash` controls an undeclared single-dash token such as `-x`.
 When `False`, the default, it is a positional, so a file name starting
@@ -294,6 +299,38 @@ See `ArgSpec`.
 Err "medaka x: unrecognized flag '-foo' (known: none)"
 ```
 
+### `withOperands`
+
+```
+withOperands : String -> ArgSpec -> ArgSpec
+withOperands text sp
+```
+
+The specification with `text` as what its usage line says the command
+takes, in place of `[arguments]`.
+
+```medaka
+> usageOf (withOperands "<directory>..." (script "census" []))
+"usage: census <directory>..."
+```
+
+### `withNoOperands`
+
+```
+withNoOperands : ArgSpec -> ArgSpec
+withNoOperands sp
+```
+
+The specification of a command that takes nothing but its flags. Its
+usage line names no operands, and an argument no flag claims is refused.
+
+```medaka
+> usageOf (withNoOperands (script "census" []))
+"usage: census"
+> parseArgs (withNoOperands (script "census" [])) ["src"]
+Err "census: unexpected argument 'src' (census takes no arguments)"
+```
+
 ## Renderings of a specification
 
 ### `canonical`
@@ -354,6 +391,21 @@ The error for a flag the specification does not know.
 ```medaka
 > unknownFlagMessage (spec "fmt" [switch ["--write", "-w"] "w"]) "--zzz"
 "medaka fmt: unrecognized flag '--zzz' (known: --write, -w)"
+```
+
+### `unexpectedOperandMessage`
+
+```
+unexpectedOperandMessage : ArgSpec -> String -> String
+unexpectedOperandMessage sp tok
+```
+
+The error for an argument no flag claims, given to a command that
+takes none.
+
+```medaka
+> unexpectedOperandMessage (script "census" []) "src"
+"census: unexpected argument 'src' (census takes no arguments)"
 ```
 
 ### `missingValueMessage`
@@ -426,8 +478,8 @@ usageOf : ArgSpec -> String
 usageOf sp
 ```
 
-The usage text of a command: its name, then the flag table of
-`helpBlockOf` when it has a public flag. No trailing newline.
+The usage text of a command: its name and what it takes, then the flag
+table of `helpBlockOf` when it has a public flag. No trailing newline.
 
 ```medaka
 > usageOf (script "census" [switch ["--all", "-a"] "count every file"])

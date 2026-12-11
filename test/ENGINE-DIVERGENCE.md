@@ -468,7 +468,7 @@ The runtime `E-CYCLIC-VALUE` is retired: every engine initialises values strictl
 never reaches an engine.
 `llvm/lazy_effect_unforced`, `llvm/lazy_effect_unreferenced` (effectful top-level value,
 `T-TOPLEVEL-EFFECT`) and `llvm/lazy_global_string_read` (self-mention, `T-CYCLIC-VALUE`) moved
-there too, for the same reason; `llvm/lazy_exit_unforced` and `engine/init_exit_unforced` stay, since `exit : Int -> Unit` is
+there too, for the same reason; `llvm/lazy_exit_unforced` and `engine/init_exit_unforced` stay, since `exit : Int -> a` is
 row-less and the program is admitted: native and wasm abort startup with exit 3 and no output,
 and the engines gate's interpreter arm has no `exit` primitive (`eval:extern-not-implemented`).
 The **four dispatch-reaching fixtures** in that family — `llvmT/eager_global_{dispatch_hidden,

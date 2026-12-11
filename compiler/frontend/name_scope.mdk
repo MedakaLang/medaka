@@ -294,6 +294,16 @@ nameScopeWith key prelude prog surfaces =
     scSpacesOf = _ => spaceTables key prog surfaces,
   }
 
+-- Whether the prelude binds [n] in some namespace: a value, a runtime
+-- primitive, a constructor, a type, an interface or an effect label.
+export
+preludeBinds : PreludeNames -> String -> Bool
+preludeBinds prelude n =
+  omHasKey n prelude.pnBindings
+    || omHasKey n prelude.pnExterns
+    || omHasKey n prelude.pnCtors
+    || any ((_, names) => omHasKey n names) prelude.pnSpaces
+
 -- The prelude tables [scope] was built over: every scope built against one
 -- prelude answers the same, so a caller holding one need not build them again.
 export

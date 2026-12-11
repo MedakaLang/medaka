@@ -1,5 +1,5 @@
 # META
-source_lines=230
+source_lines=240
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-concat-to-interp: a `++` chain mixing string literals and expressions. Prefer string interpolation.
@@ -23,15 +23,22 @@ stages=DESUGAR,MARK
 -- text already contains a `\{` sequence is SKIPPED (would collide with the
 -- interpolation syntax).
 --
+-- An interpolated string cannot stand inside a hole (the lexer refuses nested
+-- interpolation).  So an operand that is itself an interpolated string gives
+-- its parts to the result; a chain with a hole operand that holds an
+-- interpolated string does not fire; and nothing is searched for inside a
+-- hole, of an existing interpolated string or of a chain that fired.
+--
 -- `++` is left-associative, so a chain nests leftward and a sub-chain
--- would fire again under the shared bottom-up driver; this rule therefore uses a
--- bespoke TOP-DOWN rewrite that fires once at the maximal chain and descends only
--- into hole operands (`rewriteConcatExpr`).
+-- would fire again under the shared bottom-up driver; this rule therefore
+-- fires once, top-down, at the maximal chain (`concatChainPick`).
 
-import frontend.ast.{Loc(..), Lit(..), InterpPart(..), Expr(..), Decl(..)}
+import frontend.ast.{
+  Loc(..), Lit(..), InterpPart(..), Expr(..), Decl(..), orElseLoc
+}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{listLen, anyList, isNonEmptyL}
+import support.util.{listLen, anyList}
 import tools.printer.{exprToString}
 import tools.lint_core.{
   Applicability(..),
@@ -52,11 +59,12 @@ import tools.lint_core.{
   fixLater,
   mkVisitorRule,
 }
+import list.{somes}
 import tools.lint_shared.{
   bindingOf,
   rebinds,
+  childExprs,
   declHeadHits,
-  mapChildExprs,
   replaceFix,
   ruleNameConcatToInterp,
   tightSpan,
@@ -94,15 +102,6 @@ concatOperandsOnto e acc = match unwrapLoc e
   EBinOp "++" l r _ => concatOperandsOnto l (r :: acc)
   _ => e :: acc
 
--- an operand that is a string literal (possibly under ELoc); the decoded value.
-strLitValueOf : Expr -> Option String
-strLitValueOf e = match unwrapLoc e
-  ELit (LString s) => Some s
-  _ => None
-
-isStrLitOperand : Expr -> Bool
-isStrLitOperand e = isSome (strLitValueOf e)
-
 -- decoded literal value contains the 2-char sequence `\{` (would open an interp
 -- hole) — such a literal is unsafe to inline into an interpolated string.
 hasBackslashBrace : String -> Bool
@@ -118,33 +117,49 @@ backslashBraceGo cs n i0 = go i0
       | arrayGetUnsafe i cs == '\\' && arrayGetUnsafe (i + 1) cs == '{' = True
       | otherwise = go (i + 1)
 
--- the chain qualifies: ≥1 literal, ≥2 non-literals, no literal already holds `\{`.
+isStrLitOperand : Expr -> Bool
+isStrLitOperand e = match unwrapLoc e
+  ELit (LString _) => True
+  _ => False
+
+-- an operand that becomes a hole: neither a string literal nor an interpolated
+-- string, which gives its parts.
+isHoleOperand : Expr -> Bool
+isHoleOperand e = match unwrapLoc e
+  ELit (LString _) => False
+  EStringInterp _ => False
+  _ => True
+
+-- [e] is, or holds somewhere inside it, an interpolated string.
+holdsInterp : Expr -> Bool
+holdsInterp e = match unwrapLoc e
+  EStringInterp _ => True
+  inner => anyList holdsInterp (childExprs inner)
+
+-- the chain qualifies: ≥1 literal, ≥2 non-literals, no text that already holds
+-- `\{`, and no hole that would hold an interpolated string.
 concatChainQualifies : List Expr -> Bool
 concatChainQualifies ops =
-  let lits = filterExprs isStrLitOperand ops
-  let holes = filterExprs (e => not (isStrLitOperand e)) ops
-  isNonEmptyL lits
-    && listLen holes >= 2
-    && not (anyList litHasBackslashBrace lits)
+  anyList isStrLitOperand ops
+    && listLen (filter (e => not (isStrLitOperand e)) ops) >= 2
+    && not (anyList textHasBackslashBrace (buildInterpParts ops))
+    && not (anyList holdsInterp (filter isHoleOperand ops))
 
-litHasBackslashBrace : Expr -> Bool
-litHasBackslashBrace e = match strLitValueOf e
-  Some s => hasBackslashBrace s
-  None => False
-
-filterExprs : (Expr -> Bool) -> List Expr -> List Expr
-filterExprs p es = filter p es
+textHasBackslashBrace : InterpPart -> Bool
+textHasBackslashBrace (InterpStr s) = hasBackslashBrace s
+textHasBackslashBrace (InterpExpr _) = False
 
 -- build the interpolated-string parts, merging adjacent literal text.  A literal
--- operand contributes its decoded text; a non-literal operand `e` becomes the hole
--- `\{e}` with `e` recursively rewritten (so a nested chain inside a hole is fixed).
+-- operand contributes its decoded text, an interpolated string its own parts,
+-- and any other operand `e` becomes the hole `\{e}`.
 buildInterpParts : List Expr -> List InterpPart
-buildInterpParts ops = mergeInterpStr (map operandToInterp ops)
+buildInterpParts ops = mergeInterpStr (flatMap operandParts ops)
 
-operandToInterp : Expr -> InterpPart
-operandToInterp e = match strLitValueOf e
-  Some s => InterpStr s
-  None => InterpExpr (rewriteConcatExpr e)
+operandParts : Expr -> List InterpPart
+operandParts e = match unwrapLoc e
+  ELit (LString s) => [InterpStr s]
+  EStringInterp parts => parts
+  _ => [InterpExpr e]
 
 -- coalesce consecutive `InterpStr` parts into one (cosmetic + matches how the
 -- lexer would re-tokenise the emitted string).
@@ -165,17 +180,12 @@ concatChainOf (EBinOp "++" l r rf) =
     None
 concatChainOf _ = None
 
--- top-down rewrite: fire once at the maximal chain, else descend into children.
-rewriteConcatExpr : Expr -> Expr
-rewriteConcatExpr e = match concatChainOf e
-  Some e2 => e2
-  None => mapChildExprs rewriteConcatExpr e
-
--- One rewritten node per maximal chain, with the chain's span: the search continues
--- into the hole operands, not the consumed `++` spine.
-concatChainPick : Expr -> Option ((Expr, Option Loc), List Expr)
-concatChainPick e =
-  map (e2 => ((e2, tightSpan e), concatOperands e)) (concatChainOf e)
+-- One rewritten node per maximal chain, with the chain's span.  The search
+-- ends at a chain that fired and at an interpolated string, which answers no
+-- hit: a chain inside a hole could only become a nested interpolation.
+concatChainPick : Expr -> Option (Option (Expr, Option Loc), List Expr)
+concatChainPick (EStringInterp _) = Some (None, [])
+concatChainPick e = map (e2 => (Some (e2, tightSpan e), [])) (concatChainOf e)
 
 ruleConcatToInterp : StdlibIndex ->
   String ->
@@ -187,7 +197,7 @@ ruleConcatToInterp idx _ facts _ _ = [OnDecl (concatToInterpAt idx facts)]
 
 concatToInterpAt : StdlibIndex -> FileFacts -> Ctx -> Decl -> List Finding
 concatToInterpAt idx facts ctx d =
-  map (concatToInterpHit idx facts ctx) (declHeadHits concatChainPick d)
+  map (concatToInterpHit idx facts ctx) (somes (declHeadHits concatChainPick d))
 
 concatToInterpHit : StdlibIndex ->
   FileFacts ->
@@ -196,7 +206,7 @@ concatToInterpHit : StdlibIndex ->
   Finding
 concatToInterpHit idx facts ctx (rewritten, span) =
   concatToInterpFinding
-    ctx.ctxSpan
+    (orElseLoc span ctx.ctxSpan)
     rewritten
     (fixLater (_ => concatToInterpFix idx facts ctx span rewritten))
 
@@ -233,37 +243,39 @@ concatToInterpFix idx facts ctx span rewritten =
       ctx
       (exprToString rewritten)
 # DESUGAR
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Lit" true) (mem "InterpPart" true) (mem "Expr" true) (mem "Decl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Lit" true) (mem "InterpPart" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "anyList" false) (mem "isNonEmptyL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "anyList" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" false) (mem "Fixability" true) (mem "Memo" false) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "fixLater" false) (mem "mkVisitorRule" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "bindingOf" false) (mem "rebinds" false) (mem "declHeadHits" false) (mem "mapChildExprs" false) (mem "replaceFix" false) (mem "ruleNameConcatToInterp" false) (mem "tightSpan" false) (mem "unwrapLoc" false))))
+(DUse false (UseGroup ("list") ((mem "somes" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "bindingOf" false) (mem "rebinds" false) (mem "childExprs" false) (mem "declHeadHits" false) (mem "replaceFix" false) (mem "ruleNameConcatToInterp" false) (mem "tightSpan" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameConcatToInterp")) (fa "summary" (ELit (LString "`++` chain mixing string literals and expressions. Prefer string interpolation `\"…\\{e}…\"` (hlint 'use interpolation')"))) (fa "doc" (ELit (LString "A `++` chain mixing string literals with expressions reads better as string interpolation.\n\nBefore:\n  \"n = \" ++ show n ++ \"!\"\nAfter:\n  \"n = \\{show n}!\""))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsWildIndex")))))) (EVar "ruleConcatToInterp")) (EVar "None")))
 (DTypeSig false "concatOperands" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "concatOperands" ((PVar "e")) (EApp (EApp (EVar "concatOperandsOnto") (EVar "e")) (EListLit)))
 (DTypeSig false "concatOperandsOnto" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Expr")))))
 (DFunDef false "concatOperandsOnto" ((PVar "e") (PVar "acc")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "++")) (PVar "l") (PVar "r") PWild) () (EApp (EApp (EVar "concatOperandsOnto") (EVar "l")) (EBinOp "::" (EVar "r") (EVar "acc")))) (arm PWild () (EBinOp "::" (EVar "e") (EVar "acc")))))
-(DTypeSig false "strLitValueOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "strLitValueOf" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" (PCon "LString" (PVar "s"))) () (EApp (EVar "Some") (EVar "s"))) (arm PWild () (EVar "None"))))
-(DTypeSig false "isStrLitOperand" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "isStrLitOperand" ((PVar "e")) (EApp (EVar "isSome") (EApp (EVar "strLitValueOf") (EVar "e"))))
 (DTypeSig false "hasBackslashBrace" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasBackslashBrace" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "backslashBraceGo") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0))))))
 (DTypeSig false "backslashBraceGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "backslashBraceGo" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n")) (EVar "False") (EIf (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "\\"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "{")))) (EVar "True") (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
+(DTypeSig false "isStrLitOperand" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isStrLitOperand" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" (PCon "LString" PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "isHoleOperand" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isHoleOperand" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" (PCon "LString" PWild)) () (EVar "False")) (arm (PCon "EStringInterp" PWild) () (EVar "False")) (arm PWild () (EVar "True"))))
+(DTypeSig false "holdsInterp" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "holdsInterp" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EStringInterp" PWild) () (EVar "True")) (arm (PVar "inner") () (EApp (EApp (EVar "anyList") (EVar "holdsInterp")) (EApp (EVar "childExprs") (EVar "inner"))))))
 (DTypeSig false "concatChainQualifies" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Bool")))
-(DFunDef false "concatChainQualifies" ((PVar "ops")) (EBlock (DoLet false false (PVar "lits") (EApp (EApp (EVar "filterExprs") (EVar "isStrLitOperand")) (EVar "ops"))) (DoLet false false (PVar "holes") (EApp (EApp (EVar "filterExprs") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isStrLitOperand") (EVar "e"))))) (EVar "ops"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "lits")) (EBinOp ">=" (EApp (EVar "listLen") (EVar "holes")) (ELit (LInt 2)))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "litHasBackslashBrace")) (EVar "lits")))))))
-(DTypeSig false "litHasBackslashBrace" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "litHasBackslashBrace" ((PVar "e")) (EMatch (EApp (EVar "strLitValueOf") (EVar "e")) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "hasBackslashBrace") (EVar "s"))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig false "filterExprs" (TyFun (TyFun (TyCon "Expr") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Expr")))))
-(DFunDef false "filterExprs" ((PVar "p") (PVar "es")) (EApp (EApp (EVar "filter") (EVar "p")) (EVar "es")))
+(DFunDef false "concatChainQualifies" ((PVar "ops")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "anyList") (EVar "isStrLitOperand")) (EVar "ops")) (EBinOp ">=" (EApp (EVar "listLen") (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isStrLitOperand") (EVar "e"))))) (EVar "ops"))) (ELit (LInt 2)))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "textHasBackslashBrace")) (EApp (EVar "buildInterpParts") (EVar "ops"))))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "holdsInterp")) (EApp (EApp (EVar "filter") (EVar "isHoleOperand")) (EVar "ops"))))))
+(DTypeSig false "textHasBackslashBrace" (TyFun (TyCon "InterpPart") (TyCon "Bool")))
+(DFunDef false "textHasBackslashBrace" ((PCon "InterpStr" (PVar "s"))) (EApp (EVar "hasBackslashBrace") (EVar "s")))
+(DFunDef false "textHasBackslashBrace" ((PCon "InterpExpr" PWild)) (EVar "False"))
 (DTypeSig false "buildInterpParts" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "InterpPart"))))
-(DFunDef false "buildInterpParts" ((PVar "ops")) (EApp (EVar "mergeInterpStr") (EApp (EApp (EVar "map") (EVar "operandToInterp")) (EVar "ops"))))
-(DTypeSig false "operandToInterp" (TyFun (TyCon "Expr") (TyCon "InterpPart")))
-(DFunDef false "operandToInterp" ((PVar "e")) (EMatch (EApp (EVar "strLitValueOf") (EVar "e")) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "InterpStr") (EVar "s"))) (arm (PCon "None") () (EApp (EVar "InterpExpr") (EApp (EVar "rewriteConcatExpr") (EVar "e"))))))
+(DFunDef false "buildInterpParts" ((PVar "ops")) (EApp (EVar "mergeInterpStr") (EApp (EApp (EVar "flatMap") (EVar "operandParts")) (EVar "ops"))))
+(DTypeSig false "operandParts" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "InterpPart"))))
+(DFunDef false "operandParts" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" (PCon "LString" (PVar "s"))) () (EListLit (EApp (EVar "InterpStr") (EVar "s")))) (arm (PCon "EStringInterp" (PVar "parts")) () (EVar "parts")) (arm PWild () (EListLit (EApp (EVar "InterpExpr") (EVar "e"))))))
 (DTypeSig false "mergeInterpStr" (TyFun (TyApp (TyCon "List") (TyCon "InterpPart")) (TyApp (TyCon "List") (TyCon "InterpPart"))))
 (DFunDef false "mergeInterpStr" ((PList)) (EListLit))
 (DFunDef false "mergeInterpStr" ((PCons (PCon "InterpStr" (PVar "a")) (PCons (PCon "InterpStr" (PVar "b")) (PVar "rest")))) (EApp (EVar "mergeInterpStr") (EBinOp "::" (EApp (EVar "InterpStr") (EBinOp "++" (EVar "a") (EVar "b"))) (EVar "rest"))))
@@ -271,52 +283,53 @@ concatToInterpFix idx facts ctx span rewritten =
 (DTypeSig false "concatChainOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))))
 (DFunDef false "concatChainOf" ((PCon "EBinOp" (PLit (LString "++")) (PVar "l") (PVar "r") (PVar "rf"))) (EBlock (DoLet false false (PVar "ops") (EApp (EVar "concatOperands") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "++"))) (EVar "l")) (EVar "r")) (EVar "rf")))) (DoExpr (EIf (EApp (EVar "concatChainQualifies") (EVar "ops")) (EApp (EVar "Some") (EApp (EVar "EStringInterp") (EApp (EVar "buildInterpParts") (EVar "ops")))) (EVar "None")))))
 (DFunDef false "concatChainOf" (PWild) (EVar "None"))
-(DTypeSig false "rewriteConcatExpr" (TyFun (TyCon "Expr") (TyCon "Expr")))
-(DFunDef false "rewriteConcatExpr" ((PVar "e")) (EMatch (EApp (EVar "concatChainOf") (EVar "e")) (arm (PCon "Some" (PVar "e2")) () (EVar "e2")) (arm (PCon "None") () (EApp (EApp (EVar "mapChildExprs") (EVar "rewriteConcatExpr")) (EVar "e")))))
-(DTypeSig false "concatChainPick" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyTuple (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "Expr"))))))
-(DFunDef false "concatChainPick" ((PVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "e2")) (ETuple (ETuple (EVar "e2") (EApp (EVar "tightSpan") (EVar "e"))) (EApp (EVar "concatOperands") (EVar "e"))))) (EApp (EVar "concatChainOf") (EVar "e"))))
+(DTypeSig false "concatChainPick" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "Option") (TyTuple (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "Expr"))))))
+(DFunDef false "concatChainPick" ((PCon "EStringInterp" PWild)) (EApp (EVar "Some") (ETuple (EVar "None") (EListLit))))
+(DFunDef false "concatChainPick" ((PVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "e2")) (ETuple (EApp (EVar "Some") (ETuple (EVar "e2") (EApp (EVar "tightSpan") (EVar "e")))) (EListLit)))) (EApp (EVar "concatChainOf") (EVar "e"))))
 (DTypeSig false "ruleConcatToInterp" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor"))))))))
 (DFunDef false "ruleConcatToInterp" ((PVar "idx") PWild (PVar "facts") PWild PWild) (EListLit (EApp (EVar "OnDecl") (EApp (EApp (EVar "concatToInterpAt") (EVar "idx")) (EVar "facts")))))
 (DTypeSig false "concatToInterpAt" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "concatToInterpAt" ((PVar "idx") (PVar "facts") (PVar "ctx") (PVar "d")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "concatToInterpHit") (EVar "idx")) (EVar "facts")) (EVar "ctx"))) (EApp (EApp (EVar "declHeadHits") (EVar "concatChainPick")) (EVar "d"))))
+(DFunDef false "concatToInterpAt" ((PVar "idx") (PVar "facts") (PVar "ctx") (PVar "d")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "concatToInterpHit") (EVar "idx")) (EVar "facts")) (EVar "ctx"))) (EApp (EVar "somes") (EApp (EApp (EVar "declHeadHits") (EVar "concatChainPick")) (EVar "d")))))
 (DTypeSig false "concatToInterpHit" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyTuple (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "Finding"))))))
-(DFunDef false "concatToInterpHit" ((PVar "idx") (PVar "facts") (PVar "ctx") (PTuple (PVar "rewritten") (PVar "span"))) (EApp (EApp (EApp (EVar "concatToInterpFinding") (EFieldAccess (EVar "ctx") "ctxSpan")) (EVar "rewritten")) (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "concatToInterpFix") (EVar "idx")) (EVar "facts")) (EVar "ctx")) (EVar "span")) (EVar "rewritten"))))))
+(DFunDef false "concatToInterpHit" ((PVar "idx") (PVar "facts") (PVar "ctx") (PTuple (PVar "rewritten") (PVar "span"))) (EApp (EApp (EApp (EVar "concatToInterpFinding") (EApp (EApp (EVar "orElseLoc") (EVar "span")) (EFieldAccess (EVar "ctx") "ctxSpan"))) (EVar "rewritten")) (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "concatToInterpFix") (EVar "idx")) (EVar "facts")) (EVar "ctx")) (EVar "span")) (EVar "rewritten"))))))
 (DTypeSig false "concatToInterpFinding" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "Memo") (TyApp (TyCon "Option") (TyCon "Fix"))) (TyCon "Finding")))))
 (DFunDef false "concatToInterpFinding" ((PVar "loc") (PVar "rewritten") (PVar "fix")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameConcatToInterp")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "`++` chain of string literals and expressions. Rewrite as an interpolated string '")) (EApp (EVar "exprToString") (EVar "rewritten"))) (ELit (LString "'")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EVar "loc")) (fa "fix" (EVar "fix")))))
 (DTypeSig false "concatToInterpFix" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Fix"))))))))
 (DFunDef false "concatToInterpFix" ((PVar "idx") (PVar "facts") (PVar "ctx") (PVar "span") (PVar "rewritten")) (EIf (EApp (EApp (EApp (EApp (EVar "rebinds") (EVar "idx")) (EVar "facts")) (EVar "ctx")) (ELit (LString "display"))) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "replaceFix") (EVar "Safe")) (ELit (LString "interpolate the string"))) (EVar "span")) (EApp (EVar "bindingOf") (EVar "rewritten"))) (EVar "ctx")) (EApp (EVar "exprToString") (EVar "rewritten")))))
 # MARK
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Lit" true) (mem "InterpPart" true) (mem "Expr" true) (mem "Decl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Lit" true) (mem "InterpPart" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "anyList" false) (mem "isNonEmptyL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "anyList" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" false) (mem "Fixability" true) (mem "Memo" false) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "fixLater" false) (mem "mkVisitorRule" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "bindingOf" false) (mem "rebinds" false) (mem "declHeadHits" false) (mem "mapChildExprs" false) (mem "replaceFix" false) (mem "ruleNameConcatToInterp" false) (mem "tightSpan" false) (mem "unwrapLoc" false))))
+(DUse false (UseGroup ("list") ((mem "somes" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "bindingOf" false) (mem "rebinds" false) (mem "childExprs" false) (mem "declHeadHits" false) (mem "replaceFix" false) (mem "ruleNameConcatToInterp" false) (mem "tightSpan" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameConcatToInterp")) (fa "summary" (ELit (LString "`++` chain mixing string literals and expressions. Prefer string interpolation `\"…\\{e}…\"` (hlint 'use interpolation')"))) (fa "doc" (ELit (LString "A `++` chain mixing string literals with expressions reads better as string interpolation.\n\nBefore:\n  \"n = \" ++ show n ++ \"!\"\nAfter:\n  \"n = \\{show n}!\""))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsWildIndex")))))) (EVar "ruleConcatToInterp")) (EVar "None")))
 (DTypeSig false "concatOperands" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "concatOperands" ((PVar "e")) (EApp (EApp (EVar "concatOperandsOnto") (EVar "e")) (EListLit)))
 (DTypeSig false "concatOperandsOnto" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Expr")))))
 (DFunDef false "concatOperandsOnto" ((PVar "e") (PVar "acc")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "++")) (PVar "l") (PVar "r") PWild) () (EApp (EApp (EVar "concatOperandsOnto") (EVar "l")) (EBinOp "::" (EVar "r") (EVar "acc")))) (arm PWild () (EBinOp "::" (EVar "e") (EVar "acc")))))
-(DTypeSig false "strLitValueOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "strLitValueOf" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" (PCon "LString" (PVar "s"))) () (EApp (EVar "Some") (EVar "s"))) (arm PWild () (EVar "None"))))
-(DTypeSig false "isStrLitOperand" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "isStrLitOperand" ((PVar "e")) (EApp (EVar "isSome") (EApp (EVar "strLitValueOf") (EVar "e"))))
 (DTypeSig false "hasBackslashBrace" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasBackslashBrace" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "backslashBraceGo") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0))))))
 (DTypeSig false "backslashBraceGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "backslashBraceGo" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n")) (EVar "False") (EIf (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "\\"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "{")))) (EVar "True") (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
+(DTypeSig false "isStrLitOperand" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isStrLitOperand" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" (PCon "LString" PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "isHoleOperand" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isHoleOperand" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" (PCon "LString" PWild)) () (EVar "False")) (arm (PCon "EStringInterp" PWild) () (EVar "False")) (arm PWild () (EVar "True"))))
+(DTypeSig false "holdsInterp" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "holdsInterp" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EStringInterp" PWild) () (EVar "True")) (arm (PVar "inner") () (EApp (EApp (EVar "anyList") (EVar "holdsInterp")) (EApp (EVar "childExprs") (EVar "inner"))))))
 (DTypeSig false "concatChainQualifies" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Bool")))
-(DFunDef false "concatChainQualifies" ((PVar "ops")) (EBlock (DoLet false false (PVar "lits") (EApp (EApp (EVar "filterExprs") (EVar "isStrLitOperand")) (EVar "ops"))) (DoLet false false (PVar "holes") (EApp (EApp (EVar "filterExprs") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isStrLitOperand") (EVar "e"))))) (EVar "ops"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "lits")) (EBinOp ">=" (EApp (EVar "listLen") (EVar "holes")) (ELit (LInt 2)))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "litHasBackslashBrace")) (EVar "lits")))))))
-(DTypeSig false "litHasBackslashBrace" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "litHasBackslashBrace" ((PVar "e")) (EMatch (EApp (EVar "strLitValueOf") (EVar "e")) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "hasBackslashBrace") (EVar "s"))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig false "filterExprs" (TyFun (TyFun (TyCon "Expr") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Expr")))))
-(DFunDef false "filterExprs" ((PVar "p") (PVar "es")) (EApp (EApp (EMethodRef "filter") (EVar "p")) (EVar "es")))
+(DFunDef false "concatChainQualifies" ((PVar "ops")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "anyList") (EVar "isStrLitOperand")) (EVar "ops")) (EBinOp ">=" (EApp (EVar "listLen") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isStrLitOperand") (EVar "e"))))) (EVar "ops"))) (ELit (LInt 2)))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "textHasBackslashBrace")) (EApp (EVar "buildInterpParts") (EVar "ops"))))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "holdsInterp")) (EApp (EApp (EMethodRef "filter") (EVar "isHoleOperand")) (EVar "ops"))))))
+(DTypeSig false "textHasBackslashBrace" (TyFun (TyCon "InterpPart") (TyCon "Bool")))
+(DFunDef false "textHasBackslashBrace" ((PCon "InterpStr" (PVar "s"))) (EApp (EVar "hasBackslashBrace") (EVar "s")))
+(DFunDef false "textHasBackslashBrace" ((PCon "InterpExpr" PWild)) (EVar "False"))
 (DTypeSig false "buildInterpParts" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "InterpPart"))))
-(DFunDef false "buildInterpParts" ((PVar "ops")) (EApp (EVar "mergeInterpStr") (EApp (EApp (EMethodRef "map") (EVar "operandToInterp")) (EVar "ops"))))
-(DTypeSig false "operandToInterp" (TyFun (TyCon "Expr") (TyCon "InterpPart")))
-(DFunDef false "operandToInterp" ((PVar "e")) (EMatch (EApp (EVar "strLitValueOf") (EVar "e")) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "InterpStr") (EVar "s"))) (arm (PCon "None") () (EApp (EVar "InterpExpr") (EApp (EVar "rewriteConcatExpr") (EVar "e"))))))
+(DFunDef false "buildInterpParts" ((PVar "ops")) (EApp (EVar "mergeInterpStr") (EApp (EApp (EDictApp "flatMap") (EVar "operandParts")) (EVar "ops"))))
+(DTypeSig false "operandParts" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "InterpPart"))))
+(DFunDef false "operandParts" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" (PCon "LString" (PVar "s"))) () (EListLit (EApp (EVar "InterpStr") (EVar "s")))) (arm (PCon "EStringInterp" (PVar "parts")) () (EVar "parts")) (arm PWild () (EListLit (EApp (EVar "InterpExpr") (EVar "e"))))))
 (DTypeSig false "mergeInterpStr" (TyFun (TyApp (TyCon "List") (TyCon "InterpPart")) (TyApp (TyCon "List") (TyCon "InterpPart"))))
 (DFunDef false "mergeInterpStr" ((PList)) (EListLit))
 (DFunDef false "mergeInterpStr" ((PCons (PCon "InterpStr" (PVar "a")) (PCons (PCon "InterpStr" (PVar "b")) (PVar "rest")))) (EApp (EVar "mergeInterpStr") (EBinOp "::" (EApp (EVar "InterpStr") (EBinOp "++" (EVar "a") (EVar "b"))) (EVar "rest"))))
@@ -324,16 +337,15 @@ concatToInterpFix idx facts ctx span rewritten =
 (DTypeSig false "concatChainOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))))
 (DFunDef false "concatChainOf" ((PCon "EBinOp" (PLit (LString "++")) (PVar "l") (PVar "r") (PVar "rf"))) (EBlock (DoLet false false (PVar "ops") (EApp (EVar "concatOperands") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "++"))) (EVar "l")) (EVar "r")) (EVar "rf")))) (DoExpr (EIf (EApp (EVar "concatChainQualifies") (EVar "ops")) (EApp (EVar "Some") (EApp (EVar "EStringInterp") (EApp (EVar "buildInterpParts") (EVar "ops")))) (EVar "None")))))
 (DFunDef false "concatChainOf" (PWild) (EVar "None"))
-(DTypeSig false "rewriteConcatExpr" (TyFun (TyCon "Expr") (TyCon "Expr")))
-(DFunDef false "rewriteConcatExpr" ((PVar "e")) (EMatch (EApp (EVar "concatChainOf") (EVar "e")) (arm (PCon "Some" (PVar "e2")) () (EVar "e2")) (arm (PCon "None") () (EApp (EApp (EVar "mapChildExprs") (EVar "rewriteConcatExpr")) (EVar "e")))))
-(DTypeSig false "concatChainPick" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyTuple (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "Expr"))))))
-(DFunDef false "concatChainPick" ((PVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e2")) (ETuple (ETuple (EVar "e2") (EApp (EVar "tightSpan") (EVar "e"))) (EApp (EVar "concatOperands") (EVar "e"))))) (EApp (EVar "concatChainOf") (EVar "e"))))
+(DTypeSig false "concatChainPick" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "Option") (TyTuple (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "Expr"))))))
+(DFunDef false "concatChainPick" ((PCon "EStringInterp" PWild)) (EApp (EVar "Some") (ETuple (EVar "None") (EListLit))))
+(DFunDef false "concatChainPick" ((PVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e2")) (ETuple (EApp (EVar "Some") (ETuple (EVar "e2") (EApp (EVar "tightSpan") (EVar "e")))) (EListLit)))) (EApp (EVar "concatChainOf") (EVar "e"))))
 (DTypeSig false "ruleConcatToInterp" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor"))))))))
 (DFunDef false "ruleConcatToInterp" ((PVar "idx") PWild (PVar "facts") PWild PWild) (EListLit (EApp (EVar "OnDecl") (EApp (EApp (EVar "concatToInterpAt") (EVar "idx")) (EVar "facts")))))
 (DTypeSig false "concatToInterpAt" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "concatToInterpAt" ((PVar "idx") (PVar "facts") (PVar "ctx") (PVar "d")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "concatToInterpHit") (EVar "idx")) (EVar "facts")) (EVar "ctx"))) (EApp (EApp (EVar "declHeadHits") (EVar "concatChainPick")) (EVar "d"))))
+(DFunDef false "concatToInterpAt" ((PVar "idx") (PVar "facts") (PVar "ctx") (PVar "d")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "concatToInterpHit") (EVar "idx")) (EVar "facts")) (EVar "ctx"))) (EApp (EVar "somes") (EApp (EApp (EVar "declHeadHits") (EVar "concatChainPick")) (EVar "d")))))
 (DTypeSig false "concatToInterpHit" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyTuple (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "Finding"))))))
-(DFunDef false "concatToInterpHit" ((PVar "idx") (PVar "facts") (PVar "ctx") (PTuple (PVar "rewritten") (PVar "span"))) (EApp (EApp (EApp (EVar "concatToInterpFinding") (EFieldAccess (EVar "ctx") "ctxSpan")) (EVar "rewritten")) (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "concatToInterpFix") (EVar "idx")) (EVar "facts")) (EVar "ctx")) (EVar "span")) (EVar "rewritten"))))))
+(DFunDef false "concatToInterpHit" ((PVar "idx") (PVar "facts") (PVar "ctx") (PTuple (PVar "rewritten") (PVar "span"))) (EApp (EApp (EApp (EVar "concatToInterpFinding") (EApp (EApp (EVar "orElseLoc") (EVar "span")) (EFieldAccess (EVar "ctx") "ctxSpan"))) (EVar "rewritten")) (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "concatToInterpFix") (EVar "idx")) (EVar "facts")) (EVar "ctx")) (EVar "span")) (EVar "rewritten"))))))
 (DTypeSig false "concatToInterpFinding" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "Memo") (TyApp (TyCon "Option") (TyCon "Fix"))) (TyCon "Finding")))))
 (DFunDef false "concatToInterpFinding" ((PVar "loc") (PVar "rewritten") (PVar "fix")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameConcatToInterp")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "`++` chain of string literals and expressions. Rewrite as an interpolated string '")) (EApp (EVar "exprToString") (EVar "rewritten"))) (ELit (LString "'")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EVar "loc")) (fa "fix" (EVar "fix")))))
 (DTypeSig false "concatToInterpFix" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Fix"))))))))

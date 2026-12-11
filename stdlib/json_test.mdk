@@ -214,10 +214,10 @@ test "parse names a character with no glyph by its code point" =
       Err "unexpected character 'x'",
     ]
     [
-      parse "﻿{}",
-      parse "[﻿]",
+      parse "\u{feff}{}",
+      parse "[\u{feff}]",
       parse "\u{01}",
-      parse "[1, ]",
+      parse "[1, \u{7f}]",
       parse "x",
     ]
 

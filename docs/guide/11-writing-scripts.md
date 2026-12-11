@@ -225,6 +225,15 @@ ext         files   share
 mdk: ["tree/src/a.mdk", "tree/src/b.mdk", "tree/src/sub/c.mdk"]
 ```
 
+`walkFiles` follows symbolic links and stops at the first entry it cannot read.
+For a tree you did not make, `walkFilesLenient root` returns `(files, problems)`:
+every regular file, and a message for each entry it could not read (a dangling
+link, a directory without permission). It does not enter a link to a directory,
+so a link that points at its own parent cannot trap it. `withTempDir prefix body`
+runs `body` with a new private directory under `TMPDIR` (or `/tmp`) and removes it
+and everything in it afterwards; `removeTree path` removes a path of your own the
+same way and never follows a link.
+
 `io.readLines` is used to count lines rather than `string.lines`: see
 [Line counts](#line-counts) below.
 
@@ -554,7 +563,7 @@ most of them; the aim here is to save the round trip.
 
 Statements in `main` are lines of an indented block. `do` is for chaining `Option`
 and `Result` values, not for sequencing output; used for output it gives
-`` this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`; bind a plain `Unit` with `let` instead of `<-` ``.
+`` this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`; a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …` ``.
 
 ```medaka
 main =
@@ -595,6 +604,12 @@ main =
 hello
 Err "ENOENT: No such file or directory"
 ```
+
+`readFile` returns text, so a file that is not valid UTF-8 is an `Err`:
+`EILSEQ: <path>: not valid UTF-8 (use readFileBytes for raw bytes)`. Python's
+`open(p).read()` raises `UnicodeDecodeError` on the same file. A script that reads
+files it did not write, such as every file of a repository, matches on that `Err` and
+skips the file, or reads it with `readFileBytes`.
 
 `let _ = writeFile …` also compiles, and throws the `Err` away without a word. The
 house style keeps `let _ =` inside `do` blocks; in a plain block, unwrap or match.
@@ -647,11 +662,12 @@ Most of what scripts need is not in the prelude. Where the common names live:
   `contains`, `replace`, `replaceAll`, `replaceOnce`, `toFixed`, `chars`, and the
   questions about a string's characters: `all`, `any`, `find`, `countWhere`,
   `takeWhile`, `dropWhile`, `span`.
-- `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `last`, `reverse`, `zip`.
+- `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `reverse`, `zip`, and `last`,
+  which gives an `Option` because a list may be empty.
 - `path`: `basename`, `dirname`, `extname`.
 - `map`: `countBy`, `groupByKey`, `entries`.
 - The prelude, with no import: `map`, `filter`, `flatMap`, `any`, `fold`, `each`,
-  `length`, `debug`, `resultOrPanic`. There is no `concatMap` (it is `flatMap`) and
+  `length`, `intToString`, `debug`, `resultOrPanic`. There is no `concatMap` (it is `flatMap`) and
   no `foldl` (it is `fold`); `concatMap` gives
   `` unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka) ``.
 
@@ -893,6 +909,55 @@ refused: this hook lets no tool run `rm -rf`
 exit 2
 ```
 
+A script that answers as its input arrives reads one line at a time with
+`readLineOpt ()`, which is `None` at the end of the input:
+
+```medaka
+number : Int -> <Stdin, Stdout> Unit
+number n = match readLineOpt ()
+  None => println "\{n} lines"
+  Some line =>
+    println "\{n + 1}: \{line}"
+    number (n + 1)
+
+main = number 0
+```
+
+```medaka-expect
+0 lines
+```
+
+```
+$ printf 'a\nb\n' | medaka run rt_lines.mdk
+1: a
+2: b
+2 lines
+```
+
+`exit` does not return, so it stands where a value of any type is due. A script can
+keep one way out for bad input and call it from anywhere:
+
+```medaka
+import io.{eprintln}
+import string.{toInt}
+
+die : String -> <Stderr> a
+die why =
+  eprintln why
+  exit 2
+
+port : String -> <Stderr> Int
+port text = match toInt text
+  Some n => n
+  None => die "not a port: \{text}"
+
+main = println (port "8080")
+```
+
+```medaka-expect
+8080
+```
+
 A `String` is always valid UTF-8, so `readAll` puts U+FFFD in place of each input
 byte that is not. Python's `sys.stdin.read()` raises on such input instead. Where a
 script and its Python original must agree on JSON, two more differences matter:
@@ -914,17 +979,21 @@ or `process` is stopped the same way when the reader of its own output leaves.
 
 `args ()` is the list of arguments after the script's name. For a script with
 flags, describe them once with the `args` module: `script` names the script and
-lists its flags, and `parseOrExit` reads the arguments against that list.
+lists its flags, `withOperands` says what else it takes, and `parseOrExit` reads
+the arguments against that list.
 
 ```medaka
-import args.{flag, flagValue, intValue, parseOrExit, script, switch}
+import args.{
+  flag, flagValue, intValue, parseOrExit, script, switch, withOperands
+}
 import string.{join}
 
--- census [--all] [--top N] <directory>...
-census = script "census" [
+flags = [
   switch ["--all", "-a"] "count hidden files too",
   intValue ["--top"] "N" "show only the N largest",
 ]
+
+census = withOperands "<directory>..." (script "census" flags)
 
 main =
   let given = parseOrExit census
@@ -943,7 +1012,7 @@ $ medaka run rt_flags.mdk --top 3 src docs
 all=False top=3
 directories: src docs
 $ medaka run rt_flags.mdk --help
-usage: census [options] [arguments]
+usage: census [options] <directory>...
 
 options:
   --all, -a   count hidden files too
@@ -956,7 +1025,9 @@ exit 2
 `--help` and `-h` print that usage text and exit with status 0. An argument the
 list refuses is reported on standard error under the script's name, with exit
 status 2. `flag`, `flagValue` and `flagValues` then ask what was given, and
-`.positionals` holds the arguments no flag claimed. A script that wants to decide
+`.positionals` holds the arguments no flag claimed. A script that takes only
+flags wraps its list in `withNoOperands` instead of `withOperands`, and such an
+argument is then refused like an unknown flag. A script that wants to decide
 for itself calls `outcomeOf` on `args ()` and matches on `Parsed`, `HelpAsked` and
 `Refused`.
 
@@ -1058,7 +1129,7 @@ file compared byte for byte with `diff -u` output can differ. For these inputs:
 ```medaka
 import diff.{unified}
 
-main = print (unified 3 ("A", "c\na\n") ("B", "b\nc\nc\na\na\n"))
+main = print (unified 3 ("A", "b\na\na\na\na\n") ("B", "a\na\nb\n"))
 ```
 
 Medaka prints:
@@ -1066,12 +1137,13 @@ Medaka prints:
 ```medaka-expect
 --- A
 +++ B
-@@ -1,2 +1,5 @@
-+b
- c
-+c
+@@ -1,5 +1,3 @@
+-b
  a
-+a
+ a
+-a
+-a
++b
 ```
 
 GNU `diff -U3 --label A --label B` prints:
@@ -1079,18 +1151,23 @@ GNU `diff -U3 --label A --label B` prints:
 ```
 --- A
 +++ B
-@@ -1,2 +1,5 @@
-+b
- c
-+c
-+a
+@@ -1,5 +1,3 @@
+-b
+-a
+-a
  a
+ a
++b
 ```
 
 ## Python and shell idioms in Medaka
 
 The thirty idioms below are the ones Python and shell scripts reach for most. The
 table is sorted by the middle column, which counts the scripts each idiom appeared in.
+The last two rows, for links and file times, were added after the count and show a
+dash. A file's modification time, as `fs.stat` and `statFile` answer it, is in seconds
+since the Unix epoch with the fraction the file system keeps, and `setModifiedTime`
+takes the same.
 Where Python and shell spell the same thing differently, both are given. Each cell on
 the right is a line from a program that runs in the test suite, with the first set of
 definitions below in force. The cells that use `sh` or `runCommand` come from a second
@@ -1173,6 +1250,8 @@ main =
 | `basename p`, `os.path.basename(p)` | 552 | `println (basename "src/lib/main.mdk")` |
 | `sort \| uniq -c`, `Counter(xs)` | 507 | `println (debug (entries (countBy (x => x) ["a", "b", "a"])))` |
 | `diff -u a b`, `difflib.unified_diff` | 336 | `print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))` |
+| `os.symlink(t, p)`, `ln -s t p` | – | `resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")` |
+| `os.utime(p, (t, t))`, `touch -d @t p` | – | `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)` |
 
 Where a count is shared (the three string idioms), the three were counted together.
 A cell that prints nothing, such as the `mkdirAll` one, is a statement whose effect is the point.

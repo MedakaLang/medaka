@@ -1,4 +1,7 @@
-import async.{Async, runAsync, sleep, expiredNow, spawn, liftIO, yield}
+import async.{
+  Async, runAsync, sleep, expiredNow, spawn, liftIO, yield, concurrent
+}
+import list.{replicate}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
   OutputStream(..), ProcessError(..), closeStdin, dispose, submit, abortStart,
@@ -8,7 +11,7 @@ import process_async.{
   newCancelToken, cancel, cancelled, after, deadlineWait, startUntil, waitUntil,
   Deadline, WaitResult(..), readUntil, ReadResult(..), writeUntil,
   WriteResult(..), StartResult(..), LaunchStop(..), terminateUntil,
-  StopResult(..)
+  StopResult(..), exitWaits
 }
 import bytes.{encodeUtf8, decodeUtf8}
 import string.{repeat, trim}
@@ -28,6 +31,30 @@ options = SpawnOptions {
 
 pipedOptions : List String -> SpawnOptions
 pipedOptions args = { options | argv = args, stdin = Piped, stdout = Piped }
+
+test "how a read, a write, a wait and a stop ended can be compared and printed" =
+  expectEqual
+    (
+      True,
+      [
+        "ReadTimedOut",
+        "WriteTimedOut 2",
+        "ChildExited (Exited 3)",
+        "Killed (Signalled 9 False)",
+      ],
+    )
+    (
+      ChildExited (Exited 0) == ChildExited (Exited 0)
+        && Written 4 /= WriteTimedOut 4
+        && ReadCancelled /= EndOfStream
+        && Stopped (Exited 0) /= KillTimedOut,
+      [
+        debug ReadTimedOut,
+        debug (WriteTimedOut 2),
+        debug (ChildExited (Exited 3)),
+        debug (Killed (Signalled 9 False)),
+      ],
+    )
 
 test "cancel tokens retain cancellation" =
   let token = newCancelToken ()
@@ -67,6 +94,49 @@ test "launch transfers an owner and observes direct child exit" =
       let disposed = dispose p
       match (exited, disposed)
         (Ok (ChildExited (Exited 0)), Ok _) => True
+        _ => False
+    _ => False
+  expectTrue result
+
+-- Starts `/bin/true` and waits for it: whether it ran and exited with 0.
+startAndWait : Deadline <Clock, Exec "/bin/true" | e> ->
+  Async <Clock, Exec "/bin/true" | e> Bool
+startAndWait deadline = deferThen (startUntil
+  "/bin/true"
+  options
+  deadline
+  (newCancelToken ())) (outcome => match outcome
+  Ok (Started p) => deferThen (waitUntil
+    p
+    deadline
+    (newCancelToken ())) (exited => liftIO (_ => match (exited, dispose p)
+    (Ok (ChildExited (Exited 0)), Ok _) => True
+    _ => False))
+  _ => deferPure False)
+
+test "more tasks than the launch queue holds all start their program" =
+  let deadline = runAsync (after (millis 20000))
+  let ran = runAsync (concurrent (replicate 24 (startAndWait deadline)))
+  expectEqual 24 (count identity ran)
+
+test "a wait watches the child's exit while it runs, and nothing of a collected child" =
+  let deadline = runAsync (after (millis 5000))
+  let outcome =
+    runAsync
+      (startUntil
+        "/bin/sh"
+        (pipedOptions ["-c", "read line"])
+        deadline
+        (newCancelToken ()))
+  let result = match outcome
+    Ok (Started p) =>
+      let running = length (exitWaits p)
+      let closed = closeStdin p
+      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+      let collected = length (exitWaits p)
+      let disposed = dispose p
+      match (running, closed, exited, collected, disposed)
+        (1, Ok _, Ok (ChildExited (Exited _)), 0, Ok _) => True
         _ => False
     _ => False
   expectTrue result

@@ -1,5 +1,5 @@
 # META
-source_lines=1173
+source_lines=1249
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
@@ -8,9 +8,9 @@ import array as A
 import bytes as B
 import file as F
 import fs.{
-  copyFile, copyTree, editFile, errCode, findProgram, fixtureFilesIn, glob,
-  isDir, isFile, mkdirAll, mkdirAllDurably, namePath, stat, walkDir, walkFiles,
-  walkFilesSkipping
+  FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
+  fixtureFilesIn, glob, isDir, isFile, mkdirAll, mkdirAllDurably, namePath,
+  readBoth, sameBlocks, sameContent, stat, walkDir, walkFiles, walkFilesSkipping
 }
 import list.{sort}
 import string.{contains, drop, endsWith, startsWith}
@@ -1175,12 +1175,88 @@ test "findProgram needs an execute permission bit" = withScratchDir (dir =>
         (Some runnable, None)
         (findProgram runnable, findProgram plain)
     _ => fail "could not write the fixtures")
+
+-- # entryKind
+
+test "entryKind of a character device is SpecialFile" =
+  expectEqual (Ok SpecialFile) (entryKind "/dev/null")
+
+test "entryKind of a named pipe is SpecialFile" = withScratchDir (dir =>
+  let pipe = joinPath dir "pipe"
+  match runVerb "mkfifo" [pipe]
+    Ok (0, _, _) => expectEqual (Ok SpecialFile) (entryKind pipe)
+    other => fail "mkfifo failed: \{debug other}")
+
+test "sameContent of a named pipe is an Err and does not block" = withScratchDir
+  (dir =>
+    let pipe = joinPath dir "pipe"
+    let path = joinPath dir "a.bin"
+    match (writeFileBytes path [||], runVerb "mkfifo" [pipe])
+      (Ok _, Ok (0, _, _)) =>
+        expectErrContains "EINVAL: \{pipe}: " (sameContent path pipe)
+      other => fail "setup failed: \{debug other}")
+
+-- # sameContent
+
+-- `n` bytes counting up and wrapping at 256.
+ramp : Int -> Array Int
+ramp n = A.makeWith n (i => bitAnd i 255)
+
+-- Larger than two of the 64 KiB blocks `sameContent` asks for.
+bigBytes : Array Int
+bigBytes = ramp 200000
+
+-- `sameBlocks` over two readers whose blocks differ in length: the second
+-- reader has had its first 100 bytes read away, so its first block is shorter
+-- than the first reader's.
+misalignedVerdict : String ->
+  String ->
+  <FileRead, FileWrite> Result F.FileError (Result String Bool)
+misalignedVerdict a b = F.withReader a (ra => F.withReader b (rb => do
+  _ <- F.read rb 100
+  Ok (sameBlocks a b ra rb)))
+
+test "sameBlocks compares readers that return blocks of different lengths" = withScratchDir
+  (dir =>
+    let a = joinPath dir "a.bin"
+    let b = joinPath dir "b.bin"
+    let content = ramp 30000
+    match writeFileBytes a content
+      Err e => fail "setup failed: \{e}"
+      Ok _ => match writeFileBytes b (A.concat [|A.make 100 7, content|])
+        Err e => fail "setup failed: \{e}"
+        Ok _ => expectEqual (Ok (Ok True)) (misalignedVerdict a b))
+
+test "sameBlocks finds a difference after blocks of different lengths" = withScratchDir
+  (dir =>
+    let a = joinPath dir "a.bin"
+    let b = joinPath dir "b.bin"
+    let content = ramp 30000
+    match writeFileBytes a content
+      Err e => fail "setup failed: \{e}"
+      Ok _ =>
+        match (writeFileBytes
+          b
+          (A.concat [|A.make 100 7, A.take 29999 content, [|0|]|]))
+          Err e => fail "setup failed: \{e}"
+          Ok _ => expectEqual (Ok (Ok False)) (misalignedVerdict a b))
+
+test "readBoth of a file and its own prefix is Ok False in both orders" = withScratchDir
+  (dir =>
+    let a = joinPath dir "a.bin"
+    let b = joinPath dir "b.bin"
+    match (writeFileBytes a bigBytes, writeFileBytes b (A.take 150000 bigBytes))
+      (Ok _, Ok _) => expectAll [
+        expectEqual (Ok False) (readBoth a b),
+        expectEqual (Ok False) (readBoth b a),
+      ]
+      other => fail "setup failed: \{debug other}")
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "readBoth" false) (mem "sameBlocks" false) (mem "sameContent" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
@@ -1384,12 +1460,24 @@ test "findProgram needs an execute permission bit" = withScratchDir (dir =>
 (DTest false "findProgram answers None for a name no PATH directory holds" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "")))))))
 (DTest false "findProgram returns a name with a slash as given when it names a program" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "/bin/sh")))) (EApp (EVar "findProgram") (ELit (LString "/bin/sh")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin/no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin")))))))
 (DTest false "findProgram needs an execute permission bit" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "runnable") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "runnable")))) (DoLet false false (PVar "plain") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "plain")))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "writeFileMode") (EVar "runnable")) (ELit (LInt 493))) (ELit (LString "#!/bin/sh\n"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "plain")) (ELit (LInt 420))) (ELit (LString "x")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EVar "runnable")) (EVar "None"))) (ETuple (EApp (EVar "findProgram") (EVar "runnable")) (EApp (EVar "findProgram") (EVar "plain"))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "could not write the fixtures"))))))))))
+(DTest false "entryKind of a character device is SpecialFile" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "SpecialFile"))) (EApp (EVar "entryKind") (ELit (LString "/dev/null")))))
+(DTest false "entryKind of a named pipe is SpecialFile" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "pipe") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "pipe")))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "mkfifo"))) (EListLit (EVar "pipe"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "SpecialFile"))) (EApp (EVar "entryKind") (EVar "pipe")))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "mkfifo failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTest false "sameContent of a named pipe is an Err and does not block" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "pipe") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "pipe")))) (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit)) (EApp (EApp (EVar "runVerb") (ELit (LString "mkfifo"))) (EListLit (EVar "pipe")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild))) () (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "EINVAL: ")) (EApp (EVar "$core.display") (EVar "pipe"))) (ELit (LString ": ")))) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "pipe")))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTypeSig false "ramp" (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyCon "Int"))))
+(DFunDef false "ramp" ((PVar "n")) (EApp (EApp (EVar "A.makeWith") (EVar "n")) (ELam ((PVar "i")) (EApp (EApp (EVar "bitAnd") (EVar "i")) (ELit (LInt 255))))))
+(DTypeSig false "bigBytes" (TyApp (TyCon "Array") (TyCon "Int")))
+(DFunDef false "bigBytes" () (EApp (EVar "ramp") (ELit (LInt 200000))))
+(DTypeSig false "misalignedVerdict" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))))
+(DFunDef false "misalignedVerdict" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "F.withReader") (EVar "a")) (ELam ((PVar "ra")) (EApp (EApp (EVar "F.withReader") (EVar "b")) (ELam ((PVar "rb")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "F.read") (EVar "rb")) (ELit (LInt 100)))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "sameBlocks") (EVar "a")) (EVar "b")) (EVar "ra")) (EVar "rb"))))))))))
+(DTest false "sameBlocks compares readers that return blocks of different lengths" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoLet false false (PVar "content") (EApp (EVar "ramp") (ELit (LInt 30000)))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "content")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EVar "A.concat") (EArrayLit (EApp (EApp (EVar "A.make") (ELit (LInt 100))) (ELit (LInt 7))) (EVar "content")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (EVar "True")))) (EApp (EApp (EVar "misalignedVerdict") (EVar "a")) (EVar "b"))))))))))))
+(DTest false "sameBlocks finds a difference after blocks of different lengths" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoLet false false (PVar "content") (EApp (EVar "ramp") (ELit (LInt 30000)))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "content")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EVar "A.concat") (EArrayLit (EApp (EApp (EVar "A.make") (ELit (LInt 100))) (ELit (LInt 7))) (EApp (EApp (EVar "A.take") (ELit (LInt 29999))) (EVar "content")) (EArrayLit (ELit (LInt 0)))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (EVar "False")))) (EApp (EApp (EVar "misalignedVerdict") (EVar "a")) (EVar "b"))))))))))))
+(DTest false "readBoth of a file and its own prefix is Ok False in both orders" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "bigBytes")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EApp (EVar "A.take") (ELit (LInt 150000))) (EVar "bigBytes")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "readBoth") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "readBoth") (EVar "b")) (EVar "a")))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "readBoth" false) (mem "sameBlocks" false) (mem "sameContent" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
@@ -1593,3 +1681,15 @@ test "findProgram needs an execute permission bit" = withScratchDir (dir =>
 (DTest false "findProgram answers None for a name no PATH directory holds" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "")))))))
 (DTest false "findProgram returns a name with a slash as given when it names a program" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "/bin/sh")))) (EApp (EVar "findProgram") (ELit (LString "/bin/sh")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin/no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin")))))))
 (DTest false "findProgram needs an execute permission bit" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "runnable") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "runnable")))) (DoLet false false (PVar "plain") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "plain")))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "writeFileMode") (EVar "runnable")) (ELit (LInt 493))) (ELit (LString "#!/bin/sh\n"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "plain")) (ELit (LInt 420))) (ELit (LString "x")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EVar "runnable")) (EVar "None"))) (ETuple (EApp (EVar "findProgram") (EVar "runnable")) (EApp (EVar "findProgram") (EVar "plain"))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "could not write the fixtures"))))))))))
+(DTest false "entryKind of a character device is SpecialFile" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "SpecialFile"))) (EApp (EVar "entryKind") (ELit (LString "/dev/null")))))
+(DTest false "entryKind of a named pipe is SpecialFile" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "pipe") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "pipe")))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "mkfifo"))) (EListLit (EVar "pipe"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "SpecialFile"))) (EApp (EVar "entryKind") (EVar "pipe")))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "mkfifo failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTest false "sameContent of a named pipe is an Err and does not block" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "pipe") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "pipe")))) (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit)) (EApp (EApp (EVar "runVerb") (ELit (LString "mkfifo"))) (EListLit (EVar "pipe")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild))) () (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "EINVAL: ")) (EApp (EVar "$core.display") (EVar "pipe"))) (ELit (LString ": ")))) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "pipe")))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTypeSig false "ramp" (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyCon "Int"))))
+(DFunDef false "ramp" ((PVar "n")) (EApp (EApp (EVar "A.makeWith") (EVar "n")) (ELam ((PVar "i")) (EApp (EApp (EVar "bitAnd") (EVar "i")) (ELit (LInt 255))))))
+(DTypeSig false "bigBytes" (TyApp (TyCon "Array") (TyCon "Int")))
+(DFunDef false "bigBytes" () (EApp (EVar "ramp") (ELit (LInt 200000))))
+(DTypeSig false "misalignedVerdict" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))))
+(DFunDef false "misalignedVerdict" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "F.withReader") (EVar "a")) (ELam ((PVar "ra")) (EApp (EApp (EVar "F.withReader") (EVar "b")) (ELam ((PVar "rb")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "F.read") (EVar "rb")) (ELit (LInt 100)))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "sameBlocks") (EVar "a")) (EVar "b")) (EVar "ra")) (EVar "rb"))))))))))
+(DTest false "sameBlocks compares readers that return blocks of different lengths" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoLet false false (PVar "content") (EApp (EVar "ramp") (ELit (LInt 30000)))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "content")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EVar "A.concat") (EArrayLit (EApp (EApp (EVar "A.make") (ELit (LInt 100))) (ELit (LInt 7))) (EVar "content")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (EVar "True")))) (EApp (EApp (EVar "misalignedVerdict") (EVar "a")) (EVar "b"))))))))))))
+(DTest false "sameBlocks finds a difference after blocks of different lengths" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoLet false false (PVar "content") (EApp (EVar "ramp") (ELit (LInt 30000)))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "content")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EVar "A.concat") (EArrayLit (EApp (EApp (EVar "A.make") (ELit (LInt 100))) (ELit (LInt 7))) (EApp (EApp (EVar "A.take") (ELit (LInt 29999))) (EVar "content")) (EArrayLit (ELit (LInt 0)))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (EVar "False")))) (EApp (EApp (EVar "misalignedVerdict") (EVar "a")) (EVar "b"))))))))))))
+(DTest false "readBoth of a file and its own prefix is Ok False in both orders" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "bigBytes")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EApp (EVar "A.take") (ELit (LInt 150000))) (EVar "bigBytes")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "readBoth") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "readBoth") (EVar "b")) (EVar "a")))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))

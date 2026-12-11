@@ -1,0 +1,30 @@
+-- isSymlink, setFileMode and makeTempDir on every engine.  A link cannot be made without a
+-- subprocess, so isSymlink is asked of a file, a directory and a missing path; the engines'
+-- error texts differ, so a failure prints its errno token only.
+import fs.{errCode, removeTree}
+import string.{startsWith}
+
+token : Result String a -> String
+token (Ok _) = "Ok"
+token (Err e) = errCode e
+
+main = match makeTempDir "medaka-engine-"
+  Err e => println "makeTempDir: \{errCode e}"
+  Ok dir =>
+    let file = "\{dir}/f.txt"
+    let absent = "\{dir}/absent"
+    println "absolute: \{startsWith "/" dir}"
+    println "dir mode: \{fileMode dir}"
+    println "dir link: \{isSymlink dir}"
+    println "seed: \{writeFile file "x"}"
+    println "file link: \{isSymlink file}"
+    println "missing link: \{token (isSymlink absent)}"
+    println "chmod: \{setFileMode file 0o640}"
+    println "file mode: \{fileMode file}"
+    println "chmod high: \{setFileMode file 0o4755}"
+    println "file mode high: \{fileMode file}"
+    println "chmod too big: \{token (setFileMode file 4096)}"
+    println "chmod missing: \{token (setFileMode absent 0o600)}"
+    println "slash prefix: \{token (makeTempDir "a/b")}"
+    println "remove: \{removeTree dir}"
+    println "gone: \{pathEntryExists dir}"

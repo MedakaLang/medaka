@@ -1,7 +1,12 @@
--- Tests for `Down`, `unsnoc`, `isSortedBy` and `isSorted` in `stdlib/list.mdk`.
+-- Tests for `Down`, `unsnoc`, `isSortedBy`, `isSorted` and `sortBy` in `stdlib/list.mdk`.
 
-import list.{Down(..), head, isSorted, isSortedBy, sortOn, unsnoc}
-import test.{expectAll, expectEqual, expectFalse, expectTrue, fail}
+import list.{
+  Down(..), head, isSorted, isSortedBy, reverse, sortBy, sortOn, unsnoc, zip
+}
+import test.{
+  Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectFalse,
+  expectTrue, fail
+}
 
 -- # Ordering
 
@@ -79,3 +84,217 @@ test "isSorted over 100000 elements allows equal neighbours" =
 
 test "isSorted over 100000 elements with a drop at the end is False" =
   expectFalse (isSorted (tabulate big (i => if i == big - 1 then 0 else i)))
+
+-- # sortBy
+
+-- An insertion sort: obviously stable, since an element goes after every
+-- element not greater than it. The model every `sortBy` result is compared to.
+modelInsert : (a -> a -> Ordering) -> a -> List a -> List a
+modelInsert cmp x ys0 = go ys0
+  where
+    go [] = [x]
+    go (y :: ys) = match cmp y x
+      Gt => x :: y :: ys
+      _ => y :: go ys
+
+modelSort : (a -> a -> Ordering) -> List a -> List a
+modelSort cmp xs = modelFrom cmp [] xs
+
+modelFrom : (a -> a -> Ordering) -> List a -> List a -> List a
+modelFrom _ acc [] = acc
+modelFrom cmp acc (x :: rest) = modelFrom cmp (modelInsert cmp x acc) rest
+
+-- `n` pseudo-random Ints in `[0, range)` from a linear congruential generator.
+randomInts : Int -> Int -> Int -> List Int
+randomInts n seed range = go n seed []
+  where
+    go k s acc =
+      if k <= 0 then
+        acc
+      else
+        go
+          (k - 1)
+          ((s * 1103515245 + 12345) % 2147483648)
+          (s / 65536 % range :: acc)
+
+-- The lengths around the run-extension limit and the first few merge levels.
+sortLengths : List Int
+sortLengths =
+  [0, 1, 2, 7, 8, 9, 11, 12, 13, 15, 16, 17, 24, 25, 31, 32, 33, 1000]
+
+byKey : (Int, Int) -> (Int, Int) -> Ordering
+byKey (k1, _) (k2, _) = compare k1 k2
+
+-- Each element tagged with its input position.
+tagged : List Int -> List (Int, Int)
+tagged keys = zip keys [0..length keys]
+
+-- Sorted by key with positions increasing inside each key: stable, and sorted.
+stableByKey : List (Int, Int) -> Bool
+stableByKey = isSortedBy ((k1, i) (k2, j) => k1 < k2 || k1 == k2 && i < j)
+
+test "sortBy on keys with many ties keeps input order, at every length" =
+  expectEach
+    (map
+      (n => (
+        "length \{n}",
+        expectTrue
+          (stableByKey (sortBy byKey (tagged (randomInts n (n + 7) 5)))),
+      ))
+      sortLengths)
+
+test "sortBy on keys with many ties agrees with the model, at every length" =
+  expectEach
+    (map
+      (n =>
+        let keyed = tagged (randomInts n (n + 3) 4)
+        (
+          "length \{n}",
+          expectEqual (modelSort byKey keyed) (sortBy byKey keyed),
+        ))
+      sortLengths)
+
+prop "sortBy by key alone is stable on Int lists with many ties" (xs : List Int) =
+  stableByKey (sortBy byKey (tagged (map (x => x % 3) xs)))
+
+prop "sortBy agrees with the model under compare" (xs : List Int) =
+  sortBy compare xs == modelSort compare xs
+
+prop "sortBy agrees with the model under a reversed comparator" (xs : List Int) =
+  sortBy (a b => compare b a) xs == modelSort (a b => compare b a) xs
+
+test "sortBy agrees with the model on random lists under compare and a reversed comparator" =
+  expectEach
+    (map
+      (n =>
+        let xs = randomInts n (n + 11) 100
+        (
+          "length \{n}",
+          expectAll [
+            expectEqual (modelSort compare xs) (sortBy compare xs),
+            expectEqual
+              (modelSort (a b => compare b a) xs)
+              (sortBy (a b => compare b a) xs),
+          ],
+        ))
+      sortLengths)
+
+test "an already sorted list is unchanged" =
+  expectEqual [0..100] (sortBy compare [0..100])
+
+test "a strictly descending list is reversed" =
+  expectEqual [0..100] (sortBy compare (reverse [0..100]))
+
+test "a list of equal elements keeps every tagged element in place" =
+  let keyed = tagged (map (_ => 5) [0..50])
+  expectEqual keyed (sortBy byKey keyed)
+
+test "a descending run with ties keeps equal elements in input order" =
+  expectEqual
+    [(1, 4), (2, 2), (2, 3), (3, 0), (3, 1)]
+    (sortBy byKey [(3, 0), (3, 1), (2, 2), (2, 3), (1, 4)])
+
+test "a descending run with ties longer than the run-extension limit stays stable" =
+  let keyed = tagged (flatMap (k => [k, k]) (reverse [0..40]))
+  expectTrue (stableByKey (sortBy byKey keyed))
+
+test "a sawtooth sorts like the model" =
+  let xs = map (i => i % 10) [0..200]
+  expectEqual (modelSort compare xs) (sortBy compare xs)
+
+test "a descending sawtooth sorts like the model" =
+  let xs = map (i => 9 - i % 10) [0..200]
+  expectEqual (modelSort compare xs) (sortBy compare xs)
+
+test "two sorted halves merge into one sorted list" =
+  let xs = map (2 * _) [0..500] ++ map (i => 2 * i + 1) [0..500]
+  expectEqual [0..1000] (sortBy compare xs)
+
+test "two sorted halves with the larger half first sort like the model" =
+  let xs = map (1000 + _) [0..500] ++ [0..500]
+  expectEqual (modelSort compare xs) (sortBy compare xs)
+
+test "a sorted list with one element out of place at the front" =
+  expectEqual [0..=1000] (sortBy compare (1000 :: [0..1000]))
+
+test "a sorted list with one element out of place at the back" =
+  expectEqual (-1 :: [0..1000]) (sortBy compare ([0..1000] ++ [-1]))
+
+test "a sorted list with one tied element out of place keeps the tie in input order" =
+  let keyed = (5, 100) :: map (i => (i, i)) [0..20]
+  expectEqual (modelSort byKey keyed) (sortBy byKey keyed)
+
+-- # Comparison counts
+
+-- `sortBy compare xs` and the number of times `compare` was called.
+countedSort : List Int -> (List Int, Int)
+countedSort xs =
+  let calls : Ref Int = Ref 0
+  let cmp a b =
+    calls := !calls + 1
+    compare a b
+  let sorted = sortBy cmp xs
+  (sorted, !calls)
+
+test "a sorted list of 1000 takes 999 comparisons" =
+  expectEqual 999 (snd (countedSort [0..1000]))
+
+test "a list of 1000 equal elements takes 999 comparisons" =
+  expectEqual 999 (snd (countedSort (map (_ => 3) [0..1000])))
+
+test "a strictly descending list of 1000 takes 999 comparisons" =
+  expectEqual 999 (snd (countedSort (reverse [0..1000])))
+
+test "1000 random elements take at most 11000 comparisons" =
+  expectAtMost 11000 (snd (countedSort (randomInts 1000 99 100000)))
+
+test "the comparator sees the earlier element first on a sorted list" =
+  let bad : Ref Int = Ref 0
+  let cmp a b =
+    if a > b then bad := !bad + 1
+    compare a b
+  let sorted = sortBy cmp [0..100]
+  expectAll [expectEqual 0 !bad, expectEqual [0..100] sorted]
+
+-- # Inconsistent comparators
+
+-- Whatever the comparator answers, the result holds the same elements.
+expectPermutation : List Int -> List Int -> Expectation
+expectPermutation xs ys =
+  expectEqual (modelSort compare xs) (modelSort compare ys)
+
+test "a comparator that always answers Gt returns a permutation of the input" =
+  expectEach
+    (map
+      (n =>
+        let xs = randomInts n (n + 5) 50
+        ("length \{n}", expectPermutation xs (sortBy (_ _ => Gt) xs)))
+      sortLengths)
+
+test "a comparator that always answers Lt returns a permutation of the input" =
+  expectEach
+    (map
+      (n =>
+        let xs = randomInts n (n + 5) 50
+        ("length \{n}", expectPermutation xs (sortBy (_ _ => Lt) xs)))
+      sortLengths)
+
+test "a comparator that alternates Lt and Gt returns a permutation of the input" =
+  expectEach
+    (map
+      (n =>
+        let xs = randomInts n (n + 5) 50
+        let flips : Ref Int = Ref 0
+        let cmp _ _ =
+          flips := !flips + 1
+          if isEven !flips then Lt else Gt
+        ("length \{n}", expectPermutation xs (sortBy cmp xs)))
+      sortLengths)
+
+-- # Size
+
+-- The tree evaluator has no tail-call elimination and caps call depth at 25000,
+-- and this module runs on it, so the list stays under that.
+test "20000 random Ints sort into order and keep their count" =
+  let sorted = sortBy compare (randomInts 20000 1 1000000)
+  expectAll [expectEqual 20000 (length sorted), expectTrue (isSorted sorted)]
