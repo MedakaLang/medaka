@@ -286,8 +286,8 @@ data RunSlotFacts = RunSlotFacts {
 -- Where this run's object is kept (`tools/run_cache`): the cache directory and
 -- the run's key. None when there is no cache directory, when a module's source
 -- is not the loader's to digest, and when the run does something an entry does
--- not replay: it counts stages, writes a link report, checks against a selected
--- target profile or has reported a stale file.
+-- not replay: it counts stages, writes a link report or a listing, checks
+-- against a selected target profile or has reported a stale file.
 runSlot : RunSlotFacts -> <IO> Option (String, String)
 runSlot facts = do
   dir <- runCacheDir ()
@@ -296,6 +296,7 @@ runSlot facts = do
   let replayable =
     envOr "MEDAKA_STAGE_COUNTS" "" == ""
       && envOr "MEDAKA_VM_LINK_REPORT" "" == ""
+      && envOr "MEDAKA_VM_LISTING" "" == ""
       && isNone !selectedProfile
       && !staleLinesReported == 0
   if replayable then

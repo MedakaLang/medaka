@@ -1,5 +1,5 @@
 # META
-source_lines=1218
+source_lines=1241
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostText}
@@ -26,8 +26,10 @@ import backend.bc_native_exports.{
   startsWithDigit
 }
 import backend.bc_object.{
-  BytecodeObject, FunctionCode, Reference(..), SiteFile(..), encodeObject
+  BytecodeObject, FunctionCode, Reference(..), SiteFile(..), decodeObject,
+  encodeObject
 }
+import backend.bc_listing.{renderListing}
 import backend.bc_validate.{validateObject}
 import backend.emit_plan.{EmitPlan, buildEmitPlan, buildEmitPlanWithIdentity}
 import backend.extern_requirements.{planExterns}
@@ -1120,6 +1122,24 @@ writeLinkReportFile file line =
       "MEDAKA_VM_LINK_REPORT=\{file}: cannot write the link report: \{hostText reason}")
     (writeFile file line)
 
+-- Writes the listing of the program a run prepared to the file
+-- `MEDAKA_VM_LISTING` names, and nothing when it is unset or empty. The
+-- listing is of the object the VM is about to load, so a linked run lists the
+-- program's own functions and names the package's by reference.
+writeListing : PreparedVm -> <IO> Result String Unit
+writeListing prepared = match getEnv "MEDAKA_VM_LISTING"
+  None => Ok ()
+  Some "" => Ok ()
+  Some file => do
+    object <- mapErr
+      (fault =>
+        "MEDAKA_VM_LISTING=\{file}: the prepared object does not decode: \{fault}")
+      (decodeObject prepared.bytes)
+    mapErr
+      (reason =>
+        "MEDAKA_VM_LISTING=\{file}: cannot write the listing: \{hostText reason}")
+      (writeFile file (renderListing object))
+
 -- The package interface linked into this binary, or None when it links none.
 binaryPackage : Unit -> <IO> Result String (Option (String, PackageInterface))
 binaryPackage _ = match vmPackageInterface ()
@@ -1199,7 +1219,9 @@ prepareRunVm stdlibRoot link served checked reporting = do
     (Refused reason, _) => refuseWith reason
     (ViaClosed reason, _) => do
       _ <- writeLinkReport (ReportClosed reason)
-      prepareExecutedVm checked
+      prepared <- prepareExecutedVm checked
+      _ <- writeListing prepared
+      Ok prepared
     (ViaPackage, Some (digest, pkg)) =>
       let prepared = match served
         Some stdlib => prepareServedVm digest pkg stdlibRoot stdlib checked
@@ -1208,6 +1230,7 @@ prepareRunVm stdlibRoot link served checked reporting = do
         Err reason => refuseWith reason
         Ok (prepared, counts) => do
           _ <- writeLinkReport (ReportLinked counts)
+          _ <- writeListing prepared
           Ok prepared
     (ViaPackage, None) =>
       Err "internal: the package applies but this binary has none"
@@ -1235,7 +1258,8 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseGroup ("backend" "bc_emit") ((mem "NativeSiteEncoding" true) (mem "emitProgramObject" false) (mem "emitProgramObjectWithNatives" false) (mem "emitProgramObjectLinked" false))))
 (DUse false (UseGroup ("backend" "bc_emit_impls") ((mem "libraryImplFrames" false))))
 (DUse false (UseGroup ("backend" "bc_native_exports") ((mem "classifyLibraryBindings" false) (mem "LibraryLinks" true) (mem "HeldInBytecode" true) (mem "libraryTypeNames" false) (mem "retainedProgram" false) (mem "selectNamedNatives" false) (mem "foreignNameSet" false) (mem "startsWithDigit" false))))
-(DUse false (UseGroup ("backend" "bc_object") ((mem "BytecodeObject" false) (mem "FunctionCode" false) (mem "Reference" true) (mem "SiteFile" true) (mem "encodeObject" false))))
+(DUse false (UseGroup ("backend" "bc_object") ((mem "BytecodeObject" false) (mem "FunctionCode" false) (mem "Reference" true) (mem "SiteFile" true) (mem "decodeObject" false) (mem "encodeObject" false))))
+(DUse false (UseGroup ("backend" "bc_listing") ((mem "renderListing" false))))
 (DUse false (UseGroup ("backend" "bc_validate") ((mem "validateObject" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" false) (mem "buildEmitPlan" false) (mem "buildEmitPlanWithIdentity" false))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "planExterns" false))))
@@ -1408,6 +1432,8 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "refuseWith" ((PVar "reason")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeLinkReport") (EApp (EVar "ReportRefused") (EVar "reason")))) (ELam (PWild) (EApp (EVar "Err") (EVar "reason")))))
 (DTypeSig false "writeLinkReportFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "writeLinkReportFile" ((PVar "file") (PVar "line")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LINK_REPORT=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": cannot write the link report: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "reason")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "line"))))
+(DTypeSig false "writeListing" (TyFun (TyCon "PreparedVm") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "writeListing" ((PVar "prepared")) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_VM_LISTING"))) (arm (PCon "None") () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PLit (LString ""))) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PVar "file")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "fault")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LISTING=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": the prepared object does not decode: "))) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString ""))))) (EApp (EVar "decodeObject") (EFieldAccess (EVar "prepared") "bytes")))) (ELam ((PVar "object")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LISTING=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": cannot write the listing: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "reason")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "file")) (EApp (EVar "renderListing") (EVar "object")))))))))
 (DTypeSig false "binaryPackage" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "PackageInterface")))))))
 (DFunDef false "binaryPackage" (PWild) (EMatch (EApp (EVar "vmPackageInterface") (ELit LUnit)) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "text")) () (EMatch (EApp (EVar "decodeInterfaceWithDigest") (EVar "text")) (arm (PCon "Ok" (PVar "pkg")) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "pkg")))) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the package interface linked into this binary does not decode: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString "")))))))))
 (DTypeSig false "sourcesFingerprint" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
@@ -1419,7 +1445,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DTypeSig true "vmLinkVerdict" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkVerdict"))))))
 (DFunDef false "vmLinkVerdict" ((PVar "stdlibRoot") (PVar "loaded")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "vmLinkPolicy") (ELit LUnit))) (ELam ((PVar "policy")) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "==" (EVar "policy") (EVar "LinkClosed")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "binaryPackage") (ELit LUnit)))) (ELam ((PVar "package")) (ELet false (PVar "applicable") (EMatch (EVar "package") (arm (PCon "None") () (EApp (EApp (EVar "packageApplies") (EVar "None")) (ELit (LString "")))) (arm (PCon "Some" (PTuple PWild (PVar "pkg"))) () (EApp (EApp (EApp (EVar "checkPackageSources") (EVar "pkg")) (EVar "stdlibRoot")) (EApp (EVar "loaded") (ELit LUnit))))) (EApp (EVar "Ok") (ERecordCreate "LinkVerdict" ((fa "linkPolicy" (EVar "policy")) (fa "linkPackage" (EVar "package")) (fa "linkApplicable" (EVar "applicable")))))))))))
 (DTypeSig true "prepareRunVm" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkVerdict")) (TyFun (TyApp (TyCon "Option") (TyCon "ServedStdlib")) (TyFun (TyCon "RunProgram") (TyFun (TyCon "Bool") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PreparedVm")))))))))
-(DFunDef false "prepareRunVm" ((PVar "stdlibRoot") (PVar "link") (PVar "served") (PVar "checked") (PVar "reporting")) (EApp (EApp (EVar "$core.andThen") (EVar "link")) (ELam ((PVar "verdict")) (EMatch (ETuple (EApp (EApp (EVar "vmPathFor") (EVar "reporting")) (EVar "verdict")) (EFieldAccess (EVar "verdict") "linkPackage")) (arm (PTuple (PCon "Refused" (PVar "reason")) PWild) () (EApp (EVar "refuseWith") (EVar "reason"))) (arm (PTuple (PCon "ViaClosed" (PVar "reason")) PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeLinkReport") (EApp (EVar "ReportClosed") (EVar "reason")))) (ELam (PWild) (EApp (EVar "prepareExecutedVm") (EVar "checked"))))) (arm (PTuple (PCon "ViaPackage") (PCon "Some" (PTuple (PVar "digest") (PVar "pkg")))) () (EBlock (DoLet false false (PVar "prepared") (EMatch (EVar "served") (arm (PCon "Some" (PVar "stdlib")) () (EApp (EApp (EApp (EApp (EApp (EVar "prepareServedVm") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "stdlib")) (EVar "checked"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "prepareFullVm") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "checked"))))) (DoExpr (EMatch (EVar "prepared") (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "refuseWith") (EVar "reason"))) (arm (PCon "Ok" (PTuple (PVar "prepared") (PVar "counts"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeLinkReport") (EApp (EVar "ReportLinked") (EVar "counts")))) (ELam (PWild) (EApp (EVar "Ok") (EVar "prepared"))))))))) (arm (PTuple (PCon "ViaPackage") (PCon "None")) () (EApp (EVar "Err") (ELit (LString "internal: the package applies but this binary has none"))))))))
+(DFunDef false "prepareRunVm" ((PVar "stdlibRoot") (PVar "link") (PVar "served") (PVar "checked") (PVar "reporting")) (EApp (EApp (EVar "$core.andThen") (EVar "link")) (ELam ((PVar "verdict")) (EMatch (ETuple (EApp (EApp (EVar "vmPathFor") (EVar "reporting")) (EVar "verdict")) (EFieldAccess (EVar "verdict") "linkPackage")) (arm (PTuple (PCon "Refused" (PVar "reason")) PWild) () (EApp (EVar "refuseWith") (EVar "reason"))) (arm (PTuple (PCon "ViaClosed" (PVar "reason")) PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeLinkReport") (EApp (EVar "ReportClosed") (EVar "reason")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "prepareExecutedVm") (EVar "checked"))) (ELam ((PVar "prepared")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeListing") (EVar "prepared"))) (ELam (PWild) (EApp (EVar "Ok") (EVar "prepared"))))))))) (arm (PTuple (PCon "ViaPackage") (PCon "Some" (PTuple (PVar "digest") (PVar "pkg")))) () (EBlock (DoLet false false (PVar "prepared") (EMatch (EVar "served") (arm (PCon "Some" (PVar "stdlib")) () (EApp (EApp (EApp (EApp (EApp (EVar "prepareServedVm") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "stdlib")) (EVar "checked"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "prepareFullVm") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "checked"))))) (DoExpr (EMatch (EVar "prepared") (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "refuseWith") (EVar "reason"))) (arm (PCon "Ok" (PTuple (PVar "prepared") (PVar "counts"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeLinkReport") (EApp (EVar "ReportLinked") (EVar "counts")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeListing") (EVar "prepared"))) (ELam (PWild) (EApp (EVar "Ok") (EVar "prepared"))))))))))) (arm (PTuple (PCon "ViaPackage") (PCon "None")) () (EApp (EVar "Err") (ELit (LString "internal: the package applies but this binary has none"))))))))
 (DTypeSig false "checkRuntimeExterns" (TyFun (TyApp (TyCon "List") (TyCon "Reference")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "checkRuntimeExterns" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "checkRuntimeExterns" ((PCons (PCon "RuntimeExtern" (PVar "name")) (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "nativeCall") (EVar "name")))) (ELam ((PVar "call")) (EMatch (EVar "call") (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "unsupported runtime extern: ")) (EVar "name")))) (arm (PCon "Some" PWild) () (EApp (EVar "checkRuntimeExterns") (EVar "rest")))))))
@@ -1439,7 +1465,8 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseGroup ("backend" "bc_emit") ((mem "NativeSiteEncoding" true) (mem "emitProgramObject" false) (mem "emitProgramObjectWithNatives" false) (mem "emitProgramObjectLinked" false))))
 (DUse false (UseGroup ("backend" "bc_emit_impls") ((mem "libraryImplFrames" false))))
 (DUse false (UseGroup ("backend" "bc_native_exports") ((mem "classifyLibraryBindings" false) (mem "LibraryLinks" true) (mem "HeldInBytecode" true) (mem "libraryTypeNames" false) (mem "retainedProgram" false) (mem "selectNamedNatives" false) (mem "foreignNameSet" false) (mem "startsWithDigit" false))))
-(DUse false (UseGroup ("backend" "bc_object") ((mem "BytecodeObject" false) (mem "FunctionCode" false) (mem "Reference" true) (mem "SiteFile" true) (mem "encodeObject" false))))
+(DUse false (UseGroup ("backend" "bc_object") ((mem "BytecodeObject" false) (mem "FunctionCode" false) (mem "Reference" true) (mem "SiteFile" true) (mem "decodeObject" false) (mem "encodeObject" false))))
+(DUse false (UseGroup ("backend" "bc_listing") ((mem "renderListing" false))))
 (DUse false (UseGroup ("backend" "bc_validate") ((mem "validateObject" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" false) (mem "buildEmitPlan" false) (mem "buildEmitPlanWithIdentity" false))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "planExterns" false))))
@@ -1612,6 +1639,8 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "refuseWith" ((PVar "reason")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeLinkReport") (EApp (EVar "ReportRefused") (EVar "reason")))) (ELam (PWild) (EApp (EVar "Err") (EVar "reason")))))
 (DTypeSig false "writeLinkReportFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "writeLinkReportFile" ((PVar "file") (PVar "line")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LINK_REPORT=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": cannot write the link report: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "reason")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "line"))))
+(DTypeSig false "writeListing" (TyFun (TyCon "PreparedVm") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "writeListing" ((PVar "prepared")) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_VM_LISTING"))) (arm (PCon "None") () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PLit (LString ""))) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PVar "file")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "fault")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LISTING=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": the prepared object does not decode: "))) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString ""))))) (EApp (EVar "decodeObject") (EFieldAccess (EVar "prepared") "bytes")))) (ELam ((PVar "object")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LISTING=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": cannot write the listing: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "reason")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "file")) (EApp (EVar "renderListing") (EVar "object")))))))))
 (DTypeSig false "binaryPackage" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "PackageInterface")))))))
 (DFunDef false "binaryPackage" (PWild) (EMatch (EApp (EVar "vmPackageInterface") (ELit LUnit)) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "text")) () (EMatch (EApp (EVar "decodeInterfaceWithDigest") (EVar "text")) (arm (PCon "Ok" (PVar "pkg")) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "pkg")))) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the package interface linked into this binary does not decode: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString "")))))))))
 (DTypeSig false "sourcesFingerprint" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
@@ -1623,7 +1652,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DTypeSig true "vmLinkVerdict" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkVerdict"))))))
 (DFunDef false "vmLinkVerdict" ((PVar "stdlibRoot") (PVar "loaded")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "vmLinkPolicy") (ELit LUnit))) (ELam ((PVar "policy")) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "==" (EVar "policy") (EVar "LinkClosed")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "binaryPackage") (ELit LUnit)))) (ELam ((PVar "package")) (ELet false (PVar "applicable") (EMatch (EVar "package") (arm (PCon "None") () (EApp (EApp (EVar "packageApplies") (EVar "None")) (ELit (LString "")))) (arm (PCon "Some" (PTuple PWild (PVar "pkg"))) () (EApp (EApp (EApp (EVar "checkPackageSources") (EVar "pkg")) (EVar "stdlibRoot")) (EApp (EVar "loaded") (ELit LUnit))))) (EApp (EVar "Ok") (ERecordCreate "LinkVerdict" ((fa "linkPolicy" (EVar "policy")) (fa "linkPackage" (EVar "package")) (fa "linkApplicable" (EVar "applicable")))))))))))
 (DTypeSig true "prepareRunVm" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkVerdict")) (TyFun (TyApp (TyCon "Option") (TyCon "ServedStdlib")) (TyFun (TyCon "RunProgram") (TyFun (TyCon "Bool") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PreparedVm")))))))))
-(DFunDef false "prepareRunVm" ((PVar "stdlibRoot") (PVar "link") (PVar "served") (PVar "checked") (PVar "reporting")) (EApp (EApp (EVar "$core.andThen") (EVar "link")) (ELam ((PVar "verdict")) (EMatch (ETuple (EApp (EApp (EVar "vmPathFor") (EVar "reporting")) (EVar "verdict")) (EFieldAccess (EVar "verdict") "linkPackage")) (arm (PTuple (PCon "Refused" (PVar "reason")) PWild) () (EApp (EVar "refuseWith") (EVar "reason"))) (arm (PTuple (PCon "ViaClosed" (PVar "reason")) PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeLinkReport") (EApp (EVar "ReportClosed") (EVar "reason")))) (ELam (PWild) (EApp (EVar "prepareExecutedVm") (EVar "checked"))))) (arm (PTuple (PCon "ViaPackage") (PCon "Some" (PTuple (PVar "digest") (PVar "pkg")))) () (EBlock (DoLet false false (PVar "prepared") (EMatch (EVar "served") (arm (PCon "Some" (PVar "stdlib")) () (EApp (EApp (EApp (EApp (EApp (EVar "prepareServedVm") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "stdlib")) (EVar "checked"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "prepareFullVm") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "checked"))))) (DoExpr (EMatch (EVar "prepared") (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "refuseWith") (EVar "reason"))) (arm (PCon "Ok" (PTuple (PVar "prepared") (PVar "counts"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeLinkReport") (EApp (EVar "ReportLinked") (EVar "counts")))) (ELam (PWild) (EApp (EVar "Ok") (EVar "prepared"))))))))) (arm (PTuple (PCon "ViaPackage") (PCon "None")) () (EApp (EVar "Err") (ELit (LString "internal: the package applies but this binary has none"))))))))
+(DFunDef false "prepareRunVm" ((PVar "stdlibRoot") (PVar "link") (PVar "served") (PVar "checked") (PVar "reporting")) (EApp (EApp (EVar "$core.andThen") (EVar "link")) (ELam ((PVar "verdict")) (EMatch (ETuple (EApp (EApp (EVar "vmPathFor") (EVar "reporting")) (EVar "verdict")) (EFieldAccess (EVar "verdict") "linkPackage")) (arm (PTuple (PCon "Refused" (PVar "reason")) PWild) () (EApp (EVar "refuseWith") (EVar "reason"))) (arm (PTuple (PCon "ViaClosed" (PVar "reason")) PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeLinkReport") (EApp (EVar "ReportClosed") (EVar "reason")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "prepareExecutedVm") (EVar "checked"))) (ELam ((PVar "prepared")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeListing") (EVar "prepared"))) (ELam (PWild) (EApp (EVar "Ok") (EVar "prepared"))))))))) (arm (PTuple (PCon "ViaPackage") (PCon "Some" (PTuple (PVar "digest") (PVar "pkg")))) () (EBlock (DoLet false false (PVar "prepared") (EMatch (EVar "served") (arm (PCon "Some" (PVar "stdlib")) () (EApp (EApp (EApp (EApp (EApp (EVar "prepareServedVm") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "stdlib")) (EVar "checked"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "prepareFullVm") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "checked"))))) (DoExpr (EMatch (EVar "prepared") (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "refuseWith") (EVar "reason"))) (arm (PCon "Ok" (PTuple (PVar "prepared") (PVar "counts"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeLinkReport") (EApp (EVar "ReportLinked") (EVar "counts")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeListing") (EVar "prepared"))) (ELam (PWild) (EApp (EVar "Ok") (EVar "prepared"))))))))))) (arm (PTuple (PCon "ViaPackage") (PCon "None")) () (EApp (EVar "Err") (ELit (LString "internal: the package applies but this binary has none"))))))))
 (DTypeSig false "checkRuntimeExterns" (TyFun (TyApp (TyCon "List") (TyCon "Reference")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "checkRuntimeExterns" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "checkRuntimeExterns" ((PCons (PCon "RuntimeExtern" (PVar "name")) (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "nativeCall") (EVar "name")))) (ELam ((PVar "call")) (EMatch (EVar "call") (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "unsupported runtime extern: ")) (EVar "name")))) (arm (PCon "Some" PWild) () (EApp (EVar "checkRuntimeExterns") (EVar "rest")))))))

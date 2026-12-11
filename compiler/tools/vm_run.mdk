@@ -22,8 +22,10 @@ import backend.bc_native_exports.{
   startsWithDigit
 }
 import backend.bc_object.{
-  BytecodeObject, FunctionCode, Reference(..), SiteFile(..), encodeObject
+  BytecodeObject, FunctionCode, Reference(..), SiteFile(..), decodeObject,
+  encodeObject
 }
+import backend.bc_listing.{renderListing}
 import backend.bc_validate.{validateObject}
 import backend.emit_plan.{EmitPlan, buildEmitPlan, buildEmitPlanWithIdentity}
 import backend.extern_requirements.{planExterns}
@@ -1116,6 +1118,24 @@ writeLinkReportFile file line =
       "MEDAKA_VM_LINK_REPORT=\{file}: cannot write the link report: \{hostText reason}")
     (writeFile file line)
 
+-- Writes the listing of the program a run prepared to the file
+-- `MEDAKA_VM_LISTING` names, and nothing when it is unset or empty. The
+-- listing is of the object the VM is about to load, so a linked run lists the
+-- program's own functions and names the package's by reference.
+writeListing : PreparedVm -> <IO> Result String Unit
+writeListing prepared = match getEnv "MEDAKA_VM_LISTING"
+  None => Ok ()
+  Some "" => Ok ()
+  Some file => do
+    object <- mapErr
+      (fault =>
+        "MEDAKA_VM_LISTING=\{file}: the prepared object does not decode: \{fault}")
+      (decodeObject prepared.bytes)
+    mapErr
+      (reason =>
+        "MEDAKA_VM_LISTING=\{file}: cannot write the listing: \{hostText reason}")
+      (writeFile file (renderListing object))
+
 -- The package interface linked into this binary, or None when it links none.
 binaryPackage : Unit -> <IO> Result String (Option (String, PackageInterface))
 binaryPackage _ = match vmPackageInterface ()
@@ -1195,7 +1215,9 @@ prepareRunVm stdlibRoot link served checked reporting = do
     (Refused reason, _) => refuseWith reason
     (ViaClosed reason, _) => do
       _ <- writeLinkReport (ReportClosed reason)
-      prepareExecutedVm checked
+      prepared <- prepareExecutedVm checked
+      _ <- writeListing prepared
+      Ok prepared
     (ViaPackage, Some (digest, pkg)) =>
       let prepared = match served
         Some stdlib => prepareServedVm digest pkg stdlibRoot stdlib checked
@@ -1204,6 +1226,7 @@ prepareRunVm stdlibRoot link served checked reporting = do
         Err reason => refuseWith reason
         Ok (prepared, counts) => do
           _ <- writeLinkReport (ReportLinked counts)
+          _ <- writeListing prepared
           Ok prepared
     (ViaPackage, None) =>
       Err "internal: the package applies but this binary has none"
