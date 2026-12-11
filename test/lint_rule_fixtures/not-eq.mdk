@@ -1,7 +1,7 @@
 -- Fixture for rule-not-eq.  The line below each `expect-next-line` marker is
--- the line the rule reports.  The rule reports the line of the declaration
--- that holds the expression, so each positive is a one-line declaration; a
--- finding inside an interface default is reported at the interface header.
+-- the line the rule reports.  The rule reports the line where the expression
+-- starts, so a positive inside a longer body has its marker directly above
+-- that line, and one in an interface default sits in the interface.
 
 -- expect-next-line rule-not-eq
 topLevel a b = not (a == b)
@@ -18,9 +18,9 @@ prop "negation in a prop body" (n : Int) = not (n == n + 1)
 -- expect-next-line rule-not-eq
 let rec loop n = not (n == 0)
 
--- expect-next-line rule-not-eq
 interface Same a where
   same : a -> a -> Bool
+  -- expect-next-line rule-not-eq
   same x y = not (x == y)
 
 nearMisses a b = [a /= b, a == b, not (a < b), not (g a), not (a == b || b)]
@@ -148,9 +148,9 @@ inList a b = [not (a == b), a]
 -- expect-next-line rule-not-eq unfixed
 commentInside a b = not (a == {- kept -} b)
 
--- expect-next-line rule-not-eq
 commentOutside a b =
   -- explains the choice
+  -- expect-next-line rule-not-eq
   not (a == b)
 
 -- A directive that silences a finding silences its fix too: the spelling is
@@ -160,9 +160,9 @@ suppressed a b = not (a == b)
 
 -- A `not` bound by a local `let` is the file's own, like a `where` one: the
 -- finding stays, the source is left alone.
--- expect-next-line rule-not-eq unfixed
 reboundLet n =
   let not = id
+  -- expect-next-line rule-not-eq unfixed
   not (n == 3)
 
 -- The nearest binder of the use decides: the `not` here is the prelude's

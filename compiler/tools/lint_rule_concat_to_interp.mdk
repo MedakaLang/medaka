@@ -29,7 +29,9 @@
 -- would fire again under the shared bottom-up driver; this rule therefore
 -- fires once, top-down, at the maximal chain (`concatChainPick`).
 
-import frontend.ast.{Loc(..), Lit(..), InterpPart(..), Expr(..), Decl(..)}
+import frontend.ast.{
+  Loc(..), Lit(..), InterpPart(..), Expr(..), Decl(..), orElseLoc
+}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{listLen, anyList}
@@ -200,7 +202,7 @@ concatToInterpHit : StdlibIndex ->
   Finding
 concatToInterpHit idx facts ctx (rewritten, span) =
   concatToInterpFinding
-    ctx.ctxSpan
+    (orElseLoc span ctx.ctxSpan)
     rewritten
     (fixLater (_ => concatToInterpFix idx facts ctx span rewritten))
 

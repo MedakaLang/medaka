@@ -712,7 +712,8 @@ exprRuleEditHit : (String -> Bool) ->
 exprRuleEditHit excl det fixOf mkFinding ctx e
   | not ctx.ctxInTest && excl ctx.ctxDeclName = []
   | otherwise = match det e
-    Some hit => [mkFinding ctx.ctxSpan hit (fixLater (_ => fixOf ctx e hit))]
+    Some hit =>
+      [mkFinding (nodeLoc ctx e) hit (fixLater (_ => fixOf ctx e hit))]
     None => []
 
 -- ── generic fix driver ────────────────────────────────────────────────────────
@@ -862,6 +863,21 @@ nodeSpan : Ctx -> Expr -> Option Loc
 nodeSpan ctx e = match ctx.ctxOwn
   Some l => Some l
   None => tightSpan e
+
+-- Where a finding about the visited node `e` points: the node's own extent,
+-- else the nearest located node around it.  A bare application or operator
+-- inside a `do` block or a `match` arm therefore reports at its own first
+-- token, and only a node with no extent of its own reports where its enclosing
+-- node starts.
+export
+nodeLoc : Ctx -> Expr -> Option Loc
+nodeLoc ctx e = orElseLoc (nodeSpan ctx e) ctx.ctxSpan
+
+-- The same for a sub-node `e` a rule holds, which has no `Ctx` of its own: its
+-- operands' extent, else `fallback`.
+export
+subNodeLoc : Option Loc -> Expr -> Option Loc
+subNodeLoc fallback e = orElseLoc (tightSpan e) fallback
 
 -- How tightly the printed `e` binds: an atom reads the same in any position,
 -- anything else is bracketed where its parent would regroup it.

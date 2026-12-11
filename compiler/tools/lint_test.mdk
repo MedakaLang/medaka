@@ -1029,22 +1029,25 @@ test "projectWildMods names the wildcard imports that are files of the project" 
 -- directive on a declaration's first line covers every line of the declaration,
 -- and one on the line above the lambda covers that line.
 
--- The `(line, column)` of every `rule-lambda-section` finding left in `src`
--- after the directives have been applied.
-lambdaFindingAt : String -> List (Int, Int)
-lambdaFindingAt src = match lintParseSource src
+-- The `(line, column)` of every finding of `rule` left in `src` after the
+-- directives have been applied.
+findingsAt : String -> String -> List (Int, Int)
+findingsAt rule src = match lintParseSource src
   Err _ => [(0, 0)]
   Ok (decls, pos) =>
     let facts = mkFileFacts src decls pos
     let found =
       lintProgramFacts
         emptyStdlibIndex
-        (selectRules ["rule-lambda-section"] [])
+        (selectRules [rule] [])
         "t.mdk"
         facts
         pos
         decls
     map findingPlace (applySuppressions facts found)
+
+lambdaFindingAt : String -> List (Int, Int)
+lambdaFindingAt src = findingsAt "rule-lambda-section" src
 
 findingPlace : Finding -> (Int, Int)
 findingPlace f = match f.loc
@@ -1150,5 +1153,89 @@ test "a directive above an impl or a test covers the lambdas in its bodies" = ex
             "-- lint-disable-next-line rule-lambda-section\n"
             ""
             lambdaInImpl)),
+    ),
+  ]
+
+-- ── a finding of the generic expression visitor points at its node ─────────────
+-- `rule-eager-default` is built with `exprRuleEditVisitors`, so it stands for
+-- every rule that is.  A finding sits at the first token of the node it is
+-- about, however deep in a `do` block or a `match` arm the node is; a node with
+-- no extent of its own sits where the nearest located node around it starts.
+
+eagerNested : String
+eagerNested =
+  """f k xs = match k
+  0 => 1
+  _ => do
+    let a = 2
+    match xs
+      [] => 0
+      _ => do
+        let w = optionOr (fresh k) (lookup k xs)
+        w + a
+"""
+
+eagerNoExtent : String
+eagerNoExtent = """f k r = do
+  x <- r
+  optionOr (fresh k) r.f
+"""
+
+eagerAboveDecl : String
+eagerAboveDecl =
+  """-- lint-disable-next-line rule-eager-default
+f k xs = do
+  x <- xs
+  optionOr (fresh k) (lookup k xs)
+"""
+
+test "a call nested in a do block in a match arm is reported at the call" =
+  expectEqual [(8, 16)] (findingsAt "rule-eager-default" eagerNested)
+
+test "a node with no extent of its own is reported where its enclosing node starts" =
+  expectEqual [(1, 8)] (findingsAt "rule-eager-default" eagerNoExtent)
+
+test "a directive above the declaration still silences a finding inside it" =
+  expectEqual [] (findingsAt "rule-eager-default" eagerAboveDecl)
+
+test "a directive on the line above the call silences it" =
+  expectEqual
+    []
+    (findingsAt
+      "rule-eager-default"
+      (replace
+        "        let w = optionOr"
+        "        -- lint-disable-next-line rule-eager-default\n        let w = optionOr"
+        eagerNested))
+
+-- The rules that read the declaration's head and keep the node they found.
+concatNested : String
+concatNested = """f x y = do
+  let a = 2
+  "a" ++ x ++ "b" ++ y
+"""
+
+bindChainNested : String
+bindChainNested =
+  """f r = do
+  let a = 2
+  match step1 r
+    Err e => Err e
+    Ok a => match step2 a
+      Err e => Err e
+      Ok b => match step3 b
+        Err e => Err e
+        Ok c => combine a b c
+"""
+
+test "a rule that holds the head node it found reports at that node" = expectEach
+  [
+    (
+      "concat-to-interp",
+      expectEqual [(3, 2)] (findingsAt "rule-concat-to-interp" concatNested),
+    ),
+    (
+      "bind-chain-to-do",
+      expectEqual [(3, 2)] (findingsAt "rule-bind-chain-to-do" bindChainNested),
     ),
   ]

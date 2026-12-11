@@ -63,9 +63,9 @@ inArgument x y = show ("a" ++ x ++ "b" ++ y)
 commentInside x y = "a" ++ x ++ {- kept -} "b" ++ y
 
 -- A comment above the body is outside the chain, so the fix keeps it.
--- expect-next-line rule-concat-to-interp
 commentOutside x y =
   -- explains the choice
+  -- expect-next-line rule-concat-to-interp
   "a" ++ x ++ "b" ++ y
 
 -- An operand that is an interpolated string gives its parts: a hole cannot

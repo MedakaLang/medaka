@@ -1,8 +1,8 @@
 -- Fixture for rule-test-equal-in-true (an internal rule).  The line below each
 -- `expect-next-line` marker is the line the rule reports.  The rule reports the
--- line of the declaration that holds the call, so each positive is a one-line
--- declaration; a finding inside an interface default is reported at the
--- interface header.
+-- line where the call starts, so a positive inside a longer body has its marker
+-- directly above that line, and one in an interface default sits in the
+-- interface.
 
 import test.{Expectation, expectTrue, expectFalse, expectEqual, expectNotEqual}
 
@@ -24,9 +24,9 @@ prop "equality in a prop body" (n : Int) = expectEqual (n + 0) n
 -- expect-next-line rule-test-equal-in-true unfixed
 let rec loop n = expectFalse (n == 0)
 
--- expect-next-line rule-test-equal-in-true unfixed
 interface Probe a where
   probe : a -> a -> Expectation
+  -- expect-next-line rule-test-equal-in-true unfixed
   probe x y = expectTrue (x == y)
 
 nearMisses a b = [expectEqual a b, expectTrue (a < b), expectTrue (a && b), expectTrue (f (a == b))]

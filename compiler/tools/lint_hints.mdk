@@ -44,6 +44,7 @@ import tools.lint_core.{
   fixLater,
 }
 import tools.lint_shared.{
+  nodeLoc,
   oneLine,
   rebinds,
   replaceNodeFix,
@@ -384,7 +385,7 @@ hintFinding name severity h found idx facts ctx e =
     message =
       "\{h.hintRow.rowMessage}. Rewrite as '\{oneLine (exprToString rewritten)}'",
     severity = severity,
-    loc = ctx.ctxSpan,
+    loc = nodeLoc ctx e,
     fix = fixLater (_ => hintFix h found idx facts ctx e rewritten),
   }
 

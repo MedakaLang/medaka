@@ -51,6 +51,7 @@ import tools.lint_shared.{
   matchToMapTransform,
   ruleNameBindChainToDo,
   stmtExprs,
+  subNodeLoc,
   unwrapLoc,
 }
 
@@ -182,11 +183,11 @@ bindChainAt ctx d =
   map (bindChainFinding ctx.ctxSpan) (declHeadHits bindChainPick d)
 
 bindChainFinding : Option Loc -> Expr -> Finding
-bindChainFinding loc _ = Finding {
+bindChainFinding fallback e = Finding {
   rule = ruleNameBindChainToDo,
   message =
     "deep nested Result/Option passthrough-bind `match` chain (≥3 binds). Rewrite as a `do` block",
   severity = SevWarning,
-  loc = loc,
+  loc = subNodeLoc fallback e,
   fix = noFix,
 }
