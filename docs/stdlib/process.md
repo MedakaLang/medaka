@@ -407,3 +407,112 @@ and `async.waitWrite`.
 standard error. The number is only for waiting: reads and writes go
 through `tryRead` and `tryWrite`.
 
+## Running to the end
+
+### `RunOptions`
+
+```
+data RunOptions
+  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option String, timeoutMs : Option Int }
+```
+
+What `run` is asked to do, read from `runOptions` and changed field by
+field: `{ runOptions | arguments = ["-l"], timeoutMs = Some 5000 }`.
+
+`arguments`, `workDir` and `environment` mean what `argv`, `cwd` and `env`
+mean in `SpawnOptions`: the arguments after the program name, the child's
+working directory as an absolute path, and its whole environment, so an
+empty list starts it with no variables. `input` is text written to the
+child's standard input, after which the input is closed; `None` connects
+standard input to the null device. `timeoutMs` is the time limit in
+milliseconds, counted from the start of the child; `None` sets no limit,
+and a limit of zero or less ends the child at the first look.
+
+Instances: `Eq`, `Debug`
+
+### `runOptions`
+
+```
+runOptions : RunOptions
+```
+
+The options `run` starts from: no arguments, the working directory `/`,
+an empty environment, no input and no time limit.
+
+```medaka
+> runOptions.timeoutMs
+None
+> runOptions.arguments
+[]
+```
+
+### `RunEnd`
+
+```
+data RunEnd
+  = Ended ExitStatus
+  | TimedOut ExitStatus
+```
+
+How a run ended, with the status the child ended with: `Ended` for a child
+that finished before the time limit, `TimedOut` for one that was still
+running when the limit passed and was then stopped. Its status is the
+signal that stopped it, or an exit code if it exited as the request
+arrived.
+
+Instances: `Eq`, `Debug`
+
+### `RunResult`
+
+```
+data RunResult text
+  = RunResult { outcome : RunEnd, out : text, err : text }
+```
+
+What a run produced: how it ended, and what the child wrote to its
+standard output (`out`) and standard error (`err`). After a `TimedOut` the
+two hold what was written before the child's group was ended.
+
+Instances: `Eq`, `Debug`
+
+### `runBytes`
+
+```
+runBytes : (program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult Bytes)
+runBytes program opts
+```
+
+Runs `program` to its end and answers how it ended with the bytes it
+wrote, as `run` does with text.
+
+The same as `run`, except that `out` and `err` are the child's output
+unchanged.
+
+### `run`
+
+```
+run : (program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult String)
+run program opts
+```
+
+Runs `program` to its end and answers how it ended, with what it wrote to
+its standard output and standard error.
+
+The child runs with the arguments, working directory, environment and
+input that `opts` names. Both of its output streams are read while it
+runs, so a child that writes a great deal does not wait on this program.
+It starts in a process group of its own. When the time limit passes the
+group is asked to stop, and killed 200 ms later if it has not; the result
+is then `TimedOut` and carries what was written until then. A child that
+ends before the limit gives `Ended`, and whatever it left running in its
+group is killed with it.
+
+`Err (SpawnFailed ExecImage _ _)` when the program does not exist, and
+another `Err` when the options are refused or a pipe fails. The child's
+handle is released on every path. Output that is not UTF-8 is decoded
+with U+FFFD in place of each invalid byte, as `bytes.decodeUtf8Lossy`
+does; `runBytes` keeps the bytes.
+
+The effect is `Exec program` and `Clock`, so a policy for `medaka run`
+grants both.
+

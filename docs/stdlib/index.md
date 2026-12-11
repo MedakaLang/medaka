@@ -1015,6 +1015,12 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`tryRead`](process.md#tryread): `Process p -> OutputStream -> Int -> <Exec p> Result ProcessError (Option Bytes)`
 - [`tryWrite`](process.md#trywrite): `Process p -> Bytes -> Int -> Int -> <Exec p> Result ProcessError (Option Int)`
 - [`streamFd`](process.md#streamfd): `Process p -> Int -> <Exec p> Result ProcessError Int`
+- [`RunOptions`](process.md#runoptions): `data RunOptions`
+- [`runOptions`](process.md#runoptions-1): `RunOptions`
+- [`RunEnd`](process.md#runend): `data RunEnd`
+- [`RunResult`](process.md#runresult): `data RunResult text`
+- [`runBytes`](process.md#runbytes): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult Bytes)`
+- [`run`](process.md#run): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult String)`
 
 ## [`process_async`](process_async.md)
 
