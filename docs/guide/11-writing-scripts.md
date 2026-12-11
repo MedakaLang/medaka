@@ -960,7 +960,9 @@ exit 2
 `--help` and `-h` print that usage text and exit with status 0. An argument the
 list refuses is reported on standard error under the script's name, with exit
 status 2. `flag`, `flagValue` and `flagValues` then ask what was given, and
-`.positionals` holds the arguments no flag claimed. A script that wants to decide
+`.positionals` holds the arguments no flag claimed. A script that takes only
+flags wraps its list in `withNoOperands` instead of `withOperands`, and such an
+argument is then refused like an unknown flag. A script that wants to decide
 for itself calls `outcomeOf` on `args ()` and matches on `Parsed`, `HelpAsked` and
 `Refused`.
 

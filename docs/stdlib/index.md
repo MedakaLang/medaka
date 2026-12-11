@@ -23,10 +23,12 @@ A command-line argument parser.
 - [`withUnknown`](args.md#withunknown): `Unknown -> ArgSpec -> ArgSpec`
 - [`withStrictDash`](args.md#withstrictdash): `ArgSpec -> ArgSpec`
 - [`withOperands`](args.md#withoperands): `String -> ArgSpec -> ArgSpec`
+- [`withNoOperands`](args.md#withnooperands): `ArgSpec -> ArgSpec`
 - [`canonical`](args.md#canonical): `FlagSpec -> String`
 - [`rosterOf`](args.md#rosterof): `ArgSpec -> List String`
 - [`commandOf`](args.md#commandof): `ArgSpec -> String`
 - [`unknownFlagMessage`](args.md#unknownflagmessage): `ArgSpec -> String -> String`
+- [`unexpectedOperandMessage`](args.md#unexpectedoperandmessage): `ArgSpec -> String -> String`
 - [`missingValueMessage`](args.md#missingvaluemessage): `ArgSpec -> String -> String`
 - [`invalidValueMessage`](args.md#invalidvaluemessage): `ArgSpec -> String -> String -> String`
 - [`helpBlockOf`](args.md#helpblockof): `ArgSpec -> String`

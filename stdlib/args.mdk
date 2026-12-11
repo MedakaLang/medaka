@@ -96,7 +96,8 @@ public export data FlagSpec = FlagSpec {
 
    `operands` is what the usage line says the command takes after its
    flags. It is text for the reader, set by `withOperands`, and the parse
-   does not read it.
+   does not read it. `takesOperands` is whether the parse accepts an
+   argument no flag claims; `withNoOperands` turns it off.
 
    `strictDash` controls an undeclared single-dash token such as `-x`.
    When `False`, the default, it is a positional, so a file name starting
@@ -111,6 +112,7 @@ public export data ArgSpec = ArgSpec {
   unknown : Unknown,
   strictDash : Bool,
   operands : String,
+  takesOperands : Bool,
 } deriving (Eq, Debug)
 
 {- | The result of a successful parse.
@@ -209,6 +211,7 @@ spec v fs = ArgSpec {
   unknown = RejectUnknown,
   strictDash = False,
   operands = "[arguments]",
+  takesOperands = True,
 }
 
 {- | A specification for a script called `name`, with the given flags, no
@@ -250,7 +253,18 @@ withStrictDash sp = { sp | strictDash = True }
    "usage: census <directory>..." -}
 export
 withOperands : String -> ArgSpec -> ArgSpec
-withOperands text sp = { sp | operands = text }
+withOperands text sp = { sp | operands = text, takesOperands = True }
+
+{- | The specification of a command that takes nothing but its flags. Its
+   usage line names no operands, and an argument no flag claims is refused.
+
+   > usageOf (withNoOperands (script "census" []))
+   "usage: census"
+   > parseArgs (withNoOperands (script "census" [])) ["src"]
+   Err "census: unexpected argument 'src' (census takes no arguments)" -}
+export
+withNoOperands : ArgSpec -> ArgSpec
+withNoOperands sp = { sp | operands = "", takesOperands = False }
 
 -- # Renderings of a specification
 
@@ -305,6 +319,16 @@ unknownFlagMessage sp tok =
 
 -- > unknownFlagMessage (spec "doc" []) "--zzz"
 -- "medaka doc: unrecognized flag '--zzz' (known: none)"
+
+{- | The error for an argument no flag claims, given to a command that
+   takes none.
+
+   > unexpectedOperandMessage (script "census" []) "src"
+   "census: unexpected argument 'src' (census takes no arguments)" -}
+export
+unexpectedOperandMessage : ArgSpec -> String -> String
+unexpectedOperandMessage sp tok =
+  "\{commandOf sp}: unexpected argument '\{tok}' (\{commandOf sp} takes no arguments)"
 
 {- | The error for a flag given without its value. `flg` is the flag as
    typed.
@@ -394,9 +418,15 @@ helpLines (f :: rest) w =
 export
 usageOf : ArgSpec -> String
 usageOf sp = match helpBlockOf sp
-  "" => "usage: \{commandOf sp} \{sp.operands}"
-  block =>
-    "usage: \{commandOf sp} [options] \{sp.operands}\n\noptions:\n\{block}"
+  "" => usageLine sp []
+  block => "\{usageLine sp ["[options]"]}\n\noptions:\n\{block}"
+
+-- `usage:`, the command, `options` and what the command takes, when it takes
+-- anything.
+usageLine : ArgSpec -> List String -> String
+usageLine sp options =
+  let taken = if sp.operands == "" then [] else [sp.operands]
+  join " " ("usage:" :: commandOf sp :: options ++ taken)
 
 {- | The exit code for a usage error.
 
@@ -420,10 +450,15 @@ usageExitCode = 1
    Err "medaka fmt: unrecognized flag '--zzz' (known: --write, -w)" -}
 export
 parseArgs : ArgSpec -> List String -> Result String Args
-parseArgs sp argv =
-  map
-    ((gs, ps, rs) => Args { given = gs, positionals = ps, rest = rs })
-    (scanArgs sp argv)
+parseArgs sp argv = do
+  (gs, ps, rs) <- scanArgs sp argv
+  _ <- operandsAllowed sp ps
+  Ok Args { given = gs, positionals = ps, rest = rs }
+
+operandsAllowed : ArgSpec -> List String -> Result String Unit
+operandsAllowed sp (tok :: _)
+  | not sp.takesOperands = Err (unexpectedOperandMessage sp tok)
+operandsAllowed _ _ = Ok ()
 
 -- A known switch, then the same flag by its short spelling:
 -- > map (a => flag "--write" a) (parseArgs (spec "fmt" [switch ["--write", "-w"] "w"]) ["--write"])

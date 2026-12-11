@@ -173,6 +173,10 @@ IDENT "operands"
 COLON
 UPPER "String"
 COMMA
+IDENT "takesOperands"
+COLON
+UPPER "Bool"
+COMMA
 RBRACE
 DERIVING
 LPAREN
@@ -483,6 +487,10 @@ IDENT "operands"
 EQUAL
 STRING "[arguments]"
 COMMA
+IDENT "takesOperands"
+EQUAL
+UPPER "True"
+COMMA
 RBRACE
 NEWLINE
 EXPORT
@@ -601,6 +609,33 @@ PIPE
 IDENT "operands"
 EQUAL
 IDENT "text"
+COMMA
+IDENT "takesOperands"
+EQUAL
+UPPER "True"
+RBRACE
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "withNoOperands"
+COLON
+UPPER "ArgSpec"
+ARROW
+UPPER "ArgSpec"
+NEWLINE
+IDENT "withNoOperands"
+IDENT "sp"
+EQUAL
+LBRACE
+IDENT "sp"
+PIPE
+IDENT "operands"
+EQUAL
+STRING ""
+COMMA
+IDENT "takesOperands"
+EQUAL
+UPPER "False"
 RBRACE
 NEWLINE
 EXPORT
@@ -757,6 +792,33 @@ IDENT "rosterOf"
 IDENT "sp"
 RPAREN
 INTERP_END ")"
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "unexpectedOperandMessage"
+COLON
+UPPER "ArgSpec"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "unexpectedOperandMessage"
+IDENT "sp"
+IDENT "tok"
+EQUAL
+INDENT
+INTERP_OPEN ""
+IDENT "commandOf"
+IDENT "sp"
+INTERP_MID ": unexpected argument '"
+IDENT "tok"
+INTERP_MID "' ("
+IDENT "commandOf"
+IDENT "sp"
+INTERP_END " takes no arguments)"
 NEWLINE
 DEDENT
 NEWLINE
@@ -1180,30 +1242,70 @@ IDENT "sp"
 INDENT
 STRING ""
 FAT_ARROW
-INTERP_OPEN "usage: "
-IDENT "commandOf"
+IDENT "usageLine"
 IDENT "sp"
-INTERP_MID " "
-IDENT "sp"
-DOT
-IDENT "operands"
-INTERP_END ""
+LBRACKET
+RBRACKET
 NEWLINE
 IDENT "block"
 FAT_ARROW
-INDENT
-INTERP_OPEN "usage: "
-IDENT "commandOf"
+INTERP_OPEN ""
+IDENT "usageLine"
 IDENT "sp"
-INTERP_MID " [options] "
-IDENT "sp"
-DOT
-IDENT "operands"
+LBRACKET
+STRING "[options]"
+RBRACKET
 INTERP_MID "\n\noptions:\n"
 IDENT "block"
 INTERP_END ""
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "usageLine"
+COLON
+UPPER "ArgSpec"
+ARROW
+UPPER "List"
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "usageLine"
+IDENT "sp"
+IDENT "options"
+EQUAL
+INDENT
+LET
+IDENT "taken"
+EQUAL
+IF
+IDENT "sp"
+DOT
+IDENT "operands"
+EQ_EQ
+STRING ""
+THEN
+LBRACKET
+RBRACKET
+ELSE
+LBRACKET
+IDENT "sp"
+DOT
+IDENT "operands"
+RBRACKET
+NEWLINE
+IDENT "join"
+STRING " "
+LPAREN
+STRING "usage:"
+CONS
+IDENT "commandOf"
+IDENT "sp"
+CONS
+IDENT "options"
+PLUSPLUS
+IDENT "taken"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -1234,9 +1336,8 @@ IDENT "parseArgs"
 IDENT "sp"
 IDENT "argv"
 EQUAL
+DO
 INDENT
-IDENT "map"
-LPAREN
 LPAREN
 IDENT "gs"
 COMMA
@@ -1244,7 +1345,18 @@ IDENT "ps"
 COMMA
 IDENT "rs"
 RPAREN
-FAT_ARROW
+LARROW
+IDENT "scanArgs"
+IDENT "sp"
+IDENT "argv"
+NEWLINE
+UNDERSCORE
+LARROW
+IDENT "operandsAllowed"
+IDENT "sp"
+IDENT "ps"
+NEWLINE
+UPPER "Ok"
 UPPER "Args"
 LBRACE
 IDENT "given"
@@ -1259,14 +1371,50 @@ IDENT "rest"
 EQUAL
 IDENT "rs"
 RBRACE
-RPAREN
-LPAREN
-IDENT "scanArgs"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "operandsAllowed"
+COLON
+UPPER "ArgSpec"
+ARROW
+UPPER "List"
+UPPER "String"
+ARROW
+UPPER "Result"
+UPPER "String"
+UPPER "Unit"
+NEWLINE
+IDENT "operandsAllowed"
 IDENT "sp"
-IDENT "argv"
+LPAREN
+IDENT "tok"
+CONS
+UNDERSCORE
+RPAREN
+INDENT
+PIPE
+IDENT "not"
+IDENT "sp"
+DOT
+IDENT "takesOperands"
+EQUAL
+UPPER "Err"
+LPAREN
+IDENT "unexpectedOperandMessage"
+IDENT "sp"
+IDENT "tok"
 RPAREN
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "operandsAllowed"
+UNDERSCORE
+UNDERSCORE
+EQUAL
+UPPER "Ok"
+LPAREN
+RPAREN
 NEWLINE
 TYPE
 UPPER "Scan"
