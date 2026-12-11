@@ -2995,6 +2995,7 @@ afterExport = defer
   t <- peekP
   match t
     TImport => parseImport True
+    TPublic => failP "`public` goes before `export`: write `public export data`"
     TData => parseData VisAbstract
     TExtern => parseExtern True
     TProp => parseProp True

@@ -62,6 +62,11 @@ parseMsg src = match parseResult src
   Err e => parseErrorMessage e
   Ok _ => "parsed"
 
+test "`export public` is told which word comes first" =
+  expectEqual
+    "`public` goes before `export`: write `public export data`"
+    (parseMsg "export public data T = A\n")
+
 -- Reverting to eager rendering leaves these equal; they pin the TEXT, which
 -- must not move when rendering is deferred.
 test "expect failure text: layout tokens" =
