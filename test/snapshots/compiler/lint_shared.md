@@ -1,5 +1,5 @@
 # META
-source_lines=1243
+source_lines=1274
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -7,13 +7,15 @@ stages=DESUGAR,MARK
 -- directive parser, and the stdlib path predicates.
 
 import frontend.ast.{
-  Loc(..), Expr(..), Decl(..), noBinderId, noDeclLoc, Ty(..), Pat(..),
-  UseMember(..), Guard(..), Arm(..), ImplMethod(..), DoStmt(..), Section(..),
-  InterpPart(..), GuardArm(..), FieldAssign(..), LetBind(..), FunClause(..),
-  Ns(..)
+  Loc(..), Expr(..), Decl(..), orElseLoc, noBinderId, noDeclLoc, Ty(..),
+  Pat(..), UseMember(..), Guard(..), Arm(..), ImplMethod(..), DoStmt(..),
+  Section(..), InterpPart(..), GuardArm(..), FieldAssign(..), LetBind(..),
+  FunClause(..), Ns(..)
 }
 import frontend.name_scope.{spellingNs}
-import frontend.parser.{Positions(..), DeclPos, positionsDecls, declPosLine}
+import frontend.parser.{
+  Positions(..), DeclPos, positionsDecls, declPosLine, declPosEndLine
+}
 import support.util.{
   contains, filterList, splitOnChar, joinWith, startsWith, listLen, anyList,
   joinNl, dedupBy, insertNames
@@ -292,6 +294,29 @@ zipDeclPos (d :: ds) (p :: ps) = (d, p) :: zipDeclPos ds ps
 export
 collectDirectives : List Comment -> List Directive
 collectDirectives cmts = flatMap (c => dirToList (parseDirective c)) cmts
+
+-- The first and last line of a declaration.
+export
+declPosSpan : DeclPos -> (Int, Int)
+declPosSpan p = (declPosLine p, declPosEndLine p)
+
+-- `collectDirectives`, with a `lint-disable-next-line` whose target is the first
+-- line of a declaration widened to cover the whole declaration (`spans` are the
+-- declarations' first and last lines).  A finding about an expression is located
+-- at the expression, so the directive above its declaration has to reach it.  A
+-- `lint-disable-line` stays on its own line.
+export
+collectDirectivesIn : List (Int, Int) -> List Comment -> List Directive
+collectDirectivesIn spans cmts =
+  let ends = M.fromList spans
+  flatMap (c => dirToList (map (widenDirective ends c) (parseDirective c))) cmts
+
+widenDirective : M.Map Int Int -> Comment -> Directive -> Directive
+widenDirective ends c (Directive (DScopeLine target) names)
+  | target == commentLine c + 1 = match M.get target ends
+    Some lastLine => Directive (DScopeSpan target (max target lastLine)) names
+    None => Directive (DScopeLine target) names
+widenDirective _ _ d = d
 
 dirToList : Option Directive -> List Directive
 dirToList None = []
@@ -828,6 +853,12 @@ tightSpan (EBinOp _ a b _) = joinLocs (tightSpan a) (tightSpan b)
 tightSpan (ELit _ | EVar _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
+-- Where a finding about the node being visited points: the node's own extent,
+-- else the nearest located node around it, else its declaration's first line.
+export
+exprLoc : Ctx -> Option Loc
+exprLoc ctx = orElseLoc ctx.ctxOwn (orElseLoc ctx.ctxSpan ctx.ctxDeclLoc)
+
 -- The span a replacement of the node being visited takes: the node's own
 -- wrapper, brackets included, else the extent of its operands.
 export
@@ -1247,9 +1278,9 @@ isCodeText : String -> Bool
 isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
-(DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false))))
+(DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
@@ -1373,6 +1404,13 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "zipDeclPos" ((PCons (PVar "d") (PVar "ds")) (PCons (PVar "p") (PVar "ps"))) (EBinOp "::" (ETuple (EVar "d") (EVar "p")) (EApp (EApp (EVar "zipDeclPos") (EVar "ds")) (EVar "ps"))))
 (DTypeSig true "collectDirectives" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "Directive"))))
 (DFunDef false "collectDirectives" ((PVar "cmts")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EVar "dirToList") (EApp (EVar "parseDirective") (EVar "c"))))) (EVar "cmts")))
+(DTypeSig true "declPosSpan" (TyFun (TyCon "DeclPos") (TyTuple (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "declPosSpan" ((PVar "p")) (ETuple (EApp (EVar "declPosLine") (EVar "p")) (EApp (EVar "declPosEndLine") (EVar "p"))))
+(DTypeSig true "collectDirectivesIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "Directive")))))
+(DFunDef false "collectDirectivesIn" ((PVar "spans") (PVar "cmts")) (EBlock (DoLet false false (PVar "ends") (EApp (EVar "M.fromList") (EVar "spans"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EVar "dirToList") (EApp (EApp (EVar "map") (EApp (EApp (EVar "widenDirective") (EVar "ends")) (EVar "c"))) (EApp (EVar "parseDirective") (EVar "c")))))) (EVar "cmts")))))
+(DTypeSig false "widenDirective" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "Comment") (TyFun (TyCon "Directive") (TyCon "Directive")))))
+(DFunDef false "widenDirective" ((PVar "ends") (PVar "c") (PCon "Directive" (PCon "DScopeLine" (PVar "target")) (PVar "names"))) (EIf (EBinOp "==" (EVar "target") (EBinOp "+" (EApp (EVar "commentLine") (EVar "c")) (ELit (LInt 1)))) (EMatch (EApp (EApp (EVar "M.get") (EVar "target")) (EVar "ends")) (arm (PCon "Some" (PVar "lastLine")) () (EApp (EApp (EVar "Directive") (EApp (EApp (EVar "DScopeSpan") (EVar "target")) (EApp (EApp (EVar "max") (EVar "target")) (EVar "lastLine")))) (EVar "names"))) (arm (PCon "None") () (EApp (EApp (EVar "Directive") (EApp (EVar "DScopeLine") (EVar "target"))) (EVar "names")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "widenDirective" (PWild PWild (PVar "d")) (EVar "d"))
 (DTypeSig false "dirToList" (TyFun (TyApp (TyCon "Option") (TyCon "Directive")) (TyApp (TyCon "List") (TyCon "Directive"))))
 (DFunDef false "dirToList" ((PCon "None")) (EListLit))
 (DFunDef false "dirToList" ((PCon "Some" (PVar "d"))) (EListLit (EVar "d")))
@@ -1539,6 +1577,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "tightSpan" ((PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "joinLocs") (EApp (EVar "tightSpan") (EVar "f"))) (EApp (EVar "tightSpan") (EVar "x"))))
 (DFunDef false "tightSpan" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild)) (EApp (EApp (EVar "joinLocs") (EApp (EVar "tightSpan") (EVar "a"))) (EApp (EVar "tightSpan") (EVar "b"))))
 (DFunDef false "tightSpan" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "EDoOrigin" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
+(DTypeSig true "exprLoc" (TyFun (TyCon "Ctx") (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "exprLoc" ((PVar "ctx")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "ctx") "ctxOwn")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "ctx") "ctxSpan")) (EFieldAccess (EVar "ctx") "ctxDeclLoc"))))
 (DTypeSig true "nodeSpan" (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "nodeSpan" ((PVar "ctx") (PVar "e")) (EMatch (EFieldAccess (EVar "ctx") "ctxOwn") (arm (PCon "Some" (PVar "l")) () (EApp (EVar "Some") (EVar "l"))) (arm (PCon "None") () (EApp (EVar "tightSpan") (EVar "e")))))
 (DTypeSig true "bindingOf" (TyFun (TyCon "Expr") (TyCon "Binding")))
@@ -1659,9 +1699,9 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "isCodeText" ((PVar "l")) (EApp (EVar "not") (EBinOp "||" (EBinOp "==" (EApp (EVar "trim") (EVar "l")) (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "--"))) (EApp (EVar "trim") (EVar "l"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
-(DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false))))
+(DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
@@ -1785,6 +1825,13 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "zipDeclPos" ((PCons (PVar "d") (PVar "ds")) (PCons (PVar "p") (PVar "ps"))) (EBinOp "::" (ETuple (EVar "d") (EVar "p")) (EApp (EApp (EVar "zipDeclPos") (EVar "ds")) (EVar "ps"))))
 (DTypeSig true "collectDirectives" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "Directive"))))
 (DFunDef false "collectDirectives" ((PVar "cmts")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EVar "dirToList") (EApp (EVar "parseDirective") (EVar "c"))))) (EVar "cmts")))
+(DTypeSig true "declPosSpan" (TyFun (TyCon "DeclPos") (TyTuple (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "declPosSpan" ((PVar "p")) (ETuple (EApp (EVar "declPosLine") (EVar "p")) (EApp (EVar "declPosEndLine") (EVar "p"))))
+(DTypeSig true "collectDirectivesIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "Directive")))))
+(DFunDef false "collectDirectivesIn" ((PVar "spans") (PVar "cmts")) (EBlock (DoLet false false (PVar "ends") (EApp (EVar "M.fromList") (EVar "spans"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EVar "dirToList") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "widenDirective") (EVar "ends")) (EVar "c"))) (EApp (EVar "parseDirective") (EVar "c")))))) (EVar "cmts")))))
+(DTypeSig false "widenDirective" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "Comment") (TyFun (TyCon "Directive") (TyCon "Directive")))))
+(DFunDef false "widenDirective" ((PVar "ends") (PVar "c") (PCon "Directive" (PCon "DScopeLine" (PVar "target")) (PVar "names"))) (EIf (EBinOp "==" (EVar "target") (EBinOp "+" (EApp (EVar "commentLine") (EVar "c")) (ELit (LInt 1)))) (EMatch (EApp (EApp (EVar "M.get") (EVar "target")) (EVar "ends")) (arm (PCon "Some" (PVar "lastLine")) () (EApp (EApp (EVar "Directive") (EApp (EApp (EVar "DScopeSpan") (EVar "target")) (EApp (EApp (EMethodRef "max") (EVar "target")) (EVar "lastLine")))) (EVar "names"))) (arm (PCon "None") () (EApp (EApp (EVar "Directive") (EApp (EVar "DScopeLine") (EVar "target"))) (EVar "names")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "widenDirective" (PWild PWild (PVar "d")) (EVar "d"))
 (DTypeSig false "dirToList" (TyFun (TyApp (TyCon "Option") (TyCon "Directive")) (TyApp (TyCon "List") (TyCon "Directive"))))
 (DFunDef false "dirToList" ((PCon "None")) (EListLit))
 (DFunDef false "dirToList" ((PCon "Some" (PVar "d"))) (EListLit (EVar "d")))
@@ -1951,6 +1998,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "tightSpan" ((PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "joinLocs") (EApp (EVar "tightSpan") (EVar "f"))) (EApp (EVar "tightSpan") (EVar "x"))))
 (DFunDef false "tightSpan" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild)) (EApp (EApp (EVar "joinLocs") (EApp (EVar "tightSpan") (EVar "a"))) (EApp (EVar "tightSpan") (EVar "b"))))
 (DFunDef false "tightSpan" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "EDoOrigin" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
+(DTypeSig true "exprLoc" (TyFun (TyCon "Ctx") (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "exprLoc" ((PVar "ctx")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "ctx") "ctxOwn")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "ctx") "ctxSpan")) (EFieldAccess (EVar "ctx") "ctxDeclLoc"))))
 (DTypeSig true "nodeSpan" (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "nodeSpan" ((PVar "ctx") (PVar "e")) (EMatch (EFieldAccess (EVar "ctx") "ctxOwn") (arm (PCon "Some" (PVar "l")) () (EApp (EVar "Some") (EVar "l"))) (arm (PCon "None") () (EApp (EVar "tightSpan") (EVar "e")))))
 (DTypeSig true "bindingOf" (TyFun (TyCon "Expr") (TyCon "Binding")))

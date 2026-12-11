@@ -37,16 +37,16 @@ negClampZero x = if x < 0 then 0 else x
 negSameOperand a = if a > a then a else a
 
 -- The fix is withheld inside an `impl Ord`, where the call would resolve to the
--- method being defined; the finding is reported on the impl's own line.  The shape
--- is stdlib/i32.mdk's `min` and `max`.
--- expect-next-line rule-if-max-min x2 unfixed
+-- method being defined; a finding is on its method's line, as in stdlib/i32.mdk.
+-- expect-at-line 44 rule-if-max-min unfixed
+-- expect-at-line 45 rule-if-max-min unfixed
 export impl Ord Pt where
   min a b = if a <= b then a else b
   max a b = if a >= b then a else b
 
 -- The same shape in an impl of another interface is fixed.
--- expect-next-line rule-if-max-min
 export impl Ranked Pt where
+  -- expect-next-line rule-if-max-min
   rank a b = if a > b then a else b
 
 -- The replacement is bracketed where its parent would regroup it: an argument
@@ -63,9 +63,9 @@ inOperand a b = (if a > b then a else b) + 1
 commentInside a b = if a > b then a {- kept -} else b
 
 -- A comment above the `if` is outside its span, so the fix keeps it.
--- expect-next-line rule-if-max-min
 commentOutside a b =
   -- explains the choice
+  -- expect-next-line rule-if-max-min
   if a > b then a else b
 
 -- A directive that silences a finding silences its fix too.

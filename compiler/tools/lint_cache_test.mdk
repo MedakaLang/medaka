@@ -578,10 +578,10 @@ damagedCase damage dir =
             ]
 
 test "a corrupt row shard is a miss" =
-  withScratchDir (damagedCase (_ => "(3 \"x\""))
+  withScratchDir (damagedCase (_ => "(4 \"x\""))
 
 test "a shard of another format version is a miss" =
-  withScratchDir (damagedCase (replace "(3 " "(2 "))
+  withScratchDir (damagedCase (replace "(4 " "(3 "))
 
 test "a shard under a forged stamp is a miss" =
   withScratchDir (damagedCase (replace stampOf "forged-stamp"))

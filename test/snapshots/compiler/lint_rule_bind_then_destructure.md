@@ -1,5 +1,5 @@
 # META
-source_lines=213
+source_lines=214
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-bind-then-destructure: a do-bind immediately destructured by an irrefutable single-arm `match`. Inline the pattern into the bind.
@@ -52,6 +52,7 @@ import tools.lint_core.{
 import tools.lint_shared.{
   ctorIsSingle,
   detApply,
+  exprLoc,
   exprRuleFix,
   noExcl,
   ruleNameBindThenDestructure,
@@ -150,7 +151,7 @@ ruleBindThenDestructure _ _ facts _ _ =
 bindThenDestructureAt : Oracle -> Ctx -> Expr -> List Finding
 bindThenDestructureAt orc ctx e = match blockStmts e
   Some stmts => match bindMatchTail orc stmts
-    Some (_, v, _, _, _) => [bindDestructureFinding ctx.ctxDeclLoc v]
+    Some (_, v, _, _, _) => [bindDestructureFinding (exprLoc ctx) v]
     None => []
   None => []
 
@@ -224,7 +225,7 @@ whenSameHerald _ _ _ e = [DoExpr e]
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" true) (mem "Visitor" true) (mem "mkVisitorRule" false) (mem "factOracle" false) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "ctorIsSingle" false) (mem "detApply" false) (mem "exprRuleFix" false) (mem "noExcl" false) (mem "ruleNameBindThenDestructure" false) (mem "unwrapLoc" false) (mem "wholeWordIn" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "ctorIsSingle" false) (mem "detApply" false) (mem "exprLoc" false) (mem "exprRuleFix" false) (mem "noExcl" false) (mem "ruleNameBindThenDestructure" false) (mem "unwrapLoc" false) (mem "wholeWordIn" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameBindThenDestructure")) (fa "summary" (ELit (LString "do-bind then immediately destructures the bound var with an irrefutable single-arm `match`. Inline the pattern into the bind"))) (fa "doc" (ELit (LString "A `do` bind that immediately destructures the bound variable with an irrefutable single-arm `match` can put the pattern in the bind itself.\n\nBefore:\n  p <- getPair\n  match p\n    (a, b) => use a b\nAfter:\n  (a, b) <- getPair\n  use a b"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit))))) (EVar "ruleBindThenDestructure")) (EApp (EVar "Some") (EVar "bindThenDestructureFix"))))
 (DTypeSig false "irrefutablePat" (TyFun (TyCon "Oracle") (TyFun (TyCon "Pat") (TyCon "Bool"))))
@@ -252,7 +253,7 @@ whenSameHerald _ _ _ e = [DoExpr e]
 (DTypeSig false "ruleBindThenDestructure" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor"))))))))
 (DFunDef false "ruleBindThenDestructure" (PWild PWild (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KDo") (EVar "KBlock"))) (EApp (EVar "bindThenDestructureAt") (EApp (EVar "factOracle") (EVar "facts"))))))
 (DTypeSig false "bindThenDestructureAt" (TyFun (TyCon "Oracle") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding"))))))
-(DFunDef false "bindThenDestructureAt" ((PVar "orc") (PVar "ctx") (PVar "e")) (EMatch (EApp (EVar "blockStmts") (EVar "e")) (arm (PCon "Some" (PVar "stmts")) () (EMatch (EApp (EApp (EVar "bindMatchTail") (EVar "orc")) (EVar "stmts")) (arm (PCon "Some" (PTuple PWild (PVar "v") PWild PWild PWild)) () (EListLit (EApp (EApp (EVar "bindDestructureFinding") (EFieldAccess (EVar "ctx") "ctxDeclLoc")) (EVar "v")))) (arm (PCon "None") () (EListLit)))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "bindThenDestructureAt" ((PVar "orc") (PVar "ctx") (PVar "e")) (EMatch (EApp (EVar "blockStmts") (EVar "e")) (arm (PCon "Some" (PVar "stmts")) () (EMatch (EApp (EApp (EVar "bindMatchTail") (EVar "orc")) (EVar "stmts")) (arm (PCon "Some" (PTuple PWild (PVar "v") PWild PWild PWild)) () (EListLit (EApp (EApp (EVar "bindDestructureFinding") (EApp (EVar "exprLoc") (EVar "ctx"))) (EVar "v")))) (arm (PCon "None") () (EListLit)))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "blockStmts" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "DoStmt")))))
 (DFunDef false "blockStmts" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EVar "Some") (EVar "stmts")))
 (DFunDef false "blockStmts" ((PCon "EBlock" (PVar "stmts"))) (EApp (EVar "Some") (EVar "stmts")))
@@ -286,7 +287,7 @@ whenSameHerald _ _ _ e = [DoExpr e]
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" true) (mem "Visitor" true) (mem "mkVisitorRule" false) (mem "factOracle" false) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "ctorIsSingle" false) (mem "detApply" false) (mem "exprRuleFix" false) (mem "noExcl" false) (mem "ruleNameBindThenDestructure" false) (mem "unwrapLoc" false) (mem "wholeWordIn" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "ctorIsSingle" false) (mem "detApply" false) (mem "exprLoc" false) (mem "exprRuleFix" false) (mem "noExcl" false) (mem "ruleNameBindThenDestructure" false) (mem "unwrapLoc" false) (mem "wholeWordIn" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameBindThenDestructure")) (fa "summary" (ELit (LString "do-bind then immediately destructures the bound var with an irrefutable single-arm `match`. Inline the pattern into the bind"))) (fa "doc" (ELit (LString "A `do` bind that immediately destructures the bound variable with an irrefutable single-arm `match` can put the pattern in the bind itself.\n\nBefore:\n  p <- getPair\n  match p\n    (a, b) => use a b\nAfter:\n  (a, b) <- getPair\n  use a b"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit))))) (EVar "ruleBindThenDestructure")) (EApp (EVar "Some") (EVar "bindThenDestructureFix"))))
 (DTypeSig false "irrefutablePat" (TyFun (TyCon "Oracle") (TyFun (TyCon "Pat") (TyCon "Bool"))))
@@ -314,7 +315,7 @@ whenSameHerald _ _ _ e = [DoExpr e]
 (DTypeSig false "ruleBindThenDestructure" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor"))))))))
 (DFunDef false "ruleBindThenDestructure" (PWild PWild (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KDo") (EVar "KBlock"))) (EApp (EVar "bindThenDestructureAt") (EApp (EVar "factOracle") (EVar "facts"))))))
 (DTypeSig false "bindThenDestructureAt" (TyFun (TyCon "Oracle") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding"))))))
-(DFunDef false "bindThenDestructureAt" ((PVar "orc") (PVar "ctx") (PVar "e")) (EMatch (EApp (EVar "blockStmts") (EVar "e")) (arm (PCon "Some" (PVar "stmts")) () (EMatch (EApp (EApp (EVar "bindMatchTail") (EVar "orc")) (EVar "stmts")) (arm (PCon "Some" (PTuple PWild (PVar "v") PWild PWild PWild)) () (EListLit (EApp (EApp (EVar "bindDestructureFinding") (EFieldAccess (EVar "ctx") "ctxDeclLoc")) (EVar "v")))) (arm (PCon "None") () (EListLit)))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "bindThenDestructureAt" ((PVar "orc") (PVar "ctx") (PVar "e")) (EMatch (EApp (EVar "blockStmts") (EVar "e")) (arm (PCon "Some" (PVar "stmts")) () (EMatch (EApp (EApp (EVar "bindMatchTail") (EVar "orc")) (EVar "stmts")) (arm (PCon "Some" (PTuple PWild (PVar "v") PWild PWild PWild)) () (EListLit (EApp (EApp (EVar "bindDestructureFinding") (EApp (EVar "exprLoc") (EVar "ctx"))) (EVar "v")))) (arm (PCon "None") () (EListLit)))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "blockStmts" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "DoStmt")))))
 (DFunDef false "blockStmts" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EVar "Some") (EVar "stmts")))
 (DFunDef false "blockStmts" ((PCon "EBlock" (PVar "stmts"))) (EApp (EVar "Some") (EVar "stmts")))

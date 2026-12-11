@@ -119,7 +119,6 @@ import tools.lint_core.{
   Summary,
   StdlibIndexError(..),
   Visitor(..),
-  factComments,
   factDeclLocs,
   fixToDiagFix,
   findingFixOf,
@@ -156,6 +155,8 @@ import tools.lint_scope.{
 import tools.lint_shared.{
   codePortions,
   collectDirectives,
+  collectDirectivesIn,
+  declPosSpan,
   commentBlocks,
   declLocList,
   proseComments,
@@ -173,6 +174,10 @@ mkFileFacts : String -> List Decl -> Positions -> FileFacts
 mkFileFacts src prog pos =
   let declLocs = memoNew (_ => declLocList pos prog)
   let comments = memoNew (_ => collectComments src)
+  let directives = memoNew (_ =>
+    collectDirectivesIn
+      (map declPosSpan (positionsDecls pos))
+      (memoGet comments))
   let srcLineList = memoNew (_ => splitNl src)
   let srcLines = memoMap fromList srcLineList
   let codeLines = memoNew (_ =>
@@ -187,6 +192,7 @@ mkFileFacts src prog pos =
       memoNew (_ => proseComments (memoGet srcLines) (memoGet comments)),
     ffOracle = memoNew (_ => buildOracle prog),
     ffDeclLocs = declLocs,
+    ffDirectives = directives,
     ffDupClauses = memoNew (_ => flatMap dupClauseOfDecl (memoGet declLocs)),
     ffScopes = memoNew (_ => buildScopes prog),
     ffLines = memoNew (_ => fromList (lines src)),
@@ -296,10 +302,11 @@ mkFileFactsIn idx path src prog pos =
     withFilePlace path (withLocalMods local (mkFileFacts src prog pos)),
   )
 
--- The file's inline-suppression directives, off the shared comment channel.
+-- The file's inline-suppression directives, off the shared comment channel,
+-- with each next-line directive standing on a declaration widened to it.
 export
 factDirectives : FileFacts -> List Directive
-factDirectives ff = collectDirectives (factComments ff)
+factDirectives ff = memoGet ff.ffDirectives
 
 -- Run the enabled rules over a program, collecting every finding.  `pos` carries
 -- per-decl source spans so each rule can stamp its finding with the decl's real
@@ -1156,17 +1163,16 @@ memberPathsGo dir prefix (n :: rest) =
 -- The (rule, line) of every finding of `rules` that no inline directive
 -- suppresses.  A decl fixer runs only where its rule has one of these on the
 -- decl's lines: a directive says the shape is deliberate.
-liveFindingLines : String ->
-  FileFacts ->
+liveFindingLines : FileFacts ->
   List Rule ->
   Positions ->
   List Decl ->
   List (String, Int)
-liveFindingLines src facts rules pos prog =
+liveFindingLines facts rules pos prog =
   flatMap
     findingRuleLine
     (applySuppressions
-      src
+      facts
       (lintProgramFacts emptyStdlibIndex rules "" facts pos prog))
 
 findingRuleLine : Finding -> List (String, Int)
@@ -1204,7 +1210,7 @@ applyFixes only disable src prog pos =
   let declPos = zipDeclPos prog (positionsDecls pos)
   let allFacts = mkFileFacts src prog pos
   let facts = if anyList ruleNeedsScopes rules then Some allFacts else None
-  let live = liveFindingLines src allFacts rules pos prog
+  let live = liveFindingLines allFacts rules pos prog
   let tagged = collectSplices facts live cmtLines orc rules declPos
   let (kept, widen) = reconcileTestImport cmts declPos tagged
   (applySplices src (withWiden widen kept), listLen kept)
@@ -1671,10 +1677,13 @@ lintToLines : StdlibIndex ->
   List Decl ->
   String
 lintToLines idx src path pos prog =
+  let facts = mkFileFacts src prog pos
   joinNl
     (map
       findingLine
-      (applySuppressions src (lintProgram idx allRules path src pos prog)))
+      (applySuppressions
+        facts
+        (lintProgramFacts idx allRules path facts pos prog)))
 
 findingLine : Finding -> String
 findingLine f = "\{ppSeverity f.severity}: [\{f.rule}] \{f.message}"
@@ -1699,17 +1708,20 @@ findingLine f = "\{ppSeverity f.severity}: [\{f.rule}] \{f.message}"
 -- FIRST by `lintProgram`, then FILTERED here using the lexer's out-of-band
 -- comment side channel (`collectComments src`).  The two lint entry points
 -- (`compiler/driver/medaka_cli.mdk` report arm + this module's `lintToLines`,
--- used by `compiler/entries/lint_main.mdk`) call `applySuppressions src findings`
--- right after `lintProgram`.  A finding's line comes from its `loc` (the decl's
--- start line, stamped by `declLocList`); a finding without a `loc` can only be
--- silenced by a whole-file directive.
+-- used by `compiler/entries/lint_main.mdk`) call `applySuppressions facts findings`
+-- right after `lintProgram`.  A finding's line comes from its `loc`; a finding
+-- without a `loc` can only be silenced by a whole-file directive.  A next-line
+-- directive standing on a declaration's first line covers every line of that
+-- declaration (`collectDirectivesIn`), so a finding located at an expression deep
+-- in a body is silenced by a directive above its declaration as well as by one on
+-- the line above the expression.
 
 -- Filter out every finding covered by an inline-suppression directive found in
--- the source's comment side channel.
+-- the file's comment side channel.
 export
-applySuppressions : String -> List Finding -> List Finding
-applySuppressions src findings =
-  applySuppressionsDirs (directivesOfSource src) findings
+applySuppressions : FileFacts -> List Finding -> List Finding
+applySuppressions facts findings =
+  applySuppressionsDirs (factDirectives facts) findings
 
 -- The same filter, but taking the file's ALREADY-PARSED directives instead of
 -- re-deriving them from source.  `--cache` (#395) stores a file's directives in
@@ -1787,6 +1799,8 @@ scopeMatches : Option Int -> DirScope -> Bool
 scopeMatches _ DScopeFile = True
 scopeMatches (Some line) (DScopeLine l) = line == l
 scopeMatches None (DScopeLine _) = False
+scopeMatches (Some line) (DScopeSpan a b) = a <= line && line <= b
+scopeMatches None (DScopeSpan _ _) = False
 
 findingLineNo : Finding -> Option Int
 findingLineNo f = map ((Loc _ l _ _ _) => l) f.loc

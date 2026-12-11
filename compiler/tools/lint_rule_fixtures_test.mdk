@@ -87,8 +87,9 @@ import tools.lint.{
   applySuppressions,
   emptyStdlibIndex,
   lintParseSource,
-  lintProgram,
+  lintProgramFacts,
   maxApplicability,
+  mkFileFacts,
   selectRules,
 }
 
@@ -258,11 +259,12 @@ lintLinesAt : StdlibIndex ->
 lintLinesAt idx path rule src = match lintParseSource src
   Err _ => Err "the source does not parse"
   Ok (decls, pos) =>
+    let facts = mkFileFacts src decls pos
     Ok
       (flaggedLines
         (applySuppressions
-          src
-          (lintProgram idx (selectRules [rule] []) path src pos decls)))
+          facts
+          (lintProgramFacts idx (selectRules [rule] []) path facts pos decls)))
 
 readOr : String -> <FileRead> Result String String
 readOr path = match readFile path
