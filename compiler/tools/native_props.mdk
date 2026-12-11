@@ -63,10 +63,17 @@ detailTag i = "\{intToString i}.detail"
 seedTag : Int -> String
 seedTag i = "\{intToString i}.seed"
 
+-- The chunk the property's cases run in. Whatever the property's own code
+-- prints lands here and is read by nothing, as a test's output is; without
+-- this tag it would follow the seed's line and be taken for part of the seed.
+runTag : Int -> String
+runTag i = "\{intToString i}.run"
+
 expectedTags : Int -> List (Decl, PropRequest) -> List String
 expectedTags _ [] = [endTag]
 expectedTags i (_ :: rest) =
-  [startTag i, seedTag i, boolTag i, detailTag i] ++ expectedTags (i + 1) rest
+  [startTag i, seedTag i, runTag i, boolTag i, detailTag i]
+    ++ expectedTags (i + 1) rest
 
 -- The command path supplies paired raw/runtime declarations so the native
 -- renderer can share identity-aware planning with the evaluator.
@@ -2456,6 +2463,7 @@ plannedMainLines nonce ((NativeRunnable (DProp _ _ _params _) r _plans) :: rest)
       "  let seed = \{intToString (propRequestSeed r)}",
       "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (seedTag i)}\"",
       "  let _ = \{valuePrintExprWith (runtimeAlias nonce ++ ".putStrLn") (runtimeAlias nonce ++ ".debugStringLit") (runtimeAlias nonce ++ ".intToString seed")}",
+      "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (runTag i)}\"",
       "  let (ok, detail) = \{runName nonce i} \{intToString (propRequestCases r)}",
       "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (boolTag i)}\"",
       "  let _ = \{valuePrintExprWith (runtimeAlias nonce ++ ".putStrLn") (runtimeAlias nonce ++ ".debugStringLit") (coreAlias nonce ++ ".debug ok")}",

@@ -2331,7 +2331,9 @@ runDoctests engines report trees native target tsrc userDecls examples synthResu
     OmitPlainPasses => ()
   match examples
     [] =>
-      putStrLn "  (no doctests found)"
+      match report
+        EveryRow => putStrLn "  (no doctests found)"
+        OmitPlainPasses => ()
       (True, noTally)
     _ =>
       runEngines

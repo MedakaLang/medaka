@@ -2445,13 +2445,14 @@ test "a quiet doctest phase keeps every example that is not a pass" =
         (quietDoctestRows OmitPlainPasses rows)),
   ]
 
--- The lines a plain pass adds to the human report: the doctest header, an `ok`
--- line, a passing property's row, and the `running` line of a test whose very
--- next line is its `ok`.
+-- The lines a plain pass adds to the human report: the doctest header, the
+-- note that a file has no doctests, an `ok` line, a passing property's row,
+-- and the `running` line of a test whose very next line is its `ok`.
 dropPassLines : List String -> List String
 dropPassLines [] = []
 dropPassLines (l :: rest)
   | startsWith "running doctests in " l = dropPassLines rest
+  | l == "  (no doctests found)" = dropPassLines rest
   | startsWith "  ok   " l = dropPassLines rest
   | startsWith "Testing \"" l && contains "... OK (" l = dropPassLines rest
   | startsWith "  running " l && nextIsOk rest = dropPassLines rest
@@ -2464,7 +2465,6 @@ nextIsOk [] = False
 test "dropPassLines removes passing lines and keeps a failing test's running line" =
   expectEqual
     [
-      "  (no doctests found)",
       "  running f:5: b",
       "  FAIL f:5: b",
       "       expected 1 but got 2",
