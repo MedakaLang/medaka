@@ -1,5 +1,5 @@
 # META
-source_lines=3221
+source_lines=3222
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -74,13 +74,13 @@ import types.tc_mono.{
   rowOfMembers,
   sameRootId,
   spineHead,
+  spineHeadsClash,
   substAuth,
   substMono,
   substMonos,
   substOblArgs,
   substRow,
   tconBuiltin,
-  tupleUnifyClash,
   tyAppSpine,
   tyvarId,
   xmodOblArgId,
@@ -1083,7 +1083,7 @@ unifyN dyn (TRigid a) (TRigid b) =
 -- answer: `data Bad = Bad __tuple2__; g : Bad -> (,)` would become `Type mismatch: (,)
 -- vs (,)` — an error whose two sides render IDENTICALLY.  For every other name the test
 -- is False and the message is byte-identical to the catch-all's, since `ppMono` renders
--- `TRigid` exactly as `TCon`.  Placed ABOVE the `tupleUnifyClash` guard, as the
+-- `TRigid` exactly as `TCon`.  Placed ABOVE the `spineHeadsClash` guard, as the
 -- `TCon`/`TCon` arm is.
 --
 -- The preserved answer is a FORGERY (DICT-SEMANTICS §8 I6.2(b), OWED-#1110):
@@ -1092,13 +1092,14 @@ unifyN dyn (ta@(TCon a _)) (tb@(TRigid b)) =
   if a == b then () else typeMismatch dyn ta tb
 unifyN dyn (ta@(TRigid a)) (tb@(TCon b _)) =
   if a == b then () else typeMismatch dyn ta tb
--- A tuple TYPE is a `__tupleN__`-headed `TApp` spine; when it clashes with a
--- differing-arity tuple or with a concrete non-tuple head, report the FULL types
--- (which render `(a, b)` via ppGo) instead of letting the generic `TApp~TApp`
--- recursion bottom out on a partial sub-spine.  Guard is False when the other side is a
--- TVar-headed spine (so `p a b` unifying with a tuple still flows through the generic arm).
+-- Two spines headed by different constructors mismatch as the two whole types
+-- (`Option (List Int)` vs `List Int`, `(a, b)` vs `(a, b, c)`).  The `TApp`
+-- arm below would report the bare heads and then pair arguments that do not
+-- answer one another, a second mismatch between types the program never
+-- related.  A variable-headed spine is no clash: `p a b` against a tuple
+-- still flows through that arm.
 unifyN dyn t1 t2
-  | tupleUnifyClash t1 t2 = typeMismatch dyn t1 t2
+  | spineHeadsClash t1 t2 = typeMismatch dyn t1 t2
 -- (#1098, #1121): the VARIANCE gate.  `a1` is the partial spine, so
 -- the number of `TApp` nodes already in `a1` is `b1`'s positional index.  When
 -- the head's recorded polarity at that index is not `PCo`, an effect row inside
@@ -2744,7 +2745,7 @@ unifyIntoN dyn vf pos (TFun e1 er e2) (TFun a1 ar a2) =
   rowInto dyn pos (effrowNorm er) (effrowNorm ar)
   unifyIntoStep dyn vf pos e2 a2
 unifyIntoN dyn vf pos (e@(TApp e1 e2)) (a@(TApp a1 a2))
-  | tupleUnifyClash e a = unifyOrdered dyn vf e a
+  | spineHeadsClash e a = unifyOrdered dyn vf e a
   | otherwise = match slotVariance dyn.dcModule e1
     SlotCovariant =>
       unifyIntoStep dyn vf pos e1 a1
@@ -3227,7 +3228,7 @@ zipBindFrom _dyn _ _ = ()
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "DynCtx" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "Kind" true) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ObligationSite" true) (mem "OblProjection" true) (mem "PendingJoin" true) (mem "Polarity" true) (mem "Predicate" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DoCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "PredicateSlot" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authRowCells" false) (mem "cellIdSet" false) (mem "containsI" false) (mem "dedupI" false) (mem "effvarLevel" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isUnshaped" false) (mem "joinCellOf" false) (mem "minLevelOf" false) (mem "monoHasArrowInSlot" false) (mem "monoHasQualifier" false) (mem "monoIsApp" false) (mem "monoSpineDepth" false) (mem "monoUnboundIds" false) (mem "newEffvarId" false) (mem "qualifierAuthIds" false) (mem "rowOfMembers" false) (mem "sameRootId" false) (mem "spineHead" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "tconBuiltin" false) (mem "tupleUnifyClash" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "xmodOblArgId" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authRowCells" false) (mem "cellIdSet" false) (mem "containsI" false) (mem "dedupI" false) (mem "effvarLevel" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isUnshaped" false) (mem "joinCellOf" false) (mem "minLevelOf" false) (mem "monoHasArrowInSlot" false) (mem "monoHasQualifier" false) (mem "monoIsApp" false) (mem "monoSpineDepth" false) (mem "monoUnboundIds" false) (mem "newEffvarId" false) (mem "qualifierAuthIds" false) (mem "rowOfMembers" false) (mem "sameRootId" false) (mem "spineHead" false) (mem "spineHeadsClash" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "tconBuiltin" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "xmodOblArgId" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "wAll" false) (mem "wPush" false) (mem "currentScopeStore" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "declTopFnNames" false) (mem "domainHasPatterns" false) (mem "qualKey" false) (mem "tabNameLookup" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "firstTupleCallHint" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false))))
@@ -3416,7 +3417,7 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TRigid" (PVar "a")) (PCon "TRigid" (PVar "b"))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit LUnit) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EApp (EVar "TRigid") (EVar "a"))) (EApp (EVar "TRigid") (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PAs "ta" (PCon "TCon" (PVar "a") PWild)) (PAs "tb" (PCon "TRigid" (PVar "b")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit LUnit) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "ta")) (EVar "tb"))))
 (DFunDef false "unifyN" ((PVar "dyn") (PAs "ta" (PCon "TRigid" (PVar "a"))) (PAs "tb" (PCon "TCon" (PVar "b") PWild))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit LUnit) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "ta")) (EVar "tb"))))
-(DFunDef false "unifyN" ((PVar "dyn") (PVar "t1") (PVar "t2")) (EIf (EApp (EApp (EVar "tupleUnifyClash") (EVar "t1")) (EVar "t2")) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "t1")) (EVar "t2")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "unifyN" ((PVar "dyn") (PVar "t1") (PVar "t2")) (EIf (EApp (EApp (EVar "spineHeadsClash") (EVar "t1")) (EVar "t2")) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "t1")) (EVar "t2")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TApp" (PVar "a1") (PVar "b1")) (PCon "TApp" (PVar "a2") (PVar "b2"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyStruct") (EVar "dyn")) (EVar "a1")) (EVar "a2"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "paramVarianceGuard") (EVar "dyn")) (EVar "a1")) (EVar "b1")) (EVar "b2")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TFun" (PVar "a1") (PVar "r1") (PVar "b1")) (PCon "TFun" (PVar "a2") (PVar "r2") (PVar "b2"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyStruct") (EVar "dyn")) (EVar "a1")) (EVar "a2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyRow") (EVar "dyn")) (EVar "r1")) (EVar "r2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyStruct") (EVar "dyn")) (EVar "b1")) (EVar "b2")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TEff" (PVar "r1")) (PCon "TEff" (PVar "r2"))) (EApp (EApp (EApp (EVar "unifyIndexRow") (EVar "dyn")) (EVar "r1")) (EVar "r2")))
@@ -3711,7 +3712,7 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "unifyIntoN" ((PVar "dyn") (PVar "vf") (PVar "pos") (PVar "e") (PCon "TQual" (PVar "a") (PVar "qa"))) (EBlock (DoExpr (EIf (EVar "pos") (ELit LUnit) (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qa")))) (EVar "qa")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e")) (EVar "a")))))
 (DFunDef false "unifyIntoN" ((PVar "dyn") PWild PWild (PCon "TAuth" (PVar "qe")) (PCon "TAuth" (PVar "qa"))) (EApp (EApp (EApp (EVar "unifyIndex") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qe")))
 (DFunDef false "unifyIntoN" ((PVar "dyn") (PVar "vf") (PVar "pos") (PCon "TFun" (PVar "e1") (PVar "er") (PVar "e2")) (PCon "TFun" (PVar "a1") (PVar "ar") (PVar "a2"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EApp (EVar "not") (EVar "pos"))) (EVar "e1")) (EVar "a1"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "rowInto") (EVar "dyn")) (EVar "pos")) (EApp (EVar "effrowNorm") (EVar "er"))) (EApp (EVar "effrowNorm") (EVar "ar")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e2")) (EVar "a2")))))
-(DFunDef false "unifyIntoN" ((PVar "dyn") (PVar "vf") (PVar "pos") (PAs "e" (PCon "TApp" (PVar "e1") (PVar "e2"))) (PAs "a" (PCon "TApp" (PVar "a1") (PVar "a2")))) (EIf (EApp (EApp (EVar "tupleUnifyClash") (EVar "e")) (EVar "a")) (EApp (EApp (EApp (EApp (EVar "unifyOrdered") (EVar "dyn")) (EVar "vf")) (EVar "e")) (EVar "a")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "slotVariance") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "e1")) (arm (PCon "SlotCovariant") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e1")) (EVar "a1"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e2")) (EVar "a2"))))) (arm (PCon "SlotFixed") () (EApp (EApp (EApp (EApp (EVar "unifyOrdered") (EVar "dyn")) (EVar "vf")) (EVar "e")) (EVar "a"))) (arm (PCon "SlotUnseen") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoUnseen") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e1")) (EVar "e2")) (EVar "a1")) (EVar "a2")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "unifyIntoN" ((PVar "dyn") (PVar "vf") (PVar "pos") (PAs "e" (PCon "TApp" (PVar "e1") (PVar "e2"))) (PAs "a" (PCon "TApp" (PVar "a1") (PVar "a2")))) (EIf (EApp (EApp (EVar "spineHeadsClash") (EVar "e")) (EVar "a")) (EApp (EApp (EApp (EApp (EVar "unifyOrdered") (EVar "dyn")) (EVar "vf")) (EVar "e")) (EVar "a")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "slotVariance") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "e1")) (arm (PCon "SlotCovariant") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e1")) (EVar "a1"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e2")) (EVar "a2"))))) (arm (PCon "SlotFixed") () (EApp (EApp (EApp (EApp (EVar "unifyOrdered") (EVar "dyn")) (EVar "vf")) (EVar "e")) (EVar "a"))) (arm (PCon "SlotUnseen") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoUnseen") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e1")) (EVar "e2")) (EVar "a1")) (EVar "a2")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "unifyIntoN" ((PVar "dyn") (PVar "vf") PWild (PVar "e") (PVar "a")) (EApp (EApp (EApp (EApp (EVar "unifyOrdered") (EVar "dyn")) (EVar "vf")) (EVar "e")) (EVar "a")))
 (DTypeSig false "unifyIntoUnseen" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))))))
 (DFunDef false "unifyIntoUnseen" ((PVar "dyn") (PVar "vf") (PVar "pos") (PVar "e1") (PVar "e2") (PVar "a1") (PVar "a2")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "unifyStructOrdered") (EVar "dyn")) (EVar "vf")) (EVar "e1")) (EVar "a1"))) (DoExpr (EMatch (EApp (EApp (EVar "slotVariance") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "e1")) (arm (PCon "SlotCovariant") () (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e2")) (EVar "a2"))) (arm (POr (PCon "SlotFixed") (PCon "SlotUnseen")) () (EApp (EApp (EApp (EApp (EVar "unifyStructOrdered") (ERecordUpdate (EVar "dyn") ((fa "dcNonCovariant" (EVar "True"))))) (EVar "vf")) (EVar "e2")) (EVar "a2")))))))
@@ -3818,7 +3819,7 @@ zipBindFrom _dyn _ _ = ()
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "DynCtx" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "Kind" true) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ObligationSite" true) (mem "OblProjection" true) (mem "PendingJoin" true) (mem "Polarity" true) (mem "Predicate" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DoCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "PredicateSlot" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authRowCells" false) (mem "cellIdSet" false) (mem "containsI" false) (mem "dedupI" false) (mem "effvarLevel" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isUnshaped" false) (mem "joinCellOf" false) (mem "minLevelOf" false) (mem "monoHasArrowInSlot" false) (mem "monoHasQualifier" false) (mem "monoIsApp" false) (mem "monoSpineDepth" false) (mem "monoUnboundIds" false) (mem "newEffvarId" false) (mem "qualifierAuthIds" false) (mem "rowOfMembers" false) (mem "sameRootId" false) (mem "spineHead" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "tconBuiltin" false) (mem "tupleUnifyClash" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "xmodOblArgId" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authRowCells" false) (mem "cellIdSet" false) (mem "containsI" false) (mem "dedupI" false) (mem "effvarLevel" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isUnshaped" false) (mem "joinCellOf" false) (mem "minLevelOf" false) (mem "monoHasArrowInSlot" false) (mem "monoHasQualifier" false) (mem "monoIsApp" false) (mem "monoSpineDepth" false) (mem "monoUnboundIds" false) (mem "newEffvarId" false) (mem "qualifierAuthIds" false) (mem "rowOfMembers" false) (mem "sameRootId" false) (mem "spineHead" false) (mem "spineHeadsClash" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "tconBuiltin" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "xmodOblArgId" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "wAll" false) (mem "wPush" false) (mem "currentScopeStore" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "declTopFnNames" false) (mem "domainHasPatterns" false) (mem "qualKey" false) (mem "tabNameLookup" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "firstTupleCallHint" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false))))
@@ -4007,7 +4008,7 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TRigid" (PVar "a")) (PCon "TRigid" (PVar "b"))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit LUnit) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EApp (EVar "TRigid") (EVar "a"))) (EApp (EVar "TRigid") (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PAs "ta" (PCon "TCon" (PVar "a") PWild)) (PAs "tb" (PCon "TRigid" (PVar "b")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit LUnit) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "ta")) (EVar "tb"))))
 (DFunDef false "unifyN" ((PVar "dyn") (PAs "ta" (PCon "TRigid" (PVar "a"))) (PAs "tb" (PCon "TCon" (PVar "b") PWild))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit LUnit) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "ta")) (EVar "tb"))))
-(DFunDef false "unifyN" ((PVar "dyn") (PVar "t1") (PVar "t2")) (EIf (EApp (EApp (EVar "tupleUnifyClash") (EVar "t1")) (EVar "t2")) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "t1")) (EVar "t2")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "unifyN" ((PVar "dyn") (PVar "t1") (PVar "t2")) (EIf (EApp (EApp (EVar "spineHeadsClash") (EVar "t1")) (EVar "t2")) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "t1")) (EVar "t2")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TApp" (PVar "a1") (PVar "b1")) (PCon "TApp" (PVar "a2") (PVar "b2"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyStruct") (EVar "dyn")) (EVar "a1")) (EVar "a2"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "paramVarianceGuard") (EVar "dyn")) (EVar "a1")) (EVar "b1")) (EVar "b2")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TFun" (PVar "a1") (PVar "r1") (PVar "b1")) (PCon "TFun" (PVar "a2") (PVar "r2") (PVar "b2"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyStruct") (EVar "dyn")) (EVar "a1")) (EVar "a2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyRow") (EVar "dyn")) (EVar "r1")) (EVar "r2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyStruct") (EVar "dyn")) (EVar "b1")) (EVar "b2")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TEff" (PVar "r1")) (PCon "TEff" (PVar "r2"))) (EApp (EApp (EApp (EVar "unifyIndexRow") (EVar "dyn")) (EVar "r1")) (EVar "r2")))
@@ -4302,7 +4303,7 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "unifyIntoN" ((PVar "dyn") (PVar "vf") (PVar "pos") (PVar "e") (PCon "TQual" (PVar "a") (PVar "qa"))) (EBlock (DoExpr (EIf (EVar "pos") (ELit LUnit) (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qa")))) (EVar "qa")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e")) (EVar "a")))))
 (DFunDef false "unifyIntoN" ((PVar "dyn") PWild PWild (PCon "TAuth" (PVar "qe")) (PCon "TAuth" (PVar "qa"))) (EApp (EApp (EApp (EVar "unifyIndex") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qe")))
 (DFunDef false "unifyIntoN" ((PVar "dyn") (PVar "vf") (PVar "pos") (PCon "TFun" (PVar "e1") (PVar "er") (PVar "e2")) (PCon "TFun" (PVar "a1") (PVar "ar") (PVar "a2"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EApp (EVar "not") (EVar "pos"))) (EVar "e1")) (EVar "a1"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "rowInto") (EVar "dyn")) (EVar "pos")) (EApp (EVar "effrowNorm") (EVar "er"))) (EApp (EVar "effrowNorm") (EVar "ar")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e2")) (EVar "a2")))))
-(DFunDef false "unifyIntoN" ((PVar "dyn") (PVar "vf") (PVar "pos") (PAs "e" (PCon "TApp" (PVar "e1") (PVar "e2"))) (PAs "a" (PCon "TApp" (PVar "a1") (PVar "a2")))) (EIf (EApp (EApp (EVar "tupleUnifyClash") (EVar "e")) (EVar "a")) (EApp (EApp (EApp (EApp (EVar "unifyOrdered") (EVar "dyn")) (EVar "vf")) (EVar "e")) (EVar "a")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "slotVariance") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "e1")) (arm (PCon "SlotCovariant") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e1")) (EVar "a1"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e2")) (EVar "a2"))))) (arm (PCon "SlotFixed") () (EApp (EApp (EApp (EApp (EVar "unifyOrdered") (EVar "dyn")) (EVar "vf")) (EVar "e")) (EVar "a"))) (arm (PCon "SlotUnseen") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoUnseen") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e1")) (EVar "e2")) (EVar "a1")) (EVar "a2")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "unifyIntoN" ((PVar "dyn") (PVar "vf") (PVar "pos") (PAs "e" (PCon "TApp" (PVar "e1") (PVar "e2"))) (PAs "a" (PCon "TApp" (PVar "a1") (PVar "a2")))) (EIf (EApp (EApp (EVar "spineHeadsClash") (EVar "e")) (EVar "a")) (EApp (EApp (EApp (EApp (EVar "unifyOrdered") (EVar "dyn")) (EVar "vf")) (EVar "e")) (EVar "a")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "slotVariance") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "e1")) (arm (PCon "SlotCovariant") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e1")) (EVar "a1"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e2")) (EVar "a2"))))) (arm (PCon "SlotFixed") () (EApp (EApp (EApp (EApp (EVar "unifyOrdered") (EVar "dyn")) (EVar "vf")) (EVar "e")) (EVar "a"))) (arm (PCon "SlotUnseen") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoUnseen") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e1")) (EVar "e2")) (EVar "a1")) (EVar "a2")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "unifyIntoN" ((PVar "dyn") (PVar "vf") PWild (PVar "e") (PVar "a")) (EApp (EApp (EApp (EApp (EVar "unifyOrdered") (EVar "dyn")) (EVar "vf")) (EVar "e")) (EVar "a")))
 (DTypeSig false "unifyIntoUnseen" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))))))
 (DFunDef false "unifyIntoUnseen" ((PVar "dyn") (PVar "vf") (PVar "pos") (PVar "e1") (PVar "e2") (PVar "a1") (PVar "a2")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "unifyStructOrdered") (EVar "dyn")) (EVar "vf")) (EVar "e1")) (EVar "a1"))) (DoExpr (EMatch (EApp (EApp (EVar "slotVariance") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "e1")) (arm (PCon "SlotCovariant") () (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoStep") (EVar "dyn")) (EVar "vf")) (EVar "pos")) (EVar "e2")) (EVar "a2"))) (arm (POr (PCon "SlotFixed") (PCon "SlotUnseen")) () (EApp (EApp (EApp (EApp (EVar "unifyStructOrdered") (ERecordUpdate (EVar "dyn") ((fa "dcNonCovariant" (EVar "True"))))) (EVar "vf")) (EVar "e2")) (EVar "a2")))))))

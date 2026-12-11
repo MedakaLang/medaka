@@ -42,6 +42,7 @@ collectAuthvarIds : List Mono -> List Int
 collectRowEffvarIds : List Mono -> List Int
 collectTyIds : List Mono -> List Int
 concreteHeadVarIds : Mono -> List Int
+concreteSpineHead : Mono -> Option Mono
 containerParamScalarArg : Mono -> Mono -> Option String
 containsI : Int -> List Int -> Bool
 declaredOblArgId : List Int -> Mono -> List Int
@@ -123,7 +124,6 @@ monoScheme : Mono -> Scheme
 monoSize : Mono -> Int
 monoSizes : List Mono -> Int
 monoSpineDepth : Mono -> Int
-monoSpineHeadIsCon : Mono -> Bool
 monoTyvarId : Mono -> Int
 monoTyvarIds : Mono -> List Int
 monoUnboundIds : Mono -> List Int
@@ -151,6 +151,7 @@ recordAuthCells : List Int -> Mono -> List (String, Mono) -> Map Int (Ref Authva
 recordOwnerModule : RecordInfo -> Option String
 recordResultMono : RecordInfo -> Mono
 resultAfterArrows : Int -> Mono -> Option Mono
+rigidOrConName : Mono -> String
 rigidSigPairs : GraphCtx -> Map String Unit -> List (Mono, Mono) -> List (Mono, Mono)
 rootIdOf : Mono -> Int
 rootVarId : Mono -> Int
@@ -171,6 +172,7 @@ sigStandIn : Ref Tyvar -> String
 sigTvarIds : List Mono -> List Int
 spineHead : Mono -> Mono
 spineHeadMono : Mono -> Mono
+spineHeadsClash : Mono -> Mono -> Bool
 stripArrows : Mono -> Mono
 stripEff : Ty -> Ty
 stripTyConstraints : Ty -> Ty
@@ -191,7 +193,6 @@ tconTupleHead : Int -> Mono
 tconUnresolved : String -> Mono
 tupleMono : List Mono -> Mono
 tupleSpineOf : Mono -> List Mono -> Mono
-tupleUnifyClash : Mono -> Mono -> Bool
 tyAppSpine : Ty -> (Ty, List Ty)
 tyAppSpineOnto : Ty -> List Ty -> (Ty, List Ty)
 tyArrowCount : Ty -> Int

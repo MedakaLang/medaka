@@ -470,16 +470,31 @@ applyParams : Mono -> List Mono -> Mono
 applyParams head [] = head
 applyParams head (p :: ps) = applyParams (TApp head p) ps
 
--- Two monos genuinely CANNOT unify because a tuple spine meets a differing
--- concrete head/arity — used only to pick the readable full-type mismatch
--- message.  A TVar-headed other side returns False (it can still bind).
+-- The constructors at the heads of the two spines are different ones:
+-- `Option (List Int)` against `List Int`, a pair against a triple (a tuple's
+-- head carries its arity).  Such a pair cannot unify, and an argument of one
+-- does not answer the argument at the same position of the other.  A variable
+-- at either head can still bind, so it is no clash.  The comparison is the one
+-- `unifyN` makes of two bare heads: identity for two constructors
+-- (`sameTyConHead`), the name where a rigid variable is involved (#1110).
 export
-tupleUnifyClash : Mono -> Mono -> Bool
-tupleUnifyClash a b = match (tupleSpine a, tupleSpine b)
-  (Some xs, Some ys) => listLen xs /= listLen ys
-  (Some _, None) => monoSpineHeadIsCon b
-  (None, Some _) => monoSpineHeadIsCon a
-  (None, None) => False
+spineHeadsClash : Mono -> Mono -> Bool
+spineHeadsClash a b = match (concreteSpineHead a, concreteSpineHead b)
+  (Some (TCon x ox), Some (TCon y oy)) => not (sameTyConHead x ox y oy)
+  (Some x, Some y) => rigidOrConName x /= rigidOrConName y
+  _ => False
+
+concreteSpineHead : Mono -> Option Mono
+concreteSpineHead m = match peelQual m
+  TApp f _ => concreteSpineHead f
+  TCon n o => Some (TCon n o)
+  TRigid n => Some (TRigid n)
+  _ => None
+
+rigidOrConName : Mono -> String
+rigidOrConName (TCon n _) = n
+rigidOrConName (TRigid n) = n
+rigidOrConName _ = panic "rigidOrConName: not a concrete head"
 
 export
 instantiateNamedMonos : GraphCtx ->
@@ -2233,14 +2248,6 @@ findTvName _ [] = None
 findTvName id ((n, mono) :: rest) = match normalize mono
   TVar cell => if tyvarId cell == id then Some n else findTvName id rest
   _ => findTvName id rest
-
-monoSpineHeadIsCon : Mono -> Bool
-monoSpineHeadIsCon m = match peelQual m
-  TApp a _ => monoSpineHeadIsCon a
-  TCon _ _ => True
-  -- The compatibility probe still treats a rigid head as concrete (#1110).
-  TRigid _ => True
-  _ => False
 
 -- [t] with the rigid stand-in of each of [sigCells] replaced by that variable.
 export

@@ -70,13 +70,13 @@ import types.tc_mono.{
   rowOfMembers,
   sameRootId,
   spineHead,
+  spineHeadsClash,
   substAuth,
   substMono,
   substMonos,
   substOblArgs,
   substRow,
   tconBuiltin,
-  tupleUnifyClash,
   tyAppSpine,
   tyvarId,
   xmodOblArgId,
@@ -1079,7 +1079,7 @@ unifyN dyn (TRigid a) (TRigid b) =
 -- answer: `data Bad = Bad __tuple2__; g : Bad -> (,)` would become `Type mismatch: (,)
 -- vs (,)` — an error whose two sides render IDENTICALLY.  For every other name the test
 -- is False and the message is byte-identical to the catch-all's, since `ppMono` renders
--- `TRigid` exactly as `TCon`.  Placed ABOVE the `tupleUnifyClash` guard, as the
+-- `TRigid` exactly as `TCon`.  Placed ABOVE the `spineHeadsClash` guard, as the
 -- `TCon`/`TCon` arm is.
 --
 -- The preserved answer is a FORGERY (DICT-SEMANTICS §8 I6.2(b), OWED-#1110):
@@ -1088,13 +1088,14 @@ unifyN dyn (ta@(TCon a _)) (tb@(TRigid b)) =
   if a == b then () else typeMismatch dyn ta tb
 unifyN dyn (ta@(TRigid a)) (tb@(TCon b _)) =
   if a == b then () else typeMismatch dyn ta tb
--- A tuple TYPE is a `__tupleN__`-headed `TApp` spine; when it clashes with a
--- differing-arity tuple or with a concrete non-tuple head, report the FULL types
--- (which render `(a, b)` via ppGo) instead of letting the generic `TApp~TApp`
--- recursion bottom out on a partial sub-spine.  Guard is False when the other side is a
--- TVar-headed spine (so `p a b` unifying with a tuple still flows through the generic arm).
+-- Two spines headed by different constructors mismatch as the two whole types
+-- (`Option (List Int)` vs `List Int`, `(a, b)` vs `(a, b, c)`).  The `TApp`
+-- arm below would report the bare heads and then pair arguments that do not
+-- answer one another, a second mismatch between types the program never
+-- related.  A variable-headed spine is no clash: `p a b` against a tuple
+-- still flows through that arm.
 unifyN dyn t1 t2
-  | tupleUnifyClash t1 t2 = typeMismatch dyn t1 t2
+  | spineHeadsClash t1 t2 = typeMismatch dyn t1 t2
 -- (#1098, #1121): the VARIANCE gate.  `a1` is the partial spine, so
 -- the number of `TApp` nodes already in `a1` is `b1`'s positional index.  When
 -- the head's recorded polarity at that index is not `PCo`, an effect row inside
@@ -2740,7 +2741,7 @@ unifyIntoN dyn vf pos (TFun e1 er e2) (TFun a1 ar a2) =
   rowInto dyn pos (effrowNorm er) (effrowNorm ar)
   unifyIntoStep dyn vf pos e2 a2
 unifyIntoN dyn vf pos (e@(TApp e1 e2)) (a@(TApp a1 a2))
-  | tupleUnifyClash e a = unifyOrdered dyn vf e a
+  | spineHeadsClash e a = unifyOrdered dyn vf e a
   | otherwise = match slotVariance dyn.dcModule e1
     SlotCovariant =>
       unifyIntoStep dyn vf pos e1 a1

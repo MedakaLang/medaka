@@ -1,5 +1,5 @@
 # META
-source_lines=2350
+source_lines=2357
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -474,16 +474,31 @@ applyParams : Mono -> List Mono -> Mono
 applyParams head [] = head
 applyParams head (p :: ps) = applyParams (TApp head p) ps
 
--- Two monos genuinely CANNOT unify because a tuple spine meets a differing
--- concrete head/arity — used only to pick the readable full-type mismatch
--- message.  A TVar-headed other side returns False (it can still bind).
+-- The constructors at the heads of the two spines are different ones:
+-- `Option (List Int)` against `List Int`, a pair against a triple (a tuple's
+-- head carries its arity).  Such a pair cannot unify, and an argument of one
+-- does not answer the argument at the same position of the other.  A variable
+-- at either head can still bind, so it is no clash.  The comparison is the one
+-- `unifyN` makes of two bare heads: identity for two constructors
+-- (`sameTyConHead`), the name where a rigid variable is involved (#1110).
 export
-tupleUnifyClash : Mono -> Mono -> Bool
-tupleUnifyClash a b = match (tupleSpine a, tupleSpine b)
-  (Some xs, Some ys) => listLen xs /= listLen ys
-  (Some _, None) => monoSpineHeadIsCon b
-  (None, Some _) => monoSpineHeadIsCon a
-  (None, None) => False
+spineHeadsClash : Mono -> Mono -> Bool
+spineHeadsClash a b = match (concreteSpineHead a, concreteSpineHead b)
+  (Some (TCon x ox), Some (TCon y oy)) => not (sameTyConHead x ox y oy)
+  (Some x, Some y) => rigidOrConName x /= rigidOrConName y
+  _ => False
+
+concreteSpineHead : Mono -> Option Mono
+concreteSpineHead m = match peelQual m
+  TApp f _ => concreteSpineHead f
+  TCon n o => Some (TCon n o)
+  TRigid n => Some (TRigid n)
+  _ => None
+
+rigidOrConName : Mono -> String
+rigidOrConName (TCon n _) = n
+rigidOrConName (TRigid n) = n
+rigidOrConName _ = panic "rigidOrConName: not a concrete head"
 
 export
 instantiateNamedMonos : GraphCtx ->
@@ -2238,14 +2253,6 @@ findTvName id ((n, mono) :: rest) = match normalize mono
   TVar cell => if tyvarId cell == id then Some n else findTvName id rest
   _ => findTvName id rest
 
-monoSpineHeadIsCon : Mono -> Bool
-monoSpineHeadIsCon m = match peelQual m
-  TApp a _ => monoSpineHeadIsCon a
-  TCon _ _ => True
-  -- The compatibility probe still treats a rigid head as concrete (#1110).
-  TRigid _ => True
-  _ => False
-
 -- [t] with the rigid stand-in of each of [sigCells] replaced by that variable.
 export
 unrigidSig : List (Ref Tyvar) -> Mono -> Mono
@@ -2466,8 +2473,14 @@ implDeclWithReqs _ = []
 (DTypeSig true "applyParams" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono"))))
 (DFunDef false "applyParams" ((PVar "head") (PList)) (EVar "head"))
 (DFunDef false "applyParams" ((PVar "head") (PCons (PVar "p") (PVar "ps"))) (EApp (EApp (EVar "applyParams") (EApp (EApp (EVar "TApp") (EVar "head")) (EVar "p"))) (EVar "ps")))
-(DTypeSig true "tupleUnifyClash" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
-(DFunDef false "tupleUnifyClash" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "tupleSpine") (EVar "a")) (EApp (EVar "tupleSpine") (EVar "b"))) (arm (PTuple (PCon "Some" (PVar "xs")) (PCon "Some" (PVar "ys"))) () (EBinOp "/=" (EApp (EVar "listLen") (EVar "xs")) (EApp (EVar "listLen") (EVar "ys")))) (arm (PTuple (PCon "Some" PWild) (PCon "None")) () (EApp (EVar "monoSpineHeadIsCon") (EVar "b"))) (arm (PTuple (PCon "None") (PCon "Some" PWild)) () (EApp (EVar "monoSpineHeadIsCon") (EVar "a"))) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "False"))))
+(DTypeSig true "spineHeadsClash" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "spineHeadsClash" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "concreteSpineHead") (EVar "a")) (EApp (EVar "concreteSpineHead") (EVar "b"))) (arm (PTuple (PCon "Some" (PCon "TCon" (PVar "x") (PVar "ox"))) (PCon "Some" (PCon "TCon" (PVar "y") (PVar "oy")))) () (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EVar "x")) (EVar "ox")) (EVar "y")) (EVar "oy")))) (arm (PTuple (PCon "Some" (PVar "x")) (PCon "Some" (PVar "y"))) () (EBinOp "/=" (EApp (EVar "rigidOrConName") (EVar "x")) (EApp (EVar "rigidOrConName") (EVar "y")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "concreteSpineHead" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))
+(DFunDef false "concreteSpineHead" ((PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "f") PWild) () (EApp (EVar "concreteSpineHead") (EVar "f"))) (arm (PCon "TCon" (PVar "n") (PVar "o")) () (EApp (EVar "Some") (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "o")))) (arm (PCon "TRigid" (PVar "n")) () (EApp (EVar "Some") (EApp (EVar "TRigid") (EVar "n")))) (arm PWild () (EVar "None"))))
+(DTypeSig false "rigidOrConName" (TyFun (TyCon "Mono") (TyCon "String")))
+(DFunDef false "rigidOrConName" ((PCon "TCon" (PVar "n") PWild)) (EVar "n"))
+(DFunDef false "rigidOrConName" ((PCon "TRigid" (PVar "n"))) (EVar "n"))
+(DFunDef false "rigidOrConName" (PWild) (EApp (EVar "panic") (ELit (LString "rigidOrConName: not a concrete head"))))
 (DTypeSig true "instantiateNamedMonos" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
 (DFunDef false "instantiateNamedMonos" ((PVar "_gctx") (PList) PWild) (EListLit))
 (DFunDef false "instantiateNamedMonos" ((PVar "gctx") (PCons (PTuple (PVar "name") (PVar "mono")) (PVar "rest")) (PVar "subst")) (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "subst")) (EListLit)) (EListLit)) (EVar "mono"))) (EApp (EApp (EApp (EVar "instantiateNamedMonos") (EVar "gctx")) (EVar "rest")) (EVar "subst"))))
@@ -2945,8 +2958,6 @@ implDeclWithReqs _ = []
 (DTypeSig true "findTvName" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "findTvName" (PWild (PList)) (EVar "None"))
 (DFunDef false "findTvName" ((PVar "id") (PCons (PTuple (PVar "n") (PVar "mono")) (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "mono")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EBinOp "==" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "id")) (EApp (EVar "Some") (EVar "n")) (EApp (EApp (EVar "findTvName") (EVar "id")) (EVar "rest")))) (arm PWild () (EApp (EApp (EVar "findTvName") (EVar "id")) (EVar "rest")))))
-(DTypeSig false "monoSpineHeadIsCon" (TyFun (TyCon "Mono") (TyCon "Bool")))
-(DFunDef false "monoSpineHeadIsCon" ((PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "a") PWild) () (EApp (EVar "monoSpineHeadIsCon") (EVar "a"))) (arm (PCon "TCon" PWild PWild) () (EVar "True")) (arm (PCon "TRigid" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "unrigidSig" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))) (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "unrigidSig" ((PVar "sigCells") (PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TRigid" (PVar "n")) () (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "==" (EApp (EVar "sigStandIn") (EVar "c")) (EVar "n")))) (EVar "sigCells")) (arm (PCons (PVar "c") PWild) () (EApp (EVar "TVar") (EVar "c"))) (arm (PList) () (EApp (EVar "TRigid") (EVar "n"))))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "TApp") (EApp (EApp (EVar "unrigidSig") (EVar "sigCells")) (EVar "a"))) (EApp (EApp (EVar "unrigidSig") (EVar "sigCells")) (EVar "b")))) (arm (PCon "TFun" (PVar "a") (PVar "eff") (PVar "b")) () (EApp (EApp (EApp (EVar "TFun") (EApp (EApp (EVar "unrigidSig") (EVar "sigCells")) (EVar "a"))) (EVar "eff")) (EApp (EApp (EVar "unrigidSig") (EVar "sigCells")) (EVar "b")))) (arm (PCon "TQual" (PVar "a") (PVar "q")) () (EApp (EApp (EVar "TQual") (EApp (EApp (EVar "unrigidSig") (EVar "sigCells")) (EVar "a"))) (EVar "q"))) (arm (PAs "other" (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild))) () (EVar "other"))))
 (DTypeSig true "abstractSlotIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
@@ -3081,8 +3092,14 @@ implDeclWithReqs _ = []
 (DTypeSig true "applyParams" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono"))))
 (DFunDef false "applyParams" ((PVar "head") (PList)) (EVar "head"))
 (DFunDef false "applyParams" ((PVar "head") (PCons (PVar "p") (PVar "ps"))) (EApp (EApp (EVar "applyParams") (EApp (EApp (EVar "TApp") (EVar "head")) (EVar "p"))) (EVar "ps")))
-(DTypeSig true "tupleUnifyClash" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
-(DFunDef false "tupleUnifyClash" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "tupleSpine") (EVar "a")) (EApp (EVar "tupleSpine") (EVar "b"))) (arm (PTuple (PCon "Some" (PVar "xs")) (PCon "Some" (PVar "ys"))) () (EBinOp "/=" (EApp (EVar "listLen") (EVar "xs")) (EApp (EVar "listLen") (EVar "ys")))) (arm (PTuple (PCon "Some" PWild) (PCon "None")) () (EApp (EVar "monoSpineHeadIsCon") (EVar "b"))) (arm (PTuple (PCon "None") (PCon "Some" PWild)) () (EApp (EVar "monoSpineHeadIsCon") (EVar "a"))) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "False"))))
+(DTypeSig true "spineHeadsClash" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "spineHeadsClash" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "concreteSpineHead") (EVar "a")) (EApp (EVar "concreteSpineHead") (EVar "b"))) (arm (PTuple (PCon "Some" (PCon "TCon" (PVar "x") (PVar "ox"))) (PCon "Some" (PCon "TCon" (PVar "y") (PVar "oy")))) () (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EVar "x")) (EVar "ox")) (EVar "y")) (EVar "oy")))) (arm (PTuple (PCon "Some" (PVar "x")) (PCon "Some" (PVar "y"))) () (EBinOp "/=" (EApp (EVar "rigidOrConName") (EVar "x")) (EApp (EVar "rigidOrConName") (EVar "y")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "concreteSpineHead" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))
+(DFunDef false "concreteSpineHead" ((PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "f") PWild) () (EApp (EVar "concreteSpineHead") (EVar "f"))) (arm (PCon "TCon" (PVar "n") (PVar "o")) () (EApp (EVar "Some") (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "o")))) (arm (PCon "TRigid" (PVar "n")) () (EApp (EVar "Some") (EApp (EVar "TRigid") (EVar "n")))) (arm PWild () (EVar "None"))))
+(DTypeSig false "rigidOrConName" (TyFun (TyCon "Mono") (TyCon "String")))
+(DFunDef false "rigidOrConName" ((PCon "TCon" (PVar "n") PWild)) (EVar "n"))
+(DFunDef false "rigidOrConName" ((PCon "TRigid" (PVar "n"))) (EVar "n"))
+(DFunDef false "rigidOrConName" (PWild) (EApp (EVar "panic") (ELit (LString "rigidOrConName: not a concrete head"))))
 (DTypeSig true "instantiateNamedMonos" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
 (DFunDef false "instantiateNamedMonos" ((PVar "_gctx") (PList) PWild) (EListLit))
 (DFunDef false "instantiateNamedMonos" ((PVar "gctx") (PCons (PTuple (PVar "name") (PVar "mono")) (PVar "rest")) (PVar "subst")) (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "subst")) (EListLit)) (EListLit)) (EVar "mono"))) (EApp (EApp (EApp (EVar "instantiateNamedMonos") (EVar "gctx")) (EVar "rest")) (EVar "subst"))))
@@ -3560,8 +3577,6 @@ implDeclWithReqs _ = []
 (DTypeSig true "findTvName" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "findTvName" (PWild (PList)) (EVar "None"))
 (DFunDef false "findTvName" ((PVar "id") (PCons (PTuple (PVar "n") (PVar "mono")) (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "mono")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EBinOp "==" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "id")) (EApp (EVar "Some") (EVar "n")) (EApp (EApp (EVar "findTvName") (EVar "id")) (EVar "rest")))) (arm PWild () (EApp (EApp (EVar "findTvName") (EVar "id")) (EVar "rest")))))
-(DTypeSig false "monoSpineHeadIsCon" (TyFun (TyCon "Mono") (TyCon "Bool")))
-(DFunDef false "monoSpineHeadIsCon" ((PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "a") PWild) () (EApp (EVar "monoSpineHeadIsCon") (EVar "a"))) (arm (PCon "TCon" PWild PWild) () (EVar "True")) (arm (PCon "TRigid" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "unrigidSig" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))) (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "unrigidSig" ((PVar "sigCells") (PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TRigid" (PVar "n")) () (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "==" (EApp (EVar "sigStandIn") (EVar "c")) (EVar "n")))) (EVar "sigCells")) (arm (PCons (PVar "c") PWild) () (EApp (EVar "TVar") (EVar "c"))) (arm (PList) () (EApp (EVar "TRigid") (EVar "n"))))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "TApp") (EApp (EApp (EVar "unrigidSig") (EVar "sigCells")) (EVar "a"))) (EApp (EApp (EVar "unrigidSig") (EVar "sigCells")) (EVar "b")))) (arm (PCon "TFun" (PVar "a") (PVar "eff") (PVar "b")) () (EApp (EApp (EApp (EVar "TFun") (EApp (EApp (EVar "unrigidSig") (EVar "sigCells")) (EVar "a"))) (EVar "eff")) (EApp (EApp (EVar "unrigidSig") (EVar "sigCells")) (EVar "b")))) (arm (PCon "TQual" (PVar "a") (PVar "q")) () (EApp (EApp (EVar "TQual") (EApp (EApp (EVar "unrigidSig") (EVar "sigCells")) (EVar "a"))) (EVar "q"))) (arm (PAs "other" (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild))) () (EVar "other"))))
 (DTypeSig true "abstractSlotIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
