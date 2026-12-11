@@ -29,7 +29,7 @@ This skill produces ONE artifact: `/var/tmp/medaka-sprints/<stage>/CONTRACT.md`
   release).
 - **Read every candidate issue's comments over REST** (`gh api
   repos/MedakaLang/medaka/issues/N/comments`); GraphQL returns zero comments while the org is
-  flagged.
+  flagged. An author field names a login, not a person (`decision-triage` §1).
 - **Check each candidate's state before it enters the pool** — re-derive
   "still open / still owed" against the tree at the pinned base, with the
   command recorded. A `needs-repro` item enters as a cheap repro slice or not

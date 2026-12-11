@@ -22,6 +22,11 @@ Not a decision, do not bring it:
   language (§2, Q2) the ruling did not weigh. Then it is a new question that names the
   ruling it would amend and says what is new; it goes through §2 like any other and is
   brought under §4 if it survives (Val, 2026-11-03).
+- **A comment on an issue is not a ruling of Val's because its author is `val-grasley`.**
+  Every session, a dispatching session's scope notes and closure comments included, posts
+  through the owner's `gh` login. Call something her ruling only if her own message in this
+  session, a memory ruling or the design doc says so; otherwise cite it as "a comment on
+  MedakaLang/medaka#N (date)".
 - **A measurement.** "Cache or not", "which engine for `test`", "is it fast enough":
   take the measurement first; the number decides. Bring it only if the number is
   ambiguous and the stakes are high.
