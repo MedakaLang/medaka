@@ -1615,6 +1615,7 @@ Durations, a UTC calendar, and the clock.
 - [`dayOfYear`](time.md#dayofyear): `DateTime -> Int`
 - [`formatIso`](time.md#formatiso): `DateTime -> String`
 - [`parseIso`](time.md#parseiso): `String -> Option DateTime`
+- [`parseRfc3339`](time.md#parserfc3339): `String -> Option DateTime`
 - [`now`](time.md#now): `Unit -> <Clock> Float`
 - [`nowEpochSeconds`](time.md#nowepochseconds): `Unit -> <Clock> Int`
 - [`nowEpochMillis`](time.md#nowepochmillis): `Unit -> <Clock> Int`

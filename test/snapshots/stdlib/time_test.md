@@ -1,5 +1,5 @@
 # META
-source_lines=237
+source_lines=543
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the millisecond field, the date-time arithmetic and the integer
@@ -26,6 +26,7 @@ import time.{
   nowEpochMillis,
   nowEpochSeconds,
   parseIso,
+  parseRfc3339,
   scaleDuration,
   shiftDateTime,
   toDays,
@@ -33,6 +34,7 @@ import time.{
   weekday,
 }
 import math.{floorMod}
+import string.{length, padLeft, sliceClamped}
 import test.{expectAll, expectAtMost, expectEqual, expectLessThan}
 
 -- # Helpers
@@ -239,9 +241,315 @@ prop "dayOfYear counts the days since January 1st" (n : Int) =
   let dt = fromEpochSeconds (n % 3000000000)
   let midnight = { dt | hour = 0, minute = 0, second = 0 }
   dayOfYear dt == toDays (durationBetween (at dt.year 1 1 0 0 0 0) midnight) + 1
+
+-- # parseRfc3339
+
+-- The text a clock `off` minutes east of UTC writes for an instant: the
+-- local date and time, then the offset.
+offsetText : Int -> String
+offsetText off =
+  let a = if off < 0 then 0 - off else off
+  let sign = if off < 0 then "-" else "+"
+  "\{sign}\{padLeft 2 '0' (intToString (a / 60))}:\{padLeft 2 '0' (intToString (a % 60))}"
+
+localText : Int -> DateTime -> String
+localText off dt =
+  let iso = formatIso (shiftDateTime (millis (off * 60000)) dt)
+  sliceClamped 0 (length iso - 1) iso ++ offsetText off
+
+-- An instant from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59Z, with a
+-- millisecond.
+anyInstant : Int -> Int -> DateTime
+anyInstant n k = withMs (floorMod n 315537897600 - 62135596800) k
+
+-- An instant at least a day inside those bounds, so that any offset below a
+-- day leaves the local year within 0001 to 9999.
+innerInstant : Int -> Int -> DateTime
+innerInstant n k =
+  withMs (floorMod n (315537897600 - 172800) - 62135596800 + 86400) k
+
+-- `s` with one character replaced by one of a small alphabet that appears in
+-- timestamps.
+mutate : Int -> Int -> String -> String
+mutate i j s =
+  let c = sliceClamped (floorMod j 10) (floorMod j 10 + 1) "0Z:T.- +9z"
+  let p = floorMod i (length s)
+  sliceClamped 0 p s ++ c ++ sliceClamped (p + 1) (length s) s
+
+-- Where `parseIso` answers, `parseRfc3339` gives the same answer.
+agreesWithIso : String -> Bool
+agreesWithIso s = match parseIso s
+  Some dt => parseRfc3339 s == Some dt
+  None => True
+
+test "parseRfc3339 applies a positive offset" =
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 0))
+    (parseRfc3339 "2024-03-05T09:08:09+02:00")
+
+test "parseRfc3339 applies a negative offset" =
+  expectEqual
+    (Some (at 2024 3 5 12 8 9 0))
+    (parseRfc3339 "2024-03-05T09:08:09-03:00")
+
+test "parseRfc3339 applies the minutes of an offset" = expectAll [
+  expectEqual
+    (Some (at 2024 3 5 6 30 0 0))
+    (parseRfc3339 "2024-03-05T12:00:00+05:30"),
+  expectEqual
+    (Some (at 2024 3 5 15 30 0 0))
+    (parseRfc3339 "2024-03-05T12:00:00-03:30"),
+  expectEqual
+    (Some (at 2024 3 5 0 1 0 0))
+    (parseRfc3339 "2024-03-05T00:00:00-00:01"),
+  expectEqual
+    (Some (at 2024 3 6 11 59 0 0))
+    (parseRfc3339 "2024-03-05T12:00:00-23:59"),
+  expectEqual
+    (Some (at 2024 3 4 12 1 0 0))
+    (parseRfc3339 "2024-03-05T12:00:00+23:59"),
+]
+
+test "parseRfc3339 moves the date back across a day, a month and a year" = expectAll
+  [
+    expectEqual
+      (Some (at 2024 3 4 23 0 0 0))
+      (parseRfc3339 "2024-03-05T01:00:00+02:00"),
+    expectEqual
+      (Some (at 2024 2 29 23 0 0 0))
+      (parseRfc3339 "2024-03-01T01:00:00+02:00"),
+    expectEqual
+      (Some (at 2023 2 28 23 0 0 0))
+      (parseRfc3339 "2023-03-01T01:00:00+02:00"),
+    expectEqual
+      (Some (at 2023 12 31 23 30 0 0))
+      (parseRfc3339 "2024-01-01T00:30:00+01:00"),
+  ]
+
+test "parseRfc3339 moves the date forward across a day, a month and a year" = expectAll
+  [
+    expectEqual
+      (Some (at 2024 3 6 1 0 0 0))
+      (parseRfc3339 "2024-03-05T23:00:00-02:00"),
+    expectEqual
+      (Some (at 2024 3 1 1 0 0 0))
+      (parseRfc3339 "2024-02-29T23:00:00-02:00"),
+    expectEqual
+      (Some (at 2023 3 1 1 0 0 0))
+      (parseRfc3339 "2023-02-28T23:00:00-02:00"),
+    expectEqual
+      (Some (at 2024 1 1 0 30 0 0))
+      (parseRfc3339 "2023-12-31T23:30:00-01:00"),
+  ]
+
+test "parseRfc3339 moves the year past the four-digit range at its ends" = expectAll
+  [
+    expectEqual
+      (Some (at (-1) 12 31 23 0 0 0))
+      (parseRfc3339 "0000-01-01T00:00:00+01:00"),
+    expectEqual
+      (Some (at 10000 1 1 1 0 0 0))
+      (parseRfc3339 "9999-12-31T23:00:00-02:00"),
+  ]
+
+test "parseRfc3339 reads -00:00 and +00:00 as UTC" = expectAll [
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 0))
+    (parseRfc3339 "2024-03-05T07:08:09-00:00"),
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 0))
+    (parseRfc3339 "2024-03-05T07:08:09+00:00"),
+]
+
+test "parseRfc3339 reads T, t and a space as the separator" = expectAll [
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 0))
+    (parseRfc3339 "2024-03-05T07:08:09Z"),
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 0))
+    (parseRfc3339 "2024-03-05t07:08:09Z"),
+  expectEqual (Some (at 2024 3 5 7 8 9 0)) (parseRfc3339 "2024-03-05 07:08:09Z"),
+]
+
+test "parseRfc3339 reads Z and z as UTC" = expectAll [
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 0))
+    (parseRfc3339 "2024-03-05T07:08:09Z"),
+  expectEqual (Some (at 2024 3 5 7 8 9 0)) (parseRfc3339 "2024-03-05T07:08:09z"),
+]
+
+test "parseRfc3339 reads a fraction of any length into the millisecond" = expectAll
+  [
+    expectEqual
+      (Some (at 2024 3 5 7 8 9 500))
+      (parseRfc3339 "2024-03-05T07:08:09.5Z"),
+    expectEqual
+      (Some (at 2024 3 5 7 8 9 50))
+      (parseRfc3339 "2024-03-05T07:08:09.05Z"),
+    expectEqual
+      (Some (at 2024 3 5 7 8 9 5))
+      (parseRfc3339 "2024-03-05T07:08:09.005Z"),
+    expectEqual
+      (Some (at 2024 3 5 7 8 9 123))
+      (parseRfc3339 "2024-03-05T07:08:09.123Z"),
+    expectEqual
+      (Some (at 2024 3 5 7 8 9 123))
+      (parseRfc3339 "2024-03-05T07:08:09.123456789Z"),
+    expectEqual
+      (Some (at 2024 3 5 7 8 9 0))
+      (parseRfc3339 "2024-03-05T07:08:09.000Z"),
+  ]
+
+test "parseRfc3339 truncates a fraction and never rounds it up" = expectAll [
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 999))
+    (parseRfc3339 "2024-03-05T07:08:09.9999999Z"),
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 0))
+    (parseRfc3339 "2024-03-05T07:08:09.0009Z"),
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 0))
+    (parseRfc3339 "2024-03-05T07:08:09.000000000000000000000001Z"),
+]
+
+test "parseRfc3339 applies the offset to a fraction" =
+  expectEqual
+    (Some (at 2024 3 5 5 38 9 250))
+    (parseRfc3339 "2024-03-05T07:08:09.25+01:30")
+
+test "parseRfc3339 reads a leap day and refuses a day the calendar lacks" = expectAll
+  [
+    expectEqual
+      (Some (at 2024 2 29 0 0 0 0))
+      (parseRfc3339 "2024-02-29T00:00:00Z"),
+    expectEqual None (parseRfc3339 "2024-02-30T00:00:00Z"),
+    expectEqual None (parseRfc3339 "2023-02-29T00:00:00Z"),
+    expectEqual None (parseRfc3339 "1900-02-29T00:00:00Z"),
+    expectEqual None (parseRfc3339 "2024-04-31T00:00:00Z"),
+    expectEqual None (parseRfc3339 "2024-00-10T00:00:00Z"),
+    expectEqual None (parseRfc3339 "2024-01-00T00:00:00Z"),
+  ]
+
+test "parseRfc3339 refuses a month above 12" =
+  expectEqual None (parseRfc3339 "2024-13-05T07:08:09Z")
+
+test "parseRfc3339 refuses a text with no offset" = expectAll [
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09.123"),
+  expectEqual None (parseRfc3339 "2024-03-05"),
+]
+
+test "parseRfc3339 refuses an offset not written hh:mm" = expectAll [
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09+2:00"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09+0200"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09+02"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09+02:0"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09+02:000"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09 +02:00"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09+"),
+]
+
+test "parseRfc3339 refuses an offset out of range" = expectAll [
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09+24:00"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09-24:00"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09+02:60"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09+99:99"),
+]
+
+test "parseRfc3339 refuses hour 24 and minute 60" = expectAll [
+  expectEqual None (parseRfc3339 "2024-03-05T24:00:00Z"),
+  expectEqual None (parseRfc3339 "2024-03-05T12:60:00Z"),
+]
+
+test "parseRfc3339 refuses a leap second" = expectAll [
+  expectEqual None (parseRfc3339 "2016-12-31T23:59:60Z"),
+  expectEqual None (parseRfc3339 "2016-12-31T23:59:60.5Z"),
+  expectEqual None (parseRfc3339 "2016-12-31T23:59:60+00:00"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:60Z"),
+]
+
+test "parseRfc3339 refuses an empty fraction" = expectAll [
+  expectEqual None (parseRfc3339 "2024-03-05T12:00:00.Z"),
+  expectEqual None (parseRfc3339 "2024-03-05T12:00:00.+01:00"),
+  expectEqual None (parseRfc3339 "2024-03-05T12:00:00,5Z"),
+]
+
+test "parseRfc3339 refuses text around the timestamp" = expectAll [
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09Z\n"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09Z "),
+  expectEqual None (parseRfc3339 " 2024-03-05T07:08:09Z"),
+  expectEqual None (parseRfc3339 "\n2024-03-05T07:08:09Z"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09ZZ"),
+  expectEqual None (parseRfc3339 "2024-03-05T07:08:09Z+01:00"),
+  expectEqual None (parseRfc3339 "at 2024-03-05T07:08:09Z"),
+  expectEqual None (parseRfc3339 ""),
+]
+
+test "parseRfc3339 refuses a year that is not four digits" = expectAll [
+  expectEqual None (parseRfc3339 "+2024-03-05T07:08:09Z"),
+  expectEqual None (parseRfc3339 "-0044-01-01T00:00:00Z"),
+  expectEqual None (parseRfc3339 "+10000-01-01T00:00:00Z"),
+  expectEqual None (parseRfc3339 "12024-03-05T07:08:09Z"),
+  expectEqual None (parseRfc3339 "024-03-05T07:08:09Z"),
+  expectEqual None (parseRfc3339 "24-03-05T07:08:09Z"),
+]
+
+test "parseRfc3339 refuses fields that are not padded to two digits" = expectAll
+  [
+    expectEqual None (parseRfc3339 "2024-3-05T07:08:09Z"),
+    expectEqual None (parseRfc3339 "2024-03-5T07:08:09Z"),
+    expectEqual None (parseRfc3339 "2024-03-05T7:08:09Z"),
+    expectEqual None (parseRfc3339 "2024-03-05T07:8:09Z"),
+    expectEqual None (parseRfc3339 "2024-03-05T07:08:9Z"),
+    expectEqual None (parseRfc3339 "2024-03-05T07:08Z"),
+  ]
+
+test "parseRfc3339 refuses a separator that is not T, t or one space" = expectAll
+  [
+    expectEqual None (parseRfc3339 "2024-03-05  07:08:09Z"),
+    expectEqual None (parseRfc3339 "2024-03-05_07:08:09Z"),
+    expectEqual None (parseRfc3339 "2024-03-0507:08:09Z"),
+  ]
+
+test "parseRfc3339 refuses digits that are not ASCII" =
+  expectEqual None (parseRfc3339 "２024-03-05T07:08:09Z")
+
+test "parseRfc3339 reads the first and last four-digit years as parseIso does" = expectAll
+  [
+    expectEqual
+      (parseIso "0000-01-01T00:00:00Z")
+      (parseRfc3339 "0000-01-01T00:00:00Z"),
+    expectEqual
+      (parseIso "0001-01-01T00:00:00Z")
+      (parseRfc3339 "0001-01-01T00:00:00Z"),
+    expectEqual
+      (parseIso "9999-12-31T23:59:59.999Z")
+      (parseRfc3339 "9999-12-31T23:59:59.999Z"),
+    expectEqual
+      (Some (at 9999 12 31 23 59 59 999))
+      (parseRfc3339 "9999-12-31T23:59:59.999Z"),
+  ]
+
+prop "parseRfc3339 inverts formatIso for a year from 0001 to 9999" (n : Int) (k : Int) =
+  let dt = anyInstant n k
+  parseRfc3339 (formatIso dt) == Some dt
+
+prop "parseRfc3339 undoes the offset a timestamp is written with" (n : Int) (k : Int) (o : Int) =
+  let dt = innerInstant n k
+  let off = floorMod o 2879 - 1439
+  parseRfc3339 (localText off dt) == Some dt
+
+prop "parseRfc3339 agrees with parseIso where parseIso answers" (n : Int) (k : Int) =
+  let s = formatIso (anyInstant n k)
+  parseRfc3339 s == parseIso s && agreesWithIso s
+
+prop "parseRfc3339 agrees with parseIso on a text with one character changed" (n : Int) (k : Int) (i : Int) (j : Int) =
+  agreesWithIso (mutate i j (formatIso (anyInstant n k)))
 # DESUGAR
-(DUse false (UseGroup ("time") ((mem "DateTime" true) (mem "Weekday" true) (mem "addDuration" false) (mem "dayOfYear" false) (mem "days" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toDays" false) (mem "toEpochSeconds" false) (mem "weekday" false))))
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("time") ((mem "DateTime" true) (mem "Weekday" true) (mem "addDuration" false) (mem "dayOfYear" false) (mem "days" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "parseRfc3339" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toDays" false) (mem "toEpochSeconds" false) (mem "weekday" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("string") ((mem "length" false) (mem "padLeft" false) (mem "sliceClamped" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectLessThan" false))))
 (DTypeSig false "at" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime")))))))))
 (DFunDef false "at" ((PVar "y") (PVar "mo") (PVar "d") (PVar "h") (PVar "mi") (PVar "s") (PVar "ms")) (ERecordCreate "DateTime" ((fa "year" (EVar "y")) (fa "month" (EVar "mo")) (fa "day" (EVar "d")) (fa "hour" (EVar "h")) (fa "minute" (EVar "mi")) (fa "second" (EVar "s")) (fa "millisecond" (EVar "ms")))))
@@ -287,9 +595,53 @@ prop "dayOfYear counts the days since January 1st" (n : Int) =
 (DFunDef false "nextDay" ((PCon "Sunday")) (EVar "Monday"))
 (DProp false "one day later is the next weekday" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EVar "fromEpochSeconds") (EBinOp "%" (EVar "n") (ELit (LInt 3000000000))))) (DoExpr (EBinOp "==" (EApp (EVar "weekday") (EApp (EApp (EVar "shiftDateTime") (EApp (EVar "days") (ELit (LInt 1)))) (EVar "dt"))) (EApp (EVar "nextDay") (EApp (EVar "weekday") (EVar "dt")))))))
 (DProp false "dayOfYear counts the days since January 1st" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EVar "fromEpochSeconds") (EBinOp "%" (EVar "n") (ELit (LInt 3000000000))))) (DoLet false false (PVar "midnight") (ERecordUpdate (EVar "dt") ((fa "hour" (ELit (LInt 0))) (fa "minute" (ELit (LInt 0))) (fa "second" (ELit (LInt 0)))))) (DoExpr (EBinOp "==" (EApp (EVar "dayOfYear") (EVar "dt")) (EBinOp "+" (EApp (EVar "toDays") (EApp (EApp (EVar "durationBetween") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (EFieldAccess (EVar "dt") "year")) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "midnight"))) (ELit (LInt 1)))))))
+(DTypeSig false "offsetText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "offsetText" ((PVar "off")) (EBlock (DoLet false false (PVar "a") (EIf (EBinOp "<" (EVar "off") (ELit (LInt 0))) (EBinOp "-" (ELit (LInt 0)) (EVar "off")) (EVar "off"))) (DoLet false false (PVar "sign") (EIf (EBinOp "<" (EVar "off") (ELit (LInt 0))) (ELit (LString "-")) (ELit (LString "+")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sign"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 2))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EBinOp "/" (EVar "a") (ELit (LInt 60))))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 2))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EBinOp "%" (EVar "a") (ELit (LInt 60))))))) (ELit (LString ""))))))
+(DTypeSig false "localText" (TyFun (TyCon "Int") (TyFun (TyCon "DateTime") (TyCon "String"))))
+(DFunDef false "localText" ((PVar "off") (PVar "dt")) (EBlock (DoLet false false (PVar "iso") (EApp (EVar "formatIso") (EApp (EApp (EVar "shiftDateTime") (EApp (EVar "millis") (EBinOp "*" (EVar "off") (ELit (LInt 60000))))) (EVar "dt")))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "length") (EVar "iso")) (ELit (LInt 1)))) (EVar "iso")) (EApp (EVar "offsetText") (EVar "off"))))))
+(DTypeSig false "anyInstant" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime"))))
+(DFunDef false "anyInstant" ((PVar "n") (PVar "k")) (EApp (EApp (EVar "withMs") (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "n")) (ELit (LInt 315537897600))) (ELit (LInt 62135596800)))) (EVar "k")))
+(DTypeSig false "innerInstant" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime"))))
+(DFunDef false "innerInstant" ((PVar "n") (PVar "k")) (EApp (EApp (EVar "withMs") (EBinOp "+" (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "n")) (EBinOp "-" (ELit (LInt 315537897600)) (ELit (LInt 172800)))) (ELit (LInt 62135596800))) (ELit (LInt 86400)))) (EVar "k")))
+(DTypeSig false "mutate" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "mutate" ((PVar "i") (PVar "j") (PVar "s")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EApp (EVar "sliceClamped") (EApp (EApp (EVar "floorMod") (EVar "j")) (ELit (LInt 10)))) (EBinOp "+" (EApp (EApp (EVar "floorMod") (EVar "j")) (ELit (LInt 10))) (ELit (LInt 1)))) (ELit (LString "0Z:T.- +9z")))) (DoLet false false (PVar "p") (EApp (EApp (EVar "floorMod") (EVar "i")) (EApp (EVar "length") (EVar "s")))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (EVar "p")) (EVar "s")) (EVar "c")) (EApp (EApp (EApp (EVar "sliceClamped") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EApp (EVar "length") (EVar "s"))) (EVar "s"))))))
+(DTypeSig false "agreesWithIso" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "agreesWithIso" ((PVar "s")) (EMatch (EApp (EVar "parseIso") (EVar "s")) (arm (PCon "Some" (PVar "dt")) () (EBinOp "==" (EApp (EVar "parseRfc3339") (EVar "s")) (EApp (EVar "Some") (EVar "dt")))) (arm (PCon "None") () (EVar "True"))))
+(DTest false "parseRfc3339 applies a positive offset" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T09:08:09+02:00")))))
+(DTest false "parseRfc3339 applies a negative offset" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 12))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T09:08:09-03:00")))))
+(DTest false "parseRfc3339 applies the minutes of an offset" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 6))) (ELit (LInt 30))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00+05:30")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 15))) (ELit (LInt 30))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00-03:30")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T00:00:00-00:01")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 6))) (ELit (LInt 11))) (ELit (LInt 59))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00-23:59")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 4))) (ELit (LInt 12))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00+23:59")))))))
+(DTest false "parseRfc3339 moves the date back across a day, a month and a year" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 4))) (ELit (LInt 23))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T01:00:00+02:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 23))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-01T01:00:00+02:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 2))) (ELit (LInt 28))) (ELit (LInt 23))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2023-03-01T01:00:00+02:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 30))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-01-01T00:30:00+01:00")))))))
+(DTest false "parseRfc3339 moves the date forward across a day, a month and a year" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 6))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T23:00:00-02:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-02-29T23:00:00-02:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 3))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2023-02-28T23:00:00-02:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 30))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2023-12-31T23:30:00-01:00")))))))
+(DTest false "parseRfc3339 moves the year past the four-digit range at its ends" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "0000-01-01T00:00:00+01:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 10000))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "9999-12-31T23:00:00-02:00")))))))
+(DTest false "parseRfc3339 reads -00:00 and +00:00 as UTC" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09-00:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+00:00")))))))
+(DTest false "parseRfc3339 reads T, t and a space as the separator" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05t07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05 07:08:09Z")))))))
+(DTest false "parseRfc3339 reads Z and z as UTC" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09z")))))))
+(DTest false "parseRfc3339 reads a fraction of any length into the millisecond" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 500))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.5Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 50))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.05Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 5))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.005Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.123Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.123456789Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.000Z")))))))
+(DTest false "parseRfc3339 truncates a fraction and never rounds it up" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 999))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.9999999Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.0009Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.000000000000000000000001Z")))))))
+(DTest false "parseRfc3339 applies the offset to a fraction" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 5))) (ELit (LInt 38))) (ELit (LInt 9))) (ELit (LInt 250))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.25+01:30")))))
+(DTest false "parseRfc3339 reads a leap day and refuses a day the calendar lacks" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-02-29T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-02-30T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2023-02-29T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "1900-02-29T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-04-31T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-00-10T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-01-00T00:00:00Z")))))))
+(DTest false "parseRfc3339 refuses a month above 12" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-13-05T07:08:09Z")))))
+(DTest false "parseRfc3339 refuses a text with no offset" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.123")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05")))))))
+(DTest false "parseRfc3339 refuses an offset not written hh:mm" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+2:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+0200")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+02")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+02:0")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+02:000")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09 +02:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+")))))))
+(DTest false "parseRfc3339 refuses an offset out of range" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+24:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09-24:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+02:60")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+99:99")))))))
+(DTest false "parseRfc3339 refuses hour 24 and minute 60" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T24:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:60:00Z")))))))
+(DTest false "parseRfc3339 refuses a leap second" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2016-12-31T23:59:60Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2016-12-31T23:59:60.5Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2016-12-31T23:59:60+00:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:60Z")))))))
+(DTest false "parseRfc3339 refuses an empty fraction" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00.Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00.+01:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00,5Z")))))))
+(DTest false "parseRfc3339 refuses text around the timestamp" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09Z\n")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09Z ")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString " 2024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "\n2024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09ZZ")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09Z+01:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "at 2024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "")))))))
+(DTest false "parseRfc3339 refuses a year that is not four digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "+2024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "-0044-01-01T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "+10000-01-01T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "12024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "24-03-05T07:08:09Z")))))))
+(DTest false "parseRfc3339 refuses fields that are not padded to two digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-3-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-5T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T7:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:8:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:9Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08Z")))))))
+(DTest false "parseRfc3339 refuses a separator that is not T, t or one space" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05  07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05_07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-0507:08:09Z")))))))
+(DTest false "parseRfc3339 refuses digits that are not ASCII" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "２024-03-05T07:08:09Z")))))
+(DTest false "parseRfc3339 reads the first and last four-digit years as parseIso does" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "parseIso") (ELit (LString "0000-01-01T00:00:00Z")))) (EApp (EVar "parseRfc3339") (ELit (LString "0000-01-01T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "parseIso") (ELit (LString "0001-01-01T00:00:00Z")))) (EApp (EVar "parseRfc3339") (ELit (LString "0001-01-01T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "parseIso") (ELit (LString "9999-12-31T23:59:59.999Z")))) (EApp (EVar "parseRfc3339") (ELit (LString "9999-12-31T23:59:59.999Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 9999))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 59))) (ELit (LInt 59))) (ELit (LInt 999))))) (EApp (EVar "parseRfc3339") (ELit (LString "9999-12-31T23:59:59.999Z")))))))
+(DProp false "parseRfc3339 inverts formatIso for a year from 0001 to 9999" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EApp (EVar "anyInstant") (EVar "n")) (EVar "k"))) (DoExpr (EBinOp "==" (EApp (EVar "parseRfc3339") (EApp (EVar "formatIso") (EVar "dt"))) (EApp (EVar "Some") (EVar "dt"))))))
+(DProp false "parseRfc3339 undoes the offset a timestamp is written with" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int")) (pp "o" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EApp (EVar "innerInstant") (EVar "n")) (EVar "k"))) (DoLet false false (PVar "off") (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "o")) (ELit (LInt 2879))) (ELit (LInt 1439)))) (DoExpr (EBinOp "==" (EApp (EVar "parseRfc3339") (EApp (EApp (EVar "localText") (EVar "off")) (EVar "dt"))) (EApp (EVar "Some") (EVar "dt"))))))
+(DProp false "parseRfc3339 agrees with parseIso where parseIso answers" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "formatIso") (EApp (EApp (EVar "anyInstant") (EVar "n")) (EVar "k")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "parseRfc3339") (EVar "s")) (EApp (EVar "parseIso") (EVar "s"))) (EApp (EVar "agreesWithIso") (EVar "s"))))))
+(DProp false "parseRfc3339 agrees with parseIso on a text with one character changed" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int")) (pp "i" (TyCon "Int")) (pp "j" (TyCon "Int"))) (EApp (EVar "agreesWithIso") (EApp (EApp (EApp (EVar "mutate") (EVar "i")) (EVar "j")) (EApp (EVar "formatIso") (EApp (EApp (EVar "anyInstant") (EVar "n")) (EVar "k"))))))
 # MARK
-(DUse false (UseGroup ("time") ((mem "DateTime" true) (mem "Weekday" true) (mem "addDuration" false) (mem "dayOfYear" false) (mem "days" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toDays" false) (mem "toEpochSeconds" false) (mem "weekday" false))))
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("time") ((mem "DateTime" true) (mem "Weekday" true) (mem "addDuration" false) (mem "dayOfYear" false) (mem "days" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "parseRfc3339" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toDays" false) (mem "toEpochSeconds" false) (mem "weekday" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("string") ((mem "length" false) (mem "padLeft" false) (mem "sliceClamped" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectLessThan" false))))
 (DTypeSig false "at" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime")))))))))
 (DFunDef false "at" ((PVar "y") (PVar "mo") (PVar "d") (PVar "h") (PVar "mi") (PVar "s") (PVar "ms")) (ERecordCreate "DateTime" ((fa "year" (EVar "y")) (fa "month" (EVar "mo")) (fa "day" (EVar "d")) (fa "hour" (EVar "h")) (fa "minute" (EVar "mi")) (fa "second" (EVar "s")) (fa "millisecond" (EVar "ms")))))
@@ -335,3 +687,45 @@ prop "dayOfYear counts the days since January 1st" (n : Int) =
 (DFunDef false "nextDay" ((PCon "Sunday")) (EVar "Monday"))
 (DProp false "one day later is the next weekday" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EVar "fromEpochSeconds") (EBinOp "%" (EVar "n") (ELit (LInt 3000000000))))) (DoExpr (EBinOp "==" (EApp (EVar "weekday") (EApp (EApp (EVar "shiftDateTime") (EApp (EVar "days") (ELit (LInt 1)))) (EVar "dt"))) (EApp (EVar "nextDay") (EApp (EVar "weekday") (EVar "dt")))))))
 (DProp false "dayOfYear counts the days since January 1st" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EVar "fromEpochSeconds") (EBinOp "%" (EVar "n") (ELit (LInt 3000000000))))) (DoLet false false (PVar "midnight") (ERecordUpdate (EVar "dt") ((fa "hour" (ELit (LInt 0))) (fa "minute" (ELit (LInt 0))) (fa "second" (ELit (LInt 0)))))) (DoExpr (EBinOp "==" (EApp (EVar "dayOfYear") (EVar "dt")) (EBinOp "+" (EApp (EVar "toDays") (EApp (EApp (EVar "durationBetween") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (EFieldAccess (EVar "dt") "year")) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "midnight"))) (ELit (LInt 1)))))))
+(DTypeSig false "offsetText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "offsetText" ((PVar "off")) (EBlock (DoLet false false (PVar "a") (EIf (EBinOp "<" (EVar "off") (ELit (LInt 0))) (EBinOp "-" (ELit (LInt 0)) (EVar "off")) (EVar "off"))) (DoLet false false (PVar "sign") (EIf (EBinOp "<" (EVar "off") (ELit (LInt 0))) (ELit (LString "-")) (ELit (LString "+")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sign"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 2))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EBinOp "/" (EVar "a") (ELit (LInt 60))))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 2))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EBinOp "%" (EVar "a") (ELit (LInt 60))))))) (ELit (LString ""))))))
+(DTypeSig false "localText" (TyFun (TyCon "Int") (TyFun (TyCon "DateTime") (TyCon "String"))))
+(DFunDef false "localText" ((PVar "off") (PVar "dt")) (EBlock (DoLet false false (PVar "iso") (EApp (EVar "formatIso") (EApp (EApp (EVar "shiftDateTime") (EApp (EVar "millis") (EBinOp "*" (EVar "off") (ELit (LInt 60000))))) (EVar "dt")))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (EBinOp "-" (EApp (EMethodRef "length") (EVar "iso")) (ELit (LInt 1)))) (EVar "iso")) (EApp (EVar "offsetText") (EVar "off"))))))
+(DTypeSig false "anyInstant" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime"))))
+(DFunDef false "anyInstant" ((PVar "n") (PVar "k")) (EApp (EApp (EVar "withMs") (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "n")) (ELit (LInt 315537897600))) (ELit (LInt 62135596800)))) (EVar "k")))
+(DTypeSig false "innerInstant" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime"))))
+(DFunDef false "innerInstant" ((PVar "n") (PVar "k")) (EApp (EApp (EVar "withMs") (EBinOp "+" (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "n")) (EBinOp "-" (ELit (LInt 315537897600)) (ELit (LInt 172800)))) (ELit (LInt 62135596800))) (ELit (LInt 86400)))) (EVar "k")))
+(DTypeSig false "mutate" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "mutate" ((PVar "i") (PVar "j") (PVar "s")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EApp (EVar "sliceClamped") (EApp (EApp (EVar "floorMod") (EVar "j")) (ELit (LInt 10)))) (EBinOp "+" (EApp (EApp (EVar "floorMod") (EVar "j")) (ELit (LInt 10))) (ELit (LInt 1)))) (ELit (LString "0Z:T.- +9z")))) (DoLet false false (PVar "p") (EApp (EApp (EVar "floorMod") (EVar "i")) (EApp (EMethodRef "length") (EVar "s")))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (EVar "p")) (EVar "s")) (EVar "c")) (EApp (EApp (EApp (EVar "sliceClamped") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EApp (EMethodRef "length") (EVar "s"))) (EVar "s"))))))
+(DTypeSig false "agreesWithIso" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "agreesWithIso" ((PVar "s")) (EMatch (EApp (EVar "parseIso") (EVar "s")) (arm (PCon "Some" (PVar "dt")) () (EBinOp "==" (EApp (EVar "parseRfc3339") (EVar "s")) (EApp (EVar "Some") (EVar "dt")))) (arm (PCon "None") () (EVar "True"))))
+(DTest false "parseRfc3339 applies a positive offset" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T09:08:09+02:00")))))
+(DTest false "parseRfc3339 applies a negative offset" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 12))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T09:08:09-03:00")))))
+(DTest false "parseRfc3339 applies the minutes of an offset" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 6))) (ELit (LInt 30))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00+05:30")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 15))) (ELit (LInt 30))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00-03:30")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T00:00:00-00:01")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 6))) (ELit (LInt 11))) (ELit (LInt 59))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00-23:59")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 4))) (ELit (LInt 12))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00+23:59")))))))
+(DTest false "parseRfc3339 moves the date back across a day, a month and a year" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 4))) (ELit (LInt 23))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T01:00:00+02:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 23))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-01T01:00:00+02:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 2))) (ELit (LInt 28))) (ELit (LInt 23))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2023-03-01T01:00:00+02:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 30))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-01-01T00:30:00+01:00")))))))
+(DTest false "parseRfc3339 moves the date forward across a day, a month and a year" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 6))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T23:00:00-02:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-02-29T23:00:00-02:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 3))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2023-02-28T23:00:00-02:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 30))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2023-12-31T23:30:00-01:00")))))))
+(DTest false "parseRfc3339 moves the year past the four-digit range at its ends" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "0000-01-01T00:00:00+01:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 10000))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "9999-12-31T23:00:00-02:00")))))))
+(DTest false "parseRfc3339 reads -00:00 and +00:00 as UTC" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09-00:00")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+00:00")))))))
+(DTest false "parseRfc3339 reads T, t and a space as the separator" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05t07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05 07:08:09Z")))))))
+(DTest false "parseRfc3339 reads Z and z as UTC" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09z")))))))
+(DTest false "parseRfc3339 reads a fraction of any length into the millisecond" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 500))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.5Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 50))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.05Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 5))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.005Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.123Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.123456789Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.000Z")))))))
+(DTest false "parseRfc3339 truncates a fraction and never rounds it up" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 999))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.9999999Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.0009Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.000000000000000000000001Z")))))))
+(DTest false "parseRfc3339 applies the offset to a fraction" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 5))) (ELit (LInt 38))) (ELit (LInt 9))) (ELit (LInt 250))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.25+01:30")))))
+(DTest false "parseRfc3339 reads a leap day and refuses a day the calendar lacks" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "parseRfc3339") (ELit (LString "2024-02-29T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-02-30T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2023-02-29T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "1900-02-29T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-04-31T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-00-10T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-01-00T00:00:00Z")))))))
+(DTest false "parseRfc3339 refuses a month above 12" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-13-05T07:08:09Z")))))
+(DTest false "parseRfc3339 refuses a text with no offset" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09.123")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05")))))))
+(DTest false "parseRfc3339 refuses an offset not written hh:mm" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+2:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+0200")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+02")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+02:0")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+02:000")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09 +02:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+")))))))
+(DTest false "parseRfc3339 refuses an offset out of range" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+24:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09-24:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+02:60")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09+99:99")))))))
+(DTest false "parseRfc3339 refuses hour 24 and minute 60" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T24:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:60:00Z")))))))
+(DTest false "parseRfc3339 refuses a leap second" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2016-12-31T23:59:60Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2016-12-31T23:59:60.5Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2016-12-31T23:59:60+00:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:60Z")))))))
+(DTest false "parseRfc3339 refuses an empty fraction" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00.Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00.+01:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T12:00:00,5Z")))))))
+(DTest false "parseRfc3339 refuses text around the timestamp" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09Z\n")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09Z ")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString " 2024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "\n2024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09ZZ")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:09Z+01:00")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "at 2024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "")))))))
+(DTest false "parseRfc3339 refuses a year that is not four digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "+2024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "-0044-01-01T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "+10000-01-01T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "12024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "024-03-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "24-03-05T07:08:09Z")))))))
+(DTest false "parseRfc3339 refuses fields that are not padded to two digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-3-05T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-5T07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T7:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:8:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08:9Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05T07:08Z")))))))
+(DTest false "parseRfc3339 refuses a separator that is not T, t or one space" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05  07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-05_07:08:09Z")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "2024-03-0507:08:09Z")))))))
+(DTest false "parseRfc3339 refuses digits that are not ASCII" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseRfc3339") (ELit (LString "２024-03-05T07:08:09Z")))))
+(DTest false "parseRfc3339 reads the first and last four-digit years as parseIso does" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "parseIso") (ELit (LString "0000-01-01T00:00:00Z")))) (EApp (EVar "parseRfc3339") (ELit (LString "0000-01-01T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "parseIso") (ELit (LString "0001-01-01T00:00:00Z")))) (EApp (EVar "parseRfc3339") (ELit (LString "0001-01-01T00:00:00Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "parseIso") (ELit (LString "9999-12-31T23:59:59.999Z")))) (EApp (EVar "parseRfc3339") (ELit (LString "9999-12-31T23:59:59.999Z")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 9999))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 59))) (ELit (LInt 59))) (ELit (LInt 999))))) (EApp (EVar "parseRfc3339") (ELit (LString "9999-12-31T23:59:59.999Z")))))))
+(DProp false "parseRfc3339 inverts formatIso for a year from 0001 to 9999" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EApp (EVar "anyInstant") (EVar "n")) (EVar "k"))) (DoExpr (EBinOp "==" (EApp (EVar "parseRfc3339") (EApp (EVar "formatIso") (EVar "dt"))) (EApp (EVar "Some") (EVar "dt"))))))
+(DProp false "parseRfc3339 undoes the offset a timestamp is written with" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int")) (pp "o" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EApp (EVar "innerInstant") (EVar "n")) (EVar "k"))) (DoLet false false (PVar "off") (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "o")) (ELit (LInt 2879))) (ELit (LInt 1439)))) (DoExpr (EBinOp "==" (EApp (EVar "parseRfc3339") (EApp (EApp (EVar "localText") (EVar "off")) (EVar "dt"))) (EApp (EVar "Some") (EVar "dt"))))))
+(DProp false "parseRfc3339 agrees with parseIso where parseIso answers" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "formatIso") (EApp (EApp (EVar "anyInstant") (EVar "n")) (EVar "k")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "parseRfc3339") (EVar "s")) (EApp (EVar "parseIso") (EVar "s"))) (EApp (EVar "agreesWithIso") (EVar "s"))))))
+(DProp false "parseRfc3339 agrees with parseIso on a text with one character changed" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int")) (pp "i" (TyCon "Int")) (pp "j" (TyCon "Int"))) (EApp (EVar "agreesWithIso") (EApp (EApp (EApp (EVar "mutate") (EVar "i")) (EVar "j")) (EApp (EVar "formatIso") (EApp (EApp (EVar "anyInstant") (EVar "n")) (EVar "k"))))))
