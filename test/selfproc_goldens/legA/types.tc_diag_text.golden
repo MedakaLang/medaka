@@ -102,6 +102,7 @@ implHeadIndexMsg : String -> String -> String
 implHeadKindClause : String -> Int -> List Kind -> String
 implHeadLabel : String -> KeyEntry -> String
 implHeadQualifierMsg : String -> String
+implHeadText : String -> Int -> String
 implKindMismatchFix : String -> String -> Int -> String
 implKindMismatchMsg : String -> String -> Int -> List Kind -> List Kind -> String
 implSubject : String -> String -> String
@@ -129,7 +130,7 @@ missingImplMethodMsg : String -> List Ty -> String -> String
 msgAtKey : String -> Option Loc -> String
 nameNotAuthorityMsg : String -> String
 narrowsImplHeadMsg : String -> List String -> String -> String
-noImplAdvice : String -> String -> String
+noImplAdvice : String -> String -> Int -> String
 noImplFoundMsg : String -> List Mono -> String
 noMinimumClause : Int -> String
 nonExhaustiveMatchWarning : String

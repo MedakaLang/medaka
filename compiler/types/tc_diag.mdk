@@ -368,8 +368,15 @@ noImplHint mctx iface label [arg] = do
     && headIsStdlibOwned mctx.mcGraph arg then
     None
   else
-    noImplHintFor mctx label n
+    noImplHintFor mctx label n (appliedArgs arg)
 noImplHint _mctx _ _ _ = None
+
+-- How many arguments the head of [t] is applied to.
+appliedArgs : Mono -> Int
+appliedArgs t = match normalize t
+  TApp a _ => 1 + appliedArgs a
+  TQual a _ => appliedArgs a
+  _ => 0
 
 -- The stdlib's interface at the stdlib's type has no remedy a program can
 -- write: the type cannot take `deriving`, and an `impl` would be an orphan
@@ -394,15 +401,15 @@ ifaceIsStdlibOwned gctx iface = match identOriginOf iface.irOrigin
   Some io => identOriginFold True (stdlibOwnsModule gctx) io
   None => False
 
-noImplHintFor : ModuleCtx -> String -> String -> Option String
-noImplHintFor mctx iface n
+noImplHintFor : ModuleCtx -> String -> String -> Int -> Option String
+noImplHintFor mctx iface n applied
   -- #2158: was `tabHasName n mctx.mcCells.dataParamKindsRef.value`, an O(n)
   -- linear scan re-run per no-impl diagnostic. `dataParamNameIndexRef` is the
   -- same bare-name membership question (built from `tabKeyName` over exactly
   -- the same keys, kept in lockstep at every dataParamKindsRef write site —
   -- see the field's comment on `ModuleCtx`), answered via `omHasKey` instead.
   | omHasKey n mctx.mcCells.dataParamNameIndexRef.value =
-    Some (noImplAdvice iface n)
+    Some (noImplAdvice iface n applied)
   | otherwise = None
 
 -- Append the hint (when applicable) to the plain `noImplFoundMsg`, mirroring
