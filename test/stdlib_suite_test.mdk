@@ -157,8 +157,8 @@ engineLabel EvalAndNative = "eval+native"
    count at all.
 
    `async` is `Eval` for a reason that is a bug rather than a policy: its
-   native doctest build fails whole-file, so the native arm runs 0 of its
-   11 assertions rather than some of them. Two examples drive an `Async`
+   native doctest build fails whole-file, so the native arm runs none of its
+   assertions rather than some of them. Two examples drive an `Async`
    program with `sleep`, which performs `<Clock>`, and the doctest runner's
    generated top-level binding admits only `<>` (#3300). No annotation
    inside the example fixes an effect-row rejection, so this is not #3291's
