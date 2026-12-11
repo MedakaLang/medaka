@@ -23,7 +23,7 @@ import bytes.{Bytes}
 import bytes as B
 import process.{
   ProcessError(..), OutputStream, outputStreamCode, ExitStatus, tryRead,
-  tryWrite, streamFd, pollExit, SpawnOptions, StartError(..),
+  tryWrite, streamFd, exitFd, pollExit, SpawnOptions, StartError(..),
   LaunchProgress(..), submit, checkStart, abortStart, ProcessSignal(..), signal
 }
 import time.{Duration, millis, toMillis}
@@ -221,10 +221,21 @@ waitBounded p deadline limits token = go ()
               deferPure (Ok WaitTimedOut)
             else match pollExit p
               Ok (Some status) => deferPure (Ok (ChildExited status))
-              Ok None | Err ProcessBusy =>
-                deferThen (park deadline token (limitWaits limits)) (_ => go ())
+              Ok None | Err ProcessBusy => deferThen (park
+                deadline
+                token
+                (exitWaits p ++ limitWaits limits)) (_ =>
+                go ())
               Err err => deferPure (Err err)))
         identity
+
+-- The child's own descriptor reads as ready when it exits, so a parked wait
+-- wakes then and not at its next tick. The tick is what is left for a child
+-- whose descriptor cannot be had.
+exitWaits : Process p -> <Exec p> List (Wait <Clock | e>)
+exitWaits p = match exitFd p
+  Ok fd => [waitRead fd]
+  Err _ => []
 
 -- # Launching
 

@@ -1316,7 +1316,7 @@ extern processTryWriteRaw : Process p ->
   Int ->
   <Exec p> Result (Int, Int, String) (Option Int)
 
--- | The primitive behind `process.streamFd`.
+-- | The primitive behind `process.streamFd` and `process.exitFd`.
 extern processStreamFdRaw : Process p ->
   Int ->
   <Exec p> Result (Int, Int, String) Int

@@ -1668,7 +1668,7 @@ start at and the number of bytes to write.
 processStreamFdRaw : Process p -> Int -> <Exec p> Result (Int, Int, String) Int
 ```
 
-The primitive behind `process.streamFd`.
+The primitive behind `process.streamFd` and `process.exitFd`.
 
 ## Standard streams as a channel
 

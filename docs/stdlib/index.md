@@ -1086,6 +1086,7 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`tryRead`](process.md#tryread): `Process p -> OutputStream -> Int -> <Exec p> Result ProcessError (Option Bytes)`
 - [`tryWrite`](process.md#trywrite): `Process p -> Bytes -> Int -> Int -> <Exec p> Result ProcessError (Option Int)`
 - [`streamFd`](process.md#streamfd): `Process p -> Int -> <Exec p> Result ProcessError Int`
+- [`exitFd`](process.md#exitfd): `Process p -> <Exec p> Result ProcessError Int`
 - [`RunOptions`](process.md#runoptions): `data RunOptions`
 - [`runOptions`](process.md#runoptions-1): `RunOptions`
 - [`inheritOptions`](process.md#inheritoptions): `Unit -> <Env> RunOptions`

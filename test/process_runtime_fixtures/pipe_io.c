@@ -5,6 +5,7 @@ const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #define GC_THREADS
 #include <gc.h>
 #include <pthread.h>
@@ -23,6 +24,7 @@ const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 
 extern int mdk_process_test_flags(long long, int);
 extern int mdk_process_test_fd(long long, int);
+extern int mdk_process_test_pidfd(long long);
 extern int mdk_process_test_roots(void);
 extern long long mdk_process_test_begin(int, int);
 extern int mdk_process_test_abort(long long);
@@ -68,7 +70,10 @@ int mdk_program_main(int argc, char **argv) {
   long long p=pipe_shell("sleep 1; printf abc; printf err >&2; cat >/dev/null"), b=block(100000);
   CHECK(error_code(mdk_process_try_read(p,boxed(0),boxed(1)))==13);
   CHECK(error_code(mdk_process_try_read(p,boxed(1),boxed(0)))==13);
-  CHECK(error_code(mdk_process_stream_fd(p,boxed(3)))==13);
+  CHECK(error_code(mdk_process_stream_fd(p,boxed(4)))==13);
+  long long exit_fd=mdk_process_stream_fd(p,boxed(3)); CHECK(field(exit_fd,0)==MDK_TAG_OK);
+  struct pollfd exited={.fd=(int)(field(exit_fd,1)>>1),.events=POLLIN};
+  CHECK(exited.fd==mdk_process_test_pidfd(p) && poll(&exited,1,0)==0);
   CHECK(error_code(mdk_process_try_write(p,b,boxed(99999),boxed(2)))==13);
   CHECK(none(mdk_process_try_read(p,boxed(1),boxed(10))));
   mdk_process_test_io_faults(EINTR, EINTR);
@@ -87,7 +92,9 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(fcntl(reused[0],F_SETFL,O_NONBLOCK)==0);
   char marker; CHECK(read(reused[0],&marker,1)<0 && errno==EAGAIN);
   close(old_stdin); close(reused[0]); if (reused[1]!=old_stdin) close(reused[1]);
+  CHECK(poll(&exited,1,5000)==1 && (exited.revents&POLLIN));
   long long t=wait_exit(p); CHECK(field(t,2)==1);
+  CHECK(error_code(mdk_process_stream_fd(p,boxed(3)))==8);
   long long out=some(mdk_process_try_read(p,boxed(1),boxed(10)));
   CHECK(field(out,1)==3 && !memcmp((char *)out+16,"abc",3));
   out=some(mdk_process_try_read(p,boxed(2),boxed(10)));

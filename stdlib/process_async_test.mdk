@@ -8,7 +8,7 @@ import process_async.{
   newCancelToken, cancel, cancelled, after, deadlineWait, startUntil, waitUntil,
   Deadline, WaitResult(..), readUntil, ReadResult(..), writeUntil,
   WriteResult(..), StartResult(..), LaunchStop(..), terminateUntil,
-  StopResult(..)
+  StopResult(..), exitWaits
 }
 import bytes.{encodeUtf8, decodeUtf8}
 import string.{repeat, trim}
@@ -67,6 +67,28 @@ test "launch transfers an owner and observes direct child exit" =
       let disposed = dispose p
       match (exited, disposed)
         (Ok (ChildExited (Exited 0)), Ok _) => True
+        _ => False
+    _ => False
+  expectTrue result
+
+test "a wait watches the child's exit while it runs, and nothing of a collected child" =
+  let deadline = runAsync (after (millis 5000))
+  let outcome =
+    runAsync
+      (startUntil
+        "/bin/sh"
+        (pipedOptions ["-c", "read line"])
+        deadline
+        (newCancelToken ()))
+  let result = match outcome
+    Ok (Started p) =>
+      let running = length (exitWaits p)
+      let closed = closeStdin p
+      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+      let collected = length (exitWaits p)
+      let disposed = dispose p
+      match (running, closed, exited, collected, disposed)
+        (1, Ok _, Ok (ChildExited (Exited _)), 0, Ok _) => True
         _ => False
     _ => False
   expectTrue result

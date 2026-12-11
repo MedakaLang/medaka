@@ -126,31 +126,55 @@ static size_t list_length(long long list) {
   while (!(list & 1)) { ++n; list = ((long long *)list)[2]; }
   return n;
 }
-static int fill_spec(MdkSpawnSpec *s, long long program, long long argv,
-                     long long cwd, long long env, long long in, long long out, long long err) {
+/* Why spawn options are refused.  Each is the whole message of an
+   `InvalidSpawn`, so it names the option and the rule it breaks. */
+static const char refused_stream[] = "a stream choice is neither a pipe nor the null device";
+static const char refused_group[] = "the group choice is neither the caller's group nor a new one";
+static const char refused_program[] = "the program is not an absolute path; `fs.findProgram` looks a name up in PATH";
+static const char refused_cwd[] = "`cwd` is not an absolute path; `currentDir ()` is the caller's directory";
+static const char refused_nul[] = "a string holds a NUL character";
+static const char refused_count[] = "there are more than 256 arguments or more than 256 variables";
+static const char refused_size[] = "the strings together come to 64 KiB or more";
+static const char refused_name[] = "an environment variable's name is empty or holds `=`";
+static const char refused_twice[] = "the environment names a variable twice";
+static const char refused_memory[] = "out of memory";
+
+/* A copy of the string, or NULL with *why set to the reason there is none. */
+static char *copy_or_why(long long word, const char **why) {
+  errno = 0;
+  char *copy = copy_string(word);
+  if (!copy) *why = errno == EINVAL ? refused_nul : refused_memory;
+  return copy;
+}
+/* NULL when the spec is filled, otherwise why the options are refused. */
+static const char *fill_spec(MdkSpawnSpec *s, long long program, long long argv,
+                             long long cwd, long long env, long long in, long long out, long long err) {
+  const char *why = NULL;
   long long modes[] = {in, out, err};
-  for (int i = 0; i < 3; ++i) { if (modes[i] != 1 && modes[i] != 3) return 0; s->mode[i] = (int)(modes[i] >> 1); }
-  s->program = copy_string(program); s->cwd = copy_string(cwd);
-  if (!s->program || !s->cwd || s->program[0] != '/' || s->cwd[0] != '/') return 0;
+  for (int i = 0; i < 3; ++i) { if (modes[i] != 1 && modes[i] != 3) return refused_stream; s->mode[i] = (int)(modes[i] >> 1); }
+  if (!(s->program = copy_or_why(program, &why)) || !(s->cwd = copy_or_why(cwd, &why))) return why;
+  if (s->program[0] != '/') return refused_program;
+  if (s->cwd[0] != '/') return refused_cwd;
   size_t n = list_length(argv), m = list_length(env);
-  if (n > SIZE_MAX / sizeof(char *) - 2 || m > SIZE_MAX / sizeof(char *) - 1) return 0;
+  if (n > SIZE_MAX / sizeof(char *) - 2 || m > SIZE_MAX / sizeof(char *) - 1) return refused_count;
   s->argv = calloc(n + 2, sizeof(char *)); s->env = calloc(m + 1, sizeof(char *));
-  if (!s->argv || !s->env || !(s->argv[0] = strdup(s->program))) return 0;
+  if (!s->argv || !s->env || !(s->argv[0] = strdup(s->program))) return refused_memory;
   for (size_t i = 0; i < n; ++i) {
-    long long *c = (long long *)argv; s->argv[i + 1] = copy_string(c[1]); argv = c[2];
-    if (!s->argv[i + 1]) return 0;
+    long long *c = (long long *)argv; s->argv[i + 1] = copy_or_why(c[1], &why); argv = c[2];
+    if (!s->argv[i + 1]) return why;
   }
   for (size_t i = 0; i < m; ++i) {
     long long *c = (long long *)env, *pair = (long long *)c[1]; env = c[2];
-    char *key = copy_string(pair[1]), *value = copy_string(pair[2]);
-    if (!key || !value || !*key || strchr(key, '=')) { free(key); free(value); return 0; }
+    char *key = copy_or_why(pair[1], &why), *value = key ? copy_or_why(pair[2], &why) : NULL;
+    if (!key || !value) { free(key); free(value); return why; }
+    if (!*key || strchr(key, '=')) { free(key); free(value); return refused_name; }
     size_t k = strlen(key), v = strlen(value);
-    for (size_t j = 0; j < i; ++j) if (!strncmp(s->env[j], key, k) && s->env[j][k] == '=') { free(key); free(value); return 0; }
-    if (k > SIZE_MAX - v - 2 || !(s->env[i] = malloc(k + v + 2))) { free(key); free(value); return 0; }
+    for (size_t j = 0; j < i; ++j) if (!strncmp(s->env[j], key, k) && s->env[j][k] == '=') { free(key); free(value); return refused_twice; }
+    if (k > SIZE_MAX - v - 2 || !(s->env[i] = malloc(k + v + 2))) { free(key); free(value); return refused_memory; }
     memcpy(s->env[i], key, k); s->env[i][k] = '='; memcpy(s->env[i] + k + 1, value, v + 1);
     free(key); free(value);
   }
-  return 1;
+  return NULL;
 }
 #ifdef __linux__
 static int move_fd(int fd) {
@@ -436,34 +460,42 @@ static MdkProcess *process_begin(const MdkSpawnSpec *s, MdkProcessError *error) 
   if (!native.created) { *error = native.failure; return NULL; }
   adopt_native(p, &native); root(p); return p;
 }
-static int bounded_string(long long word, size_t *remaining, int absolute) {
+/* NULL when the string fits what remains of the budget, otherwise why not;
+   `absolute` is the refusal of a string that is not an absolute path, or NULL
+   for a string that need not be one. */
+static const char *bounded_string(long long word, size_t *remaining, const char *absolute) {
   const long long *cell = (const long long *)word;
   long long length = cell[MDK_STRING_BYTE_LENGTH_SLOT];
-  if (length < 0 || (uint64_t)length >= *remaining) return 0;
+  if (length < 0 || (uint64_t)length >= *remaining) return refused_size;
   const char *bytes = (const char *)cell + MDK_STRING_BYTES_OFFSET;
-  if ((absolute && (!length || bytes[0] != '/')) || memchr(bytes, 0, (size_t)length)) return 0;
-  *remaining -= (size_t)length + 1; return 1;
+  if (memchr(bytes, 0, (size_t)length)) return refused_nul;
+  if (absolute && (!length || bytes[0] != '/')) return absolute;
+  *remaining -= (size_t)length + 1; return NULL;
 }
-static int bounded_inputs(long long program, long long argv, long long cwd, long long env,
-                           long long in, long long out, long long err) {
-  if ((in != 1 && in != 3) || (out != 1 && out != 3) || (err != 1 && err != 3)) return 0;
+/* NULL when the options are within bounds, otherwise why they are refused. */
+static const char *bounded_inputs(long long program, long long argv, long long cwd, long long env,
+                                  long long in, long long out, long long err) {
+  if ((in != 1 && in != 3) || (out != 1 && out != 3) || (err != 1 && err != 3)) return refused_stream;
   size_t remaining = 65536;
-  if (!bounded_string(program, &remaining, 1) || !bounded_string(cwd, &remaining, 1)) return 0;
+  const char *why;
+  if ((why = bounded_string(program, &remaining, refused_program))) return why;
+  if ((why = bounded_string(cwd, &remaining, refused_cwd))) return why;
   unsigned count = 0;
   while (!(argv & 1)) {
-    if (++count > 256) return 0;
+    if (++count > 256) return refused_count;
     const long long *cell = (const long long *)argv;
-    if (!bounded_string(cell[1], &remaining, 0)) return 0;
+    if ((why = bounded_string(cell[1], &remaining, NULL))) return why;
     argv = cell[2];
   }
   count = 0;
   while (!(env & 1)) {
-    if (++count > 256) return 0;
+    if (++count > 256) return refused_count;
     const long long *cell = (const long long *)env, *pair = (const long long *)cell[1];
-    if (!bounded_string(pair[1], &remaining, 0) || !bounded_string(pair[2], &remaining, 0)) return 0;
+    if ((why = bounded_string(pair[1], &remaining, NULL))) return why;
+    if ((why = bounded_string(pair[2], &remaining, NULL))) return why;
     env = cell[2];
   }
-  return 1;
+  return NULL;
 }
 static char *snapshot_string(char **cursor, long long word) {
   const long long *cell = (const long long *)word;
@@ -472,7 +504,8 @@ static char *snapshot_string(char **cursor, long long word) {
   memcpy(out, (const char *)cell + MDK_STRING_BYTES_OFFSET, length);
   out[length] = 0; *cursor += length + 1; return out;
 }
-static int snapshot_submission(unsigned i) {
+/* NULL when the submission is copied, otherwise why its options are refused. */
+static const char *snapshot_submission(unsigned i) {
   Submission *q = &submissions[i];
   NativeLaunch *n = &q->launch;
 #ifdef MDK_PROCESS_TESTING
@@ -495,15 +528,15 @@ static int snapshot_submission(unsigned i) {
     const long long *cell = (const long long *)list, *pair = (const long long *)cell[1];
     char *key = snapshot_string(&cursor, pair[1]);
     size_t length = strlen(key);
-    if (!length || strchr(key, '=')) return 0;
+    if (!length || strchr(key, '=')) return refused_name;
     for (unsigned j = 0; j < count; ++j)
-      if (!strncmp(q->env[j], key, length) && q->env[j][length] == '=') return 0;
+      if (!strncmp(q->env[j], key, length) && q->env[j][length] == '=') return refused_twice;
     /* Reuse the key terminator for '='; the validated two-string budget is exact. */
     key[length] = '=';
     snapshot_string(&cursor, pair[2]);
     q->env[count++] = key; list = cell[2];
   }
-  q->env[count] = NULL; return 1;
+  q->env[count] = NULL; return NULL;
 }
 static void *wait_submission(void *unused) {
   (void)unused;
@@ -520,7 +553,8 @@ static void *submission_worker(void *unused) {
       Submission *q = &submissions[i]; int expected = SUBMISSION_QUEUED;
       if (!atomic_compare_exchange_strong_explicit(&q->phase, &expected, SUBMISSION_WORKING,
                                                     memory_order_acquire, memory_order_relaxed)) continue;
-      if (!snapshot_submission(i)) q->launch.failure = (MdkProcessError){0, 0, "invalid spawn options"};
+      const char *refused = snapshot_submission(i);
+      if (refused) q->launch.failure = (MdkProcessError){0, 0, refused};
       else GC_do_blocking(construct_native, &q->launch);
       atomic_store_explicit(&q->phase, SUBMISSION_DONE, memory_order_release);
       next = (i + 1) % 8;
@@ -816,8 +850,9 @@ long long mdk_process_submit_group(long long program, long long argv, long long 
   return error_result(10, 0, "native process submission unsupported");
 #else
   if (!submission_available) return error_result(10, submission_init_error, "native process submission unavailable");
-  if (!bounded_inputs(program, argv, cwd, env, in, out, err) || (group != 1 && group != 3))
-    return error_result(0, 0, "invalid or oversized spawn options");
+  const char *refused = group != 1 && group != 3 ? refused_group
+                      : bounded_inputs(program, argv, cwd, env, in, out, err);
+  if (refused) return error_result(0, 0, refused);
   MdkProcess *p = new_owner();
   if (pthread_mutex_trylock(&process_lock)) return error_result(MDK_PROCESS_BUSY, 0, "process busy");
   unsigned i;
@@ -854,9 +889,9 @@ long long mdk_process_start_group(long long program, long long argv, long long c
   mdk_session_withheld("start a subprocess", MDK_SESSION_BUILD_INSTEAD);
   mdk_stdout_sync();
   MdkSpawnSpec spec = {0};
-  if ((group != 1 && group != 3) || !fill_spec(&spec, program, argv, cwd, env, in, out, err)) {
-    free_spec(&spec); return start_error((MdkProcessError){0, 0, "invalid spawn options"}, NULL);
-  }
+  const char *refused = group != 1 && group != 3 ? refused_group
+                      : fill_spec(&spec, program, argv, cwd, env, in, out, err);
+  if (refused) { free_spec(&spec); return start_error((MdkProcessError){0, 0, refused}, NULL); }
   spec.group = (int)(group >> 1);
 #ifndef __linux__
   free_spec(&spec); return start_error((MdkProcessError){10, 0, "native process unsupported"}, NULL);
@@ -1009,13 +1044,19 @@ long long mdk_process_stream_fd(long long word, long long stream_word) {
   return error_result(10, 0, "native process unsupported");
 #else
   long long stream = stream_word >> 1;
-  if (stream < 0 || stream > 2) return error_result(MDK_PROCESS_INVALID_IO, 0, "invalid stream");
+  if (stream < 0 || stream > 3) return error_result(MDK_PROCESS_INVALID_IO, 0, "invalid stream");
   if (pthread_mutex_trylock(&process_lock)) return stream_busy();
   MdkProcess *p = (MdkProcess *)word;
-  if (!stream_owner(p, (int)stream)) { pthread_mutex_unlock(&process_lock); return stream_closed(); }
-  int fd = p->streams[stream];
+  /* Stream 3 is the child itself: its descriptor reads as ready once the child
+     has exited, and is closed when the exit is collected. */
+  int fd = -1;
+  if (stream == 3) {
+    if (p->launch_step == MDK_LAUNCH_OWNED && p->state == RUNNING) fd = p->pidfd;
+  } else if (stream_owner(p, (int)stream)) {
+    fd = p->streams[stream];
+  }
   pthread_mutex_unlock(&process_lock);
-  return mdk_ok(box_int(fd));
+  return fd < 0 ? stream_closed() : mdk_ok(box_int(fd));
 #endif
 }
 long long mdk_process_try_read(long long word, long long stream_word, long long limit_word) {

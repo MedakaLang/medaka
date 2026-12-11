@@ -399,7 +399,22 @@ tryWrite p bytes offset count =
    through `tryRead` and `tryWrite`. -}
 export
 streamFd : Process p -> Int -> <Exec p> Result ProcessError Int
-streamFd p stream = mapErr rawError (processStreamFdRaw p stream)
+streamFd p stream = mapErr rawError (processStreamFdRaw p (pipeStream stream))
+
+-- The primitive numbers the child's own descriptor 3. Here 3 names no pipe,
+-- like every other number past 2, so it is asked for as one.
+pipeStream : Int -> Int
+pipeStream 3 = 4
+pipeStream n = n
+
+{- | The descriptor that reads as ready once the child has exited, for
+   `async.waitRead`.
+
+   The number is only for waiting: `pollExit` collects the exit, and after
+   that there is no descriptor and the answer is an `Err`. -}
+export
+exitFd : Process p -> <Exec p> Result ProcessError Int
+exitFd p = mapErr rawError (processStreamFdRaw p 3)
 
 -- # Running to the end
 
@@ -627,17 +642,19 @@ ceilMs : Float -> Int
 ceilMs sec = floatToInt (sec * 1000.0) + 1
 
 -- The descriptors the loop has a reason to wake for, with what it wants of
--- each: bit 1 readable, bit 2 writable.
-interests : (Int, Int, Int) -> Watch -> List (Int, Int)
-interests (fin, fout, ferr) w =
+-- each: bit 1 readable, bit 2 writable. The child's own descriptor reads as
+-- ready when it exits, and is watched until the exit is collected.
+interests : (Int, Int, Int, Int) -> Watch -> List (Int, Int)
+interests (fin, fout, ferr, fexit) w =
   (if w.outOpen then [(fout, 1)] else [])
     ++ (if w.errOpen then [(ferr, 1)] else [])
     ++ (if isSome w.pending then [(fin, 2)] else [])
+    ++ (if isNone w.status && fexit >= 0 then [(fexit, 1)] else [])
 
 -- Waits until a watched descriptor is ready or the next look is due, and
 -- answers the watch for the next look. With nothing to watch, only the
 -- child's exit is left to notice, and the wait is `idleMs`.
-nap : (Int, Int, Int) -> Option Float -> Float -> Watch -> <Clock> Watch
+nap : (Int, Int, Int, Int) -> Option Float -> Float -> Watch -> <Clock> Watch
 nap fds limit now w =
   let due = match untilClock limit now w
     Some ms => max 1 (min sliceMs ms)
@@ -675,7 +692,7 @@ look child w = do
   reap child w2
 
 supervise : Process p ->
-  (Int, Int, Int) ->
+  (Int, Int, Int, Int) ->
   Option Float ->
   Watch ->
   <Exec p, Clock> Result ProcessError (ExitStatus, Watch)
@@ -748,14 +765,17 @@ drive child opts =
       err = B.concat (reverse w.errChunks),
     }
 
--- The descriptors of the child's standard input, output and error. The input
--- has none when the child was given the null device.
-streamFds : Process p -> Bool -> <Exec p> Result ProcessError (Int, Int, Int)
+-- The descriptors of the child's standard input, output and error, and its
+-- own. The input has none when the child was given the null device, and the
+-- child has none when it can only be asked whether it has exited.
+streamFds : Process p ->
+  Bool ->
+  <Exec p> Result ProcessError (Int, Int, Int, Int)
 streamFds child hasInput = do
   fout <- streamFd child 1
   ferr <- streamFd child 2
   fin <- if hasInput then streamFd child 0 else Ok (0 - 1)
-  Ok (fin, fout, ferr)
+  Ok (fin, fout, ferr, resultOr (0 - 1) (exitFd child))
 
 {- | Runs `program` to its end and answers how it ended with the bytes it
    wrote, as `run` does with text.

@@ -60,7 +60,7 @@ $ medaka build missing.mdk -o missing
 built missing.mdk -> missing
 $ ./missing
 the program could not be run (error 2)
-refused: invalid spawn options
+refused: the program is not an absolute path; `fs.findProgram` looks a name up in PATH
 ```
 
 Every field of the record is required, and the reason is the rule the module is
