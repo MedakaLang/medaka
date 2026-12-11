@@ -711,9 +711,9 @@ scanLiteral ctx src p quote depth frame flavor part =
           if isContinued part then
             RTok (TInterpMid s) start next
           else if isTriple flavor then
-            RTripleInterpOpen s start next
+            RTripleInterpOpen s quote next
           else
-            RTok (TInterpOpen s) start next
+            RTok (TInterpOpen s) quote next
         emitOne ctx token next depth (HoleFrame flavor start 1)
 
 singleDedent : String -> String

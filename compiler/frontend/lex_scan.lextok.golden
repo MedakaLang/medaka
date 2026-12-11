@@ -4252,7 +4252,7 @@ THEN
 INDENT
 UPPER "RTripleInterpOpen"
 IDENT "s"
-IDENT "start"
+IDENT "quote"
 IDENT "next"
 NEWLINE
 DEDENT
@@ -4263,7 +4263,7 @@ LPAREN
 UPPER "TInterpOpen"
 IDENT "s"
 RPAREN
-IDENT "start"
+IDENT "quote"
 IDENT "next"
 NEWLINE
 DEDENT
