@@ -21,13 +21,19 @@ RPAREN
 COMMA
 IDENT "get"
 COMMA
+IDENT "has"
+COMMA
 IDENT "insertWith"
+COMMA
+IDENT "set"
 RBRACE
 NEWLINE
 IMPORT
 IDENT "string"
 DOT_LBRACE
 IDENT "lines"
+COMMA
+IDENT "split"
 COMMA
 IDENT "toInt"
 COMMA
@@ -3329,6 +3335,10 @@ RPAREN
 ARROW
 NEWLINE
 UPPER "List"
+UPPER "Header"
+ARROW
+NEWLINE
+UPPER "List"
 LPAREN
 UPPER "String"
 COMMA
@@ -3339,6 +3349,9 @@ NEWLINE
 UPPER "Result"
 UPPER "String"
 LPAREN
+UPPER "List"
+UPPER "Header"
+COMMA
 UPPER "List"
 LPAREN
 UPPER "String"
@@ -3354,10 +3367,14 @@ LBRACKET
 RBRACKET
 UNDERSCORE
 UNDERSCORE
+IDENT "headers"
 IDENT "acc"
 EQUAL
 UPPER "Ok"
 LPAREN
+IDENT "reverse"
+IDENT "headers"
+COMMA
 IDENT "reverse"
 IDENT "acc"
 RPAREN
@@ -3370,6 +3387,7 @@ IDENT "ls"
 RPAREN
 IDENT "section"
 IDENT "counts"
+IDENT "headers"
 IDENT "acc"
 EQUAL
 INDENT
@@ -3392,6 +3410,7 @@ IDENT "parseLinesAcc"
 IDENT "ls"
 IDENT "section"
 IDENT "counts"
+IDENT "headers"
 IDENT "acc"
 NEWLINE
 DEDENT
@@ -3418,11 +3437,20 @@ IDENT "hdr"
 RPAREN
 RPAREN
 FAT_ARROW
+INDENT
 IDENT "parseLinesAcc"
 IDENT "ls"
 IDENT "hdr"
 IDENT "counts"
+LPAREN
+UPPER "HTable"
+IDENT "hdr"
+CONS
+IDENT "headers"
+RPAREN
 IDENT "acc"
+NEWLINE
+DEDENT
 NEWLINE
 UPPER "Some"
 LPAREN
@@ -3459,6 +3487,12 @@ IDENT "bumpCount"
 IDENT "hdr"
 IDENT "counts"
 RPAREN
+LPAREN
+UPPER "HArrayTable"
+IDENT "hdr"
+CONS
+IDENT "headers"
+RPAREN
 IDENT "acc"
 NEWLINE
 DEDENT
@@ -3487,6 +3521,7 @@ IDENT "parseLinesAcc"
 IDENT "ls"
 IDENT "section"
 IDENT "counts"
+IDENT "headers"
 LPAREN
 LPAREN
 IDENT "qualifyKey"
@@ -3507,6 +3542,398 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "repeatReason"
+COLON
+UPPER "List"
+UPPER "Header"
+ARROW
+UPPER "List"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "TomlValue"
+RPAREN
+ARROW
+UPPER "Option"
+UPPER "String"
+NEWLINE
+IDENT "repeatReason"
+IDENT "headers"
+IDENT "entries"
+EQUAL
+MATCH
+IDENT "repeatedTable"
+IDENT "headers"
+UPPER "Tip"
+UPPER "Tip"
+INDENT
+UPPER "Some"
+IDENT "why"
+FAT_ARROW
+UPPER "Some"
+IDENT "why"
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IDENT "map"
+IDENT "keyTwice"
+LPAREN
+IDENT "firstRepeat"
+LPAREN
+IDENT "map"
+IDENT "fst"
+IDENT "entries"
+RPAREN
+UPPER "Tip"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "firstRepeat"
+COLON
+UPPER "List"
+UPPER "String"
+ARROW
+UPPER "Map"
+UPPER "String"
+UPPER "Unit"
+ARROW
+UPPER "Option"
+UPPER "String"
+NEWLINE
+IDENT "firstRepeat"
+LBRACKET
+RBRACKET
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "firstRepeat"
+LPAREN
+IDENT "name"
+CONS
+IDENT "rest"
+RPAREN
+IDENT "seen"
+INDENT
+PIPE
+IDENT "has"
+IDENT "name"
+IDENT "seen"
+EQUAL
+UPPER "Some"
+IDENT "name"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "firstRepeat"
+IDENT "rest"
+LPAREN
+IDENT "set"
+IDENT "name"
+LPAREN
+RPAREN
+IDENT "seen"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "repeatedTable"
+COLON
+UPPER "List"
+UPPER "Header"
+ARROW
+INDENT
+UPPER "Map"
+UPPER "String"
+UPPER "Unit"
+ARROW
+NEWLINE
+UPPER "Map"
+UPPER "String"
+UPPER "Unit"
+ARROW
+NEWLINE
+UPPER "Option"
+UPPER "String"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "repeatedTable"
+LBRACKET
+RBRACKET
+UNDERSCORE
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "repeatedTable"
+LPAREN
+LPAREN
+UPPER "HTable"
+STRING ""
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "tables"
+IDENT "arrays"
+EQUAL
+INDENT
+IDENT "repeatedTable"
+IDENT "rest"
+IDENT "tables"
+IDENT "arrays"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "repeatedTable"
+LPAREN
+LPAREN
+UPPER "HTable"
+IDENT "name"
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "tables"
+IDENT "arrays"
+INDENT
+PIPE
+IDENT "has"
+IDENT "name"
+IDENT "arrays"
+EQUAL
+UPPER "Some"
+LPAREN
+IDENT "tableAndArray"
+IDENT "name"
+RPAREN
+NEWLINE
+PIPE
+IDENT "has"
+IDENT "name"
+IDENT "tables"
+EQUAL
+UPPER "Some"
+LPAREN
+IDENT "tableTwice"
+IDENT "name"
+LPAREN
+IDENT "enclosingArray"
+IDENT "name"
+IDENT "arrays"
+RPAREN
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "repeatedTable"
+IDENT "rest"
+LPAREN
+IDENT "set"
+IDENT "name"
+LPAREN
+RPAREN
+IDENT "tables"
+RPAREN
+IDENT "arrays"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "repeatedTable"
+LPAREN
+LPAREN
+UPPER "HArrayTable"
+IDENT "name"
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "tables"
+IDENT "arrays"
+INDENT
+PIPE
+IDENT "has"
+IDENT "name"
+IDENT "tables"
+EQUAL
+UPPER "Some"
+LPAREN
+IDENT "tableAndArray"
+IDENT "name"
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "repeatedTable"
+IDENT "rest"
+IDENT "tables"
+LPAREN
+IDENT "set"
+IDENT "name"
+LPAREN
+RPAREN
+IDENT "arrays"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "enclosingArray"
+COLON
+UPPER "String"
+ARROW
+UPPER "Map"
+UPPER "String"
+UPPER "Unit"
+ARROW
+UPPER "Option"
+UPPER "String"
+NEWLINE
+IDENT "enclosingArray"
+IDENT "name"
+IDENT "arrays"
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "split"
+STRING "."
+IDENT "name"
+RPAREN
+STRING ""
+INDENT
+WHERE
+INDENT
+IDENT "go"
+LBRACKET
+RBRACKET
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "go"
+LBRACKET
+UNDERSCORE
+RBRACKET
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "go"
+LPAREN
+IDENT "segment"
+CONS
+IDENT "rest"
+RPAREN
+IDENT "before"
+EQUAL
+INDENT
+LET
+IDENT "here"
+EQUAL
+IDENT "qualifyKey"
+IDENT "before"
+IDENT "segment"
+NEWLINE
+IF
+IDENT "has"
+IDENT "here"
+IDENT "arrays"
+THEN
+UPPER "Some"
+IDENT "here"
+ELSE
+IDENT "go"
+IDENT "rest"
+IDENT "here"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "keyTwice"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "keyTwice"
+IDENT "key"
+EQUAL
+INDENT
+INTERP_OPEN "key '"
+IDENT "key"
+INTERP_END "' is defined twice; a TOML document defines a key once"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "tableTwice"
+COLON
+UPPER "String"
+ARROW
+UPPER "Option"
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "tableTwice"
+IDENT "name"
+UPPER "None"
+EQUAL
+INDENT
+INTERP_OPEN "table '"
+IDENT "name"
+INTERP_MID "' is opened twice (`["
+IDENT "name"
+INTERP_MID "]`); a TOML document opens a table once, and an array of tables is written `[["
+IDENT "name"
+INTERP_END "]]`"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "tableTwice"
+IDENT "name"
+LPAREN
+UPPER "Some"
+IDENT "array"
+RPAREN
+EQUAL
+INDENT
+INTERP_OPEN "table '"
+IDENT "name"
+INTERP_MID "' is opened twice (`["
+IDENT "name"
+INTERP_MID "]`); a table inside an element of `[["
+IDENT "array"
+INTERP_END "]]` is not read, so give each element its keys directly"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "tableAndArray"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "tableAndArray"
+IDENT "name"
+EQUAL
+INDENT
+INTERP_OPEN "'"
+IDENT "name"
+INTERP_MID "' is opened both as a table (`["
+IDENT "name"
+INTERP_MID "]`) and as an array of tables (`[["
+IDENT "name"
+INTERP_END "]]`); a TOML document uses one form for a name"
+NEWLINE
+DEDENT
+NEWLINE
 EXPORT
 NEWLINE
 IDENT "parse"
@@ -3520,8 +3947,74 @@ NEWLINE
 IDENT "parse"
 IDENT "s"
 EQUAL
-IDENT "map"
+DO
+INDENT
+LPAREN
+IDENT "headers"
+COMMA
+IDENT "entries"
+RPAREN
+LARROW
+IDENT "parseLinesAcc"
+LPAREN
+IDENT "lines"
+IDENT "s"
+RPAREN
+STRING ""
+LBRACKET
+RBRACKET
+LBRACKET
+RBRACKET
+LBRACKET
+RBRACKET
+NEWLINE
+MATCH
+IDENT "repeatReason"
+IDENT "headers"
+IDENT "entries"
+INDENT
+UPPER "Some"
+IDENT "why"
+FAT_ARROW
+UPPER "Err"
+IDENT "why"
+NEWLINE
+UPPER "None"
+FAT_ARROW
+UPPER "Ok"
+LPAREN
 UPPER "Toml"
+IDENT "entries"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "parseKeepingRepeats"
+COLON
+UPPER "String"
+ARROW
+UPPER "Result"
+UPPER "String"
+UPPER "Toml"
+NEWLINE
+IDENT "parseKeepingRepeats"
+IDENT "s"
+EQUAL
+INDENT
+IDENT "map"
+LPAREN
+IDENT "read"
+FAT_ARROW
+UPPER "Toml"
+LPAREN
+IDENT "snd"
+IDENT "read"
+RPAREN
+RPAREN
 LPAREN
 IDENT "parseLinesAcc"
 LPAREN
@@ -3533,7 +4026,11 @@ LBRACKET
 RBRACKET
 LBRACKET
 RBRACKET
+LBRACKET
+RBRACKET
 RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 IDENT "lookupKvs"
 COLON

@@ -21,7 +21,10 @@
    and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`.
    `getString`, `getInt`, `getBool` and `getArray` look a value up by that
    qualified key; `tableCount` and
-   `tableEntry` work with array-of-table entries. There is no writer. -}
+   `tableEntry` work with array-of-table entries. There is no writer.
+
+   A key defined twice in one table, and a `[table]` opened twice, are errors,
+   as TOML has it. `parseKeepingRepeats` reads such a document. -}
 
 -- This module is the general TOML reader: it knows nothing about
 -- `medaka.toml`'s schema.  The `[package]`/`[workspace]` accessors live in
@@ -29,10 +32,10 @@
 
 import array.{sliceClamped}
 import list.{reverse}
-import map.{Map(..), get, insertWith}
+import map.{Map(..), get, has, insertWith, set}
 import string.{
-  lines, toInt, startsWith, endsWith, take, drop, indexOf, contains, trimAscii,
-  fromDigit, toDigit, padLeft, isAlphaNumAscii
+  lines, split, toInt, startsWith, endsWith, take, drop, indexOf, contains,
+  trimAscii, fromDigit, toDigit, padLeft, isAlphaNumAscii
 }
 import core.{Display}
 
@@ -610,30 +613,98 @@ bumpCount name ((k, c) :: rest)
   | k == name = (k, c + 1) :: rest
   | otherwise = (k, c) :: bumpCount name rest
 
+-- The headers a document opens and the keys it defines, each in the order
+-- written.
 parseLinesAcc : List String ->
   String ->
   List (String, Int) ->
+  List Header ->
   List (String, TomlValue) ->
-  Result String (List (String, TomlValue))
-parseLinesAcc [] _ _ acc = Ok (reverse acc)
-parseLinesAcc (l :: ls) section counts acc =
+  Result String (List Header, List (String, TomlValue))
+parseLinesAcc [] _ _ headers acc = Ok (reverse headers, reverse acc)
+parseLinesAcc (l :: ls) section counts headers acc =
   let trimmed = trimAscii (stripComment l)
   if trimmed == "" then
-    parseLinesAcc ls section counts acc
+    parseLinesAcc ls section counts headers acc
   else match parseHeader trimmed
     Some (Err e) => Err e
-    Some (Ok (HTable hdr)) => parseLinesAcc ls hdr counts acc
+    Some (Ok (HTable hdr)) =>
+      parseLinesAcc ls hdr counts (HTable hdr :: headers) acc
     Some (Ok (HArrayTable hdr)) =>
       let idx = seenCount hdr counts
       parseLinesAcc
         ls
         (stringConcat [hdr, ".", intToString idx])
         (bumpCount hdr counts)
+        (HArrayTable hdr :: headers)
         acc
     None => match parseKv trimmed
       Err e => Err e
       Ok (k, v) =>
-        parseLinesAcc ls section counts ((qualifyKey section k, v) :: acc)
+        parseLinesAcc
+          ls
+          section
+          counts
+          headers
+          ((qualifyKey section k, v) :: acc)
+
+-- Why a document defines a name twice, or None when it defines none twice: a
+-- `[table]` opened twice, a name opened both as a `[table]` and as an
+-- `[[array of tables]]`, or a key written twice in one table.
+repeatReason : List Header -> List (String, TomlValue) -> Option String
+repeatReason headers entries = match repeatedTable headers Tip Tip
+  Some why => Some why
+  None => map keyTwice (firstRepeat (map fst entries) Tip)
+
+firstRepeat : List String -> Map String Unit -> Option String
+firstRepeat [] _ = None
+firstRepeat (name :: rest) seen
+  | has name seen = Some name
+  | otherwise = firstRepeat rest (set name () seen)
+
+-- `tables` and `arrays` hold the names opened so far with `[…]` and with
+-- `[[…]]`.  The top-level table (`[ ]`) is no name, so opening it again
+-- defines nothing twice; a key repeated under it is a repeated key.
+repeatedTable : List Header ->
+  Map String Unit ->
+  Map String Unit ->
+  Option String
+repeatedTable [] _ _ = None
+repeatedTable ((HTable "") :: rest) tables arrays =
+  repeatedTable rest tables arrays
+repeatedTable ((HTable name) :: rest) tables arrays
+  | has name arrays = Some (tableAndArray name)
+  | has name tables = Some (tableTwice name (enclosingArray name arrays))
+  | otherwise = repeatedTable rest (set name () tables) arrays
+repeatedTable ((HArrayTable name) :: rest) tables arrays
+  | has name tables = Some (tableAndArray name)
+  | otherwise = repeatedTable rest tables (set name () arrays)
+
+-- The array of tables whose element the table `name` would sit in: the
+-- shortest run of its leading segments that `[[…]]` opens.  A segment holds no
+-- `.`, so the name splits back into its segments.
+enclosingArray : String -> Map String Unit -> Option String
+enclosingArray name arrays = go (split "." name) ""
+  where
+    go [] _ = None
+    go [_] _ = None
+    go (segment :: rest) before =
+      let here = qualifyKey before segment
+      if has here arrays then Some here else go rest here
+
+keyTwice : String -> String
+keyTwice key =
+  "key '\{key}' is defined twice; a TOML document defines a key once"
+
+tableTwice : String -> Option String -> String
+tableTwice name None =
+  "table '\{name}' is opened twice (`[\{name}]`); a TOML document opens a table once, and an array of tables is written `[[\{name}]]`"
+tableTwice name (Some array) =
+  "table '\{name}' is opened twice (`[\{name}]`); a table inside an element of `[[\{array}]]` is not read, so give each element its keys directly"
+
+tableAndArray : String -> String
+tableAndArray name =
+  "'\{name}' is opened both as a table (`[\{name}]`) and as an array of tables (`[[\{name}]]`); a TOML document uses one form for a name"
 
 -- # Parsing
 
@@ -641,15 +712,34 @@ parseLinesAcc (l :: ls) section counts acc =
    the first line that could not be read.
 
    Keys are qualified by their section. Comments and blank lines are
-   ignored.
+   ignored. A key defined twice in one table is an error, and so is a
+   `[table]` opened twice.
 
    > parse "[package]\nname = \"hello\"\nversion = \"0.1.0\""
    Ok (Toml [("package.name", TString "hello"), ("package.version", TString "0.1.0")])
    > parse "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
-   Ok (Toml [("gate.0.name", TString "a"), ("gate.1.name", TString "b")]) -}
+   Ok (Toml [("gate.0.name", TString "a"), ("gate.1.name", TString "b")])
+   > parse "port = 80\nport = 8080"
+   Err "key 'port' is defined twice; a TOML document defines a key once" -}
 export
 parse : String -> Result String Toml
-parse s = map Toml (parseLinesAcc (lines s) "" [] [])
+parse s = do
+  (headers, entries) <- parseLinesAcc (lines s) "" [] [] []
+  match repeatReason headers entries
+    Some why => Err why
+    None => Ok (Toml entries)
+
+{- | What `parse` reads, without its refusal of a name defined twice: the
+   document keeps every key in the order written, a repeated one included,
+   and a lookup (`getString` and the others) answers with the first. For a
+   reader that reports a repeat in its own words.
+
+   > parseKeepingRepeats "port = 80\nport = 8080"
+   Ok (Toml [("port", TInt 80), ("port", TInt 8080)]) -}
+export
+parseKeepingRepeats : String -> Result String Toml
+parseKeepingRepeats s =
+  map (read => Toml (snd read)) (parseLinesAcc (lines s) "" [] [] [])
 
 -- > parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
 -- Ok (Toml [("workspace.members", TArray ["pkg-a", "pkg-b"])])

@@ -26,7 +26,7 @@
 -- the label's declared domain is known: an array is one set on a Set domain
 -- and one entry per element on any other.
 
-import toml.{Toml(..), TomlValue(..), parse}
+import toml.{Toml(..), TomlValue(..), parseKeepingRepeats}
 import string.{split}
 import list.{nub}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
@@ -54,7 +54,7 @@ public export data RunPolicy = RunPolicy {
 -- The policy the text of [file] states, or why it states none.
 export
 readPolicy : String -> String -> Result String RunPolicy
-readPolicy file text = match parse text
+readPolicy file text = match parseKeepingRepeats text
   Err reason => Err "\{file}: \{reason}"
   Ok (Toml rows) => match grantsOf rows
     Err reason => Err "\{file}: \{reason}"

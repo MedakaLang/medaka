@@ -17,10 +17,10 @@
 
    The ruling that put it here is "manifest-schema accessors do not live in a
    general TOML module", so this file stays correct whichever general module
-   supplies `Toml` and `parse` — `stdlib/toml.mdk` today, parsec if #2240
+   supplies `Toml` and its reading — `stdlib/toml.mdk` today, parsec if #2240
    retires it. -}
 
-import toml.{Toml(..), TomlValue(..), parse}
+import toml.{Toml(..), TomlValue(..), parseKeepingRepeats}
 import list as L
 import string.{
   startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
@@ -115,9 +115,12 @@ data Reading =
 
 -- `toml` exports the reading of a whole document only, and its grammar is
 -- line-local: each line is read on its own, in its section.  So a line's
--- reading is that of the document holding the line alone.
+-- reading is that of the document holding the line alone.  The reading is
+-- `parseKeepingRepeats`, which is `toml.parse` without its refusal of a name
+-- defined twice: `headerReading` writes a header twice to tell its kind, and a
+-- key a manifest repeats is reported by the module that reads its section.
 lineReading : String -> Reading
-lineReading l = match parse l
+lineReading l = match parseKeepingRepeats l
   Err why => Refused why
   Ok (Toml [(k, v)]) => Key k v
   Ok _ => headerReading l
@@ -144,7 +147,7 @@ headerReading l =
 
 -- The first key of the document [text], qualified, or `None` when it has none.
 probedKey : String -> Option String
-probedKey text = match parse text
+probedKey text = match parseKeepingRepeats text
   Ok (Toml ((k, _) :: _)) => Some k
   _ => None
 
@@ -373,7 +376,7 @@ keyValueLine key value = "\{keyText key} = \{display (TString value)}"
 -- [key] as a line writes it: bare when `toml.parse` reads the bare text as the
 -- key itself, a basic string otherwise.
 keyText : String -> String
-keyText key = match parse "\{key} = \"\""
+keyText key = match parseKeepingRepeats "\{key} = \"\""
   Ok (Toml [(k, TString "")]) if k == key => key
   _ => display (TString key)
 
