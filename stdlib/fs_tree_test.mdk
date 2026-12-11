@@ -11,7 +11,14 @@ import fs.{
 import path.{basename, joinPath}
 import string.{startsWith}
 import test.{
-  expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue, fail
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectNotEqual,
+  expectTrue,
+  fail,
+  pass,
 }
 import test_process.{withScratchDir}
 
@@ -77,13 +84,19 @@ test "walkFilesLenient of a root it cannot read gives no files and one message" 
     match writeFile plain "x"
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
-        expectEqual
-          ([], ["ENOENT: \{missing}: No such file or directory"])
-          (walkFilesLenient missing),
-        expectEqual
-          ([], ["ENOTDIR: \{plain}: Not a directory"])
-          (walkFilesLenient plain),
+        oneMessage "ENOENT: \{missing}: " (walkFilesLenient missing),
+        oneMessage "ENOTDIR: \{plain}: " (walkFilesLenient plain),
       ])
+
+-- No file and one message that opens with `opening`. The text after the code
+-- and the path is the host's own, so it is not compared.
+oneMessage : String -> (List String, List String) -> Expectation
+oneMessage opening ([], [message]) =
+  if startsWith opening message then
+    pass
+  else
+    fail "the message \{debug message} does not open with \{debug opening}"
+oneMessage _ other = fail "expected no file and one message, got \{debug other}"
 
 test "walkFilesLenient of an empty directory finds nothing" =
   withScratchDir (dir => expectEqual ([], []) (walkFilesLenient dir))

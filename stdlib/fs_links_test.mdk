@@ -9,7 +9,8 @@ import fs.{
   isDir, mkdirAll, removeTree, walkFiles, walkFilesLenient, withTempDir
 }
 import path.{joinPath}
-import test.{expectAll, expectEqual, expectFalse, fail, pass}
+import string.{startsWith}
+import test.{expectAll, expectEqual, expectFalse, expectTrue, fail, pass}
 import test_process.{makeSymlink, withScratchDir}
 
 -- `a.txt` and `nested/b.txt`, and links:
@@ -28,17 +29,20 @@ buildLinkTree root = do
 test "walkFilesLenient lists a link to a file, reports a dangling link and does not enter a link to a directory" = withScratchDir
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
-    Ok _ =>
-      expectEqual
-        (
-          [
-            joinPath dir "a.txt",
-            joinPath dir "nested/b.txt",
-            joinPath dir "tofile",
-          ],
-          ["ENOENT: \{joinPath dir "dangling"}: No such file or directory"],
-        )
-        (walkFilesLenient dir))
+    Ok _ => match walkFilesLenient dir
+      (files, [message]) => expectAll
+        [
+          expectEqual
+            [
+              joinPath dir "a.txt",
+              joinPath dir "nested/b.txt",
+              joinPath dir "tofile",
+            ]
+            files,
+          -- The text after the code and the path is the host's own.
+          expectTrue (startsWith "ENOENT: \{joinPath dir "dangling"}: " message),
+        ]
+      other => fail "expected one message, got \{debug other}")
 
 test "walkFiles gives up on the tree that walkFilesLenient walks" = withScratchDir
   (dir => match buildLinkTree dir
