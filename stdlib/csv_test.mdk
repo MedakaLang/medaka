@@ -2,6 +2,7 @@
 -- round trip between them.
 
 import csv.{parse, parseWith, render, renderWith}
+import list.{last}
 import math.{floorMod}
 import string.{concat, repeat, take}
 import test.{
@@ -171,3 +172,252 @@ prefixOk k = match parse (take k mixed)
 
 test "every prefix of a 200-character mixed input reads or is unterminated" =
   expectEach (map (k => ("prefix \{k}", prefixOk k)) [0..=200])
+
+-- # Line endings in detail
+
+test "a CR that ends the input ends the row" = expectEach [
+  ("last field", expectEqual (Ok [["a", "b"]]) (parse "a,b\r")),
+  ("single field", expectEqual (Ok [["a"]]) (parse "a\r")),
+  ("after a row", expectEqual (Ok [["a"], ["b"]]) (parse "a\nb\r")),
+  ("after a delimiter", expectEqual (Ok [["a", ""]]) (parse "a,\r")),
+  ("after a quoted field", expectEqual (Ok [["a"]]) (parse "\"a\"\r")),
+  (
+    "after text joined to a quoted field",
+    expectEqual (Ok [["ab"]]) (parse "\"a\"b\r"),
+  ),
+]
+
+test "a line that is only a CR is the empty row" = expectEach [
+  ("alone", expectEqual (Ok [[]]) (parse "\r")),
+  ("before LF", expectEqual (Ok [[]]) (parse "\r\n")),
+  ("between rows", expectEqual (Ok [["a"], [], ["b"]]) (parse "a\r\n\r\nb")),
+  ("first", expectEqual (Ok [[], ["a"]]) (parse "\r\na\n")),
+  ("last", expectEqual (Ok [["a"], []]) (parse "a\n\r")),
+]
+
+test "only the last CR of a line is a line ending" = expectEach [
+  ("two before LF", expectEqual (Ok [["\r"]]) (parse "\r\r\n")),
+  ("two at the end", expectEqual (Ok [["a\r"]]) (parse "a\r\r")),
+  ("CR then field", expectEqual (Ok [["\rx"]]) (parse "\rx\n")),
+  ("before a delimiter", expectEqual (Ok [["a\r", "b"]]) (parse "a\r,b\n")),
+  (
+    "mid-field before LF in a quote",
+    expectEqual (Ok [["a\r\nb"]]) (parse "\"a\r\nb\""),
+  ),
+]
+
+test "a quoted field followed by a line break" = expectEach [
+  ("LF", expectEqual (Ok [["a"], ["b"]]) (parse "\"a\"\n\"b\"\n")),
+  ("CRLF", expectEqual (Ok [["a"], ["b"]]) (parse "\"a\"\r\n\"b\"\r\n")),
+  (
+    "CRLF after delimiter inside",
+    expectEqual (Ok [["a,b"], ["c"]]) (parse "\"a,b\"\r\nc"),
+  ),
+  ("empty quoted field", expectEqual (Ok [["", ""]]) (parse "\"\",\"\"\r\n")),
+  ("CR kept inside the quotes", expectEqual (Ok [["a\r"]]) (parse "\"a\r\"\n")),
+]
+
+test "leading and trailing line breaks" = expectEach [
+  ("only LF", expectEqual (Ok [[]]) (parse "\n")),
+  ("two LF", expectEqual (Ok [[], []]) (parse "\n\n")),
+  ("empty rows first", expectEqual (Ok [[], [], ["a"]]) (parse "\n\na")),
+  ("blank line before the end", expectEqual (Ok [["a"], []]) (parse "a\n\n")),
+  ("only a delimiter, no break", expectEqual (Ok [["", ""]]) (parse ",")),
+  ("two delimiters", expectEqual (Ok [["", "", ""]]) (parse ",,")),
+]
+
+-- # Quotes in detail
+
+test "doubled quotes and what follows the closing quote" = expectEach [
+  ("empty field", expectEqual (Ok [[""]]) (parse "\"\"")),
+  ("only a doubled quote", expectEqual (Ok [["\""]]) (parse "\"\"\"\"")),
+  ("doubled quote inside", expectEqual (Ok [["a\"b"]]) (parse "\"a\"\"b\"")),
+  ("doubled quote last", expectEqual (Ok [["a\""]]) (parse "\"a\"\"\"")),
+  ("doubled quote first", expectEqual (Ok [["\"a"]]) (parse "\"\"\"a\"")),
+  (
+    "doubled then joined text",
+    expectEqual (Ok [["a\"bc"]]) (parse "\"a\"\"b\"c"),
+  ),
+  (
+    "several doubled quotes",
+    expectEqual (Ok [["\"\"\""]]) (parse "\"\"\"\"\"\"\"\""),
+  ),
+  (
+    "quote then more quotes after close",
+    expectEqual (Ok [["ab\"c", "d"]]) (parse "\"a\"b\"c,d"),
+  ),
+  (
+    "delimiter ends the joined text",
+    expectEqual (Ok [["ab", "c\""]]) (parse "\"a\"b,c\""),
+  ),
+  (
+    "joined text before CRLF",
+    expectEqual (Ok [["ab"], ["c"]]) (parse "\"a\"b\r\nc"),
+  ),
+  (
+    "doubled quote across a delimiter",
+    expectEqual (Ok [["a\",b"]]) (parse "\"a\"\",b\""),
+  ),
+  (
+    "quoted field across lines then more fields",
+    expectEqual (Ok [["a\nb", "c"], ["d"]]) (parse "\"a\nb\",c\nd"),
+  ),
+]
+
+test "an unterminated quote names the line it opened on, in detail" = expectEach
+  [
+    (
+      "after a quoted field with line breaks",
+      expectEqual
+        (Err "line 3: unterminated quoted field")
+        (parse "\"a\nb\"\n\"c"),
+    ),
+    (
+      "after CRLF rows",
+      expectEqual
+        (Err "line 3: unterminated quoted field")
+        (parse "a\r\nb\r\nc,\"d\r\n"),
+    ),
+    (
+      "second field of the row",
+      expectEqual
+        (Err "line 2: unterminated quoted field")
+        (parse "x\n\"a\",\"b\nc"),
+    ),
+    (
+      "after multi-byte text",
+      expectEqual (Err "line 2: unterminated quoted field") (parse "é\n\"ü"),
+    ),
+    (
+      "a CR ends the unterminated text",
+      expectEqual (Err "line 1: unterminated quoted field") (parse "\"a\r"),
+    ),
+    (
+      "doubled quotes only",
+      expectEqual (Err "line 1: unterminated quoted field") (parse "\"\"\""),
+    ),
+    (
+      "closed fields before it",
+      expectEqual
+        (Err "line 1: unterminated quoted field")
+        (parse "\"a\",\"b\"\"c"),
+    ),
+  ]
+
+-- # Multi-byte text
+
+test "multi-byte text in unquoted and quoted fields" = expectEach [
+  ("unquoted", expectEqual (Ok [["é", "日本"], ["ü"]]) (parse "é,日本\nü\n")),
+  (
+    "quoted with the delimiter",
+    expectEqual (Ok [["ü,ö", "x"]]) (parse "\"ü,ö\",x\n"),
+  ),
+  ("quoted with a line break", expectEqual (Ok [["é\nè"]]) (parse "\"é\nè\"")),
+  ("doubled quote between", expectEqual (Ok [["é\"è"]]) (parse "\"é\"\"è\"")),
+  (
+    "joined after the closing quote",
+    expectEqual (Ok [["éü", "x"]]) (parse "\"é\"ü,x"),
+  ),
+  (
+    "CR after a multi-byte end",
+    expectEqual (Ok [["é"], ["ü"]]) (parse "é\r\nü\r"),
+  ),
+  (
+    "CR after a multi-byte quoted end",
+    expectEqual (Ok [["é"]]) (parse "\"é\"\r\n"),
+  ),
+  ("four-byte characters", expectEqual (Ok [["😀", "a😀b"]]) (parse "😀,a😀b\n")),
+]
+
+test "a multi-byte delimiter" = expectEach [
+  (
+    "two bytes",
+    expectEqual
+      (Ok [["a", "b", "c"], ["1", "2", "3"]])
+      (parseWith 'é' "aébéc\n1é2é3\n"),
+  ),
+  (
+    "three bytes",
+    expectEqual (Ok [["a", "b"], ["c"]]) (parseWith '§' "a§b\nc\n"),
+  ),
+  ("four bytes", expectEqual (Ok [["a", "", "b"]]) (parseWith '😀' "a😀😀b")),
+  (
+    "quoted holds it",
+    expectEqual (Ok [["x§y", "z"]]) (parseWith '§' "\"x§y\"§z\n"),
+  ),
+  ("comma is data", expectEqual (Ok [["a,b", "c"]]) (parseWith '§' "a,b§c")),
+  ("trailing delimiter", expectEqual (Ok [["a", ""]]) (parseWith '§' "a§")),
+  (
+    "joined text ends at it",
+    expectEqual (Ok [["ab", "c"]]) (parseWith '§' "\"a\"b§c"),
+  ),
+  ("CRLF after it", expectEqual (Ok [["a", "b"]]) (parseWith '§' "a§b\r\n")),
+  (
+    "unterminated",
+    expectEqual
+      (Err "line 2: unterminated quoted field")
+      (parseWith '§' "a§b\n\"c§d"),
+  ),
+  (
+    "round trip",
+    expectEqual
+      (Ok [["a§b", "c\"d"], []])
+      (parseWith '§' (renderWith '§' [["a§b", "c\"d"], []])),
+  ),
+]
+
+fragmentWide : Int -> String
+fragmentWide i = match floorMod i 10
+  0 => "a"
+  1 => "§"
+  2 => "\""
+  3 => "\r"
+  4 => "\n"
+  5 => "é"
+  6 => ","
+  7 => ""
+  8 => "日"
+  _ => "\"\""
+
+tableWide : List (List (List Int)) -> List (List String)
+tableWide rows = map (row => map (f => concat (map fragmentWide f)) row) rows
+
+prop "parseWith undoes renderWith for a multi-byte delimiter and multi-byte text" (rows : List (List (List Int))) =
+  parseWith '§' (renderWith '§' (tableWide rows)) == Ok (tableWide rows)
+
+-- # Large inputs
+
+-- Built from repeated chunks so that no list here is longer than 1,000. The
+-- sizes stay under the tree-walking evaluator's call-depth limit, which the
+-- row loop meets once per row.
+oneColumn : String
+oneColumn = repeat 20 (concat (map (i => "v\{i}\n") [1..=1000]))
+
+eightColumns : String
+eightColumns =
+  repeat 100 (concat (map (i => "a\{i},b,c,d,e,f,g,\"h\{i}\"\r\n") [1..=200]))
+
+shape : Result String (List (List String)) -> Result String (Int, Int)
+shape (Ok rows) = Ok (length rows, fold (n row => n + length row) 0 rows)
+shape (Err e) = Err e
+
+test "a one-column file of 20,000 lines reads to that many rows" = expectEach [
+  ("shape", expectEqual (Ok (20000, 20000)) (shape (parse oneColumn))),
+  (
+    "last row",
+    expectEqual
+      (Ok (Some ["v1000"]))
+      (map (rows => last rows) (parse oneColumn)),
+  ),
+]
+
+test "an eight-column file of 20,000 lines reads to that many rows" = expectEach
+  [
+    ("shape", expectEqual (Ok (20000, 160000)) (shape (parse eightColumns))),
+    (
+      "last row",
+      expectEqual
+        (Ok (Some ["a200", "b", "c", "d", "e", "f", "g", "h200"]))
+        (map (rows => last rows) (parse eightColumns)),
+    ),
+  ]
