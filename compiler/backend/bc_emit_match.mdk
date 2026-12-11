@@ -2,7 +2,7 @@ import backend.bc_emit_state.{
   EmitState, FunctionEmit, EmitFault, failure, instruction, write, freshSlot,
   freshLabel, literal, sourceSite
 }
-import backend.bc_emit_pattern.{emitPattern}
+import backend.bc_emit_pattern.{emitParameter, emitPattern, emitProven}
 import backend.bc_emit_data.{constructorInfo}
 import backend.bc_frames.{
   FramedNode, SlotBinding, ChildRole(..), BindingSite(..)
@@ -82,6 +82,18 @@ bindPattern env arm guard pattern failed = match M.get (arm, guard) env.bindings
   None => failure env.output "missing match binder frame"
   Some bindings => emitPattern env.state env.output pattern bindings failed
 
+-- An arm's own pattern reads the saved subject in place.  The arm of a
+-- `CTLeaf` is one the tree has proven (`leafOrGuard` in `ir/core_ir_lower.mdk`
+-- makes every arm that can still miss a `CTGuard`), so it binds and tests nothing.
+armPattern : MatchEmit -> Int -> Pat -> Int -> Bool -> Result EmitFault Unit
+armPattern env arm pattern failed proven = match M.get (arm, -1) env.bindings
+  None => failure env.output "missing match binder frame"
+  Some bindings =>
+    if proven then
+      emitProven env.state env.output env.subject pattern bindings failed
+    else
+      emitParameter env.state env.output env.subject pattern bindings failed
+
 emitGuards : (FramedNode -> Result EmitFault Unit) ->
   MatchEmit ->
   Int ->
@@ -117,8 +129,7 @@ emitArm emitValue env index failed guarded = match M.get index env.arms
     else match M.get owner env.bodies
       None => failure env.output "decision arm has no body owner"
       Some (target, _) => do
-        let _ = instruction env.output 1 [env.subject]
-        bindPattern env index (-1) pattern failed
+        armPattern env index pattern failed (not guarded)
         emitGuards emitValue env index failed guards
         Ok (jump env target)
 
