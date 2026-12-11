@@ -24,7 +24,11 @@
    `tableEntry` work with array-of-table entries. There is no writer.
 
    A key defined twice in one table, and a `[table]` opened twice, are errors,
-   as TOML has it. `parseKeepingRepeats` reads such a document. -}
+   as TOML has it. `parseKeepingRepeats` reads such a document.
+
+   Every error of `parse` starts with `line N: `, N counted from 1, the line
+   the error is about. A name defined twice is reported at its second
+   definition and says on which line the first was. -}
 
 -- This module is the general TOML reader: it knows nothing about
 -- `medaka.toml`'s schema.  The `[package]`/`[workspace]` accessors live in
@@ -527,9 +531,13 @@ parseKvScalar tok key
 -- ── Document parser ──────────────────────────────────────────────────────────
 
 -- A header line: `[name]` opens a plain table, `[[name]]` opens the next
--- element of an array of tables.
+-- element of an array of tables.  Each carries the line it was written on.
 -- lint-disable-next-line rule-clone-type
-data Header = HTable String | HArrayTable String
+data Header = HTable Int String | HArrayTable Int String
+
+-- One key a document defines: the line it is written on, its qualified name and
+-- its value.
+type Entry = (Int, String, TomlValue)
 
 -- The text between the `open` and `close` brackets that wrap `s`, trimmed.
 -- None unless `s` starts with `open` and ends with `close`.
@@ -546,13 +554,13 @@ bracketed open close s
         |> trimAscii)
   | otherwise = None
 
--- Detect a section header and classify it, or return None.  `Some (Err _)` is
--- a header whose name is no TOML table name.
+-- Detect a section header written on line `ln` and classify it, or return
+-- None.  `Some (Err _)` is a header whose name is no TOML table name.
 -- `[[t]]` is checked first: it also satisfies the `[t]` shape.
-parseHeader : String -> Option (Result String Header)
-parseHeader s = match bracketed "[[" "]]" s
-  Some name => Some (map HArrayTable (tableName name))
-  None => map (name => map HTable (tableName name)) (bracketed "[" "]" s)
+parseHeader : Int -> String -> Option (Result String Header)
+parseHeader ln s = match bracketed "[[" "]]" s
+  Some name => Some (map (HArrayTable ln) (tableName name))
+  None => map (name => map (HTable ln) (tableName name)) (bracketed "[" "]" s)
 
 -- The name a header's text spells, its segments joined by `.`: each segment
 -- is a bare or quoted key, spaces may surround a `.`, and a segment may be
@@ -613,77 +621,90 @@ bumpCount name ((k, c) :: rest)
   | k == name = (k, c + 1) :: rest
   | otherwise = (k, c) :: bumpCount name rest
 
+-- A message about the line `n` of the document, counted from 1.
+atLine : Int -> String -> String
+atLine n msg = "line \{n}: \{msg}"
+
 -- The headers a document opens and the keys it defines, each in the order
--- written.
-parseLinesAcc : List String ->
+-- written.  `ln` is the number of the line `l`, and a line whose reading fails
+-- ends the loop with its message prefixed by that number.
+parseLinesAcc : Int ->
+  List String ->
   String ->
   List (String, Int) ->
   List Header ->
-  List (String, TomlValue) ->
-  Result String (List Header, List (String, TomlValue))
-parseLinesAcc [] _ _ headers acc = Ok (reverse headers, reverse acc)
-parseLinesAcc (l :: ls) section counts headers acc =
+  List Entry ->
+  Result String (List Header, List Entry)
+parseLinesAcc _ [] _ _ headers acc = Ok (reverse headers, reverse acc)
+parseLinesAcc ln (l :: ls) section counts headers acc =
   let trimmed = trimAscii (stripComment l)
   if trimmed == "" then
-    parseLinesAcc ls section counts headers acc
-  else match parseHeader trimmed
-    Some (Err e) => Err e
-    Some (Ok (HTable hdr)) =>
-      parseLinesAcc ls hdr counts (HTable hdr :: headers) acc
-    Some (Ok (HArrayTable hdr)) =>
+    parseLinesAcc (ln + 1) ls section counts headers acc
+  else match parseHeader ln trimmed
+    Some (Err e) => Err (atLine ln e)
+    Some (Ok (HTable _ hdr)) =>
+      parseLinesAcc (ln + 1) ls hdr counts (HTable ln hdr :: headers) acc
+    Some (Ok (HArrayTable _ hdr)) =>
       let idx = seenCount hdr counts
       parseLinesAcc
+        (ln + 1)
         ls
         (stringConcat [hdr, ".", intToString idx])
         (bumpCount hdr counts)
-        (HArrayTable hdr :: headers)
+        (HArrayTable ln hdr :: headers)
         acc
     None => match parseKv trimmed
-      Err e => Err e
+      Err e => Err (atLine ln e)
       Ok (k, v) =>
         parseLinesAcc
+          (ln + 1)
           ls
           section
           counts
           headers
-          ((qualifyKey section k, v) :: acc)
+          ((ln, qualifyKey section k, v) :: acc)
 
 -- Why a document defines a name twice, or None when it defines none twice: a
 -- `[table]` opened twice, a name opened both as a `[table]` and as an
--- `[[array of tables]]`, or a key written twice in one table.
-repeatReason : List Header -> List (String, TomlValue) -> Option String
+-- `[[array of tables]]`, or a key written twice in one table.  The reason is
+-- about the line of the second definition and names the line of the first.
+repeatReason : List Header -> List Entry -> Option String
 repeatReason headers entries = match repeatedTable headers Tip Tip
   Some why => Some why
-  None => map keyTwice (firstRepeat (map fst entries) Tip)
+  None => firstRepeat entries Tip
 
-firstRepeat : List String -> Map String Unit -> Option String
+-- `seen` maps each key met so far to the line that defined it.
+firstRepeat : List Entry -> Map String Int -> Option String
 firstRepeat [] _ = None
-firstRepeat (name :: rest) seen
-  | has name seen = Some name
-  | otherwise = firstRepeat rest (set name () seen)
+firstRepeat ((ln, name, _) :: rest) seen = match get name seen
+  Some first => Some (keyTwice name ln first)
+  None => firstRepeat rest (set name ln seen)
 
--- `tables` and `arrays` hold the names opened so far with `[…]` and with
--- `[[…]]`.  The top-level table (`[ ]`) is no name, so opening it again
--- defines nothing twice; a key repeated under it is a repeated key.
-repeatedTable : List Header ->
-  Map String Unit ->
-  Map String Unit ->
-  Option String
+-- `tables` and `arrays` map the names opened so far with `[…]` and with
+-- `[[…]]` to the line of their first opening.  The top-level table (`[ ]`) is
+-- no name, so opening it again defines nothing twice; a key repeated under it
+-- is a repeated key.
+repeatedTable : List Header -> Map String Int -> Map String Int -> Option String
 repeatedTable [] _ _ = None
-repeatedTable ((HTable "") :: rest) tables arrays =
+repeatedTable ((HTable _ "") :: rest) tables arrays =
   repeatedTable rest tables arrays
-repeatedTable ((HTable name) :: rest) tables arrays
-  | has name arrays = Some (tableAndArray name)
-  | has name tables = Some (tableTwice name (enclosingArray name arrays))
-  | otherwise = repeatedTable rest (set name () tables) arrays
-repeatedTable ((HArrayTable name) :: rest) tables arrays
-  | has name tables = Some (tableAndArray name)
-  | otherwise = repeatedTable rest tables (set name () arrays)
+repeatedTable ((HTable ln name) :: rest) tables arrays = match get name arrays
+  Some first => Some (tableAndArray name ln first)
+  None => match get name tables
+    Some first => Some (tableTwice name (enclosingArray name arrays) ln first)
+    None => repeatedTable rest (set name ln tables) arrays
+repeatedTable ((HArrayTable ln name) :: rest) tables arrays =
+  match get name tables
+    Some first => Some (tableAndArray name ln first)
+    None => repeatedTable rest tables (if has name arrays then
+      arrays
+    else
+      set name ln arrays)
 
 -- The array of tables whose element the table `name` would sit in: the
 -- shortest run of its leading segments that `[[…]]` opens.  A segment holds no
 -- `.`, so the name splits back into its segments.
-enclosingArray : String -> Map String Unit -> Option String
+enclosingArray : String -> Map String Int -> Option String
 enclosingArray name arrays = go (split "." name) ""
   where
     go [] _ = None
@@ -692,19 +713,33 @@ enclosingArray name arrays = go (split "." name) ""
       let here = qualifyKey before segment
       if has here arrays then Some here else go rest here
 
-keyTwice : String -> String
-keyTwice key =
-  "key '\{key}' is defined twice; a TOML document defines a key once"
+-- The repeat messages: `ln` is the line of the second definition, `first` the
+-- line of the first.
+keyTwice : String -> Int -> Int -> String
+keyTwice key ln first =
+  atLine
+    ln
+    "key '\{key}' is defined twice (first on line \{first}); a TOML document defines a key once"
 
-tableTwice : String -> Option String -> String
-tableTwice name None =
-  "table '\{name}' is opened twice (`[\{name}]`); a TOML document opens a table once, and an array of tables is written `[[\{name}]]`"
-tableTwice name (Some array) =
-  "table '\{name}' is opened twice (`[\{name}]`); a table inside an element of `[[\{array}]]` is not read, so give each element its keys directly"
+tableTwice : String -> Option String -> Int -> Int -> String
+tableTwice name None ln first =
+  atLine
+    ln
+    "table '\{name}' is opened twice (first on line \{first}) (`[\{name}]`); a TOML document opens a table once, and an array of tables is written `[[\{name}]]`"
+tableTwice name (Some array) ln first =
+  atLine
+    ln
+    "table '\{name}' is opened twice (first on line \{first}) (`[\{name}]`); a table inside an element of `[[\{array}]]` is not read, so give each element its keys directly"
 
-tableAndArray : String -> String
-tableAndArray name =
-  "'\{name}' is opened both as a table (`[\{name}]`) and as an array of tables (`[[\{name}]]`); a TOML document uses one form for a name"
+tableAndArray : String -> Int -> Int -> String
+tableAndArray name ln first =
+  atLine
+    ln
+    "'\{name}' is opened both as a table (`[\{name}]`) and as an array of tables (`[[\{name}]]`) (first on line \{first}); a TOML document uses one form for a name"
+
+-- The key and value of an entry, without its line.
+entryPair : Entry -> (String, TomlValue)
+entryPair (_, k, v) = (k, v)
 
 -- # Parsing
 
@@ -713,21 +748,21 @@ tableAndArray name =
 
    Keys are qualified by their section. Comments and blank lines are
    ignored. A key defined twice in one table is an error, and so is a
-   `[table]` opened twice.
+   `[table]` opened twice; each error names its line (see above).
 
    > parse "[package]\nname = \"hello\"\nversion = \"0.1.0\""
    Ok (Toml [("package.name", TString "hello"), ("package.version", TString "0.1.0")])
    > parse "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
    Ok (Toml [("gate.0.name", TString "a"), ("gate.1.name", TString "b")])
    > parse "port = 80\nport = 8080"
-   Err "key 'port' is defined twice; a TOML document defines a key once" -}
+   Err "line 2: key 'port' is defined twice (first on line 1); a TOML document defines a key once" -}
 export
 parse : String -> Result String Toml
 parse s = do
-  (headers, entries) <- parseLinesAcc (lines s) "" [] [] []
+  (headers, entries) <- parseLinesAcc 1 (lines s) "" [] [] []
   match repeatReason headers entries
     Some why => Err why
-    None => Ok (Toml entries)
+    None => Ok (Toml (map entryPair entries))
 
 {- | What `parse` reads, without its refusal of a name defined twice: the
    document keeps every key in the order written, a repeated one included,
@@ -739,7 +774,9 @@ parse s = do
 export
 parseKeepingRepeats : String -> Result String Toml
 parseKeepingRepeats s =
-  map (read => Toml (snd read)) (parseLinesAcc (lines s) "" [] [] [])
+  map
+    (read => Toml (map entryPair (snd read)))
+    (parseLinesAcc 1 (lines s) "" [] [] [])
 
 -- > parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
 -- Ok (Toml [("workspace.members", TArray ["pkg-a", "pkg-b"])])
@@ -755,21 +792,21 @@ parseKeepingRepeats s =
 -- fail.
 
 {- > parse "bad line no equals"
-   Err "expected '=' in: bad line no equals"
+   Err "line 1: expected '=' in: bad line no equals"
 
    > parse "[package]\nname = unterminated"
-   Err "unsupported value for key 'name': unterminated (expected a quoted string, a string array, an integer, or true/false)"
+   Err "line 2: unsupported value for key 'name': unterminated (expected a quoted string, a string array, an integer, or true/false)"
 
    An inline table is rejected loudly rather than dropped:
 
    > parse "[server]\naddr = {host = \"h\", port = 1}"
-   Err "unsupported value for key 'addr': {host = \"h\", port = 1} (expected a quoted string, a string array, an integer, or true/false)"
+   Err "line 2: unsupported value for key 'addr': {host = \"h\", port = 1} (expected a quoted string, a string array, an integer, or true/false)"
 
    Trailing garbage after a closed string value is rejected loudly, not
    silently dropped:
 
    > parse "name = \"abc\" this is garbage"
-   Err "trailing content after value for key 'name': this is garbage"
+   Err "line 1: trailing content after value for key 'name': this is garbage"
 
    A well-formed string on its own line still parses correctly (no
    regression):
@@ -780,13 +817,13 @@ parseKeepingRepeats s =
    Trailing garbage after a closed array value is rejected loudly:
 
    > parse "oracles = [\"x\"] junk"
-   Err "trailing content after value for key 'oracles': junk"
+   Err "line 1: trailing content after value for key 'oracles': junk"
 
    A missing comma between array items is rejected loudly, not silently
    accepted as two adjacent strings:
 
    > parse "oracles = [\"x\" \"y\"]"
-   Err "expected ',' or ']' in array, found: '\"'"
+   Err "line 1: expected ',' or ']' in array, found: '\"'"
 
    A well-formed array on its own line still parses correctly (no
    regression):
@@ -799,12 +836,12 @@ parseKeepingRepeats s =
    as the two trailing-garbage cases above:
 
    > parse "name = \"\"\"x\"\"\""
-   Err "trailing content after value for key 'name': \"x\"\"\""
+   Err "line 1: trailing content after value for key 'name': \"x\"\"\""
 
    A dotted key is rejected loudly:
 
    > parse "foo.bar = \"zzz\""
-   Err "dotted key 'foo.bar' is not supported: use table headers instead"
+   Err "line 1: dotted key 'foo.bar' is not supported: use table headers instead"
 
    A well-formed key under a table header still parses correctly (no
    regression):
@@ -826,13 +863,13 @@ parseKeepingRepeats s =
    text before the `=`:
 
    > parse "stdc++ = \"\""
-   Err "key 'stdc++' is not a bare key (letters, digits, `_` and `-`): write it in quotes"
+   Err "line 1: key 'stdc++' is not a bare key (letters, digits, `_` and `-`): write it in quotes"
 
    A quoted key holding a dot is rejected, because the flat names could not
    tell it from a dotted key:
 
    > parse "\"a.b\" = 1"
-   Err "key 'a.b' holds a '.', and a key is one name: use table headers instead" -}
+   Err "line 1: key 'a.b' holds a '.', and a key is one name: use table headers instead" -}
 
 -- # Accessors
 

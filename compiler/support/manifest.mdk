@@ -119,9 +119,11 @@ data Reading =
 -- `parseKeepingRepeats`, which is `toml.parse` without its refusal of a name
 -- defined twice: `headerReading` writes a header twice to tell its kind, and a
 -- key a manifest repeats is reported by the module that reads its section.
+-- A refusal of the one-line document starts with `line 1: `; the refused line
+-- carries its own number, so that prefix is dropped from the reason.
 lineReading : String -> Reading
 lineReading l = match parseKeepingRepeats l
-  Err why => Refused why
+  Err why => Refused (optionOr why (stripPrefix "line 1: " why))
   Ok (Toml [(k, v)]) => Key k v
   Ok _ => headerReading l
 

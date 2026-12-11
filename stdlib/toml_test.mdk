@@ -114,7 +114,7 @@ test "the one header matcher reads every spelling" = expectEach [
     "[[ a ]]",
     expectEqual (Ok (Toml [("a.0.k", TInt 1)])) (parse "[[ a ]]\nk = 1"),
   ),
-  ("[]", expectEqual (Err "expected '=' in: []") (parse "[]\nk = 1")),
+  ("[]", expectEqual (Err "line 1: expected '=' in: []") (parse "[]\nk = 1")),
   ("[[]]", expectErrContains "is not a TOML table name" (parse "[[]]\nk = 1")),
   (
     "[[]]]",
@@ -122,7 +122,10 @@ test "the one header matcher reads every spelling" = expectEach [
   ),
   ("[a]]", expectErrContains "is not a TOML table name" (parse "[a]]\nk = 1")),
   ("[[a]", expectErrContains "is not a TOML table name" (parse "[[a]\nk = 1")),
-  ("[a] b", expectEqual (Err "expected '=' in: [a] b") (parse "[a] b\nk = 1")),
+  (
+    "[a] b",
+    expectEqual (Err "line 1: expected '=' in: [a] b") (parse "[a] b\nk = 1"),
+  ),
   (
     "[\"a\"]",
     expectEqual (Ok (Toml [("a.k", TInt 1)])) (parse "[\"a\"]\nk = 1"),
@@ -539,7 +542,7 @@ test "a table opened twice is refused and names the array-of-tables form" = expe
     (
       "with different keys",
       expectErrContains
-        "table 'task' is opened twice (`[task]`)"
+        "line 5: table 'task' is opened twice (first on line 1) (`[task]`)"
         (parse "[task]\na = 1\n[other]\nb = 2\n[task]\nc = 3"),
     ),
     (
@@ -577,13 +580,13 @@ test "one name is a table or an array of tables, not both" = expectEach [
   (
     "table first",
     expectErrContains
-      "'a' is opened both as a table (`[a]`) and as an array of tables (`[[a]]`)"
+      "line 3: 'a' is opened both as a table (`[a]`) and as an array of tables (`[[a]]`) (first on line 1)"
       (parse "[a]\nk = 1\n[[a]]\nk = 2"),
   ),
   (
     "array first",
     expectErrContains
-      "'a' is opened both as a table"
+      "line 3: 'a' is opened both as a table (`[a]`) and as an array of tables (`[[a]]`) (first on line 1)"
       (parse "[[a]]\nk = 1\n[a]\nj = 2"),
   ),
 ]
@@ -620,3 +623,143 @@ prop "parse and parseKeepingRepeats agree on a document that repeats nothing" (n
     map (i => "k\{intToString i} = \{intToString i}") [0..floorMod n 40]
   let text = stringConcat (map (++ "\n") keys)
   parse text == parseKeepingRepeats text
+
+-- ── The line an error names ──────────────────────────────────────────────────
+
+test "an error names the line it is about, counting blank and comment lines" = expectEach
+  [
+    (
+      "the first line",
+      expectEqual (Err "line 1: expected '=' in: bad") (parse "bad"),
+    ),
+    (
+      "after blank lines",
+      expectEqual (Err "line 4: expected '=' in: bad") (parse "\n\n\nbad"),
+    ),
+    (
+      "after comment lines and a trailing comment",
+      expectEqual
+        (Err "line 4: expected '=' in: bad")
+        (parse "# one\na = 1 # two\n  # three\nbad"),
+    ),
+    (
+      "after a header",
+      expectEqual (Err "line 2: expected '=' in: bad") (parse "[a]\nbad"),
+    ),
+    (
+      "after an array-of-tables header",
+      expectEqual
+        (Err "line 4: expected '=' in: bad")
+        (parse "[[a]]\nk = 1\n[[a]]\nbad"),
+    ),
+    (
+      "a header that is no table name",
+      expectErrContains "line 3: table name 'a b'" (parse "k = 1\n\n[a b]"),
+    ),
+    (
+      "a value that cannot be read",
+      expectErrContains
+        "line 2: unsupported value for key 'k': x"
+        (parse "[t]\nk = x"),
+    ),
+    (
+      "a last line with no newline",
+      expectEqual
+        (Err "line 3: trailing content after value for key 'k': y")
+        (parse "a = 1\nb = 2\nk = \"v\" y"),
+    ),
+    (
+      "a last line with a newline",
+      expectEqual
+        (Err "line 3: trailing content after value for key 'k': y")
+        (parse "a = 1\nb = 2\nk = \"v\" y\n"),
+    ),
+    (
+      "the first bad line of several",
+      expectErrContains "line 2: " (parse "a = 1\nb\nc"),
+    ),
+  ]
+
+test "parseKeepingRepeats prefixes its errors with the line too" = expectEach [
+  (
+    "a bad line",
+    expectEqual
+      (Err "line 3: expected '=' in: bad")
+      (parseKeepingRepeats "a = 1\n\nbad"),
+  ),
+  (
+    "a repeat is not an error",
+    expectEqual
+      (Ok (Toml [("a", TInt 1), ("a", TInt 2)]))
+      (parseKeepingRepeats "a = 1\na = 2"),
+  ),
+]
+
+test "a repeat is reported at its second definition and names the first" = expectEach
+  [
+    (
+      "a key",
+      expectEqual
+        (Err
+          "line 7: key 'port' is defined twice (first on line 3); a TOML document defines a key once")
+        (parse "# c\n\nport = 80\nhost = \"h\"\n\n# d\nport = 8080\n"),
+    ),
+    (
+      "a key in a table",
+      expectEqual
+        (Err
+          "line 4: key 'package.name' is defined twice (first on line 2); a TOML document defines a key once")
+        (parse "[package]\nname = \"a\"\n\nname = \"b\""),
+    ),
+    (
+      "a table",
+      expectEqual
+        (Err
+          "line 9: table 'task.build' is opened twice (first on line 2) (`[task.build]`); a TOML document opens a table once, and an array of tables is written `[[task.build]]`")
+        (parse
+          "# t\n[task.build]\na = 1\n\n[other]\nb = 2\n\n# again\n[task.build]\nc = 3"),
+    ),
+    (
+      "a table inside an element of an array of tables",
+      expectEqual
+        (Err
+          "line 5: table 'gate.env' is opened twice (first on line 2) (`[gate.env]`); a table inside an element of `[[gate]]` is not read, so give each element its keys directly")
+        (parse "[[gate]]\n[gate.env]\nk = 1\n[[gate]]\n[gate.env]\nk = 2"),
+    ),
+    (
+      "a table, then an array of tables",
+      expectEqual
+        (Err
+          "line 4: 'a' is opened both as a table (`[a]`) and as an array of tables (`[[a]]`) (first on line 2); a TOML document uses one form for a name")
+        (parse "# t\n[a]\nk = 1\n[[a]]\nk = 2"),
+    ),
+    (
+      "an array of tables, then a table",
+      expectEqual
+        (Err
+          "line 6: 'a' is opened both as a table (`[a]`) and as an array of tables (`[[a]]`) (first on line 1); a TOML document uses one form for a name")
+        (parse "[[a]]\nk = 1\n[[a]]\nk = 2\n\n[a]\nj = 2"),
+    ),
+    (
+      "an array of tables opened a third time keeps its first line",
+      expectEqual
+        (Err
+          "line 7: 'a' is opened both as a table (`[a]`) and as an array of tables (`[[a]]`) (first on line 1); a TOML document uses one form for a name")
+        (parse "[[a]]\n[[a]]\n[[a]]\n[[b]]\n\n\n[a]"),
+    ),
+  ]
+
+test "the same key in two elements of an array of tables is not a repeat" =
+  expectEqual
+    (Ok (Toml [("t.0.k", TInt 1), ("t.1.k", TInt 1)]))
+    (parse "[[t]]\nk = 1\n\n[[t]]\nk = 1")
+
+-- `n` good lines, then one bad line: the error is about line `n + 1`.
+goodLines : Int -> String
+goodLines n =
+  stringConcat (map (i => "k\{intToString i} = \{intToString i}\n") [0..n])
+
+prop "a bad line after n good lines is reported as line n + 1" (n : Int) =
+  let k = floorMod n 60
+  parse (goodLines k ++ "bad line")
+    == Err "line \{k + 1}: expected '=' in: bad line"

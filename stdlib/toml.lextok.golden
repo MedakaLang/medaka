@@ -2813,10 +2813,23 @@ DATA
 UPPER "Header"
 EQUAL
 UPPER "HTable"
+UPPER "Int"
 UPPER "String"
 PIPE
 UPPER "HArrayTable"
+UPPER "Int"
 UPPER "String"
+NEWLINE
+TYPE
+UPPER "Entry"
+EQUAL
+LPAREN
+UPPER "Int"
+COMMA
+UPPER "String"
+COMMA
+UPPER "TomlValue"
+RPAREN
 NEWLINE
 IDENT "bracketed"
 COLON
@@ -2889,6 +2902,8 @@ DEDENT
 NEWLINE
 IDENT "parseHeader"
 COLON
+UPPER "Int"
+ARROW
 UPPER "String"
 ARROW
 UPPER "Option"
@@ -2899,6 +2914,7 @@ UPPER "Header"
 RPAREN
 NEWLINE
 IDENT "parseHeader"
+IDENT "ln"
 IDENT "s"
 EQUAL
 MATCH
@@ -2913,7 +2929,10 @@ FAT_ARROW
 UPPER "Some"
 LPAREN
 IDENT "map"
+LPAREN
 UPPER "HArrayTable"
+IDENT "ln"
+RPAREN
 LPAREN
 IDENT "tableName"
 IDENT "name"
@@ -2927,7 +2946,10 @@ LPAREN
 IDENT "name"
 FAT_ARROW
 IDENT "map"
+LPAREN
 UPPER "HTable"
+IDENT "ln"
+RPAREN
 LPAREN
 IDENT "tableName"
 IDENT "name"
@@ -3317,12 +3339,33 @@ IDENT "rest"
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "atLine"
+COLON
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "atLine"
+IDENT "n"
+IDENT "msg"
+EQUAL
+INTERP_OPEN "line "
+IDENT "n"
+INTERP_MID ": "
+IDENT "msg"
+INTERP_END ""
+NEWLINE
 IDENT "parseLinesAcc"
 COLON
+UPPER "Int"
+ARROW
+INDENT
 UPPER "List"
 UPPER "String"
 ARROW
-INDENT
+NEWLINE
 UPPER "String"
 ARROW
 NEWLINE
@@ -3339,11 +3382,7 @@ UPPER "Header"
 ARROW
 NEWLINE
 UPPER "List"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "TomlValue"
-RPAREN
+UPPER "Entry"
 ARROW
 NEWLINE
 UPPER "Result"
@@ -3353,16 +3392,13 @@ UPPER "List"
 UPPER "Header"
 COMMA
 UPPER "List"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "TomlValue"
-RPAREN
+UPPER "Entry"
 RPAREN
 NEWLINE
 DEDENT
 NEWLINE
 IDENT "parseLinesAcc"
+UNDERSCORE
 LBRACKET
 RBRACKET
 UNDERSCORE
@@ -3380,6 +3416,7 @@ IDENT "acc"
 RPAREN
 NEWLINE
 IDENT "parseLinesAcc"
+IDENT "ln"
 LPAREN
 IDENT "l"
 CONS
@@ -3407,6 +3444,11 @@ STRING ""
 THEN
 INDENT
 IDENT "parseLinesAcc"
+LPAREN
+IDENT "ln"
+PLUS
+INT 1
+RPAREN
 IDENT "ls"
 IDENT "section"
 IDENT "counts"
@@ -3417,6 +3459,7 @@ DEDENT
 ELSE
 MATCH
 IDENT "parseHeader"
+IDENT "ln"
 IDENT "trimmed"
 INDENT
 UPPER "Some"
@@ -3426,24 +3469,35 @@ IDENT "e"
 RPAREN
 FAT_ARROW
 UPPER "Err"
+LPAREN
+IDENT "atLine"
+IDENT "ln"
 IDENT "e"
+RPAREN
 NEWLINE
 UPPER "Some"
 LPAREN
 UPPER "Ok"
 LPAREN
 UPPER "HTable"
+UNDERSCORE
 IDENT "hdr"
 RPAREN
 RPAREN
 FAT_ARROW
 INDENT
 IDENT "parseLinesAcc"
+LPAREN
+IDENT "ln"
+PLUS
+INT 1
+RPAREN
 IDENT "ls"
 IDENT "hdr"
 IDENT "counts"
 LPAREN
 UPPER "HTable"
+IDENT "ln"
 IDENT "hdr"
 CONS
 IDENT "headers"
@@ -3457,6 +3511,7 @@ LPAREN
 UPPER "Ok"
 LPAREN
 UPPER "HArrayTable"
+UNDERSCORE
 IDENT "hdr"
 RPAREN
 RPAREN
@@ -3470,6 +3525,11 @@ IDENT "hdr"
 IDENT "counts"
 NEWLINE
 IDENT "parseLinesAcc"
+LPAREN
+IDENT "ln"
+PLUS
+INT 1
+RPAREN
 IDENT "ls"
 LPAREN
 IDENT "stringConcat"
@@ -3489,6 +3549,7 @@ IDENT "counts"
 RPAREN
 LPAREN
 UPPER "HArrayTable"
+IDENT "ln"
 IDENT "hdr"
 CONS
 IDENT "headers"
@@ -3507,7 +3568,11 @@ UPPER "Err"
 IDENT "e"
 FAT_ARROW
 UPPER "Err"
+LPAREN
+IDENT "atLine"
+IDENT "ln"
 IDENT "e"
+RPAREN
 NEWLINE
 UPPER "Ok"
 LPAREN
@@ -3518,12 +3583,19 @@ RPAREN
 FAT_ARROW
 INDENT
 IDENT "parseLinesAcc"
+LPAREN
+IDENT "ln"
+PLUS
+INT 1
+RPAREN
 IDENT "ls"
 IDENT "section"
 IDENT "counts"
 IDENT "headers"
 LPAREN
 LPAREN
+IDENT "ln"
+COMMA
 IDENT "qualifyKey"
 IDENT "section"
 IDENT "k"
@@ -3548,11 +3620,7 @@ UPPER "List"
 UPPER "Header"
 ARROW
 UPPER "List"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "TomlValue"
-RPAREN
+UPPER "Entry"
 ARROW
 UPPER "Option"
 UPPER "String"
@@ -3575,28 +3643,20 @@ IDENT "why"
 NEWLINE
 UPPER "None"
 FAT_ARROW
-IDENT "map"
-IDENT "keyTwice"
-LPAREN
 IDENT "firstRepeat"
-LPAREN
-IDENT "map"
-IDENT "fst"
 IDENT "entries"
-RPAREN
 UPPER "Tip"
-RPAREN
 NEWLINE
 DEDENT
 NEWLINE
 IDENT "firstRepeat"
 COLON
 UPPER "List"
-UPPER "String"
+UPPER "Entry"
 ARROW
 UPPER "Map"
 UPPER "String"
-UPPER "Unit"
+UPPER "Int"
 ARROW
 UPPER "Option"
 UPPER "String"
@@ -3610,30 +3670,42 @@ UPPER "None"
 NEWLINE
 IDENT "firstRepeat"
 LPAREN
+LPAREN
+IDENT "ln"
+COMMA
 IDENT "name"
+COMMA
+UNDERSCORE
+RPAREN
 CONS
 IDENT "rest"
 RPAREN
 IDENT "seen"
-INDENT
-PIPE
-IDENT "has"
+EQUAL
+MATCH
+IDENT "get"
 IDENT "name"
 IDENT "seen"
-EQUAL
+INDENT
 UPPER "Some"
+IDENT "first"
+FAT_ARROW
+UPPER "Some"
+LPAREN
+IDENT "keyTwice"
 IDENT "name"
+IDENT "ln"
+IDENT "first"
+RPAREN
 NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
+UPPER "None"
+FAT_ARROW
 IDENT "firstRepeat"
 IDENT "rest"
 LPAREN
 IDENT "set"
 IDENT "name"
-LPAREN
-RPAREN
+IDENT "ln"
 IDENT "seen"
 RPAREN
 NEWLINE
@@ -3644,21 +3716,16 @@ COLON
 UPPER "List"
 UPPER "Header"
 ARROW
-INDENT
 UPPER "Map"
 UPPER "String"
-UPPER "Unit"
+UPPER "Int"
 ARROW
-NEWLINE
 UPPER "Map"
 UPPER "String"
-UPPER "Unit"
+UPPER "Int"
 ARROW
-NEWLINE
 UPPER "Option"
 UPPER "String"
-NEWLINE
-DEDENT
 NEWLINE
 IDENT "repeatedTable"
 LBRACKET
@@ -3672,6 +3739,7 @@ IDENT "repeatedTable"
 LPAREN
 LPAREN
 UPPER "HTable"
+UNDERSCORE
 STRING ""
 RPAREN
 CONS
@@ -3692,6 +3760,7 @@ IDENT "repeatedTable"
 LPAREN
 LPAREN
 UPPER "HTable"
+IDENT "ln"
 IDENT "name"
 RPAREN
 CONS
@@ -3699,23 +3768,33 @@ IDENT "rest"
 RPAREN
 IDENT "tables"
 IDENT "arrays"
-INDENT
-PIPE
-IDENT "has"
+EQUAL
+MATCH
+IDENT "get"
 IDENT "name"
 IDENT "arrays"
-EQUAL
+INDENT
+UPPER "Some"
+IDENT "first"
+FAT_ARROW
 UPPER "Some"
 LPAREN
 IDENT "tableAndArray"
 IDENT "name"
+IDENT "ln"
+IDENT "first"
 RPAREN
 NEWLINE
-PIPE
-IDENT "has"
+UPPER "None"
+FAT_ARROW
+MATCH
+IDENT "get"
 IDENT "name"
 IDENT "tables"
-EQUAL
+INDENT
+UPPER "Some"
+IDENT "first"
+FAT_ARROW
 UPPER "Some"
 LPAREN
 IDENT "tableTwice"
@@ -3725,21 +3804,23 @@ IDENT "enclosingArray"
 IDENT "name"
 IDENT "arrays"
 RPAREN
+IDENT "ln"
+IDENT "first"
 RPAREN
 NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
+UPPER "None"
+FAT_ARROW
 IDENT "repeatedTable"
 IDENT "rest"
 LPAREN
 IDENT "set"
 IDENT "name"
-LPAREN
-RPAREN
+IDENT "ln"
 IDENT "tables"
 RPAREN
 IDENT "arrays"
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -3747,6 +3828,7 @@ IDENT "repeatedTable"
 LPAREN
 LPAREN
 UPPER "HArrayTable"
+IDENT "ln"
 IDENT "name"
 RPAREN
 CONS
@@ -3754,31 +3836,44 @@ IDENT "rest"
 RPAREN
 IDENT "tables"
 IDENT "arrays"
+EQUAL
 INDENT
-PIPE
-IDENT "has"
+MATCH
+IDENT "get"
 IDENT "name"
 IDENT "tables"
-EQUAL
+INDENT
+UPPER "Some"
+IDENT "first"
+FAT_ARROW
 UPPER "Some"
 LPAREN
 IDENT "tableAndArray"
 IDENT "name"
+IDENT "ln"
+IDENT "first"
 RPAREN
 NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
+UPPER "None"
+FAT_ARROW
 IDENT "repeatedTable"
 IDENT "rest"
 IDENT "tables"
 LPAREN
+IF
+IDENT "has"
+IDENT "name"
+IDENT "arrays"
+THEN
+IDENT "arrays"
+ELSE
 IDENT "set"
 IDENT "name"
-LPAREN
-RPAREN
+IDENT "ln"
 IDENT "arrays"
 RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -3788,7 +3883,7 @@ UPPER "String"
 ARROW
 UPPER "Map"
 UPPER "String"
-UPPER "Unit"
+UPPER "Int"
 ARROW
 UPPER "Option"
 UPPER "String"
@@ -3860,15 +3955,25 @@ IDENT "keyTwice"
 COLON
 UPPER "String"
 ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
 UPPER "String"
 NEWLINE
 IDENT "keyTwice"
 IDENT "key"
+IDENT "ln"
+IDENT "first"
 EQUAL
 INDENT
+IDENT "atLine"
+IDENT "ln"
 INTERP_OPEN "key '"
 IDENT "key"
-INTERP_END "' is defined twice; a TOML document defines a key once"
+INTERP_MID "' is defined twice (first on line "
+IDENT "first"
+INTERP_END "); a TOML document defines a key once"
 NEWLINE
 DEDENT
 NEWLINE
@@ -3879,16 +3984,26 @@ ARROW
 UPPER "Option"
 UPPER "String"
 ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
 UPPER "String"
 NEWLINE
 IDENT "tableTwice"
 IDENT "name"
 UPPER "None"
+IDENT "ln"
+IDENT "first"
 EQUAL
 INDENT
+IDENT "atLine"
+IDENT "ln"
 INTERP_OPEN "table '"
 IDENT "name"
-INTERP_MID "' is opened twice (`["
+INTERP_MID "' is opened twice (first on line "
+IDENT "first"
+INTERP_MID ") (`["
 IDENT "name"
 INTERP_MID "]`); a TOML document opens a table once, and an array of tables is written `[["
 IDENT "name"
@@ -3902,11 +4017,17 @@ LPAREN
 UPPER "Some"
 IDENT "array"
 RPAREN
+IDENT "ln"
+IDENT "first"
 EQUAL
 INDENT
+IDENT "atLine"
+IDENT "ln"
 INTERP_OPEN "table '"
 IDENT "name"
-INTERP_MID "' is opened twice (`["
+INTERP_MID "' is opened twice (first on line "
+IDENT "first"
+INTERP_MID ") (`["
 IDENT "name"
 INTERP_MID "]`); a table inside an element of `[["
 IDENT "array"
@@ -3918,21 +4039,56 @@ IDENT "tableAndArray"
 COLON
 UPPER "String"
 ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
 UPPER "String"
 NEWLINE
 IDENT "tableAndArray"
 IDENT "name"
+IDENT "ln"
+IDENT "first"
 EQUAL
 INDENT
+IDENT "atLine"
+IDENT "ln"
 INTERP_OPEN "'"
 IDENT "name"
 INTERP_MID "' is opened both as a table (`["
 IDENT "name"
 INTERP_MID "]`) and as an array of tables (`[["
 IDENT "name"
-INTERP_END "]]`); a TOML document uses one form for a name"
+INTERP_MID "]]`) (first on line "
+IDENT "first"
+INTERP_END "); a TOML document uses one form for a name"
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "entryPair"
+COLON
+UPPER "Entry"
+ARROW
+LPAREN
+UPPER "String"
+COMMA
+UPPER "TomlValue"
+RPAREN
+NEWLINE
+IDENT "entryPair"
+LPAREN
+UNDERSCORE
+COMMA
+IDENT "k"
+COMMA
+IDENT "v"
+RPAREN
+EQUAL
+LPAREN
+IDENT "k"
+COMMA
+IDENT "v"
+RPAREN
 NEWLINE
 EXPORT
 NEWLINE
@@ -3956,6 +4112,7 @@ IDENT "entries"
 RPAREN
 LARROW
 IDENT "parseLinesAcc"
+INT 1
 LPAREN
 IDENT "lines"
 IDENT "s"
@@ -3984,7 +4141,11 @@ FAT_ARROW
 UPPER "Ok"
 LPAREN
 UPPER "Toml"
+LPAREN
+IDENT "map"
+IDENT "entryPair"
 IDENT "entries"
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
@@ -4011,12 +4172,17 @@ IDENT "read"
 FAT_ARROW
 UPPER "Toml"
 LPAREN
+IDENT "map"
+IDENT "entryPair"
+LPAREN
 IDENT "snd"
 IDENT "read"
 RPAREN
 RPAREN
+RPAREN
 LPAREN
 IDENT "parseLinesAcc"
+INT 1
 LPAREN
 IDENT "lines"
 IDENT "s"
