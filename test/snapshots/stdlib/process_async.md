@@ -1,5 +1,5 @@
 # META
-source_lines=439
+source_lines=443
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes under the async scheduler: reads, writes, waits and
@@ -55,6 +55,7 @@ public export data ReadResult =
   | EndOfStream
   | ReadTimedOut
   | ReadCancelled
+  deriving (Eq, Debug)
 
 {- | How a write ended. Every case carries the number of bytes written
    before it ended, which for `Written` is all of them. -}
@@ -62,6 +63,7 @@ public export data WriteResult =
   | Written Int
   | WriteTimedOut Int
   | WriteCancelled Int
+  deriving (Eq, Debug)
 
 {- | How a wait ended: `ChildExited` with the child's exit status, or the
    reason the wait stopped early. -}
@@ -69,6 +71,7 @@ public export data WaitResult =
   | ChildExited ExitStatus
   | WaitTimedOut
   | WaitCancelled
+  deriving (Eq, Debug)
 
 {- | A new token, not yet cancelled. -}
 export
@@ -356,6 +359,7 @@ public export data StopResult =
   | Stopped ExitStatus
   | Killed ExitStatus
   | KillTimedOut
+  deriving (Eq, Debug)
 
 {- | Stops the child: asks it to exit, waits up to `grace`, and kills it
    when it has not.
@@ -442,6 +446,7 @@ stopStage p sig mkDeadline limits done unfinished = deferThen (liftIO (_ =>
     Ok _ => unfinished
     Err err => deferPure (Err err))))
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "awaitAny" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "waitFlag" false) (mem "waitRead" false) (mem "waitWrite" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false))))
 (DUse false (UseAlias ("bytes") "B"))
@@ -450,8 +455,14 @@ stopStage p sig mkDeadline limits done unfinished = deferThen (liftIO (_ =>
 (DData Abstract "Deadline" ("e") ((variant "Deadline" (ConPos (TyApp (TyCon "Wait") (TyVar "e"))))) ())
 (DData Abstract "CancelToken" () ((variant "CancelToken" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
 (DData Public "ReadResult" () ((variant "Read" (ConPos (TyCon "Bytes"))) (variant "EndOfStream" (ConPos)) (variant "ReadTimedOut" (ConPos)) (variant "ReadCancelled" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "ReadResult")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Read" (PVar "$der$a0")) (PCon "Read" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "EndOfStream") (PCon "EndOfStream")) () (EVar "True")) (arm (PTuple (PCon "ReadTimedOut") (PCon "ReadTimedOut")) () (EVar "True")) (arm (PTuple (PCon "ReadCancelled") (PCon "ReadCancelled")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "ReadResult")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Read" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Read ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "EndOfStream") () (ELit (LString "EndOfStream"))) (arm (PCon "ReadTimedOut") () (ELit (LString "ReadTimedOut"))) (arm (PCon "ReadCancelled") () (ELit (LString "ReadCancelled")))))))
 (DData Public "WriteResult" () ((variant "Written" (ConPos (TyCon "Int"))) (variant "WriteTimedOut" (ConPos (TyCon "Int"))) (variant "WriteCancelled" (ConPos (TyCon "Int")))) ())
+(DImpl true "Eq" ((TyCon "WriteResult")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Written" (PVar "$der$a0")) (PCon "Written" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "WriteTimedOut" (PVar "$der$a0")) (PCon "WriteTimedOut" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "WriteCancelled" (PVar "$der$a0")) (PCon "WriteCancelled" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "WriteResult")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Written" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Written ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "WriteTimedOut" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "WriteTimedOut ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "WriteCancelled" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "WriteCancelled ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Public "WaitResult" () ((variant "ChildExited" (ConPos (TyCon "ExitStatus"))) (variant "WaitTimedOut" (ConPos)) (variant "WaitCancelled" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "WaitResult")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "ChildExited" (PVar "$der$a0")) (PCon "ChildExited" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "WaitTimedOut") (PCon "WaitTimedOut")) () (EVar "True")) (arm (PTuple (PCon "WaitCancelled") (PCon "WaitCancelled")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "WaitResult")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "ChildExited" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "ChildExited ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "WaitTimedOut") () (ELit (LString "WaitTimedOut"))) (arm (PCon "WaitCancelled") () (ELit (LString "WaitCancelled")))))))
 (DTypeSig true "newCancelToken" (TyFun (TyCon "Unit") (TyCon "CancelToken")))
 (DFunDef false "newCancelToken" (PWild) (EApp (EVar "CancelToken") (EApp (EVar "Ref") (EVar "False"))))
 (DTypeSig true "cancel" (TyFun (TyCon "CancelToken") (TyCon "Unit")))
@@ -497,6 +508,8 @@ stopStage p sig mkDeadline limits done unfinished = deferThen (liftIO (_ =>
 (DTypeSig false "stopLaunch" (TyFun (TyApp (TyCon "LaunchTicket") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyCon "LaunchStop") (TyApp (TyCon "LaunchTicket") (TyVar "p"))))))
 (DFunDef false "stopLaunch" ((PVar "ticket")) (EMatch (EApp (EVar "abortStart") (EVar "ticket")) (arm (PCon "Ok" (PCon "LaunchAborted")) () (EVar "LaunchStopped")) (arm (PCon "Ok" (PCon "LaunchFailed" (PVar "err"))) () (EApp (EVar "LaunchCleanupFailed") (EVar "err"))) (arm (PCon "Ok" (PCon "LaunchPending")) () (EApp (EApp (EVar "LaunchCleanupPending") (EVar "ticket")) (EVar "None"))) (arm (PCon "Ok" (PCon "LaunchStarted" PWild)) () (EApp (EApp (EVar "LaunchCleanupPending") (EVar "ticket")) (EVar "None"))) (arm (PCon "Err" (PCon "ProcessBusy")) () (EApp (EApp (EVar "LaunchCleanupPending") (EVar "ticket")) (EVar "None"))) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EVar "LaunchCleanupPending") (EVar "ticket")) (EApp (EVar "Some") (EVar "err"))))))
 (DData Public "StopResult" () ((variant "Stopped" (ConPos (TyCon "ExitStatus"))) (variant "Killed" (ConPos (TyCon "ExitStatus"))) (variant "KillTimedOut" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "StopResult")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Stopped" (PVar "$der$a0")) (PCon "Stopped" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Killed" (PVar "$der$a0")) (PCon "Killed" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "KillTimedOut") (PCon "KillTimedOut")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "StopResult")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Stopped" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Stopped ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Killed" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Killed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "KillTimedOut") () (ELit (LString "KillTimedOut")))))))
 (DTypeSig true "terminateUntil" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Duration") (TyFun (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult")))))))
 (DFunDef false "terminateUntil" ((PVar "p") (PVar "grace") (PVar "deadline")) (EIf (EBinOp "<=" (EApp (EVar "toMillis") (EVar "grace")) (ELit (LInt 0))) (EApp (EApp (EVar "killStage") (EVar "p")) (EVar "deadline")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stopStage") (EVar "p")) (EVar "Terminate")) (EApp (EVar "after") (EVar "grace"))) (EListLit (EVar "deadline"))) (EVar "Stopped")) (EApp (EApp (EVar "killStage") (EVar "p")) (EVar "deadline")))))
 (DTypeSig false "killStage" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult"))))))
@@ -508,6 +521,7 @@ stopStage p sig mkDeadline limits done unfinished = deferThen (liftIO (_ =>
 (DTypeSig false "stopStage" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "ProcessSignal") (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e")))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e")))) (TyFun (TyFun (TyCon "ExitStatus") (TyCon "StopResult")) (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult"))))))))))
 (DFunDef false "stopStage" ((PVar "p") (PVar "sig") (PVar "mkDeadline") (PVar "limits") (PVar "done") (PVar "unfinished")) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "sig"))))) (ELam ((PVar "sent")) (EMatch (EVar "sent") (arm (PCon "Err" (PVar "err")) () (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "err")))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "deferThen") (EVar "mkDeadline")) (ELam ((PVar "waitOn")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EApp (EVar "waitBounded") (EVar "p")) (EVar "waitOn")) (EVar "limits")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (ELam ((PVar "waited")) (EMatch (EVar "waited") (arm (PCon "Ok" (PCon "ChildExited" (PVar "status"))) () (EApp (EVar "deferPure") (EApp (EVar "Ok") (EApp (EVar "done") (EVar "status"))))) (arm (PCon "Ok" PWild) () (EVar "unfinished")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "err"))))))))))))))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "awaitAny" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "waitFlag" false) (mem "waitRead" false) (mem "waitWrite" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false))))
 (DUse false (UseAlias ("bytes") "B"))
@@ -516,8 +530,14 @@ stopStage p sig mkDeadline limits done unfinished = deferThen (liftIO (_ =>
 (DData Abstract "Deadline" ("e") ((variant "Deadline" (ConPos (TyApp (TyCon "Wait") (TyVar "e"))))) ())
 (DData Abstract "CancelToken" () ((variant "CancelToken" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
 (DData Public "ReadResult" () ((variant "Read" (ConPos (TyCon "Bytes"))) (variant "EndOfStream" (ConPos)) (variant "ReadTimedOut" (ConPos)) (variant "ReadCancelled" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "ReadResult")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Read" (PVar "$der$a0")) (PCon "Read" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "EndOfStream") (PCon "EndOfStream")) () (EVar "True")) (arm (PTuple (PCon "ReadTimedOut") (PCon "ReadTimedOut")) () (EVar "True")) (arm (PTuple (PCon "ReadCancelled") (PCon "ReadCancelled")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "ReadResult")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Read" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Read ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "EndOfStream") () (ELit (LString "EndOfStream"))) (arm (PCon "ReadTimedOut") () (ELit (LString "ReadTimedOut"))) (arm (PCon "ReadCancelled") () (ELit (LString "ReadCancelled")))))))
 (DData Public "WriteResult" () ((variant "Written" (ConPos (TyCon "Int"))) (variant "WriteTimedOut" (ConPos (TyCon "Int"))) (variant "WriteCancelled" (ConPos (TyCon "Int")))) ())
+(DImpl true "Eq" ((TyCon "WriteResult")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Written" (PVar "$der$a0")) (PCon "Written" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "WriteTimedOut" (PVar "$der$a0")) (PCon "WriteTimedOut" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "WriteCancelled" (PVar "$der$a0")) (PCon "WriteCancelled" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "WriteResult")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Written" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Written ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "WriteTimedOut" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "WriteTimedOut ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "WriteCancelled" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "WriteCancelled ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Public "WaitResult" () ((variant "ChildExited" (ConPos (TyCon "ExitStatus"))) (variant "WaitTimedOut" (ConPos)) (variant "WaitCancelled" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "WaitResult")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "ChildExited" (PVar "$der$a0")) (PCon "ChildExited" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "WaitTimedOut") (PCon "WaitTimedOut")) () (EVar "True")) (arm (PTuple (PCon "WaitCancelled") (PCon "WaitCancelled")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "WaitResult")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "ChildExited" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "ChildExited ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "WaitTimedOut") () (ELit (LString "WaitTimedOut"))) (arm (PCon "WaitCancelled") () (ELit (LString "WaitCancelled")))))))
 (DTypeSig true "newCancelToken" (TyFun (TyCon "Unit") (TyCon "CancelToken")))
 (DFunDef false "newCancelToken" (PWild) (EApp (EVar "CancelToken") (EApp (EVar "Ref") (EVar "False"))))
 (DTypeSig true "cancel" (TyFun (TyCon "CancelToken") (TyCon "Unit")))
@@ -563,6 +583,8 @@ stopStage p sig mkDeadline limits done unfinished = deferThen (liftIO (_ =>
 (DTypeSig false "stopLaunch" (TyFun (TyApp (TyCon "LaunchTicket") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyCon "LaunchStop") (TyApp (TyCon "LaunchTicket") (TyVar "p"))))))
 (DFunDef false "stopLaunch" ((PVar "ticket")) (EMatch (EApp (EVar "abortStart") (EVar "ticket")) (arm (PCon "Ok" (PCon "LaunchAborted")) () (EVar "LaunchStopped")) (arm (PCon "Ok" (PCon "LaunchFailed" (PVar "err"))) () (EApp (EVar "LaunchCleanupFailed") (EVar "err"))) (arm (PCon "Ok" (PCon "LaunchPending")) () (EApp (EApp (EVar "LaunchCleanupPending") (EVar "ticket")) (EVar "None"))) (arm (PCon "Ok" (PCon "LaunchStarted" PWild)) () (EApp (EApp (EVar "LaunchCleanupPending") (EVar "ticket")) (EVar "None"))) (arm (PCon "Err" (PCon "ProcessBusy")) () (EApp (EApp (EVar "LaunchCleanupPending") (EVar "ticket")) (EVar "None"))) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EVar "LaunchCleanupPending") (EVar "ticket")) (EApp (EVar "Some") (EVar "err"))))))
 (DData Public "StopResult" () ((variant "Stopped" (ConPos (TyCon "ExitStatus"))) (variant "Killed" (ConPos (TyCon "ExitStatus"))) (variant "KillTimedOut" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "StopResult")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Stopped" (PVar "$der$a0")) (PCon "Stopped" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Killed" (PVar "$der$a0")) (PCon "Killed" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "KillTimedOut") (PCon "KillTimedOut")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "StopResult")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Stopped" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Stopped ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Killed" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Killed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "KillTimedOut") () (ELit (LString "KillTimedOut")))))))
 (DTypeSig true "terminateUntil" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Duration") (TyFun (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult")))))))
 (DFunDef false "terminateUntil" ((PVar "p") (PVar "grace") (PVar "deadline")) (EIf (EBinOp "<=" (EApp (EVar "toMillis") (EVar "grace")) (ELit (LInt 0))) (EApp (EApp (EVar "killStage") (EVar "p")) (EVar "deadline")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stopStage") (EVar "p")) (EVar "Terminate")) (EApp (EVar "after") (EVar "grace"))) (EListLit (EVar "deadline"))) (EVar "Stopped")) (EApp (EApp (EVar "killStage") (EVar "p")) (EVar "deadline")))))
 (DTypeSig false "killStage" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult"))))))

@@ -56,6 +56,8 @@ data ReadResult
 How a read ended: `Read` with the bytes that arrived, `EndOfStream`
 when the other side closed the stream, or the reason it stopped early.
 
+Instances: `Eq`, `Debug`
+
 ### `WriteResult`
 
 ```
@@ -68,6 +70,8 @@ data WriteResult
 How a write ended. Every case carries the number of bytes written
 before it ended, which for `Written` is all of them.
 
+Instances: `Eq`, `Debug`
+
 ### `WaitResult`
 
 ```
@@ -79,6 +83,8 @@ data WaitResult
 
 How a wait ended: `ChildExited` with the child's exit status, or the
 reason the wait stopped early.
+
+Instances: `Eq`, `Debug`
 
 ### `newCancelToken`
 
@@ -240,6 +246,8 @@ How `terminateUntil` ended.
 had to be killed. Both carry its exit status. `KillTimedOut` means it was
 still running when the deadline passed, so the caller still owns the
 process.
+
+Instances: `Eq`, `Debug`
 
 ### `terminateUntil`
 

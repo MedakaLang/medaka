@@ -32,6 +32,30 @@ options = SpawnOptions {
 pipedOptions : List String -> SpawnOptions
 pipedOptions args = { options | argv = args, stdin = Piped, stdout = Piped }
 
+test "how a read, a write, a wait and a stop ended can be compared and printed" =
+  expectEqual
+    (
+      True,
+      [
+        "ReadTimedOut",
+        "WriteTimedOut 2",
+        "ChildExited (Exited 3)",
+        "Killed (Signalled 9 False)",
+      ],
+    )
+    (
+      ChildExited (Exited 0) == ChildExited (Exited 0)
+        && Written 4 /= WriteTimedOut 4
+        && ReadCancelled /= EndOfStream
+        && Stopped (Exited 0) /= KillTimedOut,
+      [
+        debug ReadTimedOut,
+        debug (WriteTimedOut 2),
+        debug (ChildExited (Exited 3)),
+        debug (Killed (Signalled 9 False)),
+      ],
+    )
+
 test "cancel tokens retain cancellation" =
   let token = newCancelToken ()
   let before = cancelled token

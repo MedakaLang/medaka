@@ -51,6 +51,7 @@ public export data ReadResult =
   | EndOfStream
   | ReadTimedOut
   | ReadCancelled
+  deriving (Eq, Debug)
 
 {- | How a write ended. Every case carries the number of bytes written
    before it ended, which for `Written` is all of them. -}
@@ -58,6 +59,7 @@ public export data WriteResult =
   | Written Int
   | WriteTimedOut Int
   | WriteCancelled Int
+  deriving (Eq, Debug)
 
 {- | How a wait ended: `ChildExited` with the child's exit status, or the
    reason the wait stopped early. -}
@@ -65,6 +67,7 @@ public export data WaitResult =
   | ChildExited ExitStatus
   | WaitTimedOut
   | WaitCancelled
+  deriving (Eq, Debug)
 
 {- | A new token, not yet cancelled. -}
 export
@@ -352,6 +355,7 @@ public export data StopResult =
   | Stopped ExitStatus
   | Killed ExitStatus
   | KillTimedOut
+  deriving (Eq, Debug)
 
 {- | Stops the child: asks it to exit, waits up to `grace`, and kills it
    when it has not.

@@ -1,5 +1,5 @@
 # META
-source_lines=506
+source_lines=530
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
@@ -35,6 +35,30 @@ options = SpawnOptions {
 
 pipedOptions : List String -> SpawnOptions
 pipedOptions args = { options | argv = args, stdin = Piped, stdout = Piped }
+
+test "how a read, a write, a wait and a stop ended can be compared and printed" =
+  expectEqual
+    (
+      True,
+      [
+        "ReadTimedOut",
+        "WriteTimedOut 2",
+        "ChildExited (Exited 3)",
+        "Killed (Signalled 9 False)",
+      ],
+    )
+    (
+      ChildExited (Exited 0) == ChildExited (Exited 0)
+        && Written 4 /= WriteTimedOut 4
+        && ReadCancelled /= EndOfStream
+        && Stopped (Exited 0) /= KillTimedOut,
+      [
+        debug ReadTimedOut,
+        debug (WriteTimedOut 2),
+        debug (ChildExited (Exited 3)),
+        debug (Killed (Signalled 9 False)),
+      ],
+    )
 
 test "cancel tokens retain cancellation" =
   let token = newCancelToken ()
@@ -522,6 +546,7 @@ test "an expired deadline still observes the child reaped by Kill" =
 (DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "argv" (EListLit)) (fa "cwd" (ELit (LString "/tmp"))) (fa "env" (EListLit)) (fa "stdin" (EVar "Null")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")) (fa "group" (EVar "SameGroup")))))
 (DTypeSig false "pipedOptions" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "SpawnOptions")))
 (DFunDef false "pipedOptions" ((PVar "args")) (ERecordUpdate (EVar "options") ((fa "argv" (EVar "args")) (fa "stdin" (EVar "Piped")) (fa "stdout" (EVar "Piped")))))
+(DTest false "how a read, a write, a wait and a stop ended can be compared and printed" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (ELit (LString "ReadTimedOut")) (ELit (LString "WriteTimedOut 2")) (ELit (LString "ChildExited (Exited 3)")) (ELit (LString "Killed (Signalled 9 False)"))))) (ETuple (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 0)))) (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 0))))) (EBinOp "/=" (EApp (EVar "Written") (ELit (LInt 4))) (EApp (EVar "WriteTimedOut") (ELit (LInt 4))))) (EBinOp "/=" (EVar "ReadCancelled") (EVar "EndOfStream"))) (EBinOp "/=" (EApp (EVar "Stopped") (EApp (EVar "Exited") (ELit (LInt 0)))) (EVar "KillTimedOut"))) (EListLit (EApp (EVar "debug") (EVar "ReadTimedOut")) (EApp (EVar "debug") (EApp (EVar "WriteTimedOut") (ELit (LInt 2)))) (EApp (EVar "debug") (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 3))))) (EApp (EVar "debug") (EApp (EVar "Killed") (EApp (EApp (EVar "Signalled") (ELit (LInt 9))) (EVar "False"))))))))
 (DTest false "cancel tokens retain cancellation" (EBlock (DoLet false false (PVar "token") (EApp (EVar "newCancelToken") (ELit LUnit))) (DoLet false false (PVar "before") (EApp (EVar "cancelled") (EVar "token"))) (DoExpr (EApp (EVar "cancel") (EVar "token"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EVar "True"))) (ETuple (EVar "before") (EApp (EVar "cancelled") (EVar "token")))))))
 (DTest false "cancel takes priority over an expired deadline" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt -1)))))) (DoLet false false (PVar "token") (EApp (EVar "newCancelToken") (ELit LUnit))) (DoExpr (EApp (EVar "cancel") (EVar "token"))) (DoLet false false (PVar "result") (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/true"))) (EVar "options")) (EVar "deadline")) (EVar "token")))) (DoExpr (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Ok" (PCon "StartCancelled" (PCon "LaunchStopped"))) () (EVar "True")) (arm PWild () (EVar "False")))))))
 (DTest false "expired deadline stops before submission" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt -1)))))) (DoLet false false (PVar "result") (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/true"))) (EVar "options")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoExpr (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Ok" (PCon "StartTimedOut" (PCon "LaunchStopped"))) () (EVar "True")) (arm PWild () (EVar "False")))))))
@@ -596,6 +621,7 @@ test "an expired deadline still observes the child reaped by Kill" =
 (DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "argv" (EListLit)) (fa "cwd" (ELit (LString "/tmp"))) (fa "env" (EListLit)) (fa "stdin" (EVar "Null")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")) (fa "group" (EVar "SameGroup")))))
 (DTypeSig false "pipedOptions" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "SpawnOptions")))
 (DFunDef false "pipedOptions" ((PVar "args")) (ERecordUpdate (EVar "options") ((fa "argv" (EVar "args")) (fa "stdin" (EVar "Piped")) (fa "stdout" (EVar "Piped")))))
+(DTest false "how a read, a write, a wait and a stop ended can be compared and printed" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (ELit (LString "ReadTimedOut")) (ELit (LString "WriteTimedOut 2")) (ELit (LString "ChildExited (Exited 3)")) (ELit (LString "Killed (Signalled 9 False)"))))) (ETuple (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 0)))) (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 0))))) (EBinOp "/=" (EApp (EVar "Written") (ELit (LInt 4))) (EApp (EVar "WriteTimedOut") (ELit (LInt 4))))) (EBinOp "/=" (EVar "ReadCancelled") (EVar "EndOfStream"))) (EBinOp "/=" (EApp (EVar "Stopped") (EApp (EVar "Exited") (ELit (LInt 0)))) (EVar "KillTimedOut"))) (EListLit (EApp (EMethodRef "debug") (EVar "ReadTimedOut")) (EApp (EMethodRef "debug") (EApp (EVar "WriteTimedOut") (ELit (LInt 2)))) (EApp (EMethodRef "debug") (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 3))))) (EApp (EMethodRef "debug") (EApp (EVar "Killed") (EApp (EApp (EVar "Signalled") (ELit (LInt 9))) (EVar "False"))))))))
 (DTest false "cancel tokens retain cancellation" (EBlock (DoLet false false (PVar "token") (EApp (EVar "newCancelToken") (ELit LUnit))) (DoLet false false (PVar "before") (EApp (EVar "cancelled") (EVar "token"))) (DoExpr (EApp (EVar "cancel") (EVar "token"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EVar "True"))) (ETuple (EVar "before") (EApp (EVar "cancelled") (EVar "token")))))))
 (DTest false "cancel takes priority over an expired deadline" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt -1)))))) (DoLet false false (PVar "token") (EApp (EVar "newCancelToken") (ELit LUnit))) (DoExpr (EApp (EVar "cancel") (EVar "token"))) (DoLet false false (PVar "result") (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/true"))) (EVar "options")) (EVar "deadline")) (EVar "token")))) (DoExpr (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Ok" (PCon "StartCancelled" (PCon "LaunchStopped"))) () (EVar "True")) (arm PWild () (EVar "False")))))))
 (DTest false "expired deadline stops before submission" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt -1)))))) (DoLet false false (PVar "result") (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/true"))) (EVar "options")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoExpr (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Ok" (PCon "StartTimedOut" (PCon "LaunchStopped"))) () (EVar "True")) (arm PWild () (EVar "False")))))))
