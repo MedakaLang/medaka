@@ -1,0 +1,6 @@
+extern __setRef__ : Ref Int -> Int -> Unit
+
+main =
+  let s = Ref "x"
+  s := "y"
+  println !s

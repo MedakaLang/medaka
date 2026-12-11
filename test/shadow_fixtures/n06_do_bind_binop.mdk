@@ -1,0 +1,6 @@
+g : Option Int
+g = do
+  (1 + 2) <- Some 7
+  pure 1
+
+main = println g

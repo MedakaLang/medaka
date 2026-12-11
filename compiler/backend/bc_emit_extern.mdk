@@ -1,7 +1,7 @@
 import backend.bc_emit_state.{EmitState, EmitFault(..), reference}
 import backend.bc_extern.{VmLowering(..), vmExtern}
 import backend.bc_isa.{
-  OpcodeRow, OperandKind(..), StackUse(..), Flow(..), opcodeAt
+  OpcodeRow, OperandKind(..), StackUse(..), Flow(..), opcodeAt, inlineOwner
 }
 import backend.bc_object.{Reference(..), FunctionCode(..)}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
@@ -25,8 +25,8 @@ inlineShape key opcode arity = match opcodeAt opcode
       (Fixed 0, 0, Trap) => key == fallthroughName && arity == 1
       _ => False
     match operands
-      Some values if row.inlineExtern == Some key && compatible =>
-        Ok (row, values)
+      Some values if row.inlineExtern == Some (inlineOwner key)
+        && compatible => Ok (row, values)
       _ => Err (EmitFault key "runtime inline opcode disagrees with its ABI")
 
 argumentLoads : Int -> List AsmItem

@@ -3,7 +3,7 @@ import backend.bc_isa.{
   OpcodeRow, OperandKind(..), StackUse(..), Flow(..), Instruction(..),
   DecodeFault(..), opcodeRows, opcodeAt, opcodeNamed, encodeInstructions,
   decodeInstructions, instructionSize, stackEffect, renderOpcodeHeader,
-  valueKinds, opcodeImplemented, runtimeOpcodeNames
+  valueKinds, opcodeImplemented, runtimeOpcodeNames, inlineAliases
 }
 import backend.extern_catalog.{catalogRows, rowName, rowLlvm, Disposition(..)}
 import bytes as B
@@ -36,7 +36,7 @@ test "bytecode covers every LLVM inline extern exactly once" =
       catalogRows
   expectEqual
     (sort expected)
-    (sort (filterMap (r => r.inlineExtern) opcodeRows))
+    (sort (filterMap (r => r.inlineExtern) opcodeRows ++ map fst inlineAliases))
 
 test "every opcode shape round trips through its byte encoding" = forRows (r =>
   let instruction = Instruction r.ordinal (map (_ => 0) r.operands)

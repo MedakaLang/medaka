@@ -16,13 +16,18 @@ plain : Ref Int -> Unit
 plain r =
   r := 3
 
--- A `setRef` the file rebinds is not the prelude's: the write is reported and
--- the source left alone.  The prelude's `setRef` in the same file is still
--- rewritten.
--- expect-next-line rule-prefer-assign-op unfixed
+-- A `setRef` the file rebinds is not the prelude's, and `:=` writes through the
+-- runtime's own, so the call is neither reported nor rewritten.  The prelude's
+-- `setRef` in the same file is still reported and rewritten.
 reboundWhere r = setRef r 5
   where
     setRef a b = ()
+
+reboundParam setRef r = setRef r 5
+
+reboundLocal r =
+  let setRef a b = ()
+  setRef r 5
 
 -- expect-next-line rule-prefer-assign-op
 plainAfterRebound r = setRef r 6

@@ -100,7 +100,6 @@ frontend.desugar bindMethodName "andThen" spellable	1
 frontend.desugar bindMethodName "deferThen" spellable	1
 frontend.desugar callBin "RCon" unspellable	1
 frontend.desugar callBin "RRecord" unspellable	1
-frontend.desugar callBin "setRef" spellable	1
 frontend.desugar fieldWrapName "derivedDebugWrap" spellable	1
 frontend.desugar fieldWrapName "derivedShowWrap" spellable	1
 frontend.desugar genName "$\{family}$\{stem}" unspellable	1
@@ -160,6 +159,7 @@ ir.sexp deferNodeName "EDefer" unspellable	1
 ir.sexp deferNodeName "EDo" unspellable	1
 support.stage_count stagePrefix "[stage]\t" unspellable	1
 support.util fallthroughName "$fallthrough" unspellable	1
+support.util setRefName "$setRef" unspellable	1
 tools.doc headArgName "_" spellable	1
 tools.doctest engineName "eval" spellable	1
 tools.doctest engineName "native" spellable	1

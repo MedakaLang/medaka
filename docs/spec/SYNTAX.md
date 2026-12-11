@@ -553,6 +553,8 @@ p7 =
     None => 0
 ```
 
+A parameter is a pattern: text that is not a pattern, such as `(1 + 2) => x`, is a parse error (`expected a pattern`), never a wildcard.
+
 ## Operators
 
 ```medaka
@@ -1615,14 +1617,17 @@ with the `!` operator — the OCaml spelling:
 ```medaka
 main =
   let count = Ref 0  -- immutable BINDING of a mutable CELL
-  count := 42  -- `:=` writes the cell (sugar for `setRef count 42`)
+  count := 42  -- `:=` writes the cell (the same write as `setRef count 42`)
   count := !count + 1  -- `!` reads the cell; `:=` is right-assoc, low prec
   println !count  -- => 43
 ```
 
-`x := e` is surface sugar that desugars to `setRef x e` (type
+`x := e` is surface sugar for the runtime's ref write (type
 `Ref a -> a -> Unit`), so `x` must be a `Ref`; a non-`Ref` left side is a
-type error. `setRef` may still be called directly.
+type error. The write is named by a generated name no program can bind, so a
+binding, import, parameter or local of your own called `setRef` does not
+capture it. `setRef` may still be called directly; a written `setRef` is
+whatever the name denotes where it is written.
 
 `!x` reads the cell. It binds TIGHTER than function application, so `f !x` is
 `f (!x)` — no parentheses needed in argument position. `.value` remains a valid

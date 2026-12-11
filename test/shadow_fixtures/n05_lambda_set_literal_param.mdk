@@ -1,0 +1,3 @@
+data T = A Int | B { x : Int }
+
+main = println ((B { 1 } => 1) (A 3))

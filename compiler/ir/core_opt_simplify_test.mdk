@@ -321,7 +321,7 @@ readRef = "(CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1)"
 -- `r := !r * 10 + d` as a statement.
 setDigit : Int -> String
 setDigit d =
-  "(CSExpr (CApp (CVar \"setRef\" AGlobal) ((CVar \"r\" AGlobal) (CBinPrim \"+\" (CBinPrim \"*\" \{readRef} \{lit 10} \"Int\") \{lit d} \"Int\")) CallDynamic false))"
+  "(CSExpr (CApp (CVar \"$setRef\" AGlobal) ((CVar \"r\" AGlobal) (CBinPrim \"+\" (CBinPrim \"*\" \{readRef} \{lit 10} \"Int\") \{lit d} \"Int\")) CallDynamic false))"
 
 -- ── guards that need a binder the lowering would have renamed ──────────────
 

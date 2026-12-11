@@ -7,6 +7,8 @@ import support.util.{
   joinNl,
   parseDecChecked,
   compareDecMag,
+  generatedExternSpelling,
+  sentinelExternName,
 }
 import list.{take}
 import array
@@ -96,4 +98,17 @@ test "decimal parsing checks the tagged-Int boundary before accumulation" = expe
     expectEqual None (parseDecChecked "4611686018427387904"),
     expectEqual None (parseDecChecked "9999999999999999999999999999999999999"),
     expectEqual (Some 7) (parseDecChecked "000_000_7"),
+  ]
+
+test "a generated extern name maps back to the spelling runtime.mdk declares it with" = expectAll
+  [
+    expectEqual (Some "__setRef__") (generatedExternSpelling "$setRef"),
+    expectEqual
+      (Some "__fallthrough__")
+      (generatedExternSpelling "$fallthrough"),
+    expectEqual None (generatedExternSpelling "setRef"),
+    expectEqual None (generatedExternSpelling "__setRef__"),
+    expectEqual
+      (Some "__setRef__")
+      (generatedExternSpelling (sentinelExternName "__setRef__")),
   ]

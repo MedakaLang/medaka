@@ -1,0 +1,6 @@
+h : Int -> Int
+h n
+  | (n + 1) <- Some 7 = 1
+  | otherwise = 2
+
+main = println (h 0)

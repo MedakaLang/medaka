@@ -95,10 +95,11 @@ An `export import m.{...}` carries constructors only through `T(..)`.
   `index`, `setIndex`, `display` in interpolation, `andThen` and `pure` in `do`,
   `deferThen` and `deferPure` in `defer`, `fromEntries` in map and set literals, `hash`,
   `eq`, `compare`, `debug`, `derivedHashStep`, `derivedShowWrap`, `to_rep` in
-  `deriving`) denotes the prelude declaration, whatever the module binds. `setRef` (the
-  desugaring of `r := v`) is NOT yet routed through `$core`: a user or imported `setRef`
-  with a fitting type still captures `r := v`. That is an open S0 issue, and this clause
-  does not yet hold for that one name.
+  `deriving`) denotes the prelude declaration, whatever the module binds. The desugaring
+  of `r := v` is the runtime's `setRef` extern under the generated name `$setRef`
+  (`setRefName`), declared in `runtime.mdk` as `__setRef__` and renamed by desugar like
+  the guard sentinel `$fallthrough`; no program can bind it, so a user, imported, parameter
+  or local `setRef` leaves `r := v` alone.
 - **L7 (operators).** An operator denotes its prelude method; no bare binding changes it.
 - **L8 (reaching a hidden method).** A method hidden by rungs 1-4 is reached through a
   module alias (`import core as C`, then `C.m`) or a member alias

@@ -113,6 +113,17 @@ runtimeAbiRows = [
       canonicalSignature = "v1:Ref a -> a -> Unit",
     },
   ),
+  -- "$setRef" is `support.util.setRefName`
+  (
+    "$setRef",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["Ref", "a"],
+      resultHead = "Unit",
+      canonicalSignature = "v1:Ref a -> a -> Unit",
+    },
+  ),
   (
     "fileOpenReadRaw",
     CallableShape {

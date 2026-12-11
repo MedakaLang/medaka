@@ -1,0 +1,6 @@
+import lib.*
+
+main =
+  let s = Ref "x"
+  s := "y"
+  println !s

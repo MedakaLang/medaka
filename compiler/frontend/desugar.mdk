@@ -72,6 +72,7 @@ import support.util.{
   allList,
   fallthroughName,
   sentinelExternName,
+  setRefName,
   reverseL,
   lookupAssoc,
 }
@@ -256,11 +257,11 @@ rewriteSugar : Expr -> Expr
 rewriteSugar (EGuards arms) = guardsToCore arms
 rewriteSugar (ESection s) = sectionToCore s
 rewriteSugar (EStringInterp parts) = interpToCore parts
--- `x := e` (reference write) → `setRef x e` (the existing `setRef` extern).
--- Pure surface sugar: no dedicated typecheck/eval arm — the application flows
--- through `setRef`'s signature (`Ref a -> a -> Unit`), so a non-`Ref` LHS
--- is a type error at the call site.
-rewriteSugar (EBinOp ":=" lhs rhs _) = callBin "setRef" lhs rhs
+-- `x := e` (reference write) → `$setRef x e`, the unspellable twin of the
+-- `setRef` extern.  Pure surface sugar: no dedicated typecheck/eval arm — the
+-- application flows through the extern's signature (`Ref a -> a -> Unit`), so
+-- a non-`Ref` LHS is a type error at the call site.
+rewriteSugar (EBinOp ":=" lhs rhs _) = callBin setRefName lhs rhs
 -- `a[i]` / `a.[i]` (read position) → `index a i` (Index interface dispatch).
 rewriteSugar (EIndex a i) = callPrelude "index" a i
 -- `a.[lo..hi]` / `a.[lo..=hi]` (slice) → `slice a lo hi'` (Slice interface

@@ -368,6 +368,19 @@ checkRunBuildAll pairs =
   let shared = sharedPaths (map snd pairs)
   flatMap (checkRunBuildGroup shared) (chunks (testJobs ()) pairs)
 
+{- | `medaka run --engine vm` over every entry, one spawn each, at most
+   `testJobs ()` at once. Each element is what `boundedVerbsSeconds` returns
+   for its entry, in input order: `(exit, stdout, stderr)`, or the error that
+   stopped the spawn. A caller grades the engine's exit code and stdout
+   against `run`'s, so the stderr is handed back only as the spawn produced it. -}
+export
+runVmAll : List String -> <Exec, IO> List (Result String (Int, String, String))
+runVmAll entries =
+  let bin = medakaBin ()
+  boundedVerbsSeconds
+    spawnTimeoutSeconds
+    (map (entry => (bin, ["run", "--engine", "vm", entry])) entries)
+
 checkRunBuildGroup : List String ->
   List (String, String) ->
   <Exec, IO> List (Result String Agreement)

@@ -199,7 +199,7 @@ import frontend.desugar.{exprSpanLoc, joinLocs}
 import types.tc_foreign.{
   directExternSigs, externDecls, ffiCheckExternsCatalogRow,
   ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternsShadow,
-  ffiStampMode
+  ffiStampMode, nonGeneratedExternDecls
 }
 import frontend.resolve.{firstExprLoc, stampDeclWith, stampTopScope}
 import list.{findMap, updateAt}
@@ -1426,7 +1426,8 @@ liveVarIdsOf mctx m =
 -- whatever else it names, or the declaration is a located type error.  The scheme
 -- built here is the declaration verbatim.
 userExternSchemes : ModuleCtx -> List Decl -> List (String, Scheme)
-userExternSchemes mctx decls = externSchemesGo mctx (externDecls decls)
+userExternSchemes mctx decls =
+  externSchemesGo mctx (nonGeneratedExternDecls (externDecls decls))
 
 -- The pre-#1280 body, unchanged, over the ORIGIN-STAMPED list.  It is split out
 -- rather than folded into `externSchemes` so that the recursion cannot re-enter

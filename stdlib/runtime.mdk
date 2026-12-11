@@ -72,6 +72,12 @@ extern Ref : a -> Ref a
 -- name is kept out of the reference.
 extern setRef : Ref a -> a -> Unit
 
+-- Internal: what `r := v` desugars to.  Desugar renames this declaration to an
+-- unspellable name, so a program's own `setRef` (a binding, an import, a
+-- parameter) cannot capture the write.  Same signature and implementation as
+-- `setRef`.  Not meant for direct use.
+extern __setRef__ : Ref a -> a -> Unit
+
 -- # Files
 
 -- An `Err` text from a file extern opens with a token, `"TOKEN: message"`: a

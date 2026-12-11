@@ -72,6 +72,7 @@ import types.tc_diag_text.{
   bangOnBoolMsg,
   binderNonExhaustiveMsg,
   bindOutsideDoMsg,
+  calleeSpelling,
   containerArgHint,
   containerArgMsg,
   discardedValueFix,
@@ -2022,7 +2023,7 @@ inferAppNotFunction mctx appExpr ft r =
   let takes = applied - 1
   -- Reported at the application, not at a construct around it.
   let loc = appSpanLoc mctx.mcLoc appExpr
-  match appSpineName appExpr
+  match map calleeSpelling (appSpineName appExpr)
     Some name =>
       if takes >= 1 then
         pushTypeError

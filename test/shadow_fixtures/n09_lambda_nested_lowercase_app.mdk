@@ -1,0 +1,4 @@
+f : Int -> Int
+f n = n
+
+main = println (((Some (f 1)) => "nested") (Some 9))

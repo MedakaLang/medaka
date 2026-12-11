@@ -34,26 +34,31 @@
    prints on its own account is absorbed there and never reaches a reader. A
    red run therefore names every disagreeing cell and its columns at once.
 
+   Every row also grades the vm engine: `medaka run --engine vm` must print
+   the exit code and stdout `run` printed, shown as the `vm=` column. A vm
+   spawn that cannot run fails its row; no row is known-red.
+
    Runs under `medaka test --native`: it spawns subprocesses and reads the
    corpus, neither of which the interpreter binds. -}
 
 import compiler_cli_test_support.{
   Agreement(..), binaryRanClean, boundedVerbsSeconds, checkRunBuild,
-  checkRunBuildAll, expectVerbExitStartsWithAndContains, summarizeSweep,
-  sweepAgreements, verdictOf
+  checkRunBuildAll, expectVerbExitStartsWithAndContains, runVmAll,
+  summarizeSweep, sweepAgreements, verdictOf
 }
 import fs.{fixtureDirs, mkdirAll}
-import list.{sort}
+import list.{lookup, sort, zip}
 import path.{basename}
 import string.{
   contains, countOccurrences, endsWith, padRight, replaceAll, stripSuffix
 }
 import test.{
-  Expectation,
+  Expectation(..),
   expectAll,
   expectAtLeast,
   expectEach,
   expectEqual,
+  expectEqualLines,
   expectLineContainsAll,
   fail,
   pass,
@@ -1583,6 +1588,108 @@ table = [
     "x_pr7_user_slice_inclusive_end.mdk"
     "L6 (MedakaLang/medaka#4399): a user `sliceInclusiveEnd` is not the inclusive slice's, so `xs.[1..=2]` is [|20, 30|]"
     "[|20, 30|]\n",
+  accepts
+    "x_pr8_assign_own_setref.mdk"
+    "L6: `r := v` called a user `setRef`; the module's own `setRef _ _ = ()` is not the write `r := 5` generates, so `!r` is 5"
+    "5\n",
+  accepts
+    "x_pr9_assign_wildcard_setref/main.mdk"
+    "L6: a `setRef` brought by `import lib.*` is not the write `r := 5` generates, so `!r` is 5"
+    "5\n",
+  accepts
+    "x_pr10_assign_member_setref/main.mdk"
+    "L6: a `setRef` brought by `import lib.{setRef}` is not the write `r := 5` generates, so `!r` is 5"
+    "5\n",
+  accepts
+    "x_pr11_assign_param_setref.mdk"
+    "L6: a parameter `setRef` is not the write `r := 5` generates, so `f` returns 5"
+    "5\n",
+  accepts
+    "x_pr12_assign_local_setref.mdk"
+    "L6: a `let setRef` is not the write `r := 5` generates, so `!r` is 5"
+    "5\n",
+  accepts
+    "x_pr13_assign_no_setref.mdk"
+    "L6: with no `setRef` in scope `r := 5` writes the cell, so `!r` is 5"
+    "5\n",
+  accepts
+    "x_pr14_setref_written_call.mdk"
+    "L6: a written `setRef r 7` still names the runtime's `setRef`, so `!r` is 7"
+    "7\n",
+  rejectsOne
+    "x_pr15_extern_narrow.mdk"
+    "L6: a user `extern __setRef__` at a strict instance of the write's type is one located error, not a narrowing of `:=`"
+    "names a runtime-generated extern"
+    "T-FFI-BUILTIN-SHADOW",
+  rejectsOne
+    "x_pr16_extern_export/main.mdk"
+    "L6: an exported `extern __setRef__` is refused where it is declared, so no importer's `:=` is captured"
+    "names a runtime-generated extern"
+    "T-FFI-BUILTIN-SHADOW",
+  rejectsOne
+    "x_pr17_extern_effect.mdk"
+    "L6: a user `extern __setRef__` carrying an `<FFI \"c\">` row is refused, so `:=` performs no FFI"
+    "names a runtime-generated extern"
+    "T-FFI-BUILTIN-SHADOW",
+  rejectsOne
+    "x_pr18_extern_fallthrough.mdk"
+    "a user `extern __fallthrough__` is refused as `__setRef__` is: both are the runtime's generated names"
+    "names a runtime-generated extern"
+    "T-FFI-BUILTIN-SHADOW",
+  accepts
+    "x_pr20_extern_catalog_type.mdk"
+    "L6: a user `extern __setRef__` at the catalog's own type types `:=` as the catalog does, so `!r` is 5"
+    "5\n",
+  rejectsOne
+    "x_pr19_assign_applied_to_three.mdk"
+    "L6: the arity error for `(r := 5) 3` names `setRef`, never the generated `$setRef`"
+    "`setRef` takes 2 arguments but is applied to 3"
+    "T-NOT-A-FUNCTION",
+  rejectsOne
+    "n01_lambda_negative_literal_param.mdk"
+    "a negative literal is no pattern, so `((-1) => e)` is one parse error on every verb, never a wildcard parameter"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n02_lambda_interpolated_string_param.mdk"
+    "an interpolated string is no pattern, so it is one parse error as a lambda parameter"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n03_lambda_field_access_param.mdk"
+    "a field access `p.v` is no pattern, so it is one parse error as a lambda parameter"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n04_lambda_binop_param.mdk"
+    "an operator expression is no pattern, so `((1 + 2) => e)` is one parse error as a lambda parameter"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n05_lambda_set_literal_param.mdk"
+    "the set-literal form `B { 1 }` is no record pattern, so it is one parse error as a lambda parameter"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n06_do_bind_binop.mdk"
+    "an operator expression is no pattern, so `(1 + 2) <- e` in a `do` block is one parse error"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n07_guard_bind_binop.mdk"
+    "an operator expression is no pattern, so a guard bind `(n + 1) <- e` is one parse error"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n08_multi_param_lambda_binop.mdk"
+    "one non-pattern parameter of a multi-parameter lambda is one parse error"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n09_lambda_nested_lowercase_app.mdk"
+    "a lowercase application nested in a constructor parameter is no pattern, so it is one parse error"
+    "expected a pattern"
+    "P-PARSE",
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the
@@ -1623,6 +1730,7 @@ data Graded = Graded {
   runV : String,
   buildV : String,
   grade : String,
+  vmV : String,
   ok : Bool,
   note : String,
 }
@@ -1658,6 +1766,7 @@ structuralRow entry note = Graded {
   runV = "-",
   buildV = "-",
   grade = "-",
+  vmV = "-",
   ok = False,
   note = " \{note}",
 }
@@ -1681,12 +1790,13 @@ planOne scratch r =
     Err e => Err (structuralRow r.entry "missing fixture file: \{e}")
     Ok _ => Ok (entrypath, "\{scratch}/\{binName r.entry}.bin")
 
-gradeOne : Row ->
+gradeOne : List (String, Result String (Int, String, String)) ->
+  Row ->
   (String, String) ->
   Result String Agreement ->
   <FileRead, IO> Graded
-gradeOne r _ (Err e) = structuralRow r.entry e
-gradeOne r (_, binPath) (Ok a) =
+gradeOne _ r _ (Err e) = structuralRow r.entry e
+gradeOne vms r (_, binPath) (Ok a) =
   let checkV = verdictOf a.checkCode
   let runV = verdictOf a.runCode
   -- A `build` ACCEPT must have produced a binary: exit 0 alone would
@@ -1700,22 +1810,56 @@ gradeOne r (_, binPath) (Ok a) =
   let diagOk = match diagNote
     None => True
     Some _ => False
+  let diagText = match diagNote
+    None => ""
+    Some msg => "\n\{msg}"
+  let (vmV, vmText) = vmGrade r.entry vms a
   Graded {
     entry = r.entry,
     checkV = checkV,
     runV = runV,
     buildV = buildV,
     grade = grade,
+    vmV = vmV,
     ok =
       checkV == r.expCheck
         && runV == r.expRun
         && buildV == r.expBuild
         && gradePasses grade
-        && diagOk,
-    note = match diagNote
-      None => ""
-      Some msg => "\n\{msg}",
+        && diagOk
+        && vmV == "ok",
+    note = diagText ++ vmText,
   }
+
+{- | The vm leg of one cell, against `run`'s exit code and stdout: `ok` when
+   both agree, `DIFF` when either differs (the note then names both exit
+   codes and the first stdout line that differs), and `ERR` when the vm spawn
+   could not run or was never planned for this entry. -}
+vmGrade : String ->
+  List (String, Result String (Int, String, String)) ->
+  Agreement ->
+  (String, String)
+vmGrade entry vms a = match lookup entry vms
+  None => ("ERR", "\n    vm: no vm spawn was planned for this entry")
+  Some (Err e) => ("ERR", "\n    \{entry}: vm could not run: \{e}")
+  Some (Ok (vmCode, vmOut, _)) =>
+    if vmCode == a.runCode && vmOut == a.runOut then
+      ("ok", "")
+    else
+      (
+        "DIFF",
+        "\n    vm exit \{intToString vmCode}, run exit \{intToString a.runCode}"
+          ++ (if vmOut == a.runOut then
+            ""
+          else
+            "; stdout: \{firstDiffLine vmOut a.runOut}"),
+      )
+
+-- The first line where `run`'s stdout (expected) and the vm's (got) part ways.
+firstDiffLine : String -> String -> String
+firstDiffLine vmOut runOut = match expectEqualLines runOut vmOut
+  Fail msg _ _ => msg
+  Pass _ _ => ""
 
 cellRowFailure : Graded -> Option String
 cellRowFailure g =
@@ -1723,10 +1867,13 @@ cellRowFailure g =
     None
   else
     Some
-      "  \{padRight 60 ' ' g.entry} check=\{padRight 7 ' ' g.checkV} run=\{padRight 7 ' ' g.runV} build=\{padRight 7 ' ' g.buildV} value=\{g.grade}\{g.note}"
+      "  \{padRight 60 ' ' g.entry} check=\{padRight 7 ' ' g.checkV} run=\{padRight 7 ' ' g.runV} build=\{padRight 7 ' ' g.buildV} value=\{g.grade} vm=\{g.vmV}\{g.note}"
 
 sweep : Unit -> <Exec, FileRead, IO> Expectation
-sweep () = sweepAgreements table planOne gradeOne cellRowFailure summarizeSweep
+sweep () =
+  let entries = map rowEntry table
+  let vms = zip entries (runVmAll (map (e => "\{corpus ()}/\{e}") entries))
+  sweepAgreements table planOne (gradeOne vms) cellRowFailure summarizeSweep
 
 -- A row may name a secondary entry point inside a fixture directory
 -- (`<dir>/order-swapped.mdk`), which grades that directory a second way;

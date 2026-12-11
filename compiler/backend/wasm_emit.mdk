@@ -305,6 +305,7 @@ import support.util.{
   lookupAssoc,
   listLen,
   maxI,
+  setRefName,
   startsWith,
   u64HalvesHex,
   isEmptyL,
@@ -5665,7 +5666,7 @@ emitAppRef prog env d app =
         emitLeafExternRef prog env d noDeclLoc siteSentinelName args
       else if hasFamilyW prog f0 "ref" && runtimeNameW prog f0 == "Ref" then
         emitRefBoxNew prog env d args
-      else if hasFamilyW prog f0 "ref" && runtimeNameW prog f0 == "setRef" then
+      else if isRefSetW prog f0 then
         emitRefBoxSet prog env d args
       else if isFfiExternW prog f then
         emitFfiAppW prog env d hd f args CallValueW
@@ -8417,7 +8418,7 @@ emitTailCallW prog env app =
         emitFfiAppW prog env 0 hd f args CallTailW
       else if f0 == siteSentinelName
         || hasFamilyW prog f0 "ref" && runtimeNameW prog f0 == "Ref"
-        || hasFamilyW prog f0 "ref" && runtimeNameW prog f0 == "setRef"
+        || isRefSetW prog f0
         || isSome (externFamilyW (progEmit prog) (runtimeNameW prog f0)) then
         emitAppRef prog env 0 app ++ ["return"]
       else if progFnMemberW prog f && isExactCall mode then
@@ -11114,6 +11115,12 @@ gap msg = panic ("wasm_emit gap — " ++ msg)
 runtimeNameW : Prog -> String -> String
 runtimeNameW prog symbol =
   optionOr "" (externRuntimeKey (progEmit prog).externFacts symbol)
+
+-- `setRef` and the name `r := v` desugars to are one ref-cell write.
+isRefSetW : Prog -> String -> Bool
+isRefSetW prog symbol =
+  let name = runtimeNameW prog symbol
+  hasFamilyW prog symbol "ref" && (name == "setRef" || name == setRefName)
 
 externDisplayW : WasmEmit -> String -> String
 externDisplayW emit symbol = match omLookup symbol emit.externFacts

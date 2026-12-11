@@ -226,9 +226,13 @@ built with its identity. An identity becomes a string once, by one specified and
 decodable encoding, in the backend. This is A4 applied to names; the contract is
 `docs/design/NAME-IDENTITY-DESIGN.md`.
 
-- *Today (2026-11-12):* a variable is a string from the parser to the symbol table.
-  Resolve returns errors and no tree; its stamps are called from the typechecker and
-  give a local occurrence no identity. Core IR's `CVar` does not distinguish a local from
+- *Today (2026-12-04):* a variable is a string from the parser to the symbol table. Resolve
+  returns a `ResolvedProgram` (`resolveGraph`, `resolveFile`, `compiler/frontend/resolve.mdk`)
+  and a local occurrence is `ERef n (Local id)`, its `BinderId` stamped at the end of
+  desugar (`stampBinderIds`); a top-level occurrence carries its `Ident` (step b of §5.2).
+  The typechecker still runs resolve's top-scope stamp itself (`stampTopScope`, called from
+  `types/tc_module.mdk`): step c is open, and step d (`refindex`, the LSP and rename
+  reading the tree) is open. Core IR's `CVar` does not distinguish a local from
   a global, so the mangler, five optimiser passes, both evaluators, the VM and both
   backends each keep a scope of spellings. Thirty-seven modules outside `frontend/` match
   on an import declaration.

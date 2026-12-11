@@ -83,6 +83,7 @@ import support.util.{
   joinWith,
   listLen,
   reverseL,
+  setRefName,
   sortUniqS,
   splitOnChar,
   startsWith,
@@ -891,6 +892,13 @@ export
 overAppliedMsg : String -> Int -> Int -> String
 overAppliedMsg name takes applied =
   "`\{name}` takes \{argumentCount takes} but is applied to \{intToString applied}"
+
+-- A callee name as a message spells it: a generated name is rendered by its role
+-- (the write behind `:=` is `setRef`), since the generated name itself is
+-- unspellable in source and so names nothing a reader can look up.
+export
+calleeSpelling : String -> String
+calleeSpelling n = if n == setRefName then "setRef" else n
 
 -- The callee as a message names it: backticked when known, else a generic phrase.
 calleeLabel : Option String -> String

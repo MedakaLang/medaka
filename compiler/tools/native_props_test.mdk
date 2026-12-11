@@ -528,6 +528,18 @@ test "native source does not mistake a spelled-out fresh name for a renamed doll
         "prop_0 n = (b' => \"x'\" ++ \"$q\") n == \"x'\" ++ \"__p\" ++ \"t0\""
         probe))
 
+test "native source prints a reference write as `:=`, which no program binds" = expectProbeRelexes
+  "a reference write"
+  """prop "shape" (n : Int) =
+  let r = Ref 0
+  let _ = (r := n)
+  !r == n
+"""
+  (probe => expectAll [
+    expectEqual 0 (countOccurrences "$" probe),
+    expectTrue (contains "r := n" probe),
+  ])
+
 test "native source spells a section after a b-prime binder" = expectProbeRelexes
   "a b-prime binder beside a section"
   "prop \"shape\" (n : Int) =\n  let b' = n\n  (+ 1) b' == b' + 1\n"

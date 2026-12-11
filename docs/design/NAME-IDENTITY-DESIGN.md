@@ -1,6 +1,8 @@
 # Name identity: a name is resolved once
 
-**Status:** PROPOSED 2026-11-12. The design note for epic #5253 (a name is resolved once),
+**Status:** PROPOSED 2026-11-12; steps a and b of §5.2 landed through names-nm15 (2026-12-04),
+and step c, step d, constructor row (i) of N13, NM4, NM5 and M-IDENTITY are open (§5.5 records
+the slices, the Seventh paragraph is names-nm15). The design note for epic #5253 (a name is resolved once),
 deliverable 1 of #5260 (the resolved-name contract). It fixes what a name looks like
 after resolve, who produces that answer, who reads it, and how an identity becomes a
 string. The remaining issues of milestone `Names: NM3` (resolve answers every
@@ -43,11 +45,12 @@ guards issue #5258 (three pinned censuses) pins the list so that the rest can on
 
 Five facts change how the epic's issues should be read.
 
-1. **Resolve produces no tree.** `resolveProgram`, `resolveModuleG` and
-   `resolveModulesErrorsByFile` return `List ResError`. The identity stamps
-   (`stampTopScope`, `stampGraphTyOrigins`) live in `resolve.mdk` and are called from
-   `compiler/types/`. "Resolve stamps every occurrence" therefore means resolve becomes a
-   pass that returns a tree, and its two scope walks become one (§5).
+1. **The tree is resolve's, but the typechecker still stamps.** `resolveProgram` and
+   `resolveModuleG` return `List ResError`; `resolveGraph` returns a `ResolvedProgram`, the
+   value every drive takes (§3.8). The top-scope stamp (`stampTopScope`) is still called
+   from `compiler/types/tc_module.mdk`. What remains of "resolve stamps every occurrence"
+   is step c: the walk moves in front of the typechecker, and its two scope walks become
+   one (§5).
 2. **Core IR cannot tell a local from a global.** `CVar String Addr` carries an address
    that lowering writes as `AGlobal` on every production verb and that no engine reads. Every consumer of
    Core IR rebuilds scope from spellings, which is why #5254 (a local named `otherwise`
@@ -84,7 +87,8 @@ resolved; an identity is rendered to a string once, in the backend.
 | a local | `BinderId module ordinal` (`ast.mdk:1562`) | a parameter, a `let`, a pattern variable | `stampBinderIds`, at the end of desugar |
 
 `Ns` gains a seventh inhabitant, `NsEffect`. Effect labels are already a namespace with
-their own ambiguity list (`effectAmbiguous`, `resolve.mdk:478`) and their own namespace
+their own ambiguity check (`checkEffect`, `resolve.mdk:849`, which asks the scope's
+`NsEffect` importers through `ambiguousSpaceImporters`, `name_scope.mdk:428`) and their own namespace
 in the module's scope, so they are a collision surface the six-namespace
 count missed.
 
@@ -400,6 +404,10 @@ Each is sized for one review; each slice leaves the compiler's IR identical (sam
 > **Fifth: the type, interface and label namespaces (names-nm13).** The scope has a prelude rung for them: `PreludeNames` holds core's exported types, interfaces and effect labels by declaring module and the language's builtin heads and labels as identities of the builtin origin, below every own declaration and import, binding no ambiguity and naming no importer (`compiler/frontend/name_scope.mdk`, `preludeNsBindings`, the last arm of `namespaceBinding`). The type-origin stamp reads it: `stampGraphTyOrigins` (`compiler/frontend/resolve.mdk`) fills every type head, interface occurrence, effect atom and kind authority from the module's scope (`ScopeAnswers.saNamespace` in `compiler/types/tc_types.mdk`, filled by `scopeAnswersOf` in `compiler/types/tc_mark.mdk`); the alias strip shortens `A.x` only when the scope binds the dotted spelling as an identity of the namespace being stripped (`bindsIn`), so a qualified value stays qualified; the runtime catalog's signatures are stamped from the prelude rung (`saPrelude`); and the old producer, an export table threaded through the graph under a last-wins precedence fold, is deleted, so one producer answers type identity. Resolve's own check of a constructor-spelled expression occurrence asks the same scope (`unboundCtorErrs`, `compiler/frontend/resolve.mdk`), so a `newtype` constructor imported as a plain member is one resolve error, `R-UNKNOWN-CTOR` (MedakaLang/medaka#5541). **What stays open:** constructor row (i) of N13 waits for constructor identity in the consumers (`Names: NM4`; MedakaLang/medaka#1319, MedakaLang/medaka#4115); step c of §5.2.
 >
 > **Sixth: the record head is a constructor occurrence (names-nm14).** A record head (`R { .. }` in a construction or a pattern, `R { v | .. }` in an update) is a constructor occurrence in every import form and for an own type, answered by the scope's constructor namespace (`compiler/frontend/resolve.mdk`), as `R 5` is. So `import m.{R}` or `import m.R` leaves the head unbound: the program gets one `R-UNKNOWN-CTOR` at the head, with the remedy `import m.{R(..)}`, and a record-head pattern takes the same route (MedakaLang/medaka#5574). The contest between a head's type and another import's constructor is deleted, so a head's ambiguity is the constructor namespace's alone. The remedy of an unbound constructor is read from the type's declaration (`typeDeclOf`, `compiler/frontend/visibility.mdk`; MedakaLang/medaka#5573). The typechecker reads the record by the head's stamped constructor module (`lookupHeadRecord`, `compiler/types/tc_env.mdk`), so a field-less head whose bound constructor is not that record is `T-UNKNOWN-RECORD` (a head that writes a field the bound constructor lacks is judged by resolve: `R-UNKNOWN-FIELD`, or `R-FIELD-NOT-IN-RECORD` when another record owns the field). The mirrors are deleted (`private_mangle`'s head pass, `refindex`'s `nsRecordHead`, `saHeadReference` merged into `saNamespace`), which fixes the LSP answer for an own constructor beside a member's type (MedakaLang/medaka#5540). The identity rename key's per-occurrence cost was measured and the key stays: the candidate flag saved 0.014-0.031% of the emit step, under the 0.2% of the emit step this sprint set as the bar (MedakaLang/medaka#5545). The rule is MedakaLang/medaka#5546; the head-naming shape and the remedies are MedakaLang/medaka#5542 and MedakaLang/medaka#5544.
+>
+> **Seventh: the runtime's write and the pattern position (names-nm15).** `r := v` is the runtime's `setRef` extern under the generated name `$setRef` (`setRefName`, `compiler/support/util.mdk`): the `:=` arm of `rewriteSugar` (`compiler/frontend/desugar.mdk`) emits it, and the extern is declared in `stdlib/runtime.mdk` as `__setRef__`, which `sentinelExternName` renames the way it renames `__fallthrough__` to `$fallthrough`. No program can bind the generated name, so a user's own, imported, parameter or local `setRef` never captures the write (MedakaLang/medaka#4951). The price is two names for one extern in each table that keys externs by name: the eval prims, the extern catalog, the runtime ABI, the wasm ref-cell arms, and the VM's `inlineAliases` (`compiler/backend/bc_isa.mdk`). A binding position whose text is not a pattern (a lambda parameter, a `do` bind, a guard bind, a nested argument) is a located `P-PARSE` "expected a pattern", never a wildcard: `patOrFail` (`compiler/frontend/parser.mdk`) raises it at the start of the position (MedakaLang/medaka#5597; a record pun in a lambda parameter, MedakaLang/medaka#4677). The shadow-semantics gate grades `run --engine vm` against `run` on every row (`test/diff_compiler_shadow_semantics_test.mdk`, MedakaLang/medaka#5223).
+>
+> **What stays open:** step c and step d of §5.2; constructor row (i) of N13; `Names: NM4`, `Names: NM5` and M-IDENTITY; the wasm column of MedakaLang/medaka#5223.
 
 ## 6. The consumers
 
@@ -597,8 +605,7 @@ Adopted under decision-triage, 2026-11-27, for step b (§5.4 holds the evidence)
   Open: the stamp move, the prelude target's double resolve (MedakaLang/medaka#5430) and the playground's single-module double resolve (MedakaLang/medaka#5432).
 - #5270: the grammar is §7.3; the "before the format freezes" constraint is restated in
   §7.1.
-- #4677 and #4080 are not scope faults (§3.7): the first is a parser arm, the second is
-  desugar and moves to `Names: NM1`.
+- #4080 is not a scope fault (§3.7): it is desugar and moves to `Names: NM1`.
 - #5277 (a `where` group split by another binding is two bindings, the second shadowing
   the first) is a local-binder fault with no milestone. It belongs to `Names: NM3` with
   #5261: one scope holds two binders of one name, and resolve should report it as it

@@ -579,14 +579,26 @@ repeatCollector size m = go
     go 0 count = count
     go n count = go (n - 1) (count + size m)
 
-smallCollectorAllocation : (Mono -> Int) -> Mono -> Int -> <IO> Expectation
-smallCollectorAllocation size m expected =
+-- Bytes allocated across 128 calls of a collector, and what they summed to.
+collectorWindow : (Mono -> Int) -> Mono -> <IO> (Int, Float)
+collectorWindow size m =
   let before = allocBytes ()
   let count = repeatCollector size m 128 0
-  let bytes = allocBytes () - before
+  (count, allocBytes () - before)
+
+-- Allocator noise only adds bytes and a one-time cost lands on the first
+-- window, so the least of three windows is the collector's own cost; the
+-- per-cell term is the claim.
+smallCollectorAllocation : (Mono -> Int) -> Mono -> Int -> <IO> Expectation
+smallCollectorAllocation size m expected =
+  let (count, first) = collectorWindow size m
+  let (_, second) = collectorWindow size m
+  let (_, third) = collectorWindow size m
   expectAll [
     expectEqual (128 * expected) count,
-    expectAtMost (4096.0 + 128.0 * 32.0 * intToFloat expected) bytes,
+    expectAtMost
+      (4096.0 + 128.0 * 32.0 * intToFloat expected)
+      (min first (min second third)),
   ]
 
 test "variable collectors keep zero allocation for closed types and one cell per bare variable" =
