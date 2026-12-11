@@ -574,7 +574,7 @@ declEnvVariantOwnerModules mid (_ :: rest) acc =
 -- this comment did, and it contradicted this same PR's own analysis two functions
 -- up:
 --   * OWNERS — fail-CLOSED, loud.  Zero owners makes `resolveFieldByOwners` take its
---     `[]` arm, `pushUnknownField`, exit 1.  A reader with an unknown id LOSES
+--     `[]` arm, `undeclaredFieldMsg`, exit 1.  A reader with an unknown id LOSES
 --     cross-module owners and REJECTS; it cannot silently accept.
 --   * KINDS — fail-SILENT.  A missing param-kind entry makes `fromAstTypeApp` fall
 --     to `appFallback` instead of `foldAppKinds`, so a written row in a `KRow` slot

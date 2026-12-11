@@ -796,6 +796,16 @@ export
 unknownFieldMsg : String -> String -> String
 unknownFieldMsg fname rname = "no field `\{fname}` in `\{rname}`"
 
+-- A field read that no record type in scope can answer, whatever the
+-- receiver; [receiver] is the receiver's type when it has one.
+export
+undeclaredFieldMsg : String -> Option String -> String
+undeclaredFieldMsg fname receiver =
+  let whose = match receiver
+    Some ty => " in `\{ty}`"
+    None => ""
+  "no field `\{fname}`\{whose}: no record type in scope declares a field of that name"
+
 -- Dot-access (`p.x`) on a value of a type exported abstractly.  A record head
 -- over such a type (`Point { x }`) never reaches here: it is a constructor
 -- occurrence the import does not bind, refused in resolve.
