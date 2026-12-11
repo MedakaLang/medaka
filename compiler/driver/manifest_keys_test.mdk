@@ -54,11 +54,11 @@ test "allow-internal is granted by the boolean true, declined by false, and any 
       (Ok True),
     allowRow
       "a byte order mark before the header"
-      "﻿[package]\nallow-internal = true"
+      "\u{feff}[package]\nallow-internal = true"
       (Ok True),
     allowRow
       "a byte order mark before the key"
-      "﻿allow-internal = true"
+      "\u{feff}allow-internal = true"
       (Ok True),
     allowRow "absent" "[package]\nname = \"x\"" (Ok False),
     allowRow "a string" "allow-internal = \"true\"" (allowFault 1),
@@ -119,7 +119,7 @@ test "lint internal is read in [lint] only, as a boolean" = expectEach [
     (Ok True),
   lintRow
     "a byte order mark before the header"
-    "﻿[lint]\ninternal = true"
+    "\u{feff}[lint]\ninternal = true"
     (Ok True),
   lintRow "a quoted key is the key" "[lint]\n\"internal\" = true" (Ok True),
   lintRow
@@ -193,7 +193,9 @@ test "site-root takes a string, and the first occurrence decides" = expectEach [
   ),
   (
     "a byte order mark",
-    expectEqual (Ok (Some "src")) (siteRootIn "﻿[package]\nsite-root = \"src\""),
+    expectEqual
+      (Ok (Some "src"))
+      (siteRootIn "\u{feff}[package]\nsite-root = \"src\""),
   ),
   (
     "an escape is decoded",

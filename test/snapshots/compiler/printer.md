@@ -1,5 +1,5 @@
 # META
-source_lines=3023
+source_lines=3083
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -944,15 +944,28 @@ kvForced loc kvs = literalForced loc (map (kv => snd kv) kvs)
 
 -- ── Literals ──────────────────────────────────────
 
+-- A char literal's body. A character that reads as nothing between two
+-- quotes, or as an ordinary space, is written as its escape.
 escapeCharLit : String -> String
-escapeCharLit c
-  | c == "'" = "\\'"
-  | c == "\\" = "\\\\"
-  | c == "\n" = "\\n"
-  | c == "\t" = "\\t"
-  | c == "\r" = "\\r"
-  | c == "\0" = "\\0"
-  | otherwise = c
+escapeCharLit c = match shortCharEscape c
+  Some escaped => escaped
+  None =>
+    let cs = stringToChars c
+    if arrayLength cs == 1 && hiddenAlone (charCode (arrayGetUnsafe 0 cs)) then
+      unicodeEscape (charCode (arrayGetUnsafe 0 cs))
+    else
+      c
+
+-- The escapes a char literal and a byte literal share.
+shortCharEscape : String -> Option String
+shortCharEscape c
+  | c == "'" = Some "\\'"
+  | c == "\\" = Some "\\\\"
+  | c == "\n" = Some "\\n"
+  | c == "\t" = Some "\\t"
+  | c == "\r" = Some "\\r"
+  | c == "\0" = Some "\\0"
+  | otherwise = None
 
 -- A byte literal body: the char-literal escapes, then printable ASCII as itself,
 -- everything else as `\xNN` in uppercase hex.
@@ -960,16 +973,67 @@ escapeByteLit : Int -> String
 escapeByteLit n = match charFromCode n
   Some c =>
     let s = charToStr c
-    let escaped = escapeCharLit s
-    if escaped /= s || n >= 32 && n < 127 then escaped else byteHexEscape n
+    match shortCharEscape s
+      Some escaped => escaped
+      None => if n >= 32 && n < 127 then s else byteHexEscape n
   None => byteHexEscape n
 
 byteHexEscape : Int -> String
 byteHexEscape n = "\\x" ++ Hex.encodeUpper (B.fromArrayAssumeByteDomain [|n|])
 
--- String-literal escaping: quote, backslash, \n \t \r, NUL, and any other C0
--- control char as `\u{XX}` — never a raw control byte (a raw NUL once landed in
--- this file's own source and made it invisible to grep).
+-- Written raw, the character cannot be seen in source, moves the text around
+-- it, or ends the line: a control (C0, DEL, C1), the soft hyphen, the zero
+-- width space, a directional mark or control, a line or paragraph separator,
+-- the word joiner and the invisible operators, the byte order mark, an
+-- interlinear annotation character. The printer writes a literal from its
+-- value, so this decides the spelling whatever the author wrote. The ranges
+-- are tests in the function, not a table: a top-level value of this module is
+-- initialised after the globals of modules that reach the printer.
+hiddenInSource : Int -> Bool
+hiddenInSource n
+  | n < 127 = n < 32
+  | n < 160 = True
+  | otherwise =
+    n == 0xAD
+      || n == 0x61C
+      || n == 0x180E
+      || n == 0x200B
+      || within 0x200E 0x200F n
+      || within 0x2028 0x202E n
+      || within 0x2060 0x206F n
+      || n == 0xFEFF
+      || within 0xFFF9 0xFFFB n
+
+-- Also hidden when it is a char literal's whole content, though it belongs
+-- raw in running text: a space other than U+0020, a joiner (emoji sequences,
+-- Indic and Persian text), a variation selector, a tag character.
+hiddenAlone : Int -> Bool
+hiddenAlone n =
+  hiddenInSource n
+    || n == 0xA0
+    || n == 0x1680
+    || within 0x2000 0x200A n
+    || within 0x200C 0x200D n
+    || n == 0x202F
+    || n == 0x205F
+    || n == 0x3000
+    || within 0xFE00 0xFE0F n
+    || within 0xE0000 0xE0FFF n
+
+within : Int -> Int -> Int -> Bool
+within lo hi n = n >= lo && n <= hi
+
+-- `\u{...}` with an even number of hex digits.
+unicodeEscape : Int -> String
+unicodeEscape n = "\\u{\{codeHex n}}"
+
+codeHex : Int -> String
+codeHex n =
+  if n < 256 then escOneHex2 n else codeHex (n / 256) ++ escOneHex2 (n % 256)
+
+-- String-literal escaping: quote, backslash, \n \t \r, NUL, and every other
+-- character `hiddenInSource` names as `\u{XX}`, never the raw character (a
+-- raw NUL once landed in this file's own source and made it invisible to grep).
 escStringLit : String -> String
 escStringLit s = "\"" ++ stringConcat (escSChars (stringToChars s) 0) ++ "\""
 
@@ -978,14 +1042,10 @@ escSChars cs i
   | i >= arrayLength cs = []
   | otherwise = escSOne (arrayGetUnsafe i cs) :: escSChars cs (i + 1)
 
+-- `escOne` in compiler/support/util.mdk escapes for the dumps and messages
+-- that module renders and stops at the C0 controls; this one writes source,
+-- where every character a reader cannot see is escaped too.
 escSOne : Char -> String
--- Cross-file duplicate of util.mdk's `escOne`, held byte-identical to it on
--- purpose (util.mdk's note records what the last divergence cost: a literal
--- NUL written into this file's own source). The copy exists because `escOne`
--- is private to util.mdk and `escSOne` is private here, and neither escaping
--- helper is something either module's public surface wants. Exporting one and
--- deleting the other is a real consolidation, not a suppression.
--- lint-disable-next-line rule-duplicate-body
 escSOne c
   | c == '\\' = "\\\\"
   | c == '"' = "\\\""
@@ -993,7 +1053,7 @@ escSOne c
   | c == '\t' = "\\t"
   | c == '\r' = "\\r"
   | c == '\0' = "\\0"
-  | charCode c < 32 = "\\u{\{escOneHex2 (charCode c)}}"
+  | hiddenInSource (charCode c) = unicodeEscape (charCode c)
   | otherwise = charToStr c
 
 printLit : Lit -> Doc
@@ -3392,17 +3452,29 @@ effAxesDoc axes =
 (DTypeSig false "kvForced" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))) (TyCon "Bool"))))
 (DFunDef false "kvForced" ((PVar "loc") (PVar "kvs")) (EApp (EApp (EVar "literalForced") (EVar "loc")) (EApp (EApp (EVar "map") (ELam ((PVar "kv")) (EApp (EVar "snd") (EVar "kv")))) (EVar "kvs"))))
 (DTypeSig false "escapeCharLit" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "escapeCharLit" ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "'"))) (ELit (LString "\\'")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\\"))) (ELit (LString "\\\\")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\n"))) (ELit (LString "\\n")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\t"))) (ELit (LString "\\t")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\r"))) (ELit (LString "\\r")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\0"))) (ELit (LString "\\0")) (EIf (EVar "otherwise") (EVar "c") (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
+(DFunDef false "escapeCharLit" ((PVar "c")) (EMatch (EApp (EVar "shortCharEscape") (EVar "c")) (arm (PCon "Some" (PVar "escaped")) () (EVar "escaped")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "c"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 1))) (EApp (EVar "hiddenAlone") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))))) (EApp (EVar "unicodeEscape") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")))) (EVar "c")))))))
+(DTypeSig false "shortCharEscape" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "shortCharEscape" ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "'"))) (EApp (EVar "Some") (ELit (LString "\\'"))) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\\"))) (EApp (EVar "Some") (ELit (LString "\\\\"))) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\n"))) (EApp (EVar "Some") (ELit (LString "\\n"))) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\t"))) (EApp (EVar "Some") (ELit (LString "\\t"))) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\r"))) (EApp (EVar "Some") (ELit (LString "\\r"))) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\0"))) (EApp (EVar "Some") (ELit (LString "\\0"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
 (DTypeSig false "escapeByteLit" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "escapeByteLit" ((PVar "n")) (EMatch (EApp (EVar "charFromCode") (EVar "n")) (arm (PCon "Some" (PVar "c")) () (EBlock (DoLet false false (PVar "s") (EApp (EVar "charToStr") (EVar "c"))) (DoLet false false (PVar "escaped") (EApp (EVar "escapeCharLit") (EVar "s"))) (DoExpr (EIf (EBinOp "||" (EBinOp "/=" (EVar "escaped") (EVar "s")) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 32))) (EBinOp "<" (EVar "n") (ELit (LInt 127))))) (EVar "escaped") (EApp (EVar "byteHexEscape") (EVar "n")))))) (arm (PCon "None") () (EApp (EVar "byteHexEscape") (EVar "n")))))
+(DFunDef false "escapeByteLit" ((PVar "n")) (EMatch (EApp (EVar "charFromCode") (EVar "n")) (arm (PCon "Some" (PVar "c")) () (EBlock (DoLet false false (PVar "s") (EApp (EVar "charToStr") (EVar "c"))) (DoExpr (EMatch (EApp (EVar "shortCharEscape") (EVar "s")) (arm (PCon "Some" (PVar "escaped")) () (EVar "escaped")) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 32))) (EBinOp "<" (EVar "n") (ELit (LInt 127)))) (EVar "s") (EApp (EVar "byteHexEscape") (EVar "n")))))))) (arm (PCon "None") () (EApp (EVar "byteHexEscape") (EVar "n")))))
 (DTypeSig false "byteHexEscape" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "byteHexEscape" ((PVar "n")) (EBinOp "++" (ELit (LString "\\x")) (EApp (EVar "Hex.encodeUpper") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (EVar "n"))))))
+(DTypeSig false "hiddenInSource" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "hiddenInSource" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 127))) (EBinOp "<" (EVar "n") (ELit (LInt 32))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 160))) (EVar "True") (EIf (EVar "otherwise") (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LInt 173))) (EBinOp "==" (EVar "n") (ELit (LInt 1564)))) (EBinOp "==" (EVar "n") (ELit (LInt 6158)))) (EBinOp "==" (EVar "n") (ELit (LInt 8203)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8206))) (ELit (LInt 8207))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8232))) (ELit (LInt 8238))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8288))) (ELit (LInt 8303))) (EVar "n"))) (EBinOp "==" (EVar "n") (ELit (LInt 65279)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 65529))) (ELit (LInt 65531))) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "hiddenAlone" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "hiddenAlone" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "hiddenInSource") (EVar "n")) (EBinOp "==" (EVar "n") (ELit (LInt 160)))) (EBinOp "==" (EVar "n") (ELit (LInt 5760)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8192))) (ELit (LInt 8202))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8204))) (ELit (LInt 8205))) (EVar "n"))) (EBinOp "==" (EVar "n") (ELit (LInt 8239)))) (EBinOp "==" (EVar "n") (ELit (LInt 8287)))) (EBinOp "==" (EVar "n") (ELit (LInt 12288)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 65024))) (ELit (LInt 65039))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 917504))) (ELit (LInt 921599))) (EVar "n"))))
+(DTypeSig false "within" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "within" ((PVar "lo") (PVar "hi") (PVar "n")) (EBinOp "&&" (EBinOp ">=" (EVar "n") (EVar "lo")) (EBinOp "<=" (EVar "n") (EVar "hi"))))
+(DTypeSig false "unicodeEscape" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "unicodeEscape" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\u{")) (EApp (EVar "$core.display") (EApp (EVar "codeHex") (EVar "n")))) (ELit (LString "}"))))
+(DTypeSig false "codeHex" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "codeHex" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 256))) (EApp (EVar "escOneHex2") (EVar "n")) (EBinOp "++" (EApp (EVar "codeHex") (EBinOp "/" (EVar "n") (ELit (LInt 256)))) (EApp (EVar "escOneHex2") (EBinOp "%" (EVar "n") (ELit (LInt 256)))))))
 (DTypeSig false "escStringLit" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "escStringLit" ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "escSChars") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))))) (ELit (LString "\""))))
 (DTypeSig false "escSChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "escSChars" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "escSOne") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EVar "escSChars") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "escSOne" (TyFun (TyCon "Char") (TyCon "String")))
-(DFunDef false "escSOne" ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (ELit (LString "\\\\")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (ELit (LString "\\\"")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\n"))) (ELit (LString "\\n")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\t"))) (ELit (LString "\\t")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\r"))) (ELit (LString "\\r")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\0"))) (ELit (LString "\\0")) (EIf (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 32))) (EBinOp "++" (EBinOp "++" (ELit (LString "\\u{")) (EApp (EVar "$core.display") (EApp (EVar "escOneHex2") (EApp (EVar "charCode") (EVar "c"))))) (ELit (LString "}"))) (EIf (EVar "otherwise") (EApp (EVar "charToStr") (EVar "c")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
+(DFunDef false "escSOne" ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (ELit (LString "\\\\")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (ELit (LString "\\\"")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\n"))) (ELit (LString "\\n")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\t"))) (ELit (LString "\\t")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\r"))) (ELit (LString "\\r")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\0"))) (ELit (LString "\\0")) (EIf (EApp (EVar "hiddenInSource") (EApp (EVar "charCode") (EVar "c"))) (EApp (EVar "unicodeEscape") (EApp (EVar "charCode") (EVar "c"))) (EIf (EVar "otherwise") (EApp (EVar "charToStr") (EVar "c")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "printLit" (TyFun (TyCon "Lit") (TyCon "Doc")))
 (DFunDef false "printLit" ((PCon "LInt" (PVar "n"))) (EApp (EVar "text") (EApp (EVar "intToString") (EVar "n"))))
 (DFunDef false "printLit" ((PCon "LFloat" (PVar "f"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "floatToString") (EVar "f"))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EApp (EVar "text") (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString ".")))) (EBinOp "++" (EVar "s") (ELit (LString "0"))) (EVar "s"))))))
@@ -4422,17 +4494,29 @@ effAxesDoc axes =
 (DTypeSig false "kvForced" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))) (TyCon "Bool"))))
 (DFunDef false "kvForced" ((PVar "loc") (PVar "kvs")) (EApp (EApp (EVar "literalForced") (EVar "loc")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "kv")) (EApp (EVar "snd") (EVar "kv")))) (EVar "kvs"))))
 (DTypeSig false "escapeCharLit" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "escapeCharLit" ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "'"))) (ELit (LString "\\'")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\\"))) (ELit (LString "\\\\")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\n"))) (ELit (LString "\\n")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\t"))) (ELit (LString "\\t")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\r"))) (ELit (LString "\\r")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\0"))) (ELit (LString "\\0")) (EIf (EVar "otherwise") (EVar "c") (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
+(DFunDef false "escapeCharLit" ((PVar "c")) (EMatch (EApp (EVar "shortCharEscape") (EVar "c")) (arm (PCon "Some" (PVar "escaped")) () (EVar "escaped")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "c"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 1))) (EApp (EVar "hiddenAlone") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))))) (EApp (EVar "unicodeEscape") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")))) (EVar "c")))))))
+(DTypeSig false "shortCharEscape" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "shortCharEscape" ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LString "'"))) (EApp (EVar "Some") (ELit (LString "\\'"))) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\\"))) (EApp (EVar "Some") (ELit (LString "\\\\"))) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\n"))) (EApp (EVar "Some") (ELit (LString "\\n"))) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\t"))) (EApp (EVar "Some") (ELit (LString "\\t"))) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\r"))) (EApp (EVar "Some") (ELit (LString "\\r"))) (EIf (EBinOp "==" (EVar "c") (ELit (LString "\0"))) (EApp (EVar "Some") (ELit (LString "\\0"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
 (DTypeSig false "escapeByteLit" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "escapeByteLit" ((PVar "n")) (EMatch (EApp (EVar "charFromCode") (EVar "n")) (arm (PCon "Some" (PVar "c")) () (EBlock (DoLet false false (PVar "s") (EApp (EVar "charToStr") (EVar "c"))) (DoLet false false (PVar "escaped") (EApp (EVar "escapeCharLit") (EVar "s"))) (DoExpr (EIf (EBinOp "||" (EBinOp "/=" (EVar "escaped") (EVar "s")) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 32))) (EBinOp "<" (EVar "n") (ELit (LInt 127))))) (EVar "escaped") (EApp (EVar "byteHexEscape") (EVar "n")))))) (arm (PCon "None") () (EApp (EVar "byteHexEscape") (EVar "n")))))
+(DFunDef false "escapeByteLit" ((PVar "n")) (EMatch (EApp (EVar "charFromCode") (EVar "n")) (arm (PCon "Some" (PVar "c")) () (EBlock (DoLet false false (PVar "s") (EApp (EVar "charToStr") (EVar "c"))) (DoExpr (EMatch (EApp (EVar "shortCharEscape") (EVar "s")) (arm (PCon "Some" (PVar "escaped")) () (EVar "escaped")) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 32))) (EBinOp "<" (EVar "n") (ELit (LInt 127)))) (EVar "s") (EApp (EVar "byteHexEscape") (EVar "n")))))))) (arm (PCon "None") () (EApp (EVar "byteHexEscape") (EVar "n")))))
 (DTypeSig false "byteHexEscape" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "byteHexEscape" ((PVar "n")) (EBinOp "++" (ELit (LString "\\x")) (EApp (EVar "Hex.encodeUpper") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (EVar "n"))))))
+(DTypeSig false "hiddenInSource" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "hiddenInSource" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 127))) (EBinOp "<" (EVar "n") (ELit (LInt 32))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 160))) (EVar "True") (EIf (EVar "otherwise") (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LInt 173))) (EBinOp "==" (EVar "n") (ELit (LInt 1564)))) (EBinOp "==" (EVar "n") (ELit (LInt 6158)))) (EBinOp "==" (EVar "n") (ELit (LInt 8203)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8206))) (ELit (LInt 8207))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8232))) (ELit (LInt 8238))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8288))) (ELit (LInt 8303))) (EVar "n"))) (EBinOp "==" (EVar "n") (ELit (LInt 65279)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 65529))) (ELit (LInt 65531))) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "hiddenAlone" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "hiddenAlone" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "hiddenInSource") (EVar "n")) (EBinOp "==" (EVar "n") (ELit (LInt 160)))) (EBinOp "==" (EVar "n") (ELit (LInt 5760)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8192))) (ELit (LInt 8202))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8204))) (ELit (LInt 8205))) (EVar "n"))) (EBinOp "==" (EVar "n") (ELit (LInt 8239)))) (EBinOp "==" (EVar "n") (ELit (LInt 8287)))) (EBinOp "==" (EVar "n") (ELit (LInt 12288)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 65024))) (ELit (LInt 65039))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 917504))) (ELit (LInt 921599))) (EVar "n"))))
+(DTypeSig false "within" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "within" ((PVar "lo") (PVar "hi") (PVar "n")) (EBinOp "&&" (EBinOp ">=" (EVar "n") (EVar "lo")) (EBinOp "<=" (EVar "n") (EVar "hi"))))
+(DTypeSig false "unicodeEscape" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "unicodeEscape" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\u{")) (EApp (EVar "$core.display") (EApp (EVar "codeHex") (EVar "n")))) (ELit (LString "}"))))
+(DTypeSig false "codeHex" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "codeHex" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 256))) (EApp (EVar "escOneHex2") (EVar "n")) (EBinOp "++" (EApp (EVar "codeHex") (EBinOp "/" (EVar "n") (ELit (LInt 256)))) (EApp (EVar "escOneHex2") (EBinOp "%" (EVar "n") (ELit (LInt 256)))))))
 (DTypeSig false "escStringLit" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "escStringLit" ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "escSChars") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))))) (ELit (LString "\""))))
 (DTypeSig false "escSChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "escSChars" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "escSOne") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EVar "escSChars") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "escSOne" (TyFun (TyCon "Char") (TyCon "String")))
-(DFunDef false "escSOne" ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (ELit (LString "\\\\")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (ELit (LString "\\\"")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\n"))) (ELit (LString "\\n")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\t"))) (ELit (LString "\\t")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\r"))) (ELit (LString "\\r")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\0"))) (ELit (LString "\\0")) (EIf (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 32))) (EBinOp "++" (EBinOp "++" (ELit (LString "\\u{")) (EApp (EVar "$core.display") (EApp (EVar "escOneHex2") (EApp (EVar "charCode") (EVar "c"))))) (ELit (LString "}"))) (EIf (EVar "otherwise") (EApp (EVar "charToStr") (EVar "c")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
+(DFunDef false "escSOne" ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (ELit (LString "\\\\")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (ELit (LString "\\\"")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\n"))) (ELit (LString "\\n")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\t"))) (ELit (LString "\\t")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\r"))) (ELit (LString "\\r")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\0"))) (ELit (LString "\\0")) (EIf (EApp (EVar "hiddenInSource") (EApp (EVar "charCode") (EVar "c"))) (EApp (EVar "unicodeEscape") (EApp (EVar "charCode") (EVar "c"))) (EIf (EVar "otherwise") (EApp (EVar "charToStr") (EVar "c")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "printLit" (TyFun (TyCon "Lit") (TyCon "Doc")))
 (DFunDef false "printLit" ((PCon "LInt" (PVar "n"))) (EApp (EVar "text") (EApp (EVar "intToString") (EVar "n"))))
 (DFunDef false "printLit" ((PCon "LFloat" (PVar "f"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "floatToString") (EVar "f"))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EApp (EVar "text") (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString ".")))) (EBinOp "++" (EVar "s") (ELit (LString "0"))) (EVar "s"))))))

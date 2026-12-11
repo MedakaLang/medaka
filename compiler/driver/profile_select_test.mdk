@@ -177,7 +177,7 @@ test "a [target] that cannot be read is the manifest's fault at its line" = expe
       (selectionIn "[package]\n\n[ target ]\nprofil = \"wasmgc/node\"\n"),
     expectEqual
       (Err "<dir>/medaka.toml:2: \{unknownName "nope"}")
-      (selectionIn "﻿[target]\nprofile = \"nope\"\n"),
+      (selectionIn "\u{feff}[target]\nprofile = \"nope\"\n"),
     expectEqual
       (Err "<dir>/medaka.toml: cannot read the manifest: Is a directory")
       (selectionUnreadable ()),

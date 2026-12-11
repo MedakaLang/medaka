@@ -24,7 +24,7 @@ import toml.{Toml(..), TomlValue(..), parse}
 import list as L
 import string.{
   startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
-  toChars, toUpperAscii
+  chars, toUpperAscii
 }
 import support.char.{isControlChar}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
@@ -86,7 +86,7 @@ readManifestText text = readFrom 1 "" omEmpty (lines (withoutBom text))
    "[package]" -}
 export
 withoutBom : String -> String
-withoutBom text = optionOr text (stripPrefix "﻿" text)
+withoutBom text = optionOr text (stripPrefix "\u{feff}" text)
 
 -- The lines from [n] on, in [section], with the count of `[[name]]` headers
 -- seen so far for each name.
@@ -159,10 +159,10 @@ openerOf line = do
   if startsWith "\"\"\"" value
     || startsWith
       "'''"
-      value then match afterTriple (quote == "\"") (charsOf (drop 3 value))
+      value then match afterTriple (quote == "\"") (chars (drop 3 value))
     None => Some (OpensString key)
     Some _ => None
-  else if startsWith "[" value && not (arrayCloses 0 (charsOf value)) then
+  else if startsWith "[" value && not (arrayCloses 0 (chars value)) then
     Some (OpensArray key)
   else
     None
@@ -175,7 +175,7 @@ openerOf line = do
 -- of this module.
 keyAndValue : String -> Option (String, String)
 keyAndValue line = do
-  (keyText, value) <- cutAtKeyEnd [] (charsOf line)
+  (keyText, value) <- cutAtKeyEnd [] (chars line)
   key <- probedKey "\{trimAscii (fromChars keyText)} = 0"
   Some (key, trimAscii (fromChars value))
 
@@ -212,9 +212,6 @@ cutAtKeyEnd seen (c :: rest)
 export
 lineKey : String -> Option String
 lineKey line = map fst (keyAndValue line)
-
-charsOf : String -> List Char
-charsOf s = toList (toChars s)
 
 -- Whether an array closes on its line: its brackets, [depth] of them open
 -- before [cs], balance outside quoted strings and before a comment.
@@ -274,7 +271,7 @@ afterTriple basic cs = go cs
    None -}
 export
 controlIn : String -> Option Int
-controlIn value = map charCode (find isControlChar (charsOf value))
+controlIn value = map charCode (find isControlChar (chars value))
 
 {- | [text] with each control character (`controlIn`) spelled as TOML spells it
    in a string, and every other character as it is, `"` and `\` included, so a
@@ -290,7 +287,7 @@ controlIn value = map charCode (find isControlChar (charsOf value))
    "\\t" -}
 export
 controlsEscaped : String -> String
-controlsEscaped text = stringConcat (map spelled (charsOf text))
+controlsEscaped text = stringConcat (map spelled (chars text))
   where
     spelled c =
       if isControlChar c then
@@ -299,7 +296,7 @@ controlsEscaped text = stringConcat (map spelled (charsOf text))
         fromChars [c]
     -- `display` of a string is its escaped text between two quotes.
     unquoted quoted =
-      let inner = L.drop 1 (charsOf quoted)
+      let inner = L.drop 1 (chars quoted)
       fromChars (L.take (length inner - 1) inner)
 
 {- | The lines of `<dir>/medaka.toml`, or `None` when there is no manifest or

@@ -56,7 +56,7 @@ pool = [
   "allow-internal = True",
   "[ lint ]",
   "internal = true",
-  "﻿[target]",
+  "\u{feff}[target]",
   "[target]",
   "profile = \"x\"",
   "[workspace]",
@@ -123,7 +123,7 @@ textOf raw = join "\n" (map (pickFrom pool) raw)
 -- the property below checks the reader against an oracle that shares no code
 -- with it.
 tomlOf : String -> Result String Toml
-tomlOf text = parse (optionOr text (stripPrefix "﻿" text))
+tomlOf text = parse (optionOr text (stripPrefix "\u{feff}" text))
 
 refusedAt : List ManifestLine -> List Int
 refusedAt read =
@@ -399,11 +399,11 @@ test "one byte order mark before the text is dropped" = expectEach [
     "first",
     expectEqual
       [HeaderLine 1 "target" False "[target]"]
-      (readManifestText "﻿[target]"),
+      (readManifestText "\u{feff}[target]"),
   ),
   (
     "second",
-    expectEqual [1] (refusedAt (readManifestText "﻿﻿[target]")),
+    expectEqual [1] (refusedAt (readManifestText "\u{feff}\u{feff}[target]")),
   ),
 ]
 
@@ -416,7 +416,7 @@ test "the target profile is read from the lines of [target]" = expectEach [
     "a byte order mark before the header",
     expectEqual
       (Ok (Some "wasmgc/node"))
-      (profileOf "﻿[target]\nprofile = \"wasmgc/node\""),
+      (profileOf "\u{feff}[target]\nprofile = \"wasmgc/node\""),
   ),
   (
     "a spaced and commented header and a comment",

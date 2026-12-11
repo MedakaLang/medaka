@@ -1,0 +1,154 @@
+-- Tests of how `tools.printer` spells a literal. The printer writes a literal
+-- from its value, so a character a reader of the source cannot see has to come
+-- out as its escape, and the escape has to read back as the same character.
+-- Every hidden character here is built from its code, so this file holds none.
+
+import frontend.lex_literal.{readCharacter}
+import test.{expectEach, expectEqual}
+import tools.fmt.{formatSource}
+import tools.printer.{escStringLit, escapeByteLit, escapeCharLit, hiddenAlone}
+
+-- The one-character string of a code point.
+one : Int -> String
+one n = match charFromCode n
+  Some c => charToStr c
+  None => panic "one: \{n} is not a character"
+
+test "a char literal spells a hidden character as its escape" = expectEach [
+  ("letter", expectEqual "a" (escapeCharLit "a")),
+  ("accented letter", expectEqual "é" (escapeCharLit "é")),
+  ("quote", expectEqual "\\'" (escapeCharLit "'")),
+  ("newline", expectEqual "\\n" (escapeCharLit "\n")),
+  ("escape", expectEqual "\\u{1b}" (escapeCharLit (one 0x1B))),
+  ("delete", expectEqual "\\u{7f}" (escapeCharLit (one 0x7F))),
+  ("no-break space", expectEqual "\\u{a0}" (escapeCharLit (one 0xA0))),
+  ("zero width space", expectEqual "\\u{200b}" (escapeCharLit (one 0x200B))),
+  ("zero width joiner", expectEqual "\\u{200d}" (escapeCharLit (one 0x200D))),
+  ("ideographic space", expectEqual "\\u{3000}" (escapeCharLit (one 0x3000))),
+  ("variation selector", expectEqual "\\u{fe0f}" (escapeCharLit (one 0xFE0F))),
+  ("byte order mark", expectEqual "\\u{feff}" (escapeCharLit (one 0xFEFF))),
+  ("tag", expectEqual "\\u{0e0001}" (escapeCharLit (one 0xE0001))),
+  ("emoji", expectEqual (one 0x1F600) (escapeCharLit (one 0x1F600))),
+]
+
+-- A man, a zero width joiner, a woman: one picture when the joiner is raw.
+couple : String
+couple = one 0x1F468 ++ one 0x200D ++ one 0x1F469
+
+test "a string literal escapes what cannot be seen and keeps running text" = expectEach
+  [
+    ("plain", expectEqual "\"a b\"" (escStringLit "a b")),
+    ("escape", expectEqual "\"\\u{1b}[0m\"" (escStringLit "\{one 0x1B}[0m")),
+    ("delete", expectEqual "\"\\u{7f}\"" (escStringLit (one 0x7F))),
+    ("next line", expectEqual "\"\\u{85}\"" (escStringLit (one 0x85))),
+    ("soft hyphen", expectEqual "\"\\u{ad}\"" (escStringLit (one 0xAD))),
+    (
+      "zero width space",
+      expectEqual "\"a\\u{200b}b\"" (escStringLit "a\{one 0x200B}b"),
+    ),
+    (
+      "right-to-left override",
+      expectEqual "\"\\u{202e}\"" (escStringLit (one 0x202E)),
+    ),
+    ("line separator", expectEqual "\"\\u{2028}\"" (escStringLit (one 0x2028))),
+    (
+      "byte order mark",
+      expectEqual "\"\\u{feff}\"" (escStringLit (one 0xFEFF)),
+    ),
+    ("joiner", expectEqual "\"\{couple}\"" (escStringLit couple)),
+    (
+      "no-break space",
+      expectEqual "\"a\{one 0xA0}b\"" (escStringLit "a\{one 0xA0}b"),
+    ),
+  ]
+
+test "a byte literal keeps its own escape" = expectEach [
+  ("printable", expectEqual "A" (escapeByteLit 65)),
+  ("quote", expectEqual "\\'" (escapeByteLit 39)),
+  ("delete", expectEqual "\\x7F" (escapeByteLit 0x7F)),
+  ("no-break space", expectEqual "\\xA0" (escapeByteLit 0xA0)),
+]
+
+-- The Basic Multilingual Plane up to the CJK symbols, the presentation forms
+-- and specials, the tag block, and the two ends of the upper planes.
+codes : List Int
+codes =
+  [0..=0x3100]
+    ++ [0xFE00..=0xFFFD]
+    ++ [0xE0000..=0xE0100]
+    ++ [0x1F600, 0x10FFFF]
+
+charLiteral : Int -> String
+charLiteral n = "'\{escapeCharLit (one n)}'"
+
+readsBack : Int -> Bool
+readsBack n = match readCharacter (stringToChars (charLiteral n)) 0
+  Ok (s, _) => s == one n
+  Err _ => False
+
+showsEveryCharacter : Int -> Bool
+showsEveryCharacter n =
+  not (any (c => hiddenAlone (charCode c)) (stringToChars (charLiteral n)))
+
+test "every char literal reads back as its character" =
+  expectEqual [] (filter (n => not (readsBack n)) codes)
+
+test "no char literal holds a character that hides between two quotes" =
+  expectEqual [] (filter (n => not (showsEveryCharacter n)) codes)
+
+test "the formatter writes a hidden character of a literal as its escape" = expectEach
+  [
+    (
+      "char",
+      expectEqual "x = '\\u{200b}'\n" (formatSource "x = '\{one 0x200B}'\n"),
+    ),
+    (
+      "string",
+      expectEqual
+        "x = \"a\\u{200b}b\"\n"
+        (formatSource "x = \"a\{one 0x200B}b\"\n"),
+    ),
+    (
+      "interpolated string",
+      expectEqual
+        "x = \"a\\u{feff}\\{y}\"\n"
+        (formatSource "x = \"a\{one 0xFEFF}\\{y}\"\n"),
+    ),
+    (
+      "escaped by the author",
+      expectEqual "x = '\\u{200b}'\n" (formatSource "x = '\\u{200B}'\n"),
+    ),
+    (
+      "joiner in a string",
+      expectEqual "x = \"\{couple}\"\n" (formatSource "x = \"\{couple}\"\n"),
+    ),
+  ]
+
+-- A source whose one literal is the character, written raw.
+rawCharSource : Int -> String
+rawCharSource n = "x = '\{one n}'\n"
+
+rawStringSource : Int -> String
+rawStringSource n = "x = \"a\{one n}b\"\n"
+
+settles : String -> Bool
+settles src =
+  let once = formatSource src
+  formatSource once == once
+
+-- Line feed, carriage return and the quote cannot stand raw in a char literal.
+rawCharCodes : List Int
+rawCharCodes = filter (n => hiddenAlone n && n /= 10 && n /= 13 && n /= 0) codes
+
+test "formatting a literal with a hidden character is stable" = expectEach [
+  (
+    "char literals",
+    expectEqual [] (filter (n => not (settles (rawCharSource n))) rawCharCodes),
+  ),
+  (
+    "string literals",
+    expectEqual
+      []
+      (filter (n => not (settles (rawStringSource n))) rawCharCodes),
+  ),
+]

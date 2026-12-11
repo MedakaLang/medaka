@@ -1,5 +1,5 @@
 # META
-source_lines=525
+source_lines=522
 stages=DESUGAR,MARK
 # SOURCE
 {- manifest.mdk — the one reader of a `medaka.toml` text, and typed accessors
@@ -28,7 +28,7 @@ import toml.{Toml(..), TomlValue(..), parse}
 import list as L
 import string.{
   startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
-  toChars, toUpperAscii
+  chars, toUpperAscii
 }
 import support.char.{isControlChar}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
@@ -90,7 +90,7 @@ readManifestText text = readFrom 1 "" omEmpty (lines (withoutBom text))
    "[package]" -}
 export
 withoutBom : String -> String
-withoutBom text = optionOr text (stripPrefix "﻿" text)
+withoutBom text = optionOr text (stripPrefix "\u{feff}" text)
 
 -- The lines from [n] on, in [section], with the count of `[[name]]` headers
 -- seen so far for each name.
@@ -163,10 +163,10 @@ openerOf line = do
   if startsWith "\"\"\"" value
     || startsWith
       "'''"
-      value then match afterTriple (quote == "\"") (charsOf (drop 3 value))
+      value then match afterTriple (quote == "\"") (chars (drop 3 value))
     None => Some (OpensString key)
     Some _ => None
-  else if startsWith "[" value && not (arrayCloses 0 (charsOf value)) then
+  else if startsWith "[" value && not (arrayCloses 0 (chars value)) then
     Some (OpensArray key)
   else
     None
@@ -179,7 +179,7 @@ openerOf line = do
 -- of this module.
 keyAndValue : String -> Option (String, String)
 keyAndValue line = do
-  (keyText, value) <- cutAtKeyEnd [] (charsOf line)
+  (keyText, value) <- cutAtKeyEnd [] (chars line)
   key <- probedKey "\{trimAscii (fromChars keyText)} = 0"
   Some (key, trimAscii (fromChars value))
 
@@ -216,9 +216,6 @@ cutAtKeyEnd seen (c :: rest)
 export
 lineKey : String -> Option String
 lineKey line = map fst (keyAndValue line)
-
-charsOf : String -> List Char
-charsOf s = toList (toChars s)
 
 -- Whether an array closes on its line: its brackets, [depth] of them open
 -- before [cs], balance outside quoted strings and before a comment.
@@ -278,7 +275,7 @@ afterTriple basic cs = go cs
    None -}
 export
 controlIn : String -> Option Int
-controlIn value = map charCode (find isControlChar (charsOf value))
+controlIn value = map charCode (find isControlChar (chars value))
 
 {- | [text] with each control character (`controlIn`) spelled as TOML spells it
    in a string, and every other character as it is, `"` and `\` included, so a
@@ -294,7 +291,7 @@ controlIn value = map charCode (find isControlChar (charsOf value))
    "\\t" -}
 export
 controlsEscaped : String -> String
-controlsEscaped text = stringConcat (map spelled (charsOf text))
+controlsEscaped text = stringConcat (map spelled (chars text))
   where
     spelled c =
       if isControlChar c then
@@ -303,7 +300,7 @@ controlsEscaped text = stringConcat (map spelled (charsOf text))
         fromChars [c]
     -- `display` of a string is its escaped text between two quotes.
     unquoted quoted =
-      let inner = L.drop 1 (charsOf quoted)
+      let inner = L.drop 1 (chars quoted)
       fromChars (L.take (length inner - 1) inner)
 
 {- | The lines of `<dir>/medaka.toml`, or `None` when there is no manifest or
@@ -531,7 +528,7 @@ linesOfKey inSection key ls = go "" ls
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false))))
 (DUse false (UseAlias ("list") "L"))
-(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toChars" false) (mem "toUpperAscii" false))))
+(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "chars" false) (mem "toUpperAscii" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isControlChar" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "escOneHex2" false))))
@@ -556,16 +553,14 @@ linesOfKey inSection key ls = go "" ls
 (DTypeSig false "probedKey" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "probedKey" ((PVar "text")) (EMatch (EApp (EVar "parse") (EVar "text")) (arm (PCon "Ok" (PCon "Toml" (PCons (PTuple (PVar "k") PWild) PWild))) () (EApp (EVar "Some") (EVar "k"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "openerOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Opener"))))
-(DFunDef false "openerOf" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "keyAndValue") (EVar "line"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "value")) () (ELet false (PVar "quote") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "value")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "\"\"\""))) (EVar "value")) (EApp (EApp (EVar "startsWith") (ELit (LString "'''"))) (EVar "value"))) (EMatch (EApp (EApp (EVar "afterTriple") (EBinOp "==" (EVar "quote") (ELit (LString "\"")))) (EApp (EVar "charsOf") (EApp (EApp (EVar "drop") (ELit (LInt 3))) (EVar "value")))) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EVar "OpensString") (EVar "key")))) (arm (PCon "Some" PWild) () (EVar "None"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "value")) (EApp (EVar "not") (EApp (EApp (EVar "arrayCloses") (ELit (LInt 0))) (EApp (EVar "charsOf") (EVar "value"))))) (EApp (EVar "Some") (EApp (EVar "OpensArray") (EVar "key"))) (EVar "None")))))))))
+(DFunDef false "openerOf" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "keyAndValue") (EVar "line"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "value")) () (ELet false (PVar "quote") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "value")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "\"\"\""))) (EVar "value")) (EApp (EApp (EVar "startsWith") (ELit (LString "'''"))) (EVar "value"))) (EMatch (EApp (EApp (EVar "afterTriple") (EBinOp "==" (EVar "quote") (ELit (LString "\"")))) (EApp (EVar "chars") (EApp (EApp (EVar "drop") (ELit (LInt 3))) (EVar "value")))) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EVar "OpensString") (EVar "key")))) (arm (PCon "Some" PWild) () (EVar "None"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "value")) (EApp (EVar "not") (EApp (EApp (EVar "arrayCloses") (ELit (LInt 0))) (EApp (EVar "chars") (EVar "value"))))) (EApp (EVar "Some") (EApp (EVar "OpensArray") (EVar "key"))) (EVar "None")))))))))
 (DTypeSig false "keyAndValue" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "keyAndValue" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "cutAtKeyEnd") (EListLit)) (EApp (EVar "charsOf") (EVar "line")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "keyText") (PVar "value")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probedKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "trimAscii") (EApp (EVar "fromChars") (EVar "keyText"))))) (ELit (LString " = 0"))))) (ELam ((PVar "key")) (EApp (EVar "Some") (ETuple (EVar "key") (EApp (EVar "trimAscii") (EApp (EVar "fromChars") (EVar "value"))))))))))))
+(DFunDef false "keyAndValue" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "cutAtKeyEnd") (EListLit)) (EApp (EVar "chars") (EVar "line")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "keyText") (PVar "value")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probedKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "trimAscii") (EApp (EVar "fromChars") (EVar "keyText"))))) (ELit (LString " = 0"))))) (ELam ((PVar "key")) (EApp (EVar "Some") (ETuple (EVar "key") (EApp (EVar "trimAscii") (EApp (EVar "fromChars") (EVar "value"))))))))))))
 (DTypeSig false "cutAtKeyEnd" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "Char")))))))
 (DFunDef false "cutAtKeyEnd" (PWild (PList)) (EVar "None"))
 (DFunDef false "cutAtKeyEnd" ((PVar "seen") (PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "="))) (EApp (EVar "Some") (ETuple (EApp (EVar "L.reverse") (EVar "seen")) (EVar "rest"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "==" (EVar "c") (ELit (LChar "'")))) (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "afterQuote") (EVar "c")) (EVar "rest"))) (DoLet false false (PVar "quoted") (EApp (EApp (EVar "L.take") (EBinOp "-" (EApp (EVar "length") (EVar "rest")) (EApp (EVar "length") (EVar "after")))) (EVar "rest"))) (DoExpr (EApp (EApp (EVar "cutAtKeyEnd") (EBinOp "++" (EApp (EVar "L.reverse") (EVar "quoted")) (EBinOp "::" (EVar "c") (EVar "seen")))) (EVar "after")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cutAtKeyEnd") (EBinOp "::" (EVar "c") (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "lineKey" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "lineKey" ((PVar "line")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "keyAndValue") (EVar "line"))))
-(DTypeSig false "charsOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Char"))))
-(DFunDef false "charsOf" ((PVar "s")) (EApp (EVar "toList") (EApp (EVar "toChars") (EVar "s"))))
 (DTypeSig false "arrayCloses" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Bool"))))
 (DFunDef false "arrayCloses" (PWild (PList)) (EVar "False"))
 (DFunDef false "arrayCloses" ((PVar "depth") (PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "["))) (EApp (EApp (EVar "arrayCloses") (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "rest")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "]"))) (EBinOp "||" (EBinOp "==" (EVar "depth") (ELit (LInt 1))) (EApp (EApp (EVar "arrayCloses") (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "rest"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "==" (EVar "c") (ELit (LChar "'")))) (EApp (EApp (EVar "arrayCloses") (EVar "depth")) (EApp (EApp (EVar "afterString") (EVar "c")) (EVar "rest"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "#"))) (EVar "False") (EIf (EVar "otherwise") (EApp (EApp (EVar "arrayCloses") (EVar "depth")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
@@ -577,9 +572,9 @@ linesOfKey inSection key ls = go "" ls
 (DTypeSig false "afterTriple" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Char"))))))
 (DFunDef false "afterTriple" ((PVar "basic") (PVar "cs")) (ELetGroup ((lgb "quote" (clause () (EIf (EVar "basic") (ELit (LChar "\"")) (ELit (LChar "'"))))) (lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "&&" (EVar "basic") (EBinOp "==" (EVar "c") (ELit (LChar "\\")))) (EApp (EVar "go") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EVar "rest"))) (EIf (EBinOp "==" (EVar "c") (EVar "quote")) (EBlock (DoLet false false (PVar "more") (EApp (EVar "length") (EApp (EApp (EVar "L.takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "quote")))) (EVar "rest")))) (DoExpr (EIf (EBinOp ">=" (EVar "more") (ELit (LInt 2))) (EApp (EVar "Some") (EApp (EApp (EVar "L.drop") (EVar "more")) (EVar "rest"))) (EApp (EVar "go") (EApp (EApp (EVar "L.drop") (EVar "more")) (EVar "rest")))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "cs"))))
 (DTypeSig true "controlIn" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "controlIn" ((PVar "value")) (EApp (EApp (EVar "map") (EVar "charCode")) (EApp (EApp (EVar "find") (EVar "isControlChar")) (EApp (EVar "charsOf") (EVar "value")))))
+(DFunDef false "controlIn" ((PVar "value")) (EApp (EApp (EVar "map") (EVar "charCode")) (EApp (EApp (EVar "find") (EVar "isControlChar")) (EApp (EVar "chars") (EVar "value")))))
 (DTypeSig true "controlsEscaped" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "controlsEscaped" ((PVar "text")) (ELetGroup ((lgb "spelled" (clause ((PVar "c")) (EIf (EApp (EVar "isControlChar") (EVar "c")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "TString") (EApp (EVar "fromChars") (EListLit (EVar "c")))) (EVar "display")) (EVar "unquoted")) (EApp (EVar "fromChars") (EListLit (EVar "c")))))) (lgb "unquoted" (clause ((PVar "quoted")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EApp (EVar "charsOf") (EVar "quoted")))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EVar "L.take") (EBinOp "-" (EApp (EVar "length") (EVar "inner")) (ELit (LInt 1)))) (EVar "inner")))))))) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "spelled")) (EApp (EVar "charsOf") (EVar "text"))))))
+(DFunDef false "controlsEscaped" ((PVar "text")) (ELetGroup ((lgb "spelled" (clause ((PVar "c")) (EIf (EApp (EVar "isControlChar") (EVar "c")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "TString") (EApp (EVar "fromChars") (EListLit (EVar "c")))) (EVar "display")) (EVar "unquoted")) (EApp (EVar "fromChars") (EListLit (EVar "c")))))) (lgb "unquoted" (clause ((PVar "quoted")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EApp (EVar "chars") (EVar "quoted")))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EVar "L.take") (EBinOp "-" (EApp (EVar "length") (EVar "inner")) (ELit (LInt 1)))) (EVar "inner")))))))) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "spelled")) (EApp (EVar "chars") (EVar "text"))))))
 (DTypeSig true "readManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine"))))))
 (DFunDef false "readManifestAt" ((PVar "dir")) (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EVar "tryReadManifestAt") (EVar "dir"))))
 (DTypeSig true "manifestThere" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
@@ -628,7 +623,7 @@ linesOfKey inSection key ls = go "" ls
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false))))
 (DUse false (UseAlias ("list") "L"))
-(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toChars" false) (mem "toUpperAscii" false))))
+(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "chars" false) (mem "toUpperAscii" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isControlChar" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "escOneHex2" false))))
@@ -653,16 +648,14 @@ linesOfKey inSection key ls = go "" ls
 (DTypeSig false "probedKey" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "probedKey" ((PVar "text")) (EMatch (EApp (EVar "parse") (EVar "text")) (arm (PCon "Ok" (PCon "Toml" (PCons (PTuple (PVar "k") PWild) PWild))) () (EApp (EVar "Some") (EVar "k"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "openerOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Opener"))))
-(DFunDef false "openerOf" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "keyAndValue") (EVar "line"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "value")) () (ELet false (PVar "quote") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "value")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "\"\"\""))) (EVar "value")) (EApp (EApp (EVar "startsWith") (ELit (LString "'''"))) (EVar "value"))) (EMatch (EApp (EApp (EVar "afterTriple") (EBinOp "==" (EVar "quote") (ELit (LString "\"")))) (EApp (EVar "charsOf") (EApp (EApp (EVar "drop") (ELit (LInt 3))) (EVar "value")))) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EVar "OpensString") (EVar "key")))) (arm (PCon "Some" PWild) () (EVar "None"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "value")) (EApp (EVar "not") (EApp (EApp (EVar "arrayCloses") (ELit (LInt 0))) (EApp (EVar "charsOf") (EVar "value"))))) (EApp (EVar "Some") (EApp (EVar "OpensArray") (EVar "key"))) (EVar "None")))))))))
+(DFunDef false "openerOf" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "keyAndValue") (EVar "line"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "value")) () (ELet false (PVar "quote") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "value")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "\"\"\""))) (EVar "value")) (EApp (EApp (EVar "startsWith") (ELit (LString "'''"))) (EVar "value"))) (EMatch (EApp (EApp (EVar "afterTriple") (EBinOp "==" (EVar "quote") (ELit (LString "\"")))) (EApp (EVar "chars") (EApp (EApp (EVar "drop") (ELit (LInt 3))) (EVar "value")))) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EVar "OpensString") (EVar "key")))) (arm (PCon "Some" PWild) () (EVar "None"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "value")) (EApp (EVar "not") (EApp (EApp (EVar "arrayCloses") (ELit (LInt 0))) (EApp (EVar "chars") (EVar "value"))))) (EApp (EVar "Some") (EApp (EVar "OpensArray") (EVar "key"))) (EVar "None")))))))))
 (DTypeSig false "keyAndValue" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "keyAndValue" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "cutAtKeyEnd") (EListLit)) (EApp (EVar "charsOf") (EVar "line")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "keyText") (PVar "value")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probedKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "trimAscii") (EApp (EVar "fromChars") (EVar "keyText"))))) (ELit (LString " = 0"))))) (ELam ((PVar "key")) (EApp (EVar "Some") (ETuple (EVar "key") (EApp (EVar "trimAscii") (EApp (EVar "fromChars") (EVar "value"))))))))))))
+(DFunDef false "keyAndValue" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "cutAtKeyEnd") (EListLit)) (EApp (EVar "chars") (EVar "line")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "keyText") (PVar "value")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probedKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "trimAscii") (EApp (EVar "fromChars") (EVar "keyText"))))) (ELit (LString " = 0"))))) (ELam ((PVar "key")) (EApp (EVar "Some") (ETuple (EVar "key") (EApp (EVar "trimAscii") (EApp (EVar "fromChars") (EVar "value"))))))))))))
 (DTypeSig false "cutAtKeyEnd" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "Char")))))))
 (DFunDef false "cutAtKeyEnd" (PWild (PList)) (EVar "None"))
 (DFunDef false "cutAtKeyEnd" ((PVar "seen") (PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "="))) (EApp (EVar "Some") (ETuple (EApp (EVar "L.reverse") (EVar "seen")) (EVar "rest"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "==" (EVar "c") (ELit (LChar "'")))) (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "afterQuote") (EVar "c")) (EVar "rest"))) (DoLet false false (PVar "quoted") (EApp (EApp (EVar "L.take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "rest")) (EApp (EMethodRef "length") (EVar "after")))) (EVar "rest"))) (DoExpr (EApp (EApp (EVar "cutAtKeyEnd") (EBinOp "++" (EApp (EVar "L.reverse") (EVar "quoted")) (EBinOp "::" (EVar "c") (EVar "seen")))) (EVar "after")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cutAtKeyEnd") (EBinOp "::" (EVar "c") (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "lineKey" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "lineKey" ((PVar "line")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "keyAndValue") (EVar "line"))))
-(DTypeSig false "charsOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Char"))))
-(DFunDef false "charsOf" ((PVar "s")) (EApp (EMethodRef "toList") (EApp (EVar "toChars") (EVar "s"))))
 (DTypeSig false "arrayCloses" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Bool"))))
 (DFunDef false "arrayCloses" (PWild (PList)) (EVar "False"))
 (DFunDef false "arrayCloses" ((PVar "depth") (PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "["))) (EApp (EApp (EVar "arrayCloses") (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "rest")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "]"))) (EBinOp "||" (EBinOp "==" (EVar "depth") (ELit (LInt 1))) (EApp (EApp (EVar "arrayCloses") (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "rest"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "==" (EVar "c") (ELit (LChar "'")))) (EApp (EApp (EVar "arrayCloses") (EVar "depth")) (EApp (EApp (EVar "afterString") (EVar "c")) (EVar "rest"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "#"))) (EVar "False") (EIf (EVar "otherwise") (EApp (EApp (EVar "arrayCloses") (EVar "depth")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
@@ -674,9 +667,9 @@ linesOfKey inSection key ls = go "" ls
 (DTypeSig false "afterTriple" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Char"))))))
 (DFunDef false "afterTriple" ((PVar "basic") (PVar "cs")) (ELetGroup ((lgb "quote" (clause () (EIf (EVar "basic") (ELit (LChar "\"")) (ELit (LChar "'"))))) (lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "&&" (EVar "basic") (EBinOp "==" (EVar "c") (ELit (LChar "\\")))) (EApp (EVar "go") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EVar "rest"))) (EIf (EBinOp "==" (EVar "c") (EVar "quote")) (EBlock (DoLet false false (PVar "more") (EApp (EMethodRef "length") (EApp (EApp (EVar "L.takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "quote")))) (EVar "rest")))) (DoExpr (EIf (EBinOp ">=" (EVar "more") (ELit (LInt 2))) (EApp (EVar "Some") (EApp (EApp (EVar "L.drop") (EVar "more")) (EVar "rest"))) (EApp (EVar "go") (EApp (EApp (EVar "L.drop") (EVar "more")) (EVar "rest")))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "cs"))))
 (DTypeSig true "controlIn" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "controlIn" ((PVar "value")) (EApp (EApp (EMethodRef "map") (EVar "charCode")) (EApp (EApp (EDictApp "find") (EVar "isControlChar")) (EApp (EVar "charsOf") (EVar "value")))))
+(DFunDef false "controlIn" ((PVar "value")) (EApp (EApp (EMethodRef "map") (EVar "charCode")) (EApp (EApp (EDictApp "find") (EVar "isControlChar")) (EApp (EVar "chars") (EVar "value")))))
 (DTypeSig true "controlsEscaped" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "controlsEscaped" ((PVar "text")) (ELetGroup ((lgb "spelled" (clause ((PVar "c")) (EIf (EApp (EVar "isControlChar") (EVar "c")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "TString") (EApp (EVar "fromChars") (EListLit (EVar "c")))) (EMethodRef "display")) (EVar "unquoted")) (EApp (EVar "fromChars") (EListLit (EVar "c")))))) (lgb "unquoted" (clause ((PVar "quoted")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EApp (EVar "charsOf") (EVar "quoted")))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EVar "L.take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "inner")) (ELit (LInt 1)))) (EVar "inner")))))))) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "spelled")) (EApp (EVar "charsOf") (EVar "text"))))))
+(DFunDef false "controlsEscaped" ((PVar "text")) (ELetGroup ((lgb "spelled" (clause ((PVar "c")) (EIf (EApp (EVar "isControlChar") (EVar "c")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "TString") (EApp (EVar "fromChars") (EListLit (EVar "c")))) (EMethodRef "display")) (EVar "unquoted")) (EApp (EVar "fromChars") (EListLit (EVar "c")))))) (lgb "unquoted" (clause ((PVar "quoted")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EApp (EVar "chars") (EVar "quoted")))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EVar "L.take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "inner")) (ELit (LInt 1)))) (EVar "inner")))))))) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "spelled")) (EApp (EVar "chars") (EVar "text"))))))
 (DTypeSig true "readManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine"))))))
 (DFunDef false "readManifestAt" ((PVar "dir")) (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EVar "tryReadManifestAt") (EVar "dir"))))
 (DTypeSig true "manifestThere" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))

@@ -1,5 +1,5 @@
 # META
-source_lines=2157
+source_lines=2160
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -1206,7 +1206,10 @@ test "toLower maps each code point, and sigma takes its final form by context" =
       "medial sigma before a capital alpha, nothing before",
       expectEqual "σα" (toLower "ΣΑ"),
     ),
-    ("final sigma before a soft hyphen", expectEqual "ας­" (toLower "ΑΣ­")),
+    (
+      "final sigma before a soft hyphen",
+      expectEqual "ας\u{ad}" (toLower "ΑΣ\u{ad}"),
+    ),
     ("final sigma after an ASCII letter", expectEqual "aς" (toLower "aΣ")),
     ("final sigma before an emoji", expectEqual "ας😀" (toLower "ΑΣ😀")),
     ("capital sharp s lowers to sharp s", expectEqual "ß" (toLower "ẞ")),
@@ -1589,9 +1592,9 @@ test "indent ends a line at each separator Python splits on" = expectEach [
   ("vt", expectEqual "> a\u{0b}> b" (indent "> " "a\u{0b}b")),
   ("ff", expectEqual "> a\u{0c}> b" (indent "> " "a\u{0c}b")),
   ("fs", expectEqual "> a\u{1c}> b" (indent "> " "a\u{1c}b")),
-  ("nel", expectEqual "> a> b" (indent "> " "ab")),
-  ("ls", expectEqual "> a > b" (indent "> " "a b")),
-  ("ps", expectEqual "> a > b" (indent "> " "a b")),
+  ("nel", expectEqual "> a\u{85}> b" (indent "> " "a\u{85}b")),
+  ("ls", expectEqual "> a\u{2028}> b" (indent "> " "a\u{2028}b")),
+  ("ps", expectEqual "> a\u{2029}> b" (indent "> " "a\u{2029}b")),
 ]
 
 test "indent of an empty string is empty" = expectEqual "" (indent "> " "")
