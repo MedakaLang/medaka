@@ -15,6 +15,8 @@ import string.{
   utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix, toIntRadix,
   capitalize
 }
+import string as S
+import list as L
 import math.{floorMod}
 import seq as Q
 import test.{
@@ -1596,6 +1598,194 @@ test "indent prefixes a line that starts with a tab" =
 
 test "indent with an empty prefix leaves the text alone" =
   expectEqual "a\n b" (indent "" "a\n b")
+
+-- # Characters by predicate
+
+-- A character outside ASCII: two, three and four bytes wide in UTF-8.
+isWide : Char -> Bool
+isWide c = charCode c >= 128
+
+isNarrow : Char -> Bool
+isNarrow c = charCode c < 128
+
+test "the character predicates on the empty string" = expectAll [
+  expectEqual "" (S.takeWhile S.isDigit ""),
+  expectEqual "" (S.dropWhile S.isDigit ""),
+  expectEqual ("", "") (S.span S.isDigit ""),
+  expectEqual "" (S.takeWhileEnd S.isDigit ""),
+  expectEqual "" (S.dropWhileEnd S.isDigit ""),
+  expectTrue (S.all S.isDigit ""),
+  expectFalse (S.any S.isDigit ""),
+  expectEqual None (S.find S.isDigit ""),
+  expectEqual None (S.findIndex S.isDigit ""),
+  expectEqual 0 (S.countWhere S.isDigit ""),
+  expectEqual [] (S.chars ""),
+]
+
+test "the character predicates when every character satisfies it" = expectAll [
+  expectEqual "123" (S.takeWhile S.isDigit "123"),
+  expectEqual "" (S.dropWhile S.isDigit "123"),
+  expectEqual ("123", "") (S.span S.isDigit "123"),
+  expectEqual "123" (S.takeWhileEnd S.isDigit "123"),
+  expectEqual "" (S.dropWhileEnd S.isDigit "123"),
+  expectTrue (S.all S.isDigit "123"),
+  expectTrue (S.any S.isDigit "123"),
+  expectEqual (Some '1') (S.find S.isDigit "123"),
+  expectEqual (Some 0) (S.findIndex S.isDigit "123"),
+  expectEqual 3 (S.countWhere S.isDigit "123"),
+  expectEqual ['1', '2', '3'] (S.chars "123"),
+]
+
+test "the character predicates when no character satisfies it" = expectAll [
+  expectEqual "" (S.takeWhile S.isDigit "abc"),
+  expectEqual "abc" (S.dropWhile S.isDigit "abc"),
+  expectEqual ("", "abc") (S.span S.isDigit "abc"),
+  expectEqual "" (S.takeWhileEnd S.isDigit "abc"),
+  expectEqual "abc" (S.dropWhileEnd S.isDigit "abc"),
+  expectFalse (S.all S.isDigit "abc"),
+  expectFalse (S.any S.isDigit "abc"),
+  expectEqual None (S.find S.isDigit "abc"),
+  expectEqual None (S.findIndex S.isDigit "abc"),
+  expectEqual 0 (S.countWhere S.isDigit "abc"),
+  expectEqual ['a', 'b', 'c'] (S.chars "abc"),
+]
+
+test "a prefix run ends exactly after a two-, three- or four-byte character" = expectAll
+  [
+    expectEqual "é" (S.takeWhile isWide "éa"),
+    expectEqual "a" (S.dropWhile isWide "éa"),
+    expectEqual ("é", "a") (S.span isWide "éa"),
+    expectEqual "€" (S.takeWhile isWide "€a"),
+    expectEqual "a" (S.dropWhile isWide "€a"),
+    expectEqual ("€", "a") (S.span isWide "€a"),
+    expectEqual "😀" (S.takeWhile isWide "😀a"),
+    expectEqual "a" (S.dropWhile isWide "😀a"),
+    expectEqual ("😀", "a") (S.span isWide "😀a"),
+    expectEqual "é€😀" (S.takeWhile isWide "é€😀x"),
+    expectEqual "x" (S.dropWhile isWide "é€😀x"),
+  ]
+
+test "a suffix run starts exactly at a two-, three- or four-byte character" = expectAll
+  [
+    expectEqual "é" (S.takeWhileEnd isWide "aé"),
+    expectEqual "a" (S.dropWhileEnd isWide "aé"),
+    expectEqual "€" (S.takeWhileEnd isWide "a€"),
+    expectEqual "a" (S.dropWhileEnd isWide "a€"),
+    expectEqual "😀" (S.takeWhileEnd isWide "a😀"),
+    expectEqual "a" (S.dropWhileEnd isWide "a😀"),
+    expectEqual "é€😀" (S.takeWhileEnd isWide "xé€😀"),
+    expectEqual "x" (S.dropWhileEnd isWide "xé€😀"),
+  ]
+
+test "a run of ASCII around wide characters is cut at the wide ones" = expectAll
+  [
+    expectEqual "a" (S.takeWhile isNarrow "aé€😀b"),
+    expectEqual "é€😀b" (S.dropWhile isNarrow "aé€😀b"),
+    expectEqual ("a", "é€😀b") (S.span isNarrow "aé€😀b"),
+    expectEqual "b" (S.takeWhileEnd isNarrow "aé€😀b"),
+    expectEqual "aé€😀" (S.dropWhileEnd isNarrow "aé€😀b"),
+    expectEqual "" (S.takeWhile isWide "aé€😀b"),
+    expectEqual "aé€😀b" (S.dropWhile isWide "aé€😀b"),
+  ]
+
+test "all, any and find see wide characters" = expectAll [
+  expectTrue (S.all isWide "é€😀"),
+  expectFalse (S.all isWide "é€😀x"),
+  expectTrue (S.any isWide "ab😀"),
+  expectFalse (S.any isWide "abc"),
+  expectEqual (Some 'é') (S.find isWide "abé"),
+  expectEqual (Some '€') (S.find isWide "ab€c"),
+  expectEqual (Some '😀') (S.find isWide "ab😀"),
+]
+
+test "findIndex counts characters, not bytes" = expectAll [
+  expectEqual (Some 3) (S.findIndex S.isDigit "é€😀7"),
+  expectEqual (Some 2) (S.findIndex (== '😀') "é€😀7"),
+  expectEqual (Some 4) (S.findIndex (== '7') "aé€😀7"),
+  expectEqual (Some 1) (S.findIndex isWide "a😀"),
+  expectEqual None (S.findIndex S.isDigit "é€😀"),
+]
+
+test "countWhere counts wide characters once each" = expectAll [
+  expectEqual 3 (S.countWhere isWide "aé€😀b"),
+  expectEqual 4 (S.countWhere isWide "😀😀é€"),
+  expectEqual 3 (S.countWhere S.isDigit "é1€2😀3"),
+]
+
+test "chars of a string with two-, three- and four-byte characters" =
+  expectEqual ['a', 'é', '€', '😀'] (S.chars "aé€😀")
+
+-- Characters drawn from ASCII letters, digits, a space and the three
+-- multibyte widths.
+samplePool : Array Char
+samplePool = arrayFromList ['a', 'b', '1', '2', ' ', 'é', '€', '😀']
+
+sample : List Int -> String
+sample ks =
+  fromChars
+    (map (k => arrayGetUnsafe (abs k % arrayLength samplePool) samplePool) ks)
+
+predPool : List (Char -> Bool)
+predPool = [S.isDigit, isWide, isNarrow, (== 'a'), (/= 'a'), (== '€'), (/= '😀')]
+
+-- Whether `f` holds for every predicate in `predPool`.
+forEachPred : ((Char -> Bool) -> Bool) -> Bool
+forEachPred f = all f predPool
+
+prop "a prefix and what follows it are the string" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.takeWhile p s ++ S.dropWhile p s == s)
+
+prop "span is takeWhile and dropWhile together" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.span p s == (S.takeWhile p s, S.dropWhile p s))
+
+prop "what precedes a suffix and the suffix are the string" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.dropWhileEnd p s ++ S.takeWhileEnd p s == s)
+
+prop "takeWhile agrees with the list function on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.takeWhile p s == fromChars (L.takeWhile p (S.chars s)))
+
+prop "dropWhile agrees with the list function on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.dropWhile p s == fromChars (L.dropWhile p (S.chars s)))
+
+prop "span agrees with the list function on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p =>
+    let (a, b) = L.span p (S.chars s)
+    S.span p s == (fromChars a, fromChars b))
+
+prop "takeWhileEnd agrees with the list function on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p =>
+    S.takeWhileEnd p s == fromChars (L.takeWhileEnd p (S.chars s)))
+
+prop "dropWhileEnd agrees with the list function on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p =>
+    S.dropWhileEnd p s == fromChars (L.dropWhileEnd p (S.chars s)))
+
+prop "all, any and find agree with the list functions on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p =>
+    S.all p s == all p (S.chars s)
+      && S.any p s == any p (S.chars s)
+      && S.find p s == find p (S.chars s))
+
+prop "findIndex agrees with the list function on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.findIndex p s == L.findIndex p (S.chars s))
+
+prop "countWhere agrees with count on the characters" (ks : List Int) =
+  let s = sample ks
+  forEachPred (p => S.countWhere p s == count p (S.chars s))
+
+prop "chars is the character array as a list" (ks : List Int) =
+  let s = sample ks
+  S.chars s == toList (toChars s)
 
 -- # Radix conversion
 

@@ -1220,6 +1220,185 @@ Unchanged when the string is already at least `n` long.
 ".ab.."
 ```
 
+## Characters by predicate
+
+### `takeWhile`
+
+```
+takeWhile : (Char -> Bool) -> String -> String
+takeWhile p s
+```
+
+The longest prefix of `s` whose characters all satisfy `p`.
+
+```medaka
+> takeWhile isDigit "123abc"
+"123"
+> takeWhile isDigit "abc"
+""
+```
+
+### `dropWhile`
+
+```
+dropWhile : (Char -> Bool) -> String -> String
+dropWhile p s
+```
+
+What is left of `s` after `takeWhile p s`.
+
+```medaka
+> dropWhile isDigit "123abc"
+"abc"
+> dropWhile isDigit "123"
+""
+```
+
+### `span`
+
+```
+span : (Char -> Bool) -> String -> (String, String)
+span p s
+```
+
+`takeWhile p s` and `dropWhile p s` together, in one walk.
+
+```medaka
+> span isDigit "123abc"
+("123", "abc")
+```
+
+### `takeWhileEnd`
+
+```
+takeWhileEnd : (Char -> Bool) -> String -> String
+takeWhileEnd p s
+```
+
+The longest suffix of `s` whose characters all satisfy `p`.
+
+```medaka
+> takeWhileEnd isDigit "abc123"
+"123"
+> takeWhileEnd isDigit "abc"
+""
+```
+
+### `dropWhileEnd`
+
+```
+dropWhileEnd : (Char -> Bool) -> String -> String
+dropWhileEnd p s
+```
+
+What is left of `s` after `takeWhileEnd p s`.
+
+```medaka
+> dropWhileEnd isSpace "hi  \n"
+"hi"
+```
+
+### `all`
+
+```
+all : (Char -> Bool) -> String -> Bool
+all p s
+```
+
+Whether every character of `s` satisfies `p`.
+
+`True` for the empty string.
+
+```medaka
+> all isDigit "2024"
+True
+> all isDigit "20x4"
+False
+```
+
+### `any`
+
+```
+any : (Char -> Bool) -> String -> Bool
+any p s
+```
+
+Whether some character of `s` satisfies `p`.
+
+`False` for the empty string.
+
+```medaka
+> any isDigit "ab1"
+True
+> any isDigit "abc"
+False
+```
+
+### `find`
+
+```
+find : (Char -> Bool) -> String -> Option Char
+find p s
+```
+
+The first character of `s` that satisfies `p`, or `None`.
+
+```medaka
+> find isUpperAscii "abCd"
+Some 'C'
+> find isUpperAscii "abcd"
+None
+```
+
+### `findIndex`
+
+```
+findIndex : (Char -> Bool) -> String -> Option Int
+findIndex p s
+```
+
+The position of the first character of `s` that satisfies `p`, or
+`None`.
+
+Positions count characters, as `indexOf` does.
+
+```medaka
+> findIndex isDigit "ab1d2"
+Some 2
+> findIndex isDigit "abc"
+None
+```
+
+### `countWhere`
+
+```
+countWhere : (Char -> Bool) -> String -> Int
+countWhere p s
+```
+
+The number of characters of `s` that satisfy `p`.
+
+```medaka
+> countWhere isDigit "a1b22"
+3
+```
+
+### `chars`
+
+```
+chars : String -> List Char
+chars s
+```
+
+The characters of `s` in order.
+
+```medaka
+> chars "héy"
+['h', 'é', 'y']
+> chars ""
+[]
+```
+
 ## Cursors
 
 ### `StrCursor`

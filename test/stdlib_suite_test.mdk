@@ -265,6 +265,7 @@ suites = [
   ("seq_test", (13, EvalAndNative)),
   ("set", (69, EvalAndNative)),
   ("set_test", (13, EvalAndNative)),
+  ("string_stack_test", (1, NativeSpeed)),
   ("string_test", (21, EvalAndNative)),
   -- The assertion library every `*_test.mdk` in the tree imports, whose own
   -- doctests and props importing it never runs. Neither of the two vehicles
@@ -718,6 +719,9 @@ test "stdlib/set.mdk executed >= 69 assertions" = floorExpectation "set"
 
 test "stdlib/set_test.mdk executed >= 13 assertions" =
   floorExpectation "set_test"
+
+test "stdlib/string_stack_test.mdk executed >= 1 assertions" =
+  floorExpectation "string_stack_test"
 
 test "stdlib/string_test.mdk executed >= 21 assertions" =
   floorExpectation "string_test"

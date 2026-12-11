@@ -236,6 +236,7 @@ roster = [
   ("set_test", Runs 13),
   ("stdio_async", NoAssertions),
   ("string", Runs 140),
+  ("string_stack_test", Runs 1),
   ("string_test", Runs 273),
   ("temp", Runs 7),
   ("temp_test", Refused 0 (externs ["runCommand"])),

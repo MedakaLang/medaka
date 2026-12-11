@@ -143,8 +143,27 @@ running doctests in stdlib/string.mdk
   ok   stdlib/string.mdk:1408: padLeft 5 '.' "ab"
   ok   stdlib/string.mdk:1422: padRight 5 '.' "ab"
   ok   stdlib/string.mdk:1437: center 5 '.' "ab"
-  ok   stdlib/string.mdk:1466: isNone (nextChar (startCursor ""))
-  ok   stdlib/string.mdk:1479: toList (toSeq "héllo")
-  ok   stdlib/string.mdk:1501: sliceBetween (startCursor "héllo") (startCursor "héllo")
+  ok   stdlib/string.mdk:1456: takeWhile isDigit "123abc"
+  ok   stdlib/string.mdk:1458: takeWhile isDigit "abc"
+  ok   stdlib/string.mdk:1466: dropWhile isDigit "123abc"
+  ok   stdlib/string.mdk:1468: dropWhile isDigit "123"
+  ok   stdlib/string.mdk:1476: span isDigit "123abc"
+  ok   stdlib/string.mdk:1486: takeWhileEnd isDigit "abc123"
+  ok   stdlib/string.mdk:1488: takeWhileEnd isDigit "abc"
+  ok   stdlib/string.mdk:1496: dropWhileEnd isSpace "hi  \n"
+  ok   stdlib/string.mdk:1506: all isDigit "2024"
+  ok   stdlib/string.mdk:1508: all isDigit "20x4"
+  ok   stdlib/string.mdk:1518: any isDigit "ab1"
+  ok   stdlib/string.mdk:1520: any isDigit "abc"
+  ok   stdlib/string.mdk:1528: find isUpperAscii "abCd"
+  ok   stdlib/string.mdk:1530: find isUpperAscii "abcd"
+  ok   stdlib/string.mdk:1549: findIndex isDigit "ab1d2"
+  ok   stdlib/string.mdk:1551: findIndex isDigit "abc"
+  ok   stdlib/string.mdk:1569: countWhere isDigit "a1b22"
+  ok   stdlib/string.mdk:1584: chars "héy"
+  ok   stdlib/string.mdk:1586: chars ""
+  ok   stdlib/string.mdk:1654: isNone (nextChar (startCursor ""))
+  ok   stdlib/string.mdk:1667: toList (toSeq "héllo")
+  ok   stdlib/string.mdk:1689: sliceBetween (startCursor "héllo") (startCursor "héllo")
 
-stdlib/string.mdk: 147/147 passed
+stdlib/string.mdk: 166/166 passed

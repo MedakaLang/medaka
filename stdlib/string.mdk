@@ -1445,6 +1445,194 @@ center n c s =
     let k = n - stringLength s
     repeat (k / 2) (charToStr c) ++ s ++ repeat (k - k / 2) (charToStr c)
 
+-- # Characters by predicate
+
+-- Every function here walks the string by UTF-8 byte offset, decoding one
+-- character per step with `stringCodepointAtByte`, so none builds an array or
+-- a list of characters (`chars` builds the list it returns and nothing else).
+
+{- | The longest prefix of `s` whose characters all satisfy `p`.
+
+   > takeWhile isDigit "123abc"
+   "123"
+   > takeWhile isDigit "abc"
+   "" -}
+export
+takeWhile : (Char -> Bool) -> String -> String
+takeWhile p s = stringSliceBytes 0 (prefixEnd p s) s
+
+{- | What is left of `s` after `takeWhile p s`.
+
+   > dropWhile isDigit "123abc"
+   "abc"
+   > dropWhile isDigit "123"
+   "" -}
+export
+dropWhile : (Char -> Bool) -> String -> String
+dropWhile p s = stringSliceBytes (prefixEnd p s) (stringByteLength s) s
+
+{- | `takeWhile p s` and `dropWhile p s` together, in one walk.
+
+   > span isDigit "123abc"
+   ("123", "abc") -}
+export
+span : (Char -> Bool) -> String -> (String, String)
+span p s =
+  let at = prefixEnd p s
+  (stringSliceBytes 0 at s, stringSliceBytes at (stringByteLength s) s)
+
+{- | The longest suffix of `s` whose characters all satisfy `p`.
+
+   > takeWhileEnd isDigit "abc123"
+   "123"
+   > takeWhileEnd isDigit "abc"
+   "" -}
+export
+takeWhileEnd : (Char -> Bool) -> String -> String
+takeWhileEnd p s = stringSliceBytes (suffixStart p s) (stringByteLength s) s
+
+{- | What is left of `s` after `takeWhileEnd p s`.
+
+   > dropWhileEnd isSpace "hi  \n"
+   "hi" -}
+export
+dropWhileEnd : (Char -> Bool) -> String -> String
+dropWhileEnd p s = stringSliceBytes 0 (suffixStart p s) s
+
+{- | Whether every character of `s` satisfies `p`.
+
+   `True` for the empty string.
+
+   > all isDigit "2024"
+   True
+   > all isDigit "20x4"
+   False -}
+export
+all : (Char -> Bool) -> String -> Bool
+all p s = prefixEnd p s >= stringByteLength s
+
+{- | Whether some character of `s` satisfies `p`.
+
+   `False` for the empty string.
+
+   > any isDigit "ab1"
+   True
+   > any isDigit "abc"
+   False -}
+export
+any : (Char -> Bool) -> String -> Bool
+any p s = isSome (find p s)
+
+{- | The first character of `s` that satisfies `p`, or `None`.
+
+   > find isUpperAscii "abCd"
+   Some 'C'
+   > find isUpperAscii "abcd"
+   None -}
+export
+find : (Char -> Bool) -> String -> Option Char
+find p s = go 0
+  where
+    n = stringByteLength s
+    go off
+      | off >= n = None
+      | otherwise =
+        let packed = stringCodepointAtByte s off
+        let c = scalarChar (packed / 8)
+        if p c then Some c else go (off + packed % 8)
+
+{- | The position of the first character of `s` that satisfies `p`, or
+   `None`.
+
+   Positions count characters, as `indexOf` does.
+
+   > findIndex isDigit "ab1d2"
+   Some 2
+   > findIndex isDigit "abc"
+   None -}
+export
+findIndex : (Char -> Bool) -> String -> Option Int
+findIndex p s = go 0 0
+  where
+    n = stringByteLength s
+    go off i
+      | off >= n = None
+      | otherwise =
+        let packed = stringCodepointAtByte s off
+        if p (scalarChar (packed / 8)) then
+          Some i
+        else
+          go (off + packed % 8) (i + 1)
+
+{- | The number of characters of `s` that satisfy `p`.
+
+   > countWhere isDigit "a1b22"
+   3 -}
+export
+countWhere : (Char -> Bool) -> String -> Int
+countWhere p s = go 0 0
+  where
+    n = stringByteLength s
+    go off k
+      | off >= n = k
+      | otherwise =
+        let packed = stringCodepointAtByte s off
+        go (off + packed % 8) (if p (scalarChar (packed / 8)) then k + 1 else k)
+
+{- | The characters of `s` in order.
+
+   > chars "héy"
+   ['h', 'é', 'y']
+   > chars ""
+   [] -}
+export
+chars : String -> List Char
+chars s = charsFrom s (stringByteLength s) 0
+
+-- The characters from byte `off`.
+charsFrom : String -> Int -> Int -> List Char
+-- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+charsFrom s n off
+  | off >= n = []
+  | otherwise =
+    let packed = stringCodepointAtByte s off
+    scalarChar (packed / 8) :: charsFrom s n (off + packed % 8)
+
+-- The byte offset of the first character of `s` that fails `p`, or the byte
+-- length of `s` when none does.
+prefixEnd : (Char -> Bool) -> String -> Int
+prefixEnd p s = go 0
+  where
+    n = stringByteLength s
+    go off
+      | off >= n = n
+      | otherwise =
+        let packed = stringCodepointAtByte s off
+        if p (scalarChar (packed / 8)) then go (off + packed % 8) else off
+
+-- The byte offset just after the last character of `s` that fails `p`, or 0
+-- when none does. One forward pass: the module has no way to read the
+-- character that ends at a byte offset.
+suffixStart : (Char -> Bool) -> String -> Int
+suffixStart p s = go 0 0
+  where
+    n = stringByteLength s
+    go off start
+      | off >= n = start
+      | otherwise =
+        let packed = stringCodepointAtByte s off
+        let next = off + packed % 8
+        go next (if p (scalarChar (packed / 8)) then start else next)
+
+-- The character with codepoint `cp`. A string only holds Unicode scalar
+-- values, so the `None` arm is unreachable.
+scalarChar : Int -> Char
+scalarChar cp =
+  optionOrPanic
+    "string: the string holds a non-scalar codepoint"
+    (charFromCode cp)
+
 -- # Cursors
 
 {- | A position in a string, on a codepoint boundary.

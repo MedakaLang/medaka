@@ -1416,6 +1416,17 @@ Operations on `String` and `Char`.
 - [`padLeft`](string.md#padleft): `Int -> Char -> String -> String`
 - [`padRight`](string.md#padright): `Int -> Char -> String -> String`
 - [`center`](string.md#center): `Int -> Char -> String -> String`
+- [`takeWhile`](string.md#takewhile): `(Char -> Bool) -> String -> String`
+- [`dropWhile`](string.md#dropwhile): `(Char -> Bool) -> String -> String`
+- [`span`](string.md#span): `(Char -> Bool) -> String -> (String, String)`
+- [`takeWhileEnd`](string.md#takewhileend): `(Char -> Bool) -> String -> String`
+- [`dropWhileEnd`](string.md#dropwhileend): `(Char -> Bool) -> String -> String`
+- [`all`](string.md#all): `(Char -> Bool) -> String -> Bool`
+- [`any`](string.md#any): `(Char -> Bool) -> String -> Bool`
+- [`find`](string.md#find): `(Char -> Bool) -> String -> Option Char`
+- [`findIndex`](string.md#findindex): `(Char -> Bool) -> String -> Option Int`
+- [`countWhere`](string.md#countwhere): `(Char -> Bool) -> String -> Int`
+- [`chars`](string.md#chars): `String -> List Char`
 - [`StrCursor`](string.md#strcursor): `data StrCursor  -- abstract: the constructors are not exported`
 - [`startCursor`](string.md#startcursor): `String -> StrCursor`
 - [`nextChar`](string.md#nextchar): `StrCursor -> Option (Char, StrCursor)`
