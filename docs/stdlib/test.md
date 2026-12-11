@@ -546,6 +546,32 @@ Fail "injected secret: could not read shell.mdk" "a finding" "the check could no
 
 ## Reading an expectation
 
+### `holds`
+
+```
+holds : Expectation -> Bool
+```
+
+Whether an expectation passed.
+
+The body of a `prop` is a `Bool`, so an assertion from this module becomes
+one with `holds`:
+
+```medaka
+import list.{reverse}
+import test.{expectEqual, holds}
+
+prop "reversing twice gives the list back" (xs : List Int) =
+holds (expectEqual xs (reverse (reverse xs)))
+```
+
+```medaka
+> holds (expectEqual 1 1)
+True
+> holds (expectEqual 1 2)
+False
+```
+
 ### `expectationTag`
 
 ```

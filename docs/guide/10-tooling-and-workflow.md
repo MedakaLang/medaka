@@ -154,6 +154,25 @@ reported as `check` reports it, once and at its line, and no test of that file
 runs. The exception is `--engines eval` on a file with tests or properties and
 no doctests: the tree evaluator runs it untyped, and `medaka test` says so.
 
+The body of a property is a `Bool`, where a named test's is an `Expectation`.
+To state a property with the assertions of the `test` module, wrap the
+assertion in `holds`, which is `True` for a pass and `False` for a failure:
+
+```medaka
+import test.{expectEqual, holds}
+
+prop "lengths add over ++" (xs : List Int) (ys : List Int) =
+  holds (expectEqual (length xs + length ys) (length (xs ++ ys)))
+
+main = println (holds (expectEqual 3 (length [1, 2, 3])))
+```
+
+```medaka-expect
+True
+```
+
+A failing property reports the generated inputs, not the assertion's message.
+
 ### Generated inputs
 
 A property's parameters can have any type the runner knows how to build: `Int`,

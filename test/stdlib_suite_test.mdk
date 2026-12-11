@@ -220,9 +220,10 @@ suites = [
   ("diff_test", (18, EvalAndNative)),
   ("file_mode", (3, EvalAndNative)),
   ("file_test", (16, NativeCapability)),
-  ("fs", (8, NativeCapability)),
-  ("fs_links_test", (7, NativeCapability)),
-  ("fs_test", (103, NativeCapability)),
+  ("fs", (30, NativeCapability)),
+  ("fs_content_test", (14, NativeCapability)),
+  ("fs_links_test", (14, NativeCapability)),
+  ("fs_test", (115, NativeCapability)),
   ("fs_times_test", (28, NativeCapability)),
   ("fs_tree_test", (16, NativeCapability)),
   ("grapheme", (5, EvalAndNative)),
@@ -279,7 +280,7 @@ suites = [
   -- named in the header reaches this module either.
   ("temp", (7, NativeCapability)),
   ("temp_test", (7, NativeCapability)),
-  ("test", (72, NativeCapability)),
+  ("test", (77, NativeCapability)),
   ("test_process", (31, NativeCapability)),
   ("time", (49, EvalAndNative)),
   ("time_test", (48, EvalAndNative)),
@@ -628,12 +629,15 @@ test "stdlib/file_mode.mdk executed >= 3 assertions" =
 test "stdlib/file_test.mdk executed >= 16 assertions" =
   floorExpectation "file_test"
 
-test "stdlib/fs.mdk executed >= 8 assertions" = floorExpectation "fs"
+test "stdlib/fs.mdk executed >= 30 assertions" = floorExpectation "fs"
 
-test "stdlib/fs_links_test.mdk executed >= 7 assertions" =
+test "stdlib/fs_content_test.mdk executed >= 14 assertions" =
+  floorExpectation "fs_content_test"
+
+test "stdlib/fs_links_test.mdk executed >= 14 assertions" =
   floorExpectation "fs_links_test"
 
-test "stdlib/fs_test.mdk executed >= 103 assertions" =
+test "stdlib/fs_test.mdk executed >= 115 assertions" =
   floorExpectation "fs_test"
 
 test "stdlib/fs_times_test.mdk executed >= 28 assertions" =
@@ -759,7 +763,7 @@ test "stdlib/temp.mdk executed >= 7 assertions" = floorExpectation "temp"
 test "stdlib/temp_test.mdk executed >= 7 assertions" =
   floorExpectation "temp_test"
 
-test "stdlib/test.mdk executed >= 72 assertions" = floorExpectation "test"
+test "stdlib/test.mdk executed >= 77 assertions" = floorExpectation "test"
 
 test "stdlib/process.mdk executed >= 1 assertions" = floorExpectation "process"
 

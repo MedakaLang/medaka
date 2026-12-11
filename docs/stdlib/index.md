@@ -511,8 +511,11 @@ Filesystem helpers built on the host file primitives.
 - [`isDir`](fs.md#isdir): `(path : String) -> <FileRead path> Result String Bool`
 - [`isFile`](fs.md#isfile): `(path : String) -> <FileRead path> Result String Bool`
 - [`fileSize`](fs.md#filesize): `(path : String) -> <FileRead path> Result String Int`
+- [`FileKind`](fs.md#filekind): `data FileKind`
+- [`entryKind`](fs.md#entrykind): `(path : String) -> <FileRead path> Result String FileKind`
 - [`findProgram`](fs.md#findprogram): `String -> <Env, FileRead> Option String`
 - [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit`
+- [`sameContent`](fs.md#samecontent): `(a : String) -> (b : String) -> <FileRead a, FileRead b> Result String Bool`
 - [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result String Unit`
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`
 - [`errCode`](fs.md#errcode): `String -> String`
@@ -1549,6 +1552,7 @@ Assertions for unit tests.
 - [`expectEach`](test.md#expecteach): `List (String, Expectation) -> Expectation`
 - [`expectNoFindings`](test.md#expectnofindings): `String -> Result String (List String) -> Expectation`
 - [`expectFindings`](test.md#expectfindings): `String -> Result String (List String) -> Expectation`
+- [`holds`](test.md#holds): `Expectation -> Bool`
 - [`expectationTag`](test.md#expectationtag): `Expectation -> String`
 - [`expectationMessage`](test.md#expectationmessage): `Expectation -> String`
 - [`expectationExpected`](test.md#expectationexpected): `Expectation -> String`

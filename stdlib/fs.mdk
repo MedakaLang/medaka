@@ -6,7 +6,8 @@
    `canonicalizePath`, and for links, permission bits and file times
    `isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `setFileMode`
    and `setModifiedTime`. This module adds a `FileStat` record over
-   `statFile`'s tuple and the composed operations `copyFile`, `editFile`,
+   `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is, and
+   the composed operations `copyFile`, `sameContent`, `editFile`,
    `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
    `walkFilesSkipping`, `walkFilesLenient`, `glob`, `copyTree`, `removeTree`,
    `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
@@ -27,7 +28,10 @@
    do not bind the file primitives, so a doctest that reaches one is rejected there; see
    [ENGINES](ENGINES.md) for every engine. -}
 
+import bytes as B
+import bytes.{Bytes}
 import core.{Result(..)}
+import file as F
 import file_mode.{writeFilePrivate}
 import list.{last, sort, sortOn}
 import path.{basename, dirname, joinPath, matchGlob, segments}
@@ -74,6 +78,40 @@ isFile p = map (st => st.isFile) (stat p)
 export
 fileSize : (path : String) -> <FileRead path> Result String Int
 fileSize p = map (st => st.size) (stat p)
+
+{- | What an entry is: a regular file, a directory, a symbolic link, or
+   anything else (a named pipe, a socket, a device). -}
+public export data FileKind =
+  | RegularFile
+  | Directory
+  | SymbolicLink
+  | SpecialFile
+  deriving (Eq, Debug)
+
+{- | The kind of the entry at a path, judged without following a symbolic
+   link: a link is a `SymbolicLink` whatever it points at, a dangling one and
+   a link to a directory included.
+
+   A path that cannot be examined is the `Err` of the host, for a missing one
+   `"ENOENT: …"`. Use it to branch on all four kinds with one call; when only
+   links matter, `isSymlink` alone is enough.
+
+   > entryKind "stdlib"
+   Ok Directory
+   > entryKind "stdlib/fs.mdk"
+   Ok RegularFile
+   > entryKind "stdlib/no-such-entry-doctest"
+   Err "ENOENT: No such file or directory" -}
+export
+entryKind : (path : String) -> <FileRead path> Result String FileKind
+entryKind path = do
+  link <- isSymlink path
+  if link then Ok SymbolicLink else map kindOfStat (statFile path)
+
+kindOfStat : (Int, Bool, Bool, Float) -> FileKind
+kindOfStat (_, True, _, _) = Directory
+kindOfStat (_, _, True, _) = RegularFile
+kindOfStat _ = SpecialFile
 
 -- # Programs
 
@@ -154,6 +192,103 @@ copyFile : (src : String) ->
   (dst : String) ->
   <FileRead src, FileWrite dst> Result String Unit
 copyFile src dst = copyFileRaw src dst
+
+{- | Whether two regular files hold the same bytes, links followed.
+
+   Files of different sizes differ without being read. Otherwise both are read
+   in blocks and the answer is `False` at the first block that differs, so a
+   file is never held whole. A path that is missing, is a directory or is not
+   a regular file is `Err "<TOKEN>: <path>: <message>"`, as `copyTree` words
+   it, with no token when the host text has none. Both files are closed on
+   every path. A file against itself is `Ok True`.
+
+   It reads through the streams of `file`, so it runs in native programs, native
+   tests and `medaka run`, and not on Wasm, whose target check rejects a
+   program that reaches it. -}
+export
+sameContent : (a : String) ->
+  (b : String) ->
+  <FileRead a, FileRead b> Result String Bool
+sameContent a b = do
+  sizeA <- regularFileSize a
+  sizeB <- regularFileSize b
+  if sizeA /= sizeB then Ok False else readBoth a b
+
+-- The size of a regular file, with the error naming the path.
+regularFileSize : (path : String) -> <FileRead path> Result String Int
+regularFileSize path = match stat path
+  Err e => Err (namePath path e)
+  Ok st =>
+    if st.isDir then
+      Err "EISDIR: \{path}: Is a directory"
+    else if st.isFile then
+      Ok st.size
+    else
+      Err "EINVAL: \{path}: not a regular file"
+
+-- The two readers are opened one inside the other. The comparison is the
+-- `Ok` payload of each `withReader`, so its own error is already named and
+-- only an open or close failure reaches `fileErrorText`.
+readBoth : (a : String) ->
+  (b : String) ->
+  <FileRead a, FileRead b> Result String Bool
+readBoth a b = match F.withReader a (ra => Ok (readSecond a b ra))
+  Err e => Err (fileErrorText a e)
+  Ok verdict => verdict
+
+readSecond : (a : String) ->
+  (b : String) ->
+  F.Reader a ->
+  <FileRead a, FileRead b> Result String Bool
+readSecond a b ra = match F.withReader b (rb => Ok (sameBlocks a b ra rb))
+  Err e => Err (fileErrorText b e)
+  Ok verdict => verdict
+
+-- Compares the two readers a block at a time. A reader may return fewer bytes
+-- than asked for, so what one reader returned beyond the other's block is
+-- carried to the next round as `heldA` or `heldB`. Both are empty only when
+-- the previous round used its blocks up.
+sameBlocks : (a : String) ->
+  (b : String) ->
+  F.Reader a ->
+  F.Reader b ->
+  <FileRead a, FileRead b> Result String Bool
+sameBlocks a b ra rb = go empty empty
+  where
+    go heldA heldB = match nextBlock a ra heldA
+      Err e => Err e
+      Ok blockA => match nextBlock b rb heldB
+        Err e => Err e
+        Ok blockB =>
+          let n = min (B.length blockA) (B.length blockB)
+          if n == 0 then
+            Ok (B.length blockA == B.length blockB)
+          else if B.sliceClamped 0 n blockA /= B.sliceClamped 0 n blockB then
+            Ok False
+          else
+            go
+              (B.sliceClamped n (B.length blockA) blockA)
+              (B.sliceClamped n (B.length blockB) blockB)
+
+-- The bytes held over from the last round, or else the next block of the file.
+nextBlock : (path : String) ->
+  F.Reader p ->
+  Bytes ->
+  <FileRead p> Result String Bytes
+nextBlock path reader held =
+  if B.length held > 0 then
+    Ok held
+  else
+    mapErr (fileErrorText path) (F.read reader 65536)
+
+-- A file error as `fs` words one: the token of the kinds that have one, then
+-- the path, then the host's message.
+fileErrorText : String -> F.FileError -> String
+fileErrorText path e = match e.kind
+  F.NotFound => "ENOENT: \{path}: \{e.message}"
+  F.PermissionDenied => "EACCES: \{path}: \{e.message}"
+  F.InvalidInput => "EINVAL: \{path}: \{e.message}"
+  _ => namePath0 path e.message
 
 {- | Rewrites the file at `path` with the result of `f` applied to its text.
 

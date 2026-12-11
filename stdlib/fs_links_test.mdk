@@ -6,11 +6,14 @@
 -- `stdlib/fs_test.mdk`.
 
 import fs.{
-  isDir, mkdirAll, removeTree, walkFiles, walkFilesLenient, withTempDir
+  FileKind(..), entryKind, errCode, isDir, mkdirAll, removeTree, walkFiles,
+  walkFilesLenient, withTempDir
 }
 import path.{joinPath}
 import string.{startsWith}
-import test.{expectAll, expectEqual, expectFalse, expectTrue, fail, pass}
+import test.{
+  expectAll, expectEqual, expectErr, expectFalse, expectTrue, fail, pass
+}
 import test_process.{makeSymlink, withScratchDir}
 
 -- `a.txt` and `nested/b.txt`, and links:
@@ -123,3 +126,47 @@ test "withTempDir removes a link made inside it and not what it points at" = wit
           expectEqual (Ok (Ok ())) outcome,
           expectEqual (Ok "kept") (readFile keep),
         ])
+
+test "entryKind of a regular file is RegularFile" = withScratchDir
+  (dir => match buildLinkTree dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectEqual (Ok RegularFile) (entryKind (joinPath dir "a.txt")))
+
+test "entryKind of a directory is Directory" = withScratchDir
+  (dir => match buildLinkTree dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectAll [
+      expectEqual (Ok Directory) (entryKind dir),
+      expectEqual (Ok Directory) (entryKind (joinPath dir "nested")),
+    ])
+
+test "entryKind of a link to a file is SymbolicLink and not RegularFile" = withScratchDir
+  (dir => match buildLinkTree dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectEqual (Ok SymbolicLink) (entryKind (joinPath dir "tofile")))
+
+test "entryKind of a link to a directory is SymbolicLink and not Directory" = withScratchDir
+  (dir => match buildLinkTree dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectAll [
+      expectEqual (Ok SymbolicLink) (entryKind (joinPath dir "loop")),
+      expectEqual (Ok SymbolicLink) (entryKind (joinPath dir "nested/up")),
+    ])
+
+test "entryKind of a dangling link is SymbolicLink" = withScratchDir
+  (dir => match buildLinkTree dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectEqual (Ok SymbolicLink) (entryKind (joinPath dir "dangling")))
+
+test "entryKind of a missing path is the ENOENT Err of the primitives" = withScratchDir
+  (dir => match buildLinkTree dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ =>
+      expectEqual
+        (Err "ENOENT")
+        (mapErr errCode (entryKind (joinPath dir "absent"))))
+
+test "entryKind of a path below a regular file is an Err" = withScratchDir
+  (dir => match buildLinkTree dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectErr (entryKind (joinPath dir "a.txt/below")))

@@ -173,7 +173,8 @@ roster = [
   ),
   (
     "fs",
-    Ledgered 16 [
+    Ledgered 18 [
+      ledger "entryKind \"stdlib/no-such-entry-doctest\"",
       ledger
         "copyTree \"stdlib/no-such-copytree-doctest-dir\" \"/no-such-copytree-doctest-dst\"",
       ledger
@@ -190,7 +191,11 @@ roster = [
       ledger "fixtureDirs \"stdlib/no-such-fixture-doctest-dir\"",
     ],
   ),
-  ("fs_links_test", Runs 7),
+  (
+    "fs_content_test",
+    Refused 0 (externs ["fileOpenReadRaw", "fileReadRaw", "fileCloseReadRaw"]),
+  ),
+  ("fs_links_test", Runs 14),
   (
     "fs_test",
     Refused 1 (externs ["fileOpenReadRaw", "fileOpenWriteRaw", "runCommand"]),
@@ -268,7 +273,7 @@ roster = [
   ("temp_test", Runs 7),
   (
     "test",
-    Ledgered 73 [
+    Ledgered 76 [
       ledger
         "expectGolden \"stdlib/no-such-golden-doctest-fixture.golden\" \"hello\"",
     ],
