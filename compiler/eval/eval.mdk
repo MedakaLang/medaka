@@ -5251,7 +5251,7 @@ pSleepMsIO (VInt n) =
   VUnit
 pSleepMsIO _ = panic "sleepMs: expected Int"
 
--- The `exit` extern (stdlib/runtime.mdk: `exit : Int -> <Panic> Unit`) is
+-- The `exit` extern (stdlib/runtime.mdk: `exit : Int -> a`) is
 -- declared in the catalog but had NO binding anywhere in eval.mdk, so a user
 -- program's `exit 0`/`exit 1` hit "unbound identifier: exit" under `medaka
 -- run` while the native `medaka build` binary already handled it correctly

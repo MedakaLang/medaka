@@ -560,8 +560,8 @@ runtimeAbiRows = [
       writtenValueArity = 1,
       loweredCoreArity = 1,
       parameterHeads = ["Int"],
-      resultHead = "Unit",
-      canonicalSignature = "v1:Int -> Unit",
+      resultHead = "a",
+      canonicalSignature = "v1:Int -> a",
     },
   ),
   (

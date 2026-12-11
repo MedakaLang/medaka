@@ -412,10 +412,11 @@ way the other runs still happen.
 ### `exit`
 
 ```
-exit : Int -> Unit
+exit : Int -> a
 ```
 
-Ends the program with an exit code.
+Ends the program with an exit code. The call does not return, so it
+stands where a value of any type is due, as `panic` does.
 
 ### `panic`
 

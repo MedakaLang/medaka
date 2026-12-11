@@ -1201,7 +1201,7 @@ The host primitives.
 - [`environment`](runtime.md#environment): `Unit -> <Env> List (String, String)`
 - [`runCommand`](runtime.md#runcommand): `(program : String) -> List String -> <Exec program> Result String (Int, String, String)`
 - [`runCommandBatch`](runtime.md#runcommandbatch): `(program : String) -> Int -> List (List String) -> <Exec program> List (Result String (Int, String, String))`
-- [`exit`](runtime.md#exit): `Int -> Unit`
+- [`exit`](runtime.md#exit): `Int -> a`
 - [`panic`](runtime.md#panic): `String -> a`
 - [`netResolve`](runtime.md#netresolve): `(host : String) -> <Net host> Result String (List String)`
 - [`netTcpConnect`](runtime.md#nettcpconnect): `(host : String) -> Int -> <Net host> Result String (Socket host)`

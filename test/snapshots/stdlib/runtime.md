@@ -1,5 +1,5 @@
 # META
-source_lines=1357
+source_lines=1358
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -320,8 +320,9 @@ extern runCommandBatch : (program : String) ->
 -- > map (r => map ((c, o, _) => (c, stringLength o, stringSlice 1048560 1048576 o)) r) (runCommandBatch "sh" 2 [["-c", "yes 0123456789abcde | head -c 1048576"], ["-c", "yes 0123456789abcde | head -c 1048576"]])
 -- [Ok (0, 1048576, "0123456789abcde\n"), Ok (0, 1048576, "0123456789abcde\n")]
 
--- | Ends the program with an exit code.
-extern exit : Int -> Unit
+-- | Ends the program with an exit code. The call does not return, so it
+-- stands where a value of any type is due, as `panic` does.
+extern exit : Int -> a
 
 -- | Aborts the program with a message. Panics cannot be caught.
 extern panic : String -> a
@@ -1412,7 +1413,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "buildDate" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "runCommand" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))
 (DExtern false "runCommandBatch" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))
-(DExtern false "exit" (TyFun (TyCon "Int") (TyCon "Unit")))
+(DExtern false "exit" (TyFun (TyCon "Int") (TyVar "a")))
 (DExtern false "panic" (TyFun (TyCon "String") (TyVar "a")))
 (DExtern false "indexError" (TyFun (TyCon "String") (TyVar "a")))
 (DExtern false "indexErrorAt" (TyFun (TyCon "Int") (TyVar "a")))
@@ -1676,7 +1677,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "buildDate" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "runCommand" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))
 (DExtern false "runCommandBatch" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))
-(DExtern false "exit" (TyFun (TyCon "Int") (TyCon "Unit")))
+(DExtern false "exit" (TyFun (TyCon "Int") (TyVar "a")))
 (DExtern false "panic" (TyFun (TyCon "String") (TyVar "a")))
 (DExtern false "indexError" (TyFun (TyCon "String") (TyVar "a")))
 (DExtern false "indexErrorAt" (TyFun (TyCon "Int") (TyVar "a")))

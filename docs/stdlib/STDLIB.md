@@ -104,7 +104,7 @@ catalog. `stdlib/runtime.mdk` itself is authoritative for the complete list.
 - `readLine : Unit -> <Stdin> String` — read one line from stdin
 - `readFile : String -> <FileRead "_"> (Result String String)` — read file, `Ok contents` or `Err message`
 - `writeFile : String -> String -> <FileWrite "_"> (Result String Unit)` — write file, `Ok ()` or `Err message`
-- `exit : Int -> Unit` — terminate the process with the given exit code
+- `exit : Int -> a` — terminate the process with the given exit code; the call does not return
 - `panic : String -> a` — abort with a runtime panic carrying the message
 
 io Module 7 host primitives (see Module 7 for the ergonomic layer):
@@ -1464,7 +1464,7 @@ structures needs no manifest entries at all.
 `panic` and `exit` were both labelled `<Panic>`, but they are different kinds
 of thing, and conflating them is the source of the confusion:
 
-| | `panic : String -> a` | `exit : Int -> <…> Unit` |
+| | `panic : String -> a` | `exit : Int -> a` |
 |---|---|---|
 | Kind | **trap / abort** (partiality) | **process termination** (process control) |
 | Catchable in-runtime | no — there is no `runExpectation` extern; a panicking body kills the process, and the runner can only attribute the crash to the test/prop/doctest it was about to run (not recover from it) | no — terminates the process |
