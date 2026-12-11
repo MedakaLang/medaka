@@ -113,18 +113,16 @@ On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some "/bin/sh"`.
 ### `copyFile`
 
 ```
-copyFile : (src : String) -> (dst : String) -> <FileRead src, FileRead dst, FileWrite dst> Result String Unit
+copyFile : (src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit
 copyFile src dst
 ```
 
 Copies the bytes of `src` to `dst`, replacing any existing `dst`.
 
-A `dst` that did not exist gets the permission bits of `src`, as `cp`
-does, so a script that is executable stays executable. An existing `dst`
-keeps the mode it had, and so does a `dst` whose existence cannot be
-examined. Nothing else is kept: the owner, the group and the times of the
-copy are those of a new file. Because the destination is examined first,
-the effect row names it as read as well as written.
+A `dst` that did not exist gets the permission bits of `src`, so a script
+that is executable stays executable. An existing `dst` keeps the mode it
+had. Nothing else is kept: the owner, the group and the times of the copy
+are those of a new file. On Wasm a new `dst` takes the default mode.
 
 A read failure leaves the destination untouched, even when the paths
 refer to the same file. Native programs, the evaluator, and the VM copy

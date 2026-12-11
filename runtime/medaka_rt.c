@@ -4368,7 +4368,8 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
   MDK_CONFINE(src, src_grant, 0, 0);
   const char *source_path = (const char *)src + 24;
   struct stat source_stat;
-  if (stat(source_path, &source_stat) == 0 && S_ISDIR(source_stat.st_mode))
+  int source_known = stat(source_path, &source_stat) == 0;
+  if (source_known && S_ISDIR(source_stat.st_mode))
     return mdk_err_token("EISDIR", mdk_str_cstr("Is a directory"));
   FILE *source = fopen(source_path, "rb");
   if (!source) return mdk_err_errno(errno);
@@ -4403,9 +4404,21 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
     fclose(staged);
     return mdk_err_token("ENOTCAPABLE", refused);
   }
-  FILE *destination = fopen((const char *)dst + 24, "wb");
+  /* A destination this call creates takes the source's permission bits; one
+     that exists keeps its own.  Opening it exclusively first is how the call
+     knows which it is, with no window between a look and the open.  A path
+     that exists, a link included, is then opened as "wb" opens it. */
+  const char *destination_path = (const char *)dst + 24;
+  int created = 1;
+  int destination_fd = open(destination_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+  if (destination_fd < 0 && errno == EEXIST) {
+    created = 0;
+    destination_fd = open(destination_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+  }
+  FILE *destination = destination_fd < 0 ? NULL : fdopen(destination_fd, "wb");
   if (!destination) {
     failure = errno ? errno : EIO;
+    if (destination_fd >= 0) close(destination_fd);
     fclose(staged);
     return mdk_err_errno(failure);
   }
@@ -4421,6 +4434,10 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
     }
   }
   if (fclose(staged) != 0 && !failure) failure = errno ? errno : EIO;
+  if (!failure && fflush(destination) != 0) failure = errno ? errno : EIO;
+  if (!failure && created && source_known &&
+      fchmod(destination_fd, source_stat.st_mode & 0777) != 0)
+    failure = errno ? errno : EIO;
   if (fclose(destination) != 0 && !failure) failure = errno ? errno : EIO;
   if (failure) return mdk_err_errno(failure);
   return mdk_ok(1);

@@ -138,12 +138,10 @@ absoluteDir dir =
 
 {- | Copies the bytes of `src` to `dst`, replacing any existing `dst`.
 
-   A `dst` that did not exist gets the permission bits of `src`, as `cp`
-   does, so a script that is executable stays executable. An existing `dst`
-   keeps the mode it had, and so does a `dst` whose existence cannot be
-   examined. Nothing else is kept: the owner, the group and the times of the
-   copy are those of a new file. Because the destination is examined first,
-   the effect row names it as read as well as written.
+   A `dst` that did not exist gets the permission bits of `src`, so a script
+   that is executable stays executable. An existing `dst` keeps the mode it
+   had. Nothing else is kept: the owner, the group and the times of the copy
+   are those of a new file. On Wasm a new `dst` takes the default mode.
 
    A read failure leaves the destination untouched, even when the paths
    refer to the same file. Native programs, the evaluator, and the VM copy
@@ -152,18 +150,8 @@ absoluteDir dir =
 export
 copyFile : (src : String) ->
   (dst : String) ->
-  <FileRead src, FileRead dst, FileWrite dst> Result String Unit
-copyFile src dst =
-  let fresh = match isSymlink dst
-    Ok _ => False
-    Err e => errCode e == "ENOENT"
-  do
-    () <- copyFileRaw src dst
-    if fresh then do
-      mode <- fileMode src
-      setFileMode dst (bitAnd mode 0o777)
-    else
-      Ok ()
+  <FileRead src, FileWrite dst> Result String Unit
+copyFile src dst = copyFileRaw src dst
 
 {- | Rewrites the file at `path` with the result of `f` applied to its text.
 

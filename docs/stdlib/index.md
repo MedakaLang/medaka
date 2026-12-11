@@ -511,7 +511,7 @@ Filesystem helpers built on the host file primitives.
 - [`isFile`](fs.md#isfile): `(path : String) -> <FileRead path> Result String Bool`
 - [`fileSize`](fs.md#filesize): `(path : String) -> <FileRead path> Result String Int`
 - [`findProgram`](fs.md#findprogram): `String -> <Env, FileRead> Option String`
-- [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileRead dst, FileWrite dst> Result String Unit`
+- [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit`
 - [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result String Unit`
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`
 - [`errCode`](fs.md#errcode): `String -> String`
