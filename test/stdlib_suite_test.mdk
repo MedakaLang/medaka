@@ -210,10 +210,12 @@ suites = [
   ("crypto/sha1_test", (3, EvalAndNative)),
   ("crypto/sha256_fast_test", (7, EvalAndNative)),
   ("csv", (7, EvalAndNative)),
+  ("csv_stack_test", (2, NativeSpeed)),
   ("csv_test", (18, EvalAndNative)),
   ("deque", (18, EvalAndNative)),
   ("deque_test", (28, EvalAndNative)),
   ("diff", (7, EvalAndNative)),
+  ("diff_stack_test", (4, NativeSpeed)),
   ("diff_test", (18, EvalAndNative)),
   ("file_mode", (3, EvalAndNative)),
   ("file_test", (16, NativeCapability)),
@@ -241,6 +243,7 @@ suites = [
   ("json_decode", (1, EvalAndNative)),
   ("json_decode_test", (12, EvalAndNative)),
   ("list", (191, EvalAndNative)),
+  ("list_stack_test", (2, NativeSpeed)),
   ("list_test", (12, EvalAndNative)),
   ("map_test", (33, EvalAndNative)),
   ("math", (61, EvalAndNative)),
@@ -593,6 +596,9 @@ test "stdlib/crypto/sha256_fast_test.mdk executed >= 7 assertions" =
 
 test "stdlib/csv.mdk executed >= 7 assertions" = floorExpectation "csv"
 
+test "stdlib/csv_stack_test.mdk executed >= 2 assertions" =
+  floorExpectation "csv_stack_test"
+
 test "stdlib/csv_test.mdk executed >= 18 assertions" =
   floorExpectation "csv_test"
 
@@ -602,6 +608,9 @@ test "stdlib/deque_test.mdk executed >= 28 assertions" =
   floorExpectation "deque_test"
 
 test "stdlib/diff.mdk executed >= 7 assertions" = floorExpectation "diff"
+
+test "stdlib/diff_stack_test.mdk executed >= 4 assertions" =
+  floorExpectation "diff_stack_test"
 
 test "stdlib/diff_test.mdk executed >= 18 assertions" =
   floorExpectation "diff_test"
@@ -662,6 +671,9 @@ test "stdlib/json_decode_test.mdk executed >= 12 assertions" =
   floorExpectation "json_decode_test"
 
 test "stdlib/list.mdk executed >= 191 assertions" = floorExpectation "list"
+
+test "stdlib/list_stack_test.mdk executed >= 2 assertions" =
+  floorExpectation "list_stack_test"
 
 test "stdlib/list_test.mdk executed >= 12 assertions" =
   floorExpectation "list_test"

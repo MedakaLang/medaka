@@ -1,0 +1,35 @@
+-- Large-input tests for `sort` and `sortBy` of `stdlib/list.mdk`.
+--
+-- These build and sort lists of 200,000 elements, which the interpreter
+-- cannot run: it has no tail-call optimisation and caps call depth at 25000.
+-- The module is therefore rostered native-only in
+-- `test/stdlib_suite_test.mdk`.
+
+import list.{isSorted, mapWithIndex, sort, sortBy}
+import test.{expectAll, expectEqual, expectTrue}
+
+-- `n` Ints in `[0, range)` in no order: successive multiples of a step taken
+-- modulo a prime, so neighbours rise and fall and no long run is in order.
+scattered : Int -> Int -> List Int
+scattered n range = map (i => i * 618033 % 1000003 % range) [1..=n]
+
+test "200,000 scattered Ints sort into order and keep their elements" =
+  let xs = scattered 200000 1000000
+  let sorted = sort xs
+  expectAll [
+    expectEqual 200000 (length sorted),
+    expectTrue (isSorted sorted),
+    expectEqual (sum xs) (sum sorted),
+  ]
+
+test "200,000 pairs sort by their first component and keep equal ones in order" =
+  let keys = scattered 200000 50
+  let tagged = mapWithIndex (i k => (k, i)) keys
+  let sorted = sortBy (a b => compare (fst a) (fst b)) tagged
+  expectAll
+    [
+      expectEqual 200000 (length sorted),
+      -- Stable: among equal keys the positions still ascend, which is the
+      -- order of the pairs as whole values.
+      expectTrue (isSorted sorted),
+    ]

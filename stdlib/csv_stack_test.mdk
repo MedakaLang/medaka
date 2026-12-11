@@ -1,0 +1,46 @@
+-- Large-input tests for `parse` of `stdlib/csv.mdk`.
+--
+-- These read texts of 100,000 and of a million lines, which the interpreter
+-- cannot run: its row loop meets the call-depth limit of 25000 once per row.
+-- The module is therefore rostered native-only in
+-- `test/stdlib_suite_test.mdk`.
+
+import csv.{parse}
+import list.{last}
+import string.{concat, repeat}
+import test.{expectEach, expectEqual}
+
+-- Built from repeated chunks so that no list here is longer than 1,000.
+oneColumn : String
+oneColumn = repeat 1000 (concat (map (i => "v\{i}\n") [1..=1000]))
+
+eightColumns : String
+eightColumns =
+  repeat 500 (concat (map (i => "a\{i},b,c,d,e,f,g,\"h\{i}\"\r\n") [1..=200]))
+
+fieldCount : List (List String) -> Int
+fieldCount rows = sum (map length rows)
+
+test "a one-column file of a million lines reads to that many rows" = expectEach
+  [
+    ("rows", expectEqual (Ok 1000000) (map length (parse oneColumn))),
+    ("fields", expectEqual (Ok 1000000) (map fieldCount (parse oneColumn))),
+    (
+      "last row",
+      expectEqual
+        (Ok (Some ["v1000"]))
+        (map (rows => last rows) (parse oneColumn)),
+    ),
+  ]
+
+test "an eight-column file of 100,000 lines reads to that many rows" = expectEach
+  [
+    ("rows", expectEqual (Ok 100000) (map length (parse eightColumns))),
+    ("fields", expectEqual (Ok 800000) (map fieldCount (parse eightColumns))),
+    (
+      "last row",
+      expectEqual
+        (Ok (Some ["a200", "b", "c", "d", "e", "f", "g", "h200"]))
+        (map (rows => last rows) (parse eightColumns)),
+    ),
+  ]

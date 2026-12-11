@@ -13,7 +13,7 @@ import diff.{
   renderHunk,
 }
 import list.{take, drop}
-import string.{concat, split, startsWith, stripPrefix}
+import string.{concat, split, stripPrefix}
 import test.{Expectation, expectEqual, expectEach, expectNotEqual}
 
 row : String -> Int -> String -> String -> String -> (String, Expectation)
@@ -492,27 +492,6 @@ prop "a bound of 2: the script has no more edits than the shortest possible" (xs
       + length (medium ys)
       - lcsLength (medium xs) (medium ys)
 
-test "inputs far apart are split under the real bound" =
-  let a = [1..=520]
-  let b = [1001..=1520]
-  let script = editScript a b
-  expectEach [
-    ("every element is an edit", expectEqual 1040 (length script)),
-    ("the old side", expectEqual a (oldSide script)),
-    ("the new side", expectEqual b (newSide script)),
-  ]
-
-test "inputs that share half their elements are split under the real bound" =
-  let a = [1..=1200]
-  let b = filter (x => x % 2 == 1) a ++ [2001..=2600]
-  let script = editScript a b
-  expectEach [
-    ("the odd numbers are kept", expectEqual 600 (keeps script)),
-    ("the rest are edits", expectEqual 1800 (length script)),
-    ("the old side", expectEqual a (oldSide script)),
-    ("the new side", expectEqual b (newSide script)),
-  ]
-
 -- # Common prefix and suffix
 
 test "a shared prefix, suffix, or both" = expectEach [
@@ -615,8 +594,8 @@ agreesWithGeneral : String -> String -> Bool
 agreesWithGeneral a b =
   let result = unified 100 ("A", a) ("B", b)
   let general = generalUnified 100 a b
-  signed "-" result == signed "-" general
-    && signed "+" result == signed "+" general
+  length (sideOf ["-"] result) == length (sideOf ["-"] general)
+    && length (sideOf ["+"] result) == length (sideOf ["+"] general)
     && (a == b || sideOf [" ", "-"] result == splitLines a)
     && (a == b || sideOf [" ", "+"] result == splitLines b)
 
@@ -701,45 +680,3 @@ test "lines with no partner at the start, the middle and the end" = expectEach [
     "c\nd\n"
     "--- A\n+++ B\n@@ -1,2 +1,2 @@\n-a\n-b\n+c\n+d\n",
 ]
-
--- # Large inputs
-
--- The lines of a text of `count` lines: `tag` and the line number, with the
--- tag `odd` instead on every tenth line when `tenth` is set.
-bigText : String -> String -> Bool -> Int -> String
-bigText tag odd tenth count =
-  concat (map (bigLine tag odd tenth) [0..=count - 1])
-
-bigLine : String -> String -> Bool -> Int -> String
-bigLine tag odd tenth i =
-  if tenth && i % 10 == 0 then "\{odd}\{i}\n" else "\{tag}\{i}\n"
-
--- The number of lines of the result that start with `sign`, header lines apart.
-signed : String -> String -> Int
-signed sign result = count (isChange sign) (split "\n" result)
-
-isChange : String -> String -> Bool
-isChange sign l =
-  startsWith sign l && not (startsWith "---" l) && not (startsWith "+++" l)
-
-test "every line of 20,000 changed" =
-  let result =
-    unified
-      3
-      ("A", bigText "a" "a" False 20000)
-      ("B", bigText "b" "b" False 20000)
-  expectEach [
-    ("deletions", expectEqual 20000 (signed "-" result)),
-    ("insertions", expectEqual 20000 (signed "+" result)),
-  ]
-
-test "every tenth line of 20,000 changed" =
-  let result =
-    unified
-      3
-      ("A", bigText "a" "x" True 20000)
-      ("B", bigText "a" "y" True 20000)
-  expectEach [
-    ("deletions", expectEqual 2000 (signed "-" result)),
-    ("insertions", expectEqual 2000 (signed "+" result)),
-  ]
