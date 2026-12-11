@@ -913,6 +913,9 @@ sortMinRun = 12
 
 -- Splits `arr` into sorted runs in place and records where each starts in
 -- `bounds`, with `n` after the last; returns the number of runs.
+-- The sort bounds its indices with comparisons and not with `min` and `max`:
+-- those are methods of `Ord Int`, and a Wasm program that reaches the sort
+-- would carry the dictionary and both defaults for every `Ord` instance.
 sortFindRuns : (a -> a -> <e> Ordering) ->
   Array a ->
   Int ->
@@ -925,11 +928,9 @@ sortFindRuns cmp arr n bounds = go 0 0
         arraySetUnsafe count n bounds
         count
       else
-        let hi = sortRunEnd cmp arr n lo
-        let target = min (lo + sortMinRun) n
-        sortExtendRun cmp arr lo hi target
+        let hi = sortExtendRun cmp arr n lo (sortRunEnd cmp arr n lo)
         arraySetUnsafe count lo bounds
-        go (max hi target) (count + 1)
+        go hi (count + 1)
 
 -- The end of the run that starts at `lo`: the longest non-decreasing prefix of
 -- `arr[lo, n)`, or the longest strictly descending one, which is reversed in
@@ -979,19 +980,20 @@ sortReverseRange arr i j =
     arraySetUnsafe j x arr
     sortReverseRange arr (i + 1) (j - 1)
 
--- `arr[lo, hi)` is sorted; inserts the elements `arr[hi, target)` one by one.
+-- `arr[lo, hi)` is sorted; inserts the elements after it one by one until the
+-- run is `sortMinRun` long or `arr` ends at `n`, and returns where the run ends.
 -- An element moves left only past strictly greater ones, so the sort stays stable.
 sortExtendRun : (a -> a -> <e> Ordering) ->
   Array a ->
   Int ->
   Int ->
   Int ->
-  <e> Unit
-sortExtendRun cmp arr lo hi target = go hi
+  <e> Int
+sortExtendRun cmp arr n lo hi = go hi
   where
     go i =
-      if i >= target then
-        ()
+      if i >= n || i >= lo + sortMinRun then
+        i
       else
         sortInsert cmp arr lo i (arrayGetUnsafe i arr)
         go (i + 1)
@@ -1044,7 +1046,8 @@ sortMergePass cmp src dst bounds runs = go 0
       else
         let lo = arrayGetUnsafe i bounds
         let mid = arrayGetUnsafe (i + 1) bounds
-        let hi = arrayGetUnsafe (min (i + 2) runs) bounds
+        -- An odd run out has no partner: its pair ends where it does.
+        let hi = arrayGetUnsafe (if i + 1 == runs then runs else i + 2) bounds
         sortMergePair cmp src dst lo mid hi
         arraySetUnsafe p lo bounds
         go (p + 1)

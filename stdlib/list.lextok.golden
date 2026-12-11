@@ -3269,29 +3269,18 @@ INDENT
 LET
 IDENT "hi"
 EQUAL
+IDENT "sortExtendRun"
+IDENT "cmp"
+IDENT "arr"
+IDENT "n"
+IDENT "lo"
+LPAREN
 IDENT "sortRunEnd"
 IDENT "cmp"
 IDENT "arr"
 IDENT "n"
 IDENT "lo"
-NEWLINE
-LET
-IDENT "target"
-EQUAL
-IDENT "min"
-LPAREN
-IDENT "lo"
-PLUS
-IDENT "sortMinRun"
 RPAREN
-IDENT "n"
-NEWLINE
-IDENT "sortExtendRun"
-IDENT "cmp"
-IDENT "arr"
-IDENT "lo"
-IDENT "hi"
-IDENT "target"
 NEWLINE
 IDENT "arraySetUnsafe"
 IDENT "count"
@@ -3299,11 +3288,7 @@ IDENT "lo"
 IDENT "bounds"
 NEWLINE
 IDENT "go"
-LPAREN
-IDENT "max"
 IDENT "hi"
-IDENT "target"
-RPAREN
 LPAREN
 IDENT "count"
 PLUS
@@ -3719,16 +3704,16 @@ ARROW
 LT
 IDENT "e"
 GT
-UPPER "Unit"
+UPPER "Int"
 NEWLINE
 DEDENT
 NEWLINE
 IDENT "sortExtendRun"
 IDENT "cmp"
 IDENT "arr"
+IDENT "n"
 IDENT "lo"
 IDENT "hi"
-IDENT "target"
 EQUAL
 IDENT "go"
 IDENT "hi"
@@ -3742,11 +3727,16 @@ INDENT
 IF
 IDENT "i"
 GEQ
-IDENT "target"
+IDENT "n"
+OR
+IDENT "i"
+GEQ
+IDENT "lo"
+PLUS
+IDENT "sortMinRun"
 THEN
 INDENT
-LPAREN
-RPAREN
+IDENT "i"
 NEWLINE
 DEDENT
 ELSE
@@ -4078,13 +4068,18 @@ IDENT "hi"
 EQUAL
 IDENT "arrayGetUnsafe"
 LPAREN
-IDENT "min"
-LPAREN
+IF
+IDENT "i"
+PLUS
+INT 1
+EQ_EQ
+IDENT "runs"
+THEN
+IDENT "runs"
+ELSE
 IDENT "i"
 PLUS
 INT 2
-RPAREN
-IDENT "runs"
 RPAREN
 IDENT "bounds"
 NEWLINE
