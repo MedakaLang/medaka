@@ -1,9 +1,19 @@
 -- Tests for `stdlib/diff.mdk`: the edit script, and the unified format
 -- against what `diff -u` prints for the same files.
 
-import diff.{Edit(..), editScript, unified}
-import list.{take}
-import string.{concat}
+import diff.{
+  Edit(..),
+  editScript,
+  unified,
+  shortestWithin,
+  splitLines,
+  annotate,
+  runs,
+  hunks,
+  renderHunk,
+}
+import list.{take, drop}
+import string.{concat, split, startsWith, stripPrefix}
 import test.{Expectation, expectEqual, expectEach, expectNotEqual}
 
 row : String -> Int -> String -> String -> String -> (String, Expectation)
@@ -442,3 +452,294 @@ test "unified is empty for equal texts, including ones without a final newline" 
 
 test "texts that differ only in the final newline are not equal" =
   expectNotEqual "" (unified 3 ("A", "a") ("B", "a\n"))
+
+-- # A search that is cut in two
+
+-- Up to twelve elements from a small alphabet, so that common subsequences
+-- exist and a search of one or two edits is far too short for them.
+medium : List Int -> List Int
+medium xs = map (x => if x < 0 then (0 - x) % 3 else x % 3) (take 12 xs)
+
+prop "a bound of 1: the new side of the script is the second list" (xs : List Int) (ys : List Int) =
+  newSide (shortestWithin 1 (medium xs) (medium ys)) == medium ys
+
+prop "a bound of 1: the old side of the script is the first list" (xs : List Int) (ys : List Int) =
+  oldSide (shortestWithin 1 (medium xs) (medium ys)) == medium xs
+
+prop "a bound of 1: the Keeps are a longest common subsequence" (xs : List Int) (ys : List Int) =
+  keeps (shortestWithin 1 (medium xs) (medium ys))
+    == lcsLength (medium xs) (medium ys)
+
+prop "a bound of 1: the script has no more edits than the shortest possible" (xs : List Int) (ys : List Int) =
+  length (shortestWithin 1 (medium xs) (medium ys))
+    == length (medium xs)
+      + length (medium ys)
+      - lcsLength (medium xs) (medium ys)
+
+prop "a bound of 2: the new side of the script is the second list" (xs : List Int) (ys : List Int) =
+  newSide (shortestWithin 2 (medium xs) (medium ys)) == medium ys
+
+prop "a bound of 2: the old side of the script is the first list" (xs : List Int) (ys : List Int) =
+  oldSide (shortestWithin 2 (medium xs) (medium ys)) == medium xs
+
+prop "a bound of 2: the Keeps are a longest common subsequence" (xs : List Int) (ys : List Int) =
+  keeps (shortestWithin 2 (medium xs) (medium ys))
+    == lcsLength (medium xs) (medium ys)
+
+prop "a bound of 2: the script has no more edits than the shortest possible" (xs : List Int) (ys : List Int) =
+  length (shortestWithin 2 (medium xs) (medium ys))
+    == length (medium xs)
+      + length (medium ys)
+      - lcsLength (medium xs) (medium ys)
+
+test "inputs far apart are split under the real bound" =
+  let a = [1..=520]
+  let b = [1001..=1520]
+  let script = editScript a b
+  expectEach [
+    ("every element is an edit", expectEqual 1040 (length script)),
+    ("the old side", expectEqual a (oldSide script)),
+    ("the new side", expectEqual b (newSide script)),
+  ]
+
+test "inputs that share half their elements are split under the real bound" =
+  let a = [1..=1200]
+  let b = filter (x => x % 2 == 1) a ++ [2001..=2600]
+  let script = editScript a b
+  expectEach [
+    ("the odd numbers are kept", expectEqual 600 (keeps script)),
+    ("the rest are edits", expectEqual 1800 (length script)),
+    ("the old side", expectEqual a (oldSide script)),
+    ("the new side", expectEqual b (newSide script)),
+  ]
+
+-- # Common prefix and suffix
+
+test "a shared prefix, suffix, or both" = expectEach [
+  (
+    "prefix",
+    expectEqual
+      (map Keep [1..=40] ++ [Delete 100, Insert 200])
+      (editScript ([1..=40] ++ [100]) ([1..=40] ++ [200])),
+  ),
+  (
+    "suffix",
+    expectEqual
+      ([Delete 100, Insert 200] ++ map Keep [1..=40])
+      (editScript (100 :: [1..=40]) (200 :: [1..=40])),
+  ),
+  (
+    "both",
+    expectEqual
+      (map Keep [1..=20] ++ [Delete 100, Insert 200] ++ map Keep [21..=40])
+      (editScript
+        ([1..=20] ++ [100] ++ [21..=40])
+        ([1..=20] ++ [200] ++ [21..=40])),
+  ),
+]
+
+test "one input is a prefix or a suffix of the other" = expectEach [
+  (
+    "prefix, second longer",
+    expectEqual
+      [Keep 1, Keep 2, Keep 3, Insert 4, Insert 5]
+      (editScript [1, 2, 3] [1, 2, 3, 4, 5]),
+  ),
+  (
+    "prefix, first longer",
+    expectEqual
+      [Keep 1, Keep 2, Delete 3, Delete 4]
+      (editScript [1, 2, 3, 4] [1, 2]),
+  ),
+  (
+    "suffix, second longer",
+    expectEqual
+      [Insert 7, Insert 8, Keep 1, Keep 2]
+      (editScript [1, 2] [7, 8, 1, 2]),
+  ),
+  (
+    "suffix, first longer",
+    expectEqual [Delete 7, Keep 1, Keep 2] (editScript [7, 1, 2] [1, 2]),
+  ),
+  (
+    "the prefix and the suffix would overlap",
+    expectEqual [Keep 1, Keep 1, Delete 1] (editScript [1, 1, 1] [1, 1]),
+  ),
+  (
+    "the first is empty and the second is not",
+    expectEqual [Insert 1] (editScript [] [1]),
+  ),
+]
+
+prop "a shared prefix and suffix are kept and the middles are compared" (p : List Int) (x : List Int) (y : List Int) (s : List Int) =
+  let pre = small p
+  let suf = small s
+  let script = editScript (pre ++ small x ++ suf) (pre ++ small y ++ suf)
+  oldSide script == pre ++ small x ++ suf
+    && newSide script == pre ++ small y ++ suf
+    && keeps script >= length pre + length suf
+    && length script
+      == length pre
+        + length suf
+        + length (small x)
+        + length (small y)
+        - lcsLength (small x) (small y)
+
+-- # Lines with no partner
+
+-- `unified` on the general path: every line takes part in the search.
+generalUnified : Int -> String -> String -> String
+generalUnified ctx a b =
+  if a == b then
+    ""
+  else
+    let script = editScript (splitLines a) (splitLines b)
+    let hs = hunks (if ctx < 0 then 0 else ctx) (runs (annotate script 0 0 []))
+    concat ("--- A\n+++ B\n" :: map renderHunk hs)
+
+-- Lines drawn from two overlapping alphabets, so some lines of each text have
+-- no partner in the other.
+textFrom : Int -> List Int -> String
+textFrom base xs =
+  concat
+    (map
+      (x => "\{base + (if x < 0 then (0 - x) % 4 else x % 4)}\n")
+      (take 9 xs))
+
+-- Where lines have no partner, the search sees a different problem, and among
+-- several shortest scripts it may pick another than the general path does, so
+-- the two results agree on how many lines they delete and insert and on both
+-- texts, not on which of two equal lines is kept. The one-hunk context makes
+-- every line appear.
+agreesWithGeneral : String -> String -> Bool
+agreesWithGeneral a b =
+  let result = unified 100 ("A", a) ("B", b)
+  let general = generalUnified 100 a b
+  signed "-" result == signed "-" general
+    && signed "+" result == signed "+" general
+    && (a == b || sideOf [" ", "-"] result == splitLines a)
+    && (a == b || sideOf [" ", "+"] result == splitLines b)
+
+prop "unified is as short as the general path and reproduces both texts, lines with no partner on both sides" (xs : List Int) (ys : List Int) =
+  agreesWithGeneral (textFrom 0 xs) (textFrom 2 ys)
+
+prop "unified is as short as the general path and reproduces both texts, partly shared lines" (xs : List Int) (ys : List Int) =
+  agreesWithGeneral (textFrom 0 xs) (textFrom 1 ys)
+
+prop "unified is as short as the general path and reproduces both texts, one alphabet" (xs : List Int) (ys : List Int) =
+  agreesWithGeneral (textFrom 0 xs) (textFrom 0 ys)
+
+-- The lines of a result that start with one of `signs`, without the sign.
+sideOf : List String -> String -> List String
+sideOf signs result = flatMap (stripSigns signs) (drop 3 (split "\n" result))
+
+stripSigns : List String -> String -> List String
+stripSigns [] _ = []
+stripSigns (sign :: rest) line = match stripPrefix sign line
+  Some content => ["\{content}\n"]
+  None => stripSigns rest line
+
+test "lines with no partner at the start, the middle and the end" = expectEach [
+  row
+    "at the start"
+    3
+    "x\na\nb\n"
+    "a\nb\n"
+    "--- A\n+++ B\n@@ -1,3 +1,2 @@\n-x\n a\n b\n",
+  row
+    "at the start of the new side"
+    3
+    "a\nb\n"
+    "y\na\nb\n"
+    "--- A\n+++ B\n@@ -1,2 +1,3 @@\n+y\n a\n b\n",
+  row
+    "in the middle"
+    3
+    "a\nx\nb\n"
+    "a\ny\nb\n"
+    "--- A\n+++ B\n@@ -1,3 +1,3 @@\n a\n-x\n+y\n b\n",
+  row
+    "at the end"
+    3
+    "a\nb\nx\n"
+    "a\nb\ny\nz\n"
+    "--- A\n+++ B\n@@ -1,3 +1,4 @@\n a\n b\n-x\n+y\n+z\n",
+  row
+    "all three places"
+    1
+    "x\na\nx2\nb\nx3\n"
+    "a\ny\nb\ny2\n"
+    "--- A\n+++ B\n@@ -1,5 +1,4 @@\n-x\n a\n-x2\n+y\n b\n-x3\n+y2\n",
+  row
+    "the new side has two equal lines, the later is kept"
+    0
+    "0\n2\n"
+    "2\n2\n"
+    "--- A\n+++ B\n@@ -1 +1 @@\n-0\n+2\n",
+  row
+    "the old side has two equal lines, the later is kept"
+    3
+    "3\n3\n"
+    "2\n3\n"
+    "--- A\n+++ B\n@@ -1,2 +1,2 @@\n-3\n+2\n 3\n",
+  row
+    "insertions of a line and its partner before the match, as diff prints them"
+    2
+    "0\n1\n"
+    "1\n0\n0\n1\n2\n"
+    "--- A\n+++ B\n@@ -1,2 +1,5 @@\n+1\n+0\n 0\n 1\n+2\n",
+  row
+    "the match at the end of the new side, as diff prints it"
+    0
+    "2\n3\n0\n"
+    "3\n2\n2\n3\n"
+    "--- A\n+++ B\n@@ -0,0 +1,2 @@\n+3\n+2\n@@ -3 +4,0 @@\n-0\n",
+  row
+    "no line has a partner"
+    3
+    "a\nb\n"
+    "c\nd\n"
+    "--- A\n+++ B\n@@ -1,2 +1,2 @@\n-a\n-b\n+c\n+d\n",
+]
+
+-- # Large inputs
+
+-- The lines of a text of `count` lines: `tag` and the line number, with the
+-- tag `odd` instead on every tenth line when `tenth` is set.
+bigText : String -> String -> Bool -> Int -> String
+bigText tag odd tenth count =
+  concat (map (bigLine tag odd tenth) [0..=count - 1])
+
+bigLine : String -> String -> Bool -> Int -> String
+bigLine tag odd tenth i =
+  if tenth && i % 10 == 0 then "\{odd}\{i}\n" else "\{tag}\{i}\n"
+
+-- The number of lines of the result that start with `sign`, header lines apart.
+signed : String -> String -> Int
+signed sign result = count (isChange sign) (split "\n" result)
+
+isChange : String -> String -> Bool
+isChange sign l =
+  startsWith sign l && not (startsWith "---" l) && not (startsWith "+++" l)
+
+test "every line of 20,000 changed" =
+  let result =
+    unified
+      3
+      ("A", bigText "a" "a" False 20000)
+      ("B", bigText "b" "b" False 20000)
+  expectEach [
+    ("deletions", expectEqual 20000 (signed "-" result)),
+    ("insertions", expectEqual 20000 (signed "+" result)),
+  ]
+
+test "every tenth line of 20,000 changed" =
+  let result =
+    unified
+      3
+      ("A", bigText "a" "x" True 20000)
+      ("B", bigText "a" "y" True 20000)
+  expectEach [
+    ("deletions", expectEqual 2000 (signed "-" result)),
+    ("insertions", expectEqual 2000 (signed "+" result)),
+  ]

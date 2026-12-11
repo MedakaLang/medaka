@@ -16,6 +16,7 @@
 import core.{Eq, Debug}
 import list.{reverse, take, groupBy}
 import string.{split, concat, endsWith}
+import map.{Map, fromList, get, getOr, set, size}
 
 -- # Edit scripts
 
@@ -29,9 +30,8 @@ public export data Edit a = Keep a | Insert a | Delete a deriving (Eq, Debug)
 
    Runs in time proportional to the combined length of the two lists times
    the number of insertions and deletions in the script, so similar inputs
-   are cheap. Memory grows with the square of the edit distance: two
-   completely different texts of 8,000 lines use about 2 GB, while similar
-   texts stay small.
+   are cheap. Memory is proportional to the combined length, however
+   different the lists are.
 
    > editScript [1, 2, 3] [1, 3, 4]
    [Keep 1, Delete 2, Keep 3, Insert 4]
@@ -43,16 +43,63 @@ export
 editScript : Eq a => List a -> List a -> List (Edit a)
 editScript a b = deletesFirst (shortest a b)
 
+-- The most edits for which the search keeps a saved frontier per edit
+-- distance, which takes a number of cells that grows with its square. A
+-- problem that needs more is cut in two instead.
+searchBound : Int
+searchBound = 1000
+
 shortest : Eq a => List a -> List a -> List (Edit a)
-shortest a b =
+shortest a b = shortestWithin searchBound a b
+
+-- A shortest script, with the longest common prefix and suffix cut off and
+-- the rest searched within `bound` edits or split. A split makes progress
+-- only when the problem needs more than one edit, so `bound` is at least 1.
+shortestWithin : Eq a => Int -> List a -> List a -> List (Edit a)
+shortestWithin bound a b =
   let xs = arrayFromList a
   let ys = arrayFromList b
   let n = arrayLength xs
   let m = arrayLength ys
-  let off = n + m + 1
-  let v = arrayMake (2 * (n + m) + 3) 0
-  let (d, snaps) = forward xs ys n m off v 0 []
-  backtrack xs ys n m d snaps []
+  let pre = commonPrefix xs ys (min n m)
+  let suf = commonSuffix xs ys n m (min n m - pre)
+  let middle = Frame xs ys pre pre (n - pre - suf) (m - pre - suf)
+  keepsBetween xs 0 pre (solve bound middle (keepsBetween xs (n - suf) n []))
+
+commonPrefix : Eq a => Array a -> Array a -> Int -> Int
+commonPrefix xs ys limit = go 0
+  where
+    go i
+      | i < limit && arrayGetUnsafe i xs == arrayGetUnsafe i ys = go (i + 1)
+      | otherwise = i
+
+commonSuffix : Eq a => Array a -> Array a -> Int -> Int -> Int -> Int
+commonSuffix xs ys n m limit = go 0
+  where
+    go j
+      | j < limit
+        && arrayGetUnsafe (n - 1 - j) xs == arrayGetUnsafe (m - 1 - j) ys =
+        go (j + 1)
+      | otherwise = j
+
+-- The part of each array under comparison: the arrays, then for each the
+-- index of its first element and its length. Coordinates inside a frame count
+-- from its first elements.
+data Frame a = Frame (Array a) (Array a) Int Int Int Int
+
+-- The script for a frame, followed by `acc`. A search within `bound` edits
+-- answers directly; a longer one is split at a middle snake, and the halves
+-- are solved the same way. Each half needs fewer edits than the whole, at
+-- most half of them rounded up, so the nesting is logarithmic in the edits.
+solve : Eq a => Int -> Frame a -> List (Edit a) -> List (Edit a)
+solve bound (fr@(Frame xs ys xlo ylo n m)) acc = match forward fr bound
+  Some (d, snaps) => backtrack fr d snaps acc
+  None =>
+    let (x0, y0, x1, y1) = middleSnake fr
+    let right = Frame xs ys (xlo + x1) (ylo + y1) (n - x1) (m - y1)
+    let left = Frame xs ys xlo ylo x0 y0
+    let after = solve bound right acc
+    solve bound left (keepsBetween xs (xlo + x0) (xlo + x1) after)
 
 -- Within each run of changes, moves the deletions ahead of the insertions.
 deletesFirst : List (Edit a) -> List (Edit a)
@@ -74,37 +121,36 @@ deletesFirstGo ((Keep x) :: rest) dels ins acc =
 -- The furthest-reaching x on each diagonal k lives in `v[off + k]`. Before
 -- sweeping edit distance `d`, the slice of `v` for diagonals `-d-1..d+1` is saved:
 -- the backtrack reads it to learn which neighbour each diagonal came from.
-forward : Eq a =>
-  Array a ->
-  Array a ->
-  Int ->
-  Int ->
+-- Answers `None` when the frame needs more than `bound` edits.
+forward : Eq a => Frame a -> Int -> Option (Int, List (Array Int))
+forward (fr@(Frame _ _ _ _ n m)) bound =
+  let limit = min bound (n + m)
+  let off = limit + 1
+  let v = arrayMake (2 * limit + 3) 0
+  search fr off v limit 0 []
+
+search : Eq a =>
+  Frame a ->
   Int ->
   Array Int ->
+  Int ->
   Int ->
   List (Array Int) ->
-  (Int, List (Array Int))
-forward xs ys n m off v d0 snaps0 = go d0 snaps0
+  Option (Int, List (Array Int))
+search fr off v limit d0 snaps0 = go d0 snaps0
   where
-    go d snaps =
-      let saved =
-        arrayMakeWith (2 * d + 3) (i => arrayGetUnsafe (off - d - 1 + i) v)
-      if sweep xs ys n m off v d (0 - d) then
-        (d, saved :: snaps)
-      else
-        go (d + 1) (saved :: snaps)
+    go d snaps
+      | d > limit = None
+      | otherwise =
+        let saved =
+          arrayMakeWith (2 * d + 3) (i => arrayGetUnsafe (off - d - 1 + i) v)
+        if sweep fr off v d (0 - d) then
+          Some (d, saved :: snaps)
+        else
+          go (d + 1) (saved :: snaps)
 
-sweep : Eq a =>
-  Array a ->
-  Array a ->
-  Int ->
-  Int ->
-  Int ->
-  Array Int ->
-  Int ->
-  Int ->
-  Bool
-sweep xs ys n m off v d k0 = go k0
+sweep : Eq a => Frame a -> Int -> Array Int -> Int -> Int -> Bool
+sweep (fr@(Frame _ _ _ _ n m)) off v d k0 = go k0
   where
     go k
       | k > d = False
@@ -112,7 +158,7 @@ sweep xs ys n m off v d k0 = go k0
         let up = arrayGetUnsafe (off + k + 1) v
         let left = arrayGetUnsafe (off + k - 1) v
         let x0 = if comesFromAbove d k left up then up else left + 1
-        let x = snake xs ys n m x0 (x0 - k)
+        let x = snake fr x0 (x0 - k)
         arraySetUnsafe (off + k) x v
         if x >= n && x - k >= m then True else go (k + 2)
 
@@ -122,25 +168,20 @@ sweep xs ys n m off v d k0 = go k0
 comesFromAbove : Int -> Int -> Int -> Int -> Bool
 comesFromAbove d k left up = k == 0 - d || k /= d && left < up
 
-snake : Eq a => Array a -> Array a -> Int -> Int -> Int -> Int -> Int
-snake xs ys n m x0 y0 = go x0 y0
+snake : Eq a => Frame a -> Int -> Int -> Int
+snake (Frame xs ys xlo ylo n m) x0 y0 = go x0 y0
   where
     go x y
-      | x < n && y < m && arrayGetUnsafe x xs == arrayGetUnsafe y ys =
+      | x < n
+        && y < m
+        && arrayGetUnsafe (xlo + x) xs == arrayGetUnsafe (ylo + y) ys =
         go (x + 1) (y + 1)
       | otherwise = x
 
--- Walks from (x, y) back to the origin, one edit distance at a time, building
--- the script front to back.
-backtrack : Array a ->
-  Array a ->
-  Int ->
-  Int ->
-  Int ->
-  List (Array Int) ->
-  List (Edit a) ->
-  List (Edit a)
-backtrack xs ys x0 y0 d0 hist0 acc0 = go x0 y0 d0 hist0 acc0
+-- Walks from the end of the frame back to its origin, one edit distance at a
+-- time, building the script front to back in front of `acc`.
+backtrack : Frame a -> Int -> List (Array Int) -> List (Edit a) -> List (Edit a)
+backtrack (Frame xs ys xlo ylo n m) d0 hist0 acc0 = go n m d0 hist0 acc0
   where
     go x y d (saved :: rest) acc
       | d > 0 =
@@ -153,11 +194,16 @@ backtrack xs ys x0 y0 d0 hist0 acc0 = go x0 y0 d0 hist0 acc0
         let midX = if fromAbove then prevX else prevX + 1
         let edit =
           if fromAbove then
-            Insert (arrayGetUnsafe prevY ys)
+            Insert (arrayGetUnsafe (ylo + prevY) ys)
           else
-            Delete (arrayGetUnsafe prevX xs)
-        go prevX prevY (d - 1) rest (edit :: keepsBetween xs midX x acc)
-    go x _ _ _ acc = keepsBetween xs 0 x acc
+            Delete (arrayGetUnsafe (xlo + prevX) xs)
+        go
+          prevX
+          prevY
+          (d - 1)
+          rest
+          (edit :: keepsBetween xs (xlo + midX) (xlo + x) acc)
+    go x _ _ _ acc = keepsBetween xs xlo (xlo + x) acc
 
 -- Prepends `Keep xs[i]` for each `i` in `[lo, hi)`.
 keepsBetween : Array a -> Int -> Int -> List (Edit a) -> List (Edit a)
@@ -168,6 +214,130 @@ keepsBetween xs lo hi0 acc0 = go hi0 acc0
         acc
       else
         go (hi - 1) (Keep (arrayGetUnsafe (hi - 1) xs) :: acc)
+
+-- The last run of matching elements on a shortest path through the frame,
+-- as its start and its end: `(x0, y0, x1, y1)`. A forward search from the
+-- origin and a reverse search from the far corner each advance one edit
+-- distance at a time, on two arrays of furthest-reaching points, until they
+-- meet (Myers 1986, section 4b). A point is `-1` where its diagonal is not
+-- reached, and a point never lies outside the frame.
+middleSnake : Eq a => Frame a -> (Int, Int, Int, Int)
+middleSnake (fr@(Frame _ _ _ _ n m)) =
+  let half = (n + m + 1) / 2
+  let off = half + 1
+  let vf = arrayMake (2 * half + 3) (0 - 1)
+  let vr = arrayMake (2 * half + 3) (0 - 1)
+  arraySetUnsafe (off + 1) 0 vf
+  arraySetUnsafe (off + 1) 0 vr
+  meet fr vf vr off (n - m) 0
+
+meet : Eq a =>
+  Frame a ->
+  Array Int ->
+  Array Int ->
+  Int ->
+  Int ->
+  Int ->
+  (Int, Int, Int, Int)
+meet fr vf vr off delta d0 = go d0
+  where
+    go d = match forwardStep fr vf vr off delta d (0 - d)
+      Some found => found
+      None => match reverseStep fr vf vr off delta d (0 - d)
+        Some found => found
+        None => go (d + 1)
+
+-- Where diagonal k is entered, from the neighbour above (an insertion) or the
+-- one to the left (a deletion), or `-1` when neither neighbour can step into
+-- the frame. The further neighbour wins, and a tie goes to the deletion.
+enterX : Int -> Int -> Int -> Int -> Array Int -> Int
+enterX n m k off v =
+  let up = arrayGetUnsafe (off + k + 1) v
+  let left = arrayGetUnsafe (off + k - 1) v
+  let upOk = up >= 0 && up - (k + 1) < m
+  let leftOk = left >= 0 && left < n
+  if upOk && (not leftOk || left < up) then
+    up
+  else if leftOk then
+    left + 1
+  else
+    0 - 1
+
+-- Whether a point of one search, at x on its diagonal, and a point of the
+-- other search on the facing diagonal, at x' counted from the far corner,
+-- reach each other. Either is `-1` when its diagonal is not reached.
+reaches : Int -> Int -> Int -> Bool
+reaches n x other = x >= 0 && other >= 0 && x + other >= n
+
+-- Edit distance `d` of the forward search. With an odd `delta`, a point that
+-- meets a reverse point of distance `d - 1` ends the middle snake.
+forwardStep : Eq a =>
+  Frame a ->
+  Array Int ->
+  Array Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Option (Int, Int, Int, Int)
+forwardStep (fr@(Frame _ _ _ _ n m)) vf vr off delta d k0 = go k0
+  where
+    go k
+      | k > d = None
+      | k < 0 - m || k > n =
+        arraySetUnsafe (off + k) (0 - 1) vf
+        go (k + 2)
+      | otherwise =
+        let x0 = enterX n m k off vf
+        let x = if x0 < 0 then 0 - 1 else snake fr x0 (x0 - k)
+        arraySetUnsafe (off + k) x vf
+        if isOdd delta
+          && abs (delta - k) < d
+          && reaches n x (arrayGetUnsafe (off + delta - k) vr) then
+          Some (x0, x0 - k, x, x - k)
+        else
+          go (k + 2)
+
+-- Edit distance `d` of the reverse search, which counts from the far corner.
+-- With an even `delta`, a point that meets a forward point of distance `d`
+-- ends the middle snake.
+reverseStep : Eq a =>
+  Frame a ->
+  Array Int ->
+  Array Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Option (Int, Int, Int, Int)
+reverseStep (fr@(Frame _ _ _ _ n m)) vf vr off delta d k0 = go k0
+  where
+    go k
+      | k > d = None
+      | k < 0 - m || k > n =
+        arraySetUnsafe (off + k) (0 - 1) vr
+        go (k + 2)
+      | otherwise =
+        let x0 = enterX n m k off vr
+        let x = if x0 < 0 then 0 - 1 else snakeBack fr x0 (x0 - k)
+        arraySetUnsafe (off + k) x vr
+        if isEven delta
+          && abs (delta - k) <= d
+          && reaches n x (arrayGetUnsafe (off + delta - k) vf) then
+          Some (n - x, m - (x - k), n - x0, m - (x0 - k))
+        else
+          go (k + 2)
+
+-- `snake` on the reversed frame: x and y count back from the far corner.
+snakeBack : Eq a => Frame a -> Int -> Int -> Int
+snakeBack (Frame xs ys xlo ylo n m) x0 y0 = go x0 y0
+  where
+    go x y
+      | x < n
+        && y < m
+        && arrayGetUnsafe (xlo + n - 1 - x) xs
+          == arrayGetUnsafe (ylo + m - 1 - y) ys = go (x + 1) (y + 1)
+      | otherwise = x
 
 -- # Unified format
 
@@ -189,9 +359,114 @@ unified : Int -> (String, String) -> (String, String) -> String
 unified ctx (labelA, a) (labelB, b)
   | a == b = ""
   | otherwise =
-    let script = editScript (splitLines a) (splitLines b)
+    let script = lineScript (splitLines a) (splitLines b)
     let hs = hunks (if ctx < 0 then 0 else ctx) (runs (annotate script 0 0 []))
     concat ("--- \{labelA}\n+++ \{labelB}\n" :: map renderHunk hs)
+
+-- A line with its number, which is the same for equal lines of either text,
+-- and whether the other text has an equal line.
+data Numbered = Numbered String Int Bool
+
+-- The script for two texts' lines. The common first and last lines are cut
+-- off, as for `editScript`. In what is left, a line the other side lacks can
+-- never be kept, so only the lines that have an equal there are compared, as
+-- numbers, and the others are put back in their places as deletions and
+-- insertions.
+lineScript : List String -> List String -> List (Edit String)
+lineScript ls rs =
+  let numbers = numbering (ls ++ rs) (fromList [])
+  let (pre, l1, r1) = sharedLead (numbered ls numbers) (numbered rs numbers) []
+  let (suf, l2, r2) = sharedLead (reverse l1) (reverse r1) []
+  let middleL = reverse l2
+  let middleR = reverse r2
+  let idsL = map snd middleL
+  let idsR = map snd middleR
+  let inL = presence (size numbers) idsL
+  let inR = presence (size numbers) idsR
+  let left = tagged (map fst middleL) idsL inR []
+  let right = tagged (map fst middleR) idsR inL []
+  let script = editScript (partnered left) (partnered right)
+  map keepOf (reverse pre)
+    ++ deletesFirst (mergeScript left right script [])
+    ++ map keepOf suf
+
+numbered : List String -> Map String Int -> List (String, Int)
+numbered lines numbers = map (line => (line, numberOf line numbers)) lines
+
+keepOf : (String, Int) -> Edit String
+keepOf (line, _) = Keep line
+
+-- Splits off the lines two lists start with in common: those, last first,
+-- then what is left of each.
+sharedLead : List (String, Int) ->
+  List (String, Int) ->
+  List (String, Int) ->
+  (List (String, Int), List (String, Int), List (String, Int))
+sharedLead ((x@(_, i)) :: xs) ((_, j) :: ys) acc
+  | i == j = sharedLead xs ys (x :: acc)
+sharedLead xs ys acc = (acc, xs, ys)
+
+-- Pairs each line with its number and whether `other` holds that number.
+tagged : List String -> List Int -> Array Bool -> List Numbered -> List Numbered
+tagged (line :: lines) (i :: ids) other acc =
+  tagged lines ids other (Numbered line i (arrayGetUnsafe i other) :: acc)
+tagged _ _ _ acc = reverse acc
+
+numbering : List String -> Map String Int -> Map String Int
+numbering [] seen = seen
+numbering (line :: rest) seen = match get line seen
+  Some _ => numbering rest seen
+  None => numbering rest (set line (size seen) seen)
+
+numberOf : String -> Map String Int -> Int
+numberOf line numbers = getOr 0 line numbers
+
+-- Which numbers occur among `ids`, as an array indexed by number.
+presence : Int -> List Int -> Array Bool
+presence count ids =
+  let seen = arrayMake count False
+  markAll ids seen
+  seen
+
+markAll : List Int -> Array Bool -> Unit
+markAll [] _ = ()
+markAll (i :: rest) seen =
+  arraySetUnsafe i True seen
+  markAll rest seen
+
+partnered : List Numbered -> List Int
+partnered ls = flatMap partnerNumber ls
+
+partnerNumber : Numbered -> List Int
+partnerNumber (Numbered _ i True) = [i]
+partnerNumber _ = []
+
+-- Rebuilds the script of the whole lines from the script of the partnered
+-- ones. At each step a line without a partner is emitted first, a deletion
+-- before an insertion; otherwise the next step of `script` is taken. `acc`
+-- is the script so far, in reverse.
+mergeScript : List Numbered ->
+  List Numbered ->
+  List (Edit Int) ->
+  List (Edit String) ->
+  List (Edit String)
+mergeScript ((Numbered l _ False) :: ls) rs script acc =
+  mergeScript ls rs script (Delete l :: acc)
+mergeScript ls ((Numbered r _ False) :: rs) script acc =
+  mergeScript ls rs script (Insert r :: acc)
+mergeScript ((Numbered l _ _) :: ls) ((Numbered _ _ _) :: rs) ((Keep _) :: script) acc =
+  mergeScript ls rs script (Keep l :: acc)
+mergeScript ((Numbered l _ _) :: ls) rs ((Delete _) :: script) acc =
+  mergeScript ls rs script (Delete l :: acc)
+mergeScript ls ((Numbered r _ _) :: rs) ((Insert _) :: script) acc =
+  mergeScript ls rs script (Insert r :: acc)
+mergeScript ls rs _ acc =
+  reverse acc
+    ++ map (n => Delete (lineOf n)) ls
+    ++ map (n => Insert (lineOf n)) rs
+
+lineOf : Numbered -> String
+lineOf (Numbered l _ _) = l
 
 -- An edit with the number of lines of each text that precede it.
 data Entry = Entry (Edit String) Int Int
