@@ -5,3 +5,4 @@ error: <fixtures>/policy/reads_outside.mdk:2:0: `main` performs <FileRead "/etc/
   |
 2 | main = match readFile "/etc/hostname"
   | ^
+  help: grant it under `[agent.capabilities]` with `FileRead = "/etc/hostname"`; `FileRead` takes a list, so keep the values it has

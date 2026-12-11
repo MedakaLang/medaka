@@ -666,17 +666,29 @@ hostManifest analysis name =
 frozenManifestToml : CapabilityManifest -> String
 frozenManifestToml manifest =
   let labels = fold indexFrozenLabel Tip manifest.atoms
-  let key a =
-    if snd
-      (optionOr
-        ("", False)
-        (FV.get (a : FrozenAtom).label labels)) then match a.origin
-      OriginModule mid => tomlQuote "\{mid}.\{a.label}"
-      _ => a.label
-    else
-      a.label
   "[package.capabilities]\n"
-    ++ joinTomlLines (map (frozenAtomToml key) manifest.atoms)
+    ++ joinTomlLines (map (frozenAtomToml (frozenKey labels)) manifest.atoms)
+
+-- The key a manifest writes an atom under: its label, with its module in front
+-- when two atoms of the manifest share the label.
+frozenKey : Map String (String, Bool) -> FrozenAtom -> String
+frozenKey labels a =
+  if snd (optionOr ("", False) (FV.get a.label labels)) then match a.origin
+    OriginModule mid => tomlQuote "\{mid}.\{a.label}"
+    _ => a.label
+  else
+    a.label
+
+-- For each of [wanted], atoms of the manifest [atoms]: its label and the line
+-- the manifest writes for it, which is the line a policy grants it with.
+export
+capabilityGrants : List FrozenAtom -> List FrozenAtom -> List (String, String)
+capabilityGrants atoms wanted =
+  let labels = fold indexFrozenLabel Tip atoms
+  map (grantOf labels) wanted
+
+grantOf : Map String (String, Bool) -> FrozenAtom -> (String, String)
+grantOf labels a = (a.label, fst (frozenAtomGrant (frozenKey labels) a))
 
 indexFrozenLabel : Map String (String, Bool) ->
   FrozenAtom ->
@@ -692,16 +704,23 @@ frozenOrigin OriginBuiltin = "builtin"
 frozenOrigin OriginUnresolved = "unresolved"
 
 frozenAtomToml : (FrozenAtom -> String) -> FrozenAtom -> String
-frozenAtomToml key a =
+frozenAtomToml key a = match frozenAtomGrant key a
+  (line, []) => line
+  (line, vars) => "\{line}  # unresolved: \{frozenVariablesWhy vars}"
+
+-- The line that grants [a], and the authority variables that keep its argument
+-- from being written: with any, the line says `true`.
+frozenAtomGrant : (FrozenAtom -> String) ->
+  FrozenAtom ->
+  (String, List FrozenVariable)
+frozenAtomGrant key a =
   let label = key a
   match frozenConsts a.authority
-    Some ps if anyList pathClimbs ps => label ++ " = true"
-    Some [p] => "\{label} = \{paramToml p}"
+    Some ps if anyList pathClimbs ps => (label ++ " = true", [])
+    Some [p] => ("\{label} = \{paramToml p}", [])
     Some (ps@(_ :: _ :: _)) =>
-      "\{label} = [\{joinWith ", " (map paramToml ps)}]"
-    _ => match FV.values (frozenVars a.authority Tip)
-      [] => label ++ " = true"
-      vars => "\{label} = true  # unresolved: \{frozenVariablesWhy vars}"
+      ("\{label} = [\{joinWith ", " (map paramToml ps)}]", [])
+    _ => (label ++ " = true", FV.values (frozenVars a.authority Tip))
 
 frozenConsts : FrozenAuthority -> Option (List Param)
 frozenConsts (FrozenConst p) = Some [p]

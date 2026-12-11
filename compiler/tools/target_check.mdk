@@ -5,7 +5,7 @@ import types.capability_manifest.{
 }
 import types.capability_policy.{manifestAllowed}
 import driver.main_autoprint.{mainEntryKey}
-import tools.check_policy.{frozenAtomText, policyLabels}
+import tools.check_policy.{capabilityGrants, frozenAtomText, policyLabels}
 import tools.run_policy.{RunPolicy(..), policyEntries}
 -- compiler/tools/target_check.mdk — does a program fit a target profile?
 -- Three rules.  The entry's invocation summary, cut to the labels a profile
@@ -68,7 +68,7 @@ import support.util.{
   anyList,
   initList,
 }
-import string.{trim}
+import string.{endsWith, trim}
 import driver.loader.{stdinEntry}
 import list.{lookup, last}
 
@@ -288,11 +288,41 @@ policyDiag policy entries analysis atoms labels lines =
     Some _ =>
       "; `main` is a value other than `Unit`, so it is printed with `println`"
     None => ""
-  mkDiag
-    SevError
-    runPolicyCode
-    "`main` performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText entries labels}\{declaredText policy entries labels}\{detail}\{printed}"
-    (entryLoc analysis.tiEntryDecls)
+  withHelp
+    (grantHelp
+      entries
+      (capabilityGrants atoms (filter (a => a.label /= "IO") refused)))
+    (mkDiag
+      SevError
+      runPolicyCode
+      "`main` performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText entries labels}\{declaredText policy entries labels}\{detail}\{printed}"
+      (entryLoc analysis.tiEntryDecls))
+
+withHelp : Option String -> Diag -> Diag
+withHelp help (Diag sev code msg loc _ fix) = Diag sev code msg loc help fix
+
+-- What to write in the policy to grant the refused effects: for each, the line
+-- `medaka manifest` prints for it.  A key the policy already has takes the new
+-- value beside its own, and a line that says `true` is the narrowest there is:
+-- the effect's argument is not a value the check can compare.  `IO` has no
+-- line, because the remedy for it is the program's.
+grantHelp : List (String, EffParamTy) -> List (String, String) -> Option String
+grantHelp _ [] = None
+grantHelp entries grants =
+  let which = match grants
+    [_] => "it"
+    _ => "them"
+  let lines = joinWith ", " (map (g => "`\{snd g}`") grants)
+  let held = filter (g => anyList (e => fst e == fst g) entries) grants
+  let notes = stringConcat (map heldNote held)
+  Some "grant \{which} under `[agent.capabilities]` with \{lines}\{notes}"
+
+heldNote : (String, String) -> String
+heldNote (label, line) =
+  if endsWith " = true" line then
+    "; `\{label}` takes `true` because no narrower value covers what the program does"
+  else
+    "; `\{label}` takes a list, so keep the values it has"
 
 -- A refused label the file names under `[package.capabilities]` and grants
 -- nowhere: the output of `medaka manifest` handed over as a policy.

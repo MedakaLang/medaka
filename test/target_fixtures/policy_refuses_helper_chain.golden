@@ -5,3 +5,4 @@ error: <fixtures>/policy/helper_chain.mdk:10:0: `main` performs <Exec "curl"> vi
   |
 10 | main =
   | ^
+  help: grant it under `[agent.capabilities]` with `Exec = "curl"`; `Exec` takes a list, so keep the values it has

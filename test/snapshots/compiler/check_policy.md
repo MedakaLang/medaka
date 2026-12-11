@@ -1,5 +1,5 @@
 # META
-source_lines=813
+source_lines=832
 stages=DESUGAR,MARK
 # SOURCE
 import types.capability_manifest.{
@@ -670,17 +670,29 @@ hostManifest analysis name =
 frozenManifestToml : CapabilityManifest -> String
 frozenManifestToml manifest =
   let labels = fold indexFrozenLabel Tip manifest.atoms
-  let key a =
-    if snd
-      (optionOr
-        ("", False)
-        (FV.get (a : FrozenAtom).label labels)) then match a.origin
-      OriginModule mid => tomlQuote "\{mid}.\{a.label}"
-      _ => a.label
-    else
-      a.label
   "[package.capabilities]\n"
-    ++ joinTomlLines (map (frozenAtomToml key) manifest.atoms)
+    ++ joinTomlLines (map (frozenAtomToml (frozenKey labels)) manifest.atoms)
+
+-- The key a manifest writes an atom under: its label, with its module in front
+-- when two atoms of the manifest share the label.
+frozenKey : Map String (String, Bool) -> FrozenAtom -> String
+frozenKey labels a =
+  if snd (optionOr ("", False) (FV.get a.label labels)) then match a.origin
+    OriginModule mid => tomlQuote "\{mid}.\{a.label}"
+    _ => a.label
+  else
+    a.label
+
+-- For each of [wanted], atoms of the manifest [atoms]: its label and the line
+-- the manifest writes for it, which is the line a policy grants it with.
+export
+capabilityGrants : List FrozenAtom -> List FrozenAtom -> List (String, String)
+capabilityGrants atoms wanted =
+  let labels = fold indexFrozenLabel Tip atoms
+  map (grantOf labels) wanted
+
+grantOf : Map String (String, Bool) -> FrozenAtom -> (String, String)
+grantOf labels a = (a.label, fst (frozenAtomGrant (frozenKey labels) a))
 
 indexFrozenLabel : Map String (String, Bool) ->
   FrozenAtom ->
@@ -696,16 +708,23 @@ frozenOrigin OriginBuiltin = "builtin"
 frozenOrigin OriginUnresolved = "unresolved"
 
 frozenAtomToml : (FrozenAtom -> String) -> FrozenAtom -> String
-frozenAtomToml key a =
+frozenAtomToml key a = match frozenAtomGrant key a
+  (line, []) => line
+  (line, vars) => "\{line}  # unresolved: \{frozenVariablesWhy vars}"
+
+-- The line that grants [a], and the authority variables that keep its argument
+-- from being written: with any, the line says `true`.
+frozenAtomGrant : (FrozenAtom -> String) ->
+  FrozenAtom ->
+  (String, List FrozenVariable)
+frozenAtomGrant key a =
   let label = key a
   match frozenConsts a.authority
-    Some ps if anyList pathClimbs ps => label ++ " = true"
-    Some [p] => "\{label} = \{paramToml p}"
+    Some ps if anyList pathClimbs ps => (label ++ " = true", [])
+    Some [p] => ("\{label} = \{paramToml p}", [])
     Some (ps@(_ :: _ :: _)) =>
-      "\{label} = [\{joinWith ", " (map paramToml ps)}]"
-    _ => match FV.values (frozenVars a.authority Tip)
-      [] => label ++ " = true"
-      vars => "\{label} = true  # unresolved: \{frozenVariablesWhy vars}"
+      ("\{label} = [\{joinWith ", " (map paramToml ps)}]", [])
+    _ => (label ++ " = true", FV.values (frozenVars a.authority Tip))
 
 frozenConsts : FrozenAuthority -> Option (List Param)
 frozenConsts (FrozenConst p) = Some [p]
@@ -953,7 +972,13 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "hostManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "CapabilityManifest")))))
 (DFunDef false "hostManifest" ((PVar "analysis") (PVar "name")) (EBlock (DoLet false false (PVar "outputs") (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs")) (DoLet false false (PVar "selected") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "r") "entry") "binding") (EVar "name")) (EMatch (EFieldAccess (EVar "r") "protocol") (arm (PCon "HostInvocation") () (EVar "True")) (arm (PCon "ExecutedMain") () (EVar "False")))))) (EFieldAccess (EVar "outputs") "doManifestRequests"))) (DoExpr (EMatch (EVar "selected") (arm (PList (PVar "request")) () (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EVar "outputs") "doManifestRequests")) (EFieldAccess (EVar "outputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EApp (EVar "Ok") (EVar "manifest"))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "missing checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'"))))))) (arm (PList) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' entry requested"))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))))))))
 (DTypeSig false "frozenManifestToml" (TyFun (TyCon "CapabilityManifest") (TyCon "String")))
-(DFunDef false "frozenManifestToml" ((PVar "manifest")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EApp (EVar "fold") (EVar "indexFrozenLabel")) (EVar "Tip")) (EFieldAccess (EVar "manifest") "atoms"))) (DoLet false true (PVar "key") (ELam ((PVar "a")) (EIf (EApp (EVar "snd") (EApp (EApp (EVar "optionOr") (ETuple (ELit (LString "")) (EVar "False"))) (EApp (EApp (EVar "FV.get") (EFieldAccess (EAnnot (EVar "a") (TyCon "FrozenAtom")) "label")) (EVar "labels")))) (EMatch (EFieldAccess (EVar "a") "origin") (arm (PCon "OriginModule" (PVar "mid")) () (EApp (EVar "tomlQuote") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "label"))) (ELit (LString ""))))) (arm PWild () (EFieldAccess (EVar "a") "label"))) (EFieldAccess (EVar "a") "label")))) (DoExpr (EBinOp "++" (ELit (LString "[package.capabilities]\n")) (EApp (EVar "joinTomlLines") (EApp (EApp (EVar "map") (EApp (EVar "frozenAtomToml") (EVar "key"))) (EFieldAccess (EVar "manifest") "atoms")))))))
+(DFunDef false "frozenManifestToml" ((PVar "manifest")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EApp (EVar "fold") (EVar "indexFrozenLabel")) (EVar "Tip")) (EFieldAccess (EVar "manifest") "atoms"))) (DoExpr (EBinOp "++" (ELit (LString "[package.capabilities]\n")) (EApp (EVar "joinTomlLines") (EApp (EApp (EVar "map") (EApp (EVar "frozenAtomToml") (EApp (EVar "frozenKey") (EVar "labels")))) (EFieldAccess (EVar "manifest") "atoms")))))))
+(DTypeSig false "frozenKey" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "FrozenAtom") (TyCon "String"))))
+(DFunDef false "frozenKey" ((PVar "labels") (PVar "a")) (EIf (EApp (EVar "snd") (EApp (EApp (EVar "optionOr") (ETuple (ELit (LString "")) (EVar "False"))) (EApp (EApp (EVar "FV.get") (EFieldAccess (EVar "a") "label")) (EVar "labels")))) (EMatch (EFieldAccess (EVar "a") "origin") (arm (PCon "OriginModule" (PVar "mid")) () (EApp (EVar "tomlQuote") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "label"))) (ELit (LString ""))))) (arm PWild () (EFieldAccess (EVar "a") "label"))) (EFieldAccess (EVar "a") "label")))
+(DTypeSig true "capabilityGrants" (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "capabilityGrants" ((PVar "atoms") (PVar "wanted")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EApp (EVar "fold") (EVar "indexFrozenLabel")) (EVar "Tip")) (EVar "atoms"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "grantOf") (EVar "labels"))) (EVar "wanted")))))
+(DTypeSig false "grantOf" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "FrozenAtom") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "grantOf" ((PVar "labels") (PVar "a")) (ETuple (EFieldAccess (EVar "a") "label") (EApp (EVar "fst") (EApp (EApp (EVar "frozenAtomGrant") (EApp (EVar "frozenKey") (EVar "labels"))) (EVar "a")))))
 (DTypeSig false "indexFrozenLabel" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "FrozenAtom") (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))))))
 (DFunDef false "indexFrozenLabel" ((PVar "labels") (PVar "atom")) (EBlock (DoLet false false (PVar "origin") (EApp (EVar "frozenOrigin") (EFieldAccess (EVar "atom") "origin"))) (DoLet false false (PTuple (PVar "first") (PVar "collision")) (EApp (EApp (EVar "optionOr") (ETuple (EVar "origin") (EVar "False"))) (EApp (EApp (EVar "FV.get") (EFieldAccess (EVar "atom") "label")) (EVar "labels")))) (DoExpr (EApp (EApp (EApp (EVar "FV.set") (EFieldAccess (EVar "atom") "label")) (ETuple (EVar "first") (EBinOp "||" (EVar "collision") (EBinOp "/=" (EVar "first") (EVar "origin"))))) (EVar "labels")))))
 (DTypeSig false "frozenOrigin" (TyFun (TyCon "TyConOrigin") (TyCon "String")))
@@ -961,7 +986,9 @@ joinSemiTok xs = joinWith ";" xs
 (DFunDef false "frozenOrigin" ((PCon "OriginBuiltin")) (ELit (LString "builtin")))
 (DFunDef false "frozenOrigin" ((PCon "OriginUnresolved")) (ELit (LString "unresolved")))
 (DTypeSig false "frozenAtomToml" (TyFun (TyFun (TyCon "FrozenAtom") (TyCon "String")) (TyFun (TyCon "FrozenAtom") (TyCon "String"))))
-(DFunDef false "frozenAtomToml" ((PVar "key") (PVar "a")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "key") (EVar "a"))) (DoExpr (EMatch (EApp (EVar "frozenConsts") (EFieldAccess (EVar "a") "authority")) (arm (PCon "Some" (PVar "ps")) ((GBool (EApp (EApp (EVar "anyList") (EVar "pathClimbs")) (EVar "ps")))) (EBinOp "++" (EVar "label") (ELit (LString " = true")))) (arm (PCon "Some" (PList (PVar "p"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "paramToml") (EVar "p")))) (ELit (LString "")))) (arm (PCon "Some" (PAs "ps" (PCons PWild (PCons PWild PWild)))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " = ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "paramToml")) (EVar "ps"))))) (ELit (LString "]")))) (arm PWild () (EMatch (EApp (EVar "FV.values") (EApp (EApp (EVar "frozenVars") (EFieldAccess (EVar "a") "authority")) (EVar "Tip"))) (arm (PList) () (EBinOp "++" (EVar "label") (ELit (LString " = true")))) (arm (PVar "vars") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " = true  # unresolved: "))) (EApp (EVar "$core.display") (EApp (EVar "frozenVariablesWhy") (EVar "vars")))) (ELit (LString ""))))))))))
+(DFunDef false "frozenAtomToml" ((PVar "key") (PVar "a")) (EMatch (EApp (EApp (EVar "frozenAtomGrant") (EVar "key")) (EVar "a")) (arm (PTuple (PVar "line") (PList)) () (EVar "line")) (arm (PTuple (PVar "line") (PVar "vars")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "  # unresolved: "))) (EApp (EVar "$core.display") (EApp (EVar "frozenVariablesWhy") (EVar "vars")))) (ELit (LString ""))))))
+(DTypeSig false "frozenAtomGrant" (TyFun (TyFun (TyCon "FrozenAtom") (TyCon "String")) (TyFun (TyCon "FrozenAtom") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "FrozenVariable"))))))
+(DFunDef false "frozenAtomGrant" ((PVar "key") (PVar "a")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "key") (EVar "a"))) (DoExpr (EMatch (EApp (EVar "frozenConsts") (EFieldAccess (EVar "a") "authority")) (arm (PCon "Some" (PVar "ps")) ((GBool (EApp (EApp (EVar "anyList") (EVar "pathClimbs")) (EVar "ps")))) (ETuple (EBinOp "++" (EVar "label") (ELit (LString " = true"))) (EListLit))) (arm (PCon "Some" (PList (PVar "p"))) () (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "paramToml") (EVar "p")))) (ELit (LString ""))) (EListLit))) (arm (PCon "Some" (PAs "ps" (PCons PWild (PCons PWild PWild)))) () (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " = ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "paramToml")) (EVar "ps"))))) (ELit (LString "]"))) (EListLit))) (arm PWild () (ETuple (EBinOp "++" (EVar "label") (ELit (LString " = true"))) (EApp (EVar "FV.values") (EApp (EApp (EVar "frozenVars") (EFieldAccess (EVar "a") "authority")) (EVar "Tip")))))))))
 (DTypeSig false "frozenConsts" (TyFun (TyCon "FrozenAuthority") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Param")))))
 (DFunDef false "frozenConsts" ((PCon "FrozenConst" (PVar "p"))) (EApp (EVar "Some") (EListLit (EVar "p"))))
 (DFunDef false "frozenConsts" ((PCon "FrozenJoin" (PVar "members"))) (EApp (EApp (EVar "map") (EApp (EVar "flatMap") (EVar "identity"))) (EApp (EVar "frozenConstantMembers") (EVar "members"))))
@@ -1144,7 +1171,13 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "hostManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "CapabilityManifest")))))
 (DFunDef false "hostManifest" ((PVar "analysis") (PVar "name")) (EBlock (DoLet false false (PVar "outputs") (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs")) (DoLet false false (PVar "selected") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "r") "entry") "binding") (EVar "name")) (EMatch (EFieldAccess (EVar "r") "protocol") (arm (PCon "HostInvocation") () (EVar "True")) (arm (PCon "ExecutedMain") () (EVar "False")))))) (EFieldAccess (EVar "outputs") "doManifestRequests"))) (DoExpr (EMatch (EVar "selected") (arm (PList (PVar "request")) () (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EVar "outputs") "doManifestRequests")) (EFieldAccess (EVar "outputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EApp (EVar "Ok") (EVar "manifest"))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "missing checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'"))))))) (arm (PList) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' entry requested"))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))))))))
 (DTypeSig false "frozenManifestToml" (TyFun (TyCon "CapabilityManifest") (TyCon "String")))
-(DFunDef false "frozenManifestToml" ((PVar "manifest")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EApp (EMethodRef "fold") (EVar "indexFrozenLabel")) (EVar "Tip")) (EFieldAccess (EVar "manifest") "atoms"))) (DoLet false true (PVar "key") (ELam ((PVar "a")) (EIf (EApp (EVar "snd") (EApp (EApp (EVar "optionOr") (ETuple (ELit (LString "")) (EVar "False"))) (EApp (EApp (EVar "FV.get") (EFieldAccess (EAnnot (EVar "a") (TyCon "FrozenAtom")) "label")) (EVar "labels")))) (EMatch (EFieldAccess (EVar "a") "origin") (arm (PCon "OriginModule" (PVar "mid")) () (EApp (EVar "tomlQuote") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "label"))) (ELit (LString ""))))) (arm PWild () (EFieldAccess (EVar "a") "label"))) (EFieldAccess (EVar "a") "label")))) (DoExpr (EBinOp "++" (ELit (LString "[package.capabilities]\n")) (EApp (EVar "joinTomlLines") (EApp (EApp (EMethodRef "map") (EApp (EVar "frozenAtomToml") (EVar "key"))) (EFieldAccess (EVar "manifest") "atoms")))))))
+(DFunDef false "frozenManifestToml" ((PVar "manifest")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EApp (EMethodRef "fold") (EVar "indexFrozenLabel")) (EVar "Tip")) (EFieldAccess (EVar "manifest") "atoms"))) (DoExpr (EBinOp "++" (ELit (LString "[package.capabilities]\n")) (EApp (EVar "joinTomlLines") (EApp (EApp (EMethodRef "map") (EApp (EVar "frozenAtomToml") (EApp (EVar "frozenKey") (EVar "labels")))) (EFieldAccess (EVar "manifest") "atoms")))))))
+(DTypeSig false "frozenKey" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "FrozenAtom") (TyCon "String"))))
+(DFunDef false "frozenKey" ((PVar "labels") (PVar "a")) (EIf (EApp (EVar "snd") (EApp (EApp (EVar "optionOr") (ETuple (ELit (LString "")) (EVar "False"))) (EApp (EApp (EVar "FV.get") (EFieldAccess (EVar "a") "label")) (EVar "labels")))) (EMatch (EFieldAccess (EVar "a") "origin") (arm (PCon "OriginModule" (PVar "mid")) () (EApp (EVar "tomlQuote") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "label"))) (ELit (LString ""))))) (arm PWild () (EFieldAccess (EVar "a") "label"))) (EFieldAccess (EVar "a") "label")))
+(DTypeSig true "capabilityGrants" (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "capabilityGrants" ((PVar "atoms") (PVar "wanted")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EApp (EMethodRef "fold") (EVar "indexFrozenLabel")) (EVar "Tip")) (EVar "atoms"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "grantOf") (EVar "labels"))) (EVar "wanted")))))
+(DTypeSig false "grantOf" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "FrozenAtom") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "grantOf" ((PVar "labels") (PVar "a")) (ETuple (EFieldAccess (EVar "a") "label") (EApp (EVar "fst") (EApp (EApp (EVar "frozenAtomGrant") (EApp (EVar "frozenKey") (EVar "labels"))) (EVar "a")))))
 (DTypeSig false "indexFrozenLabel" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "FrozenAtom") (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))))))
 (DFunDef false "indexFrozenLabel" ((PVar "labels") (PVar "atom")) (EBlock (DoLet false false (PVar "origin") (EApp (EVar "frozenOrigin") (EFieldAccess (EVar "atom") "origin"))) (DoLet false false (PTuple (PVar "first") (PVar "collision")) (EApp (EApp (EVar "optionOr") (ETuple (EVar "origin") (EVar "False"))) (EApp (EApp (EVar "FV.get") (EFieldAccess (EVar "atom") "label")) (EVar "labels")))) (DoExpr (EApp (EApp (EApp (EVar "FV.set") (EFieldAccess (EVar "atom") "label")) (ETuple (EVar "first") (EBinOp "||" (EVar "collision") (EBinOp "/=" (EVar "first") (EVar "origin"))))) (EVar "labels")))))
 (DTypeSig false "frozenOrigin" (TyFun (TyCon "TyConOrigin") (TyCon "String")))
@@ -1152,7 +1185,9 @@ joinSemiTok xs = joinWith ";" xs
 (DFunDef false "frozenOrigin" ((PCon "OriginBuiltin")) (ELit (LString "builtin")))
 (DFunDef false "frozenOrigin" ((PCon "OriginUnresolved")) (ELit (LString "unresolved")))
 (DTypeSig false "frozenAtomToml" (TyFun (TyFun (TyCon "FrozenAtom") (TyCon "String")) (TyFun (TyCon "FrozenAtom") (TyCon "String"))))
-(DFunDef false "frozenAtomToml" ((PVar "key") (PVar "a")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "key") (EVar "a"))) (DoExpr (EMatch (EApp (EVar "frozenConsts") (EFieldAccess (EVar "a") "authority")) (arm (PCon "Some" (PVar "ps")) ((GBool (EApp (EApp (EVar "anyList") (EVar "pathClimbs")) (EVar "ps")))) (EBinOp "++" (EVar "label") (ELit (LString " = true")))) (arm (PCon "Some" (PList (PVar "p"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "paramToml") (EVar "p")))) (ELit (LString "")))) (arm (PCon "Some" (PAs "ps" (PCons PWild (PCons PWild PWild)))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " = ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "paramToml")) (EVar "ps"))))) (ELit (LString "]")))) (arm PWild () (EMatch (EApp (EVar "FV.values") (EApp (EApp (EVar "frozenVars") (EFieldAccess (EVar "a") "authority")) (EVar "Tip"))) (arm (PList) () (EBinOp "++" (EVar "label") (ELit (LString " = true")))) (arm (PVar "vars") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " = true  # unresolved: "))) (EApp (EVar "$core.display") (EApp (EVar "frozenVariablesWhy") (EVar "vars")))) (ELit (LString ""))))))))))
+(DFunDef false "frozenAtomToml" ((PVar "key") (PVar "a")) (EMatch (EApp (EApp (EVar "frozenAtomGrant") (EVar "key")) (EVar "a")) (arm (PTuple (PVar "line") (PList)) () (EVar "line")) (arm (PTuple (PVar "line") (PVar "vars")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "  # unresolved: "))) (EApp (EVar "$core.display") (EApp (EVar "frozenVariablesWhy") (EVar "vars")))) (ELit (LString ""))))))
+(DTypeSig false "frozenAtomGrant" (TyFun (TyFun (TyCon "FrozenAtom") (TyCon "String")) (TyFun (TyCon "FrozenAtom") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "FrozenVariable"))))))
+(DFunDef false "frozenAtomGrant" ((PVar "key") (PVar "a")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "key") (EVar "a"))) (DoExpr (EMatch (EApp (EVar "frozenConsts") (EFieldAccess (EVar "a") "authority")) (arm (PCon "Some" (PVar "ps")) ((GBool (EApp (EApp (EVar "anyList") (EVar "pathClimbs")) (EVar "ps")))) (ETuple (EBinOp "++" (EVar "label") (ELit (LString " = true"))) (EListLit))) (arm (PCon "Some" (PList (PVar "p"))) () (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "paramToml") (EVar "p")))) (ELit (LString ""))) (EListLit))) (arm (PCon "Some" (PAs "ps" (PCons PWild (PCons PWild PWild)))) () (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " = ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "paramToml")) (EVar "ps"))))) (ELit (LString "]"))) (EListLit))) (arm PWild () (ETuple (EBinOp "++" (EVar "label") (ELit (LString " = true"))) (EApp (EVar "FV.values") (EApp (EApp (EVar "frozenVars") (EFieldAccess (EVar "a") "authority")) (EVar "Tip")))))))))
 (DTypeSig false "frozenConsts" (TyFun (TyCon "FrozenAuthority") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Param")))))
 (DFunDef false "frozenConsts" ((PCon "FrozenConst" (PVar "p"))) (EApp (EVar "Some") (EListLit (EVar "p"))))
 (DFunDef false "frozenConsts" ((PCon "FrozenJoin" (PVar "members"))) (EApp (EApp (EMethodRef "map") (EApp (EDictApp "flatMap") (EVar "identity"))) (EApp (EVar "frozenConstantMembers") (EVar "members"))))
