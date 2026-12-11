@@ -365,7 +365,9 @@ A symbolic link is removed and never followed, so what it points at stays.
 A directory the owner cannot read or search is given owner access first, so
 a tree that holds one is still removed. `Ok ()` when the path does not
 exist, as for `rm -rf`. An `Err` names the entry that failed, as
-`walkFiles` does, and the entries not yet reached stay.
+`walkFiles` does, and the entries not yet reached stay. An entry whose
+name is not UTF-8 has no path a `String` can spell, so it stays, and the
+`Err` (`EILSEQ`) names it as `listDir` reads it.
 
 The path must be absolute and name something below `/`: `""`, `"/"`, a
 relative path and a path with a `.` or `..` component are refused with an

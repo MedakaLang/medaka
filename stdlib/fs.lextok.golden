@@ -3199,13 +3199,81 @@ IDENT "names"
 NEWLINE
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "leftBehind"
 IDENT "path"
+IDENT "names"
 RPAREN
 LPAREN
 IDENT "removeDir"
 IDENT "path"
 RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "leftBehind"
+COLON
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "leftBehind"
+IDENT "path"
+IDENT "names"
+IDENT "e"
+EQUAL
+MATCH
+IDENT "filter"
+LPAREN
+IDENT "contains"
+STRING "�"
+RPAREN
+IDENT "names"
+INDENT
+IDENT "name"
+CONS
+UNDERSCORE
+FAT_ARROW
+INDENT
+IF
+IDENT "errCode"
+IDENT "e"
+EQ_EQ
+STRING "ENOTEMPTY"
+OR
+IDENT "errCode"
+IDENT "e"
+EQ_EQ
+STRING "EEXIST"
+THEN
+INDENT
+INTERP_OPEN "EILSEQ: "
+IDENT "joinPath"
+IDENT "path"
+IDENT "name"
+INTERP_END ": the name of this entry is not UTF-8, so no path names it and it is left in place"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "namePath"
+IDENT "path"
+IDENT "e"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+LBRACKET
+RBRACKET
+FAT_ARROW
+IDENT "namePath"
+IDENT "path"
+IDENT "e"
 NEWLINE
 DEDENT
 NEWLINE

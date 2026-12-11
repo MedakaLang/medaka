@@ -657,7 +657,9 @@ lenientSorted ((_, full, kind) :: rest) =
    A directory the owner cannot read or search is given owner access first, so
    a tree that holds one is still removed. `Ok ()` when the path does not
    exist, as for `rm -rf`. An `Err` names the entry that failed, as
-   `walkFiles` does, and the entries not yet reached stay.
+   `walkFiles` does, and the entries not yet reached stay. An entry whose
+   name is not UTF-8 has no path a `String` can spell, so it stays, and the
+   `Err` (`EILSEQ`) names it as `listDir` reads it.
 
    The path must be absolute and name something below `/`: `""`, `"/"`, a
    relative path and a path with a `.` or `..` component are refused with an
@@ -711,7 +713,19 @@ removeDirTree path = do
   () <- grantOwner path
   names <- mapErr (namePath path) (listDir path)
   () <- removeEntries path names
-  mapErr (namePath path) (removeDir path)
+  mapErr (leftBehind path names) (removeDir path)
+
+-- A name that is not UTF-8 is listed with U+FFFD for its bad bytes. The path
+-- that spells is not the entry, which therefore read as already removed and
+-- is what keeps the directory from being removed.
+leftBehind : String -> List String -> String -> String
+leftBehind path names e = match filter (contains "�") names
+  name :: _ =>
+    if errCode e == "ENOTEMPTY" || errCode e == "EEXIST" then
+      "EILSEQ: \{joinPath path name}: the name of this entry is not UTF-8, so no path names it and it is left in place"
+    else
+      namePath path e
+  [] => namePath path e
 
 removeEntries : String ->
   List String ->
