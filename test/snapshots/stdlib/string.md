@@ -1,5 +1,5 @@
 # META
-source_lines=1714
+source_lines=1801
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -550,6 +550,93 @@ export
 countOccurrences : String -> String -> Int
 countOccurrences needle haystack = stringCountOccurrences needle haystack
 
+{- | The position of the first occurrence of `needle` in `haystack` at or
+   after position `from`, or `None`.
+
+   The position is counted from the start of `haystack`, as `indexOf`
+   counts it, not from `from`, so a loop that resumes after each hit passes
+   the hit's position plus one as `from`. A `from` below `0` counts as `0`.
+   An empty needle is found at `from`, and nowhere when `from` is past the
+   end of the string.
+
+   > indexOfFrom 2 "l" "hello"
+   Some 2
+   > indexOfFrom 3 "l" "hello"
+   Some 3
+   > indexOfFrom 4 "l" "hello"
+   None -}
+export
+indexOfFrom : Int -> String -> String -> Option Int
+indexOfFrom from needle haystack =
+  let n = stringLength haystack
+  if from > n then
+    None
+  else
+    let lo = if from < 0 then 0 else from
+    if needle == "" then Some lo else findFrom needle n lo haystack
+
+{- | The positions of every occurrence of `needle` in `haystack`, in
+   increasing order.
+
+   Occurrences are counted as `countOccurrences` counts them: each search
+   resumes after the end of the previous match, so matches do not overlap.
+   An empty needle has none.
+
+   > indicesOf "l" "hello"
+   [2, 3]
+   > indicesOf "aa" "aaaaa"
+   [0, 2]
+   > indicesOf "z" "hello"
+   [] -}
+export
+indicesOf : String -> String -> List Int
+indicesOf needle haystack =
+  if needle == "" then
+    []
+  else
+    indicesFrom needle (stringLength needle) (stringLength haystack) 0 haystack
+
+-- The characters a first `findWindowed` window spans beyond the needle's length.
+findWindow : Int
+findWindow = 64
+
+-- The positions of the occurrences at or after `lo`, with the length of
+-- the needle `m` and of the haystack `n`.
+indicesFrom : String -> Int -> Int -> Int -> String -> List Int
+-- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+indicesFrom needle m n lo haystack = match findFrom needle n lo haystack
+  None => []
+  Some i => i :: indicesFrom needle m n (i + m) haystack
+
+-- The first occurrence of a non-empty needle at or after `lo` in a haystack
+-- of `n` characters. When every character is one byte a position is a byte
+-- offset, so the search starts at `lo` and copies nothing.
+findFrom : String -> Int -> Int -> String -> Option Int
+findFrom needle n lo haystack =
+  if stringByteLength haystack == n then
+    let i = stringFindBytesFrom needle haystack lo
+    if i < 0 then None else Some i
+  else
+    findWindowed needle n lo haystack (stringLength needle + findWindow)
+
+-- `findFrom` for a haystack with a character wider than one byte, searching
+-- the `w` characters from `lo` and doubling `w` on a miss until the window
+-- reaches the end of the haystack. A needle that fits in the window and
+-- starts first is found by the window's own search, so the first hit in a
+-- window is the first hit in the string, and a hit at distance d is found
+-- after copying O(d) characters rather than the whole suffix.
+findWindowed : String -> Int -> Int -> String -> Int -> Option Int
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+findWindowed needle n lo haystack w =
+  let hi = min (lo + w) n
+  -- Bound: the window doubles on a miss, so the slices sum to O(distance to the hit); the cursor cache resumes the codepoint walk at the previous slice.
+  -- lint-disable-next-line rule-reslice-in-loop
+  match stringIndexOf needle (stringSlice lo hi haystack)
+    Some i => Some (lo + i)
+    None => if hi >= n then None else findWindowed needle n lo haystack (w * 2)
+
 -- # Building
 
 {- | `pre` followed by `s`.
@@ -918,13 +1005,13 @@ cutBetween : String ->
 cutBetween start end s = match indexOf start s
   None => Err "start anchor `\{start}` not found"
   Some i =>
-    let afterStart = drop (i + stringLength start) s
-    match indexOf end afterStart
+    let bodyStart = i + stringLength start
+    match indexOfFrom bodyStart end s
       None => Err "end anchor `\{end}` not found after start"
       Some j => Ok (
         take i s,
-        take j afterStart,
-        drop (j + stringLength end) afterStart,
+        sliceClamped bodyStart j s,
+        drop (j + stringLength end) s,
       )
 
 {- | The string with every non-overlapping occurrence of `old` replaced by
@@ -1792,6 +1879,18 @@ propRows =
 (DFunDef false "lastIndexOf" ((PVar "needle") (PVar "haystack")) (EApp (EApp (EVar "stringLastIndexOf") (EVar "needle")) (EVar "haystack")))
 (DTypeSig true "countOccurrences" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "countOccurrences" ((PVar "needle") (PVar "haystack")) (EApp (EApp (EVar "stringCountOccurrences") (EVar "needle")) (EVar "haystack")))
+(DTypeSig true "indexOfFrom" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "indexOfFrom" ((PVar "from") (PVar "needle") (PVar "haystack")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "haystack"))) (DoExpr (EIf (EBinOp ">" (EVar "from") (EVar "n")) (EVar "None") (EBlock (DoLet false false (PVar "lo") (EIf (EBinOp "<" (EVar "from") (ELit (LInt 0))) (ELit (LInt 0)) (EVar "from"))) (DoExpr (EIf (EBinOp "==" (EVar "needle") (ELit (LString ""))) (EApp (EVar "Some") (EVar "lo")) (EApp (EApp (EApp (EApp (EVar "findFrom") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")))))))))
+(DTypeSig true "indicesOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "indicesOf" ((PVar "needle") (PVar "haystack")) (EIf (EBinOp "==" (EVar "needle") (ELit (LString ""))) (EListLit) (EApp (EApp (EApp (EApp (EApp (EVar "indicesFrom") (EVar "needle")) (EApp (EVar "stringLength") (EVar "needle"))) (EApp (EVar "stringLength") (EVar "haystack"))) (ELit (LInt 0))) (EVar "haystack"))))
+(DTypeSig false "findWindow" (TyCon "Int"))
+(DFunDef false "findWindow" () (ELit (LInt 64)))
+(DTypeSig false "indicesFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))))))
+(DFunDef false "indicesFrom" ((PVar "needle") (PVar "m") (PVar "n") (PVar "lo") (PVar "haystack")) (EMatch (EApp (EApp (EApp (EApp (EVar "findFrom") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "i")) () (EBinOp "::" (EVar "i") (EApp (EApp (EApp (EApp (EApp (EVar "indicesFrom") (EVar "needle")) (EVar "m")) (EVar "n")) (EBinOp "+" (EVar "i") (EVar "m"))) (EVar "haystack"))))))
+(DTypeSig false "findFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DFunDef false "findFrom" ((PVar "needle") (PVar "n") (PVar "lo") (PVar "haystack")) (EIf (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "haystack")) (EVar "n")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "needle")) (EVar "haystack")) (EVar "lo"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EVar "i"))))) (EApp (EApp (EApp (EApp (EApp (EVar "findWindowed") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (EBinOp "+" (EApp (EVar "stringLength") (EVar "needle")) (EVar "findWindow")))))
+(DTypeSig false "findWindowed" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))))
+(DFunDef false "findWindowed" ((PVar "needle") (PVar "n") (PVar "lo") (PVar "haystack") (PVar "w")) (EBlock (DoLet false false (PVar "hi") (EApp (EApp (EVar "min") (EBinOp "+" (EVar "lo") (EVar "w"))) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "stringIndexOf") (EVar "needle")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "haystack"))) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Some") (EBinOp "+" (EVar "lo") (EVar "i")))) (arm (PCon "None") () (EIf (EBinOp ">=" (EVar "hi") (EVar "n")) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EVar "findWindowed") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (EBinOp "*" (EVar "w") (ELit (LInt 2))))))))))
 (DTypeSig true "prepend" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "prepend" ((PVar "pre") (PVar "s")) (EBinOp "++" (EVar "pre") (EVar "s")))
 (DTypeSig true "concat" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -1851,7 +1950,7 @@ propRows =
 (DTypeSig false "firstLine" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "firstLine" ((PVar "s")) (EMatch (EApp (EVar "lines") (EVar "s")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "l") PWild) () (EVar "l"))))
 (DTypeSig true "cutBetween" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
-(DFunDef false "cutBetween" ((PVar "start") (PVar "end") (PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "start")) (EVar "s")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "start anchor `")) (EApp (EVar "$core.display") (EVar "start"))) (ELit (LString "` not found"))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "afterStart") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "start")))) (EVar "s"))) (DoExpr (EMatch (EApp (EApp (EVar "indexOf") (EVar "end")) (EVar "afterStart")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "end anchor `")) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString "` not found after start"))))) (arm (PCon "Some" (PVar "j")) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "take") (EVar "i")) (EVar "s")) (EApp (EApp (EVar "take") (EVar "j")) (EVar "afterStart")) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "j") (EApp (EVar "stringLength") (EVar "end")))) (EVar "afterStart")))))))))))
+(DFunDef false "cutBetween" ((PVar "start") (PVar "end") (PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "start")) (EVar "s")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "start anchor `")) (EApp (EVar "$core.display") (EVar "start"))) (ELit (LString "` not found"))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "bodyStart") (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "start")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "indexOfFrom") (EVar "bodyStart")) (EVar "end")) (EVar "s")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "end anchor `")) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString "` not found after start"))))) (arm (PCon "Some" (PVar "j")) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "take") (EVar "i")) (EVar "s")) (EApp (EApp (EApp (EVar "sliceClamped") (EVar "bodyStart")) (EVar "j")) (EVar "s")) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "j") (EApp (EVar "stringLength") (EVar "end")))) (EVar "s")))))))))))
 (DTypeSig true "replaceAll" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "replaceAll" ((PVar "old") (PVar "new") (PVar "s")) (EIf (EBinOp "==" (EVar "old") (ELit (LString ""))) (EVar "s") (EApp (EApp (EApp (EVar "replaceAllGo") (EVar "old")) (EVar "new")) (EVar "s"))))
 (DTypeSig false "replaceAllGo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -2105,6 +2204,18 @@ propRows =
 (DFunDef false "lastIndexOf" ((PVar "needle") (PVar "haystack")) (EApp (EApp (EVar "stringLastIndexOf") (EVar "needle")) (EVar "haystack")))
 (DTypeSig true "countOccurrences" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "countOccurrences" ((PVar "needle") (PVar "haystack")) (EApp (EApp (EVar "stringCountOccurrences") (EVar "needle")) (EVar "haystack")))
+(DTypeSig true "indexOfFrom" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "indexOfFrom" ((PVar "from") (PVar "needle") (PVar "haystack")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "haystack"))) (DoExpr (EIf (EBinOp ">" (EVar "from") (EVar "n")) (EVar "None") (EBlock (DoLet false false (PVar "lo") (EIf (EBinOp "<" (EVar "from") (ELit (LInt 0))) (ELit (LInt 0)) (EVar "from"))) (DoExpr (EIf (EBinOp "==" (EVar "needle") (ELit (LString ""))) (EApp (EVar "Some") (EVar "lo")) (EApp (EApp (EApp (EApp (EVar "findFrom") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")))))))))
+(DTypeSig true "indicesOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "indicesOf" ((PVar "needle") (PVar "haystack")) (EIf (EBinOp "==" (EVar "needle") (ELit (LString ""))) (EListLit) (EApp (EApp (EApp (EApp (EApp (EVar "indicesFrom") (EVar "needle")) (EApp (EVar "stringLength") (EVar "needle"))) (EApp (EVar "stringLength") (EVar "haystack"))) (ELit (LInt 0))) (EVar "haystack"))))
+(DTypeSig false "findWindow" (TyCon "Int"))
+(DFunDef false "findWindow" () (ELit (LInt 64)))
+(DTypeSig false "indicesFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))))))
+(DFunDef false "indicesFrom" ((PVar "needle") (PVar "m") (PVar "n") (PVar "lo") (PVar "haystack")) (EMatch (EApp (EApp (EApp (EApp (EVar "findFrom") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "i")) () (EBinOp "::" (EVar "i") (EApp (EApp (EApp (EApp (EApp (EVar "indicesFrom") (EVar "needle")) (EVar "m")) (EVar "n")) (EBinOp "+" (EVar "i") (EVar "m"))) (EVar "haystack"))))))
+(DTypeSig false "findFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DFunDef false "findFrom" ((PVar "needle") (PVar "n") (PVar "lo") (PVar "haystack")) (EIf (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "haystack")) (EVar "n")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "needle")) (EVar "haystack")) (EVar "lo"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EVar "i"))))) (EApp (EApp (EApp (EApp (EApp (EVar "findWindowed") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (EBinOp "+" (EApp (EVar "stringLength") (EVar "needle")) (EVar "findWindow")))))
+(DTypeSig false "findWindowed" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))))
+(DFunDef false "findWindowed" ((PVar "needle") (PVar "n") (PVar "lo") (PVar "haystack") (PVar "w")) (EBlock (DoLet false false (PVar "hi") (EApp (EApp (EMethodRef "min") (EBinOp "+" (EVar "lo") (EVar "w"))) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "stringIndexOf") (EVar "needle")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "haystack"))) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Some") (EBinOp "+" (EVar "lo") (EVar "i")))) (arm (PCon "None") () (EIf (EBinOp ">=" (EVar "hi") (EVar "n")) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EVar "findWindowed") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (EBinOp "*" (EVar "w") (ELit (LInt 2))))))))))
 (DTypeSig true "prepend" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "prepend" ((PVar "pre") (PVar "s")) (EBinOp "++" (EVar "pre") (EVar "s")))
 (DTypeSig true "concat" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -2164,7 +2275,7 @@ propRows =
 (DTypeSig false "firstLine" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "firstLine" ((PVar "s")) (EMatch (EApp (EVar "lines") (EVar "s")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "l") PWild) () (EVar "l"))))
 (DTypeSig true "cutBetween" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
-(DFunDef false "cutBetween" ((PVar "start") (PVar "end") (PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "start")) (EVar "s")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "start anchor `")) (EApp (EVar "$core.display") (EVar "start"))) (ELit (LString "` not found"))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "afterStart") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "start")))) (EVar "s"))) (DoExpr (EMatch (EApp (EApp (EVar "indexOf") (EVar "end")) (EVar "afterStart")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "end anchor `")) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString "` not found after start"))))) (arm (PCon "Some" (PVar "j")) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "take") (EVar "i")) (EVar "s")) (EApp (EApp (EVar "take") (EVar "j")) (EVar "afterStart")) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "j") (EApp (EVar "stringLength") (EVar "end")))) (EVar "afterStart")))))))))))
+(DFunDef false "cutBetween" ((PVar "start") (PVar "end") (PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "start")) (EVar "s")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "start anchor `")) (EApp (EVar "$core.display") (EVar "start"))) (ELit (LString "` not found"))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "bodyStart") (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "start")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "indexOfFrom") (EVar "bodyStart")) (EVar "end")) (EVar "s")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "end anchor `")) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString "` not found after start"))))) (arm (PCon "Some" (PVar "j")) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "take") (EVar "i")) (EVar "s")) (EApp (EApp (EApp (EVar "sliceClamped") (EVar "bodyStart")) (EVar "j")) (EVar "s")) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "j") (EApp (EVar "stringLength") (EVar "end")))) (EVar "s")))))))))))
 (DTypeSig true "replaceAll" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "replaceAll" ((PVar "old") (PVar "new") (PVar "s")) (EIf (EBinOp "==" (EVar "old") (ELit (LString ""))) (EVar "s") (EApp (EApp (EApp (EVar "replaceAllGo") (EVar "old")) (EVar "new")) (EVar "s"))))
 (DTypeSig false "replaceAllGo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))

@@ -1,5 +1,5 @@
 # META
-source_lines=1809
+source_lines=1967
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -11,12 +11,13 @@ import string.{
   StrCursor, caseChunk, isSpace, isAlphaAscii, isAlphaNumAscii, isUpperAscii,
   isLowerAscii, isPunctAscii, toChars, byteLength, center, countOccurrences,
   cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
-  replaceOnce, indexOf, join, lastIndexOf, lines, padLeft, padRight, replace,
-  replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
-  toSeq, startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower,
-  toUpper, toFixed, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
-  trimRight, unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii,
-  fromIntRadix, toIntRadix, capitalize
+  replaceOnce, indexOf, indexOfFrom, indicesOf, join, lastIndexOf, lines,
+  padLeft, padRight, replace, replaceAll, reverse, nextChar, sliceBetween,
+  startCursor, split, splitAt, toSeq, startsWith, stripCR, stripPrefix,
+  stripSuffix, take, toInt, toLower, toUpper, toFixed, toLowerAscii,
+  toUpperAscii, trim, trimAscii, trimLeft, trimRight, unlines, unwords,
+  utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix, toIntRadix,
+  capitalize
 }
 import math.{floorMod}
 import seq as Q
@@ -1811,9 +1812,166 @@ test "string toSeq over a string of 100000 code points" =
 
 prop "string toSeq yields the code points that toChars does" (s : String) =
   toList (toSeq s) == toList (toChars s)
+
+-- # indexOfFrom and indicesOf
+
+test "indexOfFrom walks the occurrences of a needle one by one" =
+  expectEqual
+    [Some 2, Some 2, Some 3, None]
+    (map (k => indexOfFrom k "l" "hello") [0, 2, 3, 4])
+
+test "indexOfFrom reports a position in the whole string, not from the offset" =
+  expectEqual (Some 6) (indexOfFrom 5 "ab" "ab xx ab")
+
+test "indexOfFrom treats a negative offset as 0" =
+  expectEqual (Some 0) (indexOfFrom (0 - 5) "h" "hello")
+
+test "indexOfFrom past the end finds nothing" =
+  expectEqual
+    [None, None, None]
+    [
+      indexOfFrom 5 "o" "hello",
+      indexOfFrom 6 "o" "hello",
+      indexOfFrom 99 "" "hello",
+    ]
+
+test "indexOfFrom of an empty needle is the offset, clamped below, none past the end" =
+  expectEqual
+    [Some 0, Some 0, Some 2, Some 5, None]
+    [
+      indexOfFrom (0 - 3) "" "hello",
+      indexOfFrom 0 "" "hello",
+      indexOfFrom 2 "" "hello",
+      indexOfFrom 5 "" "hello",
+      indexOfFrom 6 "" "hello",
+    ]
+
+test "indexOfFrom of an empty needle in an empty string" =
+  expectEqual [Some 0, None] [indexOfFrom 0 "" "", indexOfFrom 1 "" ""]
+
+test "indexOfFrom of a needle longer than the rest of the string is None" =
+  expectEqual None (indexOfFrom 3 "lo!" "hello")
+
+test "indexOfFrom agrees with indexOf from offset 0" =
+  expectEqual
+    (map (n => indexOf n "abcabc") ["a", "ca", "c!", ""])
+    (map (n => indexOfFrom 0 n "abcabc") ["a", "ca", "c!", ""])
+
+test "indexOfFrom counts codepoints past two-, three- and four-byte characters" =
+  expectEqual
+    [Some 1, Some 2, Some 3, Some 4, None, None]
+    [
+      indexOfFrom 0 "é" "aé€😀b",
+      indexOfFrom 2 "€" "aé€😀b",
+      indexOfFrom 3 "😀" "aé€😀b",
+      indexOfFrom 1 "b" "aé€😀b",
+      indexOfFrom 2 "é" "aé€😀b",
+      indexOfFrom 1 "a" "aé€😀b",
+    ]
+
+test "indexOfFrom skips earlier multibyte occurrences" =
+  expectEqual
+    [Some 1, Some 3, Some 5, Some 4]
+    [
+      indexOfFrom 1 "é" "ééé€€😀😀",
+      indexOfFrom 3 "€" "ééé€€😀😀",
+      indexOfFrom 5 "😀" "ééé€€😀😀",
+      indexOfFrom 2 "€😀" "ééé€€😀😀",
+    ]
+
+test "indexOfFrom finds a needle that straddles the end of the first window" =
+  expectEqual
+    [Some 65, Some 65]
+    [
+      indexOfFrom 0 "abc" (repeat 65 "." ++ "abc"),
+      indexOfFrom 0 "abc" (repeat 65 "é" ++ "abc"),
+    ]
+
+test "indexOfFrom finds a hit far past the first window" =
+  expectEqual (Some 5000) (indexOfFrom 3 "xy" (repeat 5000 "." ++ "xy" ++ ".."))
+
+test "indexOfFrom finds a multibyte hit far past the first window" =
+  expectEqual (Some 3001) (indexOfFrom 7 "日本" (repeat 3000 "é" ++ "a日本é"))
+
+test "indexOfFrom misses an absent needle in a long string" =
+  expectEqual
+    [None, None]
+    [
+      indexOfFrom 10 "xy" (repeat 5000 "x"),
+      indexOfFrom 10 "xy" (repeat 5000 "é"),
+    ]
+
+test "indicesOf finds each occurrence" =
+  expectEqual [0, 3, 5] (indicesOf "ab" "abxabab")
+
+test "indicesOf does not report overlapping matches" =
+  expectEqual
+    [[0, 2], [0, 2], [0]]
+    (map (h => indicesOf "aa" h) ["aaaa", "aaaaa", "aaa"])
+
+test "indicesOf of an empty needle is empty" =
+  expectEqual [[], []] [indicesOf "" "hello", indicesOf "" ""]
+
+test "indicesOf of an absent or too long needle is empty" =
+  expectEqual
+    [[], [], []]
+    [indicesOf "z" "hello", indicesOf "hello!" "hello", indicesOf "a" ""]
+
+test "indicesOf counts codepoints past multibyte characters" =
+  expectEqual
+    [[0, 2, 3], [0, 3, 5], [1, 3], [4, 5]]
+    [
+      indicesOf "é" "éaéé",
+      indicesOf "日本" "日本語日本日本",
+      indicesOf "😀" "a😀b😀",
+      indicesOf "b" "aé€😀bb",
+    ]
+
+test "indicesOf finds every match of a dense long string" =
+  expectEqual
+    (map (* 100) [0..=199])
+    (indicesOf "x" (repeat 200 ("x" ++ repeat 99 "é")))
+
+test "indicesOf finds a match that straddles a window end" =
+  expectEqual
+    [[65, 200], [65, 200]]
+    (map
+      (c => indicesOf "abc" (join "abc" [repeat 65 c, repeat 132 c, ""]))
+      [".", "é"])
+
+-- A string of the characters `pieceAt` names: ASCII and two-, three- and
+-- four-byte characters.
+searchSample : List Int -> String
+searchSample ks = join "" (map (k => pieceAt (abs k % 5)) ks)
+
+pieceAt : Int -> String
+pieceAt 0 = "a"
+pieceAt 1 = "b"
+pieceAt 2 = "é"
+pieceAt 3 = "日"
+pieceAt _ = "😀"
+
+searchNeedles : List String
+searchNeedles = ["a", "aa", "ab", "ba", "é", "éé", "日a", "😀", "b😀a", "abab"]
+
+prop "indicesOf has as many positions as countOccurrences counts" (ks : List Int) =
+  let h = searchSample ks
+  all (n => length (indicesOf n h) == countOccurrences n h) searchNeedles
+
+prop "every position indicesOf returns holds the needle, and they do not overlap" (ks : List Int) =
+  let h = searchSample ks
+  all (n => matchesAt n h (indicesOf n h)) searchNeedles
+
+-- Whether `h` holds `n` at each of the positions, and no two of them are
+-- closer together than the length of `n`.
+matchesAt : String -> String -> List Int -> Bool
+matchesAt n h ps =
+  let m = stringLength n
+  all (p => stringSlice p (p + m) h == n) ps
+    && all (p => all (q => q <= p || q >= p + m) ps) ps
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseAlias ("seq") "Q"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
@@ -2210,9 +2368,44 @@ prop "string toSeq yields the code points that toChars does" (s : String) =
 (DFunDef false "big" () (ELit (LInt 100000)))
 (DTest false "string toSeq over a string of 100000 code points" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "repeat") (EVar "big")) (ELit (LString "é")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "length") (EApp (EVar "toSeq") (EVar "s")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "é")) (ELit (LChar "é")))) (EApp (EVar "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "toSeq") (EVar "s"))))))))))
 (DProp false "string toSeq yields the code points that toChars does" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toList") (EApp (EVar "toSeq") (EVar "s"))) (EApp (EVar "toList") (EApp (EVar "toChars") (EVar "s")))))
+(DTest false "indexOfFrom walks the occurrences of a needle one by one" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 2))) (EApp (EVar "Some") (ELit (LInt 2))) (EApp (EVar "Some") (ELit (LInt 3))) (EVar "None"))) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EApp (EApp (EVar "indexOfFrom") (EVar "k")) (ELit (LString "l"))) (ELit (LString "hello"))))) (EListLit (ELit (LInt 0)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))))
+(DTest false "indexOfFrom reports a position in the whole string, not from the offset" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 6)))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 5))) (ELit (LString "ab"))) (ELit (LString "ab xx ab")))))
+(DTest false "indexOfFrom treats a negative offset as 0" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EApp (EVar "indexOfFrom") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 5)))) (ELit (LString "h"))) (ELit (LString "hello")))))
+(DTest false "indexOfFrom past the end finds nothing" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "None") (EVar "None") (EVar "None"))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 5))) (ELit (LString "o"))) (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 6))) (ELit (LString "o"))) (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 99))) (ELit (LString ""))) (ELit (LString "hello"))))))
+(DTest false "indexOfFrom of an empty needle is the offset, clamped below, none past the end" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (ELit (LInt 2))) (EApp (EVar "Some") (ELit (LInt 5))) (EVar "None"))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 3)))) (ELit (LString ""))) (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 0))) (ELit (LString ""))) (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 2))) (ELit (LString ""))) (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 5))) (ELit (LString ""))) (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 6))) (ELit (LString ""))) (ELit (LString "hello"))))))
+(DTest false "indexOfFrom of an empty needle in an empty string" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 0))) (EVar "None"))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 0))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 1))) (ELit (LString ""))) (ELit (LString ""))))))
+(DTest false "indexOfFrom of a needle longer than the rest of the string is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 3))) (ELit (LString "lo!"))) (ELit (LString "hello")))))
+(DTest false "indexOfFrom agrees with indexOf from offset 0" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "indexOf") (EVar "n")) (ELit (LString "abcabc"))))) (EListLit (ELit (LString "a")) (ELit (LString "ca")) (ELit (LString "c!")) (ELit (LString ""))))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 0))) (EVar "n")) (ELit (LString "abcabc"))))) (EListLit (ELit (LString "a")) (ELit (LString "ca")) (ELit (LString "c!")) (ELit (LString ""))))))
+(DTest false "indexOfFrom counts codepoints past two-, three- and four-byte characters" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 2))) (EApp (EVar "Some") (ELit (LInt 3))) (EApp (EVar "Some") (ELit (LInt 4))) (EVar "None") (EVar "None"))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 0))) (ELit (LString "é"))) (ELit (LString "aé€😀b"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 2))) (ELit (LString "€"))) (ELit (LString "aé€😀b"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 3))) (ELit (LString "😀"))) (ELit (LString "aé€😀b"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 1))) (ELit (LString "b"))) (ELit (LString "aé€😀b"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 2))) (ELit (LString "é"))) (ELit (LString "aé€😀b"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 1))) (ELit (LString "a"))) (ELit (LString "aé€😀b"))))))
+(DTest false "indexOfFrom skips earlier multibyte occurrences" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 3))) (EApp (EVar "Some") (ELit (LInt 5))) (EApp (EVar "Some") (ELit (LInt 4))))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 1))) (ELit (LString "é"))) (ELit (LString "ééé€€😀😀"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 3))) (ELit (LString "€"))) (ELit (LString "ééé€€😀😀"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 5))) (ELit (LString "😀"))) (ELit (LString "ééé€€😀😀"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 2))) (ELit (LString "€😀"))) (ELit (LString "ééé€€😀😀"))))))
+(DTest false "indexOfFrom finds a needle that straddles the end of the first window" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 65))) (EApp (EVar "Some") (ELit (LInt 65))))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 0))) (ELit (LString "abc"))) (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 65))) (ELit (LString "."))) (ELit (LString "abc")))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 0))) (ELit (LString "abc"))) (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 65))) (ELit (LString "é"))) (ELit (LString "abc")))))))
+(DTest false "indexOfFrom finds a hit far past the first window" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 5000)))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 3))) (ELit (LString "xy"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 5000))) (ELit (LString "."))) (ELit (LString "xy"))) (ELit (LString ".."))))))
+(DTest false "indexOfFrom finds a multibyte hit far past the first window" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 3001)))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 7))) (ELit (LString "日本"))) (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 3000))) (ELit (LString "é"))) (ELit (LString "a日本é"))))))
+(DTest false "indexOfFrom misses an absent needle in a long string" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "None") (EVar "None"))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 10))) (ELit (LString "xy"))) (EApp (EApp (EVar "repeat") (ELit (LInt 5000))) (ELit (LString "x")))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 10))) (ELit (LString "xy"))) (EApp (EApp (EVar "repeat") (ELit (LInt 5000))) (ELit (LString "é")))))))
+(DTest false "indicesOf finds each occurrence" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 3)) (ELit (LInt 5)))) (EApp (EApp (EVar "indicesOf") (ELit (LString "ab"))) (ELit (LString "abxabab")))))
+(DTest false "indicesOf does not report overlapping matches" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit (ELit (LInt 0)) (ELit (LInt 2))) (EListLit (ELit (LInt 0)) (ELit (LInt 2))) (EListLit (ELit (LInt 0))))) (EApp (EApp (EVar "map") (ELam ((PVar "h")) (EApp (EApp (EVar "indicesOf") (ELit (LString "aa"))) (EVar "h")))) (EListLit (ELit (LString "aaaa")) (ELit (LString "aaaaa")) (ELit (LString "aaa"))))))
+(DTest false "indicesOf of an empty needle is empty" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit) (EListLit))) (EListLit (EApp (EApp (EVar "indicesOf") (ELit (LString ""))) (ELit (LString "hello"))) (EApp (EApp (EVar "indicesOf") (ELit (LString ""))) (ELit (LString ""))))))
+(DTest false "indicesOf of an absent or too long needle is empty" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit) (EListLit) (EListLit))) (EListLit (EApp (EApp (EVar "indicesOf") (ELit (LString "z"))) (ELit (LString "hello"))) (EApp (EApp (EVar "indicesOf") (ELit (LString "hello!"))) (ELit (LString "hello"))) (EApp (EApp (EVar "indicesOf") (ELit (LString "a"))) (ELit (LString ""))))))
+(DTest false "indicesOf counts codepoints past multibyte characters" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit (ELit (LInt 0)) (ELit (LInt 2)) (ELit (LInt 3))) (EListLit (ELit (LInt 0)) (ELit (LInt 3)) (ELit (LInt 5))) (EListLit (ELit (LInt 1)) (ELit (LInt 3))) (EListLit (ELit (LInt 4)) (ELit (LInt 5))))) (EListLit (EApp (EApp (EVar "indicesOf") (ELit (LString "é"))) (ELit (LString "éaéé"))) (EApp (EApp (EVar "indicesOf") (ELit (LString "日本"))) (ELit (LString "日本語日本日本"))) (EApp (EApp (EVar "indicesOf") (ELit (LString "😀"))) (ELit (LString "a😀b😀"))) (EApp (EApp (EVar "indicesOf") (ELit (LString "b"))) (ELit (LString "aé€😀bb"))))))
+(DTest false "indicesOf finds every match of a dense long string" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 100))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 199)) true))) (EApp (EApp (EVar "indicesOf") (ELit (LString "x"))) (EApp (EApp (EVar "repeat") (ELit (LInt 200))) (EBinOp "++" (ELit (LString "x")) (EApp (EApp (EVar "repeat") (ELit (LInt 99))) (ELit (LString "é"))))))))
+(DTest false "indicesOf finds a match that straddles a window end" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit (ELit (LInt 65)) (ELit (LInt 200))) (EListLit (ELit (LInt 65)) (ELit (LInt 200))))) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EApp (EVar "indicesOf") (ELit (LString "abc"))) (EApp (EApp (EVar "join") (ELit (LString "abc"))) (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 65))) (EVar "c")) (EApp (EApp (EVar "repeat") (ELit (LInt 132))) (EVar "c")) (ELit (LString ""))))))) (EListLit (ELit (LString ".")) (ELit (LString "é"))))))
+(DTypeSig false "searchSample" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
+(DFunDef false "searchSample" ((PVar "ks")) (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EVar "pieceAt") (EBinOp "%" (EApp (EVar "abs") (EVar "k")) (ELit (LInt 5)))))) (EVar "ks"))))
+(DTypeSig false "pieceAt" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "pieceAt" ((PLit (LInt 0))) (ELit (LString "a")))
+(DFunDef false "pieceAt" ((PLit (LInt 1))) (ELit (LString "b")))
+(DFunDef false "pieceAt" ((PLit (LInt 2))) (ELit (LString "é")))
+(DFunDef false "pieceAt" ((PLit (LInt 3))) (ELit (LString "日")))
+(DFunDef false "pieceAt" (PWild) (ELit (LString "😀")))
+(DTypeSig false "searchNeedles" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "searchNeedles" () (EListLit (ELit (LString "a")) (ELit (LString "aa")) (ELit (LString "ab")) (ELit (LString "ba")) (ELit (LString "é")) (ELit (LString "éé")) (ELit (LString "日a")) (ELit (LString "😀")) (ELit (LString "b😀a")) (ELit (LString "abab"))))
+(DProp false "indicesOf has as many positions as countOccurrences counts" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "searchSample") (EVar "ks"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "n")) (EBinOp "==" (EApp (EVar "length") (EApp (EApp (EVar "indicesOf") (EVar "n")) (EVar "h"))) (EApp (EApp (EVar "countOccurrences") (EVar "n")) (EVar "h"))))) (EVar "searchNeedles")))))
+(DProp false "every position indicesOf returns holds the needle, and they do not overlap" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "searchSample") (EVar "ks"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "matchesAt") (EVar "n")) (EVar "h")) (EApp (EApp (EVar "indicesOf") (EVar "n")) (EVar "h"))))) (EVar "searchNeedles")))))
+(DTypeSig false "matchesAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))))
+(DFunDef false "matchesAt" ((PVar "n") (PVar "h") (PVar "ps")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "stringLength") (EVar "n"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "p")) (EBinOp "+" (EVar "p") (EVar "m"))) (EVar "h")) (EVar "n")))) (EVar "ps")) (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EApp (EApp (EVar "all") (ELam ((PVar "q")) (EBinOp "||" (EBinOp "<=" (EVar "q") (EVar "p")) (EBinOp ">=" (EVar "q") (EBinOp "+" (EVar "p") (EVar "m")))))) (EVar "ps")))) (EVar "ps"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseAlias ("seq") "Q"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
@@ -2609,3 +2802,38 @@ prop "string toSeq yields the code points that toChars does" (s : String) =
 (DFunDef false "big" () (ELit (LInt 100000)))
 (DTest false "string toSeq over a string of 100000 code points" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "repeat") (EVar "big")) (ELit (LString "é")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EMethodRef "length") (EApp (EVar "toSeq") (EVar "s")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "é")) (ELit (LChar "é")))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "toSeq") (EVar "s"))))))))))
 (DProp false "string toSeq yields the code points that toChars does" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EMethodRef "toList") (EApp (EVar "toSeq") (EVar "s"))) (EApp (EMethodRef "toList") (EApp (EVar "toChars") (EVar "s")))))
+(DTest false "indexOfFrom walks the occurrences of a needle one by one" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 2))) (EApp (EVar "Some") (ELit (LInt 2))) (EApp (EVar "Some") (ELit (LInt 3))) (EVar "None"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EApp (EApp (EVar "indexOfFrom") (EVar "k")) (ELit (LString "l"))) (ELit (LString "hello"))))) (EListLit (ELit (LInt 0)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))))
+(DTest false "indexOfFrom reports a position in the whole string, not from the offset" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 6)))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 5))) (ELit (LString "ab"))) (ELit (LString "ab xx ab")))))
+(DTest false "indexOfFrom treats a negative offset as 0" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EApp (EVar "indexOfFrom") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 5)))) (ELit (LString "h"))) (ELit (LString "hello")))))
+(DTest false "indexOfFrom past the end finds nothing" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "None") (EVar "None") (EVar "None"))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 5))) (ELit (LString "o"))) (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 6))) (ELit (LString "o"))) (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 99))) (ELit (LString ""))) (ELit (LString "hello"))))))
+(DTest false "indexOfFrom of an empty needle is the offset, clamped below, none past the end" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (ELit (LInt 2))) (EApp (EVar "Some") (ELit (LInt 5))) (EVar "None"))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 3)))) (ELit (LString ""))) (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 0))) (ELit (LString ""))) (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 2))) (ELit (LString ""))) (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 5))) (ELit (LString ""))) (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 6))) (ELit (LString ""))) (ELit (LString "hello"))))))
+(DTest false "indexOfFrom of an empty needle in an empty string" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 0))) (EVar "None"))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 0))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 1))) (ELit (LString ""))) (ELit (LString ""))))))
+(DTest false "indexOfFrom of a needle longer than the rest of the string is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 3))) (ELit (LString "lo!"))) (ELit (LString "hello")))))
+(DTest false "indexOfFrom agrees with indexOf from offset 0" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "indexOf") (EVar "n")) (ELit (LString "abcabc"))))) (EListLit (ELit (LString "a")) (ELit (LString "ca")) (ELit (LString "c!")) (ELit (LString ""))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 0))) (EVar "n")) (ELit (LString "abcabc"))))) (EListLit (ELit (LString "a")) (ELit (LString "ca")) (ELit (LString "c!")) (ELit (LString ""))))))
+(DTest false "indexOfFrom counts codepoints past two-, three- and four-byte characters" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 2))) (EApp (EVar "Some") (ELit (LInt 3))) (EApp (EVar "Some") (ELit (LInt 4))) (EVar "None") (EVar "None"))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 0))) (ELit (LString "é"))) (ELit (LString "aé€😀b"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 2))) (ELit (LString "€"))) (ELit (LString "aé€😀b"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 3))) (ELit (LString "😀"))) (ELit (LString "aé€😀b"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 1))) (ELit (LString "b"))) (ELit (LString "aé€😀b"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 2))) (ELit (LString "é"))) (ELit (LString "aé€😀b"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 1))) (ELit (LString "a"))) (ELit (LString "aé€😀b"))))))
+(DTest false "indexOfFrom skips earlier multibyte occurrences" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 3))) (EApp (EVar "Some") (ELit (LInt 5))) (EApp (EVar "Some") (ELit (LInt 4))))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 1))) (ELit (LString "é"))) (ELit (LString "ééé€€😀😀"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 3))) (ELit (LString "€"))) (ELit (LString "ééé€€😀😀"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 5))) (ELit (LString "😀"))) (ELit (LString "ééé€€😀😀"))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 2))) (ELit (LString "€😀"))) (ELit (LString "ééé€€😀😀"))))))
+(DTest false "indexOfFrom finds a needle that straddles the end of the first window" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 65))) (EApp (EVar "Some") (ELit (LInt 65))))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 0))) (ELit (LString "abc"))) (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 65))) (ELit (LString "."))) (ELit (LString "abc")))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 0))) (ELit (LString "abc"))) (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 65))) (ELit (LString "é"))) (ELit (LString "abc")))))))
+(DTest false "indexOfFrom finds a hit far past the first window" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 5000)))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 3))) (ELit (LString "xy"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 5000))) (ELit (LString "."))) (ELit (LString "xy"))) (ELit (LString ".."))))))
+(DTest false "indexOfFrom finds a multibyte hit far past the first window" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 3001)))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 7))) (ELit (LString "日本"))) (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 3000))) (ELit (LString "é"))) (ELit (LString "a日本é"))))))
+(DTest false "indexOfFrom misses an absent needle in a long string" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "None") (EVar "None"))) (EListLit (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 10))) (ELit (LString "xy"))) (EApp (EApp (EVar "repeat") (ELit (LInt 5000))) (ELit (LString "x")))) (EApp (EApp (EApp (EVar "indexOfFrom") (ELit (LInt 10))) (ELit (LString "xy"))) (EApp (EApp (EVar "repeat") (ELit (LInt 5000))) (ELit (LString "é")))))))
+(DTest false "indicesOf finds each occurrence" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 3)) (ELit (LInt 5)))) (EApp (EApp (EVar "indicesOf") (ELit (LString "ab"))) (ELit (LString "abxabab")))))
+(DTest false "indicesOf does not report overlapping matches" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit (ELit (LInt 0)) (ELit (LInt 2))) (EListLit (ELit (LInt 0)) (ELit (LInt 2))) (EListLit (ELit (LInt 0))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "h")) (EApp (EApp (EVar "indicesOf") (ELit (LString "aa"))) (EVar "h")))) (EListLit (ELit (LString "aaaa")) (ELit (LString "aaaaa")) (ELit (LString "aaa"))))))
+(DTest false "indicesOf of an empty needle is empty" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit) (EListLit))) (EListLit (EApp (EApp (EVar "indicesOf") (ELit (LString ""))) (ELit (LString "hello"))) (EApp (EApp (EVar "indicesOf") (ELit (LString ""))) (ELit (LString ""))))))
+(DTest false "indicesOf of an absent or too long needle is empty" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit) (EListLit) (EListLit))) (EListLit (EApp (EApp (EVar "indicesOf") (ELit (LString "z"))) (ELit (LString "hello"))) (EApp (EApp (EVar "indicesOf") (ELit (LString "hello!"))) (ELit (LString "hello"))) (EApp (EApp (EVar "indicesOf") (ELit (LString "a"))) (ELit (LString ""))))))
+(DTest false "indicesOf counts codepoints past multibyte characters" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit (ELit (LInt 0)) (ELit (LInt 2)) (ELit (LInt 3))) (EListLit (ELit (LInt 0)) (ELit (LInt 3)) (ELit (LInt 5))) (EListLit (ELit (LInt 1)) (ELit (LInt 3))) (EListLit (ELit (LInt 4)) (ELit (LInt 5))))) (EListLit (EApp (EApp (EVar "indicesOf") (ELit (LString "é"))) (ELit (LString "éaéé"))) (EApp (EApp (EVar "indicesOf") (ELit (LString "日本"))) (ELit (LString "日本語日本日本"))) (EApp (EApp (EVar "indicesOf") (ELit (LString "😀"))) (ELit (LString "a😀b😀"))) (EApp (EApp (EVar "indicesOf") (ELit (LString "b"))) (ELit (LString "aé€😀bb"))))))
+(DTest false "indicesOf finds every match of a dense long string" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 100))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 199)) true))) (EApp (EApp (EVar "indicesOf") (ELit (LString "x"))) (EApp (EApp (EVar "repeat") (ELit (LInt 200))) (EBinOp "++" (ELit (LString "x")) (EApp (EApp (EVar "repeat") (ELit (LInt 99))) (ELit (LString "é"))))))))
+(DTest false "indicesOf finds a match that straddles a window end" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit (ELit (LInt 65)) (ELit (LInt 200))) (EListLit (ELit (LInt 65)) (ELit (LInt 200))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EApp (EVar "indicesOf") (ELit (LString "abc"))) (EApp (EApp (EVar "join") (ELit (LString "abc"))) (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 65))) (EVar "c")) (EApp (EApp (EVar "repeat") (ELit (LInt 132))) (EVar "c")) (ELit (LString ""))))))) (EListLit (ELit (LString ".")) (ELit (LString "é"))))))
+(DTypeSig false "searchSample" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
+(DFunDef false "searchSample" ((PVar "ks")) (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EVar "pieceAt") (EBinOp "%" (EApp (EMethodRef "abs") (EVar "k")) (ELit (LInt 5)))))) (EVar "ks"))))
+(DTypeSig false "pieceAt" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "pieceAt" ((PLit (LInt 0))) (ELit (LString "a")))
+(DFunDef false "pieceAt" ((PLit (LInt 1))) (ELit (LString "b")))
+(DFunDef false "pieceAt" ((PLit (LInt 2))) (ELit (LString "é")))
+(DFunDef false "pieceAt" ((PLit (LInt 3))) (ELit (LString "日")))
+(DFunDef false "pieceAt" (PWild) (ELit (LString "😀")))
+(DTypeSig false "searchNeedles" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "searchNeedles" () (EListLit (ELit (LString "a")) (ELit (LString "aa")) (ELit (LString "ab")) (ELit (LString "ba")) (ELit (LString "é")) (ELit (LString "éé")) (ELit (LString "日a")) (ELit (LString "😀")) (ELit (LString "b😀a")) (ELit (LString "abab"))))
+(DProp false "indicesOf has as many positions as countOccurrences counts" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "searchSample") (EVar "ks"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "n")) (EBinOp "==" (EApp (EMethodRef "length") (EApp (EApp (EVar "indicesOf") (EVar "n")) (EVar "h"))) (EApp (EApp (EVar "countOccurrences") (EVar "n")) (EVar "h"))))) (EVar "searchNeedles")))))
+(DProp false "every position indicesOf returns holds the needle, and they do not overlap" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "searchSample") (EVar "ks"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "matchesAt") (EVar "n")) (EVar "h")) (EApp (EApp (EVar "indicesOf") (EVar "n")) (EVar "h"))))) (EVar "searchNeedles")))))
+(DTypeSig false "matchesAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))))
+(DFunDef false "matchesAt" ((PVar "n") (PVar "h") (PVar "ps")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "stringLength") (EVar "n"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "all") (ELam ((PVar "p")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "p")) (EBinOp "+" (EVar "p") (EVar "m"))) (EVar "h")) (EVar "n")))) (EVar "ps")) (EApp (EApp (EDictApp "all") (ELam ((PVar "p")) (EApp (EApp (EDictApp "all") (ELam ((PVar "q")) (EBinOp "||" (EBinOp "<=" (EVar "q") (EVar "p")) (EBinOp ">=" (EVar "q") (EBinOp "+" (EVar "p") (EVar "m")))))) (EVar "ps")))) (EVar "ps"))))))

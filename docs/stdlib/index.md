@@ -1372,6 +1372,8 @@ Operations on `String` and `Char`.
 - [`indexOf`](string.md#indexof): `String -> String -> Option Int`
 - [`lastIndexOf`](string.md#lastindexof): `String -> String -> Option Int`
 - [`countOccurrences`](string.md#countoccurrences): `String -> String -> Int`
+- [`indexOfFrom`](string.md#indexoffrom): `Int -> String -> String -> Option Int`
+- [`indicesOf`](string.md#indicesof): `String -> String -> List Int`
 - [`prepend`](string.md#prepend): `String -> String -> String`
 - [`concat`](string.md#concat): `List String -> String`
 - [`join`](string.md#join): `String -> List String -> String`

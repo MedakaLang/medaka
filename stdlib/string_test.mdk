@@ -7,12 +7,13 @@ import string.{
   StrCursor, caseChunk, isSpace, isAlphaAscii, isAlphaNumAscii, isUpperAscii,
   isLowerAscii, isPunctAscii, toChars, byteLength, center, countOccurrences,
   cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
-  replaceOnce, indexOf, indexOfFrom, indicesOf, join, lastIndexOf, lines, padLeft, padRight, replace,
-  replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
-  toSeq, startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower,
-  toUpper, toFixed, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
-  trimRight, unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii,
-  fromIntRadix, toIntRadix, capitalize
+  replaceOnce, indexOf, indexOfFrom, indicesOf, join, lastIndexOf, lines,
+  padLeft, padRight, replace, replaceAll, reverse, nextChar, sliceBetween,
+  startCursor, split, splitAt, toSeq, startsWith, stripCR, stripPrefix,
+  stripSuffix, take, toInt, toLower, toUpper, toFixed, toLowerAscii,
+  toUpperAscii, trim, trimAscii, trimLeft, trimRight, unlines, unwords,
+  utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix, toIntRadix,
+  capitalize
 }
 import math.{floorMod}
 import seq as Q

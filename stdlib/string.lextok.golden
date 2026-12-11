@@ -1201,6 +1201,319 @@ IDENT "haystack"
 NEWLINE
 EXPORT
 NEWLINE
+IDENT "indexOfFrom"
+COLON
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Option"
+UPPER "Int"
+NEWLINE
+IDENT "indexOfFrom"
+IDENT "from"
+IDENT "needle"
+IDENT "haystack"
+EQUAL
+INDENT
+LET
+IDENT "n"
+EQUAL
+IDENT "stringLength"
+IDENT "haystack"
+NEWLINE
+IF
+IDENT "from"
+GT
+IDENT "n"
+THEN
+INDENT
+UPPER "None"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "lo"
+EQUAL
+IF
+IDENT "from"
+LT
+INT 0
+THEN
+INT 0
+ELSE
+IDENT "from"
+NEWLINE
+IF
+IDENT "needle"
+EQ_EQ
+STRING ""
+THEN
+UPPER "Some"
+IDENT "lo"
+ELSE
+IDENT "findFrom"
+IDENT "needle"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "indicesOf"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "Int"
+NEWLINE
+IDENT "indicesOf"
+IDENT "needle"
+IDENT "haystack"
+EQUAL
+INDENT
+IF
+IDENT "needle"
+EQ_EQ
+STRING ""
+THEN
+INDENT
+LBRACKET
+RBRACKET
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "indicesFrom"
+IDENT "needle"
+LPAREN
+IDENT "stringLength"
+IDENT "needle"
+RPAREN
+LPAREN
+IDENT "stringLength"
+IDENT "haystack"
+RPAREN
+INT 0
+IDENT "haystack"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "findWindow"
+COLON
+UPPER "Int"
+NEWLINE
+IDENT "findWindow"
+EQUAL
+INT 64
+NEWLINE
+IDENT "indicesFrom"
+COLON
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "Int"
+NEWLINE
+IDENT "indicesFrom"
+IDENT "needle"
+IDENT "m"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+EQUAL
+MATCH
+IDENT "findFrom"
+IDENT "needle"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+INDENT
+UPPER "None"
+FAT_ARROW
+LBRACKET
+RBRACKET
+NEWLINE
+UPPER "Some"
+IDENT "i"
+FAT_ARROW
+IDENT "i"
+CONS
+IDENT "indicesFrom"
+IDENT "needle"
+IDENT "m"
+IDENT "n"
+LPAREN
+IDENT "i"
+PLUS
+IDENT "m"
+RPAREN
+IDENT "haystack"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "findFrom"
+COLON
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Option"
+UPPER "Int"
+NEWLINE
+IDENT "findFrom"
+IDENT "needle"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+EQUAL
+INDENT
+IF
+IDENT "stringByteLength"
+IDENT "haystack"
+EQ_EQ
+IDENT "n"
+THEN
+INDENT
+LET
+IDENT "i"
+EQUAL
+IDENT "stringFindBytesFrom"
+IDENT "needle"
+IDENT "haystack"
+IDENT "lo"
+NEWLINE
+IF
+IDENT "i"
+LT
+INT 0
+THEN
+UPPER "None"
+ELSE
+UPPER "Some"
+IDENT "i"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "findWindowed"
+IDENT "needle"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+LPAREN
+IDENT "stringLength"
+IDENT "needle"
+PLUS
+IDENT "findWindow"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "findWindowed"
+COLON
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Option"
+UPPER "Int"
+NEWLINE
+IDENT "findWindowed"
+IDENT "needle"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+IDENT "w"
+EQUAL
+INDENT
+LET
+IDENT "hi"
+EQUAL
+IDENT "min"
+LPAREN
+IDENT "lo"
+PLUS
+IDENT "w"
+RPAREN
+IDENT "n"
+NEWLINE
+MATCH
+IDENT "stringIndexOf"
+IDENT "needle"
+LPAREN
+IDENT "stringSlice"
+IDENT "lo"
+IDENT "hi"
+IDENT "haystack"
+RPAREN
+INDENT
+UPPER "Some"
+IDENT "i"
+FAT_ARROW
+UPPER "Some"
+LPAREN
+IDENT "lo"
+PLUS
+IDENT "i"
+RPAREN
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IF
+IDENT "hi"
+GEQ
+IDENT "n"
+THEN
+UPPER "None"
+ELSE
+IDENT "findWindowed"
+IDENT "needle"
+IDENT "n"
+IDENT "lo"
+IDENT "haystack"
+LPAREN
+IDENT "w"
+STAR
+INT 2
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
 IDENT "prepend"
 COLON
 UPPER "String"
@@ -2257,21 +2570,18 @@ IDENT "i"
 FAT_ARROW
 INDENT
 LET
-IDENT "afterStart"
+IDENT "bodyStart"
 EQUAL
-IDENT "drop"
-LPAREN
 IDENT "i"
 PLUS
 IDENT "stringLength"
 IDENT "start"
-RPAREN
-IDENT "s"
 NEWLINE
 MATCH
-IDENT "indexOf"
+IDENT "indexOfFrom"
+IDENT "bodyStart"
 IDENT "end"
-IDENT "afterStart"
+IDENT "s"
 INDENT
 UPPER "None"
 FAT_ARROW
@@ -2289,9 +2599,10 @@ IDENT "take"
 IDENT "i"
 IDENT "s"
 COMMA
-IDENT "take"
+IDENT "sliceClamped"
+IDENT "bodyStart"
 IDENT "j"
-IDENT "afterStart"
+IDENT "s"
 COMMA
 IDENT "drop"
 LPAREN
@@ -2300,7 +2611,7 @@ PLUS
 IDENT "stringLength"
 IDENT "end"
 RPAREN
-IDENT "afterStart"
+IDENT "s"
 COMMA
 RPAREN
 NEWLINE

@@ -569,10 +569,7 @@ indexOfFrom from needle haystack =
     None
   else
     let lo = if from < 0 then 0 else from
-    if needle == "" then
-      Some lo
-    else
-      findFrom needle n lo haystack (stringLength needle + findWindow)
+    if needle == "" then Some lo else findFrom needle n lo haystack
 
 {- | The positions of every occurrence of `needle` in `haystack`, in
    increasing order.
@@ -595,7 +592,7 @@ indicesOf needle haystack =
   else
     indicesFrom needle (stringLength needle) (stringLength haystack) 0 haystack
 
--- The characters a first `findFrom` window spans beyond the needle's length.
+-- The characters a first `findWindowed` window spans beyond the needle's length.
 findWindow : Int
 findWindow = 64
 
@@ -604,28 +601,37 @@ findWindow = 64
 indicesFrom : String -> Int -> Int -> Int -> String -> List Int
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-indicesFrom needle m n lo haystack =
-  match findFrom needle n lo haystack (m + findWindow)
-    None => []
-    Some i => i :: indicesFrom needle m n (i + m) haystack
+indicesFrom needle m n lo haystack = match findFrom needle n lo haystack
+  None => []
+  Some i => i :: indicesFrom needle m n (i + m) haystack
 
--- The first occurrence of a non-empty needle at or after `lo`, searching
+-- The first occurrence of a non-empty needle at or after `lo` in a haystack
+-- of `n` characters. When every character is one byte a position is a byte
+-- offset, so the search starts at `lo` and copies nothing.
+findFrom : String -> Int -> Int -> String -> Option Int
+findFrom needle n lo haystack =
+  if stringByteLength haystack == n then
+    let i = stringFindBytesFrom needle haystack lo
+    if i < 0 then None else Some i
+  else
+    findWindowed needle n lo haystack (stringLength needle + findWindow)
+
+-- `findFrom` for a haystack with a character wider than one byte, searching
 -- the `w` characters from `lo` and doubling `w` on a miss until the window
--- reaches the end of the haystack (`n` characters). A needle that fits in
--- the window and starts first is found by the window's own search, so the
--- first hit in a window is the first hit in the string, and a hit at
--- distance d is found after copying O(d) characters rather than the whole
--- suffix.
-findFrom : String -> Int -> Int -> String -> Int -> Option Int
+-- reaches the end of the haystack. A needle that fits in the window and
+-- starts first is found by the window's own search, so the first hit in a
+-- window is the first hit in the string, and a hit at distance d is found
+-- after copying O(d) characters rather than the whole suffix.
+findWindowed : String -> Int -> Int -> String -> Int -> Option Int
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-findFrom needle n lo haystack w =
+findWindowed needle n lo haystack w =
   let hi = min (lo + w) n
   -- Bound: the window doubles on a miss, so the slices sum to O(distance to the hit); the cursor cache resumes the codepoint walk at the previous slice.
   -- lint-disable-next-line rule-reslice-in-loop
   match stringIndexOf needle (stringSlice lo hi haystack)
     Some i => Some (lo + i)
-    None => if hi >= n then None else findFrom needle n lo haystack (w * 2)
+    None => if hi >= n then None else findWindowed needle n lo haystack (w * 2)
 
 -- # Building
 

@@ -533,6 +533,54 @@ The number of non-overlapping occurrences of `needle` in `haystack`.
 2
 ```
 
+### `indexOfFrom`
+
+```
+indexOfFrom : Int -> String -> String -> Option Int
+indexOfFrom from needle haystack
+```
+
+The position of the first occurrence of `needle` in `haystack` at or
+after position `from`, or `None`.
+
+The position is counted from the start of `haystack`, as `indexOf`
+counts it, not from `from`, so a loop that resumes after each hit passes
+the hit's position plus one as `from`. A `from` below `0` counts as `0`.
+An empty needle is found at `from`, and nowhere when `from` is past the
+end of the string.
+
+```medaka
+> indexOfFrom 2 "l" "hello"
+Some 2
+> indexOfFrom 3 "l" "hello"
+Some 3
+> indexOfFrom 4 "l" "hello"
+None
+```
+
+### `indicesOf`
+
+```
+indicesOf : String -> String -> List Int
+indicesOf needle haystack
+```
+
+The positions of every occurrence of `needle` in `haystack`, in
+increasing order.
+
+Occurrences are counted as `countOccurrences` counts them: each search
+resumes after the end of the previous match, so matches do not overlap.
+An empty needle has none.
+
+```medaka
+> indicesOf "l" "hello"
+[2, 3]
+> indicesOf "aa" "aaaaa"
+[0, 2]
+> indicesOf "z" "hello"
+[]
+```
+
 ## Building
 
 ### `prepend`
