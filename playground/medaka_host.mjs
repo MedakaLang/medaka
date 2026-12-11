@@ -706,7 +706,9 @@ export function canonPath(vfs, p, entry) {
 // Whether one grant element admits the canonical path `canon`: an exact element by
 // canonical equality, a pattern `<dir>/<stem>*` by prefix of the canonical `<dir>`
 // followed by `/<stem>` (and `<dir>` itself for an empty stem), `*` alone always.
-function elementAdmits(vfs, elem, canon) {
+// With `entry`, `canon` was taken as an entry's, and an exact element also admits the
+// entry it names.
+function elementAdmits(vfs, elem, canon, entry) {
   if (elem.length >= PATH_MAX) return false;
   if (elem.endsWith('*')) {
     const e = elem.slice(0, -1);
@@ -721,7 +723,10 @@ function elementAdmits(vfs, elem, canon) {
     return prefix !== null && canon.startsWith(prefix);
   }
   const c = canonPath(vfs, elem, false);
-  return c !== null && c === canon;
+  if (c !== null && c === canon) return true;
+  if (!entry) return false;
+  const own = canonPath(vfs, elem, true);
+  return own !== null && own === canon;
 }
 
 // null when `grant` (`[]` = the whole domain) admits `path`, else the refusal text.
@@ -730,7 +735,7 @@ function elementAdmits(vfs, elem, canon) {
 export function confine(vfs, path, grant, entry) {
   if (grant.length === 0) return null;
   const canon = canonPath(vfs, byteString(enc(path)), entry);
-  if (canon !== null && grant.some((g) => elementAdmits(vfs, byteString(enc(g)), canon))) return null;
+  if (canon !== null && grant.some((g) => elementAdmits(vfs, byteString(enc(g)), canon, entry))) return null;
   return `${path} is outside the granted authority [${grant.map((g) => `"${g}"`).join(', ')}]`;
 }
 

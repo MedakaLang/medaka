@@ -1,6 +1,6 @@
 addrCell : List (String, Ref (Value a)) -> Int -> String -> Ref (Value a)
 afterPrelude : List (String, List String) -> List (String, List String)
-anyAdmits : String -> List String -> <FileRead | a> Bool
+anyAdmits : Bool -> String -> List String -> <FileRead | a> Bool
 anyTypedImpl : List (Value a) -> Bool
 appSpine : Expr -> List Expr -> (Expr, List Expr)
 appendComponent : String -> String -> String
@@ -92,7 +92,7 @@ dictOfRoute : EvalEnv (Value a) -> Route -> <a> Value a
 doSetRef : Ref (Value a) -> Value a -> <a> Value a
 dropShadowed : List String -> List Decl -> List Decl
 dropShadowedExp : List String -> List Decl -> List Decl
-elementAdmits : String -> String -> <FileRead | a> Bool
+elementAdmits : Bool -> String -> String -> <FileRead | a> Bool
 entropyU64 : Unit -> <Rand | a> U64
 entryPresent : String -> String -> <FileRead | a> Bool
 envFrameCells : EvalEnv a -> List (List (String, Ref a))

@@ -3784,8 +3784,12 @@ static int mdk_canon_path(const char *p, int entry, char *out) {
   return 1;
 }
 
-/* Whether one grant element admits the canonical path `canon`. */
-static int mdk_element_admits(const char *elem, long long elem_len, const char *canon) {
+/* Whether one grant element admits the canonical path `canon`.  `entry` says
+ * `canon` was taken as an entry's (its last component not followed): an exact
+ * element then also admits the entry it names, so a grant naming a link admits
+ * the extern that removes or inspects that link. */
+static int mdk_element_admits(const char *elem, long long elem_len, const char *canon,
+                              int entry) {
   char e[PATH_MAX], d[PATH_MAX];
   if (elem_len >= PATH_MAX) return 0;
   memcpy(e, elem, (size_t)elem_len);
@@ -3810,8 +3814,8 @@ static int mdk_element_admits(const char *elem, long long elem_len, const char *
     return strncmp(canon, want, strlen(want)) == 0;
   }
   char c[PATH_MAX];
-  if (!mdk_canon_path(e, 0, c)) return 0;
-  return strcmp(c, canon) == 0;
+  if (mdk_canon_path(e, 0, c) && strcmp(c, canon) == 0) return 1;
+  return entry && mdk_canon_path(e, 1, c) && strcmp(c, canon) == 0;
 }
 
 /* NULL when `grant` admits `path`, else the refusal message as a String cell. */
@@ -3822,7 +3826,7 @@ static long long mdk_confine(long long path, long long grant, int entry) {
   int ok = mdk_canon_path(p, entry, canon);
   for (long long g = grant; ok && g != mdk_nil(); g = ((const long long *)g)[2]) {
     long long s = ((const long long *)g)[1];
-    if (mdk_element_admits((const char *)s + 24, ((const long long *)s)[1], canon))
+    if (mdk_element_admits((const char *)s + 24, ((const long long *)s)[1], canon, entry))
       return 0;
   }
   long long msg = mdk_string_append(
@@ -4610,7 +4614,7 @@ static long long path_present(long long path, long long grant, int entry) {
   const char *last = entry ? strrchr(name, '/') : NULL;
   const char *leaf = last ? last + 1 : name;
   int inspect_entry = entry && *leaf && strcmp(leaf, ".") != 0;
-  long long refused = mdk_confine_bounds(path, grant, 0, inspect_entry);
+  long long refused = mdk_confine_bounds(path, grant, inspect_entry, 0);
   if (refused) mdk_panic(refused);
   if (!entry) return access(name, F_OK) == 0;
   struct stat st;
@@ -6676,7 +6680,7 @@ static int mdk_stream_grant_admits(const char *canonical, long long grant) {
   for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
     long long element = ((const long long *)g)[1];
     if (mdk_element_admits((const char *)element + 24,
-                           ((const long long *)element)[1], canonical))
+                           ((const long long *)element)[1], canonical, 0))
       return 1;
   }
   return 0;
