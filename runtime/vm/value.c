@@ -135,20 +135,62 @@ int mdk_vm_tuple(mdk_vm_word value, uint32_t fields) {
   return cell && cell[0] == MDK_TUPLE_TAG;
 }
 
+/* Lists proven proper since the last collection, by the address of their
+   first cell. A cons cell is not written once a list it belongs to is a value:
+   no instruction stores into one, native code fills the cells it allocates
+   before it returns them, and a list builder hands out its cells only when it
+   is finished. So a list proven once stays proper while its first cell stays
+   allocated, which it does until a collection, and the rows are dropped at
+   each collection as the measured sizes above are. Only a list of at least
+   PROPER_LONG cells is remembered: a shorter walk costs less than a row is
+   worth. The addresses are hidden, so a row keeps no list alive. */
+enum { PROPER = 64, PROPER_LONG = 16 };
+static _Thread_local GC_hidden_pointer proper[PROPER];
+static _Thread_local GC_word proper_at;
+
+static inline unsigned proper_slot(mdk_vm_word value) {
+  return (unsigned)((uintptr_t)value >> 4) & (PROPER - 1);
+}
+
+static inline int proper_known(mdk_vm_word value, GC_word now) {
+  return now == proper_at &&
+         proper[proper_slot(value)] == GC_HIDE_POINTER((void *)(uintptr_t)value);
+}
+
+static void proper_remember(mdk_vm_word value) {
+  GC_word now = GC_get_gc_no();
+  if (now != proper_at) {
+    memset(proper, 0, sizeof(proper));
+    proper_at = now;
+  }
+  proper[proper_slot(value)] = GC_HIDE_POINTER((void *)(uintptr_t)value);
+}
+
 int mdk_vm_list(mdk_vm_word value) {
+  const mdk_vm_word nil = MDK_TAG_NIL * 2 + 1, head = value;
+  GC_word now = GC_get_gc_no();
   mdk_vm_word checkpoint = value;
-  size_t power = 1, distance = 0;
-  while (value != MDK_TAG_NIL * 2 + 1) {
+  size_t power = 1, distance = 0, cells = 0;
+  while (value != nil) {
+    /* The rest of the list was proven by an earlier walk. */
+    if (proper_known(value, now)) break;
     mdk_vm_word *cell = mdk_vm_cell(value, 3);
     if (!cell || cell[0] != MDK_TAG_CONS) return 0;
     value = cell[2];
+    ++cells;
     if (value == checkpoint) return 0;
     if (++distance == power) {
       checkpoint = value; distance = 0;
       if (power <= SIZE_MAX / 2) power *= 2;
     }
   }
+  if (cells >= PROPER_LONG) proper_remember(head);
   return 1;
+}
+
+void mdk_vm_list_appended(mdk_vm_word result, mdk_vm_word right) {
+  if (result != MDK_TAG_NIL * 2 + 1 && !(result & 1) && proper_known(right, GC_get_gc_no()))
+    proper_remember(result);
 }
 
 int mdk_vm_string_list(mdk_vm_word value) {

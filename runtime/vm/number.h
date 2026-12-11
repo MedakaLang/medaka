@@ -5,9 +5,12 @@
 #include "../medaka_runtime.h"
 
 /* An execution keeps strong references to boxes it allocated. A hit therefore
-   proves the cell's address and capacity even across a collection. */
+   proves the cell's address and capacity even across a collection. The slots
+   mean nothing until `live` is set: an execution starts with `live` clear and
+   the first box clears them, so one that boxes no U64 never pays for it. */
 enum { MDK_VM_U64_CACHE_SLOTS = 32 };
 typedef struct {
+  int live;
   mdk_vm_word boxes[MDK_VM_U64_CACHE_SLOTS];
   mdk_vm_word zero_one[2];
 } mdk_vm_u64_cache;

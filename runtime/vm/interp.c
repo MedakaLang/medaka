@@ -247,7 +247,8 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     return mdk_vm_error(fault, entry, 0, "VM entry arity mismatch");
   if (!closure && program->functions[entry].captures)
     return mdk_vm_error(fault, entry, 0, "VM entry requires a closure");
-  mdk_vm_u64_cache recent = {0};
+  mdk_vm_u64_cache recent;
+  recent.live = 0;
   mdk_vm_stack stack;
   if (!mdk_vm_stack_init(&stack, limits.words, limits.frames))
     return mdk_vm_error(fault, entry, 0, "invalid VM stack limits");
@@ -918,6 +919,7 @@ append_sequence:
       reason = "append operands are not matching String or List values"; goto failed;
     }
     value = mdk_list_append(left, right);
+    mdk_vm_list_appended(value, right);
   }
   goto replace_pair;
 append:

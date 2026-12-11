@@ -1,3 +1,4 @@
+#include <time.h>
 #include "medaka_abi.h"
 #include "vm/closure.h"
 #include "vm/constructor.h"
@@ -82,6 +83,40 @@ static int builders(const mdk_vm_program *program) {
   return !mdk_vm_list_builder_finish(builder, nil, &result) || result != nil;
 }
 
+/* An accumulator is walked once, not at every append onto it: 40,000 appends
+   that each walked the list so far would visit 800 million cells. The memo
+   that makes it so vouches only for the list it saw: a long improper list and
+   a long cycle are refused after it, as left or right operand. */
+static int remembered(mdk_vm_word closure) {
+  const mdk_vm_word nil = MDK_TAG_NIL * 2 + 1;
+  mdk_vm_result result = {0}; mdk_vm_fault fault;
+  mdk_vm_word acc = nil, one = cons(3, nil);
+  clock_t start = clock();
+  for (int i = 0; i < 40000; ++i) {
+    if (!append(closure, one, acc, &result, &fault)) return 1;
+    acc = result.value;
+    mdk_vm_result_destroy(&result);
+  }
+  if ((double)(clock() - start) / CLOCKS_PER_SEC > 2.0) return 1;
+  size_t length = 0;
+  for (mdk_vm_word at = acc; at != nil; at = ((mdk_vm_word *)(uintptr_t)at)[2]) ++length;
+  if (length != 40000 || !mdk_vm_list(acc)) return 1;
+  mdk_vm_word front = cons(5, acc);
+  if (!append(closure, one, front, &result, &fault)) return 1;
+  mdk_vm_word *first = mdk_vm_cell(result.value, 3);
+  if (!first || first[1] != 3 || first[2] != front) return 1;
+  mdk_vm_result_destroy(&result);
+  mdk_vm_word improper = 3, ring = cons(3, nil), last = ring;
+  for (int i = 0; i < 100; ++i) {
+    improper = cons(2 * i + 1, improper);
+    ring = cons(2 * i + 1, ring);
+  }
+  ((mdk_vm_word *)(uintptr_t)last)[2] = ring;
+  return !refuses(closure, nil, improper) || !refuses(closure, improper, nil) ||
+         !refuses(closure, nil, ring) || !refuses(closure, ring, acc) ||
+         !refuses(closure, acc, improper);
+}
+
 int vm_sequence_tests(void) {
   object o = fixture(); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.bytes, o.size, &fault);
@@ -125,6 +160,7 @@ int vm_sequence_tests(void) {
       !refuses(closure, cycle, nil) || !refuses(closure, nil, cycle) ||
       !refuses(closure, a, tail) || !refuses(closure, tail, a) ||
       !refuses(closure, wrong, nil) || !refuses(closure, nil, wrong)) goto fail;
+  if (remembered(closure)) goto fail;
   mdk_vm_program_destroy(program);
   return 0;
 fail:
