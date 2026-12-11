@@ -103,6 +103,7 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`expiredNow`](async.md#expirednow): `Wait e -> <e> Bool`
 - [`await`](async.md#await): `Task a -> Async e a`
 - [`concurrent`](async.md#concurrent): `List (Async e a) -> Async e (List a)`
+- [`concurrentAtMost`](async.md#concurrentatmost): `Int -> List (Async e a) -> Async e (List a)`
 - [`runAsync`](async.md#runasync): `Async e a -> <e> a`
 - [`runAsyncMain`](async.md#runasyncmain): `Async e Unit -> <e> Unit`
 

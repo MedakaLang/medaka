@@ -190,6 +190,11 @@ The tasks finished in order of their sleeps, shortest first. The results came
 back in the order of the list, whatever order the tasks finished in, so a result
 can be matched to its request by position.
 
+`concurrent` starts every task at once. For a long list, `concurrentAtMost` takes
+a limit and keeps at most that many tasks going at a time, with the same results
+in the same order. [Chapter 3](concurrency-3-processes.md#many-children-a-few-at-a-time)
+uses it to run a list of commands.
+
 ## When tasks change over
 
 A task gives up the thread in exactly two situations: when it parks, in a

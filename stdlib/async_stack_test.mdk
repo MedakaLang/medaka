@@ -1,0 +1,24 @@
+-- Large-input tests for `concurrentAtMost` of `stdlib/async.mdk`.
+--
+-- These run lists of 20,000 tasks through a pool, which the tree evaluator
+-- cannot do in reasonable time: it has no tail-call optimisation and caps call
+-- depth at 25000.  The module is therefore rostered native-only in
+-- `test/stdlib_suite_test.mdk`.
+
+import async.{concurrentAtMost, runAsync, yield}
+import list.{isSorted}
+import test.{expectAll, expectEqual, expectTrue}
+
+test "20,000 trivial tasks with a limit of 8 answer their values in input order" =
+  let values =
+    runAsync (concurrentAtMost 8 (map (k => deferPure k) [0..=19999]))
+  expectEqual [0..=19999] values
+
+test "20,000 tasks that each yield, with a limit of 8, answer their values in input order" =
+  let tasks = map (k => deferThen yield (_ => deferPure (k * 2))) [0..=19999]
+  let values = runAsync (concurrentAtMost 8 tasks)
+  expectAll [
+    expectEqual 20000 (length values),
+    expectTrue (isSorted values),
+    expectEqual (sum (map (* 2) [0..=19999])) (sum values),
+  ]

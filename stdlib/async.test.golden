@@ -1,13 +1,16 @@
 running doctests in stdlib/async.mdk
-  ok   stdlib/async.mdk:521: runAsync (Done 5)
-  ok   stdlib/async.mdk:524: runAsync (deferMap (x => x + 1) (Done 4))
-  ok   stdlib/async.mdk:527: runAsync (deferAp (Done (x => x * 2)) (Done 21))
-  ok   stdlib/async.mdk:530: runAsync (deferThen (Done 10) (x => Done (x + 5)))
-  ok   stdlib/async.mdk:533: runAsync (deferThen yield (_ => Done 99))
-  ok   stdlib/async.mdk:536: runAsync (liftIO (u => 21 + 21))
-  ok   stdlib/async.mdk:539: runAsync (concurrent [Done 1, Done 2, Done 3])
-  ok   stdlib/async.mdk:542: runAsync (deferThen (spawnTask (Done 7)) await)
-  ok   stdlib/async.mdk:545: runAsync (deferThen (spawnTask (deferThen (sleep (millis 5)) (_ => Done 8))) await)
-  ok   stdlib/async.mdk:548: runAsync (deferMap length (concurrent [sleep (millis 5), sleep (millis 5), sleep (millis 5)]))
+  ok   stdlib/async.mdk:585: runAsync (Done 5)
+  ok   stdlib/async.mdk:588: runAsync (deferMap (x => x + 1) (Done 4))
+  ok   stdlib/async.mdk:591: runAsync (deferAp (Done (x => x * 2)) (Done 21))
+  ok   stdlib/async.mdk:594: runAsync (deferThen (Done 10) (x => Done (x + 5)))
+  ok   stdlib/async.mdk:597: runAsync (deferThen yield (_ => Done 99))
+  ok   stdlib/async.mdk:600: runAsync (liftIO (u => 21 + 21))
+  ok   stdlib/async.mdk:603: runAsync (concurrent [Done 1, Done 2, Done 3])
+  ok   stdlib/async.mdk:606: runAsync (concurrentAtMost 2 [Done 1, Done 2, Done 3, Done 4, Done 5])
+  ok   stdlib/async.mdk:609: runAsync (concurrentAtMost 2 [deferThen yield (_ => Done "slow"), Done "quick"])
+  ok   stdlib/async.mdk:612: runAsync (concurrentAtMost 0 [Done 1, Done 2])
+  ok   stdlib/async.mdk:615: runAsync (deferThen (spawnTask (Done 7)) await)
+  ok   stdlib/async.mdk:618: runAsync (deferThen (spawnTask (deferThen (sleep (millis 5)) (_ => Done 8))) await)
+  ok   stdlib/async.mdk:621: runAsync (deferMap length (concurrent [sleep (millis 5), sleep (millis 5), sleep (millis 5)]))
 
-stdlib/async.mdk: 10/10 passed
+stdlib/async.mdk: 13/13 passed

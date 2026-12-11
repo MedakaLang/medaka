@@ -11,7 +11,8 @@ Tasks change over only where one of them yields or parks, so the code
 between two such points runs without interruption. `sleep` parks a task
 for a duration, `spawn` and `spawnTask` start a child task, `await` waits
 for a spawned task's value, and `concurrent` runs a list of tasks and
-collects their results in input order.
+collects their results in input order. `concurrentAtMost` does the same
+with a limit on how many of the tasks run at once.
 
 `runAsync` returns once the program and every task it spawned have
 finished, and performs the program's own row `e` and nothing wider. A
@@ -215,6 +216,24 @@ Runs every task in the list and collects their values in input order.
 
 The tasks take turns with each other, and the result arrives once all of
 them have finished.
+
+## `concurrentAtMost`
+
+```
+concurrentAtMost : Int -> List (Async e a) -> Async e (List a)
+concurrentAtMost limit asyncs
+```
+
+Runs the tasks in the list with at most `limit` of them running at
+once, and collects their values in input order.
+
+Tasks start in input order. The first `limit` start together, and each
+later task starts as soon as one that is running finishes. The result
+arrives once every task has finished, in the order of the list and not of
+finishing. A `limit` below 1 is taken as 1, so the tasks run one after
+another, and a `limit` at or above the length of the list runs them all
+together, as `concurrent` does. The empty list gives `[]` without
+starting anything.
 
 ## `runAsync`
 

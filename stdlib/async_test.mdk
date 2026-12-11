@@ -1,6 +1,18 @@
-import async.{runAsync, deadlineAfter, expiredNow, waitFlag, sleep}
+import async.{
+  Async(..),
+  concurrent,
+  concurrentAtMost,
+  deadlineAfter,
+  expiredNow,
+  liftIO,
+  runAsync,
+  sleep,
+  waitFlag,
+  yield,
+}
+import list.{reverse, take}
 import time.{millis}
-import test.{expectTrue, expectFalse}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
 
 test "expiredNow checks the carried timer without yielding" =
   let wait = runAsync (deadlineAfter (millis 5))
@@ -9,3 +21,178 @@ test "expiredNow checks the carried timer without yielding" =
 
 test "expiredNow does not expire a flag wait" =
   expectFalse (expiredNow (waitFlag (Ref True)))
+
+-- What a pooled task did and when: the order of these events across all the
+-- tasks of a run is what the limit tests read.
+data Phase = Begin | End deriving (Eq, Debug)
+
+data Event = Event Phase Int deriving (Eq, Debug)
+
+-- Yields `n` times, so a task that yields more finishes later than one that
+-- yields less when both are running.
+yieldTimes : Int -> Async e Unit
+yieldTimes n =
+  if n <= 0 then Done () else deferThen yield (_ => yieldTimes (n - 1))
+
+-- A task `k` that records its start and finish, counts itself in `inside`
+-- while it runs, and yields 20 times in between.  Starting the workers of a
+-- pool takes the scheduler several steps each, so a task must outlast them for
+-- the workers to be inside together.
+tracked : Ref Int -> Ref Int -> Ref (List Event) -> Int -> Async e Int
+tracked inside peak events k = deferThen (liftIO (u =>
+  enter inside peak events k)) (_ =>
+  finishLater inside events k)
+
+finishLater : Ref Int -> Ref (List Event) -> Int -> Async e Int
+finishLater inside events k =
+  deferThen (yieldTimes 20) (_ => liftIO (u => leave inside events k))
+
+enter : Ref Int -> Ref Int -> Ref (List Event) -> Int -> Unit
+enter inside peak events k =
+  inside := !inside + 1
+  peak := max !peak !inside
+  events := Event Begin k :: !events
+
+leave : Ref Int -> Ref (List Event) -> Int -> Int
+leave inside events k =
+  inside := !inside - 1
+  events := Event End k :: !events
+  k
+
+-- Runs `n` tracked tasks under `limit` and answers the values, the largest
+-- number of tasks that were inside at once, and the events in order.
+poolRun : Int -> Int -> (List Int, Int, List Event)
+poolRun limit n =
+  let inside = Ref 0
+  let peak = Ref 0
+  let events = Ref []
+  let tasks = map (k => tracked inside peak events k) [0..=n - 1]
+  let values = runAsync (concurrentAtMost limit tasks)
+  (values, !peak, reverse !events)
+
+peakOf : (List Int, Int, List Event) -> Int
+peakOf (_, peak, _) = peak
+
+valuesOf : (List Int, Int, List Event) -> List Int
+valuesOf (values, _, _) = values
+
+eventsOf : (List Int, Int, List Event) -> List Event
+eventsOf (_, _, events) = events
+
+startedIn : List Event -> List Int
+startedIn events = flatMap beginOf events
+
+beginOf : Event -> List Int
+beginOf (Event Begin k) = [k]
+beginOf _ = []
+
+-- The tasks that started before `k - limit + 1` tasks had finished, which a
+-- pool of `limit` workers never does; `finished` counts the finishes so far.
+startedTooEarly : Int -> Int -> List Event -> List Int
+startedTooEarly _ _ [] = []
+startedTooEarly limit finished ((Event End _) :: rest) =
+  startedTooEarly limit (finished + 1) rest
+startedTooEarly limit finished ((Event Begin k) :: rest) =
+  if finished > k - limit then
+    startedTooEarly limit finished rest
+  else
+    k :: startedTooEarly limit finished rest
+
+test "concurrentAtMost answers values in input order when the tasks finish in reverse" =
+  let tasks = map (k => deferThen (yieldTimes (5 - k)) (_ => Done k)) [0..=4]
+  expectEqual [0, 1, 2, 3, 4] (runAsync (concurrentAtMost 5 tasks))
+
+test "concurrentAtMost answers values in input order when a limited pool finishes them out of order" =
+  let tasks = map (k => deferThen (yieldTimes (5 - k)) (_ => Done k)) [0..=4]
+  expectEqual [0, 1, 2, 3, 4] (runAsync (concurrentAtMost 2 tasks))
+
+test "with limit 1 at most one task is inside at once" =
+  expectEqual 1 (peakOf (poolRun 1 6))
+
+test "with limit 3 at most three tasks are inside at once, and three are" =
+  expectEqual 3 (peakOf (poolRun 3 8))
+
+test "a limit larger than the list runs every task together" = expectAll [
+  expectEqual 4 (peakOf (poolRun 10 4)),
+  expectEqual [0, 1, 2, 3] (valuesOf (poolRun 10 4)),
+]
+
+test "a limit equal to the length of the list runs every task together" =
+  expectEqual 4 (peakOf (poolRun 4 4))
+
+test "with limit 1 the tasks run one after another in input order" =
+  expectEqual
+    [
+      Event Begin 0,
+      Event End 0,
+      Event Begin 1,
+      Event End 1,
+      Event Begin 2,
+      Event End 2,
+    ]
+    (eventsOf (poolRun 1 3))
+
+test "tasks start in input order" =
+  expectEqual [0, 1, 2, 3, 4, 5, 6] (startedIn (eventsOf (poolRun 3 7)))
+
+test "a task starts only after enough earlier tasks have finished" =
+  let events = eventsOf (poolRun 3 9)
+  expectAll [
+    expectEqual 18 (length events),
+    expectEqual [] (startedTooEarly 3 0 events),
+  ]
+
+test "the first limit tasks start before any of them finishes" =
+  let events = eventsOf (poolRun 3 6)
+  expectEqual [Event Begin 0, Event Begin 1, Event Begin 2] (take 3 events)
+
+test "a limit of 0 runs the tasks one at a time" =
+  let run = poolRun 0 5
+  expectAll [
+    expectEqual 1 (peakOf run),
+    expectEqual [0, 1, 2, 3, 4] (valuesOf run),
+  ]
+
+test "a negative limit runs the tasks one at a time" =
+  let run = poolRun (-4) 5
+  expectAll [
+    expectEqual 1 (peakOf run),
+    expectEqual [0, 1, 2, 3, 4] (valuesOf run),
+  ]
+
+test "the empty list answers the empty list" =
+  expectEqual ([] : List Int) (runAsync (concurrentAtMost 3 []))
+
+test "one task answers its value" =
+  expectEqual [7] (runAsync (concurrentAtMost 3 [Done 7]))
+
+test "a task that finishes at once does not hold up the rest" =
+  expectEqual
+    [1, 2, 3]
+    (runAsync
+      (concurrentAtMost 1 [Done 1, deferThen yield (_ => Done 2), Done 3]))
+
+test "the same pool value run twice answers the same values" =
+  let pool =
+    concurrentAtMost 2 (map (k => deferThen yield (_ => Done (k * k))) [1..=5])
+  expectEqual (runAsync pool) (runAsync pool)
+
+test "1,000 tasks with a limit of 8 answer their values in input order" =
+  let tasks = map (k => deferThen yield (_ => Done k)) [0..=999]
+  expectEqual [0..=999] (runAsync (concurrentAtMost 8 tasks))
+
+test "a pooled run agrees with concurrent" =
+  let tasks =
+    map (k => deferThen (yieldTimes (k % 3)) (_ => Done (k * 2))) [0..=9]
+  expectEqual
+    (runAsync (concurrent tasks))
+    (runAsync (concurrentAtMost 4 tasks))
+
+prop "concurrentAtMost of finished tasks answers the values of the list for any limit" (xs : List Int) (k : Int) =
+  let limit = abs k % 13 - 2
+  runAsync (concurrentAtMost limit (map (x => Done x) xs)) == xs
+
+prop "concurrentAtMost keeps input order for tasks of uneven length under any limit" (xs : List Int) (k : Int) =
+  let limit = abs k % 13 - 2
+  let tasks = map (x => deferThen (yieldTimes (abs x % 4)) (_ => Done x)) xs
+  runAsync (concurrentAtMost limit tasks) == xs
