@@ -288,8 +288,8 @@ statFile : (path : String) -> <FileRead path> Result String (Int, Bool, Bool, Fl
 ```
 
 A path's size in bytes, whether it is a directory, whether it is a
-regular file, and its modification time in seconds. `fs.stat` returns the
-same as a record.
+regular file, and its modification time in seconds since the Unix epoch,
+with the fraction the host keeps. `fs.stat` returns the same as a record.
 
 ### `isSymlink`
 
@@ -323,6 +323,38 @@ Makes a new, empty directory that only its owner can use, and returns
 its absolute path. The directory is made under the one the `TMPDIR`
 variable names (`/tmp` when it is unset or empty) and its name starts with
 `prefix`, which must not contain `/`. The caller removes it.
+
+### `readLink`
+
+```
+readLink : (path : String) -> <FileRead path> Result String String
+```
+
+The text a symbolic link holds, as it was stored: a relative target stays
+relative and is not resolved, and a target of any length comes back whole.
+It is `Err` with the host's message when the path is not a link (`EINVAL`) or
+cannot be examined (a missing path is `ENOENT`).
+
+### `createSymlink`
+
+```
+createSymlink : (target : String) -> (path : String) -> <FileWrite path> Result String Unit
+```
+
+Makes `path` a symbolic link that holds `target`, which is stored as
+written and need not exist. It never replaces: a `path` that exists, of any
+kind, is an `Err` (`EEXIST`).
+
+### `setModifiedTime`
+
+```
+setModifiedTime : (path : String) -> Float -> <FileWrite path> Result String Unit
+```
+
+Sets a file's modification time, and its access time to the same instant,
+to a number of seconds since the Unix epoch, with the fraction the host
+keeps (nanoseconds on Linux and macOS). It follows a symbolic link, as
+`statFile` does. A time that is negative or not finite is an `Err`.
 
 ## Processes and environment
 

@@ -1,5 +1,5 @@
 # META
-source_lines=1358
+source_lines=1379
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -220,8 +220,8 @@ extern fsync : (path : String) -> <FileWrite path> Result String Unit
 extern removeDir : (path : String) -> <FileWrite path> Result String Unit
 
 -- | A path's size in bytes, whether it is a directory, whether it is a
--- regular file, and its modification time in seconds. `fs.stat` returns the
--- same as a record.
+-- regular file, and its modification time in seconds since the Unix epoch,
+-- with the fraction the host keeps. `fs.stat` returns the same as a record.
 extern statFile : (path : String) ->
   <FileRead path> Result String (Int, Bool, Bool, Float)
 
@@ -244,6 +244,27 @@ extern setFileMode : (path : String) ->
 -- variable names (`/tmp` when it is unset or empty) and its name starts with
 -- `prefix`, which must not contain `/`. The caller removes it.
 extern makeTempDir : (prefix : String) -> <FileWrite> Result String String
+
+-- | The text a symbolic link holds, as it was stored: a relative target stays
+-- relative and is not resolved, and a target of any length comes back whole.
+-- It is `Err` with the host's message when the path is not a link (`EINVAL`) or
+-- cannot be examined (a missing path is `ENOENT`).
+extern readLink : (path : String) -> <FileRead path> Result String String
+
+-- | Makes `path` a symbolic link that holds `target`, which is stored as
+-- written and need not exist. It never replaces: a `path` that exists, of any
+-- kind, is an `Err` (`EEXIST`).
+extern createSymlink : (target : String) ->
+  (path : String) ->
+  <FileWrite path> Result String Unit
+
+-- | Sets a file's modification time, and its access time to the same instant,
+-- to a number of seconds since the Unix epoch, with the fraction the host
+-- keeps (nanoseconds on Linux and macOS). It follows a symbolic link, as
+-- `statFile` does. A time that is negative or not finite is an `Err`.
+extern setModifiedTime : (path : String) ->
+  Float ->
+  <FileWrite path> Result String Unit
 
 -- # Processes and environment
 
@@ -1403,6 +1424,9 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "isSymlink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))
 (DExtern false "setFileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "makeTempDir" (TyFun (TyNamed "prefix" (TyCon "String")) (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DExtern false "readLink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DExtern false "createSymlink" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DExtern false "setModifiedTime" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Float") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DExtern false "getEnv" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
@@ -1667,6 +1691,9 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "isSymlink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))
 (DExtern false "setFileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "makeTempDir" (TyFun (TyNamed "prefix" (TyCon "String")) (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DExtern false "readLink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DExtern false "createSymlink" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DExtern false "setModifiedTime" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Float") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DExtern false "getEnv" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))

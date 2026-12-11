@@ -5412,6 +5412,20 @@ pMakeTempDir (VString prefix) =
   resultToValue (mapResultOk VString (makeTempDir prefix))
 pMakeTempDir _ = panic "makeTempDir: not a String"
 
+pReadLink : Value e -> <FileRead | e> Value e
+pReadLink (VString path) = resultToValue (mapResultOk VString (readLink path))
+pReadLink _ = panic "readLink: not a String"
+
+pCreateSymlink : Value e -> Value e -> <FileWrite | e> Value e
+pCreateSymlink (VString target) (VString path) =
+  unitResultToValue (createSymlink target path)
+pCreateSymlink _ _ = panic "createSymlink: expected String String"
+
+pSetModifiedTime : Value e -> Value e -> <FileWrite | e> Value e
+pSetModifiedTime (VString path) (VFloat seconds) =
+  unitResultToValue (setModifiedTime path seconds)
+pSetModifiedTime _ _ = panic "setModifiedTime: expected String Float"
+
 pCanonicalizePath : Value e -> <FileRead | e> Value e
 pCanonicalizePath (VString path) =
   resultToValue (mapResultOk VString (canonicalizePath path))
@@ -5465,6 +5479,14 @@ grantedEntry2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedEntry2 f = VPrim
   (path => VPrim (kind => VPrim (grant => confined True Entry grant path (_ =>
     f path kind))))
+
+-- `createSymlink` names its one authority second, after the target text.
+grantedLink : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedLink f = VPrim (target => VPrim (path => VPrim (grant =>
+  if holdsNul target then
+    nulRefused Entry
+  else
+    confined True Entry grant path (_ => f target path))))
 
 pMakeDir : Value e -> <FileWrite | e> Value e
 pMakeDir (VString path) = unitResultToValue (makeDir path)
@@ -5670,6 +5692,9 @@ ioHostExterns _ = [
   ("isSymlink", granted1 False Entry pIsSymlink),
   ("setFileMode", grantedEntry2 pSetFileMode),
   ("makeTempDir", prim1 pMakeTempDir),
+  ("readLink", granted1 False Entry pReadLink),
+  ("createSymlink", grantedLink pCreateSymlink),
+  ("setModifiedTime", granted2 pSetModifiedTime),
   ("canonicalizePath", granted1 False Follow pCanonicalizePath),
   ("listDir", granted1 False Follow pListDir),
   ("statFile", granted1 False Follow pStatFile),

@@ -1,5 +1,5 @@
 # META
-source_lines=711
+source_lines=704
 stages=DESUGAR,MARK
 # SOURCE
 {- | Assertions for a test that runs a program.
@@ -199,15 +199,14 @@ removed dir (Err e) =
 {- | Makes `at` a symbolic link to `target`.
 
    `target` is stored as written, so a relative `target` is read from the
-   directory `at` lies in. A `target` or `at` that begins with `-` is a path,
-   not an option. `at` must not exist. A path that exists, whether a file, a
-   directory or a link to either, is an `Err`: a link made to a directory
-   would be placed inside it and the call would still succeed. A failed link
-   is an `Err` carrying its exit code and message.
+   directory `at` lies in, and it need not exist. `at` must not exist: a path
+   that exists, whether a file, a directory or a link to either, is an `Err`
+   (`EEXIST`), and so is an `at` in a directory that is not there. A `target`
+   or `at` that begins with `-` is a path like any other.
 
    > withScratchDir (dir => if makeSymlink "t" "\{dir}/l" == Ok () then Pass "linked" "linked" else Fail "no link" "linked" "none")
    Pass "" ""
-   > withScratchDir (dir => if makeSymlink "-x" "\{dir}/l" == Ok () then expectSpawnOkLine "readlink" ["\{dir}/l"] "-x" else Fail "no link" "linked" "none")
+   > withScratchDir (dir => if makeSymlink "-x" "\{dir}/l" == Ok () then expectTrue (readLink "\{dir}/l" == Ok "-x") else Fail "no link" "linked" "none")
    Pass "" ""
    > withScratchDir (dir => expectTrue (isErr (makeSymlink "t" dir)))
    Pass "" ""
@@ -218,14 +217,8 @@ removed dir (Err e) =
    > withScratchDir (dir => expectTrue (isErr (makeSymlink "t" "\{dir}/no/such/l")))
    Pass "" "" -}
 export
-makeSymlink : String -> String -> <Exec> Result String Unit
-makeSymlink target at = match boundedVerb "test" ["-e", at]
-  Err e => Err e
-  Ok (0, _, _) => Err "\{at} already exists"
-  Ok _ => match boundedVerb "ln" ["-s", "--", target, at]
-    Ok (0, _, _) => Ok ()
-    Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
-    Err e => Err e
+makeSymlink : String -> String -> <FileWrite> Result String Unit
+makeSymlink target at = createSymlink target at
 
 -- # Grading a spawn
 
@@ -742,8 +735,8 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DTypeSig false "removed" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")) (TyCon "Expectation"))))
 (DFunDef false "removed" (PWild (PCon "Ok" PWild)) (EApp (EApp (EVar "Pass") (ELit (LString "removed"))) (ELit (LString "removed"))))
 (DFunDef false "removed" ((PVar "dir") (PCon "Err" (PVar "e"))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not remove ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "removed"))) (ELit (LString "left behind"))))
-(DTypeSig true "makeSymlink" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("Exec") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "makeSymlink" ((PVar "target") (PVar "at")) (EMatch (EApp (EApp (EVar "boundedVerb") (ELit (LString "test"))) (EListLit (ELit (LString "-e")) (EVar "at"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString " already exists"))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "boundedVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "--")) (EVar "target") (EVar "at"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Ok" (PTuple (PVar "code") PWild (PVar "err"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ln exited ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e")))))))
+(DTypeSig true "makeSymlink" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "makeSymlink" ((PVar "target") (PVar "at")) (EApp (EApp (EVar "createSymlink") (EVar "target")) (EVar "at")))
 (DTypeSig true "expectSpawnOk" (TyFun (TyNamed "cmd" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "cmd"))) None (TyCon "Expectation")))))
 (DFunDef false "expectSpawnOk" ((PVar "cmd") (PVar "args")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "unwords") (EBinOp "::" (EVar "cmd") (EVar "args")))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (EVar "cmd")) (EVar "args")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not run `")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "exit 0"))) (ELit (LString "no spawn")))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "err"))) () (EBlock (DoLet false false (PVar "a") (EBinOp "++" (EBinOp "++" (ELit (LString "exit ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EApp (EVar "Pass") (ELit (LString "exit 0"))) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "` exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EBinOp "++" (EVar "out") (EVar "err"))))) (ELit (LString "")))) (ELit (LString "exit 0"))) (EVar "a"))))))))))
 (DTypeSig true "expectSpawnFails" (TyFun (TyNamed "cmd" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "Exec" (name "cmd"))) None (TyCon "Expectation"))))))
@@ -839,8 +832,8 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DTypeSig false "removed" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")) (TyCon "Expectation"))))
 (DFunDef false "removed" (PWild (PCon "Ok" PWild)) (EApp (EApp (EVar "Pass") (ELit (LString "removed"))) (ELit (LString "removed"))))
 (DFunDef false "removed" ((PVar "dir") (PCon "Err" (PVar "e"))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not remove ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "removed"))) (ELit (LString "left behind"))))
-(DTypeSig true "makeSymlink" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("Exec") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "makeSymlink" ((PVar "target") (PVar "at")) (EMatch (EApp (EApp (EVar "boundedVerb") (ELit (LString "test"))) (EListLit (ELit (LString "-e")) (EVar "at"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString " already exists"))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "boundedVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "--")) (EVar "target") (EVar "at"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Ok" (PTuple (PVar "code") PWild (PVar "err"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ln exited ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e")))))))
+(DTypeSig true "makeSymlink" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "makeSymlink" ((PVar "target") (PVar "at")) (EApp (EApp (EVar "createSymlink") (EVar "target")) (EVar "at")))
 (DTypeSig true "expectSpawnOk" (TyFun (TyNamed "cmd" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "cmd"))) None (TyCon "Expectation")))))
 (DFunDef false "expectSpawnOk" ((PVar "cmd") (PVar "args")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "unwords") (EBinOp "::" (EVar "cmd") (EVar "args")))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (EVar "cmd")) (EVar "args")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not run `")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "exit 0"))) (ELit (LString "no spawn")))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "err"))) () (EBlock (DoLet false false (PVar "a") (EBinOp "++" (EBinOp "++" (ELit (LString "exit ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EApp (EVar "Pass") (ELit (LString "exit 0"))) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "` exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EBinOp "++" (EVar "out") (EVar "err"))))) (ELit (LString "")))) (ELit (LString "exit 0"))) (EVar "a"))))))))))
 (DTypeSig true "expectSpawnFails" (TyFun (TyNamed "cmd" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "Exec" (name "cmd"))) None (TyCon "Expectation"))))))

@@ -2692,6 +2692,20 @@ emitFileExtern e env "setFileMode" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_set_file_mode" (i64Ops [p, m, g]))
     (r, LTCon)
   _ => panic "llvm: setFileMode takes two arguments and its grant"
+emitFileExtern e env "readLink" args = match emitArgs e env args
+  [p, g] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_read_link" (i64Ops [p, g]))
+    (r, LTCon)
+  _ => panic "llvm: readLink takes one argument and its grant"
+emitFileExtern e env "createSymlink" args = match emitArgs e env args
+  [t, p, g] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_create_symlink" (i64Ops [t, p, g]))
+    (r, LTCon)
+  _ => panic "llvm: createSymlink takes two arguments and its grant"
+emitFileExtern e env "setModifiedTime" args =
+  emitPlannedNative e env "setModifiedTime" args
 emitFileExtern e env "makeTempDir" args = match emitArgs e env args
   [prefix] =>
     let r = freshReg e

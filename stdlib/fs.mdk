@@ -38,7 +38,8 @@ import string.{
 
 {- | What `stat` reports about a path: its size in bytes, whether it is a
    directory, whether it is a regular file, and its modification time in
-   seconds since the Unix epoch. -}
+   seconds since the Unix epoch, with the fraction the file system keeps, so
+   two writes in the same second can tell apart. -}
 public export data FileStat = FileStat {
   size : Int,
   isDir : Bool,
@@ -137,6 +138,13 @@ absoluteDir dir =
 
 {- | Copies the bytes of `src` to `dst`, replacing any existing `dst`.
 
+   A `dst` that did not exist gets the permission bits of `src`, as `cp`
+   does, so a script that is executable stays executable. An existing `dst`
+   keeps the mode it had, and so does a `dst` whose existence cannot be
+   examined. Nothing else is kept: the owner, the group and the times of the
+   copy are those of a new file. Because the destination is examined first,
+   the effect row names it as read as well as written.
+
    A read failure leaves the destination untouched, even when the paths
    refer to the same file. Native programs, the evaluator, and the VM copy
    in fixed-size chunks and need temporary disk space for the source bytes.
@@ -144,8 +152,18 @@ absoluteDir dir =
 export
 copyFile : (src : String) ->
   (dst : String) ->
-  <FileRead src, FileWrite dst> Result String Unit
-copyFile src dst = copyFileRaw src dst
+  <FileRead src, FileRead dst, FileWrite dst> Result String Unit
+copyFile src dst =
+  let fresh = match isSymlink dst
+    Ok _ => False
+    Err e => errCode e == "ENOENT"
+  do
+    () <- copyFileRaw src dst
+    if fresh then do
+      mode <- fileMode src
+      setFileMode dst (bitAnd mode 0o777)
+    else
+      Ok ()
 
 {- | Rewrites the file at `path` with the result of `f` applied to its text.
 
@@ -184,9 +202,9 @@ editFile path f = match readFile path
    <message>"` when the host text has no token), and leaves what was already
    copied. Symbolic links are followed, as `walkFiles` does.
 
-   Files and directories take the default mode, not the mode of their
-   source, so an executable bit is lost; read a source's mode with
-   `fileMode`.
+   Each file is a new one, so it gets the permission bits of its source, as
+   `copyFile` does, and an executable file stays executable. A directory takes
+   the default mode, not its source's, and neither owner nor times are kept.
 
    > copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst"
    Err "ENOENT: stdlib/no-such-copytree-doctest-dir: No such file or directory" -}

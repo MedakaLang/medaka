@@ -1267,6 +1267,7 @@ hostHelperRoots : List (String, String)
 hostHelperRoots = [
   ("mdk_path_push", "ioPushPathLines"),
   ("mdk_rename", "ioPushPathMoreLines"),
+  ("mdk_create_symlink", "ioPushPathMoreLines"),
   ("mdk_grant_push", "ioPushGrantLines"),
   ("mdk_rename", "ioPushGrantMoreLines"),
   ("mdk_result_len", "ioResultLines"),
@@ -1290,6 +1291,9 @@ hostHelperRoots = [
   ("mdk_is_symlink", "ioIsSymlinkLines"),
   ("mdk_set_file_mode", "ioSetFileModeLines"),
   ("mdk_make_temp_dir", "ioMakeTempDirLines"),
+  ("mdk_read_link", "ioReadLinkLines"),
+  ("mdk_create_symlink", "ioCreateSymlinkLines"),
+  ("mdk_set_modified_time", "ioSetModifiedTimeLines"),
   ("mdk_get_env", "ioGetEnvLines"),
   ("mdk_read_line", "ioReadLineLines"),
   ("mdk_read_all", "ioReadAllLines"),
@@ -1901,6 +1905,9 @@ helperOrder = [
   "ioIsSymlinkLines",
   "ioSetFileModeLines",
   "ioMakeTempDirLines",
+  "ioReadLinkLines",
+  "ioCreateSymlinkLines",
+  "ioSetModifiedTimeLines",
   "ioGetEnvLines",
   "ioReadLineLines",
   "ioReadAllLines",
@@ -2227,6 +2234,16 @@ helperManifestWith _ _ _ "ioMakeTempDirLines" =
   helperFunctions
     [("mdk_make_temp_dir_io", 1)]
     ["mdk_push_path", "mdk_make_temp_dir", "mdk_io_result_to_str"]
+helperManifestWith _ _ _ "ioReadLinkLines" =
+  helperFunctions [("mdk_read_link_io", 2)] (grantedPathCalls ["mdk_read_link"])
+helperManifestWith _ _ _ "ioCreateSymlinkLines" =
+  helperFunctions
+    [("mdk_create_symlink_io", 3)]
+    (grantedPathCalls ["mdk_push_path_more", "mdk_create_symlink"])
+helperManifestWith _ _ _ "ioSetModifiedTimeLines" =
+  helperFunctions
+    [("mdk_set_modified_time_io", 3)]
+    (grantedPathCalls ["mdk_set_modified_time"])
 helperManifestWith _ _ _ "ioGetEnvLines" =
   helperFunctions
     [("mdk_get_env_io", 1)]
@@ -2473,6 +2490,9 @@ helperNamedUses _ "ioWriteFileModeLines" = [
 helperNamedUses _ "ioIsSymlinkLines" = resultStrUses
 helperNamedUses _ "ioSetFileModeLines" = resultStrUses
 helperNamedUses _ "ioMakeTempDirLines" = resultStrUses
+helperNamedUses _ "ioReadLinkLines" = resultStrUses
+helperNamedUses _ "ioCreateSymlinkLines" = resultStrUses
+helperNamedUses _ "ioSetModifiedTimeLines" = resultStrUses
 helperNamedUses _ "ioGetEnvLines" =
   [(WasmType "C_Some", 1), (WasmType "str", 1)]
 helperNamedUses _ "ioReadLineLines" = [(WasmType "C_Some", 1)]
@@ -2598,6 +2618,13 @@ helperDependencies _ "ioFsyncLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioGetEnvLines" = ["ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioMakeTempDirLines" = ["ioPushPathLines", "ioResultLines"]
+helperDependencies _ "ioReadLinkLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
+helperDependencies _ "ioCreateSymlinkLines" = [
+  "ioPushGrantLines", "ioPushPathLines", "ioPushPathMoreLines", "ioResultLines"
+]
+helperDependencies _ "ioSetModifiedTimeLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioIsSymlinkLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioSetFileModeLines" =
@@ -2689,6 +2716,9 @@ helperHostKeys "ioGetEnvLines" = ["mdk_get_env"]
 helperHostKeys "ioIsSymlinkLines" = ["mdk_is_symlink"]
 helperHostKeys "ioSetFileModeLines" = ["mdk_set_file_mode"]
 helperHostKeys "ioMakeTempDirLines" = ["mdk_make_temp_dir"]
+helperHostKeys "ioReadLinkLines" = ["mdk_read_link"]
+helperHostKeys "ioCreateSymlinkLines" = ["mdk_create_symlink"]
+helperHostKeys "ioSetModifiedTimeLines" = ["mdk_set_modified_time"]
 helperHostKeys "ioListDirLines" = ["mdk_list_dir"]
 helperHostKeys "ioCreatePrivateEntryLines" = ["mdk_create_private_entry"]
 helperHostKeys "ioMakeDirLines" = ["mdk_make_dir"]
@@ -2743,6 +2773,9 @@ helperTypes "ioGetEnvLines" = ["C_Some", "str"]
 helperTypes "ioIsSymlinkLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioSetFileModeLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioMakeTempDirLines" = ["C_Err", "C_Ok", "str"]
+helperTypes "ioReadLinkLines" = ["C_Err", "C_Ok", "str"]
+helperTypes "ioCreateSymlinkLines" = ["C_Err", "C_Ok", "str"]
+helperTypes "ioSetModifiedTimeLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioListDirLines" = ["C_Cons", "C_Err", "C_Ok", "str", "u8arr"]
 helperTypes "ioCreatePrivateEntryLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioMakeDirLines" = ["C_Err", "C_Ok", "str"]
@@ -2933,6 +2966,9 @@ hostImportAbiOf "mdk_write_file_mode" = Some (["i32"], Some "i32")
 hostImportAbiOf "mdk_is_symlink" = Some ([], Some "i32")
 hostImportAbiOf "mdk_set_file_mode" = Some (["i32"], Some "i32")
 hostImportAbiOf "mdk_make_temp_dir" = Some ([], Some "i32")
+hostImportAbiOf "mdk_read_link" = Some ([], Some "i32")
+hostImportAbiOf "mdk_create_symlink" = Some (["i32"], Some "i32")
+hostImportAbiOf "mdk_set_modified_time" = Some (["f64"], Some "i32")
 hostImportAbiOf "mdk_rename" = Some (["i32"], Some "i32")
 hostImportAbiOf "mdk_list_dir" = Some ([], Some "i32")
 hostImportAbiOf "mdk_stat_file" = Some ([], Some "i32")

@@ -73,6 +73,9 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `isSymlink` | refused | real | refused | real | real | real |
 | `setFileMode` | refused | real | refused | real | real | real |
 | `makeTempDir` | refused | real | refused | real | real | real |
+| `readLink` | refused | real | refused | real | real | real |
+| `createSymlink` | refused | real | refused | real | real | real |
+| `setModifiedTime` | refused | real | refused | real | real | real |
 | `args` | refused | real | refused | real | real | real |
 | `getEnv` | refused | real | refused | real | real | real |
 | `executablePath` | refused | real | refused | real | real | real |

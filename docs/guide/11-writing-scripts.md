@@ -1163,6 +1163,10 @@ GNU `diff -U3 --label A --label B` prints:
 
 The thirty idioms below are the ones Python and shell scripts reach for most. The
 table is sorted by the middle column, which counts the scripts each idiom appeared in.
+The last two rows, for links and file times, were added after the count and show a
+dash. A file's modification time, as `fs.stat` and `statFile` answer it, is in seconds
+since the Unix epoch with the fraction the file system keeps, and `setModifiedTime`
+takes the same.
 Where Python and shell spell the same thing differently, both are given. Each cell on
 the right is a line from a program that runs in the test suite, with the first set of
 definitions below in force. The cells that use `sh` or `runCommand` come from a second
@@ -1245,6 +1249,8 @@ main =
 | `basename p`, `os.path.basename(p)` | 552 | `println (basename "src/lib/main.mdk")` |
 | `sort \| uniq -c`, `Counter(xs)` | 507 | `println (debug (entries (countBy (x => x) ["a", "b", "a"])))` |
 | `diff -u a b`, `difflib.unified_diff` | 336 | `print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))` |
+| `os.symlink(t, p)`, `ln -s t p` | – | `resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")` |
+| `os.utime(p, (t, t))`, `touch -d @t p` | – | `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)` |
 
 Where a count is shared (the three string idioms), the three were counted together.
 A cell that prints nothing, such as the `mkdirAll` one, is a statement whose effect is the point.

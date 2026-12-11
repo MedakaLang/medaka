@@ -453,6 +453,39 @@ runtimeAbiRows = [
     },
   ),
   (
+    "readLink",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileRead path> Result String String",
+    },
+  ),
+  (
+    "createSymlink",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(target : String) -> (path : String) -> <FileWrite path> Result String Unit",
+    },
+  ),
+  (
+    "setModifiedTime",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "Float"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Float -> <FileWrite path> Result String Unit",
+    },
+  ),
+  (
     "args",
     CallableShape {
       writtenValueArity = 1,

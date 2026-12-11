@@ -1,5 +1,5 @@
 # META
-source_lines=991
+source_lines=1009
 stages=DESUGAR,MARK
 # SOURCE
 {- | Filesystem helpers built on the host file primitives.
@@ -42,7 +42,8 @@ import string.{
 
 {- | What `stat` reports about a path: its size in bytes, whether it is a
    directory, whether it is a regular file, and its modification time in
-   seconds since the Unix epoch. -}
+   seconds since the Unix epoch, with the fraction the file system keeps, so
+   two writes in the same second can tell apart. -}
 public export data FileStat = FileStat {
   size : Int,
   isDir : Bool,
@@ -141,6 +142,13 @@ absoluteDir dir =
 
 {- | Copies the bytes of `src` to `dst`, replacing any existing `dst`.
 
+   A `dst` that did not exist gets the permission bits of `src`, as `cp`
+   does, so a script that is executable stays executable. An existing `dst`
+   keeps the mode it had, and so does a `dst` whose existence cannot be
+   examined. Nothing else is kept: the owner, the group and the times of the
+   copy are those of a new file. Because the destination is examined first,
+   the effect row names it as read as well as written.
+
    A read failure leaves the destination untouched, even when the paths
    refer to the same file. Native programs, the evaluator, and the VM copy
    in fixed-size chunks and need temporary disk space for the source bytes.
@@ -148,8 +156,18 @@ absoluteDir dir =
 export
 copyFile : (src : String) ->
   (dst : String) ->
-  <FileRead src, FileWrite dst> Result String Unit
-copyFile src dst = copyFileRaw src dst
+  <FileRead src, FileRead dst, FileWrite dst> Result String Unit
+copyFile src dst =
+  let fresh = match isSymlink dst
+    Ok _ => False
+    Err e => errCode e == "ENOENT"
+  do
+    () <- copyFileRaw src dst
+    if fresh then do
+      mode <- fileMode src
+      setFileMode dst (bitAnd mode 0o777)
+    else
+      Ok ()
 
 {- | Rewrites the file at `path` with the result of `f` applied to its text.
 
@@ -188,9 +206,9 @@ editFile path f = match readFile path
    <message>"` when the host text has no token), and leaves what was already
    copied. Symbolic links are followed, as `walkFiles` does.
 
-   Files and directories take the default mode, not the mode of their
-   source, so an executable bit is lost; read a source's mode with
-   `fileMode`.
+   Each file is a new one, so it gets the permission bits of its source, as
+   `copyFile` does, and an executable file stays executable. A directory takes
+   the default mode, not its source's, and neither owner nor times are kept.
 
    > copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst"
    Err "ENOENT: stdlib/no-such-copytree-doctest-dir: No such file or directory" -}
@@ -1022,8 +1040,8 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "programIn" ((PVar "dir") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "absoluteDir") (EVar "dir"))) (ELam ((PVar "base")) (ELet false (PVar "candidate") (EApp (EApp (EVar "joinPath") (EVar "base")) (EVar "name")) (EIf (EApp (EVar "isProgramFile") (EVar "candidate")) (EApp (EVar "Some") (EVar "candidate")) (EVar "None"))))))
 (DTypeSig false "absoluteDir" (TyFun (TyCon "String") (TyEffect ("Env") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "absoluteDir" ((PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")) (EApp (EVar "Some") (EVar "dir")) (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "here")) () (EApp (EVar "Some") (EIf (EBinOp "||" (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EBinOp "==" (EVar "dir") (ELit (LString ".")))) (EVar "here") (EApp (EApp (EVar "joinPath") (EVar "here")) (EVar "dir"))))))))
-(DTypeSig true "copyFile" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "copyFile" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "copyFileRaw") (EVar "src")) (EVar "dst")))
+(DTypeSig true "copyFile" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileRead" (name "dst")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "copyFile" ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "fresh") (EMatch (EApp (EVar "isSymlink") (EVar "dst")) (arm (PCon "Ok" PWild) () (EVar "False")) (arm (PCon "Err" (PVar "e")) () (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT")))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyFileRaw") (EVar "src")) (EVar "dst"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EIf (EVar "fresh") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fileMode") (EVar "src"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "setFileMode") (EVar "dst")) (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 511)))))) (EApp (EVar "Ok") (ELit LUnit))))))))))
 (DTypeSig true "editFile" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))) (TyEffect ((atom "FileRead" (name "path")) (atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "editFile" ((PVar "path") (PVar "f")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EVar "f") (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath0") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "t")) () (EIf (EBinOp "==" (EVar "t") (EVar "text")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "t")))))))))
 (DTypeSig true "copyTree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
@@ -1180,8 +1198,8 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "programIn" ((PVar "dir") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "absoluteDir") (EVar "dir"))) (ELam ((PVar "base")) (ELet false (PVar "candidate") (EApp (EApp (EVar "joinPath") (EVar "base")) (EVar "name")) (EIf (EApp (EVar "isProgramFile") (EVar "candidate")) (EApp (EVar "Some") (EVar "candidate")) (EVar "None"))))))
 (DTypeSig false "absoluteDir" (TyFun (TyCon "String") (TyEffect ("Env") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "absoluteDir" ((PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")) (EApp (EVar "Some") (EVar "dir")) (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "here")) () (EApp (EVar "Some") (EIf (EBinOp "||" (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EBinOp "==" (EVar "dir") (ELit (LString ".")))) (EVar "here") (EApp (EApp (EVar "joinPath") (EVar "here")) (EVar "dir"))))))))
-(DTypeSig true "copyFile" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "copyFile" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "copyFileRaw") (EVar "src")) (EVar "dst")))
+(DTypeSig true "copyFile" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileRead" (name "dst")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "copyFile" ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "fresh") (EMatch (EApp (EVar "isSymlink") (EVar "dst")) (arm (PCon "Ok" PWild) () (EVar "False")) (arm (PCon "Err" (PVar "e")) () (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT")))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyFileRaw") (EVar "src")) (EVar "dst"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EIf (EVar "fresh") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fileMode") (EVar "src"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "setFileMode") (EVar "dst")) (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 511)))))) (EApp (EVar "Ok") (ELit LUnit))))))))))
 (DTypeSig true "editFile" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))) (TyEffect ((atom "FileRead" (name "path")) (atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "editFile" ((PVar "path") (PVar "f")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EVar "f") (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath0") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "t")) () (EIf (EBinOp "==" (EVar "t") (EVar "text")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "t")))))))))
 (DTypeSig true "copyTree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))

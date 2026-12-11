@@ -38,7 +38,8 @@ data FileStat
 
 What `stat` reports about a path: its size in bytes, whether it is a
 directory, whether it is a regular file, and its modification time in
-seconds since the Unix epoch.
+seconds since the Unix epoch, with the fraction the file system keeps, so
+two writes in the same second can tell apart.
 
 Instances: `Eq`, `Debug`
 
@@ -112,11 +113,18 @@ On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some "/bin/sh"`.
 ### `copyFile`
 
 ```
-copyFile : (src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit
+copyFile : (src : String) -> (dst : String) -> <FileRead src, FileRead dst, FileWrite dst> Result String Unit
 copyFile src dst
 ```
 
 Copies the bytes of `src` to `dst`, replacing any existing `dst`.
+
+A `dst` that did not exist gets the permission bits of `src`, as `cp`
+does, so a script that is executable stays executable. An existing `dst`
+keeps the mode it had, and so does a `dst` whose existence cannot be
+examined. Nothing else is kept: the owner, the group and the times of the
+copy are those of a new file. Because the destination is examined first,
+the effect row names it as read as well as written.
 
 A read failure leaves the destination untouched, even when the paths
 refer to the same file. Native programs, the evaluator, and the VM copy
@@ -164,9 +172,9 @@ copying or creating as `"<TOKEN>: <path>: <message>"` (`"<path>:
 <message>"` when the host text has no token), and leaves what was already
 copied. Symbolic links are followed, as `walkFiles` does.
 
-Files and directories take the default mode, not the mode of their
-source, so an executable bit is lost; read a source's mode with
-`fileMode`.
+Each file is a new one, so it gets the permission bits of its source, as
+`copyFile` does, and an executable file stays executable. A directory takes
+the default mode, not its source's, and neither owner nor times are kept.
 
 ```medaka
 > copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst"

@@ -67,10 +67,10 @@ const vfs = {
     try { fs.fchmodSync(fd, mode); fs.writeFileSync(fd, buf); } finally { fs.closeSync(fd); }
   },
   appendFile: (p, buf) => fs.appendFileSync(p, buf), // creates the file when absent
-  // stat(2) following links; the time is whole seconds, as st_mtime
+  // stat(2) following links; the time is seconds with their fraction, as st_mtim
   stat: (p) => {
     const st = fs.statSync(p);
-    return { size: st.size, isDir: st.isDirectory(), isFile: st.isFile(), mtime: Math.floor(st.mtimeMs / 1000), mode: st.mode & 0o7777 };
+    return { size: st.size, isDir: st.isDirectory(), isFile: st.isFile(), mtime: st.mtimeMs / 1000, mode: st.mode & 0o7777 };
   },
   readdir: (p) => fs.readdirSync(p),
   rename: (a, b) => fs.renameSync(a, b),
@@ -90,6 +90,12 @@ const vfs = {
     }
     return true;
   },
+  // readlink(2): the text the link holds
+  readlink: (p) => fs.readlinkSync(p),
+  // symlink(2): the target is stored as written and never resolved
+  symlink: (target, p) => fs.symlinkSync(target, p),
+  // utimensat(2) following links: access and modification time, in seconds with their fraction
+  utimes: (p, seconds) => fs.utimesSync(p, seconds, seconds),
   // lstat(2): whether the entry itself is a link, a dangling one included
   isSymlink: (p) => fs.lstatSync(p).isSymbolicLink(),
   // chmod(2) on the entry itself, never a link's target

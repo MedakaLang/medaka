@@ -791,6 +791,71 @@ UPPER "String"
 UPPER "String"
 NEWLINE
 EXTERN
+IDENT "readLink"
+COLON
+LPAREN
+IDENT "path"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+LT
+UPPER "FileRead"
+IDENT "path"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "String"
+NEWLINE
+EXTERN
+IDENT "createSymlink"
+COLON
+LPAREN
+IDENT "target"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+INDENT
+LPAREN
+IDENT "path"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+LT
+UPPER "FileWrite"
+IDENT "path"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Unit"
+NEWLINE
+DEDENT
+NEWLINE
+EXTERN
+IDENT "setModifiedTime"
+COLON
+LPAREN
+IDENT "path"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+INDENT
+UPPER "Float"
+ARROW
+LT
+UPPER "FileWrite"
+IDENT "path"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Unit"
+NEWLINE
+DEDENT
+NEWLINE
+EXTERN
 IDENT "args"
 COLON
 UPPER "Unit"

@@ -1,7 +1,8 @@
 -- Tests for `stdlib/fs.mdk` on trees that hold symbolic links.
 --
--- A link is made with `makeSymlink`, which runs `ln`, so this file runs under
--- `medaka test` natively only. The tests that need no link are in
+-- A link is made with `makeSymlink`, which is `createSymlink`, so no process
+-- starts and this file runs on every engine. The tests of the link externs
+-- themselves are in `stdlib/fs_times_test.mdk`; those that need no link are in
 -- `stdlib/fs_test.mdk`.
 
 import fs.{
@@ -14,7 +15,7 @@ import test_process.{makeSymlink, withScratchDir}
 -- `a.txt` and `nested/b.txt`, and links:
 -- `dangling` to nothing, `tofile` to `a.txt`, `loop` to the root itself and
 -- `nested/up` to the root again, as `..`.
-buildLinkTree : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+buildLinkTree : String -> <FileRead, FileWrite> Result String Unit
 buildLinkTree root = do
   () <- mkdirAll (joinPath root "nested")
   () <- writeFile (joinPath root "a.txt") "a"

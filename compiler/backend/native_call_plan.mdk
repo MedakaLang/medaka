@@ -178,6 +178,12 @@ nativeCallSpecs =
       nativeSpec "isSymlink" [PassWord, StringList] ReturnWord,
       nativeSpec "setFileMode" [PassWord, PassWord, StringList] ReturnWord,
       nativeSpec "makeTempDir" [PassWord] ReturnWord,
+      nativeSpec "readLink" [PassWord, StringList] ReturnWord,
+      nativeSpec "createSymlink" [PassWord, PassWord, StringList] ReturnWord,
+      nativeSpec
+        "setModifiedTime"
+        [PassWord, UnboxFloat, StringList]
+        ReturnWord,
       nativeSpec "canonicalizePath" [PassWord, StringList] ReturnWord,
       nativeSpec "fsync" [PassWord, StringList] ReturnWord,
       nativeSpec "hashFile" [PassWord, StringList] ReturnWord,

@@ -4773,6 +4773,65 @@ long long mdk_make_temp_dir(long long prefix) {
   return mdk_ok(made);
 }
 
+/* readLink : String -> Result String String — readlink(2): the text the link
+ * at the path holds, as stored.  The buffer doubles until the target fits, so
+ * a target of any length comes back whole.  The path is judged as an entry. */
+long long mdk_read_link(long long path, long long grant) {
+  MDK_CONFINE(path, grant, 1, 0);
+  const char *p = (const char *)path + 24;
+  size_t cap = 256;
+  for (;;) {
+    char *buf = (char *)malloc(cap);
+    if (!buf) mdk_gc_oom(cap);
+    ssize_t n = readlink(p, buf, cap);
+    if (n < 0) {
+      int failure = errno;
+      free(buf);
+      return mdk_err_errno(failure);
+    }
+    if ((size_t)n < cap) {
+      long long text = mdk_str_lossy(buf, (long long)n);
+      free(buf);
+      return mdk_ok(text);
+    }
+    free(buf);
+    cap *= 2;
+  }
+}
+
+/* createSymlink : String -> String -> Result String Unit — symlink(2): makes
+ * the path a link holding the target text.  The target need not exist and is
+ * never resolved; an existing path is EEXIST.  Only the path is an authority. */
+long long mdk_create_symlink(long long target, long long path, long long grant) {
+  if (mdk_path_has_nul(target)) return mdk_err_errno(EINVAL);
+  MDK_CONFINE(path, grant, 1, 1);
+  const char *t = (const char *)target + 24;
+  const char *p = (const char *)path + 24;
+  if (symlink(t, p) == 0) return mdk_ok(1);  /* Ok () */
+  return mdk_err_errno(errno);
+}
+
+/* setModifiedTime : String -> Float -> Result String Unit — utimensat(2) with
+ * the access and the modification time both set to the instant, seconds since
+ * the epoch with their fraction.  It follows a link, as statFile does.  A time
+ * that is not finite, is negative or does not fit a time_t is EINVAL. */
+long long mdk_set_modified_time(long long path, double seconds, long long grant) {
+  MDK_CONFINE(path, grant, 0, 1);
+  const char *p = (const char *)path + 24;
+  if (!isfinite(seconds) || seconds < 0.0 || seconds >= 9.0e18)
+    return mdk_err_token("EINVAL",
+      mdk_str_cstr("modification time must be a finite, non-negative number of seconds"));
+  double whole = floor(seconds);
+  long nanos = (long)((seconds - whole) * 1e9 + 0.5);
+  if (nanos >= 1000000000L) { whole += 1.0; nanos -= 1000000000L; }
+  struct timespec times[2];
+  times[0].tv_sec = (time_t)whole;
+  times[0].tv_nsec = nanos;
+  times[1] = times[0];
+  if (utimensat(AT_FDCWD, p, times, 0) == 0) return mdk_ok(1);  /* Ok () */
+  return mdk_err_errno(errno);
+}
+
 /* fsync : String -> Result String Unit — open(O_RDONLY)+fsync(2)+close.
  * O_RDONLY opens both a regular file and a directory, since the durability
  * of a rename is a property of the containing directory, not either file. */
@@ -5196,7 +5255,12 @@ long long mdk_stat_file(long long path, long long grant) {
   tup[1] = (((long long)st.st_size) << 1) | 1;   /* tagged Int size */
   tup[2] = S_ISDIR(st.st_mode) ? 3 : 1;          /* Bool isDir */
   tup[3] = S_ISREG(st.st_mode) ? 3 : 1;          /* Bool isFile */
-  tup[4] = mdk_box_float((double)st.st_mtime);   /* Float mtimeSeconds */
+#ifdef __APPLE__
+  struct timespec mtime = st.st_mtimespec;
+#else
+  struct timespec mtime = st.st_mtim;
+#endif
+  tup[4] = mdk_box_float((double)mtime.tv_sec + (double)mtime.tv_nsec / 1e9);   /* Float mtimeSeconds */
   return mdk_ok((long long)tup);
 }
 

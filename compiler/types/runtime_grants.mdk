@@ -35,6 +35,9 @@ runtimePathCount "removeDir" = 1
 runtimePathCount "statFile" = 1
 runtimePathCount "isSymlink" = 1
 runtimePathCount "setFileMode" = 1
+runtimePathCount "readLink" = 1
+runtimePathCount "createSymlink" = 1
+runtimePathCount "setModifiedTime" = 1
 runtimePathCount _ = 0
 
 export

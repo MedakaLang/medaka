@@ -1,0 +1,41 @@
+-- createSymlink, readLink and setModifiedTime on every engine.  A time is never printed: the
+-- fixture prints the difference of two times it set, which is the same wherever it runs.  A
+-- failure prints its errno token only, as the engines' error texts differ.
+import fs.{errCode, removeTree}
+
+token : Result String a -> String
+token (Ok _) = "Ok"
+token (Err e) = errCode e
+
+main = match makeTempDir "medaka-engine-"
+  Err e => println "makeTempDir: \{errCode e}"
+  Ok dir =>
+    let file = "\{dir}/f.txt"
+    let link = "\{dir}/l"
+    let other = "\{dir}/g.txt"
+    let dangling = "\{dir}/d"
+    let absent = "\{dir}/absent"
+    println "seed: \{writeFile file "x"}"
+    println "link: \{createSymlink "f.txt" link}"
+    println "read: \{readLink link}"
+    println "is link: \{isSymlink link}"
+    println "again: \{token (createSymlink "f.txt" link)}"
+    println "dangling: \{createSymlink "nowhere" dangling}"
+    println "read dangling: \{readLink dangling}"
+    println "read file: \{token (readLink file)}"
+    println "read missing: \{token (readLink absent)}"
+    println "set: \{setModifiedTime file 1700000000.25}"
+    println "set through link: \{setModifiedTime link 1700000100.75}"
+    println "seed 2: \{writeFile other "y"}"
+    println "set 2: \{setModifiedTime other 1700000101.25}"
+    match (statFile file, statFile other)
+      (Ok (_, _, _, a), Ok (_, _, _, b)) =>
+        println "difference: \{floatToFixed 3 (b - a)}"
+        println "newer: \{b > a}"
+      _ => println "stat failed"
+    println "negative: \{token (setModifiedTime file (-1.0))}"
+    println "not a number: \{token (setModifiedTime file (0.0 / 0.0))}"
+    println "infinite: \{token (setModifiedTime file (1.0 / 0.0))}"
+    println "missing: \{token (setModifiedTime absent 1.0)}"
+    println "remove: \{removeTree dir}"
+    println "gone: \{pathEntryExists dir}"

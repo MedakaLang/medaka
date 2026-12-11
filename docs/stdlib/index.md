@@ -511,7 +511,7 @@ Filesystem helpers built on the host file primitives.
 - [`isFile`](fs.md#isfile): `(path : String) -> <FileRead path> Result String Bool`
 - [`fileSize`](fs.md#filesize): `(path : String) -> <FileRead path> Result String Int`
 - [`findProgram`](fs.md#findprogram): `String -> <Env, FileRead> Option String`
-- [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit`
+- [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileRead dst, FileWrite dst> Result String Unit`
 - [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result String Unit`
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`
 - [`errCode`](fs.md#errcode): `String -> String`
@@ -1195,6 +1195,9 @@ The host primitives.
 - [`isSymlink`](runtime.md#issymlink): `(path : String) -> <FileRead path> Result String Bool`
 - [`setFileMode`](runtime.md#setfilemode): `(path : String) -> Int -> <FileWrite path> Result String Unit`
 - [`makeTempDir`](runtime.md#maketempdir): `(prefix : String) -> <FileWrite> Result String String`
+- [`readLink`](runtime.md#readlink): `(path : String) -> <FileRead path> Result String String`
+- [`createSymlink`](runtime.md#createsymlink): `(target : String) -> (path : String) -> <FileWrite path> Result String Unit`
+- [`setModifiedTime`](runtime.md#setmodifiedtime): `(path : String) -> Float -> <FileWrite path> Result String Unit`
 - [`args`](runtime.md#args): `Unit -> List String`
 - [`getEnv`](runtime.md#getenv): `(name : String) -> <Env name> Option String`
 - [`executablePath`](runtime.md#executablepath): `Unit -> <Env> String`
@@ -1565,7 +1568,7 @@ Assertions for a test that runs a program.
 - [`buildWithGc`](test_process.md#buildwithgc): `Int -> String -> List String -> <Exec> Result String (Int, String, String)`
 - [`scratchDir`](test_process.md#scratchdir): `Unit -> <FileWrite> Result String String`
 - [`withScratchDir`](test_process.md#withscratchdir): `(String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation`
-- [`makeSymlink`](test_process.md#makesymlink): `String -> String -> <Exec> Result String Unit`
+- [`makeSymlink`](test_process.md#makesymlink): `String -> String -> <FileWrite> Result String Unit`
 - [`expectSpawnOk`](test_process.md#expectspawnok): `(cmd : String) -> List String -> <Exec cmd> Expectation`
 - [`expectSpawnFails`](test_process.md#expectspawnfails): `(cmd : String) -> List String -> String -> <Exec cmd> Expectation`
 - [`expectSpawnFailsAll`](test_process.md#expectspawnfailsall): `(cmd : String) -> List String -> List String -> <Exec cmd> Expectation`

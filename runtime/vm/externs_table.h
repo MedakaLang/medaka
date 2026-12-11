@@ -420,6 +420,16 @@ static int call_createPrivateEntryRaw(const mdk_vm_word *args, mdk_vm_word *resu
   return 1;
 }
 
+extern long long mdk_create_symlink(long long, long long, long long);
+static int call_createSymlink(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  if (!mdk_vm_native_list(args[2], 1)) return 0;
+  *result = mdk_create_symlink(args[0], args[1], args[2]);
+  return 1;
+}
+
 extern long long mdk_current_dir(long long);
 static int call_currentDir(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1190,6 +1200,15 @@ static int call_readLineOpt(const mdk_vm_word *args, mdk_vm_word *result, const 
   return 1;
 }
 
+extern long long mdk_read_link(long long, long long);
+static int call_readLink(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_read_link(args[0], args[1]);
+  return 1;
+}
+
 extern long long mdk_remove_dir(long long, long long);
 static int call_removeDir(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1271,6 +1290,17 @@ static int call_setFileMode(const mdk_vm_word *args, mdk_vm_word *result, const 
   if (!mdk_vm_native_word(args[1], "Int")) return 0;
   if (!mdk_vm_native_list(args[2], 1)) return 0;
   *result = mdk_set_file_mode(args[0], args[1], args[2]);
+  return 1;
+}
+
+extern long long mdk_set_modified_time(long long, double, long long);
+static int call_setModifiedTime(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  double arg_1;
+  if (!mdk_vm_native_float(args[1], &arg_1)) return 0;
+  if (!mdk_vm_native_list(args[2], 1)) return 0;
+  *result = mdk_set_modified_time(args[0], arg_1, args[2]);
   return 1;
 }
 
@@ -1661,6 +1691,7 @@ static const mdk_vm_extern externs[] = {
   {"cos", 1, call_cos, 0},
   {"cosh", 1, call_cosh, 0},
   {"createPrivateEntryRaw", 3, call_createPrivateEntryRaw, 0},
+  {"createSymlink", 3, call_createSymlink, 0},
   {"currentDir", 1, call_currentDir, 0},
   {"debugCharLit", 1, call_debugCharLit, 0},
   {"debugStringLit", 1, call_debugStringLit, 0},
@@ -1749,6 +1780,7 @@ static const mdk_vm_extern externs[] = {
   {"readFileBytes", 2, call_readFileBytes, 0},
   {"readLine", 1, call_readLine, 0},
   {"readLineOpt", 1, call_readLineOpt, 0},
+  {"readLink", 2, call_readLink, 0},
   {"removeDir", 2, call_removeDir, 0},
   {"removeFile", 2, call_removeFile, 0},
   {"rename", 4, call_rename, 0},
@@ -1758,6 +1790,7 @@ static const mdk_vm_extern externs[] = {
   {"runCommandBatch", 3, call_runCommandBatch, 0},
   {"setAbortReport", 2, call_setAbortReport, 0},
   {"setFileMode", 3, call_setFileMode, 0},
+  {"setModifiedTime", 3, call_setModifiedTime, 0},
   {"setSeed", 1, call_setSeed, 0},
   {"sha256Native", 1, call_sha256Native, 0},
   {"shiftLeft", 2, call_shiftLeft, 0},

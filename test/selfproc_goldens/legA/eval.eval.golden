@@ -171,6 +171,7 @@ granted2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted3 : (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedCopy : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedEntry2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedLink : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedPair : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedStream1 : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedStream3 : Bool -> (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
@@ -355,6 +356,7 @@ pCopyFile : Value a -> Value a -> <FileRead, FileWrite | a> Value a
 pCos : Value a -> <a> Value a
 pCosh : Value a -> <a> Value a
 pCreatePrivateEntry : Value a -> Value a -> <FileWrite | a> Value a
+pCreateSymlink : Value a -> Value a -> <FileWrite | a> Value a
 pCurrentDir : Value a -> <Env | a> Value a
 pDebugCharLit : Value a -> <a> Value a
 pDebugStringLit : Value a -> <a> Value a
@@ -429,6 +431,7 @@ pReadFile : Value a -> <FileRead | a> Value a
 pReadFileBytes : Value a -> <FileRead | a> Value a
 pReadLine : Value a -> <Stdin | a> Value a
 pReadLineOpt : Value a -> <Stdin | a> Value a
+pReadLink : Value a -> <FileRead | a> Value a
 pRef : Value a -> <a> Value a
 pRemoveDir : Value a -> <FileWrite | a> Value a
 pRemoveFile : Value a -> <FileWrite | a> Value a
@@ -437,6 +440,7 @@ pRestoreRandomState : Ref U64 -> Value a -> <a> Value a
 pRound : Value a -> <a> Value a
 pSetAbortReport : Value a -> Value a -> <a> Value a
 pSetFileMode : Value a -> Value a -> <FileWrite | a> Value a
+pSetModifiedTime : Value a -> Value a -> <FileWrite | a> Value a
 pSetRef : Value a -> Value a -> <a> Value a
 pSetSeed : Ref U64 -> Value a -> <a> Value a
 pSha256Native : Value a -> <a> Value a

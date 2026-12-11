@@ -346,6 +346,9 @@ wasmHelperKeyRows = [
   ("fileMode", fileOpKeys "mdk_file_mode" ++ ["mdk_stat_field"]),
   ("isSymlink", fileOpKeys "mdk_is_symlink"),
   ("setFileMode", fileOpKeys "mdk_set_file_mode"),
+  ("readLink", fileOpKeys "mdk_read_link"),
+  ("createSymlink", fileOpKeys "mdk_create_symlink"),
+  ("setModifiedTime", fileOpKeys "mdk_set_modified_time"),
   (
     "makeTempDir",
     [
@@ -473,6 +476,9 @@ wasmUseRows = [
   ("fileMode", [UseStr, UseList]),
   ("isSymlink", [UseStr, UseList]),
   ("setFileMode", [UseStr, UseList]),
+  ("readLink", [UseStr, UseList]),
+  ("createSymlink", [UseStr, UseList]),
+  ("setModifiedTime", [UseStr, UseList, UseFloat]),
   ("makeTempDir", [UseStr]),
   ("listDir", [UseStr, UseList]),
   ("statFile", [UseStr, UseList, UseFloat]),
@@ -829,6 +835,21 @@ catalogRows = [
   ExternRow
     "makeTempDir"
     (CSymbol LlvmFile "mdk_make_temp_dir")
+    (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
+    "readLink"
+    (CSymbol LlvmFile "mdk_read_link")
+    (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
+    "createSymlink"
+    (CSymbol LlvmFile "mdk_create_symlink")
+    (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
+    "setModifiedTime"
+    (CSymbol LlvmFile "mdk_set_modified_time")
     (Inline WasmLeaf)
     Interpreted,
   ExternRow
