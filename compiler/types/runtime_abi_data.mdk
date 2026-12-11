@@ -420,6 +420,39 @@ runtimeAbiRows = [
     },
   ),
   (
+    "isSymlink",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileRead path> Result String Bool",
+    },
+  ),
+  (
+    "setFileMode",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> <FileWrite path> Result String Unit",
+    },
+  ),
+  (
+    "makeTempDir",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(prefix : String) -> <FileWrite> Result String String",
+    },
+  ),
+  (
     "args",
     CallableShape {
       writtenValueArity = 1,

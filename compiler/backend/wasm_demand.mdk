@@ -1287,6 +1287,9 @@ hostHelperRoots = [
   ("mdk_fsync", "ioFsyncLines"),
   ("mdk_file_mode", "ioFileModeLines"),
   ("mdk_write_file_mode", "ioWriteFileModeLines"),
+  ("mdk_is_symlink", "ioIsSymlinkLines"),
+  ("mdk_set_file_mode", "ioSetFileModeLines"),
+  ("mdk_make_temp_dir", "ioMakeTempDirLines"),
   ("mdk_get_env", "ioGetEnvLines"),
   ("mdk_read_line", "ioReadLineLines"),
   ("mdk_read_all", "ioReadAllLines"),
@@ -1895,6 +1898,9 @@ helperOrder = [
   "ioFsyncLines",
   "ioFileModeLines",
   "ioWriteFileModeLines",
+  "ioIsSymlinkLines",
+  "ioSetFileModeLines",
+  "ioMakeTempDirLines",
   "ioGetEnvLines",
   "ioReadLineLines",
   "ioReadAllLines",
@@ -2209,6 +2215,18 @@ helperManifestWith _ _ _ "ioWriteFileModeLines" =
   helperFunctions
     [("mdk_write_file_mode_io", 4)]
     ("mdk_unbox_int" :: writtenPathCalls "mdk_write_file_mode")
+helperManifestWith _ _ _ "ioIsSymlinkLines" =
+  helperFunctions
+    [("mdk_is_symlink_io", 2)]
+    (grantedPathCalls ["mdk_is_symlink"])
+helperManifestWith _ _ _ "ioSetFileModeLines" =
+  helperFunctions
+    [("mdk_set_file_mode_io", 3)]
+    ("mdk_unbox_int" :: grantedPathCalls ["mdk_set_file_mode"])
+helperManifestWith _ _ _ "ioMakeTempDirLines" =
+  helperFunctions
+    [("mdk_make_temp_dir_io", 1)]
+    ["mdk_push_path", "mdk_make_temp_dir", "mdk_io_result_to_str"]
 helperManifestWith _ _ _ "ioGetEnvLines" =
   helperFunctions
     [("mdk_get_env_io", 1)]
@@ -2452,6 +2470,9 @@ helperNamedUses _ "ioWriteFileModeLines" = [
   (WasmType "str", 3),
   (WasmType "u8arr", 2),
 ]
+helperNamedUses _ "ioIsSymlinkLines" = resultStrUses
+helperNamedUses _ "ioSetFileModeLines" = resultStrUses
+helperNamedUses _ "ioMakeTempDirLines" = resultStrUses
 helperNamedUses _ "ioGetEnvLines" =
   [(WasmType "C_Some", 1), (WasmType "str", 1)]
 helperNamedUses _ "ioReadLineLines" = [(WasmType "C_Some", 1)]
@@ -2576,6 +2597,11 @@ helperDependencies _ "ioFileModeLines" =
 helperDependencies _ "ioFsyncLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioGetEnvLines" = ["ioPushPathLines", "ioResultLines"]
+helperDependencies _ "ioMakeTempDirLines" = ["ioPushPathLines", "ioResultLines"]
+helperDependencies _ "ioIsSymlinkLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
+helperDependencies _ "ioSetFileModeLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines", "ioRuntimeLines"]
 helperDependencies _ "ioListDirLines" = [
   "ioPushGrantLines", "ioPushPathLines", "ioResultLines",
   "utf8LossyRuntimeLines"
@@ -2660,6 +2686,9 @@ helperHostKeys "ioPathEntryExistsLines" = ["mdk_path_entry_exists"]
 helperHostKeys "ioFileModeLines" = ["mdk_file_mode", "mdk_stat_field"]
 helperHostKeys "ioFsyncLines" = ["mdk_fsync"]
 helperHostKeys "ioGetEnvLines" = ["mdk_get_env"]
+helperHostKeys "ioIsSymlinkLines" = ["mdk_is_symlink"]
+helperHostKeys "ioSetFileModeLines" = ["mdk_set_file_mode"]
+helperHostKeys "ioMakeTempDirLines" = ["mdk_make_temp_dir"]
 helperHostKeys "ioListDirLines" = ["mdk_list_dir"]
 helperHostKeys "ioCreatePrivateEntryLines" = ["mdk_create_private_entry"]
 helperHostKeys "ioMakeDirLines" = ["mdk_make_dir"]
@@ -2711,6 +2740,9 @@ helperTypes "ioPathEntryExistsLines" = ["str"]
 helperTypes "ioFileModeLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioFsyncLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioGetEnvLines" = ["C_Some", "str"]
+helperTypes "ioIsSymlinkLines" = ["C_Err", "C_Ok", "str"]
+helperTypes "ioSetFileModeLines" = ["C_Err", "C_Ok", "str"]
+helperTypes "ioMakeTempDirLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioListDirLines" = ["C_Cons", "C_Err", "C_Ok", "str", "u8arr"]
 helperTypes "ioCreatePrivateEntryLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioMakeDirLines" = ["C_Err", "C_Ok", "str"]
@@ -2898,6 +2930,9 @@ hostImportAbiOf "mdk_remove_dir" = Some ([], Some "i32")
 hostImportAbiOf "mdk_fsync" = Some ([], Some "i32")
 hostImportAbiOf "mdk_file_mode" = Some ([], Some "i32")
 hostImportAbiOf "mdk_write_file_mode" = Some (["i32"], Some "i32")
+hostImportAbiOf "mdk_is_symlink" = Some ([], Some "i32")
+hostImportAbiOf "mdk_set_file_mode" = Some (["i32"], Some "i32")
+hostImportAbiOf "mdk_make_temp_dir" = Some ([], Some "i32")
 hostImportAbiOf "mdk_rename" = Some (["i32"], Some "i32")
 hostImportAbiOf "mdk_list_dir" = Some ([], Some "i32")
 hostImportAbiOf "mdk_stat_file" = Some ([], Some "i32")

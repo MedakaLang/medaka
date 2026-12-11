@@ -402,11 +402,13 @@ pIndexErrorAtSite : Value a -> Value a -> <a> Value a
 pIntBitsToFloat : Value a -> <a> Value a
 pIntToFloat : Value a -> <a> Value a
 pIntToString : Value a -> <a> Value a
+pIsSymlink : Value a -> <FileRead | a> Value a
 pListDir : Value a -> <FileRead | a> Value a
 pLog : Value a -> <a> Value a
 pLog10 : Value a -> <a> Value a
 pLog2 : Value a -> <a> Value a
 pMakeDir : Value a -> <FileWrite | a> Value a
+pMakeTempDir : Value a -> <FileWrite | a> Value a
 pMonotonicSec : Value a -> <a> Value a
 pMonotonicSecIO : Value a -> <Clock | a> Value a
 pOsEntropyBytes : Value a -> <Rand | a> Value a
@@ -434,6 +436,7 @@ pRename : Value a -> Value a -> <FileWrite | a> Value a
 pRestoreRandomState : Ref U64 -> Value a -> <a> Value a
 pRound : Value a -> <a> Value a
 pSetAbortReport : Value a -> Value a -> <a> Value a
+pSetFileMode : Value a -> Value a -> <FileWrite | a> Value a
 pSetRef : Value a -> Value a -> <a> Value a
 pSetSeed : Ref U64 -> Value a -> <a> Value a
 pSha256Native : Value a -> <a> Value a

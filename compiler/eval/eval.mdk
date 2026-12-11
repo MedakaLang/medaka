@@ -5398,6 +5398,20 @@ pFileMode : Value e -> <FileRead | e> Value e
 pFileMode (VString path) = resultToValue (mapResultOk VInt (fileMode path))
 pFileMode _ = panic "fileMode: not a String"
 
+pIsSymlink : Value e -> <FileRead | e> Value e
+pIsSymlink (VString path) = resultToValue (mapResultOk VBool (isSymlink path))
+pIsSymlink _ = panic "isSymlink: not a String"
+
+pSetFileMode : Value e -> Value e -> <FileWrite | e> Value e
+pSetFileMode (VString path) (VInt mode) =
+  unitResultToValue (setFileMode path mode)
+pSetFileMode _ _ = panic "setFileMode: expected String Int"
+
+pMakeTempDir : Value e -> <FileWrite | e> Value e
+pMakeTempDir (VString prefix) =
+  resultToValue (mapResultOk VString (makeTempDir prefix))
+pMakeTempDir _ = panic "makeTempDir: not a String"
+
 pCanonicalizePath : Value e -> <FileRead | e> Value e
 pCanonicalizePath (VString path) =
   resultToValue (mapResultOk VString (canonicalizePath path))
@@ -5653,6 +5667,9 @@ ioHostExterns _ = [
   ("fileExists", granted1 False (Presence False) pFileExists),
   ("pathEntryExists", granted1 False (Presence True) pPathEntryExists),
   ("fileMode", granted1 False Follow pFileMode),
+  ("isSymlink", granted1 False Entry pIsSymlink),
+  ("setFileMode", grantedEntry2 pSetFileMode),
+  ("makeTempDir", prim1 pMakeTempDir),
   ("canonicalizePath", granted1 False Follow pCanonicalizePath),
   ("listDir", granted1 False Follow pListDir),
   ("statFile", granted1 False Follow pStatFile),

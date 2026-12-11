@@ -344,6 +344,18 @@ wasmHelperKeyRows = [
   ("removeDir", fileOpKeys "mdk_remove_dir"),
   ("fsync", fileOpKeys "mdk_fsync"),
   ("fileMode", fileOpKeys "mdk_file_mode" ++ ["mdk_stat_field"]),
+  ("isSymlink", fileOpKeys "mdk_is_symlink"),
+  ("setFileMode", fileOpKeys "mdk_set_file_mode"),
+  (
+    "makeTempDir",
+    [
+      "mdk_path_reset",
+      "mdk_path_push",
+      "mdk_make_temp_dir",
+      "mdk_result_len",
+      "mdk_result_byte",
+    ],
+  ),
   ("listDir", fileOpKeys "mdk_list_dir"),
   ("statFile", fileOpKeys "mdk_stat_file" ++ ["mdk_stat_field"]),
   (
@@ -459,6 +471,9 @@ wasmUseRows = [
   ("removeDir", [UseStr, UseList]),
   ("fsync", [UseStr, UseList]),
   ("fileMode", [UseStr, UseList]),
+  ("isSymlink", [UseStr, UseList]),
+  ("setFileMode", [UseStr, UseList]),
+  ("makeTempDir", [UseStr]),
   ("listDir", [UseStr, UseList]),
   ("statFile", [UseStr, UseList, UseFloat]),
   ("fileExists", [UseStr, UseList]),
@@ -799,6 +814,21 @@ catalogRows = [
   ExternRow
     "fileMode"
     (CSymbol LlvmFile "mdk_file_mode")
+    (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
+    "isSymlink"
+    (CSymbol LlvmFile "mdk_is_symlink")
+    (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
+    "setFileMode"
+    (CSymbol LlvmFile "mdk_set_file_mode")
+    (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
+    "makeTempDir"
+    (CSymbol LlvmFile "mdk_make_temp_dir")
     (Inline WasmLeaf)
     Interpreted,
   ExternRow

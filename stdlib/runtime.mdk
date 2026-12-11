@@ -221,6 +221,26 @@ extern removeDir : (path : String) -> <FileWrite path> Result String Unit
 extern statFile : (path : String) ->
   <FileRead path> Result String (Int, Bool, Bool, Float)
 
+-- | Whether the entry at a path is itself a symbolic link, judged without
+-- following it: `Ok True` for a link, a dangling one included, `Ok False` for
+-- a file, a directory or anything else, and `Err` with the host's message
+-- when the entry cannot be examined (a missing path is `ENOENT`).
+extern isSymlink : (path : String) -> <FileRead path> Result String Bool
+
+-- | Sets a path's permission bits to the integer, which names them
+-- (`0o755` is `rwxr-xr-x`) and must lie in `0` to `4095`, else it is an `Err`.
+-- It acts on the entry itself and never follows a symbolic link: a path
+-- that is a link is an `Err` on Linux and has its own mode changed on macOS.
+extern setFileMode : (path : String) ->
+  Int ->
+  <FileWrite path> Result String Unit
+
+-- | Makes a new, empty directory that only its owner can use, and returns
+-- its absolute path. The directory is made under the one the `TMPDIR`
+-- variable names (`/tmp` when it is unset or empty) and its name starts with
+-- `prefix`, which must not contain `/`. The caller removes it.
+extern makeTempDir : (prefix : String) -> <FileWrite> Result String String
+
 -- # Processes and environment
 
 -- | The command-line arguments after the program name. Bytes that are not

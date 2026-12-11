@@ -90,6 +90,19 @@ const vfs = {
     }
     return true;
   },
+  // lstat(2): whether the entry itself is a link, a dangling one included
+  isSymlink: (p) => fs.lstatSync(p).isSymbolicLink(),
+  // chmod(2) on the entry itself, never a link's target
+  chmod: (p, mode) => {
+    if (fs.lstatSync(p).isSymbolicLink()) {
+      const e = new Error(`EOPNOTSUPP: operation not supported on socket, chmod '${p}'`);
+      e.code = 'EOPNOTSUPP';
+      throw e;
+    }
+    fs.chmodSync(p, mode);
+  },
+  // mkdtemp(3) under `base`; the path is made absolute
+  mkdtemp: (base, prefix) => nodePath.resolve(fs.mkdtempSync(nodePath.join(base, prefix))),
   mkdir: (p) => fs.mkdirSync(p, 0o755),
   unlink: (p) => fs.unlinkSync(p),   // a link is removed itself, not its target
   rmdir: (p) => fs.rmdirSync(p),

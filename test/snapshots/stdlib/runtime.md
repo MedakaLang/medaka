@@ -1,5 +1,5 @@
 # META
-source_lines=1337
+source_lines=1357
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -224,6 +224,26 @@ extern removeDir : (path : String) -> <FileWrite path> Result String Unit
 -- same as a record.
 extern statFile : (path : String) ->
   <FileRead path> Result String (Int, Bool, Bool, Float)
+
+-- | Whether the entry at a path is itself a symbolic link, judged without
+-- following it: `Ok True` for a link, a dangling one included, `Ok False` for
+-- a file, a directory or anything else, and `Err` with the host's message
+-- when the entry cannot be examined (a missing path is `ENOENT`).
+extern isSymlink : (path : String) -> <FileRead path> Result String Bool
+
+-- | Sets a path's permission bits to the integer, which names them
+-- (`0o755` is `rwxr-xr-x`) and must lie in `0` to `4095`, else it is an `Err`.
+-- It acts on the entry itself and never follows a symbolic link: a path
+-- that is a link is an `Err` on Linux and has its own mode changed on macOS.
+extern setFileMode : (path : String) ->
+  Int ->
+  <FileWrite path> Result String Unit
+
+-- | Makes a new, empty directory that only its owner can use, and returns
+-- its absolute path. The directory is made under the one the `TMPDIR`
+-- variable names (`/tmp` when it is unset or empty) and its name starts with
+-- `prefix`, which must not contain `/`. The caller removes it.
+extern makeTempDir : (prefix : String) -> <FileWrite> Result String String
 
 -- # Processes and environment
 
@@ -1379,6 +1399,9 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "fsync" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DExtern false "removeDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DExtern false "statFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "Bool") (TyCon "Bool") (TyCon "Float"))))))
+(DExtern false "isSymlink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))
+(DExtern false "setFileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DExtern false "makeTempDir" (TyFun (TyNamed "prefix" (TyCon "String")) (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DExtern false "getEnv" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
@@ -1640,6 +1663,9 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "fsync" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DExtern false "removeDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DExtern false "statFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "Bool") (TyCon "Bool") (TyCon "Float"))))))
+(DExtern false "isSymlink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))
+(DExtern false "setFileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DExtern false "makeTempDir" (TyFun (TyNamed "prefix" (TyCon "String")) (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DExtern false "getEnv" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))

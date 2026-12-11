@@ -1,0 +1,154 @@
+# META
+source_lines=120
+stages=DESUGAR,MARK
+# SOURCE
+-- Tests for `stdlib/fs.mdk` on trees that hold symbolic links.
+--
+-- A link is made with `makeSymlink`, which runs `ln`, so this file runs under
+-- `medaka test` natively only. The tests that need no link are in
+-- `stdlib/fs_test.mdk`.
+
+import fs.{
+  isDir, mkdirAll, removeTree, walkFiles, walkFilesLenient, withTempDir
+}
+import path.{joinPath}
+import test.{expectAll, expectEqual, expectFalse, fail, pass}
+import test_process.{makeSymlink, withScratchDir}
+
+-- `a.txt` and `nested/b.txt`, and links:
+-- `dangling` to nothing, `tofile` to `a.txt`, `loop` to the root itself and
+-- `nested/up` to the root again, as `..`.
+buildLinkTree : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+buildLinkTree root = do
+  () <- mkdirAll (joinPath root "nested")
+  () <- writeFile (joinPath root "a.txt") "a"
+  () <- writeFile (joinPath root "nested/b.txt") "b"
+  () <- makeSymlink "nowhere" (joinPath root "dangling")
+  () <- makeSymlink "a.txt" (joinPath root "tofile")
+  () <- makeSymlink root (joinPath root "loop")
+  makeSymlink ".." (joinPath root "nested/up")
+
+test "walkFilesLenient lists a link to a file, reports a dangling link and does not enter a link to a directory" = withScratchDir
+  (dir => match buildLinkTree dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ =>
+      expectEqual
+        (
+          [
+            joinPath dir "a.txt",
+            joinPath dir "nested/b.txt",
+            joinPath dir "tofile",
+          ],
+          ["ENOENT: \{joinPath dir "dangling"}: No such file or directory"],
+        )
+        (walkFilesLenient dir))
+
+test "walkFiles gives up on the tree that walkFilesLenient walks" = withScratchDir
+  (dir => match buildLinkTree dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ => match walkFiles dir
+      Ok _ => fail "walkFiles walked a tree with a dangling link"
+      Err _ => pass)
+
+test "isSymlink is True for a link, a dangling link and a link to a directory, and False for what they point at" = withScratchDir
+  (dir => match buildLinkTree dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectAll [
+      expectEqual (Ok True) (isSymlink (joinPath dir "tofile")),
+      expectEqual (Ok True) (isSymlink (joinPath dir "dangling")),
+      expectEqual (Ok True) (isSymlink (joinPath dir "loop")),
+      expectEqual (Ok True) (isSymlink (joinPath dir "nested/up")),
+      expectEqual (Ok False) (isSymlink (joinPath dir "a.txt")),
+      expectEqual (Ok False) (isSymlink (joinPath dir "nested")),
+      expectEqual (Ok False) (isSymlink dir),
+    ])
+
+test "removeTree removes the tree and leaves what its links point at" = withScratchDir
+  (outside => withScratchDir (dir =>
+    let tree = joinPath dir "tree"
+    let keep = joinPath outside "keep.txt"
+    match mkdirAll tree
+      Err e => fail "setup failed: \{e}"
+      Ok _ => match buildLinkTree tree
+        Err e => fail "setup failed: \{e}"
+        Ok _ => match writeFile keep "kept"
+          Err e => fail "setup failed: \{e}"
+          Ok _ => match makeSymlink outside (joinPath tree "to-outside")
+            Err e => fail "setup failed: \{e}"
+            Ok _ => match makeSymlink keep (joinPath tree "nested/to-keep")
+              Err e => fail "setup failed: \{e}"
+              Ok _ => expectAll [
+                expectEqual (Ok ()) (removeTree tree),
+                expectFalse (pathEntryExists tree),
+                expectEqual (Ok "kept") (readFile keep),
+                expectEqual (Ok True) (isDir outside),
+                expectEqual (Ok ()) (removeTree tree),
+              ]))
+
+test "removeTree of a link removes the link and not its target" = withScratchDir
+  (dir =>
+    let target = joinPath dir "target"
+    let link = joinPath dir "link"
+    match mkdirAll target
+      Err e => fail "setup failed: \{e}"
+      Ok _ => match writeFile (joinPath target "f.txt") "x"
+        Err e => fail "setup failed: \{e}"
+        Ok _ => match makeSymlink target link
+          Err e => fail "setup failed: \{e}"
+          Ok _ => expectAll [
+            expectEqual (Ok ()) (removeTree link),
+            expectFalse (pathEntryExists link),
+            expectEqual (Ok "x") (readFile (joinPath target "f.txt")),
+          ])
+
+test "removeTree of a dangling link removes it" = withScratchDir (dir =>
+  let link = joinPath dir "dangling"
+  match makeSymlink "nowhere" link
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectAll [
+      expectEqual (Ok ()) (removeTree link),
+      expectFalse (pathEntryExists link),
+    ])
+
+test "withTempDir removes a link made inside it and not what it points at" = withScratchDir
+  (outside =>
+    let keep = joinPath outside "keep.txt"
+    match writeFile keep "kept"
+      Err e => fail "setup failed: \{e}"
+      Ok _ =>
+        let outcome = withTempDir "medaka-fs-test-" (dir =>
+          makeSymlink outside (joinPath dir "to-outside"))
+        expectAll [
+          expectEqual (Ok (Ok ())) outcome,
+          expectEqual (Ok "kept") (readFile keep),
+        ])
+# DESUGAR
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("fs") ((mem "isDir" false) (mem "mkdirAll" false) (mem "removeTree" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "withTempDir" false))))
+(DUse false (UseGroup ("path") ((mem "joinPath" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "fail" false) (mem "pass" false))))
+(DUse false (UseGroup ("test_process") ((mem "makeSymlink" false) (mem "withScratchDir" false))))
+(DTypeSig false "buildLinkTree" (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "buildLinkTree" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "nested"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "a.txt")))) (ELit (LString "a")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "nested/b.txt")))) (ELit (LString "b")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "makeSymlink") (ELit (LString "nowhere"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dangling"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "makeSymlink") (ELit (LString "a.txt"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tofile"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "makeSymlink") (EVar "root")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "loop"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "makeSymlink") (ELit (LString ".."))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "nested/up")))))))))))))))))))))))))))))
+(DTest false "walkFilesLenient lists a link to a file, reports a dangling link and does not enter a link to a directory" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildLinkTree") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.txt"))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "nested/b.txt"))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ENOENT: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling"))))) (ELit (LString ": No such file or directory")))))) (EApp (EVar "walkFilesLenient") (EVar "dir"))))))))
+(DTest false "walkFiles gives up on the tree that walkFilesLenient walks" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildLinkTree") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "walkFiles") (EVar "dir")) (arm (PCon "Ok" PWild) () (EApp (EVar "fail") (ELit (LString "walkFiles walked a tree with a dangling link")))) (arm (PCon "Err" PWild) () (EVar "pass"))))))))
+(DTest false "isSymlink is True for a link, a dangling link and a link to a directory, and False for what they point at" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildLinkTree") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isSymlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isSymlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isSymlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "loop"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isSymlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "nested/up"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EVar "isSymlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.txt"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EVar "isSymlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "nested"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EVar "isSymlink") (EVar "dir"))))))))))
+(DTest false "removeTree removes the tree and leaves what its links point at" (EApp (EVar "withScratchDir") (ELam ((PVar "outside")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "tree") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tree")))) (DoLet false false (PVar "keep") (EApp (EApp (EVar "joinPath") (EVar "outside")) (ELit (LString "keep.txt")))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "tree")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "buildLinkTree") (EVar "tree")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "keep")) (ELit (LString "kept"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "makeSymlink") (EVar "outside")) (EApp (EApp (EVar "joinPath") (EVar "tree")) (ELit (LString "to-outside")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "makeSymlink") (EVar "keep")) (EApp (EApp (EVar "joinPath") (EVar "tree")) (ELit (LString "nested/to-keep")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "removeTree") (EVar "tree"))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EVar "tree"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "kept")))) (EApp (EVar "readFile") (EVar "keep"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isDir") (EVar "outside"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "removeTree") (EVar "tree"))))))))))))))))))))))
+(DTest false "removeTree of a link removes the link and not its target" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "target")))) (DoLet false false (PVar "link") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "link")))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "target")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "target")) (ELit (LString "f.txt")))) (ELit (LString "x"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "makeSymlink") (EVar "target")) (EVar "link")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "removeTree") (EVar "link"))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EVar "link"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "x")))) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "target")) (ELit (LString "f.txt"))))))))))))))))))
+(DTest false "removeTree of a dangling link removes it" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling")))) (DoExpr (EMatch (EApp (EApp (EVar "makeSymlink") (ELit (LString "nowhere"))) (EVar "link")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "removeTree") (EVar "link"))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EVar "link"))))))))))))
+(DTest false "withTempDir removes a link made inside it and not what it points at" (EApp (EVar "withScratchDir") (ELam ((PVar "outside")) (EBlock (DoLet false false (PVar "keep") (EApp (EApp (EVar "joinPath") (EVar "outside")) (ELit (LString "keep.txt")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "keep")) (ELit (LString "kept"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "outcome") (EApp (EApp (EVar "withTempDir") (ELit (LString "medaka-fs-test-"))) (ELam ((PVar "dir")) (EApp (EApp (EVar "makeSymlink") (EVar "outside")) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "to-outside"))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (ELit LUnit)))) (EVar "outcome")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "kept")))) (EApp (EVar "readFile") (EVar "keep"))))))))))))))
+# MARK
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("fs") ((mem "isDir" false) (mem "mkdirAll" false) (mem "removeTree" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "withTempDir" false))))
+(DUse false (UseGroup ("path") ((mem "joinPath" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "fail" false) (mem "pass" false))))
+(DUse false (UseGroup ("test_process") ((mem "makeSymlink" false) (mem "withScratchDir" false))))
+(DTypeSig false "buildLinkTree" (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "buildLinkTree" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "nested"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "a.txt")))) (ELit (LString "a")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "nested/b.txt")))) (ELit (LString "b")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "makeSymlink") (ELit (LString "nowhere"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dangling"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "makeSymlink") (ELit (LString "a.txt"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tofile"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "makeSymlink") (EVar "root")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "loop"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "makeSymlink") (ELit (LString ".."))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "nested/up")))))))))))))))))))))))))))))
+(DTest false "walkFilesLenient lists a link to a file, reports a dangling link and does not enter a link to a directory" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildLinkTree") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.txt"))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "nested/b.txt"))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ENOENT: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling"))))) (ELit (LString ": No such file or directory")))))) (EApp (EVar "walkFilesLenient") (EVar "dir"))))))))
+(DTest false "walkFiles gives up on the tree that walkFilesLenient walks" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildLinkTree") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "walkFiles") (EVar "dir")) (arm (PCon "Ok" PWild) () (EApp (EVar "fail") (ELit (LString "walkFiles walked a tree with a dangling link")))) (arm (PCon "Err" PWild) () (EVar "pass"))))))))
+(DTest false "isSymlink is True for a link, a dangling link and a link to a directory, and False for what they point at" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildLinkTree") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isSymlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isSymlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isSymlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "loop"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isSymlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "nested/up"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EVar "isSymlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.txt"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EVar "isSymlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "nested"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EVar "isSymlink") (EVar "dir"))))))))))
+(DTest false "removeTree removes the tree and leaves what its links point at" (EApp (EVar "withScratchDir") (ELam ((PVar "outside")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "tree") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tree")))) (DoLet false false (PVar "keep") (EApp (EApp (EVar "joinPath") (EVar "outside")) (ELit (LString "keep.txt")))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "tree")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "buildLinkTree") (EVar "tree")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "keep")) (ELit (LString "kept"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "makeSymlink") (EVar "outside")) (EApp (EApp (EVar "joinPath") (EVar "tree")) (ELit (LString "to-outside")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "makeSymlink") (EVar "keep")) (EApp (EApp (EVar "joinPath") (EVar "tree")) (ELit (LString "nested/to-keep")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "removeTree") (EVar "tree"))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EVar "tree"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "kept")))) (EApp (EVar "readFile") (EVar "keep"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isDir") (EVar "outside"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "removeTree") (EVar "tree"))))))))))))))))))))))
+(DTest false "removeTree of a link removes the link and not its target" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "target")))) (DoLet false false (PVar "link") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "link")))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "target")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "target")) (ELit (LString "f.txt")))) (ELit (LString "x"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "makeSymlink") (EVar "target")) (EVar "link")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "removeTree") (EVar "link"))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EVar "link"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "x")))) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "target")) (ELit (LString "f.txt"))))))))))))))))))
+(DTest false "removeTree of a dangling link removes it" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling")))) (DoExpr (EMatch (EApp (EApp (EVar "makeSymlink") (ELit (LString "nowhere"))) (EVar "link")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "removeTree") (EVar "link"))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EVar "link"))))))))))))
+(DTest false "withTempDir removes a link made inside it and not what it points at" (EApp (EVar "withScratchDir") (ELam ((PVar "outside")) (EBlock (DoLet false false (PVar "keep") (EApp (EApp (EVar "joinPath") (EVar "outside")) (ELit (LString "keep.txt")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "keep")) (ELit (LString "kept"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "outcome") (EApp (EApp (EVar "withTempDir") (ELit (LString "medaka-fs-test-"))) (ELam ((PVar "dir")) (EApp (EApp (EVar "makeSymlink") (EVar "outside")) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "to-outside"))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (ELit LUnit)))) (EVar "outcome")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "kept")))) (EApp (EVar "readFile") (EVar "keep"))))))))))))))

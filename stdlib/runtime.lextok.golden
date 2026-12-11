@@ -736,6 +736,61 @@ UPPER "Float"
 RPAREN
 NEWLINE
 EXTERN
+IDENT "isSymlink"
+COLON
+LPAREN
+IDENT "path"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+LT
+UPPER "FileRead"
+IDENT "path"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Bool"
+NEWLINE
+EXTERN
+IDENT "setFileMode"
+COLON
+LPAREN
+IDENT "path"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+LT
+UPPER "FileWrite"
+IDENT "path"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Unit"
+NEWLINE
+DEDENT
+NEWLINE
+EXTERN
+IDENT "makeTempDir"
+COLON
+LPAREN
+IDENT "prefix"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+LT
+UPPER "FileWrite"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "String"
+NEWLINE
+EXTERN
 IDENT "args"
 COLON
 UPPER "Unit"

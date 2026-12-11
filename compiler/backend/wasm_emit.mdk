@@ -6508,6 +6508,27 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
         ++ [rtCallW prog "mdk_file_mode_io" 2]
     go "fileMode" _ =
       gapLP prog "wasm: fileMode takes exactly one argument and its grant"
+    go "isSymlink" [p, g] =
+      emitRefExpr prog env d p
+        ++ ["ref.cast (ref $str)"]
+        ++ emitRefExpr prog env d g
+        ++ [rtCallW prog "mdk_is_symlink_io" 2]
+    go "isSymlink" _ =
+      gapLP prog "wasm: isSymlink takes exactly one argument and its grant"
+    go "setFileMode" [p, m, g] =
+      emitRefExpr prog env d p
+        ++ ["ref.cast (ref $str)"]
+        ++ emitRefExpr prog env d m
+        ++ emitRefExpr prog env d g
+        ++ [rtCallW prog "mdk_set_file_mode_io" 3]
+    go "setFileMode" _ =
+      gapLP prog "wasm: setFileMode takes two arguments and its grant"
+    go "makeTempDir" [prefix] =
+      emitRefExpr prog env d prefix
+        ++ ["ref.cast (ref $str)"]
+        ++ [rtCallW prog "mdk_make_temp_dir_io" 1]
+    go "makeTempDir" _ =
+      gapLP prog "wasm: makeTempDir takes exactly one argument"
     go "writeFileMode" [p, m, s, g] =
       emitRefExpr prog env d p
         ++ ["ref.cast (ref $str)"]

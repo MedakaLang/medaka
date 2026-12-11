@@ -175,6 +175,9 @@ nativeCallSpecs =
         [PassWord, PassWord, StringList]
         ReturnWord,
       nativeSpec "fileMode" [PassWord, StringList] ReturnWord,
+      nativeSpec "isSymlink" [PassWord, StringList] ReturnWord,
+      nativeSpec "setFileMode" [PassWord, PassWord, StringList] ReturnWord,
+      nativeSpec "makeTempDir" [PassWord] ReturnWord,
       nativeSpec "canonicalizePath" [PassWord, StringList] ReturnWord,
       nativeSpec "fsync" [PassWord, StringList] ReturnWord,
       nativeSpec "hashFile" [PassWord, StringList] ReturnWord,

@@ -4692,6 +4692,86 @@ long long mdk_remove_dir(long long path, long long grant) {
   return mdk_err_errno(errno);
 }
 
+/* isSymlink : String -> Result String Bool — lstat(2): whether the entry
+ * itself is a symbolic link.  A dangling link is Ok True; the path is judged
+ * as an entry, so a link's own location is what the grant must admit. */
+long long mdk_is_symlink(long long path, long long grant) {
+  MDK_CONFINE(path, grant, 1, 0);
+  const char *p = (const char *)path + 24;
+  struct stat st;
+  if (lstat(p, &st) != 0) return mdk_err_errno(errno);
+  return mdk_ok(S_ISLNK(st.st_mode) ? 3 : 1);  /* Bool: True=3, False=1 */
+}
+
+/* setFileMode : String -> Int -> Result String Unit — chmod(2) on the entry
+ * itself.  fchmodat with AT_SYMLINK_NOFOLLOW never follows a final link: on
+ * Linux it refuses a link (EOPNOTSUPP) and on macOS it changes the link's own
+ * mode.  A libc whose fchmodat refuses the flag for every path gets a chmod
+ * after an lstat that found no link. */
+long long mdk_set_file_mode(long long path, long long mode_tagged, long long grant) {
+  MDK_CONFINE(path, grant, 1, 1);
+  const char *p = (const char *)path + 24;
+  long long bits = mode_tagged >> 1;
+  if (bits < 0 || bits > 07777) return mdk_err_errno(EINVAL);
+  if (fchmodat(AT_FDCWD, p, (mode_t)bits, AT_SYMLINK_NOFOLLOW) == 0) return mdk_ok(1);
+  int failure = errno;
+#ifdef ENOTSUP
+  if (failure == ENOTSUP || failure == EOPNOTSUPP) {
+    struct stat st;
+    if (lstat(p, &st) == 0 && !S_ISLNK(st.st_mode) && chmod(p, (mode_t)bits) == 0)
+      return mdk_ok(1);
+  }
+#endif
+  return mdk_err_errno(failure);
+}
+
+/* makeTempDir : String -> Result String String — mkdtemp(3) under $TMPDIR, or
+ * /tmp when it is unset or empty, named `prefix` followed by six random
+ * characters, mode 0700.  Ok the absolute path.  A prefix holding a `/` or a
+ * NUL is refused, so the directory is always a direct child of the base.  The
+ * variable is read with getenv here, as `getEnv` reads it, so the extern
+ * carries no `Env` effect: it is where the directory goes, never a value the
+ * program receives other than inside the new path. */
+long long mdk_make_temp_dir(long long prefix) {
+  if (mdk_path_has_nul(prefix)) return mdk_err_errno(EINVAL);
+  const char *pre = (const char *)prefix + 24;
+  size_t pre_len = (size_t)((const long long *)prefix)[1];
+  if (memchr(pre, '/', pre_len) != NULL) return mdk_err_errno(EINVAL);
+  const char *base = getenv("TMPDIR");
+  if (base == NULL || *base == '\0') base = "/tmp";
+  size_t base_len = strlen(base);
+  while (base_len > 1 && base[base_len - 1] == '/') base_len--;
+  char cwd[PATH_MAX];
+  size_t cwd_len = 0;
+  if (base[0] != '/') {
+    if (getcwd(cwd, sizeof cwd) == NULL) return mdk_err_errno(errno);
+    cwd_len = strlen(cwd);
+  }
+  size_t cap = cwd_len + base_len + pre_len + 16;
+  char *name = (char *)malloc(cap);
+  if (!name) mdk_gc_oom(cap);
+  size_t at = 0;
+  if (cwd_len > 0) {
+    memcpy(name, cwd, cwd_len);
+    at = cwd_len;
+    name[at++] = '/';
+  }
+  memcpy(name + at, base, base_len);
+  at += base_len;
+  if (name[at - 1] != '/') name[at++] = '/';
+  memcpy(name + at, pre, pre_len);
+  at += pre_len;
+  memcpy(name + at, "XXXXXX", 7);
+  if (mkdtemp(name) == NULL) {
+    int failure = errno;
+    free(name);
+    return mdk_err_errno(failure);
+  }
+  long long made = mdk_str_cstr(name);
+  free(name);
+  return mdk_ok(made);
+}
+
 /* fsync : String -> Result String Unit — open(O_RDONLY)+fsync(2)+close.
  * O_RDONLY opens both a regular file and a directory, since the durability
  * of a rename is a property of the containing directory, not either file. */

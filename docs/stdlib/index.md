@@ -521,6 +521,9 @@ Filesystem helpers built on the host file primitives.
 - [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result String (List String)`
 - [`walkFiles`](fs.md#walkfiles): `String -> <FileRead> Result String (List String)`
 - [`walkFilesSkipping`](fs.md#walkfilesskipping): `(String -> Bool) -> String -> <FileRead> Result String (List String)`
+- [`walkFilesLenient`](fs.md#walkfileslenient): `String -> <FileRead> (List String, List String)`
+- [`removeTree`](fs.md#removetree): `String -> <FileRead, FileWrite> Result String Unit`
+- [`withTempDir`](fs.md#withtempdir): `String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result String a`
 - [`glob`](fs.md#glob): `String -> <FileRead> Result String (List String)`
 - [`fixtureFiles`](fs.md#fixturefiles): `String -> <FileRead> Result String (List String)`
 - [`fixtureFilesIn`](fs.md#fixturefilesin): `String -> <FileRead> Result String (List String)`
@@ -1188,6 +1191,9 @@ The host primitives.
 - [`fsync`](runtime.md#fsync): `(path : String) -> <FileWrite path> Result String Unit`
 - [`removeDir`](runtime.md#removedir): `(path : String) -> <FileWrite path> Result String Unit`
 - [`statFile`](runtime.md#statfile): `(path : String) -> <FileRead path> Result String (Int, Bool, Bool, Float)`
+- [`isSymlink`](runtime.md#issymlink): `(path : String) -> <FileRead path> Result String Bool`
+- [`setFileMode`](runtime.md#setfilemode): `(path : String) -> Int -> <FileWrite path> Result String Unit`
+- [`makeTempDir`](runtime.md#maketempdir): `(prefix : String) -> <FileWrite> Result String String`
 - [`args`](runtime.md#args): `Unit -> List String`
 - [`getEnv`](runtime.md#getenv): `(name : String) -> <Env name> Option String`
 - [`executablePath`](runtime.md#executablepath): `Unit -> <Env> String`
@@ -1556,8 +1562,8 @@ Assertions for a test that runs a program.
 - [`boundedVerb`](test_process.md#boundedverb): `String -> List String -> <Exec> Result String (Int, String, String)`
 - [`boundedVerbSeconds`](test_process.md#boundedverbseconds): `Int -> String -> List String -> <Exec> Result String (Int, String, String)`
 - [`buildWithGc`](test_process.md#buildwithgc): `Int -> String -> List String -> <Exec> Result String (Int, String, String)`
-- [`scratchDir`](test_process.md#scratchdir): `Unit -> <Exec "mktemp*"> Result String String`
-- [`withScratchDir`](test_process.md#withscratchdir): `(String -> <Exec, IO, FileRead, FileWrite> Expectation) -> <Exec, IO, FileRead, FileWrite> Expectation`
+- [`scratchDir`](test_process.md#scratchdir): `Unit -> <FileWrite> Result String String`
+- [`withScratchDir`](test_process.md#withscratchdir): `(String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation`
 - [`makeSymlink`](test_process.md#makesymlink): `String -> String -> <Exec> Result String Unit`
 - [`expectSpawnOk`](test_process.md#expectspawnok): `(cmd : String) -> List String -> <Exec cmd> Expectation`
 - [`expectSpawnFails`](test_process.md#expectspawnfails): `(cmd : String) -> List String -> String -> <Exec cmd> Expectation`

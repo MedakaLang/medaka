@@ -6,10 +6,10 @@
    `canonicalizePath`. This module adds a `FileStat` record over
    `statFile`'s tuple and the composed operations `copyFile`, `editFile`,
    `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
-   `walkFilesSkipping`, `glob`, `copyTree`, `isDir`, `isFile`,
-   `fileSize`, and `findProgram`, with a few helpers for tests that walk a directory of
-   fixtures: `fixtureFiles` (recursive), `fixtureFilesIn` (one level), and
-   `fixtureDirs`.
+   `walkFilesSkipping`, `walkFilesLenient`, `glob`, `copyTree`, `removeTree`,
+   `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
+   helpers for tests that walk a directory of fixtures: `fixtureFiles`
+   (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
 
    Every operation returns `Result String a`, with the host's error message
    in `Err`. A message may open with an error token, `E` and then upper-case
@@ -440,7 +440,9 @@ walkEntries root (name :: rest) =
    Symbolic links are followed through `stat`, as `walkDir` does, so a link
    to a directory is walked and a link loop reports an `Err`. An `Err` names
    the path that failed, as `"<TOKEN>: <path>: <message>"`, or
-   `"<path>: <message>"` when the host text has no token.
+   `"<path>: <message>"` when the host text has no token. `walkFilesLenient`
+   goes on past an entry it cannot read, and does not enter a link to a
+   directory.
 
    > walkFiles "stdlib/no-such-walk-doctest-dir"
    Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory" -}
@@ -571,6 +573,179 @@ walkSorted kind levels skip xs0 = go xs0
 
 belowLevel : Int -> Int
 belowLevel levels = if levels < 0 then levels else levels - 1
+
+{- | `walkFiles` for a tree that may hold entries it cannot read: the regular
+   files under `root`, and a message for each entry that could not be read.
+
+   The files are listed as `walkFiles` lists them, each joined onto `root` and
+   in the same order. A message has the shape of a `walkFiles` `Err`,
+   `"<TOKEN>: <path>: <message>"`, and the messages are in walk order. A
+   directory that cannot be read, an entry that cannot be examined and a
+   symbolic link whose target cannot be examined (a dangling link) are each
+   reported, and the walk goes on. A symbolic link to a file is listed as a
+   file. A symbolic link to a directory is neither listed nor entered, so a
+   link that points at its own parent cannot trap the walk. A `root` that
+   cannot be read gives no files and one message.
+
+   > walkFilesLenient "stdlib/no-such-walk-doctest-dir"
+   ([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"]) -}
+export
+walkFilesLenient : String -> <FileRead> (List String, List String)
+walkFilesLenient root = match listDir root
+  Err e => ([], [namePath root e])
+  Ok names => lenientDir root names
+
+-- What `walkFilesLenient` does with an entry: list it, enter it, report a
+-- message about it, or leave it out (a link to a directory, a socket).
+data LenientKind = LenientFile | LenientDir | LenientBad String | LenientSkip
+
+-- An entry as (sort key, full path, kind). The key is the one `walkFilesTo`
+-- sorts by, so the two walks list files in the same order.
+type LenientEntry = (String, String, LenientKind)
+
+lenientKind : String -> <FileRead> LenientKind
+lenientKind full = match isSymlink full
+  Err e => LenientBad (namePath full e)
+  Ok linked => match stat full
+    Err e => LenientBad (namePath full e)
+    Ok st =>
+      if st.isFile then
+        LenientFile
+      else if st.isDir && not linked then
+        LenientDir
+      else
+        LenientSkip
+
+lenientCollect : String -> List String -> <FileRead> List LenientEntry
+lenientCollect root names = go names
+  where
+    go [] = []
+    go (name :: rest) =
+      let full = joinPath root name
+      match lenientKind full
+        LenientSkip => go rest
+        LenientDir => ("\{name}/", full, LenientDir) :: go rest
+        kind => (name, full, kind) :: go rest
+
+lenientDir : String -> List String -> <FileRead> (List String, List String)
+lenientDir root names =
+  lenientSorted (sortOn ((key, _, _) => key) (lenientCollect root names))
+
+lenientSorted : List LenientEntry -> <FileRead> (List String, List String)
+lenientSorted [] = ([], [])
+lenientSorted ((_, full, kind) :: rest) =
+  let (files, notes) = lenientSorted rest
+  match kind
+    LenientFile => (full :: files, notes)
+    LenientBad note => (files, note :: notes)
+    LenientSkip => (files, notes)
+    LenientDir => match listDir full
+      Err e => (files, namePath full e :: notes)
+      Ok subs =>
+        let (innerFiles, innerNotes) = lenientDir full subs
+        (innerFiles ++ files, innerNotes ++ notes)
+
+{- | Removes a file, a symbolic link, or a directory with everything under it.
+
+   A symbolic link is removed and never followed, so what it points at stays.
+   A directory the owner cannot read or search is given owner access first, so
+   a tree that holds one is still removed. `Ok ()` when the path does not
+   exist, as for `rm -rf`. An `Err` names the entry that failed, as
+   `walkFiles` does, and the entries not yet reached stay.
+
+   The path must be absolute and name something below `/`: `""`, `"/"`, a
+   relative path and a path with a `.` or `..` component are refused with an
+   `Err`, and nothing is touched.
+
+   > removeTree ""
+   Err "EINVAL: removeTree: the path is empty"
+   > removeTree "/"
+   Err "EINVAL: removeTree: refusing the root directory"
+   > removeTree "tmp/x"
+   Err "EINVAL: removeTree: tmp/x is not an absolute path"
+   > removeTree "/tmp/../x"
+   Err "EINVAL: removeTree: /tmp/../x has a . or .. component"
+   > removeTree "/tmp/medaka-doctest-no-such-tree"
+   Ok () -}
+export
+removeTree : String -> <FileRead, FileWrite> Result String Unit
+removeTree path = match treeRefusal path
+  Some why => Err "EINVAL: removeTree: \{why}"
+  None => removeEntry path
+
+treeRefusal : String -> Option String
+treeRefusal path =
+  if path == "" then
+    Some "the path is empty"
+  else if not (startsWith "/" path) then
+    Some "\{path} is not an absolute path"
+  else if isEmpty (segments path) then
+    Some "refusing the root directory"
+  else if any (part => part == "." || part == "..") (segments path) then
+    Some "\{path} has a . or .. component"
+  else
+    None
+
+-- A missing entry is already removed. A link is removed itself, whatever it
+-- points at.
+removeEntry : String -> <FileRead, FileWrite> Result String Unit
+removeEntry path = match isSymlink path
+  Err e => if errCode e == "ENOENT" then Ok () else Err (namePath path e)
+  Ok True => mapErr (namePath path) (removeFile path)
+  Ok False => match stat path
+    Err e => if errCode e == "ENOENT" then Ok () else Err (namePath path e)
+    Ok st =>
+      if st.isDir then
+        removeDirTree path
+      else
+        mapErr (namePath path) (removeFile path)
+
+removeDirTree : String -> <FileRead, FileWrite> Result String Unit
+removeDirTree path = do
+  () <- grantOwner path
+  names <- mapErr (namePath path) (listDir path)
+  () <- removeEntries path names
+  mapErr (namePath path) (removeDir path)
+
+removeEntries : String ->
+  List String ->
+  <FileRead, FileWrite> Result String Unit
+removeEntries _ [] = Ok ()
+removeEntries dir (name :: rest) = do
+  () <- removeEntry (joinPath dir name)
+  removeEntries dir rest
+
+-- The owner needs read, write and search on a directory to empty it.
+grantOwner : String -> <FileRead, FileWrite> Result String Unit
+grantOwner path = do
+  mode <- mapErr (namePath path) (fileMode path)
+  if bitAnd mode 0o700 == 0o700 then
+    Ok ()
+  else
+    mapErr (namePath path) (setFileMode path (bitOr mode 0o700))
+
+{- | Runs `body` with the path of a new, empty directory, removes the directory
+   and everything `body` left in it, and returns what `body` returned.
+
+   The directory is made as `makeTempDir` makes it, with a name that starts
+   with `prefix`, and is removed as `removeTree` removes a tree, so a link in
+   it is removed and not followed. The result is `Err` when the directory
+   cannot be made or cannot be removed. A `body` that returns an `Err` of its
+   own still has its directory removed, and the `Err` is the `Ok` value.
+
+   > withTempDir "medaka-doctest-" (dir => startsWith "/" dir)
+   Ok True
+   > withTempDir "medaka-doctest-" (dir => fileExists dir)
+   Ok True -}
+export
+withTempDir : String ->
+  (String -> <e> a) ->
+  <FileRead, FileWrite | e> Result String a
+withTempDir prefix body = do
+  dir <- makeTempDir prefix
+  let value = body dir
+  () <- removeTree dir
+  Ok value
 
 {- | The files whose paths match the glob `pattern`, in plain string order.
 

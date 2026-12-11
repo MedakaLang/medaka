@@ -225,6 +225,15 @@ ext         files   share
 mdk: ["tree/src/a.mdk", "tree/src/b.mdk", "tree/src/sub/c.mdk"]
 ```
 
+`walkFiles` follows symbolic links and stops at the first entry it cannot read.
+For a tree you did not make, `walkFilesLenient root` returns `(files, problems)`:
+every regular file, and a message for each entry it could not read (a dangling
+link, a directory without permission). It does not enter a link to a directory,
+so a link that points at its own parent cannot trap it. `withTempDir prefix body`
+runs `body` with a new private directory under `TMPDIR` (or `/tmp`) and removes it
+and everything in it afterwards; `removeTree path` removes a path of your own the
+same way and never follows a link.
+
 `io.readLines` is used to count lines rather than `string.lines`: see
 [Line counts](#line-counts) below.
 

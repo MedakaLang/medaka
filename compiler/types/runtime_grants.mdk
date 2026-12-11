@@ -33,6 +33,8 @@ runtimePathCount "removeFile" = 1
 runtimePathCount "fsync" = 1
 runtimePathCount "removeDir" = 1
 runtimePathCount "statFile" = 1
+runtimePathCount "isSymlink" = 1
+runtimePathCount "setFileMode" = 1
 runtimePathCount _ = 0
 
 export

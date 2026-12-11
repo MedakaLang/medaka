@@ -130,7 +130,7 @@ Ok 0
 ### `scratchDir`
 
 ```
-scratchDir : Unit -> <Exec "mktemp*"> Result String String
+scratchDir : Unit -> <FileWrite> Result String String
 ```
 
 A fresh, empty directory for a test that has to write files.
@@ -148,7 +148,7 @@ Ok True
 ### `withScratchDir`
 
 ```
-withScratchDir : (String -> <Exec, IO, FileRead, FileWrite> Expectation) -> <Exec, IO, FileRead, FileWrite> Expectation
+withScratchDir : (String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation
 withScratchDir body
 ```
 

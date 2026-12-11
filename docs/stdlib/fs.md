@@ -8,10 +8,10 @@ The primitives are in scope without an import: `readFile`, `writeFile`,
 `canonicalizePath`. This module adds a `FileStat` record over
 `statFile`'s tuple and the composed operations `copyFile`, `editFile`,
 `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
-`walkFilesSkipping`, `glob`, `copyTree`, `isDir`, `isFile`,
-`fileSize`, and `findProgram`, with a few helpers for tests that walk a directory of
-fixtures: `fixtureFiles` (recursive), `fixtureFilesIn` (one level), and
-`fixtureDirs`.
+`walkFilesSkipping`, `walkFilesLenient`, `glob`, `copyTree`, `removeTree`,
+`withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
+helpers for tests that walk a directory of fixtures: `fixtureFiles`
+(recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
 
 Every operation returns `Result String a`, with the host's error message
 in `Err`. A message may open with an error token, `E` and then upper-case
@@ -293,7 +293,9 @@ does not depend on the host's `listDir` order, so the result is stable.
 Symbolic links are followed through `stat`, as `walkDir` does, so a link
 to a directory is walked and a link loop reports an `Err`. An `Err` names
 the path that failed, as `"<TOKEN>: <path>: <message>"`, or
-`"<path>: <message>"` when the host text has no token.
+`"<path>: <message>"` when the host text has no token. `walkFilesLenient`
+goes on past an entry it cannot read, and does not enter a link to a
+directory.
 
 ```medaka
 > walkFiles "stdlib/no-such-walk-doctest-dir"
@@ -317,6 +319,86 @@ An `Err` has the shape `walkFiles` gives it.
 ```medaka
 > walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
 Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"
+```
+
+### `walkFilesLenient`
+
+```
+walkFilesLenient : String -> <FileRead> (List String, List String)
+walkFilesLenient root
+```
+
+`walkFiles` for a tree that may hold entries it cannot read: the regular
+files under `root`, and a message for each entry that could not be read.
+
+The files are listed as `walkFiles` lists them, each joined onto `root` and
+in the same order. A message has the shape of a `walkFiles` `Err`,
+`"<TOKEN>: <path>: <message>"`, and the messages are in walk order. A
+directory that cannot be read, an entry that cannot be examined and a
+symbolic link whose target cannot be examined (a dangling link) are each
+reported, and the walk goes on. A symbolic link to a file is listed as a
+file. A symbolic link to a directory is neither listed nor entered, so a
+link that points at its own parent cannot trap the walk. A `root` that
+cannot be read gives no files and one message.
+
+```medaka
+> walkFilesLenient "stdlib/no-such-walk-doctest-dir"
+([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"])
+```
+
+### `removeTree`
+
+```
+removeTree : String -> <FileRead, FileWrite> Result String Unit
+removeTree path
+```
+
+Removes a file, a symbolic link, or a directory with everything under it.
+
+A symbolic link is removed and never followed, so what it points at stays.
+A directory the owner cannot read or search is given owner access first, so
+a tree that holds one is still removed. `Ok ()` when the path does not
+exist, as for `rm -rf`. An `Err` names the entry that failed, as
+`walkFiles` does, and the entries not yet reached stay.
+
+The path must be absolute and name something below `/`: `""`, `"/"`, a
+relative path and a path with a `.` or `..` component are refused with an
+`Err`, and nothing is touched.
+
+```medaka
+> removeTree ""
+Err "EINVAL: removeTree: the path is empty"
+> removeTree "/"
+Err "EINVAL: removeTree: refusing the root directory"
+> removeTree "tmp/x"
+Err "EINVAL: removeTree: tmp/x is not an absolute path"
+> removeTree "/tmp/../x"
+Err "EINVAL: removeTree: /tmp/../x has a . or .. component"
+> removeTree "/tmp/medaka-doctest-no-such-tree"
+Ok ()
+```
+
+### `withTempDir`
+
+```
+withTempDir : String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result String a
+withTempDir prefix body
+```
+
+Runs `body` with the path of a new, empty directory, removes the directory
+and everything `body` left in it, and returns what `body` returned.
+
+The directory is made as `makeTempDir` makes it, with a name that starts
+with `prefix`, and is removed as `removeTree` removes a tree, so a link in
+it is removed and not followed. The result is `Err` when the directory
+cannot be made or cannot be removed. A `body` that returns an `Err` of its
+own still has its directory removed, and the `Err` is the `Ok` value.
+
+```medaka
+> withTempDir "medaka-doctest-" (dir => startsWith "/" dir)
+Ok True
+> withTempDir "medaka-doctest-" (dir => fileExists dir)
+Ok True
 ```
 
 ### `glob`

@@ -291,6 +291,39 @@ A path's size in bytes, whether it is a directory, whether it is a
 regular file, and its modification time in seconds. `fs.stat` returns the
 same as a record.
 
+### `isSymlink`
+
+```
+isSymlink : (path : String) -> <FileRead path> Result String Bool
+```
+
+Whether the entry at a path is itself a symbolic link, judged without
+following it: `Ok True` for a link, a dangling one included, `Ok False` for
+a file, a directory or anything else, and `Err` with the host's message
+when the entry cannot be examined (a missing path is `ENOENT`).
+
+### `setFileMode`
+
+```
+setFileMode : (path : String) -> Int -> <FileWrite path> Result String Unit
+```
+
+Sets a path's permission bits to the integer, which names them
+(`0o755` is `rwxr-xr-x`) and must lie in `0` to `4095`, else it is an `Err`.
+It acts on the entry itself and never follows a symbolic link: a path
+that is a link is an `Err` on Linux and has its own mode changed on macOS.
+
+### `makeTempDir`
+
+```
+makeTempDir : (prefix : String) -> <FileWrite> Result String String
+```
+
+Makes a new, empty directory that only its owner can use, and returns
+its absolute path. The directory is made under the one the `TMPDIR`
+variable names (`/tmp` when it is unset or empty) and its name starts with
+`prefix`, which must not contain `/`. The caller removes it.
+
 ## Processes and environment
 
 ### `args`

@@ -2011,6 +2011,9 @@ hostImportSigOf "mdk_remove_dir" = Some " (result i32)"
 hostImportSigOf "mdk_fsync" = Some " (result i32)"
 hostImportSigOf "mdk_file_mode" = Some " (result i32)"
 hostImportSigOf "mdk_write_file_mode" = Some " (param i32) (result i32)"
+hostImportSigOf "mdk_is_symlink" = Some " (result i32)"
+hostImportSigOf "mdk_set_file_mode" = Some " (param i32) (result i32)"
+hostImportSigOf "mdk_make_temp_dir" = Some " (result i32)"
 hostImportSigOf "mdk_rename" = Some " (param i32) (result i32)"
 hostImportSigOf "mdk_list_dir" = Some " (result i32)"
 hostImportSigOf "mdk_stat_file" = Some " (result i32)"
@@ -2354,6 +2357,9 @@ ioHostRuntimeLines callW tailW keys =
     ++ gatedOn "mdk_fsync" keys (ioFsyncLines callW tailW)
     ++ gatedOn "mdk_file_mode" keys (ioFileModeLines callW tailW)
     ++ gatedOn "mdk_write_file_mode" keys (ioWriteFileModeLines callW tailW)
+    ++ gatedOn "mdk_is_symlink" keys (ioIsSymlinkLines callW tailW)
+    ++ gatedOn "mdk_set_file_mode" keys (ioSetFileModeLines callW tailW)
+    ++ gatedOn "mdk_make_temp_dir" keys (ioMakeTempDirLines callW tailW)
     ++ gatedOn "mdk_get_env" keys (ioGetEnvLines callW tailW)
     ++ gatedOn "mdk_read_line" keys (ioReadLineLines callW tailW)
     ++ gatedOn "mdk_read_all" keys (ioReadAllLines callW tailW)
@@ -3053,6 +3059,48 @@ ioFileModeLines callW _tailW = [
   "    (if (result (ref eq)) (\{callW "mdk_file_mode" 0})",
   "      (then (struct.new $C_Ok (i32.const 0)",
   "        (\{callW "mdk_box_int" 1} (i64.trunc_f64_s (\{callW "mdk_stat_field" 1} (i32.const 4))))))",
+  "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
+]
+
+ioIsSymlinkLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioIsSymlinkLines callW _tailW = [
+  "  ;; isSymlink : $str path -> Result String Bool.  The host answers 2=Ok True / 1=Ok False",
+  "  ;; / 0=Err msg, judging the entry itself and never following a link.",
+  "  (func $mdk_is_symlink_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
+  "    (local $status i32)",
+  "    (\{callW "mdk_push_grant" 1} (local.get $g))",
+  "    (\{callW "mdk_push_path" 1} (local.get $path))",
+  "    (local.set $status (\{callW "mdk_is_symlink" 0}))",
+  "    (if (result (ref eq)) (i32.eqz (local.get $status))",
+  "      (then (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))",
+  "      (else (struct.new $C_Ok (i32.const 0) (ref.i31 (i32.eq (local.get $status) (i32.const 2)))))))",
+]
+
+ioSetFileModeLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioSetFileModeLines callW _tailW = [
+  "  ;; setFileMode : $str path -> Int mode -> Result String Unit.  1=Ok () / 0=Err msg.",
+  "  (func $mdk_set_file_mode_io (param $path (ref $str)) (param $mode (ref eq)) (param $g (ref eq)) (result (ref eq))",
+  "    (\{callW "mdk_push_grant" 1} (local.get $g))",
+  "    (\{callW "mdk_push_path" 1} (local.get $path))",
+  "    (if (result (ref eq)) (\{callW "mdk_set_file_mode" 1} (i32.wrap_i64 (\{callW "mdk_unbox_int" 1} (local.get $mode))))",
+  "      (then (struct.new $C_Ok (i32.const 0) (ref.i31 (i32.const 0))))",
+  "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
+]
+
+ioMakeTempDirLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioMakeTempDirLines callW _tailW = [
+  "  ;; makeTempDir : $str prefix -> Result String String.  1=Ok the new directory's path on",
+  "  ;; the result channel / 0=Err msg.",
+  "  (func $mdk_make_temp_dir_io (param $prefix (ref $str)) (result (ref eq))",
+  "    (\{callW "mdk_push_path" 1} (local.get $prefix))",
+  "    (if (result (ref eq)) (\{callW "mdk_make_temp_dir" 0})",
+  "      (then (struct.new $C_Ok (i32.const 0) (\{callW "mdk_io_result_to_str" 0})))",
   "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
 ]
 
@@ -4119,6 +4167,12 @@ plannedHelperBlock callW tailW _plan _files "ioFileModeLines" =
   ioFileModeLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioWriteFileModeLines" =
   ioWriteFileModeLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioIsSymlinkLines" =
+  ioIsSymlinkLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioSetFileModeLines" =
+  ioSetFileModeLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioMakeTempDirLines" =
+  ioMakeTempDirLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioGetEnvLines" =
   ioGetEnvLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioReadLineLines" =
