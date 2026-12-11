@@ -135,6 +135,12 @@ test that passes natively can fail there.
 `--filter <substring>` narrows a run to the tests whose name, or for a doctest
 whose expression, contains the substring.
 
+`--quiet` keeps the report to what needs reading: a passing doctest, property or
+named test prints no line, while every failure, summary line, refusal and the exit
+code stay as they are. Use it when a script or an agent runs `medaka test` after
+every edit and only wants to hear about what broke. It does not combine with
+`--json`, which prints no per-test lines either.
+
 The target can be a file or a directory. A directory runs every `.mdk` file
 under it and fails if any of them fails. With no target, `medaka test` tests
 the project containing the current directory: it finds the nearest

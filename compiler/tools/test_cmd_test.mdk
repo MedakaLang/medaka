@@ -5,14 +5,25 @@
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import tools.doctest.{
-  Engine(..), Example(..), ExResult(..), RunResult(..), engineName
+  Engine(..), Example(..), ExResult(..), RunResult(..), engineName, exampleLine
 }
 import tools.test_cmd.{
   treesUnread, childJobsPrefix, childGcMarkersPrefix, helperElabDiags, runTest,
   besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
   armResultsFor, noSelectedResult, typecheckFirst, cliGradedTestReportJson,
-  childDied
+  childDied, parseTestQuiet, testChildArgs, quietDoctestRows, quietTestRows,
+  quietPropRows, Report(..)
 }
+import tools.prop_runner.{
+  PropFailureKind(..), PropResult(..), PropStatus(..), propResultName
+}
+import tools.test_pins.{
+  PinIndex, PinKind(..), TestExpectedFailure(..), TestPin(..), buildPinIndex
+}
+import tools.test_pins_report.{
+  GradedProp, GradedTest, gradeProps, gradeTests, gradedPropRaw, gradedTestRaw
+}
+import support.ordmap.{omEmpty}
 import tools.native_probe.{NativeArmResults(..)}
 import tools.probe_backend.{ProbeBackend(..)}
 import args.{parseArgs}
@@ -727,6 +738,7 @@ test "runTest refuses a core.mdk that is not the one beside runtime.mdk" = withS
           expectFalse
             (runTest
               [EngInterp]
+              EveryRow
               (underRoot "stdlib/runtime.mdk")
               "\{dir}/core.mdk"
               target
@@ -2320,3 +2332,320 @@ test "a prop file on a faulted manifest prints the manifest's fault alone" =
     (manifestFaultRow "p.mdk" [
       ("app/p.mdk", "prop \"id\" (n : Int) = n == n\n"),
     ])
+
+-- ── medaka test --quiet ────────────────────────────────────────────────────
+
+quietOf : List String -> Result String Report
+quietOf argv = do
+  a <- parseArgs testArgSpec argv
+  parseTestQuiet a
+
+test "--quiet is off unless given, takes no short form, and refuses --json" = expectAll
+  [
+    expectEqual (quietOf ["f.mdk"]) (Ok EveryRow),
+    expectEqual (quietOf ["--quiet", "f.mdk"]) (Ok OmitPlainPasses),
+    expectEqual
+      (quietOf ["f.mdk", "--quiet", "--engines", "eval"])
+      (Ok OmitPlainPasses),
+    expectEqual (quietOf ["--json", "f.mdk"]) (Ok EveryRow),
+    expectEqual
+      (quietOf ["--quiet", "--json", "f.mdk"])
+      (Err
+        "--quiet and --json do not combine; --json already prints no per-test lines"),
+    expectTrue (isErr (quietOf ["-q", "f.mdk"])),
+  ]
+
+test "a directory child is told --quiet only when the run is quiet" = expectAll
+  [
+    expectEqual
+      0
+      (count
+        (== "--quiet")
+        (testChildArgs [EngInterp] EveryRow 100 None None "f.mdk")),
+    expectEqual
+      1
+      (count
+        (== "--quiet")
+        (testChildArgs [EngInterp] OmitPlainPasses 100 None None "f.mdk")),
+  ]
+
+quietPinIndex : PinIndex
+quietPinIndex =
+  resultOr
+    omEmpty
+    (buildPinIndex [
+      Pin {
+        pinFile = "q.mdk",
+        pinKind = TestPin,
+        pinName = "held",
+        pinEngine = "eval",
+        pinIssue = 73,
+        pinSeed = None,
+        pinCases = None,
+        pinDetail = Some "boom",
+        pinExpected = Some (ExpectAssertion "boom"),
+      },
+    ])
+
+testRowNames : List GradedTest -> List String
+testRowNames rows =
+  map
+    (row => match gradedTestRaw row
+      (_, name, _, _) => name)
+    rows
+
+propRowNames : List GradedProp -> List String
+propRowNames rows = map (row => propResultName (gradedPropRaw row)) rows
+
+test "a quiet test phase keeps every row that is not a plain pass" =
+  let rows = gradeTests quietPinIndex "q.mdk" [
+    ("eval", "fine", 3, Pass "a" "a"),
+    ("eval", "fails", 5, Fail "m" "e" "a"),
+    ("eval", "errs", 7, Errored "m"),
+    ("eval", "held", 9, Fail "boom" "e" "a"),
+  ]
+  expectAll [
+    expectEqual
+      ["fine", "fails", "errs", "held"]
+      (testRowNames (quietTestRows EveryRow rows)),
+    expectEqual
+      ["fails", "errs", "held"]
+      (testRowNames (quietTestRows OmitPlainPasses rows)),
+  ]
+
+test "a quiet property phase keeps every row that is not a plain pass" =
+  let rows = gradeProps quietPinIndex "q.mdk" [
+    PropResult "eval" "ok" PropPassedResult None "100 tests" 1 100,
+    PropResult "eval" "bad" PropFailedResult (Some PropLawFalse) "false" 1 100,
+    PropResult "eval" "err" PropErroredResult (Some PropRuntimeError) "x" 1 100,
+  ]
+  expectAll [
+    expectEqual
+      ["ok", "bad", "err"]
+      (propRowNames (quietPropRows EveryRow rows)),
+    expectEqual
+      ["bad", "err"]
+      (propRowNames (quietPropRows OmitPlainPasses rows)),
+  ]
+
+test "a quiet doctest phase keeps every example that is not a pass" =
+  let rows = [
+    (Example "f 1" None 3, Pass "1" "1"),
+    (Example "f 2" None 5, Fail "m" "1" "2"),
+    (Example "f 3" None 7, Errored "x"),
+  ]
+  expectAll [
+    expectEqual
+      [3, 5, 7]
+      (map (row => exampleLine (fst row)) (quietDoctestRows EveryRow rows)),
+    expectEqual
+      [5, 7]
+      (map
+        (row => exampleLine (fst row))
+        (quietDoctestRows OmitPlainPasses rows)),
+  ]
+
+-- The lines a plain pass adds to the human report: the doctest header, an `ok`
+-- line, a passing property's row, and the `running` line of a test whose very
+-- next line is its `ok`.
+dropPassLines : List String -> List String
+dropPassLines [] = []
+dropPassLines (l :: rest)
+  | startsWith "running doctests in " l = dropPassLines rest
+  | startsWith "  ok   " l = dropPassLines rest
+  | startsWith "Testing \"" l && contains "... OK (" l = dropPassLines rest
+  | startsWith "  running " l && nextIsOk rest = dropPassLines rest
+  | otherwise = l :: dropPassLines rest
+
+nextIsOk : List String -> Bool
+nextIsOk (l :: _) = startsWith "  ok   " l
+nextIsOk [] = False
+
+test "dropPassLines removes passing lines and keeps a failing test's running line" =
+  expectEqual
+    [
+      "  (no doctests found)",
+      "  running f:5: b",
+      "  FAIL f:5: b",
+      "       expected 1 but got 2",
+      "f: 1/2 passed",
+    ]
+    (dropPassLines [
+      "running doctests in f",
+      "  (no doctests found)",
+      "  running f:3: a",
+      "  ok   f:3: a",
+      "Testing \"p\" [eval] ... OK (100 tests passed)",
+      "  running f:5: b",
+      "  FAIL f:5: b",
+      "       expected 1 but got 2",
+      "f: 1/2 passed",
+    ])
+
+-- A doctest, a property, two passing tests and one failing test.
+quietMixedSrc : String
+quietMixedSrc =
+  """import test.{expectEqual}
+
+-- | Twice.
+--
+-- > double 2
+-- 4
+-- > double 3
+-- 6
+double : Int -> Int
+double x = x * 2
+
+test "first passes" = expectEqual 1 1
+
+test "second passes" = expectEqual (double 2) 4
+
+test "third fails" = expectEqual 1 2
+
+prop "doubling is even" (x : Int) = double x % 2 == 0
+"""
+
+-- A passing test, a test that panics, and a test the panic keeps from running.
+quietPanicSrc : String
+quietPanicSrc =
+  """import test.{expectEqual}
+
+test "fine" = expectEqual 1 1
+
+test "blows up" = panic "kaboom"
+
+test "never reached" = expectEqual 2 2
+"""
+
+secondOf3 : (a, b, c) -> b
+secondOf3 (_, b, _) = b
+
+thirdOf3 : (a, b, c) -> c
+thirdOf3 (_, _, c) = c
+
+-- `medaka test` over [args] without and then with --quiet, both under seed 7.
+withQuietPair : List String ->
+  ((Int, String, String) -> (Int, String, String) -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+withQuietPair args check = withSpawn (seededTest
+  (Some 7)
+  args) (loud => withSpawn (seededTest (Some 7) (args ++ ["--quiet"])) (quiet =>
+  check loud quiet))
+
+-- The quiet run is the loud one minus its passing lines: same exit code, same
+-- stderr, strictly fewer lines of stdout.
+expectQuietIsLoudWithoutPasses : (Int, String, String) ->
+  (Int, String, String) ->
+  Expectation
+expectQuietIsLoudWithoutPasses (loudCode, loudOut, loudErr) (quietCode, quietOut, quietErr) = expectAll
+  [
+    expectNotEqual 0 loudCode,
+    expectEqual loudCode quietCode,
+    expectEqual (dropPassLines (lines loudOut)) (lines quietOut),
+    expectEqual loudErr quietErr,
+    expectTrue (length (lines quietOut) < length (lines loudOut)),
+  ]
+
+test "--quiet drops exactly the passing lines of a mixed report, on every engine" =
+  withFixtures
+    [("quiet_mixed.mdk", quietMixedSrc)]
+    (dir =>
+      expectAll
+        (map
+          (engine =>
+            withQuietPair
+              ["--engines", engine, "\{dir}/quiet_mixed.mdk"]
+              (loud quiet => expectAll [
+                expectQuietIsLoudWithoutPasses loud quiet,
+                expectTrue
+                  (contains "third fails [\{engine}]" (secondOf3 quiet)),
+                expectTrue (contains "2/3 passed (1 failed" (secondOf3 quiet)),
+              ]))
+          ["eval", "native", "vm"]))
+
+test "--quiet prints a failing run's report as the loud one minus the passes, exactly" =
+  withFixtures
+    [("quiet_mixed.mdk", quietMixedSrc)]
+    (dir =>
+      let target = "\{dir}/quiet_mixed.mdk"
+      withSpawn (seededTest (Some 7) [
+        "--engines", "eval", "--quiet", target
+      ]) ((_, out, _) =>
+        expectEqual
+          [
+            "",
+            "\{target}: 2/2 passed",
+            "  running \{target}:16: third fails [eval]",
+            "  FAIL \{target}:16: third fails [eval]",
+            "       expected 1 but got 2",
+            "",
+            "\{target}: 2/3 passed (1 failed, 0 errors, 0 known-red)",
+            "",
+            "\{target}: total 5/6 passed (1 failed)",
+            seedLineFor 7,
+            "",
+          ]
+          (lines out)))
+
+test "--quiet keeps the panicking test named: failing rows on a compiled engine, the runtime's own error under the interpreter" =
+  withFixtures
+    [("quiet_panic.mdk", quietPanicSrc)]
+    (dir =>
+      let target = "\{dir}/quiet_panic.mdk"
+      expectAll [
+        withQuietPair
+          ["--engines", "eval", target]
+          (loud quiet => expectAll [
+            expectQuietIsLoudWithoutPasses loud quiet,
+            expectTrue (contains "kaboom" (thirdOf3 quiet)),
+          ]),
+        withQuietPair
+          ["--engines", "native", target]
+          (loud quiet => expectAll [
+            expectQuietIsLoudWithoutPasses loud quiet,
+            expectTrue
+              (contains
+                "FAIL \{target}:5: blows up [native]"
+                (secondOf3 quiet)),
+            expectTrue
+              (contains
+                "the abort happened while this test was running"
+                (secondOf3 quiet)),
+          ]),
+        withQuietPair
+          ["--engines", "vm", target]
+          (loud quiet => expectAll [
+            expectQuietIsLoudWithoutPasses loud quiet,
+            expectTrue
+              (contains "FAIL \{target}:5: blows up [vm]" (secondOf3 quiet)),
+            expectTrue
+              (contains
+                "the abort happened while this test was running"
+                (secondOf3 quiet)),
+          ]),
+      ])
+
+test "--quiet reaches every file of a directory run" =
+  withFixtures
+    [("a_quiet_mixed.mdk", quietMixedSrc), ("b_ok.mdk", passTestSrc)]
+    (dir =>
+      withQuietPair
+        ["--engines", "eval", dir]
+        (loud quiet => expectAll [
+          expectQuietIsLoudWithoutPasses loud quiet,
+          expectTrue (contains "b_ok.mdk: 1/1 passed" (secondOf3 quiet)),
+          expectEqual 0 (count (startsWith "  ok   ") (lines (secondOf3 quiet))),
+        ]))
+
+test "--quiet with --json is a usage error that says the two do not combine" =
+  withFixtures
+    [("ok_test.mdk", passTestSrc)]
+    (dir => withSpawn (seededTest None [
+      "--json",
+      "--quiet",
+      "\{dir}/ok_test.mdk",
+    ]) ((code, out, err) => expectAll [
+      expectEqual 1 code,
+      expectEqual "" out,
+      expectTrue (contains "--quiet and --json do not combine" err),
+    ]))
