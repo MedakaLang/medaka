@@ -15,9 +15,12 @@ reads the state that matters and exits on the first event. It adds what GitLab n
   options, which need only the SSH remote. Reads use GitLab's public API, because the project is public.
 - **A pipeline is checked against the head it is for.** A stale pipeline from an older head must not
   read green. A branch pipeline carries the head sha. A merged-results or merge-train pipeline runs on a
-  merge commit, so the helper fetches it and checks that its second parent is the head.
-- **Merged is proved, not read.** `land` fetches `main` and requires the head to be an ancestor of it,
-  as `pr.sh complete` does.
+  merge commit, so the helper reads that commit through the API and checks that its second parent is
+  the head. It never fetches it: a depth fetch would make your complete clone shallow.
+- **Merged is proved, not read.** `land` requires the head to be an ancestor of `main`. A complete clone
+  that holds the head fetches `main` (no depth) and asks git. Any other clone (shallow, or without the
+  head) is never fetched into: the API's merge base of the head and `main` is the head exactly when it
+  landed. A failed lookup is `ERROR`, never `NOT_ON_MAIN`.
 
 ## Usage
 
@@ -89,8 +92,9 @@ reports `STUCK`; use the UI's "Add to merge train". A cancelled **train** pipeli
 restarts its pipeline when the car ahead leaves the train.
 
 **Limits.** The train itself is not visible without a token, so a train is recognized by its pipeline's
-ref (`refs/merge-requests/N/train`). If a merge-result commit cannot be fetched to verify its parent,
-`watch` accepts a green only after seeing the same pipeline on two consecutive polls.
+ref (`refs/merge-requests/N/train`). To verify a merge-result commit's parent, `watch` reads that commit
+through the API. If it cannot be read, or has fewer than two parents, `watch` accepts a green only after
+seeing the same pipeline on two consecutive polls.
 
 ### `jobs` and `log` — find out why it is red
 

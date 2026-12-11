@@ -185,10 +185,11 @@ import tools.test_cmd.{
   cliSeedOnFailure,
   checkTestMdkRoster,
   testFilesGo,
-  runEvalPropsWorker,
+  runEvalWorker,
 }
 import tools.probe_transcript.{testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
+import tools.eval_props.{EvalWorkerRequest(..)}
 import tools.doctest.{Engine(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
@@ -383,6 +384,11 @@ sourceStalenessVerdict _ = match buildSources ()
 -- MEDAKA_STRICT keeps its hard stop and keeps printing prose: it exits before
 -- any envelope can exist, so prose is the only channel there is.
 checkSourceStaleness : BuildSources -> List String -> <IO> Unit
+-- The interpreter worker child (`test --eval-worker`) of the `medaka test` CLI
+-- is the binary its parent just checked, and the parent forwards the child's
+-- stderr to the user. MEDAKA_STRICT still stops it.
+checkSourceStaleness _ ("test" :: "--eval-worker" :: _)
+  | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness (StaleSources compilerDir) argv =
   let msg =
     "warning: this ./medaka was built from compiler source that differs from "
@@ -2256,9 +2262,9 @@ runTestCmd argv0 =
   -- `--filter zzz` must both parse; that normalisation and the unknown-flag
   -- check are `args.mdk`'s job.
   let a = requireArgs testArgSpec argv0
-  if flag "--props-worker" a then
+  if flag "--eval-worker" a then
     flushStaleNoticeProse ()
-    runPropsWorkerCmd a
+    runEvalWorkerCmd a
   else match parseTestEngines a
     Err msg => testDie "medaka test: \{msg}"
     Ok engines => match parseTestCasesFlag a
@@ -2308,34 +2314,59 @@ runTestTargets engines cases filterOpt seedOpt jsonMode a = match a.positionals
     else
       runTestManyTargets engines cases filterOpt seedOpt targets
 
--- The supervisor sends a target followed by JSON-string encoded exact `(name,
--- seed, cases)` triples. These are internal replay requests, so they do not share
--- normal test's target expansion or user-facing defaulting rules.
-runPropsWorkerCmd : Args -> <IO> Unit
-runPropsWorkerCmd a = match parsePropsWorkerPositionals a.positionals
-  Err message => dieMsg "medaka test --props-worker: \{message}"
-  Ok (target, requests) => runEvalPropsWorker target requests
+-- The supervisor sends the target, the `--filter` value (a JSON string, or
+-- null for none), the property count N, N JSON-string encoded exact `(name,
+-- seed, cases)` triples, then one `(index, name, line)` triple per `test`:
+-- `index` is the test's position among the file's selected tests. These are
+-- internal replay requests, so they do not share normal test's target
+-- expansion or user-facing defaulting rules.
+runEvalWorkerCmd : Args -> <IO> Unit
+runEvalWorkerCmd a = match parseEvalWorkerPositionals a.positionals
+  Err message => dieMsg "medaka test --eval-worker: \{message}"
+  Ok (target, filterOpt, requests) => runEvalWorker target filterOpt requests
 
-parsePropsWorkerPositionals : List String ->
-  Result String (String, List PropRequest)
-parsePropsWorkerPositionals [] =
-  Err "expected a target and zero or more property request triples"
-parsePropsWorkerPositionals (target :: fields) =
-  map (requests => (target, requests)) (parsePropsWorkerRequests fields)
+parseEvalWorkerPositionals : List String ->
+  Result String (String, Option String, List EvalWorkerRequest)
+parseEvalWorkerPositionals (target :: filterText :: countText :: fields) = do
+  filterOpt <- parseWorkerFilter filterText
+  count <- parseWorkerInt "property count" countText
+  requests <- parseEvalWorkerRequests count fields
+  Ok (target, filterOpt, requests)
+parseEvalWorkerPositionals _ =
+  Err "expected a target, a filter, a property count and the requests"
 
-parsePropsWorkerRequests : List String -> Result String (List PropRequest)
-parsePropsWorkerRequests [] = Ok []
-parsePropsWorkerRequests (nameText :: seedText :: casesText :: rest) = do
+parseWorkerFilter : String -> Result String (Option String)
+parseWorkerFilter text = match parseJson text
+  Ok JNull => Ok None
+  Ok (JString filter) => Ok (Some filter)
+  _ => Err "the filter is not a JSON string or null"
+
+-- [count] property triples, then the test triples.
+parseEvalWorkerRequests : Int ->
+  List String ->
+  Result String (List EvalWorkerRequest)
+parseEvalWorkerRequests 0 fields = parseEvalTestRequests fields
+parseEvalWorkerRequests count (nameText :: seedText :: casesText :: rest) = do
   name <- parseWorkerField "name" nameText
   seed <- parseWorkerInt "seed" seedText
   cases <- parseWorkerInt "cases" casesText
   if cases <= 0 then
     Err "property request \{debug name} has a non-positive case budget"
   else do
-    requests <- parsePropsWorkerRequests rest
-    Ok (PropRequest name seed cases :: requests)
-parsePropsWorkerRequests _ =
+    requests <- parseEvalWorkerRequests (count - 1) rest
+    Ok (EvalPropRequest (PropRequest name seed cases) :: requests)
+parseEvalWorkerRequests _ _ =
   Err "property requests must be name, seed, cases triples"
+
+parseEvalTestRequests : List String -> Result String (List EvalWorkerRequest)
+parseEvalTestRequests [] = Ok []
+parseEvalTestRequests (indexText :: nameText :: lineText :: rest) = do
+  index <- parseWorkerInt "test index" indexText
+  name <- parseWorkerField "name" nameText
+  line <- parseWorkerInt "test line" lineText
+  requests <- parseEvalTestRequests rest
+  Ok (EvalTestRequest index name line :: requests)
+parseEvalTestRequests _ = Err "test requests must be index, name, line triples"
 
 parseWorkerInt : String -> String -> Result String Int
 parseWorkerInt role text = do

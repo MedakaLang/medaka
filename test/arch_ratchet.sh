@@ -49,9 +49,14 @@ fail() { echo "arch-ratchet: FAIL: $*" >&2; exit 1; }
 
 # Make commit $1 present, fetching it if needed.
 have() { git cat-file -e "$1^{commit}" 2>/dev/null; }
+# A depth fetch into a complete clone makes it shallow, so depth 1 only where the clone already is.
 ensure() {
   have "$1" && return 0
-  git fetch --no-tags --depth=1 origin "$1" >/dev/null 2>&1 || true
+  if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+    git fetch --no-tags --depth=1 origin "$1" >/dev/null 2>&1 || true
+  else
+    git fetch --no-tags origin "$1" >/dev/null 2>&1 || true
+  fi
   have "$1"
 }
 

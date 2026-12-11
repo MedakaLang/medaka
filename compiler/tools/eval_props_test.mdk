@@ -4,6 +4,7 @@
 
 import driver.build_cmd.{makeTempDir, cleanupTempDir}
 import json.{Json, parse, get, asArray, asInt, asString, stringify}
+import list.{take}
 import string.{unlines, lines}
 import support.path.{dirOf}
 import test.{
@@ -12,8 +13,10 @@ import test.{
 }
 import test_process.{boundedVerbSeconds, medakaBin}
 import tools.native_fixture_test_support_test.{writeFixtureFiles}
+import tools.doctest.{ExResult(..)}
 import tools.eval_props.{
-  decodeEvalPropRows, decodeEvalPropPrefix, takeEvalPropBootstrap
+  EvalWorkerRequest(..), EvalWorkerRows(..), decodeEvalPropRows,
+  decodeEvalPropPrefix, takeEvalPropBootstrap, testResultJson
 }
 import tools.probe_transcript.{noncedPrefix}
 import tools.prop_runner.{
@@ -22,6 +25,9 @@ import tools.prop_runner.{
 
 request : PropRequest
 request = PropRequest "law" 7 3
+
+propRequests : List EvalWorkerRequest
+propRequests = [EvalPropRequest request]
 
 completeWire : String -> String -> String
 completeWire nonce row =
@@ -33,8 +39,11 @@ runtimeRow =
 
 decodesExpectedRuntime : Expectation
 decodesExpectedRuntime =
-  match decodeEvalPropRows "nonce" [request] (completeWire "nonce" runtimeRow)
-    Ok [PropResult "eval" "law" PropErroredResult (Some PropRuntimeError) "boom" 7 3] =>
+  match (decodeEvalPropRows
+    "nonce"
+    propRequests
+    (completeWire "nonce" runtimeRow))
+    Ok (EvalWorkerRows [PropResult "eval" "law" PropErroredResult (Some PropRuntimeError) "boom" 7 3] []) =>
       pass
     Ok _ => fail "decoded rows differ from the one expected runtime row"
     Err e => fail "decoder rejected the complete wire: \{e}"
@@ -43,7 +52,7 @@ decodeRejects : String -> String -> Expectation
 decodeRejects fragment text =
   expectErrContains
     fragment
-    (map (_ => ()) (decodeEvalPropRows "nonce" [request] text))
+    (map (_ => ()) (decodeEvalPropRows "nonce" propRequests text))
 
 bootstrapPrefix : String
 bootstrapPrefix = "@@__mdk_eval_props_bootstrap__@@ "
@@ -490,22 +499,32 @@ test "a panicking shrinker in the middle of the file leaves its neighbours' verd
       "shrink boundary proof"
       (runEvalReport target))
 
--- A stand-in for the compiler CLI that records each spawn in `spawns.txt`
--- beside the target and runs the real one, under [assignments].
+-- A stand-in for `env`, which the supervisor spawns each worker through, that
+-- records each worker spawn in `spawns.txt` beside the target and runs the real
+-- `env`. A non-empty [workerRoot] replaces the install root the supervisor
+-- hands the worker, so the worker cannot read the stdlib. The stand-in sits
+-- first on the PATH the test passes to the compiler.
 withSpawnCounter : String ->
   String ->
   (String -> List String -> <Exec, IO> Expectation) ->
   <Exec, IO> Expectation
-withSpawnCounter assignments source inspect = withFixture source (target =>
+withSpawnCounter workerRoot source inspect = withFixture source (target =>
   let dir = dirOf target
-  let wrapper = "\{dir}/counting_medaka"
+  let bin = "\{dir}/bin"
+  let rewrite =
+    if workerRoot == "" then
+      ""
+    else
+      "; n=$#; while [ $n -gt 0 ]; do a=$1; shift; n=$((n-1)); case \"$a\" in MEDAKA_ROOT=*) a='MEDAKA_ROOT=\{workerRoot}';; esac; set -- \"$@\" \"$a\"; done"
   let script =
-    "#!/bin/sh\necho spawn >> '\{dir}/spawns.txt'\n\{assignments}exec '\{medakaBin ()}' \"$@\"\n"
-  match writeFile wrapper script
+    "#!/bin/sh\ncase \"$*\" in *--eval-worker*) echo spawn >> '\{dir}/spawns.txt'\{rewrite};; esac\nexec /usr/bin/env \"$@\"\n"
+  match boundedVerbSeconds 20 "mkdir" ["-p", bin]
     Err message => fail message
-    Ok _ => match boundedVerbSeconds 20 "chmod" ["+x", wrapper]
+    Ok _ => match writeFile "\{bin}/env" script
       Err message => fail message
-      Ok _ => inspect target ["MEDAKA=\{wrapper}"])
+      Ok _ => match boundedVerbSeconds 20 "chmod" ["+x", "\{bin}/env"]
+        Err message => fail message
+        Ok _ => inspect target ["PATH=\{bin}:\{optionOr "" (getEnv "PATH")}"])
 
 spawnCount : String -> <IO> Int
 spawnCount target =
@@ -543,7 +562,7 @@ test "a panic in the last law spawns no further child" = withSpawnCounter
   ])
 
 test "a child that dies before preparing errors every request once and is not run again" = withSpawnCounter
-  "MEDAKA_ROOT=/nonexistent-stdlib-root "
+  "/nonexistent-stdlib-root"
   (unlines [passLaw, panicLaw, falseLaw])
   (target env => match runEvalReportWith env target
     Err message => fail message
@@ -616,8 +635,11 @@ test "a prop name declared twice errors both requests and the messages name it" 
 prefixWire : String -> String
 prefixWire tag = "\{noncedPrefix "@@__mdk_eval_props__@@" "nonce"}\{tag}\n"
 
-twoRequests : List PropRequest
-twoRequests = [PropRequest "law" 7 3, PropRequest "other" 7 3]
+twoRequests : List EvalWorkerRequest
+twoRequests = [
+  EvalPropRequest (PropRequest "law" 7 3),
+  EvalPropRequest (PropRequest "other" 7 3),
+]
 
 otherRow : String
 otherRow =
@@ -630,8 +652,11 @@ cutRow = "{\"engine\":\"eval\",\"name\":\"ot"
 resultName : PropResult -> String
 resultName (PropResult _ name _ _ _ _ _) = name
 
-finishedNames : Option (List PropResult) -> Option (List String)
-finishedNames = map (map resultName)
+propNames : EvalWorkerRows -> List String
+propNames (EvalWorkerRows props _) = map resultName props
+
+finishedNames : Option EvalWorkerRows -> Option (List String)
+finishedNames = map propNames
 
 firstRowWire : String
 firstRowWire = "\{prefixWire "prepared"}\{lawRowWire}\{prefixWire "row-end"}"
@@ -679,10 +704,109 @@ test "the exact decoder reads past the marker and the row terminators and still 
     expectEqual
       (Ok ["law", "other"])
       (map
-        (map resultName)
+        propNames
         (decodeEvalPropRows
           "nonce"
           twoRequests
           "\{firstRowWire}\{prefixWire "row-1"}\{otherRow}\n\{prefixWire "row-end"}\{prefixWire "END"}")),
     decodeRejects "an incomplete or malformed transcript" firstRowWire,
   ]
+
+-- # Test rows
+
+-- A test row as the worker prints it: tag line, the row, the terminator.
+testRowWire : Int -> String -> Int -> ExResult -> String
+testRowWire i name line result =
+  let tag = "row-\{intToString i}"
+  "\{prefixWire tag}\{stringify (testResultJson name line result)}\n\{prefixWire "row-end"}"
+
+-- The request list a worker gets for one property then three tests.
+mixedRequests : List EvalWorkerRequest
+mixedRequests = [
+  EvalPropRequest request,
+  EvalTestRequest 0 "a" 3,
+  EvalTestRequest 1 "b" 4,
+  EvalTestRequest 2 "c" 5,
+]
+
+multiLineMessage : String
+multiLineMessage = "first line\nsecond line\n  indented \"quoted\""
+
+-- The sentinel the transcript is framed by, as a test's own message could spell
+-- it.
+sentinelText : String
+sentinelText = "\{noncedPrefix "@@__mdk_eval_props__@@" "nonce"}END"
+
+mixedResults : List (String, Int, ExResult)
+mixedResults = [
+  ("a", 3, Pass "4" "4"),
+  ("b", 4, Fail multiLineMessage "1" "2"),
+  ("c", 5, Errored sentinelText),
+]
+
+mixedWire : String
+mixedWire =
+  "\{prefixWire "prepared"}\{lawRowWire}\{prefixWire "row-end"}\{testRowWire 1 "a" 3 (Pass "4" "4")}\{testRowWire 2 "b" 4 (Fail multiLineMessage "1" "2")}\{testRowWire 3 "c" 5 (Errored sentinelText)}"
+
+renderResult : (String, Int, ExResult) -> String
+renderResult (name, line, Pass e a) =
+  "\{name}:\{intToString line}:pass:\{debug e}:\{debug a}"
+renderResult (name, line, Fail m e a) =
+  "\{name}:\{intToString line}:fail:\{debug m}:\{debug e}:\{debug a}"
+renderResult (name, line, Errored m) =
+  "\{name}:\{intToString line}:error:\{debug m}"
+
+-- The property names and the rendered `test` rows of a decoded transcript.
+rowsText : EvalWorkerRows -> (List String, List String)
+rowsText (EvalWorkerRows props tests) =
+  (map resultName props, map renderResult tests)
+
+testRowsOf : Result String EvalWorkerRows ->
+  Result String (List String, List String)
+testRowsOf = map rowsText
+
+test "a test row survives the encoder and the exact decoder, a multi-line failure and the sentinel's own text included" =
+  expectEqual
+    (Ok (["law"], map renderResult mixedResults))
+    (testRowsOf
+      (decodeEvalPropRows
+        "nonce"
+        mixedRequests
+        "\{mixedWire}\{prefixWire "END"}"))
+
+test "the prefix decoder keeps a finished test row and drops the one cut off after it" =
+  expectEqual
+    (Some (["law"], map renderResult (take 2 mixedResults)))
+    (map
+      rowsText
+      (decodeEvalPropPrefix
+        "nonce"
+        mixedRequests
+        "\{prefixWire "prepared"}\{lawRowWire}\{prefixWire "row-end"}\{testRowWire 1 "a" 3 (Pass "4" "4")}\{testRowWire 2 "b" 4 (Fail multiLineMessage "1" "2")}\{prefixWire "row-3"}{\"kind\":\"te"))
+
+test "a test row that disagrees with its request is refused" = expectAll [
+  expectErrContains
+    "changed a row name or line"
+    (map
+      (_ => ())
+      (decodeEvalPropRows
+        "nonce"
+        [EvalTestRequest 0 "other" 3]
+        "\{testRowWire 0 "a" 3 (Pass "4" "4")}\{prefixWire "END"}")),
+  expectErrContains
+    "changed a row name or line"
+    (map
+      (_ => ())
+      (decodeEvalPropRows
+        "nonce"
+        [EvalTestRequest 0 "a" 9]
+        "\{testRowWire 0 "a" 3 (Pass "4" "4")}\{prefixWire "END"}")),
+  expectErrContains
+    "no string"
+    (map
+      (_ => ())
+      (decodeEvalPropRows
+        "nonce"
+        [EvalTestRequest 0 "law" 3]
+        (completeWire "nonce" runtimeRow))),
+]

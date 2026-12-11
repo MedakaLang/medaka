@@ -25,7 +25,7 @@
 #   5 CLOSED  6 STUCK  7 TIMEOUT  8 NOT_ON_MAIN  9 ERROR
 #
 # Test seams: $MR_CURL (default curl), $MR_API (full API base URL), $MR_GIT_URL (clone URL used to
-# fetch main and merge-result commits), $MR_RAW_BASE (where `log` fetches job traces).
+# fetch main), $MR_RAW_BASE (where `log` fetches job traces).
 
 set -u
 
@@ -126,8 +126,16 @@ snapshot() {
   eval "$snap"
 }
 
+# The second parent of a commit read from the API; fails (so the caller cannot tell) with fewer than two.
+PY_SECOND_PARENT="$(cat <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))["parent_ids"][1])
+PY
+)"
+
 # Is the newest pipeline the one for THIS head? A branch pipeline carries the head sha. A merged-results
-# or train pipeline runs on a merge commit whose second parent is the head: fetch and check. Returns
+# or train pipeline runs on a merge commit whose second parent is the head: read the commit through the
+# API. A git fetch of it would make the caller's complete clone shallow at the commit's parents. Returns
 # 0 yes, 1 no, 2 cannot tell (callers then require the same pipeline on two consecutive reads).
 pipeline_is_for_head() {
   [ -n "$PL_ID" ] || return 1
@@ -135,8 +143,8 @@ pipeline_is_for_head() {
   case "$PL_REF" in */merge | */train) ;; *) return 1 ;; esac
   if [ "${CHK_ID:-}" = "$PL_ID" ]; then return "$CHK_RC"; fi
   CHK_ID="$PL_ID"
-  if git fetch --no-tags --depth=2 -q "$GIT_URL" "$PL_SHA" 2>/dev/null; then
-    parent="$(git rev-parse 'FETCH_HEAD^2' 2>/dev/null || true)"
+  if api GET "/repository/commits/$PL_SHA" > "$wdir/commit.json" 2>>"$wdir/api.err" &&
+     parent="$(python3 -I -c "$PY_SECOND_PARENT" "$wdir/commit.json" 2>>"$wdir/api.err")"; then
     if [ "$parent" = "$MR_SHA" ]; then CHK_RC=0; else CHK_RC=1; fi
   else
     CHK_RC=2
@@ -169,11 +177,31 @@ verdict() {
   exit "$code"
 }
 
+PY_MERGE_BASE_ID="$(cat <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))["id"])
+PY
+)"
+
+# Is the head an ancestor of main? A complete clone that holds the head decides with one full fetch of main
+# and git. Any other clone (shallow, or missing the head) never fetches: the API's merge base of the head and
+# main is the head itself exactly when the head is on main, whatever the caller's clone depth.
 on_main_or_verdict() {
-  git fetch --no-tags -q "$GIT_URL" main 2>/dev/null || verdict 9 ERROR "could not fetch main from $GIT_URL, so I cannot prove the head landed" \
-    "check network access, or compare by hand: git merge-base --is-ancestor $head0 <main>"
-  if git merge-base --is-ancestor "$head0" FETCH_HEAD 2>/dev/null; then
-    verdict 0 MERGED "merged, and $(short "$head0") is an ancestor of main"
+  on_main_hint="check network access, or compare by hand: git merge-base --is-ancestor $head0 <main>"
+  if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = false ] && git cat-file -e "$head0^{commit}" 2>/dev/null; then
+    git fetch --no-tags -q "$GIT_URL" main 2>/dev/null || verdict 9 ERROR "could not fetch main from $GIT_URL, so I cannot prove the head landed" "$on_main_hint"
+    if git merge-base --is-ancestor "$head0" FETCH_HEAD 2>/dev/null; then
+      verdict 0 MERGED "merged, and $(short "$head0") is an ancestor of main"
+    fi
+  else
+    mb="$(api GET "/repository/merge_base?refs%5B%5D=$head0&refs%5B%5D=main" 2>"$wdir/api.err" > "$wdir/mb.json" &&
+          python3 -I -c "$PY_MERGE_BASE_ID" "$wdir/mb.json" 2>>"$wdir/api.err")" || mb=""
+    case "$mb" in
+      *[!0-9a-f]* | "") verdict 9 ERROR "could not read the merge base of $(short "$head0") and main from the API, so I cannot prove the head landed" "$on_main_hint" ;;
+    esac
+    [ "${#mb}" -eq 40 ] || verdict 9 ERROR "the API's merge base of $(short "$head0") and main is not a commit id: $mb" "$on_main_hint"
+    # The API answers with the full lower-case id, whatever spelling of the head `--sha` gave.
+    case "$mb" in "$(printf '%s' "$head0" | tr 'A-F' 'a-f')"*) [ -z "$head0" ] || verdict 0 MERGED "merged, and $(short "$head0") is an ancestor of main" ;; esac
   fi
   verdict 8 NOT_ON_MAIN "merged, but the head $(short "$head0") is not on main (merge commit ${MR_MERGE_SHA:-unknown})" \
     "a commit pushed after the MR joined the train can miss the merge; re-open the missing commit as a new MR"
