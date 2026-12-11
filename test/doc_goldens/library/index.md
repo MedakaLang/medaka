@@ -24,9 +24,11 @@
 
 - [`Widget`](gamma.md#widget): `data Widget`
 - [`Sizeish`](gamma.md#sizeish): `interface Sizeish a`
+  - [`sizeOf`](gamma.md#sizeish): `Sizeish a => a -> Int`
 
 ## [`owner`](owner.md)
 
 - [`Countish`](owner.md#countish): `interface Countish a`
+  - [`countOf`](owner.md#countish): `Countish a => a -> Int`
 - [`mkGadget`](owner.md#mkgadget): `Int -> Int`
 

@@ -240,39 +240,71 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`Socket`](core.md#socket): `extern data Socket (h : Authority Net)`
 - [`ListenSocket`](core.md#listensocket): `extern data ListenSocket (a : Authority Net)`
 - [`Eq`](core.md#eq): `interface Eq a`
+  - [`eq`](core.md#eq): `Eq a => a -> a -> Bool`
 - [`neq`](core.md#neq): `Eq a => a -> a -> Bool`
 - [`Semigroup`](core.md#semigroup): `interface Semigroup a`
+  - [`append`](core.md#semigroup): `Semigroup a => a -> a -> a`
 - [`Monoid`](core.md#monoid): `interface Monoid a`
+  - [`empty`](core.md#monoid): `Monoid a => a`
 - [`Ord`](core.md#ord): `interface Ord a`
+  - [`compare`](core.md#ord): `Ord a => a -> a -> Ordering`
+  - [`lt`](core.md#ord): `Ord a => a -> a -> Bool`
+  - [`gt`](core.md#ord): `Ord a => a -> a -> Bool`
+  - [`lte`](core.md#ord): `Ord a => a -> a -> Bool`
+  - [`gte`](core.md#ord): `Ord a => a -> a -> Bool`
+  - [`min`](core.md#ord): `Ord a => a -> a -> a`
+  - [`max`](core.md#ord): `Ord a => a -> a -> a`
 - [`clamp`](core.md#clamp): `Ord a => a -> a -> a -> a`
 - [`Debug`](core.md#debug): `interface Debug a`
+  - [`debug`](core.md#debug): `Debug a => a -> String`
 - [`Display`](core.md#display): `interface Display a`
+  - [`display`](core.md#display): `Display a => a -> String`
 - [`derivedShowWrap`](core.md#derivedshowwrap): `String -> String`
 - [`derivedDebugWrap`](core.md#deriveddebugwrap): `String -> String`
 - [`Hashable`](core.md#hashable): `interface Hashable a`
+  - [`hash`](core.md#hashable): `Hashable a => a -> Int`
 - [`derivedHashStep`](core.md#derivedhashstep): `Int -> Int -> Int`
 - [`println`](core.md#println): `Display a => a -> <Stdout> Unit`
 - [`print`](core.md#print): `Display a => a -> <Stdout> Unit`
 - [`Num`](core.md#num): `interface Num a`
+  - [`add`](core.md#num): `Num a => a -> a -> a`
+  - [`sub`](core.md#num): `Num a => a -> a -> a`
+  - [`mul`](core.md#num): `Num a => a -> a -> a`
+  - [`div`](core.md#num): `Num a => a -> a -> a`
+  - [`negate`](core.md#num): `Num a => a -> a`
+  - [`abs`](core.md#num): `Num a => a -> a`
+  - [`signum`](core.md#num): `Num a => a -> a`
+  - [`fromInt`](core.md#num): `Num a => Int -> a`
+  - [`rem`](core.md#num): `Num a => a -> a -> a`
 - [`isEven`](core.md#iseven): `Int -> Bool`
 - [`isOdd`](core.md#isodd): `Int -> Bool`
 - [`checkedAdd`](core.md#checkedadd): `Int -> Int -> Option Int`
 - [`checkedSub`](core.md#checkedsub): `Int -> Int -> Option Int`
 - [`checkedMul`](core.md#checkedmul): `Int -> Int -> Option Int`
 - [`Bounded`](core.md#bounded): `interface Bounded a`
+  - [`minBound`](core.md#bounded): `Bounded a => a`
+  - [`maxBound`](core.md#bounded): `Bounded a => a`
 - [`Mappable`](core.md#mappable): `interface Mappable f`
+  - [`map`](core.md#mappable): `Mappable f => (a -> <e> b) -> f a -> <e> f b`
 - [`mapConst`](core.md#mapconst): `Mappable f => b -> f a -> f b`
 - [`Applicative`](core.md#applicative): `interface Applicative f`
+  - [`pure`](core.md#applicative): `Applicative f => a -> f a`
+  - [`ap`](core.md#applicative): `Applicative f => f (a -> b) -> f a -> f b`
 - [`map2`](core.md#map2): `Applicative f => (a -> b -> c) -> f a -> f b -> f c`
 - [`map3`](core.md#map3): `Applicative f => (a -> b -> c -> d) -> f a -> f b -> f c -> f d`
 - [`Thenable`](core.md#thenable): `interface Thenable m`
+  - [`andThen`](core.md#thenable): `Thenable m => m a -> (a -> <e> m b) -> <e> m b`
 - [`flatMap`](core.md#flatmap): `Thenable m => (a -> <e> m b) -> m a -> <e> m b`
 - [`flat`](core.md#flat): `Thenable m => m (m a) -> m a`
 - [`when`](core.md#when): `Thenable m => Bool -> m Unit -> m Unit`
 - [`unless`](core.md#unless): `Thenable m => Bool -> m Unit -> m Unit`
 - [`DeferredMappable`](core.md#deferredmappable): `interface DeferredMappable (f : Effect -> Type -> Type)`
+  - [`deferMap`](core.md#deferredmappable): `DeferredMappable f => (a -> <e> b) -> f e a -> f e b`
 - [`DeferredApplicative`](core.md#deferredapplicative): `interface DeferredApplicative (f : Effect -> Type -> Type)`
+  - [`deferPure`](core.md#deferredapplicative): `DeferredApplicative f => a -> f e a`
+  - [`deferAp`](core.md#deferredapplicative): `DeferredApplicative f => f e (a -> b) -> f e a -> f e b`
 - [`DeferredThenable`](core.md#deferredthenable): `interface DeferredThenable (f : Effect -> Type -> Type)`
+  - [`deferThen`](core.md#deferredthenable): `DeferredThenable f => f e a -> (a -> <e> f e b) -> f e b`
 - [`deferFlatMap`](core.md#deferflatmap): `DeferredThenable m => (a -> <e> m e b) -> m e a -> m e b`
 - [`deferWhen`](core.md#deferwhen): `DeferredApplicative m => Bool -> m e Unit -> m e Unit`
 - [`deferUnless`](core.md#deferunless): `DeferredApplicative m => Bool -> m e Unit -> m e Unit`
@@ -283,17 +315,38 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`each`](core.md#each): `(a -> <e> Unit) -> List a -> <e> Unit`
 - [`runEach`](core.md#runeach): `Thenable m => List (m a) -> m Unit`
 - [`Alternative`](core.md#alternative): `interface Alternative f`
+  - [`noMatch`](core.md#alternative): `Alternative f => f a`
+  - [`orElse`](core.md#alternative): `Alternative f => f a -> f a -> f a`
+  - [`orElseWith`](core.md#alternative): `Alternative f => f a -> (Unit -> <e> f a) -> <e> f a`
 - [`guard`](core.md#guard): `Alternative f => Bool -> f Unit`
 - [`Bimappable`](core.md#bimappable): `interface Bimappable p`
+  - [`bimap`](core.md#bimappable): `Bimappable p => (a -> <e> c) -> (b -> <e> d) -> p a b -> <e> p c d`
+  - [`mapFirst`](core.md#bimappable): `Bimappable p => (a -> <e> c) -> p a b -> <e> p c b`
+  - [`mapSecond`](core.md#bimappable): `Bimappable p => (b -> <e> d) -> p a b -> <e> p a d`
 - [`ControlFlow`](core.md#controlflow): `data ControlFlow b`
 - [`Foldable`](core.md#foldable): `interface Foldable t`
+  - [`fold`](core.md#foldable): `Foldable t => (b -> a -> <e> b) -> b -> t a -> <e> b`
+  - [`foldRight`](core.md#foldable): `Foldable t => (a -> b -> <e> b) -> b -> t a -> <e> b`
+  - [`foldMap`](core.md#foldable): `(Foldable t, Monoid m) => (a -> <e> m) -> t a -> <e> m`
+  - [`foldUntil`](core.md#foldable): `Foldable t => (b -> a -> <e> ControlFlow b) -> b -> t a -> <e> b`
+  - [`toList`](core.md#foldable): `Foldable t => t a -> List a`
+  - [`isEmpty`](core.md#foldable): `Foldable t => t a -> Bool`
+  - [`length`](core.md#foldable): `Foldable t => t a -> Int`
 - [`Filterable`](core.md#filterable): `interface Filterable f`
+  - [`filterMap`](core.md#filterable): `Filterable f => (a -> <e> Option b) -> f a -> <e> f b`
+  - [`filter`](core.md#filterable): `Filterable f => (a -> <e> Bool) -> f a -> <e> f a`
 - [`FromEntries`](core.md#fromentries): `interface FromEntries c e`
+  - [`fromEntries`](core.md#fromentries): `FromEntries c e => List e -> c`
 - [`Index`](core.md#index): `interface Index c k v`
+  - [`index`](core.md#index): `Index c k v => c -> k -> v`
 - [`IndexMut`](core.md#indexmut): `interface IndexMut c k v`
+  - [`setIndex`](core.md#indexmut): `IndexMut c k v => c -> k -> v -> c`
 - [`Slice`](core.md#slice): `interface Slice c`
+  - [`slice`](core.md#slice): `Slice c => c -> Int -> Int -> c`
 - [`sliceInclusiveEnd`](core.md#sliceinclusiveend): `Int -> Int`
 - [`Traversable`](core.md#traversable): `interface Traversable t`
+  - [`traverse`](core.md#traversable): `(Traversable t, Thenable m) => (a -> <e> m b) -> t a -> <e> m (t b)`
+  - [`sequence`](core.md#traversable): `(Traversable t, Thenable m) => t (m a) -> m (t a)`
 - [`any`](core.md#any): `Foldable t => (a -> <e> Bool) -> t a -> <e> Bool`
 - [`all`](core.md#all): `Foldable t => (a -> <e> Bool) -> t a -> <e> Bool`
 - [`find`](core.md#find): `Foldable t => (a -> <e> Bool) -> t a -> <e> Option a`
@@ -338,11 +391,15 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`pipe`](core.md#pipe): `(a -> <e> b) -> (b -> <e> c) -> a -> <e> c`
 - [`apply`](core.md#apply): `(a -> <e> b) -> a -> <e> b`
 - [`Arbitrary`](core.md#arbitrary): `interface Arbitrary a`
+  - [`arbitrary`](core.md#arbitrary): `Arbitrary a => Unit -> <Rand> a`
+  - [`shrink`](core.md#arbitrary): `Arbitrary a => a -> List a`
 - [`arbitraryString`](core.md#arbitrarystring): `Unit -> <Rand> String`
 - [`arbitraryList`](core.md#arbitrarylist): `(Unit -> <Rand> a) -> Int -> <Rand> List a`
 - [`Rep`](core.md#rep): `data Rep`
 - [`RField`](core.md#rfield): `data RField`
 - [`Generic`](core.md#generic): `interface Generic a`
+  - [`to_rep`](core.md#generic): `Generic a => a -> Rep`
+  - [`from_rep`](core.md#generic): `Generic a => Rep -> a`
 - [`Process`](core.md#process): `extern data Process (p : Authority Exec)`
 - [`LaunchTicket`](core.md#launchticket): `extern data LaunchTicket (p : Authority Exec)`
 - [`VmProgram`](core.md#vmprogram): `extern data VmProgram`

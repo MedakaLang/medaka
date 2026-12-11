@@ -370,7 +370,8 @@ try {
     check(ownIndex.outFile === 'index.html', `index.md renders to index.html`);
     check(indexOnDisk === ownIndex.html,
       `index.html on disk IS the render of index.md (not the synthetic chapter list)`);
-    const srcLinks = (readFileSync(join(src, 'index.md'), 'utf8').match(/^- \[/gm) ?? []).length;
+    // An interface's methods are rows nested under its own.
+    const srcLinks = (readFileSync(join(src, 'index.md'), 'utf8').match(/^ *- \[/gm) ?? []).length;
     const outLinks = [...indexOnDisk.matchAll(/<li><a href="([^":#]+\.html)#/g)].length;
     check(outLinks === srcLinks,
       `index.html carries all ${srcLinks} of index.md's entry links (found ${outLinks})`);

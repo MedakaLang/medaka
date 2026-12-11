@@ -73,7 +73,7 @@ import json.{Json(..), jObject, jArray}
 import args.{ArgSpec, spec, value, withStrictDash}
 import list.{last}
 import set as S
-import string.{toLowerAscii, trimAscii}
+import string.{countWhere, split, toLowerAscii, trimAscii}
 import regex.{
   Regex, Match, mustCompile, isMatch, replaceAll, escape, find, findAll
 }
@@ -1784,7 +1784,8 @@ inventoryEntryJson moduleName (DocEntry name sig _ _ _ _) = jObject [
 
 -- Index page: one heading per module (linked to its page) with the module's
 -- one-line summary, then a link to every function and type on the page, each
--- followed by its type or the first line of its declaration.
+-- followed by its type or the first line of its declaration.  An interface's
+-- methods follow it, one row each.
 -- Instances are not listed: a reader looks a type up, not `Eq Int`.
 export
 renderIndex : List ModuleDoc -> String
@@ -1804,7 +1805,68 @@ renderIndexModule (ModuleDoc name header entries _) =
 renderIndexLink : String -> AnchorTable -> DocEntry -> String
 renderIndexLink moduleName tbl e = match e
   DocEntry name sig _ _ _ _ =>
-    "- [`\{name}`](\{moduleName}.md#\{anchorOf tbl e})\{indexSignature name sig}"
+    let target = "\{moduleName}.md#\{anchorOf tbl e}"
+    joinWith
+      "\n"
+      ("- [`\{name}`](\{target})\{indexSignature name sig}"
+        :: indexMethodRows target sig)
+
+-- The rows of an interface's methods, each typed as a function of that name
+-- is and linked to the interface.  A method is on no page heading of its own,
+-- so without a row a search of the index for `andThen` or `fold` finds
+-- nothing, or finds another module's function of the same name.
+indexMethodRows : String -> String -> List String
+indexMethodRows target sig = match splitNl sig
+  [] => []
+  first :: methods =>
+    if startsWith "interface " first then
+      let goal = interfaceGoal (dsub 10 (dlen first) first)
+      map (methodRow target goal) (filterMap methodOf methods)
+    else
+      []
+
+methodRow : String -> String -> (String, String) -> String
+methodRow target goal (name, ty) =
+  "  - [`\{name}`](\{target}): `\{constrainedBy goal ty}`"
+
+-- `  name : ty` as its two parts.  A method with a default body is on a second
+-- line of the signature as well, typed `_`: that line is `None`, so a method
+-- has one row.
+methodOf : String -> Option (String, String)
+methodOf line = do
+  at <- stringIndexOf " : " line
+  let ty = dsub (at + 3) (dlen line) line
+  if ty == "_" || not (startsWith "  " line) then
+    None
+  else
+    Some (dsub 2 at line, ty)
+
+-- A method's type under its interface's goal, joined with the constraints the
+-- method declares itself: `(Foldable t, Monoid m) => ...`.
+constrainedBy : String -> String -> String
+constrainedBy goal ty = match stringIndexOf " => " ty
+  None => "\{goal} => \{ty}"
+  Some at =>
+    let own = dsub 0 at ty
+    let bare = if startsWith "(" own then dsub 1 (dlen own - 1) own else own
+    "(\{goal}, \{bare}) => \{dsub (at + 4) (dlen ty) ty}"
+
+-- An interface's head as a constraint: a parameter written with its kind,
+-- `(f : Effect -> Type -> Type)`, is its name alone.
+interfaceGoal : String -> String
+interfaceGoal head = joinWith " " (goalWords 0 (split " " head))
+
+-- [depth] counts the parentheses open before the word.
+goalWords : Int -> List String -> List String
+goalWords _ [] = []
+goalWords depth (word :: rest) =
+  let after = depth + countWhere (== '(') word - countWhere (== ')') word
+  if depth > 0 then
+    goalWords after rest
+  else if startsWith "(" word then
+    dsub 1 (dlen word) word :: goalWords after rest
+  else
+    word :: goalWords after rest
 
 -- What the index says of an entry after its link: a value's type, or the first
 -- line of a type's declaration.  A search of the index for a name is then
