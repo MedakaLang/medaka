@@ -5,3 +5,4 @@ error: <fixtures>/io_exec.mdk:5:28: performs <Exec "ls"> where only <IO> is allo
   |
 5 | listDir _ = runCommand "ls" []
   |                             ^
+  help: `listDir`'s signature declares <IO>, and a signature names every effect its body performs
