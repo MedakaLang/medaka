@@ -1,0 +1,64 @@
+"""Build the Linux x86-64 experiment with the checkout and release named in REPORT.md."""
+from pathlib import Path
+import os, re, shutil, subprocess as sp, sys
+
+here = Path(__file__).resolve().parent
+repo, install, work = (Path(arg).resolve() for arg in sys.argv[1:4])
+work.mkdir(parents=True, exist_ok=True)
+shutil.copytree(repo / "compiler", work / "compiler", ignore=shutil.ignore_patterns("seed", "*_test.mdk"))
+with (here / "compiler-hooks.patch.txt").open("rb") as patch:
+    sp.run(["patch", "--batch", "-p1"], stdin=patch, cwd=work, check=True)
+stdlib = install / "stdlib"
+rt = repo / "runtime"
+cli = work / "compiler/driver/medaka_cli.mdk"
+sp.run([repo / "medaka", "check", cli], cwd=repo, stdout=sp.DEVNULL, check=True)
+emitter = repo / "medaka_emitter"
+def emit(output, args, env):
+    with output.open("wb") as stream:
+        sp.run([emitter, stdlib / "runtime.mdk", stdlib / "core.mdk", *args],
+               env=env, stdout=stream, cwd=work, check=True)
+    with output.open("rb+") as stream:
+        stream.seek(-3, 2)
+        if stream.read() == b"()\n":
+            stream.seek(-3, 2)
+            stream.truncate()
+
+emit(work / "worker-unlinked.ll", [cli, work / "compiler", stdlib], os.environ)
+emit(work / "package.ll", [stdlib], dict(os.environ, MEDAKA_EMIT_HALF="package"))
+sp.run([sys.executable, here / "inject.py.txt", work], check=True)
+cc = ["clang-21", "-O2", "-g", "-pthread", "-I" + str(rt)]
+def compile(src, dest, extra=()):
+    sp.run([*cc, *extra, "-c", src, "-o", dest], check=True)
+
+compile(work / "cli.ll", work / "cli.o")
+compile(work / "package.ll", work / "package.o", ["-fPIC"])
+runtime_objects = []
+for source in [rt / "medaka_rt.c", rt / "medaka_process.c", rt / "medaka_stdio.c", *sorted((rt / "vm").glob("*.c"))]:
+    obj = work / ("rt-" + source.stem + ".o")
+    compile(source, obj)
+    runtime_objects.append(obj)
+stamp = (repo / ".medaka.srcstamp").read_text().strip()
+assert re.fullmatch("[0-9a-f]{64}", stamp)
+(work / "provenance.c").write_text('const char mdk_build_fingerprint_str[] = "' + stamp + '";\nconst long long mdk_gc_initial_heap_bytes=134217728;\n')
+common = [*cc, work / "cli.o", work / "package.o", work / "provenance.c", *runtime_objects]
+flags = ["-Wl,-u,mdk_pkg", "-lgc", "-lm", "-ldl"]
+shutil.copyfile(here / "capture.c.txt", work / "capture.c")
+shutil.copyfile(here / "load.c.txt", work / "load.c")
+sp.run([*common, work / "capture.c", "-DRECORDING", "-Wl,--wrap=mdk_alloc", *flags, "-o", work / "producer"], check=True)
+modules = sorted(".".join(p.relative_to(stdlib).with_suffix("").parts) for p in stdlib.rglob("*.mdk")
+                 if p.stem not in ("core", "runtime") and not p.stem.endswith("_test"))
+entry = work / "imports.mdk"
+entry.write_text("".join(f"import {m} as Mod{i}\n" for i, m in enumerate(modules)) + 'main = println "ok"\n')
+capture = work / "captures"
+capture.mkdir()
+env = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_", "VM_IMAGE"))}
+env.update(MEDAKA_ROOT=str(install), VM_IMAGE_OUT=str(capture), MEDAKA_VM_LINK="require", GC_MARKERS="1")
+run = sp.run([work / "producer", "run", entry], env=env, cwd=work, capture_output=True, check=True)
+assert (run.stdout, run.stderr) == (b"ok\n", b""), run
+sp.run([sys.executable, here / "pack.py.txt", work, capture], check=True)
+out = work / "installation"
+shutil.copytree(stdlib, out / "stdlib")
+sp.run([*common, work / "load.c", work / "library-offsets.o", *flags, "-o", out / "medaka"], check=True)
+shutil.copyfile(here / "audit.c.txt", work / "audit.c")
+sp.run([*cc, work / "audit.c", work / "library-offsets.o", *runtime_objects, "-lgc", "-lm", "-ldl", "-o", work / "audit"], check=True)
+print(out)

@@ -15,7 +15,7 @@ import types.capability_manifest.{EntryKey(..)}
 -- Like every compiler/entries/*.mdk this is a probe driver — not compiled into the
 -- `medaka` binary and not in the emitter seed graph — so it owes no re-mint.
 
-import frontend.ast.{Decl}
+import frontend.resolve.{ResolvedProgram, resolvedCore, resolvedModules}
 import types.typecheck.{elaborateModulesWithReport}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import types.program_facts.{factsOfElab}
@@ -30,20 +30,16 @@ oracleMain () = driveModules runElab
 -- Elaborate once as an executing drive, which returns the auto-print evidence,
 -- then wrap the elaborated trees (a bare non-Unit value main is printed, an
 -- `Async` main takes the scheduler driver, #2506) and force them.
-runElab : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  <IO> Unit
-runElab inputs runtimeDecls coreDecls modules =
+runElab : DriveInputs -> ResolvedProgram -> <IO> Unit
+runElab inputs resolved =
+  let coreDecls = resolvedCore resolved
+  let modules = resolvedModules resolved
   let (elab, _, outputs) =
     elaborateModulesWithReport
       inputs
       (valueMainCandidate coreDecls modules)
       (Some "runAsyncMain")
-      runtimeDecls
-      coreDecls
-      modules
+      resolved
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let executed =

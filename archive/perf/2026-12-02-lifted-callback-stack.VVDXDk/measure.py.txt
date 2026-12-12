@@ -1,0 +1,74 @@
+from pathlib import Path
+import csv
+import hashlib
+import os
+import random
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+before, after, checkout, scratch = map(lambda value: Path(value).resolve(), sys.argv[1:5])
+d = Path(tempfile.mkdtemp(dir=scratch, prefix='vm-lifted-execution-'))
+print(d, flush=True)
+(d/'medaka.toml').write_text('[package]\nname = "callback_cost"\n')
+archive = checkout/'archive/perf'
+workloads = {
+    'choice': '2026-12-02-parser-transfer-ownership.KWTCTh/choice.mdk.txt',
+    'direct-parser': '2026-12-02-parser-transfer-ownership.KWTCTh/direct.mdk.txt',
+    'bind': '2026-12-02-package-method-tail.eoZsAT/time-bind.mdk.txt',
+    'forward': '2026-12-02-package-method-tail.eoZsAT/time-forward.mdk.txt',
+    'direct': '2026-12-02-vm-callback-buffers.aTPLoYQ6/list-walk.mdk.txt',
+    'callback': '2026-12-02-vm-callback-buffers.aTPLoYQ6/linked-fold-callback.mdk.txt',
+}
+for name, path in workloads.items():
+    shutil.copyfile(archive/path, d/(name+'.mdk'))
+startup = checkout/'test/stage_count_fixtures/startup4.mdk'
+env = {k: v for k, v in os.environ.items() if not k.startswith(('MEDAKA_', 'GC_'))}
+env.update(MEDAKA_STRICT='1', MEDAKA_VM_LINK='require', GC_MARKERS='1', GC_INITIAL_HEAP_SIZE='268435456')
+cases = {}
+for parser in ('choice', 'direct-parser'):
+    for size in (0, 8192, 32768):
+        cases[f'{parser}-{size}'] = (d/(parser+'.mdk'), [str(size)], size)
+cases['startup'] = (startup, [], 'hi')
+for name in ('bind', 'forward', 'direct', 'callback'):
+    walk = name in ('direct', 'callback')
+    args = ['100000', '1'] if walk else ['100000']
+    cases[name] = (d/(name+'.mdk'), args, 5000150000 if walk else 100000)
+arms = {'before': before, 'after': after}
+rng = random.Random(4789)
+print({k: hashlib.sha256((arm/'medaka').read_bytes()).hexdigest() for k, arm in arms.items()}, flush=True)
+with (d/'samples.tsv').open('w', buffering=1) as stream:
+    writer = csv.writer(stream, delimiter='\t', lineterminator='\n')
+    writer.writerow(['arm', 'case', 'round', 'wall_ms', 'kernel_ms', 'instructions', 'cycles'])
+    for lap in range(-1, 10):
+        order = [(arm, case) for arm in arms for case in cases]
+        rng.shuffle(order)
+        for arm, name in order:
+            root = arms[arm]
+            source, args, expected = cases[name]
+            cmd = [root/'medaka', 'run', '--engine=vm', source, *args]
+            measured = lap >= 7
+            if measured:
+                cmd = ['perf', 'stat', '-x,', '-o', d/'counter', '-e', 'instructions:u,cycles:u', '--', *cmd]
+            process_env = {**env, 'MEDAKA_ROOT': str(root)}
+            if lap < 0:
+                route = d/f'{arm}-{name}.route'
+                process_env['MEDAKA_VM_LINK_REPORT'] = str(route)
+            started = time.monotonic_ns()
+            p = sp.run(cmd, cwd=source.parent, env=process_env, capture_output=True, timeout=60)
+            elapsed = (time.monotonic_ns()-started)/1e6
+            output = p.stdout.splitlines()
+            assert p.returncode == 0 and not p.stderr and output[0] == str(expected).encode(), (arm, name, p)
+            if lap < 0:
+                assert route.read_text().startswith('path=linked ')
+                continue
+            counts = ['NA', 'NA']
+            if measured:
+                lines = (d/'counter').read_text().splitlines()
+                counts = [int(next(line.split(',')[0] for line in lines if ','+event+',' in line))
+                          for event in ('instructions:u', 'cycles:u')]
+            kernel = float(output[1])*1000 if len(output) == 2 else 'NA'
+            writer.writerow([arm, name, lap, round(elapsed, 3), kernel, *counts])
+print('PASS', flush=True)

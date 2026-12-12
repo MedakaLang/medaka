@@ -9,13 +9,15 @@ import test.{Expectation, expectEqual, expectTrue, fail}
 import test_process.{scratchDir}
 import tools.test_pins_io.{PinContext, loadPinContext}
 
-fixtureRoot : String -> <Exec, FileWrite> Result String String
+fixtureRoot : String -> <Exec, FileRead, FileWrite> Result String String
 fixtureRoot tag = do
   base <- scratchDir ()
   let root = joinPath base ("test_pins_" ++ tag)
   map (() => root) (mkdirAll root)
 
-writeTree : String -> List (String, String) -> <FileWrite> Result String Unit
+writeTree : String ->
+  List (String, String) ->
+  <FileRead, FileWrite> Result String Unit
 writeTree _ [] = Ok ()
 writeTree root ((rel, text) :: rest) = do
   let path = joinPath root rel

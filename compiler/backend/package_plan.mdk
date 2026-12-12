@@ -1,17 +1,15 @@
 import backend.emit_plan.{EmitPlan, InstanceTable(..)}
 import backend.emit_target.{Backend(..)}
 import backend.global_plan.{initialisedModules, validateGlobalInit}
-import backend.impl_groups.{ImplClauseGroup, validateImplGroups}
+import backend.impl_groups.{validateImplGroups}
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
-import frontend.ast.{Route(..)}
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), CExpr(..), DeclFacts,
-  MethodEvidence(..), implOwner, entryKey, entryMethod, entryParts, originModule
+  CProgram(..), CBind(..), CClause(..), CImplEntry, DeclFacts, implOwner,
+  entryKey, entryMethod, entryValueArity, leadingDictParams
 }
-import ir.core_walk.{foldExpr}
 import types.symbol_origins.{SymbolOrigin(..)}
 import support.ordmap.{omLookup, omHasKey, omFromNames, omKeys, omEmpty}
-import list.{lookup, nub}
+import list.{lookup}
 import map as M
 
 -- Export kinds distinguish callable code from storage; neither is an absent export.
@@ -26,6 +24,7 @@ public export data PackageBinding = PackageBinding {
   name : String,
   coreName : String,
   kind : PackageBindingKind,
+  dicts : Int,
 } deriving (Eq, Debug)
 
 -- One dictionary instance: the module that owns its impl, its instance key,
@@ -40,11 +39,19 @@ public export data PackageInstance = PackageInstance {
   slots : Int,
 } deriving (Eq, Debug)
 
--- Method pairs reference EmitPlan.implGroups; initializer names reference
+-- One impl group the package defines: its method, its instance key, and the
+-- value parameters its entries take after their leading dictionaries.
+public export data PackageMethod = PackageMethod {
+  pmMethod : String,
+  pmKey : String,
+  pmArity : Int,
+} deriving (Eq, Debug)
+
+-- Method rows reference EmitPlan.implGroups; initializer names reference
 -- EmitPlan.globalInit. Identity assignments remain owned by EmitPlan.identity.
 public export data PackagePlan = PackagePlan {
   bindings : List PackageBinding,
-  methods : List (String, String),
+  methods : List PackageMethod,
   initializers : List String,
   instances : List PackageInstance,
 } deriving (Eq, Debug)
@@ -69,22 +76,43 @@ planPackage emission program =
     Err defects
   else do
     bindings <- bindingRows facts binds M.Tip
-    let methods =
-      M.keys
-        (M.fromList
-          (map
-            (group => (((group : ImplClauseGroup).method, group.key), ()))
-            emission.implGroups))
     Ok PackagePlan {
       bindings = map snd (M.entries bindings),
-      methods = methods,
+      methods = methodRows impls,
       initializers =
         map (row => row.module) (initialisedModules emission.globalInit),
       instances = instanceRows emission facts,
     }
 
+-- One row per impl group (the entries of one method and instance key, which
+-- `validateImplGroups` holds the plan's groups to), in (method, key) order,
+-- with the value arity of the group's first entry (`entryValueArity`, the arity
+-- the call stamp reads; `core_validate.validateCalls` holds every entry of a
+-- group to it).
+export
+methodRows : List CImplEntry -> List PackageMethod
+methodRows impls =
+  M.values
+    (fold
+      (rows entry =>
+        let at = (entryMethod entry, entryKey entry)
+        if M.has at rows then
+          rows
+        else
+          M.set
+            at
+            PackageMethod {
+              pmMethod = entryMethod entry,
+              pmKey = entryKey entry,
+              pmArity = entryValueArity entry,
+            }
+            rows)
+      M.Tip
+      impls)
+
 -- One row per instance of `EmitPlan.methodTables` whose impl has a recorded
 -- owner, in key order. An instance with no owner (untyped Core) has no row.
+export
 instanceRows : EmitPlan -> DeclFacts -> List PackageInstance
 instanceRows emission facts =
   flatMap
@@ -135,7 +163,16 @@ bindingRows facts ((CBind coreName clauses _ _) :: rest) rows =
           bindingRows
             facts
             rest
-            (M.set key (PackageBinding owner name coreName kind) rows)
+            (M.set
+              key
+              (PackageBinding owner name coreName kind (bindingDicts clauses))
+              rows)
+
+-- The leading `$dict` parameters of a binding's first clause: the dictionaries
+-- a caller supplies before the value arguments. A value has none.
+bindingDicts : List CClause -> Int
+bindingDicts ((CClause parameters _) :: _) = leadingDictParams parameters
+bindingDicts [] = 0
 
 bindingIdentity : String ->
   PackageBindingKind ->
@@ -151,6 +188,9 @@ bindingIdentity coreName _ (Some (ModuleOrigin owner name)) =
 bindingIdentity coreName _ _ =
   Err ["package: binding `\{coreName}` has no declaring module"]
 
+-- What a binding's clauses make of it as an export: a value, or a function of
+-- the one arity all its clauses take.
+export
 bindingKind : String -> List CClause -> Result (List String) PackageBindingKind
 bindingKind name [] = Err ["package: binding `\{name}` has no clauses"]
 bindingKind _ [CClause [] _] = Ok PackageGlobal
@@ -202,58 +242,6 @@ importedInstanceKeys libs plan (CProgram _ _ _ impls _ facts) =
   match missing
     [] => Ok imported
     key :: _ => Err "library instance \{key} has no native instance row"
-
--- The library items of the native half `libs` that name an impl key owned by
--- no library module (a user module, or no module at all): each hit is the item
--- (a bind's Core name, or `impl <key> <method>` for a method body of a
--- library-owned impl) and the user-owned key. The native half carries its own
--- copy of such an impl and runs it without the user module's globals, so the
--- split must refuse rather than run. Syntactic over the bodies in `libs`: an
--- unused library function that names one is a hit as well. Evidence routes
--- (`RKey`, at any depth of a `CMethod` or `CDict`) are the only Core nodes
--- that name an impl key.
-export
-libraryUserImplRefs : List String -> CProgram -> List (String, String)
-libraryUserImplRefs libs (CProgram binds _ _ impls _ facts) =
-  let userOwned =
-    key => match implOwner facts key
-      Some owner => not (elem owner libs)
-      None => True
-  let hits =
-    item body =>
-      map
-        (key => (item, key))
-        (nub (filter userOwned (foldExpr (acc e => acc ++ nodeKeys e) [] body)))
-  flatMap
-      ((CBind name clauses _ _) =>
-        if elem (originModule facts name) libs then
-          flatMap ((CClause _ body) => hits name body) clauses
-        else
-          [])
-      binds
-    ++ flatMap
-      (entry => match implOwner facts (entryKey entry)
-        Some owner =>
-          if elem owner libs then
-            hits
-              "impl \{entryKey entry} \{entryMethod entry}"
-              (snd (entryParts entry))
-          else
-            []
-        None => [])
-      impls
-
--- The impl keys the node itself names; foldExpr visits the children.
-nodeKeys : CExpr -> List String
-nodeKeys (CMethod _ ev) =
-  flatMap routeKeys (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
-nodeKeys (CDict _ routes) = flatMap routeKeys routes
-nodeKeys _ = []
-
-routeKeys : Route -> List String
-routeKeys (RKey key reqs sups) = key :: flatMap routeKeys (reqs ++ sups)
-routeKeys (RProj r _) = routeKeys r
-routeKeys _ = []
 
 export
 validatePackagePlan : EmitPlan -> CProgram -> PackagePlan -> List String

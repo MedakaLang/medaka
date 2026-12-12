@@ -30,6 +30,8 @@ public export data LlvmName =
   | LSlotFunction String String
   | LSlotClosure String String
   | LSlotCall Int
+  | LTailApply Int
+  | LVectorTail Int
   | LVectorCall Int
   | LNativeCallBridge String
   | LVmBridge String
@@ -74,6 +76,8 @@ llvmName (LSlotFunction key method) =
 llvmName (LSlotClosure key method) =
   "mdk.slotclosure.\{encodeComponent key}.\{encodeComponent method}"
 llvmName (LSlotCall arity) = "mdk.slotcall." ++ intToString arity
+llvmName (LTailApply arity) = "mdk.tailapply." ++ intToString arity
+llvmName (LVectorTail arity) = "mdk.vectortail." ++ intToString arity
 llvmName (LVectorCall arity) = "mdk.vectorcall." ++ intToString arity
 llvmName (LNativeCallBridge signature) =
   "mdk.nativebridge." ++ encodeComponent signature

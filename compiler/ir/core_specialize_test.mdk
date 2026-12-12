@@ -33,7 +33,7 @@ import string.{lines, split, contains}
 import list.{head}
 
 undecidedCall : CallSite
-undecidedCall = CallSite CallDynamic False
+undecidedCall = CallSite CallDynamic False noDeclLoc
 
 -- Small hand-built Core fixtures keep this test local to the pass. `walk` has
 -- one dictionary followed by two value arguments, dispatches a method through

@@ -1,0 +1,10 @@
+-- A nullary interface method at function-typed instance heads declared in
+-- another module: the occurrence is the function, applied here.
+-- Expected: 2, hi!.
+import nullary_method_arrow_head_xmod.lib.*
+
+main =
+  let f : Int -> Int = def
+  let g : String -> String = def
+  println (f 1)
+  println (g "hi")

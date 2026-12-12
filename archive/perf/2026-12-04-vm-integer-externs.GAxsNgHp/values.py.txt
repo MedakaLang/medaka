@@ -1,0 +1,45 @@
+from pathlib import Path
+import os,subprocess,sys
+d,base,trial=map(Path,sys.argv[1:]);d.mkdir(exist_ok=True);(d/"medaka.toml").write_text("[project]\nallow-internal = true\n")
+cases={
+'partial':('''main =
+  let mask = u64BitAnd (u64Truncate 63)
+  println (u64TruncateToInt (mask (u64Truncate 106)))
+''','42'),
+'firstclass':('''apply f x y = f x y
+main = println (u64TruncateToInt (apply u64BitXor (u64Truncate 7) (u64Truncate 45)))
+''','42'),
+'shadow':('''choose u64BitAnd a b = u64BitAnd a b
+main = println (choose (x y => x - y) 49 7)
+''','42'),
+'order':('''mark : Ref Int -> Int -> U64
+mark trace value =
+  let _ = setRef trace (!trace * 10 + value)
+  u64Truncate value
+main =
+  let trace = Ref 0
+  let value = u64BitOr (mark trace 4) (mark trace 2)
+  println (!trace + u64TruncateToInt value)
+''','48'),
+'shift':('''main =
+  let high = u64ShiftLeft (u64Truncate 1) 63
+  let bit = u64TruncateToInt (u64ShiftRight high 63)
+  let zero = u64TruncateToInt (u64ShiftRight high 64)
+  println (bit + zero)
+''','1'),
+'i64bits':('''main = println (u64TruncateToInt (i64ToBits (i64FromBits (u64Truncate (-42)))))
+''','-42')}
+bg={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_'))}
+for name,(source,want) in cases.items():
+    path=d/(name+'.mdk');path.write_text(source)
+    for arm,root in [('base',base),('candidate',trial)]:
+        env=dict(bg,MEDAKA_ROOT=str(root),MEDAKA_STRICT='1')
+        for eng in ('vm','eval','native'):
+            if eng=='native':
+                exe=d/(name+'-'+arm)
+                subprocess.run([root/'medaka','build',path,'-o',exe],cwd=d,env=env,capture_output=True,check=True)
+                cmd=[exe]
+            else:cmd=[root/'medaka','run','--engine='+eng,path]
+            p=subprocess.run(cmd,cwd=d,env=env,capture_output=True,timeout=60)
+            assert (p.returncode,p.stdout,p.stderr)==(0,(want+'\n').encode(),b''),(name,arm,eng,p.stdout,p.stderr)
+        print(name,arm,'VM, eval and native agree',flush=True)

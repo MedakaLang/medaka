@@ -1,0 +1,3 @@
+import alpha.api as A
+
+main = println A.hello

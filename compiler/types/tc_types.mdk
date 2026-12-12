@@ -7,6 +7,8 @@
 
 import frontend.ast.{
   BinderId(..),
+  NameRef(..),
+  Ns,
   SiblingPair(..),
   Ty(..),
   TyConOrigin(..),
@@ -103,6 +105,7 @@ import types.publish.{
   TcDiag(..),
   ModDiags,
   PubScheme(..),
+  CompletedMains,
   TcReport,
   EntryOutcome,
   noEntryOutcome,
@@ -315,27 +318,21 @@ public export data Obligation = Obligation {
 -- orphan-instance-style acceptance widening, which §5 R2 owns).  The #1112
 -- decomposition (2026-08-08) therefore stages that: every entry carries the
 -- ordinal of the module that declared it, and every read filters
--- `entryOrd <= currentOrd`, which reproduces today's prior-modules-plus-me
--- universe.  This paragraph then predicted the semantics change would be "THE
--- deletion of one filter — `declEnvVisibleAt`, and nothing else", AND THAT
--- prediction was wrong.  A-3.6 (#1558) found the one predicate had grown readers on
--- structurally different subjects — instance candidacy, but also the alias table,
--- the ctor overlay pool, the field-owner multimap, the data param-kind table and
--- `CE` — so one deletion would have widened five things where the spec licenses
--- one.  By owner ruling the predicate SPLIT: `ieCandidacyVisibleAt` carries the
--- instance axis (graph-global, C4/I2), this one keeps the ordinal body for the name
--- axis.  What survives of the design is the ROUTING rule, which is what made the
--- split cheap: route every ordinal test through the predicate matching its SUBJECT,
+-- `entryOrd <= currentOrd`: the prior-modules-plus-me universe.  The one predicate
+-- has readers on structurally different subjects — the alias table, the ctor overlay
+-- pool, the field-owner multimap, the data param-kind table and `CE` — and instance
+-- candidacy is not among them: it is the env's scope (`ieScope`, the import
+-- closure).  Route every ordinal test through the predicate matching its SUBJECT,
 -- and never open-code `<=` at a read site.
 --
 -- what is live today, and what is not — this unit's bar is BYTE-IDENTICAL, so
 -- it may not move a judgment.  LIVE: `buildDeclEnvs` runs at the ONE Module-mode
--- driver entry, `graphPreamble` (under `driveGraphK`, with `checkModulesPreambleK`
--- its two-component projection), and `deAllDecls` supplies the whole-graph decl list
+-- driver entry, `graphPreamble` (under `driveGraphK`, with `checkModules` reading
+-- three of its components), and `deAllDecls` supplies the whole-graph decl list
 -- that entry previously concatenated inline, so a mis-built envelope is LOUD
 -- (effect-domain population would miss a module's `effect` decls) rather than
 -- silent.  The filter is live through the read-side readers (`declEnvRowVisible`,
--- `ieSnapAt`, `ceLookupAt`), never through a pre-filtered row list, so no whole-row
+-- `ceLookupAt`), never through a pre-filtered row list, so no whole-row
 -- accessor exists.
 --
 -- ORDINALS.  The prelude is 0; then each module of the loader's dependency-first
@@ -653,46 +650,33 @@ public export data ImplRow =
 -- sentence said "the three buckets" while there were four, which is how
 -- a "five stampers" comment elsewhere came to be wrong about seven.
 public export data ImplEnv = ImplEnv {
-  ieRows : List ImplRow,  -- whole-graph, build order; the snapshot fold reads this
+  ieRows : List ImplRow,  -- whole-graph, build order
   ieConcrete : MultiRegistry ImplRow,
   ieHeadless : MultiRegistry ImplRow,
   ieByHead : MultiRegistry ImplRow,
-  -- A-3.4 PR2, and it is a performance invariant, not a cache.  One entry per
-  -- distinct module ordinal, in ordinal order: `(o, universe of every row with
-  -- ordinal <= o)`.  `ieUniverseAt` SELECTS from this; it does not rebuild.
-  --
-  -- why it exists — MEASURED, and it is the tree's signature mistake caught in its
-  -- own gate.  Folding the whole visible prefix on EVERY read, i.e. once per module, is
-  -- O(modules x impls) where the accumulator it replaces was O(impls) TOTAL.  That is the
-  -- "rescan the accumulated universe once per module" quadratic (#154), which
-  -- `diff_compiler_perf_scaling.sh`'s modules shape catches: net alloc 730 MB -> 2191 MB -> 7345 MB,
-  -- r1=3.00 r2=3.35, ** SUPERLINEAR (ALLOC) ** against a 3.0 ceiling and a
-  -- documented FLAT ~2.0 expectation.
-  --
-  -- The fix costs nothing because the registries are PERSISTENT: a snapshot retains
-  -- structure that is already shared, so this is M pointers, not M copies.  Built by
-  -- ONE left fold over `ieRows` (already in ordinal order), so the whole table is
-  -- O(impls) to construct and a read is a walk of visible ordinals with no
-  -- allocation at all.
-  --
-  -- The values are IDENTICAL to the per-read rebuild, by construction rather than
-  -- by assertion: `ieRows` is in ordinal order, so "every row with ordinal <= cur" is
-  -- a PREFIX of `ieRows`, and inserting a prefix in order through the same
-  -- `growImplUniverse` writer is the same value the filtered rebuild produced.
-  ieUnivSnaps : List (Int, ImplUniverse),
+  -- Whose reads these are.  The rows and indexes above are built once for the whole
+  -- graph and shared; a module's env differs from it in this field alone, so
+  -- seating a module costs one record copy and no index is rebuilt per module
+  -- (a per-module rebuild is O(modules x impls), which
+  -- `diff_compiler_perf_scaling.sh`'s modules shape grades).
+  ieScope : ImplScope,
 }
+
+-- The impls a reader may see (DICT-SEMANTICS §8 I5).  `ScopeAll` is the whole
+-- graph: the envelope's own env and the flat probes.  `ScopeReach s` admits a row
+-- iff its module ordinal is in `s`, the ordinals of the reading module, the prelude
+-- and the reader's transitive imports.
+-- Not an `Option`: `ScopeAll` admits every row, where an absent set would admit none.
+-- lint-disable-next-line rule-clone-type
+public export data ImplScope = ScopeAll | ScopeReach (Map Int Unit)
 
 -- Fold the envelope's modules, in ordinal order, into one whole-graph registry.
 -- The sequence number runs across the WHOLE build (not per module), which is what
 -- makes `InstRef` unique without relying on `(mid, ord)` being injective.
--- The impl fold's whole state: the registry, the build-wide sequence number, and
--- the `ieUnivSnaps` accumulator.  One record so the fold can be RESUMED from a
--- prefix rather than restarted -- see `DeclEnvAcc`.
-public export data ImplAcc = ImplAcc {
-  iaEnv : ImplEnv,
-  iaSeq : Int,
-  iaSnaps : (List (Int, ImplUniverse), ImplUniverse),
-}
+-- The impl fold's whole state: the registry and the build-wide sequence number.
+-- One record so the fold can be RESUMED from a prefix rather than restarted -- see
+-- `DeclEnvAcc`.
+public export data ImplAcc = ImplAcc { iaEnv : ImplEnv, iaSeq : Int }
 
 -- ═══ THE `CE` REGISTRY ═══════════════════════════
 -- §2 K: *"CE (class environment): interfaces with declared parameter kinds …,
@@ -822,9 +806,9 @@ public export data ClassEnv = ClassEnv {
 
 -- ── #2563: the METHOD namespace, keyed by declaration identity (stage K) ──────
 -- Which interface declaration does the method spelling `n` mean in module M?  One
--- table answers it for every driver: `deMethods`, folded with the rest of `DeclEnvs`
--- from the stamped graph (so the emitter child, which never runs resolve, builds the
--- same one), and read at M's ordinal through `declEnvVisibleAt`.
+-- table answers it for every driver: `deMethods`, folded with the rest of
+-- `DeclEnvs` from the stamped graph (so every driver builds the same one), and
+-- read at M's ordinal through `declEnvVisibleAt`.
 --
 -- The answer is per (module, spelling) and is computed on first read and memoized in
 -- `ModuleCtx` (`methodScopeHere`).  Never rebuild a per-module projection of the whole
@@ -848,11 +832,17 @@ public export data MethodRow = MethodRow {
 -- the prelude is keyed under `"core"`.  `meIfaceExports` keeps each row's method LIST
 -- rather than a `CE` key because `selectIfaceRows` narrows a row to the methods a
 -- member list names (S1-NS, per method), which a key cannot express.
+-- `meSubjectExports` / `meSubjectIfaceExports` hold, for each test subject with a
+-- plain import, its row under `frontend.visibility.FullView`: the exported row plus
+-- what its written plain imports carry.  Only its sibling reads them
+-- (`importerMethodRows`, `importerIfaceIndex`).
 public export data MethodEnv = MethodEnv {
   meByName : OrdMap (List MethodRow),  -- spelling → its declarations, in ordinal order
   meExports : OrdMap (List (String, Ident)),
   meIfaceExports : OrdMap (List (String, List String)),
   meCoreIfaceSet : OrdMap Unit,  -- every method name in the `"core"` row of `meIfaceExports`
+  meSubjectExports : OrdMap (List (String, Ident)),
+  meSubjectIfaceExports : OrdMap (List (String, List String)),
 }
 
 -- What one spelling means in one module:
@@ -885,6 +875,9 @@ public export data GraphCtx = GraphCtx {
   config : Ref TcConfig,
   -- The drive's trace sink, `diTrace` of its inputs (`None`: every trace off).
   trace : Option TraceSink,
+  -- The ids of the modules resolve rejected (`DriveInputs.diRejected`), fixed at the
+  -- mint: a method nothing binds in one is a diagnostic, in any other a panic.
+  graphRejected : List String,
   -- Per module: the (dependency id, method name) pairs `deAliasMethodImports`
   -- admitted for dispatch without the program binding that bare name, so the
   -- import seed can tell an admission from a written binding.
@@ -895,7 +888,7 @@ public export data GraphCtx = GraphCtx {
   dictEligibleRef : Ref (List String),
   dictEligibleSetRef : Ref (OrdMap Unit),
   builtinExternNamesRef : Ref (OrdMap (Ty, List (String, Int))),
-  promotionHarvestRef : Ref (List String),
+  promotionHarvestRef : Ref (OrdMap (List String)),
   mainSchemeRef : Ref (Option Scheme),
   -- The graph's mark sets (`markSetsOf`), written by the Module-arm driver
   -- preambles and read by `checkBodyImpl` to mark each module's groups on the
@@ -923,6 +916,13 @@ public export data TcConfig = TcConfig {
   tcIoJoinProfile : String,
   tcStdlibOwned : OrdMap Unit,
   tcFlatEntryIsStdlib : Bool,
+  -- Whether the driver supplied the two ownership facts above.  A driver that did
+  -- not leaves them empty, which is not the same as "no module is the stdlib's".
+  tcOwnershipKnown : Bool,
+  -- `DriveInputs.diIncrements`. `tcKey` leaves it out: it decides only where
+  -- an increment may declare an impl, and an increment's check is served to
+  -- no other drive.
+  tcIncrements : OrdMap Unit,
   tcKey : String,
   tcSibling : List SiblingPair,
 }
@@ -949,31 +949,101 @@ public export data TraceSink = TraceSink {
 -- knows it: the tree arm continues from the prelude's shipped trees only under it.
 -- [diSibling] holds one pair per module the driver's loader classified as its
 -- subject's test sibling: that importer sees the subject's full view
--- (`frontend.visibility.viewOf`).
+-- (`frontend.visibility.viewOf`).  [diRejected] names the modules resolve rejected
+-- (`frontend.resolve.resolvedRejectedModules`); a drive entry that holds the
+-- program fills it, every other record leaves it empty.  [diScopeAnswers] is what
+-- each module's resolve scope answers (`frontend.resolve.resolvedScopes`), filled
+-- with [diRejected]; a drive's mark sets refuse a record without it.
 public export data DriveInputs = DriveInputs {
   diExecutedMainDriver : Option EntryKey,
   diManifestRequests : List ManifestSelector,
   diStdlibOwned : OrdMap Unit,
+  -- The modules of the drive that are increments of one module, as the inputs
+  -- of a REPL session are: each holds what any of them declares as its own.
+  diIncrements : OrdMap Unit,
   diFlatEntryIsStdlib : Bool,
+  diOwnershipKnown : Bool,
   diTrace : Option TraceSink,
   diIoJoinGrants : List (String, EffParamTy),
   diProfileName : String,
   diPreludeKey : Option (Int, Int),
   diSibling : List SiblingPair,
+  diRejected : List String,
+  diScopeAnswers : Option ScopeAnswers,
 }
+
+-- What the program's module scopes answer, by module id: a bare name's class at
+-- rungs 2 to 5, an alias key's binding, and the declaration a spelling names,
+-- typed as `MarkSets` holds them, since this module cannot name
+-- `frontend.name_scope.NameScope`.  [saNamespace] is the declaration a spelling
+-- names in one namespace, which resolve's origin stamp writes, a constructor or
+-- record head at `NsCtor`; [saPrelude] is
+-- the same answer from the prelude rung alone over the prelude a drive checks
+-- the program after, for the runtime catalog, which no module's scope holds.
+-- [saRuntime] is the runtime catalog the prelude rung answers its externs from.
+public export data ScopeAnswers = ScopeAnswers {
+  saScopeClass : String -> String -> ScopeClass,
+  saAliasKey : String -> String -> AliasKeyBinding,
+  saReference : String -> String -> Option NameRef,
+  saNamespace : String -> Ns -> String -> Option NameRef,
+  saPrelude : List Decl -> PreludeAnswer,
+  saRuntime : List Decl,
+}
+
+-- What the prelude rung binds a spelling to in a namespace.  The same alias as
+-- `frontend.resolve.ScopeAnswer`: `frontend` may not import `types`, so each side
+-- declares its own.
+export type PreludeAnswer = Ns -> String -> Option NameRef
+
+-- The drive's scope answers, or the gap that left a drive without them: a
+-- function of its own so a test can read the text, since a `test` cannot catch
+-- the panic `driveScopeAnswers` raises on the gap.
+export
+scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
+scopeAnswersIn =
+  toResult
+    "drive entered with no scope answers (no `withRejected` filled its inputs)"
+
+-- The drive's scope answers; a drive that never filled them is refused, since
+-- marking and stamping without them would answer every name with none.
+export
+driveScopeAnswers : Option ScopeAnswers -> ScopeAnswers
+driveScopeAnswers answers = match scopeAnswersIn answers
+  Ok found => found
+  Err gap => panic gap
+
+-- What the prelude rung of the drive [inputs] over its prelude [core] answers,
+-- which the runtime catalog's signatures are stamped from.
+export
+drivePrelude : DriveInputs -> List Decl -> PreludeAnswer
+drivePrelude inputs core =
+  (driveScopeAnswers inputs.diScopeAnswers).saPrelude core
+
+-- The source keys of a keyed drive, one per module, and whether it records the
+-- interfaces of the modules it checks.  A `ReadOnly` drive serves what the process
+-- cache already holds and records nothing: a one-shot verb's drive.  The two arms
+-- are two ways of driving, not a success and a failure, so `Result` would misname them.
+-- lint-disable-next-line rule-clone-type
+public export data StepKeys =
+  | Recording (List (Option String))
+  | RecordingWithFiles (List (Option String)) (OrdMap String)
+  | RecordingWithTrees (List (Option String)) (OrdMap String)
+  | RecordingWithValues (List (Option String)) CompletedMains
+  | ReadOnly (List (Option String))
+  | ReadOnlyTrees (List (Option String))
 
 -- What one graph drive is handed besides its output selection: [daValueMain] is the
 -- caller's value-main candidate (`autoPrintWanted`), [daExecutes] names the `async`
 -- driver of a caller that runs or emits the trees, [daPreludeKey] is the
 -- desugar-cache generation pair of the prelude interface (`checkCoreMemoized`), and
 -- [daKeyed] is the full chain key with one source key per module before the entry,
--- for a drive that serves and records module interfaces.
+-- for a drive that serves module interfaces, and whether it records them.
 public export data DriveArgs = DriveArgs {
   daInputs : DriveInputs,
   daValueMain : Bool,
   daExecutes : Option String,
   daPreludeKey : Option (Int, Int),
-  daKeyed : Option (String, List (Option String)),
+  daKeyed : Option (String, StepKeys),
   daRuntime : List Decl,
   daCore : List Decl,
   daModules : List (String, List Decl),
@@ -1647,7 +1717,7 @@ public export data PendingMethodDict = PendingMethodDict {
 -- == "what a per-run reset clears" — enforced by the constructor: a new accumulator cannot
 -- be added to the survive-set without appearing in freshCrossRun (and thus the reset).
 -- This is a record OF Refs (fields stay `Ref …`), NOT a record of values: the grow helpers
--- (appendUniverseAccums / appendDataUniverse / growImplUniverse) and the Module-arm copies
+-- (appendUniverseAccums / appendDataUniverse) and the Module-arm copies
 -- mutate the field-Refs in place, so no whole-record copy is allocated per grow/push.
 public export data CrossRun = CrossRun {
   universeMethodDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),  -- #1351: the interface dispatch-index universe, keyed ((IfaceRef, method name), Int).  Its bare-name-keyed predecessor `universeMethodDispatchIdxRef` was RETIRED by L5 (CONTRACT) once `dispatchIdxScoped` stopped falling back to it — read via `methodDispatchIdxByIdRef`.
@@ -1672,7 +1742,7 @@ public export data CrossRun = CrossRun {
   -- `implCompletenessMsgsOfMap` calls, and parameter kinds through `ceSlotKindsAt`),
   -- `deData.deAliases` (`aliasUniverseAt`; a copy would silently carry
   -- `rejectCyclicAliases`' per-module deletions), `deModules` and `deImpls`
-  -- (`ieUniverseAt`, the single answer to "what impls exist" on the Module path).
+  -- (`ieUniverse`, the single answer to "what impls exist" on the Module path).
   -- Do not add a cross-run copy beside stage K (design law L1): that is two answers
   -- to one question, and the copy is the one whose population depends on
   -- marshalling order.
@@ -1696,21 +1766,7 @@ public export data CrossRun = CrossRun {
   -- prelude's under `core`, from the core pass or the prelude interface, then each
   -- module's as its check ends or as a tree record replays it.
   initOrdersRef : Ref (List (String, List String)),
-  -- Each module's top-level bindings, impls and interface default bodies that may run an
-  -- impl declared outside that module's import closure, with those impls
-  -- (`tc_init.initReachSummary`, which says how each is keyed), newest row first,
-  -- written as the module's check ends or as a record replays it.  A module whose
-  -- check reached no such impl has a row with no bindings; a module with no row was not
-  -- recorded, which is not the same.
-  initReachRef : Ref (List (String, List (String, List ForeignImpl))),
 }
-
--- An impl declared outside some module's import closure, as a diagnostic names it: its
--- `impl I T` spelling and the module that declares it.
-public export data ForeignImpl = ForeignImpl {
-  fiLabel : String,
-  fiModule : String,
-} deriving (Eq)
 
 -- self/mutually-recursive constrained-fn call sites.  At such a site the callee's
 -- own constraints are not yet registered (its letrec group is still inferring),
@@ -2015,7 +2071,7 @@ public export data GraphRun = GraphRun {
   -- the point that module's stampers used to run.  `drainStampQueue` replays them in
   -- module order at graph end.  See `StampCtx`.
   stampCtxs : Ref (List StampCtx),
-  -- the channel's length, maintained by `pushGoal` / `dropGoalsSince`, so a mark is
+  -- the channel's length, maintained by `pushGoal`, so a mark is
   -- O(1) — `goalsMark` is taken at every `let` and SCC bracket
   goalsN : Ref Int,
   -- The ordinal source for this run's evidence ids.  Graph-global and
@@ -2184,6 +2240,15 @@ public export data ModuleCtx = ModuleCtx {
 -- writes each before any read, except `currentModuleRef`, `matchOracle` and
 -- `matchWarnings`, which the mint sets: the module id, and the `CheckRunSeed` (or, on a
 -- path that does not seed, the previous record's oracle and warnings).
+-- A field read `r.f`, or a record update `{ r | f = v }`, held for the type of
+-- `r`: the receiver's type, the types its resolution unifies through (a read's
+-- result variable; an update's assigned values), whether it is a `.value`
+-- read, and the action that resolves it against the receiver as it then is.
+-- A `.value` read has an answer for a receiver that never gets a type, the
+-- `Ref` read; anything else held is then ambiguous.
+public export data HeldFieldRead =
+  HeldFieldRead Mono (List Mono) Bool (Unit -> Unit)
+
 public export data ModuleCells = ModuleCells {
   currentScope : Ref ScopeCursor,
   -- #2705 / S2-DECL (d): method occurrences whose bare spelling has two or more
@@ -2197,7 +2262,12 @@ public export data ModuleCells = ModuleCells {
   -- the binding scope they were recorded in closes (`resolvePendingJoins`)
   pendingJoinsRef : Ref (List PendingJoin),
   fileValueFlows : Windowed (Option Loc, Mono, Mono),
-  fileValueScopes : Ref (List (List (Option Loc, Mono, Mono), Int)),
+  -- the effect scopes now open, innermost first
+  openEffectScopes : Ref (List OpenEffectScope),
+  -- file bounds whose row was still open when their expression was met,
+  -- newest first; held until the outermost effect scope closes
+  -- (`finishFileValueScope`)
+  fileBoundCandidates : Ref (List FileBoundCandidate),
   rigidEffvarsRef : Ref (Map Int Unit),
   rigidAuthvarsRef : Ref (Map Int Unit),
   -- Effect provenance: for each (binding, label key), the first site in that
@@ -2246,7 +2316,7 @@ public export data ModuleCells = ModuleCells {
   methodAliasEntriesRef : Ref (OrdMap MethodEntry),  -- #1386: the alias method spellings (`A.mth`, a member alias's local) this module's imports supply, each to its declaration's entry — see `aliasQualifiedMethodEntries`
   methodScopeCtxRef : Ref (Option (List Decl, Int)),  -- #2563: this module's decls and ordinal, the inputs `methodScopeHere` reads at
   methodScopeMemoRef : Ref (OrdMap MethodScope),  -- #2563: `methodScopeAt`'s answers for the spellings this module has read
-  aliasMethodOriginsRef : Ref (OrdMap String),  -- #1386: the alias-qualified method spellings this module's imports bring into scope (`import m as A` ⇒ `A.mth`, `import m.{mth as loc}` ⇒ `loc`), each mapped to the ORIGIN method name.  A projection of the same candidate rows that supply `methodAliasEntriesRef`, UNFILTERED (the supply drops ambiguous and unresolvable keys; see `aliasMethodSpellings`), so this table is a superset of the supply's key set; read through `originMethodName`.
+  aliasMethodOriginsRef : Ref (OrdMap String),  -- The alias-qualified method spellings this module's imports bring into scope (`import m as A` ⇒ `A.mth`, `import m.{mth as loc}` ⇒ `loc`), each mapped to the ORIGIN method name.  A projection of the same candidate rows that supply `methodAliasEntriesRef`, before the supply's per-key decision (which drops ambiguous and unresolvable keys; see `aliasMethodSpellings`), so this table is a superset of the supply's key set; read through `originMethodName`.
   implObls : Windowed UObligation,  -- #841: pendingImplObligations/N, ported onto Windowed; #991: onto UObligation
   poisonedVars : Ref (List Int),
   deferrableVarIds : Ref (Map Int Unit),  -- #838 I2: QUANTIFIED (forwarded) var ids of every generalized scheme — `undeterminedGoalExempt` defers a goal on these into the scheme
@@ -2260,6 +2330,7 @@ public export data ModuleCells = ModuleCells {
   patLitPending : Ref (List (Mono, Int, Option Loc)),  -- integer literal PATTERNS inferred since the enclosing pattern site began, awaiting `settlePatLits`
   patLitDeferred : Ref (List (Mono, Int, Option Loc)),  -- integer literal patterns whose scrutinee type was still unknown at their site (`settlePatLitsGo`)
   matchChecksDeferred : Ref (List (Mono, List Arm, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
+  fieldReadsHeld : Ref (List HeldFieldRead),  -- field reads and record updates whose receiver type was unknown where they stand while several record types declare the field, newest first (`settleFieldReads`)
   numlitRanges : Ref (List (Mono, Int, Option Loc)),  -- every source integer literal's (var, value, loc), for the fixed-width range check (`checkFixedWidthLiterals`)
   wideLitRanges : Ref (List (Mono, String, Int, Int, Bool, Option Loc)),  -- every wide literal's (var, lexeme, halves, negated, loc), for `checkWideLiterals`
   numlitUntainted : Ref (List (Mono, Loc)),
@@ -2277,10 +2348,10 @@ public export data ModuleCells = ModuleCells {
   obls : Windowed UObligation,  -- #838 I1: the call channel (pendingCallObligations/N), ported onto Windowed
   absorptions : Windowed AbsorptionEvent,  -- #839 2a: row-unifier atom-discard trail (write-only in 2a); windowed per body by the existing obls brackets
   -- #837: keyed by (binding-name, binding-id) — the id from resolve's
-  -- stampBindingIds, so a where-helper `g`'s obligations can no longer leak onto
+  -- stampTopScope, so a where-helper `g`'s obligations can no longer leak onto
   -- an unrelated top-level `g` (retires the three snapshot/restore windows).
   schemeObligationsRef : Ref (List ((String, Int), List VecObl)),
-  -- #837: each TOP-LEVEL value binder → its stampBindingIds id, set once per
+  -- #837: each TOP-LEVEL value binder → its stampTopScope id, set once per
   -- module (checkBodyImpl) right after stamping.  registerSchemeObligations reads
   -- it to tag a top-level member's obligations with its binding id.
   schemeDefIdsRef : Ref (OrdMap Int),
@@ -2472,6 +2543,9 @@ public export data TcEnv = TcEnv {
 --   dcCallee — while unifying one argument or result of an application, the
 --     spelling of the application's head when that head is not a body-local
 --     binder; a mismatch there can name a selectively imported head as the cause.
+--   dcArgument — while unifying one argument of an application with the slot it
+--     fills: the slot's type and the argument's, in that order.  A mismatch found
+--     inside them names both whole types.
 --   dcMethodMismatch — while unifying an interface default body against its
 --     declared type: a leaf mismatch names the method.
 --   dcGroup — inside the inference of a top-level binding group: that group's
@@ -2494,8 +2568,21 @@ public export data DoCtx = DoCtx {
 --   gcPendingEscapes — the retained post-hoc escape walk's findings, held until
 --     the group's solver scope has closed, so the scoped report (located at the
 --     call) wins and the walk adds only what the solver did not see.
+--   gcDeferredEscapes — each member with the atoms its body performs at an
+--     authority the walk could not yet read.  The walk says nothing of them;
+--     the solver's report reads them to learn the body performed the label.
 public export data GroupCtx = GroupCtx {
-  gcPendingEscapes : Ref (List (String, Option Loc, String)),
+  gcPendingEscapes : Ref (List PendingEscape),
+  gcDeferredEscapes : Ref (List (String, List Atom)),
+}
+
+-- One finding of the escape walk: the member, where it is reported, the
+-- report, and the atoms its body performs beyond its signature's row.
+public export data PendingEscape = PendingEscape {
+  peMember : String,
+  peLoc : Option Loc,
+  peMessage : String,
+  peExtras : List Atom,
 }
 
 public export data DynCtx = DynCtx {
@@ -2504,6 +2591,7 @@ public export data DynCtx = DynCtx {
   dcDo : Option DoCtx,
   dcMethodMismatch : Option String,
   dcCallee : Option String,
+  dcArgument : Option (Mono, Mono),
   dcGroup : Option GroupCtx,
   dcPerformSites : Option (Ref (List (Ref Effvar, Option Loc))),
   dcModule : ModuleCtx,
@@ -2518,6 +2606,7 @@ dynFor mctx = DynCtx {
   dcDo = None,
   dcMethodMismatch = None,
   dcCallee = None,
+  dcArgument = None,
   dcGroup = None,
   dcPerformSites = None,
   dcModule = mctx,
@@ -2669,8 +2758,8 @@ methodGrantKey ifaceWord method = "\{ifaceWord}#\{method}"
 
 -- The binder-name and grant state belong to the lineage (`Lineage`), so a row
 -- outlives the drive that wrote it, and each table is kept by what its key is:
---   * an evidence ordinal (`gsOccs`, `gsGrantOnly`) never repeats in a lineage, so
---     the rows stay;
+--   * each drive starts empty occurrence tables (`gsOccs`, `gsGrantOnly`).
+--     A saved module restores the rows under its evidence ordinals;
 --   * a variable id or scope ordinal the drive mints afresh (`lasQuantified`,
 --     `gsSourceless`, `gsBodies`) and a module's file-bound site (`gsBounds`,
 --     `gsValueBounds`) are cleared when the lineage starts (`graphLineageRun`); a
@@ -2936,6 +3025,10 @@ public export data MStep k g s = MVar k | MKids (List (g, s)) | MOk | MFail
 --     program: the §6.1 separating case adds a third impl that is ⊑ both, and at the
 --     goal that third impl is the unique minimum.  Acceptance now belongs to the
 --     goal-site `min⊑` reject (F-3c / #1155), which is a HARD error at a closed goal.
+--     That reject sees a pair only in a module whose scope holds both impls.  A pair
+--     whose two modules do not import each other is in no such module's scope unless
+--     a third imports both, and each of the two commits its own open goals to its own
+--     impl; that pair is HARD (DICT-SEMANTICS §8 I5.4, `cohUnrelated`).
 --
 -- the scan now collects one of each class, not "the first conflict".  Returning a
 -- single classified verdict would have made a soft pair found first HIDE a hard pair
@@ -2961,7 +3054,14 @@ public export data CohScan =
 -- module id to stamp.  The proxy is correct exactly while that holds and silently
 -- wrong the moment the per-module sweep is fed rows that carry a real id — which is
 -- what pointing it at `IE` does.  See `cohSoftInScope` for the failure it prevents.
-public export data CohSweep = CohSweepOwn | CohSweepGlobal
+-- The whole-graph sweep carries `deReach` (module id to its transitive imports):
+-- an incomparable pair is an error there when neither module reaches the other
+-- (DICT-SEMANTICS §8 I5.4).
+-- Not an `Option`: the per-module sweep is a different sweep, not a missing table.
+-- lint-disable-next-line rule-clone-type
+public export data CohSweep =
+  | CohSweepOwn
+  | CohSweepGlobal (OrdMap (OrdMap Unit))
 
 -- ── TYPECHECK-AUDIT C7: canonical-impl-key registry ────────────────────────
 -- One entry per USER impl (regardless of `requires`): the methods it defines (to
@@ -3084,20 +3184,17 @@ public export data MethodGrantUse = MethodGrants Int (List Expr) | NoGrants
 -- method to its interface default body) creates a head entry, so a default-method
 -- call on a type WITH an impl is satisfied; a default-method call on a type with
 -- NO impl is rejected — both matching the oracle.
--- The KEYED impl universe consumed by the obligation checkers below.  Bundles
--- the two buckets `insertUnivImplAt` writes: concrete-head impls keyed "iface|tag" and
--- HEADLESS-receiver impls keyed by iface (matched against ANY receiver).  Standalone
--- builds one from its whole prog via `buildImplUniverse` (O(N) once); the Module path
--- PROJECTS this value out of stage K's `IE` at the reading module's ordinal
--- (`ieUniverseAt`, selecting from the per-ordinal `ieUnivSnaps` built once by
--- `ieBuildSnapsGo`) and keeps no persistent accumulator.  The same `insertUnivImplAt`
--- writer mints the keys on both paths, so they agree.
+-- The KEYED impl universe consumed by the obligation checkers below: the impl
+-- env's two interface-keyed buckets, concrete-head impls keyed "iface|tag" and
+-- HEADLESS-receiver impls keyed by iface (matched against ANY receiver), under the
+-- env's scope.  It is a view of the env (`ieUniverse`), not a second table, so the
+-- obligation check and the selector read the same rows.
 -- Both buckets are IDENTITY-KEYED registries.  What each
 -- key carries, and what it deliberately does NOT:
 --   * the INTERFACE half is an IDENTITY key on both the writer and every reader
 --     `tabKeyOf NsIface` over the occurrence's `TyConOrigin`, see
 --     `oblIfaceKey`.  An impl that HAS an identity is additionally indexed under its
---     bare spelling, for goals that cannot supply one: see `insertUnivImplKeys`.
+--     bare spelling, for goals that cannot supply one: see `oblIfaceKeys`.
 --   * the RECEIVER-HEAD half is the `TabKey` inside the `HeadKey` that
 --     `headTyconTy` projected, so it carries the head's declaring module
 --     wherever the pipeline has one (module path) and lands in `TkBare`
@@ -3108,7 +3205,7 @@ public export data MethodGrantUse = MethodGrants Int (List Expr) | NoGrants
 -- declare.  They use `mregAppendK`, not `mregAddK`, because within one bucket
 -- the FORWARD declaration order is semantic (`findMatchingImplReqsU`).
 public export data ImplUniverse =
-  ImplUniverse (MultiRegistry (List Ty, List Require)) (MultiRegistry (List Ty, List Require))
+  ImplUniverse ImplScope (MultiRegistry ImplRow) (MultiRegistry ImplRow)
 
 -- What an undetermined goal's counted candidates decide (DICT-SEMANTICS §3, §4.2
 -- OD3).  None leaves the goal no instance.  One is the instance.  So is one that
@@ -3164,8 +3261,53 @@ public export data ScopedImplMethod = ScopedImplMethod {
 -- lint-disable-next-line rule-clone-type
 public export data MethodBodyKind = ImplBody ImplBodySite | DefaultBody
 
+-- An expression whose file bound waits for a row to be settled, with the scope
+-- it was met in.  [FunctionInSlot] is a function-valued expression and the type
+-- of the slot it flows into; [ForcedBody] is the body of a top-level value and
+-- the row forcing it performs.
+public export data FileBoundCandidate =
+  | FunctionInSlot Expr Mono ScopeId
+  | ForcedBody Expr EffRow ScopeId
+
+-- What an instance head settles for the goal it was selected for.  [HeadHolds]
+-- carries the head's variables as the goal gives them, type and row variables
+-- alike.  [HeadRowsDiffer] is a head that has the goal's shape and writes
+-- another effect row.
+public export data HeadScope =
+  | HeadHolds (List (String, Mono))
+  | HeadShapeDiffers
+  | HeadRowsDiffer
+
+-- What a walk over a selected instance is for.  [JudgesHead] is the checker's
+-- walk: every row and authority of its goal is settled, so it holds the
+-- instance to them and reports a difference.  [ReadsHead] is a walk run for a
+-- residual (a binder's context, an impl head's): the goal's rows are the
+-- binder's still, to be quantified or solved, so it reads the instance's
+-- prerequisites under the shape match and leaves the verdict to the checker.
+public export data HeadUse = JudgesHead | ReadsHead
+
+-- What a goal's qualifiers owe the type its evidence was built at, one per
+-- position where either side is qualified.  [QualifierTop] is a qualifier
+-- facing an unqualified type, which is the type at its domain's top;
+-- [QualifierSame] is two qualifiers at one position.
+public export data QualifierDebt =
+  | QualifierTop Authority
+  | QualifierSame Authority Authority
+
+-- One open effect scope: the file-value channel as it stood at the open, and
+-- the length of each obligation channel then, so the close reads the goals the
+-- scope recorded.
+public export data OpenEffectScope = OpenEffectScope {
+  oesFlows : (List (Option Loc, Mono, Mono), Int),
+  oesImplObls : Int,
+  oesObls : Int,
+}
+
+-- An impl body's site.  [ibImplTvMap] and [ibHeadSig] are the head's scope: its
+-- type variables, and its row variables and authority binders.
 public export data ImplBodySite = ImplBodySite {
   ibImplTvMap : List (String, Mono),
+  ibHeadSig : SigVars,
   ibHeadMonos : List Mono,
   ibRequires : List Require,
   ibScope : ScopeId,
@@ -3267,6 +3409,7 @@ public export data ExportBinding = ExportBinding {
   xbScheme : Scheme,
   xbStandalone : Option Scheme,
   xbExtern : Bool,
+  xbDictionary : Bool,
 }
 
 public export data ModuleSeed = ModuleSeed {
@@ -3276,24 +3419,24 @@ public export data ModuleSeed = ModuleSeed {
   msImportedNames : OrdMap Unit,
   -- the imported names that denote an extern
   msImportedExterns : OrdMap Unit,
+  msImportedDictNames : List String,
 }
 
 -- Shared preamble of the ONE graph driver (`driveGraphK`), and of the schemes-only
--- `checkModulesK` beside it: reset the cross-module accumulators, derive the graph
--- identity indexes and the declaration envelope, register abstract record types,
--- compute the mark sets, and run the core pass.  `graphPreamble` below is the
--- function; `checkModulesPreambleK` is its two-component projection.
+-- drivers (`checkModules`, `checkModulesPartialLast`) beside it: reset the
+-- cross-module accumulators, derive the graph identity indexes and the
+-- declaration envelope, register abstract record types, compute the mark sets,
+-- and run the core pass.  `graphPreamble` below is the function; the
+-- schemes-only drivers read a subset of its components.
 --
--- #1110: the caller acquires type-constructor identity FIRST
+-- The caller acquires type-constructor identity FIRST
 -- (`stampGraphTyOrigins`, the resolve→typecheck channel) and hands this preamble
 -- the ALREADY-STAMPED prelude and modules.  It is not done here, where one line
--- would serve both callers, for a specific reason: `checkModulesPreambleK`'s
--- inferred type is pinned by the selfproc LEG A golden, and widening its result to
--- carry the stamped decls back out is the one change that would make that golden's
--- move non-additive.
+-- would serve both callers: each caller stamps first and hands the stamped decls
+-- in, so the preamble's result does not carry them back out.
 -- ── the core pass's cache key ────────────────────────────────────────────────
 -- The prelude (runtime + core) is typechecked at the head of EVERY driver entry
--- (`checkModulesPreambleK` below): `medaka check`, the LSP on each didChange, and
+-- (`graphPreamble` below): `medaka check`, the LSP on each didChange, and
 -- the playground on each keystroke all pay it again for the same two decl lists.
 -- So the diagnostics arm caches the core pass's result as a value
 -- (`PreludeInterface`, types/prelude_interface.mdk) keyed by the prelude trees'
@@ -3311,9 +3454,9 @@ public export data ModuleSeed = ModuleSeed {
 -- its imports' did not, and core's cannot change under a process.  So the
 -- prelude's own contribution to each is derived once and RESUMED -- the envelope
 -- fold from its accumulator (`DeclEnvAcc`), the three graph identity indexes from
--- core's rows, the mark sets from core's decl-level facts.  MEASURED on the
--- `import list` warm analyze of ruling 7's LSP proxy: `checkModulesPreambleK` was
--- 49.6M of 97.2M Ir, of which `buildDeclEnvs` 33.2M and `markSetsOf` 11.3M.
+-- core's rows, the mark sets from core's decl-level facts.  On a warm analyze
+-- the preamble is a large share of the work, most of it `buildDeclEnvs` and
+-- `markSetsOf`.
 --
 -- The key is the SAME `desugaredPreludeKey` generation pair `checkCoreMemoized`
 -- uses, and for the same reason: the AST carries mutable Refs and no equality, so
@@ -3546,6 +3689,8 @@ public export data StampStep =
 -- when it began for those two (`enterStampCtx`).  The other five are empty: nothing
 -- the drain runs after `enterStampCtx` reads them, a reachability claim that, unlike
 -- the run fields', rests on the drain's call graph and must be re-made when it grows.
+-- That call graph includes the closure `scInit` holds, whose body is `tc_module`'s
+-- (`initStepOf`): it reads what it captured when the module closed, never this record.
 public export data StampCtx = StampCtx {
   scModule : String,
   scModuleCtx : ModuleCtx,
@@ -3555,6 +3700,11 @@ public export data StampCtx = StampCtx {
   -- the spans (`locKey`) of the goals and admitted-set occurrences whose types
   -- mention a live root's variable when the module closed (`liveLocsOf`)
   scLiveLocs : List String,
+  -- the module's initialisation rules and order (`types/tc_init`), run after its
+  -- stamp steps: given each evidence site's solved routes (`None` while unsolved), the
+  -- I2 and I3 diagnostics and the placing of the module's `CrossRun.initOrdersRef` row;
+  -- the same type as `tc_stamp.InitStep` (which this module cannot import): keep in step
+  scInit : Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))),
 }
 
 -- A finding of the graph-end drain, under the module it belongs to: a verdict the
@@ -3580,20 +3730,44 @@ public export data DrainFinding = DrainFinding {
 -- shadow component per user module (#1354).  `msArgNames` is the arg-dispatch NAME
 -- set (names only — the indices are answered by the identity-keyed
 -- `argDispatchIdxByIdRef`, written here so a marked tree can be inferred by
--- whichever driver marked it).  `msBareDictNames` is the `=>`-constrained
--- function set WITHOUT any promotion — the seed the check drivers mark with outright
--- and the promotion fixpoint grows.
+-- whichever driver marked it). `msPreludeDictNames` holds the dictionary functions
+-- available from the implicit prelude.
 public export data MarkSets = MarkSets {
   msMarkRpNames : List String,
   msMarkSharedNames : List String,
   msGraphShadowNames : List String,
   msArgNames : List String,
-  msBareDictNames : List String,
-  msUnits : List (String, List Decl),  -- `("core", coreDecls) :: modules`, for import-alias expansion
+  msPreludeDictNames : OrdMap Unit,
   -- What a module's scope binds a bare name to at rungs 2 to 5, by module id
   -- and name (`frontend/name_scope.mdk`).
   msScopeClass : String -> String -> ScopeClass,
+  -- What a module's scope binds an alias key to, by module id and key: a dotted
+  -- spelling `A.n`, or the local `k` of `import m.{n as k}` (SHADOW-SEMANTICS L10).
+  msAliasKey : String -> String -> AliasKeyBinding,
+  -- The declaration a module's scope binds a spelling, bare or dotted, to, by
+  -- module id and spelling: the stamp's answer for an occurrence no local or own
+  -- top-level binder holds.  Nothing when the scope binds none or two.
+  msReference : String -> String -> Option NameRef,
+  -- The declaration a module's scope binds a spelling to in one namespace, by
+  -- module id: the stamp's answer for a constructor or record head, at `NsCtor`.
+  -- Nothing when the scope binds none or two; a head no constructor binds is
+  -- rejected by resolve.
+  msNamespace : String -> Ns -> String -> Option NameRef,
+  -- Whether the module graph declares the identity: a value, interface method
+  -- or constructor of the module it names, private declarations included.
+  msDeclared : Ident -> Bool,
 }
+
+-- An alias key's binding in a module's scope: a value, one interface method by
+-- its identity, two or more declarations (the methods among them by identity,
+-- then the declaring module of each value among them), or no answer (the scope
+-- binds nothing there, or the drive installed no scopes).
+public export data AliasKeyBinding =
+  | AliasKeyValue
+  | AliasKeyMethod Ident
+  | AliasKeyAmbiguous (List Ident) (List String)
+  | AliasKeyUnknown
+  deriving (Eq, Debug)
 
 -- A bare name's binding at rungs 2 to 5 of the ladder (docs/spec/SHADOW-SEMANTICS.md
 -- L2): a value, an interface method, or neither (unbound there, or ambiguous).
@@ -3644,12 +3818,11 @@ public export data PreludeMarkFacts = PreludeMarkFacts {
 --
 -- One module's marking state: the mark context (`moduleMarkCtx`), the binding-id
 -- scope resolve's `stampTopScope` minted for the module, and the dict-name set —
--- the bare set plus every promotion so far (earlier modules through
--- `promotionHarvestRef`, this module's earlier groups through
--- `markRecursiveOccurrences`) plus this module's import aliases of those names.
+-- the module's own signatures, its selected imports, and the functions its
+-- earlier groups promoted (`markRecursiveOccurrences`).
 public export data ModuleMarking = ModuleMarking {
   mmCtx : MarkCtx,
-  mmTop : OrdMap Int,
+  mmTop : OrdMap NameRef,
   mmDictSet : Ref (OrdMap Unit),
   -- the value names the module defines at top level or imports: a use of one is
   -- that binding, never a catalog extern of the same spelling
@@ -3657,6 +3830,15 @@ public export data ModuleMarking = ModuleMarking {
   -- the externs among the names the module declares or imports
   mmExterns : OrdMap Unit,
 }
+
+-- The integer binding id typecheck keys a stamped reference's obligations by: the id
+-- its module's top-level table holds for a `Global` name, the bare-name fallback 0
+-- for a `Local`.
+export
+refBindingId : ModuleCtx -> String -> NameRef -> Int
+refBindingId mctx x (Global _) =
+  optionOr 0 (omLookup x mctx.mcCells.schemeDefIdsRef.value)
+refBindingId _ _ (Local _) = 0
 
 -- What one `dictPass` call reads a method occurrence's published entry from: the
 -- drive's index, and then, by ordinal, the occurrences the call itself mints
@@ -3678,9 +3860,9 @@ public export data PassMethod = PassMethod String Route (List Route)
 -- ++ reexportSeed coreV prog depEnv`), and the DEPENDENCY-FIRST threading of
 -- depEnv (PREPEND `(mid,pubV)::depEnv`, so importSeed's first-match picks the
 -- nearest dependency), the data oracle accumulator (`oracleAccExtend` by
--- `publicDataDecls prog`) and accAll (`++ prog`, the cumulative impl-body universe).
+-- `publicDataDecls prog`) and the earlier interface declarations, newest first.
 -- Each driver supplies:
---   * worker  : prev mid seed oracleAcc accAll prog -> (schemes, extra, mctx) — runs
+--   * worker  : prev mid seed oracleAcc priorIfaces prog -> (schemes, extra, mctx) — runs
 --               the per-module pass; MUST surface schemes (pubV needs it for the
 --               next depEnv) plus its driver-specific payload extra.  [prev] is the
 --               record current before the module; [mctx] the one it was checked in,
@@ -3702,8 +3884,8 @@ public export data PassMethod = PassMethod String Route (List Route)
 -- `AccumulateNone` neither is read, so both are threaded unchanged (no copy of the
 -- growing left operand, which would make the graph O(modules^2) in allocation) and
 -- a path that consumes neither does O(|prog|) per module.  Under `AccumulateBoth`
--- each is extended (`oracleAccExtend oracleAcc (publicDataDecls prog)`,
--- `accAll ++ prog`).  No worker reads one accumulator without the other.
+-- both are extended by the declarations they use. A checked module restores
+-- source order when it consumes the interface prefix.
 public export data Accumulate = AccumulateNone | AccumulateBoth
 
 -- Where a module sits in the fold's right-to-left `collect`: the terminal (entry)

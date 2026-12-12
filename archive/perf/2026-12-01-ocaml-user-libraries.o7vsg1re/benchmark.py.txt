@@ -1,0 +1,60 @@
+from pathlib import Path
+import sys
+import tempfile,subprocess as sp,statistics,random,time,csv,os,shutil
+s=Path(sys.argv[1]).resolve()
+d=Path(tempfile.mkdtemp(dir=s,prefix='vm-ocaml-custom-libraries-'));print(d,flush=True)
+rng=random.Random(4792)
+env={k:v for k,v in os.environ.items() if not k.startswith(('OCAML','CAML','GC_','MEDAKA_'))}
+args=['-noinit','-noprompt','-I',str(d)]
+cases={}
+def build(args):
+    p=sp.run(args,cwd=d,capture_output=True,env=env,check=True)
+    assert not p.stderr,p
+def file(name,code):
+    (d/name).write_text(code);return name
+def script(case,cmd):cases[case]=[str(x) for x in cmd]
+simple=file('plain.ml','let () = print_endline (string_of_int 4)\n')
+script('source-plain',['ocaml',*args,simple])
+build(['ocamlc','-o','plain.byte',simple]);script('prebuilt-plain',['ocamlrun','plain.byte'])
+for n in (1,128):
+    mods=[]
+    for c in 'abcd':
+        m=f'bench_{c}{n}'
+        source=file(m+'.ml',''.join(f'let f{i} x = x + 1\n' for i in range(n)))
+        build(['ocamlc','-c',source]);mods.append(m)
+    code='let () = print_endline (string_of_int (0 '+''.join(' |> '+m.capitalize()+'.f0' for m in mods)+'))\n'
+    entry=file(f'main{n}.ml',code)
+    runtime=file(f'load{n}.ml',''.join(f'#load "{m}.cmo";;\n' for m in mods)+code)
+    objects=[m+'.cmo' for m in mods]
+    exe=f'prelinked{n}'
+    build(['ocamlmktop','-o',exe,*objects])
+    build(['ocamlc','-o',f'main{n}.byte',*objects,entry])
+    script(f'dynamic-{n}',['ocaml',*args,runtime])
+    script(f'prelinked-{n}',[d/exe,*args,entry])
+    script(f'prebuilt-{n}',['ocamlrun',f'main{n}.byte'])
+    for case in ('dynamic','prelinked','prebuilt'):
+        key=f'{case}-{n}'
+        proc=sp.run(['strace','-qq','-f','-e','openat','-o',d/(key+'.trace'),*cases[key]],env=env,cwd=d,capture_output=True,check=True)
+        assert proc.stdout==b'4\n' and not proc.stderr
+        trace=(d/(key+'.trace')).read_text().splitlines()
+        for suffix,expected in [('cmo',4 if case=='dynamic' else 0),('cmi',0 if case=='prebuilt' else 4)]:
+            found={m for m in mods if any((m+'.'+suffix+'"') in line and ' = -1' not in line for line in trace)}
+            assert len(found)==expected,(key,suffix,found)
+meds={}
+with (d/'samples.tsv').open('w') as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(['mode','lap','case','elapsed_ms','instructions'])
+    for mode,reps in [('wall',31),('counts',9)]:
+        for i in range(-2,reps):
+            order=list(cases);rng.shuffle(order)
+            for key in order:
+                cmd=cases[key]
+                if mode=='counts':cmd=['perf','stat','-o',d/'counter','-x,','-e','instructions:u',*cmd]
+                start=time.monotonic_ns();proc=sp.run(cmd,env=env,cwd=d,capture_output=True,check=True);ms=(time.monotonic_ns()-start)/1e6
+                assert proc.stdout==b'4\n' and not proc.stderr
+                count=int(next(line.split(',')[0] for line in (d/'counter').read_text().splitlines() if 'instructions:u' in line)) if mode=='counts' else 'NA'
+                if i>=0:
+                    meds.setdefault((mode,key),[]).append(ms if mode=='wall' else count)
+                    writer.writerow([mode,i,key,ms,count])
+            stream.flush()
+        for key,x in sorted(meds.items()):
+            if key[0]==mode:print(key,round(statistics.median(x),3),flush=True)

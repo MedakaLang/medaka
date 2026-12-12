@@ -1,0 +1,3 @@
+export
+pick : Num a => a -> a
+pick x = x + 20

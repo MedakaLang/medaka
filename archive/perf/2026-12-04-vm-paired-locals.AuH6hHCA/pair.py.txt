@@ -1,0 +1,44 @@
+from pathlib import Path
+import shutil,subprocess,sys
+repo,objects,out=map(Path,sys.argv[1:])
+rt=out/"runtime";shutil.copytree(repo/"runtime",rt);vm=rt/"vm"
+def replace(path,old,new):
+    s=path.read_text();assert s.count(old)==1,(path,old);path.write_text(s.replace(old,new))
+replace(vm/"object.h","MDK_VM_SLOT_INT_CALL, MDK_VM_DISPATCH_COUNT","MDK_VM_SLOT_INT_CALL, MDK_VM_LOAD_PAIR, MDK_VM_DISPATCH_COUNT")
+replace(vm/"interp.c","    [MDK_VM_SLOT_CONST_INT] = &&slot_const_int,","    [MDK_VM_LOAD_PAIR] = &&load_pair,\n    [MDK_VM_SLOT_CONST_INT] = &&slot_const_int,")
+replace(vm/"interp.c","load_slot:\n",'''load_pair:
+  value = stack.words[frame->base + OPERAND(0)];
+  if (stack.word_capacity - stack.word_count >= 2 && budget.root->steps < budget.deadline) {
+    size_t base = stack.word_count;
+    uint32_t other = mdk_vm_u32(function->code + pc + 1);
+    stack.words[base] = value;
+    stack.words[base + 1] = stack.words[frame->base + other];
+    mdk_vm_stack_grow_reserved(&stack, base + 2);
+    ++budget.root->steps;
+    pc += 5;
+    goto next_instruction;
+  }
+  goto push;
+load_slot:
+''')
+replace(vm/"link.c","    at += 1 + 4 * operands;\n  }\n}\n\nstatic int validate_function",'''    at += 1 + 4 * operands;
+  }
+  for (uint32_t at = 0; f->code_size - at >= 10;) {
+    if (code[at] == MDK_BC_LOAD_SLOT && code[at + 5] == MDK_BC_LOAD_SLOT) {
+      code[at] = MDK_VM_LOAD_PAIR;
+      at += 10;
+    } else {
+      at += 1 + 4 * ((f->layout[at] - 1u) & 3u);
+    }
+  }
+}
+
+static int validate_function''')
+cc=["clang-21","-O2","-g","-pthread","-I"+str(vm),"-I"+str(rt)]
+for name,src in [("entry",objects/"replay-enter.c"),("pair-interp",vm/"interp.c"),("pair-link",vm/"link.c")]:
+    subprocess.run(cc+["-c",src,"-o",out/(name+".o")],check=True)
+others=[p for p in objects.glob("rt-*.o") if p.stem not in ("rt-enter","rt-interp","rt-link")]
+for arm,changed in [("base",[objects/"rt-interp.o",objects/"rt-link.o"]),("pair",[out/"pair-interp.o",out/"pair-link.o"])]:
+    folder=out/arm;folder.mkdir()
+    subprocess.run(cc+[objects/"cli.o",objects/"package.o",objects/"stamp.c",out/"entry.o",*others,*changed,"-Wl,-u,mdk_pkg","-lgc","-lm","-ldl","-o",folder/"medaka"],check=True)
+print("linked two runtimes",flush=True)

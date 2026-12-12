@@ -1,0 +1,5 @@
+-- `k` exports `K` abstractly, so `A.K` binds no constructor, with the remedy
+-- the bare spelling gets
+import k as A
+
+main = println (debug (A.K { v = 1 }))

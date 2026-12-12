@@ -1,0 +1,8 @@
+-- L3: a function and a value of one name in one where group are a duplicate
+f = x 1 + k
+  where
+    x n = n
+    k = 3
+    x = 2
+
+main = f

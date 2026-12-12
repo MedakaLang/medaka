@@ -1,0 +1,7 @@
+-- L1/L2: a parameter spelled `__fallthrough__` is an ordinary Int binder; the guard chain's own fall-through is a different name
+g : Int -> Int -> Int
+g __fallthrough__ n
+  | n > 0 = __fallthrough__
+  | otherwise = 0 - __fallthrough__
+
+main = println (g 7 1)

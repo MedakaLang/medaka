@@ -37,13 +37,15 @@ flat/ambiguous resolution whose extra diagnostics depend on clause order), thoug
 reached via a different route (whole-type `(..)` collision rather than a bare
 member import) — filed separately as #3337 rather than folded into #733, since the
 two have not been traced to a common source-level cause, only inferred to share a
-shape. There is also an emitter-verdict disagreement on this fixture, same
-mechanism as #733's own row: test/EMITTER-VERDICT-LEDGER.txt.
+shape. The raw emitter agrees with `check` on this fixture in every ordering: the
+ungated child refuses the R-AMBIGUOUS-CTOR reject itself (`refuseResolved`,
+compiler/entries/entry_support.mdk), so test/EMITTER-VERDICT-LEDGER.txt holds no
+row for it.
 
 Directory renamed from `1284-...` to `3337-...` per test/IMPORT-ORDER-LEDGER.txt's
 own rule that a ledgered row's directory must be named `<issue-number>-...`.
 
-Ledgered in test/EMITTER-VERDICT-LEDGER.txt against #3337. The
+Unledgered in both ledgers. The
 test/IMPORT-ORDER-LEDGER.txt row drained once a module resolve rejected stopped
 reporting typecheck diagnostics (that file's 2026-10-01 drain note); the check-side
 answer is now graded invariant.

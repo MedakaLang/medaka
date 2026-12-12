@@ -7,16 +7,20 @@
 -- the grid and the property compare two independent implementations of that
 -- rule.
 
-import bytes.{decodeUtf8Lossy, fromArrayAssumeByteDomain}
+import bytes.{
+  decodeUtf8, decodeUtf8Lossy, elemIndexWithin, encodeUtf8,
+  equalsIgnoreCaseAscii, fromArrayAssumeByteDomain
+}
 import list.{replicate}
-import string.{fromUtf8, split, toChars}
-import test.{expectEqual}
+import math.{floorMod}
+import string.{fromUtf8, repeat, split, toChars}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
 
 -- # The reference reading
 
 -- The low eight bits of an element, as `fromUtf8` reads it.
 refByte : Array Int -> Int -> Int
-refByte raw i = (raw[i] % 256 + 256) % 256
+refByte raw i = floorMod raw[i] 256
 
 refCont : Array Int -> Int -> Bool
 refCont raw i =
@@ -137,6 +141,22 @@ prop "fromUtf8 and decodeUtf8Lossy agree with the reference reading" (raw : Arra
 
 -- # Fixed cases
 
+test "strict UTF-8 decoding carries whole scalars across scan boundaries" =
+  let text = repeat 30001 "x🐟"
+  let input = encodeUtf8 text
+  let truncated = fromArrayAssumeByteDomain [|0xf0, 0x9f, 0x90|]
+  expectAll [
+    expectEqual (Some text) (decodeUtf8 input),
+    expectEqual None (decodeUtf8 (input ++ truncated)),
+  ]
+
+test "bounded byte search returns the first offset in a long window" =
+  let raw = encodeUtf8 (repeat 50000 "x" ++ "%%")
+  expectAll [
+    expectEqual None (elemIndexWithin 0 50000 37 raw),
+    expectEqual (Some 50000) (elemIndexWithin 1 50002 37 raw),
+  ]
+
 -- 4000 stray continuation bytes are 4000 maximal subparts; `toChars` sizes
 -- its result from the count the string caches, so the two must agree.
 test "fromUtf8 of stray continuation bytes gives one U+FFFD each" =
@@ -151,3 +171,41 @@ test "an overlong encoding is U+FFFD, never the ASCII it spells" =
 test "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" =
   let raw = arrayMakeWith 128 (i => if isEven i then 255 else 44)
   expectEqual (replicate 64 "�" ++ [""]) (split "," (fromUtf8 raw))
+
+-- # Case-insensitive ASCII comparison
+
+test "equalsIgnoreCaseAscii ignores the case of ASCII letters" = expectAll [
+  expectTrue
+    (equalsIgnoreCaseAscii
+      (encodeUtf8 "Content-Length")
+      (encodeUtf8 "content-length")),
+  expectTrue (equalsIgnoreCaseAscii (encodeUtf8 "aBc-1") (encodeUtf8 "AbC-1")),
+  expectTrue (equalsIgnoreCaseAscii (encodeUtf8 "") (encodeUtf8 "")),
+]
+
+test "equalsIgnoreCaseAscii is False for different lengths and letters" = expectAll
+  [
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "a") (encodeUtf8 "ab")),
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "") (encodeUtf8 "a")),
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "abc") (encodeUtf8 "abd")),
+  ]
+
+test "equalsIgnoreCaseAscii folds only the letters, not the bytes beside them" = expectAll
+  [
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "@") (encodeUtf8 "`")),
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "[") (encodeUtf8 "{")),
+  ]
+
+test "equalsIgnoreCaseAscii gives a byte of 0x80 or above only itself" = expectAll
+  [
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "É") (encodeUtf8 "é")),
+    expectTrue (equalsIgnoreCaseAscii (encodeUtf8 "aÉ") (encodeUtf8 "AÉ")),
+    expectFalse
+      (equalsIgnoreCaseAscii
+        (fromArrayAssumeByteDomain [|0x61, 0xc3, 0x89|])
+        (fromArrayAssumeByteDomain [|0x41, 0xc3, 0xa9|])),
+    expectFalse
+      (equalsIgnoreCaseAscii
+        (fromArrayAssumeByteDomain [|0xff|])
+        (fromArrayAssumeByteDomain [|0x7f|])),
+  ]

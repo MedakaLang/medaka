@@ -4,1445 +4,1790 @@
 
 A command-line argument parser.
 
-- [`Arity`](args.md#arity)
-- [`Visibility`](args.md#visibility)
-- [`Unknown`](args.md#unknown)
-- [`Trailing`](args.md#trailing)
-- [`FlagSpec`](args.md#flagspec)
-- [`ArgSpec`](args.md#argspec)
-- [`Args`](args.md#args-1)
-- [`switch`](args.md#switch)
-- [`value`](args.md#value)
-- [`valueList`](args.md#valuelist)
-- [`oneOf`](args.md#oneof)
-- [`intValue`](args.md#intvalue)
-- [`internal`](args.md#internal)
-- [`spec`](args.md#spec)
-- [`withTrailing`](args.md#withtrailing)
-- [`withUnknown`](args.md#withunknown)
-- [`withStrictDash`](args.md#withstrictdash)
-- [`canonical`](args.md#canonical)
-- [`rosterOf`](args.md#rosterof)
-- [`unknownFlagMessage`](args.md#unknownflagmessage)
-- [`missingValueMessage`](args.md#missingvaluemessage)
-- [`invalidValueMessage`](args.md#invalidvaluemessage)
-- [`helpBlockOf`](args.md#helpblockof)
-- [`flagLabel`](args.md#flaglabel)
-- [`usageExitCode`](args.md#usageexitcode)
-- [`parseArgs`](args.md#parseargs)
-- [`flag`](args.md#flag)
-- [`flagValue`](args.md#flagvalue)
-- [`lastValue`](args.md#lastvalue)
-- [`flagValues`](args.md#flagvalues)
+- [`Arity`](args.md#arity): `data Arity`
+- [`Visibility`](args.md#visibility): `data Visibility`
+- [`Unknown`](args.md#unknown): `data Unknown`
+- [`Trailing`](args.md#trailing): `data Trailing`
+- [`FlagSpec`](args.md#flagspec): `data FlagSpec`
+- [`ArgSpec`](args.md#argspec): `data ArgSpec`
+- [`Args`](args.md#args-1): `data Args`
+- [`switch`](args.md#switch): `List String -> String -> FlagSpec`
+- [`value`](args.md#value): `List String -> String -> String -> FlagSpec`
+- [`valueList`](args.md#valuelist): `List String -> String -> String -> FlagSpec`
+- [`oneOf`](args.md#oneof): `List String -> List String -> String -> FlagSpec`
+- [`intValue`](args.md#intvalue): `List String -> String -> String -> FlagSpec`
+- [`internal`](args.md#internal): `FlagSpec -> FlagSpec`
+- [`spec`](args.md#spec): `String -> List FlagSpec -> ArgSpec`
+- [`script`](args.md#script): `String -> List FlagSpec -> ArgSpec`
+- [`withTrailing`](args.md#withtrailing): `Trailing -> ArgSpec -> ArgSpec`
+- [`withUnknown`](args.md#withunknown): `Unknown -> ArgSpec -> ArgSpec`
+- [`withStrictDash`](args.md#withstrictdash): `ArgSpec -> ArgSpec`
+- [`withOperands`](args.md#withoperands): `String -> ArgSpec -> ArgSpec`
+- [`withNoOperands`](args.md#withnooperands): `ArgSpec -> ArgSpec`
+- [`canonical`](args.md#canonical): `FlagSpec -> String`
+- [`rosterOf`](args.md#rosterof): `ArgSpec -> List String`
+- [`commandOf`](args.md#commandof): `ArgSpec -> String`
+- [`unknownFlagMessage`](args.md#unknownflagmessage): `ArgSpec -> String -> String`
+- [`unexpectedOperandMessage`](args.md#unexpectedoperandmessage): `ArgSpec -> String -> String`
+- [`missingValueMessage`](args.md#missingvaluemessage): `ArgSpec -> String -> String`
+- [`invalidValueMessage`](args.md#invalidvaluemessage): `ArgSpec -> String -> String -> String`
+- [`helpBlockOf`](args.md#helpblockof): `ArgSpec -> String`
+- [`flagLabel`](args.md#flaglabel): `FlagSpec -> String`
+- [`usageOf`](args.md#usageof): `ArgSpec -> String`
+- [`usageExitCode`](args.md#usageexitcode): `Int`
+- [`parseArgs`](args.md#parseargs): `ArgSpec -> List String -> Result String Args`
+- [`Outcome`](args.md#outcome): `data Outcome`
+- [`outcomeOf`](args.md#outcomeof): `ArgSpec -> List String -> Outcome`
+- [`scriptUsageExitCode`](args.md#scriptusageexitcode): `Int`
+- [`parseOrExit`](args.md#parseorexit): `ArgSpec -> <Stdout, Stderr> Args`
+- [`flag`](args.md#flag): `String -> Args -> Bool`
+- [`flagValue`](args.md#flagvalue): `String -> Args -> Option String`
+- [`lastValue`](args.md#lastvalue): `String -> Args -> Option String`
+- [`flagValues`](args.md#flagvalues): `String -> Args -> List String`
 
 ## [`array`](array.md)
 
 Operations on `Array a`.
 
-- [`singleton`](array.md#singleton)
-- [`make`](array.md#make)
-- [`makeWith`](array.md#makewith)
-- [`fromList`](array.md#fromlist)
-- [`range`](array.md#range)
-- [`copy`](array.md#copy)
-- [`get`](array.md#get)
-- [`first`](array.md#first)
-- [`last`](array.md#last)
-- [`reverse`](array.md#reverse)
-- [`sliceClamped`](array.md#sliceclamped)
-- [`take`](array.md#take)
-- [`drop`](array.md#drop)
-- [`concat`](array.md#concat)
-- [`zip`](array.md#zip)
-- [`zipWith`](array.md#zipwith)
-- [`unzip`](array.md#unzip)
-- [`setInPlace`](array.md#setinplace)
-- [`swap`](array.md#swap)
-- [`fill`](array.md#fill)
-- [`blit`](array.md#blit)
-- [`sortInPlaceBy`](array.md#sortinplaceby)
-- [`sortInPlace`](array.md#sortinplace)
-- [`sortBy`](array.md#sortby)
-- [`sort`](array.md#sort)
-- [`sortOn`](array.md#sorton)
-- [`find`](array.md#find)
-- [`findIndex`](array.md#findindex)
-- [`foldWithIndex`](array.md#foldwithindex)
-- [`forEachWithIndex`](array.md#foreachwithindex)
-- [`mapWithIndex`](array.md#mapwithindex)
+- [`singleton`](array.md#singleton): `a -> Array a`
+- [`make`](array.md#make): `Int -> a -> Array a`
+- [`makeWith`](array.md#makewith): `Int -> (Int -> <e> a) -> <e> Array a`
+- [`fromList`](array.md#fromlist): `List a -> Array a`
+- [`range`](array.md#range): `Int -> Int -> Array Int`
+- [`copy`](array.md#copy): `Array a -> Array a`
+- [`get`](array.md#get): `Int -> Array a -> Option a`
+- [`first`](array.md#first): `Array a -> Option a`
+- [`last`](array.md#last): `Array a -> Option a`
+- [`reverse`](array.md#reverse): `Array a -> Array a`
+- [`sliceClamped`](array.md#sliceclamped): `Int -> Int -> Array a -> Array a`
+- [`take`](array.md#take): `Int -> Array a -> Array a`
+- [`drop`](array.md#drop): `Int -> Array a -> Array a`
+- [`concat`](array.md#concat): `Array (Array a) -> Array a`
+- [`zip`](array.md#zip): `Array a -> Array b -> Array (a, b)`
+- [`zipWith`](array.md#zipwith): `(a -> b -> <e> c) -> Array a -> Array b -> <e> Array c`
+- [`unzip`](array.md#unzip): `Array (a, b) -> (Array a, Array b)`
+- [`setInPlace`](array.md#setinplace): `Int -> a -> Array a -> Unit`
+- [`swap`](array.md#swap): `Int -> Int -> Array a -> Unit`
+- [`fill`](array.md#fill): `a -> Array a -> Unit`
+- [`blit`](array.md#blit): `Array a -> Int -> Array a -> Int -> Int -> Unit`
+- [`sortInPlaceBy`](array.md#sortinplaceby): `(a -> a -> <e> Ordering) -> Array a -> <e> Unit`
+- [`sortInPlace`](array.md#sortinplace): `Ord a => Array a -> Unit`
+- [`sortBy`](array.md#sortby): `(a -> a -> <e> Ordering) -> Array a -> <e> Array a`
+- [`sort`](array.md#sort): `Ord a => Array a -> Array a`
+- [`sortOn`](array.md#sorton): `Ord b => (a -> <e> b) -> Array a -> <e> Array a`
+- [`find`](array.md#find): `(a -> <e> Bool) -> Array a -> <e> Option a`
+- [`findIndex`](array.md#findindex): `(a -> <e> Bool) -> Array a -> <e> Option Int`
+- [`partitionPoint`](array.md#partitionpoint): `(a -> <e> Bool) -> Array a -> <e> Int`
+- [`foldWithIndex`](array.md#foldwithindex): `(b -> Int -> a -> <e> b) -> b -> Array a -> <e> b`
+- [`forEachWithIndex`](array.md#foreachwithindex): `(Int -> a -> <e> Unit) -> Array a -> <e> Unit`
+- [`mapWithIndex`](array.md#mapwithindex): `(Int -> a -> <e> b) -> Array a -> <e> Array b`
 
 ## [`async`](async.md)
 
-- [`Wait`](async.md#wait)
-- [`Async`](async.md#async-1)
-- [`Task`](async.md#task)
-- [`liftIO`](async.md#liftio)
-- [`yield`](async.md#yield)
-- [`sleep`](async.md#sleep)
-- [`spawn`](async.md#spawn)
-- [`spawnTask`](async.md#spawntask)
-- [`awaitAny`](async.md#awaitany)
-- [`waitRead`](async.md#waitread)
-- [`waitWrite`](async.md#waitwrite)
-- [`waitFlag`](async.md#waitflag)
-- [`deadlineAfter`](async.md#deadlineafter)
-- [`expired`](async.md#expired)
-- [`expiredNow`](async.md#expirednow)
-- [`await`](async.md#await)
-- [`concurrent`](async.md#concurrent)
-- [`runAsync`](async.md#runasync)
-- [`runAsyncMain`](async.md#runasyncmain)
+Cooperative concurrency: tasks that take turns on one thread.
+
+- [`Wait`](async.md#wait): `data Wait (e : Effect)  -- abstract: the constructors are not exported`
+- [`Async`](async.md#async-1): `data Async (e : Effect) a  -- abstract: the constructors are not exported`
+- [`Task`](async.md#task): `data Task a  -- abstract: the constructors are not exported`
+- [`liftIO`](async.md#liftio): `(Unit -> <e> a) -> Async e a`
+- [`yield`](async.md#yield): `Async e Unit`
+- [`sleep`](async.md#sleep): `Duration -> Async <Clock | e> Unit`
+- [`spawn`](async.md#spawn): `Async e Unit -> Async e Unit`
+- [`spawnTask`](async.md#spawntask): `Async e a -> Async e (Task a)`
+- [`awaitAny`](async.md#awaitany): `List (Wait e) -> Async e Unit`
+- [`waitRead`](async.md#waitread): `Int -> Wait <Clock | e>`
+- [`waitWrite`](async.md#waitwrite): `Int -> Wait <Clock | e>`
+- [`waitFlag`](async.md#waitflag): `Ref Bool -> Wait e`
+- [`deadlineAfter`](async.md#deadlineafter): `Duration -> Async <Clock | e> (Wait <Clock | e>)`
+- [`expired`](async.md#expired): `Wait e -> Async e Bool`
+- [`expiredNow`](async.md#expirednow): `Wait e -> <e> Bool`
+- [`await`](async.md#await): `Task a -> Async e a`
+- [`concurrent`](async.md#concurrent): `List (Async e a) -> Async e (List a)`
+- [`concurrentAtMost`](async.md#concurrentatmost): `Int -> List (Async e a) -> Async e (List a)`
+- [`Semaphore`](async.md#semaphore): `data Semaphore  -- abstract: the constructors are not exported`
+- [`newSemaphore`](async.md#newsemaphore): `Int -> Async e Semaphore`
+- [`withPermit`](async.md#withpermit): `Semaphore -> Async e a -> Async e a`
+- [`runAsync`](async.md#runasync): `Async e a -> <e> a`
+- [`runAsyncMain`](async.md#runasyncmain): `Async e Unit -> <e> Unit`
 
 ## [`base32`](base32.md)
 
 Base32 encoding and decoding, per RFC 4648.
 
-- [`base32Encode`](base32.md#base32encode)
-- [`base32Decode`](base32.md#base32decode)
+- [`base32Encode`](base32.md#base32encode): `Bytes -> String`
+- [`base32Decode`](base32.md#base32decode): `String -> Result String Bytes`
 
 ## [`base64`](base64.md)
 
 Base64 encoding and decoding, per RFC 4648.
 
-- [`encode`](base64.md#encode)
-- [`encodeUrlSafe`](base64.md#encodeurlsafe)
-- [`encodeString`](base64.md#encodestring)
-- [`decode`](base64.md#decode)
-- [`decodeUrlSafe`](base64.md#decodeurlsafe)
-- [`decodeString`](base64.md#decodestring)
+- [`encode`](base64.md#encode): `Bytes -> String`
+- [`encodeUrlSafe`](base64.md#encodeurlsafe): `Bytes -> String`
+- [`encodeUrlSafeUnpadded`](base64.md#encodeurlsafeunpadded): `Bytes -> String`
+- [`encodeString`](base64.md#encodestring): `String -> String`
+- [`decode`](base64.md#decode): `String -> Result String Bytes`
+- [`decodeUrlSafe`](base64.md#decodeurlsafe): `String -> Result String Bytes`
+- [`decodeUrlSafeUnpadded`](base64.md#decodeurlsafeunpadded): `String -> Result String Bytes`
+- [`decodeString`](base64.md#decodestring): `String -> Result String String`
 
 ## [`bytebuilder`](bytebuilder.md)
 
 A buffer for building byte arrays.
 
-- [`Builder`](bytebuilder.md#builder)
-- [`newBuilder`](bytebuilder.md#newbuilder)
-- [`buildArray`](bytebuilder.md#buildarray)
-- [`buildBytes`](bytebuilder.md#buildbytes)
-- [`emitU8`](bytebuilder.md#emitu8)
-- [`emitBytes`](bytebuilder.md#emitbytes)
-- [`builderParts`](bytebuilder.md#builderparts)
-- [`emitU16BE`](bytebuilder.md#emitu16be)
-- [`emitU24BE`](bytebuilder.md#emitu24be)
-- [`emitU32BE`](bytebuilder.md#emitu32be)
-- [`emitU64BE`](bytebuilder.md#emitu64be)
-- [`emitU16LE`](bytebuilder.md#emitu16le)
-- [`emitU24LE`](bytebuilder.md#emitu24le)
-- [`emitU32LE`](bytebuilder.md#emitu32le)
-- [`emitU64LE`](bytebuilder.md#emitu64le)
-- [`emitBeSint`](bytebuilder.md#emitbesint)
-- [`emitBeUint`](bytebuilder.md#emitbeuint)
-- [`emitLeSint`](bytebuilder.md#emitlesint)
-- [`emitLeUint`](bytebuilder.md#emitleuint)
+- [`Builder`](bytebuilder.md#builder): `data Builder  -- abstract: the constructors are not exported`
+- [`newBuilder`](bytebuilder.md#newbuilder): `Unit -> Builder`
+- [`buildArray`](bytebuilder.md#buildarray): `Builder -> Array Int`
+- [`buildBytes`](bytebuilder.md#buildbytes): `Builder -> Bytes`
+- [`emitU8`](bytebuilder.md#emitu8): `U8 -> Builder -> Unit`
+- [`emitBytes`](bytebuilder.md#emitbytes): `Bytes -> Builder -> Unit`
+- [`builderParts`](bytebuilder.md#builderparts): `Builder -> (MutBytes, Int)`
+- [`emitU16BE`](bytebuilder.md#emitu16be): `U16 -> Builder -> Unit`
+- [`emitU24BE`](bytebuilder.md#emitu24be): `Int -> Builder -> Unit`
+- [`emitU32BE`](bytebuilder.md#emitu32be): `U32 -> Builder -> Unit`
+- [`emitU64BE`](bytebuilder.md#emitu64be): `U64 -> Builder -> Unit`
+- [`emitUvarint`](bytebuilder.md#emituvarint): `U64 -> Builder -> Unit`
+- [`emitU16LE`](bytebuilder.md#emitu16le): `U16 -> Builder -> Unit`
+- [`emitU24LE`](bytebuilder.md#emitu24le): `Int -> Builder -> Unit`
+- [`emitU32LE`](bytebuilder.md#emitu32le): `U32 -> Builder -> Unit`
+- [`emitU64LE`](bytebuilder.md#emitu64le): `U64 -> Builder -> Unit`
+- [`emitBeSint`](bytebuilder.md#emitbesint): `Int -> Int -> Builder -> Unit`
+- [`emitBeUint`](bytebuilder.md#emitbeuint): `Int -> Int -> Builder -> Unit`
+- [`emitLeSint`](bytebuilder.md#emitlesint): `Int -> Int -> Builder -> Unit`
+- [`emitLeUint`](bytebuilder.md#emitleuint): `Int -> Int -> Builder -> Unit`
 
 ## [`byteparser`](byteparser.md)
 
 Parser combinators over `Bytes`.
 
-- [`BResult`](byteparser.md#bresult)
-- [`ByteParserE`](byteparser.md#byteparsere)
-- [`ByteParser`](byteparser.md#byteparser-1)
-- [`runBP`](byteparser.md#runbp)
-- [`onOk`](byteparser.md#onok)
-- [`noMatch`](byteparser.md#nomatch)
-- [`orElse`](byteparser.md#orelse)
-- [`failWith`](byteparser.md#failwith)
-- [`satisfy`](byteparser.md#satisfy)
-- [`anyByte`](byteparser.md#anybyte)
-- [`byte`](byteparser.md#byte)
-- [`eof`](byteparser.md#eof)
-- [`peek`](byteparser.md#peek)
-- [`many`](byteparser.md#many)
-- [`some`](byteparser.md#some)
-- [`sepBy1`](byteparser.md#sepby1)
-- [`sepBy`](byteparser.md#sepby)
-- [`optional`](byteparser.md#optional)
-- [`between`](byteparser.md#between)
-- [`choice`](byteparser.md#choice)
-- [`chainl1`](byteparser.md#chainl1)
-- [`takeBytes`](byteparser.md#takebytes)
-- [`beUint`](byteparser.md#beuint)
-- [`beSint`](byteparser.md#besint)
-- [`beFloat64`](byteparser.md#befloat64)
-- [`leUint`](byteparser.md#leuint)
-- [`leSint`](byteparser.md#lesint)
-- [`leFloat64`](byteparser.md#lefloat64)
-- [`beU16`](byteparser.md#beu16)
-- [`beU32`](byteparser.md#beu32)
-- [`beU64`](byteparser.md#beu64)
-- [`leU16`](byteparser.md#leu16)
-- [`leU32`](byteparser.md#leu32)
-- [`leU64`](byteparser.md#leu64)
-- [`runByteParser`](byteparser.md#runbyteparser)
-- [`runByteParserWithin`](byteparser.md#runbyteparserwithin)
+- [`BResult`](byteparser.md#bresult): `data BResult a`
+- [`ByteParserE`](byteparser.md#byteparsere): `data ByteParserE (e : Effect) a`
+- [`ByteParser`](byteparser.md#byteparser-1): `type ByteParser a = ByteParserE <> a`
+- [`runBP`](byteparser.md#runbp): `ByteParserE e a -> Bytes -> Int -> Int -> <e> BResult a`
+- [`onOk`](byteparser.md#onok): `BResult a -> (a -> Int -> <e> BResult b) -> <e> BResult b`
+- [`noMatch`](byteparser.md#nomatch): `ByteParserE e a`
+- [`orElse`](byteparser.md#orelse): `ByteParserE e a -> ByteParserE e a -> ByteParserE e a`
+- [`failWith`](byteparser.md#failwith): `String -> ByteParser a`
+- [`satisfy`](byteparser.md#satisfy): `(U8 -> Bool) -> ByteParser U8`
+- [`anyByte`](byteparser.md#anybyte): `ByteParser U8`
+- [`byte`](byteparser.md#byte): `U8 -> ByteParser U8`
+- [`eof`](byteparser.md#eof): `ByteParser Unit`
+- [`peek`](byteparser.md#peek): `ByteParser U8`
+- [`many`](byteparser.md#many): `ByteParser a -> ByteParser (List a)`
+- [`some`](byteparser.md#some): `ByteParser a -> ByteParser (List a)`
+- [`sepBy1`](byteparser.md#sepby1): `ByteParser a -> ByteParser b -> ByteParser (List a)`
+- [`sepBy`](byteparser.md#sepby): `ByteParser a -> ByteParser b -> ByteParser (List a)`
+- [`optional`](byteparser.md#optional): `ByteParser a -> ByteParser (Option a)`
+- [`between`](byteparser.md#between): `ByteParser open -> ByteParser close -> ByteParser a -> ByteParser a`
+- [`choice`](byteparser.md#choice): `List (ByteParser a) -> ByteParser a`
+- [`chainl1`](byteparser.md#chainl1): `ByteParser a -> ByteParser (a -> a -> a) -> ByteParser a`
+- [`takeBytes`](byteparser.md#takebytes): `Int -> ByteParser Bytes`
+- [`beUint`](byteparser.md#beuint): `Int -> ByteParser Int`
+- [`beSint`](byteparser.md#besint): `Int -> ByteParser Int`
+- [`beFloat64`](byteparser.md#befloat64): `ByteParser Float`
+- [`leUint`](byteparser.md#leuint): `Int -> ByteParser Int`
+- [`leSint`](byteparser.md#lesint): `Int -> ByteParser Int`
+- [`leFloat64`](byteparser.md#lefloat64): `ByteParser Float`
+- [`beU16`](byteparser.md#beu16): `ByteParser U16`
+- [`beU32`](byteparser.md#beu32): `ByteParser U32`
+- [`beU64`](byteparser.md#beu64): `ByteParser U64`
+- [`uvarint`](byteparser.md#uvarint): `ByteParser U64`
+- [`leU16`](byteparser.md#leu16): `ByteParser U16`
+- [`leU32`](byteparser.md#leu32): `ByteParser U32`
+- [`leU64`](byteparser.md#leu64): `ByteParser U64`
+- [`runByteParser`](byteparser.md#runbyteparser): `ByteParser a -> Bytes -> Result String a`
+- [`runByteParserWithin`](byteparser.md#runbyteparserwithin): `Int -> Int -> ByteParser a -> Bytes -> Result String a`
 
 ## [`bytes`](bytes.md)
 
 An immutable string of bytes.
 
-- [`Bytes`](bytes.md#bytes-1)
-- [`fromArray`](bytes.md#fromarray)
-- [`fromArrayAssumeByteDomain`](bytes.md#fromarrayassumebytedomain)
-- [`toArray`](bytes.md#toarray)
-- [`fromU8Array`](bytes.md#fromu8array)
-- [`toU8Array`](bytes.md#tou8array)
-- [`length`](bytes.md#length)
-- [`isEmpty`](bytes.md#isempty)
-- [`get`](bytes.md#get)
-- [`sliceClamped`](bytes.md#sliceclamped)
-- [`take`](bytes.md#take)
-- [`drop`](bytes.md#drop)
-- [`splitAt`](bytes.md#splitat)
-- [`elemIndex`](bytes.md#elemindex)
-- [`elemIndexWithin`](bytes.md#elemindexwithin)
-- [`indexOfWithin`](bytes.md#indexofwithin)
-- [`indexOf`](bytes.md#indexof)
-- [`lastIndexOf`](bytes.md#lastindexof)
-- [`contains`](bytes.md#contains)
-- [`startsWith`](bytes.md#startswith)
-- [`endsWith`](bytes.md#endswith)
-- [`fold`](bytes.md#fold)
-- [`forEach`](bytes.md#foreach)
-- [`any`](bytes.md#any)
-- [`all`](bytes.md#all)
-- [`map`](bytes.md#map)
-- [`concat`](bytes.md#concat)
-- [`encodeUtf8`](bytes.md#encodeutf8)
-- [`decodeUtf8`](bytes.md#decodeutf8)
-- [`decodeUtf8Lossy`](bytes.md#decodeutf8lossy)
-- [`writeStdoutBytes`](bytes.md#writestdoutbytes)
-- [`fromByteBlockPrefix`](bytes.md#frombyteblockprefix)
-- [`adoptByteBlockUnsafe`](bytes.md#adoptbyteblockunsafe)
-- [`lendByteBlockUnsafe`](bytes.md#lendbyteblockunsafe)
+- [`Bytes`](bytes.md#bytes-1): `newtype Bytes = Bytes ByteBlock`
+- [`fromArray`](bytes.md#fromarray): `Array Int -> Option Bytes`
+- [`fromArrayAssumeByteDomain`](bytes.md#fromarrayassumebytedomain): `Array Int -> Bytes`
+- [`toArray`](bytes.md#toarray): `Bytes -> Array Int`
+- [`fromU8Array`](bytes.md#fromu8array): `Array U8 -> Bytes`
+- [`toU8Array`](bytes.md#tou8array): `Bytes -> Array U8`
+- [`length`](bytes.md#length): `Bytes -> Int`
+- [`isEmpty`](bytes.md#isempty): `Bytes -> Bool`
+- [`get`](bytes.md#get): `Int -> Bytes -> Option U8`
+- [`sliceClamped`](bytes.md#sliceclamped): `Int -> Int -> Bytes -> Bytes`
+- [`take`](bytes.md#take): `Int -> Bytes -> Bytes`
+- [`drop`](bytes.md#drop): `Int -> Bytes -> Bytes`
+- [`splitAt`](bytes.md#splitat): `Int -> Bytes -> (Bytes, Bytes)`
+- [`elemIndex`](bytes.md#elemindex): `U8 -> Bytes -> Option Int`
+- [`elemIndexWithin`](bytes.md#elemindexwithin): `Int -> Int -> U8 -> Bytes -> Option Int`
+- [`indexOfWithin`](bytes.md#indexofwithin): `Int -> Int -> Bytes -> Bytes -> Option Int`
+- [`indexOf`](bytes.md#indexof): `Bytes -> Bytes -> Option Int`
+- [`lastIndexOf`](bytes.md#lastindexof): `Bytes -> Bytes -> Option Int`
+- [`contains`](bytes.md#contains): `Bytes -> Bytes -> Bool`
+- [`startsWith`](bytes.md#startswith): `Bytes -> Bytes -> Bool`
+- [`endsWith`](bytes.md#endswith): `Bytes -> Bytes -> Bool`
+- [`fold`](bytes.md#fold): `(b -> U8 -> <e> b) -> b -> Bytes -> <e> b`
+- [`forEach`](bytes.md#foreach): `(U8 -> <e> Unit) -> Bytes -> <e> Unit`
+- [`any`](bytes.md#any): `(U8 -> <e> Bool) -> Bytes -> <e> Bool`
+- [`all`](bytes.md#all): `(U8 -> <e> Bool) -> Bytes -> <e> Bool`
+- [`map`](bytes.md#map): `(U8 -> <e> U8) -> Bytes -> <e> Bytes`
+- [`concat`](bytes.md#concat): `List Bytes -> Bytes`
+- [`equalsIgnoreCaseAscii`](bytes.md#equalsignorecaseascii): `Bytes -> Bytes -> Bool`
+- [`encodeUtf8`](bytes.md#encodeutf8): `String -> Bytes`
+- [`decodeUtf8`](bytes.md#decodeutf8): `Bytes -> Option String`
+- [`decodeUtf8Lossy`](bytes.md#decodeutf8lossy): `Bytes -> String`
+- [`writeStdoutBytes`](bytes.md#writestdoutbytes): `Bytes -> <Stdout> Unit`
+- [`fromByteBlockPrefix`](bytes.md#frombyteblockprefix): `Int -> ByteBlock -> Bytes`
+- [`adoptByteBlockUnsafe`](bytes.md#adoptbyteblockunsafe): `ByteBlock -> Bytes`
+- [`lendByteBlockUnsafe`](bytes.md#lendbyteblockunsafe): `Bytes -> ByteBlock`
 
 ## [`core`](core.md)
 
 The prelude: the types, interfaces, and functions every Medaka program can use without an import.
 
-- [`Ordering`](core.md#ordering)
-- [`Option`](core.md#option)
-- [`Result`](core.md#result)
-- [`Socket`](core.md#socket)
-- [`ListenSocket`](core.md#listensocket)
-- [`Eq`](core.md#eq)
-- [`neq`](core.md#neq)
-- [`Semigroup`](core.md#semigroup)
-- [`Monoid`](core.md#monoid)
-- [`Ord`](core.md#ord)
-- [`clamp`](core.md#clamp)
-- [`Debug`](core.md#debug)
-- [`Display`](core.md#display)
-- [`derivedShowWrap`](core.md#derivedshowwrap)
-- [`Hashable`](core.md#hashable)
-- [`derivedHashStep`](core.md#derivedhashstep)
-- [`println`](core.md#println)
-- [`print`](core.md#print)
-- [`Num`](core.md#num)
-- [`isEven`](core.md#iseven)
-- [`isOdd`](core.md#isodd)
-- [`checkedAdd`](core.md#checkedadd)
-- [`checkedSub`](core.md#checkedsub)
-- [`checkedMul`](core.md#checkedmul)
-- [`Bounded`](core.md#bounded)
-- [`Mappable`](core.md#mappable)
-- [`mapConst`](core.md#mapconst)
-- [`Applicative`](core.md#applicative)
-- [`map2`](core.md#map2)
-- [`map3`](core.md#map3)
-- [`Thenable`](core.md#thenable)
-- [`flatMap`](core.md#flatmap)
-- [`flat`](core.md#flat)
-- [`when`](core.md#when)
-- [`unless`](core.md#unless)
-- [`DeferredMappable`](core.md#deferredmappable)
-- [`DeferredApplicative`](core.md#deferredapplicative)
-- [`DeferredThenable`](core.md#deferredthenable)
-- [`deferFlatMap`](core.md#deferflatmap)
-- [`deferWhen`](core.md#deferwhen)
-- [`deferUnless`](core.md#deferunless)
-- [`foldThen`](core.md#foldthen)
-- [`repeatThen`](core.md#repeatthen)
-- [`filterThen`](core.md#filterthen)
-- [`forEach`](core.md#foreach)
-- [`each`](core.md#each)
-- [`runEach`](core.md#runeach)
-- [`Alternative`](core.md#alternative)
-- [`guard`](core.md#guard)
-- [`Bimappable`](core.md#bimappable)
-- [`ControlFlow`](core.md#controlflow)
-- [`Foldable`](core.md#foldable)
-- [`Filterable`](core.md#filterable)
-- [`FromEntries`](core.md#fromentries)
-- [`Index`](core.md#index)
-- [`IndexMut`](core.md#indexmut)
-- [`Slice`](core.md#slice)
-- [`sliceInclusiveEnd`](core.md#sliceinclusiveend)
-- [`Traversable`](core.md#traversable)
-- [`any`](core.md#any)
-- [`all`](core.md#all)
-- [`find`](core.md#find)
-- [`count`](core.md#count)
-- [`sum`](core.md#sum)
-- [`product`](core.md#product)
-- [`elem`](core.md#elem)
-- [`notElem`](core.md#notelem)
-- [`maximum`](core.md#maximum)
-- [`minimum`](core.md#minimum)
-- [`otherwise`](core.md#otherwise)
-- [`not`](core.md#not)
-- [`and`](core.md#and)
-- [`or`](core.md#or)
-- [`xor`](core.md#xor)
-- [`isSome`](core.md#issome)
-- [`isNone`](core.md#isnone)
-- [`optionOr`](core.md#optionor)
-- [`optionOrElse`](core.md#optionorelse)
-- [`optionOrPanic`](core.md#optionorpanic)
-- [`option`](core.md#option-1)
-- [`toResult`](core.md#toresult)
-- [`fromResult`](core.md#fromresult)
-- [`isOk`](core.md#isok)
-- [`isErr`](core.md#iserr)
-- [`resultOr`](core.md#resultor)
-- [`resultOrElse`](core.md#resultorelse)
-- [`resultOrPanic`](core.md#resultorpanic)
-- [`bestEffort`](core.md#besteffort)
-- [`result`](core.md#result-1)
-- [`mapErr`](core.md#maperr)
-- [`identity`](core.md#identity)
-- [`fst`](core.md#fst)
-- [`snd`](core.md#snd)
-- [`const`](core.md#const)
-- [`flip`](core.md#flip)
-- [`on`](core.md#on)
-- [`curry`](core.md#curry)
-- [`uncurry`](core.md#uncurry)
-- [`discard`](core.md#discard)
-- [`compose`](core.md#compose)
-- [`pipe`](core.md#pipe)
-- [`apply`](core.md#apply)
-- [`Arbitrary`](core.md#arbitrary)
-- [`arbitraryString`](core.md#arbitrarystring)
-- [`arbitraryList`](core.md#arbitrarylist)
-- [`Rep`](core.md#rep)
-- [`RField`](core.md#rfield)
-- [`Generic`](core.md#generic)
-- [`Process`](core.md#process)
-- [`LaunchTicket`](core.md#launchticket)
-- [`VmProgram`](core.md#vmprogram)
+- [`Ordering`](core.md#ordering): `data Ordering`
+- [`Option`](core.md#option): `data Option a`
+- [`Result`](core.md#result): `data Result e a`
+- [`Socket`](core.md#socket): `extern data Socket (h : Authority Net)`
+- [`ListenSocket`](core.md#listensocket): `extern data ListenSocket (a : Authority Net)`
+- [`Eq`](core.md#eq): `interface Eq a`
+  - [`eq`](core.md#eq): `Eq a => a -> a -> Bool`
+- [`neq`](core.md#neq): `Eq a => a -> a -> Bool`
+- [`Semigroup`](core.md#semigroup): `interface Semigroup a`
+  - [`append`](core.md#semigroup): `Semigroup a => a -> a -> a`
+- [`Monoid`](core.md#monoid): `interface Monoid a`
+  - [`empty`](core.md#monoid): `Monoid a => a`
+- [`Ord`](core.md#ord): `interface Ord a`
+  - [`compare`](core.md#ord): `Ord a => a -> a -> Ordering`
+  - [`lt`](core.md#ord): `Ord a => a -> a -> Bool`
+  - [`gt`](core.md#ord): `Ord a => a -> a -> Bool`
+  - [`lte`](core.md#ord): `Ord a => a -> a -> Bool`
+  - [`gte`](core.md#ord): `Ord a => a -> a -> Bool`
+  - [`min`](core.md#ord): `Ord a => a -> a -> a`
+  - [`max`](core.md#ord): `Ord a => a -> a -> a`
+- [`clamp`](core.md#clamp): `Ord a => a -> a -> a -> a`
+- [`Debug`](core.md#debug): `interface Debug a`
+  - [`debug`](core.md#debug): `Debug a => a -> String`
+- [`Display`](core.md#display): `interface Display a`
+  - [`display`](core.md#display): `Display a => a -> String`
+- [`derivedShowWrap`](core.md#derivedshowwrap): `String -> String`
+- [`derivedDebugWrap`](core.md#deriveddebugwrap): `String -> String`
+- [`Hashable`](core.md#hashable): `interface Hashable a`
+  - [`hash`](core.md#hashable): `Hashable a => a -> Int`
+- [`derivedHashStep`](core.md#derivedhashstep): `Int -> Int -> Int`
+- [`println`](core.md#println): `Display a => a -> <Stdout> Unit`
+- [`print`](core.md#print): `Display a => a -> <Stdout> Unit`
+- [`Num`](core.md#num): `interface Num a`
+  - [`add`](core.md#num): `Num a => a -> a -> a`
+  - [`sub`](core.md#num): `Num a => a -> a -> a`
+  - [`mul`](core.md#num): `Num a => a -> a -> a`
+  - [`div`](core.md#num): `Num a => a -> a -> a`
+  - [`negate`](core.md#num): `Num a => a -> a`
+  - [`abs`](core.md#num): `Num a => a -> a`
+  - [`signum`](core.md#num): `Num a => a -> a`
+  - [`fromInt`](core.md#num): `Num a => Int -> a`
+  - [`rem`](core.md#num): `Num a => a -> a -> a`
+- [`isEven`](core.md#iseven): `Int -> Bool`
+- [`isOdd`](core.md#isodd): `Int -> Bool`
+- [`checkedAdd`](core.md#checkedadd): `Int -> Int -> Option Int`
+- [`checkedSub`](core.md#checkedsub): `Int -> Int -> Option Int`
+- [`checkedMul`](core.md#checkedmul): `Int -> Int -> Option Int`
+- [`Bounded`](core.md#bounded): `interface Bounded a`
+  - [`minBound`](core.md#bounded): `Bounded a => a`
+  - [`maxBound`](core.md#bounded): `Bounded a => a`
+- [`Mappable`](core.md#mappable): `interface Mappable f`
+  - [`map`](core.md#mappable): `Mappable f => (a -> <e> b) -> f a -> <e> f b`
+- [`mapConst`](core.md#mapconst): `Mappable f => b -> f a -> f b`
+- [`Applicative`](core.md#applicative): `interface Applicative f`
+  - [`pure`](core.md#applicative): `Applicative f => a -> f a`
+  - [`ap`](core.md#applicative): `Applicative f => f (a -> b) -> f a -> f b`
+- [`map2`](core.md#map2): `Applicative f => (a -> b -> c) -> f a -> f b -> f c`
+- [`map3`](core.md#map3): `Applicative f => (a -> b -> c -> d) -> f a -> f b -> f c -> f d`
+- [`Thenable`](core.md#thenable): `interface Thenable m`
+  - [`andThen`](core.md#thenable): `Thenable m => m a -> (a -> <e> m b) -> <e> m b`
+- [`flatMap`](core.md#flatmap): `Thenable m => (a -> <e> m b) -> m a -> <e> m b`
+- [`flat`](core.md#flat): `Thenable m => m (m a) -> m a`
+- [`when`](core.md#when): `Thenable m => Bool -> m Unit -> m Unit`
+- [`unless`](core.md#unless): `Thenable m => Bool -> m Unit -> m Unit`
+- [`DeferredMappable`](core.md#deferredmappable): `interface DeferredMappable (f : Effect -> Type -> Type)`
+  - [`deferMap`](core.md#deferredmappable): `DeferredMappable f => (a -> <e> b) -> f e a -> f e b`
+- [`DeferredApplicative`](core.md#deferredapplicative): `interface DeferredApplicative (f : Effect -> Type -> Type)`
+  - [`deferPure`](core.md#deferredapplicative): `DeferredApplicative f => a -> f e a`
+  - [`deferAp`](core.md#deferredapplicative): `DeferredApplicative f => f e (a -> b) -> f e a -> f e b`
+- [`DeferredThenable`](core.md#deferredthenable): `interface DeferredThenable (f : Effect -> Type -> Type)`
+  - [`deferThen`](core.md#deferredthenable): `DeferredThenable f => f e a -> (a -> <e> f e b) -> f e b`
+- [`deferFlatMap`](core.md#deferflatmap): `DeferredThenable m => (a -> <e> m e b) -> m e a -> m e b`
+- [`deferWhen`](core.md#deferwhen): `DeferredApplicative m => Bool -> m e Unit -> m e Unit`
+- [`deferUnless`](core.md#deferunless): `DeferredApplicative m => Bool -> m e Unit -> m e Unit`
+- [`foldThen`](core.md#foldthen): `Thenable m => (b -> a -> <e> m b) -> b -> List a -> <e> m b`
+- [`repeatThen`](core.md#repeatthen): `Thenable m => Int -> m a -> m (List a)`
+- [`filterThen`](core.md#filterthen): `Thenable m => (a -> <e> m Bool) -> List a -> <e> m (List a)`
+- [`forEach`](core.md#foreach): `Thenable m => (a -> <e> m Unit) -> List a -> <e> m Unit`
+- [`each`](core.md#each): `(a -> <e> Unit) -> List a -> <e> Unit`
+- [`runEach`](core.md#runeach): `Thenable m => List (m a) -> m Unit`
+- [`Alternative`](core.md#alternative): `interface Alternative f`
+  - [`noMatch`](core.md#alternative): `Alternative f => f a`
+  - [`orElse`](core.md#alternative): `Alternative f => f a -> f a -> f a`
+  - [`orElseWith`](core.md#alternative): `Alternative f => f a -> (Unit -> <e> f a) -> <e> f a`
+- [`guard`](core.md#guard): `Alternative f => Bool -> f Unit`
+- [`Bimappable`](core.md#bimappable): `interface Bimappable p`
+  - [`bimap`](core.md#bimappable): `Bimappable p => (a -> <e> c) -> (b -> <e> d) -> p a b -> <e> p c d`
+  - [`mapFirst`](core.md#bimappable): `Bimappable p => (a -> <e> c) -> p a b -> <e> p c b`
+  - [`mapSecond`](core.md#bimappable): `Bimappable p => (b -> <e> d) -> p a b -> <e> p a d`
+- [`ControlFlow`](core.md#controlflow): `data ControlFlow b`
+- [`Foldable`](core.md#foldable): `interface Foldable t`
+  - [`fold`](core.md#foldable): `Foldable t => (b -> a -> <e> b) -> b -> t a -> <e> b`
+  - [`foldRight`](core.md#foldable): `Foldable t => (a -> b -> <e> b) -> b -> t a -> <e> b`
+  - [`foldMap`](core.md#foldable): `(Foldable t, Monoid m) => (a -> <e> m) -> t a -> <e> m`
+  - [`foldUntil`](core.md#foldable): `Foldable t => (b -> a -> <e> ControlFlow b) -> b -> t a -> <e> b`
+  - [`toList`](core.md#foldable): `Foldable t => t a -> List a`
+  - [`isEmpty`](core.md#foldable): `Foldable t => t a -> Bool`
+  - [`length`](core.md#foldable): `Foldable t => t a -> Int`
+- [`Filterable`](core.md#filterable): `interface Filterable f`
+  - [`filterMap`](core.md#filterable): `Filterable f => (a -> <e> Option b) -> f a -> <e> f b`
+  - [`filter`](core.md#filterable): `Filterable f => (a -> <e> Bool) -> f a -> <e> f a`
+- [`FromEntries`](core.md#fromentries): `interface FromEntries c e`
+  - [`fromEntries`](core.md#fromentries): `FromEntries c e => List e -> c`
+- [`Index`](core.md#index): `interface Index c k v`
+  - [`index`](core.md#index): `Index c k v => c -> k -> v`
+- [`IndexMut`](core.md#indexmut): `interface IndexMut c k v`
+  - [`setIndex`](core.md#indexmut): `IndexMut c k v => c -> k -> v -> c`
+- [`Slice`](core.md#slice): `interface Slice c`
+  - [`slice`](core.md#slice): `Slice c => c -> Int -> Int -> c`
+- [`sliceInclusiveEnd`](core.md#sliceinclusiveend): `Int -> Int`
+- [`Traversable`](core.md#traversable): `interface Traversable t`
+  - [`traverse`](core.md#traversable): `(Traversable t, Thenable m) => (a -> <e> m b) -> t a -> <e> m (t b)`
+  - [`sequence`](core.md#traversable): `(Traversable t, Thenable m) => t (m a) -> m (t a)`
+- [`any`](core.md#any): `Foldable t => (a -> <e> Bool) -> t a -> <e> Bool`
+- [`all`](core.md#all): `Foldable t => (a -> <e> Bool) -> t a -> <e> Bool`
+- [`find`](core.md#find): `Foldable t => (a -> <e> Bool) -> t a -> <e> Option a`
+- [`count`](core.md#count): `Foldable t => (a -> <e> Bool) -> t a -> <e> Int`
+- [`sum`](core.md#sum): `(Foldable t, Num a) => t a -> a`
+- [`product`](core.md#product): `(Foldable t, Num a) => t a -> a`
+- [`elem`](core.md#elem): `(Foldable t, Eq a) => a -> t a -> Bool`
+- [`notElem`](core.md#notelem): `(Foldable t, Eq a) => a -> t a -> Bool`
+- [`maximum`](core.md#maximum): `(Foldable t, Ord a) => t a -> Option a`
+- [`minimum`](core.md#minimum): `(Foldable t, Ord a) => t a -> Option a`
+- [`otherwise`](core.md#otherwise): `Bool`
+- [`not`](core.md#not): `Bool -> Bool`
+- [`and`](core.md#and): `Bool -> Bool -> Bool`
+- [`or`](core.md#or): `Bool -> Bool -> Bool`
+- [`xor`](core.md#xor): `Bool -> Bool -> Bool`
+- [`isSome`](core.md#issome): `Option a -> Bool`
+- [`isNone`](core.md#isnone): `Option a -> Bool`
+- [`optionOr`](core.md#optionor): `a -> Option a -> a`
+- [`optionOrElse`](core.md#optionorelse): `(Unit -> <e> a) -> Option a -> <e> a`
+- [`optionOrPanic`](core.md#optionorpanic): `String -> Option a -> a`
+- [`option`](core.md#option-1): `b -> (a -> <e> b) -> Option a -> <e> b`
+- [`toResult`](core.md#toresult): `e -> Option a -> Result e a`
+- [`fromResult`](core.md#fromresult): `Result e a -> Option a`
+- [`isOk`](core.md#isok): `Result e a -> Bool`
+- [`isErr`](core.md#iserr): `Result e a -> Bool`
+- [`resultOr`](core.md#resultor): `a -> Result e a -> a`
+- [`resultOrElse`](core.md#resultorelse): `(err -> <e> a) -> Result err a -> <e> a`
+- [`resultOrPanic`](core.md#resultorpanic): `Display e => String -> Result e a -> a`
+- [`bestEffort`](core.md#besteffort): `String -> Result e a -> Unit`
+- [`result`](core.md#result-1): `(e -> <eff> c) -> (a -> <eff> c) -> Result e a -> <eff> c`
+- [`mapErr`](core.md#maperr): `(e -> f) -> Result e a -> Result f a`
+- [`identity`](core.md#identity): `a -> a`
+- [`fst`](core.md#fst): `(a, b) -> a`
+- [`snd`](core.md#snd): `(a, b) -> b`
+- [`const`](core.md#const): `a -> b -> a`
+- [`flip`](core.md#flip): `(a -> b -> <e> c) -> b -> a -> <e> c`
+- [`on`](core.md#on): `(b -> b -> <e> c) -> (a -> b) -> a -> a -> <e> c`
+- [`curry`](core.md#curry): `((a, b) -> <e> c) -> a -> b -> <e> c`
+- [`uncurry`](core.md#uncurry): `(a -> b -> <e> c) -> (a, b) -> <e> c`
+- [`discard`](core.md#discard): `Mappable f => f a -> f Unit`
+- [`compose`](core.md#compose): `(b -> <e> c) -> (a -> <e> b) -> a -> <e> c`
+- [`pipe`](core.md#pipe): `(a -> <e> b) -> (b -> <e> c) -> a -> <e> c`
+- [`apply`](core.md#apply): `(a -> <e> b) -> a -> <e> b`
+- [`Arbitrary`](core.md#arbitrary): `interface Arbitrary a`
+  - [`arbitrary`](core.md#arbitrary): `Arbitrary a => Unit -> <Rand> a`
+  - [`shrink`](core.md#arbitrary): `Arbitrary a => a -> List a`
+- [`arbitraryString`](core.md#arbitrarystring): `Unit -> <Rand> String`
+- [`arbitraryList`](core.md#arbitrarylist): `(Unit -> <Rand> a) -> Int -> <Rand> List a`
+- [`Rep`](core.md#rep): `data Rep`
+- [`RField`](core.md#rfield): `data RField`
+- [`Generic`](core.md#generic): `interface Generic a`
+  - [`to_rep`](core.md#generic): `Generic a => a -> Rep`
+  - [`from_rep`](core.md#generic): `Generic a => Rep -> a`
+- [`Process`](core.md#process): `extern data Process (p : Authority Exec)`
+- [`LaunchTicket`](core.md#launchticket): `extern data LaunchTicket (p : Authority Exec)`
+- [`VmProgram`](core.md#vmprogram): `extern data VmProgram`
+- [`VmSession`](core.md#vmsession): `extern data VmSession`
+- [`VmValue`](core.md#vmvalue): `extern data VmValue`
 
 ## [`crypto.hmac`](crypto.hmac.md)
 
 HMAC-SHA-256 (RFC 2104) over byte strings.
 
-- [`ctEq`](crypto.hmac.md#cteq)
-- [`hmacSha256`](crypto.hmac.md#hmacsha256)
-- [`HmacSha256Key`](crypto.hmac.md#hmacsha256key)
-- [`hmacSha256Key`](crypto.hmac.md#hmacsha256key-1)
-- [`hmacSha256WithKey`](crypto.hmac.md#hmacsha256withkey)
+- [`ctEq`](crypto.hmac.md#cteq): `Bytes -> Bytes -> Bool`
+- [`hmacSha256`](crypto.hmac.md#hmacsha256): `Bytes -> Bytes -> Bytes`
+- [`HmacSha256Key`](crypto.hmac.md#hmacsha256key): `data HmacSha256Key  -- abstract: the constructors are not exported`
+- [`hmacSha256Key`](crypto.hmac.md#hmacsha256key-1): `Bytes -> HmacSha256Key`
+- [`hmacSha256WithKey`](crypto.hmac.md#hmacsha256withkey): `HmacSha256Key -> Bytes -> Bytes`
+
+## [`crypto.sha1`](crypto.sha1.md)
+
+SHA-1 hashing of a byte string (FIPS 180-4 §6.1, RFC 3174).
+
+- [`sha1`](crypto.sha1.md#sha1): `Bytes -> Bytes`
 
 ## [`crypto.sha256`](crypto.sha256.md)
 
 SHA-256 hashing of a byte string (FIPS 180-4).
 
-- [`sha256ResumeFrom`](crypto.sha256.md#sha256resumefrom)
-- [`sha256FoldKeyBlock`](crypto.sha256.md#sha256foldkeyblock)
-- [`sha256`](crypto.sha256.md#sha256)
+- [`sha256ResumeFrom`](crypto.sha256.md#sha256resumefrom): `(U32, U32, U32, U32, U32, U32, U32, U32) -> Int -> Bytes -> Bytes`
+- [`sha256FoldKeyBlock`](crypto.sha256.md#sha256foldkeyblock): `Bytes -> (U32, U32, U32, U32, U32, U32, U32, U32)`
+- [`sha256`](crypto.sha256.md#sha256): `Bytes -> Bytes`
 
 ## [`crypto.sha256_fast`](crypto.sha256_fast.md)
 
 SHA-256 of non-secret data, computed in the runtime.
 
-- [`sha256Fast`](crypto.sha256_fast.md#sha256fast)
+- [`sha256Fast`](crypto.sha256_fast.md#sha256fast): `Bytes -> Bytes`
 
 ## [`csv`](csv.md)
 
 Reading and writing delimiter-separated text: CSV, and TSV by choosing a tab as the delimiter.
 
-- [`parse`](csv.md#parse)
-- [`parseWith`](csv.md#parsewith)
-- [`render`](csv.md#render)
-- [`renderWith`](csv.md#renderwith)
+- [`parse`](csv.md#parse): `String -> Result String (List (List String))`
+- [`parseWith`](csv.md#parsewith): `Char -> String -> Result String (List (List String))`
+- [`render`](csv.md#render): `List (List String) -> String`
+- [`renderWith`](csv.md#renderwith): `Char -> List (List String) -> String`
+
+## [`deque`](deque.md)
+
+A persistent FIFO and double-ended queue.
+
+- [`Deque`](deque.md#deque-1): `data Deque a  -- abstract: the constructors are not exported`
+- [`fromList`](deque.md#fromlist): `List a -> Deque a`
+- [`pushBack`](deque.md#pushback): `a -> Deque a -> Deque a`
+- [`pushFront`](deque.md#pushfront): `a -> Deque a -> Deque a`
+- [`popFront`](deque.md#popfront): `Deque a -> Option (a, Deque a)`
+- [`popBack`](deque.md#popback): `Deque a -> Option (a, Deque a)`
+- [`peekFront`](deque.md#peekfront): `Deque a -> Option a`
+- [`peekBack`](deque.md#peekback): `Deque a -> Option a`
+- [`size`](deque.md#size): `Deque a -> Int`
 
 ## [`diff`](diff.md)
 
 Differences between two sequences, and between two texts in the unified format that `diff -u` prints.
 
-- [`Edit`](diff.md#edit)
-- [`editScript`](diff.md#editscript)
-- [`unified`](diff.md#unified)
+- [`Edit`](diff.md#edit): `data Edit a`
+- [`editScript`](diff.md#editscript): `Eq a => List a -> List a -> List (Edit a)`
+- [`unified`](diff.md#unified): `Int -> (String, String) -> (String, String) -> String`
+
+## [`file`](file.md)
+
+Scoped binary file access with explicit read and write failures.
+
+- [`FileErrorKind`](file.md#fileerrorkind): `data FileErrorKind`
+- [`FileError`](file.md#fileerror): `data FileError`
+- [`Reader`](file.md#reader): `data Reader (path : Authority FileRead)  -- abstract: the constructors are not exported`
+- [`Writer`](file.md#writer): `data Writer (path : Authority FileWrite)  -- abstract: the constructors are not exported`
+- [`openReader`](file.md#openreader): `(path : String) -> <FileRead path> Result FileError (Reader path)`
+- [`openWriter`](file.md#openwriter): `(path : String) -> <FileWrite path> Result FileError (Writer path)`
+- [`read`](file.md#read): `Reader p -> Int -> <FileRead p> Result FileError Bytes`
+- [`readUntil`](file.md#readuntil): `Reader p -> U8 -> <FileRead p> Result FileError (Option Bytes)`
+- [`readLine`](file.md#readline): `Reader p -> <FileRead p> Result FileError (Option String)`
+- [`foldLines`](file.md#foldlines): `Reader p -> (a -> String -> <FileRead p | e> Result FileError a) -> a -> <FileRead p | e> Result FileError a`
+- [`write`](file.md#write): `Writer p -> Bytes -> <FileWrite p> Result FileError Unit`
+- [`flush`](file.md#flush): `Writer p -> <FileWrite p> Result FileError Unit`
+- [`seekReader`](file.md#seekreader): `Reader p -> Int -> <FileRead p> Result FileError Unit`
+- [`seekWriter`](file.md#seekwriter): `Writer p -> Int -> <FileWrite p> Result FileError Unit`
+- [`closeReader`](file.md#closereader): `Reader p -> <FileRead p> Result FileError Unit`
+- [`closeWriter`](file.md#closewriter): `Writer p -> <FileWrite p> Result FileError Unit`
+- [`withReader`](file.md#withreader): `(path : String) -> (Reader path -> <FileRead path | e> Result FileError a) -> <FileRead path | e> Result FileError a`
+- [`withWriter`](file.md#withwriter): `(path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a`
+- [`sameContent`](file.md#samecontent): `(a : String) -> (b : String) -> <FileRead a, FileRead b> Result FileError Bool`
+
+## [`file_mode`](file_mode.md)
+
+Owner-only file permissions and private file writes.
+
+- [`ownerOnlyMode`](file_mode.md#owneronlymode): `Int`
+- [`isPrivateMode`](file_mode.md#isprivatemode): `Int -> Bool`
+- [`writeFilePrivate`](file_mode.md#writefileprivate): `(path : String) -> String -> <FileWrite path> Result String Unit`
 
 ## [`fs`](fs.md)
 
 Filesystem helpers built on the host file primitives.
 
-- [`FileStat`](fs.md#filestat)
-- [`stat`](fs.md#stat)
-- [`isDir`](fs.md#isdir)
-- [`isFile`](fs.md#isfile)
-- [`fileSize`](fs.md#filesize)
-- [`copyFile`](fs.md#copyfile)
-- [`editFile`](fs.md#editfile)
-- [`replaceDurably`](fs.md#replacedurably)
-- [`mkdirAll`](fs.md#mkdirall)
-- [`mkdirAllDurably`](fs.md#mkdiralldurably)
-- [`walkDir`](fs.md#walkdir)
-- [`walkFiles`](fs.md#walkfiles)
-- [`walkFilesSkipping`](fs.md#walkfilesskipping)
-- [`glob`](fs.md#glob)
-- [`fixtureFiles`](fs.md#fixturefiles)
-- [`fixtureDirs`](fs.md#fixturedirs)
-- [`expectUnitCount`](fs.md#expectunitcount)
+- [`FileStat`](fs.md#filestat): `data FileStat`
+- [`stat`](fs.md#stat): `(path : String) -> <FileRead path> Result String FileStat`
+- [`isDir`](fs.md#isdir): `(path : String) -> <FileRead path> Result String Bool`
+- [`isFile`](fs.md#isfile): `(path : String) -> <FileRead path> Result String Bool`
+- [`fileSize`](fs.md#filesize): `(path : String) -> <FileRead path> Result String Int`
+- [`FileKind`](fs.md#filekind): `data FileKind`
+- [`entryKind`](fs.md#entrykind): `(path : String) -> <FileRead path> Result String FileKind`
+- [`findProgram`](fs.md#findprogram): `String -> <Env, FileRead> Option String`
+- [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit`
+- [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result String Unit`
+- [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`
+- [`errCode`](fs.md#errcode): `String -> String`
+- [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileWrite> Result String Unit`
+- [`mkdirAll`](fs.md#mkdirall): `String -> <FileRead, FileWrite> Result String Unit`
+- [`mkdirAllDurably`](fs.md#mkdiralldurably): `String -> <FileRead, FileWrite> Result String Unit`
+- [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result String (List String)`
+- [`walkFiles`](fs.md#walkfiles): `String -> <FileRead> Result String (List String)`
+- [`walkFilesSkipping`](fs.md#walkfilesskipping): `(String -> Bool) -> String -> <FileRead> Result String (List String)`
+- [`walkFilesLenient`](fs.md#walkfileslenient): `String -> <FileRead> (List String, List String)`
+- [`removeTree`](fs.md#removetree): `String -> <FileRead, FileWrite> Result String Unit`
+- [`withTempDir`](fs.md#withtempdir): `String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result String a`
+- [`glob`](fs.md#glob): `String -> <FileRead> Result String (List String)`
+- [`fixtureFiles`](fs.md#fixturefiles): `String -> <FileRead> Result String (List String)`
+- [`fixtureFilesIn`](fs.md#fixturefilesin): `String -> <FileRead> Result String (List String)`
+- [`fixtureDirs`](fs.md#fixturedirs): `String -> <FileRead> Result String (List String)`
+- [`expectUnitCount`](fs.md#expectunitcount): `Int -> List a -> Result String Unit`
+
+## [`grapheme`](grapheme.md)
+
+Unicode extended grapheme clusters.
+
+- [`count`](grapheme.md#count): `String -> Int`
+- [`boundaries`](grapheme.md#boundaries): `String -> List Int`
+- [`fold`](grapheme.md#fold): `(a -> String -> <e> a) -> a -> String -> <e> a`
+- [`split`](grapheme.md#split): `String -> List String`
+- [`lazySplit`](grapheme.md#lazysplit): `String -> Seq.Seq String`
+
+## [`grapheme_data`](grapheme_data.md)
+
+Unicode 17.0.0 grapheme break property tables.
+
+- [`properties`](grapheme_data.md#properties): `Int -> Int`
+- [`graphemeProperty`](grapheme_data.md#graphemeproperty): `Int -> Int`
+- [`extendedPictographic`](grapheme_data.md#extendedpictographic): `Int -> Bool`
+- [`conjunctProperty`](grapheme_data.md#conjunctproperty): `Int -> Int`
 
 ## [`hash_map`](hash_map.md)
 
 A mutable hash table from keys to values.
 
-- [`HashMap`](hash_map.md#hashmap)
-- [`new`](hash_map.md#new)
-- [`fromList`](hash_map.md#fromlist)
-- [`size`](hash_map.md#size)
-- [`isEmpty`](hash_map.md#isempty)
-- [`get`](hash_map.md#get)
-- [`has`](hash_map.md#has)
-- [`findWithDefault`](hash_map.md#findwithdefault)
-- [`setInPlace`](hash_map.md#setinplace)
-- [`deleteInPlace`](hash_map.md#deleteinplace)
-- [`entries`](hash_map.md#entries)
-- [`keys`](hash_map.md#keys)
-- [`values`](hash_map.md#values)
+- [`HashMap`](hash_map.md#hashmap): `data HashMap k v`
+- [`new`](hash_map.md#new): `Unit -> HashMap k v`
+- [`fromList`](hash_map.md#fromlist): `(Eq k, Hashable k) => List (k, v) -> HashMap k v`
+- [`singleton`](hash_map.md#singleton): `(Eq k, Hashable k) => k -> v -> HashMap k v`
+- [`size`](hash_map.md#size): `HashMap k v -> Int`
+- [`isEmpty`](hash_map.md#isempty): `HashMap k v -> Bool`
+- [`get`](hash_map.md#get): `(Eq k, Hashable k) => k -> HashMap k v -> Option v`
+- [`has`](hash_map.md#has): `(Eq k, Hashable k) => k -> HashMap k v -> Bool`
+- [`getOr`](hash_map.md#getor): `(Eq k, Hashable k) => v -> k -> HashMap k v -> v`
+- [`setInPlace`](hash_map.md#setinplace): `(Eq k, Hashable k) => k -> v -> HashMap k v -> Unit`
+- [`insertWithInPlace`](hash_map.md#insertwithinplace): `(Eq k, Hashable k) => (v -> v -> v) -> k -> v -> HashMap k v -> Unit`
+- [`adjustInPlace`](hash_map.md#adjustinplace): `(Eq k, Hashable k) => (v -> v) -> k -> HashMap k v -> Unit`
+- [`deleteInPlace`](hash_map.md#deleteinplace): `(Eq k, Hashable k) => k -> HashMap k v -> Unit`
+- [`union`](hash_map.md#union): `(Eq k, Hashable k) => HashMap k v -> HashMap k v -> HashMap k v`
+- [`unionWith`](hash_map.md#unionwith): `(Eq k, Hashable k) => (v -> v -> v) -> HashMap k v -> HashMap k v -> HashMap k v`
+- [`difference`](hash_map.md#difference): `(Eq k, Hashable k) => HashMap k v -> HashMap k w -> HashMap k v`
+- [`intersectionWith`](hash_map.md#intersectionwith): `(Eq k, Hashable k) => (v -> w -> x) -> HashMap k v -> HashMap k w -> HashMap k x`
+- [`filterWithKey`](hash_map.md#filterwithkey): `(Eq k, Hashable k) => (k -> v -> <e> Bool) -> HashMap k v -> <e> HashMap k v`
+- [`mapWithKey`](hash_map.md#mapwithkey): `(Eq k, Hashable k) => (k -> v -> <e> w) -> HashMap k v -> <e> HashMap k w`
+- [`entries`](hash_map.md#entries): `HashMap k v -> List (k, v)`
+- [`keys`](hash_map.md#keys): `HashMap k v -> List k`
+- [`values`](hash_map.md#values): `HashMap k v -> List v`
 
 ## [`hash_set`](hash_set.md)
 
 A mutable set of distinct elements, keyed by hash.
 
-- [`HashSet`](hash_set.md#hashset)
-- [`new`](hash_set.md#new)
-- [`fromList`](hash_set.md#fromlist)
-- [`size`](hash_set.md#size)
-- [`has`](hash_set.md#has)
-- [`insertInPlace`](hash_set.md#insertinplace)
-- [`deleteInPlace`](hash_set.md#deleteinplace)
+- [`HashSet`](hash_set.md#hashset): `data HashSet a`
+- [`new`](hash_set.md#new): `Unit -> HashSet a`
+- [`fromList`](hash_set.md#fromlist): `(Eq a, Hashable a) => List a -> HashSet a`
+- [`singleton`](hash_set.md#singleton): `(Eq a, Hashable a) => a -> HashSet a`
+- [`size`](hash_set.md#size): `HashSet a -> Int`
+- [`has`](hash_set.md#has): `(Eq a, Hashable a) => a -> HashSet a -> Bool`
+- [`insertInPlace`](hash_set.md#insertinplace): `(Eq a, Hashable a) => a -> HashSet a -> Unit`
+- [`deleteInPlace`](hash_set.md#deleteinplace): `(Eq a, Hashable a) => a -> HashSet a -> Unit`
+- [`union`](hash_set.md#union): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
+- [`intersection`](hash_set.md#intersection): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
+- [`difference`](hash_set.md#difference): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
+- [`isSubsetOf`](hash_set.md#issubsetof): `(Eq a, Hashable a) => HashSet a -> HashSet a -> Bool`
+
+## [`heap`](heap.md)
+
+A persistent priority queue, smallest element first.
+
+- [`Heap`](heap.md#heap-1): `data Heap a  -- abstract: the constructors are not exported`
+- [`fromList`](heap.md#fromlist): `Ord a => List a -> Heap a`
+- [`push`](heap.md#push): `Ord a => a -> Heap a -> Heap a`
+- [`pop`](heap.md#pop): `Ord a => Heap a -> Option (a, Heap a)`
+- [`peek`](heap.md#peek): `Heap a -> Option a`
+- [`merge`](heap.md#merge): `Ord a => Heap a -> Heap a -> Heap a`
+- [`size`](heap.md#size): `Heap a -> Int`
 
 ## [`hex`](hex.md)
 
 Hexadecimal encoding and decoding.
 
-- [`encode`](hex.md#encode)
-- [`encodeUpper`](hex.md#encodeupper)
-- [`encodeString`](hex.md#encodestring)
-- [`decode`](hex.md#decode)
-- [`decodeString`](hex.md#decodestring)
+- [`encode`](hex.md#encode): `Bytes -> String`
+- [`encodeUpper`](hex.md#encodeupper): `Bytes -> String`
+- [`encodeString`](hex.md#encodestring): `String -> String`
+- [`decode`](hex.md#decode): `String -> Result String Bytes`
+- [`decodeString`](hex.md#decodestring): `String -> Result String String`
 
 ## [`http`](http.md)
 
 HTTP/1.1 message framing: request parsing, response building, and response parsing, over bytes the caller supplies.
 
-- [`maxHttpRequestBytes`](http.md#maxhttprequestbytes)
-- [`maxHttpHeaderBytes`](http.md#maxhttpheaderbytes)
-- [`maxHttpBodyBytes`](http.md#maxhttpbodybytes)
-- [`maxHttpRequestLineBytes`](http.md#maxhttprequestlinebytes)
-- [`maxHttpResponseStatusLineBytes`](http.md#maxhttpresponsestatuslinebytes)
-- [`maxHttpResponseChunkBytes`](http.md#maxhttpresponsechunkbytes)
-- [`maxHttpHeaderFields`](http.md#maxhttpheaderfields)
-- [`maxHttpTrailerFields`](http.md#maxhttptrailerfields)
-- [`maxHttpChunks`](http.md#maxhttpchunks)
-- [`maxJsonBodyBytes`](http.md#maxjsonbodybytes)
-- [`maxTextBodyBytes`](http.md#maxtextbodybytes)
-- [`maxRawBodyBytes`](http.md#maxrawbodybytes)
-- [`checkHttpRequestBytes`](http.md#checkhttprequestbytes)
-- [`checkHttpHeaderBytes`](http.md#checkhttpheaderbytes)
-- [`checkHttpBodyBytes`](http.md#checkhttpbodybytes)
-- [`checkHttpRequestLineBytes`](http.md#checkhttprequestlinebytes)
-- [`checkHttpResponseStatusLineBytes`](http.md#checkhttpresponsestatuslinebytes)
-- [`checkHttpResponseChunkBytes`](http.md#checkhttpresponsechunkbytes)
-- [`checkHttpHeaderFields`](http.md#checkhttpheaderfields)
-- [`checkHttpTrailerFields`](http.md#checkhttptrailerfields)
-- [`checkHttpChunks`](http.md#checkhttpchunks)
-- [`checkJsonBodyBytes`](http.md#checkjsonbodybytes)
-- [`checkTextBodyBytes`](http.md#checktextbodybytes)
-- [`checkRawBodyBytes`](http.md#checkrawbodybytes)
-- [`Header`](http.md#header)
-- [`Request`](http.md#request)
-- [`HttpParseFailure`](http.md#httpparsefailure)
-- [`httpParseFailureMessage`](http.md#httpparsefailuremessage)
-- [`headerName`](http.md#headername)
-- [`headerValue`](http.md#headervalue)
-- [`requestMethod`](http.md#requestmethod)
-- [`requestTarget`](http.md#requesttarget)
-- [`requestHeaders`](http.md#requestheaders)
-- [`requestTrailers`](http.md#requesttrailers)
-- [`requestBody`](http.md#requestbody)
-- [`requestBodyLength`](http.md#requestbodylength)
-- [`requestKeepAlive`](http.md#requestkeepalive)
-- [`isTokenByte`](http.md#istokenbyte)
-- [`findByte`](http.md#findbyte)
-- [`trimLeftOws`](http.md#trimleftows)
-- [`trimRightOws`](http.md#trimrightows)
-- [`parseFields`](http.md#parsefields)
-- [`hexDigit`](http.md#hexdigit)
-- [`skipOws`](http.md#skipows)
-- [`parseChunked`](http.md#parsechunked)
-- [`parseRequestClassified`](http.md#parserequestclassified)
-- [`HttpFrame`](http.md#httpframe)
-- [`HttpScan`](http.md#httpscan)
-- [`httpScanStart`](http.md#httpscanstart)
-- [`httpScanInHeaders`](http.md#httpscaninheaders)
-- [`httpScanBodyRemaining`](http.md#httpscanbodyremaining)
-- [`scanRequestBoundaryWithin`](http.md#scanrequestboundarywithin)
-- [`scanRequestBoundaryFrom`](http.md#scanrequestboundaryfrom)
-- [`scanRequestBoundary`](http.md#scanrequestboundary)
-- [`parseRequestAt`](http.md#parserequestat)
-- [`parseRequest`](http.md#parserequest)
-- [`ParsedResponse`](http.md#parsedresponse)
-- [`parsedResponseStatus`](http.md#parsedresponsestatus)
-- [`parsedResponseReason`](http.md#parsedresponsereason)
-- [`parsedResponseHeaders`](http.md#parsedresponseheaders)
-- [`parsedResponseTrailers`](http.md#parsedresponsetrailers)
-- [`parsedResponseBody`](http.md#parsedresponsebody)
-- [`parsedResponseBodyLength`](http.md#parsedresponsebodylength)
-- [`parseResponseClassified`](http.md#parseresponseclassified)
-- [`parseResponse`](http.md#parseresponse)
-- [`responseBoundaryWithin`](http.md#responseboundarywithin)
-- [`responseBoundary`](http.md#responseboundary)
-- [`Response`](http.md#response)
-- [`makeHeader`](http.md#makeheader)
-- [`makeResponse`](http.md#makeresponse)
-- [`responseStatus`](http.md#responsestatus)
-- [`responseHeaders`](http.md#responseheaders)
-- [`responseBody`](http.md#responsebody)
-- [`responseReason`](http.md#responsereason)
-- [`serializeResponse`](http.md#serializeresponse)
-- [`MediaType`](http.md#mediatype)
-- [`DecodedBody`](http.md#decodedbody)
-- [`QueryParam`](http.md#queryparam)
-- [`parseTargetQuery`](http.md#parsetargetquery)
-- [`mediaTypeType`](http.md#mediatypetype)
-- [`mediaTypeSubtype`](http.md#mediatypesubtype)
-- [`parseMediaType`](http.md#parsemediatype)
-- [`decodeRequestBody`](http.md#decoderequestbody)
+- [`maxHttpRequestBytes`](http.md#maxhttprequestbytes): `Int`
+- [`maxHttpHeaderBytes`](http.md#maxhttpheaderbytes): `Int`
+- [`maxHttpBodyBytes`](http.md#maxhttpbodybytes): `Int`
+- [`maxHttpRequestLineBytes`](http.md#maxhttprequestlinebytes): `Int`
+- [`maxHttpResponseStatusLineBytes`](http.md#maxhttpresponsestatuslinebytes): `Int`
+- [`maxHttpResponseChunkBytes`](http.md#maxhttpresponsechunkbytes): `Int`
+- [`maxHttpHeaderFields`](http.md#maxhttpheaderfields): `Int`
+- [`maxHttpTrailerFields`](http.md#maxhttptrailerfields): `Int`
+- [`maxHttpChunks`](http.md#maxhttpchunks): `Int`
+- [`maxJsonBodyBytes`](http.md#maxjsonbodybytes): `Int`
+- [`maxTextBodyBytes`](http.md#maxtextbodybytes): `Int`
+- [`maxRawBodyBytes`](http.md#maxrawbodybytes): `Int`
+- [`checkHttpRequestBytes`](http.md#checkhttprequestbytes): `Int -> Result String Unit`
+- [`checkHttpHeaderBytes`](http.md#checkhttpheaderbytes): `Int -> Result String Unit`
+- [`checkHttpBodyBytes`](http.md#checkhttpbodybytes): `Int -> Result String Unit`
+- [`checkHttpRequestLineBytes`](http.md#checkhttprequestlinebytes): `Int -> Result String Unit`
+- [`checkHttpResponseStatusLineBytes`](http.md#checkhttpresponsestatuslinebytes): `Int -> Result String Unit`
+- [`checkHttpResponseChunkBytes`](http.md#checkhttpresponsechunkbytes): `Int -> Result String Unit`
+- [`checkHttpHeaderFields`](http.md#checkhttpheaderfields): `Int -> Result String Unit`
+- [`checkHttpTrailerFields`](http.md#checkhttptrailerfields): `Int -> Result String Unit`
+- [`checkHttpChunks`](http.md#checkhttpchunks): `Int -> Result String Unit`
+- [`checkJsonBodyBytes`](http.md#checkjsonbodybytes): `Int -> Result String Unit`
+- [`checkTextBodyBytes`](http.md#checktextbodybytes): `Int -> Result String Unit`
+- [`checkRawBodyBytes`](http.md#checkrawbodybytes): `Int -> Result String Unit`
+- [`Header`](http.md#header): `data Header  -- abstract: the constructors are not exported`
+- [`Request`](http.md#request): `data Request  -- abstract: the constructors are not exported`
+- [`HttpParseFailure`](http.md#httpparsefailure): `data HttpParseFailure`
+- [`httpParseFailureMessage`](http.md#httpparsefailuremessage): `HttpParseFailure -> String`
+- [`headerName`](http.md#headername): `Header -> String`
+- [`headerValue`](http.md#headervalue): `Header -> Bytes`
+- [`requestMethod`](http.md#requestmethod): `Request -> String`
+- [`requestTarget`](http.md#requesttarget): `Request -> String`
+- [`requestHeaders`](http.md#requestheaders): `Request -> List Header`
+- [`requestTrailers`](http.md#requesttrailers): `Request -> List Header`
+- [`requestBody`](http.md#requestbody): `Request -> Bytes`
+- [`requestBodyLength`](http.md#requestbodylength): `Request -> Int`
+- [`requestKeepAlive`](http.md#requestkeepalive): `Request -> Bool`
+- [`isTokenByte`](http.md#istokenbyte): `Int -> Bool`
+- [`findByte`](http.md#findbyte): `Bytes -> Int -> Int -> Int -> Option Int`
+- [`trimLeftOws`](http.md#trimleftows): `Bytes -> Int -> Int -> Int`
+- [`trimRightOws`](http.md#trimrightows): `Bytes -> Int -> Int -> Int`
+- [`parseFields`](http.md#parsefields): `Bytes -> Int -> Bool -> Result HttpParseFailure (List Header, Int)`
+- [`hexDigit`](http.md#hexdigit): `Int -> Option Int`
+- [`skipOws`](http.md#skipows): `Bytes -> Int -> Int -> Int`
+- [`parseChunked`](http.md#parsechunked): `Bytes -> Int -> Result HttpParseFailure (Bytes, List Header, Int)`
+- [`parseRequestClassified`](http.md#parserequestclassified): `Bytes -> Result HttpParseFailure Request`
+- [`HttpFrame`](http.md#httpframe): `data HttpFrame`
+- [`HttpScan`](http.md#httpscan): `data HttpScan  -- abstract: the constructors are not exported`
+- [`httpScanStart`](http.md#httpscanstart): `HttpScan`
+- [`httpScanInHeaders`](http.md#httpscaninheaders): `HttpScan -> Bool`
+- [`httpScanBodyRemaining`](http.md#httpscanbodyremaining): `HttpScan -> Int -> Option Int`
+- [`scanRequestBoundaryWithin`](http.md#scanrequestboundarywithin): `MutBytes -> Int -> Int -> HttpScan -> (HttpFrame, HttpScan)`
+- [`scanRequestBoundaryFrom`](http.md#scanrequestboundaryfrom): `Bytes -> Int -> HttpScan -> (HttpFrame, HttpScan)`
+- [`scanRequestBoundary`](http.md#scanrequestboundary): `Bytes -> Int -> HttpFrame`
+- [`parseRequestAt`](http.md#parserequestat): `MutBytes -> Int -> Int -> Result HttpParseFailure Request`
+- [`parseRequest`](http.md#parserequest): `Bytes -> Result String Request`
+- [`ParsedResponse`](http.md#parsedresponse): `data ParsedResponse  -- abstract: the constructors are not exported`
+- [`parsedResponseStatus`](http.md#parsedresponsestatus): `ParsedResponse -> Int`
+- [`parsedResponseReason`](http.md#parsedresponsereason): `ParsedResponse -> String`
+- [`parsedResponseHeaders`](http.md#parsedresponseheaders): `ParsedResponse -> List Header`
+- [`parsedResponseTrailers`](http.md#parsedresponsetrailers): `ParsedResponse -> List Header`
+- [`parsedResponseBody`](http.md#parsedresponsebody): `ParsedResponse -> Bytes`
+- [`parsedResponseBodyLength`](http.md#parsedresponsebodylength): `ParsedResponse -> Int`
+- [`parseResponseClassified`](http.md#parseresponseclassified): `Bytes -> Result HttpParseFailure ParsedResponse`
+- [`parseResponse`](http.md#parseresponse): `Bytes -> Result String ParsedResponse`
+- [`responseBoundaryWithin`](http.md#responseboundarywithin): `MutBytes -> Int -> Option Int`
+- [`responseBoundary`](http.md#responseboundary): `Bytes -> Option Int`
+- [`Response`](http.md#response): `data Response  -- abstract: the constructors are not exported`
+- [`makeHeader`](http.md#makeheader): `String -> Bytes -> Result String Header`
+- [`makeResponse`](http.md#makeresponse): `Int -> String -> List Header -> Bytes -> Result String Response`
+- [`responseStatus`](http.md#responsestatus): `Response -> Int`
+- [`responseHeaders`](http.md#responseheaders): `Response -> List Header`
+- [`responseBody`](http.md#responsebody): `Response -> Bytes`
+- [`responseReason`](http.md#responsereason): `Response -> String`
+- [`serializeResponse`](http.md#serializeresponse): `Response -> Bytes`
+- [`MediaType`](http.md#mediatype): `data MediaType  -- abstract: the constructors are not exported`
+- [`DecodedBody`](http.md#decodedbody): `data DecodedBody`
+- [`QueryParam`](http.md#queryparam): `data QueryParam`
+- [`parseTargetQuery`](http.md#parsetargetquery): `Request -> Result String (String, List QueryParam)`
+- [`mediaTypeType`](http.md#mediatypetype): `MediaType -> String`
+- [`mediaTypeSubtype`](http.md#mediatypesubtype): `MediaType -> String`
+- [`parseMediaType`](http.md#parsemediatype): `Bytes -> Result String MediaType`
+- [`decodeRequestBody`](http.md#decoderequestbody): `Request -> Result String DecodedBody`
 
 ## [`i32`](i32.md)
 
 Signed 32-bit integers, the `I32` type.
 
-- [`tryFromInt`](i32.md#tryfromint)
-- [`truncate`](i32.md#truncate)
-- [`toInt`](i32.md#toint)
-- [`fromU8`](i32.md#fromu8)
-- [`fromU16`](i32.md#fromu16)
-- [`truncateI64`](i32.md#truncatei64)
-- [`fromBits`](i32.md#frombits)
-- [`toBits`](i32.md#tobits)
-- [`bitAnd`](i32.md#bitand)
-- [`bitOr`](i32.md#bitor)
-- [`bitXor`](i32.md#bitxor)
-- [`bitNot`](i32.md#bitnot)
-- [`shiftLeft`](i32.md#shiftleft)
-- [`shiftRight`](i32.md#shiftright)
+- [`tryFromInt`](i32.md#tryfromint): `Int -> Option I32`
+- [`truncate`](i32.md#truncate): `Int -> I32`
+- [`toInt`](i32.md#toint): `I32 -> Int`
+- [`fromU8`](i32.md#fromu8): `U8 -> I32`
+- [`fromU16`](i32.md#fromu16): `U16 -> I32`
+- [`truncateI64`](i32.md#truncatei64): `I64 -> I32`
+- [`fromBits`](i32.md#frombits): `U32 -> I32`
+- [`toBits`](i32.md#tobits): `I32 -> U32`
+- [`bitAnd`](i32.md#bitand): `I32 -> I32 -> I32`
+- [`bitOr`](i32.md#bitor): `I32 -> I32 -> I32`
+- [`bitXor`](i32.md#bitxor): `I32 -> I32 -> I32`
+- [`bitNot`](i32.md#bitnot): `I32 -> I32`
+- [`shiftLeft`](i32.md#shiftleft): `I32 -> Int -> I32`
+- [`shiftRight`](i32.md#shiftright): `I32 -> Int -> I32`
 
 ## [`i64`](i64.md)
 
 Signed 64-bit integers, the `I64` type.
 
-- [`toInt`](i64.md#toint)
-- [`fromU8`](i64.md#fromu8)
-- [`fromU16`](i64.md#fromu16)
-- [`fromU32`](i64.md#fromu32)
-- [`fromI32`](i64.md#fromi32)
-- [`fromBits`](i64.md#frombits)
-- [`toBits`](i64.md#tobits)
-- [`bitAnd`](i64.md#bitand)
-- [`bitOr`](i64.md#bitor)
-- [`bitXor`](i64.md#bitxor)
-- [`bitNot`](i64.md#bitnot)
-- [`shiftLeft`](i64.md#shiftleft)
-- [`shiftRight`](i64.md#shiftright)
+- [`toInt`](i64.md#toint): `I64 -> Option Int`
+- [`fromU8`](i64.md#fromu8): `U8 -> I64`
+- [`fromU16`](i64.md#fromu16): `U16 -> I64`
+- [`fromU32`](i64.md#fromu32): `U32 -> I64`
+- [`fromI32`](i64.md#fromi32): `I32 -> I64`
+- [`fromBits`](i64.md#frombits): `U64 -> I64`
+- [`toBits`](i64.md#tobits): `I64 -> U64`
+- [`bitAnd`](i64.md#bitand): `I64 -> I64 -> I64`
+- [`bitOr`](i64.md#bitor): `I64 -> I64 -> I64`
+- [`bitXor`](i64.md#bitxor): `I64 -> I64 -> I64`
+- [`bitNot`](i64.md#bitnot): `I64 -> I64`
+- [`shiftLeft`](i64.md#shiftleft): `I64 -> Int -> I64`
+- [`shiftRight`](i64.md#shiftright): `I64 -> Int -> I64`
 
 ## [`io`](io.md)
 
 Output to standard error, debug printing, and helpers for files and the environment.
 
-- [`eprint`](io.md#eprint)
-- [`eprintln`](io.md#eprintln)
-- [`inspect`](io.md#inspect)
-- [`readLines`](io.md#readlines)
-- [`ownerOnlyMode`](io.md#owneronlymode)
-- [`isPrivateMode`](io.md#isprivatemode)
-- [`writeFilePrivate`](io.md#writefileprivate)
-- [`runCommandOk`](io.md#runcommandok)
-- [`runVerb`](io.md#runverb)
-- [`getEnvOr`](io.md#getenvor)
+- [`ownerOnlyMode`](io.md#owneronlymode): `Int`
+- [`isPrivateMode`](io.md#isprivatemode): `Int -> Bool`
+- [`writeFilePrivate`](io.md#writefileprivate): `(path : String) -> String -> <FileWrite path> Result String Unit`
+- [`eprint`](io.md#eprint): `Display a => a -> <Stderr> Unit`
+- [`eprintln`](io.md#eprintln): `Display a => a -> <Stderr> Unit`
+- [`inspect`](io.md#inspect): `Debug a => a -> <Stdout> Unit`
+- [`readLines`](io.md#readlines): `(path : String) -> <FileRead path> Result String (List String)`
+- [`runCommandOk`](io.md#runcommandok): `(cmd : String) -> List String -> <Exec cmd> Result String (String, String)`
+- [`runVerb`](io.md#runverb): `(cmd : String) -> List String -> <Exec cmd> Result String (Int, String, String)`
+- [`getEnvOr`](io.md#getenvor): `(name : String) -> String -> <Env name> String`
 
 ## [`json`](json.md)
 
 A JSON value type with a parser and a serializer.
 
-- [`Json`](json.md#json-1)
-- [`jArray`](json.md#jarray)
-- [`jObject`](json.md#jobject)
-- [`stringify`](json.md#stringify)
-- [`parse`](json.md#parse)
-- [`get`](json.md#get)
-- [`at`](json.md#at)
-- [`asString`](json.md#asstring)
-- [`asInt`](json.md#asint)
-- [`asFloat`](json.md#asfloat)
-- [`asBool`](json.md#asbool)
-- [`asArray`](json.md#asarray)
-- [`asObject`](json.md#asobject)
-- [`asNumber`](json.md#asnumber)
-- [`atPath`](json.md#atpath)
-- [`pretty`](json.md#pretty)
-- [`parseLines`](json.md#parselines)
-- [`stringifyLines`](json.md#stringifylines)
+- [`Json`](json.md#json-1): `data Json`
+- [`jArray`](json.md#jarray): `List Json -> Json`
+- [`jObject`](json.md#jobject): `List (String, Json) -> Json`
+- [`stringify`](json.md#stringify): `Json -> String`
+- [`parse`](json.md#parse): `String -> Result String Json`
+- [`get`](json.md#get): `String -> Json -> Option Json`
+- [`at`](json.md#at): `Int -> Json -> Option Json`
+- [`asString`](json.md#asstring): `Json -> Option String`
+- [`asInt`](json.md#asint): `Json -> Option Int`
+- [`asFloat`](json.md#asfloat): `Json -> Option Float`
+- [`asBool`](json.md#asbool): `Json -> Option Bool`
+- [`asArray`](json.md#asarray): `Json -> Option (Array Json)`
+- [`asObject`](json.md#asobject): `Json -> Option (Array (String, Json))`
+- [`asNumber`](json.md#asnumber): `Json -> Option Float`
+- [`atPath`](json.md#atpath): `List String -> Json -> Result String Json`
+- [`pretty`](json.md#pretty): `Int -> Json -> String`
+- [`parseLines`](json.md#parselines): `String -> List (Result String Json)`
+- [`stringifyLines`](json.md#stringifylines): `List Json -> String`
+
+## [`json_decode`](json_decode.md)
+
+Composable decoders from JSON values to application types.
+
+- [`PathSegment`](json_decode.md#pathsegment): `data PathSegment`
+- [`DecodeProblem`](json_decode.md#decodeproblem): `data DecodeProblem`
+- [`DecodeError`](json_decode.md#decodeerror): `data DecodeError`
+- [`errorMessage`](json_decode.md#errormessage): `DecodeError -> String`
+- [`DecoderE`](json_decode.md#decodere): `data DecoderE (e : Effect) a`
+- [`Decoder`](json_decode.md#decoder): `type Decoder a = DecoderE <> a`
+- [`decode`](json_decode.md#decode): `DecoderE e a -> Json -> <e> Result DecodeError a`
+- [`value`](json_decode.md#value): `DecoderE e Json`
+- [`string`](json_decode.md#string): `DecoderE e String`
+- [`int`](json_decode.md#int): `DecoderE e Int`
+- [`float`](json_decode.md#float): `DecoderE e Float`
+- [`number`](json_decode.md#number): `DecoderE e Float`
+- [`bool`](json_decode.md#bool): `DecoderE e Bool`
+- [`nullable`](json_decode.md#nullable): `DecoderE e a -> DecoderE e (Option a)`
+- [`field`](json_decode.md#field): `String -> DecoderE e a -> DecoderE e a`
+- [`optionalField`](json_decode.md#optionalfield): `String -> DecoderE e a -> DecoderE e (Option a)`
+- [`index`](json_decode.md#index): `Int -> DecoderE e a -> DecoderE e a`
+- [`list`](json_decode.md#list): `DecoderE e a -> DecoderE e (List a)`
+- [`oneOf`](json_decode.md#oneof): `List (DecoderE e a) -> DecoderE e a`
+- [`failWith`](json_decode.md#failwith): `String -> DecoderE e a`
 
 ## [`list`](list.md)
 
 Operations on `List a`.
 
-- [`Filterable`](list.md#filterable)
-- [`filter`](list.md#filter)
-- [`filterMap`](list.md#filtermap)
-- [`singleton`](list.md#singleton)
-- [`range`](list.md#range)
-- [`rangeStep`](list.md#rangestep)
-- [`replicate`](list.md#replicate)
-- [`iterate`](list.md#iterate)
-- [`unfold`](list.md#unfold)
-- [`head`](list.md#head)
-- [`tail`](list.md#tail)
-- [`uncons`](list.md#uncons)
-- [`last`](list.md#last)
-- [`init`](list.md#init)
-- [`get`](list.md#get)
-- [`reverse`](list.md#reverse)
-- [`intersperse`](list.md#intersperse)
-- [`intercalate`](list.md#intercalate)
-- [`transpose`](list.md#transpose)
-- [`subsequences`](list.md#subsequences)
-- [`permutations`](list.md#permutations)
-- [`scanLeft`](list.md#scanleft)
-- [`scanRight`](list.md#scanright)
-- [`reduce`](list.md#reduce)
-- [`maximumBy`](list.md#maximumby)
-- [`minimumBy`](list.md#minimumby)
-- [`findIndex`](list.md#findindex)
-- [`findIndices`](list.md#findindices)
-- [`elemIndex`](list.md#elemindex)
-- [`elemIndices`](list.md#elemindices)
-- [`lookup`](list.md#lookup)
-- [`findMap`](list.md#findmap)
-- [`mapWithIndex`](list.md#mapwithindex)
-- [`indexed`](list.md#indexed-1)
-- [`mapAccumL`](list.md#mapaccuml)
-- [`mapAccumR`](list.md#mapaccumr)
-- [`insertAt`](list.md#insertat)
-- [`updateAt`](list.md#updateat)
-- [`removeAt`](list.md#removeat)
-- [`take`](list.md#take)
-- [`drop`](list.md#drop)
-- [`takeWhile`](list.md#takewhile)
-- [`dropWhile`](list.md#dropwhile)
-- [`span`](list.md#span)
-- [`break`](list.md#break)
-- [`splitAt`](list.md#splitat)
-- [`sliceClamped`](list.md#sliceclamped)
-- [`chunks`](list.md#chunks)
-- [`dropWhileEnd`](list.md#dropwhileend)
-- [`takeWhileEnd`](list.md#takewhileend)
-- [`split`](list.md#split)
-- [`startsWith`](list.md#startswith)
-- [`endsWith`](list.md#endswith)
-- [`containsSub`](list.md#containssub)
-- [`sortBy`](list.md#sortby)
-- [`sort`](list.md#sort)
-- [`Down`](list.md#down)
-- [`sortOn`](list.md#sorton)
-- [`nubBy`](list.md#nubby)
-- [`nub`](list.md#nub)
-- [`deleteBy`](list.md#deleteby)
-- [`delete`](list.md#delete)
-- [`groupBy`](list.md#groupby)
-- [`group`](list.md#group)
-- [`partition`](list.md#partition)
-- [`somes`](list.md#somes)
-- [`oks`](list.md#oks)
-- [`errs`](list.md#errs)
-- [`partitionResults`](list.md#partitionresults)
-- [`tally`](list.md#tally)
-- [`zip`](list.md#zip)
-- [`zip3`](list.md#zip3)
-- [`zipWith`](list.md#zipwith)
-- [`zip4`](list.md#zip4)
-- [`zipWith3`](list.md#zipwith3)
-- [`unzip`](list.md#unzip)
-- [`unzip3`](list.md#unzip3)
+- [`Filterable`](list.md#filterable): `re-export of core.Filterable`
+- [`filter`](list.md#filter): `(a -> <b> Bool) -> c a -> <b> c a`
+- [`filterMap`](list.md#filtermap): `(a -> <b> Option c) -> d a -> <b> d c`
+- [`singleton`](list.md#singleton): `a -> List a`
+- [`range`](list.md#range): `Int -> Int -> List Int`
+- [`rangeStep`](list.md#rangestep): `Int -> Int -> Int -> List Int`
+- [`replicate`](list.md#replicate): `Int -> a -> List a`
+- [`iterate`](list.md#iterate): `Int -> (a -> <e> a) -> a -> <e> List a`
+- [`unfold`](list.md#unfold): `(b -> <e> Option (a, b)) -> b -> <e> List a`
+- [`head`](list.md#head): `List a -> Option a`
+- [`tail`](list.md#tail): `List a -> Option (List a)`
+- [`uncons`](list.md#uncons): `List a -> Option (a, List a)`
+- [`last`](list.md#last): `List a -> Option a`
+- [`init`](list.md#init): `List a -> Option (List a)`
+- [`unsnoc`](list.md#unsnoc): `List a -> Option (List a, a)`
+- [`get`](list.md#get): `Int -> List a -> Option a`
+- [`reverse`](list.md#reverse): `List a -> List a`
+- [`intersperse`](list.md#intersperse): `a -> List a -> List a`
+- [`intercalate`](list.md#intercalate): `List a -> List (List a) -> List a`
+- [`transpose`](list.md#transpose): `List (List a) -> List (List a)`
+- [`subsequences`](list.md#subsequences): `List a -> List (List a)`
+- [`permutations`](list.md#permutations): `List a -> List (List a)`
+- [`scanLeft`](list.md#scanleft): `(b -> a -> <e> b) -> b -> List a -> <e> List b`
+- [`scanRight`](list.md#scanright): `(a -> b -> <e> b) -> b -> List a -> <e> List b`
+- [`reduce`](list.md#reduce): `(a -> a -> <e> a) -> List a -> <e> Option a`
+- [`maximumBy`](list.md#maximumby): `(a -> a -> <e> Ordering) -> List a -> <e> Option a`
+- [`minimumBy`](list.md#minimumby): `(a -> a -> <e> Ordering) -> List a -> <e> Option a`
+- [`findIndex`](list.md#findindex): `(a -> <e> Bool) -> List a -> <e> Option Int`
+- [`findIndices`](list.md#findindices): `(a -> <e> Bool) -> List a -> <e> List Int`
+- [`elemIndex`](list.md#elemindex): `Eq a => a -> List a -> Option Int`
+- [`elemIndices`](list.md#elemindices): `Eq a => a -> List a -> List Int`
+- [`lookup`](list.md#lookup): `Eq k => k -> List (k, v) -> Option v`
+- [`findMap`](list.md#findmap): `(a -> <e> Option b) -> List a -> <e> Option b`
+- [`mapWithIndex`](list.md#mapwithindex): `(Int -> a -> <e> b) -> List a -> <e> List b`
+- [`indexed`](list.md#indexed-1): `List a -> List (Int, a)`
+- [`mapAccumL`](list.md#mapaccuml): `(s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)`
+- [`mapAccumR`](list.md#mapaccumr): `(s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)`
+- [`insertAt`](list.md#insertat): `Int -> a -> List a -> List a`
+- [`updateAt`](list.md#updateat): `Int -> a -> List a -> List a`
+- [`removeAt`](list.md#removeat): `Int -> List a -> List a`
+- [`take`](list.md#take): `Int -> List a -> List a`
+- [`drop`](list.md#drop): `Int -> List a -> List a`
+- [`takeWhile`](list.md#takewhile): `(a -> <e> Bool) -> List a -> <e> List a`
+- [`dropWhile`](list.md#dropwhile): `(a -> <e> Bool) -> List a -> <e> List a`
+- [`span`](list.md#span): `(a -> <e> Bool) -> List a -> <e> (List a, List a)`
+- [`break`](list.md#break): `(a -> <e> Bool) -> List a -> <e> (List a, List a)`
+- [`splitAt`](list.md#splitat): `Int -> List a -> (List a, List a)`
+- [`sliceClamped`](list.md#sliceclamped): `Int -> Int -> List a -> List a`
+- [`chunks`](list.md#chunks): `Int -> List a -> List (List a)`
+- [`dropWhileEnd`](list.md#dropwhileend): `(a -> <e> Bool) -> List a -> <e> List a`
+- [`takeWhileEnd`](list.md#takewhileend): `(a -> <e> Bool) -> List a -> <e> List a`
+- [`split`](list.md#split): `Eq a => List a -> List a -> List (List a)`
+- [`startsWith`](list.md#startswith): `Eq a => List a -> List a -> Bool`
+- [`endsWith`](list.md#endswith): `Eq a => List a -> List a -> Bool`
+- [`containsSub`](list.md#containssub): `Eq a => List a -> List a -> Bool`
+- [`sortBy`](list.md#sortby): `(a -> a -> <e> Ordering) -> List a -> <e> List a`
+- [`sort`](list.md#sort): `Ord a => List a -> List a`
+- [`isSortedBy`](list.md#issortedby): `(a -> a -> <e> Bool) -> List a -> <e> Bool`
+- [`isSorted`](list.md#issorted): `Ord a => List a -> Bool`
+- [`Down`](list.md#down): `data Down a`
+- [`sortOn`](list.md#sorton): `Ord b => (a -> <e> b) -> List a -> <e> List a`
+- [`nubBy`](list.md#nubby): `(a -> a -> <e> Bool) -> List a -> <e> List a`
+- [`nub`](list.md#nub): `Eq a => List a -> List a`
+- [`deleteBy`](list.md#deleteby): `(a -> a -> <e> Bool) -> a -> List a -> <e> List a`
+- [`delete`](list.md#delete): `Eq a => a -> List a -> List a`
+- [`groupBy`](list.md#groupby): `(a -> a -> <e> Bool) -> List a -> <e> List (List a)`
+- [`group`](list.md#group): `Eq a => List a -> List (List a)`
+- [`partition`](list.md#partition): `(a -> <e> Bool) -> List a -> <e> (List a, List a)`
+- [`somes`](list.md#somes): `List (Option a) -> List a`
+- [`oks`](list.md#oks): `List (Result e a) -> List a`
+- [`errs`](list.md#errs): `List (Result e a) -> List e`
+- [`partitionResults`](list.md#partitionresults): `List (Result e a) -> (List e, List a)`
+- [`tally`](list.md#tally): `Eq a => List a -> List (a, Int)`
+- [`zip`](list.md#zip): `List a -> List b -> List (a, b)`
+- [`zip3`](list.md#zip3): `List a -> List b -> List c -> List (a, b, c)`
+- [`zipWith`](list.md#zipwith): `(a -> b -> <e> c) -> List a -> List b -> <e> List c`
+- [`zip4`](list.md#zip4): `List a -> List b -> List c -> List d -> List (a, b, c, d)`
+- [`zipWith3`](list.md#zipwith3): `(a -> b -> c -> <e> d) -> List a -> List b -> List c -> <e> List d`
+- [`unzip`](list.md#unzip): `List (a, b) -> (List a, List b)`
+- [`unzip3`](list.md#unzip3): `List (a, b, c) -> (List a, List b, List c)`
 
 ## [`map`](map.md)
 
 An immutable map from keys to values, ordered by key.
 
-- [`Map`](map.md#map-1)
-- [`singleton`](map.md#singleton)
-- [`fromList`](map.md#fromlist)
-- [`size`](map.md#size)
-- [`isEmpty`](map.md#isempty)
-- [`get`](map.md#get)
-- [`has`](map.md#has)
-- [`findWithDefault`](map.md#findwithdefault)
-- [`set`](map.md#set)
-- [`insertWith`](map.md#insertwith)
-- [`adjust`](map.md#adjust)
-- [`delete`](map.md#delete)
-- [`minView`](map.md#minview)
-- [`maxView`](map.md#maxview)
-- [`getMin`](map.md#getmin)
-- [`getMax`](map.md#getmax)
-- [`deleteMin`](map.md#deletemin)
-- [`deleteMax`](map.md#deletemax)
-- [`foldrWithKey`](map.md#foldrwithkey)
-- [`foldlWithKey`](map.md#foldlwithkey)
-- [`entries`](map.md#entries)
-- [`entriesFrom`](map.md#entriesfrom)
-- [`keys`](map.md#keys)
-- [`values`](map.md#values)
-- [`mapWithKey`](map.md#mapwithkey)
-- [`filterWithKey`](map.md#filterwithkey)
-- [`union`](map.md#union)
-- [`unionWith`](map.md#unionwith)
-- [`difference`](map.md#difference)
-- [`intersectionWith`](map.md#intersectionwith)
-- [`intersection`](map.md#intersection)
-- [`countBy`](map.md#countby)
-- [`groupByKey`](map.md#groupbykey)
-- [`wellFormed`](map.md#wellformed)
+- [`Map`](map.md#map-1): `data Map k v`
+- [`singleton`](map.md#singleton): `k -> v -> Map k v`
+- [`fromList`](map.md#fromlist): `Ord k => List (k, v) -> Map k v`
+- [`size`](map.md#size): `Map k v -> Int`
+- [`isEmpty`](map.md#isempty): `Map k v -> Bool`
+- [`get`](map.md#get): `Ord k => k -> Map k v -> Option v`
+- [`has`](map.md#has): `Ord k => k -> Map k v -> Bool`
+- [`getOr`](map.md#getor): `Ord k => v -> k -> Map k v -> v`
+- [`set`](map.md#set): `Ord k => k -> v -> Map k v -> Map k v`
+- [`insertWith`](map.md#insertwith): `Ord k => (v -> v -> v) -> k -> v -> Map k v -> Map k v`
+- [`adjust`](map.md#adjust): `Ord k => (v -> v) -> k -> Map k v -> Map k v`
+- [`delete`](map.md#delete): `Ord k => k -> Map k v -> Map k v`
+- [`minView`](map.md#minview): `Map k v -> Option (k, v, Map k v)`
+- [`maxView`](map.md#maxview): `Map k v -> Option (k, v, Map k v)`
+- [`getMin`](map.md#getmin): `Map k v -> Option (k, v)`
+- [`getMax`](map.md#getmax): `Map k v -> Option (k, v)`
+- [`deleteMin`](map.md#deletemin): `Map k v -> Map k v`
+- [`deleteMax`](map.md#deletemax): `Map k v -> Map k v`
+- [`foldrWithKey`](map.md#foldrwithkey): `(k -> v -> b -> <e> b) -> b -> Map k v -> <e> b`
+- [`foldlWithKey`](map.md#foldlwithkey): `(b -> k -> v -> <e> b) -> b -> Map k v -> <e> b`
+- [`entries`](map.md#entries): `Map k v -> List (k, v)`
+- [`entriesFrom`](map.md#entriesfrom): `Ord k => Option k -> Option Int -> Map k v -> List (k, v)`
+- [`toSeq`](map.md#toseq): `Map k v -> Seq (k, v)`
+- [`toSeqFrom`](map.md#toseqfrom): `Ord k => k -> Map k v -> Seq (k, v)`
+- [`keys`](map.md#keys): `Map k v -> List k`
+- [`values`](map.md#values): `Map k v -> List v`
+- [`mapWithKey`](map.md#mapwithkey): `(k -> v -> <e> w) -> Map k v -> <e> Map k w`
+- [`filterWithKey`](map.md#filterwithkey): `Ord k => (k -> v -> <e> Bool) -> Map k v -> <e> Map k v`
+- [`union`](map.md#union): `Ord k => Map k v -> Map k v -> Map k v`
+- [`unions`](map.md#unions): `Ord k => List (Map k v) -> Map k v`
+- [`unionWith`](map.md#unionwith): `Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v`
+- [`difference`](map.md#difference): `Ord k => Map k v -> Map k w -> Map k v`
+- [`intersectionWith`](map.md#intersectionwith): `Ord k => (v -> w -> x) -> Map k v -> Map k w -> Map k x`
+- [`intersection`](map.md#intersection): `Ord k => Map k v -> Map k w -> Map k v`
+- [`countBy`](map.md#countby): `Ord k => (a -> k) -> List a -> Map k Int`
+- [`groupByKey`](map.md#groupbykey): `Ord k => (a -> k) -> List a -> Map k (List a)`
+- [`wellFormed`](map.md#wellformed): `Ord k => Map k v -> Bool`
 
 ## [`math`](math.md)
 
 Floating-point math and a few integer helpers.
 
-- [`toRadians`](math.md#toradians)
-- [`toDegrees`](math.md#todegrees)
-- [`isNaN`](math.md#isnan)
-- [`isInfinite`](math.md#isinfinite)
-- [`isFinite`](math.md#isfinite)
-- [`lerp`](math.md#lerp)
-- [`approxEq`](math.md#approxeq)
-- [`mean`](math.md#mean)
-- [`median`](math.md#median)
-- [`stdev`](math.md#stdev)
-- [`percentile`](math.md#percentile)
-- [`logBase`](math.md#logbase)
-- [`roundInt`](math.md#roundint)
-- [`floorInt`](math.md#floorint)
-- [`ceilInt`](math.md#ceilint)
-- [`floorDiv`](math.md#floordiv)
-- [`floorMod`](math.md#floormod)
-- [`gcd`](math.md#gcd)
-- [`lcm`](math.md#lcm)
-- [`powInt`](math.md#powint)
+- [`toRadians`](math.md#toradians): `Float -> Float`
+- [`toDegrees`](math.md#todegrees): `Float -> Float`
+- [`isNaN`](math.md#isnan): `Float -> Bool`
+- [`isInfinite`](math.md#isinfinite): `Float -> Bool`
+- [`isFinite`](math.md#isfinite): `Float -> Bool`
+- [`lerp`](math.md#lerp): `Float -> Float -> Float -> Float`
+- [`approxEq`](math.md#approxeq): `Float -> Float -> Float -> Bool`
+- [`mean`](math.md#mean): `List Float -> Option Float`
+- [`median`](math.md#median): `List Float -> Option Float`
+- [`stdev`](math.md#stdev): `List Float -> Option Float`
+- [`percentile`](math.md#percentile): `Float -> List Float -> Option Float`
+- [`logBase`](math.md#logbase): `Float -> Float -> Float`
+- [`roundInt`](math.md#roundint): `Float -> Int`
+- [`floorInt`](math.md#floorint): `Float -> Int`
+- [`ceilInt`](math.md#ceilint): `Float -> Int`
+- [`floorDiv`](math.md#floordiv): `Int -> Int -> Int`
+- [`floorMod`](math.md#floormod): `Int -> Int -> Int`
+- [`gcd`](math.md#gcd): `Int -> Int -> Int`
+- [`lcm`](math.md#lcm): `Int -> Int -> Int`
+- [`powInt`](math.md#powint): `Int -> Int -> Int`
 
 ## [`mut_bytes`](mut_bytes.md)
 
 A mutable string of bytes, fixed at its allocated length.
 
-- [`MutBytes`](mut_bytes.md#mutbytes)
-- [`make`](mut_bytes.md#make)
-- [`length`](mut_bytes.md#length)
-- [`get`](mut_bytes.md#get)
-- [`setInPlace`](mut_bytes.md#setinplace)
-- [`fill`](mut_bytes.md#fill)
-- [`blit`](mut_bytes.md#blit)
-- [`freeze`](mut_bytes.md#freeze)
-- [`thaw`](mut_bytes.md#thaw)
-- [`adoptByteBlockUnsafe`](mut_bytes.md#adoptbyteblockunsafe)
-- [`lendByteBlockUnsafe`](mut_bytes.md#lendbyteblockunsafe)
+- [`MutBytes`](mut_bytes.md#mutbytes): `newtype MutBytes = MutBytes ByteBlock`
+- [`make`](mut_bytes.md#make): `Int -> MutBytes`
+- [`length`](mut_bytes.md#length): `MutBytes -> Int`
+- [`get`](mut_bytes.md#get): `Int -> MutBytes -> Option U8`
+- [`setInPlace`](mut_bytes.md#setinplace): `Int -> U8 -> MutBytes -> Unit`
+- [`fill`](mut_bytes.md#fill): `U8 -> MutBytes -> Unit`
+- [`blit`](mut_bytes.md#blit): `MutBytes -> Int -> MutBytes -> Int -> Int -> Unit`
+- [`freeze`](mut_bytes.md#freeze): `MutBytes -> Bytes`
+- [`thaw`](mut_bytes.md#thaw): `Bytes -> MutBytes`
+- [`adoptByteBlockUnsafe`](mut_bytes.md#adoptbyteblockunsafe): `ByteBlock -> MutBytes`
+- [`lendByteBlockUnsafe`](mut_bytes.md#lendbyteblockunsafe): `MutBytes -> ByteBlock`
 
 ## [`net`](net.md)
 
 TCP connections and name resolution.
 
-- [`Connection`](net.md#connection)
-- [`Listener`](net.md#listener)
-- [`Shutdown`](net.md#shutdown)
-- [`resolve`](net.md#resolve)
-- [`connect`](net.md#connect)
-- [`listen`](net.md#listen)
-- [`listenPort`](net.md#listenport)
-- [`accept`](net.md#accept)
-- [`send`](net.md#send)
-- [`recv`](net.md#recv)
-- [`sendAll`](net.md#sendall)
-- [`recvAll`](net.md#recvall)
-- [`sendString`](net.md#sendstring)
-- [`recvString`](net.md#recvstring)
-- [`sendLine`](net.md#sendline)
-- [`recvLine`](net.md#recvline)
-- [`shutdown`](net.md#shutdown-1)
-- [`close`](net.md#close)
-- [`closeListener`](net.md#closelistener)
-- [`setTimeout`](net.md#settimeout)
-- [`withConnection`](net.md#withconnection)
-- [`withListener`](net.md#withlistener)
-- [`serveLoop`](net.md#serveloop)
+- [`Connection`](net.md#connection): `type Connection (h : Authority Net) = Socket h`
+- [`Listener`](net.md#listener): `type Listener (a : Authority Net) = ListenSocket a`
+- [`Shutdown`](net.md#shutdown): `data Shutdown`
+- [`resolve`](net.md#resolve): `(host : String) -> <Net host> Result String (List String)`
+- [`connect`](net.md#connect): `(host : String) -> Int -> <Net host> Result String (Connection host)`
+- [`listen`](net.md#listen): `(addr : String) -> Int -> <Net addr> Result String (Listener addr)`
+- [`listenPort`](net.md#listenport): `Listener a -> <Net a> Result String Int`
+- [`accept`](net.md#accept): `Listener a -> <Net a> Result String (Connection a)`
+- [`send`](net.md#send): `Connection h -> Bytes -> <Net h> Result String Int`
+- [`recv`](net.md#recv): `Connection h -> Int -> <Net h> Result String Bytes`
+- [`sendAll`](net.md#sendall): `Connection h -> Bytes -> <Net h> Result String Unit`
+- [`recvAll`](net.md#recvall): `Connection h -> <Net h> Result String Bytes`
+- [`sendString`](net.md#sendstring): `Connection h -> String -> <Net h> Result String Unit`
+- [`recvString`](net.md#recvstring): `Connection h -> <Net h> Result String String`
+- [`sendLine`](net.md#sendline): `Connection h -> String -> <Net h> Result String Unit`
+- [`recvLine`](net.md#recvline): `Connection h -> <Net h> Result String (Option String)`
+- [`shutdown`](net.md#shutdown-1): `Connection h -> Shutdown -> <Net h> Result String Unit`
+- [`close`](net.md#close): `Connection h -> <Net h> Result String Unit`
+- [`closeListener`](net.md#closelistener): `Listener a -> <Net a> Result String Unit`
+- [`setTimeout`](net.md#settimeout): `Connection h -> Duration -> <Net h> Result String Unit`
+- [`withConnection`](net.md#withconnection): `(host : String) -> Int -> (Connection host -> <Net host | e> Result String a) -> <Net host | e> Result String a`
+- [`withListener`](net.md#withlistener): `(addr : String) -> Int -> (Listener addr -> <Net addr | e> Result String a) -> <Net addr | e> Result String a`
+- [`serveLoop`](net.md#serveloop): `Listener a -> (Connection a -> <Net a | e> Result String Unit) -> <Net a | e> Result String Unit`
 
 ## [`net_async`](net_async.md)
 
-- [`connect`](net_async.md#connect)
-- [`connectWithin`](net_async.md#connectwithin)
-- [`accept`](net_async.md#accept)
-- [`recv`](net_async.md#recv)
-- [`recvWithin`](net_async.md#recvwithin)
-- [`send`](net_async.md#send)
-- [`sendAll`](net_async.md#sendall)
-- [`sendAllWithin`](net_async.md#sendallwithin)
-- [`sendString`](net_async.md#sendstring)
-- [`close`](net_async.md#close)
-- [`closeListener`](net_async.md#closelistener)
-- [`serve`](net_async.md#serve)
+TCP under the async scheduler: the `net` operations in a form that parks the task instead of blocking, so many connections share one thread.
+
+- [`connect`](net_async.md#connect): `(host : String) -> Int -> Async <Clock, Net host | e> (Result String (Connection host))`
+- [`connectWithin`](net_async.md#connectwithin): `Duration -> (host : String) -> Int -> Async <Clock, Net host | e> (Result String (Connection host))`
+- [`accept`](net_async.md#accept): `Listener a -> Async <Clock, Net a | e> (Result String (Connection a))`
+- [`recv`](net_async.md#recv): `Connection h -> Int -> Async <Clock, Net h | e> (Result String Bytes)`
+- [`recvWithin`](net_async.md#recvwithin): `Duration -> Connection h -> Int -> Async <Clock, Net h | e> (Result String Bytes)`
+- [`send`](net_async.md#send): `Connection h -> Bytes -> Async <Clock, Net h | e> (Result String Int)`
+- [`sendAll`](net_async.md#sendall): `Connection h -> Bytes -> Async <Clock, Net h | e> (Result String Unit)`
+- [`sendAllWithin`](net_async.md#sendallwithin): `Duration -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result String Unit)`
+- [`sendString`](net_async.md#sendstring): `Connection h -> String -> Async <Clock, Net h | e> (Result String Unit)`
+- [`close`](net_async.md#close): `Connection h -> Async <Net h | e> (Result String Unit)`
+- [`closeListener`](net_async.md#closelistener): `Listener a -> Async <Net a | e> (Result String Unit)`
+- [`serve`](net_async.md#serve): `Listener a -> (Connection a -> Async <Clock, Net a | e> (Result String Unit)) -> Async <Clock, Net a | e> (Result String Unit)`
 
 ## [`nonempty`](nonempty.md)
 
 A list with at least one element.
 
-- [`NonEmpty`](nonempty.md#nonempty-1)
-- [`singleton`](nonempty.md#singleton)
-- [`fromList`](nonempty.md#fromlist)
-- [`head`](nonempty.md#head)
-- [`maximum`](nonempty.md#maximum)
-- [`minimum`](nonempty.md#minimum)
+- [`NonEmpty`](nonempty.md#nonempty-1): `data NonEmpty a`
+- [`singleton`](nonempty.md#singleton): `a -> NonEmpty a`
+- [`fromList`](nonempty.md#fromlist): `List a -> Option (NonEmpty a)`
+- [`head`](nonempty.md#head): `NonEmpty a -> a`
+- [`last`](nonempty.md#last): `NonEmpty a -> a`
+- [`tail`](nonempty.md#tail): `NonEmpty a -> List a`
+- [`reduce`](nonempty.md#reduce): `(a -> a -> <e> a) -> NonEmpty a -> <e> a`
+- [`maximum`](nonempty.md#maximum): `Ord a => NonEmpty a -> a`
+- [`minimum`](nonempty.md#minimum): `Ord a => NonEmpty a -> a`
 
 ## [`path`](path.md)
 
 Manipulation of `/`-separated paths as text.
 
-- [`dirname`](path.md#dirname)
-- [`basename`](path.md#basename)
-- [`extname`](path.md#extname)
-- [`stem`](path.md#stem)
-- [`hasExtension`](path.md#hasextension)
-- [`withExtension`](path.md#withextension)
-- [`joinPath`](path.md#joinpath)
-- [`joinAll`](path.md#joinall)
-- [`segments`](path.md#segments)
-- [`matchGlob`](path.md#matchglob)
-- [`isAbsolute`](path.md#isabsolute)
-- [`stripPrefix`](path.md#stripprefix)
-- [`normalize`](path.md#normalize)
+- [`dirname`](path.md#dirname): `String -> String`
+- [`basename`](path.md#basename): `String -> String`
+- [`extname`](path.md#extname): `String -> String`
+- [`stem`](path.md#stem): `String -> String`
+- [`hasExtension`](path.md#hasextension): `String -> String -> Bool`
+- [`withExtension`](path.md#withextension): `String -> String -> String`
+- [`joinPath`](path.md#joinpath): `String -> String -> String`
+- [`joinAll`](path.md#joinall): `List String -> String`
+- [`segments`](path.md#segments): `String -> List String`
+- [`matchGlob`](path.md#matchglob): `String -> String -> Bool`
+- [`isAbsolute`](path.md#isabsolute): `String -> Bool`
+- [`stripPrefix`](path.md#stripprefix): `String -> String -> Option String`
+- [`normalize`](path.md#normalize): `String -> String`
+
+## [`percent`](percent.md)
+
+Percent encoding for URI components.
+
+- [`PercentError`](percent.md#percenterror): `data PercentError`
+- [`encode`](percent.md#encode): `Bytes -> String`
+- [`encodeString`](percent.md#encodestring): `String -> String`
+- [`decodeBytesWithin`](percent.md#decodebyteswithin): `Int -> Int -> Bytes -> Result PercentError Bytes`
+- [`decode`](percent.md#decode): `String -> Result PercentError Bytes`
+- [`decodeString`](percent.md#decodestring): `String -> Result PercentError String`
 
 ## [`process`](process.md)
 
-- [`PipeChoice`](process.md#pipechoice)
-- [`GroupChoice`](process.md#groupchoice)
-- [`ProcessSignal`](process.md#processsignal)
-- [`SpawnOptions`](process.md#spawnoptions)
-- [`ProcessOperation`](process.md#processoperation)
-- [`ProcessError`](process.md#processerror)
-- [`OutputStream`](process.md#outputstream)
-- [`ExitStatus`](process.md#exitstatus)
-- [`StartError`](process.md#starterror)
-- [`LaunchProgress`](process.md#launchprogress)
-- [`submit`](process.md#submit)
-- [`start`](process.md#start)
-- [`retryStart`](process.md#retrystart)
-- [`checkStart`](process.md#checkstart)
-- [`abortStart`](process.md#abortstart)
-- [`pollExit`](process.md#pollexit)
-- [`closeStdin`](process.md#closestdin)
-- [`signal`](process.md#signal)
-- [`dispose`](process.md#dispose)
-- [`outputStreamCode`](process.md#outputstreamcode)
-- [`tryRead`](process.md#tryread)
-- [`tryWrite`](process.md#trywrite)
-- [`streamFd`](process.md#streamfd)
+Child processes: starting a program, exchanging bytes with it, and collecting its exit status.
+
+- [`PipeChoice`](process.md#pipechoice): `data PipeChoice`
+- [`GroupChoice`](process.md#groupchoice): `data GroupChoice`
+- [`ProcessSignal`](process.md#processsignal): `data ProcessSignal`
+- [`SpawnOptions`](process.md#spawnoptions): `data SpawnOptions`
+- [`ProcessOperation`](process.md#processoperation): `data ProcessOperation`
+- [`ProcessError`](process.md#processerror): `data ProcessError`
+- [`OutputStream`](process.md#outputstream): `data OutputStream`
+- [`ExitStatus`](process.md#exitstatus): `data ExitStatus`
+- [`StartError`](process.md#starterror): `data StartError ticket`
+- [`LaunchProgress`](process.md#launchprogress): `data LaunchProgress process`
+- [`submit`](process.md#submit): `(program : String) -> SpawnOptions -> <Exec program> Result ProcessError (LaunchTicket program)`
+- [`start`](process.md#start): `(program : String) -> SpawnOptions -> <Exec program> Result (StartError (LaunchTicket program)) (Process program)`
+- [`retryStart`](process.md#retrystart): `LaunchTicket p -> <Exec p> Result (StartError (LaunchTicket p)) (Process p)`
+- [`checkStart`](process.md#checkstart): `LaunchTicket p -> <Exec p> Result ProcessError (LaunchProgress (Process p))`
+- [`abortStart`](process.md#abortstart): `LaunchTicket p -> <Exec p> Result ProcessError (LaunchProgress (Process p))`
+- [`pollExit`](process.md#pollexit): `Process p -> <Exec p> Result ProcessError (Option ExitStatus)`
+- [`closeStdin`](process.md#closestdin): `Process p -> <Exec p> Result ProcessError Unit`
+- [`signal`](process.md#signal): `Process p -> ProcessSignal -> <Exec p> Result ProcessError Unit`
+- [`dispose`](process.md#dispose): `Process p -> <Exec p> Result ProcessError Unit`
+- [`outputStreamCode`](process.md#outputstreamcode): `OutputStream -> Int`
+- [`tryRead`](process.md#tryread): `Process p -> OutputStream -> Int -> <Exec p> Result ProcessError (Option Bytes)`
+- [`tryWrite`](process.md#trywrite): `Process p -> Bytes -> Int -> Int -> <Exec p> Result ProcessError (Option Int)`
+- [`streamFd`](process.md#streamfd): `Process p -> Int -> <Exec p> Result ProcessError Int`
+- [`exitFd`](process.md#exitfd): `Process p -> <Exec p> Result ProcessError Int`
+- [`RunOptions`](process.md#runoptions): `data RunOptions`
+- [`runOptions`](process.md#runoptions-1): `RunOptions`
+- [`inheritOptions`](process.md#inheritoptions): `Unit -> <Env> RunOptions`
+- [`RunEnd`](process.md#runend): `data RunEnd`
+- [`RunResult`](process.md#runresult): `data RunResult text`
+- [`runBytes`](process.md#runbytes): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult Bytes)`
+- [`run`](process.md#run): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult String)`
 
 ## [`process_async`](process_async.md)
 
-- [`Deadline`](process_async.md#deadline)
-- [`CancelToken`](process_async.md#canceltoken)
-- [`ReadResult`](process_async.md#readresult)
-- [`WriteResult`](process_async.md#writeresult)
-- [`WaitResult`](process_async.md#waitresult)
-- [`newCancelToken`](process_async.md#newcanceltoken)
-- [`cancel`](process_async.md#cancel)
-- [`cancelled`](process_async.md#cancelled)
-- [`cancelWait`](process_async.md#cancelwait)
-- [`after`](process_async.md#after)
-- [`deadlineWait`](process_async.md#deadlinewait)
-- [`readUntil`](process_async.md#readuntil)
-- [`writeUntil`](process_async.md#writeuntil)
-- [`waitUntil`](process_async.md#waituntil)
-- [`LaunchStop`](process_async.md#launchstop)
-- [`StartResult`](process_async.md#startresult)
-- [`startUntil`](process_async.md#startuntil)
-- [`StopResult`](process_async.md#stopresult)
-- [`terminateUntil`](process_async.md#terminateuntil)
+Child processes under the async scheduler: reads, writes, waits and launches that park the task until they finish, a deadline passes, or they are cancelled.
+
+- [`Deadline`](process_async.md#deadline): `data Deadline (e : Effect)  -- abstract: the constructors are not exported`
+- [`CancelToken`](process_async.md#canceltoken): `data CancelToken  -- abstract: the constructors are not exported`
+- [`ReadResult`](process_async.md#readresult): `data ReadResult`
+- [`WriteResult`](process_async.md#writeresult): `data WriteResult`
+- [`WaitResult`](process_async.md#waitresult): `data WaitResult`
+- [`newCancelToken`](process_async.md#newcanceltoken): `Unit -> CancelToken`
+- [`cancel`](process_async.md#cancel): `CancelToken -> Unit`
+- [`cancelled`](process_async.md#cancelled): `CancelToken -> Bool`
+- [`cancelWait`](process_async.md#cancelwait): `CancelToken -> Wait e`
+- [`after`](process_async.md#after): `Duration -> Async <Clock | e> (Deadline <Clock | e>)`
+- [`deadlineWait`](process_async.md#deadlinewait): `Deadline e -> Wait e`
+- [`readUntil`](process_async.md#readuntil): `Process p -> OutputStream -> Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)`
+- [`writeUntil`](process_async.md#writeuntil): `Process p -> Bytes -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)`
+- [`waitUntil`](process_async.md#waituntil): `Process p -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)`
+- [`LaunchStop`](process_async.md#launchstop): `data LaunchStop ticket`
+- [`StartResult`](process_async.md#startresult): `data StartResult process ticket`
+- [`startUntil`](process_async.md#startuntil): `(program : String) -> SpawnOptions -> Deadline <Clock, Exec program | e> -> CancelToken -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))`
+- [`StopResult`](process_async.md#stopresult): `data StopResult`
+- [`terminateUntil`](process_async.md#terminateuntil): `Process p -> Duration -> Deadline <Clock, Exec p | e> -> Async <Clock, Exec p | e> (Result ProcessError StopResult)`
+
+## [`random`](random.md)
+
+Random values: integers and floats in a range, choices, shuffles and samples from the seeded stream, and bytes from the operating system's entropy.
+
+- [`intBetween`](random.md#intbetween): `Int -> Int -> <Rand> Int`
+- [`float`](random.md#float): `Unit -> <Rand> Float`
+- [`floatBetween`](random.md#floatbetween): `Float -> Float -> <Rand> Float`
+- [`bool`](random.md#bool): `Unit -> <Rand> Bool`
+- [`choice`](random.md#choice): `List a -> <Rand> Option a`
+- [`shuffle`](random.md#shuffle): `List a -> <Rand> List a`
+- [`sample`](random.md#sample): `Int -> List a -> <Rand> List a`
+- [`bytes`](random.md#bytes): `Int -> <Rand> Bytes`
+- [`secureBytes`](random.md#securebytes): `Int -> <Rand> Bytes`
+- [`secureToken`](random.md#securetoken): `Int -> <Rand> String`
 
 ## [`regex`](regex.md)
 
 Regular expressions, matched in linear time.
 
-- [`Regex`](regex.md#regex-1)
-- [`RegexError`](regex.md#regexerror)
-- [`Group`](regex.md#group)
-- [`Match`](regex.md#match)
-- [`compile`](regex.md#compile)
-- [`mustCompile`](regex.md#mustcompile)
-- [`source`](regex.md#source)
-- [`escape`](regex.md#escape)
-- [`isMatch`](regex.md#ismatch)
-- [`isFullMatch`](regex.md#isfullmatch)
-- [`find`](regex.md#find)
-- [`findFrom`](regex.md#findfrom)
-- [`fullMatch`](regex.md#fullmatch)
-- [`findAll`](regex.md#findall)
-- [`isFullMatchBytes`](regex.md#isfullmatchbytes)
-- [`findBytes`](regex.md#findbytes)
-- [`replace`](regex.md#replace)
-- [`replaceAll`](regex.md#replaceall)
-- [`replaceAllWith`](regex.md#replaceallwith)
-- [`split`](regex.md#split)
+- [`Regex`](regex.md#regex-1): `data Regex  -- abstract: the constructors are not exported`
+- [`RegexError`](regex.md#regexerror): `data RegexError`
+- [`Group`](regex.md#group): `data Group`
+- [`Match`](regex.md#match): `data Match`
+- [`compile`](regex.md#compile): `String -> Result RegexError Regex`
+- [`mustCompile`](regex.md#mustcompile): `String -> Regex`
+- [`source`](regex.md#source): `Regex -> String`
+- [`escape`](regex.md#escape): `String -> String`
+- [`isMatch`](regex.md#ismatch): `Regex -> String -> Bool`
+- [`isFullMatch`](regex.md#isfullmatch): `Regex -> String -> Bool`
+- [`find`](regex.md#find): `Regex -> String -> Option Match`
+- [`findFrom`](regex.md#findfrom): `Int -> Regex -> String -> Option Match`
+- [`fullMatch`](regex.md#fullmatch): `Regex -> String -> Option Match`
+- [`findAll`](regex.md#findall): `Regex -> String -> List Match`
+- [`isFullMatchBytes`](regex.md#isfullmatchbytes): `Regex -> Bytes -> Int -> Int -> Bool`
+- [`findBytes`](regex.md#findbytes): `Regex -> Bytes -> Int -> Int -> Option Match`
+- [`replace`](regex.md#replace): `Regex -> String -> String -> String`
+- [`replaceAll`](regex.md#replaceall): `Regex -> String -> String -> String`
+- [`replaceAllWith`](regex.md#replaceallwith): `Regex -> (Match -> <e> String) -> String -> <e> String`
+- [`split`](regex.md#split): `Regex -> String -> List String`
 
 ## [`runtime`](runtime.md)
 
 The host primitives.
 
-- [`putStr`](runtime.md#putstr)
-- [`putStrLn`](runtime.md#putstrln)
-- [`ePutStr`](runtime.md#eputstr)
-- [`ePutStrLn`](runtime.md#eputstrln)
-- [`flushStdout`](runtime.md#flushstdout)
-- [`readLine`](runtime.md#readline)
-- [`readLineOpt`](runtime.md#readlineopt)
-- [`readAll`](runtime.md#readall)
-- [`readExactly`](runtime.md#readexactly)
-- [`Ref`](runtime.md#ref)
-- [`readFile`](runtime.md#readfile)
-- [`readFileBytes`](runtime.md#readfilebytes)
-- [`writeFile`](runtime.md#writefile)
-- [`writeFileBytes`](runtime.md#writefilebytes)
-- [`writeFileMode`](runtime.md#writefilemode)
-- [`appendFile`](runtime.md#appendfile)
-- [`appendFileExceptStdout`](runtime.md#appendfileexceptstdout)
-- [`fileExists`](runtime.md#fileexists)
-- [`fileMode`](runtime.md#filemode)
-- [`canonicalizePath`](runtime.md#canonicalizepath)
-- [`listDir`](runtime.md#listdir)
-- [`makeDir`](runtime.md#makedir)
-- [`removeFile`](runtime.md#removefile)
-- [`rename`](runtime.md#rename)
-- [`fsync`](runtime.md#fsync)
-- [`removeDir`](runtime.md#removedir)
-- [`statFile`](runtime.md#statfile)
-- [`args`](runtime.md#args)
-- [`getEnv`](runtime.md#getenv)
-- [`executablePath`](runtime.md#executablepath)
-- [`runCommand`](runtime.md#runcommand)
-- [`runCommandBatch`](runtime.md#runcommandbatch)
-- [`exit`](runtime.md#exit)
-- [`panic`](runtime.md#panic)
-- [`netResolve`](runtime.md#netresolve)
-- [`netTcpConnect`](runtime.md#nettcpconnect)
-- [`netTcpListen`](runtime.md#nettcplisten)
-- [`netListenPort`](runtime.md#netlistenport)
-- [`netTcpAccept`](runtime.md#nettcpaccept)
-- [`netSend`](runtime.md#netsend)
-- [`netSendFrom`](runtime.md#netsendfrom)
-- [`netRecv`](runtime.md#netrecv)
-- [`netShutdown`](runtime.md#netshutdown)
-- [`netClose`](runtime.md#netclose)
-- [`netCloseListener`](runtime.md#netcloselistener)
-- [`netSetTimeout`](runtime.md#netsettimeout)
-- [`socketFd`](runtime.md#socketfd)
-- [`listenSocketFd`](runtime.md#listensocketfd)
-- [`pdsSignalStart`](runtime.md#pdssignalstart)
-- [`pdsSignalRequested`](runtime.md#pdssignalrequested)
-- [`ioPoll`](runtime.md#iopoll)
-- [`netSetNonblock`](runtime.md#netsetnonblock)
-- [`netSetNonblockListener`](runtime.md#netsetnonblocklistener)
-- [`netTryAccept`](runtime.md#nettryaccept)
-- [`netConnectStart`](runtime.md#netconnectstart)
-- [`netConnectCheck`](runtime.md#netconnectcheck)
-- [`netTryRecv`](runtime.md#nettryrecv)
-- [`netTryRecvBytes`](runtime.md#nettryrecvbytes)
-- [`netTrySend`](runtime.md#nettrysend)
-- [`netTrySendFrom`](runtime.md#nettrysendfrom)
-- [`netSendBytesFrom`](runtime.md#netsendbytesfrom)
-- [`netTrySendBytesFrom`](runtime.md#nettrysendbytesfrom)
-- [`wallTimeSec`](runtime.md#walltimesec)
-- [`monotonicSec`](runtime.md#monotonicsec)
-- [`sleepMs`](runtime.md#sleepms)
-- [`fetchText`](runtime.md#fetchtext)
-- [`allocBytes`](runtime.md#allocbytes)
-- [`randomInt`](runtime.md#randomint)
-- [`randomBool`](runtime.md#randombool)
-- [`randomFloat`](runtime.md#randomfloat)
-- [`randomChar`](runtime.md#randomchar)
-- [`setSeed`](runtime.md#setseed)
-- [`randomState`](runtime.md#randomstate)
-- [`restoreRandomState`](runtime.md#restorerandomstate)
-- [`osEntropyBytes`](runtime.md#osentropybytes)
-- [`hashInt`](runtime.md#hashint)
-- [`hashFloat`](runtime.md#hashfloat)
-- [`hashString`](runtime.md#hashstring)
-- [`hashStringHex`](runtime.md#hashstringhex)
-- [`hashFile`](runtime.md#hashfile)
-- [`hashChar`](runtime.md#hashchar)
-- [`hashBool`](runtime.md#hashbool)
-- [`pi`](runtime.md#pi)
-- [`e`](runtime.md#e)
-- [`intMinBound`](runtime.md#intminbound)
-- [`intMaxBound`](runtime.md#intmaxbound)
-- [`charMinBound`](runtime.md#charminbound)
-- [`charMaxBound`](runtime.md#charmaxbound)
-- [`intToFloat`](runtime.md#inttofloat)
-- [`floatToInt`](runtime.md#floattoint)
-- [`floatRem`](runtime.md#floatrem)
-- [`bitAnd`](runtime.md#bitand)
-- [`bitOr`](runtime.md#bitor)
-- [`bitXor`](runtime.md#bitxor)
-- [`shiftLeft`](runtime.md#shiftleft)
-- [`shiftRight`](runtime.md#shiftright)
-- [`bitNot`](runtime.md#bitnot)
-- [`sqrt`](runtime.md#sqrt)
-- [`cbrt`](runtime.md#cbrt)
-- [`exp`](runtime.md#exp)
-- [`log`](runtime.md#log)
-- [`log2`](runtime.md#log2)
-- [`log10`](runtime.md#log10)
-- [`sin`](runtime.md#sin)
-- [`cos`](runtime.md#cos)
-- [`tan`](runtime.md#tan)
-- [`asin`](runtime.md#asin)
-- [`acos`](runtime.md#acos)
-- [`atan`](runtime.md#atan)
-- [`sinh`](runtime.md#sinh)
-- [`cosh`](runtime.md#cosh)
-- [`tanh`](runtime.md#tanh)
-- [`floor`](runtime.md#floor)
-- [`ceil`](runtime.md#ceil)
-- [`round`](runtime.md#round)
-- [`trunc`](runtime.md#trunc)
-- [`pow`](runtime.md#pow)
-- [`atan2`](runtime.md#atan2)
-- [`hypot`](runtime.md#hypot)
-- [`intBitsToFloat`](runtime.md#intbitstofloat)
-- [`floatToBytes64`](runtime.md#floattobytes64)
-- [`intToString`](runtime.md#inttostring)
-- [`floatToString`](runtime.md#floattostring)
-- [`floatToFixed`](runtime.md#floattofixed)
-- [`arrayLength`](runtime.md#arraylength)
-- [`arrayMake`](runtime.md#arraymake)
-- [`arrayMakeWith`](runtime.md#arraymakewith)
-- [`arrayCopy`](runtime.md#arraycopy)
-- [`arrayFromList`](runtime.md#arrayfromlist)
-- [`byteBlockLength`](runtime.md#byteblocklength)
-- [`byteBlockToIntArray`](runtime.md#byteblocktointarray)
-- [`byteBlockFromString`](runtime.md#byteblockfromstring)
-- [`stringToChars`](runtime.md#stringtochars)
-- [`stringFromChars`](runtime.md#stringfromchars)
-- [`stringToUtf8Bytes`](runtime.md#stringtoutf8bytes)
-- [`stringFromUtf8Bytes`](runtime.md#stringfromutf8bytes)
-- [`charToStr`](runtime.md#chartostr)
-- [`charCode`](runtime.md#charcode)
-- [`charFromCode`](runtime.md#charfromcode)
-- [`stringLength`](runtime.md#stringlength)
-- [`stringByteLength`](runtime.md#stringbytelength)
-- [`stringSlice`](runtime.md#stringslice)
-- [`stringConcat`](runtime.md#stringconcat)
-- [`stringIndexOf`](runtime.md#stringindexof)
-- [`stringStartsWith`](runtime.md#stringstartswith)
-- [`stringEndsWith`](runtime.md#stringendswith)
-- [`stringCountOccurrences`](runtime.md#stringcountoccurrences)
-- [`stringLastIndexOf`](runtime.md#stringlastindexof)
-- [`stringToInt`](runtime.md#stringtoint)
-- [`stringJoin`](runtime.md#stringjoin)
-- [`stringReverse`](runtime.md#stringreverse)
-- [`stringCompare`](runtime.md#stringcompare)
-- [`stringToFloat`](runtime.md#stringtofloat)
-- [`charIsAlpha`](runtime.md#charisalpha)
-- [`charIsSpace`](runtime.md#charisspace)
-- [`charIsUpper`](runtime.md#charisupper)
-- [`charIsLower`](runtime.md#charislower)
-- [`charIsPunct`](runtime.md#charispunct)
-- [`charToUpper`](runtime.md#chartoupper)
-- [`charToLower`](runtime.md#chartolower)
-- [`stringToUpper`](runtime.md#stringtoupper)
-- [`stringToLower`](runtime.md#stringtolower)
-- [`processSubmitRaw`](runtime.md#processsubmitraw)
-- [`processStartRaw`](runtime.md#processstartraw)
-- [`processRetryStartRaw`](runtime.md#processretrystartraw)
-- [`processCheckStartRaw`](runtime.md#processcheckstartraw)
-- [`processAbortStartRaw`](runtime.md#processabortstartraw)
-- [`processPollExitRaw`](runtime.md#processpollexitraw)
-- [`processCloseStdinRaw`](runtime.md#processclosestdinraw)
-- [`processDisposeRaw`](runtime.md#processdisposeraw)
-- [`processSignalRaw`](runtime.md#processsignalraw)
-- [`processTryReadRaw`](runtime.md#processtryreadraw)
-- [`processTryWriteRaw`](runtime.md#processtrywriteraw)
-- [`processStreamFdRaw`](runtime.md#processstreamfdraw)
-- [`StdioToken`](runtime.md#stdiotoken)
-- [`stdioOpenRaw`](runtime.md#stdioopenraw)
-- [`stdioTryReadRaw`](runtime.md#stdiotryreadraw)
-- [`stdioTryWriteRaw`](runtime.md#stdiotrywriteraw)
-- [`stdioFdRaw`](runtime.md#stdiofdraw)
-- [`stdioReleaseRaw`](runtime.md#stdioreleaseraw)
+- [`putStr`](runtime.md#putstr): `String -> <Stdout> Unit`
+- [`putStrLn`](runtime.md#putstrln): `String -> <Stdout> Unit`
+- [`ePutStr`](runtime.md#eputstr): `String -> <Stderr> Unit`
+- [`ePutStrLn`](runtime.md#eputstrln): `String -> <Stderr> Unit`
+- [`flushStdout`](runtime.md#flushstdout): `Unit -> <Stdout> Unit`
+- [`readLine`](runtime.md#readline): `Unit -> <Stdin> String`
+- [`readLineOpt`](runtime.md#readlineopt): `Unit -> <Stdin> Option String`
+- [`readAll`](runtime.md#readall): `Unit -> <Stdin> String`
+- [`readExactly`](runtime.md#readexactly): `Int -> <Stdin> Option String`
+- [`Ref`](runtime.md#ref): `a -> Ref a`
+- [`readFile`](runtime.md#readfile): `(path : String) -> <FileRead path> Result String String`
+- [`copyFileRaw`](runtime.md#copyfileraw): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit`
+- [`readFileBytes`](runtime.md#readfilebytes): `(path : String) -> <FileRead path> Result String (Array Int)`
+- [`writeFile`](runtime.md#writefile): `(path : String) -> String -> <FileWrite path> Result String Unit`
+- [`writeFileBytes`](runtime.md#writefilebytes): `(path : String) -> Array Int -> <FileWrite path> Result String Unit`
+- [`writeFileMode`](runtime.md#writefilemode): `(path : String) -> Int -> String -> <FileWrite path> Result String Unit`
+- [`appendFile`](runtime.md#appendfile): `(path : String) -> String -> <FileWrite path> Result String Unit`
+- [`appendFileExceptStdout`](runtime.md#appendfileexceptstdout): `(path : String) -> String -> <FileWrite path> Result String Unit`
+- [`fileExists`](runtime.md#fileexists): `(path : String) -> <FileRead path> Bool`
+- [`pathEntryExists`](runtime.md#pathentryexists): `(path : String) -> <FileRead path> Bool`
+- [`fileMode`](runtime.md#filemode): `(path : String) -> <FileRead path> Result String Int`
+- [`canonicalizePath`](runtime.md#canonicalizepath): `(path : String) -> <FileRead path> Result String String`
+- [`listDir`](runtime.md#listdir): `(path : String) -> <FileRead path> Result String (List String)`
+- [`makeDir`](runtime.md#makedir): `(path : String) -> <FileWrite path> Result String Unit`
+- [`removeFile`](runtime.md#removefile): `(path : String) -> <FileWrite path> Result String Unit`
+- [`rename`](runtime.md#rename): `(src : String) -> (dst : String) -> <FileWrite src, FileWrite dst> Result String Unit`
+- [`fsync`](runtime.md#fsync): `(path : String) -> <FileWrite path> Result String Unit`
+- [`removeDir`](runtime.md#removedir): `(path : String) -> <FileWrite path> Result String Unit`
+- [`statFile`](runtime.md#statfile): `(path : String) -> <FileRead path> Result String (Int, Bool, Bool, Float)`
+- [`isSymlink`](runtime.md#issymlink): `(path : String) -> <FileRead path> Result String Bool`
+- [`setFileMode`](runtime.md#setfilemode): `(path : String) -> Int -> <FileWrite path> Result String Unit`
+- [`makeTempDir`](runtime.md#maketempdir): `(prefix : String) -> <FileWrite> Result String String`
+- [`readLink`](runtime.md#readlink): `(path : String) -> <FileRead path> Result String String`
+- [`createSymlink`](runtime.md#createsymlink): `(target : String) -> (path : String) -> <FileWrite path> Result String Unit`
+- [`setModifiedTime`](runtime.md#setmodifiedtime): `(path : String) -> Float -> <FileWrite path> Result String Unit`
+- [`args`](runtime.md#args): `Unit -> List String`
+- [`getEnv`](runtime.md#getenv): `(name : String) -> <Env name> Option String`
+- [`executablePath`](runtime.md#executablepath): `Unit -> <Env> String`
+- [`currentDir`](runtime.md#currentdir): `Unit -> <Env> Result String String`
+- [`environment`](runtime.md#environment): `Unit -> <Env> List (String, String)`
+- [`runCommand`](runtime.md#runcommand): `(program : String) -> List String -> <Exec program> Result String (Int, String, String)`
+- [`runCommandBatch`](runtime.md#runcommandbatch): `(program : String) -> Int -> List (List String) -> <Exec program> List (Result String (Int, String, String))`
+- [`exit`](runtime.md#exit): `Int -> a`
+- [`panic`](runtime.md#panic): `String -> a`
+- [`netResolve`](runtime.md#netresolve): `(host : String) -> <Net host> Result String (List String)`
+- [`netTcpConnect`](runtime.md#nettcpconnect): `(host : String) -> Int -> <Net host> Result String (Socket host)`
+- [`netTcpListen`](runtime.md#nettcplisten): `(host : String) -> Int -> <Net host> Result String (ListenSocket host)`
+- [`netListenPort`](runtime.md#netlistenport): `ListenSocket a -> <Net a> Result String Int`
+- [`netTcpAccept`](runtime.md#nettcpaccept): `ListenSocket a -> <Net a> Result String (Socket a)`
+- [`netSend`](runtime.md#netsend): `Socket h -> Array Int -> <Net h> Result String Int`
+- [`netSendFrom`](runtime.md#netsendfrom): `Socket h -> Array Int -> Int -> <Net h> Result String Int`
+- [`netRecv`](runtime.md#netrecv): `Socket h -> Int -> <Net h> Result String (Array Int)`
+- [`netShutdown`](runtime.md#netshutdown): `Socket h -> Int -> <Net h> Result String Unit`
+- [`netClose`](runtime.md#netclose): `Socket h -> <Net h> Result String Unit`
+- [`netCloseListener`](runtime.md#netcloselistener): `ListenSocket a -> <Net a> Result String Unit`
+- [`netSetTimeout`](runtime.md#netsettimeout): `Socket h -> Int -> <Net h> Result String Unit`
+- [`socketFd`](runtime.md#socketfd): `Socket h -> Int`
+- [`listenSocketFd`](runtime.md#listensocketfd): `ListenSocket a -> Int`
+- [`pdsSignalStart`](runtime.md#pdssignalstart): `Unit -> <Signal> Result String Int`
+- [`pdsSignalRequested`](runtime.md#pdssignalrequested): `Unit -> <Signal> Bool`
+- [`ioPoll`](runtime.md#iopoll): `Array Int -> Array Int -> Int -> <Clock> Result String (Array Int)`
+- [`netSetNonblock`](runtime.md#netsetnonblock): `Socket h -> Bool -> <Net h> Result String Unit`
+- [`netSetNonblockListener`](runtime.md#netsetnonblocklistener): `ListenSocket a -> Bool -> <Net a> Result String Unit`
+- [`netTryAccept`](runtime.md#nettryaccept): `ListenSocket a -> <Net a> Result String (Option (Socket a))`
+- [`netConnectStart`](runtime.md#netconnectstart): `(host : String) -> Int -> <Net host> Result String (Socket host)`
+- [`netConnectCheck`](runtime.md#netconnectcheck): `Socket h -> <Net h> Result String (Option Unit)`
+- [`netTryRecv`](runtime.md#nettryrecv): `Socket h -> Int -> <Net h> Result String (Option (Array Int))`
+- [`netTryRecvBytes`](runtime.md#nettryrecvbytes): `Socket h -> Int -> <Net h> Result String (Option ByteBlock)`
+- [`netTrySend`](runtime.md#nettrysend): `Socket h -> Array Int -> <Net h> Result String (Option Int)`
+- [`netTrySendFrom`](runtime.md#nettrysendfrom): `Socket h -> Array Int -> Int -> <Net h> Result String (Option Int)`
+- [`netSendBytesFrom`](runtime.md#netsendbytesfrom): `Socket h -> ByteBlock -> Int -> Int -> <Net h> Result String Int`
+- [`netTrySendBytesFrom`](runtime.md#nettrysendbytesfrom): `Socket h -> ByteBlock -> Int -> Int -> <Net h> Result String (Option Int)`
+- [`wallTimeSec`](runtime.md#walltimesec): `Unit -> <Clock> Float`
+- [`monotonicSec`](runtime.md#monotonicsec): `Unit -> <Clock> Float`
+- [`sleepMs`](runtime.md#sleepms): `Int -> <Clock> Unit`
+- [`fetchText`](runtime.md#fetchtext): `(url : String) -> <Net url> Result String String`
+- [`allocBytes`](runtime.md#allocbytes): `Unit -> <IO> Float`
+- [`randomInt`](runtime.md#randomint): `Int -> Int -> <Rand> Int`
+- [`randomBool`](runtime.md#randombool): `Unit -> <Rand> Bool`
+- [`randomFloat`](runtime.md#randomfloat): `Unit -> <Rand> Float`
+- [`randomChar`](runtime.md#randomchar): `Unit -> <Rand> Char`
+- [`setSeed`](runtime.md#setseed): `Int -> <Rand> Unit`
+- [`randomState`](runtime.md#randomstate): `Unit -> <Rand> U64`
+- [`restoreRandomState`](runtime.md#restorerandomstate): `U64 -> <Rand> Unit`
+- [`osEntropyBytes`](runtime.md#osentropybytes): `Int -> <Rand> Array Int`
+- [`hashInt`](runtime.md#hashint): `Int -> Int`
+- [`hashFloat`](runtime.md#hashfloat): `Float -> Int`
+- [`hashString`](runtime.md#hashstring): `String -> Int`
+- [`hashStringHex`](runtime.md#hashstringhex): `String -> String`
+- [`hashFile`](runtime.md#hashfile): `(path : String) -> <FileRead path> Result String String`
+- [`hashChar`](runtime.md#hashchar): `Char -> Int`
+- [`hashBool`](runtime.md#hashbool): `Bool -> Int`
+- [`pi`](runtime.md#pi): `Float`
+- [`e`](runtime.md#e): `Float`
+- [`intMinBound`](runtime.md#intminbound): `Int`
+- [`intMaxBound`](runtime.md#intmaxbound): `Int`
+- [`charMinBound`](runtime.md#charminbound): `Char`
+- [`charMaxBound`](runtime.md#charmaxbound): `Char`
+- [`intToFloat`](runtime.md#inttofloat): `Int -> Float`
+- [`floatToInt`](runtime.md#floattoint): `Float -> Int`
+- [`floatRem`](runtime.md#floatrem): `Float -> Float -> Float`
+- [`bitAnd`](runtime.md#bitand): `Int -> Int -> Int`
+- [`bitOr`](runtime.md#bitor): `Int -> Int -> Int`
+- [`bitXor`](runtime.md#bitxor): `Int -> Int -> Int`
+- [`shiftLeft`](runtime.md#shiftleft): `Int -> Int -> Int`
+- [`shiftRight`](runtime.md#shiftright): `Int -> Int -> Int`
+- [`bitNot`](runtime.md#bitnot): `Int -> Int`
+- [`sqrt`](runtime.md#sqrt): `Float -> Float`
+- [`cbrt`](runtime.md#cbrt): `Float -> Float`
+- [`exp`](runtime.md#exp): `Float -> Float`
+- [`log`](runtime.md#log): `Float -> Float`
+- [`log2`](runtime.md#log2): `Float -> Float`
+- [`log10`](runtime.md#log10): `Float -> Float`
+- [`sin`](runtime.md#sin): `Float -> Float`
+- [`cos`](runtime.md#cos): `Float -> Float`
+- [`tan`](runtime.md#tan): `Float -> Float`
+- [`asin`](runtime.md#asin): `Float -> Float`
+- [`acos`](runtime.md#acos): `Float -> Float`
+- [`atan`](runtime.md#atan): `Float -> Float`
+- [`sinh`](runtime.md#sinh): `Float -> Float`
+- [`cosh`](runtime.md#cosh): `Float -> Float`
+- [`tanh`](runtime.md#tanh): `Float -> Float`
+- [`floor`](runtime.md#floor): `Float -> Float`
+- [`ceil`](runtime.md#ceil): `Float -> Float`
+- [`round`](runtime.md#round): `Float -> Float`
+- [`trunc`](runtime.md#trunc): `Float -> Float`
+- [`pow`](runtime.md#pow): `Float -> Float -> Float`
+- [`atan2`](runtime.md#atan2): `Float -> Float -> Float`
+- [`hypot`](runtime.md#hypot): `Float -> Float -> Float`
+- [`intBitsToFloat`](runtime.md#intbitstofloat): `Int -> Float`
+- [`floatToBytes64`](runtime.md#floattobytes64): `Float -> Array Int`
+- [`intToString`](runtime.md#inttostring): `Int -> String`
+- [`floatToString`](runtime.md#floattostring): `Float -> String`
+- [`floatToFixed`](runtime.md#floattofixed): `Int -> Float -> String`
+- [`arrayLength`](runtime.md#arraylength): `Array a -> Int`
+- [`arrayMake`](runtime.md#arraymake): `Int -> a -> Array a`
+- [`arrayMakeWith`](runtime.md#arraymakewith): `Int -> (Int -> <e> a) -> <e> Array a`
+- [`arrayCopy`](runtime.md#arraycopy): `Array a -> Array a`
+- [`arrayFromList`](runtime.md#arrayfromlist): `List a -> Array a`
+- [`byteBlockLength`](runtime.md#byteblocklength): `ByteBlock -> Int`
+- [`byteBlockToIntArray`](runtime.md#byteblocktointarray): `ByteBlock -> Array Int`
+- [`byteBlockFromString`](runtime.md#byteblockfromstring): `String -> ByteBlock`
+- [`stringToChars`](runtime.md#stringtochars): `String -> Array Char`
+- [`stringFromChars`](runtime.md#stringfromchars): `Array Char -> String`
+- [`stringToUtf8Bytes`](runtime.md#stringtoutf8bytes): `String -> Array Int`
+- [`stringFromUtf8Bytes`](runtime.md#stringfromutf8bytes): `Array Int -> String`
+- [`charToStr`](runtime.md#chartostr): `Char -> String`
+- [`charCode`](runtime.md#charcode): `Char -> Int`
+- [`charFromCode`](runtime.md#charfromcode): `Int -> Option Char`
+- [`stringLength`](runtime.md#stringlength): `String -> Int`
+- [`stringByteLength`](runtime.md#stringbytelength): `String -> Int`
+- [`stringSlice`](runtime.md#stringslice): `Int -> Int -> String -> String`
+- [`stringConcat`](runtime.md#stringconcat): `List String -> String`
+- [`stringIndexOf`](runtime.md#stringindexof): `String -> String -> Option Int`
+- [`stringStartsWith`](runtime.md#stringstartswith): `String -> String -> Bool`
+- [`stringEndsWith`](runtime.md#stringendswith): `String -> String -> Bool`
+- [`stringCountOccurrences`](runtime.md#stringcountoccurrences): `String -> String -> Int`
+- [`stringLastIndexOf`](runtime.md#stringlastindexof): `String -> String -> Option Int`
+- [`stringToInt`](runtime.md#stringtoint): `String -> Option Int`
+- [`stringJoin`](runtime.md#stringjoin): `String -> List String -> String`
+- [`stringReverse`](runtime.md#stringreverse): `String -> String`
+- [`stringCompare`](runtime.md#stringcompare): `String -> String -> Ordering`
+- [`stringToFloat`](runtime.md#stringtofloat): `String -> Option Float`
+- [`charIsAlpha`](runtime.md#charisalpha): `Char -> Bool`
+- [`charIsSpace`](runtime.md#charisspace): `Char -> Bool`
+- [`charIsUpper`](runtime.md#charisupper): `Char -> Bool`
+- [`charIsLower`](runtime.md#charislower): `Char -> Bool`
+- [`charIsPunct`](runtime.md#charispunct): `Char -> Bool`
+- [`charToUpper`](runtime.md#chartoupper): `Char -> Char`
+- [`charToLower`](runtime.md#chartolower): `Char -> Char`
+- [`stringToUpper`](runtime.md#stringtoupper): `String -> String`
+- [`stringToLower`](runtime.md#stringtolower): `String -> String`
+- [`processSubmitRaw`](runtime.md#processsubmitraw): `(program : String) -> List String -> String -> List (String, String) -> Int -> Int -> Int -> Int -> <Exec program> Result (Int, Int, String) (LaunchTicket program)`
+- [`processStartRaw`](runtime.md#processstartraw): `(program : String) -> List String -> String -> List (String, String) -> Int -> Int -> Int -> Int -> <Exec program> Result (Int, Int, String, Option (LaunchTicket program)) (Process program)`
+- [`processRetryStartRaw`](runtime.md#processretrystartraw): `LaunchTicket p -> <Exec p> Result (Int, Int, String, Option (LaunchTicket p)) (Process p)`
+- [`processCheckStartRaw`](runtime.md#processcheckstartraw): `LaunchTicket p -> <Exec p> Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String))`
+- [`processAbortStartRaw`](runtime.md#processabortstartraw): `LaunchTicket p -> <Exec p> Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String))`
+- [`processPollExitRaw`](runtime.md#processpollexitraw): `Process p -> <Exec p> Result (Int, Int, String) (Option (Int, Int, Bool))`
+- [`processCloseStdinRaw`](runtime.md#processclosestdinraw): `Process p -> <Exec p> Result (Int, Int, String) Unit`
+- [`processDisposeRaw`](runtime.md#processdisposeraw): `Process p -> <Exec p> Result (Int, Int, String) Unit`
+- [`processSignalRaw`](runtime.md#processsignalraw): `Process p -> Int -> <Exec p> Result (Int, Int, String) Unit`
+- [`processTryReadRaw`](runtime.md#processtryreadraw): `Process p -> Int -> Int -> <Exec p> Result (Int, Int, String) (Option ByteBlock)`
+- [`processTryWriteRaw`](runtime.md#processtrywriteraw): `Process p -> ByteBlock -> Int -> Int -> <Exec p> Result (Int, Int, String) (Option Int)`
+- [`processStreamFdRaw`](runtime.md#processstreamfdraw): `Process p -> Int -> <Exec p> Result (Int, Int, String) Int`
+- [`StdioToken`](runtime.md#stdiotoken): `extern data StdioToken`
+- [`stdioOpenRaw`](runtime.md#stdioopenraw): `Unit -> <Stdin, Stdout> Result (Int, Int, String) StdioToken`
+- [`stdioTryReadRaw`](runtime.md#stdiotryreadraw): `StdioToken -> Int -> <Stdin> Result (Int, Int, String) (Option ByteBlock)`
+- [`stdioTryWriteRaw`](runtime.md#stdiotrywriteraw): `StdioToken -> ByteBlock -> Int -> Int -> <Stdout> Result (Int, Int, String) (Option Int)`
+- [`stdioFdRaw`](runtime.md#stdiofdraw): `StdioToken -> Int -> <Stdin, Stdout> Result (Int, Int, String) Int`
+- [`stdioReleaseRaw`](runtime.md#stdioreleaseraw): `StdioToken -> <Stdin, Stdout> Result (Int, Int, String) Unit`
+
+## [`seq`](seq.md)
+
+Lazy, reusable sequences of values.
+
+- [`Seq`](seq.md#seq-1): `data Seq a  -- abstract: the constructors are not exported`
+- [`unfold`](seq.md#unfold): `(s -> Option (a, s)) -> s -> Seq a`
+- [`fromList`](seq.md#fromlist): `List a -> Seq a`
+- [`range`](seq.md#range): `Int -> Int -> Seq Int`
+- [`iterate`](seq.md#iterate): `(a -> a) -> a -> Seq a`
+- [`repeat`](seq.md#repeat): `a -> Seq a`
+- [`cycle`](seq.md#cycle): `Seq a -> Seq a`
+- [`next`](seq.md#next): `Seq a -> Option (a, Seq a)`
+- [`map`](seq.md#map): `(a -> b) -> Seq a -> Seq b`
+- [`filter`](seq.md#filter): `(a -> Bool) -> Seq a -> Seq a`
+- [`take`](seq.md#take): `Int -> Seq a -> Seq a`
+- [`drop`](seq.md#drop): `Int -> Seq a -> Seq a`
+- [`takeWhile`](seq.md#takewhile): `(a -> Bool) -> Seq a -> Seq a`
+- [`dropWhile`](seq.md#dropwhile): `(a -> Bool) -> Seq a -> Seq a`
+- [`zip`](seq.md#zip): `Seq a -> Seq b -> Seq (a, b)`
+- [`indexed`](seq.md#indexed): `Seq a -> Seq (Int, a)`
+- [`scanLeft`](seq.md#scanleft): `(b -> a -> b) -> b -> Seq a -> Seq b`
+- [`chunks`](seq.md#chunks): `Int -> Seq a -> Seq (List a)`
+- [`flatMap`](seq.md#flatmap): `(a -> Seq b) -> Seq a -> Seq b`
+- [`toList`](seq.md#tolist): `Seq a -> List a`
+- [`fold`](seq.md#fold): `(b -> a -> <e> b) -> b -> Seq a -> <e> b`
+- [`find`](seq.md#find): `(a -> <e> Bool) -> Seq a -> <e> Option a`
 
 ## [`set`](set.md)
 
 An immutable set of distinct elements, ordered by `Ord`.
 
-- [`Set`](set.md#set-1)
-- [`singleton`](set.md#singleton)
-- [`fromList`](set.md#fromlist)
-- [`size`](set.md#size)
-- [`has`](set.md#has)
-- [`insert`](set.md#insert)
-- [`delete`](set.md#delete)
-- [`minView`](set.md#minview)
-- [`maxView`](set.md#maxview)
-- [`getMin`](set.md#getmin)
-- [`getMax`](set.md#getmax)
-- [`deleteMin`](set.md#deletemin)
-- [`deleteMax`](set.md#deletemax)
-- [`union`](set.md#union)
-- [`intersection`](set.md#intersection)
-- [`difference`](set.md#difference)
-- [`isSubsetOf`](set.md#issubsetof)
-- [`wellFormed`](set.md#wellformed)
+- [`Set`](set.md#set-1): `data Set a`
+- [`singleton`](set.md#singleton): `a -> Set a`
+- [`fromList`](set.md#fromlist): `Ord a => List a -> Set a`
+- [`size`](set.md#size): `Set a -> Int`
+- [`has`](set.md#has): `Ord a => a -> Set a -> Bool`
+- [`insert`](set.md#insert): `Ord a => a -> Set a -> Set a`
+- [`delete`](set.md#delete): `Ord a => a -> Set a -> Set a`
+- [`minView`](set.md#minview): `Set a -> Option (a, Set a)`
+- [`maxView`](set.md#maxview): `Set a -> Option (a, Set a)`
+- [`getMin`](set.md#getmin): `Set a -> Option a`
+- [`getMax`](set.md#getmax): `Set a -> Option a`
+- [`deleteMin`](set.md#deletemin): `Set a -> Set a`
+- [`deleteMax`](set.md#deletemax): `Set a -> Set a`
+- [`toSeq`](set.md#toseq): `Set a -> Seq a`
+- [`toSeqFrom`](set.md#toseqfrom): `Ord a => a -> Set a -> Seq a`
+- [`filter`](set.md#filter): `(a -> <e> Bool) -> Set a -> <e> Set a`
+- [`union`](set.md#union): `Ord a => Set a -> Set a -> Set a`
+- [`intersection`](set.md#intersection): `Ord a => Set a -> Set a -> Set a`
+- [`difference`](set.md#difference): `Ord a => Set a -> Set a -> Set a`
+- [`isSubsetOf`](set.md#issubsetof): `Ord a => Set a -> Set a -> Bool`
+- [`wellFormed`](set.md#wellformed): `Ord a => Set a -> Bool`
 
 ## [`stdio_async`](stdio_async.md)
 
-- [`Stdio`](stdio_async.md#stdio)
-- [`StdioError`](stdio_async.md#stdioerror)
-- [`open`](stdio_async.md#open)
-- [`release`](stdio_async.md#release)
-- [`readUntil`](stdio_async.md#readuntil)
-- [`writeUntil`](stdio_async.md#writeuntil)
+The program's own standard input and output as a byte channel, for the async scheduler.
+
+- [`Stdio`](stdio_async.md#stdio): `data Stdio  -- abstract: the constructors are not exported`
+- [`StdioError`](stdio_async.md#stdioerror): `data StdioError`
+- [`open`](stdio_async.md#open): `Unit -> <Stdin, Stdout> Result StdioError Stdio`
+- [`release`](stdio_async.md#release): `Stdio -> <Stdin, Stdout> Result StdioError Unit`
+- [`readUntil`](stdio_async.md#readuntil): `Stdio -> Int -> Deadline <Clock, Stdin | e> -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)`
+- [`writeUntil`](stdio_async.md#writeuntil): `Stdio -> Bytes -> Deadline <Clock, Stdout | e> -> CancelToken -> Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)`
 
 ## [`string`](string.md)
 
 Operations on `String` and `Char`.
 
-- [`isDigit`](string.md#isdigit)
-- [`isAlpha`](string.md#isalpha)
-- [`isAlphaNum`](string.md#isalphanum)
-- [`isSpace`](string.md#isspace)
-- [`isUpper`](string.md#isupper)
-- [`isLower`](string.md#islower)
-- [`isPunct`](string.md#ispunct)
-- [`fromDigit`](string.md#fromdigit)
-- [`toDigit`](string.md#todigit)
-- [`fromChar`](string.md#fromchar)
-- [`toChars`](string.md#tochars)
-- [`fromChars`](string.md#fromchars)
-- [`toUtf8`](string.md#toutf8)
-- [`fromUtf8`](string.md#fromutf8)
-- [`length`](string.md#length)
-- [`byteLength`](string.md#bytelength)
-- [`utf8ByteLength`](string.md#utf8bytelength)
-- [`toInt`](string.md#toint)
-- [`toFloat`](string.md#tofloat)
-- [`toFixed`](string.md#tofixed)
-- [`groupThousands`](string.md#groupthousands)
-- [`startsWith`](string.md#startswith)
-- [`endsWith`](string.md#endswith)
-- [`stripPrefix`](string.md#stripprefix)
-- [`stripSuffix`](string.md#stripsuffix)
-- [`contains`](string.md#contains)
-- [`indexOf`](string.md#indexof)
-- [`lastIndexOf`](string.md#lastindexof)
-- [`countOccurrences`](string.md#countoccurrences)
-- [`prepend`](string.md#prepend)
-- [`concat`](string.md#concat)
-- [`join`](string.md#join)
-- [`repeat`](string.md#repeat)
-- [`reverse`](string.md#reverse)
-- [`trimLeft`](string.md#trimleft)
-- [`trimRight`](string.md#trimright)
-- [`trim`](string.md#trim)
-- [`trimAscii`](string.md#trimascii)
-- [`toUpper`](string.md#toupper)
-- [`toLower`](string.md#tolower)
-- [`capitalize`](string.md#capitalize)
-- [`replace`](string.md#replace)
-- [`replaceOnce`](string.md#replaceonce)
-- [`cutBetween`](string.md#cutbetween)
-- [`replaceAll`](string.md#replaceall)
-- [`sliceClamped`](string.md#sliceclamped)
-- [`take`](string.md#take)
-- [`drop`](string.md#drop)
-- [`splitAt`](string.md#splitat)
-- [`split`](string.md#split)
-- [`lines`](string.md#lines)
-- [`stripCR`](string.md#stripcr)
-- [`words`](string.md#words)
-- [`unlines`](string.md#unlines)
-- [`unwords`](string.md#unwords)
-- [`dedent`](string.md#dedent)
-- [`indent`](string.md#indent)
-- [`padLeft`](string.md#padleft)
-- [`padRight`](string.md#padright)
-- [`center`](string.md#center)
-- [`StrCursor`](string.md#strcursor)
-- [`startCursor`](string.md#startcursor)
-- [`nextChar`](string.md#nextchar)
-- [`sliceBetween`](string.md#slicebetween)
+- [`isDigit`](string.md#isdigit): `Char -> Bool`
+- [`isAlphaAscii`](string.md#isalphaascii): `Char -> Bool`
+- [`isAlphaNumAscii`](string.md#isalphanumascii): `Char -> Bool`
+- [`isSpace`](string.md#isspace): `Char -> Bool`
+- [`isUpperAscii`](string.md#isupperascii): `Char -> Bool`
+- [`isLowerAscii`](string.md#islowerascii): `Char -> Bool`
+- [`isPunctAscii`](string.md#ispunctascii): `Char -> Bool`
+- [`fromDigit`](string.md#fromdigit): `Char -> Option Int`
+- [`toDigit`](string.md#todigit): `Int -> Option Char`
+- [`fromChar`](string.md#fromchar): `Char -> String`
+- [`toChars`](string.md#tochars): `String -> Array Char`
+- [`fromChars`](string.md#fromchars): `List Char -> String`
+- [`toUtf8`](string.md#toutf8): `String -> Array Int`
+- [`fromUtf8`](string.md#fromutf8): `Array Int -> String`
+- [`length`](string.md#length): `String -> Int`
+- [`byteLength`](string.md#bytelength): `String -> Int`
+- [`utf8ByteLength`](string.md#utf8bytelength): `String -> Int`
+- [`toInt`](string.md#toint): `String -> Option Int`
+- [`fromIntRadix`](string.md#fromintradix): `Int -> Int -> Option String`
+- [`toIntRadix`](string.md#tointradix): `Int -> String -> Option Int`
+- [`toFloat`](string.md#tofloat): `String -> Option Float`
+- [`toFixed`](string.md#tofixed): `Int -> Float -> String`
+- [`groupThousands`](string.md#groupthousands): `Int -> String`
+- [`startsWith`](string.md#startswith): `String -> String -> Bool`
+- [`endsWith`](string.md#endswith): `String -> String -> Bool`
+- [`stripPrefix`](string.md#stripprefix): `String -> String -> Option String`
+- [`stripSuffix`](string.md#stripsuffix): `String -> String -> Option String`
+- [`contains`](string.md#contains): `String -> String -> Bool`
+- [`indexOf`](string.md#indexof): `String -> String -> Option Int`
+- [`lastIndexOf`](string.md#lastindexof): `String -> String -> Option Int`
+- [`countOccurrences`](string.md#countoccurrences): `String -> String -> Int`
+- [`indexOfFrom`](string.md#indexoffrom): `Int -> String -> String -> Option Int`
+- [`indicesOf`](string.md#indicesof): `String -> String -> List Int`
+- [`prepend`](string.md#prepend): `String -> String -> String`
+- [`concat`](string.md#concat): `List String -> String`
+- [`join`](string.md#join): `String -> List String -> String`
+- [`repeat`](string.md#repeat): `Int -> String -> String`
+- [`reverse`](string.md#reverse): `String -> String`
+- [`trimLeft`](string.md#trimleft): `String -> String`
+- [`trimRight`](string.md#trimright): `String -> String`
+- [`trim`](string.md#trim): `String -> String`
+- [`trimAscii`](string.md#trimascii): `String -> String`
+- [`toUpper`](string.md#toupper): `String -> String`
+- [`toUpperAscii`](string.md#toupperascii): `String -> String`
+- [`toLower`](string.md#tolower): `String -> String`
+- [`toLowerAscii`](string.md#tolowerascii): `String -> String`
+- [`equalsIgnoreCaseAscii`](string.md#equalsignorecaseascii): `String -> String -> Bool`
+- [`asciiLowerCode`](string.md#asciilowercode): `Int -> Int`
+- [`capitalize`](string.md#capitalize): `String -> String`
+- [`replace`](string.md#replace): `String -> String -> String -> String`
+- [`replaceOnce`](string.md#replaceonce): `String -> String -> String -> Result String String`
+- [`cutBetween`](string.md#cutbetween): `String -> String -> String -> Result String (String, String, String)`
+- [`replaceAll`](string.md#replaceall): `String -> String -> String -> String`
+- [`sliceClamped`](string.md#sliceclamped): `Int -> Int -> String -> String`
+- [`take`](string.md#take): `Int -> String -> String`
+- [`drop`](string.md#drop): `Int -> String -> String`
+- [`splitAt`](string.md#splitat): `Int -> String -> (String, String)`
+- [`split`](string.md#split): `String -> String -> List String`
+- [`lines`](string.md#lines): `String -> List String`
+- [`stripCR`](string.md#stripcr): `String -> String`
+- [`words`](string.md#words): `String -> List String`
+- [`unlines`](string.md#unlines): `List String -> String`
+- [`unwords`](string.md#unwords): `List String -> String`
+- [`dedent`](string.md#dedent): `String -> String`
+- [`indent`](string.md#indent): `String -> String -> String`
+- [`padLeft`](string.md#padleft): `Int -> Char -> String -> String`
+- [`padRight`](string.md#padright): `Int -> Char -> String -> String`
+- [`center`](string.md#center): `Int -> Char -> String -> String`
+- [`takeWhile`](string.md#takewhile): `(Char -> Bool) -> String -> String`
+- [`dropWhile`](string.md#dropwhile): `(Char -> Bool) -> String -> String`
+- [`span`](string.md#span): `(Char -> Bool) -> String -> (String, String)`
+- [`takeWhileEnd`](string.md#takewhileend): `(Char -> Bool) -> String -> String`
+- [`dropWhileEnd`](string.md#dropwhileend): `(Char -> Bool) -> String -> String`
+- [`all`](string.md#all): `(Char -> Bool) -> String -> Bool`
+- [`any`](string.md#any): `(Char -> Bool) -> String -> Bool`
+- [`find`](string.md#find): `(Char -> Bool) -> String -> Option Char`
+- [`findIndex`](string.md#findindex): `(Char -> Bool) -> String -> Option Int`
+- [`countWhere`](string.md#countwhere): `(Char -> Bool) -> String -> Int`
+- [`chars`](string.md#chars): `String -> List Char`
+- [`StrCursor`](string.md#strcursor): `data StrCursor  -- abstract: the constructors are not exported`
+- [`startCursor`](string.md#startcursor): `String -> StrCursor`
+- [`nextChar`](string.md#nextchar): `StrCursor -> Option (Char, StrCursor)`
+- [`toSeq`](string.md#toseq): `String -> Seq Char`
+- [`sliceBetween`](string.md#slicebetween): `StrCursor -> StrCursor -> String`
+
+## [`temp`](temp.md)
+
+Private temporary files and directories in a caller-selected directory.
+
+- [`createFileIn`](temp.md#createfilein): `String -> <Rand, FileWrite> Result String String`
+- [`createDirIn`](temp.md#createdirin): `String -> <Rand, FileWrite> Result String String`
+- [`withFileIn`](temp.md#withfilein): `String -> (String -> <e> Result String a) -> <Rand, FileWrite | e> Result String a`
 
 ## [`test`](test.md)
 
 Assertions for unit tests.
 
-- [`Expectation`](test.md#expectation)
-- [`pass`](test.md#pass)
-- [`fail`](test.md#fail)
-- [`expectTrue`](test.md#expecttrue)
-- [`expectFalse`](test.md#expectfalse)
-- [`expectSatisfies`](test.md#expectsatisfies)
-- [`expectEqual`](test.md#expectequal)
-- [`expectNotEqual`](test.md#expectnotequal)
-- [`expectLessThan`](test.md#expectlessthan)
-- [`expectGreaterThan`](test.md#expectgreaterthan)
-- [`expectAtLeast`](test.md#expectatleast)
-- [`expectAtMost`](test.md#expectatmost)
-- [`expectOk`](test.md#expectok)
-- [`expectErr`](test.md#expecterr)
-- [`expectErrContains`](test.md#expecterrcontains)
-- [`expectOkThen`](test.md#expectokthen)
-- [`expectSome`](test.md#expectsome)
-- [`expectNone`](test.md#expectnone)
-- [`expectWithin`](test.md#expectwithin)
-- [`expectTextContainsAll`](test.md#expecttextcontainsall)
-- [`expectLineContainsAll`](test.md#expectlinecontainsall)
-- [`expectTextStartsWithAndContains`](test.md#expecttextstartswithandcontains)
-- [`expectEqualText`](test.md#expectequaltext)
-- [`expectEqualLines`](test.md#expectequallines)
-- [`expectAll`](test.md#expectall)
-- [`labelFail`](test.md#labelfail)
-- [`expectEach`](test.md#expecteach)
-- [`expectNoFindings`](test.md#expectnofindings)
-- [`expectFindings`](test.md#expectfindings)
-- [`expectationTag`](test.md#expectationtag)
-- [`expectationMessage`](test.md#expectationmessage)
-- [`expectationExpected`](test.md#expectationexpected)
-- [`expectationActual`](test.md#expectationactual)
-- [`runTests`](test.md#runtests)
-- [`expectGolden`](test.md#expectgolden)
+- [`Expectation`](test.md#expectation): `data Expectation`
+- [`pass`](test.md#pass): `Expectation`
+- [`fail`](test.md#fail): `String -> Expectation`
+- [`expectTrue`](test.md#expecttrue): `Bool -> Expectation`
+- [`expectFalse`](test.md#expectfalse): `Bool -> Expectation`
+- [`expectSatisfies`](test.md#expectsatisfies): `Debug a => String -> (a -> Bool) -> a -> Expectation`
+- [`expectEqual`](test.md#expectequal): `(Eq a, Debug a) => a -> a -> Expectation`
+- [`expectNotEqual`](test.md#expectnotequal): `(Eq a, Debug a) => a -> a -> Expectation`
+- [`expectLessThan`](test.md#expectlessthan): `(Ord a, Debug a) => a -> a -> Expectation`
+- [`expectGreaterThan`](test.md#expectgreaterthan): `(Ord a, Debug a) => a -> a -> Expectation`
+- [`expectAtLeast`](test.md#expectatleast): `(Ord a, Debug a) => a -> a -> Expectation`
+- [`expectAtMost`](test.md#expectatmost): `(Ord a, Debug a) => a -> a -> Expectation`
+- [`expectOk`](test.md#expectok): `(Debug e, Debug a) => Result e a -> Expectation`
+- [`expectErr`](test.md#expecterr): `(Debug e, Debug a) => Result e a -> Expectation`
+- [`expectErrContains`](test.md#expecterrcontains): `(Debug e, Debug a, Display e) => String -> Result e a -> Expectation`
+- [`expectOkThen`](test.md#expectokthen): `(Debug e, Display e) => (a -> Expectation) -> Result e a -> Expectation`
+- [`expectSome`](test.md#expectsome): `Debug a => Option a -> Expectation`
+- [`expectNone`](test.md#expectnone): `Debug a => Option a -> Expectation`
+- [`expectWithin`](test.md#expectwithin): `Float -> Float -> Float -> Expectation`
+- [`expectTextContainsAll`](test.md#expecttextcontainsall): `List String -> String -> Expectation`
+- [`expectLineContainsAll`](test.md#expectlinecontainsall): `List String -> String -> Expectation`
+- [`expectTextStartsWithAndContains`](test.md#expecttextstartswithandcontains): `String -> List String -> String -> Expectation`
+- [`expectEqualText`](test.md#expectequaltext): `String -> String -> Expectation`
+- [`expectEqualLines`](test.md#expectequallines): `String -> String -> Expectation`
+- [`expectAll`](test.md#expectall): `List Expectation -> Expectation`
+- [`labelFail`](test.md#labelfail): `String -> Expectation -> Expectation`
+- [`expectEach`](test.md#expecteach): `List (String, Expectation) -> Expectation`
+- [`expectNoFindings`](test.md#expectnofindings): `String -> Result String (List String) -> Expectation`
+- [`expectFindings`](test.md#expectfindings): `String -> Result String (List String) -> Expectation`
+- [`holds`](test.md#holds): `Expectation -> Bool`
+- [`expectationTag`](test.md#expectationtag): `Expectation -> String`
+- [`expectationMessage`](test.md#expectationmessage): `Expectation -> String`
+- [`expectationExpected`](test.md#expectationexpected): `Expectation -> String`
+- [`expectationActual`](test.md#expectationactual): `Expectation -> String`
+- [`runTests`](test.md#runtests): `List (String, Unit -> Expectation) -> <Stdout> Bool`
+- [`expectGolden`](test.md#expectgolden): `(path : String) -> String -> <FileRead path> Expectation`
 
 ## [`test_process`](test_process.md)
 
 Assertions for a test that runs a program.
 
-- [`medakaRoot`](test_process.md#medakaroot)
-- [`underRoot`](test_process.md#underroot)
-- [`medakaBin`](test_process.md#medakabin)
-- [`spawnTimeoutSeconds`](test_process.md#spawntimeoutseconds)
-- [`boundedVerb`](test_process.md#boundedverb)
-- [`boundedVerbSeconds`](test_process.md#boundedverbseconds)
-- [`buildWithGc`](test_process.md#buildwithgc)
-- [`scratchDir`](test_process.md#scratchdir)
-- [`withScratchDir`](test_process.md#withscratchdir)
-- [`expectSpawnOk`](test_process.md#expectspawnok)
-- [`expectSpawnFails`](test_process.md#expectspawnfails)
-- [`expectSpawnFailsAll`](test_process.md#expectspawnfailsall)
-- [`expectSpawnOkLine`](test_process.md#expectspawnokline)
-- [`testFileStem`](test_process.md#testfilestem)
-- [`mdkModuleStem`](test_process.md#mdkmodulestem)
-- [`expectFloor`](test_process.md#expectfloor)
-- [`testAssertionCount`](test_process.md#testassertioncount)
-- [`testAssertionCounts`](test_process.md#testassertioncounts)
-- [`testJobs`](test_process.md#testjobs)
-- [`unrosteredUnits`](test_process.md#unrosteredunits)
-- [`missingUnits`](test_process.md#missingunits)
-- [`unrosteredTestFiles`](test_process.md#unrosteredtestfiles)
-- [`missingTestFiles`](test_process.md#missingtestfiles)
-- [`ungradedRosterRows`](test_process.md#ungradedrosterrows)
-- [`disagreeingFloorBlocks`](test_process.md#disagreeingfloorblocks)
+- [`medakaRoot`](test_process.md#medakaroot): `Unit -> <Env "MEDAKA_ROOT"> String`
+- [`underRoot`](test_process.md#underroot): `String -> <Env "MEDAKA_ROOT"> String`
+- [`medakaBin`](test_process.md#medakabin): `Unit -> <Env "MEDAKA_ROOT", Env "MEDAKA"> String`
+- [`spawnTimeoutSeconds`](test_process.md#spawntimeoutseconds): `Int`
+- [`boundedVerb`](test_process.md#boundedverb): `String -> List String -> <Exec> Result String (Int, String, String)`
+- [`boundedVerbSeconds`](test_process.md#boundedverbseconds): `Int -> String -> List String -> <Exec> Result String (Int, String, String)`
+- [`buildWithGc`](test_process.md#buildwithgc): `Int -> String -> List String -> <Exec> Result String (Int, String, String)`
+- [`scratchDir`](test_process.md#scratchdir): `Unit -> <FileWrite> Result String String`
+- [`withScratchDir`](test_process.md#withscratchdir): `(String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation`
+- [`makeSymlink`](test_process.md#makesymlink): `String -> String -> <FileWrite> Result String Unit`
+- [`expectSpawnOk`](test_process.md#expectspawnok): `(cmd : String) -> List String -> <Exec cmd> Expectation`
+- [`expectSpawnFails`](test_process.md#expectspawnfails): `(cmd : String) -> List String -> String -> <Exec cmd> Expectation`
+- [`expectSpawnFailsAll`](test_process.md#expectspawnfailsall): `(cmd : String) -> List String -> List String -> <Exec cmd> Expectation`
+- [`expectSpawnOkLine`](test_process.md#expectspawnokline): `(cmd : String) -> List String -> String -> <Exec cmd> Expectation`
+- [`testFileStem`](test_process.md#testfilestem): `String -> Option String`
+- [`mdkModuleStem`](test_process.md#mdkmodulestem): `String -> Option String`
+- [`expectFloor`](test_process.md#expectfloor): `String -> Int -> Result String Int -> Expectation`
+- [`testAssertionCount`](test_process.md#testassertioncount): `String -> List String -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Int`
+- [`testAssertionCounts`](test_process.md#testassertioncounts): `List (String, List String) -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA", Env "MEDAKA_TEST_JOBS"> List (Result String Int)`
+- [`testJobs`](test_process.md#testjobs): `Unit -> <Exec, Env "MEDAKA_TEST_JOBS"> Int`
+- [`unrosteredUnits`](test_process.md#unrosteredunits): `(String -> Option String) -> List String -> List String -> List String`
+- [`missingUnits`](test_process.md#missingunits): `(String -> Option String) -> List String -> List String -> List String`
+- [`unrosteredTestFiles`](test_process.md#unrosteredtestfiles): `String -> List String -> <FileRead> Result String (List String)`
+- [`missingTestFiles`](test_process.md#missingtestfiles): `String -> List String -> <FileRead> Result String (List String)`
+- [`ungradedRosterRows`](test_process.md#ungradedrosterrows): `String -> String -> List String -> List String -> List String`
+- [`disagreeingFloorBlocks`](test_process.md#disagreeingfloorblocks): `String -> String -> List String -> List String`
 
 ## [`time`](time.md)
 
 Durations, a UTC calendar, and the clock.
 
-- [`Duration`](time.md#duration)
-- [`millis`](time.md#millis)
-- [`seconds`](time.md#seconds)
-- [`minutes`](time.md#minutes)
-- [`hours`](time.md#hours)
-- [`days`](time.md#days)
-- [`toMillis`](time.md#tomillis)
-- [`toSeconds`](time.md#toseconds)
-- [`toMinutes`](time.md#tominutes)
-- [`toHours`](time.md#tohours)
-- [`toDays`](time.md#todays)
-- [`addDuration`](time.md#addduration)
-- [`subDuration`](time.md#subduration)
-- [`DateTime`](time.md#datetime)
-- [`fromEpochSeconds`](time.md#fromepochseconds)
-- [`toEpochSeconds`](time.md#toepochseconds)
-- [`formatIso`](time.md#formatiso)
-- [`parseIso`](time.md#parseiso)
-- [`now`](time.md#now)
-- [`nowDateTime`](time.md#nowdatetime)
-- [`monotonic`](time.md#monotonic)
-- [`elapsedSince`](time.md#elapsedsince)
-- [`sleep`](time.md#sleep)
+- [`Duration`](time.md#duration): `data Duration`
+- [`millis`](time.md#millis): `Int -> Duration`
+- [`seconds`](time.md#seconds): `Int -> Duration`
+- [`minutes`](time.md#minutes): `Int -> Duration`
+- [`hours`](time.md#hours): `Int -> Duration`
+- [`days`](time.md#days): `Int -> Duration`
+- [`toMillis`](time.md#tomillis): `Duration -> Int`
+- [`toSeconds`](time.md#toseconds): `Duration -> Int`
+- [`toMinutes`](time.md#tominutes): `Duration -> Int`
+- [`toHours`](time.md#tohours): `Duration -> Int`
+- [`toDays`](time.md#todays): `Duration -> Int`
+- [`addDuration`](time.md#addduration): `Duration -> Duration -> Duration`
+- [`subDuration`](time.md#subduration): `Duration -> Duration -> Duration`
+- [`scaleDuration`](time.md#scaleduration): `Int -> Duration -> Duration`
+- [`negateDuration`](time.md#negateduration): `Duration -> Duration`
+- [`DateTime`](time.md#datetime): `data DateTime`
+- [`fromEpochSeconds`](time.md#fromepochseconds): `Int -> DateTime`
+- [`toEpochSeconds`](time.md#toepochseconds): `DateTime -> Int`
+- [`shiftDateTime`](time.md#shiftdatetime): `Duration -> DateTime -> DateTime`
+- [`durationBetween`](time.md#durationbetween): `DateTime -> DateTime -> Duration`
+- [`Weekday`](time.md#weekday): `data Weekday`
+- [`weekday`](time.md#weekday-1): `DateTime -> Weekday`
+- [`dayOfYear`](time.md#dayofyear): `DateTime -> Int`
+- [`formatIso`](time.md#formatiso): `DateTime -> String`
+- [`parseIso`](time.md#parseiso): `String -> Option DateTime`
+- [`parseRfc3339`](time.md#parserfc3339): `String -> Option DateTime`
+- [`now`](time.md#now): `Unit -> <Clock> Float`
+- [`nowEpochSeconds`](time.md#nowepochseconds): `Unit -> <Clock> Int`
+- [`nowEpochMillis`](time.md#nowepochmillis): `Unit -> <Clock> Int`
+- [`nowDateTime`](time.md#nowdatetime): `Unit -> <Clock> DateTime`
+- [`monotonic`](time.md#monotonic): `Unit -> <Clock> Float`
+- [`elapsedSince`](time.md#elapsedsince): `Float -> <Clock> Float`
+- [`sleep`](time.md#sleep): `Duration -> <Clock> Unit`
 
 ## [`toml`](toml.md)
 
 A reader for a subset of TOML.
 
-- [`TomlValue`](toml.md#tomlvalue)
-- [`Toml`](toml.md#toml-1)
-- [`parse`](toml.md#parse)
-- [`getString`](toml.md#getstring)
-- [`getArray`](toml.md#getarray)
-- [`getInt`](toml.md#getint)
-- [`getBool`](toml.md#getbool)
-- [`tableCount`](toml.md#tablecount)
-- [`tableEntry`](toml.md#tableentry)
-- [`tableEntries`](toml.md#tableentries)
+- [`TomlValue`](toml.md#tomlvalue): `data TomlValue`
+- [`Toml`](toml.md#toml-1): `data Toml`
+- [`parse`](toml.md#parse): `String -> Result String Toml`
+- [`parseKeepingRepeats`](toml.md#parsekeepingrepeats): `String -> Result String Toml`
+- [`getString`](toml.md#getstring): `String -> Toml -> Option String`
+- [`getArray`](toml.md#getarray): `String -> Toml -> Option (List String)`
+- [`getInt`](toml.md#getint): `String -> Toml -> Option Int`
+- [`getBool`](toml.md#getbool): `String -> Toml -> Option Bool`
+- [`tableCount`](toml.md#tablecount): `String -> Toml -> Int`
+- [`tableEntry`](toml.md#tableentry): `String -> Int -> Toml -> Option Toml`
+- [`tableEntries`](toml.md#tableentries): `String -> Toml -> Result String (List Toml)`
 
 ## [`u16`](u16.md)
 
 Unsigned 16-bit integers, the `U16` type.
 
-- [`tryFromInt`](u16.md#tryfromint)
-- [`truncate`](u16.md#truncate)
-- [`toInt`](u16.md#toint)
-- [`fromU8`](u16.md#fromu8)
-- [`truncateU32`](u16.md#truncateu32)
-- [`truncateU64`](u16.md#truncateu64)
-- [`bitAnd`](u16.md#bitand)
-- [`bitOr`](u16.md#bitor)
-- [`bitXor`](u16.md#bitxor)
-- [`bitNot`](u16.md#bitnot)
-- [`shiftLeft`](u16.md#shiftleft)
-- [`shiftRight`](u16.md#shiftright)
-- [`rotateLeft`](u16.md#rotateleft)
-- [`rotateRight`](u16.md#rotateright)
-- [`popCount`](u16.md#popcount)
-- [`leadingZeros`](u16.md#leadingzeros)
-- [`trailingZeros`](u16.md#trailingzeros)
-- [`toBytesBE`](u16.md#tobytesbe)
-- [`toBytesLE`](u16.md#tobytesle)
-- [`fromBytesBE`](u16.md#frombytesbe)
-- [`fromBytesLE`](u16.md#frombytesle)
-- [`toHex`](u16.md#tohex)
+- [`tryFromInt`](u16.md#tryfromint): `Int -> Option U16`
+- [`truncate`](u16.md#truncate): `Int -> U16`
+- [`toInt`](u16.md#toint): `U16 -> Int`
+- [`fromU8`](u16.md#fromu8): `U8 -> U16`
+- [`truncateU32`](u16.md#truncateu32): `U32 -> U16`
+- [`truncateU64`](u16.md#truncateu64): `U64 -> U16`
+- [`bitAnd`](u16.md#bitand): `U16 -> U16 -> U16`
+- [`bitOr`](u16.md#bitor): `U16 -> U16 -> U16`
+- [`bitXor`](u16.md#bitxor): `U16 -> U16 -> U16`
+- [`bitNot`](u16.md#bitnot): `U16 -> U16`
+- [`shiftLeft`](u16.md#shiftleft): `U16 -> Int -> U16`
+- [`shiftRight`](u16.md#shiftright): `U16 -> Int -> U16`
+- [`rotateLeft`](u16.md#rotateleft): `U16 -> Int -> U16`
+- [`rotateRight`](u16.md#rotateright): `U16 -> Int -> U16`
+- [`popCount`](u16.md#popcount): `U16 -> Int`
+- [`leadingZeros`](u16.md#leadingzeros): `U16 -> Int`
+- [`trailingZeros`](u16.md#trailingzeros): `U16 -> Int`
+- [`toBytesBE`](u16.md#tobytesbe): `U16 -> Bytes`
+- [`toBytesLE`](u16.md#tobytesle): `U16 -> Bytes`
+- [`fromBytesBE`](u16.md#frombytesbe): `Bytes -> Option U16`
+- [`fromBytesLE`](u16.md#frombytesle): `Bytes -> Option U16`
+- [`toHex`](u16.md#tohex): `U16 -> String`
 
 ## [`u32`](u32.md)
 
 Unsigned 32-bit integers, the `U32` type.
 
-- [`tryFromInt`](u32.md#tryfromint)
-- [`truncate`](u32.md#truncate)
-- [`toInt`](u32.md#toint)
-- [`fromU8`](u32.md#fromu8)
-- [`fromU16`](u32.md#fromu16)
-- [`truncateU64`](u32.md#truncateu64)
-- [`mulWide`](u32.md#mulwide)
-- [`bitAnd`](u32.md#bitand)
-- [`bitOr`](u32.md#bitor)
-- [`bitXor`](u32.md#bitxor)
-- [`bitNot`](u32.md#bitnot)
-- [`shiftLeft`](u32.md#shiftleft)
-- [`shiftRight`](u32.md#shiftright)
-- [`rotateLeft`](u32.md#rotateleft)
-- [`rotateRight`](u32.md#rotateright)
-- [`popCount`](u32.md#popcount)
-- [`leadingZeros`](u32.md#leadingzeros)
-- [`trailingZeros`](u32.md#trailingzeros)
-- [`toBytesBE`](u32.md#tobytesbe)
-- [`toBytesLE`](u32.md#tobytesle)
-- [`fromBytesBE`](u32.md#frombytesbe)
-- [`fromBytesLE`](u32.md#frombytesle)
-- [`toHex`](u32.md#tohex)
+- [`tryFromInt`](u32.md#tryfromint): `Int -> Option U32`
+- [`truncate`](u32.md#truncate): `Int -> U32`
+- [`toInt`](u32.md#toint): `U32 -> Int`
+- [`fromU8`](u32.md#fromu8): `U8 -> U32`
+- [`fromU16`](u32.md#fromu16): `U16 -> U32`
+- [`truncateU64`](u32.md#truncateu64): `U64 -> U32`
+- [`mulWide`](u32.md#mulwide): `U32 -> U32 -> U64`
+- [`bitAnd`](u32.md#bitand): `U32 -> U32 -> U32`
+- [`bitOr`](u32.md#bitor): `U32 -> U32 -> U32`
+- [`bitXor`](u32.md#bitxor): `U32 -> U32 -> U32`
+- [`bitNot`](u32.md#bitnot): `U32 -> U32`
+- [`shiftLeft`](u32.md#shiftleft): `U32 -> Int -> U32`
+- [`shiftRight`](u32.md#shiftright): `U32 -> Int -> U32`
+- [`rotateLeft`](u32.md#rotateleft): `U32 -> Int -> U32`
+- [`rotateRight`](u32.md#rotateright): `U32 -> Int -> U32`
+- [`popCount`](u32.md#popcount): `U32 -> Int`
+- [`leadingZeros`](u32.md#leadingzeros): `U32 -> Int`
+- [`trailingZeros`](u32.md#trailingzeros): `U32 -> Int`
+- [`toBytesBE`](u32.md#tobytesbe): `U32 -> Bytes`
+- [`toBytesLE`](u32.md#tobytesle): `U32 -> Bytes`
+- [`fromBytesBE`](u32.md#frombytesbe): `Bytes -> Option U32`
+- [`fromBytesLE`](u32.md#frombytesle): `Bytes -> Option U32`
+- [`toHex`](u32.md#tohex): `U32 -> String`
 
 ## [`u64`](u64.md)
 
 Unsigned 64-bit integers, the `U64` type.
 
-- [`tryFromInt`](u64.md#tryfromint)
-- [`truncate`](u64.md#truncate)
-- [`toInt`](u64.md#toint)
-- [`toIntTruncating`](u64.md#tointtruncating)
-- [`fromU8`](u64.md#fromu8)
-- [`fromU16`](u64.md#fromu16)
-- [`fromU32`](u64.md#fromu32)
-- [`bitAnd`](u64.md#bitand)
-- [`bitOr`](u64.md#bitor)
-- [`bitXor`](u64.md#bitxor)
-- [`bitNot`](u64.md#bitnot)
-- [`shiftLeft`](u64.md#shiftleft)
-- [`shiftRight`](u64.md#shiftright)
-- [`rotateLeft`](u64.md#rotateleft)
-- [`rotateRight`](u64.md#rotateright)
-- [`popCount`](u64.md#popcount)
-- [`leadingZeros`](u64.md#leadingzeros)
-- [`trailingZeros`](u64.md#trailingzeros)
-- [`mulWide`](u64.md#mulwide)
-- [`addCarry`](u64.md#addcarry)
-- [`subBorrow`](u64.md#subborrow)
-- [`toBytesBE`](u64.md#tobytesbe)
-- [`toBytesLE`](u64.md#tobytesle)
-- [`fromBytesBE`](u64.md#frombytesbe)
-- [`fromBytesLE`](u64.md#frombytesle)
-- [`toHex`](u64.md#tohex)
+- [`tryFromInt`](u64.md#tryfromint): `Int -> Option U64`
+- [`truncate`](u64.md#truncate): `Int -> U64`
+- [`toInt`](u64.md#toint): `U64 -> Option Int`
+- [`toIntTruncating`](u64.md#tointtruncating): `U64 -> Int`
+- [`fromU8`](u64.md#fromu8): `U8 -> U64`
+- [`fromU16`](u64.md#fromu16): `U16 -> U64`
+- [`fromU32`](u64.md#fromu32): `U32 -> U64`
+- [`bitAnd`](u64.md#bitand): `U64 -> U64 -> U64`
+- [`bitOr`](u64.md#bitor): `U64 -> U64 -> U64`
+- [`bitXor`](u64.md#bitxor): `U64 -> U64 -> U64`
+- [`bitNot`](u64.md#bitnot): `U64 -> U64`
+- [`shiftLeft`](u64.md#shiftleft): `U64 -> Int -> U64`
+- [`shiftRight`](u64.md#shiftright): `U64 -> Int -> U64`
+- [`rotateLeft`](u64.md#rotateleft): `U64 -> Int -> U64`
+- [`rotateRight`](u64.md#rotateright): `U64 -> Int -> U64`
+- [`popCount`](u64.md#popcount): `U64 -> Int`
+- [`leadingZeros`](u64.md#leadingzeros): `U64 -> Int`
+- [`trailingZeros`](u64.md#trailingzeros): `U64 -> Int`
+- [`mulWide`](u64.md#mulwide): `U64 -> U64 -> (U64, U64)`
+- [`addCarry`](u64.md#addcarry): `U64 -> U64 -> Bool -> (U64, Bool)`
+- [`subBorrow`](u64.md#subborrow): `U64 -> U64 -> Bool -> (U64, Bool)`
+- [`toBytesBE`](u64.md#tobytesbe): `U64 -> Bytes`
+- [`toBytesLE`](u64.md#tobytesle): `U64 -> Bytes`
+- [`fromBytesBE`](u64.md#frombytesbe): `Bytes -> Option U64`
+- [`fromBytesLE`](u64.md#frombytesle): `Bytes -> Option U64`
+- [`toHex`](u64.md#tohex): `U64 -> String`
 
 ## [`u8`](u8.md)
 
 Unsigned 8-bit integers, the `U8` type.
 
-- [`tryFromInt`](u8.md#tryfromint)
-- [`truncate`](u8.md#truncate)
-- [`toInt`](u8.md#toint)
-- [`truncateU16`](u8.md#truncateu16)
-- [`truncateU32`](u8.md#truncateu32)
-- [`truncateU64`](u8.md#truncateu64)
-- [`bitAnd`](u8.md#bitand)
-- [`bitOr`](u8.md#bitor)
-- [`bitXor`](u8.md#bitxor)
-- [`bitNot`](u8.md#bitnot)
-- [`shiftLeft`](u8.md#shiftleft)
-- [`shiftRight`](u8.md#shiftright)
-- [`rotateLeft`](u8.md#rotateleft)
-- [`rotateRight`](u8.md#rotateright)
-- [`popCount`](u8.md#popcount)
-- [`leadingZeros`](u8.md#leadingzeros)
-- [`trailingZeros`](u8.md#trailingzeros)
-- [`toHex`](u8.md#tohex)
+- [`tryFromInt`](u8.md#tryfromint): `Int -> Option U8`
+- [`truncate`](u8.md#truncate): `Int -> U8`
+- [`toInt`](u8.md#toint): `U8 -> Int`
+- [`truncateU16`](u8.md#truncateu16): `U16 -> U8`
+- [`truncateU32`](u8.md#truncateu32): `U32 -> U8`
+- [`truncateU64`](u8.md#truncateu64): `U64 -> U8`
+- [`bitAnd`](u8.md#bitand): `U8 -> U8 -> U8`
+- [`bitOr`](u8.md#bitor): `U8 -> U8 -> U8`
+- [`bitXor`](u8.md#bitxor): `U8 -> U8 -> U8`
+- [`bitNot`](u8.md#bitnot): `U8 -> U8`
+- [`shiftLeft`](u8.md#shiftleft): `U8 -> Int -> U8`
+- [`shiftRight`](u8.md#shiftright): `U8 -> Int -> U8`
+- [`rotateLeft`](u8.md#rotateleft): `U8 -> Int -> U8`
+- [`rotateRight`](u8.md#rotateright): `U8 -> Int -> U8`
+- [`popCount`](u8.md#popcount): `U8 -> Int`
+- [`leadingZeros`](u8.md#leadingzeros): `U8 -> Int`
+- [`trailingZeros`](u8.md#trailingzeros): `U8 -> Int`
+- [`toHex`](u8.md#tohex): `U8 -> String`
 
 ## [`validation`](validation.md)
 
 A result type that collects every error instead of stopping at the first.
 
-- [`Validation`](validation.md#validation-1)
-- [`toResult`](validation.md#toresult)
-- [`fromResult`](validation.md#fromresult)
+- [`Validation`](validation.md#validation-1): `data Validation e a`
+- [`toResult`](validation.md#toresult): `Validation e a -> Result e a`
+- [`fromResult`](validation.md#fromresult): `Result e a -> Validation e a`
 
 ## [`vector`](vector.md)
 
 A growable, mutable array.
 
-- [`Vector`](vector.md#vector-1)
-- [`new`](vector.md#new)
-- [`fromList`](vector.md#fromlist)
-- [`fromArray`](vector.md#fromarray)
-- [`capacity`](vector.md#capacity)
-- [`get`](vector.md#get)
-- [`first`](vector.md#first)
-- [`last`](vector.md#last)
-- [`toArray`](vector.md#toarray)
-- [`push`](vector.md#push)
-- [`pop`](vector.md#pop)
-- [`setInPlace`](vector.md#setinplace)
-- [`swap`](vector.md#swap)
-- [`clear`](vector.md#clear)
-- [`mapInPlace`](vector.md#mapinplace)
-- [`insertAtInPlace`](vector.md#insertatinplace)
-- [`removeAtInPlace`](vector.md#removeatinplace)
-- [`sortInPlaceBy`](vector.md#sortinplaceby)
-- [`sortInPlace`](vector.md#sortinplace)
-- [`pushArray`](vector.md#pusharray)
-- [`rawParts`](vector.md#rawparts)
+- [`Vector`](vector.md#vector-1): `data Vector a`
+- [`new`](vector.md#new): `Unit -> Vector a`
+- [`fromList`](vector.md#fromlist): `List a -> Vector a`
+- [`fromArray`](vector.md#fromarray): `Array a -> Vector a`
+- [`capacity`](vector.md#capacity): `Vector a -> Int`
+- [`get`](vector.md#get): `Int -> Vector a -> Option a`
+- [`first`](vector.md#first): `Vector a -> Option a`
+- [`last`](vector.md#last): `Vector a -> Option a`
+- [`toArray`](vector.md#toarray): `Vector a -> Array a`
+- [`push`](vector.md#push): `a -> Vector a -> Unit`
+- [`pop`](vector.md#pop): `Vector a -> Option a`
+- [`setInPlace`](vector.md#setinplace): `Int -> a -> Vector a -> Unit`
+- [`swap`](vector.md#swap): `Int -> Int -> Vector a -> Unit`
+- [`clear`](vector.md#clear): `Vector a -> Unit`
+- [`mapInPlace`](vector.md#mapinplace): `(a -> a) -> Vector a -> Unit`
+- [`insertAtInPlace`](vector.md#insertatinplace): `Int -> a -> Vector a -> Unit`
+- [`removeAtInPlace`](vector.md#removeatinplace): `Int -> Vector a -> Unit`
+- [`sortInPlaceBy`](vector.md#sortinplaceby): `(a -> a -> <e> Ordering) -> Vector a -> <e> Unit`
+- [`sortInPlace`](vector.md#sortinplace): `Ord a => Vector a -> Unit`
+- [`pushArray`](vector.md#pusharray): `Array a -> Vector a -> Unit`
+- [`rawParts`](vector.md#rawparts): `Vector a -> (Array a, Int)`
 

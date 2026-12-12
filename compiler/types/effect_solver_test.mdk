@@ -12,6 +12,7 @@ import types.effect_rows.{
 }
 import types.effect_solver.{
   ScopeOutcome(..),
+  ScopeRoles(..),
   noScopeRoles,
   SummaryFailure(..),
   SummarySolver,
@@ -94,6 +95,27 @@ finishRetained solver rows =
     Tip
     Tip
     noScopeRoles
+    retained
+    Tip
+    capabilityEscape
+    makeJoin
+    makeResidual
+    (_ q => q)).esoFailures
+
+-- Close a scope whose one member stays monomorphic and has [rows] in its type.
+finishMonomorphic : SummarySolver c -> List EffRow -> List (SummaryFailure c)
+finishMonomorphic solver rows =
+  let retained =
+    fold
+      (roots row => fold (acc id => M.set id () acc) roots (tailIds row))
+      Tip
+      rows
+  let roles = { noScopeRoles | rlOutwardRows = retained }
+  (closeSummaryScope
+    solver
+    Tip
+    Tip
+    roles
     retained
     Tip
     capabilityEscape
@@ -421,6 +443,48 @@ test "an unprotected lower-only leaf remains external instead of being closed by
     expectEqual "Audit" (rowLabels summary),
     expectEqual [2501] (tailIds summary),
     expectEqual [2501] (tailIds callback),
+  ]
+
+test "a monomorphic member's choice is solved by the enclosing scope, and a tail it observed is not" =
+  let solver = newSolver ()
+  openSummaryScope solver 260 1
+  let summary = newSummary solver 261
+  openSummaryScope solver 262 2
+  let choice = openTail 2601
+  let observed = openTail 2602
+  registerExistential solver (tailCell choice)
+  let innerFailures = finishMonomorphic solver [choice, observed]
+  let afterInner = (tailIds choice, tailIds observed)
+  recordBodyLower solver summary (withAudit choice)
+  recordBodyLower solver summary observed
+  let outerFailures = finish solver Tip
+  expectAll [
+    expectEqual 0 (length innerFailures),
+    expectEqual ([2601], [2602]) afterInner,
+    expectEqual 0 (length outerFailures),
+    expectEqual "Audit" (rowLabels summary),
+    expectEqual [2602] (tailIds summary),
+    expectEqual [] (tailIds choice),
+    expectEqual [2602] (tailIds observed),
+  ]
+
+test "a monomorphic member's choice takes the lower bound its enclosing scope gives it" =
+  let solver = newSolver ()
+  openSummaryScope solver 270 1
+  let summary = newSummary solver 271
+  openSummaryScope solver 272 2
+  let choice = openTail 2701
+  registerExistential solver (tailCell choice)
+  let innerFailures = finishMonomorphic solver [choice]
+  recordRelation solver False "assigned" auditRow choice
+  recordBodyLower solver summary choice
+  let outerFailures = finish solver Tip
+  expectAll [
+    expectEqual 0 (length innerFailures),
+    expectEqual 0 (length outerFailures),
+    expectEqual "Audit" (rowLabels choice),
+    expectEqual "Audit" (rowLabels summary),
+    expectEqual [] (tailIds summary),
   ]
 
 test "an ambiguous multi-tail upper bound leaves both alternatives untouched" =

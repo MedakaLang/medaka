@@ -1,0 +1,4 @@
+public export data R = R { v : Int }
+
+export mk : Int -> R
+mk n = R { v = n }

@@ -1,0 +1,5 @@
+import crypto.hmac as H
+
+main : <IO> Unit
+main =
+  println "loaded the stdlib hmac"

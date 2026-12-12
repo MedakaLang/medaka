@@ -1,0 +1,89 @@
+--- a/capture.c
++++ b/capture.c
+@@ -66,0 +67 @@
++static void observed_syntax(word,word,word,word,word);
+@@ -69,0 +71 @@
++  observed_syntax(mid,compiler,src,bytes,result);
+@@ -95,0 +98,27 @@
++
++#include <gc.h>
++#include <pthread.h>
++struct observed_syntax {
++  struct observed_syntax *next; word id, raw, label, compiler, source, bytes;
++};
++static struct observed_syntax *observed;
++static pthread_mutex_t observation_lock=PTHREAD_MUTEX_INITIALIZER;
++static const char *image_text(word v){return (const char*)(intptr_t)v+24;}
++static void observed_syntax(word mid,word compiler,word source,word bytes,word wrapped){
++  if((wrapped&1) || mid==compiler || image_text(mid)[0]=='@')return;
++  word raw=((word*)(intptr_t)wrapped)[1];if(raw&1)return;
++  struct observed_syntax *v=GC_malloc_uncollectable(sizeof(*v));if(!v)abort();
++  const char *name=image_text(mid);size_t n=strlen(name)+sizeof("@desugar:");
++  char *label=malloc(n);if(!label)abort();snprintf(label,n,"@desugar:%s",name);
++  *v=(struct observed_syntax){.id=mid,.raw=raw,.label=mdk_runtime_string(label),.compiler=compiler,.source=source,.bytes=bytes};
++  free(label);pthread_mutex_lock(&observation_lock);v->next=observed;observed=v;pthread_mutex_unlock(&observation_lock);
++}
++word study_cook_slot(word mid,word raw,word value){
++  pthread_mutex_lock(&observation_lock);
++  struct observed_syntax *v=observed;
++  while(v && (v->raw!=raw || strcmp(image_text(v->id),image_text(mid))))v=v->next;
++  pthread_mutex_unlock(&observation_lock);
++  if(!v || getenv("VM_IMAGE_SKIP_DESUGAR"))return value;
++  if(value&1){word found=prepared_syntax(v->label,v->compiler,v->source,v->bytes);return found?found:value;}
++  capture_tree(v->label,v->compiler,v->source,v->bytes,value);return value;
++}
+--- a/load.c
++++ b/load.c
+@@ -76,0 +77 @@
++static void observed_syntax(word,word,word,word,word);
+@@ -78,0 +80 @@
++  int desugared=!strncmp((const char*)(intptr_t)mid+24,"@desugar:",9);
+@@ -99,2 +101,4 @@
+-    if(getenv("VM_IMAGE_TRACE"))fprintf(stderr,"%s-image %.*s\n",pre?"prelude":pkg?"package":facts?"facts":"syntax",(int)((word*)(intptr_t)mid)[1],(char*)(intptr_t)mid+24);
+-    return (word)(uintptr_t)(arena+e->roots[4]);
++    if(getenv("VM_IMAGE_TRACE"))fprintf(stderr,"%s-image %.*s\n",desugared?"desugar":pre?"prelude":pkg?"package":facts?"facts":"syntax",(int)((word*)(intptr_t)mid)[1],(char*)(intptr_t)mid+24);
++    word wrapped=(word)(uintptr_t)(arena+e->roots[4]);
++    observed_syntax(mid,compiler,src,bytes,wrapped);
++    return wrapped;
+@@ -113,0 +118,27 @@
++
++#include <gc.h>
++#include <pthread.h>
++struct observed_syntax {
++  struct observed_syntax *next; word id, raw, label, compiler, source, bytes;
++};
++static struct observed_syntax *observed;
++static pthread_mutex_t observation_lock=PTHREAD_MUTEX_INITIALIZER;
++static const char *image_text(word v){return (const char*)(intptr_t)v+24;}
++static void observed_syntax(word mid,word compiler,word source,word bytes,word wrapped){
++  if((wrapped&1) || mid==compiler || image_text(mid)[0]=='@')return;
++  word raw=((word*)(intptr_t)wrapped)[1];if(raw&1)return;
++  struct observed_syntax *v=GC_malloc_uncollectable(sizeof(*v));if(!v)abort();
++  const char *name=image_text(mid);size_t n=strlen(name)+sizeof("@desugar:");
++  char *label=malloc(n);if(!label)abort();snprintf(label,n,"@desugar:%s",name);
++  *v=(struct observed_syntax){.id=mid,.raw=raw,.label=mdk_runtime_string(label),.compiler=compiler,.source=source,.bytes=bytes};
++  free(label);pthread_mutex_lock(&observation_lock);v->next=observed;observed=v;pthread_mutex_unlock(&observation_lock);
++}
++word study_cook_slot(word mid,word raw,word value){
++  pthread_mutex_lock(&observation_lock);
++  struct observed_syntax *v=observed;
++  while(v && (v->raw!=raw || strcmp(image_text(v->id),image_text(mid))))v=v->next;
++  pthread_mutex_unlock(&observation_lock);
++  if(!v || getenv("VM_IMAGE_SKIP_DESUGAR"))return value;
++  if(value&1){word found=prepared_syntax(v->label,v->compiler,v->source,v->bytes);return found?found:value;}
++  capture_tree(v->label,v->compiler,v->source,v->bytes,value);return value;
++}
+--- a/inject.py
++++ b/inject.py
+@@ -5 +5 @@
+-    for symbol,argc in [('studySyntax',6),('studyFactSlot',3),('studyPackageInterface',2),('studyCoreValue',3)]:
++    for symbol,argc in [('studySyntax',6),('studyFactSlot',3),('studyPackageInterface',2),('studyCoreValue',3),('studyCookSlot',4)]:
+@@ -9,2 +9,2 @@
+-        if symbol in ('studyFactSlot','studyCoreValue'):
+-            foreign='study_facts_slot' if symbol=='studyFactSlot' else 'study_core_value'
++        if symbol in ('studyFactSlot','studyCoreValue','studyCookSlot'):
++            foreign='study_facts_slot' if symbol=='studyFactSlot' else ('study_core_value' if symbol=='studyCoreValue' else 'study_cook_slot')
+@@ -12 +12,2 @@
+-            code='declare i64 @'+foreign+'(i64, i64, i64)\n'+m[0]+'\nentry:\n  %r = call i64 @'+foreign+'('+params+')\n  ret i64 %r\n}'
++            actual=', '.join(params.split(', ')[1:]) if symbol=='studyCookSlot' else params
++            code='declare i64 @'+foreign+'(i64, i64, i64)\n'+m[0]+'\nentry:\n  %r = call i64 @'+foreign+'('+actual+')\n  ret i64 %r\n}'

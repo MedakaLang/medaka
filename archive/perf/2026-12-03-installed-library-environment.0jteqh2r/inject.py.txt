@@ -1,0 +1,37 @@
+from pathlib import Path
+import sys,re
+def inject(d):
+    txt=(d/'worker-unlinked.ll').read_text()
+    for symbol,argc in [('studySyntax',6),('studyFactSlot',3),('studyPackageInterface',2),('studyCoreValue',3)]:
+        m=re.search(r'^define internal tailcc i64 @([^\s(]*'+symbol.encode().hex()+r')\(([^)]+)\) \{',txt,re.M)
+        assert m,symbol
+        name,params=m.groups();assert params==', '.join('i64 %arg'+str(j) for j in range(argc)),(symbol,params)
+        if symbol in ('studyFactSlot','studyCoreValue'):
+            foreign='study_facts_slot' if symbol=='studyFactSlot' else 'study_core_value'
+            end=txt.index('\n}',m.end())+2
+            code='declare i64 @'+foreign+'(i64, i64, i64)\n'+m[0]+'\nentry:\n  %r = call i64 @'+foreign+'('+params+')\n  ret i64 %r\n}'
+            txt=txt[:m.start()]+code+txt[end:];continue
+        targets=[0,2,3,4] if argc==6 else [0,1,1,1]
+        args=', '.join('i64 %arg'+str(j) for j in targets)
+        code=m[0]+'''
+entry:
+  %hit = call i64 @prepared_syntax(ARGS)
+  %ready = icmp ne i64 %hit, 0
+  br i1 %ready, label %found, label %fallback
+found:
+  ret i64 %hit
+fallback:
+  %value = call tailcc i64 @OLD(PARAMS)
+  call void @capture_tree(ARGS, i64 %value)
+  ret i64 %value
+}
+define internal tailcc i64 @OLD(PARAMS) {'''.replace('OLD','ordinary_'+symbol).replace('PARAMS',params).replace('ARGS',args)
+        txt=txt[:m.start()]+code+txt[m.end():]
+    txt+='\ndeclare i64 @prepared_syntax(i64, i64, i64, i64)\ndeclare void @capture_tree(i64, i64, i64, i64, i64)\n'
+    (d/'cli.ll').write_text(txt)
+    pairs=sorted(set((int(h),int(n)) for reg,n,h,target in re.findall(r'(%t[0-9]+) = (?:notail )?call ptr @mdk_alloc\(i64 ([0-9]+)\)\n  store i64 ([0-9]+), ptr (%t[0-9]+)\n',txt) if reg==target and (int(h)>>32)>0 and (int(h)&0xffffffff)<65536 and int(n)%8==0))
+    header='static const struct {word h;size_t n;} layouts[]={\n};\nstatic int layout(word h,size_t n){size_t lo=0,hi=sizeof(layouts)/sizeof(*layouts);while(lo<hi){size_t m=lo+(hi-lo)/2;if(layouts[m].h<h||(layouts[m].h==h&&layouts[m].n<n))lo=m+1;else hi=m;}return lo<sizeof(layouts)/sizeof(*layouts)&&layouts[lo].h==h&&layouts[lo].n==n;}\n'
+    i=header.index('[]={\n')+len('[]={\n');j=header.index('};',i)
+    (d/'value_layouts.h').write_text(header[:i]+''.join('{'+str(h)+'LL,'+str(n)+'},\n' for h,n in pairs)+header[j:])
+
+inject(Path(sys.argv[1]))

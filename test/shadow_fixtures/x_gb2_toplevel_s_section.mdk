@@ -1,0 +1,6 @@
+-- L1: the section `(+ _s)` reads the top-level `_s` (5), never a binder the section invents
+_s = 5
+
+f = (+ _s)
+
+main = println (debug (f 1))

@@ -4,17 +4,23 @@
 -- grounds them to `Int`, withholds `e` (`a` is held), and its second
 -- determination fixes `e = a`.  Before #3820 no boundary defaulted the
 -- keys, and D3 clause 3's verdict rejected `Index (Array a) k e` as ambiguous.
-impl Index (Array a) Float a where
-  index xs _ = xs[1]
+-- The Int and Float keys are on the local `Vec` wrapper, so both impls are in this module.
+data Vec a = Vec (Array a)
+
+impl Index (Vec a) Int a where
+  index (Vec xs) i = xs[i]
+
+impl Index (Vec a) Float a where
+  index (Vec xs) _ = xs[1]
 
 interface Report t where
   report : t -> String
 
-impl Report (Array a) requires Num a, Debug a where
+impl Report (Vec a) requires Num a, Debug a where
   report v =
     let s = v[0] + v[1]
     debug s
 
 main =
-  println (report [|1.5, 2.25|])
-  println (report [|3, 4|])
+  println (report (Vec [|1.5, 2.25|]))
+  println (report (Vec [|3, 4|]))

@@ -1,0 +1,11 @@
+-- The receiver of `.size` is unannotated and two records declare the field: this
+-- module's `Row` and `om`'s `Entry`, which the import below does not name.  The
+-- annotation the message shows is one this module can write, so it names `Row`
+-- although `Entry` sorts first.
+import om.{mkEntry}
+
+data Row = { size : Int }
+
+total rs = fold (n r => n + r.size) 0 rs
+
+main = println (total [Row { size = mkEntry.size }])

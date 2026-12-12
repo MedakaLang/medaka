@@ -13,6 +13,11 @@
 MEDAKA_SCRATCH ?= /var/tmp/medaka-scratch
 export TMPDIR := $(shell mkdir -p $(MEDAKA_SCRATCH) 2>/dev/null && echo $(MEDAKA_SCRATCH) || echo /tmp)
 
+# Tests and gates grade what `medaka run` does with a program: none may be handed an
+# object an earlier run kept in the user's cache directory, nor fill it with fixtures.
+# compiler/tools/run_cache_test.mdk clears this for the runs it spawns.
+export MEDAKA_NO_RUN_CACHE ?= 1
+
 .PHONY: engines-doc medaka emitter seed bootstrap seed-health check-self test gates snapshot-check preflight ci clean help docs-links docs-index gen-ci agent-doc-symbols pr-helper-test fmt-clean-census cli-conformance-census diag-census first-hour-census comment-census arch-census slop-census dup-census dist o2-survivor-census alloc-census retain-census doc-census bytes-census
 
 ## medaka  — build the native `medaka` CLI.
@@ -206,12 +211,15 @@ inlang-support-scc-test:
 
 inlang-support-util-test:
 	./medaka test compiler/support/util_test.mdk
+	./medaka test compiler/support/path_test.mdk
+	./medaka test compiler/support/manifest_test.mdk
 
 inlang-support-sexp-value-test:
 	./medaka test compiler/support/sexp_value_test.mdk
 	./medaka test compiler/support/source_index_test.mdk
 	./medaka test compiler/tools/lsp_positions_test.mdk
 	./medaka test compiler/tools/lsp_diagnostics_test.mdk
+	./medaka test compiler/tools/lsp_publish_test.mdk
 	./medaka test compiler/tools/refindex_test.mdk
 	./medaka test compiler/tools/source_snapshot_test.mdk
 	./medaka test compiler/tools/snapshot_syntax_test.mdk
@@ -304,6 +312,7 @@ inlang-backend-runtime-layout-test:
 inlang-backend-bytecode-isa-test:
 	./medaka test compiler/backend/bc_isa_test.mdk
 	./medaka test compiler/backend/bc_object_test.mdk
+	./medaka test compiler/backend/bc_listing_test.mdk
 	./medaka test compiler/backend/bc_asm_test.mdk
 	./medaka test compiler/backend/bc_validate_test.mdk
 	./medaka test compiler/backend/bc_extern_test.mdk
@@ -360,7 +369,7 @@ inlang-backend-emit-plan-test:
 	./medaka test --native compiler/backend/emit_plan_test.mdk
 	./medaka test --native compiler/backend/extern_requirements_test.mdk compiler/backend/wasm_demand_test.mdk compiler/backend/wasm_fn_values_test.mdk
 	./medaka test compiler/backend/global_plan_test.mdk compiler/backend/package_identity_test.mdk compiler/backend/package_identity_sexp_test.mdk
-	./medaka test compiler/backend/package_plan_test.mdk
+	./medaka test compiler/backend/package_plan_test.mdk compiler/backend/package_interface_test.mdk
 
 ## The immutable implementation-clause partition consumed by both emitters;
 ## no entry imports this data-only sibling.
@@ -479,6 +488,10 @@ inlang-tools-gate-cmd-test:
 inlang-tools-interface-cmd-test:
 	./medaka test compiler/tools/interface_cmd_test.mdk
 
+## `medaka add`'s sibling: outside every entry's import closure ([W-MODULE-BLIND]).
+inlang-tools-add-cmd-test:
+	./medaka test compiler/tools/add_cmd_test.mdk
+
 inlang-tools-doc-test:
 	./medaka test compiler/tools/doc_test.mdk
 
@@ -490,9 +503,11 @@ inlang-tools-doctest-test:
 
 inlang-tools-repl-test:
 	./medaka test compiler/tools/repl_test.mdk
+	./medaka test compiler/tools/repl_session_test.mdk
 
 inlang-tools-native-probe-printer-test:
 	./medaka test compiler/tools/native_probe_printer_test.mdk
+	./medaka test compiler/tools/printer_test.mdk
 
 inlang-tools-native-probe-tco-test:
 	./medaka test compiler/tools/native_probe_tco_test.mdk
@@ -502,10 +517,18 @@ inlang-tools-native-probe-tco-test-o2: | inlang-tools-native-probe-tco-test
 
 inlang-driver-build-cmd-test:
 	./medaka test compiler/driver/build_cmd_test.mdk
+	./medaka test compiler/driver/interface_files_test.mdk
 	./medaka test compiler/driver/build_vm_runtime_test.mdk
 	./medaka test compiler/driver/vm_probe_test.mdk
+	./medaka test compiler/driver/source_stamp_test.mdk
+	./medaka test --native compiler/tools/run_cache_test.mdk
 	./medaka test compiler/tools/run_args_test.mdk
+	./medaka test compiler/tools/run_policy_test.mdk
+	./medaka test compiler/tools/package_build_test.mdk
+	./medaka test compiler/tools/stdlib_fingerprint_test.mdk
+	./medaka test compiler/backend/llvm_emit_sitefiles_test.mdk
 	./medaka test compiler/tools/vm_run_test.mdk
+	./medaka test compiler/tools/run_finish_test.mdk
 	./medaka test compiler/tools/vm_report_test.mdk
 
 inlang-tools-test-cmd-test:
@@ -516,6 +539,12 @@ inlang-tools-target-parse-test:
 
 inlang-tools-probe-transcript-test:
 	./medaka test compiler/tools/probe_transcript_test.mdk
+
+inlang-tools-probe-backend-test:
+	./medaka test compiler/tools/probe_backend_test.mdk
+
+inlang-tools-native-doctest-test:
+	./medaka test compiler/tools/native_doctest_test.mdk
 
 inlang-tools-native-props-acceptance-test:
 	./medaka test compiler/tools/native_props_acceptance_test.mdk
@@ -647,6 +676,15 @@ inlang-tools-prop-runner-test:
 inlang-regex-conformance-test:
 	./medaka test test/regex_conformance_test.mdk
 
+inlang-grapheme-conformance-test:
+	./medaka test --native test/grapheme_conformance_test.mdk
+
+## test/case_fixtures/CaseMappings.txt, written by reference.py from the
+## Unicode data, against string.toUpper, toLower and capitalize on every
+## scalar value. `--native` for `readFile`.
+inlang-case-mapping-conformance-test:
+	./medaka test --native test/case_mapping_conformance_test.mdk
+
 ## Guard exhaustiveness over test/exhaust_fixtures, called in-process
 ## (replaces the exhaust_main probe row). A `*_test.mdk` sibling is outside
 ## every entry's import closure ([W-MODULE-BLIND]); `--native` for `readFile`.
@@ -717,6 +755,12 @@ inlang-frontend-ast-test:
 inlang-frontend-ast-walk-test:
 	./medaka test compiler/frontend/ast_walk_test.mdk
 
+## compiler/frontend/decl_heads_test.mdk is a `*_test.mdk` sibling, outside every
+## entry's import closure ([W-MODULE-BLIND]): it pins that each declaration form
+## with a body keeps everything but the body.
+inlang-frontend-decl-heads-test:
+	./medaka test compiler/frontend/decl_heads_test.mdk
+
 ## compiler/frontend/desugar_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it pins, on both engines, that each
 ## name the sugar generates denotes the prelude's declaration.
@@ -741,6 +785,12 @@ inlang-frontend-name-scope-alloc-test:
 ## entry's import closure ([W-MODULE-BLIND]): it pins the test-sibling relation.
 inlang-driver-loader-test:
 	./medaka test compiler/driver/loader_test.mdk
+
+## compiler/driver/package_graph_test.mdk is a `*_test.mdk` sibling, outside
+## every entry's import closure ([W-MODULE-BLIND]): it pins the dependency
+## scanner and the package-graph decision.
+inlang-driver-package-graph-test:
+	./medaka test compiler/driver/package_graph_test.mdk
 
 ## S-the-libraries-nobody-runs (#2984-adjacent): `gzip/`'s whole
 ## in-language suite (lib + main) has no floor gate of any kind, and a

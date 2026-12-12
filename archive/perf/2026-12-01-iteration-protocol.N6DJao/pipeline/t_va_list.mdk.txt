@@ -1,0 +1,12 @@
+-- Option A as written today: each stage is a List, so each stage allocates
+-- an intermediate list.  The range literal is materialised first.
+
+n : Int
+n = @N@
+
+main =
+  let before = allocBytes ()
+  let r = sum (filter (x => x % 2 == 0) (map (x => x * 3) [1..=n]))
+  let after = allocBytes ()
+  println (debug r)
+  println "alloc \{floatToString (after - before)}"

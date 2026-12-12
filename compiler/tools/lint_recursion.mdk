@@ -100,7 +100,7 @@ paramBounds j (PAs x _ _ p) =
 paramBounds j p = map (n => Bound n j False) (patBoundNames p)
 
 walk : FileScopes -> Owner -> List Bound -> Option Loc -> Expr -> List SelfCall
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: the partial application `flatMap (… loc)` keeps a where-local go from being lambda-lifted, so it allocates a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 walk scopes owner env _ (ELoc l inner) = walk scopes owner env (Some l) inner
 walk scopes owner env loc e = match spineOf e []
@@ -333,7 +333,7 @@ tailAppends acc e = match unwrapLoc e
   EBlock stmts => match last stmts
     Some (DoExpr l) => tailAppends acc l
     _ => False
-  ELit _ | EVar _ | EApp _ _ | ELam _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EBinOp _ _ _ _ =>
+  ELit _ | EVar _ | EApp _ _ | ELam _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EBinOp _ _ _ _ =>
     False
 
 leftIsAcc : String -> Expr -> Bool

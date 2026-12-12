@@ -1,0 +1,5 @@
+import lnk.y as Y
+import sub.inner.y as Z
+
+main : <IO> Unit
+main = println "\{Y.val} \{Z.val}"

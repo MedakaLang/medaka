@@ -313,6 +313,7 @@ import shell.server.{
 }
 import string.{
   drop,
+  equalsIgnoreCaseAscii,
   indexOf,
   join,
   startsWith,
@@ -320,9 +321,8 @@ import string.{
   stripSuffix,
   take,
   toInt,
-  toLower,
 }
-import time.{Duration, millis, now}
+import time.{Duration, millis, now, nowEpochSeconds}
 import u8 as U8
 
 -- | `--force-lock`, the same switch on every verb that takes the data lock.
@@ -547,7 +547,7 @@ requireDidHostnameCase did hostname =
   let ownDid = "did:web:\{hostname}"
   if not (startsWith "did:web:" did) || did == ownDid then
     Ok ()
-  else if toLower did == toLower ownDid then
+  else if equalsIgnoreCaseAscii did ownDid then
     Err
       "--did \{did} and --hostname \{hostname} name the same did:web host in different case; the well-known document is served by an exact match, so this configuration would silently keep serving the server document instead of this account's — match the case exactly (e.g. --did \{ownDid})"
   else
@@ -1391,7 +1391,7 @@ configure parsed = do
   -- read before another process could be excluded.
   hostedUnder <- admitLayout UnderLock mode dir
   () <- requireSameAccounts hosted hostedUnder
-  let nowSeconds = floatToInt (now ())
+  let nowSeconds = nowEpochSeconds ()
   started <- match (mode, keyed, password)
     (StartInit _, [created], Some given) =>
       startInit lock dir token created given nowSeconds

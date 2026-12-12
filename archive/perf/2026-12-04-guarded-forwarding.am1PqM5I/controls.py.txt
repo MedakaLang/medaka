@@ -1,0 +1,60 @@
+"""Check public shifts, branch selection, numeric conversion and error sites."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+root, fixtures, output = (Path(arg).resolve() for arg in sys.argv[1:])
+output.mkdir()
+env = {key: value for key, value in os.environ.items()
+       if not key.startswith(("MEDAKA_", "GC_"))}
+env.update(MEDAKA_ROOT=str(root), MEDAKA_STRICT="1", MEDAKA_CODEGEN_JOBS="1")
+cases = {
+    "conversion": b"0\n12\n4611686018427387903\n",
+    "positive": b"operand\n12\n1\n0\n0\n7\noperand\ncount\n12\n8\n",
+    "conditional": b"302\n7\n304\n9\n9\n",
+}
+
+def execute(command, additions):
+    return subprocess.run(command, cwd=output, env={**env, **additions},
+                          capture_output=True, timeout=120)
+
+for name, expected in cases.items():
+    source = fixtures / (name + ".mdk")
+    native = output / name
+    execute([root / "medaka", "build", source, "-o", native], {}).check_returncode()
+    for route in ["native", "eval", "linked", "closed"]:
+        additions = {}
+        if route == "native":
+            command = [native]
+        else:
+            engine = "eval" if route == "eval" else "vm"
+            command = [root / "medaka", "run", "--engine=" + engine, source]
+            if engine == "vm":
+                receipt = output / (name + "-" + route + ".route")
+                additions.update(MEDAKA_VM_LINK_REPORT=str(receipt),
+                                 MEDAKA_VM_LINK="require" if route == "linked" else "closed")
+        result = execute(command, additions)
+        assert (result.returncode, result.stdout, result.stderr) == (0, expected, b""), result
+        if route == "linked":
+            proof = receipt.read_text()
+            assert "path=linked " in proof and "libraryFrames=0" in proof
+        print(name, route, "PASS")
+
+for mode in ["closed", "require"]:
+    for arg, line, message in [("left", 172, b"u64.shiftLeft: negative shift -1"),
+                               ("right", 184, b"u64.shiftRight: negative shift -2")]:
+        result = execute([root / "medaka", "run", "--engine=vm", fixtures / "negative.mdk", arg],
+                         {"MEDAKA_VM_LINK": mode})
+        assert result.returncode == 1 and not result.stdout
+        assert b"E-PANIC" in result.stderr and message in result.stderr
+        assert f"/u64.mdk:{line}:12:".encode() in result.stderr
+        print(arg, mode, "PASS")
+
+    result = execute([root / "medaka", "run", "--engine=vm", fixtures / "conversion.mdk",
+                      "negative"], {"MEDAKA_VM_LINK": mode})
+    assert result.returncode == 1 and not result.stdout
+    assert b"fromInt: -1 does not fit U64" in result.stderr and b"E-PANIC" in result.stderr
+    (output / (mode + "-conversion-error.txt")).write_bytes(
+        result.stderr.replace(os.fsencode(root), b"<install>"))
+    print("negative fromInt", mode, "PASS")

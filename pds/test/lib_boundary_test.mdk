@@ -57,7 +57,7 @@
    Runs under `medaka test --native`: the mutation controls write scratch
    files, and the interpreter binds no subprocess extern. -}
 
-import array
+import array.{get}
 import fs.{fixtureFiles, mkdirAll}
 import list.{dropWhile, reverse, span}
 import path.{basename}
@@ -67,7 +67,7 @@ import string.{
   endsWith,
   fromChars,
   indexOf,
-  isAlphaNum,
+  isAlphaNumAscii,
   join,
   lines,
   replaceAll,
@@ -76,7 +76,7 @@ import string.{
   stripSuffix,
   take,
   toChars,
-  toLower,
+  toLowerAscii,
   trimLeft,
   unlines,
   words,
@@ -146,7 +146,7 @@ plusEntry (Ok sources) = map (sources ++ _) (entrySources ())
 
 -- | Whether `c` can occur in an identifier — awk's `[A-Za-z0-9_]`.
 isIdentChar : Char -> Bool
-isIdentChar c = isAlphaNum c || c == '_'
+isIdentChar c = isAlphaNumAscii c || c == '_'
 
 {- | The maximal runs of identifier characters in `s`.
 
@@ -261,7 +261,7 @@ forbiddenAtom : String -> List String
 forbiddenAtom atom = match words atom
   [] => []
   label :: _ =>
-    if elem label coreLabels || toLower label == label then [] else [label]
+    if elem label coreLabels || toLowerAscii label == label then [] else [label]
 
 {- | One violation line per exported signature whose rows name a label other
    than `coreLabels`.
@@ -492,7 +492,7 @@ accessScan path n depth inRecord (line :: rest) =
   let opened = inRecord || opensRecord code
   let leaks =
     (opened || anyWholeWord accessLogSites code)
-      && anySubstring accessLogSecrets (toLower code)
+      && anySubstring accessLogSecrets (toLowerAscii code)
   let hits =
     if leaks then
       ["\{path}:\{intToString n}: a secret reaches the access log: \{code}"]
@@ -537,11 +537,9 @@ stripFrom : Array Char ->
   (List Char, Int)
 stripFrom cs n i0 kept0 inQuote0 depth0 = go i0 kept0 inQuote0 depth0
   where
-    go i kept inQuote depth =
-      if i >= n then
-        (kept, depth)
-      else
-        let c = arrayGetUnsafe i cs
+    go i kept inQuote depth = match charAt cs n i
+      None => (kept, depth)
+      Some c =>
         if inQuote && c == '\\' then
           go (i + 2) kept True depth
         else if inQuote then
@@ -559,7 +557,7 @@ stripFrom cs n i0 kept0 inQuote0 depth0 = go i0 kept0 inQuote0 depth0
 
 -- | The character at `i`, if `i` is within the first `n` of `cs`.
 charAt : Array Char -> Int -> Int -> Option Char
-charAt cs n i = if i < n then Some (arrayGetUnsafe i cs) else None
+charAt cs n i = if i < n then get i cs else None
 
 -- | `c` prepended to `kept`, unless it is inside a block comment.
 keeping : Int -> Char -> List Char -> List Char

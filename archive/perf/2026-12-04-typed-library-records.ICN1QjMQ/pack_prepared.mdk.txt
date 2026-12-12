@@ -1,0 +1,32 @@
+import driver.prepared_encode.{serialize}
+import types.module_interface.{ModuleKey(..)}
+import types.module_interface_sexp.{ModuleSection(..), decodeModuleFileGated, factsFileCodec}
+import types.interface_frame.{sha256Hex}
+import string as S
+
+blank = ModuleKey { mkModule = "", mkSource = "", mkImports = [], mkGraph = "" }
+freeze section = { section | msInterface = { section.msInterface | miKey = blank, miKeyText = "", miSerial = 0 } }
+frame text = intToString (stringByteLength text) ++ ":" ++ text
+
+emit dir mid section =
+  match serialize (freeze section)
+    None => putStrLn (mid ++ " fallback")
+    Some (payload, pool, types, effects, authorities) =>
+      let digest = sha256Hex (factsFileCodec.mfEncode section)
+      let header = [payload, intToString types, intToString effects, intToString authorities]
+      let packed = stringConcat (map frame (header ++ pool))
+      match writeFile (dir ++ "/" ++ digest ++ ".packed") packed
+        Err reason => panic reason
+        Ok _ => putStrLn (mid ++ " " ++ digest)
+
+runFile dir root mid =
+  let path = root ++ "/" ++ S.replace "." "/" mid ++ ".mdki"
+  match readFile path
+    Err reason => panic reason
+    Ok bytes => match decodeModuleFileGated (_ => None) blank bytes
+      Ok (_, sections) => each (emit dir mid) sections
+      Err _ => panic ("invalid interface " ++ mid)
+
+main = match args ()
+  dir :: root :: mids => each (runFile dir root) mids
+  _ => panic "expected output, library and module ids"

@@ -1,0 +1,5 @@
+
+
+main : <IO> Unit
+main =
+  println "no import of beta"

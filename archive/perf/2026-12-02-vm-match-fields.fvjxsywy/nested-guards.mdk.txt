@@ -1,0 +1,10 @@
+grade : (Int, List (Option Int)) -> Int
+grade v = match v
+  (_, Some 7 :: _) => 70
+  (key, Some x :: Some y :: _) if key < 0 => x - y
+  (_, Some x :: _) => x
+  (3, None :: Some y :: _) => y + 100
+  (_, None :: _) => 2
+  (key, []) => key
+
+main = println (map grade [(8, []), (1, [None]), (3, [None, Some 9]), (3, [None]), (8, [Some 7]), (-1, [Some 4, Some 3]), (1, [Some 4, Some 3]), (1, [Some 0, None])])

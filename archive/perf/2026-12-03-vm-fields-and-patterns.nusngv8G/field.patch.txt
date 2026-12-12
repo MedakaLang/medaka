@@ -1,0 +1,126 @@
+diff --git a/runtime/vm/constructor.c b/runtime/vm/constructor.c
+index 4ae6cce69..069e46d1c 100644
+--- a/runtime/vm/constructor.c
++++ b/runtime/vm/constructor.c
+@@ -121,4 +121,9 @@ const char *mdk_vm_constructor_registry(mdk_vm_program *program) {
+-int mdk_vm_constructor_field(const mdk_vm_program *program, mdk_vm_word value,
+-                              uint32_t index, mdk_vm_word *result) {
+-  mdk_vm_word *cell = mdk_vm_cell(value, 1);
+-  if (!cell) return 0;
++int mdk_vm_project_field(const mdk_vm_program *program, mdk_vm_word value,
++                         uint32_t index, mdk_vm_word *result) {
++  size_t words = mdk_vm_cell_bytes(value) / sizeof(mdk_vm_word);
++  if ((uint64_t)index + 1 >= words) return 0;
++  const mdk_vm_word *cell = (const void *)(uintptr_t)value;
++  if (cell[0] == MDK_TUPLE_TAG || (cell[0] == MDK_TAG_CONS && index < 2)) {
++    *result = cell[(size_t)index + 1];
++    return 1;
++  }
+@@ -130 +135 @@ int mdk_vm_constructor_field(const mdk_vm_program *program, mdk_vm_word value,
+-      if (index >= constructor->arity || !mdk_vm_cell(value, (size_t)constructor->arity + 1)) return 0;
++      if (index >= constructor->arity || constructor->arity >= words) return 0;
+diff --git a/runtime/vm/constructor.h b/runtime/vm/constructor.h
+index cb2981301..23dd01282 100644
+--- a/runtime/vm/constructor.h
++++ b/runtime/vm/constructor.h
+@@ -11 +11 @@ const char *mdk_vm_constructor_registry(mdk_vm_program *);
+-int mdk_vm_constructor_field(const mdk_vm_program *, mdk_vm_word, uint32_t, mdk_vm_word *);
++int mdk_vm_project_field(const mdk_vm_program *, mdk_vm_word, uint32_t, mdk_vm_word *);
+diff --git a/runtime/vm/interp.c b/runtime/vm/interp.c
+index ae8096d3b..2765fd055 100644
+--- a/runtime/vm/interp.c
++++ b/runtime/vm/interp.c
+@@ -672,2 +672 @@ field_get:
+-    if (!mdk_vm_field(value, field, &value) &&
+-        !mdk_vm_constructor_field(program, value, field, &value) &&
++    if (!mdk_vm_project_field(program, value, field, &value) &&
+diff --git a/runtime/vm/value.c b/runtime/vm/value.c
+index 648fd87fb..a7a7e4e1d 100644
+--- a/runtime/vm/value.c
++++ b/runtime/vm/value.c
+@@ -18,7 +18,5 @@ mdk_vm_word *mdk_vm_heap_cell(mdk_vm_word value, size_t minimum_words) {
+-mdk_vm_word *mdk_vm_cell(mdk_vm_word value, size_t minimum_words) {
+-  mdk_vm_word *heap = mdk_vm_heap_cell(value, minimum_words);
+-  if (heap) return heap;
+-  if (!value || (value & 1) || minimum_words > SIZE_MAX / sizeof(mdk_vm_word)) return NULL;
+-  void *pointer = (void *)(uintptr_t)value;
+-  long long bytes = mdk_static_cell_bytes(pointer);
+-  return bytes > 0 && (uint64_t)bytes >= minimum_words * sizeof(mdk_vm_word) ? pointer : NULL;
++size_t mdk_vm_cell_bytes(mdk_vm_word value) {
++  if (!value || (value & 1)) return 0;
++  void *cell = (void *)(uintptr_t)value;
++  if (GC_base(cell) == cell) return GC_size(cell);
++  return (size_t)mdk_static_cell_bytes(cell);
+@@ -27,3 +25,3 @@ mdk_vm_word *mdk_vm_cell(mdk_vm_word value, size_t minimum_words) {
+-static size_t cell_bytes(const mdk_vm_word *cell) {
+-  if (GC_base((void *)cell) == cell) return GC_size((void *)cell);
+-  return (size_t)mdk_static_cell_bytes(cell);
++mdk_vm_word *mdk_vm_cell(mdk_vm_word value, size_t minimum_words) {
++  size_t bytes = mdk_vm_cell_bytes(value);
++  return bytes && minimum_words <= bytes / sizeof(mdk_vm_word) ? (void *)(uintptr_t)value : NULL;
+@@ -33,2 +31,4 @@ int mdk_vm_string(mdk_vm_word value) {
+-  mdk_vm_word *cell = mdk_vm_cell(value, 3);
+-  if (!cell || cell[0] != MDK_STR_TAG || cell[1] < 0 || cell[2] < 0 || cell[2] > cell[1])
++  size_t capacity = mdk_vm_cell_bytes(value);
++  if (capacity < 3 * sizeof(mdk_vm_word)) return 0;
++  const mdk_vm_word *cell = (const void *)(uintptr_t)value;
++  if (cell[0] != MDK_STR_TAG || cell[1] < 0 || cell[2] < 0 || cell[2] > cell[1])
+@@ -36 +35,0 @@ int mdk_vm_string(mdk_vm_word value) {
+-  size_t capacity = cell_bytes(cell);
+@@ -96,8 +94,0 @@ int mdk_vm_cons(mdk_vm_word value) {
+-int mdk_vm_field(mdk_vm_word value, uint32_t index, mdk_vm_word *result) {
+-  mdk_vm_word *cell = mdk_vm_cell(value, (size_t)index + 2);
+-  if (!cell || (cell[0] != MDK_TUPLE_TAG && (cell[0] != MDK_TAG_CONS || index >= 2)))
+-    return 0;
+-  *result = cell[(size_t)index + 1];
+-  return 1;
+-}
+-
+diff --git a/runtime/vm/value.h b/runtime/vm/value.h
+index 20820eb3b..e43486cc5 100644
+--- a/runtime/vm/value.h
++++ b/runtime/vm/value.h
+@@ -8,0 +9 @@ mdk_vm_word *mdk_vm_cell(mdk_vm_word, size_t minimum_words);
++size_t mdk_vm_cell_bytes(mdk_vm_word);
+@@ -12 +12,0 @@ int mdk_vm_array(mdk_vm_word, size_t *length);
+-int mdk_vm_field(mdk_vm_word, uint32_t index, mdk_vm_word *result);
+diff --git a/test/vm/sequence_test.c b/test/vm/sequence_test.c
+index 1787b9197..e9a875609 100644
+--- a/test/vm/sequence_test.c
++++ b/test/vm/sequence_test.c
+@@ -2,0 +3 @@
++#include "vm/constructor.h"
+@@ -53 +54 @@ static int refuses(mdk_vm_word closure, mdk_vm_word left, mdk_vm_word right) {
+-static int builders(void) {
++static int builders(const mdk_vm_program *program) {
+@@ -58 +59 @@ static int builders(void) {
+-      mdk_vm_tuple(builder, 3) || mdk_vm_field(builder, 0, &projected) ||
++      mdk_vm_tuple(builder, 3) || mdk_vm_project_field(program, builder, 0, &projected) ||
+@@ -88 +89 @@ int vm_sequence_tests(void) {
+-  if (!program || builders()) goto fail;
++  if (!program || builders(program)) goto fail;
+diff --git a/test/vm/static_cell_registry_test.c b/test/vm/static_cell_registry_test.c
+index f8c9e2032..e3b2a557c 100644
+--- a/test/vm/static_cell_registry_test.c
++++ b/test/vm/static_cell_registry_test.c
+@@ -3,0 +4 @@
++#include "vm/constructor.h"
+@@ -12,0 +14,2 @@ static const mdk_vm_word short_tuple[] = {MDK_TUPLE_TAG, 41};
++static const mdk_vm_word pair[] = {101, 41, 45};
++static const mdk_vm_word short_pair[] = {101, 41};
+@@ -42 +45 @@ int mdk_program_main(int argc, char **argv) {
+-    {tuple, 3}, {short_tuple, 2}, {list, 3}, {short_list, 2},
++    {tuple, 3}, {short_tuple, 2}, {pair, 3}, {short_pair, 2}, {list, 3}, {short_list, 2},
+@@ -74,0 +78,3 @@ int mdk_program_main(int argc, char **argv) {
++  mdk_vm_constructor pair_ctor = {.arity = 2, .header = pair[0]};
++  mdk_vm_constructor *constructors[] = {&pair_ctor};
++  mdk_vm_program program = {.constructors = constructors, .constructor_count = 1};
+@@ -76,2 +82,6 @@ int mdk_program_main(int argc, char **argv) {
+-  CHECK(mdk_vm_field(word(tuple), 1, &field) && field == 45, "tuple field");
+-  CHECK(!mdk_vm_field(word(tuple), 2, &field), "tuple field bound");
++  CHECK(mdk_vm_project_field(&program, word(pair), 0, &field) && field == 41, "constructor first field");
++  CHECK(mdk_vm_project_field(&program, word(pair), 1, &field) && field == 45, "constructor last field");
++  CHECK(!mdk_vm_project_field(&program, word(short_pair), 0, &field), "constructor requires its full extent");
++  CHECK(!mdk_vm_project_field(&program, word(pair), UINT32_MAX, &field), "field index bound");
++  CHECK(mdk_vm_project_field(&program, word(tuple), 1, &field) && field == 45, "tuple field");
++  CHECK(!mdk_vm_project_field(&program, word(tuple), 2, &field), "tuple field bound");

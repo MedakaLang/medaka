@@ -1,0 +1,22 @@
+import string.{split, replaceAll, repeat}
+
+timeIt : String -> (Unit -> Int) -> <Stdout, Clock> Unit
+timeIt name f =
+  let t0 = wallTimeSec ()
+  let n = f ()
+  let t1 = wallTimeSec ()
+  println "\{name}: \{floatToString ((t1 - t0) * 1000.0)} ms (\{intToString n})"
+
+loop : Int -> (Unit -> Int) -> Int
+loop k f = if k <= 0 then 0 else f () + loop (k - 1) f
+
+main =
+  let short = repeat 100000 "abcdefghi,"
+  let long = repeat 2000 (repeat 60 "abcdefgh " ++ "\n")
+  let uni = repeat 50000 "日本語のテキスト、"
+  let two = repeat 100000 "abcdefgh, "
+  timeIt "short pieces" (_ => loop 5 (_ => length (split "," short)))
+  timeIt "long lines" (_ => loop 5 (_ => length (split "\n" long)))
+  timeIt "multibyte" (_ => loop 5 (_ => length (split "、" uni)))
+  timeIt "two-char sep" (_ => loop 5 (_ => length (split ", " two)))
+  timeIt "replaceAll" (_ => loop 5 (_ => stringByteLength (replaceAll "," ";" short)))

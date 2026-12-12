@@ -2,31 +2,33 @@
 
 ## [`alpha`](alpha.md)
 
-- [`double`](alpha.md#double)
+- [`double`](alpha.md#double): `Int -> Int`
 
 ## [`array`](array.md)
 
-- [`firstOrZero`](array.md#firstorzero)
+- [`firstOrZero`](array.md#firstorzero): `Array Int -> Int`
 
 ## [`async`](async.md)
 
-- [`shouldNeverAppear`](async.md#shouldneverappear)
+- [`shouldNeverAppear`](async.md#shouldneverappear): `Int -> Int`
 
 ## [`beta`](beta.md)
 
-- [`increment`](beta.md#increment)
+- [`increment`](beta.md#increment): `Int -> Int`
 
 ## [`gadget`](gadget.md)
 
-- [`tripled`](gadget.md#tripled)
+- [`tripled`](gadget.md#tripled): `Int -> Int`
 
 ## [`gamma`](gamma.md)
 
-- [`Widget`](gamma.md#widget)
-- [`Sizeish`](gamma.md#sizeish)
+- [`Widget`](gamma.md#widget): `data Widget`
+- [`Sizeish`](gamma.md#sizeish): `interface Sizeish a`
+  - [`sizeOf`](gamma.md#sizeish): `Sizeish a => a -> Int`
 
 ## [`owner`](owner.md)
 
-- [`Countish`](owner.md#countish)
-- [`mkGadget`](owner.md#mkgadget)
+- [`Countish`](owner.md#countish): `interface Countish a`
+  - [`countOf`](owner.md#countish): `Countish a => a -> Int`
+- [`mkGadget`](owner.md#mkgadget): `Int -> Int`
 

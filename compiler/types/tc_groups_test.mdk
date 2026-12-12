@@ -68,6 +68,7 @@ import types.tc_test_support.{
   intM,
   inRootScope,
   intTy,
+  noCtorOrigin,
   oblOver,
   pvar,
   varM,
@@ -134,6 +135,10 @@ test "allEVars sees through lambdas, conditionals and tuples" = expectAll [
 test "an expression that mentions nothing has no references" =
   expectEqual [] (allEVars (ELit (LInt 3)))
 
+-- The names every declaration of [src] reads that no binder inside it binds.
+refsOf : String -> List String
+refsOf src = flatMap declRefNames (parse src)
+
 test "declRefNames reads the body of a function, an impl method and an interface default" =
   let decls =
     parse
@@ -146,8 +151,70 @@ impl Sz Int where
 f x = used x
 """
   expectEqual
-    [["base", "x"], ["other", "n"], ["used", "x"]]
+    [["base"], ["other"], ["used"]]
     (filter (r => not (isEmpty r)) (map declRefNames decls))
+
+test "a clause, impl method, interface default or prop parameter is no reference" = expectAll
+  [
+    expectEqual [] (refsOf "f g = g + 1"),
+    expectEqual [] (refsOf """
+impl Sz Int where
+  sz g = g + 1
+"""),
+    expectEqual
+      []
+      (refsOf """
+interface Sz a where
+  sz : a -> Int
+  sz g = g + 1
+"""),
+    expectEqual [] (refsOf "prop \"p\" (g : Int) = g + 1"),
+  ]
+
+test "a where, let, lambda, match-arm, guard or do binder is no reference" = expectAll
+  [
+    expectEqual [] (refsOf """
+f x = x + g
+  where
+    g = 1
+"""),
+    expectEqual [] (refsOf """
+f x =
+  let g = x
+  g + 1
+"""),
+    expectEqual [] (refsOf "f = (g => g + 1)"),
+    expectEqual [] (refsOf """
+f x = match x
+  Some g => g + 1
+  None => 0
+"""),
+    expectEqual [] (refsOf """
+f x
+  | Some g <- x = g + 1
+"""),
+    expectEqual ["src", "sink"] (refsOf """
+f = do
+  g <- src
+  sink g
+"""),
+  ]
+
+test "a use of the name outside every binder is still a reference" = expectAll [
+  expectEqual ["g"] (refsOf "f x = g x"),
+  expectEqual ["g"] (refsOf "f g = g\nh = g"),
+  expectEqual ["g"] (refsOf "f = (g => g) g"),
+  expectEqual ["g"] (refsOf """
+f x = match x
+  Some g => g
+  None => g
+"""),
+  expectEqual ["g"] (refsOf """
+f x = g + h
+  where
+    h = 1
+"""),
+]
 
 test "a declaration that holds no expression has no references" =
   expectEqual
@@ -320,11 +387,11 @@ test "a record is non-expansive exactly when every field expression is" =
     expectTrue
       (isNonexpansive
         env
-        (ERecordCreate "P" [FieldAssign "a" (ELit (LInt 1))])),
+        (ERecordCreate "P" noCtorOrigin [FieldAssign "a" (ELit (LInt 1))])),
     expectFalse
       (isNonexpansive
         env
-        (ERecordCreate "P" [
+        (ERecordCreate "P" noCtorOrigin [
           FieldAssign "a" (ELit (LInt 1)),
           FieldAssign "b" call,
         ])),
@@ -545,7 +612,7 @@ renameFree from to x20 = go x20
     go (ELam [PVar n l b] body)
       | n == from = ELam [PVar n l b] body
       | otherwise = ELam [PVar n l b] (go body)
-    go (e@(ELit _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | ELam _ _)) =
+    go (e@(ELit _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | ELam _ _)) =
       e
 
 renamedGroup : Int ->

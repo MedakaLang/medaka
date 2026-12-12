@@ -6,118 +6,118 @@ running doctests in stdlib/core.mdk
   ok   stdlib/core.mdk:186: clamp 0 10 5
   ok   stdlib/core.mdk:188: clamp 0 10 99
   ok   stdlib/core.mdk:194: clamp 0 10 (-3)
-  ok   stdlib/core.mdk:418: debug [|1, 2, 3|]
-  ok   stdlib/core.mdk:520: length (empty : Array Int)
-  ok   stdlib/core.mdk:611: display [|1, 2, 3|]
-  ok   stdlib/core.mdk:842: rem (-7) 3
-  ok   stdlib/core.mdk:844: rem 5.5 2.0
-  ok   stdlib/core.mdk:919: (-7) % 3
-  ok   stdlib/core.mdk:921: 5.5 % 2.0
-  ok   stdlib/core.mdk:926: isEven 4
-  ok   stdlib/core.mdk:928: isEven 7
-  ok   stdlib/core.mdk:936: isOdd 3
-  ok   stdlib/core.mdk:942: isOdd 8
-  ok   stdlib/core.mdk:951: checkedAdd 2 3
-  ok   stdlib/core.mdk:953: checkedAdd intMaxBound 1
-  ok   stdlib/core.mdk:955: checkedAdd intMinBound (-1)
-  ok   stdlib/core.mdk:968: checkedSub 2 3
-  ok   stdlib/core.mdk:970: checkedSub intMinBound 1
-  ok   stdlib/core.mdk:972: checkedSub 0 intMinBound
-  ok   stdlib/core.mdk:985: checkedMul 6 7
-  ok   stdlib/core.mdk:987: checkedMul intMaxBound 2
-  ok   stdlib/core.mdk:989: checkedMul intMinBound (-1)
-  ok   stdlib/core.mdk:991: checkedMul (-1) intMaxBound
-  ok   stdlib/core.mdk:1014: (minBound : Int) < (maxBound : Int)
-  ok   stdlib/core.mdk:1022: charCode (maxBound : Char)
-  ok   stdlib/core.mdk:1028: charCode (minBound : Char)
-  ok   stdlib/core.mdk:1033: (minBound : Bool)
-  ok   stdlib/core.mdk:1035: (maxBound : Bool)
-  ok   stdlib/core.mdk:1043: (minBound : Ordering)
-  ok   stdlib/core.mdk:1045: (maxBound : Ordering)
-  ok   stdlib/core.mdk:1078: mapConst 9 (Some 5)
-  ok   stdlib/core.mdk:1118: map2 (a b => a + b) (Some 3) (Some 4)
-  ok   stdlib/core.mdk:1120: map2 (a b => a + b) [1, 2] [10, 20]
-  ok   stdlib/core.mdk:1126: map2 (a b => a + b) (None : Option Int) (Some 4)
-  ok   stdlib/core.mdk:1132: map3 (a b c => a + b + c) (Some 1) (Some 2) (Some 3)
-  ok   stdlib/core.mdk:1138: map3 (a b c => a + b + c) [1] [10, 20] [100]
-  ok   stdlib/core.mdk:1226: foldThen (acc x => Some (acc + x)) 0 [1, 2, 3]
-  ok   stdlib/core.mdk:1237: repeatThen 3 (Some 7)
-  ok   stdlib/core.mdk:1247: filterThen (x => Some (x > 1)) [1, 2, 3]
-  ok   stdlib/core.mdk:1260: forEach (x => Some ()) [1, 2, 3]
-  ok   stdlib/core.mdk:1269: each (x => ()) [1, 2, 3]
-  ok   stdlib/core.mdk:1280: runEach [Some 1, Some 2]
-  ok   stdlib/core.mdk:1318: orElse None (Some 2)
-  ok   stdlib/core.mdk:1320: orElse [1, 2] [3]
-  ok   stdlib/core.mdk:1322: orElseWith None (u => Some 2)
-  ok   stdlib/core.mdk:1324: orElseWith [1, 2] (u => [3])
-  ok   stdlib/core.mdk:1343: isSome (orElse (Some 1) (Some 2))
-  ok   stdlib/core.mdk:1345: isSome (orElse None (None : Option Int))
-  ok   stdlib/core.mdk:1347: isEmpty (orElse ([] : List Int) [1])
-  ok   stdlib/core.mdk:1355: (guard True : Option Unit)
-  ok   stdlib/core.mdk:1357: (guard False : Option Unit)
-  ok   stdlib/core.mdk:1371: bimap (n => n + 1) (n => n * 2) (Ok 5 : Result Int Int)
-  ok   stdlib/core.mdk:1373: bimap (n => n + 1) (n => n * 2) (Err 5 : Result Int Int)
-  ok   stdlib/core.mdk:1388: bimap (x => x + 1) (y => y * 2) (3, 4)
-  ok   stdlib/core.mdk:1390: mapFirst (x => x + 1) (3, 4)
-  ok   stdlib/core.mdk:1395: mapSecond (y => y * 2) (3, 4)
-  ok   stdlib/core.mdk:1403: foldUntil (acc x => if x > 2 then Break acc else Continue (acc + x)) 0 [1, 2, 3, 4]
-  ok   stdlib/core.mdk:1426: fold (acc x => acc + x) 0 [1, 2, 3]
-  ok   stdlib/core.mdk:1428: length (Some 5)
-  ok   stdlib/core.mdk:1430: foldUntil (acc x => if x > 2 then Break x else Continue acc) 0 [1, 2, 3, 4]
-  ok   stdlib/core.mdk:1450: isEmpty (None : Option Int)
-  ok   stdlib/core.mdk:1562: slice [|10, 20, 30, 40, 50|] 1 3
-  ok   stdlib/core.mdk:1584: slice "hello" 1 4
-  ok   stdlib/core.mdk:1598: slice [10, 20, 30, 40] 1 3
-  ok   stdlib/core.mdk:1689: traverse (x => if x > 0 then Some x else None) [1, 2, 3]
-  ok   stdlib/core.mdk:1691: sequence [Ok 1, Err 99, Ok 3]
-  ok   stdlib/core.mdk:1704: traverse (x => if x > 0 then Some x else None) [1, -2, 3]
-  ok   stdlib/core.mdk:1706: traverse (x => if x > 0 then Some (x + 1) else None) (Some 5)
-  ok   stdlib/core.mdk:1708: traverse (x => if x > 0 then Ok x else Err x) [1, 2, 3]
-  ok   stdlib/core.mdk:1710: traverse (x => if x > 0 then Ok x else Err x) [1, -2, 3]
-  ok   stdlib/core.mdk:1712: sequence [Some 1, Some 2, Some 3]
-  ok   stdlib/core.mdk:1714: sequence [Some 1, None, Some 3]
-  ok   stdlib/core.mdk:1716: sequence ([Ok 1, Ok 2, Ok 3] : List (Result String Int))
-  ok   stdlib/core.mdk:1762: any (x => x > 2) [1, 2, 3]
-  ok   stdlib/core.mdk:1768: any (x => x > 10) [1, 2, 3]
-  ok   stdlib/core.mdk:1775: all (x => x > 0) [1, 2, 3]
-  ok   stdlib/core.mdk:1777: all (x => x > 0) []
-  ok   stdlib/core.mdk:1785: find (x => x > 1) [1, 2, 3]
-  ok   stdlib/core.mdk:1793: count isEven [1, 2, 3, 4]
-  ok   stdlib/core.mdk:1805: sum [1, 2, 3]
-  ok   stdlib/core.mdk:1813: product [2, 3, 4]
-  ok   stdlib/core.mdk:1821: elem 2 [1, 2, 3]
-  ok   stdlib/core.mdk:1834: maximum [3, 1, 2]
-  ok   stdlib/core.mdk:1843: maximum ([] : List Int)
-  ok   stdlib/core.mdk:1848: minimum [3, 1, 2]
-  ok   stdlib/core.mdk:1861: filter (x => x > 2) [1, 2, 3, 4]
-  ok   stdlib/core.mdk:1923: optionOr 0 (Some 42)
-  ok   stdlib/core.mdk:1925: optionOr 0 None
-  ok   stdlib/core.mdk:1937: optionOrElse (u => 0) (Some 42)
-  ok   stdlib/core.mdk:1939: optionOrElse (u => 0) None
-  ok   stdlib/core.mdk:1952: optionOrPanic "the table is installed before any read" (Some 42)
-  ok   stdlib/core.mdk:1962: option 0 (x => x + 1) (Some 41)
-  ok   stdlib/core.mdk:1964: option 0 (x => x + 1) None
-  ok   stdlib/core.mdk:1973: toResult "missing" (Some 1)
-  ok   stdlib/core.mdk:1975: toResult "missing" (None : Option Int)
-  ok   stdlib/core.mdk:1984: fromResult (Ok 1)
-  ok   stdlib/core.mdk:1986: fromResult (Err "boom" : Result String Int)
-  ok   stdlib/core.mdk:2009: resultOr 0 (Ok 42)
-  ok   stdlib/core.mdk:2011: resultOr 0 (Err "boom")
-  ok   stdlib/core.mdk:2023: resultOrElse stringLength (Ok 42)
-  ok   stdlib/core.mdk:2025: resultOrElse stringLength (Err "boom")
-  ok   stdlib/core.mdk:2039: resultOrPanic "this name and value are literals" (Ok 42 : Result String Int)
-  ok   stdlib/core.mdk:2051: bestEffort "the file may already be gone" (Err "ENOENT" : Result String Int)
-  ok   stdlib/core.mdk:2060: result (e => 0) (x => x + 1) (Ok 41)
-  ok   stdlib/core.mdk:2062: result (e => e) (x => x + 1) (Err 7)
-  ok   stdlib/core.mdk:2073: mapErr (e => "failed: " ++ e) (Err "boom" : Result String Int)
-  ok   stdlib/core.mdk:2089: fst (1, 2)
-  ok   stdlib/core.mdk:2097: snd ("a", True)
-  ok   stdlib/core.mdk:2105: map (const 0) [1, 2, 3]
-  ok   stdlib/core.mdk:2113: flip (a b => a - b) 1 10
-  ok   stdlib/core.mdk:2123: on compare fst (1, 9) (2, 8)
-  ok   stdlib/core.mdk:2132: curry fst 1 2
-  ok   stdlib/core.mdk:2141: uncurry (a b => a + b) (3, 4)
-  ok   stdlib/core.mdk:2151: discard (Some 5)
+  ok   stdlib/core.mdk:442: debug [|1, 2, 3|]
+  ok   stdlib/core.mdk:544: length (empty : Array Int)
+  ok   stdlib/core.mdk:639: display [|1, 2, 3|]
+  ok   stdlib/core.mdk:958: rem (-7) 3
+  ok   stdlib/core.mdk:960: rem 5.5 2.0
+  ok   stdlib/core.mdk:1035: (-7) % 3
+  ok   stdlib/core.mdk:1037: 5.5 % 2.0
+  ok   stdlib/core.mdk:1042: isEven 4
+  ok   stdlib/core.mdk:1044: isEven 7
+  ok   stdlib/core.mdk:1052: isOdd 3
+  ok   stdlib/core.mdk:1058: isOdd 8
+  ok   stdlib/core.mdk:1067: checkedAdd 2 3
+  ok   stdlib/core.mdk:1069: checkedAdd intMaxBound 1
+  ok   stdlib/core.mdk:1071: checkedAdd intMinBound (-1)
+  ok   stdlib/core.mdk:1084: checkedSub 2 3
+  ok   stdlib/core.mdk:1086: checkedSub intMinBound 1
+  ok   stdlib/core.mdk:1088: checkedSub 0 intMinBound
+  ok   stdlib/core.mdk:1101: checkedMul 6 7
+  ok   stdlib/core.mdk:1103: checkedMul intMaxBound 2
+  ok   stdlib/core.mdk:1105: checkedMul intMinBound (-1)
+  ok   stdlib/core.mdk:1107: checkedMul (-1) intMaxBound
+  ok   stdlib/core.mdk:1130: (minBound : Int) < (maxBound : Int)
+  ok   stdlib/core.mdk:1138: charCode (maxBound : Char)
+  ok   stdlib/core.mdk:1144: charCode (minBound : Char)
+  ok   stdlib/core.mdk:1149: (minBound : Bool)
+  ok   stdlib/core.mdk:1151: (maxBound : Bool)
+  ok   stdlib/core.mdk:1159: (minBound : Ordering)
+  ok   stdlib/core.mdk:1161: (maxBound : Ordering)
+  ok   stdlib/core.mdk:1194: mapConst 9 (Some 5)
+  ok   stdlib/core.mdk:1234: map2 (a b => a + b) (Some 3) (Some 4)
+  ok   stdlib/core.mdk:1236: map2 (a b => a + b) [1, 2] [10, 20]
+  ok   stdlib/core.mdk:1242: map2 (a b => a + b) (None : Option Int) (Some 4)
+  ok   stdlib/core.mdk:1248: map3 (a b c => a + b + c) (Some 1) (Some 2) (Some 3)
+  ok   stdlib/core.mdk:1254: map3 (a b c => a + b + c) [1] [10, 20] [100]
+  ok   stdlib/core.mdk:1342: foldThen (acc x => Some (acc + x)) 0 [1, 2, 3]
+  ok   stdlib/core.mdk:1353: repeatThen 3 (Some 7)
+  ok   stdlib/core.mdk:1363: filterThen (x => Some (x > 1)) [1, 2, 3]
+  ok   stdlib/core.mdk:1376: forEach (x => Some ()) [1, 2, 3]
+  ok   stdlib/core.mdk:1385: each (x => ()) [1, 2, 3]
+  ok   stdlib/core.mdk:1396: runEach [Some 1, Some 2]
+  ok   stdlib/core.mdk:1434: orElse None (Some 2)
+  ok   stdlib/core.mdk:1436: orElse [1, 2] [3]
+  ok   stdlib/core.mdk:1438: orElseWith None (u => Some 2)
+  ok   stdlib/core.mdk:1440: orElseWith [1, 2] (u => [3])
+  ok   stdlib/core.mdk:1459: isSome (orElse (Some 1) (Some 2))
+  ok   stdlib/core.mdk:1461: isSome (orElse None (None : Option Int))
+  ok   stdlib/core.mdk:1463: isEmpty (orElse ([] : List Int) [1])
+  ok   stdlib/core.mdk:1471: (guard True : Option Unit)
+  ok   stdlib/core.mdk:1473: (guard False : Option Unit)
+  ok   stdlib/core.mdk:1487: bimap (n => n + 1) (n => n * 2) (Ok 5 : Result Int Int)
+  ok   stdlib/core.mdk:1489: bimap (n => n + 1) (n => n * 2) (Err 5 : Result Int Int)
+  ok   stdlib/core.mdk:1504: bimap (x => x + 1) (y => y * 2) (3, 4)
+  ok   stdlib/core.mdk:1506: mapFirst (x => x + 1) (3, 4)
+  ok   stdlib/core.mdk:1511: mapSecond (y => y * 2) (3, 4)
+  ok   stdlib/core.mdk:1519: foldUntil (acc x => if x > 2 then Break acc else Continue (acc + x)) 0 [1, 2, 3, 4]
+  ok   stdlib/core.mdk:1542: fold (acc x => acc + x) 0 [1, 2, 3]
+  ok   stdlib/core.mdk:1544: length (Some 5)
+  ok   stdlib/core.mdk:1546: foldUntil (acc x => if x > 2 then Break x else Continue acc) 0 [1, 2, 3, 4]
+  ok   stdlib/core.mdk:1566: isEmpty (None : Option Int)
+  ok   stdlib/core.mdk:1678: slice [|10, 20, 30, 40, 50|] 1 3
+  ok   stdlib/core.mdk:1700: slice "hello" 1 4
+  ok   stdlib/core.mdk:1714: slice [10, 20, 30, 40] 1 3
+  ok   stdlib/core.mdk:1804: traverse (x => if x > 0 then Some x else None) [1, 2, 3]
+  ok   stdlib/core.mdk:1806: sequence [Ok 1, Err 99, Ok 3]
+  ok   stdlib/core.mdk:1819: traverse (x => if x > 0 then Some x else None) [1, -2, 3]
+  ok   stdlib/core.mdk:1821: traverse (x => if x > 0 then Some (x + 1) else None) (Some 5)
+  ok   stdlib/core.mdk:1823: traverse (x => if x > 0 then Ok x else Err x) [1, 2, 3]
+  ok   stdlib/core.mdk:1825: traverse (x => if x > 0 then Ok x else Err x) [1, -2, 3]
+  ok   stdlib/core.mdk:1827: sequence [Some 1, Some 2, Some 3]
+  ok   stdlib/core.mdk:1829: sequence [Some 1, None, Some 3]
+  ok   stdlib/core.mdk:1831: sequence ([Ok 1, Ok 2, Ok 3] : List (Result String Int))
+  ok   stdlib/core.mdk:1886: any (x => x > 2) [1, 2, 3]
+  ok   stdlib/core.mdk:1892: any (x => x > 10) [1, 2, 3]
+  ok   stdlib/core.mdk:1899: all (x => x > 0) [1, 2, 3]
+  ok   stdlib/core.mdk:1901: all (x => x > 0) []
+  ok   stdlib/core.mdk:1909: find (x => x > 1) [1, 2, 3]
+  ok   stdlib/core.mdk:1917: count isEven [1, 2, 3, 4]
+  ok   stdlib/core.mdk:1929: sum [1, 2, 3]
+  ok   stdlib/core.mdk:1937: product [2, 3, 4]
+  ok   stdlib/core.mdk:1945: elem 2 [1, 2, 3]
+  ok   stdlib/core.mdk:1958: maximum [3, 1, 2]
+  ok   stdlib/core.mdk:1967: maximum ([] : List Int)
+  ok   stdlib/core.mdk:1972: minimum [3, 1, 2]
+  ok   stdlib/core.mdk:1985: filter (x => x > 2) [1, 2, 3, 4]
+  ok   stdlib/core.mdk:2047: optionOr 0 (Some 42)
+  ok   stdlib/core.mdk:2049: optionOr 0 None
+  ok   stdlib/core.mdk:2061: optionOrElse (u => 0) (Some 42)
+  ok   stdlib/core.mdk:2063: optionOrElse (u => 0) None
+  ok   stdlib/core.mdk:2076: optionOrPanic "the table is installed before any read" (Some 42)
+  ok   stdlib/core.mdk:2086: option 0 (x => x + 1) (Some 41)
+  ok   stdlib/core.mdk:2088: option 0 (x => x + 1) None
+  ok   stdlib/core.mdk:2097: toResult "missing" (Some 1)
+  ok   stdlib/core.mdk:2099: toResult "missing" (None : Option Int)
+  ok   stdlib/core.mdk:2108: fromResult (Ok 1)
+  ok   stdlib/core.mdk:2110: fromResult (Err "boom" : Result String Int)
+  ok   stdlib/core.mdk:2133: resultOr 0 (Ok 42)
+  ok   stdlib/core.mdk:2135: resultOr 0 (Err "boom")
+  ok   stdlib/core.mdk:2147: resultOrElse stringLength (Ok 42)
+  ok   stdlib/core.mdk:2149: resultOrElse stringLength (Err "boom")
+  ok   stdlib/core.mdk:2163: resultOrPanic "this name and value are literals" (Ok 42 : Result String Int)
+  ok   stdlib/core.mdk:2175: bestEffort "the file may already be gone" (Err "ENOENT" : Result String Int)
+  ok   stdlib/core.mdk:2184: result (e => 0) (x => x + 1) (Ok 41)
+  ok   stdlib/core.mdk:2186: result (e => e) (x => x + 1) (Err 7)
+  ok   stdlib/core.mdk:2197: mapErr (e => "failed: " ++ e) (Err "boom" : Result String Int)
+  ok   stdlib/core.mdk:2213: fst (1, 2)
+  ok   stdlib/core.mdk:2221: snd ("a", True)
+  ok   stdlib/core.mdk:2229: map (const 0) [1, 2, 3]
+  ok   stdlib/core.mdk:2237: flip (a b => a - b) 1 10
+  ok   stdlib/core.mdk:2247: on compare fst (1, 9) (2, 8)
+  ok   stdlib/core.mdk:2256: curry fst 1 2
+  ok   stdlib/core.mdk:2265: uncurry (a b => a + b) (3, 4)
+  ok   stdlib/core.mdk:2275: discard (Some 5)
 
 stdlib/core.mdk: 119/119 passed
 Testing "neq is the negation of eq" [eval] ... OK (100 tests passed)
@@ -156,3 +156,5 @@ Testing "Array append agrees with List append and does not alias its inputs" [ev
 Testing "Array append with an empty left side copies the right input" [eval] ... OK (100 tests passed)
 Testing "Array slice agrees with List slice" [eval] ... OK (100 tests passed)
 Testing "Ord Array: equal prefixes order by length" [eval] ... OK (100 tests passed)
+
+stdlib/core.mdk: total 155/155 passed

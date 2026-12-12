@@ -1,0 +1,4 @@
+exit=1
+--- stdout
+--- stderr
+error: cannot read the policy <fixtures>/policy/no_such.toml: No such file or directory

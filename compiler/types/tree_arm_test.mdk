@@ -7,6 +7,7 @@ import types.capability_manifest.{CapabilityManifest}
 -- them.  Its `where` locals are spelled like core's own (`go`, `concatRev`),
 -- `go` is a constrained local abstraction, and it dispatches `compare` at
 -- `Float`, which reaches the private `core.compareNaN` and `core.floatSignBit`.
+import types.tc_types.{StepKeys(..)}
 import test.{
   Expectation, expectAll, expectEqual, expectNotEqual, expectTrue, fail,
   labelFail, pass
@@ -23,7 +24,7 @@ import support.util.{joinNl, splitOnChar}
 import list.{reverse}
 import map.{entries}
 import frontend.desugar_cache.{preludeGeneration}
-import driver.build_cmd.{
+import driver.interface_files.{
   FileVerdict(..), loadPreludeElab, loadPreludeInterface, shippedInputs
 }
 import eval.eval.{evalModulesOutputFacts}
@@ -34,6 +35,7 @@ import types.runtime_types.{BinderRow(..), binderRowIn}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
 import types.typecheck.{checkModulesChainReportFor}
+import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
 import types.prelude_elab.{seedPreludeElab, preludeElabOf}
 import types.capability_manifest.{
   ManifestSelector(..), EntryKey(..), InvocationProtocol(..)
@@ -71,9 +73,9 @@ drive shipped (rsrc, csrc) =
       inputs
       False
       None
-      (desugaredPrelude rsrc)
-      (desugaredPrelude csrc)
-      userMods
+      (resolveGraph
+        (openWalk (desugaredPrelude rsrc) (desugaredPrelude csrc))
+        userMods)
   map (c => (c, outputs)) report.trChecked
 
 -- What the checked program prints.
@@ -219,19 +221,25 @@ test "shipped trees retain core's owning abstract constructor basis" =
         HostInvocation,
     ],
   }
-  let (_, cold, _) = elaborateModulesWithReport inputs False None [] core mods
+  let (_, cold, _) =
+    elaborateModulesWithReport
+      inputs
+      False
+      None
+      (resolveGraph (openWalk [] core) mods)
   let (_, onlyCore, _) =
-    elaborateModulesWithReport defaultDriveInputs False None [] core []
+    elaborateModulesWithReport
+      defaultDriveInputs
+      False
+      None
+      (resolveGraph (openWalk [] core) [])
   let _ =
     checkModulesChainReportFor
       defaultDriveInputs
       False
-      (Some (9980, 9981))
       "shipped-owner"
-      []
-      []
-      core
-      []
+      (Recording [])
+      (resolveGraph (keyedWalk [] core (9980, 9981)) [])
   match (cold.trChecked, onlyCore.trChecked)
     (Some c, Some basis) => match basis.cpTrees
       Some (trees, _) =>
@@ -247,9 +255,7 @@ test "shipped trees retain core's owning abstract constructor basis" =
             { inputs | diPreludeKey = Some (9980, 9981) }
             False
             None
-            []
-            core
-            mods
+            (resolveGraph (openWalk [] core) mods)
         let labels checked =
           map
             (m => (

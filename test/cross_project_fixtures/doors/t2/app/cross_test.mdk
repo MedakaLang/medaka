@@ -1,0 +1,4 @@
+import sub.y as Y
+import test.{expectEqual}
+
+test "t" = expectEqual 3 Y.v

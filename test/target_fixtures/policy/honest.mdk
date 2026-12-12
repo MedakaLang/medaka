@@ -1,0 +1,13 @@
+-- Starts the two programs its policy names and prints what they wrote.
+say : String -> <Exec "echo", Stdout> Unit
+say word = match runCommand "echo" [word]
+  Ok (_, out, _) => putStr out
+  Err reason => putStrLn reason
+
+main =
+  say "one"
+  each
+    (r => match r
+      Ok (code, out, _) => putStrLn "\{out} exit \{code}"
+      Err reason => putStrLn reason)
+    (runCommandBatch "printf" 2 [["two"], ["three"]])

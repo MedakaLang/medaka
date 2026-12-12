@@ -1,0 +1,7 @@
+import list as L
+import list.extra as X
+
+main : <IO> Unit
+main =
+  println (debug (L.reverse [1, 2, 3]))
+  println X.who

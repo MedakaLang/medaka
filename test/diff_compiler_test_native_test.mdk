@@ -8,7 +8,8 @@
 
 import string.{contains, lines, unlines, words}
 import test_process.{
-  medakaBin, medakaRoot, underRoot, boundedVerbSeconds, withScratchDir
+  medakaBin, medakaRoot, underRoot, boundedVerbSeconds, withScratchDir,
+  expectSpawnOkLine
 }
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail,
@@ -111,13 +112,40 @@ doctestRow dir mod expected =
       else
         checkHits mod expected (R.findAll (countRe target) (out ++ err))
 
+-- The pinned count for one module: the golden's own "<label>: P/P passed"
+-- summary line. A golden that cannot be read, holds no such line or
+-- more than one, or whose line has P /= T, is an error naming the golden.
+pinnedCount : String -> String -> <FileRead> Result String String
+pinnedCount golden label = match readFile golden
+  Err e => Err "\{golden}: could not read the golden: \{e}"
+  Ok text => match R.findAll (countRe label) text
+    [m] => match m.groups
+      [Some p, Some q] =>
+        if p.text == q.text then
+          Ok q.text
+        else
+          Err
+            "\{golden}: summary line says \{p.text}/\{q.text} passed, expected P == T"
+      _ => Err "\{golden}: summary line has no capture groups"
+    ms =>
+      Err
+        "\{golden}: found \{intToString (length ms)} '\{label}: P/T passed' summary lines, expected exactly 1"
+
+-- One module's row: its count is read from its golden, and the run must match it.
+pinnedRow : String -> String -> <Exec, IO, FileRead> Expectation
+pinnedRow dir stem =
+  let label = "\{stem}.mdk"
+  match pinnedCount (underRoot "\{stem}.test.golden") label
+    Err e => fail e
+    Ok n => doctestRow dir label n
+
 doctestChecks : String -> <Exec, IO, FileRead> Expectation
 doctestChecks dir = match prebuild dir
   Err e => fail "prebuild failed: \{e}"
   Ok _ => expectEach [
-    ("string", doctestRow dir "stdlib/string.mdk" "110"),
-    ("list", doctestRow dir "stdlib/list.mdk" "150"),
-    ("map", doctestRow dir "stdlib/map.mdk" "59"),
+    ("string", pinnedRow dir "stdlib/string"),
+    ("list", pinnedRow dir "stdlib/list"),
+    ("map", pinnedRow dir "stdlib/map"),
   ]
 
 -- Checks 1-3: each module's doctests pass under both engines with the pinned count.
@@ -360,11 +388,8 @@ exemptNativeRow target =
     "test"
     ["--engines", "native", target]
     1
-    ""
-    [
-      "native test runner: could not build \{target} natively",
-      "type mismatch: Int vs String",
-    ]
+    "type error in \{target}; `medaka test` requires it to `medaka check` first:"
+    ["type mismatch: Int vs String"]
 
 -- The eval pass skips the type pre-check and initialises every top-level value
 -- before any test runs, so the ill-typed `bad` aborts startup: a value whose
@@ -390,14 +415,14 @@ refusalProbes dir =
       Ok _ => expectEach [
         ("non-exempt refused, native", gatedRefusalRow "native" gated),
         ("non-exempt refused, eval", gatedRefusalRow "eval" gated),
-        ("exempt probe fails to build, native", exemptNativeRow exempt),
+        ("exempt typechecked first, native", exemptNativeRow exempt),
         (
           "exempt aborts at startup (I5, no type pre-check), eval",
           exemptEvalRow exempt,
         ),
       ]
 
-test "ill-typed targets: non-exempt refused by the parent under either engine; exempt keeps the child's row and the eval startup abort" =
+test "ill-typed targets: non-exempt refused by the parent under either engine; exempt typechecked first under native and aborting at startup under eval" =
   withScratchDir refusalProbes
 
 -- ── check 11: native_test_abort.mdk (tests 2-4 are errors, never dropped) ─────
@@ -706,7 +731,7 @@ mergedFallbackRow dir name src expected =
         ["--json", path]
         1
         ""
-        ["/dt_\{name}.mdk:"],
+        ["\{name}.mdk (in the generated probe,"],
       expectReportRows name path expected,
     ]
 
@@ -723,6 +748,18 @@ expectReportRows name path expected = match runVerb 300 ["test", "--json", path]
 test "merged native probe: a build failure falls back to one probe per arm" = withScratchDir
   (dir => mergedFallbackRow dir "merged_build_fail" mergedBuildFailSrc [
     "doctest 3 error", "prop double is even pass", "test double one pass"
+  ])
+
+-- The second example needs `Debug Box`, which no one wrote.  The probe does not
+-- build with it, and the error stands in that example's binding: it errors
+-- alone and the first example is still judged.
+oneExampleFailsSrc : String
+oneExampleFailsSrc =
+  "data Box = Box Int\n\n-- > double 2\n-- 4\nexport\ndouble : Int -> Int\ndouble x = x * 2\n\n-- > mk 1\n-- Box 1\nexport\nmk : Int -> Box\nmk n = Box n\n"
+
+test "native doctest probe: an example that does not build errors alone" = withScratchDir
+  (dir => mergedFallbackRow dir "one_example_fails" oneExampleFailsSrc [
+    "doctest 3 pass", "doctest 9 error"
   ])
 
 test "native probe: a panicking smoke example errors at its own turn" = withScratchDir
@@ -752,3 +789,454 @@ smokeSideEffectRow dir =
 
 test "merged native probe: a smoke example's side effect runs once" =
   withScratchDir smokeSideEffectRow
+
+-- A project root that holds its own `runtime.mdk` and `io.mdk`.  The probe's
+-- imports of the stdlib's two modules go through the generated package, so the
+-- target's modules neither shadow them nor are imported by mistake.
+shadowRootSrc : String
+shadowRootSrc =
+  """
+  import test.{expectEqual}
+
+  -- > double 2
+  -- 4
+  export
+  double : Int -> Int
+  double x = x * 2
+
+  test "double doubles" =
+    expectEqual 6 (double 3)
+
+  prop "double is even" (n : Int) =
+    double n % 2 == 0
+  """
+
+shadowRootRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+shadowRootRow dir = match writeShadowRoot dir
+  Err e => fail "could not write the shadowing project: \{e}"
+  Ok _ =>
+    expectVerbExitStartsWithAndContains
+      "test"
+      ["--engines", "native", "\{dir}/shadow_target.mdk"]
+      0
+      ""
+      [
+        "shadow_target.mdk:3: double 2",
+        "[native] ... OK (100 tests passed)",
+        "total 3/3 passed",
+      ]
+
+writeShadowRoot : String -> <IO, FileWrite> Result String Unit
+writeShadowRoot dir = do
+  _ <- writeFile "\{dir}/medaka.toml" "[package]\nname = \"shadow_root\"\n"
+  _ <- writeFile
+    "\{dir}/runtime.mdk"
+    "export\nputStrLn : String -> Int\nputStrLn _ = 0\n"
+  _ <- writeFile "\{dir}/io.mdk" "export\ngetEnvOr : Int\ngetEnvOr = 0\n"
+  writeFile "\{dir}/shadow_target.mdk" shadowRootSrc
+
+test "native probe: a project root holding its own runtime.mdk and io.mdk still reaches the stdlib's" =
+  withScratchDir shadowRootRow
+
+-- Runs medaka with MEDAKA_ROOT and TMPDIR, the one scratch root a native probe
+-- stages under. argv: root tmpdir bin args...
+scratchRootRunScript : String
+scratchRootRunScript =
+  "export MEDAKA_ROOT=\"$1\"; export TMPDIR=\"$2\"; shift 2; exec \"$@\""
+
+-- A file with a doctest, a `test` and a `prop`, so the probe stages its scratch
+-- project with the generated runtime package.
+scratchRootSrc : String
+scratchRootSrc =
+  """
+  import test.{expectEqual}
+
+  -- > triple 2
+  -- 6
+  export
+  triple : Int -> Int
+  triple x = x * 3
+
+  test "triple triples" =
+    expectEqual 9 (triple 3)
+
+  prop "triple is a multiple of three" (n : Int) =
+    triple n % 3 == 0
+  """
+
+scratchRootRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+scratchRootRow dir =
+  let root = "\{dir}/scratch_root"
+  let path = "\{dir}/scratch_target.mdk"
+  match (makeDir root, writeFile path scratchRootSrc)
+    (Ok _, Ok _) =>
+      let ran =
+        expectSpawnOkLine
+          "sh"
+          [
+            "-c",
+            scratchRootRunScript,
+            "medaka",
+            medakaRoot (),
+            root,
+            medakaBin (),
+            "test",
+            "--engines",
+            "native",
+            path,
+          ]
+          "\{path}: total 3/3 passed"
+      expectAll [ran, expectEqual (Ok []) (listDir root)]
+    _ => fail "could not stage the scratch root and the target"
+
+test "native probe: nothing is left under the scratch root once the probe is torn down" =
+  withScratchDir scratchRootRow
+
+-- ── --engines eval: a `test` that panics is an errored row ───────────────────
+-- The interpreter worker runs a file's `test` decls beside its properties. A
+-- panic ends the worker, not the run: the running test is the errored row, the
+-- later tests run in a fresh worker, and the file's report closes.
+
+-- Runs `medaka test <args>` with [assignments] (`NAME=value`) in its
+-- environment, capped at `secs`.
+runVerbEnv : Int ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead> Result String (Int, String, String)
+runVerbEnv secs assignments args =
+  boundedVerbSeconds
+    secs
+    "sh"
+    (["-c", plainRunScript, "medaka", medakaRoot (), "env"]
+      ++ assignments
+      ++ [medakaBin ()]
+      ++ args)
+
+-- Runs `medaka test <args>` and requires exit [expected] and every needle in
+-- stdout and stderr together.
+evalWorkerRun : String ->
+  Int ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead> Expectation
+evalWorkerRun = evalWorkerRunWith []
+
+-- [evalWorkerRun] with [assignments] in the environment.
+evalWorkerRunWith : List String ->
+  String ->
+  Int ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead> Expectation
+evalWorkerRunWith assignments label expected args needles =
+  let ran = runVerbEnv 120 assignments ("test" :: args)
+  match ran
+    Err e => fail "\{label}: could not spawn: \{e}"
+    Ok (code, out, err) =>
+      if code == expected then
+        expectAll (map (requireText label (out ++ err)) needles)
+      else
+        fail
+          "\{label}: exited \{intToString code} (expected \{intToString expected}): \{out ++ err}"
+
+-- The rows of eval_worker_test_panic.mdk (a doctest and three tests, the second
+-- panicking) at [path].
+panicRows : String -> List String
+panicRows path = [
+  "ok   \{path}:5: double 2",
+  "ok   \{path}:13: fine first [eval]",
+  "FAIL \{path}:15: panics [eval]",
+  "interpreter test worker aborted (exit 1) — \{path}:11:23: runtime error [E-PANIC]: boom; the abort happened while this test was running",
+  "ok   \{path}:17: never reached [eval]",
+  "\{path}: 2/3 passed (0 failed, 1 errors, 0 known-red)",
+  "\{path}: total 3/4 passed (1 failed)",
+]
+
+test "eval worker: a panicking test is an errored row and the later tests still run" =
+  let path = fixture "eval_worker_test_panic.mdk"
+  evalWorkerRun
+    "eval_worker_test_panic.mdk"
+    1
+    ["--engines", "eval", path]
+    (panicRows path)
+
+-- A directory run reads the file's own errored row, not a `1/1 passed` beside a
+-- dead runner.
+directoryPanicRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+directoryPanicRow dir = match readFile (fixture "eval_worker_test_panic.mdk")
+  Err e => fail "could not read eval_worker_test_panic.mdk: \{e}"
+  Ok src =>
+    let path = "\{dir}/panic_test.mdk"
+    match writeFile path src
+      Err e => fail "could not write panic_test.mdk: \{e}"
+      Ok _ => match runVerb 120 ["test", "--engines", "eval", dir]
+        Err e => fail "directory run: could not spawn: \{e}"
+        Ok (code, out, err) =>
+          if code == 1 then
+            expectAll [
+              expectAll
+                (map
+                  (requireText "directory run" (out ++ err))
+                  (panicRows path)),
+              forbidText "directory run" (out ++ err) "test runner died",
+            ]
+          else
+            fail
+              "directory run: exited \{intToString code} (expected 1): \{out ++ err}"
+
+test "eval worker: a directory run closes the panicking file's report" =
+  withScratchDir directoryPanicRow
+
+-- A directory run's per-file children are the running binary, so a MEDAKA that
+-- runs nothing (here /bin/true, which exits 0 and prints nothing) gives the same
+-- failing run and both files' reports as an unset one.
+directoryChildRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+directoryChildRow dir =
+  let wrongPath = "\{dir}/wrong_test.mdk"
+  let okPath = "\{dir}/ok_test.mdk"
+  let wrote = (
+    writeFile
+      wrongPath
+      "import test.{expectEqual}\n\ntest \"two plus two is five\" = expectEqual 5 (2 + 2)\n",
+    writeFile
+      okPath
+      "import test.{expectEqual}\n\ntest \"one\" = expectEqual 1 1\n",
+  )
+  let args = ["test", "--engines", "native", dir]
+  match wrote
+    (Ok _, Ok _) => match runVerbEnv 120 ["MEDAKA=/bin/true"] args
+      Err e => fail "directory run, MEDAKA=/bin/true: could not spawn: \{e}"
+      Ok (code, out, err) =>
+        if code == 1 then
+          expectAll [
+            requireText
+              "MEDAKA=/bin/true"
+              (out ++ err)
+              "\{wrongPath}: 0/1 passed",
+            requireText "MEDAKA=/bin/true" (out ++ err) "\{okPath}: 1/1 passed",
+            forbidText "MEDAKA=/bin/true" (out ++ err) "test runner died",
+          ]
+        else
+          fail
+            "directory run, MEDAKA=/bin/true: exited \{intToString code} (expected 1): \{out ++ err}"
+    _ => fail "could not write the directory run's two files"
+
+test "eval worker: MEDAKA does not choose a directory run's per-file child" =
+  withScratchDir directoryChildRow
+
+test "eval worker: an untyped helper's type error names the test that was running" =
+  let path = fixture "eval_worker_untyped_helper.mdk"
+  evalWorkerRun
+    "eval_worker_untyped_helper.mdk"
+    1
+    ["--engines", "eval", path]
+    [
+      "FAIL \{path}:6: zzhelper [eval]",
+      "interpreter test worker aborted (exit 1) — ",
+      "runtime error [E-PANIC]: intToString: not an Int",
+      "\{path}: 0/1 passed (0 failed, 1 errors, 0 known-red)",
+    ]
+
+test "eval worker: --engines eval,native prints both groups in full" =
+  let path = fixture "eval_worker_test_panic.mdk"
+  evalWorkerRun
+    "eval,native"
+    1
+    ["--engines", "eval,native", path]
+    [
+      "-- eval --",
+      "FAIL \{path}:15: panics [eval]",
+      "ok   \{path}:17: never reached [eval]",
+      "-- native --",
+      "ok   \{path}:13: fine first [native]",
+      "FAIL \{path}:15: panics [native]",
+      "native test run ended (probe exit 1)",
+      "\{path}: total 5/8 passed (3 failed)",
+    ]
+
+-- The rows of eval_worker_prop_panic.mdk (three properties, the second
+-- panicking, and one test) at [path].
+propPanicRows : String -> List String
+propPanicRows path = [
+  "Testing \"p first\" [eval] ... OK",
+  "Testing \"p panics\" [eval] ... FAILED (interpreter property worker batch aborted (exit 1) — \{path}:4:23: runtime error [E-PANIC]: boom)",
+  "Testing \"p after\" [eval] ... OK",
+  "ok   \{path}:12: t ok [eval]",
+  "\{path}: total 3/4 passed (1 failed)",
+]
+
+test "eval worker: a panicking property and passing tests report both kinds" =
+  let path = fixture "eval_worker_prop_panic.mdk"
+  evalWorkerRun
+    "eval_worker_prop_panic.mdk"
+    1
+    ["--engines", "eval", path]
+    (propPanicRows path)
+
+-- The worker is the binary that was run, whatever MEDAKA names: a MEDAKA that
+-- is missing or cannot run a worker gives the verdicts of an unset one.
+test "eval worker: MEDAKA does not choose the worker, for test rows and property rows" =
+  let testPath = fixture "eval_worker_test_panic.mdk"
+  let propPath = fixture "eval_worker_prop_panic.mdk"
+  expectEach
+    (flatMap
+      (medaka => [
+        (
+          "test rows, MEDAKA=\{medaka}",
+          evalWorkerRunWith
+            ["MEDAKA=\{medaka}"]
+            "test rows"
+            1
+            ["--engines", "eval", testPath]
+            (panicRows testPath),
+        ),
+        (
+          "property rows, MEDAKA=\{medaka}",
+          evalWorkerRunWith
+            ["MEDAKA=\{medaka}"]
+            "property rows"
+            1
+            ["--engines", "eval", propPath]
+            (propPanicRows propPath),
+        ),
+      ])
+      ["/nonexistent/medaka", "/bin/false"])
+
+-- A body's stderr reaches this run's stderr, and the culprit's detail quotes
+-- the panic's own line, not the body's stderr line before it.
+test "eval worker: a body's stderr reaches stderr and the culprit detail quotes the panic" =
+  let path = fixture "eval_worker_stderr_panic.mdk"
+  let ran = runVerbEnv 120 [] ["test", "--engines", "eval", path]
+  match ran
+    Err e => fail "stderr rows: could not spawn: \{e}"
+    Ok (code, out, err) =>
+      if code /= 1 then
+        fail "stderr rows: exited \{intToString code}: \{out ++ err}"
+      else
+        expectAll [
+          requireText "stderr" err "stderr from a",
+          requireText "stderr" err "stderr from b",
+          forbidText "stdout" out "stderr from",
+          requireText
+            "stdout"
+            out
+            "interpreter test worker aborted (exit 1) — \{path}:9:17: runtime error [E-PANIC]: boom-b; the abort happened while this test was running",
+        ]
+
+-- A body that prints a line shaped like the runtime's own abort line before it
+-- panics: the detail quotes the last such line, the real panic.
+test "eval worker: the culprit detail quotes the panic, not a body line shaped like one" =
+  let path = fixture "eval_worker_decoy_panic.mdk"
+  match runVerbEnv 120 [] ["test", "--engines", "eval", path]
+    Err e => fail "decoy row: could not spawn: \{e}"
+    Ok (code, out, _) =>
+      if code /= 1 then
+        fail "decoy row: exited \{intToString code}: \{out}"
+      else
+        expectAll [
+          requireText
+            "decoy"
+            out
+            "interpreter test worker aborted (exit 1) — \{path}:5:17: runtime error [E-PANIC]: the-real-panic; the abort happened while this test was running",
+          forbidText "decoy" out "E-DECOY",
+        ]
+
+test "eval worker: a passing file's body stderr reaches stderr" =
+  let path = fixture "eval_worker_stderr_panic.mdk"
+  let ran = runVerbEnv 120 [] [
+    "test", "--engines", "eval", "--filter", "a writes", path
+  ]
+  match ran
+    Err e => fail "passing stderr row: could not spawn: \{e}"
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail "passing stderr row: exited \{intToString code}: \{out ++ err}"
+      else
+        expectAll [
+          requireText "stderr" err "stderr from a",
+          forbidText "stderr" err "stderr from b",
+          requireText "stdout" out "ok   \{path}:4: a writes to stderr [eval]",
+        ]
+
+-- An eval `test` draws what the base draws on the seed, whether or not the file
+-- has properties or a filter, and what `--engines native` draws.
+test "eval worker: a test's draw is the seed's first draw, on both engines, with and without --filter" =
+  let path = fixture "eval_worker_seed_draw.mdk"
+  expectAll [
+    evalWorkerRunWith
+      ["MEDAKA_SEED=7"]
+      "seed draw"
+      0
+      ["--engines", "eval,native", path]
+      [
+        "ok   \{path}:5: t pinned draw [eval]",
+        "ok   \{path}:5: t pinned draw [native]",
+      ],
+    evalWorkerRunWith
+      ["MEDAKA_SEED=7"]
+      "seed draw, --filter"
+      0
+      ["--engines", "eval,native", "--filter", "t pinned", path]
+      [
+        "ok   \{path}:5: t pinned draw [eval]",
+        "ok   \{path}:5: t pinned draw [native]",
+      ],
+  ]
+
+test "eval worker: --json carries the three test rows, the panicking one an error" =
+  let path = fixture "eval_worker_test_panic.mdk"
+  match runVerb 120 ["test", "--json", "--engines", "eval", path]
+    Err e => fail "--json: could not spawn: \{e}"
+    Ok (code, out, err) =>
+      if code /= 1 then
+        fail "--json: exited \{intToString code}: \{out ++ err}"
+      else match J.parse out
+        Err e => fail "--json: the report did not parse: \{e}"
+        Ok report => expectAll [
+          expectEqual
+            [
+              "doctest 5 pass",
+              "test fine first pass",
+              "test panics error",
+              "test never reached pass",
+            ]
+            (reportRows report),
+          expectEqual
+            ["3", "1"]
+            (map
+              (key => match J.get "summary" report
+                Some summary => jsonText key summary
+                None => "<missing summary>")
+              ["passed", "failed"]),
+        ]
+
+test "eval worker: --filter selects the tests the worker runs" = expectAll [
+  evalWorkerRun
+    "--filter never"
+    0
+    [
+      "--engines",
+      "eval",
+      "--filter",
+      "never",
+      fixture "eval_worker_test_panic.mdk",
+    ]
+    [
+      "ok   \{fixture "eval_worker_test_panic.mdk"}:17: never reached [eval]",
+      "1/1 passed",
+    ],
+  evalWorkerRun
+    "--filter panics"
+    1
+    [
+      "--engines",
+      "eval",
+      "--filter",
+      "panics",
+      fixture "eval_worker_test_panic.mdk",
+    ]
+    [
+      "FAIL \{fixture "eval_worker_test_panic.mdk"}:15: panics [eval]",
+      "0/1 passed (0 failed, 1 errors, 0 known-red)",
+    ],
+]

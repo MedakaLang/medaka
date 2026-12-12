@@ -48,6 +48,7 @@ import tools.lint_core.{
 import tools.lint_shared.{
   ctorIsSingle,
   detApply,
+  exprLoc,
   exprRuleFix,
   noExcl,
   ruleNameBindThenDestructure,
@@ -84,8 +85,9 @@ irrefutablePat : Oracle -> Pat -> Bool
 irrefutablePat _ (PVar _ _ _) = True
 irrefutablePat _ PWild = True
 irrefutablePat orc (PTuple ps) = not (anyList (refutablePat orc) ps)
-irrefutablePat orc (PRec _ fields _) = not (anyList (refutableField orc) fields)
-irrefutablePat orc (PCon c subps) =
+irrefutablePat orc (PRec _ _ fields _) =
+  not (anyList (refutableField orc) fields)
+irrefutablePat orc (PCon c _ subps) =
   ctorIsSingle orc c && not (anyList (refutablePat orc) subps)
 irrefutablePat _ _ = False
 
@@ -145,7 +147,7 @@ ruleBindThenDestructure _ _ facts _ _ =
 bindThenDestructureAt : Oracle -> Ctx -> Expr -> List Finding
 bindThenDestructureAt orc ctx e = match blockStmts e
   Some stmts => match bindMatchTail orc stmts
-    Some (_, v, _, _, _) => [bindDestructureFinding ctx.ctxDeclLoc v]
+    Some (_, v, _, _, _) => [bindDestructureFinding (exprLoc ctx) v]
     None => []
   None => []
 

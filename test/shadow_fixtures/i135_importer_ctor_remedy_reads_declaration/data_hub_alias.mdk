@@ -1,0 +1,4 @@
+-- An alias of the hub `h` binds the type `H.P` and no constructor.
+import h as H
+
+main = println (H.unP (H.P 3))

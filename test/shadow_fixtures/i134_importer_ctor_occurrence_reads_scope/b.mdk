@@ -1,0 +1,10 @@
+public export data T = MkT Int | Other
+
+export unT : T -> Int
+unT (MkT n) = n
+unT Other = 0
+
+public export data Shape = Circle Int
+
+export area : Shape -> Int
+area (Circle r) = r

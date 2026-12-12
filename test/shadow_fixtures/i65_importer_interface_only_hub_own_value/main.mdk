@@ -1,0 +1,5 @@
+-- L2 rung 4, L5: a hub that names only the interface `Pick` and declares its own
+-- value `pick2` carries both, so `pick (pick2 5)` is 1005
+import lib.hub.*
+
+main = println (pick (pick2 5))

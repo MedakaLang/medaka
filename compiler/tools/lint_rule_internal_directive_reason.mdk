@@ -10,7 +10,7 @@ import frontend.parser.{
 }
 import driver.diagnostics.{Severity(..)}
 import support.util.{contains, anyList, filterList}
-import string.{toLower, words}
+import string.{toLowerAscii, words}
 import regex.{Regex, mustCompile, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText}
 import tools.lint_core.{
@@ -32,6 +32,7 @@ import tools.lint_core.{
   noFix,
 }
 import tools.lint_shared.{
+  lineLoc,
   parseDirective,
   ruleNameDirectiveReason,
   zipDeclPos,
@@ -129,6 +130,7 @@ directiveReasoned comments blocks declZips c =
         declZips
         (declZipNameAt declZips target)
         (commentLine c)
+    Some (Directive (DScopeSpan _ _) _) => False
     Some (Directive DScopeFile _) => False
     None => False
 
@@ -217,7 +219,7 @@ isReasonWord raw =
 
 isNonReasonToken : String -> Bool
 isNonReasonToken raw =
-  let low = toLower (stripTrailingPunct raw)
+  let low = toLowerAscii (stripTrailingPunct raw)
   contains low ["todo", "fixme", "xxx", "see", "issue", "cf", "ref"]
     || isIssueRefToken low
     || isRuleNameToken low
@@ -264,6 +266,6 @@ directiveReasonFinding c = Finding {
   message =
     "`-- lint-disable-*` directive has no comment in its own comment block stating the constraint that forced it -- an issue number alone is not a reason",
   severity = SevWarning,
-  loc = Some (Loc "" (commentLine c) 1 (commentLine c) 1),
+  loc = Some (lineLoc "" (commentLine c)),
   fix = noFix,
 }

@@ -1,0 +1,250 @@
+-- compiler/driver/link_libraries.mdk — the foreign (C) libraries one native
+-- link carries, read from the `[foreign-libraries]` lines of every package of
+-- the build's graph.
+--
+-- A manifest declares a library as one line of its `[foreign-libraries]`
+-- section:
+--
+--     [foreign-libraries]
+--     m = ""
+--     mylib = "vendor/lib"
+--
+-- The key is the linker's library name, the `<name>` of `-l<name>`, so `m`
+-- means libm.  The value is a search directory (`-L`), relative to the
+-- manifest's directory unless absolute; `""` means wherever the linker already
+-- looks.  The list says what to link: it is not cross-checked against the
+-- `<FFI "lib">` effect parameters of the program, which document a row.
+--
+-- Every package of the graph contributes its library names, whether or not a
+-- module of it is imported.  Only the root manifest gives search directories:
+-- a dependency's value names a place inside a package or on its author's disk,
+-- so it is never searched, and a line of the root's for the same name decides
+-- for every package.  A dependency's directory the root does not replace draws
+-- a note naming the root line that would use it.
+import driver.package_graph.{
+  PackageGraph, graphPackages, joinPathL, packageCacheRoot
+}
+import driver.manifest_keys.{Declared(..), foreignLibrariesOf, keyFaultText}
+import support.manifest.{controlIn, keyValueLine, readManifestAt}
+import support.path.{canonicalOrSelf, relativeBetween}
+import support.util.{startsWith}
+import set as Set
+import map as M
+
+-- What to tell the user to write in the root's line for a library a
+-- dependency declares: the dependency's directory spelled from the root
+-- project, or why there is none to offer.  A package inside the package cache
+-- has none, since its tree is not the user's to point into.
+public export data Remedy =
+  | NoRemedy
+  | CacheEntry
+  | WriteDir String
+  deriving (Eq, Debug)
+
+-- One library of a link.  `flDir` is the search directory, already joined to
+-- the root, `""` for none; it is always `""` for a library only a dependency
+-- declares.  `flManifest` and `flLine` are the line that decided the library:
+-- the root's when it declares the name, else the first declaring package's in
+-- reach order, spelled as the graph's faults spell that manifest.  `flRemedy`
+-- is `NoRemedy` for a library the root declares and for a dependency's line
+-- with no directory.  `flAlso` is the other dependency lines of the name, in
+-- reach order, which the deciding line hides, whether that line is the root's
+-- or a dependency's.
+public export data ForeignLib = ForeignLib {
+  flName : String,
+  flDir : String,
+  flManifest : String,
+  flLine : Int,
+  flRemedy : Remedy,
+  flAlso : List OtherLine,
+} deriving (Eq, Debug)
+
+-- A dependency's line of a library name that another line decided: its
+-- manifest and line as `flManifest` and `flLine` spell them, and the
+-- directory the line wrote, none when it wrote `""`.
+public export data OtherLine = OtherLine {
+  olManifest : String,
+  olLine : Int,
+  olDir : Option String,
+} deriving (Eq, Debug)
+
+-- The libraries of one link, one per name in link order, and the notes to
+-- print before it.
+public export data LinkPlan = LinkPlan {
+  lpLibs : List ForeignLib,
+  lpNotes : List String,
+} deriving (Eq, Debug)
+
+-- The plan of a link that carries no library and prints no note.
+export
+emptyLinkPlan : LinkPlan
+emptyLinkPlan = LinkPlan { lpLibs = [], lpNotes = [] }
+
+-- The libraries a native link of the build whose packages are [g] carries,
+-- or the fault of the first line that cannot be read, at its line in the
+-- manifest that holds it, which the package graph has already reported.  The
+-- order is the root's lines, then each dependency's in reach order, each name
+-- at its first place.
+export
+linkPlanOf : PackageGraph -> <IO> Result String LinkPlan
+linkPlanOf g = match graphPackages g
+  [] => Ok emptyLinkPlan
+  root :: deps => do
+    own <- readForeignLibs root
+    theirs <- declaredIn deps
+    let rootNames = Set.fromList (map (d => d.dcName) own)
+    let kept =
+      map
+        ((dir, ds) => (dir, filter (d => not (Set.has d.dcName rootNames)) ds))
+        theirs
+    let remedyAt = remedyFrom (canonicalOrSelf root)
+    let hidden = linesByName theirs
+    Ok LinkPlan {
+      lpLibs =
+        map
+          (alsoDeclared hidden)
+          (firstOfEach
+            (map (rootLib root) own
+              ++ flatMap
+                ((dir, ds) => map (dependencyLib remedyAt dir) ds)
+                kept)),
+      lpNotes =
+        flatMap ((dir, ds) => flatMap (unusedDirNote root remedyAt dir) ds) kept,
+    }
+
+-- The dependency lines of [deps] by library name, each name's lines in reach
+-- order.
+linesByName : List (String, List Declared) -> M.Map String (List OtherLine)
+linesByName deps =
+  foldRight
+    ((dir, d) m => M.insertWith (++) d.dcName [otherLine dir d] m)
+    (M.fromList [])
+    (flatMap ((dir, ds) => map (d => (dir, d)) ds) deps)
+
+otherLine : String -> Declared -> OtherLine
+otherLine dir d = OtherLine {
+  olManifest = "\{dir}/medaka.toml",
+  olLine = d.dcLine,
+  olDir = if d.dcValue == "" then None else Some d.dcValue,
+}
+
+-- [lib] with the lines of its name in [hidden] that did not decide it.
+alsoDeclared : M.Map String (List OtherLine) -> ForeignLib -> ForeignLib
+alsoDeclared hidden lib = { lib |
+  flAlso =
+    filter
+      (o => not (o.olManifest == lib.flManifest && o.olLine == lib.flLine))
+      (M.getOr [] lib.flName hidden),
+}
+
+-- The lines of each package directory of [dirs], in order, or the first fault.
+declaredIn : List String -> <IO> Result String (List (String, List Declared))
+declaredIn [] = Ok []
+declaredIn (dir :: rest) = do
+  ds <- readForeignLibs dir
+  more <- declaredIn rest
+  Ok ((dir, ds) :: more)
+
+-- The `[foreign-libraries]` lines of `<dir>/medaka.toml` (`foreignLibrariesOf`),
+-- none when there is no manifest, or the fault of the first line that cannot be
+-- read, at its line.
+readForeignLibs : String -> <IO> Result String (List Declared)
+readForeignLibs dir =
+  readManifestAt dir
+    |> optionOr []
+    |> foreignLibrariesOf
+    |> mapErr (keyFaultText "\{dir}/medaka.toml")
+
+-- A library the root package at [root] declares.
+rootLib : String -> Declared -> ForeignLib
+rootLib root d = ForeignLib {
+  flName = d.dcName,
+  flDir = if d.dcValue == "" then "" else joinPathL root d.dcValue,
+  flManifest = "\{root}/medaka.toml",
+  flLine = d.dcLine,
+  flRemedy = NoRemedy,
+  flAlso = [],
+}
+
+-- A library the dependency at [dir] declares and the root does not.
+dependencyLib : (String -> String -> <IO> Remedy) ->
+  String ->
+  Declared ->
+  <IO> ForeignLib
+dependencyLib remedyAt dir d = ForeignLib {
+  flName = d.dcName,
+  flDir = "",
+  flManifest = "\{dir}/medaka.toml",
+  flLine = d.dcLine,
+  flRemedy = remedyAt dir d.dcValue,
+  flAlso = [],
+}
+
+-- The note for a line of the dependency at [dir] whose directory is not
+-- searched: the line, and the root line that would search it.
+unusedDirNote : String ->
+  (String -> String -> <IO> Remedy) ->
+  String ->
+  Declared ->
+  <IO> List String
+unusedDirNote root remedyAt dir d =
+  if d.dcValue == "" then
+    []
+  else
+    let name = d.dcName
+    let fix = match remedyAt dir d.dcValue
+      WriteDir to =>
+        "To link from it, write `\{keyValueLine name to}` under [foreign-libraries] in \{root}/medaka.toml."
+      NoRemedy => nameADirectory root name
+      CacheEntry => nameADirectory root name
+    [
+      "\{dir}/medaka.toml:\{intToString d.dcLine}: note: the directory `\{d.dcValue}` of the foreign library `\{name}` is not searched: a dependency's `[foreign-libraries]` gives library names, and the root manifest gives directories. \{fix}",
+    ]
+
+-- The end of a note that has no directory to offer.
+nameADirectory : String -> String -> String
+nameADirectory root name =
+  "To link from a directory, name it under [foreign-libraries] in \{root}/medaka.toml, such as `\{keyValueLine name "vendor/lib"}`."
+
+-- What the root's line for the library of a dependency's line [value], read in
+-- the package at [dir], is to say (`Remedy`): the directory spelled from the
+-- root project (canonically [rootCanon]) when [value] is absolute or found,
+-- and holds no control character: the reader refuses the line that would
+-- write one.
+remedyFrom : String -> String -> String -> <IO> Remedy
+remedyFrom rootCanon dir value =
+  let pkg = canonicalOrSelf dir
+  if value == "" then
+    NoRemedy
+  else if inPackageCache pkg then
+    CacheEntry
+  else if startsWith "/" value then
+    remedyDir value
+  else
+    joinPathL pkg value
+      |> canonicalOrSelf
+      |> relativeBetween rootCanon
+      |> remedyDir
+
+-- `WriteDir [to]`, or `NoRemedy` when [to] holds a control character.
+remedyDir : String -> Remedy
+remedyDir to = match controlIn to
+  Some _ => NoRemedy
+  None => WriteDir to
+
+-- Whether the canonical directory [pkg] lies in the package cache.
+inPackageCache : String -> <IO> Bool
+inPackageCache pkg = match map canonicalOrSelf (packageCacheRoot ())
+  Some cache => pkg == cache || startsWith "\{cache}/" pkg
+  None => False
+
+-- [libs] with each name at its first place only.
+firstOfEach : List ForeignLib -> List ForeignLib
+firstOfEach libs0 = go (Set.fromList []) libs0
+  where
+    go _ [] = []
+    go seen (l :: rest) =
+      if Set.has l.flName seen then
+        go seen rest
+      else
+        l :: go (Set.insert l.flName seen) rest

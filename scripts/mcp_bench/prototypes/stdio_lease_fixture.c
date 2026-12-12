@@ -85,6 +85,21 @@ static FILE *content_fopen(const char *path, const char *mode) {
   return f;
 }
 
+/* A tmpfile is private observer scratch, checked before the caller uses it. */
+static FILE *content_tmpfile(void) {
+  FILE *f = tmpfile();
+  if (!f) return NULL;
+  struct stat target;
+  int error = 0;
+  if (fstat(fileno(f), &target)) error = errno;
+  else if (!S_ISREG(target.st_mode) || target.st_nlink != 0) error = EINVAL;
+  else if (claimed && !disabled("identity") &&
+           (same(&target, &endpoints[0]) || same(&target, &endpoints[1]))) error = EPERM;
+  if (error) { fclose(f); errno = error; return NULL; }
+  event("temporary_spool", 1, 0);
+  return f;
+}
+
 /* The scratch transform substitutes only construct_native's literal open.
    Direction is the sole operand: no caller pathname or dynamic authority flag. */
 static int owner_null(int stream) {
@@ -151,6 +166,8 @@ static const char *operations[] = {"read", "hash", "read-bytes", "write", "appen
   "telemetry", "write-bytes", "write-mode", "fsync"};
 static long long content(const char *op, const char *path) {
   long long p = mdk_str_cstr(path), s = mdk_str_cstr("BYTES\n");
+  if (!strcmp(op, "copy"))
+    return mdk_copy_file(mdk_str_cstr(getenv("LEASE_COPY_SOURCE")), p, mdk_nil(), mdk_nil());
   if (!strcmp(op, "read")) return mdk_read_file(p, mdk_nil());
   if (!strcmp(op, "hash")) return mdk_hash_file(p, mdk_nil());
   if (!strcmp(op, "read-bytes")) return mdk_read_file_bytes(p, mdk_nil());

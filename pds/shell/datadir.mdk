@@ -25,6 +25,7 @@
    touch instead of the bare labels. -}
 
 import io.{ownerOnlyMode}
+import fs.{isDir}
 import list.{sort}
 
 -- | A data directory at the authority `d`: the root path, with its trailing
@@ -227,21 +228,24 @@ removeEntryIn (DataDir root) name =
 {- | Create `path` if it is not there, and barrier the new entry into
    `parent`, the directory that holds it, which must already exist.
 
-   A path that already exists is left alone and nothing is flushed, the same
-   trade `mkdirAllDurably` makes: only a creation wrote a dentry. A creation
-   that loses a race to another creator is not an error. -}
+   A directory that already exists, or a link to one, is left alone and
+   nothing is flushed, the same trade `mkdirAllDurably` makes: only a
+   creation wrote a dentry. A creation that loses a race to another creator
+   of a directory is not an error. A path that holds anything else (a
+   regular file, a dangling link, a link to a file) is an `Err` carrying the
+   host's `EEXIST` text, the rule `mkdirAll` applies. -}
 export
 ensureDirIn : (parent : String) ->
   (path : String) ->
   <FileRead path, FileWrite parent, FileWrite path> Result String Unit
 ensureDirIn parent path =
-  if fileExists path then
+  if isDir path == Ok True then
     Ok ()
   else match makeDir path
     Ok () => fsync parent
     Err message => match entryKindAt path
-      Ok _ => Ok ()
-      Err _ => Err message
+      Ok EntryDirectory => Ok ()
+      _ => Err message
 
 {- | Replace `target` with `content` so that a crash leaves either the old
    file or the new one, `replaceDurably`'s order: written to `staged` at mode

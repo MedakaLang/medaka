@@ -1,0 +1,2 @@
+export setRef : Ref Int -> Int -> Unit
+setRef _ _ = ()

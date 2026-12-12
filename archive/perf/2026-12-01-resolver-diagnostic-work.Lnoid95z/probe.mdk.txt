@@ -1,0 +1,32 @@
+import entries.entry_support.{loadModulesLocated}
+import frontend.desugar.{desugarIn}
+import frontend.desugar_cache.{desugaredPrelude}
+import frontend.resolve.{resolveGraph, keyedWalk, resolvedErrorsByModule, resErrorSexp, resErrorLoc}
+import frontend.ast.{Loc(..)}
+import support.timer.{now, allocSnap}
+
+textOf p = match readFile p
+  Ok s => s
+  Err msg => panic msg
+
+location (Loc file line col endLine endCol) = (file, line, col, endLine, endCol)
+
+printRow (mid, errs) =
+  println mid
+  each (e => println (resErrorSexp e ++ "\t" ++ debug (map location (resErrorLoc e)))) errs
+
+main = match args ()
+  [root, entry, lib] => match loadModulesLocated entry [root, lib]
+    Err msg => panic msg
+    Ok raw =>
+      let rt = desugaredPrelude (textOf (lib ++ "/runtime.mdk"))
+      let core = desugaredPrelude (textOf (lib ++ "/core.mdk"))
+      let ds = map ((mid, decls) => (mid, desugarIn mid decls)) raw
+      let start = now ()
+      let before = allocSnap ()
+      let result = resolveGraph (keyedWalk rt core (0, 0)) ds
+      let after = allocSnap ()
+      let end = now ()
+      println (floatToString (after - before) ++ "\t" ++ floatToString (end - start))
+      each printRow (resolvedErrorsByModule result)
+  _ => panic "expected root, entry and stdlib"

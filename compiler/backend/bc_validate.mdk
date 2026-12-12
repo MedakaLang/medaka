@@ -427,6 +427,7 @@ checkCallNode tables owner node = do
   let countValid = match node.row.name
     "CALL_PARTIAL" => supplied < arity
     "CALL_OVER" => supplied > arity
+    "CALL_OVER_AT" => supplied > arity
     _ => supplied == arity
   require owner node.at countValid "call mode disagrees with function arity"
   requireClosed tables owner node.at node.operands[0]
@@ -476,9 +477,12 @@ checkNode tables entry owner nodes checkedSwitches node = do
         (node.operands[1] == captures)
         "closure capture count disagrees with target"
     "CALL_EXACT" => checkCallNode tables owner node
+    "CALL_EXACT_AT" => checkCallNode tables owner node
     "CALL_PARTIAL" => checkCallNode tables owner node
     "CALL_OVER" => checkCallNode tables owner node
+    "CALL_OVER_AT" => checkCallNode tables owner node
     "TAIL_EXACT" => checkCallNode tables owner node
+    "TAIL_EXACT_AT" => checkCallNode tables owner node
     "GLOBAL_INIT" => do
       reference <- referenceAt tables owner node.at node.operands[0]
       match reference
@@ -626,6 +630,23 @@ checkFunctionNames entries = go 0 entries empty
         "duplicate function identity"
       go (index + 1) rest (M.set (entry : FunctionCode).name () seen)
 
+checkNeeds : Int ->
+  List String ->
+  M.Map String Unit ->
+  Result ValidationFault Unit
+checkNeeds _ [] _ = Ok ()
+checkNeeds index (name :: rest) seen = do
+  require (-1) index (identityValid name) "invalid required module"
+  require (-1) index (not (M.has name seen)) "duplicate required module"
+  checkNeeds (index + 1) rest (M.set name () seen)
+
+checkPackage : Option String -> List String -> Result ValidationFault Unit
+checkPackage None needs =
+  require (-1) 0 (isEmpty needs) "required modules without a package"
+checkPackage (Some digest) needs = do
+  require (-1) 0 (identityValid digest) "invalid package digest"
+  checkNeeds 0 needs empty
+
 checkFunction : Tables -> Int -> FunctionCode -> Result ValidationFault Unit
 checkFunction tables owner entry = do
   require owner 0 (identityValid entry.name) "invalid function identity"
@@ -666,6 +687,7 @@ validateObject object = do
     (object.nativeAbiVersion == abiVersion)
     "incompatible native ABI"
   require (-1) 0 (identityValid object.moduleName) "invalid module identity"
+  checkPackage object.package object.needs
   let switches = A.fromList (map switchEdges object.constants)
   let inputSize =
     1

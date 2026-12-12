@@ -1,0 +1,71 @@
+from pathlib import Path
+import tempfile,subprocess as sp,sys,os,shutil,concurrent.futures as cf
+i,worker,tmp=map(Path,sys.argv[1:]);d=Path(tempfile.mkdtemp(dir=tmp,prefix="vm-inline-controls-"));print(d,flush=True)
+lib=d/'stdlib';shutil.copytree(i/'stdlib',lib)
+app=d/'app';app.mkdir();cli=i/'medaka';entry=app/'main.mdk'
+base={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_TEST_'))}
+base.update(MEDAKA_ROOT=str(d),MEDAKA_VM_LINK='require',MEDAKA_STRICT='1',GC_MARKERS='1')
+def invoke(cmd,env,stdin=b""):
+    r=sp.run(cmd,cwd=app,env=env,input=stdin,capture_output=True,timeout=60)
+    return r.returncode,r.stdout,r.stderr
+def fresh(name):
+    p=d/name;p.mkdir(mode=0o700);return p
+def run(root,args=(),opts=(),env=base,stdin=b''):
+    return invoke([worker,root,'--engine=vm',*opts,entry,*args],env,stdin)
+def source(args=(),opts=(),env=base,stdin=b''):
+    return invoke([cli,'run','--engine=vm',*opts,entry,*args],env,stdin)
+def gen(root):return (root/(root/'active').read_text())
+def equal_reused(name,root,args=(),opts=(),env=base,stdin=b''):
+    gold=source(args,opts,env,stdin)
+    one=run(root,args,opts,env,stdin);assert one==gold,(name,'miss',one,gold)
+    generation=gen(root);two=run(root,args,opts,env,stdin);assert two==gold and gen(root)==generation,(name,'hit',two,gold,generation)
+    print(name,gold[0],repr(gold[1][:32]),repr(gold[2][:100]),flush=True)
+    return gold
+r=fresh('normal')
+entry.write_text('import list.{head}\nmain =\n  println (optionOr "empty" (head (args ())))\n  println (optionOr "unset" (getEnv "VM_TEST_INPUT"))\n  println (readLine ())\n')
+assert equal_reused('argv/stdin/env, including an argument resembling a flag',r,['--target'],env={**base,'VM_TEST_INPUT':'live'},stdin=b'line one\n')==(0,b'--target\nlive\nline one\n',b'')
+old=gen(r);assert run(r,['different'],env=base,stdin=b'line two\n')==(0,b'different\nunset\nline two\n',b'') and gen(r)==old
+assert equal_reused('changed --allow-internal',r,opts=['--allow-internal'],stdin=b'x\n')[0]==0
+assert gen(r)!=old
+opts=[];original=entry.read_bytes();stat=entry.stat()
+entry.write_bytes(original.replace(b'"unset"',b'"other"'));os.utime(entry,ns=(stat.st_atime_ns,stat.st_mtime_ns))
+assert equal_reused('source changed at same size and timestamp',r,stdin=b'\n')[1]==b'empty\nother\n\n'
+entry.write_text('main =\n  let _ = appendFile "events" "x"\n  exit 2\n')
+r=fresh('nonzero')
+assert equal_reused('exit 2 after observable effect',r)==(2,b'',b'')
+assert (app/'events').read_bytes()==b'xxx'
+for f in ('entry.bco','entry','entry.layout','entry.reads','warnings','receipt'):
+    old=gen(r);p=old/f;p.write_bytes(p.read_bytes()+b'x');prior=(app/'events').read_bytes()
+    assert run(r)==(2,b'',b'') and (app/'events').read_bytes()==prior+b'x' and gen(r)!=old,f
+print('six damaged records fall back before a single execution',flush=True)
+entry.write_text('main = panic "runtime abort"\n')
+assert equal_reused('runtime abort and location',fresh('abort'))[0]==1
+entry.write_text('import list\nmain = println 7\n')
+p=lib/'list.mdkd';original=p.read_bytes();p.write_bytes(b'X'+original[1:])
+loose={**base,'MEDAKA_STRICT':''}
+r=fresh('warning')
+a=equal_reused('compile warning on cold and warm runs',r,env=loose);assert a[2].count(b'stale')==1
+old=gen(r);strict=source();assert strict[0]!=0 and run(r)==strict and gen(r)==old
+p.write_bytes(original);assert run(r,env=loose)==(0,b'7\n',b'') and gen(r)!=old
+entry.write_text('main = missingName\n');r=fresh('invalid')
+expected=source();assert expected[0]!=0 and run(r)==expected and not (r/'active').exists()
+entry.write_text('main = println 42\n')
+assert run(d/'no-such-cache')==source()==(0,b'42\n',b'')
+r=fresh('concurrent')
+with cf.ThreadPoolExecutor(max_workers=2) as pool:
+    results=list(pool.map(lambda _:run(r),range(2)))
+assert results==[(0,b'42\n',b'')]*2,results
+snap=gen(r);assert run(r)==(0,b'42\n',b'') and gen(r)==snap
+print('compile error, unavailable cache and concurrent publication passed',flush=True)
+
+if os.environ.get('VM_CONTROL_CHECKOUT'):
+    src=Path(os.environ['VM_CONTROL_CHECKOUT'])/'test/cross_project_fixtures/graph/proottie'
+    fixture=d/'overrides';shutil.copytree(src,fixture)
+    entry=fixture/'app/main.mdk';r=fresh('override-entries')
+    out=equal_reused('dependency override note, with path and line',r)
+    assert b'is replaced by the root manifest' in out[2],out
+    old=gen(r);p=fixture/'alpha/medaka.toml';p.write_text('\n'+p.read_text())
+    out=equal_reused('edited manifest updates note location',r)
+    assert b'medaka.toml:7: note:' in out[2] and gen(r)!=old,out
+
+print('PASS',flush=True)

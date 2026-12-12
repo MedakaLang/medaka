@@ -1,0 +1,59 @@
+diff --git a/compiler/backend/bc_emit.mdk b/compiler/backend/bc_emit.mdk
+index 1112216fc..0a02b7b23 100644
+--- a/compiler/backend/bc_emit.mdk
++++ b/compiler/backend/bc_emit.mdk
+@@ -23,7 +23,7 @@ import backend.bc_emit_trmc.{
+ }
+ import backend.trmc_analysis.{SelfRef}
+ import backend.bc_frames.{
+-  FramedNode, FramedClause, FunctionFrame, FrameRead, FrameAccess(..),
++  FramedNode, FramedClause, FunctionFrame, FrameRead(..), FrameAccess(..),
+   SlotBinding, Capture, ChildRole(..), BindingSite(..), layoutFunction
+ }
+ import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
+@@ -254,11 +254,17 @@ saveCallArguments : EmitState ->
+ saveCallArguments state output arguments = go arguments []
+   where
+     go [] slots = Ok (reverse slots)
+-    go ((_, argument) :: rest) slots = do
+-      emitExpr state output argument
+-      let slot = freshSlot output
+-      let _ = instruction output 2 [slot]
+-      go rest (slot :: slots)
++    go ((_, argument) :: rest) slots = match (
++      (argument : FramedNode).source,
++      argument.reads,
++    )
++      (CVar _ _, [FrameRead { access = (LocalSlot slot), cell = False, ... }]) =>
++        go rest (slot :: slots)
++      _ => do
++        emitExpr state output argument
++        let slot = freshSlot output
++        let _ = instruction output 2 [slot]
++        go rest (slot :: slots)
+
+ emitOrdinaryCall : EmitState ->
+   FunctionEmit ->
+diff --git a/compiler/backend/bc_emit_test.mdk b/compiler/backend/bc_emit_test.mdk
+index 99e4ce7a3..97c470d41 100644
+--- a/compiler/backend/bc_emit_test.mdk
++++ b/compiler/backend/bc_emit_test.mdk
+@@ -1363,7 +1363,17 @@ test "bytecode dictionaries apply constrained functions and capture forwarded gi
+   (object => expectAll [
+     expectEqual (Ok ()) (validateObject object),
+     expectTrue
+-      (any (entry => (entry : FunctionCode).captureCount > 0) object.functions),
++      (any
++        (entry =>
++          (entry : FunctionCode).name == "apply"
++            && entry.slotCount == entry.argumentCount)
++        object.functions),
++    expectTrue
++      (any
++        (entry =>
++          (entry : FunctionCode).captureCount > 0
++            && entry.slotCount == entry.argumentCount)
++        object.functions),
+     expectTrue
+       (any
+         (index =>

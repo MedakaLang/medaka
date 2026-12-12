@@ -9,6 +9,7 @@ import map.{Map(..)}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..)}
 import string.{trimLeft}
+import support.char.{isControlChar}
 import types.effect_domain.{
   canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling
 }
@@ -57,9 +58,15 @@ import frontend.desugar.{desugar}
 import types.repr.{Scheme(..), Mono(..), normalize}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.publish.{TcReport}
-import types.tc_types.{ElabResult, DriveInputs(..), DriveOutputs(..)}
+import types.tc_types.{
+  ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys, DeclEnvModule(..)
+}
+import frontend.resolve.{
+  ResolvedProgram, resolvedRuntime, resolvedCore, resolvedModules
+}
 import types.typecheck.{
   elaborateModulesWithReport,
+  elaborateModulesKeyed,
   entrySplit,
   pubSchemes,
   bindingGrantArity,
@@ -73,9 +80,9 @@ import support.util.{
   sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, escOneHex2,
   anyList
 }
-import string.{toLower}
+import string.{toLowerAscii}
 import list.{replicate}
-import support.ordmap.{omKeys}
+import support.ordmap.{omKeys, omHasKey}
 
 -- ── policy args ──────────────────────────────────────────────────────────
 public export data PolicyArgs = PolicyArgs (Option String) String String
@@ -218,6 +225,7 @@ splitOnFirstEq cs n i0 = go i0
 
 -- The policy as the reject report renders it (`{…}`): a bare entry as the
 -- label, a parameterized one as an atom writes it (`L "pat"`).
+export
 policyLabels : List (String, EffParamTy) -> List String
 policyLabels [] = []
 policyLabels ((l, p) :: rest) =
@@ -251,11 +259,13 @@ stubSource = stringConcat
     "getEnv k = None\n",
     "args u = []\n",
     "executablePath u = \"\"\n",
+    "currentDir u = Err \"\"\n",
+    "environment u = []\n",
     -- file read: each file extern takes its path's grant last
     "readFile p g = Err \"\"\n",
     "readFileBytes p g = Err \"\"\n",
     "fileExists p g = False\n",
-    "canonicalizePath p g = p\n",
+    "canonicalizePath p g = Err \"\"\n",
     "listDir p g = Err \"\"\n",
     "statFile p g = Err \"\"\n",
     -- file write
@@ -350,6 +360,7 @@ public export data TargetInputs = TargetInputs {
 
 public export data EntryAnalysis = EntryAnalysis {
   eaElab : ElabResult,
+  eaStdlibDecls : List (String, List Decl),
   eaTarget : TargetInputs,
 }
 
@@ -357,17 +368,17 @@ public export data EntryAnalysis = EntryAnalysis {
 -- is the drive's value-main candidate: a caller that reports the analysis'
 -- diagnostics passes `valueMainCandidate`, so they carry a value `main`'s
 -- auto-print obligation.  [executes] names the `async` driver of a caller that
--- runs or emits the elaborated program (`elaborateModulesWithReport`).
+-- runs or emits the elaborated program (`elaborateModulesWithReport`).  [resolved]
+-- is the program the drive reads: the prelude it was resolved against and its
+-- modules.
 export
 analyzeProgram : DriveInputs ->
   Bool ->
   Option String ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   EntryAnalysis
-analyzeProgram inputs valueMain executes rtD coreD modsD =
-  match analyzeProgramReport inputs valueMain executes rtD coreD modsD
+analyzeProgram inputs valueMain executes resolved =
+  match analyzeProgramReport inputs valueMain executes resolved
     (analysis, _, _) => analysis
 
 -- `analyzeProgram` handing back its drive's whole report and outputs beside the
@@ -376,13 +387,28 @@ export
 analyzeProgramReport : DriveInputs ->
   Bool ->
   Option String ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (EntryAnalysis, TcReport, DriveOutputs)
-analyzeProgramReport inputs valueMain executes rtD coreD modsD =
-  let (elaborated, report, outputs) =
-    elaborateModulesWithReport inputs valueMain executes rtD coreD modsD
+analyzeProgramReport inputs valueMain executes resolved =
+  analyzeKeyedReport None inputs valueMain executes resolved
+
+-- `analyzeProgramReport` with the read-only module keys in [keyed] (`elaborateModulesKeyed`), or unkeyed.  The chain key
+-- is empty: only a recording drive reads one, and `run` records nothing.
+export
+analyzeKeyedReport : Option StepKeys ->
+  DriveInputs ->
+  Bool ->
+  Option String ->
+  ResolvedProgram ->
+  (EntryAnalysis, TcReport, DriveOutputs)
+analyzeKeyedReport keyed inputs valueMain executes resolved =
+  let rtD = resolvedRuntime resolved
+  let coreD = resolvedCore resolved
+  let modsD = resolvedModules resolved
+  let ((elaborated, report, outputs), rows) = match keyed
+    Some keys =>
+      elaborateModulesKeyed inputs valueMain executes "" keys resolved
+    None => (elaborateModulesWithReport inputs valueMain executes resolved, [])
   let (preludePub, ownPub, _, _) = entrySplit report
   let preludeSchemes = pubSchemes preludePub
   let autoPrintCall =
@@ -393,6 +419,17 @@ analyzeProgramReport inputs valueMain executes rtD coreD modsD =
   (
     EntryAnalysis {
       eaElab = elaborated,
+      eaStdlibDecls =
+        if outputs.doServedModules == 0 then
+          []
+        else
+          flatMap
+            (row =>
+              if omHasKey row.demId inputs.diStdlibOwned then
+                [(row.demId, row.demDecls)]
+              else
+                [])
+            rows,
       eaTarget = TargetInputs {
         tiSchemes = pubSchemes ownPub ++ preludeSchemes,
         tiEntryDecls = entryModuleDecls modsD,
@@ -552,14 +589,14 @@ tomlChar : Char -> String
 tomlChar c
   | c == '\\' = "\\\\"
   | c == '"' = "\\\""
-  | charCode c < 32 || charCode c == 127 = "\\u00\{escOneHex2 (charCode c)}"
+  | isControlChar c = "\\u00\{escOneHex2 (charCode c)}"
   | otherwise = charToStr c
 
 -- lowercase the first char of an axis name (Host → host) for TOML-key convention.
 lowerFirst : String -> String
 lowerFirst s =
   let n = stringLength s
-  if n == 0 then s else toLower (stringSlice 0 1 s) ++ stringSlice 1 n s
+  if n == 0 then s else toLowerAscii (stringSlice 0 1 s) ++ stringSlice 1 n s
 
 -- The TOML key an atom is written under: its bare spelling, unless another
 -- atom of the row spells the same label from a different declaring origin
@@ -629,17 +666,29 @@ hostManifest analysis name =
 frozenManifestToml : CapabilityManifest -> String
 frozenManifestToml manifest =
   let labels = fold indexFrozenLabel Tip manifest.atoms
-  let key a =
-    if snd
-      (optionOr
-        ("", False)
-        (FV.get (a : FrozenAtom).label labels)) then match a.origin
-      OriginModule mid => tomlQuote "\{mid}.\{a.label}"
-      _ => a.label
-    else
-      a.label
   "[package.capabilities]\n"
-    ++ joinTomlLines (map (frozenAtomToml key) manifest.atoms)
+    ++ joinTomlLines (map (frozenAtomToml (frozenKey labels)) manifest.atoms)
+
+-- The key a manifest writes an atom under: its label, with its module in front
+-- when two atoms of the manifest share the label.
+frozenKey : Map String (String, Bool) -> FrozenAtom -> String
+frozenKey labels a =
+  if snd (optionOr ("", False) (FV.get a.label labels)) then match a.origin
+    OriginModule mid => tomlQuote "\{mid}.\{a.label}"
+    _ => a.label
+  else
+    a.label
+
+-- For each of [wanted], atoms of the manifest [atoms]: its label and the line
+-- the manifest writes for it, which is the line a policy grants it with.
+export
+capabilityGrants : List FrozenAtom -> List FrozenAtom -> List (String, String)
+capabilityGrants atoms wanted =
+  let labels = fold indexFrozenLabel Tip atoms
+  map (grantOf labels) wanted
+
+grantOf : Map String (String, Bool) -> FrozenAtom -> (String, String)
+grantOf labels a = (a.label, fst (frozenAtomGrant (frozenKey labels) a))
 
 indexFrozenLabel : Map String (String, Bool) ->
   FrozenAtom ->
@@ -655,16 +704,23 @@ frozenOrigin OriginBuiltin = "builtin"
 frozenOrigin OriginUnresolved = "unresolved"
 
 frozenAtomToml : (FrozenAtom -> String) -> FrozenAtom -> String
-frozenAtomToml key a =
+frozenAtomToml key a = match frozenAtomGrant key a
+  (line, []) => line
+  (line, vars) => "\{line}  # unresolved: \{frozenVariablesWhy vars}"
+
+-- The line that grants [a], and the authority variables that keep its argument
+-- from being written: with any, the line says `true`.
+frozenAtomGrant : (FrozenAtom -> String) ->
+  FrozenAtom ->
+  (String, List FrozenVariable)
+frozenAtomGrant key a =
   let label = key a
   match frozenConsts a.authority
-    Some ps if anyList pathClimbs ps => label ++ " = true"
-    Some [p] => "\{label} = \{paramToml p}"
+    Some ps if anyList pathClimbs ps => (label ++ " = true", [])
+    Some [p] => ("\{label} = \{paramToml p}", [])
     Some (ps@(_ :: _ :: _)) =>
-      "\{label} = [\{joinWith ", " (map paramToml ps)}]"
-    _ => match FV.values (frozenVars a.authority Tip)
-      [] => label ++ " = true"
-      vars => "\{label} = true  # unresolved: \{frozenVariablesWhy vars}"
+      ("\{label} = [\{joinWith ", " (map paramToml ps)}]", [])
+    _ => (label ++ " = true", FV.values (frozenVars a.authority Tip))
 
 frozenConsts : FrozenAuthority -> Option (List Param)
 frozenConsts (FrozenConst p) = Some [p]

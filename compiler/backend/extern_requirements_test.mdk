@@ -100,13 +100,15 @@ test "whole and reached selection use the returned Core without another reach" =
         plan.externRequirements),
   ]
 
-test "value, saturated and partial occurrences retain their use kind and argument count" =
+-- A partial occurrence reaches the plan saturated, inside the lambda the
+-- `saturate-extern-calls` pass builds, so it supplies every argument.
+test "value and saturated occurrences keep their use kind; a partial one is planned saturated" =
   let cp =
     lowered
       "value = bitAnd\nsaturated = bitAnd 6 3\npartial = bitAnd 6\nmain = 42"
   let selected = planExterns LlvmBackend PreludeFreeRuntime cp
   expectEqual
-    [(ExternValue, 0), (ExternApplication, 2), (ExternApplication, 1)]
+    [(ExternValue, 0), (ExternApplication, 2), (ExternApplication, 2)]
     (flatMap
       (row =>
         map (use => (use.useKind, use.suppliedCoreArguments)) row.selectedUses)
@@ -332,6 +334,7 @@ nativeArityMismatches = [
   "netTrySendBytesFrom",
   "netTrySendFrom",
   "panicAt",
+  "pathEntryExists",
   "pow",
   "randomInt",
   "readFile",

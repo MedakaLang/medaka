@@ -1,0 +1,6 @@
+[package]
+name = "app"
+
+[dependencies]
+"a=b" = "../dep"
+zz = vendor

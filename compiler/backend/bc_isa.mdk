@@ -4,7 +4,7 @@ import bytebuilder as BB
 import byteparser as BP
 import map as M
 import set as S
-import list.{reverse, zip}
+import list.{reverse, zip, lookup}
 
 -- Instructions use one opcode byte followed by unsigned little-endian u32
 -- operands. Literals live in the constant pool, including full-width words.
@@ -56,7 +56,7 @@ public export data DecodeFault =
 
 export
 isaVersion : Int
-isaVersion = 7
+isaVersion = 9
 
 -- Value-kind ordinals select representations, not source-level type IDs.
 export
@@ -85,6 +85,18 @@ row ordinal name operands consumes produces flow inlineExtern = OpcodeRow {
   flow = flow,
   inlineExtern = inlineExtern,
 }
+
+-- Extern names that share another extern's inline opcode.  The key is a
+-- generated name: `support.util.setRefName` is spelled out because this table
+-- imports no compiler module; bc_emit_extern_test fails if the two differ.
+export
+inlineAliases : List (String, String)
+inlineAliases = [("$setRef", "setRef")]
+
+-- The extern name the opcode table files an inline extern under.
+export
+inlineOwner : String -> String
+inlineOwner key = optionOr key (lookup key inlineAliases)
 
 export
 opcodeRows : List OpcodeRow
@@ -148,7 +160,9 @@ opcodeRows = [
   row 56 "APPEND" [ValueKind] (Fixed 2) 1 Next None,
   row 57 "REF" [] (Fixed 1) 1 Next (Some "Ref"),
   row 58 "SET_REF" [] (Fixed 2) 1 Next (Some "setRef"),
-  row 59 "FALLTHROUGH" [] (Fixed 0) 0 Trap (Some "__fallthrough__"),
+  -- The extern key is `support.util.fallthroughName`, spelled out because this
+  -- table imports nothing; bc_emit_extern_test fails if the two differ.
+  row 59 "FALLTHROUGH" [] (Fixed 0) 0 Trap (Some "$fallthrough"),
   row 60 "SOCKET_FD" [] (Fixed 1) 1 Next (Some "socketFd"),
   row 61 "LISTEN_SOCKET_FD" [] (Fixed 1) 1 Next (Some "listenSocketFd"),
   row 62 "PI" [] (Fixed 0) 1 Next (Some "pi"),
@@ -198,6 +212,11 @@ opcodeRows = [
   row 106 "LIST_BUILDER_APPEND" [] (Fixed 2) 0 Next None,
   row 107 "LIST_BUILDER_FINISH" [] (Fixed 2) 1 Next None,
   row 108 "VARIANT_MISS" [Site] (Fixed 1) 0 Trap None,
+  row 109 "CALL_DYNAMIC_AT" [Count, Site] (Counted 0 1) 1 Next None,
+  row 110 "TAIL_DYNAMIC_AT" [Count, Site] (Counted 0 1) 0 Tail None,
+  row 111 "CALL_EXACT_AT" [Function, Count, Site] (Counted 1 0) 1 Next None,
+  row 112 "TAIL_EXACT_AT" [Function, Count, Site] (Counted 1 0) 0 Tail None,
+  row 113 "CALL_OVER_AT" [Function, Count, Site] (Counted 1 0) 1 Next None,
 ]
 
 -- Primitive rows admit only representations with defined scalar operations.
@@ -266,6 +285,11 @@ runtimeOpcodeNames = S.fromList [
   "CALL_PARTIAL",
   "CALL_OVER",
   "CALL_DYNAMIC",
+  "CALL_DYNAMIC_AT",
+  "TAIL_DYNAMIC_AT",
+  "CALL_EXACT_AT",
+  "TAIL_EXACT_AT",
+  "CALL_OVER_AT",
   "TAIL_EXACT",
   "TAIL_DYNAMIC",
   "RETURN",

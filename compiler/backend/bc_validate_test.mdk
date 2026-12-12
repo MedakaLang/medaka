@@ -16,6 +16,9 @@ sample =
     isaVersion
     abiVersion
     "sample"
+    None
+    []
+    []
     [NumberConstant IntBits 42, BoolConstant True]
     [BytecodeFunction 0]
     [FunctionCode "main" 0 0 0 (code [Instruction 0 [0], Instruction 35 []])]
@@ -33,6 +36,34 @@ refuses object = match validateObject object
 
 test "bytecode validator accepts a closed nullary initializer" =
   expectEqual (Ok ()) (validateObject sample)
+
+test "located dynamic calls check the source index for calls and tail transfers" =
+  let call site =
+    withCode [Instruction 0 [0], Instruction 109 [0, site], Instruction 35 []]
+  let tail site = withCode [Instruction 0 [0], Instruction 110 [0, site]]
+  let bad = Err (ValidationFault 0 5 "operand index out of bounds")
+  expectAll [
+    expectEqual (Ok ()) (validateObject (call 0)),
+    expectEqual (Ok ()) (validateObject (tail 0)),
+    expectEqual bad (validateObject (call 1)),
+    expectEqual bad (validateObject (tail 1)),
+  ]
+
+test "located direct calls check arity and range before execution" =
+  let direct op count site =
+    let args = if count == 0 then [] else [Instruction 0 [0]]
+    let end = if op == 112 then [] else [Instruction 35 []]
+    withCode (args ++ [Instruction op [0, count, site]] ++ end)
+  expectAll
+    (flatMap
+      (op =>
+        let count = if op == 113 then 1 else 0
+        [
+          expectEqual (Ok ()) (validateObject (direct op count 0)),
+          refuses (direct op count 1),
+          refuses (direct op (1 - count) 0),
+        ])
+      [111, 112, 113])
 
 test "local type definitions require a valid owner and unreserved identity" = expectAll
   [
@@ -116,6 +147,22 @@ test "bytecode validator rejects incompatible versions and ambiguous identities"
     refuses { sample | functions = sample.functions ++ sample.functions },
     refuses { sample | references = [RuntimeExtern "bad\0name"] },
   ]
+
+test "package digest and required modules are validated" = expectAll [
+  expectEqual
+    (Ok ())
+    (validateObject { sample |
+      package = Some "d1",
+      needs = ["core", "map"],
+    }),
+  expectEqual (Ok ()) (validateObject { sample | package = Some "d1" }),
+  refuses { sample | needs = ["core"] },
+  refuses { sample | package = Some "" },
+  refuses { sample | package = Some "d\0" },
+  refuses { sample | package = Some "d1", needs = [""] },
+  refuses { sample | package = Some "d1", needs = ["core", "core"] },
+  refuses { sample | package = Some "d1", needs = ["a\0b"] },
+]
 
 test "bytecode validator rejects malformed scalar and symbolic metadata" = expectAll
   [

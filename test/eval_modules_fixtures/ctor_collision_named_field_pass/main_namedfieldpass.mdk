@@ -1,0 +1,12 @@
+-- Three modules each declare a named-field `Pass` with its own fields; each reads,
+-- updates and matches its own.  The entry builds pa's `Pass`, which it imports.
+import pa.{RA(..), aLine}
+import pb.{bLine}
+import pc.{cLine}
+
+main =
+  println (aLine ())
+  println (bLine ())
+  println (cLine ())
+  let mine = Pass { y = 4, x = 3 }
+  println "main \{intToString mine.x} \{intToString mine.y}"

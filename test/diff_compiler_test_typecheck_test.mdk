@@ -1,17 +1,19 @@
-{- | Gate for `medaka test` type-checking its target (issues #1229, #260, #1680),
-   and for the narrowing of the exemption to compiler/stdlib/test-dir vehicles.
+{- | Gate for what `medaka test` refuses before it runs a target: a type error
+   (issues #1229, #260, #1680), and a name error on each door of `medaka test`
+   (an exempt test module, a doctest example, a test sibling). It also pins the
+   narrowing of the type exemption to compiler/stdlib/test-dir vehicles.
    Replaces diff_compiler_test_typecheck.sh.
 
-   The exemption (`hasTests`/`hasProps`) skips the pre-check only for modules
-   carrying `test "..."` or `prop "..."` decls; every other target must
-   type-check. Each cell runs `medaka test` on a fixture written into a fresh
-   scratch directory, grades the exit code and the output, and removes the
-   directory afterwards.
+   The exemption (`hasTests`/`hasProps`) skips the type pre-check only for
+   modules carrying `test "..."` or `prop "..."` decls; every other target must
+   type-check, and an exempt module must still resolve. Each cell runs
+   `medaka test` on a fixture written into a fresh scratch directory, grades
+   the exit code and the output, and removes the directory afterwards.
 
    Runs under `medaka test --native`: it spawns the built binary and writes
    fixtures, neither of which the interpreter binds. -}
 
-import test_process.{medakaBin, boundedVerb, withScratchDir}
+import test_process.{medakaBin, boundedVerb, underRoot, withScratchDir}
 import test.{
   Expectation, expectAll, expectEach, expectTextContainsAll, fail, pass
 }
@@ -34,19 +36,27 @@ fixtures = [
   ),
   (
     "e_exempt_via_testdecl.mdk",
-    "import test.{expectEqual}\n\nillTyped _ = nosuchvariable\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
+    "import test.{expectEqual}\n\nillTyped _ = 1 + \"x\"\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
   ),
   (
     "e2_init_aborts_testdecl.mdk",
-    "import test.{expectEqual}\n\nillTyped = nosuchvariable\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
+    "import test.{expectEqual}\n\nillTyped = 1 + \"x\"\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
+  ),
+  (
+    "e3_scope_fault_testdecl.mdk",
+    "import test.{expectEqual}\n\nillScoped _ = nosuchvariable\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
   ),
   (
     "h_exempt_via_prop.mdk",
-    "illTyped _ = nosuchvariable\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
+    "illTyped _ = 1 + \"x\"\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
   ),
   (
     "h2_init_aborts_prop.mdk",
-    "illTyped = nosuchvariable\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
+    "illTyped = 1 + \"x\"\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
+  ),
+  (
+    "h3_scope_fault_prop.mdk",
+    "illScoped _ = nosuchvariable\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
   ),
   (
     "i_1680_repro.mdk",
@@ -114,6 +124,159 @@ rejectedFixtures = [
   ),
   ("rej/nodoc.mdk", "import ib.{V(..), f}\n\nexport\ng : Int\ng = 1\n"),
 ]
+
+-- The modules the alias fixtures share: `c` declares the method `pick`, `d` and
+-- `d2` the value `pick`, and `h` re-exports `c` and `d`.
+cText : String
+cText =
+  "export interface Pick a where\n  pick : a -> Int\n\nexport impl Pick Int where\n  pick n = n + 1000\n"
+
+dText : String
+dText = "export pick : Int -> Int\npick n = n + 700\n"
+
+d2Text : String
+d2Text = "export pick : Int -> Int\npick n = n + 40\n"
+
+hText : String
+hText = "export import c.*\nexport import d.*\n"
+
+-- `c` declares the method `pick`, `d` the value `pick`, and `h` re-exports both,
+-- so its surface binds `pick` to a method and a value (SHADOW-SEMANTICS L10(a)).
+-- Each entry reaches `pick` through an alias on a door of `medaka test`: an
+-- exempt test module, a doctest, and a test sibling outside a project test dir.
+mixedAliasFixtures : List (String, String)
+mixedAliasFixtures = [
+  ("mixed/c.mdk", cText),
+  ("mixed/d.mdk", dText),
+  ("mixed/h.mdk", hText),
+  (
+    "mixed/exempt.mdk",
+    "import h as H\nimport test.{expectEqual}\n\ntest \"mixed alias\" = expectEqual 1005 (H.pick 5)\n",
+  ),
+  (
+    "mixed/unwritten.mdk",
+    "import h as H\nimport test.{expectEqual}\n\ntest \"mixed alias unwritten\" = expectEqual 2 (1 + 1)\n",
+  ),
+  (
+    "mixed/doc.mdk",
+    "import h as M\n\n-- > M.pick 5\n-- 1005\nexport\ng : Int -> Int\ng n = n\n",
+  ),
+  (
+    "mixed/h_test.mdk",
+    "import h as S\nimport test.{expectEqual}\n\ntest \"sibling mixed alias\" = expectEqual 1005 (S.pick 5)\n",
+  ),
+]
+
+-- Exempt test modules whose only fault is a scope fault.  `c` declares the
+-- method `pick`, `d` and `d2` the value `pick`, `h` re-exports `c` and `d`, and
+-- `m` hides `hidden`.  Each module is a `test`-only file reaching its fault on
+-- a door that is exempt from the typechecker (SHADOW-SEMANTICS L1, L3, L10(b)).
+scopeFixtures : List (String, String)
+scopeFixtures = [
+  ("scope/c.mdk", cText),
+  ("scope/d.mdk", dText),
+  ("scope/d2.mdk", d2Text),
+  ("scope/h.mdk", hText),
+  (
+    "scope/m.mdk",
+    "export shown : Int -> Int\nshown n = n\n\nhidden : Int -> Int\nhidden n = n + 1\n",
+  ),
+  ("scope/foo.mdk", "export one : Int\none = 1\n"),
+  (
+    "scope/vv.mdk",
+    "import d as H\nimport d2 as H\nimport test.{expectEqual}\n\ntest \"vv\" = expectEqual 705 (H.pick 5)\n",
+  ),
+  (
+    "scope/bare.mdk",
+    "import d.*\nimport d2.*\nimport test.{expectEqual}\n\ntest \"bare\" = expectEqual 705 (pick 5)\n",
+  ),
+  (
+    "scope/mix.mdk",
+    "import h as H\nimport test.{expectEqual}\n\ntest \"mix\" = expectEqual 1005 (H.pick 5)\n",
+  ),
+  (
+    "scope/foo_test.mdk",
+    "import d as H\nimport d2 as H\nimport test.{expectEqual}\n\ntest \"sib\" = expectEqual 705 (H.pick 5)\n",
+  ),
+  (
+    "scope/unbound.mdk",
+    "import test.{expectEqual}\n\ntest \"unbound\" = expectEqual 1 (nosuchName 1)\n",
+  ),
+  (
+    "scope/priv.mdk",
+    "import m.{hidden}\nimport test.{expectEqual}\n\ntest \"priv\" = expectEqual 6 (hidden 5)\n",
+  ),
+]
+
+-- Doctest examples whose only fault is a scope fault, beside examples that are
+-- sound.  `d` and `d2` declare the value `pick`; `vv` and `vv2` alias both under
+-- `H`, `unbound` reads a name nothing binds, and `priv` reads its own private
+-- name, which its module's scope binds (SHADOW-SEMANTICS L1, L10(b)).
+docScopeFixtures : List (String, String)
+docScopeFixtures = [
+  ("doc/d.mdk", dText),
+  ("doc/d2.mdk", d2Text),
+  (
+    "doc/vv.mdk",
+    "import d as H\nimport d2 as H\n\n-- | One.\n--\n-- > H.pick 5\n-- 705\nexport one : Int\none = 1\n",
+  ),
+  (
+    "doc/vv2.mdk",
+    "import d as H\nimport d2 as H\n\n-- | One.\n--\n-- > H.pick 5\n-- 705\n-- > one\n-- 1\nexport one : Int\none = 1\n",
+  ),
+  (
+    "doc/unbound.mdk",
+    "-- | Shown.\n--\n-- > nosuchName 1\n-- 2\n-- > shown 1\n-- 1\nexport shown : Int -> Int\nshown n = n\n",
+  ),
+  (
+    "doc/priv.mdk",
+    "-- | Shown.\n--\n-- > hidden 1\n-- 2\n-- > shown 1\n-- 1\nexport shown : Int -> Int\nshown n = n\n\nhidden : Int -> Int\nhidden n = n + 1\n",
+  ),
+]
+
+-- An example resolve rejects is that example's error: no engine ran it, and the
+-- file's build did not take every example down with it.
+docScopeUnwanted : List String
+docScopeUnwanted = ["E-PANIC", "could not build", "could not evaluate"]
+
+-- The same verdict on the interpreter and the native engine.
+docCaseOnBoth : String ->
+  Int ->
+  List String ->
+  List String ->
+  <Exec, IO> Expectation
+docCaseOnBoth target wantCode needles unwanted = expectAll [
+  gateCase target ["--engines", "eval"] wantCode needles unwanted,
+  gateCase target [] wantCode needles unwanted,
+]
+
+-- What a refused exempt module must not show: an engine ran it, the typechecker
+-- or the native build took the verdict, or the refusal called a scope fault a
+-- type error.
+scopeRefusalUnwanted : List String
+scopeRefusalUnwanted = [
+  "E-PANIC",
+  "could not build",
+  "type error in",
+  "requires it to `medaka check` first",
+  "passed",
+]
+
+-- An exempt module is refused by resolve's located diagnostic on both engines.
+refusedOnBoth : String -> List String -> <Exec, IO> Expectation
+refusedOnBoth target needles =
+  docCaseOnBoth target 1 needles scopeRefusalUnwanted
+
+-- An exempt module refused by resolve's located diagnostic, which always opens
+-- with the refusal text.
+nameErrorOnBoth : String -> List String -> <Exec, IO> Expectation
+nameErrorOnBoth target needles =
+  refusedOnBoth target ("name error in" :: needles)
+
+-- A doctest verdict that must show no engine ran a rejected example.
+docOnBoth : String -> Int -> List String -> <Exec, IO> Expectation
+docOnBoth target wantCode needles =
+  docCaseOnBoth target wantCode needles docScopeUnwanted
 
 -- Writes each (relative name, text) pair under dir, creating its parent directory
 -- first, and stops at the first failed step.
@@ -300,7 +463,7 @@ test "medaka test type-checks its target: cells a-h" = inTree
           1
           [
             "note: typechecking was skipped for",
-            "runtime error [E-PANIC]: unbound identifier: nosuchvariable"
+            "runtime error [E-PANIC]: unknown op '+'"
           ]
           ["requires it to `medaka check` first", "1/1 passed"],
       ),
@@ -310,17 +473,49 @@ test "medaka test type-checks its target: cells a-h" = inTree
           "\{dir}/h2_init_aborts_prop.mdk"
           ["--engines", "eval"]
           1
-          [
-            "Testing \"addition commutes\" [eval] ... FAILED",
-            "unbound identifier: nosuchvariable"
-          ],
+          ["Testing \"addition commutes\" [eval] ... FAILED", "unknown op '+'"],
       ),
       (
-        "h native property compilation checks the exempt target",
-        runCase "\{dir}/h_exempt_via_prop.mdk" [] 1 [
-          "[native] ... FAILED", "could not build",
-          "unbound variable `nosuchvariable`"
-        ],
+        "h a compiled engine typechecks the exempt prop target first",
+        gateCase
+          "\{dir}/h_exempt_via_prop.mdk"
+          []
+          1
+          [
+            "requires it to `medaka check` first", "no impl of Num for String",
+            "h_exempt_via_prop.mdk:"
+          ]
+          ["could not build", "in the generated probe", "Testing \""],
+      ),
+      (
+        "e3 a scope fault in an exempt test module is refused, not run (eval)",
+        gateCase
+          "\{dir}/e3_scope_fault_testdecl.mdk"
+          ["--engines", "eval"]
+          1
+          [
+            "name error in", "unbound variable `nosuchvariable`",
+            "e3_scope_fault_testdecl.mdk:3:"
+          ]
+          scopeRefusalUnwanted,
+      ),
+      (
+        "e3 a scope fault in an exempt test module is refused, not run (native)",
+        gateCase
+          "\{dir}/e3_scope_fault_testdecl.mdk"
+          []
+          1
+          ["name error in", "unbound variable `nosuchvariable`"]
+          scopeRefusalUnwanted,
+      ),
+      (
+        "h3 a scope fault in an exempt prop module is refused, not run",
+        gateCase
+          "\{dir}/h3_scope_fault_prop.mdk"
+          ["--engines", "eval"]
+          1
+          ["name error in", "unbound variable `nosuchvariable`"]
+          scopeRefusalUnwanted,
       ),
     ],
   ])
@@ -365,16 +560,16 @@ test "medaka test announces the exemption (issue #1680): cells i, k, l, y" = inT
           ],
       ),
       (
-        "y announcement on the native arm: the strict build, not the untyped run",
+        "y a compiled engine typechecks the exempt target first: no skip note, no build error",
         gateCase
           "\{dir}/e_exempt_via_testdecl.mdk"
           []
           1
+          ["requires it to `medaka check` first", "e_exempt_via_testdecl.mdk:"]
           [
-            "note: typechecking was skipped for",
-            "the native build typechecks it strictly"
-          ]
-          ["runs it untyped"],
+            "typechecking was skipped", "could not build",
+            "in the generated probe", "runs it untyped"
+          ],
       ),
     ],
   ])
@@ -500,7 +695,7 @@ test "medaka test announces the skip only when it skips: cells j, m, f, g" = inT
   ])
 
 -- The gate judges a resolve-rejected graph by its resolve errors on both arms,
--- and never hands it to the tree drive, which panics on the unbound method.
+-- and never hands it to the tree drive.
 test "medaka test reports a resolve-rejected graph's resolve error: cells w, x" = inTree
   rejectedFixtures
   (dir => expectAll [
@@ -537,3 +732,407 @@ test "medaka test agrees with medaka check on an import-bearing module: cell t, 
       ("control: medaka check rejects the cell a fixture", control dir),
     ],
   ])
+
+test "L10(b): each door of `medaka test` refuses a use of a key bound to a method and a value, at the occurrence" = inTree
+  mixedAliasFixtures
+  (dir => expectEach [
+    (
+      "an exempt test module",
+      gateCase
+        "\{dir}/mixed/exempt.mdk"
+        []
+        1
+        ["name error in", "ambiguous occurrence: `H.pick`"]
+        ["E-PANIC", "could not build"],
+    ),
+    (
+      "a native doctest",
+      gateCase
+        "\{dir}/mixed/doc.mdk"
+        []
+        1
+        [
+          "mixed/doc.mdk:3: M.pick 5",
+          "name error: ambiguous occurrence: `M.pick`", "0/1 passed"
+        ]
+        ["E-PANIC", "could not build"],
+    ),
+    (
+      "a test sibling outside a project test dir",
+      gateCase
+        "\{dir}/mixed/h_test.mdk"
+        []
+        1
+        ["name error in", "ambiguous occurrence: `S.pick`"]
+        ["E-PANIC", "could not build"],
+    ),
+    (
+      "the control: the key unwritten is accepted",
+      runCase "\{dir}/mixed/unwritten.mdk" [] 0 ["1/1 passed"],
+    ),
+  ])
+
+test "an exempt module is refused on resolve's errors, on both engines: vv, bare, mix, sib, unbound, priv" = inTree
+  scopeFixtures
+  (dir => expectEach [
+    (
+      "vv: one alias over two value modules (L10(b))",
+      nameErrorOnBoth "\{dir}/scope/vv.mdk" [
+        "scope/vv.mdk:5:", "ambiguous occurrence: `H.pick`"
+      ],
+    ),
+    (
+      "bare: one bare name bound by two wildcard imports (L3)",
+      nameErrorOnBoth "\{dir}/scope/bare.mdk" [
+        "ambiguous occurrence: `pick` is exported by both `d` and `d2`",
+      ],
+    ),
+    (
+      "mix: an alias over a method and a value (L10(b))",
+      nameErrorOnBoth "\{dir}/scope/mix.mdk" ["ambiguous occurrence: `H.pick`"],
+    ),
+    (
+      "sib: a test sibling outside a project test dir (L10(b))",
+      nameErrorOnBoth "\{dir}/scope/foo_test.mdk" [
+        "ambiguous occurrence: `H.pick`",
+      ],
+    ),
+    (
+      "unbound: a name nothing binds (L1)",
+      nameErrorOnBoth "\{dir}/scope/unbound.mdk" [
+        "unbound variable `nosuchName`",
+      ],
+    ),
+    (
+      "priv: an import of a name its module does not export (L1)",
+      nameErrorOnBoth "\{dir}/scope/priv.mdk" [
+        "module `m` has no export `hidden`",
+      ],
+    ),
+  ])
+
+-- An exempt module that reads a stdlib name it does not import.
+hintFixtures : List (String, String)
+hintFixtures = [
+  (
+    "hint/exempt.mdk",
+    "import test.{expectEqual}\n\ng : List Int\ng = sort [1]\n\ntest \"t\" = expectEqual [1] g\n",
+  ),
+]
+
+test "an exempt module's unbound name is refused with `medaka check`'s import remedy: exempt, accumulator-append" = inTree
+  hintFixtures
+  (dir => expectEach [
+    (
+      "exempt: a stdlib name the module does not import",
+      nameErrorOnBoth "\{dir}/hint/exempt.mdk" [
+        "hint/exempt.mdk:4:4: unbound variable `sort`; add `import array.{sort}` or `import list.{sort}`",
+      ],
+    ),
+    (
+      "accumulator-append: a tracked exempt fixture that never imports `expectEqual`",
+      nameErrorOnBoth (underRoot
+        "test/lint_rule_fixtures/accumulator-append.mdk") [
+        "unbound variable `expectEqual`; add `import test.{expectEqual}`",
+      ],
+    ),
+  ])
+
+-- `a` declares the record `R`, `p` a positional constructor `R` and `w` a
+-- record constructor `R` without the field `v`.  Each exempt module writes a
+-- record head that the wildcard import binds to `p`'s or `w`'s constructor
+-- beside the plain member `a.{R}` (MedakaLang/medaka#5546).
+headFixtures : List (String, String)
+headFixtures = [
+  (
+    "head/a.mdk",
+    "public export data R = R { v : Int }\n\nexport\nmk : Int -> R\nmk n = R { v = n }\n",
+  ),
+  ("head/p.mdk", "public export data S = R Int\n"),
+  ("head/w.mdk", "public export data S = R { w : Int }\n"),
+  (
+    "head/create.mdk",
+    "import a.{R}\nimport p.*\nimport test.{expectEqual}\n\ntest \"contested\" = expectEqual 4 (R { v = 4 }).v\n",
+  ),
+  (
+    "head/pattern.mdk",
+    "import a.{R, mk}\nimport p.*\nimport test.{expectEqual}\n\ngetv : R -> Int\ngetv r = match r\n  R { v } => v\n\ntest \"contested pattern\" = expectEqual 5 (getv (mk 5))\n",
+  ),
+  (
+    "head/wrong_field.mdk",
+    "import a.{R}\nimport w.*\nimport test.{expectEqual}\n\ntest \"head with a's field\" = expectEqual 4 (R { v = 4 }).v\n",
+  ),
+  (
+    "head/field_less.mdk",
+    "import a.{R, mk}\nimport p.*\nimport test.{expectEqual}\n\nisR : R -> Int\nisR r = match r\n  R { ... } => 1\n  _ => 2\n\ntest \"contested rest\" = expectEqual 2 (isR (mk 5))\n",
+  ),
+]
+
+-- An exempt module refused by resolve's located diagnostic on every engine.
+nameErrorOnEvery : String -> List String -> <Exec, IO> Expectation
+nameErrorOnEvery target needles = expectAll [
+  nameErrorOnBoth target needles,
+  gateCase
+    target
+    ["--engines", "vm"]
+    1
+    ("name error in" :: needles)
+    scopeRefusalUnwanted,
+]
+
+test "an exempt module's record head is judged against the constructor it binds, on every engine: create, pattern, wrong_field, field_less" = inTree
+  headFixtures
+  (dir => expectEach [
+    (
+      "create: a's field at p's positional head",
+      nameErrorOnEvery "\{dir}/head/create.mdk" [
+        "head/create.mdk:5:34: unknown field `v`",
+      ],
+    ),
+    (
+      "pattern: a's field in a pattern at p's positional head",
+      nameErrorOnEvery "\{dir}/head/pattern.mdk" ["unknown field `v`"],
+    ),
+    (
+      "wrong_field: a's field at w's record head",
+      nameErrorOnEvery "\{dir}/head/wrong_field.mdk" [
+        "head/wrong_field.mdk:5:44: unknown field `v`",
+      ],
+    ),
+    (
+      "field_less, native: the typechecker refuses p's positional head",
+      gateCase
+        "\{dir}/head/field_less.mdk"
+        []
+        1
+        ["unknown record type `R`", "requires it to `medaka check` first"]
+        ["passed", "could not build"],
+    ),
+    (
+      "field_less, vm: the typechecker refuses p's positional head",
+      gateCase
+        "\{dir}/head/field_less.mdk"
+        ["--engines", "vm"]
+        1
+        ["unknown record type `R`", "requires it to `medaka check` first"]
+        ["passed", "could not build"],
+    ),
+  ])
+
+test "a doctest example is resolved in its module's own scope, on both engines: doc, vv2, unbound, priv" = inTree
+  docScopeFixtures
+  (dir => expectEach [
+    (
+      "doc: an example's alias over two value modules (L10(b))",
+      docOnBoth "\{dir}/doc/vv.mdk" 1 [
+        "doc/vv.mdk:6: H.pick 5", "name error: ambiguous occurrence: `H.pick`",
+        "0/1 passed"
+      ],
+    ),
+    (
+      "vv2: the rejected example beside a sound one, which still runs",
+      docOnBoth "\{dir}/doc/vv2.mdk" 1 [
+        "doc/vv2.mdk:6: H.pick 5",
+        "name error: ambiguous occurrence: `H.pick`",
+        "ok   \{dir}/doc/vv2.mdk:8: one",
+        "1/2 passed (0 failed, 1 errors)",
+      ],
+    ),
+    (
+      "unbound: an example's name nothing binds, located at its doctest line (L1)",
+      docOnBoth "\{dir}/doc/unbound.mdk" 1 [
+        "doc/unbound.mdk:3: nosuchName 1",
+        "name error: unbound variable `nosuchName`",
+        "ok   \{dir}/doc/unbound.mdk:5: shown 1",
+        "1/2 passed (0 failed, 1 errors)",
+      ],
+    ),
+    (
+      "priv: an example reads its module's private name (L1, the module's scope)",
+      docOnBoth "\{dir}/doc/priv.mdk" 0 ["2/2 passed"],
+    ),
+  ])
+
+-- Modules that declare `__dt_0__`, the spelling a first example's binding is
+-- synthesized under: `collide` and `collide2` beside an example that reads none
+-- of its names, and `collide_bad` beside an example that reads a name nothing
+-- binds.  `collide2`'s `__dt_0__` returns the example's expected text, so an
+-- engine that read it for the example would pass a wrong example.
+docCollideFixtures : List (String, String)
+docCollideFixtures = [
+  (
+    "doc/collide.mdk",
+    "-- | Two.\n--\n-- > 1 + 1\n-- 2\nexport two : Int\ntwo = 2\n\n__dt_0__ : Int\n__dt_0__ = 0\n",
+  ),
+  (
+    "doc/collide2.mdk",
+    "-- | Two.\n--\n-- > 1 + 5\n-- 2\nexport two : Int\ntwo = 2\n\n__dt_0__ : Unit -> String\n__dt_0__ _ = \"2\"\n",
+  ),
+  (
+    "doc/collide_bad.mdk",
+    "-- | Two.\n--\n-- > nosuchName 1\n-- 2\nexport two : Int\ntwo = 2\n\n__dt_0__ : Int\n__dt_0__ = 0\n",
+  ),
+]
+
+test "a doctest example is resolved under a binder no module can declare: collide, collide2, collide_bad" = inTree
+  docCollideFixtures
+  (dir => expectEach [
+    (
+      "collide: `medaka check` accepts the module, and `medaka test` agrees",
+      agreeCase "\{dir}/doc/collide.mdk",
+    ),
+    (
+      "collide: the module's `__dt_0__` does not reject an example that never reads it",
+      docOnBoth "\{dir}/doc/collide.mdk" 0 [
+        "ok   \{dir}/doc/collide.mdk:3: 1 + 1",
+        "1/1 passed",
+      ],
+    ),
+    (
+      "collide2: the example is judged by its own value, 6, never by the module's `__dt_0__`",
+      docOnBoth "\{dir}/doc/collide2.mdk" 1 [
+        "FAIL \{dir}/doc/collide2.mdk:3: 1 + 5",
+        "expected: 2",
+        "actual: 6",
+        "0/1 passed (1 failed, 0 errors)",
+      ],
+    ),
+    (
+      "collide_bad: a rejected example is its name error, and no engine forces the module's `__dt_0__`",
+      docCaseOnBoth
+        "\{dir}/doc/collide_bad.mdk"
+        1
+        [
+          "doc/collide_bad.mdk:3: nosuchName 1",
+          "name error: unbound variable `nosuchName`", "0/1 passed"
+        ]
+        (docScopeUnwanted ++ ["E-NOT-A-FUNCTION"]),
+    ),
+  ])
+
+-- Modules whose only fault is an example resolve accepts and the typechecker
+-- rejects, beside a sound example: `typo` takes the single-file arm and
+-- `typo_imp`, which imports `d`, the graph arm.  The interpreter's drive of the
+-- doctest-injected tree is handed the program the examples' resolve made of
+-- that tree, so it reports the example's type error at its doctest line, the
+-- sound example runs, and the gate, which reads the module as written, refuses
+-- nothing.
+docTypeFixtures : List (String, String)
+docTypeFixtures = [
+  ("doctype/d.mdk", dText),
+  (
+    "doctype/typo.mdk",
+    """-- | Doubled.
+--
+-- > double "x"
+-- 4
+-- > double 2
+-- 4
+export double : Int -> Int
+double x = x * 2
+""",
+  ),
+  (
+    "doctype/typo_imp.mdk",
+    """import d.{pick}
+
+-- | Doubled.
+--
+-- > double "x"
+-- 4
+-- > double 2
+-- 4
+export double : Int -> Int
+double x = pick x * 0 + x * 2
+""",
+  ),
+]
+
+-- What an example's type error must not become: a refusal of the module, a
+-- name error, or a panic.
+docTypeUnwanted : List String
+docTypeUnwanted = [
+  "E-PANIC",
+  "requires it to `medaka check` first",
+  "type error in",
+  "name error",
+]
+
+test "the interpreter's drive of the doctest-injected tree reports an example's type error as that example's: typo, typo_imp" = inTree
+  docTypeFixtures
+  (dir => expectEach [
+    (
+      "typo: the single-file arm",
+      gateCase
+        "\{dir}/doctype/typo.mdk"
+        ["--engines", "eval"]
+        1
+        [
+          "doctype/typo.mdk:3: double \"x\"",
+          "could not evaluate: double \"x\": type mismatch",
+          "ok   \{dir}/doctype/typo.mdk:5: double 2",
+          "1/2 passed (0 failed, 1 errors)",
+        ]
+        docTypeUnwanted,
+    ),
+    (
+      "typo_imp: the graph arm",
+      gateCase
+        "\{dir}/doctype/typo_imp.mdk"
+        ["--engines", "eval"]
+        1
+        [
+          "doctype/typo_imp.mdk:5: double \"x\"",
+          "could not evaluate: double \"x\": type mismatch",
+          "ok   \{dir}/doctype/typo_imp.mdk:7: double 2",
+          "1/2 passed (0 failed, 1 errors)",
+        ]
+        docTypeUnwanted,
+    ),
+  ])
+
+-- A doctest-bearing module that writes an ambiguous alias in its own source: the
+-- gate refuses it on `medaka check`'s verdict before any engine runs. `d` and `d2`
+-- both declare the value `pick`, and `m` reaches it through the alias `H`.
+gatedFixtures : List (String, String)
+gatedFixtures = [
+  ("gated/d.mdk", dText),
+  ("gated/d2.mdk", d2Text),
+  (
+    "gated/m.mdk",
+    "import d as H\nimport d2 as H\n\n-- | Two.\n--\n-- > two\n-- 705\nexport two : Int\ntwo = H.pick 5\n",
+  ),
+]
+
+test "a doctest-bearing module that writes an ambiguous alias is refused by the gate, on both engines: gated" = inTree
+  gatedFixtures
+  (dir => docOnBoth "\{dir}/gated/m.mdk" 1 [
+    "type error in",
+    "requires it to `medaka check` first",
+    "ambiguous occurrence: `H.pick`",
+  ])
+
+-- The module's own `empty` shadows the prelude's. The second test expects the
+-- prelude's `empty` (length 0), so it fails on the module's value (length 3) and
+-- the first test passes; both engines report the same line-level verdict.
+ownEmptyFixtures : List (String, String)
+ownEmptyFixtures = [
+  (
+    "own/main.mdk",
+    "import test.{expectEqual}\n\nempty : List Int\nempty = [1, 2, 3]\n\nmain = println (length empty)\n\ntest \"user empty has three elements\" = expectEqual (length empty) 3\n\ntest \"user empty is not the prelude empty\" = expectEqual (length empty) 0\n",
+  ),
+]
+
+test "a module's own empty is the binding its tests read, on both engines" = inTree
+  ownEmptyFixtures
+  (dir =>
+    docCaseOnBoth
+      "\{dir}/own/main.mdk"
+      1
+      [
+        "ok   \{dir}/own/main.mdk:8: user empty has three elements",
+        "FAIL \{dir}/own/main.mdk:10: user empty is not the prelude empty",
+        "expected 3 but got 0",
+        "1/2 passed (1 failed, 0 errors",
+      ]
+      ["E-PANIC", "could not build"])

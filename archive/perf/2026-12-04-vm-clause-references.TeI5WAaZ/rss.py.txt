@@ -1,0 +1,35 @@
+"""Compare maximum resident memory for each installed VM command in a fresh process."""
+import csv,os,random,re,subprocess,sys
+from pathlib import Path
+src,control,candidate,out=map(lambda s:Path(s).resolve(),sys.argv[1:5])
+os.sched_setaffinity(0,{int(sys.argv[5])})
+out.mkdir(exist_ok=False,parents=True)
+roots={"control":control,"candidate":candidate}
+env={k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_"))}
+env.update(MEDAKA_STRICT="1",MEDAKA_VM_LINK="require")
+sql=b"round-trip (parseSelect . renderSelect == id): 87/87 PASS\nrejection  (unsupported SQL is a clean Err):   38/38 PASS\nshape      (exact canonical rendering):        12/12 PASS\nTOTAL: PASS\n"
+cases={"zero":[src/"pds/test/performance_resource_main.mdk","mst-insert","0"],"1000":[src/"pds/test/performance_resource_main.mdk","mst-insert","1000"],"sql":[src/"sqlite/sql_probe.mdk"]}
+rng=random.Random(58212)
+with (out/"rss.tsv").open("w",buffering=1) as stream:
+    writer=csv.writer(stream,delimiter="\t",lineterminator="\n")
+    writer.writerow(["case","round","arm","peak_KiB"])
+    for i in range(-1,5):
+        order=list(cases);rng.shuffle(order)
+        for k in order:
+            pair=list(roots);rng.shuffle(pair)
+            for arm in pair:
+                root=roots[arm];stat=out/"rss"
+                report=out/(k+"-"+arm+".route")
+                e=dict(env,MEDAKA_ROOT=str(root))
+                if i<0:e["MEDAKA_VM_LINK_REPORT"]=str(report)
+                p=subprocess.run(["/usr/bin/time","-o",stat,"-f","%M",root/"medaka","run","--engine=vm",*cases[k]],env=e,cwd=out,capture_output=True,check=True,timeout=240)
+                assert not p.stderr,p.stderr
+                if k=="sql":assert p.stdout==sql
+                else:
+                    n=0 if k=="zero" else 1000
+                    m=re.fullmatch(rb"MSTINSERT (\d+) (\d+) allocBytes=(\d+)\n",p.stdout)
+                    assert m and int(m[1])==int(m[2])==n,p.stdout
+                if i<0:
+                    line=report.read_text()
+                    assert line.startswith("path=linked ") and "libraryFrames=0" in line and "lowered=user" in line
+                else:writer.writerow([k,i,arm,int(stat.read_text())])

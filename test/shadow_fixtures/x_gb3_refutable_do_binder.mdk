@@ -1,0 +1,6 @@
+-- L1: the user's parameter `__do_x` survives the refutable `do` bind, 30
+f __do_x = do
+  (a, b) <- Some (1, 2)
+  pure (a + b, __do_x)
+
+main = println (f 30)

@@ -1,0 +1,6 @@
+-- L3: `lib.hub1` re-exports two distinct declarations of `foo` and `lib.hub2`
+-- re-exports `lib.hub1` whole; an alias of `lib.hub2` binds both, so `H.foo` is
+-- rejected on every verb, as at one hop
+import lib.hub2 as H
+
+main = println (H.foo 1)

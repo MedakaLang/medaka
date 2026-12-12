@@ -17,6 +17,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "warp"
 
 [[gate]]
@@ -33,6 +34,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[shard]]

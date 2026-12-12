@@ -559,15 +559,44 @@ methodLevelPredicateSlot mctx typarams tvMap c
       },
     ]
 
+-- Whether a predicate-keyed given on [scope]'s chain answers the goal
+-- [iface args], and with what: the vector the given's dictionary was built at,
+-- empty for a given that records none.  The match reads through a qualifier
+-- (`monoSameGiven`), so the vector can differ from the goal's in qualifiers,
+-- and in nothing else.
+export
+givenVectorAt : GraphCtx ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  Option (List Mono)
+givenVectorAt gctx iface args scope =
+  firstGivenVector
+    PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
+    (Scopes.visibleChain (currentScopeStore gctx ()) scope)
+    (givensForScope gctx scope)
+
+firstGivenVector : PredicateRequest ->
+  List Int ->
+  List GivenEntry ->
+  Option (List Mono)
+firstGivenVector request chain xs0 = go xs0
+  where
+    go [] = None
+    go (g :: rest) =
+      if givenInScope GSPredicateOnly g
+        && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
+        && predicateRequestMatchesSlot
+          request
+          g.geSlot then match g.geSlot.psArgs
+        PSArgsKnown given => Some given
+        PSArgsUnknown => Some []
+      else
+        go rest
+
 export
 goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
-goalGivenAt gctx iface args scope =
-  isSome
-      (activeFunDictPredOf
-        gctx
-        PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
-        scope)
-    || goalMatchesGiven gctx scope iface args
+goalGivenAt gctx iface args scope = isSome (givenVectorAt gctx iface args scope)
 
 -- register, per slot, the default body's constraint var id → `$dict_<method>_<slot>`
 -- in activeDictVars, so an in-body method ref unified to that var routes RDict.

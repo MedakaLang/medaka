@@ -15,6 +15,7 @@ backend.bc_emit_trmc
 backend.bc_extern
 backend.bc_frames
 backend.bc_isa
+backend.bc_listing
 backend.bc_native_exports
 backend.bc_object
 backend.bc_validate
@@ -32,6 +33,9 @@ backend.llvm_symbol_names
 backend.llvm_symbols
 backend.native_call_plan
 backend.package_identity
+backend.package_identity_sexp
+backend.package_interface
+backend.package_plan
 backend.runtime_c_abi
 backend.runtime_layout
 backend.trmc_analysis
@@ -45,12 +49,15 @@ driver.diagnostic_value
 driver.diagnostics
 driver.loader
 driver.main_autoprint
+driver.manifest_keys
+driver.package_graph
 driver.parse_diag_adapter
 eval.eval
 eval.u64_halves
 frontend.ast
 frontend.ast_codec
 frontend.ast_walk
+frontend.decl_heads
 frontend.desugar
 frontend.desugar_cache
 frontend.exhaust
@@ -70,6 +77,7 @@ frontend.parse_positions
 frontend.parse_result
 frontend.parser
 frontend.resolve
+frontend.resolved_check
 frontend.runtime_constructors
 frontend.source_sites
 frontend.visibility
@@ -94,8 +102,10 @@ ir.extern_types
 ir.extern_uses
 ir.sexp
 support.char
+support.content_digest
 support.diag_codes
 support.graph
+support.manifest
 support.opcount
 support.ordmap
 support.path
@@ -108,6 +118,7 @@ support.symbol_origin
 support.timer
 support.util
 tools.run_args
+tools.stdlib_fingerprint
 tools.vm_report
 tools.vm_run
 types.capability_manifest
@@ -130,6 +141,7 @@ types.evidence_coverage
 types.expr_loc
 types.extern_source
 types.ffi_bindings
+types.impl_orphan
 types.interface_frame
 types.invocation_basis
 types.manifest_publish

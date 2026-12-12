@@ -128,9 +128,9 @@ destructureArmFires orc p (Arm pat guards body) =
 -- to hoist), literals, `::`/`[…]` list patterns and ranges are excluded.
 destructurablePat : Oracle -> Pat -> Bool
 destructurablePat orc (PTuple ps) = allList (patIrrefutable orc) ps
-destructurablePat orc (PCon c ps) =
+destructurablePat orc (PCon c _ ps) =
   ctorIsSingle orc c && allList (patIrrefutable orc) ps
-destructurablePat orc (PRec c fs _) =
+destructurablePat orc (PRec c _ fs _) =
   ctorIsSingle orc c && allList (recPatFieldIrrefutable orc) fs
 destructurablePat _ _ = False
 
@@ -142,9 +142,9 @@ patIrrefutable : Oracle -> Pat -> Bool
 patIrrefutable _ (PVar _ _ _) = True
 patIrrefutable _ PWild = True
 patIrrefutable orc (PTuple ps) = allList (patIrrefutable orc) ps
-patIrrefutable orc (PCon c ps) =
+patIrrefutable orc (PCon c _ ps) =
   ctorIsSingle orc c && allList (patIrrefutable orc) ps
-patIrrefutable orc (PRec c fs _) =
+patIrrefutable orc (PRec c _ fs _) =
   ctorIsSingle orc c && allList (recPatFieldIrrefutable orc) fs
 patIrrefutable orc (PAs _ _ _ p) = patIrrefutable orc p
 patIrrefutable _ (PLit _ | PCons _ _ | PList _ | POr _ | PRng _ _ _ | PAnn _ _) =

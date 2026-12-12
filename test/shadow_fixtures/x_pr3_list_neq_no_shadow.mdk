@@ -1,0 +1,2 @@
+-- L6: with no `not` in scope a list `/=` still negates its equality: False for equal lists, True for unequal
+main = println "\{[1] /= [1]} \{[1] /= [2]}"

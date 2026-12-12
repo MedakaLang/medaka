@@ -26,6 +26,7 @@
    timing report — provided once, natively, instead of re-hand-rolled per gate.
    See the `gate run` section below. -}
 
+import support.path.{hostText, dirOf, baseOf, joinPath, canonicalOrSelf}
 import json.{
   Json(..),
   jArray,
@@ -35,11 +36,18 @@ import json.{
   get as jsonGet,
   asInt as jsonAsInt,
 }
-import driver.build_cmd.{envOr, defaultMedakaRoot}
-import driver.loader.{entrySearchRoots, findProjectRootOrSelf, readDeps}
-import support.path.{dirOf, baseOf, joinPath}
+import driver.build_cmd.{defaultMedakaRoot}
+import driver.loader.{
+  entrySearchRoots,
+  findProjectRootOrSelf,
+  moduleFileOf,
+  readDeps,
+}
+import list.{isSortedBy}
 import path.{normalize}
+import fs.{mkdirAll}
 import io.{runCommandOk}
+import temp.{createDirIn}
 import args.{
   ArgSpec,
   Args,
@@ -78,7 +86,9 @@ import tools.gate_pack.{
   budgetOutput,
   timeoutFor,
 }
+import support.char.{isIdentChar}
 import support.util.{
+  envOr,
   anyList,
   contains,
   endsWith,
@@ -97,8 +107,7 @@ import support.util.{
 import string.{
   contains as strContains,
   fromChars,
-  isAlpha,
-  isAlphaNum,
+  isAlphaAscii,
   isDigit,
   split as strSplit,
   stripPrefix,
@@ -287,6 +296,11 @@ registryPath None =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   joinPath (joinPath root "test") "gates.toml"
 
+-- The message for a registry that could not be read, shared by every verb.
+registryReadError : String -> String -> String
+registryReadError verb m =
+  "medaka gate \{verb}: cannot read registry: \{hostText m}"
+
 -- Every way `list` can end, as one value: the text to print, or the message to
 -- die with.  Keeping this a `Result` rather than sprinkling `exit 1` gives the
 -- command a SINGLE exit site (`emit`), so no error path can grow a
@@ -299,7 +313,7 @@ listOutput argv = do
     Ok sels =>
       let path = registryPath a.registry
       match readFile path
-        Err m => Err "medaka gate list: cannot read registry: \{m}"
+        Err m => Err (registryReadError "list" m)
         Ok src =>
           if a.shards then
             shardsOutput a.json a.selectors src
@@ -402,7 +416,7 @@ runGateCmd (sub :: _) =
 -- the human (or the shard) above this command, exactly as with `run_gates.sh`.
 
 -- One gate's outcome.  `spawnError` is "" unless the process could not be
--- started at all (a missing script, a failed `mktemp`, an ENOENT on `env`) —
+-- started at all (a missing script, a scratch directory error, an ENOENT on `env`) —
 -- which is a DIFFERENT fact from "the gate ran and exited non-zero", and the
 -- two must not be blurred into one failure count without saying which.
 -- `vacuous` is set only for a `kind = "native"` gate whose `--json` summary
@@ -450,15 +464,10 @@ stripSlash s =
   let n = stringLength s
   if n > 1 && stringSlice (n - 1) n s == "/" then stringSlice 0 (n - 1) s else s
 
--- `mktemp -d` under the scratch root.  The 6-X template is accepted by both GNU
--- and BSD mktemp; `mkdir -p` first because the root may not exist yet.
 makeGateScratch : String -> <IO> Result String String
 makeGateScratch root = do
-  _ <- runCommand "mkdir" ["-p", root]
-  do
-    (out, _) <- runCommandOk "mktemp" ["-d", "\{root}/medaka_gate_XXXXXX"]
-    let d = trimAscii out
-    if d == "" then Err "mktemp -d printed no path" else Ok d
+  () <- mapErr hostText (mkdirAll root)
+  mapErr hostText (createDirIn root)
 
 -- Best-effort recursive removal.  A gate writes an arbitrary TREE under its
 -- scratch dir (fixtures, oracle output, its own nested mktemp dirs), so the
@@ -760,6 +769,68 @@ nativeVacuous g code out =
       Some (0, 0) => True
       _ => False)
 
+-- One timed spawn of `cmd` under the gate's scratch dir and timeout.  `seconds`
+-- counts from `t0`, the row's start, so a prepare's time is part of its row's.
+-- `named` is what a spawn failure says could not start.
+spawnTimed : RunEnv ->
+  String ->
+  Int ->
+  Float ->
+  Gate ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  <IO> GateResult
+spawnTimed env scratch secs t0 g script sh named cmd =
+  let res = runCommand "env" (gateArgs env scratch secs cmd)
+  let dt = monotonicSec () - t0
+  match res
+    Err e => spawnFailure g script "could not spawn \{named}: \{e}" dt
+    Ok (code, out, errOut) => GateResult {
+      name = g.name,
+      script = script,
+      shell = sh,
+      exitCode = code,
+      timedOut = code == 124 || code == 137,
+      spawnError = "",
+      seconds = dt,
+      out = out,
+      err = errOut,
+      vacuous = False,
+    }
+
+-- The gate's `prepare` argv, run from the repository root through `sh` so the
+-- directory change does not depend on GNU `env -C`.  `None` when there is
+-- nothing to run or it exited 0; otherwise the failing gate's result, headed by
+-- the prepare's own argv (the gate script never ran), whose `spawnError` names
+-- the command and whose output is the command's.
+runPrepare : RunEnv ->
+  String ->
+  Int ->
+  Float ->
+  Gate ->
+  String ->
+  <IO> Option GateResult
+runPrepare _ _ _ _ g _
+  | isEmptyStrs g.prepare = None
+runPrepare env scratch secs t0 g script =
+  let argv = joinWith " " g.prepare
+  let named = "prepare `\{argv}`"
+  let cd = ["sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", env.root]
+  let r = spawnTimed env scratch secs t0 g script "sh" named (cd ++ g.prepare)
+  let note =
+    if r.spawnError /= "" then
+      r.spawnError
+    else if r.timedOut then
+      "\{named} timed out after \{intToString secs}s"
+    else
+      "\{named} failed (exit \{intToString r.exitCode})"
+  if r.spawnError == "" && r.exitCode == 0 then
+    None
+  else
+    Some ({ r | shell = "prepare", script = argv, spawnError = note })
+
 runOneGate : RunEnv -> Gate -> <IO> GateResult
 runOneGate env g =
   let script = "\{env.root}/\{g.run}"
@@ -772,27 +843,17 @@ runOneGate env g =
   else
     let (sh, cmd) = gateInvocation env g script
     let secs = timeoutFor env.timeoutOverride g.cost
+    let t0 = monotonicSec ()
     match makeGateScratch env.scratchRoot
       Err e => spawnFailure g script "could not create a scratch dir: \{e}" 0.0
-      Ok scratch =>
-        let t0 = monotonicSec ()
-        let res = runCommand "env" (gateArgs env scratch secs cmd)
-        let dt = monotonicSec () - t0
-        cleanupScratch scratch
-        match res
-          Err e => spawnFailure g script "could not spawn the gate: \{e}" dt
-          Ok (code, out, errOut) => GateResult {
-            name = g.name,
-            script = script,
-            shell = sh,
-            exitCode = code,
-            timedOut = code == 124 || code == 137,
-            spawnError = "",
-            seconds = dt,
-            out = out,
-            err = errOut,
-            vacuous = nativeVacuous g code out,
-          }
+      Ok scratch => match runPrepare env scratch secs t0 g script
+        Some failed =>
+          cleanupScratch scratch
+          failed
+        None =>
+          let r = spawnTimed env scratch secs t0 g script sh "the gate" cmd
+          cleanupScratch scratch
+          { r | vacuous = nativeVacuous g r.exitCode r.out }
 
 gateOk : GateResult -> Bool
 gateOk r = r.spawnError == "" && r.exitCode == 0 && not r.vacuous
@@ -1060,7 +1121,7 @@ writeReport : Option String -> String -> <IO> Bool
 writeReport None _ = True
 writeReport (Some p) body = match writeFile p body
   Err m =>
-    ePutStrLn "medaka gate run: could not write --report \{p}: \{m}"
+    ePutStrLn "medaka gate run: could not write --report \{p}: \{hostText m}"
     False
   Ok _ => True
 
@@ -1104,7 +1165,7 @@ runRunCmdBody argv = match parseRunArgs argv
     Ok sels =>
       let path = registryPath a.registry
       match readFile path
-        Err m => emit (Err "medaka gate run: cannot read registry: \{m}")
+        Err m => emit (Err (registryReadError "run" m))
         Ok src => match selectFor path a.selectors sels src
           Err m => emit (Err m)
           Ok gs => runSelected a gs
@@ -1610,25 +1671,21 @@ hasOndemand : List String -> Bool
 hasOndemand [] = False
 hasOndemand (t :: ts) = tierPartOf t == "ondemand" || hasOndemand ts
 
--- Sorted-and-unique in one predicate: strictly ascending.  Sorted keeps a
--- registry diff readable as a change of fact; unique stops one run being
--- declared twice, which would let a duplicate stand in for a missing tier.
-strictlyAscending : List String -> Bool
-strictlyAscending [] = True
-strictlyAscending (_ :: []) = True
-strictlyAscending (a :: b :: rest) = a < b && strictlyAscending (b :: rest)
-
 invalidTiersViolations : List Gate -> List String
 invalidTiersViolations [] = []
 invalidTiersViolations (g :: gs) =
   gateTiersErrors g ++ invalidTiersViolations gs
 
+-- Tiers must be sorted and unique, which strictly ascending says in one
+-- predicate.  Sorted keeps a registry diff readable as a change of fact; unique
+-- stops one run being declared twice, which would let a duplicate stand in for
+-- a missing tier.
 gateTiersErrors : Gate -> List String
 gateTiersErrors g
   | isEmptyStrs g.tiers = [
     "\{g.name}: tiers is empty — every gate has at least one run; a gate nothing invokes is tiers = [\"ondemand\"]",
   ]
-  | not (strictlyAscending g.tiers) =
+  | not (isSortedBy (<) g.tiers) =
     ["\{g.name}: tiers \{joinWith " " g.tiers} is not sorted and unique"]
   | hasOndemand g.tiers && listLen g.tiers > 1 = [
     "\{g.name}: tiers \{joinWith " " g.tiers} mixes 'ondemand' with a real run — 'ondemand' means nothing invokes this gate, so it appears alone or not at all",
@@ -1678,6 +1735,23 @@ invalidLinkViolations (g :: gs)
   | otherwise =
     "\{g.name}: link '\{g.link}' is not one of production/differential"
       :: invalidLinkViolations gs
+
+-- A `prepare` argv is a program followed by its arguments, so its first element
+-- is the program and cannot be empty.  `medaka gate run` is handed only the
+-- `kind = "native"` rows (`test/run_gates.sh`), so a prepare on any other row
+-- would pass verify and never run.
+invalidPrepareViolations : List Gate -> List String
+invalidPrepareViolations [] = []
+invalidPrepareViolations (g :: gs) =
+  let unrun =
+    if g.kind /= "native" && not (isEmptyStrs g.prepare) then
+      ["\{g.name}: `prepare` runs only for a native row (kind is `\{g.kind}`)"]
+    else
+      []
+  let noProgram = match g.prepare
+    "" :: _ => ["\{g.name}: prepare has an empty first element (the program)"]
+    _ => []
+  unrun ++ noProgram ++ invalidPrepareViolations gs
 
 -- Checks 11 and 12 (#2591, #2595): the two PAIRED migration families.  Both are
 -- claims about the script rather than about the epic's schedule, and a claim one
@@ -1759,7 +1833,7 @@ pairedHeaderErrors p root g =
     []
   else match readFile (joinPath root g.run)
     Err m => [
-      "\{g.name}: migration '\{g.migration}' but its run script cannot be read to confirm the reason: \{g.run}: \{m}",
+      "\{g.name}: migration '\{g.migration}' but its run script cannot be read to confirm the reason: \{g.run}: \{hostText m}",
     ]
     Ok src => match becauseClasses p.tag (splitNl src)
       [] => [
@@ -1956,9 +2030,6 @@ data GateChunk = GateChunk {
   text : String,
 }
 
-isIdentChar : Char -> Bool
-isIdentChar c = isAlphaNum c || c == '_' || c == '\''
-
 charAtOr : Array Char -> Int -> Int -> Char
 charAtOr cs n i = if i < n then arrayGetUnsafe i cs else ' '
 
@@ -2022,7 +2093,7 @@ startsChunk l =
     False
   else
     let c = arrayGetUnsafe 0 cs
-    isAlpha c || c == '_'
+    isAlphaAscii c || c == '_'
 
 identPrefix : String -> String
 identPrefix s =
@@ -2462,49 +2533,24 @@ importsBack resolve file mods0 = go mods0
       Followed path _ => path == file || go ms
       _ => go ms
 
-{- | `fileOfModuleId` in `compiler/driver/loader.mdk`, which is private to it:
-   a module id maps to a path under a root by splitting on `.` and joining
-   with `/`. -}
-moduleFile : String -> String -> String
-moduleFile root m = "\{root}/\{joinWith "/" (splitOnChar '.' m)}.mdk"
-
-firstModuleFile : List String -> String -> <IO> Option String
-firstModuleFile [] _ = None
-firstModuleFile (r :: rs) m =
-  let p = moduleFile r m
-  if fileExists p then Some p else firstModuleFile rs m
-
-{- | Resolve one import the way the loader would for a module sitting in
-   `roots` (its own directory, then its project root): project-local first,
-   then the stdlib, then a `[dependencies]` root, whose module ids are the
-   dep name followed by the path under that dep's own tree. -}
+{- | Resolve one import with the loader's own resolution (`moduleFileOf`) for
+   a module sitting in `roots` (its own directory, then its project root):
+   project-local first, then a `[dependencies]` module or the stdlib, neither
+   of which is followed. -}
 resolveGateImport : String ->
   List String ->
   List (String, String) ->
   String ->
   <IO> ImportTarget
-resolveGateImport root roots deps m = match firstModuleFile roots m
+resolveGateImport root roots deps m = match moduleFileOf [] roots m
   Some p => match readFile p
     Ok src => Followed (relToRoot root p) src
     Err _ => Unresolvable
   None =>
-    if fileExists (moduleFile (joinPath root "stdlib") m)
-      || depHolds deps m then
+    if isSome (moduleFileOf deps [joinPath root "stdlib"] m) then
       Elsewhere
     else
       Unresolvable
-
-depHolds : List (String, String) -> String -> <IO> Bool
-depHolds deps m = match splitOnChar '.' m
-  seg0 :: r0 :: rs => depHoldsGo deps seg0 (joinWith "." (r0 :: rs))
-  _ => False
-
-depHoldsGo : List (String, String) -> String -> String -> <IO> Bool
-depHoldsGo xs0 seg0 sub = go xs0
-  where
-    go [] = False
-    go ((nm, dr) :: rest) =
-      if nm == seg0 && fileExists (moduleFile dr sub) then True else go rest
 
 relToRoot : String -> String -> String
 relToRoot root p =
@@ -2521,7 +2567,7 @@ nativeGradeErrors root g
     let path = joinPath root g.run
     match readFile path
       Err m => [
-        "\{g.name}: kind 'native' but its module cannot be read to check process grading: \{g.run}: \{m}",
+        "\{g.name}: kind 'native' but its module cannot be read to check process grading: \{g.run}: \{hostText m}",
       ]
       Ok src =>
         let dir = dirOf path
@@ -2583,6 +2629,7 @@ verifyClasses root gates shs = match gateCandidates root
       ("invalid tiers", invalidTiersViolations gates),
       ("invalid migration class", invalidMigrationViolations gates),
       ("invalid link profile", invalidLinkViolations gates),
+      ("invalid prepare", invalidPrepareViolations gates),
       (
         "unpaired shell-because",
         pairedHeaderViolations shellPairing root gates,
@@ -2657,7 +2704,7 @@ verifyCmdBody argv = match parseVerifyArgs argv
   Ok a =>
     let path = registryPath a.registry
     match readFile path
-      Err m => emit (Err "medaka gate verify: cannot read registry: \{m}")
+      Err m => emit (Err (registryReadError "verify" m))
       Ok src => match parseRegistry src
         Err m => emit (Err "medaka gate verify: \{m}")
         Ok gates => match parseShards src
@@ -2867,6 +2914,20 @@ renderGateLines [] = ""
 renderGateLines ((g, rs) :: hs) =
   "  GATE      \{g.name}  (\{joinWith ", " rs})\n" ++ renderGateLines hs
 
+-- Under a blast-radius verdict the whole suite runs anyway; the entries whose
+-- own sources or corpus name the path are still listed, with what each costs
+-- to run locally, because they are the gates most likely to go red.
+renderBlastGateLines : List (Gate, List String) -> String
+renderBlastGateLines [] = ""
+renderBlastGateLines ((g, rs) :: hs) =
+  let needs =
+    if isEmptyStrs g.toolchain then
+      ""
+    else
+      "; toolchain \{joinWith ", " g.toolchain}"
+  "  GATE      \{g.name}  (\{joinWith ", " rs}; cost \{g.cost}\{needs})\n"
+    ++ renderBlastGateLines hs
+
 renderWholeTree : List Gate -> String
 renderWholeTree [] = ""
 renderWholeTree (g :: gs) =
@@ -2907,7 +2968,12 @@ explainOutput path gates =
   let tok = tokenSection path gates
   let hits = explainPathHits path gates
   match blastHit blastRadiusPrefixes path
-    Some p => "  FULL      blast-radius:\{p}\n" ++ blastNote ++ wt ++ tok
+    Some p =>
+      "  FULL      blast-radius:\{p}\n"
+        ++ blastNote
+        ++ renderBlastGateLines hits
+        ++ wt
+        ++ tok
     None =>
       if isEmptyHits hits then
         (if isProsePath path then
@@ -2974,7 +3040,7 @@ explainRelative root canon =
       (stripPrefix prefix canon)
 
 -- The canonical form of an absolute path that may not exist.  `normalize` runs
--- FIRST: canonicalizePath hands back an unresolvable path unchanged, so a `..`
+-- FIRST: canonicalOrSelf hands back an unresolvable path unchanged, so a `..`
 -- left in place would let `/repo/../etc/x` pass the prefix test as under
 -- `/repo`.  An existing path is then canonicalized whole.  A missing one (a file
 -- a diff deleted) has its PARENT canonicalized and its basename re-appended, so
@@ -2985,11 +3051,11 @@ realAbsolute : String -> <IO> String
 realAbsolute tok =
   let norm = normalize tok
   if fileExists norm then
-    canonicalizePath norm
+    canonicalOrSelf norm
   else
     -- `dirOf "/x"` is "", which stands for the root.
     let dir = dirOf norm
-    childOf (canonicalizePath (if dir == "" then "/" else dir)) (baseOf norm)
+    childOf (canonicalOrSelf (if dir == "" then "/" else dir)) (baseOf norm)
 
 childOf : String -> String -> String
 childOf dir name = if dir == "/" then "/\{name}" else joinPath dir name
@@ -3005,7 +3071,7 @@ explainTargetIn root tok =
 explainTarget : String -> <IO> Result String String
 explainTarget tok =
   explainTargetIn
-    (canonicalizePath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())))
+    (canonicalOrSelf (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())))
     tok
 
 explainCmdBody : List String -> <IO> Unit
@@ -3023,8 +3089,7 @@ explainCmdBody argv = match parseExplainArgs argv
         else
           let path = registryPath a.registry
           match readFile path
-            Err m =>
-              emit (Err "medaka gate explain: cannot read registry: \{m}")
+            Err m => emit (Err (registryReadError "explain" m))
             Ok src => match parseRegistry src
               Err m => emit (Err "medaka gate explain: \{m}")
               Ok gates => putStr (explainOutput tok gates)
@@ -3041,14 +3106,13 @@ explainCmdBody argv = match parseExplainArgs argv
 --      DECLARES it, transitively.  The edges come from the manifests'
 --      `[dependencies]` sections, read with the LOADER's own `readDeps`, which
 --      is the only path a cross-project import resolves through
---      (`driver/loader.mdk`: `resolveDepFile` consults declared dep names and
---      nothing else; its `findInRoots` fallback ranges only over the entry's own
---      dir, its project root, and the stdlib root).  NEVER from import names:
+--      (`driver/package_graph.mdk`: `resolveImport` reaches another package
+--      only through a declared dependency name).  NEVER from import names:
 --      an import name can coincide with a stdlib module's name, so an
 --      import-grep graph invents edges no manifest declares.  Dep VALUES are
 --      compared realpath-canonicalized rather than matched by the manifest KEY,
 --      so `parsec = "../parsec"` and `pc = "../parsec"` are ONE edge —
---      `loader.revLookupRoot` draws exactly the same line for the same reason.
+--      `package_graph.rootName` draws exactly the same line for the same reason.
 --   3. CORPUS — a gate whose `corpus` names a PROJECT reads that project's tree
 --      as its fixture corpus (`wasm/diff_gzip` -> gzip, `wasm/diff_sqlite` ->
 --      `sqlite`, both owned by `compiler`).  Those are reverse edges no manifest
@@ -3219,14 +3283,8 @@ corpusProjectEdges univ (g :: gs) =
 -- realpath-compare one manifest-resolved dep root against each project dir, so
 -- `sqlite/../parsec` and parsec are recognised as the same directory.
 projectForRoot : String -> List String -> String -> <IO> Option String
-projectForRoot root xs0 dr = go xs0
-  where
-    go [] = None
-    go (q :: qs) =
-      if canonicalizePath (joinPath root q) == canonicalizePath dr then
-        Some q
-      else
-        go qs
+projectForRoot root xs0 dr =
+  find (q => canonicalOrSelf (joinPath root q) == canonicalOrSelf dr) xs0
 
 depRootsOf : List (String, String) -> List String
 depRootsOf [] = []
@@ -3357,7 +3415,7 @@ reachPaths a = match a.pathsFrom
   Some f => match readFile f
     Err m =>
       ePutStrLn
-        "medaka gate reach: cannot read \{f} (\{m}) — failing open to every project"
+        "medaka gate reach: cannot read \{f} (\{hostText m}) — failing open to every project"
       []
     Ok src => a.paths ++ nonBlankPaths (splitNl src)
 
@@ -3371,7 +3429,7 @@ reachCmdBody argv = match parseReachArgs argv
   Ok a =>
     let rpath = registryPath a.registry
     match readFile rpath
-      Err m => emit (Err "medaka gate reach: cannot read registry: \{m}")
+      Err m => emit (Err (registryReadError "reach" m))
       Ok src => match parseRegistry src
         Err m => emit (Err "medaka gate reach: \{m}")
         Ok gates =>
@@ -3506,7 +3564,7 @@ ciOneRow root gates sh = match ciShardGates sh.name gates
   rowGates => match readFile (joinPath root sh.rationale)
     Err m =>
       Err
-        "medaka gate ci: shard '\{sh.name}': cannot read rationale \{sh.rationale}: \{m}"
+        "medaka gate ci: shard '\{sh.name}': cannot read rationale \{sh.rationale}: \{hostText m}"
     Ok src => Ok (ciRowLines rowGates (dropTrailBlank (splitNl src)) sh)
 
 ciRowsLoop : String ->
@@ -3626,7 +3684,7 @@ ciWrite : String -> String -> String -> <IO> Unit
 ciWrite wfPath wfSrc out
   | out == wfSrc = putStr "medaka gate ci: \{wfPath} already up to date\n"
   | otherwise = match writeFile wfPath out
-    Err m => emit (Err "medaka gate ci: cannot write \{wfPath}: \{m}")
+    Err m => emit (Err "medaka gate ci: cannot write \{wfPath}: \{hostText m}")
     Ok _ => putStr "medaka gate ci: regenerated the gates matrix in \{wfPath}\n"
 
 -- The first line at which the on-disk file and the regenerated text part
@@ -3676,9 +3734,10 @@ ciCmdBody argv = match parseCiArgs argv CiArgs {
     let regPath = registryPath a.registry
     let wfPath = ciWorkflowPath a.workflow root
     match readFile regPath
-      Err m => emit (Err "medaka gate ci: cannot read registry: \{m}")
+      Err m => emit (Err (registryReadError "ci" m))
       Ok regSrc => match readFile wfPath
-        Err m => emit (Err "medaka gate ci: cannot read \{wfPath}: \{m}")
+        Err m =>
+          emit (Err "medaka gate ci: cannot read \{wfPath}: \{hostText m}")
         Ok wfSrc => match ciNewText root regPath regSrc wfSrc
           Err m => emit (Err m)
           Ok out =>
@@ -3726,7 +3785,9 @@ balWrite regPath regSrc out head
       "\{head}medaka gate balance: \{regPath} already balanced — no shard assignment changed\n"
   | otherwise = match writeFile regPath out
     Err m =>
-      emit (Err "\{head}medaka gate balance: cannot write \{regPath}: \{m}")
+      emit
+        (Err
+          "\{head}medaka gate balance: cannot write \{regPath}: \{hostText m}")
     Ok _ =>
       putStr
         "\{head}medaka gate balance: rewrote the shard assignments in \{regPath}\n"
@@ -3765,12 +3826,12 @@ balCmdBody argv = match parseBalArgs argv BalArgs {
     let regPath = registryPath a.registry
     let basePath = balBaselinePath a.baseline root
     match readFile regPath
-      Err m => emit (Err "medaka gate balance: cannot read registry: \{m}")
+      Err m => emit (Err (registryReadError "balance" m))
       Ok regSrc => match readFile basePath
         Err m =>
           emit
             (Err
-              "medaka gate balance: cannot read cost baseline \{basePath}: \{m}")
+              "medaka gate balance: cannot read cost baseline \{basePath}: \{hostText m}")
         Ok baseSrc =>
           let orcs = balGateOracles root regSrc
           let known = knownOracles root
@@ -3833,12 +3894,12 @@ budgetCmdBody argv = match parseBudgetArgs argv
     let regPath = registryPath a.registry
     let basePath = balBaselinePath a.baseline root
     match readFile regPath
-      Err m => emit (Err "medaka gate budget: cannot read registry: \{m}")
+      Err m => emit (Err (registryReadError "budget" m))
       Ok regSrc => match readFile basePath
         Err m =>
           emit
             (Err
-              "medaka gate budget: cannot read cost baseline \{basePath}: \{m}")
+              "medaka gate budget: cannot read cost baseline \{basePath}: \{hostText m}")
         Ok baseSrc =>
           emit
             (budgetOutput

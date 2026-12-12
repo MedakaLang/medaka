@@ -7,24 +7,15 @@
      library alone, so a module that decodes a token does not reach the signing
      path of whatever module defines the token's format. -}
 
-import base64.{decodeUrlSafe, encodeUrlSafe}
+import base64.{decodeUrlSafeUnpadded, encodeUrlSafeUnpadded}
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import json.{Json, Json(..), jObject, parse}
-import string.{split, stripSuffix}
-
--- RFC 7515 §2 requires base64url with the trailing `=` omitted, while
--- `base64.encodeUrlSafe`/`decodeUrlSafe` are RFC 4648 §5 and keep the
--- padding, `decodeUrlSafe` rejecting any length that is not a multiple of
--- four. These two adapt between the conventions.
-stripPadding : String -> String
-stripPadding s = match stripSuffix "=" s
-  Some shorter => stripPadding shorter
-  None => s
+import string.{contains, split}
 
 -- These two share `base64.encode`/`decode`'s signature but not their
--- alphabet or their padding convention, which is the whole reason they
--- exist; rule-stdlib-reimpl compares declared signatures only, so it flags
--- both — disabled for this file rather than delegated away.
+-- alphabet or their padding convention; rule-stdlib-reimpl compares declared
+-- signatures only, so it flags both although each delegates to the
+-- `base64` unpadded codec.
 -- lint-disable-file rule-stdlib-reimpl
 {- | The unpadded base64url encoding of `bytes` (RFC 7515 §2).
 
@@ -34,10 +25,11 @@ stripPadding s = match stripSuffix "=" s
      "aA" -}
 export
 b64uEncode : Bytes -> String
-b64uEncode bytes = stripPadding (encodeUrlSafe bytes)
+b64uEncode = encodeUrlSafeUnpadded
 
 {- | The bytes of an unpadded base64url segment, or why it is not one. A
-     length that cannot be a valid unpadded segment is refused before decoding.
+     segment containing `=` is refused, and so is a length that cannot be a
+     valid unpadded segment.
 
      > map decodeUtf8 (b64uDecode "aGk")
      Ok (Some "hi")
@@ -45,11 +37,10 @@ b64uEncode bytes = stripPadding (encodeUrlSafe bytes)
      Err "jwt: segment length is not a valid unpadded base64url length" -}
 export
 b64uDecode : String -> Result String Bytes
-b64uDecode s = match stringLength s % 4
-  0 => decodeUrlSafe s
-  2 => decodeUrlSafe "\{s}=="
-  3 => decodeUrlSafe "\{s}="
-  _ => Err "jwt: segment length is not a valid unpadded base64url length"
+b64uDecode s
+  | not (contains "=" s) && stringLength s % 4 == 1 =
+    Err "jwt: segment length is not a valid unpadded base64url length"
+  | otherwise = decodeUrlSafeUnpadded s
 
 {- | A token split into its header, claims and signature segments (RFC 7515
      §7.1), or `None` when it does not have exactly three `.`-separated parts.

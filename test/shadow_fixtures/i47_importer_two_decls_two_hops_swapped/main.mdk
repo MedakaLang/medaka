@@ -1,0 +1,5 @@
+-- L3 (#4953): the i45 shape with `lib.hub1` listing `lib.b` first; the order of the
+-- hub's lines changes no verdict, so the occurrence is a located ambiguity on every verb
+import lib.hub2.{foo}
+
+main = println (foo 1)

@@ -324,6 +324,10 @@ is not, which for `Display` is nearly always: how a value should look to a perso
 a design decision, not a property of its fields. That is why `Expense` above derived
 `Debug` and wrote `Display` by hand.
 
+How the compiler chooses between implementations, and the interfaces that work on
+type constructors such as `List`, are covered in depth in the
+[interfaces topic](../advanced/interfaces-1-selection.md) of Advanced Topics.
+
 ---
 
 Next, [chapter 6](06-working-with-data.md) covers the containers you keep data in

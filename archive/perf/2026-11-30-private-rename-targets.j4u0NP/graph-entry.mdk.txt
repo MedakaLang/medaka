@@ -1,0 +1,27 @@
+import frontend.parser.{parseLocated}
+import frontend.desugar.{desugarIn}
+import frontend.ast.{Decl}
+import ir.sexp.{programToSexp}
+import types.private_mangle.{mangleUnits, scopeUnitNames, mangleCtorCollisions}
+import support.timer.{allocSnap}
+import string.{join}
+
+readUnit : String -> String -> <IO> List Decl
+readUnit dir mid = match readFile (dir ++ "/" ++ mid ++ ".mdk")
+  Ok source => desugarIn mid (parseLocated source)
+  Err msg => panic msg
+
+main = match args ()
+  mode :: dir :: names =>
+    let core = readUnit dir "core"
+    let units = map (mid => (mid, readUnit dir mid)) names
+    let before = allocSnap ()
+    let (prelude, result) = match mode
+          "mangle" => mangleUnits core units
+          "scope" => scopeUnitNames None core units
+          "ctors" => mangleCtorCollisions [] core units
+          _ => panic "expected pass name"
+    let after = allocSnap ()
+    ePutStrLn (floatToString (after - before))
+    println (join "\n" (programToSexp prelude :: map ((mid, decls) => mid ++ "\n" ++ programToSexp decls) result))
+  _ => panic "expected pass, directory and module ids"

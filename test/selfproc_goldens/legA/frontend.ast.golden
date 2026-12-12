@@ -4,6 +4,8 @@ authTermNames : List EffParamTy -> List String
 authTermSurface : (String -> String) -> EffParamTy -> String
 authTermsSurface : (String -> String) -> List EffParamTy -> String
 binderDomainSurface : Option EffAtomTy -> String
+bindersListOnto : List Pat -> List (String, BinderId) -> List (String, BinderId)
+bindersOnto : Pat -> List (String, BinderId) -> List (String, BinderId)
 constraintUnresolved : String -> List Ty -> Constraint
 ctorBindersSource : List (String, KindAnn) -> String
 ctorBindersSurface : List (String, KindAnn) -> String
@@ -40,6 +42,7 @@ hasFoldable : List Decl -> Bool
 hasOrdering : List Decl -> Bool
 hostRows : String -> List (String, (List (String, String), a)) -> List (String, (String, a))
 hostSymbol : String -> List (String, String) -> Option String
+identModule : Ident -> String
 identOriginBuiltin : IdentOrigin
 identOriginFold : a -> (String -> a) -> IdentOrigin -> a
 identOriginOf : TyConOrigin -> Option IdentOrigin
@@ -47,12 +50,12 @@ ifaceIdMatches : String -> String -> Bool
 ifaceIdentity : TyConOrigin -> String -> String
 ifaceMethodName : IfaceMethod -> String
 implMethodName : ImplMethod -> String
+injectIntoLast : List Decl -> List (String, List Decl) -> List (String, List Decl)
 intMinLiteralHelp : String
 intMinLiteralMsg : String
 isBoxed64Head : String -> Bool
 isFixedIntHead : String -> Bool
 isFixedWidthHead : String -> Bool
-isHint : String -> Bool
 isI32Head : String -> Bool
 isI64Head : String -> Bool
 isPreludeSpelling : String -> String -> Bool
@@ -74,6 +77,7 @@ mapConstraintsB : (Ty -> (Ty, Bool)) -> List Constraint -> (List Constraint, Boo
 mapDoStmtB : (Ty -> (Ty, Bool)) -> DoStmt -> (DoStmt, Bool)
 mapDoStmtsB : (Ty -> (Ty, Bool)) -> List DoStmt -> (List DoStmt, Bool)
 mapExprsB : (Ty -> (Ty, Bool)) -> List Expr -> (List Expr, Bool)
+mapFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
 mapFieldAssignsB : (Ty -> (Ty, Bool)) -> List FieldAssign -> (List FieldAssign, Bool)
 mapFieldsB : (Ty -> (Ty, Bool)) -> List Field -> (List Field, Bool)
 mapFunClause : (Expr -> Expr) -> FunClause -> FunClause
@@ -98,6 +102,7 @@ mapTyListB : (Ty -> (Ty, Bool)) -> List Ty -> (List Ty, Bool)
 mapVariantB : (Ty -> (Ty, Bool)) -> Variant -> (Variant, Bool)
 mapVariantsB : (Ty -> (Ty, Bool)) -> List Variant -> (List Variant, Bool)
 mkIdent : Ns -> TyConOrigin -> String -> Option Ident
+moduleKey : ModuleId -> String
 negateLiteral : Int -> Int
 noBinderId : BinderId
 noDeclLoc : Loc
@@ -110,6 +115,7 @@ orExpand : Pat -> List Pat
 orProduct : List Pat -> List (List Pat)
 paramCandidates : List Pat -> List (List Pat)
 patAnnotTys : Pat -> List Ty
+patBinders : Pat -> List (String, BinderId)
 patBindings : Pat -> List String
 patBoundNames : Pat -> List String
 patHasAnnot : Pat -> Bool
@@ -123,6 +129,7 @@ programIsCore : List Decl -> Bool
 propParamName : PropParam -> String
 qualifiedLocal : String -> String -> String
 qualifierSource : (String -> String) -> List EffParamTy -> String
+recBindersOnto : List RecPatField -> List (String, BinderId) -> List (String, BinderId)
 recFieldAnnotTys : RecPatField -> List Ty
 recFieldBindings : RecPatField -> List String
 recFieldCandidates : RecPatField -> List RecPatField
@@ -137,7 +144,6 @@ sameTyConHead : String -> TyConOrigin -> String -> TyConOrigin -> Bool
 satAdd : Int -> Int -> Int
 satMul : Int -> Int -> Int
 setDeclNameLoc : Loc -> Decl -> Decl
-startsWithAt : Array Char -> Bool
 stripLocE : Expr -> Expr
 superUnresolved : String -> List String -> Super
 tabHasName : String -> List (TabKey, a) -> Bool

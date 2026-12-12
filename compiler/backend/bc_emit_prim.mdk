@@ -6,7 +6,7 @@ import frontend.ast.{Lit(..), BinderId(..), isTaggedFixedHead}
 import ir.core_ir.{CExpr(..)}
 import list.{findIndex}
 import map as M
-import string.{toUpper}
+import string.{toUpperAscii}
 
 literalHead : CExpr -> Option String
 literalHead (CLit (LInt _)) = Some "Int"
@@ -132,7 +132,7 @@ unaryFramed state op node = unaryHead op (operandHead state node)
 
 kindOf : String -> Result EmitFault Int
 kindOf tag =
-  let key = toUpper tag
+  let key = toUpperAscii tag
   match findIndex (== key) valueKinds
     Some kind => Ok kind
     None =>

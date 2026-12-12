@@ -2,6 +2,7 @@
 #include "vm/opcodes.h"
 #include "vm/value.h"
 #include "vm/vm.h"
+#include <gc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -26,7 +27,7 @@ static void function(object *o, const unsigned char *code, size_t len) {
 }
 static object fixture(const char *type, const char *ctor, unsigned ordinal, unsigned arity, unsigned mode) {
   object o = {{'M','D','K','B'}, 4, 0, 0, 0, 0, 0, 0, 0, 0};
-  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); name(&o, "m");
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); name(&o, "m"); byte(&o, 0); word(&o, 0);
   word(&o, 2); numeric(&o, 42); byte(&o, 5); o.ctor_constant = o.n; word(&o, 1);
   prefix(&o, type, ctor, ordinal, arity);
   unsigned char code[32]; size_t n = 0;
@@ -62,7 +63,7 @@ static int run(object o, mdk_vm_word expected_header, unsigned arity, unsigned m
 
 static object switch_fixture(unsigned arity, int duplicate) {
   object o = {{'M','D','K','B'}, 4, 0, 0, 0, 0, 0, 0, 0, 0};
-  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); name(&o, "m");
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); name(&o, "m"); byte(&o, 0); word(&o, 0);
   word(&o, 5); numeric(&o, 42); byte(&o, 5); word(&o, 1);
   byte(&o, 6); word(&o, duplicate ? 2 : 1); word(&o, 1); word(&o, arity ? 19 : 14);
   if (duplicate) { word(&o, 4); word(&o, arity ? 19 : 14); }
@@ -82,7 +83,7 @@ static object switch_fixture(unsigned arity, int duplicate) {
 static object definitions(unsigned mode) {
   object o = {{'M','D','K','B'}, 4, 0, 0, 0, 0, 0, 0, 0, 0};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
-  name(&o, mode == 8 ? "core" : "m");
+  name(&o, mode == 8 ? "core" : "m"); byte(&o, 0); word(&o, 0);
   word(&o, 1); numeric(&o, 42);
   word(&o, 4);
   byte(&o, 10); name(&o, mode == 7 ? "other" : mode == 8 ? "core" : "m");
@@ -101,7 +102,7 @@ static object definitions(unsigned mode) {
 static int builder_projection(void) {
   object o = {{'M','D','K','B'}, 4, 0, 0, 0, 0, 0, 0, 0, 0};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION);
-  word(&o, MDK_ABI_VERSION); name(&o, "m"); word(&o, 0);
+  word(&o, MDK_ABI_VERSION); name(&o, "m"); byte(&o, 0); word(&o, 0); word(&o, 0);
   prefix(&o, "Local", "Token", 0, 3);
   const unsigned char code[] = {
     MDK_BC_LIST_BUILDER_NEW, MDK_BC_FIELD_GET, 0, 0, 0, 0, MDK_BC_RETURN,
@@ -120,8 +121,41 @@ static int builder_projection(void) {
   return refused(o, "invalid planned type identity");
 }
 
+/* A measured size is remembered between collections. The remembered answer
+   is the collector's own, for every word of every cell: cells of each small
+   size, which share pages, and cells too large to share one. */
+static int measured_cells(void) {
+  enum { CELLS = 600, SIZES = 9 };
+  static const size_t fields[SIZES] = {0, 1, 2, 3, 5, 12, 100, 255, 700};
+  static mdk_vm_word zeros[700];
+  mdk_vm_word local[4] = {MDK_TUPLE_TAG, 3, 5, 7};
+  mdk_vm_word *cells = GC_malloc(CELLS * sizeof(*cells));
+  if (!cells) return 0;
+  for (size_t i = 0; i < CELLS; ++i)
+    if (!(cells[i] = mdk_vm_make_cell(MDK_TUPLE_TAG, fields[i % SIZES], zeros))) return 0;
+  for (int round = 0; round < 3; ++round) {
+    if (round == 2) GC_gcollect();
+    for (size_t i = 0; i < CELLS; ++i) {
+      size_t words = GC_size((void *)(uintptr_t)cells[i]) / sizeof(mdk_vm_word);
+      if (words < fields[i % SIZES] + 1 || mdk_vm_storage_words(cells[i]) != words ||
+          !mdk_vm_heap_cell(cells[i], words) || mdk_vm_heap_cell(cells[i], words + 1) ||
+          !mdk_vm_tuple(cells[i], (uint32_t)fields[i % SIZES])) return 0;
+      for (size_t at = 1; at < words; ++at) {
+        mdk_vm_word inside = cells[i] + (mdk_vm_word)(at * sizeof(mdk_vm_word));
+        if (mdk_vm_heap_cell(inside, 1) || mdk_vm_cell(inside, 1) ||
+            mdk_vm_storage_words(inside)) return 0;
+      }
+    }
+    if (mdk_vm_cell((mdk_vm_word)(uintptr_t)local, 1) ||
+        mdk_vm_storage_words((mdk_vm_word)(uintptr_t)local) ||
+        mdk_vm_heap_cell((mdk_vm_word)(uintptr_t)zeros, 1)) return 0;
+  }
+  GC_reachable_here(cells);
+  return 1;
+}
+
 int vm_constructor_tests(void) {
-  if (!builder_projection()) goto fail;
+  if (!builder_projection() || !measured_cells()) goto fail;
   const struct { const char *type, *name; unsigned ord, arity; mdk_vm_word header; } rows[] = {
     {"Option", "Some", 0, 1, MDK_TAG_SOME}, {"Option", "None", 1, 0, MDK_TAG_NONE},
     {"Result", "Ok", 0, 1, MDK_TAG_OK}, {"Result", "Err", 1, 1, MDK_TAG_ERR},

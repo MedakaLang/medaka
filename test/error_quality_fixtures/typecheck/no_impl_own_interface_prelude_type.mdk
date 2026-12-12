@@ -1,0 +1,4 @@
+interface Shown a where
+  shown : a -> String
+
+main = println (shown (Some 1))

@@ -274,14 +274,13 @@ main = println (readConfig "../secret.txt")
 ```
 
 ```medaka-expect
-Err (cfg/../secret.txt is outside the granted authority ["cfg/*"])
+Err (ENOTCAPABLE: cfg/../secret.txt is outside the granted authority ["cfg/*"])
 ```
 
 The same holds for a symlink inside `cfg/` that points out of it, and for a file
 not created yet: a new file under `cfg/` resolves through the part of its path
 that exists. A function that returns a `Result` answers with that `Err`;
-`fileExists` and `canonicalizePath`, which have no error to return, panic with the
-same message. The grant is also what the manifest records, so a host that trusts
+`fileExists`, which has no error to return, panics with the same message. The grant is also what the manifest records, so a host that trusts
 `cfg/*` from the manifest reads it as the program does. A bare `<FileRead>`
 grants every path, and confines nothing.
 
@@ -333,10 +332,10 @@ The check has limits, each listed under "Open edges" in the
 - The runtime checks the path, and the operating system then opens it. A
   symlink swapped inside `cfg/` between those two steps can reach a file
   outside it.
-- A wasm build cannot check a path at all, so `medaka build --target wasm`
-  refuses a call that grants a pattern such as `"cfg/*"`, at that call. A
-  whole-domain or exact-path grant builds, including through `io.readLines`
-  or `fs.isFile`, which pass on their caller's grant.
+- A wasm build makes the same check in its host, with three small
+  differences from a native build: there are no symbolic links in the
+  browser's file system, the path length limit is Linux's on every platform,
+  and a path holding a NUL byte is an `Err`.
 - An authority opened from an existential, and an instance head's index
   inside a method body, are granted the whole domain. The declaration that
   reaches them is held to its own row, so that row bounds them.

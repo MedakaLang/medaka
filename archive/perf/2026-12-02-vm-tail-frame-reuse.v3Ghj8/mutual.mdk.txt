@@ -1,0 +1,14 @@
+left : Int -> Int -> Int
+left n a = if n == 0 then a else right (n-1) (a+2)
+right : Int -> Int -> Int
+right n a = if n == 0 then a else left (n-1) (a+1)
+
+main = match args ()
+  [arg] =>
+    let n = optionOr 0 (stringToInt arg)
+    let start = wallTimeSec ()
+    let value = left n 0
+    let end = wallTimeSec ()
+    println value
+    println (floatToString (end - start))
+  _ => panic "expected length"

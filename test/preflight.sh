@@ -953,7 +953,9 @@ while IFS= read -r f; do
       # native-engine half of this arm (`medaka test --native` / `--engines`);
       # without this line a change to test_cmd.mdk derives a gate set that omits
       # the one gate that would catch it regressing native doctest execution.
-      add 'diff_compiler_test_native' ;;
+      add 'diff_compiler_test_native'
+      # diff_native_cli grades test/native_cli_goldens/test/*.golden, which `medaka test`'s report text writes.
+      add 'diff_native_cli' ;;
     # #2191 (S-4-gate-verify): gate_cmd.mdk implements `medaka gate verify`/
     # `explain` — a change here moves the registry drift gate's OWN behavior.
     # It is ALSO an ordinary compiler/tools/*.mdk file, so it must keep the
@@ -1237,6 +1239,9 @@ while IFS= read -r f; do
     # under test/ that `_fixture_dir_for` cannot see, and both are exactly what
     # someone edits ALONE when their gate goes red.
     test/IFACE-ORDER-LEDGER.txt)   add 'diff_compiler_iface_order' ;;
+    # The prelude shadow census ratchet: a loose ledger under test/ that the gate
+    # reads and that is re-pinned alone when the census moves.
+    test/prelude_shadow_census.ledger) add 'diff_compiler_prelude_shadow_census' ;;
     # #2191 (S-4-gate-verify): the registry itself. A loose file under test/
     # that `_fixture_dir_for` cannot see (no *fixtures*/*goldens* ancestor),
     # and exactly what someone edits ALONE when enrolling or fixing a gate.

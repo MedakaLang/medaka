@@ -15,7 +15,9 @@
 --
 -- Graded by Gate 9b of `sqlite/test/index_write_oracle.sh`.
 
-import lib.writer.{TableSchema, Column, ColType(..), writeTableWithIndexes}
+import lib.writer.{
+  TableSchema(..), Column(..), ColType(..), writeTableWithIndexes
+}
 import lib.recordfmt.{Cell(..)}
 import i64
 

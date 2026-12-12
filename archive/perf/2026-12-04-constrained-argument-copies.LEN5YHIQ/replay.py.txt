@@ -1,0 +1,63 @@
+"""Replay both compilers' bytecode in one native package and VM. Requires Linux x86-64."""
+import csv
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import zlib
+
+tree, control, candidate, fixtures, output = (Path(arg).resolve() for arg in sys.argv[1:])
+output.mkdir(parents=True, exist_ok=True)
+capture = Path(__file__).with_name("capture.py.txt")
+env = {**os.environ, "GC_MARKERS": "1", "VM_FIB_N": "25"}
+runtime = tree / "runtime"
+cc = [os.environ.get("CC", "clang"), "-O2", "-g", "-pthread", "-I", str(runtime)]
+stdlib = tree / "stdlib"
+ir = output / "package.ll"
+with ir.open("wb") as stream:
+    subprocess.run([tree / "medaka_emitter", stdlib / "runtime.mdk", stdlib / "core.mdk", stdlib],
+                   stdout=stream, cwd=tree, env={**env, "MEDAKA_EMIT_HALF": "package"}, check=True)
+package = output / "package.o"
+subprocess.run([*cc, "-c", ir, "-o", package], check=True)
+runner = output / "split-run"
+subprocess.run([*cc, "-DMDK_SPLIT_PACKAGE", tree / "test/vm/split_run.c", package,
+                runtime / "medaka_rt.c", runtime / "medaka_process.c", runtime / "medaka_stdio.c",
+                *sorted((runtime / "vm").glob("*.c")), "-Wl,-u,mdk_pkg", "-lgc", "-lm", "-ldl",
+                "-o", runner], check=True)
+
+decoded = output / "decoded.bin"
+cases = {
+    "generic": (fixtures / "generic.mdk", [], b"75025\n"),
+    "typed": (fixtures / "fib.mdk", ["25"], b"75025\n"),
+    "gzip6": (tree / "gzip/inflate_demo.mdk", [fixtures / "4096-L6.gz", decoded], b""),
+    "sql": (tree / "sqlite/sql_probe.mdk", [], (
+        b"round-trip (parseSelect . renderSelect == id): 87/87 PASS\n"
+        b"rejection  (unsupported SQL is a clean Err):   38/38 PASS\n"
+        b"shape      (exact canonical rendering):        12/12 PASS\nTOTAL: PASS\n")),
+    "startup": (tree / "test/stage_count_fixtures/startup4.mdk", [], b"hi\n"),
+}
+with (output / "replay.tsv").open("w", buffering=1) as stream:
+    writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    writer.writerow(["case", "arm", "entry", "object_bytes", "vm_instructions"])
+    for case, (source, args, expected) in cases.items():
+        for arm, root in (("control", control), ("candidate", candidate)):
+            bytecode = output / f"{case}-{arm}.bco"
+            index = subprocess.check_output(
+                [sys.executable, capture, root, bytecode, source, *args], env=env, text=True).strip()
+            decoded.unlink(missing_ok=True)
+            result = subprocess.run(
+                ["valgrind", "--tool=callgrind", "--collect-atstart=no", "--toggle-collect=mdk_vm_run",
+                 "--callgrind-out-file=" + str(output / f"{case}-{arm}.cg"),
+                 runner, bytecode, index, "11", *args],
+                cwd=output, env=env, capture_output=True, check=True,
+            )
+            if result.stdout != expected:
+                raise RuntimeError((case, arm, result.stdout))
+            if case == "gzip6" and decoded.read_bytes() != zlib.decompress(Path(args[0]).read_bytes(), 31):
+                raise RuntimeError("gzip output differs")
+            count = re.search(rb"I\s+refs:\s+([\d,]+)", result.stderr)
+            if not count:
+                raise RuntimeError(result.stderr)
+            writer.writerow([case, arm, index, bytecode.stat().st_size, int(count[1].replace(b",", b""))])
+            print(case, arm, index, flush=True)

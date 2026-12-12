@@ -458,10 +458,10 @@ evalStdout : Arm ->
   List String ->
   <Exec, IO> (String, List String)
 evalStdout a label driver corpusPaths =
-  let args = ["run", driver] ++ a.driverArgs ++ corpusPaths
+  let args = ["run", "--engine=eval", driver] ++ a.driverArgs ++ corpusPaths
   spawnFindings
     label
-    "medaka run"
+    "medaka run --engine=eval"
     (spawn runSeconds (medakaEnv ()) (medakaBin ()) args)
 
 nativeStdout : Row ->

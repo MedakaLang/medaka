@@ -1,0 +1,3 @@
+main =
+  let positive = (Some x) => x > 0
+  println (apply positive (None : Option Int))

@@ -1,0 +1,5 @@
+-- L2 rung 3, L5: `lib.hub` names only the interface `Pick`, so its surface holds
+-- the method `pick`, and a member list may name it; 1005
+import lib.hub.{pick}
+
+main = println (pick 5)

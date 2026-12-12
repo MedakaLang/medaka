@@ -1,0 +1,5 @@
+public export data R = R { v : Int }
+
+export
+getV : R -> Int
+getV (R { v }) = v

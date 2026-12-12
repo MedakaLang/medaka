@@ -1,0 +1,9 @@
+-- A record pun in a do-bind pattern binds its field (#4677); the top-level `k` is a bystander.
+data B2 = B2 { k : Int }
+
+k = 100
+
+main : Option Int
+main = do
+  B2 { k } <- Some B2 { k = 5 }
+  Some (k + 1)

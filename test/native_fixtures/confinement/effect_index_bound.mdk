@@ -1,0 +1,75 @@
+-- A file bound written in an `Effect` index bounds the function stored at it:
+-- the function is checked against the field's arrow at that row, so it keeps
+-- the bound when it is run later, whoever runs it.
+-- run.sh installs cfg/link -> ../outdir/sub.
+import async.{Async, liftIO, runAsync}
+
+data Box (e : Effect) = Box (Unit -> <e> Result String String)
+
+data Holder (e : Effect) = Holder { step : Unit -> <e> Result String String }
+
+runBox : Box e -> <e> Result String String
+runBox (Box f) = f ()
+
+-- the function is a lambda written at the constructor
+boxed : String -> Box <FileRead "cfg/*">
+boxed leaf = Box (_ => readFile ("cfg/link/" ++ leaf))
+
+-- the function is bound first and packed afterwards
+boxedLater : String -> Box <FileRead "cfg/*">
+boxedLater leaf =
+  let thunk = _ => readFile ("cfg/link/" ++ leaf)
+  Box thunk
+
+-- the function reaches the constructor through a generic helper
+store : (Unit -> <e> Result String String) -> Box e
+store f = Box f
+
+stored : String -> Box <FileRead "cfg/*">
+stored leaf = store (_ => readFile ("cfg/link/" ++ leaf))
+
+-- the function is a record field
+held : String -> Holder <FileRead "cfg/*">
+held leaf = Holder { step = _ => readFile ("cfg/link/" ++ leaf) }
+
+-- the standard library's own indexed type
+later : String -> Async <FileRead "cfg/*"> (Result String String)
+later leaf = liftIO (_ => readFile ("cfg/link/" ++ leaf))
+
+-- the function reaches the constructor through a combinator over the index
+again : Box e -> Box e
+again (Box f) = Box (_ => match f ()
+  Ok _ => f ()
+  Err message => Err message)
+
+combined : String -> Box <FileRead "cfg/*">
+combined leaf = again (Box (_ => readFile ("cfg/link/" ++ leaf)))
+
+-- A row with an open tail states no closed bound of its own.  `main` is
+-- unsigned, and the row it is inferred at, `<FileRead "cfg/*", Stdout>`, is the
+-- row a manifest reports: it bounds the run.
+openArrow : String -> <FileRead "cfg/*" | e> Result String String
+openArrow leaf = readFile ("cfg/link/" ++ leaf)
+
+openIndex : String -> Box <FileRead "cfg/*" | e>
+openIndex leaf = Box (_ => readFile ("cfg/link/" ++ leaf))
+
+-- a path inside the bound is still read
+inside : String -> Box <FileRead "cfg/*">
+inside leaf = Box (_ => readFile ("cfg/" ++ leaf))
+
+report : String -> Result String a -> <Stdout> Unit
+report tag result = match result
+  Ok _ => println (tag ++ ": Ok")
+  Err message => println "\{tag}: Err \{message}"
+
+main =
+  report "boxed" (runBox (boxed "a.txt"))
+  report "boxed later" (runBox (boxedLater "a.txt"))
+  report "stored" (runBox (stored "a.txt"))
+  report "held" ((held "a.txt").step ())
+  report "async" (runAsync (later "a.txt"))
+  report "combined" (runBox (combined "a.txt"))
+  report "open arrow" (openArrow "a.txt")
+  report "open index" (runBox (openIndex "a.txt"))
+  report "inside" (runBox (inside "a.txt"))

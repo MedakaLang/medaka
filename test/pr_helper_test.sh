@@ -581,6 +581,25 @@ guard A Bash 'pgrep -f x'
 guard A Bash 'until ! pgrep x; do sleep 1; done'
 
 # ---------------------------------------------------------------------------
+# The GitLab twin, scripts/mr.sh, has its own suite (mocked curl plus throwaway git repos). It runs here
+# so the two helpers share one gate and one shard.
+if sh "$ROOT/test/mr_helper_test.sh"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: test/mr_helper_test.sh" >&2
+fi
+
+# The GitLab shard copy's sync script (scripts/gitlab_sync_shards.sh) rides the same gate; its suite also
+# fails if the real .gitlab-ci.yml has drifted from ci.yml's generated region.
+if sh "$ROOT/test/gitlab_sync_shards_test.sh"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: test/gitlab_sync_shards_test.sh" >&2
+fi
+
+# ---------------------------------------------------------------------------
 echo "pr_helper_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

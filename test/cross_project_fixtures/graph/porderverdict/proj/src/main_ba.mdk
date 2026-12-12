@@ -1,0 +1,7 @@
+import util as U
+import other as O
+
+main : <IO> Unit
+main =
+  println U.u
+  println O.o

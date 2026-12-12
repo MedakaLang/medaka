@@ -1,0 +1,7 @@
+workload	arm	object_bytes	entry_result	vm_steps	peak_frames	peak_words	allocated_bytes	callgrind_ir
+list-walk	old	1713	0	272042	3	13	262816	20700416
+list-walk	new	1693	0	240042	3	11	262816	18900412
+cons-and-sum	old	1713	0	248041	3	11	262816	18956350
+cons-and-sum	new	1693	0	216041	3	11	262816	17156350
+fib	old	1469	0	2427874	26	55	8816	102236218
+fib	new	1469	0	2427874	26	55	8816	102236218

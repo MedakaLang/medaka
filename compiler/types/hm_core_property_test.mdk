@@ -6,11 +6,12 @@
 -- no rows, effects, authority or predicate context, so none of #2555's four
 -- recorded deviations is asserted or contradicted here.
 
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import list.{drop, elemIndex, filter, lookup, nub, reverse}
-import string.{isAlphaNum, join, toChars}
+import string.{isAlphaNumAscii, join, toChars}
 import test.{
   expectSatisfies, Expectation, expectAll, expectAtLeast, expectEqual,
   expectTrue
@@ -30,6 +31,7 @@ import types.law_harness_test.{
   withTwoUses,
 }
 import types.repr.{ppScheme}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, checkModulesDiagsChain, tcCode}
 
 -- The model's types: a variable, a constructor applied to arguments, an
@@ -117,7 +119,7 @@ startsAtom (token :: _) = token == "(" || isIdent token
 
 isIdent : String -> Bool
 isIdent token = match toList (toChars token)
-  c :: _ => isAlphaNum c
+  c :: _ => isAlphaNumAscii c
   [] => False
 
 parseAtom : List String -> (Ty, List String)
@@ -519,14 +521,14 @@ prop "a lambda-bound variable is monomorphic and its let-bound twin is polymorph
 schemeOf : String -> String -> (List String, String)
 schemeOf name source =
   let prelude = desugar (parseLocated lawPrelude)
-  let results = checkModulesDiagsChain
-    defaultDriveInputs
-    None
-    ""
-    []
-    []
-    prelude
-    [("law", desugar (parseLocated source))]
+  let results =
+    checkModulesDiagsChain
+      defaultDriveInputs
+      ""
+      (Recording [])
+      (resolveGraph (openWalk [] prelude) [
+        ("law", desugar (parseLocated source)),
+      ])
   let codes =
     flatMap
       ((_, (_, errors, _)) => map (d => codeText (tcCode d)) errors)

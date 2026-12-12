@@ -1,0 +1,11 @@
+from pathlib import Path
+import subprocess,sys
+before,after,work=map(Path,sys.argv[1:])
+for label,tree in [('base',before),('product',after)]:
+ rt=tree/'runtime';exe=work/('limits-'+label)
+ subprocess.run(['clang-21','-O2','-g','-pthread','-I'+str(rt),work/'limits.c',*sorted(rt.glob('*.c')),*sorted((rt/'vm').glob('*.c')),'-lgc','-lm','-ldl','-o',exe],check=True)
+ with (work/(label+'-limits.tsv')).open('wb') as stream:subprocess.run([exe],stdout=stream,check=True)
+expected=(work/'base-limits.tsv').read_bytes().splitlines();got=(work/'product-limits.tsv').read_bytes().splitlines()
+assert len(expected)==48384 and len(got)==len(expected)
+for a,b in zip(expected,got):assert a==b,(a,b)
+print(len(expected),'exact outcomes and reported limits agree')

@@ -9,7 +9,7 @@
 
    Positions are codepoint offsets, as in `string.indexOf`. `.` matches any
    codepoint but `\n`, and `\d`, `\w`, `\s`, `\b` and `(?i)` folding are
-   ASCII only, matching `string.isDigit` and `string.toUpper`.
+   ASCII only, matching `string.isDigit` and `string.toUpperAscii`.
 
    A subject may also be a UTF-8 byte buffer rather than a `String`:
    `isFullMatchBytes` and `findBytes` match a window of a `Bytes`, with each
@@ -26,8 +26,8 @@
 
    The syntax accepted is:
 
-   - `x`, `\.`, `\\`, `\n`, `\t`, `\r`, `\xHH`, `\u{HEX}`: one literal
-     codepoint.
+   - `x`, `\.`, `\\`, `\n`, `\t`, `\r`, `\f`, `\v`, `\a`, `\xHH`,
+     `\u{HEX}`: one literal codepoint.
    - `.`: any codepoint but `\n`, or any at all under `(?s)`.
    - `[abc]`, `[a-z0-9]`, `[^...]`, with `\d`, `\w`, `\s` and their
      complements usable inside.
@@ -57,11 +57,12 @@
 -- the String, which is what lets `isFullMatchBytes`/`findBytes` be a second
 -- front door onto the same engine with each byte a code 0..255.
 
-import array.{sliceClamped as sliceBytes}
 import bytes.{Bytes}
 import bytes as B
 import list.{get, reverse}
-import string.{fromChars, fromUtf8, isDigit, repeat, sliceClamped, toChars}
+import string.{
+  contains, fromChars, fromUtf8, isDigit, repeat, sliceClamped, toChars
+}
 import u8 as U8
 
 -- # Types
@@ -75,6 +76,9 @@ export data Regex = Regex {
   prog : Array Inst,
   ngroups : Int,
   multiline : Bool,
+  required : List String,
+  requiredBytes : List Bytes,
+  leading : Array Bool,
 }
 
 {- | Why a pattern would not compile, and where.
@@ -85,6 +89,14 @@ public export data RegexError = RegexError {
   message : String,
   position : Int,
 } deriving (Eq, Debug)
+
+-- | `display` renders the message and the position, as `mustCompile` words
+-- them.
+export impl Display RegexError where
+  display e = "\{e.message} at position \{intToString e.position}"
+
+-- > display (RegexError { message = "unbalanced closing )", position = 1 })
+-- "unbalanced closing ) at position 1"
 
 {- | One capture group's span and text.
 
@@ -233,6 +245,46 @@ nodeSize (NStar _ b) = 2 + nodeSize b
 nodeSize (NPlus _ b) = 1 + nodeSize b
 nodeSize (NOpt _ b) = 1 + nodeSize b
 nodeSize (NGroup _ b) = 2 + nodeSize b
+
+-- The literal runs every match contains, in pattern order: a subject that
+-- lacks one cannot match, which a substring search settles without starting
+-- the VM. The walk carries the finished runs and the run still open, all
+-- reversed. An assertion consumes nothing, so it leaves a run open; `x+`
+-- holds one whole `x`, after which the run ends.
+requiredRuns : Node -> List (List Int)
+requiredRuns node =
+  let (runs, _) = closeRun (literalRuns node ([], []))
+  reverse runs
+
+literalRuns : Node -> (List (List Int), List Int) -> (List (List Int), List Int)
+literalRuns NEmpty acc = acc
+literalRuns (NAssert _) acc = acc
+literalRuns (NChar c) (runs, open) = (runs, c :: open)
+literalRuns (NCat a b) acc = literalRuns b (literalRuns a acc)
+literalRuns (NGroup _ body) acc = literalRuns body acc
+literalRuns (NPlus _ body) acc = closeRun (literalRuns body acc)
+literalRuns _ acc = closeRun acc
+
+closeRun : (List (List Int), List Int) -> (List (List Int), List Int)
+closeRun (runs, []) = (runs, [])
+closeRun (runs, open) = (reverse open :: runs, [])
+
+-- A code that is no character (a surrogate written as an escape) gives no
+-- string literal.
+requiredAsString : List Int -> Option String
+requiredAsString codes =
+  let chars = filterMap charFromCode codes
+  if length chars == length codes then Some (fromChars chars) else None
+
+-- A byte subject is matched code against byte, so the literal searched for
+-- in one is the codes themselves and not their UTF-8 encoding. A code above
+-- 255 gives no byte literal.
+requiredAsBytes : List Int -> Option Bytes
+requiredAsBytes codes =
+  if all (< 256) codes then
+    Some (B.fromArrayAssumeByteDomain (arrayFromList codes))
+  else
+    None
 
 -- Parser
 
@@ -610,6 +662,12 @@ escapeCode st =
         Some 9
       else if c == 'r' then
         Some 13
+      else if c == 'f' then
+        Some 12
+      else if c == 'v' then
+        Some 11
+      else if c == 'a' then
+        Some 7
       else if c == 'x' then
         hexCode st 2
       else if c == 'u' then
@@ -882,14 +940,23 @@ retargetAltExit _ i = i
 -- k owns slots 2k and 2k+1, written by ISave.
 data Vm = Vm {
   prog : Array Inst,
-  codes : Array Int,
+  -- The subject, one element for each position. A byte subject holds each
+  -- byte as the character of that code.
+  codes : Array Char,
   subjStart : Int,
   subjEnd : Int,
   multi : Bool,
   anchorEnd : Bool,
-  nslots : Int,
   steps : Ref Int,
   found : Ref (Option (Array Int)),
+  leading : Array Bool,
+  -- The slots of a thread that has saved nothing. Never written: `ISave`
+  -- copies before it writes.
+  blank : Array Int,
+  -- The two thread lists a search steps between. They belong to the Vm so
+  -- that every search of one `findAll` uses the same pair.
+  current : ThreadList,
+  next : ThreadList,
 }
 
 -- A thread list is a sparse set: `mark[pc] == gen` says pc is already in
@@ -899,6 +966,7 @@ data Vm = Vm {
 data ThreadList = ThreadList {
   dense : Array Int,
   slots : Array (Array Int),
+  starts : Array Int,
   live : Ref Int,
   mark : Array Int,
   gen : Ref Int,
@@ -911,6 +979,7 @@ newThreads : Int -> ThreadList
 newThreads n = ThreadList {
   dense = arrayMake n 0,
   slots = arrayMake n noSlots,
+  starts = arrayMake n 0,
   live = Ref 0,
   mark = arrayMake n 0,
   gen = Ref 1,
@@ -924,38 +993,42 @@ resetThreads list =
 foundYet : Vm -> Bool
 foundYet vm = isSome !vm.found
 
-addThread : Vm -> ThreadList -> Int -> Int -> Array Int -> Unit
+addThread : Vm -> ThreadList -> Int -> Int -> Array Int -> Int -> Unit
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-addThread vm list pc pos slots =
+addThread vm list pc pos slots start =
   vm.steps := !vm.steps + 1
   if arrayGetUnsafe pc list.mark == !list.gen then
     ()
   else
     arraySetUnsafe pc !list.gen list.mark
     match arrayGetUnsafe pc vm.prog
-      IJmp x => addThread vm list x pos slots
+      IJmp x => addThread vm list x pos slots start
       ISplit x y =>
-        addThread vm list x pos slots
-        addThread vm list y pos slots
+        addThread vm list x pos slots start
+        addThread vm list y pos slots start
       ISave n =>
         let written = arrayCopy slots
         arraySetUnsafe n pos written
-        addThread vm list (pc + 1) pos written
+        addThread vm list (pc + 1) pos written start
       IAssert kind =>
-        if assertHolds vm kind pos then addThread vm list (pc + 1) pos slots
+        if assertHolds vm kind pos then
+          addThread vm list (pc + 1) pos slots start
       _ =>
         let i = !list.live
         arraySetUnsafe i pc list.dense
         arraySetUnsafe i slots list.slots
+        arraySetUnsafe i start list.starts
         list.live := i + 1
 
 assertHolds : Vm -> Int -> Int -> Bool
 assertHolds vm kind pos =
   if kind == asStart then
-    pos == vm.subjStart || vm.multi && arrayGetUnsafe (pos - 1) vm.codes == 10
+    pos == vm.subjStart
+      || vm.multi && charCode (arrayGetUnsafe (pos - 1) vm.codes) == 10
   else if kind == asEnd then
-    pos == vm.subjEnd || vm.multi && arrayGetUnsafe pos vm.codes == 10
+    pos == vm.subjEnd
+      || vm.multi && charCode (arrayGetUnsafe pos vm.codes) == 10
   else if kind == asWordB then
     wordAt vm (pos - 1) /= wordAt vm pos
   else
@@ -963,7 +1036,9 @@ assertHolds vm kind pos =
 
 wordAt : Vm -> Int -> Bool
 wordAt vm i =
-  i >= vm.subjStart && i < vm.subjEnd && isWordCode (arrayGetUnsafe i vm.codes)
+  i >= vm.subjStart
+    && i < vm.subjEnd
+    && isWordCode (charCode (arrayGetUnsafe i vm.codes))
 
 -- One position's worth of work: advance every thread past the code at `pos`
 -- into `nlist`.  A thread reaching IMatch records its slots and cuts every
@@ -971,37 +1046,39 @@ wordAt vm i =
 -- already in nlist may still overwrite that record later, which is what
 -- makes greedy repetition win.
 stepThreads : Vm -> ThreadList -> ThreadList -> Int -> Int -> Unit
-stepThreads vm clist nlist pos i0 = go i0
-  where
-    go i =
-      if i >= !clist.live then
-        ()
-      else
-        let pc = arrayGetUnsafe i clist.dense
-        let slots = arrayGetUnsafe i clist.slots
-        match arrayGetUnsafe pc vm.prog
-          IChar ch =>
-            if pos < vm.subjEnd && arrayGetUnsafe pos vm.codes == ch then
-              addThread vm nlist (pc + 1) (pos + 1) slots
-            go (i + 1)
-          ISet rs negated =>
-            if pos < vm.subjEnd
-              && setMatches rs negated (arrayGetUnsafe pos vm.codes) then
-              addThread vm nlist (pc + 1) (pos + 1) slots
-            go (i + 1)
-          IAny dotAll =>
-            if pos < vm.subjEnd
-              && (dotAll || arrayGetUnsafe pos vm.codes /= 10) then
-              addThread vm nlist (pc + 1) (pos + 1) slots
-            go (i + 1)
-          IMatch =>
-            if vm.anchorEnd && pos /= vm.subjEnd then
-              go (i + 1)
-            else
-              let done = arrayCopy slots
-              arraySetUnsafe 1 pos done
-              vm.found := Some done
-          _ => go (i + 1)
+-- Bound: runs once for every position of the subject: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+stepThreads vm clist nlist pos i =
+  if i >= !clist.live then
+    ()
+  else
+    let pc = arrayGetUnsafe i clist.dense
+    let slots = arrayGetUnsafe i clist.slots
+    let start = arrayGetUnsafe i clist.starts
+    match arrayGetUnsafe pc vm.prog
+      IChar ch =>
+        if pos < vm.subjEnd && charCode (arrayGetUnsafe pos vm.codes) == ch then
+          addThread vm nlist (pc + 1) (pos + 1) slots start
+        stepThreads vm clist nlist pos (i + 1)
+      ISet rs negated =>
+        if pos < vm.subjEnd
+          && setMatches rs negated (charCode (arrayGetUnsafe pos vm.codes)) then
+          addThread vm nlist (pc + 1) (pos + 1) slots start
+        stepThreads vm clist nlist pos (i + 1)
+      IAny dotAll =>
+        if pos < vm.subjEnd
+          && (dotAll || charCode (arrayGetUnsafe pos vm.codes) /= 10) then
+          addThread vm nlist (pc + 1) (pos + 1) slots start
+        stepThreads vm clist nlist pos (i + 1)
+      IMatch =>
+        if vm.anchorEnd && pos /= vm.subjEnd then
+          stepThreads vm clist nlist pos (i + 1)
+        else
+          let done = arrayCopy slots
+          arraySetUnsafe 0 start done
+          arraySetUnsafe 1 pos done
+          vm.found := Some done
+      _ => stepThreads vm clist nlist pos (i + 1)
 
 -- A fresh thread is seeded at every position until a match is found, at the
 -- end of the list so it loses to everything already running: that is the
@@ -1012,14 +1089,14 @@ seedThread vm clist pos startAt anchorStart =
   if foundYet vm || anchorStart && pos /= startAt then
     ()
   else
-    let slots = arrayMake vm.nslots (-1)
-    arraySetUnsafe 0 pos slots
-    addThread vm clist 0 pos slots
+    addThread vm clist 0 pos vm.blank pos
 
 vmSearch : Vm -> Int -> Bool -> Option (Array Int)
 vmSearch vm startAt anchorStart =
-  let n = arrayLength vm.prog
-  vmLoop vm startAt anchorStart startAt (newThreads n) (newThreads n)
+  vm.found := None
+  resetThreads vm.current
+  resetThreads vm.next
+  vmLoop vm startAt anchorStart startAt vm.current vm.next
 
 vmLoop : Vm ->
   Int ->
@@ -1030,7 +1107,12 @@ vmLoop : Vm ->
   Option (Array Int)
 -- Bound: inlined hot path (hot-list): the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-vmLoop vm startAt anchorStart pos clist nlist =
+vmLoop vm startAt anchorStart pos0 clist nlist =
+  let pos =
+    if !clist.live == 0 && not anchorStart && not (foundYet vm) then
+      nextStart vm pos0
+    else
+      pos0
   seedThread vm clist pos startAt anchorStart
   if !clist.live == 0 && (foundYet vm || anchorStart) then
     !vm.found
@@ -1042,13 +1124,69 @@ vmLoop vm startAt anchorStart pos clist nlist =
     else
       vmLoop vm startAt anchorStart (pos + 1) nlist clist
 
-codesOf : String -> Array Int
-codesOf s =
-  let cs = toChars s
-  arrayMakeWith (arrayLength cs) (i => charCode (arrayGetUnsafe i cs))
+-- The first position at or after `pos` whose code can begin a match. With no
+-- thread alive, no match begins at a position this passes over.
+nextStart : Vm -> Int -> Int
+-- Bound: runs once for every gap between matches: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+nextStart vm pos =
+  if arrayLength vm.leading == 0
+    || pos >= vm.subjEnd
+    || arrayGetUnsafe
+      (min 128 (charCode (arrayGetUnsafe pos vm.codes)))
+      vm.leading then
+    pos
+  else
+    nextStart vm (pos + 1)
+
+-- The codes a match can begin with, as 129 flags: one for each ASCII code,
+-- and the last for every code above them. Empty when a match can begin with
+-- any code, or with none at all, which leaves nothing to skip by.
+leadingCodes : Array Inst -> Array Bool
+leadingCodes prog =
+  let flags = arrayMake 129 False
+  if leadingInto prog (arrayMake (arrayLength prog) False) flags then
+    flags
+  else
+    [||]
+
+-- Follows every path from the first instruction to its first consuming
+-- instruction. An assertion can only refuse a start, so passing through it
+-- keeps the flags a superset.
+leadingInto : Array Inst -> Array Bool -> Array Bool -> Bool
+leadingInto prog seen flags = go 0
+  where
+    go pc =
+      if arrayGetUnsafe pc seen then
+        True
+      else
+        arraySetUnsafe pc True seen
+        match arrayGetUnsafe pc prog
+          IChar c =>
+            arraySetUnsafe (min 128 c) True flags
+            True
+          ISet rs negated =>
+            flagSet rs negated flags
+            True
+          IAny _ => False
+          IMatch => False
+          IJmp x => go x
+          ISplit x y => go x && go y
+          ISave _ => go (pc + 1)
+          IAssert _ => go (pc + 1)
+
+flagSet : Array Int -> Bool -> Array Bool -> Unit
+flagSet rs negated flags =
+  each
+    (c => if setMatches rs negated c then arraySetUnsafe c True flags)
+    [0..=127]
+  if negated || any (>= 128) rs then arraySetUnsafe 128 True flags
+
+codesOf : String -> Array Char
+codesOf s = toChars s
 
 searchFrom : Regex ->
-  Array Int ->
+  Array Char ->
   Int ->
   Bool ->
   Bool ->
@@ -1067,26 +1205,36 @@ searchFrom re codes startAt anchorStart anchorEnd steps =
 -- `^`, `$` and `\b` mean the ends of the WINDOW, not of the buffer, so a
 -- slice grades the same as that slice standing alone.
 searchWindow : Regex ->
-  Array Int ->
+  Array Char ->
   (Int, Int) ->
   Int ->
   Bool ->
   Bool ->
   Ref Int ->
   Option (Array Int)
-searchWindow re codes (lo, hi) startAt anchorStart anchorEnd steps =
-  let vm = Vm {
+searchWindow re codes window startAt anchorStart anchorEnd steps =
+  vmSearch
+    (newVm re codes window anchorEnd steps)
+    startAt
+    (anchorStart || startsAtBol re)
+
+newVm : Regex -> Array Char -> (Int, Int) -> Bool -> Ref Int -> Vm
+newVm re codes (lo, hi) anchorEnd steps =
+  let n = arrayLength re.prog
+  Vm {
     prog = re.prog,
     codes = codes,
     subjStart = lo,
     subjEnd = hi,
     multi = re.multiline,
     anchorEnd = anchorEnd,
-    nslots = 2 * (re.ngroups + 1),
     steps = steps,
     found = Ref None,
+    leading = re.leading,
+    blank = arrayMake (2 * (re.ngroups + 1)) (-1),
+    current = newThreads n,
+    next = newThreads n,
   }
-  vmSearch vm startAt (anchorStart || startsAtBol re)
 
 -- A pattern that begins with `^` (outside multiline mode) can only match at
 -- the window start, so its search seeds a single thread.
@@ -1108,10 +1256,19 @@ clampWindow n start end =
 
 -- The clamped window of `bytes` unpacked once into the codes the VM reads,
 -- with the buffer offset of its first byte. Only the window is copied.
-windowCodes : Bytes -> Int -> Int -> (Int, Array Int)
+windowCodes : Bytes -> Int -> Int -> (Int, Array Char)
 windowCodes bytes start end =
   let (lo, hi) = clampWindow (B.length bytes) start end
-  (lo, arrayMakeWith (hi - lo) (i => U8.toInt bytes[lo + i]))
+  (lo, arrayMakeWith (hi - lo) (i => byteChar (U8.toInt bytes[lo + i])))
+
+-- Every code from 0 to 255 is a character, so the default is never taken.
+byteChar : Int -> Char
+byteChar code = optionOr ' ' (charFromCode code)
+
+-- The bytes of `codes[from..to)`, for a window unpacked by `windowCodes`.
+windowBytes : Array Char -> Int -> Int -> Array Int
+windowBytes codes from to =
+  arrayMakeWith (to - from) (i => charCode (arrayGetUnsafe (from + i) codes))
 
 -- Slots found over an unpacked window, moved back to buffer offsets. A group
 -- that took no part in the match keeps its negative slot.
@@ -1167,11 +1324,28 @@ groupsOfWith textOf re slots k =
 mkMatch : Regex -> String -> Array Int -> Match
 mkMatch re s slots = mkMatchWith (lo hi => sliceClamped lo hi s) re slots
 
+-- Whether the subject lacks the literal every match contains.
+lacksRequired : Regex -> String -> Bool
+lacksRequired re s = any (lit => not (contains lit s)) re.required
+
+-- The runs are looked for one after the other, each past the end of the one
+-- before, which is the order a match holds them in.
+lacksRequiredBytes : Regex -> Bytes -> Int -> Int -> Bool
+lacksRequiredBytes re bytes start end = lacksFrom start re.requiredBytes
+  where
+    lacksFrom _ [] = False
+    lacksFrom from (lit :: rest) = match B.indexOfWithin from end lit bytes
+      None => True
+      Some at => lacksFrom (at + B.length lit) rest
+
 matchOnce : Regex -> String -> Int -> Bool -> Bool -> Option Match
 matchOnce re s startAt anchorStart anchorEnd =
-  map
-    (mkMatch re s)
-    (searchFrom re (codesOf s) startAt anchorStart anchorEnd (Ref 0))
+  if lacksRequired re s then
+    None
+  else
+    map
+      (mkMatch re s)
+      (searchFrom re (codesOf s) startAt anchorStart anchorEnd (Ref 0))
 
 -- # Compiling a pattern
 
@@ -1211,11 +1385,15 @@ finishCompile st node pattern multi = match !st.perr
           position = 0,
         }
       else
+        let runs = requiredRuns node
         Ok Regex {
           src = pattern,
           prog = arrayFromList insts,
           ngroups = !st.ngroups,
           multiline = multi,
+          required = filterMap requiredAsString runs,
+          requiredBytes = filterMap requiredAsBytes runs,
+          leading = leadingCodes (arrayFromList insts),
         }
 
 -- > compile "["
@@ -1331,7 +1509,9 @@ isMeta c =
    False -}
 export
 isMatch : Regex -> String -> Bool
-isMatch re s = isSome (searchFrom re (codesOf s) 0 False False (Ref 0))
+isMatch re s =
+  not (lacksRequired re s)
+    && isSome (searchFrom re (codesOf s) 0 False False (Ref 0))
 
 {- | Whether the pattern matches the whole subject.
 
@@ -1344,7 +1524,9 @@ isMatch re s = isSome (searchFrom re (codesOf s) 0 False False (Ref 0))
    False -}
 export
 isFullMatch : Regex -> String -> Bool
-isFullMatch re s = isSome (searchFrom re (codesOf s) 0 True True (Ref 0))
+isFullMatch re s =
+  not (lacksRequired re s)
+    && isSome (searchFrom re (codesOf s) 0 True True (Ref 0))
 
 {- | The leftmost match, or `None` when the pattern does not match.
 
@@ -1408,24 +1590,31 @@ fullMatch re s = matchOnce re s 0 True True
    ["", "1", ""] -}
 export
 findAll : Regex -> String -> List Match
-findAll re s = reverse (findAllGo re s (codesOf s) 0 (-1) [])
+findAll re s =
+  if lacksRequired re s then
+    []
+  else
+    let codes = codesOf s
+    let vm = newVm re codes (0, arrayLength codes) False (Ref 0)
+    reverse (findAllGo re s vm (startsAtBol re) 0 (-1) [])
 
 -- An empty match advances the cursor one codepoint, and one sitting exactly
 -- where the previous match ended is dropped, so `a*` over "abc" reports "a"
 -- and then the empties at 2 and 3 but not the one at 1.
 findAllGo : Regex ->
   String ->
-  Array Int ->
+  Vm ->
+  Bool ->
   Int ->
   Int ->
   List Match ->
   List Match
-findAllGo re s codes pos0 prevEnd0 acc0 = go pos0 prevEnd0 acc0
+findAllGo re s vm anchorStart pos0 prevEnd0 acc0 = go pos0 prevEnd0 acc0
   where
     go pos prevEnd acc =
-      if pos > arrayLength codes then
+      if pos > vm.subjEnd then
         acc
-      else match searchFrom re codes pos False False (Ref 0)
+      else match vmSearch vm pos anchorStart
         None => acc
         Some slots =>
           let lo = arrayGetUnsafe 0 slots
@@ -1470,8 +1659,11 @@ findAllGo re s codes pos0 prevEnd0 acc0 = go pos0 prevEnd0 acc0
 export
 isFullMatchBytes : Regex -> Bytes -> Int -> Int -> Bool
 isFullMatchBytes re bytes start end =
-  let (_, codes) = windowCodes bytes start end
-  isSome (searchWindow re codes (0, arrayLength codes) 0 True True (Ref 0))
+  if lacksRequiredBytes re bytes start end then
+    False
+  else
+    let (_, codes) = windowCodes bytes start end
+    isSome (searchWindow re codes (0, arrayLength codes) 0 True True (Ref 0))
 
 -- An out-of-range window is shorter, never a panic, and an empty one matches
 -- only a pattern that can match nothing.
@@ -1514,14 +1706,17 @@ isFullMatchBytes re bytes start end =
 export
 findBytes : Regex -> Bytes -> Int -> Int -> Option Match
 findBytes re bytes start end =
-  let (lo, codes) = windowCodes bytes start end
-  map
-    (slots =>
-      mkMatchWith
-        (from to => fromUtf8 (sliceBytes (from - lo) (to - lo) codes))
-        re
-        (shiftSlots lo slots))
-    (searchWindow re codes (0, arrayLength codes) 0 False False (Ref 0))
+  if lacksRequiredBytes re bytes start end then
+    None
+  else
+    let (lo, codes) = windowCodes bytes start end
+    map
+      (slots =>
+        mkMatchWith
+          (from to => fromUtf8 (windowBytes codes (from - lo) (to - lo)))
+          re
+          (shiftSlots lo slots))
+      (searchWindow re codes (0, arrayLength codes) 0 False False (Ref 0))
 
 -- Offsets are into the whole buffer when the window starts past 0, and so
 -- are a group's; a group that did not take part is still `None`.
@@ -1587,7 +1782,11 @@ replace re repl s = match find re s
    "xbay" -}
 export
 replaceAll : Regex -> String -> String -> String
-replaceAll re repl s = replaceAllWith re (m => expandRepl repl m) s
+replaceAll re repl s =
+  if contains "$" repl then
+    replaceAllWith re (m => expandRepl repl m) s
+  else
+    replaceAllWith re (_ => repl) s
 
 {- | The subject with every match replaced by `f` applied to it.
 

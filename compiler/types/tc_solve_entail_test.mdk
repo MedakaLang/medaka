@@ -25,12 +25,21 @@ import frontend.parser.{parse}
 import support.util.{joinNl, splitOnChar}
 import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
 import types.tc_solve_entail.{
-  enteredGoalKey, goalHeadCon, goalIsProjection, paramMonoOf, positionBindings,
-  reqWalkEnter, reqWalkSeed, reqWalkStart, repeatedBindings, rowRouteKey,
-  stampOpRouteVal
+  enteredGoalKey, goalHeadCon, goalIsProjection, headScopeAt, paramMonoOf,
+  positionBindings, reqWalkEnter, reqWalkSeed, reqWalkStart, repeatedBindings,
+  rowRouteKey, stampOpRouteVal
 }
+import types.effect_rows.{EffRow(..), atomBuiltin}
+import types.effect_domain.{Param(..)}
 import types.tc_test_support.{ifaceOf, intM, sigsOf, varM, fresh, routeTag}
-import types.tc_types.{ImplRow(..), InstRef(..), ReqStep(..), ReqWalk, siteFor}
+import types.tc_types.{
+  HeadScope(..),
+  ImplRow(..),
+  InstRef(..),
+  ReqStep(..),
+  ReqWalk,
+  siteFor,
+}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -204,6 +213,71 @@ test "a head that repeats nothing leaves nothing to equate" =
   expectEqual
     0
     (length (repeatedBindings [("a", intM), ("b", tconBuiltin "Bool")] []))
+
+-- ── a selected head's rows (EFFECTS-SEMANTICS §6.9) ────────────────────────
+
+-- What a head settles for a goal, with the names its scope binds.
+headVerdict : HeadScope -> String
+headVerdict (HeadHolds subst) = joinNl ("holds" :: map fst subst)
+headVerdict HeadShapeDiffers = "shape differs"
+headVerdict HeadRowsDiffer = "rows differ"
+
+pureRowM : EffRow
+pureRowM = EffRow [] None
+
+stdoutRowM : EffRow
+stdoutRowM = EffRow [atomBuiltin "Stdout" PUnit] None
+
+-- `Unit -> <row> Int`.
+thunkAt : EffRow -> Mono
+thunkAt row = TFun (tconBuiltin "Unit") row intM
+
+test "a head that writes a pure arrow holds at a pure goal and not at an effectful one" =
+  let heads = headsOf "x : Unit -> Int"
+  expectAll [
+    expectEqual
+      "holds"
+      (headVerdict (headScopeAt (fresh ()) heads [thunkAt pureRowM])),
+    expectEqual
+      "rows differ"
+      (headVerdict (headScopeAt (fresh ()) heads [thunkAt stdoutRowM])),
+    expectEqual
+      "shape differs"
+      (headVerdict (headScopeAt (fresh ()) heads [intM])),
+  ]
+
+test "a head row variable takes the goal's row, one row wherever the head repeats it" =
+  let heads = headsOf (joinNl ["x : Unit -> <e> Int", "y : Unit -> <e> Int"])
+  expectAll [
+    expectEqual
+      (joinNl ["holds", "e"])
+      (headVerdict
+        (headScopeAt (fresh ()) heads [
+          thunkAt stdoutRowM,
+          thunkAt stdoutRowM,
+        ])),
+    expectEqual
+      "rows differ"
+      (headVerdict
+        (headScopeAt (fresh ()) heads [thunkAt stdoutRowM, thunkAt pureRowM])),
+  ]
+
+test "a head with atoms before its row variable needs those atoms in the goal" =
+  let heads = headsOf "x : Unit -> <Stdout | e> Int"
+  expectAll [
+    expectEqual
+      (joinNl ["holds", "e"])
+      (headVerdict (headScopeAt (fresh ()) heads [thunkAt stdoutRowM])),
+    expectEqual
+      "rows differ"
+      (headVerdict (headScopeAt (fresh ()) heads [thunkAt pureRowM])),
+  ]
+
+test "a head that writes no row is settled by its shape alone" =
+  expectEqual
+    (joinNl ["holds", "a"])
+    (headVerdict
+      (headScopeAt (fresh ()) (headsOf "x : a") [thunkAt stdoutRowM]))
 
 test "a type parameter the head did not bind reads as a rigid variable of that name" = expectAll
   [

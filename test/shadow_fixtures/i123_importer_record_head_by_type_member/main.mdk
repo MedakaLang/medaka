@@ -1,0 +1,5 @@
+-- `import a.{R}` binds a's type and no constructor, so the head `R { v = 4 }`
+-- is unbound on every verb, with the remedy `import a.{R(..)}`
+import a.{R, getV}
+
+main = println (getV (R { v = 4 }))

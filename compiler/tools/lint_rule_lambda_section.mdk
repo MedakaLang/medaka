@@ -1,6 +1,8 @@
 -- lint rule rule-lambda-section: a lambda whose body is one binary op on its parameter(s). Prefer an operator section.
 
-import frontend.ast.{Loc(..), Pat(..), Section(..), Expr(..), Decl(..)}
+import frontend.ast.{
+  Loc(..), Pat(..), Section(..), Expr(..), Decl(..), orElseLoc
+}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
@@ -29,6 +31,7 @@ import tools.lint_core.{
   mkVisitorRule,
 }
 import tools.lint_shared.{
+  exprLoc,
   isEVarNamed,
   mentionsVar,
   replaceFix,
@@ -149,7 +152,7 @@ lambdaSectionAt : FileFacts -> Ctx -> Expr -> List Finding
 lambdaSectionAt facts ctx (ELam pats body) = match lamSection pats body
   Some sec => [
     lambdaSectionFinding
-      ctx.ctxDeclLoc
+      (orElseLoc (lambdaSpan facts ctx pats) (exprLoc ctx))
       sec
       (fixLater (_ => lambdaSectionFix facts ctx pats sec)),
   ]

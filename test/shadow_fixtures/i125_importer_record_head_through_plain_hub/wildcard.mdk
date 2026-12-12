@@ -1,0 +1,9 @@
+-- The wildcard over the same hub brings the type `R` and no constructor, so
+-- the record heads are each unbound, remedy `import a.{R(..)}`
+import h.*
+
+getV : R -> Int
+getV r = match r
+  R { v } => v + 100
+
+main = println (getV (R { v = 4 }))

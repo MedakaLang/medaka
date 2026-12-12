@@ -23,7 +23,7 @@
 -- printing anything.  (That `medaka run` stayed correct is the deleted
 -- `must_fail_fixtures/1281-…` row's recorded observation, not one re-run here.)
 import aacfg.{aaf}
-import zzcfg.{Cfg}
+import zzcfg.{Cfg(..)}
 
 v : Cfg
 v = Cfg { fld = 7 }

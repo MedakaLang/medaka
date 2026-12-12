@@ -1,0 +1,3 @@
+arm	lookups	misses	hits	mdk_vm_cell_instructions
+control	1092531	242788	849743	149192463
+candidate	1092531	728356	364175	331280463

@@ -1,0 +1,5 @@
+import beta.api as B
+
+main : <IO> Unit
+main =
+  println B.describe

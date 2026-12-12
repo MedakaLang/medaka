@@ -1,0 +1,7 @@
+import gamma.core as G
+import gamma.extra as X
+
+main : <IO> Unit
+main =
+  println G.version
+  println X.version

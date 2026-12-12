@@ -8,8 +8,8 @@ time, what `medaka run` cannot do, and a sheet of Python and shell idioms with t
 Medaka spelling.
 
 Every program in this chapter is a real file, run by the test suite, and the text
-on this page is checked against those files. Where a program needs `medaka build`
-instead of `medaka run`, the page says so.
+on this page is checked against those files. Where a program needs a policy file
+beside it, or `medaka build` instead of `medaka run`, the page says so.
 
 ## Running a script
 
@@ -48,8 +48,9 @@ inline: the program came from stdin
 ```
 
 The program's own standard input is empty (`readAll ()` returns `""`), because the
-program text used it up. `medaka run /dev/stdin` does not work when the program arrives through a pipe or
-here-document: it reports `` no `main` in this file; add `main = ...` ``. Use `-`.
+program text used it up. `medaka run /dev/stdin` does not work when the program
+arrives through a pipe or here-document: it reports
+`` no `main` in this file; add `main = ...` ``. Use `-`.
 
 A program that draws random numbers gets a different seed on every run. Set
 `MEDAKA_SEED` to a decimal integer to make the draws repeat, for `run` and for a
@@ -63,21 +64,29 @@ main = println (debug (map (_ => randomInt 1 100) [1..=5]))
 $ medaka run draw.mdk
 [62, 84, 66, 30, 2]
 $ MEDAKA_SEED=42 medaka run draw.mdk
-[14, 92, 59, 65, 51]
+[22, 4, 83, 21, 7]
 $ MEDAKA_SEED=42 medaka run draw.mdk
-[14, 92, 59, 65, 51]
+[22, 4, 83, 21, 7]
 ```
 
 (The first line is one possible unseeded run; it differs every time.)
 
 `medaka test` seeds its draws the same way, once per run and for every engine. When a
-test fails, the run ends with `seed: N (rerun with MEDAKA_SEED=N)`; set that variable to
-replay the draws (under `--json` a failing run carries the number as a top-level `seed`
-member). Under the eval engine an abort (a runtime error, a stack overflow, running out of memory) ends the run without a summary, but the seed still follows the error, so the run can be replayed: a single-file run prints it on stderr after the error, a directory or project run prints it once on stdout, and under `--json` the error arrives as one JSON document on stderr, with the seed as a top-level `seed` member. A failing property prints two seeds: the property
-seed (`--seed`, used to generate its cases) and the run seed (`MEDAKA_SEED`, used for draws in
-the body); rerun with both when the body draws.
+test fails, the run ends with `seed: N (rerun with MEDAKA_SEED=N)`. Set that variable
+to replay the draws. Under `--json`, a failing run carries the number as a top-level
+`seed` member instead.
 
-## Four worked examples
+A run that aborts under the eval engine (a runtime error, a stack overflow, running
+out of memory) ends without a summary, but the seed still follows the error, so the
+run can be replayed. A single-file run prints it on stderr after the error, and a
+directory or project run prints it once on stdout. Under `--json`, the error arrives
+as one JSON document on stderr with the seed as a top-level `seed` member.
+
+A failing property prints two seeds: the property seed (`--seed`, which generates its
+cases) and the run seed (`MEDAKA_SEED`, which feeds any draws the body makes). Rerun
+with both when the body draws.
+
+## Worked examples
 
 The programs below start by writing their own input files, so each one runs from an
 empty directory. In a real script you would read files that already exist.
@@ -216,6 +225,15 @@ ext         files   share
 mdk: ["tree/src/a.mdk", "tree/src/b.mdk", "tree/src/sub/c.mdk"]
 ```
 
+`walkFiles` follows symbolic links and stops at the first entry it cannot read.
+For a tree you did not make, `walkFilesLenient root` returns `(files, problems)`:
+every regular file, and a message for each entry it could not read (a dangling
+link, a directory without permission). It does not enter a link to a directory,
+so a link that points at its own parent cannot trap it. `withTempDir prefix body`
+runs `body` with a new private directory under `TMPDIR` (or `/tmp`) and removes it
+and everything in it afterwards; `removeTree path` removes a path of your own the
+same way and never follows a link.
+
 `io.readLines` is used to count lines rather than `string.lines`: see
 [Line counts](#line-counts) below.
 
@@ -226,15 +244,37 @@ standard error, or an `Err` naming the exit code. `diff.unified n (labelA, textA
 (labelB, textB)` prints the difference between two texts in the format `diff -u`
 uses, with `n` lines of context, and prints nothing when the texts are equal.
 
-`medaka run` refuses a program that can reach `runCommand`, before it runs anything:
+`medaka run` starts a subprocess only when it is told which ones it may start.
+Without that it refuses a program that can reach `runCommand`, before it runs
+anything:
 
 ```
 $ medaka run run_compare.mdk
-error: run_compare.mdk:…: the built-in `runCommand` is reached via `main → capture → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (implemented by llvm; running a subprocess from the interpreter waits on a security decision)
-help: build it with `medaka build run_compare.mdk -o <bin>`, then run `<bin>`
+error: run_compare.mdk:…: the built-in `runCommand` is reached via `main → capture → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
+help: run it under a policy that grants it, `medaka run --policy <file> run_compare.mdk`, or build it with `medaka build run_compare.mdk -o <bin>`, then run `<bin>`
 ```
 
-Until the exec policy for `run` is settled, build the script and run the binary:
+A policy is a TOML file that lists the effects a run may perform. This one lets the
+script print, and start `printf` and `sh`:
+
+```toml
+[agent.capabilities]
+Stdout = true
+Exec = ["printf", "sh"]
+```
+
+`medaka run --policy` compares the policy with the effects of `main` before anything
+runs, so a script that would start any other program, or read a file, does not
+start at all. `medaka manifest run_compare.mdk` prints the effects of `main` in the
+same notation, which is the quickest way to write the policy: copy its lines under
+the heading `[agent.capabilities]`. The manifest's own heading is
+`[package.capabilities]`, what a program needs, and a policy that keeps it grants
+nothing. It prints a single
+program as a string, `Exec = "printf"`, which means the same as the one-element
+list. The comparison is why
+`report` and `capture` below say `<Stdout>` and not `<IO>`: `IO` stands for every
+host effect, and this policy grants two.
+
 
 ```medaka
 import diff.{unified}
@@ -243,14 +283,14 @@ import io.{runCommandOk}
 golden : String
 golden = "alpha\nbeta\ngamma\ndelta\n"
 
-report : String -> String -> <IO> Unit
+report : String -> String -> <Stdout> Unit
 report label out =
   if out == golden then
     println "\{label}: same"
   else
     print (unified 1 ("golden", golden) (label, out))
 
-capture : String -> String -> <Exec "printf", IO> Unit
+capture : String -> String -> <Exec "printf", Stdout> Unit
 capture label text =
   let (out, _) = resultOrPanic label (runCommandOk "printf" [text])
   report label out
@@ -262,8 +302,7 @@ main =
 ```
 
 ```
-$ medaka build run_compare.mdk -o run_compare
-$ ./run_compare
+$ medaka run --policy run_compare.toml run_compare.mdk
 run-a: same
 --- golden
 +++ run-b
@@ -275,6 +314,134 @@ run-a: same
 -delta
 Err "sh exited 3: oops\n"
 ```
+
+The captured output is a `String`, so bytes that are not UTF-8 arrive as U+FFFD.
+`runCommand` takes no working directory and no environment: give them to the
+program (`git -C dir status`), to `sh -c` as the `cd d && cmd` row of the
+[table below](#python-and-shell-idioms-in-medaka) does, or use `process.run`,
+described [next](#give-a-command-a-time-limit).
+
+### Give a command a time limit
+
+`runCommand` waits for as long as the program runs, and takes no working directory
+and no environment. `process.run program options` takes both, with the arguments, text
+for standard input and a time limit in milliseconds: build the options from
+`runOptions` and change the fields that differ. It runs the program to its end, reads
+standard output and standard error while it runs, and answers how it ended with
+what each stream held. When the limit passes it asks the child's whole process group
+to stop, kills the group 200 ms later if it has not, and answers `TimedOut` with what
+the child had written until then.
+
+The program is an absolute path, run with no shell and no search of `PATH` (`findProgram`,
+below, does the search). The child
+gets exactly the working directory (`/` unless `workDir` says otherwise) and the
+environment (empty unless `environment` says otherwise) its options name. The
+output is text: bytes that are not UTF-8 arrive as U+FFFD, and `process.runBytes`
+answers the bytes instead. A program that does not exist is an `Err`.
+
+```medaka
+import process.{ExitStatus(..), RunEnd(..), RunResult(..), run, runOptions}
+
+describe : RunEnd -> String
+describe (Ended (Exited code)) = "exit \{code}"
+describe (Ended (Signalled n _)) = "killed by signal \{n}"
+describe (TimedOut _) = "stopped at the time limit"
+
+limited : (program : String) ->
+  List String ->
+  Int ->
+  <Exec program, Clock, Stdout> Unit
+limited program arguments ms =
+  let options = { runOptions |
+    arguments = arguments,
+    environment = [("PATH", "/usr/bin:/bin")],
+    timeoutMs = Some ms,
+  }
+  match run program options
+    Err _ => println "did not start"
+    Ok result =>
+      print result.out
+      println (describe result.outcome)
+
+main =
+  limited "/bin/sh" ["-c", "echo quick"] 5000
+  limited "/bin/sh" ["-c", "echo slow; sleep 30; echo never"] 200
+```
+
+`process` works on Linux, under a policy that grants `Exec` for the program and `Clock`
+for the wait, or in a native build:
+
+```toml
+[agent.capabilities]
+Stdout = true
+Clock = true
+Exec = ["/bin/sh"]
+```
+
+```
+$ medaka run --policy time_limit.toml time_limit.mdk
+quick
+exit 0
+slow
+stopped at the time limit
+```
+
+`runOptions` starts the child in `/` with an empty environment, where a shell starts it
+in the directory it is in with its own variables. `inheritOptions ()` is `runOptions`
+with the current directory and the whole environment of the script, and
+`fs.findProgram` looks a name up in `PATH` as a shell does and answers the program's
+absolute path:
+
+```medaka
+import fs.{findProgram}
+import process.{RunResult(..), inheritOptions, run}
+import string.{lines, trim}
+
+main = match (findProgram "sh", currentDir ())
+  (Some sh, Ok here) =>
+    let options = { inheritOptions () |
+      arguments = ["-c", "echo $GREETING; pwd -P"],
+      environment = ("GREETING", "hello") :: (inheritOptions ()).environment,
+    }
+    match run sh options
+      Ok result => match lines (trim result.out)
+        [greeting, dir] =>
+          println greeting
+          println "same directory: \{dir == here}"
+        _ => println "unexpected output"
+      Err _ => println "did not start"
+  _ => println "no sh on PATH"
+```
+
+Reading the directory and the environment is `Env`, and looking in `PATH` is `FileRead`.
+The program is known only when the script runs, so the policy cannot name it and grants
+`Exec` for every program:
+
+```toml
+[agent.capabilities]
+Stdout = true
+Clock = true
+Env = true
+FileRead = true
+Exec = true
+```
+
+```
+$ medaka run --policy run_here.toml run_here.mdk
+hello
+same directory: True
+```
+
+`currentDir ()` is an `Err` when the directory has been removed, and then
+`inheritOptions ()` leaves `workDir` at `/`. `environment ()` lists the variables in the
+order the system gives them.
+
+The same module starts a child and returns a handle at once (`start`, with `tryRead`,
+`pollExit` and `signal`), for a script that talks to the child while it runs. The
+`process_async` module has those operations as tasks that wait, with deadlines and
+cancellation. A data type that keeps a `Process p` in a field declares the parameter
+with the kind `Process` takes:
+`data Job (p : Authority Exec) = Job { child : Process p, name : String }`.
 
 ### Turn JSON into a report
 
@@ -384,6 +551,9 @@ path,count,mean_ms
 To read a whole JSON document, use `json.parse` in place of `parseLines`. To write
 JSON Lines, `json.stringifyLines` is the other half of `parseLines`.
 
+A JSON array is a `JArray` holding an `Array`, not a list. `toList` gives its
+elements as a list: `names (JArray items) = map name (toList items)`.
+
 ## First round trips
 
 These are the facts that most often cost a failed run. The compiler's message names
@@ -393,7 +563,7 @@ most of them; the aim here is to save the round trip.
 
 Statements in `main` are lines of an indented block. `do` is for chaining `Option`
 and `Result` values, not for sequencing output; used for output it gives
-`` this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`; bind a plain `Unit` with `let` instead of `<-` ``.
+`` this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`; a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …` ``.
 
 ```medaka
 main =
@@ -432,8 +602,14 @@ main =
 
 ```medaka-expect
 hello
-Err "No such file or directory"
+Err "ENOENT: No such file or directory"
 ```
+
+`readFile` returns text, so a file that is not valid UTF-8 is an `Err`:
+`EILSEQ: <path>: not valid UTF-8 (use readFileBytes for raw bytes)`. Python's
+`open(p).read()` raises `UnicodeDecodeError` on the same file. A script that reads
+files it did not write, such as every file of a repository, matches on that `Err` and
+skips the file, or reads it with `readFileBytes`.
 
 `let _ = writeFile …` also compiles, and throws the `Err` away without a word. The
 house style keeps `let _ =` inside `do` blocks; in a plain block, unwrap or match.
@@ -455,6 +631,10 @@ Unit` that calls `println` is rejected with `` performs <Stdout> where only <> i
 `<IO>`, or leave the signature off: inference fills the row in, and leaving `main`
 and script helpers unsigned is the easiest way.
 
+`medaka check file.mdk` prints the signature it inferred for each top-level name,
+row included: `shout : String -> <Stdout> Unit`. To sign a helper, leave the
+signature off, run `check`, and paste the line it prints.
+
 ```medaka
 shout : String -> <IO> Unit
 shout s = println (s ++ "!")
@@ -466,6 +646,10 @@ main = shout "a helper with a signature names its effects"
 a helper with a signature names its effects!
 ```
 
+A top-level value performs no effect, because it is initialised once, at startup.
+`home = getEnvOr "HOME" "/"` is rejected with `` top-level value `home` performs <Env {"HOME"}> when it is initialised ``.
+Make it a function of `()`, `home () = getEnvOr "HOME" "/"`, and call it as `home ()`.
+
 ### Imports
 
 A bare `import fs` binds no names; it only makes the module's instances available.
@@ -475,24 +659,44 @@ module's function without either gives `` unbound variable `walkDir`; add `impor
 Most of what scripts need is not in the prelude. Where the common names live:
 
 - `string`: `trim`, `padLeft`, `padRight`, `repeat`, `lines`, `split`, `join`,
-  `contains`, `replace`, `replaceAll`, `replaceOnce`, `toFixed`.
-- `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `last`, `reverse`.
+  `contains`, `replace`, `replaceAll`, `replaceOnce`, `toFixed`, `chars`, and the
+  questions about a string's characters: `all`, `any`, `find`, `countWhere`,
+  `takeWhile`, `dropWhile`, `span`.
+- `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `reverse`, `zip`, and `last`,
+  which gives an `Option` because a list may be empty.
 - `path`: `basename`, `dirname`, `extname`.
 - `map`: `countBy`, `groupByKey`, `entries`.
 - The prelude, with no import: `map`, `filter`, `flatMap`, `any`, `fold`, `each`,
-  `length`, `debug`, `resultOrPanic`. There is no `concatMap` (it is `flatMap`) and
-  no `foldl` (it is `fold`); `concatMap` gives `` unbound variable `concatMap` ``.
+  `length`, `intToString`, `debug`, `resultOrPanic`. There is no `concatMap` (it is `flatMap`) and
+  no `foldl` (it is `fold`); `concatMap` gives
+  `` unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka) ``.
+
+The [library index](../stdlib/index.md) lists every name of every module with its
+type, one to a line, so a search of that one file for a name or for part of a type
+(`zip`, `-> Array Char`) says where the function lives and how it is called. Search
+it before writing a helper.
+
+`string.chars` gives a string's characters as a `List Char`, for a function that
+walks them with pattern matching (`string.toChars` gives an `Array Char`). A question
+about the characters needs no list: `string.all`, `any`, `find`, `countWhere`,
+`takeWhile`, `dropWhile` and `span` take the string itself. Several of those names
+are also the prelude's list functions, so import the module under a name
+(`import string as S`) and write `S.all`.
 
 ```medaka
 import fs as F
 import fs.{walkDir}
 import list.{sortOn, tally}
 import path.{basename}
+import string as S
 import string.{lines, padLeft, repeat, trim}
 
 main =
   println (debug (basename "src/lib/main.mdk"))
   println (debug (trim "  padded  "))
+  println (S.takeWhile (c => c /= '#') "guide.md#imports")
+  println (debug (S.all S.isDigit "2026"))
+  println (debug (S.chars "abc"))
   println (padLeft 5 '.' "ab")
   println (repeat 3 "ab")
   println (debug (lines "a\nb"))
@@ -508,6 +712,9 @@ main =
 ```medaka-expect
 "main.mdk"
 "padded"
+guide.md
+True
+['a', 'b', 'c']
 ...ab
 ababab
 ["a", "b"]
@@ -516,8 +723,8 @@ ababab
 [1, 1, 2, 2]
 6
 True
-Err "No such file or directory"
-Err "No such file or directory"
+Err "ENOENT: No such file or directory"
+Err "ENOENT: no-such-dir: No such file or directory"
 ```
 
 ### Floats and integers
@@ -544,9 +751,12 @@ main =
 
 `regex` uses RE2. Write patterns as raw strings, `r"\d+"`, instead of doubling every
 backslash. A replacement template names groups `$1`, `$2`, not `\1`: a backslash
-followed by a digit is kept as literal text. A record field access inside a lambda
-needs the type said out loud, because `Match` and `Group` both have a `text` field.
-Without `(m : R.Match)`, the compiler says `` ambiguous field `.text`: it is declared by `Group` and `Match` and the record type is undetermined; annotate the record, as in `(r : Group).text` ``.
+followed by a digit is kept as literal text. `Match` and `Group` both have a `text`
+field; a lambda that reads it takes its record from what the lambda is applied to.
+Where nothing in the declaration says which record is meant, as in a top-level
+`textOf m = m.text` with no signature, the compiler says
+`` ambiguous field `.text`: it is declared by `Group` and `Match` and the record type is undetermined; annotate the record, as in `(r : Group).text` ``.
+A signature or an annotation such as `(m : R.Match).text` settles it.
 
 ```medaka
 import regex as R
@@ -555,8 +765,7 @@ main =
   let re = R.mustCompile r"(\w+)@(\w+)"
   println (R.replaceAll re "$2/$1" "user@host, ann@site")
   println (R.replaceAll re r"\2/\1" "user@host")
-  println
-    (debug (map (m => (m : R.Match).text) (R.findAll re "user@host, ann@site")))
+  println (debug (map (m => m.text) (R.findAll re "user@host, ann@site")))
 ```
 
 ```medaka-expect
@@ -593,7 +802,10 @@ Err "expected 1 occurrence of `n`, found 2"
 
 `string.lines` splits on every `\n`, so a text that ends in a newline ends in an
 empty line. `io.readLines` does not produce that last empty line. The file
-`wc -l` counts as two lines is two lines with `readLines`:
+`wc -l` counts as two lines is two lines with `readLines`. Both remove a `\r`
+before the `\n`, so a file with CRLF line ends gives the same lines as one
+without; where the `\r` matters, as it does to `sed` and `grep`, write
+`split "\n" text`:
 
 ```medaka
 import io.{readLines}
@@ -610,38 +822,247 @@ main =
 Ok ["a", "b"]
 ```
 
+### An empty list
+
+`xs == []` compares elements, so it needs `Eq` for the element type: on a list of
+records that do not derive it, the message is
+``no impl of Eq for Link; add `deriving Eq` to `Link` or write `impl Eq Link` ``.
+`isEmpty xs` asks the question of any list, and so does a `match` with a `[]` arm:
+
+```medaka
+data Link = Link { target : String }
+
+main =
+  let broken : List Link = []
+  println (isEmpty broken)
+```
+
+```medaka-expect
+True
+```
+
+### Checksums
+
+`crypto.sha256_fast.sha256Fast` is the digest `sha256sum` prints, computed in the
+runtime. It takes `Bytes`, which `bytes.fromArray` makes from what `readFileBytes`
+returns, and `hex.encode` writes the digest out:
+
+```medaka
+import bytes as B
+import crypto.sha256_fast.{sha256Fast}
+import hex as H
+
+main =
+  resultOrPanic "write" (writeFile "two.txt" "a\nb\n")
+  match readFileBytes "two.txt"
+    Err e => println e
+    Ok ints => match B.fromArray ints
+      None => println "not bytes"
+      Some bytes => println (H.encode (sha256Fast bytes))
+```
+
+```medaka-expect
+911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2
+```
+
+`crypto.sha256.sha256` returns the same digest and is the one to use on secret
+material: `sha256Fast` makes no constant-time promise.
+
+### Standard input and exit codes
+
+`readAll ()` returns the whole of standard input as one string, `exit n` ends the
+program with status `n`, and `io.eprintln` writes a line to standard error. A hook
+or a filter needs no more. This one reads a tool call as JSON and refuses a command
+by its exit code:
+
+```medaka
+import io.{eprintln}
+import json.{Json(..), atPath, parse}
+import string.{contains}
+
+-- A tool-call hook. The call arrives as one JSON document on standard input.
+-- Exit code 2 refuses the call, with the reason on standard error.
+refusal : String -> Option String
+refusal input = match parse input
+  Err _ => None
+  Ok call => match atPath ["tool_input", "command"] call
+    Ok (JString command) if contains "rm -rf" command =>
+      Some "refused: this hook lets no tool run `rm -rf`"
+    _ => None
+
+main = match refusal (readAll ())
+  None => println "allowed"
+  Some reason =>
+    eprintln reason
+    exit 2
+```
+
+```medaka-expect
+allowed
+```
+
+```
+$ echo '{"tool_input": {"command": "ls -l"}}' | medaka run rt_stdin.mdk
+allowed
+$ echo '{"tool_input": {"command": "rm -rf build"}}' | medaka run rt_stdin.mdk; echo "exit $?"
+refused: this hook lets no tool run `rm -rf`
+exit 2
+```
+
+A script that answers as its input arrives reads one line at a time with
+`readLineOpt ()`, which is `None` at the end of the input:
+
+```medaka
+number : Int -> <Stdin, Stdout> Unit
+number n = match readLineOpt ()
+  None => println "\{n} lines"
+  Some line =>
+    println "\{n + 1}: \{line}"
+    number (n + 1)
+
+main = number 0
+```
+
+```medaka-expect
+0 lines
+```
+
+```
+$ printf 'a\nb\n' | medaka run rt_lines.mdk
+1: a
+2: b
+2 lines
+```
+
+`exit` does not return, so it stands where a value of any type is due. A script can
+keep one way out for bad input and call it from anywhere:
+
+```medaka
+import io.{eprintln}
+import string.{toInt}
+
+die : String -> <Stderr> a
+die why =
+  eprintln why
+  exit 2
+
+port : String -> <Stderr> Int
+port text = match toInt text
+  Some n => n
+  None => die "not a port: \{text}"
+
+main = println (port "8080")
+```
+
+```medaka-expect
+8080
+```
+
+A `String` is always valid UTF-8, so `readAll` puts U+FFFD in place of each input
+byte that is not. Python's `sys.stdin.read()` raises on such input instead. Where a
+script and its Python original must agree on JSON, two more differences matter:
+`json.get` returns the first member with a given key where a Python `dict` keeps the
+last, and `json.parse` refuses `NaN` and `Infinity`, which `json.loads` reads.
+
+Standard output is buffered when it is a pipe or a file, and standard error is not.
+A script's lines still arrive in the order it wrote them: what waits in the buffer
+is written before a line goes to standard error, before a read of standard input,
+before `sleepMs` and before a child process starts. A long computation that prints
+progress with none of those in between can call `flushStdout ()` to show a line at
+once. When standard output cannot be written, as on a full disk, the script says so
+on standard error and exits with status 1. When its reader has gone away, as in
+`script | head -1`, the script stops at its next write without a message, and the
+shell sees status 141, as from any other tool. A program started with `runCommand`
+or `process` is stopped the same way when the reader of its own output leaves.
+
+### Flags and `--help`
+
+`args ()` is the list of arguments after the script's name. For a script with
+flags, describe them once with the `args` module: `script` names the script and
+lists its flags, `withOperands` says what else it takes, and `parseOrExit` reads
+the arguments against that list.
+
+```medaka
+import args.{
+  flag, flagValue, intValue, parseOrExit, script, switch, withOperands
+}
+import string.{join}
+
+flags = [
+  switch ["--all", "-a"] "count hidden files too",
+  intValue ["--top"] "N" "show only the N largest",
+]
+
+census = withOperands "<directory>..." (script "census" flags)
+
+main =
+  let given = parseOrExit census
+  let top = optionOr "10" (flagValue "--top" given)
+  println "all=\{debug (flag "--all" given)} top=\{top}"
+  println (join " " ("directories:" :: given.positionals))
+```
+
+```medaka-expect
+all=False top=10
+directories:
+```
+
+```
+$ medaka run rt_flags.mdk --top 3 src docs
+all=False top=3
+directories: src docs
+$ medaka run rt_flags.mdk --help
+usage: census [options] <directory>...
+
+options:
+  --all, -a   count hidden files too
+  --top <N>   show only the N largest
+$ medaka run rt_flags.mdk --top many; echo "exit $?"
+census: --top: expected an integer, got 'many'
+exit 2
+```
+
+`--help` and `-h` print that usage text and exit with status 0. An argument the
+list refuses is reported on standard error under the script's name, with exit
+status 2. `flag`, `flagValue` and `flagValues` then ask what was given, and
+`.positionals` holds the arguments no flag claimed. A script that takes only
+flags wraps its list in `withNoOperands` instead of `withOperands`, and such an
+argument is then refused like an unknown flag. A script that wants to decide
+for itself calls `outcomeOf` on `args ()` and matches on `Parsed`, `HelpAsked` and
+`Refused`.
+
 ### Which engine
 
-`medaka run` interprets the program: it starts fast and needs no build. `medaka
-build` compiles it to a native binary: it is slow to start the first time, runs
-much faster, and has no recursion limit worth the name. Everything above runs under
-both, apart from subprocesses (build only) and the limits in the next section. The
-[engines table](../stdlib/ENGINES.md) lists, extern by extern, what each way of
-running does.
+Use `medaka run` to execute a script on the bytecode VM. The first run of a
+script, and the first after an edit to it or to a module it imports, prepares the
+program, which takes a few tenths of a second; later runs reuse that work and
+start in a few hundredths. `MEDAKA_NO_RUN_CACHE=1` turns the reuse off. For repeated runs of a
+compute-heavy script, `medaka build` produces a native executable. A script that
+starts a subprocess runs under `medaka run --policy <file>`, or as a native build.
+The [engines table](../stdlib/ENGINES.md) lists which operations each engine
+supports.
 
 ## Limits of `medaka run`
 
-The interpreter has no tail calls and stops a call chain at depth 25,000. A
-function that is a loop in compiled code is a deep chain here, so library functions
-that walk a whole input recursively overflow on a large one under `run`. The message
-is `recursion too deep: evaluator call depth exceeded 25000`, and the advice in it
-is to build. The edges below were measured on small inputs of one shape; your input's
-edge will differ, and all of them work natively.
+The default bytecode VM reuses frames for tail calls. The CSV example below
+prints `rows: 25000` with bare `medaka run`. The tree-walking evaluator,
+selected with `--engine=eval`, has a call-depth limit of 25,000. These
+measurements show where that evaluator reaches its limit on the given input
+shapes, alongside sizes handled by native builds.
 
-| call | `medaka run` | `medaka build` |
+| call | `medaka run --engine=eval` | `medaka build` |
 |---|---|---|
 | `csv.parse` of rows `a,b,c` | 24,000 rows ok; 25,000 overflow | 300,000 ok |
-| `json.parse` of an array of `{"a": n}` objects | 6,000 ok; 7,000 overflow | 100,000 ok |
-| `json.parse` of one string | 8,000 characters ok; 9,000 overflow | 1,000,000 ok |
-| `json.parseLines` of lines `1` | 24,000 lines ok; 25,000 overflow | 300,000 ok |
-| `json.parseLines` of one line, spaces then `1` | 24,000 characters ok; 25,000 overflow | 1,000,000 ok |
 | `diff.editScript` of two lists of lines, one in a thousand different | 12,000 lines ok; 13,000 overflow | 100,000 ok |
 | `fs.walkDir` of one directory of empty files | 20,000 ok; 25,000 overflow | 120,000 ok |
 
-For big inputs, `medaka build`. That includes a large JSON Lines log: the report
-program above reads its log with `parseLines`, and under `run` it stops at about
-24,000 lines. The probe behind the first row reads its size from
-the environment:
+For big inputs, `medaka build`. The `json` functions are not in the table: `parse`
+and `parseLines` run under `run` on wide input, such as an array of 100,000 objects,
+a string of 200,000 characters or 100,000 lines. They refuse a value nested deeper
+than 2048 levels under either engine. With `--engine=eval`, the report program
+above still reaches the depth limit on a large JSON Lines log because
+`list.partitionResults` consumes one evaluator frame per row after `parseLines`
+returns. The CSV probe reads its row count from the environment.
 
 ```medaka
 import csv as C
@@ -655,10 +1076,12 @@ main =
 ```
 
 ```
-$ N=24000 medaka run limit_csv.mdk
+$ N=24000 medaka run --engine=eval limit_csv.mdk
 rows: 24000
 $ N=25000 medaka run limit_csv.mdk
-…: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; `medaka run` has no tail-call optimisation, so build a native binary with `medaka build`
+rows: 25000
+$ N=25000 medaka run --engine=eval limit_csv.mdk
+…: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; try `medaka run --engine=vm` or build a native binary with `medaka build`
 ```
 
 ### Floats in JSON
@@ -706,7 +1129,7 @@ file compared byte for byte with `diff -u` output can differ. For these inputs:
 ```medaka
 import diff.{unified}
 
-main = print (unified 3 ("A", "c\na\n") ("B", "b\nc\nc\na\na\n"))
+main = print (unified 3 ("A", "b\na\na\na\na\n") ("B", "a\na\nb\n"))
 ```
 
 Medaka prints:
@@ -714,12 +1137,13 @@ Medaka prints:
 ```medaka-expect
 --- A
 +++ B
-@@ -1,2 +1,5 @@
-+b
- c
-+c
+@@ -1,5 +1,3 @@
+-b
  a
-+a
+ a
+-a
+-a
++b
 ```
 
 GNU `diff -U3 --label A --label B` prints:
@@ -727,22 +1151,35 @@ GNU `diff -U3 --label A --label B` prints:
 ```
 --- A
 +++ B
-@@ -1,2 +1,5 @@
-+b
- c
-+c
-+a
+@@ -1,5 +1,3 @@
+-b
+-a
+-a
  a
+ a
++b
 ```
 
 ## Python and shell idioms in Medaka
 
-The thirty idioms below are the ones Python and shell scripts reach for most, ranked by
-how often they appear (the count is in the middle column), and where Python and shell
-spell the same thing differently, both are given. Each cell on the right is a line from a
-program that runs in the test suite, with these definitions in force. The cells that use
-`sh` or `runCommand` come from a second program that must be built, and its definitions
-follow.
+The thirty idioms below are the ones Python and shell scripts reach for most. The
+table is sorted by the middle column, which counts the scripts each idiom appeared in.
+The last two rows, for links and file times, were added after the count and show a
+dash. A file's modification time, as `fs.stat` and `statFile` answer it, is in seconds
+since the Unix epoch with the fraction the file system keeps, and `setModifiedTime`
+takes the same.
+Where Python and shell spell the same thing differently, both are given. Each cell on
+the right is a line from a program that runs in the test suite, with the first set of
+definitions below in force. The cells that use `sh` or `runCommand` come from a second
+program, whose definitions follow the first and which runs under this policy:
+
+```toml
+[agent.capabilities]
+Stdout = true
+Exec = ["echo", "sh"]
+FileRead = true
+FileWrite = true
+```
 
 ```medaka-nocheck: setup only; the table that follows holds the cells that complete this program
 import diff.{unified}
@@ -813,6 +1250,8 @@ main =
 | `basename p`, `os.path.basename(p)` | 552 | `println (basename "src/lib/main.mdk")` |
 | `sort \| uniq -c`, `Counter(xs)` | 507 | `println (debug (entries (countBy (x => x) ["a", "b", "a"])))` |
 | `diff -u a b`, `difflib.unified_diff` | 336 | `print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))` |
+| `os.symlink(t, p)`, `ln -s t p` | – | `resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")` |
+| `os.utime(p, (t, t))`, `touch -d @t p` | – | `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)` |
 
 Where a count is shared (the three string idioms), the three were counted together.
 A cell that prints nothing, such as the `mkdirAll` one, is a statement whose effect is the point.

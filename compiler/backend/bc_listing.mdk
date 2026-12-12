@@ -1,0 +1,72 @@
+-- A listing of a bytecode object for a reader: one block per function, one
+-- line per instruction at its byte offset, each operand shown with what it
+-- names in the object's tables. It shows the object as the VM's loader
+-- receives it; the loader fuses some instruction pairs afterwards, so the VM
+-- can execute fewer instructions than a block lists.
+
+import array as A
+import backend.bc_isa.{
+  Instruction(..), OperandKind(..), decodeInstructions, opcodeAt
+}
+import backend.bc_object.{BytecodeObject, Constant, FunctionCode, Reference(..)}
+import list.{indexed, zip}
+import string.{join}
+
+data Tables = Tables {
+  constants : Array Constant,
+  references : Array Reference,
+  functions : Array FunctionCode,
+}
+
+export
+renderListing : BytecodeObject -> String
+renderListing object =
+  let tables = Tables {
+    constants = A.fromList object.constants,
+    references = A.fromList object.references,
+    functions = A.fromList object.functions,
+  }
+  join "\n" (flatMap (functionLines tables) (indexed object.functions)) ++ "\n"
+
+functionLines : Tables -> (Int, FunctionCode) -> List String
+functionLines tables (index, fn) =
+  let header =
+    "function \{index} \{fn.name}: arguments \{fn.argumentCount}, slots \{fn.slotCount}, captures \{fn.captureCount}"
+  match decodeInstructions fn.code
+    Err fault => [header, "  does not decode: \{fault}"]
+    Ok instructions => header :: instructionLines tables 0 instructions
+
+instructionLines : Tables -> Int -> List Instruction -> List String
+instructionLines _ _ [] = []
+instructionLines tables at ((Instruction code values) :: rest) =
+  match opcodeAt code
+    None => ["  \{at}: unknown opcode \{code}"]
+    Some row =>
+      let shown = map (operandText tables) (zip row.operands values)
+      "  \{at}: \{join " " (row.name :: shown)}"
+        :: instructionLines tables (at + 1 + 4 * length values) rest
+
+operandText : Tables -> (OperandKind, Int) -> String
+operandText tables (kind, value) = match kind
+  Slot => "slot \{value}"
+  Capture => "capture \{value}"
+  Count => "\{value}"
+  Target => "to \{value}"
+  Site => "site \{value}"
+  Field => "field \{value}"
+  ValueKind => "kind \{value}"
+  Constant => match A.get value tables.constants
+    Some constant => debug constant
+    None => "constant \{value} (out of range)"
+  Function => referenceText tables value
+  Global => referenceText tables value
+  Extern => referenceText tables value
+  Dictionary => referenceText tables value
+
+referenceText : Tables -> Int -> String
+referenceText tables value = match A.get value tables.references
+  None => "reference \{value} (out of range)"
+  Some (BytecodeFunction target) => match A.get target tables.functions
+    Some fn => "function \{target} \{fn.name}"
+    None => "function \{target} (out of range)"
+  Some other => debug other

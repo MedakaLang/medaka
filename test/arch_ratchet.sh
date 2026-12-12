@@ -16,12 +16,14 @@
 #   needs a `Hooks-Field: <reason>` trailer; a rise in any other golden needs
 #   `Arch-Pin-Raise: <basename>: <reason>`, one per golden that rose. A closure golden
 #   (`closure.*.golden`) needs one per added line, so its trailer count must reach the rise.
+#   The rise rule has a second copy, `risenRows` in test/arch_boundaries_test.mdk, which
+#   `pin` uses to name the trailer a failing re-pin needs; keep the two equal.
 #
 # Trailers are read from commit messages of the range, never a PR body: a
 # merge_group run has no PR body. A trailer is a column-0 line whose reason is
 # non-empty and not the `<reason>` placeholder. The range is trusted only once no
 # commit reachable from BASE or HEAD is a shallow boundary (CI checks out at depth 1);
-# otherwise the script unshallows, and FAILs if it cannot.
+# otherwise the script unshallows from `origin`, then from each other remote, and FAILs if none completes it.
 # A golden pinned at BASE and absent at HEAD needs `Arch-Pin-Raise: <basename>: <reason>`.
 #
 # BASE/HEAD/RANGE, first rule that applies:
@@ -47,9 +49,14 @@ fail() { echo "arch-ratchet: FAIL: $*" >&2; exit 1; }
 
 # Make commit $1 present, fetching it if needed.
 have() { git cat-file -e "$1^{commit}" 2>/dev/null; }
+# A depth fetch into a complete clone makes it shallow, so depth 1 only where the clone already is.
 ensure() {
   have "$1" && return 0
-  git fetch --no-tags --depth=1 origin "$1" >/dev/null 2>&1 || true
+  if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+    git fetch --no-tags --depth=1 origin "$1" >/dev/null 2>&1 || true
+  else
+    git fetch --no-tags origin "$1" >/dev/null 2>&1 || true
+  fi
   have "$1"
 }
 
@@ -76,12 +83,18 @@ complete() { # $@ = tips
   git rev-list "$@" > "$TMP/reach" 2>/dev/null || return 1
   ! grep -qxFf "$shallow_file" "$TMP/reach"
 }
+# `origin` first, then every other remote in `git remote` order: a clone whose `origin` is
+# unreachable can still complete from the remote it was made from.
 make_complete() { # $@ = tips
   complete "$@" && return 0
-  git fetch --no-tags --unshallow --filter=tree:0 origin "$@" >/dev/null 2>&1 ||
-    git fetch --no-tags --unshallow origin "$@" >/dev/null 2>&1 || true
-  complete "$@" ||
-    fail "history of $* is shallow and could not be completed; refusing to trust a partial range"
+  tried=""
+  for r in origin $(git remote | grep -vx origin); do
+    tried="$tried $r"
+    git fetch --no-tags --unshallow --filter=tree:0 "$r" "$@" >/dev/null 2>&1 ||
+      git fetch --no-tags --unshallow "$r" "$@" >/dev/null 2>&1 || true
+    complete "$@" && return 0
+  done
+  fail "history of $* is shallow and could not be completed from any remote; refusing to trust a partial range (tried:$tried; run git fetch --unshallow <remote> main from a remote that has the history)"
 }
 
 event="${GITHUB_EVENT_NAME:-}"

@@ -1,0 +1,36 @@
+"""Use the same installed binary for source preparation and a fresh saved test probe."""
+import csv,os,re,shutil,statistics,subprocess,sys
+from pathlib import Path
+src,root,fixtures,study=map(Path,sys.argv[1:]);out=study/'same-cli-gc';out.mkdir()
+shutil.copytree(src/'pds',out/'pds');entry=out/'pds/test/repo_vectors_main.mdk';corpus=src/'pds/test/vectors/repo_reference_corpus.txt'
+source=entry.read_text()
+old='main : <Env, FileRead, IO, Sign "commit"> Unit\nmain = runMain (args ())'
+assert source.count(old)==1
+entry.write_text(source.replace(old,'''main : <Env, FileRead, IO, Stderr, Sign "commit"> Unit
+main =
+  ePutStrLn "VM_USER_ENTRY"
+  if getEnv "VM_SUBSET" == Some "1" then
+    runMain ["--representative", "'''+str(corpus)+'''"]
+  else
+    runMain ["'''+str(corpus)+'''"]'''))
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_'))}
+env.update(MEDAKA_ROOT=str(root),MEDAKA_STRICT='1',MEDAKA_VM_LINK='require',GC_MARKERS='1',GC_INITIAL_HEAP_SIZE='134217728')
+obj=out/'saved'; route=out/'build.route'
+p=subprocess.run([root/'medaka','test','--vm-probe','build',entry,obj,entry],cwd=out,env=dict(env,MEDAKA_VM_LINK_REPORT=str(route)),capture_output=True,timeout=240)
+assert (p.returncode,p.stdout,p.stderr)==(0,b'',b'') and 'libraryFrames=0' in route.read_text(),(p.returncode,p.stderr)
+with (out/'results.tsv').open('w',buffering=1) as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(('round','case','arm','collections','live_pointer_KiB','live_atomic_KiB','total_gc_ms'))
+    for i in range(3):
+        for case in ('representative','full'):
+            for arm in (('source','saved') if i%2 else ('saved','source')):
+                params=['run','--engine=vm',entry] if arm=='source' else ['test','--vm-probe','run',obj]
+                path=out/(str(i)+'-'+case+'-'+arm+'.gc')
+                with path.open('wb') as log:
+                    p=subprocess.run([root/'medaka',*params],cwd=out,env=dict(env,GC_PRINT_STATS='1',VM_SUBSET='1' if case=='representative' else '0'),stdout=subprocess.PIPE,stderr=log,timeout=240)
+                assert p.returncode==0 and p.stdout==(fixtures/(case+'-native.out')).read_bytes(),(case,arm,p.returncode,path.read_text()[-500:])
+                _,after=path.read_text().split('VM_USER_ENTRY\n')
+                active=re.findall(r'In-use heap: \d+% \((\d+) KiB pointers \+ (\d+) KiB other\)',after)
+                times=[int(ms)+int(ns)/1e6 for ms,ns in re.findall(r'Complete collection took (\d+) ms (\d+) ns',after)]
+                assert len(active)==len(times)>1
+                writer.writerow((i,case,arm,len(active),*(statistics.median(map(int,v)) for v in zip(*active)),round(sum(times),3)))
+        print(i,flush=True)

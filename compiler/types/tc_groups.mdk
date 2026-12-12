@@ -24,7 +24,7 @@ import types.tc_types.{
   ConstraintReg,
   DynCtx,
   GraphCtx,
-  ImplRow,
+  ImplRow(..),
   ModuleCtx,
   ReqWalk,
   ScopedMember,
@@ -49,6 +49,7 @@ import types.tc_mono.{
   oblArgKey,
   patVarsListTc,
   patVarsTc,
+  propParamNamesTc,
   schemeIds,
   schemeMono,
   sigCellsOf,
@@ -250,14 +251,14 @@ isNonexpansive env (ELoc _ e) = isNonexpansive env e
 isNonexpansive env (EDoOrigin _ e) = isNonexpansive env e
 isNonexpansive _env (ELit _) = True
 isNonexpansive _env (EVar _) = True
-isNonexpansive _env (EVarId _ _) = True
+isNonexpansive _env (ERef _ _) = True
 -- `run`/`build` rewrite a method reference into a dictionary-marked node before
 -- typechecking (the dictionary pre-pass); the marked node is still a variable, so the value
 -- predicate must answer as it does for the `EVar` that `check` sees — otherwise
 -- `callMin = min` is a value under one verb and expansive under another
 -- (check green, build panics on an unbound dictionary witness).
-isNonexpansive _env (EMethodAt _ _) = True
-isNonexpansive _env (EDictAt _ _) = True
+isNonexpansive _env (EMethodAt _ _ _) = True
+isNonexpansive _env (EDictAt _ _ _) = True
 isNonexpansive _env (EMethodRef _) = True
 isNonexpansive _env (ELam _ _) = True
 isNonexpansive env (EAnnot e _) = isNonexpansive env e
@@ -273,12 +274,12 @@ isNonexpansive env (EListLit es) = allList (isNonexpansive env) es
 -- before testing.
 isNonexpansive env (app@(EApp _ _)) = isCtorAppSpine env app
 -- Record creation: non-expansive iff every field expression is non-expansive.
-isNonexpansive env (ERecordCreate _ fs) =
+isNonexpansive env (ERecordCreate _ _ fs) =
   allList
     (fa => match fa
       FieldAssign _ e => isNonexpansive env e)
     fs
-isNonexpansive _env (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EDictApp _ | EVarAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+isNonexpansive _env (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EDictApp _ | EVarAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 
 -- Walk the left spine of an application to its head, testing EVERY argument met
@@ -317,8 +318,8 @@ isCtorAppSpine env (ELoc _ e) = isCtorAppSpine env e
 isCtorAppSpine env (EDoOrigin _ e) = isCtorAppSpine env e
 isCtorAppSpine env (EApp f x) = isCtorAppSpine env f && isNonexpansive env x
 isCtorAppSpine env (EVar name) = isDeclaredCtorHead env name
-isCtorAppSpine env (EVarId name _) = isDeclaredCtorHead env name
-isCtorAppSpine _env (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+isCtorAppSpine env (ERef name _) = isDeclaredCtorHead env name
+isCtorAppSpine _env (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 
 -- The head test itself: `name` is a real, declared constructor and is not the
@@ -575,12 +576,12 @@ clausesSpanLoc ((FunClause _ rhs) :: _) = exprSpanLoc rhs
 -- not eager).
 eagerRefs : Expr -> List String
 eagerRefs (EVar x) = [x]
-eagerRefs (EVarId x _) = [x]
+eagerRefs (ERef x _) = [x]
 -- #2705: a marked occurrence is still a reference to the name (every driver marks
 -- before inference now); dropping it here would make this check more permissive
 -- than the un-marked tree it mirrors.
-eagerRefs (EMethodAt x _) = [x]
-eagerRefs (EDictAt x _) = [x]
+eagerRefs (EMethodAt x _ _) = [x]
+eagerRefs (EDictAt x _ _) = [x]
 eagerRefs (EApp a b) = eagerRefs a ++ eagerRefs b
 eagerRefs (ELam _ _) = []
 eagerRefs (ELet _ _ _ e1 e2) = eagerRefs e1 ++ eagerRefs e2
@@ -591,10 +592,10 @@ eagerRefs (EBinOp _ a b _) = eagerRefs a ++ eagerRefs b
 eagerRefs (EUnOp _ a _) = eagerRefs a
 eagerRefs (EInfix op a b) = op :: eagerRefs a ++ eagerRefs b
 eagerRefs (EFieldAccess e0 _ _) = eagerRefs e0
-eagerRefs (ERecordCreate _ fs) = flatMap eagerRefsFieldAssign fs
+eagerRefs (ERecordCreate _ _ fs) = flatMap eagerRefsFieldAssign fs
 eagerRefs (ERecordUpdate e0 fs _) =
   eagerRefs e0 ++ flatMap eagerRefsFieldAssign fs
-eagerRefs (EVariantUpdate _ e0 fs) =
+eagerRefs (EVariantUpdate _ _ e0 fs) =
   eagerRefs e0 ++ flatMap eagerRefsFieldAssign fs
 eagerRefs (EArrayLit es) = flatMap eagerRefs es
 eagerRefs (EListLit es) = flatMap eagerRefs es
@@ -952,9 +953,9 @@ prerequisiteUnreported walk g =
 export
 allEVars : Expr -> List String
 allEVars (EVar x) = [x]
-allEVars (EVarId x _) = [x]
-allEVars (EMethodAt n _) = [n]
-allEVars (EDictAt n _) = [n]
+allEVars (ERef x _) = [x]
+allEVars (EMethodAt n _ _) = [n]
+allEVars (EDictAt n _ _) = [n]
 allEVars (ELit _) = []
 allEVars (EApp f x) = allEVars f ++ allEVars x
 allEVars (ELam _ b) = allEVars b
@@ -975,9 +976,9 @@ allEVars (ESlice e a b _) = allEVars e ++ allEVars a ++ allEVars b
 allEVars (EIndex e i) = allEVars e ++ allEVars i
 allEVars (EAnnot e _) = allEVars e
 allEVars (EBlock stmts) = flatMap doStmtEVars stmts
-allEVars (ERecordCreate _ fs) = flatMap fieldAssignEVars fs
+allEVars (ERecordCreate _ _ fs) = flatMap fieldAssignEVars fs
 allEVars (ERecordUpdate e fs _) = allEVars e ++ flatMap fieldAssignEVars fs
-allEVars (EVariantUpdate _ e fs) = allEVars e ++ flatMap fieldAssignEVars fs
+allEVars (EVariantUpdate _ _ e fs) = allEVars e ++ flatMap fieldAssignEVars fs
 allEVars (ELoc _ e) = allEVars e
 allEVars (EDoOrigin _ e) = allEVars e
 allEVars (EHeadAnnot e _) = allEVars e
@@ -1046,16 +1047,16 @@ fieldAssignEVars (FieldAssign _ e) = allEVars e
 -- occurrence names: a lambda's and a clause's params, a let's pattern (in its own
 -- right-hand side too when recursive), a let group's names, an arm's pattern and
 -- its `<-` guards, and a statement's pattern for the statements after it.  An
--- `EVarId` is read by its name: a local letrec's bodies are stamped before they
--- are grouped, and every local occurrence carries the same id 0.
--- A recursive `DoLet` and a recursive non-`PVar` `ELet` bind the pattern in their own
--- right-hand side here, wider than `stampExpr`; the worst case is a group split that
--- could have stayed merged.
+-- `ERef` is read by its name: a local letrec's bodies are stamped before they
+-- are grouped, so its binder's `Local` ref names no group.
+-- A recursive non-`PVar` `ELet` binds the pattern in its own right-hand side here,
+-- wider than `stampExpr`; the worst case is a group split that could have stayed
+-- merged.
 freeEVars : OrdMap Unit -> Expr -> List String
 freeEVars bound (EVar x) = freeName bound x
-freeEVars bound (EVarId x _) = freeName bound x
-freeEVars _ (EMethodAt n _) = [n]
-freeEVars _ (EDictAt n _) = [n]
+freeEVars bound (ERef x _) = freeName bound x
+freeEVars _ (EMethodAt n _ _) = [n]
+freeEVars _ (EDictAt n _ _) = [n]
 freeEVars bound (EApp f x) = freeEVars bound f ++ freeEVars bound x
 freeEVars bound (ELam ps b) = freeEVars (namesToSet (patVarsListTc ps) bound) b
 freeEVars bound (ELet _ r p e1 e2) =
@@ -1083,10 +1084,10 @@ freeEVars bound (ESlice e a b _) =
 freeEVars bound (EIndex e i) = freeEVars bound e ++ freeEVars bound i
 freeEVars bound (EAnnot e _) = freeEVars bound e
 freeEVars bound (EBlock stmts) = freeStmtsEVars bound stmts
-freeEVars bound (ERecordCreate _ fs) = flatMap (freeFieldEVars bound) fs
+freeEVars bound (ERecordCreate _ _ fs) = flatMap (freeFieldEVars bound) fs
 freeEVars bound (ERecordUpdate e fs _) =
   freeEVars bound e ++ flatMap (freeFieldEVars bound) fs
-freeEVars bound (EVariantUpdate _ e fs) =
+freeEVars bound (EVariantUpdate _ _ e fs) =
   freeEVars bound e ++ flatMap (freeFieldEVars bound) fs
 freeEVars bound (ELoc _ e) = freeEVars bound e
 freeEVars bound (EDoOrigin _ e) = freeEVars bound e
@@ -1126,7 +1127,10 @@ freeFieldEVars : OrdMap Unit -> FieldAssign -> List String
 freeFieldEVars bound (FieldAssign _ e) = freeEVars bound e
 
 freeLetBindEVars : OrdMap Unit -> LetBind -> List String
-freeLetBindEVars bound (LetBind _ clauses _ _) =
+freeLetBindEVars bound (LetBind _ clauses _ _) = clausesRefsUnder bound clauses
+
+clausesRefsUnder : OrdMap Unit -> List FunClause -> List String
+clausesRefsUnder bound clauses =
   flatMap (c => clauseRefsUnder bound (funClausePair c)) clauses
 
 clauseRefsUnder : OrdMap Unit -> (List Pat, Expr) -> List String
@@ -1384,16 +1388,16 @@ constraintVarArgMonos : ModuleCtx ->
   List (List Ty) ->
   List (String, Mono) ->
   List (List Mono)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-constraintVarArgMonos _mctx [] _ _ = []
-constraintVarArgMonos _mctx _ [] _ = []
-constraintVarArgMonos mctx ((_, names) :: rest) (args :: argsRest) tvMap =
-  match constraintNameMonos names tvMap
-    [] => constraintVarArgMonos mctx rest argsRest tvMap
-    _ =>
-      map (fromAstType mctx tvMap) args
-        :: constraintVarArgMonos mctx rest argsRest tvMap
+constraintVarArgMonos mctx reqs argLists tvMap = go reqs argLists
+  where
+    go [] _ = []
+    go _ [] = []
+    go ((_, names) :: rest) (args :: argsRest) =
+      match constraintNameMonos names tvMap
+        [] => go rest argsRest
+        _ =>
+          let tys : List Ty = args
+          map (fromAstType mctx tvMap) tys :: go rest argsRest
 
 -- generalize each member's (sig-and-body-unified) placeholder.  A signature was
 -- already unified into the placeholder by preunifySigs, so generalizing the
@@ -1415,7 +1419,7 @@ constraintVarArgMonos mctx ((_, names) :: rest) (args :: argsRest) tvMap =
 --     if G2 says so — write `maximum xs = fold step None xs`, not
 --     `maximum = fold step None`.
 -- A non-function expansive binding (`r = Ref []`) is value-restricted and stays
--- monomorphic whether or not it is signed.  The `isLetrec` argument is retained
+-- monomorphic whether or not it is signed.  The letrec flag argument is retained
 -- for the caller signature; it does not influence the decision.
 export
 sccSchemes : TcEnv ->
@@ -1426,23 +1430,23 @@ sccSchemes : TcEnv ->
   Int ->
   List ScopedMember ->
   List (String, Scheme)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-sccSchemes _env _ _ _ _ _ [] = []
-sccSchemes env sigs grouped isLetrec residuals index (member :: rest) =
-  let m = member.smName
-  let isVal = allList (memberClauseIsValue env) (clausesOf m grouped)
-  (
-      m,
-      genBindingRestricted
-        env.teDyn
-        member.smDeclaredAuths.value
-        (residualsOf index residuals)
-        isVal
-        (memberForce member)
-        member.smMono,
-    )
-    :: sccSchemes env sigs grouped isLetrec residuals (index + 1) rest
+sccSchemes env _sigs grouped _isLetrec residuals index0 members = go index0 members
+  where
+    go _ [] = []
+    go index (member :: rest) =
+      let m = member.smName
+      let isVal = allList (memberClauseIsValue env) (clausesOf m grouped)
+      (
+          m,
+          genBindingRestricted
+            env.teDyn
+            member.smDeclaredAuths.value
+            (residualsOf index residuals)
+            isVal
+            (memberForce member)
+            member.smMono,
+        )
+        :: go (index + 1) rest
 
 -- The authority variables each member of a group will quantify, keyed to the
 -- member's index: the argument-position authorities of an unsigned value
@@ -2193,25 +2197,26 @@ ifacePairKey : (IfaceRef, Int) -> String
 ifacePairKey (iface, id) =
   regKeyRender (regKeyOfTab (oblIfaceKey iface)) ++ intToString id
 
+-- The names a declaration's bodies read that no binder inside the declaration
+-- binds: a clause's, impl method's or `prop`'s own parameters, and every `where`,
+-- `let`, lambda, arm, guard and `do` binder in the body, are not references
+-- (`freeEVars`).  The declaration's own name is not bound here: it is a top-level name.
 export
 declRefNames : Decl -> List String
 declRefNames (DAttrib _ d) = declRefNames d
-declRefNames (DFunDef _ _ _ body _ _) = allEVars body
-declRefNames (DProp _ _ _ body) = allEVars body
-declRefNames (DTest _ _ body) = allEVars body
-declRefNames (DLetGroup _ binds) = flatMap letBindEVars binds
+declRefNames (DFunDef _ _ ps body _ _) = clauseRefsUnder omEmpty (ps, body)
+declRefNames (DProp _ _ params body) =
+  freeEVars (namesToSet (propParamNamesTc params) omEmpty) body
+declRefNames (DTest _ _ body) = freeEVars omEmpty body
+declRefNames (DLetGroup _ binds) = flatMap (freeLetBindEVars omEmpty) binds
 declRefNames (DImpl { methods, ... }) = flatMap implMethodEVars methods
 declRefNames (DInterface { methods, ... }) = flatMap ifaceMethodEVars methods
 declRefNames _ = []
 
 implMethodEVars : ImplMethod -> List String
-implMethodEVars (ImplMethod _ _ body) = allEVars body
+implMethodEVars (ImplMethod _ ps body) = clauseRefsUnder omEmpty (ps, body)
 
 ifaceMethodEVars : IfaceMethod -> List String
 ifaceMethodEVars (IfaceMethod _ _ d _) = match d
-  Some (MethodDefault clauses) =>
-    flatMap
-      (c => match c
-        FunClause _ body => allEVars body)
-      clauses
+  Some (MethodDefault clauses) => clausesRefsUnder omEmpty clauses
   None => []

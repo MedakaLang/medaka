@@ -19,6 +19,7 @@ fieldOwnerAnyReachable : ModuleCtx -> List String -> Bool
 fieldOwnerNames : ModuleCtx -> String -> List String
 fieldOwnerReachFilter : ModuleCtx -> List String -> List String
 fieldOwnerReachable : ModuleCtx -> String -> Bool
+fieldReadWaits : ModuleCtx -> Mono -> String -> Bool
 fieldSelectionWellTyped : ModuleCtx -> Mono -> String -> RecordInfo -> String -> Mono -> Mono
 fieldTypeSame : Mono -> Mono -> Bool
 firstCtorSiblingWithholding : ModuleCtx -> HeadKey -> String -> String -> List String -> Option String
@@ -30,6 +31,7 @@ instantiateRecordShared : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
 instantiateRecordUpdate : ModuleCtx -> String -> RecordInfo -> List String -> (RecordSubst, Mono)
 keepBetterField : String -> Int -> Option (String, Int) -> Option (String, Int)
 keyFieldDecls : ModuleCtx -> String -> String -> List (String, RecordInfo)
+knownReceiver : Mono -> Option String
 lookupRecordForReceiver : ModuleCtx -> Mono -> String -> Option RecordInfo
 narrowedPick : ModuleCtx -> List String -> List (String, RecordInfo) -> Option (String, RecordInfo)
 narrowingBlockedByCtorSibling : ModuleCtx -> Option HeadKey -> String -> String -> Bool
@@ -40,8 +42,8 @@ ownerQualifiedHead : String -> String -> String
 pairRecordByName : ModuleCtx -> String -> Option (String, RecordInfo)
 paramRenaming : Mono -> Mono -> (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority)) -> (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority))
 pushCtorFieldConflict : ModuleCtx -> String -> String -> CtorFieldConflict -> Unit
-pushUnknownField : ModuleCtx -> String -> String -> Unit
 pushUnknownFieldMaybeSuggest : ModuleCtx -> String -> String -> List String -> Unit
+receiverDeclaresField : ModuleCtx -> Mono -> String -> Bool
 receiverTypeIdent : Mono -> Option Ident
 receiverTypeWord : Mono -> String -> String
 recordCandForType : Ident -> List (Ident, String, RecordInfo) -> Option RecordInfo
@@ -67,4 +69,5 @@ typeOtherThan : GraphCtx -> String -> String -> RecordInfo -> Mono -> List (Stri
 unknownFieldFresh : ModuleCtx -> String -> String -> List String -> Mono
 unknownRecordFresh : ModuleCtx -> String -> Mono
 updateAuthority : ModuleCtx -> String -> List (String, Mono) -> List String -> Int -> Option (Ref Authvar) -> Authority
+valueReadWaits : ModuleCtx -> Mono -> Bool
 visibleFieldDecls : ModuleCtx -> String -> List String -> List (String, RecordInfo)

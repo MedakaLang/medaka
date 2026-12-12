@@ -1,0 +1,6 @@
+-- L3: the control; `lib.hub2` declares only `bar`, so the two declarations of
+-- `foo` it re-exports stay two and `println foo` is a located ambiguity at the
+-- occurrence on every verb
+import lib.hub2.*
+
+main = println foo

@@ -1,0 +1,6 @@
+-- MedakaLang/medaka#5443: `a.*` binds the type `N` but not the newtype's
+-- constructor, so `N` is b's alone: N "b"
+import a.*
+import b.*
+
+main = println (debug (N "b"))

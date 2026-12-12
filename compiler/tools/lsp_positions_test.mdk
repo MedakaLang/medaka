@@ -38,6 +38,21 @@ test "LSP position boundaries" =
       ++ [
         ("missing field", expectNone (lspPositionToOffset index (jObject []))),
         (
+          "null line",
+          expectNone
+            (lspPositionToOffset
+              index
+              (jObject [("line", JNull), ("character", JInt 0)])),
+        ),
+        (
+          "text character",
+          expectNone
+            (lspPositionToOffset
+              index
+              (jObject [("line", JInt 0), ("character", JString "0")])),
+        ),
+        ("non-object", expectNone (lspPositionToOffset index (JInt 0))),
+        (
           "range",
           expectEqual
             (Some

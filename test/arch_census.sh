@@ -81,6 +81,14 @@ sort -rn "$counts_file" | head -20 | while IFS= read -r line; do
   printf '  %8s  %s\n' "$n" "$f"
 done
 echo
+echo "-- name-identity census pins (test/arch_goldens/, rewritten by ARCH_PINS_WRITE=1) --"
+for g in generated_names import_readers; do
+  gf="test/arch_goldens/$g.golden"
+  if [ -f "$gf" ]; then
+    printf '  %-24s %5s rows\n' "$g" "$(wc -l < "$gf" | tr -d ' ')"
+  fi
+done
+echo
 echo "-- per-directory totals (immediate subdir of compiler/, plus stdlib/) --"
 sed -e 's|^\([0-9]*\) compiler/\([^/]*\)/.*|\1 compiler/\2|' \
     -e 's|^\([0-9]*\) compiler/[^/]*\.mdk|\1 compiler|' \

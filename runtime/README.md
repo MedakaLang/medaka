@@ -1,4 +1,4 @@
-# `runtime/` — native C runtime for the LLVM backend
+# `runtime/` — C runtime for native code and the bytecode VM
 
 **Status:** LIVE. Describes the C runtime beside it; the design record is compiler/RUNTIME-DESIGN.md.
 
@@ -8,6 +8,8 @@ extern-disposition strategy (all 71 primitives) and the value-representation +
 calling-convention proposal (§8), and
 [`../archive/design/STAGE2-DESIGN.md`](../archive/design/STAGE2-DESIGN.md) §2.4 for where this
 fits in the backend plan.
+
+The [directory map](ARCHITECTURE.md) shows where native code and bytecode share the runtime.
 
 ## Status: canonical LLVM runtime (verified done 2026-06-22)
 

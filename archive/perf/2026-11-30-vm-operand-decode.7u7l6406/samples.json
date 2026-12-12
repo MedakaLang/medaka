@@ -1,0 +1,338 @@
+{
+  "isolated": {
+    "control": {
+      "fib": {
+        "result": 75025,
+        "steps": 2549242,
+        "peak_frames": 26,
+        "peak_words": 54,
+        "instructions": 221912253
+      },
+      "tail": {
+        "result": 8000,
+        "steps": 88011,
+        "peak_frames": 2,
+        "peak_words": 7,
+        "instructions": 7488378
+      },
+      "depth": {
+        "result": 8000,
+        "steps": 88010,
+        "peak_frames": 8002,
+        "peak_words": 24005,
+        "instructions": 8772743
+      },
+      "list": {
+        "result": 8000,
+        "steps": 392031,
+        "peak_frames": 2,
+        "peak_words": 15,
+        "instructions": 31911890
+      }
+    },
+    "operands": {
+      "fib": {
+        "result": 75025,
+        "steps": 2549242,
+        "peak_frames": 26,
+        "peak_words": 54,
+        "instructions": 209408837
+      },
+      "tail": {
+        "result": 8000,
+        "steps": 88011,
+        "peak_frames": 2,
+        "peak_words": 7,
+        "instructions": 6992333
+      },
+      "depth": {
+        "result": 8000,
+        "steps": 88010,
+        "peak_frames": 8002,
+        "peak_words": 24005,
+        "instructions": 8324712
+      },
+      "list": {
+        "result": 8000,
+        "steps": 392031,
+        "peak_frames": 2,
+        "peak_words": 15,
+        "instructions": 30247783
+      }
+    }
+  },
+  "whole_process": {
+    "25": {
+      "control": {
+        "wall": [
+          0.1132,
+          0.1166,
+          0.1141,
+          0.116,
+          0.1048,
+          0.0987,
+          0.1005,
+          0.1084,
+          0.1137
+        ],
+        "instructions": [
+          592934602,
+          592935968,
+          592939313,
+          592938303,
+          592937926
+        ]
+      },
+      "candidate": {
+        "wall": [
+          0.0999,
+          0.1089,
+          0.1015,
+          0.1088,
+          0.1087,
+          0.111,
+          0.1085,
+          0.1088,
+          0.1111
+        ],
+        "instructions": [
+          579697905,
+          579711818,
+          579705926,
+          579717318,
+          579704058
+        ]
+      },
+      "native": {
+        "wall": [
+          0.0026,
+          0.0023,
+          0.003,
+          0.0026,
+          0.0029,
+          0.0026,
+          0.0027,
+          0.0022,
+          0.0031
+        ],
+        "instructions": [
+          4767198,
+          4768932,
+          4764202,
+          4766315,
+          4768076
+        ]
+      }
+    },
+    "35": {
+      "control": {
+        "wall": [
+          3.1661,
+          2.6449,
+          2.7604,
+          2.6214,
+          2.2611,
+          2.4889,
+          2.3268
+        ],
+        "instructions": [
+          31528845858,
+          31528857494,
+          31528892365
+        ]
+      },
+      "candidate": {
+        "wall": [
+          2.894,
+          2.6608,
+          2.9927,
+          2.8034,
+          2.2784,
+          2.3354,
+          2.1741
+        ],
+        "instructions": [
+          29901448423,
+          29901445302,
+          29901444751
+        ]
+      },
+      "native": {
+        "wall": [
+          0.0684,
+          0.072,
+          0.1474,
+          0.1292,
+          0.0514,
+          0.0483,
+          0.0557
+        ],
+        "instructions": [
+          493461340,
+          493467153,
+          493466326
+        ]
+      }
+    }
+  },
+  "cpu_counters": {
+    "vm-frame-work": [
+      {
+        "cycles:u": 7058531527.0,
+        "instructions:u": 31529665130.0,
+        "branches:u": 6768562105.0,
+        "branch-misses:u": 14624117.0,
+        "task-clock": 2352.55
+      },
+      {
+        "cycles:u": 7194670069.0,
+        "instructions:u": 31529667457.0,
+        "branches:u": 6768570581.0,
+        "branch-misses:u": 14545492.0,
+        "task-clock": 2468.02
+      },
+      {
+        "cycles:u": 7519891670.0,
+        "instructions:u": 31529683457.0,
+        "branches:u": 6768580765.0,
+        "branch-misses:u": 14644496.0,
+        "task-clock": 2584.59
+      },
+      {
+        "cycles:u": 7526330642.0,
+        "instructions:u": 31529663009.0,
+        "branches:u": 6768555882.0,
+        "branch-misses:u": 14647404.0,
+        "task-clock": 2422.86
+      },
+      {
+        "cycles:u": 7191749219.0,
+        "instructions:u": 31529660738.0,
+        "branches:u": 6768558208.0,
+        "branch-misses:u": 14528974.0,
+        "task-clock": 2372.18
+      },
+      {
+        "cycles:u": 7385102422.0,
+        "instructions:u": 31529667203.0,
+        "branches:u": 6768558229.0,
+        "branch-misses:u": 14465530.0,
+        "task-clock": 2410.14
+      },
+      {
+        "cycles:u": 7589544853.0,
+        "instructions:u": 31529656671.0,
+        "branches:u": 6768555779.0,
+        "branch-misses:u": 14998925.0,
+        "task-clock": 2489.91
+      },
+      {
+        "cycles:u": 8357523493.0,
+        "instructions:u": 31529673047.0,
+        "branches:u": 6768561276.0,
+        "branch-misses:u": 14587663.0,
+        "task-clock": 2734.1
+      },
+      {
+        "cycles:u": 7203690614.0,
+        "instructions:u": 31529662922.0,
+        "branches:u": 6768558134.0,
+        "branch-misses:u": 14519254.0,
+        "task-clock": 2334.93
+      },
+      {
+        "cycles:u": 6959981585.0,
+        "instructions:u": 31529659020.0,
+        "branches:u": 6768556245.0,
+        "branch-misses:u": 14342317.0,
+        "task-clock": 2265.45
+      },
+      {
+        "cycles:u": 7527072346.0,
+        "instructions:u": 31529663056.0,
+        "branches:u": 6768557459.0,
+        "branch-misses:u": 14522387.0,
+        "task-clock": 2437.94
+      }
+    ],
+    "vm-operand-read": [
+      {
+        "cycles:u": 7135444648.0,
+        "instructions:u": 29902268748.0,
+        "branches:u": 5813018663.0,
+        "branch-misses:u": 16624349.0,
+        "task-clock": 2386.13
+      },
+      {
+        "cycles:u": 7368094537.0,
+        "instructions:u": 29902261168.0,
+        "branches:u": 5813022856.0,
+        "branch-misses:u": 15847544.0,
+        "task-clock": 2462.05
+      },
+      {
+        "cycles:u": 6943468980.0,
+        "instructions:u": 29902249304.0,
+        "branches:u": 5813010676.0,
+        "branch-misses:u": 15405943.0,
+        "task-clock": 2264.49
+      },
+      {
+        "cycles:u": 7924890279.0,
+        "instructions:u": 29902260497.0,
+        "branches:u": 5813017058.0,
+        "branch-misses:u": 15493011.0,
+        "task-clock": 2590.09
+      },
+      {
+        "cycles:u": 6753366762.0,
+        "instructions:u": 29902261771.0,
+        "branches:u": 5813016590.0,
+        "branch-misses:u": 16344618.0,
+        "task-clock": 2237.58
+      },
+      {
+        "cycles:u": 6393323145.0,
+        "instructions:u": 29902250172.0,
+        "branches:u": 5813012729.0,
+        "branch-misses:u": 15106392.0,
+        "task-clock": 2103.02
+      },
+      {
+        "cycles:u": 7278649536.0,
+        "instructions:u": 29902254208.0,
+        "branches:u": 5813010549.0,
+        "branch-misses:u": 14968238.0,
+        "task-clock": 2344.3
+      },
+      {
+        "cycles:u": 7136170422.0,
+        "instructions:u": 29902257385.0,
+        "branches:u": 5813015039.0,
+        "branch-misses:u": 15853577.0,
+        "task-clock": 2290.48
+      },
+      {
+        "cycles:u": 6561854216.0,
+        "instructions:u": 29902258034.0,
+        "branches:u": 5813013910.0,
+        "branch-misses:u": 15912119.0,
+        "task-clock": 2143.74
+      },
+      {
+        "cycles:u": 6311696202.0,
+        "instructions:u": 29902269031.0,
+        "branches:u": 5813020159.0,
+        "branch-misses:u": 15066641.0,
+        "task-clock": 2100.56
+      },
+      {
+        "cycles:u": 7082458341.0,
+        "instructions:u": 29902257236.0,
+        "branches:u": 5813017205.0,
+        "branch-misses:u": 15536914.0,
+        "task-clock": 2311.72
+      }
+    ]
+  }
+}

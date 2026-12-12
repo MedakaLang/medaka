@@ -1,0 +1,16 @@
+-- A grant that names a link admits the externs that act on the link itself:
+-- each call below is granted exactly its own literal. Removing the link leaves
+-- what it points at, which run.sh checks. run.sh builds the tree: cfg/out is a
+-- link to ../secret.txt and cfg/dangling points at nothing.
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+main =
+  println "is a link: \{debug (isSymlink "cfg/out")}"
+  println "points at: \{debug (readLink "cfg/out")}"
+  println "dangling is a link: \{debug (isSymlink "cfg/dangling")}"
+  println "dangling is present: \{debug (pathEntryExists "cfg/dangling")}"
+  println "remove dangling: \{said (removeFile "cfg/dangling")}"
+  println "remove link: \{said (removeFile "cfg/out")}"
+  println "link is present: \{debug (pathEntryExists "cfg/out")}"

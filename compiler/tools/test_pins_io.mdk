@@ -2,9 +2,9 @@
 -- tools.test_pins; this module chooses one project, canonicalizes both sides
 -- of every path comparison, and refuses rows whose file no longer exists.
 
+import support.path.{hostText, dirOf, joinPath, canonicalOrSelf}
 import driver.loader.{findProjectRoot}
 import fs.{isFile}
-import support.path.{dirOf, joinPath}
 import support.util.{contains, filterList}
 import tools.test_pins.{TestPin, parsePins}
 import string.{drop, startsWith}
@@ -25,11 +25,11 @@ ledgerName = "medaka-test-pins.toml"
 export
 loadPinContext : String -> <IO> Result String PinContext
 loadPinContext target =
-  let targetPath = canonicalizePath target
+  let targetPath = canonicalOrSelf target
   let targetDir = dirOf targetPath
   match findProjectRoot targetDir
-    Some root => loadAtRoot (canonicalizePath root) targetPath
-    None => loadAtRoot (canonicalizePath targetDir) targetPath
+    Some root => loadAtRoot (canonicalOrSelf root) targetPath
+    None => loadAtRoot (canonicalOrSelf targetDir) targetPath
 
 loadAtRoot : String -> String -> <IO> Result String PinContext
 loadAtRoot root target = do
@@ -40,9 +40,10 @@ loadAtRoot root target = do
     Ok False =>
       Ok PinContext { contextRoot = root, contextFile = file, contextPins = [] }
     Ok True => do
-      _ <- relativeToRoot root (canonicalizePath ledger)
+      _ <- relativeToRoot root (canonicalOrSelf ledger)
       match readFile ledger
-        Err err => Err "\{ledger}: cannot read known-red ledger: \{err}"
+        Err err =>
+          Err "\{ledger}: cannot read known-red ledger: \{hostText err}"
         Ok src => do
           pins <- parsePins src
           _ <- validatePinFiles root pins
@@ -60,7 +61,7 @@ ledgerPresent root ledger =
   if fileExists ledger then
     Ok True
   else match listDir root
-    Err err => Err "\{root}: cannot inspect known-red ledger: \{err}"
+    Err err => Err "\{root}: cannot inspect known-red ledger: \{hostText err}"
     Ok names =>
       if contains ledgerName names then
         Err "\{ledger}: cannot read known-red ledger"
@@ -86,7 +87,7 @@ validatePinFiles : String -> List TestPin -> <FileRead> Result String Unit
 validatePinFiles _ [] = Ok ()
 validatePinFiles root (pin :: rest) = do
   let raw = joinPath root pin.pinFile
-  let resolved = canonicalizePath raw
+  let resolved = canonicalOrSelf raw
   canonicalFile <- relativeToRoot root resolved
   if canonicalFile /= pin.pinFile then
     Err

@@ -1,0 +1,5 @@
+import nothere as N
+
+export
+who : String
+who = N.name

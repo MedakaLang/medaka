@@ -1,0 +1,7 @@
+-- L1/L2: the guard fall-through reaches the next clause, not the parameter spelled `__fallthrough__`
+g : (Unit -> Int) -> Int -> Int
+g __fallthrough__ n
+  | n > 0 = 1
+g _ n = 2
+
+main = println (g (u => 99) 0)

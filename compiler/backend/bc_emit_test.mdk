@@ -1,4 +1,8 @@
-import backend.bc_emit.{emitObject, emitProgramObject}
+import backend.bc_emit.{
+  NativeSiteEncoding(..), emitObject, emitProgramObject,
+  emitProgramObjectWithNatives, emitProgramObjectLinked
+}
+import backend.bc_native_exports.{linkedNativeSelections}
 import backend.bc_emit_state.{
   EmitFault(..), newState, literal, orderedConstants, sourceSite
 }
@@ -9,28 +13,37 @@ import backend.bc_object.{
 import backend.bc_isa.{Instruction(..), decodeInstructions}
 import backend.bc_validate.{validateObject}
 import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
-import backend.package_identity.{emptyPackage}
+import backend.package_identity.{emptyPackage, packSite}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
-import types.program_facts.{emptyFacts}
+import types.program_facts.{ProgramFacts, emptyFacts}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 import types.annotate.{annotateProgram}
+import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import frontend.parser.{parse}
-import frontend.desugar.{desugar}
-import frontend.ast.{Lit(..), Loc(..), Route(..), Addr(..)}
-import ir.core_ir_lower.{lowerProgramEmitWith}
-import ir.core_ir.{
-  CProgram(..), CExpr(..), MethodEvidence, CallSite(..), CallMode(..)
+import frontend.desugar.{desugar, mapProg}
+import support.util.{fallthroughName}
+import frontend.ast.{
+  noDeclLoc, Decl(..), Ty(..), Expr(..), Lit(..), Loc(..), Route(..), Addr(..)
 }
-import ir.core_walk.{rewriteProgram}
+import ir.core_ir_lower.{lowerProgramEmitWith, lowerProgramEmitLinked}
+import ir.core_ir.{
+  CProgram(..), CBind(..), CExpr(..), CStmt(..), MethodEvidence, CallSite(..),
+  CallMode(..), siteSentinelName, CClause(..), entryKey, entryMethod,
+  LinkedRows, LinkedBinding(..), LinkedInstance(..), LinkedMethod(..),
+  LinkedUnfolding(..), UnfoldTarget(..), Unfolding(..), linkedRowsOf
+}
+import ir.core_walk.{rewriteProgram, foldExpr}
 import string.{join, contains}
+import list.{sort}
 import map as M
 import test.{
   Expectation, expectAll, expectEqual, expectTrue, expectFalse,
-  expectErrContains, fail
+  expectErrContains, expectOk, expectOkThen, expectSatisfies, fail
 }
+import ir.core_pass.{defaultPassConfig}
 
 compile : String -> Result EmitFault BytecodeObject
 compile = compileWith (cp => cp)
@@ -38,12 +51,13 @@ compile = compileWith (cp => cp)
 compileWith : (CProgram -> CProgram) ->
   String ->
   Result EmitFault BytecodeObject
-compileWith transform source =
-  let cp =
-    transform
-      (lowerProgramEmitWith
-        emptyFacts
-        (annotateProgram (desugar (parse source))))
+compileWith transform source = compileDecls transform (desugar (parse source))
+
+compileDecls : (CProgram -> CProgram) ->
+  List Decl ->
+  Result EmitFault BytecodeObject
+compileDecls transform decls =
+  let cp = transform (lowerProgramEmitWith emptyFacts (annotateProgram decls))
   emitObject
     RawUnchecked
     "sample"
@@ -67,23 +81,33 @@ withObject source check = match compile source
   Ok object => check object
   Err fault => fail (display fault)
 
-test "bytecode emission copies argument slots and emits exact tail calls" = withObject
+-- Source text cannot spell the unspellable sentinel, so a program writes
+-- `__fallthrough__ ()` and the parsed AST is renamed before lowering.
+withSentinelObject : String -> (BytecodeObject -> Expectation) -> Expectation
+withSentinelObject source check =
+  match (compileDecls
+    (cp => cp)
+    (mapProg renameSentinel (desugar (parse source))))
+    Ok object => check object
+    Err fault => fail (display fault)
+
+renameSentinel : Expr -> Expr
+renameSentinel (EVar "__fallthrough__") = EVar fallthroughName
+renameSentinel e = e
+
+test "bytecode reads parameters from incoming slots and emits exact tail calls" = withObject
   "id x = x\nforward y = id y\nmain = forward 42\n"
   (object => expectAll [
     expectEqual (Ok ()) (validateObject object),
     expectEqual
       [
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
         Instruction 35 [],
       ]
       (instructions object 0),
     expectEqual
       [
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
         Instruction 33 [0, 1],
         Instruction 35 [],
       ]
@@ -117,28 +141,22 @@ test "nested closures capture lexical slots and tail overapplication stays dynam
     expectEqual
       [
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
         Instruction 7 [1, 1],
         Instruction 35 [],
       ]
       (instructions object 0),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 96 [0],
-        Instruction 1 [1],
+        Instruction 1 [0],
         Instruction 12 [2],
         Instruction 35 [],
       ]
       (instructions object 1),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 7 [0, 0],
-        Instruction 1 [1],
+        Instruction 1 [0],
         Instruction 0 [0],
         Instruction 34 [2],
         Instruction 35 [],
@@ -153,8 +171,6 @@ test "frame identities from separate top-level functions stay distinct" = withOb
     expectEqual 5 (length (object : BytecodeObject).functions),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 7 [3, 0],
         Instruction 35 [],
       ]
@@ -190,16 +206,27 @@ test "conditional arms relocate correctly across calls" = withObject
     expectEqual
       [
         Instruction 0 [0],
-        Instruction 20 [29],
+        Instruction 20 [25],
         Instruction 0 [1],
         Instruction 29 [0, 1],
-        Instruction 19 [43],
+        Instruction 35 [],
         Instruction 0 [2],
         Instruction 29 [0, 1],
         Instruction 35 [],
       ]
       (instructions object 1),
   ])
+
+test "a nested branch inside an argument keeps its continuation" = withObject
+  "id x = x\nmain = id (if True then (if False then 7 else 9) else 3)\n"
+  (object =>
+    let code = instructions object 1
+    expectAll [
+      expectEqual 1 (count ((Instruction op _) => op == 35) code),
+      expectTrue (any ((Instruction op _) => op == 19) code),
+      expectTrue (elem (Instruction 29 [0, 1]) code),
+      expectEqual (Ok ()) (validateObject object),
+    ])
 
 test "constant interning preserves literal representations and deterministic bytes" =
   let source = "main = (1, 1, True, \"a\", 1.0)\n"
@@ -284,8 +311,6 @@ test "nested capture forwarding uses the immediate parent's capture vector" = wi
   (object => expectAll [
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 96 [0],
         Instruction 7 [2, 1],
         Instruction 35 [],
@@ -293,8 +318,6 @@ test "nested capture forwarding uses the immediate parent's capture vector" = wi
       (instructions object 1),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 96 [0],
         Instruction 35 [],
       ]
@@ -388,6 +411,37 @@ test "cons and String append preserve operand order" = expectAll [
         Instruction 35 [],
       ]
       (instructions object 0)),
+]
+
+-- The sequence-append instructions in all functions of the object.
+appendCount : BytecodeObject -> Int
+appendCount object =
+  sum
+    (map
+      (index =>
+        count
+          ((Instruction opcode _) => opcode == 100)
+          (instructions object index))
+      [0..=length (object : BytecodeObject).functions - 1])
+
+test "a list literal appended to a list is consed onto it" = expectAll [
+  withObject "main = [1, 2] ++ (3 :: [])\n" (object =>
+    expectEqual
+      [
+        Instruction 0 [0],
+        Instruction 0 [1],
+        Instruction 0 [2],
+        Instruction 14 [],
+        Instruction 13 [],
+        Instruction 13 [],
+        Instruction 13 [],
+        Instruction 35 [],
+      ]
+      (instructions object 0)),
+  withObject "join xs ys = xs ++ ys\nmain = join [1] [2]\n" (object =>
+    expectEqual 1 (appendCount object)),
+  withObject "main = [] ++ (3 :: [])\n" (object =>
+    expectEqual 1 (appendCount object)),
 ]
 
 test "trap sites are interned by full range with a synthetic sentinel" =
@@ -498,35 +552,22 @@ test "variant updates test the receiver before evaluating replacements" = withOb
         Instruction 11 [1, 1],
         Instruction 2 [0],
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
         Instruction 21 [0],
-        Instruction 20 [104],
-        Instruction 1 [1],
-        Instruction 16 [0],
-        Instruction 2 [2],
-        Instruction 1 [1],
-        Instruction 2 [3],
-        Instruction 1 [3],
-        Instruction 21 [0],
-        Instruction 20 [177],
-        Instruction 1 [3],
-        Instruction 16 [0],
-        Instruction 2 [4],
-        Instruction 19 [114],
+        Instruction 20 [39],
+        Instruction 19 [49],
         Instruction 0 [3],
         Instruction 108 [0],
         Instruction 1 [0],
-        Instruction 2 [5],
+        Instruction 2 [1],
         Instruction 0 [4],
         Instruction 29 [0, 1],
-        Instruction 2 [6],
-        Instruction 1 [5],
+        Instruction 2 [2],
+        Instruction 1 [1],
         Instruction 18 [0, 0],
         Instruction 3 [],
-        Instruction 1 [6],
+        Instruction 1 [2],
         Instruction 11 [0, 1],
-        Instruction 19 [182],
+        Instruction 35 [],
         Instruction 27 [0],
         Instruction 35 [],
       ]
@@ -583,13 +624,19 @@ test "closed program emission accepts foreign definitions while module emission 
   ]
 
 test "lazy constructor references remain distinct from function indices beside lambda frames" = withObject
-  "data T = Box Int\nmake x = y => x\nmain = (Box 1, Box 2, make)\n"
+  "data T = Box Int Int\nmake x = y => x\nmain = (Box 1, Box 2, make)\n"
   (object => expectAll [
     expectEqual
-      (BytecodeFunction 3)
-      (getAt 5 (object : BytecodeObject).references),
+      [BytecodeFunction 3]
+      (filter (== BytecodeFunction 3) (object : BytecodeObject).references),
     expectEqual 4 (length object.functions),
-    expectTrue (elem (Instruction 29 [5, 1]) (instructions object 2)),
+    expectEqual
+      [30]
+      (filterMap
+        (instruction => match instruction
+          Instruction 30 [reference, 1] if reference /= 3 => Some 30
+          _ => None)
+        (instructions object 2)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -600,7 +647,8 @@ test "a user Nil constructor does not replace the empty-list opcode" = withObjec
       (ConstructorReference 1 "Nil" 0 1)
       (getAt 2 (object : BytecodeObject).references),
     expectTrue (elem (Instruction 14 []) (instructions object 0)),
-    expectEqual 2 (length object.functions),
+    expectEqual 1 (constructions (instructions object 0)),
+    expectEqual 1 (length object.functions),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -630,8 +678,11 @@ test "tuple parameter patterns check shape before reading fields" = withObject
   "first (x, _) = x\nmain = first (1, 2)\n"
   (object => expectAll [
     expectEqual
-      [1, 2, 1, 23, 20, 1, 16, 2, 1, 2, 1, 16, 2, 1, 35, 27]
+      [1, 23, 20, 1, 16, 2, 1, 35, 27]
       (map ((Instruction opcode _) => opcode) (instructions object 0)),
+    expectEqual
+      [Instruction 16 [0]]
+      (filter ((Instruction opcode _) => opcode == 16) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -677,14 +728,14 @@ test "alias parameters bind the original value alongside destructured fields" = 
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "decision trees emit nested shape tests and shared result joins" = withObject
+test "decision trees emit nested shape tests and direct returns from their arms" = withObject
   "pick x = match x\n  (0, [a]) => a\n  (_, _) => 9\nmain = pick (0, [42])\n"
   (object => expectAll [
     expectTrue (any ((Instruction op _) => op == 23) (instructions object 0)),
     expectTrue (any ((Instruction op _) => op == 24) (instructions object 0)),
     expectTrue (any ((Instruction op _) => op == 25) (instructions object 0)),
     expectEqual
-      1
+      3
       (count ((Instruction op _) => op == 35) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -836,6 +887,29 @@ test "constructor wrappers precede the initializer without reference-index confu
     expectEqual (Ok ()) (validateObject object),
   ])
 
+test "saturated fixed-width integer externs emit their opcode at the call site" = withObject
+  "mask a b = u64BitAnd a b\nmain = u64TruncateToInt (mask (u64Truncate 63) (u64Truncate 42))\n"
+  (object => expectAll [
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 1 [1],
+        Instruction 87 [],
+        Instruction 35 [],
+      ]
+      (instructions object 0),
+    expectTrue (elem (Instruction 86 []) (instructions object 1)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a locally bound integer primitive name calls the supplied closure" = withObject
+  "choose u64BitAnd a b = u64BitAnd a b\nmain = choose (x y => x) 42 17\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 34 [2]) (instructions object 0)),
+    expectFalse (elem (Instruction 87 []) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
 test "runtime scalar externs have closed bytecode wrappers" = withObject
   "main = intToFloat 42\n"
   (object => expectAll [
@@ -865,11 +939,22 @@ test "saturated runtime wrappers refine dynamic Core calls to exact bytecode" = 
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "partial runtime applications retain their dynamic closure path" = withObject
+test "partial runtime applications become closures that make the exact runtime call" = withObject
   "main = arrayGetUnsafe 0\n"
   (object => expectAll [
-    expectTrue (elem (Instruction 7 [1, 0]) (instructions object 0)),
-    expectTrue (elem (Instruction 32 [1]) (instructions object 0)),
+    expectEqual
+      [Instruction 7 [1, 0], Instruction 35 []]
+      (instructions object 0),
+    expectEqual 1 (getAt 1 object.functions).argumentCount,
+    expectEqual
+      [
+        Instruction 0 [0],
+        Instruction 1 [0],
+        Instruction 33 [2, 2],
+        Instruction 35 [],
+      ]
+      (instructions object 1),
+    expectEqual "<runtime:arrayGetUnsafe>" (getAt 2 object.functions).name,
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -923,15 +1008,11 @@ test "boolean clause guards branch to the next clause on failure" = withObject
     expectEqual
       [
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
-        Instruction 20 [30],
+        Instruction 20 [16],
         Instruction 0 [0],
-        Instruction 19 [35],
-        Instruction 19 [36],
         Instruction 35 [],
-        Instruction 1 [0],
-        Instruction 2 [2],
+        Instruction 19 [22],
+        Instruction 35 [],
         Instruction 0 [1],
         Instruction 35 [],
       ]
@@ -954,7 +1035,7 @@ test "refutable clause guards preserve their next-clause continuation" = withObj
       0
       (count ((Instruction op _) => op == 59) (instructions object 0)),
     expectEqual
-      2
+      4
       (count ((Instruction op _) => op == 35) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -964,26 +1045,26 @@ test "ordinary match failures remain traps inside guarded clauses" = withObject
   (object => expectAll [
     expectTrue (any ((Instruction op _) => op == 27) (instructions object 0)),
     expectEqual
-      2
+      4
       (count ((Instruction op _) => op == 35) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "local lambdas own their nonexhaustive continuation" = withObject
+test "local lambdas own their nonexhaustive continuation" = withSentinelObject
   "choose x\n  | x = y => if y then 1 else __fallthrough__ ()\nchoose _ = y => 2\nmain = choose True False\n"
   (object => expectAll [
     expectTrue (elem (Instruction 27 [0]) (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "clause fallthrough discards pending direct-call arguments" = withObject
+test "clause fallthrough discards pending direct-call arguments" = withSentinelObject
   "pair a b = (a, b)\nchoose x\n  | x = pair 1 (__fallthrough__ ())\nchoose x = (2, 3)\nmain = choose True\n"
   (object => expectAll [
     expectTrue (elem (Instruction 3 []) (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "clause fallthrough discards the dynamic head and preceding arguments" = withObject
+test "clause fallthrough discards the dynamic head and preceding arguments" = withSentinelObject
   "choose k x\n  | x = k 1 (__fallthrough__ ())\nchoose k x = 42\nmain = choose (a b => a) True\n"
   (object => expectAll [
     expectEqual
@@ -992,7 +1073,7 @@ test "clause fallthrough discards the dynamic head and preceding arguments" = wi
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "clause fallthrough discards the pending recursive cell" = withObject
+test "clause fallthrough discards the pending recursive cell" = withSentinelObject
   "choose x\n  | x =\n    let rec value = __fallthrough__ ()\n    value\nchoose x = 42\nmain = choose True\n"
   (object => expectAll [
     expectTrue (elem (Instruction 8 []) (instructions object 0)),
@@ -1012,7 +1093,7 @@ test "a user function named like the guard marker remains an ordinary call" = wi
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "a group value initializer cannot fall through its enclosing clause" = withObject
+test "a group value initializer cannot fall through its enclosing clause" = withSentinelObject
   "choose x\n  | x = value\n    where\n      value = __fallthrough__ ()\nchoose x = 42\nmain = choose True\n"
   (object => expectAll [
     expectTrue (elem (Instruction 27 [0]) (instructions object 0)),
@@ -1165,28 +1246,32 @@ test "conflicting reserved option owners are rejected before emission" =
 
 test "declared Cons and Nil remain constructors rather than builtin list values" = withObject
   "data Chain = Nil | Cons Int Chain\nmain = Cons 1 Nil\n"
-  (object => expectAll [
-    expectTrue
-      (elem
-        (TypeDefinition "sample" "Chain" 1)
-        (object : BytecodeObject).references),
-    expectTrue
-      (any ((Instruction opcode _) => opcode == 11) (instructions object 1)),
-    expectEqual 0 (count (== Instruction 13 []) (instructions object 1)),
-    expectEqual (Ok ()) (validateObject object),
-  ])
+  (object => expectAll
+    [
+      expectTrue
+        (elem
+          (TypeDefinition "sample" "Chain" 1)
+          (object : BytecodeObject).references),
+      -- the nullary `Nil` and the `Cons` that holds it
+      expectEqual 2 (constructions (allInstructions object)),
+      expectEqual 0 (count (== Instruction 13 []) (allInstructions object)),
+      expectEqual (Ok ()) (validateObject object),
+    ])
 
 compileTyped : String -> Result EmitFault BytecodeObject
 compileTyped = compileTypedWith (cp => cp)
+
+elaborateSample : List Decl -> String -> (List Decl, ProgramFacts)
+elaborateSample prelude source =
+  elaborateOneFacts
+    defaultDriveInputs
+    (resolveFile (openWalk [] prelude) "sample" (desugar (parse source)))
 
 compileTypedWith : (CProgram -> CProgram) ->
   String ->
   Result EmitFault BytecodeObject
 compileTypedWith transform source =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] [] (
-    "sample",
-    desugar (parse source),
-  )
+  let (decls, facts) = elaborateSample [] source
   let cp =
     transform (lowerProgramEmitWith { facts | pfInitOrders = None } decls)
   emitObject
@@ -1242,6 +1327,45 @@ rewriteMethodEvidence : (MethodEvidence -> MethodEvidence) ->
 rewriteMethodEvidence change = rewriteProgram (expr => match expr
   CMethod name evidence => CMethod name (change evidence)
   _ => expr)
+
+flipSource : String
+flipSource =
+  """
+interface Flip a where
+  flip : a -> a
+impl Flip Bool where
+  flip x = if x then False else True
+apply : Flip a => a -> a
+apply x = flip x
+main = apply True
+"""
+
+test "method receiver dispatch the validator rejects never reaches the emitter arm" =
+  let corrupt route iface =
+    compileTypedWith
+      (rewriteMethodEvidence (evidence => { evidence |
+        meDispatch = route,
+        meIface = iface,
+      }))
+      flipSource
+  expectAll [
+    expectErrContains "has no route" (corrupt RNone "Flip"),
+    expectErrContains "carries scalar route" (corrupt (RScalar "Bool") "Flip"),
+  ]
+
+-- The residual shape: `core_validate` admits an interface-less `RNone` as a
+-- standalone, so only the emitter arm refuses it. No source program lowers to
+-- one; the Core is rewritten by hand, calls restamped dynamic.
+test "a method occurrence with no interface word and no route is the emitter's own refusal" =
+  let standalone = rewriteProgram (expr => match expr
+    CMethod name evidence =>
+      CMethod name { evidence | meDispatch = RNone, meIface = "" }
+    CApp (head@(CMethod _ _)) args (CallSite _ flag loc) =>
+      CApp head args (CallSite CallDynamic flag loc)
+    _ => expr)
+  expectErrContains
+    "method receiver dispatch is not supported yet: core_validate rejects"
+    (compileTypedWith standalone flipSource)
 
 test "inherited defaults still require their superclass witnesses" =
   let source =
@@ -1306,6 +1430,30 @@ test "bytecode dictionaries apply constrained functions and capture forwarded gi
         [0..length object.functions]),
   ])
 
+keepMainSource : String
+keepMainSource = """
+keep _ n = n
+main = keep main 3
+"""
+
+test "reading main as a value closes over its function and never runs it" = withObject
+  keepMainSource
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectTrue
+      (any
+        (instruction => match instruction
+          Instruction 7 _ => True
+          _ => False)
+        (namedInstructions object "main")),
+    expectFalse
+      (any
+        (instruction => match instruction
+          Instruction 5 _ => True
+          _ => False)
+        (namedInstructions object "main")),
+  ])
+
 namedInstructions : BytecodeObject -> String -> List Instruction
 namedInstructions object name = go 0 object.functions
   where
@@ -1341,6 +1489,114 @@ test "bytecode dictionaries evaluate arguments before saturating a constrained p
     expectEqual (Ok ()) (validateObject object),
   ])
 
+-- How each function value is made and applied: 7 a closure built, 29 an exact
+-- call (tail or not, sited or not), 32 a dynamic one.
+callShapes : List Instruction -> List Int
+callShapes code =
+  filterMap
+    (instruction => match instruction
+      Instruction 7 _ => Some 7
+      Instruction 29 _ | Instruction 33 _ => Some 29
+      Instruction 111 _ | Instruction 112 _ => Some 29
+      Instruction 32 _ | Instruction 34 _ => Some 32
+      Instruction 109 _ | Instruction 110 _ => Some 32
+      _ => None)
+    code
+
+countedSource : String
+countedSource =
+  """
+data Nat = Z | S Nat
+interface Flip a where
+  flip : a -> a
+impl Flip Bool where
+  flip x = if x then False else True
+flips : Flip a => Nat -> a -> a
+flips Z x = x
+flips (S n) x = flips n (flip x)
+main = flips (S (S Z)) True
+"""
+
+test "a saturated call of a constrained function is exact and builds no closure" = withTypedObject
+  countedSource
+  (object => expectAll
+    [
+      expectEqual (Ok ()) (validateObject object),
+      expectEqual [29] (callShapes (namedInstructions object "main")),
+      -- the program has one `Flip` instance, so the method inside is selected too
+      expectEqual [29, 29] (callShapes (namedInstructions object "flips")),
+    ])
+
+selectedSource : String
+selectedSource =
+  """
+data Nat = Z | S Nat
+interface Count a where
+  down : a -> Nat -> Nat
+impl Count Bool where
+  down x Z = Z
+  down x (S n) = down x n
+main = down True (S Z)
+"""
+
+test "a saturated call of a selected method is exact and builds no closure" = withTypedObject
+  selectedSource
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectEqual [29] (callShapes (namedInstructions object "main")),
+    expectEqual [] (filter (/= 29) (callShapes (allInstructions object))),
+  ])
+
+test "a constrained function short of its arguments is still applied as a value" = withTypedObject
+  """
+interface Flip a where
+  flip : a -> a
+impl Flip Bool where
+  flip x = if x then False else True
+both : Flip a => a -> a -> a
+@noinline
+both x y = flip y
+twice : (a -> a) -> a -> a
+@noinline
+twice f x = f (f x)
+main = twice (both True) False
+"""
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectEqual [7, 32, 29] (callShapes (namedInstructions object "main")),
+  ])
+
+constructions : List Instruction -> Int
+constructions code = count ((Instruction opcode _) => opcode == 11) code
+
+test "a constructor applied to all its fields is built in place" = withTypedObject
+  """
+data Pair = Pair Bool Bool
+swap : Pair -> Pair
+@noinline
+swap (Pair a b) = Pair b a
+main = swap (Pair True False)
+"""
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectEqual [] (callShapes (namedInstructions object "swap")),
+    expectEqual 1 (constructions (namedInstructions object "swap")),
+  ])
+
+test "a constructor short of its fields is still a function value" = withTypedObject
+  """
+data Pair = Pair Bool Bool
+finish : (Bool -> Pair) -> Pair
+@noinline
+finish f = f False
+main = finish (Pair True)
+"""
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectEqual 0 (constructions (namedInstructions object "main")),
+    expectEqual [32] (callShapes (namedInstructions object "finish")),
+  ])
+
 test "bytecode dictionaries project inherited requirements past all method slots" = withTypedObject
   "data Box a = Box a\ninterface Flip a where\n  flip : a -> a\n  twice : a -> a\n  twice x = flip (flip x)\nimpl Flip Bool where\n  flip x = if x then False else True\nimpl Flip (Box a) requires Flip a where\n  flip (Box x) = Box (flip x)\nmain = twice (Box True)\n"
   (object => expectAll [
@@ -1372,7 +1628,7 @@ test "site literals become object-local IDs without runtime calls" =
   let replace expr = match expr
     CLit (LInt 42) =>
       CApp
-        (CVar "__site__" AGlobal)
+        (CVar siteSentinelName AGlobal)
         [
           CLit (LString "fish.mdk"),
           CLit (LInt 12),
@@ -1380,7 +1636,7 @@ test "site literals become object-local IDs without runtime calls" =
           CLit (LInt 14),
           CLit (LInt 5),
         ]
-        (CallSite CallDynamic False)
+        (CallSite CallDynamic False noDeclLoc)
     _ => expr
   match compileWith (rewriteProgram replace) "main = 42\n"
     Err fault => fail (display fault)
@@ -1388,6 +1644,100 @@ test "site literals become object-local IDs without runtime calls" =
       expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3 14 5] object.sites,
       expectEqual [NumberConstant IntBits 1] object.constants,
       expectEqual [Instruction 0 [0], Instruction 35 []] (instructions object 0),
+    ]
+
+siteArgument : CExpr
+siteArgument =
+  CApp
+    (CVar siteSentinelName AGlobal)
+    [
+      CLit (LString "fish.mdk"),
+      CLit (LInt 12),
+      CLit (LInt 3),
+      CLit (LInt 14),
+      CLit (LInt 5),
+    ]
+    (CallSite CallDynamic False noDeclLoc)
+
+pickingSource : String
+pickingSource = """
+  pick site n = n
+  main = pick 42 7
+  """
+
+-- `pick 42 7` with 42 replaced by the sentinel, emitted with [natives] as the
+-- names the native half answers; the object and the packed value the plan
+-- gives the sentinel's location.
+pickingSite : NativeSiteEncoding ->
+  List String ->
+  (CExpr -> CExpr) ->
+  Result EmitFault (BytecodeObject, Int)
+pickingSite encoding natives bind =
+  let replace expr = match expr
+    CLit (LInt 42) => bind siteArgument
+    _ => expr
+  let cp =
+    pickingSource
+      |> parse
+      |> desugar
+      |> annotateProgram
+      |> lowerProgramEmitWith emptyFacts
+      |> rewriteProgram replace
+  let plan =
+    buildEmitPlanWithIdentity VmBackend PreludeFreeRuntime emptyPackage cp
+  let emitted =
+    emitProgramObjectWithNatives
+      encoding
+      natives
+      []
+      RawUnchecked
+      "sample"
+      cp
+      plan
+  match (plan.identity, emitted)
+    (Ok identity, Ok object) =>
+      Ok (object, packSite identity (Loc "fish.mdk" 12 3 14 5))
+    (_, Err fault) => Err fault
+    (Err _, _) => Err (EmitFault "sample" "no identity")
+
+test "a site argument of a native row is packed and registers no site index" =
+  match pickingSite PackedStarts ["pick"] (site => site)
+    Err fault => fail (display fault)
+    Ok (object, packed) => expectAll [
+      expectEqual [NoSourceSite] object.sites,
+      expectTrue
+        (elem (NumberConstant IntBits (u64Truncate packed)) object.constants),
+      expectFalse (elem (NumberConstant IntBits 1) object.constants),
+    ]
+
+test "a native range argument retains the object site and identifies its table" =
+  match pickingSite ObjectRanges ["pick"] (site => site)
+    Err fault => fail (display fault)
+    Ok (object, _) => expectAll [
+      expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3 14 5] object.sites,
+      expectTrue
+        (elem
+          (NumberConstant IntBits (u64Truncate (shiftLeft 2 60 + 1)))
+          object.constants),
+    ]
+
+test "a site argument of a twin held in bytecode keeps the site index" =
+  match pickingSite PackedStarts [] (site => site)
+    Err fault => fail (display fault)
+    Ok (object, packed) => expectAll [
+      expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3 14 5] object.sites,
+      expectTrue (elem (NumberConstant IntBits 1) object.constants),
+      expectFalse
+        (elem (NumberConstant IntBits (u64Truncate packed)) object.constants),
+    ]
+
+test "a sentinel the program wraps is not a direct argument and keeps the index" =
+  match pickingSite PackedStarts ["pick"] (site => CBlock [CSExpr site])
+    Err fault => fail (display fault)
+    Ok (object, packed) => expectAll [
+      expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3 14 5] object.sites,
+      expectFalse
+        (elem (NumberConstant IntBits (u64Truncate packed)) object.constants),
     ]
 
 test "a real global named like the site sentinel remains a call" = withObject
@@ -1399,3 +1749,333 @@ test "a real global named like the site sentinel remains a call" = withObject
       (elem (Instruction 29 [0, 5]) (instructions object 1)
         || elem (Instruction 33 [0, 5]) (instructions object 1)),
   ])
+
+-- The unlocated `parse` path gives every binding the synthetic site, so a test
+-- of a located trap stamps one on every binding but `main`, top-level or
+-- let-grouped, the way a parse of a named file would.
+locateFunctions : CProgram -> CProgram
+locateFunctions program = match rewriteProgram locateGroup program
+  CProgram binds ctorArs ctorTypes impls mctx facts =>
+    CProgram (map locateBind binds) ctorArs ctorTypes impls mctx facts
+
+locateGroup : CExpr -> CExpr
+locateGroup (CLetGroup binds body) = CLetGroup (map locateBind binds) body
+locateGroup expr = expr
+
+locateBind : CBind -> CBind
+locateBind (CBind "main" clauses loc binder) = CBind "main" clauses loc binder
+locateBind (CBind name clauses _ binder) =
+  CBind name clauses (Loc "t.mdk" 2 0 2 1) binder
+
+allInstructions : BytecodeObject -> List Instruction
+allInstructions object =
+  flatMap
+    (index => instructions object index)
+    [0..=length (object : BytecodeObject).functions - 1]
+
+withLocatedObject : String -> (BytecodeObject -> Expectation) -> Expectation
+withLocatedObject source check = match compileWith locateFunctions source
+  Ok object => check object
+  Err fault => fail (display fault)
+
+clauseChainSource : String
+clauseChainSource = """
+f 1 = 10
+f 2 = 20
+main = f 1
+"""
+
+guardChainSource : String
+guardChainSource = """
+g a | a = 1
+g b | b = 2
+main = g False
+"""
+
+whereBoundSource : String
+whereBoundSource = """
+h n = g n
+  where
+    g 1 = 1
+    g 2 = 2
+main = h 3
+"""
+
+-- A located function that can fall through traps at its own source site (site
+-- 1) and no trap carries the absent site (0); `placed` says which function's
+-- instructions hold the trap.
+expectTrapsAtSite : String -> (BytecodeObject -> Expectation) -> Expectation
+expectTrapsAtSite source placed = withLocatedObject
+  source
+  (object => expectAll [
+    expectEqual
+      [NoSourceSite, SourceSite "t.mdk" 2 0 2 1]
+      (object : BytecodeObject).sites,
+    placed object,
+    expectEqual 0 (count (isTrapAt 0) (allInstructions object)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a clause chain that can fall through traps at the function's source site" = expectTrapsAtSite
+  clauseChainSource
+  (object => expectEqual 1 (count (isTrapAt 1) (instructions object 0)))
+
+test "a guard chain that can fall through traps at the function's source site" = expectTrapsAtSite
+  guardChainSource
+  (object => expectEqual 1 (count (isTrapAt 1) (instructions object 0)))
+
+test "a where-bound function that can fall through traps at its own source site" = expectTrapsAtSite
+  whereBoundSource
+  (object => expectTrue (any (isTrapAt 1) (allInstructions object)))
+
+test "a function that cannot fall through adds no source site" = withLocatedObject
+  "f x = x\nmain = f 1\n"
+  (object => expectAll [
+    expectEqual [NoSourceSite] (object : BytecodeObject).sites,
+    expectEqual 0 (count isTrap (allInstructions object)),
+  ])
+
+isTrap : Instruction -> Bool
+isTrap (Instruction opcode _) = opcode == 27
+
+isTrapAt : Int -> Instruction -> Bool
+isTrapAt site (instruction@(Instruction _ operands)) =
+  isTrap instruction && operands == [site]
+
+-- A library linked instead of lowered: `say`, `greeting` and every impl are its
+-- bodies, which a linked program never holds. The interfaces stay, as a
+-- declaration-only library module keeps them.  A method's argument is a typed
+-- binding, not a bare literal: without a prelude, `shout 1` elaborates to the
+-- `Shout (List a)` instance.
+linkedLibrary : String
+linkedLibrary =
+  """
+interface Shout a where
+  shout : a -> String
+  loud : a -> String
+  loud x = shout x
+interface Combine a where
+  combine : a -> a -> a
+impl Shout Int where
+  shout n = "int"
+impl Shout (List a) requires Shout a where
+  shout xs = "list"
+impl Combine Int where
+  combine a b = a + b
+say : Shout a => a -> String
+say x = shout x
+greeting : String
+greeting = "hi"
+"""
+
+-- The package rows of `linkedLibrary`.
+libraryRows : LinkedRows
+libraryRows =
+  let shoutMethods = [LinkedMethod "shout" 1, LinkedMethod "loud" 1]
+  linkedRowsOf
+    [LinkedBinding "say" "sample" 2 1, LinkedBinding "greeting" "sample" 0 0]
+    [
+      LinkedInstance "sample::Shout|Int|" "sample::Shout" 0 0 2 shoutMethods,
+      LinkedInstance
+        "sample::Shout|(List a)|"
+        "sample::Shout"
+        0
+        1
+        2
+        shoutMethods,
+      LinkedInstance "sample::Combine|Int|" "sample::Combine" 0 0 1 [
+        LinkedMethod "combine" 2,
+      ],
+    ]
+    []
+
+libraryBody : Decl -> Bool
+libraryBody (DAttrib _ d) = libraryBody d
+libraryBody (DFunDef _ name _ _ _ _) = elem name ["say", "greeting"]
+libraryBody (DTypeSig _ name _ _) = elem name ["say", "greeting"]
+libraryBody (DImpl { tys = [TyCon { tyConName = "Box" }] }) = False
+libraryBody (DImpl { ... }) = True
+libraryBody _ = False
+
+-- [user] after `linkedLibrary`, elaborated whole and lowered against [rows]
+-- with every library body dropped. The user's own type is `Box`.
+linkedProgram : LinkedRows -> String -> CProgram
+linkedProgram rows user =
+  let (decls, facts) = elaborateSample [] (linkedLibrary ++ user)
+  lowerProgramEmitLinked
+    rows
+    defaultPassConfig
+    { facts | pfInitOrders = None }
+    (filter (d => not (libraryBody d)) decls)
+
+linkedEmit : CProgram -> Result EmitFault BytecodeObject
+linkedEmit (cp@(CProgram _ _ _ _ _ facts)) =
+  emitProgramObjectLinked
+    PackedStarts
+    (linkedNativeSelections facts.factLinked cp)
+    RawUnchecked
+    "sample"
+    cp
+    (buildEmitPlan VmBackend PreludeFreeRuntime cp)
+
+withLinkedObject : String -> (BytecodeObject -> Expectation) -> Expectation
+withLinkedObject user check =
+  expectOkThen check (linkedEmit (linkedProgram libraryRows user))
+
+hasReference : Reference -> BytecodeObject -> Expectation
+hasReference wanted object =
+  expectSatisfies
+    "holds \{debug wanted}"
+    (elem wanted)
+    (object : BytecodeObject).references
+
+test "a linked library function called with a dictionary is a native reference" = withLinkedObject
+  "main = say 1\n"
+  (object => expectAll [
+    hasReference (NativeFunction "sample" "say" 2) object,
+    hasReference
+      (DictionaryReference "sample::Shout" "sample::Shout|Int|" 0 0 2)
+      object,
+  ])
+
+test "a method at a linked instance validates against the instance's row" =
+  withLinkedObject
+    "two : Int\ntwo = 2\nmain = shout two\n"
+    (hasReference
+      (DictionaryReference "sample::Shout" "sample::Shout|Int|" 0 0 2))
+
+test "a linked instance built at a site takes its requirements from the row" =
+  withLinkedObject
+    "main = say [1]\n"
+    (hasReference
+      (DictionaryReference "sample::Shout" "sample::Shout|(List a)|" 0 1 2))
+
+test "a partial application of a linked method is eta-expanded to the row's arity" =
+  let cp =
+    linkedProgram
+      libraryRows
+      "addTwo : Int -> Int\naddTwo = combine 2\nmain = addTwo 1\n"
+  let (CProgram binds _ _ _ _ _) = cp
+  let addTwo = filter ((CBind name _ _ _) => name == "addTwo") binds
+  expectAll [
+    expectEqual
+      [1]
+      (map
+        (b => match b
+          CBind _ ((CClause pats _) :: _) _ _ => length pats
+          CBind _ [] _ _ => 0)
+        addTwo),
+    expectOk (linkedEmit cp),
+  ]
+
+test "an inherited default of a linked instance is not lowered, a program's own still is" =
+  let cp =
+    linkedProgram
+      libraryRows
+      "data Box = Box\nimpl Shout Box where\n  shout b = \"box\"\ntwo : Int\ntwo = 2\nmain = loud two ++ loud Box\n"
+  let (CProgram _ _ _ impls _ _) = cp
+  expectAll [
+    expectEqual
+      [
+        ("loud", "sample::Shout|sample.Box|"),
+        ("shout", "sample::Shout|sample.Box|"),
+      ]
+      (sort (map (e => (entryMethod e, entryKey e)) impls)),
+    expectOk (linkedEmit cp),
+  ]
+
+test "a linked library value is read through a global import" =
+  withLinkedObject
+    "main = greeting\n"
+    (hasReference (GlobalImport "sample" "greeting"))
+
+-- A prelude whose `fromInt` at Int is a library body: an integer literal lowers
+-- to a `fromInt` call at `core::Num|Int|`, which becomes the literal again only
+-- through that entry's unfolding.
+numPrelude : String
+numPrelude =
+  """
+interface Num a where
+  fromInt : Int -> a
+impl Num Int where
+  fromInt n = n
+"""
+
+-- The package rows of `numPrelude`: its one instance, and [unfoldings].
+numRows : List LinkedUnfolding -> LinkedRows
+numRows unfoldings =
+  linkedRowsOf
+    []
+    [
+      LinkedInstance "core::Num|Int|" "core::Num" 0 0 1 [
+        LinkedMethod "fromInt" 1,
+      ],
+    ]
+    unfoldings
+
+fromIntUnfolding : LinkedUnfolding
+fromIntUnfolding =
+  LinkedUnfolding (ImplEntry "fromInt" "core::Num|Int|") Identity
+
+isImpl : Decl -> Bool
+isImpl (DImpl { ... }) = True
+isImpl _ = False
+
+-- [user] over `numPrelude`, lowered against [rows] with the prelude's impl
+-- dropped.
+numProgram : LinkedRows -> String -> CProgram
+numProgram rows user =
+  let (decls, facts) = elaborateSample (desugar (parse numPrelude)) user
+  lowerProgramEmitLinked
+    rows
+    defaultPassConfig
+    { facts | pfInitOrders = None }
+    (filter (d => not (isImpl d)) decls)
+
+-- The `fromInt` calls left in [cp]'s top-level bindings.
+fromIntCalls : CProgram -> Int
+fromIntCalls (CProgram binds _ _ _ _ _) =
+  sum
+    (map
+      ((CBind _ clauses _ _) =>
+        sum
+          (map
+            ((CClause _ body) =>
+              foldExpr
+                (n e => match e
+                  CMethod "fromInt" _ => n + 1
+                  _ => n)
+                0
+                body)
+            clauses))
+      binds)
+
+negativeLiteral : String
+negativeLiteral = "main : Int\nmain = -1\n"
+
+numericLoop : String
+numericLoop =
+  """
+loop : Int -> Int -> Int
+loop i acc = if i == 0 then acc else loop (i - 1) (acc + 2)
+main : Int
+main = loop 3 0
+"""
+
+test "a linked library's unfolding folds a negative literal, which emits" =
+  let cp = numProgram (numRows [fromIntUnfolding]) negativeLiteral
+  expectAll [expectEqual 0 (fromIntCalls cp), expectOk (linkedEmit cp)]
+
+test "without a linked library's unfolding a negative literal has no scalar evidence" =
+  expectErrContains
+    "unary operation has no scalar representation evidence"
+    (linkedEmit (numProgram (numRows []) negativeLiteral))
+
+test "a linked library's unfolding folds every literal of a numeric loop" =
+  let cp = numProgram (numRows [fromIntUnfolding]) numericLoop
+  let bare = numProgram (numRows []) numericLoop
+  expectAll [
+    expectEqual 0 (fromIntCalls cp),
+    expectOk (linkedEmit cp),
+    expectSatisfies "keeps a fromInt call" (> 0) (fromIntCalls bare),
+  ]

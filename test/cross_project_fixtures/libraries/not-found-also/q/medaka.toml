@@ -1,0 +1,5 @@
+[package]
+name = "q"
+
+[foreign-libraries]
+twice = "vendor"

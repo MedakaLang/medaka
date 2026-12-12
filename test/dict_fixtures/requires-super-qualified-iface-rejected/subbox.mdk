@@ -1,5 +1,13 @@
 import core2.*
+import supbox.*
 import ys.*
+
+export interface Sub a requires Sup a where
+  sub : a -> String
+
+export
+useSup : Sub a => a -> String
+export useSup x = sup x ++ sub x
 
 export impl Sub (Box a) requires Show2 a where
   sub _ = "sub"

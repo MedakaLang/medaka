@@ -1,0 +1,9 @@
+-- NS2, NS4: `import a.{E, act}` names a's label; the wildcard installs b's at
+-- the wildcard rung, so `<E>` is a's, `act` fits it and prints 7
+import a.{E, act}
+import b.*
+
+run1 : Unit -> <E> Int
+run1 () = act ()
+
+main = println (intToString (run1 ()))

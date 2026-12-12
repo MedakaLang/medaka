@@ -1,0 +1,8 @@
+-- MedakaLang/medaka#5478: a member binds no constructor in a pattern either;
+-- the remedy is `import a.{T(..)}`
+import a.{T, mk}
+
+un : T -> Int
+un (T n) = n
+
+main = println (un (mk 6))

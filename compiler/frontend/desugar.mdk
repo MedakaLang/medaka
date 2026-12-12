@@ -10,13 +10,16 @@
 
 import support.stage_count.{stageBump}
 import frontend.ast.{
+  TyConOrigin(..),
   patHasOr,
+  patBoundNames,
   patHasAnnot,
   firstTyLoc,
   noDeclLoc,
   stripLocE,
   noBinderId,
   mapFunClause,
+  mapFieldAssign,
   unminted,
   EvId,
   BinderId(..),
@@ -68,11 +71,13 @@ import support.util.{
   contains,
   allList,
   fallthroughName,
+  sentinelExternName,
+  setRefName,
   reverseL,
   lookupAssoc,
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omHasKey}
-import frontend.ast_walk.{DeclBody(..), childExprs, declBodies}
+import frontend.ast_walk.{DeclBody(..), childExprs, declBodies, mapDeclBodies}
 import string.{startsWith, stripPrefix}
 
 -- ── Bottom-up traversal engine (mirror of map_expr / map_decl) ────────────
@@ -123,15 +128,16 @@ mapChildren g (EInfix op a b) = EInfix op (g a) (g b)
 mapChildren g (EFieldAccess e0 n r) = EFieldAccess (g e0) n r
 -- Twin of frontend.ast_walk, which desugar adopts in #4649.
 -- lint-disable-next-line rule-duplicate-body
-mapChildren g (ERecordCreate n fs) = ERecordCreate n (map (mapFieldAssign g) fs)
+mapChildren g (ERecordCreate n org fs) =
+  ERecordCreate n org (map (mapFieldAssign g) fs)
 -- Twin of frontend.ast_walk, which desugar adopts in #4649.
 -- lint-disable-next-line rule-duplicate-body
 mapChildren g (ERecordUpdate e0 fs r) =
   ERecordUpdate (g e0) (map (mapFieldAssign g) fs) r
 -- Twin of frontend.ast_walk, which desugar adopts in #4649.
 -- lint-disable-next-line rule-duplicate-body
-mapChildren g (EVariantUpdate c e0 fs) =
-  EVariantUpdate c (g e0) (map (mapFieldAssign g) fs)
+mapChildren g (EVariantUpdate c org e0 fs) =
+  EVariantUpdate c org (g e0) (map (mapFieldAssign g) fs)
 mapChildren g (EArrayLit es) = EArrayLit (map g es)
 mapChildren g (EListLit es) = EListLit (map g es)
 mapChildren g (ETuple es) = ETuple (map g es)
@@ -186,9 +192,6 @@ mapLetBind : (Expr -> Expr) -> LetBind -> LetBind
 mapLetBind g (LetBind n clauses site bid) =
   LetBind n (map (mapFunClause g) clauses) site bid
 
-mapFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
-mapFieldAssign g (FieldAssign n v) = FieldAssign n (g v)
-
 mapDoStmt : (Expr -> Expr) -> DoStmt -> DoStmt
 mapDoStmt g (DoExpr e) = DoExpr (g e)
 mapDoStmt g (DoBind p e) = DoBind p (g e)
@@ -204,31 +207,7 @@ mapInterp g (InterpExpr e) = InterpExpr (g e)
 
 export
 mapDecl : (Expr -> Expr) -> Decl -> Decl
-mapDecl f (DFunDef pub n ps e site bid) =
-  DFunDef pub n ps (mapExpr f e) site bid
-mapDecl f (d@(DInterface { methods, ... })) =
-  DInterface { d | methods = map (mapIfaceMethod f) methods }
-mapDecl f (d@(DImpl { methods, ... })) =
-  DImpl { d | methods = map (mapImplMethod f) methods }
-mapDecl f (DProp pub name params body) = DProp pub name params (mapExpr f body)
-mapDecl f (DTest pub name body) = DTest pub name (mapExpr f body)
-mapDecl f (DAttrib attrs d) = DAttrib attrs (mapDecl f d)
-mapDecl f (DLetGroup pub binds) =
-  DLetGroup pub (map (mapLetBind (mapExpr f)) binds)
-mapDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
-  d
-
-mapIfaceMethod : (Expr -> Expr) -> IfaceMethod -> IfaceMethod
-mapIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
-mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
-  IfaceMethod
-    n
-    ty
-    (Some (MethodDefault (map (mapFunClause (mapExpr f)) cs)))
-    mloc
-
-mapImplMethod : (Expr -> Expr) -> ImplMethod -> ImplMethod
-mapImplMethod f (ImplMethod n ps e) = ImplMethod n ps (mapExpr f e)
+mapDecl f = mapDeclBodies (mapExpr f)
 
 -- exported: the method_marker stage reuses this bottom-up traversal engine
 export
@@ -270,11 +249,7 @@ derivedImpl iface tyName methods =
 
 -- two-parameter impl method: `m a b = body`
 binMethod : String -> String -> String -> Expr -> ImplMethod
-binMethod m a b body =
-  ImplMethod
-    m
-    [PVar a (Loc "" 0 0 0 0) noBinderId, PVar b (Loc "" 0 0 0 0) noBinderId]
-    body
+binMethod m a b body = ImplMethod m [genPVar a, genPVar b] body
 
 -- ── Pass: desugar_sugar (guards / function / sections / interpolation) ────
 -- Applied bottom-up by mapProg.
@@ -282,11 +257,11 @@ rewriteSugar : Expr -> Expr
 rewriteSugar (EGuards arms) = guardsToCore arms
 rewriteSugar (ESection s) = sectionToCore s
 rewriteSugar (EStringInterp parts) = interpToCore parts
--- `x := e` (reference write) → `setRef x e` (the existing `setRef` extern).
--- Pure surface sugar: no dedicated typecheck/eval arm — the application flows
--- through `setRef`'s signature (`Ref a -> a -> Unit`), so a non-`Ref` LHS
--- is a type error at the call site.
-rewriteSugar (EBinOp ":=" lhs rhs _) = callBin "setRef" lhs rhs
+-- `x := e` (reference write) → `$setRef x e`, the unspellable twin of the
+-- `setRef` extern.  Pure surface sugar: no dedicated typecheck/eval arm — the
+-- application flows through the extern's signature (`Ref a -> a -> Unit`), so
+-- a non-`Ref` LHS is a type error at the call site.
+rewriteSugar (EBinOp ":=" lhs rhs _) = callBin setRefName lhs rhs
 -- `a[i]` / `a.[i]` (read position) → `index a i` (Index interface dispatch).
 rewriteSugar (EIndex a i) = callPrelude "index" a i
 -- `a.[lo..hi]` / `a.[lo..=hi]` (slice) → `slice a lo hi'` (Slice interface
@@ -309,11 +284,11 @@ rewriteSugar (m@(EMatch e arms)) =
 rewriteSugar e = e
 
 -- ── Pass: rewrite_assign_index (`a[i] := v` → `setIndex a i v`) ───────────
--- Runs BEFORE rewriteSugar.  Because mapExpr is post-order, the EIndex LHS of a
--- `:=` would be rewritten to `index a i` before the parent `:=` node is ever
--- visited, so a single combined arm on rewriteSugar could never fire.  This
--- first pass discriminates the `:=` LHS while the EIndex node is still intact;
--- a non-EIndex LHS is left as a plain `:=` for rewriteSugar to lower to setRef.
+-- An indexed assignment must see its original left-hand side before the
+-- index read is lowered. The remaining sugar inspects the rewritten children.
+lowerSugar : Expr -> Expr
+lowerSugar e = rewriteSugar (mapChildren lowerSugar (rewriteAssignIndex e))
+
 rewriteAssignIndex : Expr -> Expr
 rewriteAssignIndex (EBinOp ":=" lhs v r) =
   assignIndexLhs (stripLocE lhs) lhs v r
@@ -323,7 +298,7 @@ assignIndexLhs : Expr -> Expr -> Expr -> EvId -> Expr
 assignIndexLhs (EIndex a i) _ v _ = EApp (callPrelude "setIndex" a i) v
 assignIndexLhs _ lhs v r = EBinOp ":=" lhs v r
 
--- guard arms → nested if/match, terminated by `__fallthrough__ ()` (fold_right)
+-- guard arms → nested if/match, terminated by the fall-through sentinel call (fold_right)
 guardsToCore : List GuardArm -> Expr
 guardsToCore [] = fallthrough
 guardsToCore ((GuardArm quals body) :: rest) =
@@ -333,14 +308,38 @@ fallthrough : Expr
 fallthrough = EApp (EVar fallthroughName) (ELit LUnit)
 
 armChain : List Guard -> Expr -> Expr -> Expr
-armChain quals0 body els = go quals0
+armChain quals body els =
+  guardChain (mentionsAny (guardBindNames quals) els) quals body els
+
+-- The names bound by a non-or guard-bind that later qualifiers follow: the
+-- default chain copies `els` inside that pattern's scope.  A last qualifier's
+-- pattern has no `els` copy under it, and an or-pattern keeps its guards on
+-- its arm already.
+guardBindNames : List Guard -> List String
+guardBindNames [] = []
+guardBindNames [_] = []
+guardBindNames ((GBind p _) :: rest)
+  | patHasOr p = []
+  | otherwise = patBoundNames p ++ guardBindNames rest
+guardBindNames ((GBool _) :: rest) = guardBindNames rest
+
+mentionsAny : List String -> Expr -> Bool
+mentionsAny [] _ = False
+mentionsAny names (EVar n) = contains n names
+mentionsAny names e = any (mentionsAny names) (childExprs e)
+
+guardChain : Bool -> List Guard -> Expr -> Expr -> Expr
+guardChain onArm quals0 body els = go quals0
   where
     go [] = body
     go ((GBool e) :: qs) = EIf e (go qs) els
-    -- A guard-bind through an or-pattern keeps the guards after it on its match
-    -- arm, so a later guard that fails under one alternative re-tries the next.
+    -- Keeping the guards after a guard-bind on its match arm serves two ends: a
+    -- later guard that fails under an or-pattern re-tries the next alternative,
+    -- and no copy of `els` sits inside the pattern's scope, where a binder
+    -- spelling a name free in `els` would capture it (`onArm`).
     go ((GBind p e) :: qs)
-      | patHasOr p = eraseMatchAnnots e [Arm p qs body, Arm PWild [] els]
+      | onArm || patHasOr p =
+        eraseMatchAnnots e [Arm p qs body, Arm PWild [] els]
       | otherwise = eraseMatchAnnots e [Arm p [] (go qs), Arm PWild [] els]
 
 -- ── Pattern annotations ───────────────────────────────────────────────────
@@ -397,6 +396,48 @@ guardsAnnotsOut (g :: rest) n = g :: guardsAnnotsOut rest n
 annotName : Int -> String
 annotName n = "$annot$" ++ intToString n ++ "$"
 
+-- A binder desugar invents: `$<family>$<stem>`.  The leading `$` puts it out of
+-- every user's reach (the argument of [annotName] holds for it too), and the
+-- family (`sec` sections, `do` refutable binds, `der` derivers) keeps it apart
+-- from `$annot$<n>$` and from another family's stems.
+genName : String -> String -> String
+genName family stem = "$\{family}$\{stem}"
+
+-- The generated binders more than one site names: sections (`sec`), the
+-- refutable do bind (`do`), and the deriving bodies (`der`).  One spelling per
+-- binder, so a mistyped stem cannot silently mint a different name.
+secA : String
+secA = genName "sec" "a"
+
+secB : String
+secB = genName "sec" "b"
+
+secS : String
+secS = genName "sec" "s"
+
+doX : String
+doX = genName "do" "x"
+
+derX : String
+derX = genName "der" "x"
+
+derY : String
+derY = genName "der" "y"
+
+derA : String
+derA = genName "der" "a"
+
+derB : String
+derB = genName "der" "b"
+
+derC : String
+derC = genName "der" "c"
+
+-- A pattern variable naming a binder desugar generates, with no source
+-- location and no binder id yet.
+genPVar : String -> Pat
+genPVar name = PVar name (Loc "" 0 0 0 0) noBinderId
+
 -- [p] without its annotations, the checks they leave in source order (each a
 -- Unit expression to evaluate ahead of the scope), and the next fresh-name
 -- ordinal.
@@ -409,9 +450,9 @@ annotsOut (PAnn q t) n =
     _ =>
       let v = annotName n2
       (PAs v (Loc "" 0 0 0 0) noBinderId q2, checks ++ [annotCheck v t], n2 + 1)
-annotsOut (PCon c ps) n =
+annotsOut (PCon c org ps) n =
   let (ps2, checks, n2) = annotsOutOf ps n
-  (PCon c ps2, checks, n2)
+  (PCon c org ps2, checks, n2)
 annotsOut (PCons h tl) n =
   let (h2, c1, n1) = annotsOut h n
   let (t2, c2, n2) = annotsOut tl n1
@@ -428,9 +469,9 @@ annotsOut (PAs x l bid q) n =
 annotsOut (POr ps) n =
   let (ps2, checks, n2) = annotsOutOf ps n
   if n2 == n then (POr ps2, checks, n2) else orAnnotsOut ps n
-annotsOut (PRec c fields open) n =
+annotsOut (PRec c org fields open) n =
   let (fs2, checks, n2) = fieldAnnotsOut fields n
-  (PRec c fs2 open, checks, n2)
+  (PRec c org fs2 open, checks, n2)
 annotsOut p n = (p, [], n)
 
 annotsOutOf : List Pat -> Int -> (List Pat, List Expr, Int)
@@ -484,13 +525,14 @@ orAlternatives p = match dropAnnots p
 
 dropAnnots : Pat -> Pat
 dropAnnots (PAnn q _) = dropAnnots q
-dropAnnots (PCon c ps) = PCon c (map dropAnnots ps)
+dropAnnots (PCon c org ps) = PCon c org (map dropAnnots ps)
 dropAnnots (PCons h tl) = PCons (dropAnnots h) (dropAnnots tl)
 dropAnnots (PTuple ps) = PTuple (map dropAnnots ps)
 dropAnnots (PList ps) = PList (map dropAnnots ps)
 dropAnnots (PAs x l bid q) = PAs x l bid (dropAnnots q)
 dropAnnots (POr ps) = POr (flatMap orAlternatives ps)
-dropAnnots (PRec c fields open) = PRec c (map dropFieldAnnots fields) open
+dropAnnots (PRec c org fields open) =
+  PRec c org (map dropFieldAnnots fields) open
 dropAnnots (p@(PVar _ _ _ | PWild | PLit _ | PRng _ _ _)) = p
 
 dropFieldAnnots : RecPatField -> RecPatField
@@ -503,12 +545,13 @@ dropBinders : Pat -> Pat
 dropBinders (PVar _ _ _) = PWild
 dropBinders (PAs _ _ _ q) = dropBinders q
 dropBinders (PAnn q t) = PAnn (dropBinders q) t
-dropBinders (PCon c ps) = PCon c (map dropBinders ps)
+dropBinders (PCon c org ps) = PCon c org (map dropBinders ps)
 dropBinders (PCons h tl) = PCons (dropBinders h) (dropBinders tl)
 dropBinders (PTuple ps) = PTuple (map dropBinders ps)
 dropBinders (PList ps) = PList (map dropBinders ps)
 dropBinders (POr ps) = POr (map dropBinders ps)
-dropBinders (PRec c fields open) = PRec c (map dropFieldBinders fields) open
+dropBinders (PRec c org fields open) =
+  PRec c org (map dropFieldBinders fields) open
 dropBinders (p@(PWild | PLit _ | PRng _ _ _)) = p
 
 dropFieldBinders : RecPatField -> RecPatField
@@ -535,14 +578,12 @@ sectionToCore : Section -> Expr
 sectionToCore (SecBare op) =
   ELam
     [
-      PVar "_a" (Loc "" 0 0 0 0) noBinderId,
-      PVar "_b" (Loc "" 0 0 0 0) noBinderId,
+      genPVar secA,
+      genPVar secB,
     ]
-    (binOp op (EVar "_a") (EVar "_b"))
-sectionToCore (SecRight op e) =
-  ELam [PVar "_s" (Loc "" 0 0 0 0) noBinderId] (binOp op (EVar "_s") e)
-sectionToCore (SecLeft e op) =
-  ELam [PVar "_s" (Loc "" 0 0 0 0) noBinderId] (binOp op e (EVar "_s"))
+    (binOp op (EVar secA) (EVar secB))
+sectionToCore (SecRight op e) = ELam [genPVar secS] (binOp op (EVar secS) e)
+sectionToCore (SecLeft e op) = ELam [genPVar secS] (binOp op e (EVar secS))
 
 -- `"a\{e}b"` → `"a" ++ display e ++ "b"` (left-associated `++`)
 interpToCore : List InterpPart -> Expr
@@ -618,13 +659,9 @@ exprLoc _ = None
 lowerDo : Bool -> List DoStmt -> Expr
 lowerDo _ [DoExpr e] = e
 lowerDo d [DoBind pat e] =
-  callAndThen
-    d
-    e
-    (doCont pat (EApp (preludeRef (pureMethodName d)) (ELit LUnit)))
-lowerDo d ((DoExpr e) :: rest) = callAndThen d e (ELam [PWild] (lowerDo d rest))
-lowerDo d ((DoBind pat e) :: rest) =
-  callAndThen d e (doCont pat (lowerDo d rest))
+  callAndThen d e pat (EApp (preludeRef (pureMethodName d)) (ELit LUnit))
+lowerDo d ((DoExpr e) :: rest) = callAndThen d e PWild (lowerDo d rest)
+lowerDo d ((DoBind pat e) :: rest) = callAndThen d e pat (lowerDo d rest)
 lowerDo d ((DoLet _ isFun pat e site) :: rest) =
   let lowered = ELet site isFun pat e (lowerDo d rest)
   match site
@@ -704,21 +741,21 @@ outerLocs e acc =
 -- Falls back to a plain (untagged) `andThen` callee when the scrutinee carries
 -- no `Loc` (rare — `exprLoc` bottoms out); `inferApp` then falls back to the
 -- general container/List/Array message, which is safe, just less precise.
-callAndThen : Bool -> Expr -> Expr -> Expr
-callAndThen d e cont = locatedAt (exprSpanLoc e) (match exprLoc e
-  Some l => EApp (EApp (EDoOrigin l (preludeRef (bindMethodName d))) e) cont
-  None => callPrelude (bindMethodName d) e cont)
+callAndThen : Bool -> Expr -> Pat -> Expr -> Expr
+callAndThen d e pat body =
+  let site = exprSpanLoc e
+  let cont = doCont site pat body
+  locatedAt site (match exprLoc e
+    Some l => EApp (EApp (EDoOrigin l (preludeRef (bindMethodName d))) e) cont
+    None => callPrelude (bindMethodName d) e cont)
 
--- bind continuation: a variable or wildcard binds directly; any other pattern
--- goes through a one-arm match so the exhaustiveness check judges the user's
--- pattern alone and a missed bind is a match miss at runtime.
-doCont : Pat -> Expr -> Expr
-doCont (pat@(PVar _ _ _)) body = ELam [pat] body
-doCont PWild body = ELam [PWild] body
-doCont pat body =
-  ELam
-    [PVar "__do_x" (Loc "" 0 0 0 0) noBinderId]
-    (EMatch (EVar "__do_x") [Arm pat [] body])
+-- A refutable bind matches inside a callback. Its miss belongs to the bound
+-- expression even when the monad invokes the callback from a different site.
+doCont : Option Loc -> Pat -> Expr -> Expr
+doCont _ (pat@(PVar _ _ _)) body = ELam [pat] body
+doCont _ PWild body = ELam [PWild] body
+doCont site pat body =
+  ELam [genPVar doX] (locatedAt site (EMatch (EVar doX) [Arm pat [] body]))
 
 -- ── Pass: expand_decl (`deriving` → generated impls) ──────────────────────
 -- The Eq/Debug/Display/Ord/Generic
@@ -977,38 +1014,36 @@ conArity : Variant -> Int
 conArity (Variant _ (ConPos tys)) = listLen tys
 conArity (Variant _ (ConNamed fs _)) = listLen fs
 
--- positional binder names: genVars "__a" 2 = ["__a0", "__a1"]
+-- positional binder names: genVars derA 2 = ["$der$a0", "$der$a1"]
 genVars : String -> Int -> List String
 genVars prefix n = genVarsGo prefix 0 n
 
 genVarsGo : String -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genVarsGo prefix i n
-  | i >= n = []
-  | otherwise = prefix ++ intToString i :: genVarsGo prefix (i + 1) n
+genVarsGo prefix i0 n = go i0
+  where
+    go i
+      | i >= n = []
+      | otherwise = prefix ++ intToString i :: go (i + 1)
 
 -- Bind a variant's fields to the positional binder vars the derived body uses.
 -- A positional (ConPos) variant yields `PCon C [PVar v0, …]`. A named-field
 -- (ConNamed / record-shaped) variant yields a record pattern
--- `PRec C { f0 = v0, … }`: eval represents a named-field constructor value as
--- VRecord, which a positional `PCon` cannot match (only `PRec` can), whereas the
--- emitter accepts both — so PRec makes the derived match work in BOTH pipelines.
+-- `PRec C { f0 = v0, … }`: eval builds a constructor that `ctorFieldOrdersRef`
+-- does not hold (a driver that has not seeded the table) as a by-name VRecord,
+-- which only `PRec` matches.  `PRec` also matches the positional VCon a held
+-- constructor builds, and the emitter rewrites it to `PCon`, so the derived match
+-- works on every value shape.
 conBindPat : Variant -> List String -> Pat
 conBindPat (Variant cname (ConPos _)) vars =
-  PCon cname (map (v => PVar v (Loc "" 0 0 0 0) noBinderId) vars)
+  PCon cname OriginUnresolved (map genPVar vars)
 conBindPat (Variant cname (ConNamed fs _)) vars =
-  PRec cname (recPatFields fs vars) False
+  PRec cname OriginUnresolved (recPatFields fs vars) False
 
 recPatFields : List Field -> List String -> List RecPatField
 recPatFields [] _ = []
 recPatFields _ [] = []
 recPatFields ((Field n _) :: fs) (v :: vs) =
-  RecPatField
-      n
-      (Loc "" 0 0 0 0)
-      noBinderId
-      (Some (PVar v (Loc "" 0 0 0 0) noBinderId))
+  RecPatField n (Loc "" 0 0 0 0) noBinderId (Some (genPVar v))
     :: recPatFields fs vs
 
 -- Debug and Display share the rendering ("Con " ++ <call> a0 ++ " " ++ …);
@@ -1017,13 +1052,13 @@ deriveShowData : String -> String -> String -> List Variant -> Decl
 deriveShowData iface callName name variants = derivedImpl iface name [
   ImplMethod
     callName
-    [PVar "__x" (Loc "" 0 0 0 0) noBinderId]
-    (EMatch (EVar "__x") (map (showArm callName) variants)),
+    [genPVar derX]
+    (EMatch (EVar derX) (map (showArm callName) variants)),
 ]
 
 showArm : String -> Variant -> Arm
 showArm callName (v@(Variant cname payload)) =
-  let vars = genVars "__a" (conArity v)
+  let vars = genVars derA (conArity v)
   Arm (conBindPat v vars) [] (showBody callName cname payload vars)
 
 -- A positional variant renders `Con a0 a1 …`; a named-field (ConNamed /
@@ -1044,19 +1079,26 @@ showFieldParts _ _ [] = []
 showFieldParts callName i (v :: vs) =
   showFieldPart callName i v ++ showFieldParts callName (i + 1) vs
 
--- Nested field args are wrapped through the prelude's `derivedShowWrap`
--- (`core.mdk`) so a nested constructor application stays parenthesized —
+-- Nested field args are wrapped through the prelude's `derivedDebugWrap` (for
+-- `debug`) or `derivedShowWrap` (for `display`), both in `core.mdk`, so a
+-- nested constructor application stays parenthesized —
 -- `Branch (Branch (Leaf 1) (Leaf 2)) (Leaf 3)`, not
--- `Branch Branch Leaf 1 Leaf 2 Leaf 3`. See `core.mdk` for the full rationale
--- (shared unchanged by both `Debug` and `Display`, since they run through
--- this exact same generator and neither documents a different contract here).
+-- `Branch Branch Leaf 1 Leaf 2 Leaf 3`. See `core.mdk` for the rationale of
+-- each; `Debug` skips string and char literals when it looks for a top-level
+-- space, as the prelude's own `Debug` impls do, and `Display` does not.
 showFieldPart : String -> Int -> String -> List Expr
 showFieldPart callName 0 v = [wrappedFieldCall callName v]
 showFieldPart callName _ v = [ELit (LString " "), wrappedFieldCall callName v]
 
 wrappedFieldCall : String -> String -> Expr
 wrappedFieldCall callName v =
-  EApp (preludeRef "derivedShowWrap") (EApp (preludeRef callName) (EVar v))
+  EApp
+    (preludeRef (fieldWrapName callName))
+    (EApp (preludeRef callName) (EVar v))
+
+fieldWrapName : String -> String
+fieldWrapName "debug" = "derivedDebugWrap"
+fieldWrapName _ = "derivedShowWrap"
 
 -- ` f0 = <call> a0, f1 = <call> a1, …` inside the record braces.
 showNamedParts : String -> Int -> List Field -> List String -> List Expr
@@ -1077,9 +1119,9 @@ deriveEqData : String -> List Variant -> Decl
 deriveEqData name variants = derivedImpl "Eq" name [
   binMethod
     "eq"
-    "__x"
-    "__y"
-    (EMatch (ETuple [EVar "__x", EVar "__y"]) (eqArms variants)),
+    derX
+    derY
+    (EMatch (ETuple [EVar derX, EVar derY]) (eqArms variants)),
 ]
 
 eqArms : List Variant -> List Arm
@@ -1092,9 +1134,12 @@ eqSameConArm : Variant -> Arm
 eqSameConArm (v@(Variant _ _)) =
   let n = conArity v
   Arm
-    (PTuple [conBindPat v (genVars "__a" n), conBindPat v (genVars "__b" n)])
+    (PTuple [
+      conBindPat v (genVars derA n),
+      conBindPat v (genVars derB n),
+    ])
     []
-    (eqBody n (genVars "__a" n) (genVars "__b" n))
+    (eqBody n (genVars derA n) (genVars derB n))
 
 eqBody : Int -> List String -> List String -> Expr
 eqBody 0 _ _ = EVar "True"
@@ -1121,9 +1166,9 @@ deriveOrdData : String -> List Variant -> Decl
 deriveOrdData name variants = derivedImpl "Ord" name [
   binMethod
     "compare"
-    "__x"
-    "__y"
-    (EMatch (ETuple [EVar "__x", EVar "__y"]) (ordArms variants)),
+    derX
+    derY
+    (EMatch (ETuple [EVar derX, EVar derY]) (ordArms variants)),
 ]
 
 ordArms : List Variant -> List Arm
@@ -1140,8 +1185,8 @@ ordRow indexed (i, vi) = map (ordCell i vi) indexed
 
 ordCell : Int -> Variant -> (Int, Variant) -> Arm
 ordCell i vi (j, vj) =
-  let avars = genVars "__a" (conArity vi)
-  let bvars = genVars "__b" (conArity vj)
+  let avars = genVars derA (conArity vi)
+  let bvars = genVars derB (conArity vj)
   Arm
     (PTuple [conBindPat vi avars, conBindPat vj bvars])
     []
@@ -1165,8 +1210,8 @@ lexCompareExprs : List (Expr, Expr) -> Expr
 lexCompareExprs [] = EVar "Eq"
 lexCompareExprs [(ea, eb)] = callPrelude "compare" ea eb
 lexCompareExprs ((ea, eb) :: rest) = EMatch (callPrelude "compare" ea eb) [
-  Arm (PCon "Eq" []) [] (lexCompareExprs rest),
-  Arm (PVar "__c" (Loc "" 0 0 0 0) noBinderId) [] (EVar "__c"),
+  Arm (PCon "Eq" OriginUnresolved []) [] (lexCompareExprs rest),
+  Arm (genPVar derC) [] (EVar derC),
 ]
 
 -- Hashable: the djb2-style fold core.mdk's `Hashable` doc specifies — seed the
@@ -1186,13 +1231,13 @@ deriveHashData : String -> List Variant -> Decl
 deriveHashData name variants = derivedImpl "Hashable" name [
   ImplMethod
     "hash"
-    [PVar "__x" (Loc "" 0 0 0 0) noBinderId]
-    (EMatch (EVar "__x") (map hashArm (indexFrom 0 variants))),
+    [genPVar derX]
+    (EMatch (EVar derX) (map hashArm (indexFrom 0 variants))),
 ]
 
 hashArm : (Int, Variant) -> Arm
 hashArm (i, v) =
-  let vars = genVars "__a" (conArity v)
+  let vars = genVars derA (conArity v)
   Arm (conBindPat v vars) [] (hashFold (intLit i) vars)
 
 -- `derivedHashStep acc (hash field)` per field, left-to-right.  A field-less
@@ -1211,13 +1256,13 @@ deriveGenericData : String -> List Variant -> Decl
 deriveGenericData name variants = derivedImpl "Generic" name [
   ImplMethod
     "to_rep"
-    [PVar "__x" (Loc "" 0 0 0 0) noBinderId]
-    (EMatch (EVar "__x") (map genericArm variants)),
+    [genPVar derX]
+    (EMatch (EVar derX) (map genericArm variants)),
 ]
 
 genericArm : Variant -> Arm
 genericArm (v@(Variant cname payload)) =
-  let vars = genVars "__a" (conArity v)
+  let vars = genVars derA (conArity v)
   Arm (conBindPat v vars) [] (genericRep cname payload vars)
 
 -- Positional variant → `RCon name [to_rep a0, …]`; named-field (record-shaped)
@@ -1233,7 +1278,7 @@ genericRFields : List Field -> List String -> List Expr
 genericRFields [] _ = []
 genericRFields _ [] = []
 genericRFields ((Field fn _) :: fs) (v :: vs) =
-  ERecordCreate "RField" [
+  ERecordCreate "RField" OriginUnresolved [
       FieldAssign "fld_name" (ELit (LString fn)),
       FieldAssign "fld_rep" (toRep v),
     ]
@@ -1254,7 +1299,7 @@ mergeIfaceDecl : Decl -> Decl
 mergeIfaceDecl (d@(DInterface { methods, ... })) =
   DInterface { d | methods = mergeIfaceMethods methods }
 mergeIfaceDecl (DAttrib attrs d) = DAttrib attrs (mergeIfaceDecl d)
-mergeIfaceDecl (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DImpl {  } | DTypeAlias {  } | DNewtype {  } | DLetGroup _ _)) =
+mergeIfaceDecl (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DImpl {} | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
 -- `OrdMap` iterates key-sorted, not insertion order, so "first-seen position"
@@ -1332,12 +1377,6 @@ concatLists (xs :: rest) = xs ++ concatLists rest
 -- `Name { a, b }` (all bare vars, no `=`) parses as ESetLit; when Name is a
 -- record type this is pun sugar for `Name { a = a, b = b }` → ERecordCreate.
 -- Runs before container-literal lowering so genuine Map/Set literals remain.
--- With no record names no `ESetLit` can match, so the traversal is skipped.
-desugarRecordPuns : List Decl -> List Decl
-desugarRecordPuns prog = match collectRecordNames prog
-  [] => prog
-  recordNames => mapProg (rewriteRecordPun recordNames) prog
-
 -- Names that can head a record-literal brace = every ConNamed constructor of a
 -- `data` decl (records are the `data X = { … }` short form, whose synthesized
 -- ctor is the type name; explicit named-payload ctors `data T = MkT { … }`
@@ -1357,7 +1396,7 @@ conNamedCtorNames ((Variant _ (ConPos _)) :: rest) = conNamedCtorNames rest
 rewriteRecordPun : List String -> Expr -> Expr
 rewriteRecordPun recordNames (ESetLit name items)
   | contains name recordNames && listLen items > 0 && allList isVarExpr items =
-    ERecordCreate name (map punField items)
+    ERecordCreate name OriginUnresolved (map punField items)
 rewriteRecordPun _ e = e
 
 isVarExpr : Expr -> Bool
@@ -1377,19 +1416,26 @@ punField _ = FieldAssign "" (EVar "")
 --   Set { e1, … }        ⇒  (fromEntries [e1, …]       :~ Name _a)
 -- The `:~` head-pin (EHeadAnnot) fixes the result type so `fromEntries`
 -- dispatches by the literal's named type.  (Runs after record puns.)
-lowerContainerLiterals : List Decl -> List Decl
-lowerContainerLiterals prog = mapProg rewriteContainerLit prog
+-- Classify a record pun before descending: a single-expression do block can
+-- lower to a variable, but was not a written field pun. Do lowering sees
+-- the lowered child literals when it computes statement spans.
+lowerLiteralsAndDo : List String -> Expr -> Expr
+lowerLiteralsAndDo records = go
+  where
+    go e =
+      rewriteDo
+        (lowerContainerLiterals (mapChildren go (rewriteRecordPun records e)))
 
-rewriteContainerLit : Expr -> Expr
-rewriteContainerLit (EMapLit name kvs) =
+lowerContainerLiterals : Expr -> Expr
+lowerContainerLiterals (EMapLit name kvs) =
   EHeadAnnot
     (EApp (preludeRef "fromEntries") (EListLit (map kvToTuple kvs)))
     (pinType name [TyVar "_k", TyVar "_v"])
-rewriteContainerLit (ESetLit name items) =
+lowerContainerLiterals (ESetLit name items) =
   EHeadAnnot
     (EApp (preludeRef "fromEntries") (EListLit items))
     (pinType name [TyVar "_a"])
-rewriteContainerLit e = e
+lowerContainerLiterals e = e
 
 kvToTuple : (Expr, Expr) -> Expr
 kvToTuple (k, v) = ETuple [k, v]
@@ -1462,10 +1508,10 @@ qualifiedAt _ _ e = e
 
 -- ── The pass pipeline ─────────────────────────────────────────────────────
 -- Pass order: qualifyAliasRefs → mergeIfaceDefaults → expandDecl →
--- desugarRecordPuns → lowerContainerLiterals → rewriteDo → rewriteAssignIndex →
--- rewriteSugar → scopePreludeRefs → stampBinderIds. The last step mints every
--- binder's id, with `""` as the module half; `desugarIn` is the same pipeline
--- for a caller that knows the module.
+-- record puns → container literals → do blocks → indexed assignment →
+-- rewriteSugar → scopePreludeRefs → stampBinderIds → renameSentinelExtern. The
+-- stamp step mints every binder's id, with `""` as the module half; `desugarIn`
+-- is the same pipeline for a caller that knows the module.
 export
 desugar : List Decl -> List Decl
 desugar prog = desugarIn "" prog
@@ -1474,16 +1520,21 @@ export
 desugarIn : String -> List Decl -> List Decl
 desugarIn mid prog =
   stageBump "desugar"
-  qualifyAliasRefs prog
-    |> mergeIfaceDefaults
-    |> concatMapDecl expandDecl
-    |> desugarRecordPuns
-    |> lowerContainerLiterals
-    |> mapProg rewriteDo
-    |> mapProg rewriteAssignIndex
-    |> mapProg rewriteSugar
+  let expanded =
+    qualifyAliasRefs prog |> mergeIfaceDefaults |> concatMapDecl expandDecl
+  let literals = lowerLiteralsAndDo (collectRecordNames expanded)
+  map (mapDeclBodies literals) expanded
+    |> map (mapDeclBodies lowerSugar)
     |> scopePreludeRefs (programIsCore prog)
     |> stampBinderIds mid
+    |> map renameSentinelExtern
+
+-- The runtime extern declaration of a generated sentinel takes the sentinel's
+-- unspellable name, so the declaration and the generated reference agree.
+renameSentinelExtern : Decl -> Decl
+renameSentinelExtern (DExtern d) =
+  DExtern ({ d | edName = sentinelExternName d.edName })
+renameSentinelExtern d = d
 
 -- ── Pass: scope the generated prelude references ──────────────────────────
 -- A program that uses a `preludeRef` gets the `import core as $core` that binds
@@ -1562,11 +1613,15 @@ stampDecl mid (d@(DInterface { methods, ... })) =
 stampDecl mid (d@(DImpl { methods, ... })) =
   DImpl { d | methods = map (stampImplMethod mid) methods }
 stampDecl mid (DProp pub name params body) =
-  DProp pub name params (stampExpr mid body)
+  DProp pub name (map (stampPropParam mid) params) (stampExpr mid body)
 stampDecl mid (DTest pub name body) = DTest pub name (stampExpr mid body)
 stampDecl mid (DAttrib attrs d) = DAttrib attrs (stampDecl mid d)
-stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
+stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
   d
+
+-- A property parameter is a binder: one fresh id per parameter, in order.
+stampPropParam : String -> PropParam -> PropParam
+stampPropParam mid (PropParam x l _ ty) = PropParam x l (freshBinderId mid) ty
 
 stampIfaceMethod : String -> IfaceMethod -> IfaceMethod
 stampIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
@@ -1637,12 +1692,12 @@ stampPat mid p = stampPatBy (_ => freshBinderId mid) p
 stampPatBy : (String -> BinderId) -> Pat -> Pat
 stampPatBy mint (PVar x l _) = PVar x l (mint x)
 stampPatBy mint (PAs x l _ p) = PAs x l (mint x) (stampPatBy mint p)
-stampPatBy mint (PCon c ps) = PCon c (map (stampPatBy mint) ps)
+stampPatBy mint (PCon c org ps) = PCon c org (map (stampPatBy mint) ps)
 stampPatBy mint (PCons h t) = PCons (stampPatBy mint h) (stampPatBy mint t)
 stampPatBy mint (PTuple ps) = PTuple (map (stampPatBy mint) ps)
 stampPatBy mint (PList ps) = PList (map (stampPatBy mint) ps)
-stampPatBy mint (PRec n fields isOpen) =
-  PRec n (map (stampRecFieldBy mint) fields) isOpen
+stampPatBy mint (PRec n org fields isOpen) =
+  PRec n org (map (stampRecFieldBy mint) fields) isOpen
 stampPatBy mint (POr (p :: ps)) =
   let first = stampPatBy mint p
   let shared = patBinderIds first
@@ -1663,11 +1718,11 @@ sharedBinderId mint shared x = match lookupAssoc x shared
 patBinderIds : Pat -> List (String, BinderId)
 patBinderIds (PVar x _ b) = [(x, b)]
 patBinderIds (PAs x _ b p) = (x, b) :: patBinderIds p
-patBinderIds (PCon _ ps) = flatMap patBinderIds ps
+patBinderIds (PCon _ _ ps) = flatMap patBinderIds ps
 patBinderIds (PCons h t) = patBinderIds h ++ patBinderIds t
 patBinderIds (PTuple ps) = flatMap patBinderIds ps
 patBinderIds (PList ps) = flatMap patBinderIds ps
-patBinderIds (PRec _ fields _) = flatMap recFieldBinderIds fields
+patBinderIds (PRec _ _ fields _) = flatMap recFieldBinderIds fields
 patBinderIds (POr (p :: _)) = patBinderIds p
 patBinderIds (PAnn p _) = patBinderIds p
 patBinderIds (PWild | PLit _ | PRng _ _ _ | POr []) = []

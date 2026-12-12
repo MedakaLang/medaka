@@ -1,0 +1,5 @@
+[package]
+name = "profile_control_char"
+
+[target]
+profile = "nope\u000Aforged: line"

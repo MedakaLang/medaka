@@ -1,0 +1,8 @@
+exit=1
+--- stdout
+--- stderr
+error: <fixtures>/policy/pure.mdk:2:0: `main` performs <Stdout>, which the policy `<fixtures>/policy/manifest.toml` does not grant; the policy has no entry for Stdout; `[package.capabilities]` names Stdout, and that table states what a program needs: a policy grants under `[agent.capabilities]`
+  |
+2 | main = putStrLn "pure"
+  | ^
+  help: grant it under `[agent.capabilities]` with `Stdout = true`

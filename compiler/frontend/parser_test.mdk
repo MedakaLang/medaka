@@ -40,7 +40,7 @@ import frontend.parse_result as R
 import support.util.{joinWith}
 import frontend.parse_diagnostic.{renderParseDiagnostic}
 import string as S
-import tools.fmt.{formatParsed, formatSource}
+import tools.fmt.{formatParsed, formatSource, formattedParseFault}
 import tools.codemod.{codemodSource}
 
 -- The rendered message of a recoverable failure, or the marker text for any
@@ -61,6 +61,11 @@ parseMsg : String -> String
 parseMsg src = match parseResult src
   Err e => parseErrorMessage e
   Ok _ => "parsed"
+
+test "`export public` is told which word comes first" =
+  expectEqual
+    "`public` goes before `export`: write `public export data`"
+    (parseMsg "export public data T = A\n")
 
 -- Reverting to eager rendering leaves these equal; they pin the TEXT, which
 -- must not move when rendering is deferred.
@@ -306,6 +311,19 @@ test "an operator with no right operand reports the missing expression" =
       parseMsg "x = (a > b) >\n",
     ]
 
+test "a clause guarded with `if` is told how a clause is guarded" =
+  expectEqual
+    [
+      "a clause is guarded with `|`, as in `f x | x > 0 = …`; `if` guards a `match` arm",
+      "a clause is guarded with `|`, as in `f x | x > 0 = …`; `if` guards a `match` arm",
+      "expected `:` or `=` after the definition head",
+    ]
+    [
+      parseMsg "sign x if x > 0 = 1\nsign _ = 0\n",
+      parseMsg "main = go 1\n  where\n    go x if x > 0 = 1\n    go _ = 0\n",
+      parseMsg "sign x then 1\n",
+    ]
+
 test "match advice requires a parenthesized arrow island and a following arm" =
   expectEqual
     [
@@ -357,10 +375,23 @@ test "match advice suppresses tabs and root type arrows" =
 """),
     ]
 
+test "an operator before a closing parenthesis is told how a section is written" =
+  expectEqual
+    [
+      "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`",
+      "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`",
+      "expected an expression after the binary operator",
+    ]
+    [
+      parseMsg "f xs = map (1 +) xs\n",
+      parseMsg "f x xs = map (x ::) xs\n",
+      parseMsg "f xs = [1 +, 2]\n",
+    ]
+
 test "malformed operands retain their enclosing context" =
   expectEqual
     [
-      "expected an expression after the binary operator",
+      "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`",
       "expected a record field value after `=`",
       "expected a complete parenthesized expression",
     ]
@@ -421,6 +452,91 @@ test "missing operand after an astral character is located at EOF" =
   expectEqual
     (Some (2, 0, "expected an expression after the binary operator"))
     (parseVerdict "main = (\"🐟\" +\n")
+
+-- ── The furthest failure a loop or an optional construct gave up on ───────
+-- A statement or an argument that fails past its first token is dropped by
+-- the loop holding it, and the block or the call then fails where the item
+-- began.  Reverting the memo reports each row of the last test at the item's
+-- first token: the `let`, the `if` or the `[`.
+
+-- A context over `twoToks`, for a parser run that leaves the memo to read.
+twoTokCtx : Unit -> E.ParseContext
+twoTokCtx () = E.newParseContext "y x" twoToks (arrayFromList [(0, 1), (2, 3)])
+
+nothing : Parser Unit
+nothing = ParserE (_ pos => POk () pos)
+
+oneTok : Parser Unit
+oneTok = ParserE (_ pos => POk () (pos + 1))
+
+-- The position of the failure [p] left behind when run at token 0.
+notedBy : Parser a -> Option Int
+notedBy p =
+  let ctx = twoTokCtx ()
+  let end = failPos (runPWith ctx p 0)
+  if end > 0 then None else map snd (E.discardedBeyond ctx 0)
+
+test "a repetition remembers the item that failed past its first token" =
+  expectEqual (Some 1, None) (notedBy (E.many far), notedBy (E.many near))
+
+-- `orElse p (pure x)` is an optional `p`; an alternative that consumed input
+-- is another reading of the same tokens, and its rival's failure says nothing
+-- about it.
+test "an alternative is remembered only when nothing was parsed in its place" =
+  expectEqual
+    (Some 1, None)
+    (notedBy (E.orElse far nothing), notedBy (E.orElse far oneTok))
+
+test "the remembered failure is reported only when it lies further on" =
+  let ctx = twoTokCtx ()
+  let ran = failPos (runPWith ctx (E.many far) 0)
+  expectEqual
+    (-1, 1, 2)
+    (
+      ran,
+      snd (E.reportedFailure ctx (FailMsg "at the start") 0),
+      snd (E.reportedFailure ctx (FailMsg "past it") 2),
+    )
+
+-- A commit point hands on the failure it was given; a diagnosis written for
+-- the construct is kept where it was raised.
+test "a committed failure gives way to a deeper one, a written diagnosis does not" =
+  let ctx = twoTokCtx ()
+  let ran = failPos (runPWith ctx (E.many far) 0)
+  expectEqual
+    (-1, 1, 0)
+    (
+      ran,
+      snd (E.reportedFatal ctx (FailExpect (TIdent "y") TRParen) 0),
+      snd (E.reportedFatal ctx (FailMsg "a written diagnosis") 0),
+    )
+
+test "a failure inside a statement or an argument is reported where it lies" =
+  expectEqual
+    [
+      Some (2, 16, "expected an expression"),
+      Some (5, 0, "unexpected line break; expected `]`"),
+      Some (4, 14, "expected an expression"),
+      Some (
+        1,
+        18,
+        "`..` already stops before its upper bound: write `lo..hi`, or `lo..=hi` to include it",
+      ),
+      Some (
+        1,
+        15,
+        "`..` already stops before its upper bound: write `lo..hi`, or `lo..=hi` to include it",
+      ),
+      Some (2, 6, "unexpected line break; expected `then`"),
+    ]
+    (map parseVerdict [
+      "main =\n  let f c = [1, ..c]\n  f []\n",
+      "main =\n  let v =\n    foo [1, 2\n  v\n",
+      "main = match 1\n  1 =>\n    let v =\n      foo [1, ..c]\n    v\n  _ => 2\n",
+      "main = f (zip [0..<3] [])\n",
+      "main = zip [0..<3] []\n",
+      "main =\n  if x\n  elif y\n    1\n  else 2\n",
+    ])
 
 prescanTriggers : List (String, String)
 prescanTriggers = [
@@ -781,8 +897,8 @@ main = match Some 1
 
 patShape : Pat -> String
 patShape (POr ps) = "(or \{joinWith " " (map patShape ps)})"
-patShape (PCon c []) = c
-patShape (PCon c ps) = "(\{c} \{joinWith " " (map patShape ps)})"
+patShape (PCon c _ []) = c
+patShape (PCon c _ ps) = "(\{c} \{joinWith " " (map patShape ps)})"
 patShape (PVar x _ _) = x
 patShape PWild = "_"
 patShape (PLit (LInt n)) = intToString n
@@ -902,6 +1018,198 @@ test "a bar ending a line steers to parentheses and carries no if" =
     K3 => 1
 """)
 
+test "a signature's type may begin on the line after its colon" =
+  let wrapped =
+    """add3 :
+  Int ->
+  Int ->
+  Int
+add3 a b = a + b
+
+interface Shape a where
+  area :
+    a -> Float
+"""
+  let oneLine =
+    """add3 : Int -> Int -> Int
+add3 a b = a + b
+
+interface Shape a where
+  area : a -> Float
+"""
+  expectAll [
+    expectEqual "ok" (parseStatus wrapped),
+    expectEqual (formatSource oneLine) (formatSource wrapped),
+    expectEqual "error: expected a type" (parseStatus "f :\n  = 3\n"),
+  ]
+
+test "`()` where a type goes names `Unit`" = expectAll [
+  expectEqual
+    "error: `()` is a value, not a type; its type is written `Unit`"
+    (parseStatus "pwd : () -> String\npwd () = \"/\"\n"),
+  expectEqual
+    "error: `()` is a value, not a type; its type is written `Unit`"
+    (parseStatus "f : Int -> ()\nf _ = ()\n"),
+  expectEqual "ok" (parseStatus "f : Unit -> (Int, Int)\nf () = (1, 2)\n"),
+]
+
+test "a wrapped signature line indented less than the first names the indentation" =
+  let dedented = "f : Int ->\n      String ->\n    Bool\nf x y = True\n"
+  let aligned = "f : Int ->\n      String ->\n      Bool\nf x y = True\n"
+  expectAll [
+    expectEqual "ok" (parseStatus aligned),
+    expectEqual
+      "error: expected a type after `->`; the next line is indented less than the first wrapped line of this signature, so it does not continue it: indent every wrapped line at least that far"
+      (parseStatus dedented),
+  ]
+
+test "an annotated lambda parameter without parentheses names the spelling" = expectAll
+  [
+    expectEqual
+      "error: unexpected `(`. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      (parseStatus "f xs = filter (c : Int => any (y => y == c) xs) xs\n"),
+    expectEqual
+      "error: unexpected `+`. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      (parseStatus "f = (x : Int => x + 1)\n"),
+    expectEqual
+      "error: unexpected `.`. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      (parseStatus "f cs = map (c : Commit => c.files) cs\n"),
+    expectEqual
+      "error: expected a type. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      (parseStatus "f = (x : Int => 1)\n"),
+    expectEqual
+      "ok"
+      (parseStatus "f xs = filter ((c : Int) => any (y => y == c) xs) xs\n"),
+    expectEqual "ok" (parseStatus "f = (minBound : Bounded a => a)\n"),
+    expectEqual "ok" (parseStatus "f = x => (x : Int)\n"),
+  ]
+
+test "row variables joined with a comma name the `|` spelling" = expectAll [
+  expectEqual
+    "ok"
+    (parseStatus "both : (Unit -> <a> Unit) -> <a | b> Unit\nboth f = f ()\n"),
+  expectEqual
+    "error: unexpected `,`; the variables of an effect row are joined with `|`, as in `<a | b>`"
+    (parseStatus "both : (Unit -> <a> Unit) -> <a, b> Unit\nboth f = f ()\n"),
+]
+
+test "a where on its own line may close a body that begins on the line after =" =
+  let hung = """f s =
+  if s == "" then 0 else g s
+  where
+    g x = 1
+"""
+  let block =
+    """f s =
+  let n = g s
+  n + h n
+  where
+    g x = 1
+    h x = 2
+"""
+  let inline = """f s = if s == "" then 0 else g s
+  where
+    g x = 1
+"""
+  expectAll [
+    expectEqual "ok" (parseStatus hung),
+    expectEqual "ok" (parseStatus block),
+    expectEqual (formatSource inline) (formatSource hung),
+    expectEqual (formatSource block) (formatSource (formatSource block)),
+    expectEqual
+      "error: unexpected `where`"
+      (parseStatus "f s =\n  g s\nwhere\n  g x = 1\n"),
+  ]
+
+-- `fmt` writes a `where` under a body that is one match at the arms' column.
+test "a where at the column of a match's arms ends the arms and scopes over the match" =
+  let under =
+    """f n = match n
+  0 => g 1
+  _ => g n
+  where
+    g y = y * 2
+"""
+  let hung =
+    """f n =
+  match n
+    0 => g 1
+    _ => g n
+  where
+    g y = y * 2
+"""
+  expectAll [
+    expectEqual "ok" (parseStatus under),
+    expectEqual under (formatSource hung),
+    expectEqual under (formatSource under),
+    expectEqual
+      "error: `where` is a reserved keyword and cannot name a variable or pattern; rename it to `where_`"
+      (parseStatus "f n = match n\n  where\n    g y = 1\n"),
+  ]
+
+-- `fmt` writes a `where` under a body that is one `do` at the statements' column.
+test "a where at the column of a do block's statements ends them and scopes over the block" =
+  let under = """f x = do
+  y <- g x
+  Ok (h y)
+  where
+    h z = z + 1
+"""
+  let hung =
+    """f x =
+  do
+    y <- g x
+    Ok (h y)
+  where
+    h z = z + 1
+"""
+  let deferred =
+    """f x = defer
+  y <- g x
+  deferPure (h y)
+  where
+    h z = z + 1
+"""
+  let inner =
+    """f x = match x
+  0 => do
+    y <- g x
+    Ok (h y)
+    where
+      h z = z + 1
+  _ => Err "no"
+"""
+  expectAll [
+    expectEqual "ok" (parseStatus under),
+    expectEqual "ok" (parseStatus deferred),
+    expectEqual "ok" (parseStatus inner),
+    expectEqual under (formatSource hung),
+    expectEqual under (formatSource under),
+    expectEqual deferred (formatSource deferred),
+    expectEqual
+      "error: a `do` block must end in an expression, not a binding; add the expression whose value the block should have"
+      (parseStatus "f x = do\n  y <- g x\n  where\n    h z = 1\n"),
+  ]
+
+test "a brace-opened record with no base is answered with the constructor form" = expectAll
+  [
+    expectEqual
+      "error: a record is built with its constructor, as in `Name { field = value }`; `{ r | field = value }` updates the record `r`"
+      (parseStatus "main = { raw = 1 }\n"),
+    expectEqual "ok" (parseStatus "f r = { r | raw = 1 }\n"),
+    expectEqual
+      "error: unexpected `}`; expected `|`"
+      (parseStatus "main = { raw }\n"),
+  ]
+
+test "the guard of fmt --write says what the parser says of text that does not parse" = expectAll
+  [
+    expectEqual None (formattedParseFault "f n = n\n"),
+    expectEqual
+      (Some "unexpected `where`")
+      (formattedParseFault "f s =\n  g s\nwhere\n  g x = 1\n"),
+  ]
+
 test "formatting an or-pattern is stable and keeps parentheses where needed" =
   let src =
     """x = match n
@@ -1015,3 +1323,128 @@ m = (f : Int -> Int) => f 1
     expectEqual src (formatSource src),
     expectEqual (formatSource src) (formatSource (formatSource src)),
   ]
+
+-- A wildcard would print as `_`, so a formatted record pattern shows it was kept.
+test "record patterns in lambda and do-bind positions are kept" =
+  let src =
+    """data B2 = B2 { k : Int, j : Int }
+
+f = (B2 { k }) => k
+
+g = (B2 { k, j = n }) => k + n
+
+h = do
+  B2 { k = a } <- pure B2 { k = 5, j = 6 }
+  pure a
+"""
+  expectAll [
+    expectEqual src (formatSource src),
+    expectTextContainsAll ["(B2 { k }) =>"] (formatSource src),
+  ]
+
+-- A wildcard would print as `_`, so a formatted empty record pattern shows it was kept.
+test "empty record patterns in lambda and do-bind positions are kept" =
+  let src =
+    """data B2 = B2 { k : Int }
+
+f = (B2 {}) => 1
+
+h = do
+  B2 {} <- pure B2 { k = 5 }
+  pure 1
+"""
+  expectAll [
+    expectEqual src (formatSource src),
+    expectTextContainsAll ["(B2 {}) =>", "B2 {} <-"] (formatSource src),
+  ]
+
+-- A binding position the parser reads as an expression first (lambda parameter, `do` bind,
+-- guard bind) must reject text that is not a pattern, at that text, not read it as `_`.
+nonPatternRows : List (String, String, (Int, Int))
+nonPatternRows = [
+  ("lambda", "f = (1 + 2) => 5\n", (1, 4)),
+  ("multi-parameter lambda", "f = a (1 + 2) => a\n", (1, 4)),
+  (
+    "do bind",
+    """f = do
+  (1 + 2) <- Some 7
+  pure 1
+""",
+    (2, 2),
+  ),
+  (
+    "annotated do bind",
+    """f = do
+  (1 + 2) : Int <- Some 7
+  pure 1
+""",
+    (2, 2),
+  ),
+  (
+    "guard bind",
+    """f x
+  | (n + 1) <- x = 1
+  | otherwise = 2
+""",
+    (2, 4),
+  ),
+  ("nested constructor argument", "f = (Some (g 1)) => 5\n", (1, 4)),
+  ("set-literal form", "f = B { 1 } => 1\n", (1, 4)),
+]
+
+nonPatternRow : (String, String, (Int, Int)) -> (String, Expectation)
+nonPatternRow (name, src, at) = (
+  name,
+  expectAll [
+    expectEqual (Err ("expected a pattern", at)) (rejection (parseResult src)),
+    expectEqual
+      (Err ("expected a pattern", at))
+      (rejection (P.parseLocatedResult src)),
+  ],
+)
+
+rejection : Result ParseError (List Decl) -> Result (String, (Int, Int)) Int
+rejection r =
+  mapErr
+    (e => (parseErrorMessage e, (parseErrorLine e, parseErrorCol e)))
+    (map length r)
+
+test "text that is not a pattern in a lambda, do bind or guard bind is a located parse error" =
+  expectEach (map nonPatternRow nonPatternRows)
+
+-- The accepted neighbours: real patterns in the same positions keep parsing.
+test "a real pattern in a lambda, do bind or guard bind still parses" =
+  expectEach
+    (map
+      ((name, src) => (
+        name,
+        expectEqual
+          (Ok 1)
+          (map length (mapErr parseErrorMessage (P.parseLocatedResult src))),
+      ))
+      [
+        ("lambda", "f = (Some x, _) => x\n"),
+        ("multi-parameter lambda", "f = a (Some b) => a\n"),
+        (
+          "do bind",
+          """f = do
+  Some x <- Some 7
+  pure x
+""",
+        ),
+        (
+          "annotated do bind",
+          """f = do
+  (x : Int) <- Some 7
+  pure x
+""",
+        ),
+        (
+          "guard bind",
+          """f x
+  | Some n <- x = n
+  | otherwise = 2
+""",
+        ),
+        ("nested set-literal pun", "f = (B { k }) => k\n"),
+      ])

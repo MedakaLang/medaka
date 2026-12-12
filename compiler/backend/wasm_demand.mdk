@@ -8,7 +8,8 @@ import frontend.runtime_constructors.{
 import backend.wasm_symbol_names as WN
 import support.symbol_encoding.{encodePair}
 import frontend.ast.{
-  Lit(..), Pat(..), Addr(..), BinderId(..), Loc(..), isTaggedFixedHead
+  Lit(..), Pat(..), Addr(..), BinderId(..), Loc(..), noDeclLoc,
+  isTaggedFixedHead
 }
 import ir.core_ir.{
   CProgram(..), DeclFacts(..), EntryFact(..), CBind(..), CClause(..), CExpr(..),
@@ -39,7 +40,7 @@ import support.ordmap.{
 }
 import support.util.{
   reverseL, filterList, listLen, contains, startsWith, isEmptyL, isNonEmptyL,
-  anyList, lookupAssoc, joinWith, lenKey
+  anyList, lookupAssoc, joinWith, lenKey, fallthroughName
 }
 
 -- A reached user extern's `js` binding (docs/spec/WASM-SEMANTICS.md section
@@ -386,12 +387,12 @@ dPat : DemandAcc -> Pat -> DemandAcc
 dPat acc (PCons h t) = dPat (dPat (noteUse acc UseList) h) t
 dPat acc (PList ps) = walkEach dPat (noteUse acc UseList) ps
 dPat acc (PTuple ps) = walkEach dPat (noteArity acc (listLen ps)) ps
-dPat acc (PCon _ args) = walkEach dPat acc args
+dPat acc (PCon _ _ args) = walkEach dPat acc args
 dPat acc (PAs _ _ _ p) = dPat acc p
 -- `PRec` of a declared record is rewritten to `PCon` (`rewriteProgramRecPats`),
 -- `POr` is expanded into arm candidates (`lowerOrArms`) and desugar lifts `PAnn`
 -- out, so none of them reaches a backend.
-dPat acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ | POr _ | PAnn _ _) =
+dPat acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _) =
   acc
 
 -- a decision tree's switch heads, the lowered shape of list and tuple patterns
@@ -751,14 +752,14 @@ export
 patBinders : Pat -> List (String, BinderId)
 patBinders (PVar x _ bid) = [(x, bid)]
 patBinders (PAs x _ bid p) = (x, bid) :: patBinders p
-patBinders (PCon _ args) = flatMap patBinders args
+patBinders (PCon _ _ args) = flatMap patBinders args
 patBinders (PTuple ps) = flatMap patBinders ps
 patBinders (PCons h t) = patBinders h ++ patBinders t
 patBinders (PList ps) = flatMap patBinders ps
 -- `PRec` of a declared record is rewritten to `PCon` (`rewriteProgramRecPats`),
 -- `POr` is expanded into arm candidates (`lowerOrArms`) and desugar lifts `PAnn`
 -- out, so none of them reaches a backend.
-patBinders (PWild | PLit _ | PRng _ _ _ | PRec _ _ _ | POr _ | PAnn _ _) = []
+patBinders (PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _) = []
 
 -- [env] extended with every variable [pat] binds
 export
@@ -872,7 +873,7 @@ cexprStamp prog env (CBlock stmts) = blockStamp prog env stmts
 cexprStamp prog env (CStatic e) = cexprStamp prog env e
 cexprStamp prog env (CDecision _ arms _) = armsStamp prog env arms
 cexprStamp prog env (CMatch _ arms) = armsStamp prog env arms
-cexprStamp prog env (app@(CApp _ _ (CallSite mode _))) = match mode
+cexprStamp prog env (app@(CApp _ _ (CallSite mode _ _))) = match mode
   CallPartial _ => RTValue
   CallOver _ => RTValue
   _ => match appHead app
@@ -1214,7 +1215,7 @@ sourceRoots source str clos keys js acc =
       hostHelperRoots
   let acc =
     if contains "mdk_file_exists" keys
-      || contains "mdk_canonicalize_path" keys
+      || contains "mdk_path_entry_exists" keys
       || contains "mdk_os_entropy" keys then
       need acc "ioRefusedPanicLines"
     else
@@ -1229,6 +1230,13 @@ sourceRoots source str clos keys js acc =
   let acc =
     if contains "mdk_write_file_commit" keys then
       need acc "writeFileBytesLines"
+    else
+      acc
+  let acc =
+    if contains "mdk_read_file" keys
+      && contains "mdk_write_file_commit" keys
+      && hasUse source UseFileBytes then
+      need acc "copyFileLines"
     else
       acc
   let heads = flatMap (imp => imp.params) js
@@ -1259,12 +1267,14 @@ hostHelperRoots : List (String, String)
 hostHelperRoots = [
   ("mdk_path_push", "ioPushPathLines"),
   ("mdk_rename", "ioPushPathMoreLines"),
+  ("mdk_create_symlink", "ioPushPathMoreLines"),
   ("mdk_grant_push", "ioPushGrantLines"),
   ("mdk_rename", "ioPushGrantMoreLines"),
   ("mdk_result_len", "ioResultLines"),
   ("mdk_read_file", "ioReadFileLines"),
   ("mdk_fetch_text", "ioFetchTextLines"),
   ("mdk_file_exists", "ioFileExistsLines"),
+  ("mdk_path_entry_exists", "ioPathEntryExistsLines"),
   ("mdk_canonicalize_path", "ioCanonicalizeLines"),
   ("mdk_write_file", "ioWriteFileLines"),
   ("mdk_append_file", "ioAppendFileLines"),
@@ -1272,11 +1282,18 @@ hostHelperRoots = [
   ("mdk_list_dir", "ioListDirLines"),
   ("mdk_stat_file", "ioStatFileLines"),
   ("mdk_make_dir", "ioMakeDirLines"),
+  ("mdk_create_private_entry", "ioCreatePrivateEntryLines"),
   ("mdk_remove_file", "ioRemoveFileLines"),
   ("mdk_remove_dir", "ioRemoveDirLines"),
   ("mdk_fsync", "ioFsyncLines"),
   ("mdk_file_mode", "ioFileModeLines"),
   ("mdk_write_file_mode", "ioWriteFileModeLines"),
+  ("mdk_is_symlink", "ioIsSymlinkLines"),
+  ("mdk_set_file_mode", "ioSetFileModeLines"),
+  ("mdk_make_temp_dir", "ioMakeTempDirLines"),
+  ("mdk_read_link", "ioReadLinkLines"),
+  ("mdk_create_symlink", "ioCreateSymlinkLines"),
+  ("mdk_set_modified_time", "ioSetModifiedTimeLines"),
   ("mdk_get_env", "ioGetEnvLines"),
   ("mdk_read_line", "ioReadLineLines"),
   ("mdk_read_all", "ioReadAllLines"),
@@ -1410,7 +1427,7 @@ hPat : Bool -> HelperAcc -> Pat -> HelperAcc
 hPat True acc (PLit (LString _)) = needMany acc [
   "strSearchRuntimeLines", "strLeafRuntimeLines", "ioStrRuntimeLines"
 ]
-hPat refMode acc (PCon _ ps) = fold (hPat refMode) acc ps
+hPat refMode acc (PCon _ _ ps) = fold (hPat refMode) acc ps
 hPat refMode acc (PTuple ps) =
   fold
     (hPat refMode)
@@ -1427,7 +1444,7 @@ hPat refMode acc (PAs _ _ _ p) = hPat refMode acc p
 -- `PRec` of a declared record is rewritten to `PCon` (`rewriteProgramRecPats`),
 -- `POr` is expanded into arm candidates (`lowerOrArms`) and desugar lifts `PAnn`
 -- out, so none of them reaches a backend.
-hPat _ acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ | POr _ | PAnn _ _) =
+hPat _ acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _) =
   acc
 
 hExpr : WasmTypeContext ->
@@ -1474,14 +1491,14 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
         else
           needInt acc "neg"
       go acc env x
-    go acc env (app@(CApp f args _)) =
+    go acc env (app@(CApp f args (CallSite _ _ loc))) =
       let acc =
         if refMode && appUsesClosures ctx.fnNames ctx.ctorArities env app then
           need acc "closApplyLines"
         else
           acc
       let acc = match f
-        CVar name _ => runtimeRoots ctx acc name args
+        CVar name _ => runtimeRoots ctx acc loc name args
         _ => acc
       fold
         (a x => go a env x)
@@ -1497,7 +1514,7 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
           need acc "closApplyLines"
         else
           acc
-      runtimeRoots ctx acc name []
+      runtimeRoots ctx acc noDeclLoc name []
     go acc _ (CMethod _ _)
       | refMode = need acc "closApplyLines"
     go acc _ (CDict _ _)
@@ -1541,7 +1558,7 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
     go acc env (CRangeList lo hi _) = fold (a x => go a env x) acc [lo, hi]
     go acc env (CRangeArray lo hi _) = fold (a x => go a env x) acc [lo, hi]
     go acc env (CRecord _ fs) = fold (a (CField _ _ x) => go a env x) acc fs
-    go acc env (CFieldAccess x "value" _ _) = go { acc | refRead = True } env x
+    go acc env (CFieldAccess x "value" "" _) = go { acc | refRead = True } env x
     go acc env (CFieldAccess x _ _ _) = go acc env x
     go acc env (CRecordUpdate _ x fs) =
       fold (a (CField _ _ e) => go a env e) (go acc env x) fs
@@ -1660,23 +1677,31 @@ locatedNonexh : HelperAcc -> Loc -> HelperAcc
 locatedNonexh acc loc =
   if sitePackable loc then { needSite acc | nonexh = True } else needTrap acc
 
-runtimeRoots : WasmTypeContext -> HelperAcc -> String -> List CExpr -> HelperAcc
-runtimeRoots ctx acc symbol args = match externRuntimeKey ctx.externFacts symbol
-  Some key if contains key ["shiftLeft", "intShiftLeft"] => needInt acc "left"
-  Some key if contains key ["shiftRight", "intShiftRight"] =>
-    needInt acc "right"
-  Some key if contains key ["panic", "indexError", "sliceError"] => needTrap acc
-  Some "indexErrorAt" => need (needTrap acc) "trapIntRuntimeLines"
-  Some key if key == "indexErrorAtSite" || key == "panicAt" =>
-    let acc =
-      if key == "indexErrorAtSite" then
-        need (needTrap acc) "trapIntRuntimeLines"
-      else
-        needTrap acc
-    match args
-      (CLit (LInt 0)) :: _ => acc
-      _ => needSite acc
-  _ => acc
+runtimeRoots : WasmTypeContext ->
+  HelperAcc ->
+  Loc ->
+  String ->
+  List CExpr ->
+  HelperAcc
+runtimeRoots ctx acc loc symbol args =
+  match externRuntimeKey ctx.externFacts symbol
+    Some key if contains key ["shiftLeft", "intShiftLeft"] => needInt acc "left"
+    Some key if contains key ["shiftRight", "intShiftRight"] =>
+      needInt acc "right"
+    Some "panic" => needTrap acc
+    Some "indexError" => locatedTrap acc loc
+    Some key if key == "indexErrorAt" || key == "sliceError" =>
+      need (locatedTrap acc loc) "trapIntRuntimeLines"
+    Some key if key == "indexErrorAtSite" || key == "panicAt" =>
+      let acc =
+        if key == "indexErrorAtSite" then
+          need (needTrap acc) "trapIntRuntimeLines"
+        else
+          needTrap acc
+      match args
+        (CLit (LInt 0)) :: _ => acc
+        _ => needSite acc
+    _ => acc
 
 intOpName : String -> String
 intOpName "+" = "add"
@@ -1863,6 +1888,7 @@ helperOrder = [
   "ioReadFileLines",
   "ioFetchTextLines",
   "ioFileExistsLines",
+  "ioPathEntryExistsLines",
   "ioCanonicalizeLines",
   "ioWriteFileLines",
   "ioAppendFileLines",
@@ -1870,11 +1896,18 @@ helperOrder = [
   "ioListDirLines",
   "ioStatFileLines",
   "ioMakeDirLines",
+  "ioCreatePrivateEntryLines",
   "ioRemoveFileLines",
   "ioRemoveDirLines",
   "ioFsyncLines",
   "ioFileModeLines",
   "ioWriteFileModeLines",
+  "ioIsSymlinkLines",
+  "ioSetFileModeLines",
+  "ioMakeTempDirLines",
+  "ioReadLinkLines",
+  "ioCreateSymlinkLines",
+  "ioSetModifiedTimeLines",
   "ioGetEnvLines",
   "ioReadLineLines",
   "ioReadAllLines",
@@ -1886,6 +1919,7 @@ helperOrder = [
   "writeFileBytesLines",
   "osEntropyLines",
   "readFileBytesLines",
+  "copyFileLines",
   "floatStrLines",
   "floatFixedLines",
   "trapIntRuntimeLines",
@@ -2040,6 +2074,7 @@ helperManifestWith _ _ _ "strSearchRuntimeLines" =
     [
       ("mdk_str_index_of", 2),
       ("mdk_str_count_occ", 2),
+      ("mdk_str_find_from", 3),
       ("mdk_str_last_index_of", 2),
       ("mdk_str_compare", 2),
     ]
@@ -2129,10 +2164,17 @@ helperManifestWith _ _ _ "ioFileExistsLines" =
   helperFunctions
     [("mdk_file_exists_io", 2)]
     ["mdk_push_grant", "mdk_push_path", "mdk_file_exists", "mdk_refused_panic"]
+helperManifestWith _ _ _ "ioPathEntryExistsLines" =
+  helperFunctions
+    [("mdk_path_entry_exists_io", 2)]
+    [
+      "mdk_push_grant", "mdk_push_path", "mdk_path_entry_exists",
+      "mdk_refused_panic"
+    ]
 helperManifestWith _ _ _ "ioCanonicalizeLines" =
   helperFunctions
     [("mdk_canonicalize_path_io", 2)]
-    (grantedPathCalls ["mdk_canonicalize_path", "mdk_refused_panic"])
+    (grantedPathCalls ["mdk_canonicalize_path"])
 helperManifestWith _ _ _ "ioWriteFileLines" =
   helperFunctions [("mdk_write_file_io", 3)] (writtenPathCalls "mdk_write_file")
 helperManifestWith _ _ _ "ioAppendFileLines" =
@@ -2156,6 +2198,10 @@ helperManifestWith _ _ _ "ioStatFileLines" =
   helperFunctions
     [("mdk_stat_file_io", 2)]
     (grantedPathCalls ["mdk_stat_file", "mdk_box_int", "mdk_stat_field"])
+helperManifestWith _ _ _ "ioCreatePrivateEntryLines" =
+  helperFunctions
+    [("mdk_create_private_entry_io", 3)]
+    (grantedPathCalls ["mdk_create_private_entry"])
 helperManifestWith _ _ _ "ioMakeDirLines" =
   helperFunctions [("mdk_make_dir_io", 2)] (grantedPathCalls ["mdk_make_dir"])
 helperManifestWith _ _ _ "ioRemoveFileLines" =
@@ -2176,6 +2222,28 @@ helperManifestWith _ _ _ "ioWriteFileModeLines" =
   helperFunctions
     [("mdk_write_file_mode_io", 4)]
     ("mdk_unbox_int" :: writtenPathCalls "mdk_write_file_mode")
+helperManifestWith _ _ _ "ioIsSymlinkLines" =
+  helperFunctions
+    [("mdk_is_symlink_io", 2)]
+    (grantedPathCalls ["mdk_is_symlink"])
+helperManifestWith _ _ _ "ioSetFileModeLines" =
+  helperFunctions
+    [("mdk_set_file_mode_io", 3)]
+    ("mdk_unbox_int" :: grantedPathCalls ["mdk_set_file_mode"])
+helperManifestWith _ _ _ "ioMakeTempDirLines" =
+  helperFunctions
+    [("mdk_make_temp_dir_io", 1)]
+    ["mdk_push_path", "mdk_make_temp_dir", "mdk_io_result_to_str"]
+helperManifestWith _ _ _ "ioReadLinkLines" =
+  helperFunctions [("mdk_read_link_io", 2)] (grantedPathCalls ["mdk_read_link"])
+helperManifestWith _ _ _ "ioCreateSymlinkLines" =
+  helperFunctions
+    [("mdk_create_symlink_io", 3)]
+    (grantedPathCalls ["mdk_push_path_more", "mdk_create_symlink"])
+helperManifestWith _ _ _ "ioSetModifiedTimeLines" =
+  helperFunctions
+    [("mdk_set_modified_time_io", 3)]
+    (grantedPathCalls ["mdk_set_modified_time"])
 helperManifestWith _ _ _ "ioGetEnvLines" =
   helperFunctions
     [("mdk_get_env_io", 1)]
@@ -2220,6 +2288,14 @@ helperManifestWith _ _ _ "osEntropyLines" =
   helperFunctions
     [("mdk_os_entropy_io", 1)]
     ["mdk_os_entropy", "mdk_refused_panic", "mdk_result_len", "mdk_result_byte"]
+helperManifestWith _ _ _ "copyFileLines" =
+  helperFunctions
+    [("mdk_copy_file_io", 4)]
+    [
+      "mdk_read_file_bytes_io",
+      "mdk_write_file_bytes_io",
+      "mdk_u8_to_str_lossy",
+    ]
 helperManifestWith _ _ _ "readFileBytesLines" =
   helperFunctions
     [("mdk_read_file_bytes_io", 2)]
@@ -2309,6 +2385,11 @@ intOpFunc : String -> (String, Int)
 intOpFunc "neg" = ("mdk_int_neg", 2)
 intOpFunc op = ("mdk_int_" ++ op, 3)
 
+-- The types a helper that returns `Ok`/`Err` over one string uses once each.
+resultStrUses : List (WasmSymbol, Int)
+resultStrUses =
+  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
+
 -- Counts include signatures, locals and instructions, so repeated uses cannot
 -- disappear behind a set-valued dependency. These rows never read rendered text.
 helperNamedUses : WasmDemandPlan -> String -> List (WasmSymbol, Int)
@@ -2318,7 +2399,7 @@ helperNamedUses _ "ioRuntimeLines" = [(WasmType "boxint", 3)]
 helperNamedUses _ "ioStrRuntimeLines" =
   [(WasmType "str", 5), (WasmType "u8arr", 6)]
 helperNamedUses _ "strLeafRuntimeLines" =
-  [(WasmType "str", 52), (WasmType "u8arr", 71)]
+  [(WasmType "str", 52), (WasmType "u8arr", 83)]
 helperNamedUses _ "strConcatRuntimeLines" =
   [(WasmType "C_Cons", 9), (WasmType "str", 8), (WasmType "u8arr", 5)]
 helperNamedUses _ "appendRuntimeLines" =
@@ -2332,7 +2413,7 @@ helperNamedUses _ "floatRuntimeLines" =
 helperNamedUses _ "hashFloatRuntimeLines" = [(WasmType "float", 2)]
 helperNamedUses _ "randomFloatRuntimeLines" = [(WasmType "float", 2)]
 helperNamedUses _ "strSearchRuntimeLines" =
-  [(WasmType "C_Some", 4), (WasmType "str", 17), (WasmType "u8arr", 12)]
+  [(WasmType "C_Some", 4), (WasmType "str", 21), (WasmType "u8arr", 14)]
 helperNamedUses _ "strToIntRuntimeLines" =
   [(WasmType "C_Some", 1), (WasmType "str", 2), (WasmType "u8arr", 3)]
 helperNamedUses _ "strReverseRuntimeLines" =
@@ -2360,12 +2441,12 @@ helperNamedUses _ "ioReadFileLines" = [
   (WasmType "C_Err", 2),
   (WasmType "C_Ok", 1),
   (WasmType "str", 7),
-  (WasmType "u8arr", 10),
+  (WasmType "u8arr", 14),
 ]
-helperNamedUses _ "ioFetchTextLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
+helperNamedUses _ "ioFetchTextLines" = resultStrUses
 helperNamedUses _ "ioFileExistsLines" = [(WasmType "str", 1)]
-helperNamedUses _ "ioCanonicalizeLines" = [(WasmType "str", 1)]
+helperNamedUses _ "ioPathEntryExistsLines" = [(WasmType "str", 1)]
+helperNamedUses _ "ioCanonicalizeLines" = resultStrUses
 helperNamedUses _ "ioWriteFileLines" = [
   (WasmType "C_Err", 1),
   (WasmType "C_Ok", 1),
@@ -2394,22 +2475,25 @@ helperNamedUses _ "ioStatFileLines" = [
   (WasmType "float", 1),
   (WasmType "str", 1),
 ]
-helperNamedUses _ "ioMakeDirLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioRemoveFileLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioRemoveDirLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioFsyncLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioFileModeLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
+helperNamedUses _ "ioCreatePrivateEntryLines" = resultStrUses
+helperNamedUses _ "ioMakeDirLines" = resultStrUses
+helperNamedUses _ "ioRemoveFileLines" = resultStrUses
+helperNamedUses _ "ioRemoveDirLines" = resultStrUses
+helperNamedUses _ "ioFsyncLines" = resultStrUses
+helperNamedUses _ "ioFileModeLines" = resultStrUses
 helperNamedUses _ "ioWriteFileModeLines" = [
   (WasmType "C_Err", 1),
   (WasmType "C_Ok", 1),
   (WasmType "str", 3),
   (WasmType "u8arr", 2),
 ]
+helperNamedUses _ "ioIsSymlinkLines" = resultStrUses
+helperNamedUses _ "ioSetFileModeLines" = resultStrUses
+helperNamedUses _ "ioMakeTempDirLines" = resultStrUses
+helperNamedUses _ "ioReadLinkLines" = resultStrUses
+helperNamedUses _ "ioCreateSymlinkLines" =
+  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 3)]
+helperNamedUses _ "ioSetModifiedTimeLines" = resultStrUses
 helperNamedUses _ "ioGetEnvLines" =
   [(WasmType "C_Some", 1), (WasmType "str", 1)]
 helperNamedUses _ "ioReadLineLines" = [(WasmType "C_Some", 1)]
@@ -2426,6 +2510,14 @@ helperNamedUses _ "writeFileBytesLines" = [
   (WasmType "str", 1),
 ]
 helperNamedUses _ "osEntropyLines" = [(WasmType "arr", 3)]
+helperNamedUses _ "copyFileLines" = [
+  (WasmType "C_Err", 1),
+  (WasmType "C_Ok", 2),
+  (WasmType "T_Result", 2),
+  (WasmType "arr", 1),
+  (WasmType "str", 3),
+  (WasmType "u8arr", 3),
+]
 helperNamedUses _ "readFileBytesLines" = [
   (WasmType "C_Err", 1),
   (WasmType "C_Ok", 1),
@@ -2513,22 +2605,37 @@ helperDependencies _ "intRuntimeLines" =
 helperDependencies _ "ioAppendFileLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioArgsLines" = ["utf8LossyRuntimeLines"]
-helperDependencies _ "ioCanonicalizeLines" = [
-  "ioPushGrantLines", "ioPushPathLines", "ioRefusedPanicLines", "ioResultLines"
-]
+helperDependencies _ "ioCanonicalizeLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioExecutablePathLines" = ["ioResultLines"]
 helperDependencies _ "ioFetchTextLines" = ["ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioFileExistsLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioRefusedPanicLines"]
+helperDependencies _ "ioPathEntryExistsLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioRefusedPanicLines"]
 helperDependencies _ "ioFileModeLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines", "ioRuntimeLines"]
 helperDependencies _ "ioFsyncLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioGetEnvLines" = ["ioPushPathLines", "ioResultLines"]
+helperDependencies _ "ioMakeTempDirLines" = ["ioPushPathLines", "ioResultLines"]
+helperDependencies _ "ioReadLinkLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
+helperDependencies _ "ioCreateSymlinkLines" = [
+  "ioPushGrantLines", "ioPushPathLines", "ioPushPathMoreLines", "ioResultLines"
+]
+helperDependencies _ "ioSetModifiedTimeLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
+helperDependencies _ "ioIsSymlinkLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
+helperDependencies _ "ioSetFileModeLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines", "ioRuntimeLines"]
 helperDependencies _ "ioListDirLines" = [
   "ioPushGrantLines", "ioPushPathLines", "ioResultLines",
   "utf8LossyRuntimeLines"
 ]
+helperDependencies _ "ioCreatePrivateEntryLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioMakeDirLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioReadAllLines" = ["ioResultLines"]
@@ -2561,6 +2668,8 @@ helperDependencies _ "jsffiArrayLines" = ["ioRuntimeLines"]
 helperDependencies _ "jsffiResultStrLines" = ["utf8LossyRuntimeLines"]
 helperDependencies _ "osEntropyLines" = ["ioRefusedPanicLines"]
 helperDependencies _ "randomFloatRuntimeLines" = ["rngRuntimeLines"]
+helperDependencies _ "copyFileLines" =
+  ["readFileBytesLines", "utf8LossyRuntimeLines", "writeFileBytesLines"]
 helperDependencies _ "readFileBytesLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "siteRuntimeLines" =
@@ -2601,10 +2710,18 @@ helperHostKeys "ioCanonicalizeLines" = ["mdk_canonicalize_path"]
 helperHostKeys "ioExecutablePathLines" = ["mdk_executable_path"]
 helperHostKeys "ioFetchTextLines" = ["mdk_fetch_text"]
 helperHostKeys "ioFileExistsLines" = ["mdk_file_exists"]
+helperHostKeys "ioPathEntryExistsLines" = ["mdk_path_entry_exists"]
 helperHostKeys "ioFileModeLines" = ["mdk_file_mode", "mdk_stat_field"]
 helperHostKeys "ioFsyncLines" = ["mdk_fsync"]
 helperHostKeys "ioGetEnvLines" = ["mdk_get_env"]
+helperHostKeys "ioIsSymlinkLines" = ["mdk_is_symlink"]
+helperHostKeys "ioSetFileModeLines" = ["mdk_set_file_mode"]
+helperHostKeys "ioMakeTempDirLines" = ["mdk_make_temp_dir"]
+helperHostKeys "ioReadLinkLines" = ["mdk_read_link"]
+helperHostKeys "ioCreateSymlinkLines" = ["mdk_create_symlink"]
+helperHostKeys "ioSetModifiedTimeLines" = ["mdk_set_modified_time"]
 helperHostKeys "ioListDirLines" = ["mdk_list_dir"]
+helperHostKeys "ioCreatePrivateEntryLines" = ["mdk_create_private_entry"]
 helperHostKeys "ioMakeDirLines" = ["mdk_make_dir"]
 helperHostKeys "ioPushGrantLines" = ["mdk_grant_push", "mdk_grant_reset"]
 helperHostKeys "ioPushGrantMoreLines" = ["mdk_grant_push"]
@@ -2647,13 +2764,21 @@ helperTypes "hashFloatRuntimeLines" = ["float"]
 helperTypes "hashStringRuntimeLines" = ["str", "u8arr"]
 helperTypes "ioAppendFileLines" = ["C_Err", "C_Ok", "str", "u8arr"]
 helperTypes "ioArgsLines" = ["C_Cons", "str", "u8arr"]
-helperTypes "ioCanonicalizeLines" = ["str"]
+helperTypes "ioCanonicalizeLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioFetchTextLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioFileExistsLines" = ["str"]
+helperTypes "ioPathEntryExistsLines" = ["str"]
 helperTypes "ioFileModeLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioFsyncLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioGetEnvLines" = ["C_Some", "str"]
+helperTypes "ioIsSymlinkLines" = ["C_Err", "C_Ok", "str"]
+helperTypes "ioSetFileModeLines" = ["C_Err", "C_Ok", "str"]
+helperTypes "ioMakeTempDirLines" = ["C_Err", "C_Ok", "str"]
+helperTypes "ioReadLinkLines" = ["C_Err", "C_Ok", "str"]
+helperTypes "ioCreateSymlinkLines" = ["C_Err", "C_Ok", "str"]
+helperTypes "ioSetModifiedTimeLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioListDirLines" = ["C_Cons", "C_Err", "C_Ok", "str", "u8arr"]
+helperTypes "ioCreatePrivateEntryLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioMakeDirLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioPushGrantLines" = ["C_Cons", "str", "u8arr"]
 helperTypes "ioPushGrantMoreLines" = ["C_Cons", "str", "u8arr"]
@@ -2676,6 +2801,8 @@ helperTypes "jsffiArrayLines" = ["arr"]
 helperTypes "jsffiResultStrLines" = ["str", "u8arr"]
 helperTypes "osEntropyLines" = ["arr"]
 helperTypes "randomFloatRuntimeLines" = ["float"]
+helperTypes "copyFileLines" =
+  ["C_Err", "C_Ok", "T_Result", "arr", "str", "u8arr"]
 helperTypes "readFileBytesLines" = ["C_Err", "C_Ok", "arr", "str"]
 helperTypes "stderrRuntimeLines" = ["str", "u8arr"]
 helperTypes "strCodecRuntimeLines" = ["arr", "str", "u8arr"]
@@ -2805,6 +2932,7 @@ hostImportAbiOf "mdk_path_reset" = Some ([], None)
 hostImportAbiOf "mdk_path_push" = Some (["i32"], None)
 hostImportAbiOf "mdk_read_file" = Some ([], Some "i32")
 hostImportAbiOf "mdk_file_exists" = Some ([], Some "i32")
+hostImportAbiOf "mdk_path_entry_exists" = Some ([], Some "i32")
 hostImportAbiOf "mdk_get_env" = Some ([], Some "i32")
 hostImportAbiOf "mdk_read_line" = Some ([], Some "i32")
 hostImportAbiOf "mdk_read_all" = Some ([], None)
@@ -2829,12 +2957,19 @@ hostImportAbiOf "mdk_grant_push" = Some (["i32"], None)
 hostImportAbiOf "mdk_canonicalize_path" = Some ([], Some "i32")
 hostImportAbiOf "mdk_write_file" = Some ([], Some "i32")
 hostImportAbiOf "mdk_append_file" = Some ([], Some "i32")
+hostImportAbiOf "mdk_create_private_entry" = Some (["i32"], Some "i32")
 hostImportAbiOf "mdk_make_dir" = Some ([], Some "i32")
 hostImportAbiOf "mdk_remove_file" = Some ([], Some "i32")
 hostImportAbiOf "mdk_remove_dir" = Some ([], Some "i32")
 hostImportAbiOf "mdk_fsync" = Some ([], Some "i32")
 hostImportAbiOf "mdk_file_mode" = Some ([], Some "i32")
 hostImportAbiOf "mdk_write_file_mode" = Some (["i32"], Some "i32")
+hostImportAbiOf "mdk_is_symlink" = Some ([], Some "i32")
+hostImportAbiOf "mdk_set_file_mode" = Some (["i32"], Some "i32")
+hostImportAbiOf "mdk_make_temp_dir" = Some ([], Some "i32")
+hostImportAbiOf "mdk_read_link" = Some ([], Some "i32")
+hostImportAbiOf "mdk_create_symlink" = Some (["i32"], Some "i32")
+hostImportAbiOf "mdk_set_modified_time" = Some (["f64"], Some "i32")
 hostImportAbiOf "mdk_rename" = Some (["i32"], Some "i32")
 hostImportAbiOf "mdk_list_dir" = Some ([], Some "i32")
 hostImportAbiOf "mdk_stat_file" = Some ([], Some "i32")
@@ -2981,7 +3116,7 @@ ctorFloatFieldIndex fields =
 
 export
 exprHasFallthrough : CExpr -> Bool
-exprHasFallthrough (CVar x _) = x == "__fallthrough__"
+exprHasFallthrough (CVar x _) = x == fallthroughName
 exprHasFallthrough (CApp f args _) =
   exprHasFallthrough f || anyList exprHasFallthrough args
 exprHasFallthrough (CIf c t f) =

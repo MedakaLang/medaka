@@ -1,0 +1,28 @@
+from pathlib import Path
+import sys
+
+source, dest = map(Path, sys.argv[1:])
+t = source.read_text()
+def sub(old, new):
+    global t
+    assert t.count(old) == 1, old
+    t = t.replace(old, new)
+sub('#include "exports.h"', '''#include "exports.h"
+#include <stdio.h>
+static unsigned long long exact_hits, lifted_hits, missed, no_image;
+static size_t counted_maps, largest_map;
+__attribute__((destructor)) static void save_adapter_counts(void) {
+  const char *path = getenv("VM_ADAPTER_COUNTS");
+  if (!path) return;
+  FILE *out = fopen(path, "w");
+  if (!out) abort();
+  fprintf(out, "%llu\\t%llu\\t%llu\\t%llu\\t%zu\\t%zu\\n",
+          exact_hits, lifted_hits, missed, no_image, counted_maps, largest_map);
+  if (fclose(out)) abort();
+}'''.replace('#include <stdio.h>', '#include <stdio.h>\n#include <stdlib.h>'))
+sub('  if (exact) return exact->entry;', '  if (exact) { ++exact_hits; return exact->entry; }')
+sub('  if (!code) return NULL;', '  if (!code) { ++no_image; return NULL; }')
+sub('  return row && row->vector', '  mdk_vm_native_fn target = row && row->vector')
+sub('           ? row->entry : NULL;', '           ? row->entry : NULL;\n  if (target) ++lifted_hits; else ++missed;\n  return target;')
+sub('    map->count = adapters;', '    ++counted_maps; if (adapters > largest_map) largest_map=adapters;\n    map->count = adapters;')
+dest.write_text(t)

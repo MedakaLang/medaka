@@ -27,6 +27,7 @@ import types.tc_decls_types.{
   atomsOfWrittenIn,
   expandAliasHeadTy,
   expandAliasHeadTyWith,
+  signatureSpine,
 }
 import types.effect_authority.{Authvar(..)}
 import frontend.ast.{
@@ -49,6 +50,7 @@ import types.ffi_bindings.{
   ffiCatalogNarrowMsg,
   ffiCatalogTailMsg,
   ffiDeclarationDiags,
+  ffiGeneratedNameMsg,
   ffiNonCrossableMsg,
   ffiShadowMsg,
 }
@@ -59,6 +61,7 @@ import support.util.{
   anyList,
   contains,
   filterList,
+  generatedExternSpelling,
   listLen,
   lookupAssoc,
   reverseL,
@@ -87,7 +90,7 @@ namedArgPositions (TyFun (TyNamed n _ _) b) i =
   (n, i) :: namedArgPositions b (i + 1)
 namedArgPositions (TyFun _ b) i = namedArgPositions b (i + 1)
 namedArgPositions (TyConstrained _ t) i = namedArgPositions t i
-namedArgPositions (TyCon {  } | TyVar _ | TyApp _ _ | TyTuple _ | TyEffect _ _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) _ =
+namedArgPositions (TyCon {} | TyVar _ | TyApp _ _ | TyTuple _ | TyEffect _ _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) _ =
   []
 
 -- Apply the four user-extern declaration rules unless the program under check is
@@ -299,6 +302,13 @@ ffiIsBuiltinExternName gctx n = omHasKey n gctx.builtinExternNamesRef.value
 -- number as a socket. Rows are part of the type; only the row each arrow's
 -- result carries may differ, and that is the next rule's business,
 -- instantiated by the same match.
+--
+-- A generated extern name (`generatedExternSpelling`) is admitted only at the
+-- catalog's own type (`ffiSigAlphaEqual`): desugar renames a written
+-- `__setRef__` to the catalog's own `$setRef`, so a user declaration at any
+-- other instance of that type would pass the instance test above and type or
+-- effect every `:=` the program writes. Like every declaration of a generated
+-- name it seeds no scheme (`nonGeneratedExternDecls`).
 export
 ffiCheckExternsShadow : ModuleCtx -> Bool -> List Decl -> Unit
 ffiCheckExternsShadow _mctx False _ = ()
@@ -307,16 +317,25 @@ ffiCheckExternsShadow mctx True ds = ffiCheckShadowGo mctx (externDecls ds)
 ffiCheckShadowGo : ModuleCtx -> List Decl -> Unit
 ffiCheckShadowGo _mctx [] = ()
 ffiCheckShadowGo mctx ((DExtern (ExternDecl { edName = n, edTy = ty, ... })) :: rest) =
-  match omLookup n mctx.mcGraph.builtinExternNamesRef.value
-    Some (cat, _) => match ffiSigInstance mctx cat ty
-      Some _ => ()
-      None =>
+  match generatedExternSpelling n
+    Some written => match omLookup n mctx.mcGraph.builtinExternNamesRef.value
+      Some (cat, _) if ffiSigAlphaEqual mctx cat ty => ()
+      _ =>
         pushTypeErrorAt
           mctx
           TFfiBuiltinShadow
           (firstTyLoc ty)
-          (ffiShadowMsg n (ppTy cat) (ppTy ty))
-    None => ()
+          (ffiGeneratedNameMsg written)
+    None => match omLookup n mctx.mcGraph.builtinExternNamesRef.value
+      Some (cat, _) => match ffiSigInstance mctx cat ty
+        Some _ => ()
+        None =>
+          pushTypeErrorAt
+            mctx
+            TFfiBuiltinShadow
+            (firstTyLoc ty)
+            (ffiShadowMsg n (ppTy cat) (ppTy ty))
+      None => ()
   ffiCheckShadowGo mctx rest
 ffiCheckShadowGo mctx (_ :: rest) = ffiCheckShadowGo mctx rest
 
@@ -337,7 +356,30 @@ ffiSigInstance mctx cat decl =
     mctx.mcCells.aliasTableRef.value
     cat
     decl
-    (Some (ffiBinderSeed (namedArgOrder cat) (namedArgOrder decl)))
+    (Some
+      (ffiBinderSeed
+        (namedArgOrder cat)
+        (namedArgOrder (signatureSpine mctx decl))))
+
+-- Two written signatures are the same type up to renaming: each an instance of
+-- the other, with the same row on every arrow of the spine (`ffiSigInstance`
+-- reads only the shape, and lets a declaration widen the row each arrow's
+-- result carries).
+export
+ffiSigAlphaEqual : ModuleCtx -> Ty -> Ty -> Bool
+ffiSigAlphaEqual mctx a b =
+  let aliases = mctx.mcCells.aliasTableRef.value
+  isSome (ffiSigInstance mctx a b)
+    && isSome (ffiSigInstance mctx b a)
+    && sameSpineRows (ffiSpineRows aliases a) (ffiSpineRows aliases b)
+
+sameSpineRows : List (List EffAtomTy, List String) ->
+  List (List EffAtomTy, List String) ->
+  Bool
+sameSpineRows [] [] = True
+sameSpineRows (x :: xs) (y :: ys) =
+  ffiSameRow (fst x) (snd x) (fst y) (snd y) && sameSpineRows xs ys
+sameSpineRows _ _ = False
 
 -- Each catalog binder against the declaration's binder at its position, or a
 -- name no declaration can write when the declaration names none there.
@@ -712,7 +754,7 @@ ffiCheckCatalogRowOne : ModuleCtx ->
   List EffAtomTy ->
   Unit
 ffiCheckCatalogRowOne mctx n ty arrow catRow catNames declRow =
-  let declNames = namedArgOrder ty
+  let declNames = namedArgOrder (signatureSpine mctx ty)
   let cells = positionCells mctx (catNames ++ declNames)
   let free =
     map
@@ -911,6 +953,17 @@ externDecls : List Decl -> List Decl
 externDecls [] = []
 externDecls ((d@(DExtern _)) :: rest) = d :: externDecls rest
 externDecls (_ :: rest) = externDecls rest
+
+-- The `DExtern`s of `ds` that do not declare a runtime-generated name
+-- (`generatedExternSpelling`).  Such a declaration is refused by
+-- `ffiCheckExternsShadow`, and seeds no scheme, so the catalog's own entry for
+-- the name stays the one every use is typed against.
+export
+nonGeneratedExternDecls : List Decl -> List Decl
+nonGeneratedExternDecls [] = []
+nonGeneratedExternDecls ((DExtern (ExternDecl { edName = n, ... })) :: rest)
+  | isSome (generatedExternSpelling n) = nonGeneratedExternDecls rest
+nonGeneratedExternDecls (d :: rest) = d :: nonGeneratedExternDecls rest
 
 export
 directExternSigs : List Decl -> List (String, Ty)

@@ -16,9 +16,7 @@ import string.{
   contains,
   dedent,
   endsWith,
-  concat,
   groupThousands,
-  join,
   lines,
   replaceAll,
   split,
@@ -66,6 +64,9 @@ inScratch body =
 
 runIn pre = "\{pre}MEDAKA_STRICT=1 \"$0\" run \"$1\""
 
+-- The run under the policy file beside the program.
+runUnderPolicy = "MEDAKA_STRICT=1 \"$0\" run --policy \"${1%.mdk}.toml\" \"$1\""
+
 buildIn pre =
   "MEDAKA_STRICT=1 \"$0\" build \"$1\" -o prog >/dev/null && \{pre}./prog"
 
@@ -112,11 +113,11 @@ pageText _ = match readFile "\{medakaRoot ()}/\{pageRel}"
 
 runCommandMessage : String
 runCommandMessage =
-  "the built-in `runCommand` is reached via `main → capture → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (implemented by llvm; running a subprocess from the interpreter waits on a security decision)"
+  "the built-in `runCommand` is reached via `main → capture → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)"
 
 overflowMessage : String
 overflowMessage =
-  "runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; `medaka run` has no tail-call optimisation, so build a native binary with `medaka build`"
+  "runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; try `medaka run --engine=vm` or build a native binary with `medaka build`"
 
 noMainMessage : String
 noMainMessage = "no `main` in this file; add `main = ...`"
@@ -125,19 +126,26 @@ rejections : List (String, String)
 rejections = [
   (
     "bad/do_block",
-    "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`; bind a plain `Unit` with `let` instead of `<-`",
+    "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`; a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`",
   ),
   (
     "bad/result_statement",
     "this statement's value (`Result String Unit`) is discarded; only a `Unit` expression may stand alone as a statement",
   ),
   ("bad/effect_row", "performs <Stdout> where only <> is allowed"),
+  (
+    "bad/top_level_value",
+    "top-level value `home` performs <Env {\"HOME\"}> when it is initialised",
+  ),
   ("bad/bare_import", "unbound variable `walkDir`; add `import fs.{walkDir}`"),
   (
     "bad/show",
     "unbound variable `show`; did you mean `debug`? (Haskell's `show` is `debug` in Medaka)",
   ),
-  ("bad/concat_map", "unbound variable `concatMap`"),
+  (
+    "bad/concat_map",
+    "unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka)",
+  ),
   (
     "bad/match_text",
     "ambiguous field `.text`: it is declared by `Group` and `Match` and the record type is undetermined; annotate the record, as in `(r : Group).text`",
@@ -157,19 +165,32 @@ interpreted = [
   "rt_effects",
   "rt_imports",
   "rt_lines",
+  "rt_checksum",
   "rt_floats",
   "rt_regex",
   "rt_replace",
   "rt_discard",
+  "rt_flags",
   "hello_script",
   "inline_stdin",
   "tie",
   "float_exponent",
 ]
 
--- Programs that reach `runCommand`, which `medaka run` refuses.
+-- Programs that reach `runCommand`: `medaka run` starts them only under the
+-- policy `<name>.toml`.
 built : List String
 built = ["run_compare", "cheat_proc"]
+
+-- Programs that supervise a child with the `process` module, which works on
+-- Linux alone.
+supervising : List String
+supervising = ["time_limit", "run_here"]
+
+-- `body` on Linux; elsewhere the program's recorded output.
+onLinux : String -> String
+onLinux body =
+  "if [ \"$(uname)\" != Linux ]; then cat \"${1%.mdk}.out\"; else \{body}; fi"
 
 -- Interpreted programs that must also agree when built.
 builtToo : List String
@@ -183,6 +204,8 @@ shownSources = [
   "edit_file",
   "census",
   "run_compare",
+  "time_limit",
+  "run_here",
   "json_report",
   "rt_sequencing",
   "rt_results",
@@ -193,6 +216,9 @@ shownSources = [
   "rt_regex",
   "rt_replace",
   "rt_lines",
+  "rt_checksum",
+  "rt_stdin",
+  "rt_flags",
   "limit_csv",
   "float_exponent",
   "tie",
@@ -205,6 +231,8 @@ shownOutputs = [
   "edit_file",
   "census",
   "run_compare",
+  "time_limit",
+  "run_here",
   "json_report",
   "rt_sequencing",
   "rt_results",
@@ -215,6 +243,9 @@ shownOutputs = [
   "rt_regex",
   "rt_replace",
   "rt_lines",
+  "rt_checksum",
+  "rt_stdin",
+  "rt_flags",
   "limit_csv_ok",
   "float_exponent",
   "float_exponent.py",
@@ -227,8 +258,9 @@ everyFile =
   shownSources
     ++ interpreted
     ++ built
+    ++ supervising
     ++ map fst rejections
-    ++ ["stdin_empty", "limit_json"]
+    ++ ["stdin_empty", "stdin_bytes", "limit_json"]
 
 test "each interpreted program prints its recorded output under medaka run" =
   expectEach (map (n => (n, graded n (runIn ""))) interpreted)
@@ -239,11 +271,41 @@ test "each program that starts a process builds and prints its recorded output" 
 test "programs run under medaka run print the same when built" =
   expectEach (map (n => (n, graded n (buildIn ""))) builtToo)
 
-test "medaka run refuses the program that reaches runCommand, and says to build" = expectAll
+test "each program that starts a process prints its recorded output under its policy" =
+  expectEach (map (n => (n, graded n runUnderPolicy)) built)
+
+test "each program that supervises a child prints its recorded output under its policy and when built" =
+  expectEach
+    (flatMap
+      (n => [
+        ("\{n} under its policy", graded n (onLinux runUnderPolicy)),
+        ("\{n} built", graded n (onLinux (buildIn ""))),
+      ])
+      supervising)
+
+test "medaka run refuses the program that reaches runCommand, and names the policy flag and the build" = expectAll
   [
     rejected "run_compare" (runIn "") runCommandMessage,
+    rejected
+      "run_compare"
+      (runIn "")
+      "run it under a policy that grants it, `medaka run --policy <file> ",
     rejected "run_compare" (runIn "") "then run `<bin>`",
   ]
+
+test "the page shows the policy of each program that starts a process" =
+  match pageText ()
+    Err e => fail e
+    Ok page =>
+      expectEach
+        (map
+          (n => (
+            n,
+            match readFile (fixture "\{n}.toml")
+              Err e => fail e
+              Ok policy => expectTextContainsAll [chomp policy] page,
+          ))
+          (built ++ supervising))
 
 test "each rejected program fails with the message the page quotes" =
   expectEach (map ((n, needle) => (n, rejected n (runIn "") needle)) rejections)
@@ -286,6 +348,90 @@ test "medaka run - reads the program from stdin, and the program sees EOF" = exp
         "MEDAKA_STRICT=1 \"$0\" run - < \"$1\""),
   ]
 
+-- The prefix that puts `call` on the standard input of the program run.
+hookInput : String -> String
+hookInput call = "printf '%s' '\{call}' | "
+
+hookAllowed : String
+hookAllowed = "{\"tool_input\": {\"command\": \"ls -l\"}}"
+
+hookRefused : String
+hookRefused = "{\"tool_input\": {\"command\": \"rm -rf build\"}}"
+
+hookRefusal : Result String (Int, String, String)
+hookRefusal = Ok (2, "", "refused: this hook lets no tool run `rm -rf`\n")
+
+test "a script reads its standard input and ends with the exit code it chose" = expectAll
+  [
+    labelFail
+      "run, allowed"
+      (graded "rt_stdin" (runIn (hookInput hookAllowed))),
+    labelFail
+      "built, allowed"
+      (graded "rt_stdin" (buildIn (hookInput hookAllowed))),
+    labelFail
+      "run, input that is no JSON"
+      (graded "rt_stdin" (runIn (hookInput "not json"))),
+    labelFail
+      "run, refused"
+      (withBinAndFile "rt_stdin" (bin file =>
+        expectEqual
+          hookRefusal
+          (spawnBody bin file (runIn (hookInput hookRefused))))),
+    labelFail
+      "built, refused"
+      (withBinAndFile "rt_stdin" (bin file =>
+        expectEqual
+          hookRefusal
+          (spawnBody bin file (buildIn (hookInput hookRefused))))),
+  ]
+
+flagsUsage : String
+flagsUsage =
+  "usage: census [options] <directory>...\n\noptions:\n  --all, -a   count hidden files too\n  --top <N>   show only the N largest\n"
+
+-- `rt_flags` with arguments after its name, interpreted and built.
+flagsRun : String -> String
+flagsRun given = "MEDAKA_STRICT=1 \"$0\" run \"$1\" \{given}"
+
+flagsBuilt : String -> String
+flagsBuilt given =
+  "MEDAKA_STRICT=1 \"$0\" build \"$1\" -o prog >/dev/null && ./prog \{given}"
+
+flagsCases : List String
+flagsCases = ["--top 3 src docs", "-a", "--help", "--top many", "--zzz"]
+
+flagsWant : List (Result String (Int, String, String))
+flagsWant = [
+  Ok (0, "all=False top=3\ndirectories: src docs\n", ""),
+  Ok (0, "all=True top=10\ndirectories:\n", ""),
+  Ok (0, flagsUsage, ""),
+  Ok (2, "", "census: --top: expected an integer, got 'many'\n"),
+  Ok (2, "", "census: unrecognized flag '--zzz' (known: --all, -a, --top)\n"),
+]
+
+test "a script's flags, its --help and its refusal are what the page shows" = withBinAndFile
+  "rt_flags"
+  (bin file => expectAll [
+    labelFail
+      "run"
+      (expectEqual
+        flagsWant
+        (map (given => spawnBody bin file (flagsRun given)) flagsCases)),
+    labelFail
+      "built"
+      (expectEqual
+        flagsWant
+        (map (given => spawnBody bin file (flagsBuilt given)) flagsCases)),
+  ])
+
+test "readAll puts U+FFFD in place of a byte that is not UTF-8" = withBinAndFile
+  "stdin_bytes"
+  (bin file =>
+    expectEqual
+      (Ok "\"a�b\"\n")
+      (clean (spawnBody bin file ("printf 'a\\377b' | " ++ runIn ""))))
+
 test "medaka run /dev/stdin does not run a program that arrives through a pipe" =
   rejected
     "inline_stdin"
@@ -317,14 +463,24 @@ test "without MEDAKA_SEED three runs of the same program draw differently" = wit
 
 -- # Limits
 
-test "csv.parse overflows the interpreter at 25000 rows and not at 24000" = expectAll
+test "the VM parses 25000 CSV rows and the tree evaluator reaches its depth limit" = expectAll
   [
     labelFail
       "24000 rows run"
-      (gradedAs "limit_csv_ok" "limit_csv" (runIn "N=24000 ")),
+      (gradedAs
+        "limit_csv_ok"
+        "limit_csv"
+        "N=24000 MEDAKA_STRICT=1 \"$0\" run --engine=eval \"$1\""),
     labelFail
       "25000 rows run"
-      (rejected "limit_csv" (runIn "N=25000 ") overflowMessage),
+      (rejected
+        "limit_csv"
+        "N=25000 MEDAKA_STRICT=1 \"$0\" run --engine=eval \"$1\""
+        overflowMessage),
+    withBinAndFile "limit_csv" (bin file =>
+      expectEqual
+        (Ok "rows: 25000\n")
+        (clean (spawnBody bin file (runIn "N=25000 ")))),
     labelFail
       "300000 rows built"
       (withBinAndFile
@@ -334,66 +490,24 @@ test "csv.parse overflows the interpreter at 25000 rows and not at 24000" = expe
           Ok out => expectEqual "rows: 300000\n" out)),
   ]
 
--- The "Limits of `medaka run`" table. `ok` is the last size that runs under
--- `run`, `over` the first that overflows, `big` a size built code handles. A
--- row with a `kind` is measured below by test/guide_scripts/limit_json.mdk (the
--- csv row by its own test); the diff and fs rows are numbers a reviewer measured,
--- held here so the page cannot move them unnoticed.
-data Limit = {
-  call : String,
-  kind : String,
-  unit : String,
-  ok : Int,
-  over : Int,
-  big : Int,
-}
+-- The "Limits of `medaka run`" table. `ok` and `over` are the tree evaluator
+-- sizes on either side of its depth limit. `big` runs natively. The
+-- csv row is measured by its own test above; the diff and fs rows are numbers a
+-- reviewer measured, held here so the page cannot move them unnoticed.
+data Limit = { call : String, unit : String, ok : Int, over : Int, big : Int }
 
 limitRows : List Limit
 limitRows = [
   Limit {
     call = "`csv.parse` of rows `a,b,c`",
-    kind = "csv",
     unit = "rows",
     ok = 24000,
     over = 25000,
     big = 300000,
   },
   Limit {
-    call = "`json.parse` of an array of `{\"a\": n}` objects",
-    kind = "objects",
-    unit = "",
-    ok = 6000,
-    over = 7000,
-    big = 100000,
-  },
-  Limit {
-    call = "`json.parse` of one string",
-    kind = "string",
-    unit = "characters",
-    ok = 8000,
-    over = 9000,
-    big = 1000000,
-  },
-  Limit {
-    call = "`json.parseLines` of lines `1`",
-    kind = "lines",
-    unit = "lines",
-    ok = 24000,
-    over = 25000,
-    big = 300000,
-  },
-  Limit {
-    call = "`json.parseLines` of one line, spaces then `1`",
-    kind = "longline",
-    unit = "characters",
-    ok = 24000,
-    over = 25000,
-    big = 1000000,
-  },
-  Limit {
     call =
       "`diff.editScript` of two lists of lines, one in a thousand different",
-    kind = "",
     unit = "lines",
     ok = 12000,
     over = 13000,
@@ -401,7 +515,6 @@ limitRows = [
   },
   Limit {
     call = "`fs.walkDir` of one directory of empty files",
-    kind = "",
     unit = "",
     ok = 20000,
     over = 25000,
@@ -423,50 +536,45 @@ test "each row of the page's limits table carries the numbers this test holds" =
           (l => (l.call, expectTextContainsAll [limitRowText l] page))
           limitRows)
 
--- What limit_json prints for `kind` at size `n`.
-jsonProbeOut : String -> Int -> String
-jsonProbeOut kind n = match kind
+test "the page lists no json row among the limits of medaka run" =
+  match pageText ()
+    Err e => fail e
+    Ok page =>
+      expectEach
+        (map
+          (needle => (needle, expectEqual False (contains needle page)))
+          ["| `json.parse` of", "| `json.parseLines` of"])
+
+-- What limit_json prints for `kind`: one line, the same at every size.
+jsonWideOut : String -> String
+jsonWideOut kind = match kind
   "string" => "string: ok\n"
-  "lines" => "lines: \{intToString n}\n"
+  "lines" => "lines first: [\"ok\"]\n"
   "longline" => "line: [\"ok\"]\n"
   _ => "objects: ok\n"
 
-jsonProbes : List Limit
-jsonProbes = filter (l => l.kind /= "" && l.kind /= "csv") limitRows
+-- Each shape exercises a wide JSON input in the public run engine.
+jsonWide : List (String, Int)
+jsonWide = [
+  ("objects", 100000),
+  ("string", 200000),
+  ("lines", 100000),
+  ("longline", 100000),
+]
 
-test "each json limits row runs at its ok size and overflows at the next" = withBinAndFile
+test "json parses wide input under medaka run, as the page says" = withBinAndFile
   "limit_json"
   (bin file =>
-    let at l n = spawnBody bin file (runIn "KIND=\{l.kind} N=\{intToString n} ")
     expectEach
-      (flatMap
-        (l => [
-          (
-            "\{l.kind} \{intToString l.ok} runs",
-            expectEqual (Ok (jsonProbeOut l.kind l.ok)) (clean (at l l.ok)),
-          ),
-          (
-            "\{l.kind} \{intToString l.over} overflows",
-            match at l l.over
-              Err e => fail e
-              Ok (0, out, _) => fail "accepted: \{debug out}"
-              Ok (_, _, err) => expectTextContainsAll [overflowMessage] err,
-          ),
-        ])
-        jsonProbes))
-
-test "each json limits row builds at the large size the page gives" = withBinAndFile
-  "limit_json"
-  (bin file =>
-    let runOne l = "KIND=\{l.kind} N=\{intToString l.big} ./prog"
-    expectEqual
-      (Ok (concat (map (l => jsonProbeOut l.kind l.big) jsonProbes)))
-      (clean
-        (spawnBody
-          bin
-          file
-          ("MEDAKA_STRICT=1 \"$0\" build \"$1\" -o prog >/dev/null && "
-            ++ join " && " (map runOne jsonProbes)))))
+      (map
+        ((kind, n) => (
+          "\{kind} \{intToString n}",
+          expectEqual
+            (Ok (jsonWideOut kind))
+            (clean
+              (spawnBody bin file (runIn "KIND=\{kind} N=\{intToString n} "))),
+        ))
+        jsonWide))
 
 test "json.pretty writes an exponent where Python writes digits" = withBinAndFile
   "float_exponent"
@@ -485,7 +593,7 @@ test "diff.unified and GNU diff -u pick different shortest scripts for one tie" 
   gradedAs
     "tie.gnu"
     "tie"
-    "printf 'c\\na\\n' > a; printf 'b\\nc\\nc\\na\\na\\n' > b; diff -U3 --label A --label B a b; true"
+    "printf 'b\\na\\na\\na\\na\\n' > a; printf 'a\\na\\nb\\n' > b; diff -U3 --label A --label B a b; true"
 
 -- # The page
 
@@ -571,6 +679,9 @@ test "the page covers each first-round-trip topic" = match pageText ()
         "medaka run - <<'EOF'",
         "MEDAKA_SEED",
         "medaka run /dev/stdin",
+        "`readAll ()`",
+        "`exit n`",
+        "U+FFFD",
         "recursion too deep",
       ]
       page
@@ -626,6 +737,8 @@ cheatRowsText =
   `basename p`, `os.path.basename(p)` ==> `println (basename "src/lib/main.mdk")`
   `sort | uniq -c`, `Counter(xs)` ==> `println (debug (entries (countBy (x => x) ["a", "b", "a"])))`
   `diff -u a b`, `difflib.unified_diff` ==> `print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))`
+  `os.symlink(t, p)`, `ln -s t p` ==> `resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")`
+  `os.utime(p, (t, t))`, `touch -d @t p` ==> `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)`
   """
 
 cheatRows : List (String, String)

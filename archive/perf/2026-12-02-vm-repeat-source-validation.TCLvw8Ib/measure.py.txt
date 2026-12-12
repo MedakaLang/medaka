@@ -1,0 +1,50 @@
+from pathlib import Path
+import collections,csv,hashlib,os,random,statistics,subprocess as sp,sys,tempfile,time
+w,installation,validator,tmp=map(Path,sys.argv[1:]);d=Path(tempfile.mkdtemp(dir=tmp,prefix="vm-source-validation-samples-"))
+print(d,flush=True)
+rows=d/"rows";rows.mkdir()
+lib=installation/"stdlib";cli=installation/"medaka"
+env={k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_"))}
+env.update(MEDAKA_ROOT=str(installation),MEDAKA_STRICT="1",MEDAKA_VM_LINK="require",VM_FIB_N="25",GC_INITIAL_HEAP_SIZE="2147483648",MEDAKA_CODEGEN_JOBS="1")
+def call(cmd):
+    p=sp.run(cmd,cwd=d,env=env,capture_output=True,timeout=90)
+    assert (p.returncode,p.stderr)==(0,b""),(cmd,p.returncode,p.stderr[:1000])
+    return p.stdout
+def verdict(mode,entry):
+    return [validator,mode,rows,entry,lib]
+fib=d/"fib.mdk"
+fib.write_text('fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\nmain = println (fib (optionOr 0 (stringToInt (optionOr "" (getEnv "VM_FIB_N")))))\n')
+signed=d/"fib_typed.mdk";signed.write_text("fib : Int -> Int\n"+fib.read_text())
+cases={}
+files={"startup4":w/"test/stage_count_fixtures/startup4.mdk","fib25":signed,"inferred-fib25":fib,"sql":w/"sqlite/sql_probe.mdk"}
+for name,entry in files.items():
+    expected=call([cli,"run",entry])
+    if name=="startup4":assert expected==b"hi\n"
+    elif "fib25" in name:assert expected==b"75025\n"
+    else:assert all(token in expected for token in [b"87/87 PASS",b"38/38 PASS",b"12/12 PASS",b"TOTAL: PASS"])
+    expected_graph=call(verdict("record",entry))
+    assert call(verdict("warm",entry))==call(verdict("parse",entry))==expected_graph
+    (d/(name+".graph")).write_bytes(expected_graph)
+    obj=d/(name+".index")
+    assert call([cli,"test","--vm-probe","build",entry,obj,entry])==b""
+    replay=[cli,"test","--vm-probe","run",obj]
+    cases[name,"from-source"]=[([cli,"run",entry],expected)]
+    cases[name,"replay"]=[(replay,expected)]
+    cases[name,"parse-and-hash"]=[(verdict("parse",entry),expected_graph)]
+    cases[name,"verify-graph"]=[(verdict("warm",entry),expected_graph)]
+    cases[name,"verify-and-replay"]=[(verdict("warm",entry),expected_graph),(replay,expected)]
+    print(name,len(expected_graph.splitlines()),hashlib.sha256(expected_graph).hexdigest(),flush=True)
+rng=random.Random(4792)
+values=collections.defaultdict(list)
+with (d/"samples.tsv").open("w",buffering=1) as stream:
+    writer=csv.writer(stream,delimiter="\t",lineterminator="\n")
+    writer.writerow(["lap","case","arm","ms"])
+    for lap in range(-1,11):
+        keys=list(cases);rng.shuffle(keys)
+        for key in keys:
+            start=time.monotonic_ns()
+            for cmd,expected in cases[key]:assert call(cmd)==expected
+            ms=(time.monotonic_ns()-start)/1e6
+            if lap>=0:
+                writer.writerow([lap,*key,ms]);values[key].append(ms)
+for key,vals in sorted(values.items()):print(*key,round(statistics.median(vals),3),flush=True)

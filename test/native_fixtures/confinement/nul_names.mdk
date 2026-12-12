@@ -1,0 +1,57 @@
+-- A path with an embedded NUL is refused with an Err before the grant is judged
+-- and before any system call, because the grant check and the operating system
+-- would otherwise read different names.  The names below end in a NUL, or carry
+-- text after it: a dangling link, a link out, a parent climb and a name inside
+-- the grant are all refused the same way, so none of them is acted on as its
+-- prefix.  run.sh builds the tree and runs it under `run`, as a built binary and
+-- on wasm; confine_untouched checks that nothing outside cfg/ was created.  A
+-- copy or a rename whose destination holds a NUL answers EINVAL whatever its
+-- source is: absent, outside the grant, or fine.
+import fs.{copyFile, errCode}
+import string.{contains}
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) =
+  if contains "is outside the granted authority" e then
+    "Refused"
+  else
+    "Err (host)"
+
+writeCfg : String -> <FileWrite "cfg/*"> Result String Unit
+writeCfg name = writeFile ("cfg/" ++ name) "ESCAPED"
+
+appendCfg : String -> <FileWrite "cfg/*"> Result String Unit
+appendCfg name = appendFile ("cfg/" ++ name) "ESCAPED"
+
+readCfg : String -> <FileRead "cfg/*"> Result String String
+readCfg name = readFile ("cfg/" ++ name)
+
+codeOf : Result String a -> String
+codeOf (Ok _) = "Ok"
+codeOf (Err e) = errCode e
+
+copyCfg : String -> String -> <FileRead "cfg/*", FileWrite "cfg/*"> Result String Unit
+copyCfg src dst = copyFile ("cfg/" ++ src) ("cfg/" ++ dst)
+
+renameCfg : String -> String -> <FileWrite "cfg/*"> Result String Unit
+renameCfg src dst = rename ("cfg/" ++ src) ("cfg/" ++ dst)
+
+main =
+  println "dangling: \{said (writeCfg "dangling")}"
+  println "dangling nul: \{said (writeCfg "dangling\u{0}")}"
+  println "dangling nul text: \{said (writeCfg "dangling\u{0}x")}"
+  println "dangling append: \{said (appendCfg "dangling\u{0}")}"
+  println "link out nul: \{said (writeCfg "out\u{0}")}"
+  println "up nul: \{said (writeCfg "../new.txt\u{0}")}"
+  println "up after nul: \{said (writeCfg "a.txt\u{0}/../../new.txt")}"
+  println "read link out nul: \{said (readCfg "out\u{0}")}"
+  println "inside nul: \{said (writeCfg "b.txt\u{0}junk")}"
+  println "read inside nul: \{said (readCfg "a.txt\u{0}junk")}"
+  println "read back: \{said (readCfg "b.txt")}"
+  println "copy absent src, nul dst: \{codeOf (copyCfg "absent.txt" "c.txt\u{0}x")}"
+  println "copy outside src, nul dst: \{codeOf (copyCfg "../secret.txt" "c.txt\u{0}x")}"
+  println "copy inside src, nul dst: \{codeOf (copyCfg "a.txt" "c.txt\u{0}x")}"
+  println "rename absent src, nul dst: \{codeOf (renameCfg "absent.txt" "r.txt\u{0}x")}"
+  println "rename outside src, nul dst: \{codeOf (renameCfg "../secret.txt" "r.txt\u{0}x")}"
+  println "rename inside src, nul dst: \{codeOf (renameCfg "a.txt" "r.txt\u{0}x")}"

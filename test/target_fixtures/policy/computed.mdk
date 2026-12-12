@@ -1,0 +1,7 @@
+-- The program started is read from the environment, so the row holds all of
+-- `Exec`, which a policy naming programs does not grant.
+main =
+  let program = optionOr "echo" (getEnv "TOOL")
+  match runCommand program ["hi"]
+    Ok (_, out, _) => putStr out
+    Err reason => putStrLn reason

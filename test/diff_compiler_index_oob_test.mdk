@@ -47,55 +47,70 @@
    corpus, neither of which the interpreter binds. -}
 
 import compiler_cli_test_support.{
-  RuntimeOutcome(..), fatalOutcomeSweep, rosterAgreement
+  RuntimeOutcome(..), fatalOutcomeSweep, expectVerbExitStartsWithAndContains,
+  rosterAgreement
 }
-import test_process.{medakaRoot}
+import json as J
+import test.{Expectation, expectAll, expectEqual, fail}
+import test_process.{boundedVerb, medakaBin, medakaRoot, underRoot}
 
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/index_oob_fixtures"
 
--- The numeric guards' own wording: the abort formats the offending index.
-oob : String -> RuntimeOutcome
-oob i = Aborts "E-INDEX-OOB" "index \{i} out of bounds"
-
--- The same abort from an `xs[i]` read through one of the prelude's own `Index`
--- impls, which a built binary locates where `medaka run` does: the start of
--- the read.  A write, and a read through an impl outside the prelude, are not
--- located natively.
+-- Both engines identify the read or the library guard that rejected it.
 oobAt : String -> RuntimeOutcome
 oobAt i = AbortsLocated "E-INDEX-OOB" "index \{i} out of bounds"
 
 -- | The size of the corpus, written down so that a corpus which silently
 -- shrank is red. Growing it is expected: add the row and raise this.
 declaredFixtureCount : Int
-declaredFixtureCount = 18
+declaredFixtureCount = 20
 
 rows : List (String, RuntimeOutcome)
 rows = [
   ("index_oob_read", oobAt "9"),
-  ("index_oob_write", oob "9"),
+  ("index_oob_write", Aborts "E-INDEX-OOB" "index 9 out of bounds"),
   ("index_oob_negative", oobAt "-3"),
   ("index_oob_string", oobAt "10"),
   ("index_oob_string_at_length", oobAt "3"),
   ("index_oob_string_negative", oobAt "-1"),
   ("index_oob_string_empty", oobAt "0"),
-  ("index_oob_vector", oob "4"),
-  ("index_oob_array_set_in_place", oob "9"),
-  ("index_oob_vector_set_in_place", oob "4"),
+  ("index_oob_vector", oobAt "4"),
+  ("index_oob_array_set_in_place", oobAt "9"),
+  ("index_oob_vector_set_in_place", oobAt "4"),
   -- The prose arm: `indexError "…"` straight from source, with no number
   -- anywhere in the line. Its whole assertion is that the caller's own words
   -- survive to both engines.
-  ("index_oob_message", Aborts "E-INDEX-OOB" "custom message"),
+  ("index_oob_message", AbortsLocated "E-INDEX-OOB" "custom message"),
   ("index_oob_list", oobAt "5"),
   -- Map/HashMap name the absent key via `debug`: ordinary, empty-string and
   -- whitespace-only keys must each be visibly, correctly quoted.
-  ("index_oob_map_key", Aborts "E-INDEX-OOB" "key not found: \"gamma\""),
-  ("index_oob_map_key_empty", Aborts "E-INDEX-OOB" "key not found: \"\""),
-  ("index_oob_map_key_whitespace", Aborts "E-INDEX-OOB" "key not found: \" \""),
-  ("index_oob_hash_map_key", Aborts "E-INDEX-OOB" "key not found: \"gamma\""),
+  ("index_oob_map_key", AbortsLocated "E-INDEX-OOB" "key not found: \"gamma\""),
+  (
+    "index_oob_map_key_empty",
+    AbortsLocated "E-INDEX-OOB" "key not found: \"\"",
+  ),
+  (
+    "index_oob_map_key_whitespace",
+    AbortsLocated "E-INDEX-OOB" "key not found: \" \"",
+  ),
+  (
+    "index_oob_hash_map_key",
+    AbortsLocated "E-INDEX-OOB" "key not found: \"gamma\"",
+  ),
   (
     "nonexhaustive_guard_chain",
     AbortsLocated "E-NONEXHAUSTIVE-MATCH" "non-exhaustive match",
+  ),
+  -- An empty record pattern misses the other constructor: the refutable-binding
+  -- warning goes to stderr beside the trap, on `run` as on `check`.
+  (
+    "nonexhaustive_empty_record_pattern",
+    AbortsLocated "E-NONEXHAUSTIVE-MATCH" "non-exhaustive match",
+  ),
+  (
+    "nonexhaustive_empty_record_lambda",
+    Aborts "E-NONEXHAUSTIVE-MATCH" "non-exhaustive match",
   ),
   ("index_ok", Prints "5\n7\n50\n70\na\nc\n8\n9"),
 ]
@@ -105,3 +120,72 @@ test "every fixture pins a runtime outcome" =
 
 test "run and build+exec agree with every fixture's pinned outcome" =
   fatalOutcomeSweep (corpus ()) declaredFixtureCount rows
+
+-- A compiled container can raise its own error or delegate an unlocated
+-- prelude error to the application that entered it.
+boundsRange : String -> String -> String -> Int -> Int -> <Exec, IO> Expectation
+boundsRange fixture source code start end =
+  let args engine =
+    [medakaBin (), "run", "--engine=\{engine}", "--json", underRoot fixture]
+  let run policy engine =
+    boundedVerb "env" (["MEDAKA_VM_LINK=\{policy}"] ++ args engine)
+  match run "auto" "eval"
+    Ok (1, "", text) => match J.parse text
+      Err why => fail (debug why)
+      Ok envelope =>
+        let diag keys =
+          J.atPath (["files", "0", "diagnostics", "0"] ++ keys) envelope
+        let expected = Ok (1, "", text)
+        expectAll [
+          expectEqual
+            (Ok (J.JString (underRoot source)))
+            (J.atPath ["files", "0", "file"] envelope),
+          expectEqual (Ok (J.JString code)) (diag ["code"]),
+          expectEqual
+            (Ok (J.JInt start))
+            (diag ["range", "start", "character"]),
+          expectEqual (Ok (J.JInt end)) (diag ["range", "end", "character"]),
+          expectEqual expected (run "require" "vm"),
+          expectEqual expected (run "closed" "vm"),
+        ]
+    other => fail (debug other)
+
+test "container errors preserve explicit and inherited ranges in both VM modes" =
+  let user = "test/index_oob_fixtures/index_oob_message.mdk"
+  let slice = "test/slice_oob_fixtures/slice_oob_half.mdk"
+  let listSlice = "test/slice_oob_fixtures/slice_oob_list_half.mdk"
+  expectAll [
+    boundsRange user user "E-INDEX-OOB" 7 17,
+    boundsRange
+      "test/index_oob_fixtures/index_oob_map_key.mdk"
+      "stdlib/map.mdk"
+      "E-INDEX-OOB"
+      12
+      22,
+    boundsRange
+      "test/index_oob_fixtures/index_oob_array_set_in_place.mdk"
+      "stdlib/array.mdk"
+      "E-INDEX-OOB"
+      4
+      16,
+    boundsRange slice slice "E-SLICE-OOB" 15 32,
+    boundsRange listSlice listSlice "E-SLICE-OOB" 15 35,
+  ]
+
+-- The warning half of the empty-record-pattern miss: `check` accepts (exit 0)
+-- and names the missing constructor, where `run` goes on to trap.
+test "check warns on an empty record pattern that misses a constructor" = expectAll
+  [
+    expectVerbExitStartsWithAndContains
+      "check"
+      ["\{corpus ()}/nonexhaustive_empty_record_pattern.mdk"]
+      0
+      ""
+      ["warning: ", "non-exhaustive match on `S`: missing `B _`"],
+    expectVerbExitStartsWithAndContains
+      "check"
+      ["\{corpus ()}/nonexhaustive_empty_record_lambda.mdk"]
+      0
+      ""
+      ["warning: ", "refutable binding pattern on `S`: missing `B _`"],
+  ]

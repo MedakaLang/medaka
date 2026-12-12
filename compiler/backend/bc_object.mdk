@@ -47,6 +47,10 @@ public export data SourceSite =
   | NoSourceSite
   | SourceSite String Int Int Int Int
   deriving (Eq, Debug)
+-- A file of the program's site table: the id a native trap's packed site names
+-- it by, and its path.
+public export data SiteFile = SiteFile Int String deriving (Eq, Debug)
+
 public export data FunctionCode = FunctionCode {
   name : String,
   argumentCount : Int,
@@ -59,6 +63,12 @@ public export data BytecodeObject = BytecodeObject {
   isaVersion : Int,
   nativeAbiVersion : Int,
   moduleName : String,
+  package : Option String,
+  needs : List String,
+  -- Meaningful only when the object names a package, which it is loaded
+  -- against: the files the program's native traps name, joined to the binary's
+  -- own table at load time. Empty for a closed object, whose sites carry paths.
+  siteFiles : List SiteFile,
   constants : List Constant,
   references : List Reference,
   functions : List FunctionCode,
@@ -72,7 +82,7 @@ public export data ObjectFault =
 
 export
 formatVersion : Int
-formatVersion = 5
+formatVersion = 7
 
 numberTag : NumberKind -> Int
 numberTag IntBits = 0
@@ -271,13 +281,36 @@ readSite = defer
         deferPure (SourceSite file line column endLine endColumn)
     _ => BP.failWith "unknown source site tag"
 
-readInitializer : BP.ByteParser (Option Int)
-readInitializer = defer
+-- An optional field: tag 0 for none, tag 1 then the [payload]; [fault] is the
+-- failure for any other tag.
+readTagged : BP.ByteParser a -> String -> BP.ByteParser (Option a)
+readTagged payload fault = defer
   tag <- BP.anyByte
   match u8ToInt tag
     0 => deferPure None
-    1 => deferMap Some readWord
-    _ => BP.failWith "invalid initializer tag"
+    1 => deferMap Some payload
+    _ => BP.failWith fault
+
+readInitializer : BP.ByteParser (Option Int)
+readInitializer = readTagged readWord "invalid initializer tag"
+
+readPackage : BP.ByteParser (Option String)
+readPackage = readTagged readText "invalid package tag"
+
+readSiteFile : BP.ByteParser SiteFile
+readSiteFile = defer
+  id <- readWord
+  path <- readText
+  if id == 0 || id >= 65536 || path == "" then
+    BP.failWith "site file needs a 16-bit id and a path"
+  else
+    deferPure (SiteFile id path)
+
+-- The site files follow the object's needs, and only an object that names a
+-- package has them.
+readSiteFiles : Option String -> BP.ByteParser (List SiteFile)
+readSiteFiles None = deferPure []
+readSiteFiles (Some _) = readList 8 readSiteFile
 
 readObject : BP.ByteParser BytecodeObject
 readObject = defer
@@ -292,6 +325,9 @@ readObject = defer
     isa <- readWord
     abi <- readWord
     moduleName <- readText
+    package <- readPackage
+    needs <- readList 4 readText
+    siteFiles <- readSiteFiles package
     constants <- readList 1 readConstant
     references <- readList 5 readReference
     functions <- readList 20 readFunction
@@ -302,6 +338,9 @@ readObject = defer
         isa
         abi
         moduleName
+        package
+        needs
+        siteFiles
         constants
         references
         functions
@@ -468,13 +507,36 @@ writeSite builder (SourceSite file line column endLine endColumn) = do
   writeWord builder endLine
   writeWord builder endColumn
 
-writeInitializer : BB.Builder -> Option Int -> Result ObjectFault Unit
-writeInitializer builder None =
+writeSiteFile : BB.Builder -> SiteFile -> Result ObjectFault Unit
+writeSiteFile builder (SiteFile id path) = do
+  writeWord builder id
+  writeText builder path
+
+writeSiteFiles : BB.Builder ->
+  Option String ->
+  List SiteFile ->
+  Result ObjectFault Unit
+writeSiteFiles _ None [] = Ok ()
+writeSiteFiles _ None _ = Err (ObjectFault 0 "site files without a package")
+writeSiteFiles builder (Some _) files =
+  writeList builder (writeSiteFile builder) files
+
+writeTagged : (BB.Builder -> a -> Result ObjectFault Unit) ->
+  BB.Builder ->
+  Option a ->
+  Result ObjectFault Unit
+writeTagged _ builder None =
   writeTag builder 0
   Ok ()
-writeInitializer builder (Some index) =
+writeTagged write builder (Some value) =
   writeTag builder 1
-  writeWord builder index
+  write builder value
+
+writeInitializer : BB.Builder -> Option Int -> Result ObjectFault Unit
+writeInitializer = writeTagged writeWord
+
+writePackage : BB.Builder -> Option String -> Result ObjectFault Unit
+writePackage = writeTagged writeText
 
 export
 encodeObject : BytecodeObject -> Result ObjectFault B.Bytes
@@ -485,6 +547,9 @@ encodeObject object = do
   writeWord builder object.isaVersion
   writeWord builder object.nativeAbiVersion
   writeText builder object.moduleName
+  writePackage builder object.package
+  writeList builder (writeText builder) object.needs
+  writeSiteFiles builder object.package object.siteFiles
   writeList builder (writeConstant builder) object.constants
   writeList builder (writeReference builder) object.references
   writeList builder (writeFunction builder) object.functions

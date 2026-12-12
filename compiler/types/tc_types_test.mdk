@@ -54,15 +54,19 @@ sampleElab = ElabResult {
 
 sampleInputs : Option EntryKey -> DriveInputs
 sampleInputs driver = DriveInputs {
+  diIncrements = omEmpty,
   diExecutedMainDriver = driver,
   diManifestRequests = [],
   diStdlibOwned = omEmpty,
   diFlatEntryIsStdlib = False,
+  diOwnershipKnown = False,
   diTrace = None,
   diIoJoinGrants = [],
   diProfileName = "default",
   diPreludeKey = None,
   diSibling = [],
+  diRejected = [],
+  diScopeAnswers = None,
 }
 
 keyPair : Option EntryKey -> Option (String, String)

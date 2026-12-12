@@ -1,0 +1,26 @@
+next : Seq a b -> <a> Option (b, Seq a b)
+unfold : (a -> <b> Option (c, a)) -> a -> Seq b c
+drop : Int -> Seq a b -> Seq a b
+takeWhile : (a -> <b> Bool) -> Seq b a -> Seq b a
+dropWhile : (a -> <b> Bool) -> Seq b a -> Seq b a
+zip : Seq a b -> Seq a c -> Seq a (b, c)
+append : Seq a b -> Seq a b -> Seq a b
+flatMap : (a -> <b> Seq b c) -> Seq b a -> Seq b c
+iterate : (a -> <b> a) -> a -> Seq b a
+repeat : a -> Seq b a
+cycle : Seq a b -> Seq a b
+range : Int -> Int -> Seq a Int
+chunks : Int -> Seq a b -> Seq a (Array b)
+indexed : Seq a b -> Seq a (Int, b)
+scan : (a -> b -> <c> a) -> a -> Seq c b -> Seq c a
+consEnum : Map a b -> Enum a b -> Enum a b
+stepEnum : Enum a b -> Option ((a, b), Enum a b)
+mapToSeq : Map a b -> Seq c (a, b)
+nextChar : StrCursor -> Option (Char, StrCursor)
+startCursor : String -> StrCursor
+chars : String -> Seq a Char
+sameKeys : Eq a => Map a b -> Map a c -> Bool
+stdinLines : Unit -> Seq <Stdin | a> String
+numberedLines : Unit -> <Stdin> List (Int, String)
+main : <Stdout> Unit
+exit 0

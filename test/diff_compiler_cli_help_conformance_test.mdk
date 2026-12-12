@@ -296,8 +296,8 @@ knownFrom msgs = (
 rejectsUnknown : String -> String -> Bool
 rejectsUnknown msg flag =
   any
-    (pat => S.contains pat (S.toLower msg))
-    (rejectionPatterns (S.toLower flag))
+    (pat => S.contains pat (S.toLowerAscii msg))
+    (rejectionPatterns (S.toLowerAscii flag))
 
 rejectionPatterns : String -> List String
 rejectionPatterns f = [

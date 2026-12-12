@@ -1,0 +1,9 @@
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_f_effect_seq.mdk:51:15: `countLines` runs the caller-chosen row <Stdin | a> where only <Stdin> is allowed; declare it on the arrow that runs it, `-> <Stdin | a> ...`
+  |
+51 | countLines _ = fold (acc _ => acc + 1) 0 stdinLines
+  |                ^
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_f_effect_seq.mdk:56:2: `numbered` runs the caller-chosen row <Stdin | a> where only <Stdin> is allowed; declare it on the arrow that runs it, `-> <Stdin | a> ...`
+  |
+56 |   fold (acc p => p :: acc) [] (zip (fromList [1, 2, 3]) stdinLines)
+  |   ^
+exit 1

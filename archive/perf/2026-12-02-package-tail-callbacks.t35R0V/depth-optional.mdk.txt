@@ -1,0 +1,8 @@
+narrow : Int -> Int
+narrow n = if n == 0 then 42 else option 0 wide (Some (n - 1))
+wide : Int -> Int
+wide n = if n == 0 then 23 else option 0 narrow (Some (n - 1))
+
+main = match args ()
+  [n] => println (narrow (optionOr 0 (stringToInt n)))
+  _ => println 0

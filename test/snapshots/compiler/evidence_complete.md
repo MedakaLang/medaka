@@ -1,5 +1,5 @@
 # META
-source_lines=243
+source_lines=246
 stages=DESUGAR,MARK
 # SOURCE
 -- The completeness judgment over the solver's final evidence: does every
@@ -171,6 +171,9 @@ isUnrouted : Route -> Bool
 isUnrouted RNone = True
 isUnrouted _ = False
 
+-- A route word is an instance key when it carries a type part (`route_key` writes the `|`);
+-- a word without one names a head.
+export
 isInstanceKey : String -> Bool
 isInstanceKey key = contains "|" key
 
@@ -252,8 +255,8 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "split" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "splitLast" false))))
 (DData Abstract "HoleKind" () ((variant "UnroutedMethod" (ConPos)) (variant "HeadTagRoute" (ConPos)) (variant "UnroutedPrerequisite" (ConPos)) (variant "UnroutedDictSlot" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "HoleKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "UnroutedMethod") (PCon "UnroutedMethod")) () (EVar "True")) (arm (PTuple (PCon "HeadTagRoute") (PCon "HeadTagRoute")) () (EVar "True")) (arm (PTuple (PCon "UnroutedPrerequisite") (PCon "UnroutedPrerequisite")) () (EVar "True")) (arm (PTuple (PCon "UnroutedDictSlot") (PCon "UnroutedDictSlot")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "HoleKind")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "UnroutedMethod") () (ELit (LString "UnroutedMethod"))) (arm (PCon "HeadTagRoute") () (ELit (LString "HeadTagRoute"))) (arm (PCon "UnroutedPrerequisite") () (ELit (LString "UnroutedPrerequisite"))) (arm (PCon "UnroutedDictSlot") () (ELit (LString "UnroutedDictSlot")))))))
+(DImpl true "Eq" ((TyCon "HoleKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnroutedMethod") (PCon "UnroutedMethod")) () (EVar "True")) (arm (PTuple (PCon "HeadTagRoute") (PCon "HeadTagRoute")) () (EVar "True")) (arm (PTuple (PCon "UnroutedPrerequisite") (PCon "UnroutedPrerequisite")) () (EVar "True")) (arm (PTuple (PCon "UnroutedDictSlot") (PCon "UnroutedDictSlot")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "HoleKind")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "UnroutedMethod") () (ELit (LString "UnroutedMethod"))) (arm (PCon "HeadTagRoute") () (ELit (LString "HeadTagRoute"))) (arm (PCon "UnroutedPrerequisite") () (ELit (LString "UnroutedPrerequisite"))) (arm (PCon "UnroutedDictSlot") () (ELit (LString "UnroutedDictSlot")))))))
 (DData Public "EvidenceRow" () ((variant "OccurrenceRow" (ConPos (TyCon "String") (TyCon "String") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "DictAppRow" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "SiteRow" (ConPos (TyCon "Route")))) ())
 (DData Public "Inner" () ((variant "Inner" (ConPos (TyCon "Bool") (TyCon "Bool")))) ())
 (DTypeSig true "innerNone" (TyCon "Inner"))
@@ -292,7 +295,7 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DTypeSig false "isUnrouted" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "isUnrouted" ((PCon "RNone")) (EVar "True"))
 (DFunDef false "isUnrouted" (PWild) (EVar "False"))
-(DTypeSig false "isInstanceKey" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig true "isInstanceKey" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isInstanceKey" ((PVar "key")) (EApp (EApp (EVar "contains") (ELit (LString "|"))) (EVar "key")))
 (DTypeSig false "routeChildren" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
 (DFunDef false "routeChildren" ((PCon "RKey" PWild (PVar "ds") (PVar "ms"))) (EBinOp "++" (EVar "ds") (EVar "ms")))
@@ -319,7 +322,7 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DFunDef false "headOf" ((PVar "routes")) (EMatch (EApp (EVar "firstHead") (EVar "routes")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "bareName") (ELit (LString "."))) (EVar "key"))) (arm (PCon "None") () (ELit (LString "?")))))
 (DTypeSig false "firstHead" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "firstHead" ((PList)) (EVar "None"))
-(DFunDef false "firstHead" ((PCons (PCon "RKey" (PVar "key") (PVar "ds") (PVar "ms")) (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))) (EApp (EVar "Some") (EVar "key")) (EIf (EVar "otherwise") (EApp (EVar "firstHead") (EBinOp "++" (EBinOp "++" (EVar "ds") (EVar "ms")) (EVar "rest"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "firstHead" ((PCons (PCon "RKey" (PVar "key") (PVar "ds") (PVar "ms")) (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))) (EApp (EVar "Some") (EVar "key")) (EIf (EVar "otherwise") (EApp (EVar "firstHead") (EBinOp "++" (EBinOp "++" (EVar "ds") (EVar "ms")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "firstHead" ((PCons (PCon "RProj" (PVar "r") PWild) (PVar "rest"))) (EApp (EVar "firstHead") (EBinOp "::" (EVar "r") (EVar "rest"))))
 (DFunDef false "firstHead" ((PCons PWild (PVar "rest"))) (EApp (EVar "firstHead") (EVar "rest")))
 (DTypeSig false "bareName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -339,8 +342,8 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "split" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "splitLast" false))))
 (DData Abstract "HoleKind" () ((variant "UnroutedMethod" (ConPos)) (variant "HeadTagRoute" (ConPos)) (variant "UnroutedPrerequisite" (ConPos)) (variant "UnroutedDictSlot" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "HoleKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "UnroutedMethod") (PCon "UnroutedMethod")) () (EVar "True")) (arm (PTuple (PCon "HeadTagRoute") (PCon "HeadTagRoute")) () (EVar "True")) (arm (PTuple (PCon "UnroutedPrerequisite") (PCon "UnroutedPrerequisite")) () (EVar "True")) (arm (PTuple (PCon "UnroutedDictSlot") (PCon "UnroutedDictSlot")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "HoleKind")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "UnroutedMethod") () (ELit (LString "UnroutedMethod"))) (arm (PCon "HeadTagRoute") () (ELit (LString "HeadTagRoute"))) (arm (PCon "UnroutedPrerequisite") () (ELit (LString "UnroutedPrerequisite"))) (arm (PCon "UnroutedDictSlot") () (ELit (LString "UnroutedDictSlot")))))))
+(DImpl true "Eq" ((TyCon "HoleKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnroutedMethod") (PCon "UnroutedMethod")) () (EVar "True")) (arm (PTuple (PCon "HeadTagRoute") (PCon "HeadTagRoute")) () (EVar "True")) (arm (PTuple (PCon "UnroutedPrerequisite") (PCon "UnroutedPrerequisite")) () (EVar "True")) (arm (PTuple (PCon "UnroutedDictSlot") (PCon "UnroutedDictSlot")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "HoleKind")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "UnroutedMethod") () (ELit (LString "UnroutedMethod"))) (arm (PCon "HeadTagRoute") () (ELit (LString "HeadTagRoute"))) (arm (PCon "UnroutedPrerequisite") () (ELit (LString "UnroutedPrerequisite"))) (arm (PCon "UnroutedDictSlot") () (ELit (LString "UnroutedDictSlot")))))))
 (DData Public "EvidenceRow" () ((variant "OccurrenceRow" (ConPos (TyCon "String") (TyCon "String") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "DictAppRow" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "SiteRow" (ConPos (TyCon "Route")))) ())
 (DData Public "Inner" () ((variant "Inner" (ConPos (TyCon "Bool") (TyCon "Bool")))) ())
 (DTypeSig true "innerNone" (TyCon "Inner"))
@@ -379,7 +382,7 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DTypeSig false "isUnrouted" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "isUnrouted" ((PCon "RNone")) (EVar "True"))
 (DFunDef false "isUnrouted" (PWild) (EVar "False"))
-(DTypeSig false "isInstanceKey" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig true "isInstanceKey" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isInstanceKey" ((PVar "key")) (EApp (EApp (EVar "contains") (ELit (LString "|"))) (EVar "key")))
 (DTypeSig false "routeChildren" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
 (DFunDef false "routeChildren" ((PCon "RKey" PWild (PVar "ds") (PVar "ms"))) (EBinOp "++" (EVar "ds") (EVar "ms")))
@@ -406,7 +409,7 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DFunDef false "headOf" ((PVar "routes")) (EMatch (EApp (EVar "firstHead") (EVar "routes")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "bareName") (ELit (LString "."))) (EVar "key"))) (arm (PCon "None") () (ELit (LString "?")))))
 (DTypeSig false "firstHead" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "firstHead" ((PList)) (EVar "None"))
-(DFunDef false "firstHead" ((PCons (PCon "RKey" (PVar "key") (PVar "ds") (PVar "ms")) (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))) (EApp (EVar "Some") (EVar "key")) (EIf (EVar "otherwise") (EApp (EVar "firstHead") (EBinOp "++" (EBinOp "++" (EVar "ds") (EVar "ms")) (EVar "rest"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "firstHead" ((PCons (PCon "RKey" (PVar "key") (PVar "ds") (PVar "ms")) (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))) (EApp (EVar "Some") (EVar "key")) (EIf (EVar "otherwise") (EApp (EVar "firstHead") (EBinOp "++" (EBinOp "++" (EVar "ds") (EVar "ms")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "firstHead" ((PCons (PCon "RProj" (PVar "r") PWild) (PVar "rest"))) (EApp (EVar "firstHead") (EBinOp "::" (EVar "r") (EVar "rest"))))
 (DFunDef false "firstHead" ((PCons PWild (PVar "rest"))) (EApp (EVar "firstHead") (EVar "rest")))
 (DTypeSig false "bareName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

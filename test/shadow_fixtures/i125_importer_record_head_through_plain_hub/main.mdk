@@ -1,0 +1,9 @@
+-- A hub that re-exports `R` without `(..)` carries no constructor, so the
+-- record pattern and construction are each unbound, remedy `import a.{R(..)}`
+import h.{R}
+
+getV : R -> Int
+getV r = match r
+  R { v } => v + 100
+
+main = println (getV (R { v = 4 }))

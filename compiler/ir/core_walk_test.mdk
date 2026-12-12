@@ -2,6 +2,7 @@ import test.{expectAll, expectEqual}
 import string.{split}
 import support.util.{reverseL}
 import frontend.ast.{
+  TyConOrigin(..),
   Addr(..),
   BinderId(..),
   Lit(..),
@@ -58,7 +59,7 @@ v : String -> CExpr
 v x = CVar x AGlobal
 
 site : CallSite
-site = CallSite CallDynamic False
+site = CallSite CallDynamic False noDeclLoc
 
 evidence : MethodEvidence
 evidence = MethodEvidence {
@@ -268,7 +269,9 @@ test "patBinders names the binders of every Pat constructor" = expectAll [
   expectEqual ["a"] (patBinders (pv "a")),
   expectEqual [] (patBinders PWild),
   expectEqual [] (patBinders (PLit (LInt 1))),
-  expectEqual ["a", "b"] (patBinders (PCon "K" [pv "a", PWild, pv "b"])),
+  expectEqual
+    ["a", "b"]
+    (patBinders (PCon "K" OriginUnresolved [pv "a", PWild, pv "b"])),
   expectEqual ["h", "t"] (patBinders (PCons (pv "h") (pv "t"))),
   expectEqual ["a", "b"] (patBinders (PTuple [pv "a", pv "b"])),
   expectEqual ["a", "b"] (patBinders (PList [pv "a", pv "b"])),
@@ -283,12 +286,15 @@ test "patBinders names the binders of every Pat constructor" = expectAll [
 
 test "patBinders reads a PRec pun as a binder and a field pattern by its subpattern" = expectAll
   [
-    expectEqual ["x", "y"] (patBinders (PRec "R" [pun "x", pun "y"] False)),
+    expectEqual
+      ["x", "y"]
+      (patBinders (PRec "R" OriginUnresolved [pun "x", pun "y"] False)),
     expectEqual
       ["inner", "z"]
       (patBinders
         (PRec
           "R"
+          OriginUnresolved
           [RecPatField "a" noDeclLoc noBinderId (Some (pv "inner")), pun "z"]
           True)),
   ]
@@ -300,6 +306,7 @@ test "pattern binder identities follow source order and the first alternative" =
   let pat =
     PRec
       "R"
+      OriginUnresolved
       [
         RecPatField "x" noDeclLoc a None,
         RecPatField
@@ -438,6 +445,7 @@ test "an arm pattern binder is renamed in its guard and body, a punned field bec
         CArm
           (PRec
             "R"
+            OriginUnresolved
             [RecPatField "k" noDeclLoc noBinderId (Some (pv "k2"))]
             False)
           [CGBool (v "k2")]
@@ -445,7 +453,10 @@ test "an arm pattern binder is renamed in its guard and body, a punned field bec
       ]))
     (renamedK
       (CMatch (v "k") [
-        CArm (PRec "R" [pun "k"] False) [CGBool (v "k")] (v "k"),
+        CArm
+          (PRec "R" OriginUnresolved [pun "k"] False)
+          [CGBool (v "k")]
+          (v "k"),
       ]))
 
 test "a let-group name is renamed in its clauses and the body" =

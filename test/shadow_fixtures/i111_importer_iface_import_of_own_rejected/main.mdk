@@ -1,0 +1,7 @@
+-- NS1: `import a.{I}` beside an own interface `I` is an error at the member
+import a.{I}
+
+interface I x where
+  sw : x -> Int
+
+main = println "unreached"

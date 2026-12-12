@@ -1,0 +1,41 @@
+diff --git a/compiler/types/module_interface_sexp.mdk b/compiler/types/module_interface_sexp.mdk
+index a5826346b8..c0aa4fecba 100644
+--- a/compiler/types/module_interface_sexp.mdk
++++ b/compiler/types/module_interface_sexp.mdk
+@@ -344,0 +345,24 @@ decRuntimeType path node = do
++localBinderReturns : SExp -> Option (Option RuntimeType)
++localBinderReturns (SList []) = Some None
++localBinderReturns (SList [SAtom text]) = map Some (runtimeTypeFromName text)
++localBinderReturns _ = None
++
++-- A local row needs its field paths only if a field fails to decode.
++localBinderRow : SExp -> Option BinderRow
++localBinderRow (SList [SAtom id, SAtom name, SAtom tag, returns, SAtom signed]) =
++  do
++    ord <- stringToInt id
++    ty <- runtimeTypeFromName tag
++    ret <- localBinderReturns returns
++    if signed == "true" || signed == "false" then
++      Some BinderRow {
++        brId = BinderId "" ord,
++        brName = name,
++        brType = ty,
++        brReturns = ret,
++        brSigned = signed == "true",
++      }
++    else
++      None
++localBinderRow _ = None
++
+@@ -346 +370,6 @@ decBinder : Reader BinderRow
+-decBinder path (SList [i, n, t, r, s]) = do
++decBinder path node = match localBinderRow node
++  Some row => Ok row
++  None => readBinderFields path node
++
++readBinderFields : Reader BinderRow
++readBinderFields path (SList [i, n, t, r, s]) = do
+@@ -363 +392,2 @@ decBinder path (SList [i, n, t, r, s]) = do
+-decBinder path node = refuse path node "expected a binder row of five fields"
++readBinderFields path node =
++  refuse path node "expected a binder row of five fields"

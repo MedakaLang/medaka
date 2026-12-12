@@ -1,0 +1,93 @@
+#include <assert.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "medaka_abi.h"
+#include "generated.h"
+
+typedef long long Word;
+typedef struct { const Word *address; Word size; } Cell;
+extern void mdk_register_static_cells(const void *, long long);
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static const Word nil = (MDK_TAG_NIL << 1) | 1;
+
+static Word make_syntax(Record *r) {
+  size_t words = 0, atoms = 0;
+  for (unsigned i = 0; i < r->count; i++) {
+    Node n = r->nodes[i];
+    words += n.kind == 2 ? 3 : 2;
+    if (n.kind == 0) { words += 3 + (n.b + 8u) / 8u; atoms++; }
+  }
+  Word *arena = calloc(words, sizeof(*arena));
+  Word *ids = calloc(r->count + 1u, sizeof(*ids));
+  Cell *cells = calloc(r->count + atoms, sizeof(*cells));
+  if (!arena || !ids || !cells) {
+    free(arena); free(ids); free(cells); return 0;
+  }
+  size_t used = 0, count = 0;
+  ids[0] = nil;
+  for (unsigned i = 0; i < r->count; i++) {
+    Node n = r->nodes[i];
+    Word *cell = arena + used;
+    ids[i + 1] = (Word)(uintptr_t)cell;
+    size_t width = n.kind == 2 ? 3 : 2;
+    cells[count++] = (Cell){cell, (Word)width};
+    used += width;
+    if (n.kind == 0) {
+      Word *str = arena + used;
+      size_t size = 3 + (n.b + 8u) / 8u;
+      const unsigned char *text = (const unsigned char *)r->pool + n.a;
+      size_t cps = 0;
+      for (size_t j = 0; j < n.b; j++) cps += (text[j] & 192) != 128;
+      str[0] = MDK_STR_TAG; str[1] = n.b; str[2] = (Word)cps;
+      memcpy((char *)str + MDK_STRING_BYTES_OFFSET, text, n.b);
+      cell[0] = SEXPR_ATOM; cell[1] = (Word)(uintptr_t)str;
+      cells[count++] = (Cell){str, (Word)size};
+      used += size;
+    } else {
+      assert(n.a <= i && n.b <= i);
+      cell[0] = n.kind == 1 ? SEXPR_LIST : MDK_TAG_CONS;
+      cell[1] = ids[n.a];
+      if (n.kind == 2) cell[2] = ids[n.b];
+    }
+  }
+  assert(used == words && count == r->count + atoms && r->root <= r->count);
+  Word result = ids[r->root];
+  mdk_register_static_cells(cells, (Word)count);
+  free(cells); free(ids);
+  return result;
+}
+
+Word lookup_section_syntax(Word value) {
+  if (getenv("VM_PLAIN_FACT_SYNTAX")) return 0;
+  const Word *s = (const Word *)(uintptr_t)value;
+  size_t size = (size_t)s[MDK_STRING_BYTE_LENGTH_SLOT];
+  const size_t total = sizeof(records) / sizeof(*records);
+  size_t lo = 0, hi = total;
+  while (lo < hi) {
+    size_t m = lo + (hi - lo) / 2;
+    if (records[m].bytes < size) lo = m + 1; else hi = m;
+  }
+  for (; lo < total && records[lo].bytes == size; lo++) {
+    Record *r = records + lo;
+    if (memcmp((const char *)s + MDK_STRING_BYTES_OFFSET,r->text,size)) continue;
+    pthread_mutex_lock(&lock);
+    if (!r->ready) r->ready = make_syntax(r);
+    Word found = r->ready;
+    pthread_mutex_unlock(&lock);
+    if (found && getenv("VM_TRACE_FACT_SYNTAX")) fprintf(stderr,"compiled fact syntax %s\n",r->module);
+    return found;
+  }
+  return 0;
+}
+
+int check_section_syntax(void) { return getenv("VM_VERIFY_FACT_SYNTAX") != NULL; }
+void compare_section_text(Word source, Word rendered) {
+  const Word *s = (const Word *)(uintptr_t)source, *r = (const Word *)(uintptr_t)rendered;
+  size_t n = (size_t)r[1];
+  if (s[1] != (Word)n + 1 || ((const char *)s)[MDK_STRING_BYTES_OFFSET + n] != '\n'
+      || memcmp((const char *)s + MDK_STRING_BYTES_OFFSET,(const char *)r + MDK_STRING_BYTES_OFFSET,n))
+    abort();
+}

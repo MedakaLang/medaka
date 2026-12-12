@@ -102,7 +102,7 @@ the guide says a program prints something, that is what the current compiler pri
 I spent a lot of time in college working in Haskell, a wonderful language that gave
 me a deep appreciation for functional programming. Since then I've been working in
 industry, mostly with more "practical" (though in my experience much less elegant)
-languages like Typescript. I miss Haskell's elegance, but there are many elements
+languages like TypeScript. I miss Haskell's elegance, but there are many elements
 of it that make it a hard sell for projects where _what_ you're delivering is much
 more important than _how_ you got there. Part of this goes to Haskell's nature as
 both a general purpose programming language and a research language that is

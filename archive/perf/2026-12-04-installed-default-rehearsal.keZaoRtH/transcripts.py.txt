@@ -1,0 +1,44 @@
+from pathlib import Path
+import hashlib, json, os, re, subprocess, sys, time
+source, installed, out = (Path(arg).resolve() for arg in sys.argv[1:])
+out.mkdir(exist_ok=False)
+pds=source/"pds/test"
+env={k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_"))}
+env.update(MEDAKA_STRICT="1", MEDAKA_ROOT=str(installed))
+def transcript(path):
+    text=path.read_text()
+    constants={n:json.loads(v) for n,v in re.findall(r'(?m)^(\w+) =\s*("(?:\\.|[^"\\])*")\s*$',text)}
+    block=text.split("transcript = [",1)[1].split("\n]",1)[0].strip()
+    values=[]
+    for line in block.splitlines():
+        raw=re.sub(r'\\\{(\w+)\}',lambda m:json.dumps(constants[m[1]])[1:-1],line.strip().removesuffix(","))
+        values.append(json.loads(raw))
+    return ("\n".join(values)+"\n").encode()
+cases=[("protocol",pds/"protocol_all_engines_main.mdk",[],transcript(pds/"protocol_all_engines_test.mdk")),
+       ("read-routes",pds/"read_routes_all_engines_main.mdk",[pds/"vectors/pds_protected_methods_corpus.txt"],transcript(pds/"read_routes_support.mdk")),
+       ("did-key",pds/"did_key_all_engines_main.mdk",[pds/"vectors/pds_did_key_corpus.txt"],None)]
+failures=[]
+for name,entry,args,want in cases:
+    route=out/(name+".route")
+    start=time.monotonic()
+    try:
+        p=subprocess.run([installed/"medaka","run",entry,*args],env=dict(env,MEDAKA_VM_LINK_REPORT=str(route)),cwd=out,capture_output=True,timeout=420)
+        (out/(name+".out")).write_bytes(p.stdout)
+        (out/(name+".err")).write_bytes(p.stderr)
+        assert p.returncode==0 and not p.stderr,(p.returncode,p.stderr[-800:])
+        if want is not None:
+            assert p.stdout==want,(len(p.stdout),len(want),p.stdout[:128])
+        else:
+            assert b"external: 16/16 official-PDS rows\n" in p.stdout and b"malformed: 14/14 rejected\n" in p.stdout and p.stdout.endswith(b"TOTAL: PASS\n")
+            names=re.findall(r'  "([-a-z0-9]+)",',(pds/"did_key_support.mdk").read_text())
+            assert len(names)==14 and all(("MALFORMED "+n+" PASS\n").encode() in p.stdout for n in names)
+        report=route.read_text().strip()
+        assert report.startswith("path=linked ") and "libraryFrames=0" in report and "lowered=user" in report,report
+        print(name,len(p.stdout.splitlines()),hashlib.sha256(p.stdout).hexdigest(),round(time.monotonic()-start,2),report,flush=True)
+    except (AssertionError,subprocess.TimeoutExpired) as e:
+        print(name,"failed",str(e)[:1200],flush=True)
+        failures.append(name)
+p=subprocess.run([installed/"medaka","run",source/"sqlite3/notes_demo.mdk"],cwd=out,env=env,capture_output=True,timeout=120)
+assert p.returncode!=0 and b"calls foreign code through no host" in p.stderr and not (out/"notes.db").exists(),(p.returncode,p.stderr[:600])
+print("native-only sqlite3 demo refused with the expected diagnostic",flush=True)
+if failures:raise SystemExit("Failed workloads: "+", ".join(failures))

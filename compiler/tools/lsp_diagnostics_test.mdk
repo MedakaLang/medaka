@@ -1,4 +1,6 @@
-import tools.lsp_diagnostics.{parseDiagnosticActions}
+import tools.lsp_diagnostics.{diagnosticJsonOr, parseDiagnosticActions}
+import tools.syntax_queries.{jRange}
+import support.source_index.{indexSource}
 import tools.source_snapshot.{makeSnapshot}
 import frontend.ast.{Loc(..)}
 import frontend.parse_diagnostic.{
@@ -6,9 +8,9 @@ import frontend.parse_diagnostic.{
   ParseDiagnosticKind(..)
 }
 import test.{expectEach, expectEqual}
-import json.{Json(..), jObject, jArray}
+import json.{Json(..), jObject, jArray, get}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
-import driver.diagnostic_value.{Diag(..), Fix(..)}
+import driver.diagnostic_value.{Diag(..), DiagId(..), Fix(..), Severity(..)}
 
 test "parse actions require expected text and machine applicability" =
   let snapshot = makeSnapshot "file:///a.mdk" None 1 "x != y"
@@ -148,5 +150,107 @@ test "adapter selects the first machine edit" =
       expectEqual
         (Some ("a.mdk", (1, 2), (1, 4), "first"))
         (selected [human, first, second]),
+    ),
+  ]
+
+test "a located diagnostic that does not fit its text takes the fallback range" =
+  let index = indexSource "ab\ncd\n"
+  let fallback = jRange 0 0 2 0
+  let diagnostic loc = Diag SevError (LintRule "r") "m" loc None None
+  let expected range = jObject [
+    ("range", range),
+    ("severity", JInt 1),
+    ("source", JString "medaka"),
+    ("message", JString "m"),
+    ("code", JString "r"),
+  ]
+  expectEach [
+    (
+      "fitting",
+      expectEqual
+        (expected (jRange 1 0 1 2))
+        (diagnosticJsonOr index fallback (diagnostic (Some (Loc "" 2 0 2 2)))),
+    ),
+    (
+      "line past the end",
+      expectEqual
+        (expected fallback)
+        (diagnosticJsonOr index fallback (diagnostic (Some (Loc "" 9 0 9 3)))),
+    ),
+    (
+      "column past the line",
+      expectEqual
+        (expected fallback)
+        (diagnosticJsonOr index fallback (diagnostic (Some (Loc "" 1 0 1 9)))),
+    ),
+    (
+      "no location",
+      expectEqual
+        (expected fallback)
+        (diagnosticJsonOr index fallback (diagnostic None)),
+    ),
+  ]
+
+test "a fix whose location does not fit its text is omitted, the diagnostic stays" =
+  let index = indexSource "ab\ncd\n"
+  let fits = Loc "" 2 0 2 2
+  let past = Loc "" 9 0 9 3
+  let fallback = jRange 0 0 2 0
+  let diagnostic fix =
+    diagnosticJsonOr
+      index
+      fallback
+      (Diag SevError (LintRule "r") "m" None None fix)
+  let fixOf = get "fix"
+  expectEach [
+    (
+      "fitting single edit",
+      expectEqual
+        (Some
+          (jObject [
+            ("range", jRange 1 0 1 2),
+            ("replacement", JString "x"),
+          ]))
+        (fixOf (diagnostic (Some (Fix fits "x")))),
+    ),
+    (
+      "single edit past the end",
+      expectEqual None (fixOf (diagnostic (Some (Fix past "x")))),
+    ),
+    (
+      "fitting multi edit",
+      expectEqual
+        (Some
+          (jObject [
+            ("applicability", JString "safe"),
+            (
+              "edits",
+              jArray [
+                jObject [
+                  ("range", jRange 1 0 1 2),
+                  ("replacement", JString "x"),
+                ],
+              ],
+            ),
+          ]))
+        (fixOf (diagnostic (Some (FixEdits "safe" [(fits, "x")])))),
+    ),
+    (
+      "multi edit with one edit past the end",
+      expectEqual
+        None
+        (fixOf (diagnostic (Some (FixEdits "safe" [(fits, "x"), (past, "y")])))),
+    ),
+    (
+      "the diagnostic is still published without the fix",
+      expectEqual
+        (jObject [
+          ("range", fallback),
+          ("severity", JInt 1),
+          ("source", JString "medaka"),
+          ("message", JString "m"),
+          ("code", JString "r"),
+        ])
+        (diagnostic (Some (Fix past "x"))),
     ),
   ]

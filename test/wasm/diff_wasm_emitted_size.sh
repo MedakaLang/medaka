@@ -147,10 +147,55 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # funcs (up from 6717); the plain corpus 510856 B; the typed corpus 146 funcs.
 # Each slot also holds a closure of the impl's own value count, for a site whose
 # argument count is not the declared one: one `$codety` function per
-# (instance, method) slot.  Modules 1483573 B / 7036 funcs, plain 511288 B / 3689
-# funcs, typed 23089 B / 150 funcs.
-MODULES_BYTES_CEIL=3190000   # measured 3183683 B locally; rounded up to the next 10000
-MODULES_FUNCS_CEIL=7036   # measured, exact
+# (instance, method) slot.
+#
+# Stack-safe renderers and folds: `debug` and `display` of a list render through
+# one chunked renderer (1024 elements per direct loop), `foldRight` and `traverse`
+# for lists fold over a reversed list, and the `Debug` impls for `Option` and
+# `Result` parenthesize through the literal-aware `derivedDebugWrap`, beside the
+# quote-blind `derivedShowWrap` that `Display` keeps.  DCE keeps
+# those impls whole, so every modules program carries the chunk helpers and both
+# scan modes.  The modules corpus measures 1587089 B / 7061 funcs; the plain and
+# typed corpora do not carry them.  The scan's literal mode stays an `Int`,
+# because a six-constructor `data` for it measured 1632812 B / 7124 funcs.  The
+# funcs ceiling is exact.
+#
+# `stdlib/list.mdk` gained the value global `walkChunk` (the chunk length shared
+# by `unsnoc` and `isSortedBy`), and a module with a value global emits one
+# `$f.init.<module>` function.  Two modules fixtures reach `list` through `map`
+# (`w7_map_key_not_found.mdk`) and through `hash_map` (`user_list_beside_hash_map/`),
+# and each gains that one function, so the corpus goes from 7060 to 7062 funcs.  `reverse` now calls the top-level
+# `reverseOnto` that `unsnoc` shares, which replaces its local `go` function
+# one for one.  Inlining the literal at the two uses measured 7060 again, so the
+# constant is the whole cost.  The F1-floor ratio ceiling stayed at 4652 then
+# (7062 * 1000 / 1518 = 4652.2); the next block raises it.
+# `debug` of a String or Char writes every control character as `\u{h}`, and
+# `$mdk_dbg_quote` reads a two-byte C1 control as one unit to do it.  The
+# function is in the string-leaf group every modules fixture carries, so the
+# corpus grows by about 285 B a fixture: 1610058 -> 1628268 B.  No function is
+# added, so the counts and the ratio stand.
+MODULES_BYTES_CEIL=1640000   # measured 1634572 B; the bytes include absolute trap paths, so the ceiling keeps room
+# `map`, `set` and `string` import `seq` for their `toSeq` / `toSeqFrom`
+# adapters, which pulls `seq`'s instances and the private tree enumerations of
+# `map` and `set` into the modules corpus: 7062 -> 7085 funcs (+23).  `Eq` and
+# `Ord` on `Map` and `Set` then became lockstep walks of those enumerations,
+# and an impl is kept whole, so every fixture that reaches them gains the walk's
+# functions: 7085 -> 7090 (+5).  The F1-floor ratio goes 4652 -> 4670.  Bytes
+# stay under their ceiling (1595118 B), so only the function count and its ratio move.
+# `split`, `replaceAll` and `lines` in `string` search with the byte-offset
+# extern `stringFindBytesFrom`, which lowers to the runtime function
+# `$mdk_str_find_from` in the string-search group: 7090 -> 7149 funcs (+59), and
+# 1595118 -> 1610058 B.  The F1-floor ratio goes 4670 -> 4709.
+# `sortBy` in `list` is a merge sort over the natural runs of an array, and
+# `sort` and `sortOn` go through it.  Two modules fixtures reach `list`, through
+# `map` (`w7_map_key_not_found.mdk`) and through `hash_map`
+# (`user_list_beside_hash_map/`), and each gains the sort's 14 functions:
+# 7149 -> 7177 funcs (+28), and 1628268 -> 1634572 B.  The F1-floor ratio goes
+# 4709 -> 4727.  The sort bounds its indices with comparisons: `min` and `max`
+# are methods of `Ord Int`, an impl is kept whole and so is every default of an
+# interface once one instance reaches it, and with them the two fixtures gained
+# 112 functions (7261).
+MODULES_FUNCS_CEIL=7177   # measured, exact (7062 + 23 + 5 + 59 + 28, see the blocks above)
 MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
@@ -165,8 +210,11 @@ MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/aw
 PLAIN_BYTES_CEIL=530000   # measured 521603 B; rounded up to the next 10000
 PLAIN_FUNCS_CEIL=3744   # measured, exact
 
-TYPED_BYTES_CEIL=25000   # measured 24925 B with inline_shared_binder_ids; rounded up to the next 500
-TYPED_FUNCS_CEIL=171   # measured, exact
+# The three sentinel_param_* fixtures (a user binder spelled like a generated
+# sentinel) measure 2763 + 2353 + 2739 = 7855 B and 19 + 18 + 19 = 56 funcs;
+# both ceilings rise by exactly that.
+TYPED_BYTES_CEIL=32855   # 24925 B with inline_shared_binder_ids, rounded up to the next 500, + 7855
+TYPED_FUNCS_CEIL=227   # 171 measured exact, + 56
 
 # ── exact per-corpus fixture-count floors (F2/S1-2 closure) ────────────────
 # These corpus sizes are fixed and every prior sprint measurement (S1-S5's own
@@ -175,9 +223,14 @@ TYPED_FUNCS_CEIL=171   # measured, exact
 # every ceiling above still improves (fewer bytes/funcs/ratio look like a win
 # when they're actually fixtures dropping out). A gap appearing at all here is
 # itself the regression signal this gate exists to catch.
-MODULES_OK_EXACT=62
+# The modules entry gets the stdlib root as its fifth argument, as
+# diff_wasm_modules.sh passes it, so a fixture that imports a stdlib module
+# (`w7_map_key_not_found.mdk`, `user_list_beside_hash_map/`) emits instead of
+# counting as a gap: 62 ok / 1 gap became 64 ok / 0 gap, 1249673 B / 5817 funcs
+# became 1388078 B / 6300 funcs, inside the ceilings above.
+MODULES_OK_EXACT=64
 PLAIN_OK_EXACT=172
-TYPED_OK_EXACT=10
+TYPED_OK_EXACT=13
 
 # ── F1's wasm-opt-derived function-count floor (F2/S2-4) ───────────────────
 # 1,518 — a FIXED historical reference number from F1's research pass (the
@@ -188,7 +241,7 @@ TYPED_OK_EXACT=10
 # ("emitted-vs-reachable FUNCTION ratio") — the existing reach-ratio is a UNIT
 # ratio (S1's own notion), not this.
 F1_MODULES_FUNCS_FLOOR=1518
-MODULES_F1_RATIO_CEIL_X1000=4636  # 7036 * 1000 / 1518 = 4635.04, see the ceilings above
+MODULES_F1_RATIO_CEIL_X1000=4727  # 7177 * 1000 / 1518 = 4727.9, see the ceilings above
 
 command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skipping S5 emitted-size gate"; exit 2; }
 NODE=node
@@ -242,7 +295,7 @@ mod_bytes=0; mod_funcs=0; mod_reach_total=0; mod_reach_kept=0; mod_ok=0; mod_gap
 process_modules_one() {
   name="$1"; entry="$2"; root="$3"
   wat="$WORK/mod.$name.wat"; err="$WORK/mod.$name.err"; wasm="$WORK/mod.$name.wasm"
-  if ! MEDAKA_STATS=1 "$EMITBIN_MODULES" "$RUNTIME" "$CORE" "$entry" "$root" > "$wat" 2>"$err"; then mod_gap=$((mod_gap+1)); return; fi
+  if ! MEDAKA_STATS=1 "$EMITBIN_MODULES" "$RUNTIME" "$CORE" "$entry" "$root" "$ROOT/stdlib" > "$wat" 2>"$err"; then mod_gap=$((mod_gap+1)); return; fi
   if ! wasm-tools parse "$wat" -o "$wasm" 2>>"$err"; then mod_gap=$((mod_gap+1)); return; fi
   if ! wasm-tools validate --features=all "$wasm" 2>>"$err"; then mod_gap=$((mod_gap+1)); return; fi
   sz=$(wc -c < "$wasm")

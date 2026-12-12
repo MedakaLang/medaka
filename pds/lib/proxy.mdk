@@ -55,7 +55,7 @@ import http.{
 import bytes as B
 import bytes.{Bytes}
 import list.{filter}
-import string.{startsWith, toLower}
+import string.{startsWith, toLowerAscii}
 import lib.atsyntax.{stripDidFragment, validateDid}
 import lib.cors.{allowOriginHeader, printableAscii}
 import lib.nsid.{canonicalNsid, sameNsidIdentity, validateNsid}
@@ -361,8 +361,8 @@ protectedMethods = [
 export
 isProtectedMethod : String -> Bool
 isProtectedMethod lxm =
-  let folded = toLower lxm
-  any (member => toLower member == folded) protectedMethods
+  let folded = toLowerAscii lxm
+  any (member => toLowerAscii member == folded) protectedMethods
 
 {- | The inbound fields a forwarded call carries with it, and the only ones.
 

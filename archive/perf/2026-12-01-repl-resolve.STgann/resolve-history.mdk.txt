@@ -1,0 +1,60 @@
+import list.{reverse}
+import frontend.ast.{Decl}
+import frontend.desugar.{desugarIn}
+import frontend.parser.{parseLocated}
+import frontend.resolve.{
+  ResolveWalk, ResolvedModule, ResolvedProgram, keyedWalk, resolveGraph,
+  resolveModuleIn, resolvedModuleErrors, resolvedExports, resolvedErrors,
+  assembleResolved
+}
+import frontend.visibility.{ModuleExports}
+import support.ordmap.{OrdMap, omEmpty, omInsert}
+
+data History = History {
+  known : OrdMap ModuleExports,
+  past : List ResolvedModule,
+}
+
+appendInput : ResolveWalk -> String -> List Decl -> History -> (History, ResolvedProgram)
+appendInput walk owner local history =
+  let m = resolveModuleIn walk None history.known owner local
+  let known = match resolvedExports m
+        Some exports => omInsert owner exports history.known
+        None => history.known
+  let past = m :: history.past
+  (History known past, assembleResolved walk (reverse past))
+
+makeInput : Int -> (String, List Decl)
+makeInput i =
+  let owner = "phrase" ++ intToString i
+  let body = if i == 0 then "export\nx0 = 0\n" else
+        let prev = intToString (i-1)
+        let n = intToString i
+        "import phrase" ++ prev ++ ".{x" ++ prev ++ "}\nexport\nx" ++ n ++ " = x" ++ prev ++ " + 1\n"
+  (owner, desugarIn owner (parseLocated body))
+
+fresh : ResolveWalk -> List (String, List Decl) -> Int
+fresh walk inputs = go [] 0 inputs
+  where
+    go _ score [] = score
+    go past score (item :: rest) =
+      let next = item :: past
+      let graph = resolveGraph walk (reverse next)
+      go next (score + length (resolvedErrors graph)) rest
+
+saved : ResolveWalk -> List (String, List Decl) -> Int
+saved walk inputs = go (History omEmpty []) 0 inputs
+  where
+    go _ score [] = score
+    go history score ((owner,ds) :: rest) =
+      let (next, graph) = appendInput walk owner ds history
+      go next (score + length (resolvedErrors graph)) rest
+
+main = match args ()
+  [mode, n] =>
+    let walk = keyedWalk [] [] (85681,85682)
+    let count = optionOr 0 (stringToInt n)
+    let inputs = map makeInput [0..count]
+    let errCount = if mode == "saved" then saved walk inputs else fresh walk inputs
+    println (debug (length inputs,errCount))
+  _ => panic "mode and count"

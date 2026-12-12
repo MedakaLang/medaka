@@ -1,6 +1,6 @@
 ---
 name: debug-pipeline
-description: Find which stage is at fault when a .mdk program fails or returns a wrong value — probes, Core IR dumps, dispatch/dict routing, engine disagreement (eval/native/wasm), and two-arm old-vs-new binary differentials.
+description: Find which stage is at fault when a .mdk program fails or returns a wrong value — probes, Core IR dumps, dispatch/dict routing, engine disagreement (eval/VM/native/Wasm), and two-arm old-vs-new binary differentials.
 ---
 
 # Debug a pipeline failure
@@ -13,7 +13,7 @@ an earlier real cause.
 **The real execution order** (driven by `compiler/driver/medaka_cli.mdk`):
 
 ```
-lexer → parser → desugar → resolve → typecheck → eval
+lexer → parser → desugar → resolve → typecheck → Core IR → bytecode → VM
 ```
 
 Two facts that decide *where a bug can possibly live* — get these wrong and you
@@ -71,29 +71,30 @@ Reason about which stage owns the failure:
   `compiler/types/tc_infer.mdk`, `compiler/frontend/exhaust.mdk`. Errors are
   collected by `compiler/driver/diagnostics.mdk` (no exit-on-error), so a later
   message can be downstream of an earlier real cause — **fix the first one.**
-- **Wrong value at runtime** — do NOT jump straight to `compiler/eval/eval.mdk`.
-  See "Is it a run≠build miscompile?" below: there are **three** engines and eval is
-  only one of them.
+- For a wrong runtime result, compare the engines on the same input.
 
 ## Is it a run≠build miscompile?
 
-Medaka has **three implementations of its own semantics** — the tree-walking
-interpreter (`medaka run`), the LLVM backend (`medaka build`), and the WasmGC
-backend. A "wrong value" bug may be in any of them, and the repo has a whole
-category of bugs where `run` was right and `build` was wrong (or vice versa).
-
-**First: does the bug survive the change of engine?**
+The CLI runs bytecode by default. The tree evaluator, LLVM native backend and
+WasmGC backend give you three other observations. Start with the same source
+file and program arguments on each route.
 
 ```sh
-sh test/lib_engines_differential.sh   # eval == native == wasm on the same programs
-                                   # known-divergence ledger: test/engine_divergence.txt
+./medaka run --engine eval program.mdk
+MEDAKA_VM_LINK=require ./medaka run --engine vm program.mdk
+MEDAKA_VM_LINK=closed ./medaka run --engine vm program.mdk
+./medaka build program.mdk -o ./program-native
+./program-native
 ```
 
-- Same wrong answer in all three → a **front-end / semantics** bug (desugar,
-  resolve, marker, typecheck).
-- `run` right, `build` wrong → an **emitter** bug
-  (`compiler/backend/llvm_emit.mdk`, or the Core IR lowering in
-  `compiler/ir/core_ir_lower.mdk`).
+Compare stdout, stderr and exit status. If the two VM modes disagree, inspect
+package exports, compiled library calls and their callbacks. If both VM modes
+disagree with eval and native, inspect bytecode emission and the VM runtime.
+For disagreement across several Core consumers, inspect the typed Core IR.
+The four-engine differential also exercises Wasm and compares the fixture's
+expected value where available. Its VM-specific exceptions are recorded in
+`test/engine_vm_divergence.txt`.
+
 - ⚠️ **`medaka build` shells out to `./medaka_emitter`.** A fix you just made to
   the emitter is **not in the binary you just ran** unless you rebuild it:
   `FORCE_EMITTER_REBUILD=1 make medaka`. This trap has cost agents entire sessions.
@@ -210,6 +211,12 @@ at <path>: <err>` and the build still SUCCEEDS — the note is best-effort.
 the one documented exception to the empty-env-var-reads-as-SET trap.
 ⚠️ **[D-EMITTER-CLI]** `./medaka_emitter <file>` is NOT how to get IR (CLI:
 `<runtime.mdk> <core.mdk> <entry.mdk> [root...]`). Use `medaka build --keep-ir`.
+
+**[D-VM-LISTING]** `MEDAKA_VM_LISTING=<file> medaka run <program>` writes the bytecode the VM
+is about to load: one block per function, one instruction per line at its byte offset, operands
+shown with what they name (`compiler/backend/bc_listing.mdk`). A linked run lists only the
+program's own functions; add `MEDAKA_VM_LINK=closed` to list the library's as well. The loader
+fuses some instruction pairs afterwards, so the VM can execute fewer than a block lists.
 
 **[D-RUN-VS-BUILD]** `run`/`build` share the typechecker; differ only in engine. **NOT** two
 independent observations of resolve/typecheck behavior.

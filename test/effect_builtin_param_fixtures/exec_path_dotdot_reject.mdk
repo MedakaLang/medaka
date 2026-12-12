@@ -1,0 +1,8 @@
+-- An `Exec` element is the path of the program run, compared in its lexical
+-- normal form: a `..` after a named component leaves the bound's directory, so
+-- "/usr/bin/../sbin/ldconfig" is not within <Exec "/usr/bin/*"> ⇒ REJECT.
+runIt : Unit -> <Exec "/usr/bin/*"> Result String (Int, String, String)
+runIt _ = runCommand "/usr/bin/../sbin/ldconfig" ["--version"]
+
+main : <IO> Unit
+main = println "should not typecheck"

@@ -3,14 +3,19 @@
 -- bare name.  Each top-level binding below shares its name with one the sugar
 -- generates; the module's own written uses of those names still reach them.
 
-import test.{expectEqual, expectNotEqual, expectTrue}
+import test.{
+  Expectation, expectAll, expectEqual, expectNotEqual, expectSatisfies,
+  expectTrue, fail
+}
 import core as C
 import map.{Map, get}
 import async.{Async, runAsync, liftIO}
 import frontend.desugar.{desugar}
 import frontend.ast.{
-  Decl(..), Expr(..), InterpPart(..), Loc(..), UsePath(..), noBinderId
+  BinderId(..), Decl(..), Expr(..), InterpPart(..), Loc(..), PropParam(..),
+  UsePath(..), noBinderId, stripLocE
 }
+import frontend.parser.{parseLocatedResult}
 
 -- Each binding below shadows the prelude name the sugar generates; that shadow
 -- is what the tests exercise.
@@ -46,6 +51,9 @@ deferThen _ = 99
 derivedShowWrap : String -> String
 derivedShowWrap _ = "mine"
 
+derivedDebugWrap : String -> String
+derivedDebugWrap _ = "mine"
+
 eq : Int -> Int -> Bool
 eq _ _ = False
 
@@ -78,6 +86,8 @@ data W = W (Option Int) deriving (Debug)
 
 data P = P Int deriving (Display)
 
+data V = V (Option Int) deriving (Display)
+
 test "a.[i] reaches the prelude's index past a user index" =
   expectEqual 20 [10, 20, 30][1]
 
@@ -101,8 +111,11 @@ test "deriving (Display) reaches the prelude's display past a user display" =
 test "deriving (Debug) reaches the prelude's debug past a user debug" =
   expectEqual "D 1" (C.debug (D 1))
 
-test "deriving (Debug) reaches the prelude's derivedShowWrap past a user one" =
+test "deriving (Debug) reaches the prelude's derivedDebugWrap past a user one" =
   expectEqual "W (Some 1)" (C.debug (W (Some 1)))
+
+test "deriving (Display) reaches the prelude's derivedShowWrap past a user one" =
+  expectEqual "V (Some 1)" (C.display (V (Some 1)))
 
 test "do reaches the prelude's andThen past a user andThen" = expectEqual (Some
   2) (do
@@ -152,3 +165,59 @@ test "desugar scopes the prelude alias to a program that uses it" =
       heads (EStringInterp [InterpExpr (EVar "x")]),
       heads (EVar "x"),
     )
+
+test "only a written variable is a record pun" =
+  let shape d = match d
+    DFunDef _ name _ body _ _ => match stripLocE body
+      ERecordCreate _ _ _ => Some (name, "record")
+      EHeadAnnot _ _ => Some (name, "container")
+      _ => Some (name, "unexpected")
+    _ => None
+  match (parseLocatedResult
+    """
+data R = R { x : Int }
+plain x = R { x }
+computed x = R { (do
+    x) }
+""")
+    Ok decls =>
+      expectEqual
+        [("plain", "record"), ("computed", "container")]
+        (filterMap shape (desugar decls))
+    Err _ => fail "record literal and single-expression do block did not parse"
+
+-- Each property parameter is a binder that desugar gives its own id: one per
+-- parameter, so none keeps `noBinderId` and no two share one.
+propOrdinals : List Decl -> List Int
+propOrdinals [] = []
+propOrdinals ((DProp _ _ params _) :: rest) =
+  map paramOrdinal params ++ propOrdinals rest
+propOrdinals (_ :: rest) = propOrdinals rest
+
+paramOrdinal : PropParam -> Int
+paramOrdinal (PropParam _ _ (BinderId _ n) _) = n
+
+noRepeat : List Int -> Bool
+noRepeat [] = True
+noRepeat (x :: xs) = not (any (== x) xs) && noRepeat xs
+
+propIdsOk : List Decl -> Expectation
+propIdsOk decls =
+  let ords = propOrdinals (desugar decls)
+  expectAll [
+    expectEqual 4 (length ords),
+    expectSatisfies
+      "no property parameter keeps noBinderId"
+      (ns => all (>= 0) ns)
+      ords,
+    expectSatisfies "no two property parameters share a binder id" noRepeat ords,
+  ]
+
+test "each property parameter is minted its own binder id" =
+  match (parseLocatedResult
+    """
+prop "p" (a : Int) (b : Int) = a == b
+prop "q" (c : Int) (d : Int) = c == d
+""")
+    Ok decls => propIdsOk decls
+    Err _ => fail "the two-property program did not parse"

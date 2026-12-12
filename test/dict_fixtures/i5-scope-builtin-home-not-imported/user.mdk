@@ -1,0 +1,6 @@
+-- DICT-SEMANTICS §8 I5: `U8` is provided by the compiler and its impls are
+-- declared in the `u8` module. This module does not import `u8`, so `Eq U8` has
+-- no instance in its import closure.
+export
+same : U8 -> Bool
+same x = x == x

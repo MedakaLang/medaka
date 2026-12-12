@@ -1,0 +1,81 @@
+"""Measure closure validation at identical fixed code and closure addresses on Linux."""
+import csv
+import os
+from pathlib import Path
+import random
+import subprocess as sp
+import sys
+import zlib
+
+source, package, objects, inputs, out = (Path(arg).resolve() for arg in sys.argv[1:6])
+cpu = int(sys.argv[6])
+out.mkdir()
+os.sched_setaffinity(0, {cpu})
+rt = source / "runtime"
+vm = rt / "vm"
+cc = ["clang-21", "-O2", "-g", "-pthread", "-DMDK_SPLIT_PACKAGE", "-I"+str(rt), "-I"+str(vm)]
+sources = [out.parent / "component-host.c", *sorted(rt.glob("*.c")), *sorted(vm.glob("*.c"))]
+compiled = []
+for path in sources:
+    obj = out / (path.stem + ".o")
+    sp.run([*cc, "-c", path, "-o", obj], check=True)
+    compiled.append(obj)
+
+def symbols(path):
+    for line in sp.check_output(["nm", path], text=True).splitlines():
+        fields = line.split()
+        if len(fields) == 3:
+            yield int(fields[0], 16), fields[1], fields[2]
+
+code = next(name for _, kind, name in symbols(package) if kind == "t")
+data = next(name for _, kind, name in symbols(package) if kind == "d" and "slotclosure" in name)
+decoded = out / "plain"
+zipped = inputs / "65536-L6.gz"
+plain = zlib.decompress(zipped.read_bytes(), 31)
+cases = {
+    "generic-fib": (0, [], b"75025\n"),
+    "typed-fib": (1, ["25"], b"75025\n"),
+    "gzip": (4, [zipped, decoded], b""),
+    "sql": (3, [], b"round-trip (parseSelect . renderSelect == id): 87/87 PASS\n"
+                   b"rejection  (unsupported SQL is a clean Err):   38/38 PASS\n"
+                   b"shape      (exact canonical rendering):        12/12 PASS\nTOTAL: PASS\n")
+}
+env = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_","VM_USE_"))}
+env.update(GC_MARKERS="1", VM_FIB_N="25")
+rng = random.Random(9383)
+with (out/"results.tsv").open("x", buffering=1) as stream:
+    writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    writer.writerow(["layout","code_address","data_address","case","arm","instructions","cycles"])
+    for layout in range(16):
+        assembly = out/"padding.S"
+        code_pad, data_pad = (16*rng.randrange(4096) for _ in range(2))
+        assembly.write_text(f'.text\n.p2align 12\n.space {code_pad},0x90\n'
+                            f'.section .data.rel.ro,"aw",@progbits\n.p2align 12\n.space {data_pad}\n'
+                            '.section .note.GNU-stack,"",@progbits\n')
+        host = out / "runner"
+        sp.run([*cc, "-no-pie", compiled[0], assembly, package, *compiled[1:],
+                "-Wl,-u,mdk_pkg","-lgc","-lm","-ldl","-o",host], check=True)
+        anchors = {name:addr for addr,_,name in symbols(host) if name in (code,data)}
+        order = list(cases)
+        rng.shuffle(order)
+        for case in order:
+            idx, args, expected = cases[case]
+            entry = objects / f"id-{idx}"
+            arms = ["0","1","2","3"]
+            rng.shuffle(arms)
+            for arm in arms:
+                if case == "gzip":
+                    decoded.unlink(missing_ok=True)
+                observed = out/"perf.txt"
+                run = sp.run(["perf","stat","-x","\t","-e","instructions:u,cycles:u","-o",observed,
+                              "--",host,entry.with_suffix(".bco"),entry.read_text().strip(),"11",*args],
+                             env={**env, "VM_KNOWN_CLOSURE_OWNER":arm},
+                             cwd=out, capture_output=True, check=True, timeout=180)
+                assert (run.stdout,run.stderr) == (expected,b""), (case,arm,run.stdout,run.stderr)
+                if case == "gzip":
+                    assert decoded.read_bytes() == plain
+                fields = [line.split("\t") for line in observed.read_text().splitlines() if "\t" in line]
+                assert [x[2] for x in fields] == ["instructions:u","cycles:u"]
+                writer.writerow([layout,hex(anchors[code]),hex(anchors[data]),case,arm,
+                                 *(int(x[0]) for x in fields)])
+        print("layout",layout,flush=True)

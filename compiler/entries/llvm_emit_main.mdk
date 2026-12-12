@@ -45,8 +45,13 @@ withTarget targetPath = match readFile targetPath
   Ok targetSrc =>
     emitTarget
       targetPath
-      (annotateProgram (grantWholeDomain (desugar (parse targetSrc))))
+      (annotateProgram
+        (grantWholeDomain (preludeSeed ++ desugar (parse targetSrc))))
   Err msg => ePutStrLn msg
+
+-- No prelude is loaded, so the prelude's `otherwise` (stdlib/core.mdk) is seeded.
+preludeSeed : List Decl
+preludeSeed = desugar (parse "otherwise = True\n")
 
 -- The record field-order table comes from the SAME decl list that is lowered, so
 -- its ctor keys and the lowered program's `CRecord` names agree by construction

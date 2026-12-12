@@ -2,7 +2,9 @@
 import mb.{Sh, sh}
 import ma as A
 
-impl Sh Bool where
+data Flag = Flag
+
+impl Sh Flag where
   sh b = 5
 
-main = println (sh True + A.sh (1 : Int))
+main = println (sh Flag + A.sh (1 : Int))

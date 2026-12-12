@@ -1,0 +1,3 @@
+import map as M
+
+main = println (debug (M.sizee (M.fromList [(1, 2)])))

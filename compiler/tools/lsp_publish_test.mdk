@@ -1,0 +1,739 @@
+import tools.lsp_publish.{
+  Owner(..), Ledger, emptyLedger, withOwned, homing, closing, publications,
+  fileUri, uriLocalPath, uriSpellings
+}
+import driver.diagnostic_value.{Diag(..), Severity(..), mkDiag}
+import support.diag_codes.{DiagCode(..)}
+import list.{drop, take}
+import test.{expectEach, expectEqual}
+
+graphFault : String -> Diag
+graphFault msg = mkDiag SevError RPackageManifest msg None
+
+loadFault : String -> Diag
+loadFault msg = mkDiag SevError RModuleLoad msg None
+
+messageOf : Diag -> String
+messageOf (Diag _ _ msg _ _ _) = msg
+
+-- Publications with each diagnostic shown as its message.
+shown : List (String, List Diag) -> List (String, List String)
+shown = map ((uri, ds) => (uri, map messageOf ds))
+
+stated : List (Owner, List (String, List Diag)) -> Ledger -> Ledger
+stated judgements ledger =
+  fold (acc (owner, files) => withOwned owner files acc) ledger judgements
+
+-- What going from [before] through [judgements] publishes, and the ledger after.
+judging : Ledger ->
+  List (Owner, List (String, List Diag)) ->
+  List (String, String) ->
+  (List (String, List String), Ledger)
+judging before judgements opens =
+  let (out, after) = publications before (stated judgements before) opens
+  (shown out, after)
+
+-- What going from [before] through [judgements] publishes.
+step : Ledger ->
+  List (Owner, List (String, List Diag)) ->
+  List (String, String) ->
+  List (String, List String)
+step before judgements opens = fst (judging before judgements opens)
+
+-- [before] once [judgements] are published.
+published : Ledger ->
+  List (Owner, List (String, List Diag)) ->
+  List (String, String) ->
+  Ledger
+published before judgements opens = snd (judging before judgements opens)
+
+mainPath : String
+mainPath = "/w/app/main.mdk"
+
+mainUri : String
+mainUri = "file:///w/app/main.mdk"
+
+manifest : String
+manifest = "/w/app/medaka.toml"
+
+manifestUri : String
+manifestUri = "file:///w/app/medaka.toml"
+
+opensMain : List (String, String)
+opensMain = [(mainPath, mainUri)]
+
+-- main.mdk open: the graph's fault on the manifest and its copy on main.mdk.
+faulty : Ledger
+faulty =
+  published
+    emptyLedger
+    [
+      (OwnerProject "/w/app", [(manifest, [graphFault "dependency missing"])]),
+      (OwnerDoc mainUri, [(mainPath, [graphFault "dependency missing"])]),
+    ]
+    opensMain
+
+test "a file that is not open is named by its real path, encoded" =
+  expectEqual
+    [(mainUri, []), ("file:///w/d%20ep/m.mdk", ["unknown module"])]
+    (step
+      emptyLedger
+      [
+        (
+          OwnerDoc mainUri,
+          [(mainPath, []), ("/w/d ep/m.mdk", [loadFault "unknown module"])],
+        ),
+      ]
+      opensMain)
+
+test "a project's latest judgement clears its fault on the manifest" =
+  expectEqual
+    [(mainUri, []), (manifestUri, [])]
+    (step
+      faulty
+      [
+        (OwnerProject "/w/app", [(manifest, [])]),
+        (OwnerDoc mainUri, [(mainPath, [])]),
+      ]
+      opensMain)
+
+test "another open document keeps its own copy of a cleared fault" =
+  let bPath = "/w/app/b.mdk"
+  let bUri = "file:///w/app/b.mdk"
+  let opens = [(mainPath, mainUri), (bPath, bUri)]
+  let both =
+    published
+      faulty
+      [(OwnerDoc bUri, [(bPath, [graphFault "dependency missing"])])]
+      opens
+  expectEqual
+    [(mainUri, []), (manifestUri, [])]
+    (step
+      both
+      [
+        (OwnerProject "/w/app", [(manifest, [])]),
+        (OwnerDoc mainUri, [(mainPath, [])]),
+      ]
+      opens)
+
+depManifest : String
+depManifest = "/w/dep/medaka.toml"
+
+depManifestUri : String
+depManifestUri = "file:///w/dep/medaka.toml"
+
+-- p1 and p2 both read dep's manifest, which has a fault.
+sharedDep : List (Owner, List (String, List Diag))
+sharedDep = [
+  (
+    OwnerProject "/w/p1",
+    [("/w/p1/medaka.toml", []), (depManifest, [graphFault "p1's copy"])],
+  ),
+  (
+    OwnerProject "/w/p2",
+    [("/w/p2/medaka.toml", []), (depManifest, [graphFault "p2's copy"])],
+  ),
+]
+
+test "a manifest two projects judge shows the latest judgement, and either clears it" =
+  let both = published emptyLedger sharedDep []
+  expectEach [
+    (
+      "the latest copy",
+      expectEqual
+        [(depManifestUri, ["p2's copy"])]
+        (step emptyLedger sharedDep []),
+    ),
+    (
+      "the earlier project clears",
+      expectEqual
+        [(depManifestUri, [])]
+        (step both [(OwnerProject "/w/p1", [(depManifest, [])])] []),
+    ),
+    (
+      "the later project clears",
+      expectEqual
+        [(depManifestUri, [])]
+        (step both [(OwnerProject "/w/p2", [(depManifest, [])])] []),
+    ),
+  ]
+
+test "a project that stops reading a shared manifest takes its statement back" =
+  let both = published emptyLedger sharedDep []
+  let p1Left = [(OwnerProject "/w/p1", [("/w/p1/medaka.toml", [])])]
+  expectEach [
+    ("nothing is published", expectEqual [] (step both p1Left [])),
+    (
+      "the last project to stop reading it clears it",
+      expectEqual
+        [(depManifestUri, [])]
+        (step
+          (published both p1Left [])
+          [(OwnerProject "/w/p2", [("/w/p2/medaka.toml", [])])]
+          []),
+    ),
+  ]
+
+test "a document that moves to another project takes the previous home back" =
+  let p1Manifest = "/w/p1/medaka.toml"
+  let projects = [
+    (
+      OwnerProject "/w/p1",
+      [
+        (p1Manifest, [graphFault "p1's own"]),
+        (depManifest, [graphFault "p1's copy"]),
+      ],
+    ),
+    (OwnerRootKeys "/w/p1", [(p1Manifest, [])]),
+    (
+      OwnerProject "/w/p2",
+      [("/w/p2/medaka.toml", []), (depManifest, [graphFault "p2's copy"])],
+    ),
+  ]
+  let (_, homed) = homing mainUri "/w/p1" emptyLedger
+  let (left, _) = homing mainUri "/w/p2" homed
+  let both = published emptyLedger projects []
+  let takenBack = [(OwnerProject "/w/p1", []), (OwnerRootKeys "/w/p1", [])]
+  expectEach [
+    ("the home it left is named", expectEqual (Some "/w/p1") left),
+    (
+      "what only the project it left stated is cleared; a manifest another project states stays",
+      expectEqual [("file:///w/p1/medaka.toml", [])] (step both takenBack []),
+    ),
+  ]
+
+test "a document analysed twice in one project has not moved" =
+  let (first, homed) = homing mainUri "/w/app" emptyLedger
+  let (second, _) = homing mainUri "/w/app" homed
+  let (afterClose, _) =
+    homing mainUri "/w/other" (snd (closing mainUri [] homed))
+  expectEach [
+    ("the first analysis has no previous home", expectEqual None first),
+    ("the same project twice reports no move", expectEqual None second),
+    (
+      "a closed document's home is kept",
+      expectEqual (Some "/w/app") afterClose,
+    ),
+  ]
+
+test "a dependency's graph states nothing about the root-only keys of its manifest" =
+  let depOwn =
+    published
+      emptyLedger
+      [
+        (OwnerProject "/w/dep", [(depManifest, [])]),
+        (OwnerRootKeys "/w/dep", [(depManifest, [loadFault "unknown target"])]),
+      ]
+      []
+  let appGraph = [
+    (OwnerProject "/w/app", [(manifest, []), (depManifest, [])]),
+    (OwnerRootKeys "/w/app", [(manifest, [])]),
+  ]
+  expectEach [
+    ("nothing is published", expectEqual [] (step depOwn appGraph [])),
+    (
+      "the dependency's next judgement shows its root-only fault beside its graph's",
+      expectEqual
+        [(depManifestUri, ["bad line", "unknown target"])]
+        (step
+          (published depOwn appGraph [])
+          [(OwnerProject "/w/dep", [(depManifest, [graphFault "bad line"])])]
+          []),
+    ),
+  ]
+
+test "a manifest restated clean is published only when what it shows changed" =
+  let clean = [
+    (OwnerProject "/w/app", [(manifest, [])]),
+    (OwnerRootKeys "/w/app", [(manifest, [])]),
+    (OwnerDoc mainUri, [(mainPath, []), ("/w/app/util.mdk", [])]),
+  ]
+  expectEach [
+    (
+      "a manifest that showed nothing is not published; a module is",
+      expectEqual
+        [(mainUri, []), ("file:///w/app/util.mdk", [])]
+        (step emptyLedger clean opensMain),
+    ),
+    (
+      "a cleared fault is published after the document's files",
+      expectEqual
+        [(mainUri, []), ("file:///w/app/util.mdk", []), (manifestUri, [])]
+        (step faulty clean opensMain),
+    ),
+  ]
+
+test "a fresher judgement of a file that is not open replaces an older one" =
+  let aUri = "file:///w/app/a.mdk"
+  let bUri = "file:///w/app/b.mdk"
+  let util = "/w/app/util.mdk"
+  let opens = [("/w/app/a.mdk", aUri), ("/w/app/b.mdk", bUri)]
+  let faultedTwice =
+    published
+      emptyLedger
+      [
+        (OwnerDoc aUri, [(util, [loadFault "type mismatch"])]),
+        (OwnerDoc bUri, [(util, [loadFault "type mismatch"])]),
+      ]
+      opens
+  expectEqual
+    [("file:///w/app/util.mdk", [])]
+    (step faultedTwice [(OwnerDoc aUri, [(util, [])])] opens)
+
+test "a file that is not open shows its latest statement of each question as stated" =
+  let dep = "/w/dep/medaka.toml"
+  expectEqual
+    [("file:///w/dep/medaka.toml", ["bad line", "bad line", "unknown target"])]
+    (step
+      emptyLedger
+      [
+        (OwnerProject "/w/p2", [(dep, [graphFault "other"])]),
+        (OwnerRootKeys "/w/dep", [(dep, [loadFault "unknown target"])]),
+        (
+          OwnerProject "/w/p1",
+          [(dep, [graphFault "bad line", graphFault "bad line"])],
+        ),
+      ]
+      [])
+
+test "a file a document leaves is cleared" =
+  let loaded =
+    published
+      emptyLedger
+      [
+        (
+          OwnerDoc mainUri,
+          [(mainPath, []), ("/w/dep/m.mdk", [loadFault "no module"])],
+        ),
+      ]
+      opensMain
+  expectEqual
+    [(mainUri, []), ("file:///w/dep/m.mdk", [])]
+    (step loaded [(OwnerDoc mainUri, [(mainPath, [])])] opensMain)
+
+-- a.mdk and b.mdk open, both reading util.mdk, which is not open, with a fault.
+bothRead : Ledger
+bothRead =
+  published
+    emptyLedger
+    [
+      (
+        OwnerDoc docAUri,
+        [(docA, []), (sharedUtil, [loadFault "type mismatch"])],
+      ),
+      (
+        OwnerDoc docBUri,
+        [(docB, []), (sharedUtil, [loadFault "type mismatch"])],
+      ),
+    ]
+    opensAB
+
+docA : String
+docA = "/w/app/a.mdk"
+
+docAUri : String
+docAUri = "file:///w/app/a.mdk"
+
+docB : String
+docB = "/w/app/b.mdk"
+
+docBUri : String
+docBUri = "file:///w/app/b.mdk"
+
+sharedUtil : String
+sharedUtil = "/w/app/util.mdk"
+
+sharedUtilUri : String
+sharedUtilUri = "file:///w/app/util.mdk"
+
+opensAB : List (String, String)
+opensAB = [(docA, docAUri), (docB, docBUri)]
+
+test "a document that stops reading a file takes back its statement only" =
+  let aLeft = published bothRead [(OwnerDoc docAUri, [(docA, [])])] opensAB
+  expectEach [
+    (
+      "the other reader's statement stays shown",
+      expectEqual
+        [(docAUri, [])]
+        (step bothRead [(OwnerDoc docAUri, [(docA, [])])] opensAB),
+    ),
+    (
+      "the last reader to leave clears it",
+      expectEqual
+        [(docBUri, []), (sharedUtilUri, [])]
+        (step aLeft [(OwnerDoc docBUri, [(docB, [])])] opensAB),
+    ),
+    (
+      "a reader that finds it clean clears it",
+      expectEqual
+        [(docBUri, []), (sharedUtilUri, [])]
+        (step
+          aLeft
+          [(OwnerDoc docBUri, [(docB, []), (sharedUtil, [])])]
+          opensAB),
+    ),
+  ]
+
+test "closing a document shows each file it stated as the remaining documents state it" =
+  let docC = "/w/app/c.mdk"
+  let docCUri = "file:///w/app/c.mdk"
+  let opens = [(docA, docAUri), (docC, docCUri)]
+  let read =
+    published
+      emptyLedger
+      [
+        (
+          OwnerDoc docAUri,
+          [(docA, []), (sharedUtil, [loadFault "type mismatch"])],
+        ),
+        (OwnerDoc docCUri, [(docC, []), (sharedUtil, [])]),
+      ]
+      opens
+  expectEqual
+    [(sharedUtilUri, ["type mismatch"])]
+    (shown (fst (closing docCUri [(docA, docAUri)] read)))
+
+test "closing a file's own document publishes nothing under its URI and keeps the remaining statement" =
+  let opens = [(docA, docAUri), (docB, docBUri), (sharedUtil, sharedUtilUri)]
+  let utilOpen =
+    published bothRead [(OwnerDoc sharedUtilUri, [(sharedUtil, [])])] opens
+  let (atClose, closed) = closing sharedUtilUri opensAB utilOpen
+  expectEach [
+    ("nothing at the close", expectEqual [] (shown atClose)),
+    (
+      "the next look shows what a still states",
+      expectEqual
+        [(docBUri, []), (sharedUtilUri, ["type mismatch"])]
+        (step closed [(OwnerDoc docBUri, [(docB, [])])] opensAB),
+    ),
+  ]
+
+test "a closed document no longer states anything" =
+  let utilPath = "/w/app/util.mdk"
+  let utilUri = "file:///w/app/util.mdk"
+  let broken =
+    published
+      emptyLedger
+      [(OwnerDoc utilUri, [(utilPath, [loadFault "expected an expression"])])]
+      [(utilPath, utilUri)]
+  let closed = snd (closing utilUri [] broken)
+  expectEach [
+    (
+      "another owner's clean reading is shown",
+      expectEqual
+        [(mainUri, []), (utilUri, [])]
+        (step
+          closed
+          [(OwnerDoc mainUri, [(mainPath, []), (utilPath, [])])]
+          opensMain),
+    ),
+    ("closing publishes nothing", expectEqual [] (step closed [] opensMain)),
+  ]
+
+test "a file opened or closed under another spelling clears the URI it leaves" =
+  let utilPath = "/w/real/util.mdk"
+  let realUri = "file:///w/real/util.mdk"
+  let linkUri = "file:///w/lnk/util.mdk"
+  let fromMain = ds => [(OwnerDoc mainUri, [(mainPath, []), (utilPath, ds)])]
+  let fromLink = [(OwnerDoc linkUri, [(utilPath, [loadFault "x"])])]
+  let faulted = published emptyLedger (fromMain [loadFault "x"]) opensMain
+  let opens = [(mainPath, mainUri), (utilPath, linkUri)]
+  let (atClose, closed) =
+    closing linkUri opensMain (published faulted fromLink opens)
+  expectEach [
+    (
+      "opened under another spelling",
+      expectEqual
+        [(linkUri, ["x"]), (realUri, [])]
+        (step faulted fromLink opens),
+    ),
+    (
+      "closing shows the real path what the remaining document states",
+      expectEqual [(realUri, ["x"])] (shown atClose),
+    ),
+    (
+      "closed again",
+      expectEqual
+        [(mainUri, []), (realUri, ["x"]), (linkUri, [])]
+        (step closed (fromMain [loadFault "x"]) opensMain),
+    ),
+  ]
+
+test "an open document shows its own analysis only, under its own URI" =
+  let depPath = "/w/dep/m.mdk"
+  let depUri = "file:///w/dep/m.mdk"
+  let opens = [(depPath, depUri), (mainPath, mainUri)]
+  let depOpen =
+    published
+      emptyLedger
+      [
+        (
+          OwnerDoc depUri,
+          [(depPath, [loadFault "unknown module: nosuch.thing"])],
+        ),
+      ]
+      opens
+  expectEqual
+    [(depUri, ["unknown module: nosuch.thing"]), (mainUri, ["copy from main"])]
+    (step
+      depOpen
+      [
+        (
+          OwnerDoc mainUri,
+          [
+            (depPath, [loadFault "no module in package dep"]),
+            (mainPath, [loadFault "copy from main"]),
+          ],
+        ),
+      ]
+      opens)
+
+test "a file no owner restated and whose set is unchanged is not published" =
+  let otherPath = "/w/app/other.mdk"
+  let otherUri = "file:///w/app/other.mdk"
+  expectEqual
+    [(otherUri, [])]
+    (step
+      faulty
+      [(OwnerDoc otherUri, [(otherPath, [])])]
+      [(mainPath, mainUri), (otherPath, otherUri)])
+
+test "one file open under two URIs shows each URI's own analysis" =
+  let path = "/w/a b.mdk"
+  let encoded = "file:///w/a%20b.mdk"
+  let raw = "file:///w/a b.mdk"
+  expectEqual
+    [(encoded, ["x"]), (raw, [])]
+    (step
+      emptyLedger
+      [(OwnerDoc encoded, [(path, [loadFault "x"])])]
+      [(path, encoded), (path, raw)])
+
+test "the root-only keys and the graph judgement own a manifest apart" =
+  let judgements = [
+    (OwnerRootKeys "/w/app", [(manifest, [loadFault "unknown target"])]),
+    (OwnerProject "/w/app", [(manifest, [graphFault "refused line"])]),
+  ]
+  let both = published emptyLedger judgements []
+  expectEach [
+    (
+      "both, graph first",
+      expectEqual
+        [(manifestUri, ["refused line", "unknown target"])]
+        (step emptyLedger judgements []),
+    ),
+    (
+      "the target fixed",
+      expectEqual
+        [(manifestUri, ["refused line"])]
+        (step both [(OwnerRootKeys "/w/app", [(manifest, [])])] []),
+    ),
+  ]
+
+-- p1's graph faults dep's manifest because of p1's root; p2's reads it clean.
+rootFaultThenClean : List (Owner, List (String, List Diag))
+rootFaultThenClean = [
+  (OwnerProject "/w/p1", [(depManifest, [])]),
+  (OwnerRootGraph "/w/p1", [(depManifest, [graphFault "p1's two roots"])]),
+  (OwnerProject "/w/p2", [(depManifest, [])]),
+  (OwnerRootGraph "/w/p2", [(depManifest, [])]),
+]
+
+test "another project's clean reading clears none of a project's root-dependent fault" =
+  let p1Only = take 2 rootFaultThenClean
+  let both = published emptyLedger rootFaultThenClean []
+  expectEach [
+    (
+      "the clean reading publishes nothing",
+      expectEqual
+        []
+        (step (published emptyLedger p1Only []) (drop 2 rootFaultThenClean) []),
+    ),
+    (
+      "the file shows the fault beside what any reader finds",
+      expectEqual
+        [(depManifestUri, ["refused line", "p1's two roots"])]
+        (step
+          both
+          [(OwnerProject "/w/p2", [(depManifest, [graphFault "refused line"])])]
+          []),
+    ),
+  ]
+
+test "a project that stops reading a manifest takes back its root-dependent statement only" =
+  let both =
+    published
+      emptyLedger
+      [
+        (
+          OwnerRootGraph "/w/p1",
+          [(depManifest, [graphFault "p1's two roots"])],
+        ),
+        (OwnerRootGraph "/w/p2", [(depManifest, [graphFault "p2's two roots"])]),
+      ]
+      []
+  expectEqual
+    [(depManifestUri, ["p2's two roots"])]
+    (step both [(OwnerRootGraph "/w/p1", [("/w/p1/medaka.toml", [])])] [])
+
+test "a fault any reader finds is cleared by another project's clean reading" =
+  let faulted =
+    published
+      emptyLedger
+      [
+        (OwnerProject "/w/p1", [(depManifest, [graphFault "refused line"])]),
+        (OwnerRootGraph "/w/p1", [(depManifest, [graphFault "p1's two roots"])]),
+      ]
+      []
+  expectEqual
+    [(depManifestUri, ["p1's two roots"])]
+    (step faulted (drop 2 rootFaultThenClean) [])
+
+test "a file shows every project's root-dependent faults, each once" = expectEach
+  [
+    (
+      "two projects' faults",
+      expectEqual
+        [(depManifestUri, ["p1's two roots", "p2's two roots"])]
+        (step
+          emptyLedger
+          [
+            (
+              OwnerRootGraph "/w/p2",
+              [(depManifest, [graphFault "p2's two roots"])],
+            ),
+            (
+              OwnerRootGraph "/w/p1",
+              [(depManifest, [graphFault "p1's two roots"])],
+            ),
+          ]
+          []),
+    ),
+    (
+      "one fault two projects state",
+      expectEqual
+        [(depManifestUri, ["two roots"])]
+        (step
+          emptyLedger
+          [
+            (OwnerRootGraph "/w/p1", [(depManifest, [graphFault "two roots"])]),
+            (OwnerRootGraph "/w/p2", [(depManifest, [graphFault "two roots"])]),
+          ]
+          []),
+    ),
+  ]
+
+test "file URIs encode and decode a path's bytes" = expectEach [
+  (
+    "encode",
+    expectEqual
+      "file:///w/sp%20ace/100%25/a%23b/%C3%A9.mdk"
+      (fileUri "/w/sp ace/100%/a#b/é.mdk"),
+  ),
+  (
+    "decode",
+    expectEqual
+      (Some "/w/sp ace/100%/a#b/é.mdk")
+      (uriLocalPath "file:///w/sp%20ace/100%25/a%23b/%C3%A9.mdk"),
+  ),
+  (
+    "a raw space",
+    expectEqual
+      (Some "/w/sp ace/app/main.mdk")
+      (uriLocalPath "file:///w/sp ace/app/main.mdk"),
+  ),
+  (
+    "a malformed escape",
+    expectEqual (Some "/w/50%zz.mdk") (uriLocalPath "file:///w/50%zz.mdk"),
+  ),
+  (
+    "a raw percent names two paths, decoded first",
+    expectEqual
+      ["/w/aAb/m.mdk", "/w/a%41b/m.mdk"]
+      (uriSpellings "file:///w/a%41b/m.mdk"),
+  ),
+  (
+    "an encoded path names one",
+    expectEqual ["/w/sp ace/m.mdk"] (uriSpellings "file:///w/sp ace/m.mdk"),
+  ),
+]
+
+test "a URI names a local file only through file: on this machine" = expectEach
+  [
+    ("an empty authority", expectEqual (Some "/p") (uriLocalPath "file:///p")),
+    ("localhost", expectEqual (Some "/p") (uriLocalPath "file://localhost/p")),
+    (
+      "localhost in any case",
+      expectEqual (Some "/p") (uriLocalPath "FILE://LocalHost/p"),
+    ),
+    ("no authority", expectEqual (Some "/p") (uriLocalPath "file:/p")),
+    ("another host", expectEqual None (uriLocalPath "file://otherhost/p")),
+    ("another scheme", expectEqual None (uriLocalPath "untitled:Untitled-1")),
+    ("no path", expectEqual None (uriLocalPath "file://localhost")),
+    (
+      "a query is not the path",
+      expectEqual (Some "/p") (uriLocalPath "file:///p?x=1"),
+    ),
+    (
+      "a fragment is not the path",
+      expectEqual (Some "/p") (uriLocalPath "file:///p#f"),
+    ),
+    (
+      "an empty query is not the path",
+      expectEqual (Some "/p") (uriLocalPath "file:///p?"),
+    ),
+    (
+      "the first of ? and # ends the path",
+      expectEqual (Some "/p") (uriLocalPath "file:///p#f?x"),
+    ),
+    (
+      "a query after localhost",
+      expectEqual (Some "/p") (uriLocalPath "file://localhost/p?x"),
+    ),
+    (
+      "a query on the scheme-only form",
+      expectEqual (Some "/p") (uriLocalPath "file:/p?x"),
+    ),
+    (
+      "an escaped # is part of the path",
+      expectEqual (Some "/a#b") (uriLocalPath "file:///a%23b"),
+    ),
+    (
+      "an escaped ? is part of the path",
+      expectEqual (Some "/a?b") (uriLocalPath "file:///a%3Fb"),
+    ),
+    (
+      "a query on another scheme",
+      expectEqual None (uriLocalPath "untitled:x?y"),
+    ),
+    (
+      "a scheme-less path keeps ? and #",
+      expectEqual (Some "h#q/u.mdk") (uriLocalPath "h#q/u.mdk"),
+    ),
+    (
+      "no spelling beyond the query",
+      expectEqual ["/p"] (uriSpellings "file:///p?x=1"),
+    ),
+    (
+      "a bare path",
+      expectEqual (Some "/w/a%41b.mdk") (uriLocalPath "/w/a%41b.mdk"),
+    ),
+    (
+      "a relative bare path",
+      expectEqual (Some "app/m.mdk") (uriLocalPath "app/m.mdk"),
+    ),
+    (
+      "no spelling for another host",
+      expectEqual [] (uriSpellings "file://h/p"),
+    ),
+    (
+      "localhost spelled raw and encoded",
+      expectEqual
+        ["/w/aAb/m.mdk", "/w/a%41b/m.mdk"]
+        (uriSpellings "file://localhost/w/a%41b/m.mdk"),
+    ),
+  ]
+
+prop "decoding a file URI gives back the absolute path it encodes" (path : String) =
+  uriLocalPath (fileUri ("/" ++ path)) == Some ("/" ++ path)

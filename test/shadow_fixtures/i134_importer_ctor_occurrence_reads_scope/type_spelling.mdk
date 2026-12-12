@@ -1,0 +1,5 @@
+-- `import b.{Shape}` binds the type `Shape`; `Shape` has no constructor of that
+-- spelling, so the occurrence is one resolve error.
+import b.{Shape, area}
+
+main = println (area (Shape 3))

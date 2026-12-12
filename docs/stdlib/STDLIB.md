@@ -95,7 +95,7 @@ catalog. `stdlib/runtime.mdk` itself is authoritative for the complete list.
 - (`print`/`println : Display a => a -> <IO> Unit` are Medaka prelude functions
   over `putStr`/`putStrLn`, not externs — they render via `Display`, Phase 111)
 - `Ref : a -> Ref a` — wrap a value in a mutable cell (read it back via `r.value`)
-- `setRef : Ref a -> a -> Unit` — overwrite the contents of a `Ref` (mutation is untracked, no effect row). **Write it as `r := v`** — the `:=` operator is surface sugar for exactly this call (`docs/spec/SYNTAX.md` § Refs) and is the idiomatic spelling; calling `setRef` directly stays legal
+- `setRef : Ref a -> a -> Unit` — overwrite the contents of a `Ref` (mutation is untracked, no effect row). **Write it as `r := v`** — the `:=` operator is the runtime's ref write, the same write `setRef` performs when called by name (`docs/spec/SYNTAX.md` § Refs); `:=` is the idiomatic spelling and calling `setRef` directly stays legal
 - `hashInt`, `hashFloat`, `hashString`, `hashChar`, `hashBool : _ -> Int` — type-specific
   hash externs; the `Hashable` interface in `core.mdk` calls these (replaced the old
   generic `hash : a -> Int` extern)
@@ -104,7 +104,7 @@ catalog. `stdlib/runtime.mdk` itself is authoritative for the complete list.
 - `readLine : Unit -> <Stdin> String` — read one line from stdin
 - `readFile : String -> <FileRead "_"> (Result String String)` — read file, `Ok contents` or `Err message`
 - `writeFile : String -> String -> <FileWrite "_"> (Result String Unit)` — write file, `Ok ()` or `Err message`
-- `exit : Int -> Unit` — terminate the process with the given exit code
+- `exit : Int -> a` — terminate the process with the given exit code; the call does not return
 - `panic : String -> a` — abort with a runtime panic carrying the message
 
 io Module 7 host primitives (see Module 7 for the ergonomic layer):
@@ -325,6 +325,7 @@ implementations here — use the dispatch path instead:
 - ✅ `tail : List a -> Option (List a)` — all elements after the first, or `None` if empty
 - ✅ `last : List a -> Option a` — final element, or `None` if empty
 - ✅ `init : List a -> Option (List a)` — all elements except the last, or `None` if empty
+- ✅ `unsnoc : List a -> Option (List a, a)` — all elements except the last, then the last element, or `None` if empty; the mirror of `uncons`
 - ✅ `get : Int -> List a -> Option a` — element at index (0-based), or `None` if out of range
 
 ### Transformation
@@ -335,6 +336,20 @@ implementations here — use the dispatch path instead:
 - ✅ `transpose : List (List a) -> List (List a)` — turn rows into columns
 - ✅ `subsequences : List a -> List (List a)` — every subset of the list (2^N of them)
 - ✅ `permutations : List a -> List (List a)` — every ordering of the list (N! of them)
+
+### Lazy sequences
+
+Use `import seq as S` to generate values on demand. For example,
+`S.unfold (n => Some (n, n + 1)) 0 |> S.take 3 |> S.toList` produces
+`[0, 1, 2]`. A finite prefix can be taken from an unbounded source.
+A sequence is `Foldable`, so the prelude's `sum`, `length`, `find`, `any` and `all` work
+on it, and `++` appends two sequences. The generators are `S.range`, `S.iterate`,
+`S.repeat` and `S.cycle`; `iterate`, `repeat` and `cycle` never end (`cycle` of an empty
+sequence is empty), so take a prefix or stop at a `find`. The adapters `map.toSeq` and
+`map.toSeqFrom`, `set.toSeq` and `set.toSeqFrom`, and `string.toSeq` turn a container
+into a sequence; `string.toSeq` yields its characters.
+`grapheme.lazySplit` lets callers read a prefix of a string's grapheme clusters.
+[Sequence reference](seq.md) · [Grapheme reference](grapheme.md)
 
 ### Folds and scans
 
@@ -363,10 +378,10 @@ implementations here — use the dispatch path instead:
 
 ### Zipping and combining
 
-- ✅ `zip : List a -> List b -> List (a, b)` — pair up elements; result length is the shorter input (`list.mdk:494`)
-- ✅ `zip3 : List a -> List b -> List c -> List (a, b, c)` — triple-up version of `zip` (`list.mdk:507`)
-- ✅ `zipWith : (a -> b -> <e> c) -> List a -> List b -> <e> List c` — generalised `zip`; result length is the shorter input (`list.mdk:521`)
-- ✅ `unzip : List (a, b) -> (List a, List b)` — split a list of pairs into two parallel lists (`list.mdk:533`)
+- ✅ `zip : List a -> List b -> List (a, b)` — pair up elements; result length is the shorter input (`list.mdk`)
+- ✅ `zip3 : List a -> List b -> List c -> List (a, b, c)` — triple-up version of `zip` (`list.mdk`)
+- ✅ `zipWith : (a -> b -> <e> c) -> List a -> List b -> <e> List c` — generalised `zip`; result length is the shorter input (`list.mdk`)
+- ✅ `unzip : List (a, b) -> (List a, List b)` — split a list of pairs into two parallel lists (`list.mdk`)
 
 ### Effectful traversal
 
@@ -384,6 +399,8 @@ implementations here — use the dispatch path instead:
 
 - ✅ `sort : Ord a => List a -> List a` — ascending sort (stable merge sort)
 - ✅ `sortBy : (a -> a -> Ordering) -> List a -> List a` — custom comparator
+- ✅ `isSortedBy : (a -> a -> <e> Bool) -> List a -> <e> Bool` — whether every adjacent pair satisfies the relation (a `Bool`, so strict ascent is `isSortedBy (<)`); `True` for an empty or one-element list; an effectful relation runs left to right and stops at the first `False`
+- ✅ `isSorted : Ord a => List a -> Bool` — whether each element is `<=` the next (equal neighbours allowed); `True` for an empty or one-element list
 - ✅ `sortOn : Ord b => (a -> b) -> List a -> List a` — sort by a derived key, computing the key **once per element** (decorate–sort–undecorate). (Historically used the recompute-per-comparison form to dodge a `sortBy` generalisation bug; that bug was fixed in Phase 90, so both `List.sortOn` and `array.sortOn` now decorate.)
 - ✅ `nub : Eq a => List a -> List a` — remove duplicates, keeping the first occurrence; O(N²) baseline
 - ✅ `nubBy : (a -> a -> Bool) -> List a -> List a` — `nub` with a custom equality test
@@ -431,11 +448,13 @@ written in Medaka on top.
   avoid an `Array Char` round-trip on hot paths.
 - **Unicode.** Classification and case folding are host-backed but
   **ASCII-only** (`runtime/medaka_rt.c` — plain `'a'..'z'`/`'A'..'Z'` byte
-  tests; there is no bundled Unicode character database). A non-ASCII byte
+  tests; the runtime carries no Unicode tables). A non-ASCII byte
   (UTF-8 lead or continuation, `>= 0x80`) passes through every one of these
-  operations unchanged — see issue #417. Full Unicode case folding/
-  classification is a tracked gap, not implemented. ASCII-only ops (`isDigit`, `digitToInt`,
-  hex) stay in Medaka — `'0'..'9'`/`'a'..'f'` is exact and needs no tables.
+  operations unchanged. `string.toUpper`, `toLower` and `capitalize` map case by
+  Unicode 17.0 in Medaka, from tables generated into `string.mdk`; the remaining
+  gap is Unicode classification and caseless comparison, not case mapping.
+  ASCII-only ops (`isDigit`, `digitToInt`, hex) stay in Medaka —
+  `'0'..'9'`/`'a'..'f'` is exact and needs no tables.
 
 ### Runtime kernel (extern, in `stdlib/runtime.mdk`)
 
@@ -470,27 +489,27 @@ Char classification & case folding — **ASCII-only** (own issue #417; verified
 against `runtime/medaka_rt.c`, no Unicode tables anywhere in the kernel):
 
 - ✅ `charIsAlpha : Char -> Bool` — `'a'..'z'`/`'A'..'Z'` only; `False` on any
-  non-ASCII codepoint (`mdk_char_is_alpha`, `runtime/medaka_rt.c:926-929`)
+  non-ASCII codepoint (`mdk_char_is_alpha` in `runtime/medaka_rt.c`)
 - ✅ `charIsSpace : Char -> Bool` — ASCII space + `\t\n\v\f\r` only
-  (`mdk_char_is_space`, `runtime/medaka_rt.c:930-933`)
-- ✅ `charIsUpper : Char -> Bool` — `'A'..'Z'` only (`mdk_char_is_upper`,
-  `runtime/medaka_rt.c:934-937`)
-- ✅ `charIsLower : Char -> Bool` — `'a'..'z'` only (`mdk_char_is_lower`,
-  `runtime/medaka_rt.c:938-941`)
-- ✅ `charIsPunct : Char -> Bool` — a fixed ASCII punctuation set
-  (`mdk_char_is_punct`, `runtime/medaka_rt.c:945-954`); `False` on non-ASCII
+  (`mdk_char_is_space` in `runtime/medaka_rt.c`)
+- ✅ `charIsUpper : Char -> Bool` — `'A'..'Z'` only (`mdk_char_is_upper`
+  in `runtime/medaka_rt.c`)
+- ✅ `charIsLower : Char -> Bool` — `'a'..'z'` only (`mdk_char_is_lower`
+  in `runtime/medaka_rt.c`)
+- ✅ `charIsPunct : Char -> Bool` — the 23 ASCII characters in a Unicode punctuation category, not `$ + < = > ^ | ~` or the backtick
+  (`mdk_char_is_punct` in `runtime/medaka_rt.c`); `False` on non-ASCII
 - ✅ `charToUpper : Char -> Char` — identity outside `'a'..'z'`; a non-ASCII
-  codepoint is unchanged, not case-mapped (`mdk_char_to_upper`,
-  `runtime/medaka_rt.c:955-959`)
+  codepoint is unchanged, not case-mapped (`mdk_char_to_upper`
+  in `runtime/medaka_rt.c`)
 - ✅ `charToLower : Char -> Char` — identity outside `'A'..'Z'`, same caveat
-  (`mdk_char_to_lower`, `runtime/medaka_rt.c:960-964`)
+  (`mdk_char_to_lower` in `runtime/medaka_rt.c`)
 - ✅ `stringToUpper : String -> String` — byte-wise ASCII uppercasing; any byte
   `>= 0x80` (every UTF-8 lead/continuation byte of a non-ASCII codepoint)
-  passes through unchanged, so `"Straße"` → `"STRAßE"`, not `"STRASSE"` — no
-  1→N expansion happens (`mdk_string_to_upper`, `runtime/medaka_rt.c:967-977`)
+  passes through unchanged, so `stringToUpper "Straße"` is `"STRAßE"`, not
+  `"STRASSE"` (`string.toUpper` gives `"STRASSE"`); no 1→N expansion happens (`mdk_string_to_upper` in `runtime/medaka_rt.c`)
 - ✅ `stringToLower : String -> String` — byte-wise ASCII lowercasing, same
-  pass-through-on-non-ASCII behavior (`mdk_string_to_lower`,
-  `runtime/medaka_rt.c:978-988`)
+  pass-through-on-non-ASCII behavior (`mdk_string_to_lower`
+  in `runtime/medaka_rt.c`)
 
 Already present and reused: `charToStr` (= `fromChar`), `showStringLit`,
 `showCharLit`, `randomChar`.
@@ -502,13 +521,13 @@ Already present and reused: `charToStr` (= `fromChar`), `showStringLit`,
 
 
 - ✅ `isDigit : Char -> Bool` — `'0'..'9'` (ASCII, via `charCode`)
-- ✅ `isAlpha : Char -> Bool` — wraps `charIsAlpha`
-- ✅ `isAlphaNum : Char -> Bool` — `isAlpha c || isDigit c`
+- ✅ `isAlphaAscii : Char -> Bool` — wraps `charIsAlpha`
+- ✅ `isAlphaNumAscii : Char -> Bool` — `isAlphaAscii c || isDigit c`
 - ✅ `isSpace : Char -> Bool` — ASCII whitespace plus the non-ASCII spaces, as Python counts whitespace
-- ✅ `isUpper : Char -> Bool` — wraps `charIsUpper`
-- ✅ `isLower : Char -> Bool` — wraps `charIsLower`
-- ✅ `isPunct : Char -> Bool` — wraps `charIsPunct`
-- ⛔ `toUpper`/`toLower` for a single `Char` — **intentionally not provided**: the `String`-level `toUpper`/`toLower` own those unqualified names. For Char, call the kernel externs `charToUpper`/`charToLower` directly (ASCII-only — identity on any non-ASCII `Char`, e.g. `'ß'`)
+- ✅ `isUpperAscii : Char -> Bool` — wraps `charIsUpper`
+- ✅ `isLowerAscii : Char -> Bool` — wraps `charIsLower`
+- ✅ `isPunctAscii : Char -> Bool` — the 32 ASCII punctuation characters (`charCode` ranges, not `charIsPunct`)
+- ⛔ `toUpper`/`toLower` for a single `Char` — **intentionally not provided**: the `String`-level `toUpper`/`toLower` own those unqualified names. For Char, call the kernel externs `charToUpper`/`charToLower` directly (both ASCII-only — identity on any non-ASCII `Char`, e.g. `'ß'`)
 - ✅ `digitToInt : Char -> Option Int` — `'0'..'9' → Some 0..9`, `'a'..'f' → Some 10..15`, else `None` (ASCII, via `charCode`)
 - ✅ `intToDigit : Int -> Option Char` — inverse of `digitToInt` for `0..15` (via `charFromCode`)
 - ✅ `charCode : Char -> Int` — **kernel extern**
@@ -547,9 +566,11 @@ Already present and reused: `charToStr` (= `fromChar`), `showStringLit`,
 - ✅ `trim : String -> String` — strip whitespace from both ends
 - ✅ `trimLeft : String -> String` — strip leading whitespace
 - ✅ `trimRight : String -> String` — strip trailing whitespace
-- ✅ `toUpper : String -> String` — wraps `stringToUpper` (ASCII-only byte-wise uppercasing; a non-ASCII codepoint passes through unchanged — issue #417)
-- ✅ `toLower : String -> String` — wraps `stringToLower`
-- ✅ `capitalize : String -> String` — uppercase first char, leave the rest alone
+- ✅ `toUpper : String -> String` — full Unicode 17.0 uppercase mapping, one-to-many (`toUpper "straße"` is `"STRASSE"`); ASCII input takes the primitive `stringToUpper`
+- ✅ `toUpperAscii : String -> String` — the ASCII-letters-only uppercasing under its exact name; a non-ASCII codepoint passes through unchanged
+- ✅ `toLower : String -> String` — full Unicode 17.0 lowercase mapping, with the Greek final-sigma rule, so it does not distribute over `++`; ASCII input takes the primitive `stringToLower`
+- ✅ `toLowerAscii : String -> String` — the ASCII-letters-only lowercasing under its exact name; a non-ASCII codepoint passes through unchanged
+- ✅ `capitalize : String -> String` — titlecases the first character by Unicode 17.0, leaves the rest alone
 - ✅ `replace : String -> String -> String -> String` — `replace old new s` — replace the first occurrence
 - ✅ `replaceAll : String -> String -> String -> String` — replace every non-overlapping occurrence
 
@@ -683,6 +704,7 @@ typechecked as if it had no declared effect, then errored on the
 - 🟡 `fold`, `foldRight`, `any`, `all` — via `impl Foldable Array` + core helpers
 - ✅ `find : (a -> Bool) -> Array a -> Option a` — first match, or `None` (array-specific short-circuiting version)
 - ✅ `findIndex : (a -> Bool) -> Array a -> Option Int` — index of the first match
+- ✅ `partitionPoint : (a -> <e> Bool) -> Array a -> <e> Int` — binary search: the index of the first element for which the predicate is false, given it holds for a prefix and fails for the rest (`partitionPoint (< x)` is the lower bound, `partitionPoint (<= x)` the upper bound); `length arr` when it holds throughout; an unspecified index in `[0, length arr]` when it does not partition
 - 🟡 `elem`, `sum`, `product`, `maximum`, `minimum` — **no longer array-specific**: the generic `Foldable` versions in `core` dispatch over `impl Foldable Array` (same tight loop), so the array copies were removed as redundant
 - ✅ `foldWithIndex : (b -> Int -> a -> <e> b) -> b -> Array a -> <e> b` — left-to-right fold threading the index alongside each element; bounds-safe by construction (#1294)
 - ✅ `forEachWithIndex : (Int -> a -> <e> Unit) -> Array a -> <e> Unit` — visit every element in order for its side effect, given its index; bounds-safe replacement for hand-rolled index recursion over `get`/`arrayGetUnsafe` (#1294)
@@ -739,20 +761,22 @@ will work once `set.mdk` adds the matching impl. See PLAN.md Phase 108.
 
 - **Construction:** `empty` (= `Tip`; standalone, *not* a `Monoid` method — see
   below), `singleton`, `fromList` (last write wins on duplicate keys)
-- **Query:** `size` (O(1)), `isEmpty`, `get`, `has`, `findWithDefault`;
+- **Query:** `size` (O(1)), `isEmpty`, `get`, `has`, `getOr`;
   `isEmpty`/`length`/`elem`/`toList`/`sum`/`maximum`/`any`/`all` also come from
-  `Foldable (Map k)` (folds over values, ascending key order)
+  `Foldable (Map k)` (folds over values in ascending key order; `foldRight`
+  combines from the largest key down)
 - **Insertion:** `set`, `insertWith` (`f new old`), `adjust`
 - **Deletion:** `delete`, `deleteMin`, `deleteMax`
 - **Min/max:** `minView`, `maxView`, `getMin`, `getMax`
 - **Folds / traversal (ascending key order):** `foldrWithKey`, `foldlWithKey`,
   `entries` (assoc pairs), `keys`, `values`, `mapWithKey`, `filterWithKey`
-- **Combining:** `union` (left-biased), `unionWith`, `difference`,
-  `intersectionWith`
+- **Combining:** `union` (left-biased), `unions` (a list of maps; the earliest
+  map holding a key wins), `unionWith`, `difference`, `intersectionWith`
 - **Invariant checker:** `wellFormed` (exported; backs the property tests)
 - **Instances:** ✅ `Mappable (Map k)` (over values), `Foldable (Map k)` (over
-  values, ascending key order), `Eq`/`Debug` (via the canonical ascending assoc
-  list), `Semigroup (Map k v) requires Ord k` (`++` = left-biased `union`)
+  values in ascending key order; `foldRight` from the largest key down),
+  `Eq`/`Debug` (via the canonical ascending assoc list),
+  `Semigroup (Map k v) requires Ord k` (`++` = left-biased `union`)
 - **⛔ `Monoid (Map k v)` — intentionally not provided.** `Monoid.empty` is
   nullary, so it dispatches on its *result* type; a return-position dispatch
   can't supply the `Ord k` the instance requires (the Phase 83/84 flat-dict
@@ -775,19 +799,25 @@ ascending inserts).
 - **Construction:** `empty` (= `Monoid.empty`/`Tip`), `singleton`, `fromList`
   (drops duplicates)
 - **Query:** `size` (O(1)), `has`; `isEmpty`/`length`/`elem`/`toList`/`sum`/
-  `maximum`/`any`/`all` via `Foldable Set` (folds over elements, ascending)
+  `maximum`/`any`/`all` via `Foldable Set` (folds over elements in ascending
+  order; `foldRight` combines from the largest down)
 - **Insertion / deletion:** `insert`, `delete`, `deleteMin`, `deleteMax`
 - **Min/max:** `minView`, `maxView`, `getMin`, `getMax`
 - **Set algebra:** `union`, `intersection`, `difference`, `isSubsetOf`
+- **Filtering:** `filter` (calls the predicate once per element, in ascending
+  order; no `Ord` needed)
 - **Invariant checker:** `wellFormed` (backs the property tests)
 - **Instances:** `Foldable Set`, `Eq`/`Debug` (via the ascending element list),
   `Semigroup` (`++` = `union`), `Monoid` (empty = `Tip`)
 - **Literal:** `Set { 1, 2, 3 }` works (Phase 108) via `impl FromEntries (Set a)
   a requires Ord a`.
 - **Naming:** like `Map`, Set *implements* `Foldable`, so `toList`/`elem`/etc. are
-  the Foldable methods and resolve cleanly from user files. No `map`/`filter`
-  standalones (would clash with `Mappable`/`Filterable` method names, and `Set`
-  is not a lawful `Mappable`); a future element-`map` needs a non-clashing name.
+  the Foldable methods and resolve cleanly from user files. `set` exports a
+  standalone `filter`, which shadows the prelude's under `import set.*` and
+  `import set.{filter}`: `Set` has no `Filterable` instance, so the prelude
+  `filter` does not take a set. There is no `set.map` (`Set` is not a lawful
+  `Mappable`: mapping needs `Ord` on the result); a future element-`map` needs
+  a non-clashing name.
 
 ---
 
@@ -809,7 +839,7 @@ would break it. Iteration order is unspecified.
 
 - **Construction:** `new : Unit -> HashMap k v` (a *function*, so each call
   allocates its own table), `fromList : Eq k => List (k, v) -> HashMap k v`.
-- **Query (pure):** `size` (O(1)), `isEmpty`, `get`, `has`, `findWithDefault`.
+- **Query (pure):** `size` (O(1)), `isEmpty`, `get`, `has`, `getOr`.
 - **Mutation (untracked, no effect row):** `set` (overwrites), `delete`.
 - **Iteration (pure, unspecified order):** `entries` (the pairs), `keys`,
   `values`; `isEmpty`/`length`/`elem`/`toList`/`sum`/`any` also come from
@@ -876,10 +906,21 @@ returns `Option`. No IO monad — an action runs when evaluated, so you can
 **Note:** `readLines` splits lines via the global `string*` kernel externs rather
 than `import string.{lines}`. `stdlib/string.mdk` is importable as of Phase 117,
 but `string.lines` keeps the final empty line a trailing newline produces while
-`readLines` drops it, so the local splitter stays. **Not yet provided:**
-stdin-line iteration helpers, `withFile`-style bracketing, `removeFile`/`rename`
-— add when needed.
+`readLines` drops it, so the local splitter stays.
 - 23 doctests + 8 props.
+
+### Buffered file records
+
+Use `file.withReader` to open a file for the duration of a callback. On the
+same reader, `file.readUntil` returns a binary record including its delimiter,
+`file.readLine` returns one UTF-8 line without its LF or CRLF ending, and
+`file.foldLines` processes successive lines with an accumulator. An empty
+line is `Some ""`. End of file is `None`. Memory for a record grows with the
+longest record read. [File reference](file.md)
+
+Keeping the delimiter lets callers distinguish a terminated record from a
+final partial one, as in Rust and Go.
+[Rust `BufRead::read_until`](https://doc.rust-lang.org/std/io/trait.BufRead.html#method.read_until) · [Go `bufio.Reader.ReadBytes`](https://pkg.go.dev/bufio#Reader.ReadBytes)
 
 ---
 
@@ -1085,6 +1126,14 @@ standard + URL-safe alphabets. Pure, no externs. Not auto-prelude —
 whitespace skipping), `decodeUrlSafe`, `decodeString`. 18 doctests + 3 round-trip
 props.
 
+## URI component encoding
+
+The `percent` module encodes bytes or UTF-8 text for a single URI component.
+It leaves ASCII letters, digits, and `-._~` unchanged. A space becomes
+`%20`, and a literal plus becomes `%2B`. Decode a component after splitting
+the URI at its delimiters so an encoded slash or ampersand stays data.
+[Percent codec reference](percent.md) · [RFC 3986, section 2](https://datatracker.ietf.org/doc/html/rfc3986#section-2)
+
 ## Module 16 — `math` ✅ implemented (P1, 2026-07-01) — native/LLVM only
 
 `stdlib/math.mdk` — floating-point math over **22 libm `extern` primitives**
@@ -1127,6 +1176,12 @@ declares + the `LlvmFile` family's `emitFileExtern` arms in `llvm_emit.mdk`.
 recursion, EEXIST-tolerant), `walkDir` (recursive, full paths, depth-first),
 `isDir`/`isFile`/`fileSize`. Gated by 6 `test/llvm_fixtures/s13_*` build fixtures
 (effectful → no doctests).
+
+### Temporary entries
+
+`temp.createFileIn` and `temp.createDirIn` create private entries in an
+existing parent directory. `temp.withFileIn` removes its file after the
+callback returns. [Temporary file and directory reference](temp.md)
 
 ## Module 18 — `time` ✅ implemented (P1, 2026-07-01)
 
@@ -1207,11 +1262,15 @@ which is what makes `impl Bimappable (,)` possible.
 
 `stdlib/nonempty.mdk` — a guaranteed-non-empty list. `import nonempty`.
 
-- ✅ `NonEmpty a = NECons a (List a)` — a head element plus a (possibly empty)
+- ✅ `NonEmpty a = NonEmpty a (List a)` — a head element plus a (possibly empty)
   tail; never empty by construction
 - ✅ `singleton : a -> NonEmpty a` — a `NonEmpty` holding exactly one element
 - ✅ `fromList : List a -> Option (NonEmpty a)` — `None` on an empty list
 - ✅ `head : NonEmpty a -> a` — **total** (no `Option`, unlike `List.head`)
+- ✅ `last : NonEmpty a -> a` — **total** (no `Option`, unlike `List.last`)
+- ✅ `tail : NonEmpty a -> List a` — **total** (no `Option`, unlike `List.tail`)
+- ✅ `reduce : (a -> a -> <e> a) -> NonEmpty a -> <e> a` — **total**; a left fold
+  seeded with the first element (no `Option`, unlike `List.reduce`)
 - ✅ `maximum : Ord a => NonEmpty a -> a` — **total**
 - ✅ `minimum : Ord a => NonEmpty a -> a` — **total**
 - ✅ `impl Mappable NonEmpty`, `impl Foldable NonEmpty` (`toList` recovers the
@@ -1327,7 +1386,7 @@ an effect label).
 | 0 runtime (extern catalog) | `runtime.mdk` | mixed — see §Extern audit | |
 | 1 core | `core.mdk` | P + H carve-outs | Mostly P; `print`/`println` → `<IO>`; `Arbitrary`/`arbitraryString`/`arbitraryList` → `<Rand>` |
 | 2 list | `list.mdk` | P | Fully pure |
-| 3 string | `string.mdk` | P | Fully pure; case folding/classification are ASCII-only (no Unicode tables bundled) |
+| 3 string | `string.mdk` | P | Fully pure; classification is ASCII-only, case mapping follows Unicode 17.0 (tables generated into `string.mdk`) |
 | 4 array | `array.mdk` | P + M | In-place ops (`sort!`, `fill`, `blit`) mutate in place, untracked; allocation and reads are P |
 | 5 map | `map.mdk` | P | Persistent weight-balanced tree; no mutation |
 | 5 set | `set.mdk` | P | Persistent weight-balanced tree; no mutation |
@@ -1350,7 +1409,7 @@ structures needs no manifest entries at all.
 | Group | Externs |
 |-------|---------|
 | Constants | `pi`, `e`, `intMinBound`, `intMaxBound`, `charMinBound`, `charMaxBound` |
-| Allocation (pure) | `Ref` (wraps a value; write it with `r := v`, sugar for `setRef`), `arrayMake`, `arrayMakeWith`, `arrayCopy`, `arrayFromList` |
+| Allocation (pure) | `Ref` (wraps a value; write it with `r := v`, the ref write `setRef` also performs), `arrayMake`, `arrayMakeWith`, `arrayCopy`, `arrayFromList` |
 | Array read | `arrayLength`, `arrayGetUnsafe` |
 | Array pure wrappers | `arraySortBy` — allocates + locally mutates + returns a fresh array; the mutation never escapes |
 | Numeric / char conversions | `charToStr`, `intToFloat`, `floatToInt`, `intToString`, `floatToString`, `charCode`, `charFromCode` |
@@ -1408,7 +1467,7 @@ structures needs no manifest entries at all.
 `panic` and `exit` were both labelled `<Panic>`, but they are different kinds
 of thing, and conflating them is the source of the confusion:
 
-| | `panic : String -> a` | `exit : Int -> <…> Unit` |
+| | `panic : String -> a` | `exit : Int -> a` |
 |---|---|---|
 | Kind | **trap / abort** (partiality) | **process termination** (process control) |
 | Catchable in-runtime | no — there is no `runExpectation` extern; a panicking body kills the process, and the runner can only attribute the crash to the test/prop/doctest it was about to run (not recover from it) | no — terminates the process |

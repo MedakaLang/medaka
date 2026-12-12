@@ -21,11 +21,9 @@
    row as it does in Python. The one error is a quoted field that never
    closes. -}
 
-import core.{Result(..), Option(..)}
+import core.{Result(..)}
 import list.{reverse}
-import string.{
-  split, fromChar, startsWith, drop, contains, replaceAll, join, concat, stripCR
-}
+import string.{fromChar, contains, replaceAll, join, concat, stripCR}
 
 -- # Reading
 
@@ -56,89 +54,97 @@ parseWith d text
   | d == '"' = Err "delimiter cannot be a double quote"
   | d == '\n' = Err "delimiter cannot be a line feed"
   | d == '\r' = Err "delimiter cannot be a carriage return"
-  | otherwise = parseRows (fromChar d) (dropLastEmpty (split "\n" text))
+  | otherwise = readRows (fromChar d) text
 
--- Lines are cut on LF alone (a CR stays in the line); the empty piece after a
--- final LF is not a line.
-dropLastEmpty : List String -> List String
-dropLastEmpty [] = []
-dropLastEmpty [""] = []
-dropLastEmpty (x :: xs) = x :: dropLastEmpty xs
+-- What reading one row gives: its fields in order, the offset where the next
+-- row starts and the two search answers to carry on with (see `readRows`), or
+-- the offset of the quote that opens a field which never closes.
+data RowRead = RowDone (List String) Int Int Int | RowOpen Int
 
--- The reader state: finished rows (newest first), the fields of the current
--- row (newest first), the open quoted field if there is one, as its raw text
--- so far (joiner included) and the line its quote opened on, and the number of
--- lines read.
-data St = St (List (List String)) (List String) (Option (String, Int)) Int
-
-parseRows : String -> List String -> Result String (List (List String))
-parseRows dl ls = match fold (stepLine dl) (St [] [] None 0) ls
-  St rows _ None _ => Ok (reverse rows)
-  St _ _ (Some (_, n)) _ => Err "line \{n}: unterminated quoted field"
-
-stepLine : String -> St -> String -> St
-stepLine dl (St rows fs pend n) line = match pend
-  None =>
-    if stripCR line == "" then
-      St ([] :: rows) [] None (n + 1)
-    else
-      finishLine dl rows [] None (n + 1) line
-  Some _ => finishLine dl rows fs pend (n + 1) line
-
-finishLine : String ->
-  List (List String) ->
-  List String ->
-  Option (String, Int) ->
-  Int ->
-  String ->
-  St
-finishLine dl rows fs pend n line = match scan dl n fs pend (split dl line)
-  (fs2, None) => St (reverse fs2 :: rows) [] None n
-  (fs2, p) => St rows fs2 p n
-
--- Walks the delimiter-separated pieces of one line. A piece that opens a
--- quoted field which does not close on it is carried forward, with the
--- delimiter (between pieces) or LF (at the end of the line) that was cut.
-scan : String ->
-  Int ->
-  List String ->
-  Option (String, Int) ->
-  List String ->
-  (List String, Option (String, Int))
-scan dl n fields0 pending0 xs0 = go fields0 pending0 xs0
+-- One pass over the text by byte offset. Every position is on a character
+-- boundary: it is 0, just past a one-byte LF or quote, or just past a
+-- delimiter found by a byte search, and the delimiter is valid UTF-8. The
+-- searches for the delimiter and for LF remember their last answer (`dlAt`,
+-- `lfAt`, the text length when there is none), so each runs over the text
+-- once however many fields lie before the next hit.
+--
+-- `rowsFrom` reads the rows from a byte offset, newest first, and returns them
+-- unreversed so that the reversal runs once this loop has returned. An LF, or a
+-- CR that ends a line, where a row starts is the empty row; the end of the text
+-- ends the table. `readRow` reads the fields of one row, `fs` holding those so
+-- far, newest first; past the end of the text is the empty field after a final
+-- delimiter. `quotedBody` reads inside a quoted field opened at `open`, from
+-- `s` on, with `acc` holding the pieces of its body so far, newest first, each
+-- ending where a doubled quote gave one quote. `afterQuote` starts past the
+-- closing quote at `t - 1`: whatever follows up to the next delimiter or the
+-- end of the line joins the field, quotes and all, and a CR that ends the line
+-- is dropped.
+--
+-- `rowsFrom` is the only loop that goes deeper with the number of rows: the
+-- loops over the fields of a row hand the row back, so the tree-walking
+-- evaluator, which has no tail calls, spends one call frame per row and not
+-- one per field.
+--
+-- The line number an error reports is not tracked while reading: only the last
+-- quote that opened can be unterminated, and its line is one more than the
+-- number of LFs before it, which `lineOf` counts.
+readRows : String -> String -> Result String (List (List String))
+readRows dl text = map reverse (rowsFrom 0 (0 - 1) (0 - 1) [])
   where
-    go fs pend [] = (fs, pend)
-    go fs pend (p :: rest) =
-      let raw = match pend
-        None => p
-        Some (r, _) => r ++ p
-      let opened = match pend
-        None => n
-        Some (_, m) => m
-      let last = isEmpty rest
-      let shown = if last then stripCR raw else raw
-      match field shown
-        Some v => go (v :: fs) None rest
-        None =>
-          if last then
-            (fs, Some (raw ++ "\n", opened))
-          else
-            go fs (Some (raw ++ dl, opened)) rest
-
--- The value of a complete field, or None when it opens a quote that is still
--- open. An unquoted field is its own value.
-field : String -> Option String
-field raw =
-  if startsWith "\"" raw then quoted (split "\"" (drop 1 raw)) "" else Some raw
-
--- The pieces of a quoted field's body cut at every quote. The first piece is
--- inside the quotes. A quote followed by an empty piece and then more is a
--- doubled quote; any other quote closes the field and the rest is literal.
-quoted : List String -> String -> Option String
-quoted [] _ = None
-quoted [_] _ = None
-quoted (s :: "" :: more@(_ :: _)) acc = quoted more "\{acc}\{s}\""
-quoted (s :: tail) acc = Some (acc ++ s ++ join "\"" tail)
+    n = stringByteLength text
+    dlLen = stringByteLength dl
+    codeAt i = stringCodepointAtByte text i / 8
+    piece a b = if a >= b then "" else stringSliceBytes a b text
+    nextAt needle from =
+      let i = stringFindBytesFrom needle text from
+      if i < 0 then n else i
+    lineOf open = countLf open 0 1
+    countLf open from k =
+      let i = stringFindBytesFrom "\n" text from
+      if i < 0 || i >= open then k else countLf open (i + 1) (k + 1)
+    rowsFrom pos dlAt lfAt rows
+      | pos >= n = Ok rows
+      | otherwise =
+        let c = codeAt pos
+        if c == 10 then
+          rowsFrom (pos + 1) dlAt lfAt ([] :: rows)
+        else if c == 13 && (pos + 1 >= n || codeAt (pos + 1) == 10) then
+          rowsFrom (min n (pos + 2)) dlAt lfAt ([] :: rows)
+        else match readRow pos [] dlAt lfAt
+          RowDone fs next d l => rowsFrom next d l (fs :: rows)
+          RowOpen at => Err "line \{lineOf at}: unterminated quoted field"
+    readRow pos fs dlAt lfAt
+      | pos >= n = RowDone (reverse ("" :: fs)) n dlAt lfAt
+      | codeAt pos == 34 = quotedBody pos (pos + 1) [] fs dlAt lfAt
+      | otherwise =
+        let d = if dlAt < pos then nextAt dl pos else dlAt
+        let l = if lfAt < pos then nextAt "\n" pos else lfAt
+        if d < l then
+          readRow (d + dlLen) (piece pos d :: fs) d l
+        else
+          RowDone (reverse (stripCR (piece pos l) :: fs)) (min n (l + 1)) d l
+    quotedBody open s acc fs dlAt lfAt =
+      let q = stringFindBytesFrom "\"" text s
+      if q < 0 then
+        RowOpen open
+      else if q + 1 < n && codeAt (q + 1) == 34 then
+        quotedBody open (q + 2) (piece s (q + 1) :: acc) fs dlAt lfAt
+      else
+        afterQuote (piece s q) acc (q + 1) fs dlAt lfAt
+    afterQuote body acc t fs dlAt lfAt =
+      let d = if dlAt < t then nextAt dl t else dlAt
+      let l = if lfAt < t then nextAt "\n" t else lfAt
+      let lineEnds = l <= d
+      let e = if lineEnds then l else d
+      let after = if e == t then "" else piece t e
+      let tail = if lineEnds then stripCR after else after
+      let value = match acc
+        [] => if tail == "" then body else body ++ tail
+        _ => concat (reverse (tail :: body :: acc))
+      if lineEnds then
+        RowDone (reverse (value :: fs)) (min n (l + 1)) d l
+      else
+        readRow (d + dlLen) (value :: fs) d l
 
 -- # Writing
 

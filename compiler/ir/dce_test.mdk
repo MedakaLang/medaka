@@ -30,7 +30,9 @@ import frontend.ast.{
   dImplUnresolved,
   dInterfaceUnresolved,
 }
-import ir.dce.{dceFilter, reachedExternChains}
+import ir.dce.{
+  ReachRoots(..), dceFilter, reachedExternChains, reachedExternRoutes
+}
 import support.util.{contains}
 
 names : List String
@@ -278,6 +280,59 @@ test "reached externs: each with the chain from its root, and none reached only 
       (("main", "viaImpl"), ["viaImpl"]),
     ]
     (reachedExternChains None [] [("main", main)])
+
+test "all clauses contribute extern routes and the latest clause wins a shared route" =
+  let decls = [
+    mkExtern False "shared" (TyVar "a"),
+    mkExtern False "firstOnly" (TyVar "a"),
+    funDecl "main" ["pick"],
+    funDecl "pick" ["left"],
+    funDecl "pick" ["right"],
+    funDecl "left" ["shared", "firstOnly"],
+    funDecl "right" ["shared"],
+  ]
+  expectEqual
+    [
+      (("entry", "shared"), ["main", "pick", "right", "shared"]),
+      (("entry", "firstOnly"), ["main", "pick", "left", "firstOnly"]),
+    ]
+    (reachedExternChains None [] [("entry", decls)])
+
+test "a method in a reached group can fire a second interface through a function" =
+  let iface name methodName = dInterfaceUnresolved False False name [] [] [] [
+    IfaceMethod methodName (TyVar "a") None None,
+  ]
+  let methodBody name methodName ref =
+    dImplUnresolved False name [] [] [ImplMethod methodName [] (EVar ref)]
+  let bind n body = LetBind n [FunClause [] (EVar body)] testLoc noBinderId
+  let decls = [
+    mkExtern False "used" (TyVar "a"),
+    mkExtern False "unused" (TyVar "a"),
+    iface "Outer" "outer",
+    iface "Inner" "inner",
+    iface "Idle" "idle",
+    methodBody "Outer" "outer" "next",
+    methodBody "Inner" "inner" "used",
+    methodBody "Idle" "idle" "unused",
+    funDecl "main" ["group"],
+    DLetGroup False [bind "group" "outer", bind "other" "idle"],
+    DAttrib [AttrInline] (funDecl "next" ["inner"]),
+  ]
+  expectEqual
+    [
+      (
+        ("entry", "used"),
+        [
+          ("entry", "main"),
+          ("entry", "group"),
+          ("", "outer"),
+          ("entry", "next"),
+          ("", "inner"),
+          ("entry", "used"),
+        ],
+      ),
+    ]
+    (reachedExternRoutes DispatchedRoots None [] [("entry", decls)])
 
 test "reached externs: a reference reaches the declaration it resolves to" =
   let lib = [

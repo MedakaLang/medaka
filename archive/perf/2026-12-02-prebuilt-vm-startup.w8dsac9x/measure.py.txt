@@ -1,0 +1,39 @@
+from pathlib import Path
+import csv,os,random,shutil,statistics,subprocess as sp,sys,tempfile,time
+w,installation,s=map(Path,sys.argv[1:4])
+d=Path(tempfile.mkdtemp(dir=s,prefix='vm-prebuilt-run-floor-'));print(d,flush=True)
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_'))}
+env.update(MEDAKA_ROOT=str(installation),MEDAKA_STRICT='1',MEDAKA_VM_LINK='require',GC_INITIAL_HEAP_SIZE='2147483648',MEDAKA_CODEGEN_JOBS='1')
+cli=installation/'medaka'
+(d/'startup4.mdk').write_bytes((w/'test/stage_count_fixtures/startup4.mdk').read_bytes())
+(d/'fib.mdk').write_text('fib : Int -> Int\nfib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\nmain = println (fib (optionOr 0 (stringToInt (optionOr "" (getEnv "VM_FIB_N")))))\n')
+env['VM_FIB_N']='25'
+if len(sys.argv)>4 and sys.argv[4]=='default-heap':env.pop('GC_INITIAL_HEAP_SIZE')
+def run(cmd,stdout,extra={}):
+    start=time.monotonic_ns();p=sp.run(cmd,cwd=d,env={**env,**extra},capture_output=True,timeout=60)
+    assert (p.returncode,p.stdout,p.stderr)==(0,stdout,b''),(cmd,p.returncode,p.stdout[:240],p.stderr[:1000])
+    return (time.monotonic_ns()-start)/1e6
+cases={}
+for name,expected in [('startup4',b'hi\n'),('fib',b'75025\n')]:
+    source=d/(name+'.mdk');obj=d/(name+'.index')
+    run([cli,'test','--vm-probe','build',source,obj,source],b'')
+    exe=d/(name+'-native')
+    native=sp.run([cli,'build',source,'-o',exe],env=env,cwd=d,capture_output=True,timeout=120)
+    assert native.returncode==0,(native.stdout,native.stderr)
+    cases[name,'native']=[exe],expected
+    print(name,'object bytes',Path(str(obj)+'.bco').stat().st_size,flush=True)
+    sourcecmd=[cli,'run',source]
+    run(sourcecmd,expected,{'MEDAKA_VM_LINK_REPORT':str(d/(name+'.route'))})
+    assert (d/(name+'.route')).read_text().startswith('path=linked ')
+    cases[name,'source']=sourcecmd,expected
+    cases[name,'prebuilt']=[cli,'test','--vm-probe','run',obj],expected
+rng=random.Random(44);times={}
+with (d/'samples.tsv').open('w',buffering=1) as f:
+    writer=csv.writer(f,delimiter='\t',lineterminator='\n');writer.writerow(['round','case','arm','ms'])
+    for lap in range(-2,17):
+        order=list(cases);rng.shuffle(order)
+        for key in order:
+            ms=run(*cases[key])
+            if lap>=0:
+                times.setdefault(key,[]).append(ms);writer.writerow([lap,*key,ms])
+for key,values in sorted(times.items()):print(key,'median',round(statistics.median(values),3),'min3',round(min(values[:3]),3),flush=True)

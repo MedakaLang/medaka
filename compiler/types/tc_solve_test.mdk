@@ -84,10 +84,10 @@ import types.tc_mono.{exactReturnRequestOfGoal}
 import string.{join}
 import list.{reverse}
 
--- `monoVecSameGiven` equates two arrows that differ only in their effect rows; the
--- solving walks' memo must not, in either order.
-test "the solving-walk memo keeps goals that differ only in an effect row apart" =
-  expectEqual [True, True, False, False, True] (walkGoalSameProbe ())
+-- Two arrows that differ only in their effect rows are two goals, to a given
+-- (`monoVecSameGiven`) and to the solving walks' memo alike, in either order.
+test "a given and the solving-walk memo keep goals that differ only in an effect row apart" =
+  expectEqual [False, False, False, False, True, True] (walkGoalSameProbe ())
 
 allKinds : List GoalKind
 allKinds = [
@@ -444,8 +444,8 @@ test "a graph with no determined row is left with none" =
   refileDeterminedRows m ()
   expectEqual [] (filedUnder m)
 
--- Private probe for the memo's goal equality: two goals `C (Int -> Int)` whose arrows
--- carry different effect rows are one predicate to `monoVecSameGiven` and two to
+-- Private probe for goal equality: two goals `C (Int -> Int)` whose arrows carry
+-- different effect rows are two predicates to `monoVecSameGiven` and to
 -- `walkGoalSame`, in either order; the same row is one goal to both.
 export
 walkGoalSameProbe : Unit -> List Bool
@@ -463,6 +463,7 @@ walkGoalSameProbe _ =
     walkGoalSame iface goal1 iface goal2,
     walkGoalSame iface goal2 iface goal1,
     walkGoalSame iface goal1 iface [TFun int row1 int],
+    monoVecSameGiven goal1 [TFun int row1 int],
   ]
 
 -- Private service check for the selection half of the scope adapter.  It keeps

@@ -1,0 +1,17 @@
+from pathlib import Path
+import os,shutil,subprocess as sp,sys
+w,tool,d=map(Path,sys.argv[1:4]);arm=sys.argv[4]
+src=d/arm;src.mkdir()
+for p in (w/'compiler').rglob('*.mdk'):
+    if p.name.endswith('_test.mdk'):continue
+    dest=src/p.relative_to(w/'compiler');dest.parent.mkdir(exist_ok=True,parents=True);shutil.copyfile(p,dest)
+shutil.copyfile(w/'compiler/medaka.toml',src/'medaka.toml')
+entry=src/'entries/reference_scaling_main.mdk';shutil.copyfile(d/'probe.mdk.txt',entry)
+env={**os.environ,'MEDAKA_STRICT':'1','MEDAKA_ROOT':str(tool),'GC_MARKERS':'1'}
+out=d/('probe-'+arm)
+p=sp.run([tool/'medaka','build',entry,'-o',out],cwd=src,env=env,capture_output=True,timeout=300)
+assert not p.returncode,(p.stdout,p.stderr)
+for n in (256,512,1024,2048):
+    result=sp.run([out,str(n)],cwd=src,env=env,capture_output=True,timeout=60,check=True)
+    print(n,result.stdout.decode().strip(),flush=True)
+    assert b'even' in result.stdout and b'odd' in result.stdout and not result.stderr

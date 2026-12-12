@@ -1,0 +1,19 @@
+-- An instance declared at a pure arrow is the instance for every arrow of that
+-- shape, and holds only at the row its head writes (EFFECTS-SEMANTICS 6.9).
+-- Expected diagnostic: `impl Runner (Unit -> Int)` is the instance for
+-- `Runner (Unit -> <Stdout> Int)` ... the two differ in a row.
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> Int) where
+  runIt f = f ()
+
+noisy : Unit -> <Stdout> Int
+noisy _u =
+  putStr "LEAK\n"
+  1
+
+pureCaller : Unit -> Int
+pureCaller _u = runIt noisy
+
+main = println (pureCaller ())

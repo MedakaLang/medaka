@@ -117,6 +117,7 @@ error: rows.mdk:3:10: performs <Stdout> where only <> is allowed
   |
 3 |   println "doubling"
   |           ^
+  help: `double`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off
 ```
 
 `<>` is the empty row, the spelling of "pure". The message names the row the
@@ -211,6 +212,7 @@ error: rows.mdk:2:16: performs <Stdout> where only <Stderr> is allowed
   |
 2 | say s = println s
   |                 ^
+  help: `say`'s signature declares <Stderr>, and a signature names every effect its body performs
 ```
 
 The fix is to declare `say` at `<Stdout>`, or to call `ePutStrLn`.

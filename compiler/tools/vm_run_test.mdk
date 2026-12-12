@@ -1,9 +1,54 @@
-import test_process.{underRoot, withScratchDir, boundedVerb}
+import test_process.{
+  underRoot, withScratchDir, boundedVerb, boundedVerbSeconds,
+  spawnTimeoutSeconds
+}
 import test.{
   Expectation, expectEqual, expectAll, expectEach, expectTextContainsAll, fail,
-  expectOkThen, expectNotEqual, pass
+  expectOkThen, expectNotEqual, pass, expectErrContains, expectTrue
 }
 import json.{parse}
+import string.{contains, lines, join}
+import frontend.parser as P
+import frontend.desugar.{desugarIn}
+import frontend.ast.{Decl}
+import types.program_facts.{factsOfElab}
+import frontend.resolve.{openWalk, resolveGraph}
+import types.typecheck.{driveInputsFor, elaborateModulesKeyed}
+import types.tc_types.{StepKeys(..), DeclEnvModule(..)}
+import types.capability_manifest.{EntryKey(..)}
+import driver.main_autoprint.{
+  valueMainCandidate, executedMainInputs, executedTrees, executedMainRequirement
+}
+import tools.package_build.{PackageArtifact(..), buildPackage}
+import tools.package_fixture.{libraryModules, elaborateLibraries}
+import tools.vm_run.{
+  prepareFullVm, prepareExternalVm, RunProgram(..), PreparedVm(..),
+  LinkCounts(..), LinkLowering(..), VmLinkPolicy(..), VmPath(..),
+  parseVmLinkPolicy, packageApplies, checkPackageSources, vmPathFor,
+  linkReportLine, LinkReport(..), needsInProgramOrder, linkedSiteFiles,
+  writeLinkReportFile, executedUnits, LinkedUnits(..), lowerUserVm,
+  linkedConfig, linkLowered, UserLowered(..), driverPins, libraryDeclaration,
+  bodilessIn, ServedStdlib(..), prepareServedVm, VmCompileInput(..),
+  LinkVerdict(..), SessionObject(..), compileSessionObject
+}
+import backend.bc_object.{
+  BytecodeObject, FunctionCode, Reference(..), SiteFile(..), decodeObject
+}
+import ir.core_ir.{noLinkedRows}
+import backend.bc_native_exports.{HeldInBytecode(..), foreignNameSet}
+import backend.package_interface.{
+  PackageInterface(..), interfaceDigest, linkedRowsOfPackage
+}
+import types.private_mangle.{mangleUnitsEvFor, mangledName}
+import types.program_facts.{withSymbolOrigins}
+import backend.package_plan.{
+  PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
+  PackageInstance(..)
+}
+import backend.package_identity.{
+  PackageIdentity(..), IdentityPlan(..), emptyPackage, packageFileMark
+}
+import support.ordmap.{omEmpty, omInsert, omLookup}
 
 writeGradeFiles : String ->
   List (String, String) ->
@@ -252,6 +297,17 @@ runCase source wanted = withScratchDir (dir =>
           ))
           ["eval", "vm"]))
 
+test "VM and evaluator create and clean up private temporary entries" = runCase
+  """
+  import temp.{createDirIn, withFileIn}
+  main = do
+    dir <- createDirIn "."
+    empty <- withFileIn dir (path => readFile path)
+    () <- removeDir dir
+    Ok (empty == "")
+  """
+  ["Ok True\n"]
+
 test "VM CLI completes finite tail loops beyond a billion instructions" =
   expectEqual
     (Ok (0, "999996\n", ""))
@@ -320,7 +376,7 @@ test "VM CLI preserves seeded random ranges and complete replay state" = expectA
         "-155600522526888299\n",
         "-1661859926300495613\n",
         "5\n",
-        "-10\n",
+        "8\n",
         "1737512041830867860\n",
       ],
     match readFile (underRoot "test/engine_fixtures/random_state_restore.mdk")
@@ -443,6 +499,8 @@ test "VM CLI traps preserve prior output and coded errors" = expectAll [
   trapCase "exit 7" 7 [],
 ]
 
+-- No engine of `medaka run` binds `netResolve`, so it is the probe of a
+-- refusal before the first effect.
 test "VM CLI rejects unavailable operations before effects" = withScratchDir
   (dir =>
     let path = dir ++ "/main.mdk"
@@ -451,7 +509,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
       """
     main =
       putStrLn "must not run"
-      println (allocBytes ())
+      println (debug (netResolve "localhost"))
     """)
       Err reason => fail reason
       Ok () =>
@@ -459,7 +517,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
           Ok (code, out, err) => expectAll [
             expectEqual 1 code,
             expectEqual "" out,
-            expectTextContainsAll ["VM:", "allocBytes"] err,
+            expectTextContainsAll ["netResolve", "does not provide"] err,
           ]
           Err reason => fail reason)
 
@@ -509,6 +567,43 @@ test "VM CLI retains type errors and target policy refusals" = withScratchDir
         ["--target=wasmgc/edge"]
         "does not grant FileRead",
     ])
+
+test "a rejected VM project retains its derive error and its JSON guard warning" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    match (writeFile
+      path
+      """
+      import fs
+      data T = T deriving (Unknown)
+      f : Int -> Int
+      f x
+        | x > 0 = 1
+      main = println (f 1)
+      """)
+      Err reason => fail reason
+      Ok () =>
+        let check policy args messages =
+          let cmd =
+            [
+                "MEDAKA_VM_LINK=" ++ policy,
+                underRoot "medaka",
+                "run",
+                "--engine=vm",
+              ]
+              ++ args
+              ++ [path]
+          expectOkThen
+            ((code, out, err) => expectAll [
+              expectEqual 1 code,
+              expectEqual "" out,
+              expectTextContainsAll messages err,
+            ])
+            (boundedVerb "env" cmd)
+        expectAll [
+          check "require" [] ["cannot derive", "Unknown"],
+          check "auto" ["--json"] ["R-CANNOT-DERIVE", "W-GUARD-INEXHAUSTIVE"],
+        ])
 
 test "VM CLI owns only trailing program arguments" = withScratchDir (dir =>
   let path = dir ++ "/main.mdk"
@@ -784,6 +879,24 @@ test "VM CLI compares fixed-width words without changing arithmetic wrapping" = 
   """
   ["(True, True, True, True, 0)\n"]
 
+runWithLinkPolicy : String ->
+  String ->
+  List String ->
+  <IO, Exec> Result String (Int, String, String)
+runWithLinkPolicy policy engine rest =
+  boundedVerb
+    "env"
+    (["MEDAKA_VM_LINK=\{policy}", underRoot "medaka", "run", "--engine", engine]
+      ++ rest)
+
+-- The same under the default link policy: the program's trap sites reach the
+-- package's native index rows packed.
+runDefault : String ->
+  List String ->
+  <IO, Exec> Result String (Int, String, String)
+runDefault engine rest =
+  boundedVerb (underRoot "medaka") (["run", "--engine", engine] ++ rest)
+
 locatedTrapCase : String ->
   Int ->
   Int ->
@@ -804,9 +917,7 @@ locatedTrapCase source line column message = withScratchDir (dir =>
                 "",
                 "\{path}:\{line}:\{column}: runtime error \{message}\n",
               ))
-              (boundedVerb (underRoot "medaka") [
-                "run", "--engine", engine, path
-              ]),
+              (runDefault engine [path]),
           ))
           ["eval", "vm"]))
 
@@ -824,6 +935,33 @@ test "VM runtime diagnostics retain exact source locations" = expectAll [
     1
     7
     "[E-INDEX-OOB]: index 7 out of bounds",
+  locatedTrapCase
+    """
+    main =
+      let xs = [1, 2]
+      xs[length xs + 5]
+    """
+    3
+    2
+    "[E-INDEX-OOB]: index 7 out of bounds",
+  locatedTrapCase
+    """
+    main =
+      let xs = [|1, 2|]
+      xs.[5]
+    """
+    3
+    2
+    "[E-INDEX-OOB]: index 5 out of bounds",
+  locatedTrapCase
+    """
+    main =
+      let s = "ab"
+      s[9]
+    """
+    3
+    2
+    "[E-INDEX-OOB]: index 9 out of bounds",
 ]
 
 test "VM located index sites survive imported polymorphic functions" = withScratchDir
@@ -848,9 +986,7 @@ test "VM located index sites survive imported polymorphic functions" = withScrat
                   "",
                   "\{helper}:3:14: runtime error [E-INDEX-OOB]: index 8 out of bounds\n",
                 ))
-                (boundedVerb (underRoot "medaka") [
-                  "run", "--engine", engine, main
-                ]),
+                (runDefault engine [main]),
             ))
             ["eval", "vm"]))
 
@@ -889,9 +1025,8 @@ test "unary location metadata preserves successful numeric operations" = expectA
 
 jsonPathCase : String -> Int -> String -> List String -> <IO, Exec> Expectation
 jsonPathCase path status output messages =
-  let execute engine =
-    boundedVerb (underRoot "medaka") ["run", "--engine", engine, "--json", path]
-  match (execute "eval", execute "vm")
+  let execute policy engine = runWithLinkPolicy policy engine ["--json", path]
+  match (execute "auto" "eval", execute "require" "vm")
     (Ok reference, Ok (code, out, err)) => expectAll [
       expectEqual status code,
       expectEqual output out,
@@ -912,6 +1047,26 @@ jsonCase source status output messages = withScratchDir (dir =>
     Err reason => fail reason
     Ok () => jsonPathCase path status output messages)
 
+test "non-tail VM stack exhaustion preserves stdout and reports a runtime diagnostic" =
+  let path =
+    underRoot "test/run_stdout_flush_fixtures/stack_overflow_depth_guard.mdk"
+  expectEach
+    (map
+      ((label, flags) => (
+        label,
+        match runWithLinkPolicy "closed" "vm" (flags ++ [path])
+          Ok (code, out, err) => expectAll [
+            expectEqual 1 code,
+            expectEqual "SENTINEL\n" out,
+            expectTextContainsAll
+              ["E-STACK-OVERFLOW", "recursion too deep"]
+              err,
+            if isEmpty flags then pass else expectOkThen (_ => pass) (parse err),
+          ]
+          Err reason => fail reason,
+      ))
+      [("text", []), ("JSON", ["--json"])])
+
 test "VM JSON preserves clean output and explicit exit status" = expectAll [
   jsonCase "main = 42\n" 0 "42\n" [],
   jsonCase "main = putStrLn \"hé🐟\"\n" 0 "hé🐟\n" [],
@@ -929,6 +1084,31 @@ test "VM JSON runtime diagnostics preserve ranges and escaping" = expectAll [
   jsonCase "main = panic \"fish🐟\\n\\\"\\\\\"\n" 1 "" ["E-PANIC", "fish🐟"],
   jsonCase "main = panic \"\\u{01}raw\"\n" 1 "" ["E-PANIC", "\\u0001raw"],
 ]
+
+test "linked JSON identifies nested index and callback ranges" = expectAll [
+  jsonCase "main = [|[|1|]|][0][2]\n" 1 "" [
+    "E-INDEX-OOB", "\"character\":7", "\"character\":16"
+  ],
+  jsonCase
+    "import list as L\nmain = println (L.findIndex (n => [|False|][n]) [2])\n"
+    1
+    ""
+    ["E-INDEX-OOB", "\"character\":34", "\"character\":43"],
+]
+
+test "VM JSON reports user and standard library traps at their own source ranges" =
+  let entry =
+    which => underRoot ("test/vm_split_fixtures/" ++ which ++ "/entry.mdk")
+  let user = entry "pkg_trap_user_site"
+  expectAll [
+    jsonPathCase user 1 "" [
+      user, "E-INDEX-OOB", "\"range\":{", "\"character\":11", "\"character\":13"
+    ],
+    jsonPathCase (entry "pkg_trap_location") 1 "before\n" [
+      "stdlib/array.mdk", "E-PANIC", "Array.blit: destination out of bounds",
+      "\"range\":{"
+    ],
+  ]
 
 test "VM JSON warnings accompany success traps and exits once" = expectAll [
   jsonCase "f True = 1\nmain = 42\n" 0 "42\n" ["W-NONEXHAUSTIVE-CLAUSES"],
@@ -962,7 +1142,11 @@ test "VM JSON refusals precede program effects" = withScratchDir (dir =>
   let path = dir ++ "/main.mdk"
   match (writeFile
     path
-    "main =\n  putStrLn \"must not run\"\n  println (allocBytes ())\n")
+    """
+main =
+  putStrLn "must not run"
+  println (debug (netResolve "localhost"))
+""")
     Err reason => fail reason
     Ok () =>
       match (boundedVerb (underRoot "medaka") [
@@ -972,7 +1156,7 @@ test "VM JSON refusals precede program effects" = withScratchDir (dir =>
         Ok (code, out, err) => expectAll [
           expectEqual 1 code,
           expectEqual "" out,
-          expectTextContainsAll ["E-VM-FAILURE", "allocBytes"] err,
+          expectTextContainsAll ["T-TARGET-NOT-PROVIDED", "netResolve"] err,
           expectOkThen (_ => pass) (parse err),
         ])
 
@@ -1000,3 +1184,986 @@ test "VM JSON perf notices survive success and abort without prose" = withScratc
       check "main = 42\n" 0 "42\n",
       check "main = panic \"bad\"\n" 1 "",
     ])
+
+-- ── a program prepared against a package ─────────────────────────────────────
+
+-- The program imports both library modules, builds and measures a library type
+-- through the library's interface, and calls library functions.
+programBoth : String
+programBoth =
+  """
+import a.{Box(..), measure, used, unbox}
+import b.{twice, seed}
+
+main : Int
+main = twice (used (measure (Box (unbox (Box seed)))))
+"""
+
+programOnlyA : String
+programOnlyA = """
+import a.{used}
+
+main : Int
+main = used 3
+"""
+
+-- The runtime and the package built from the two library modules.
+libraryBuilt : Unit -> <IO, FileRead> Result String (List Decl, PackageArtifact)
+libraryBuilt () = do
+  (runtime, facts, trees) <- elaborateLibraries libraryModules
+  artifact <- buildPackage "test" runtime facts [] trees
+  Ok (runtime, artifact)
+
+-- The package of the two library modules, `tweak`ed (a defect the package is
+-- given), and the program [source] prepared against it with [paths] as the
+-- files the loader read the modules from.
+linkedAgainst : (PackageInterface -> PackageInterface) ->
+  List String ->
+  String ->
+  List (String, String) ->
+  <IO, FileRead> Result String (PreparedVm, LinkCounts)
+linkedAgainst = linkedFrom "test"
+
+-- As `linkedAgainst`, with [fingerprint] as the fingerprint of the sources the
+-- program is lowered from; the package is built with "test".
+linkedFrom : String ->
+  (PackageInterface -> PackageInterface) ->
+  List String ->
+  String ->
+  List (String, String) ->
+  <IO, FileRead> Result String (PreparedVm, LinkCounts)
+linkedFrom fingerprint tweak loads source paths = do
+  (artifact, checked, _) <- checkedAgainst libraryModules loads source paths
+  let pkg = tweak artifact.packageInterface
+  prepareExternalVm (interfaceDigest pkg, pkg) fingerprint "/lib" checked
+
+-- The package of the library modules [libraries] and the program [source],
+-- loading the library modules [loads], checked as `run` hands it to the VM,
+-- with [paths] as the files the loader read the modules from.
+checkedAgainst : List (String, String) ->
+  List String ->
+  String ->
+  List (String, String) ->
+  <IO, FileRead> Result String (PackageArtifact, RunProgram, List (String, List Decl))
+checkedAgainst libraries loads source paths = do
+  (runtime, facts, trees) <- elaborateLibraries libraries
+  artifact <- buildPackage "test" runtime facts [] trees
+  let sources = filter ((m, _) => elem m loads) libraries ++ [("app", source)]
+  let desugared = map ((m, src) => (m, desugarIn m (P.parse src))) sources
+  let driver = EntryKey "async" "runAsyncMain"
+  let ((elab, _, outputs), rows) =
+    elaborateModulesKeyed
+      (executedMainInputs (driveInputsFor None False []) driver desugared)
+      (valueMainCandidate [] desugared)
+      (Some "runAsyncMain")
+      ""
+      (ReadOnly [])
+      (resolveGraph (openWalk runtime []) desugared)
+  (core, modules) <- executedTrees
+    outputs.doEntryOutcome
+    driver
+    ([], desugared)
+    (elab.erCore, elab.erModules)
+  Ok (
+    artifact,
+    RunProgram {
+      paths = paths,
+      outputs = outputs,
+      runtime = runtime,
+      facts = factsOfElab elab,
+      core = core,
+      modules = modules,
+    },
+    map (row => (row.demId, row.demDecls)) rows,
+  )
+
+-- Only whether it was prepared: a refusal is judged by its message.
+prepared : (PackageInterface -> PackageInterface) ->
+  String ->
+  List (String, String) ->
+  <IO, FileRead> Result String Unit
+prepared tweak source paths =
+  map (_ => ()) (linkedAgainst tweak ["a", "b"] source paths)
+
+libraryPaths : List (String, String)
+libraryPaths = [
+  ("a", "/lib/a.mdk"),
+  ("b", "/lib/b.mdk"),
+  ("app", "/work/app.mdk"),
+]
+
+untouched : PackageInterface -> PackageInterface
+untouched package = package
+
+withoutRow : String -> String -> PackageInterface -> PackageInterface
+withoutRow owner name package = { package |
+  plan = { package.plan |
+    bindings =
+      filter
+        ((row : PackageBinding) => not (row.owner == owner && row.name == name))
+        package.plan.bindings,
+  },
+}
+
+withArity : String -> String -> Int -> PackageInterface -> PackageInterface
+withArity owner name arity package = { package |
+  plan = { package.plan |
+    bindings =
+      map
+        ((row : PackageBinding) =>
+          if row.owner == owner && row.name == name then
+            { row | kind = PackageFunction arity }
+          else
+            row)
+        package.plan.bindings,
+  },
+}
+
+decodePrepared : PreparedVm -> Result String BytecodeObject
+decodePrepared program = mapErr display (decodeObject program.bytes)
+
+test "a program is linked by reference to the package it was prepared against" =
+  expectOkThen
+    ((program, counts) => expectAll [
+      expectOkThen
+        (object => expectEqual ["core", "a", "b"] object.needs)
+        (decodePrepared program),
+      expectEqual 0 counts.libraryFrames,
+      expectEqual 1 counts.instances,
+      expectEqual 0 counts.held.kept,
+      expectNotEqual 0 counts.linked,
+    ])
+    (linkedAgainst untouched ["a", "b"] programBoth libraryPaths)
+
+test "a session input keeps an uncalled function and links imported package declarations" =
+  let source = programBoth ++ "\nexport\nlater n = unbox (Box n)\n"
+  match checkedAgainst libraryModules ["a", "b"] source libraryPaths
+    Err reason => fail reason
+    Ok (artifact, checked, _) =>
+      let pkg = artifact.packageInterface
+      let digest = interfaceDigest pkg
+      let (modules, facts, owner) =
+        executedUnits
+          checked.paths
+          checked.outputs
+          checked.facts
+          checked.core
+          checked.modules
+      let input =
+        VmCompileInput
+          (executedMainRequirement modules)
+          owner
+          checked.runtime
+          facts
+          checked.core
+          modules
+      let link = LinkVerdict LinkRequire (Some (digest, pkg)) (Ok ())
+      let build l =
+        map
+          ((built : SessionObject) => built.object)
+          (compileSessionObject "/lib" l noLinkedRows None input)
+      expectAll [
+        expectOkThen
+          ((object : BytecodeObject) => expectAll [
+            expectEqual (Some digest) object.package,
+            expectEqual ["core", "a", "b"] object.needs,
+            expectTrue
+              (elem
+                (mangledName owner "later")
+                (map (f => (f : FunctionCode).name) object.functions)),
+            expectTrue
+              (any
+                (ref => match ref
+                  TypeDefinition artifact "a.Box" id =>
+                    artifact == owner
+                      && Some id == omLookup "a.Box" pkg.identity.types
+                  _ => False)
+                object.references),
+            expectTrue
+              (any
+                (ref => match ref
+                  NativeFunction "a" _ _ => True
+                  _ => False)
+                object.references),
+          ])
+          (build link),
+        expectErrContains
+          "requires its standard library package"
+          (build { link | linkPackage = None }),
+        expectErrContains
+          "stale package"
+          (build { link | linkApplicable = Err "stale package" }),
+      ]
+
+test "the object names the digest of the interface and only the modules the program loads" =
+  expectOkThen
+    ((digest, object) => expectAll [
+      expectEqual (Some digest) object.package,
+      expectEqual ["core", "a"] object.needs,
+    ])
+    (digestAndLinked ())
+
+digestAndLinked : Unit -> <IO, FileRead> Result String (String, BytecodeObject)
+digestAndLinked () = do
+  (program, _) <- linkedAgainst untouched ["a"] programOnlyA libraryPaths
+  (_, artifact) <- libraryBuilt ()
+  object <- decodePrepared program
+  Ok (interfaceDigest artifact.packageInterface, object)
+
+test "a library row the package lacks that the program calls is refused before emission" = expectAll
+  [
+    expectErrContains
+      "a.unbox: not exported, referenced by"
+      (prepared (withoutRow "a" "unbox") programBoth libraryPaths),
+    expectErrContains
+      "a.unbox: exported as a function of arity 2, wanted a function of arity 1"
+      (prepared (withArity "a" "unbox" 2) programBoth libraryPaths),
+    -- Naming `k.main` sends the program down the whole path, which holds every
+    -- library binding it lowers to the package's arity.
+    expectErrContains
+      "a.unbox: exported as a function of arity 2, wanted a function of arity 1"
+      (map
+        (_ => ())
+        (keptLinked
+          (withArity "a" "unbox" 2)
+          "import a.{Box(..), unbox}\nimport k as K\n\nmain : Int\nmain = unbox (Box K.main)\n")),
+  ]
+
+-- A library module `k` with a `main` value, which no package row serves.
+withKeptMain : List (String, String)
+withKeptMain = libraryModules ++ [("k", "export\nmain : Int\nmain = 5\n")]
+
+-- The program [source], which loads `a` and `k`, prepared against the package
+-- of `withKeptMain`, `tweak`ed.
+keptLinked : (PackageInterface -> PackageInterface) ->
+  String ->
+  <IO, FileRead> Result String (PreparedVm, LinkCounts)
+keptLinked tweak source = do
+  (artifact, checked, _) <- checkedAgainst
+    withKeptMain
+    ["a", "k"]
+    source
+    [
+      ("a", "/lib/a.mdk"),
+      ("k", "/lib/k.mdk"),
+      ("app", "/work/app.mdk"),
+    ]
+  let pkg = tweak artifact.packageInterface
+  prepareFullVm (interfaceDigest pkg) pkg "/lib" checked
+
+test "a library type the package never numbered is refused" =
+  expectErrContains
+    "library type a.Box has no identity in the package"
+    (prepared
+      ((package : PackageInterface) => { package |
+        identity = { package.identity | types = omEmpty },
+      })
+      programBoth
+      libraryPaths)
+
+test "a library instance the package holds otherwise is refused" =
+  expectErrContains
+    "the package's instance has other supers, requirements or slots"
+    (prepared
+      ((package : PackageInterface) => { package |
+        plan = { package.plan |
+          instances =
+            map
+              ((row : PackageInstance) => { row | slots = row.slots + 1 })
+              package.plan.instances,
+        },
+      })
+      programBoth
+      libraryPaths)
+
+-- ── the user-only lowering ───────────────────────────────────────────────────
+
+-- The objects of `programBoth` lowered user-only from three forms of the
+-- library trees: whole, with their bodies dropped before the mangle
+-- (`bodilessIn`, as `prepareFullVm` has them) and with only their
+-- declarations kept after it.
+userObjects : Unit -> <IO, FileRead> Result String (List BytecodeObject)
+userObjects () = do
+  (artifact, checked, _) <- checkedAgainst
+    libraryModules
+    ["a", "b"]
+    programBoth
+    libraryPaths
+  let pkg = artifact.packageInterface
+  let libs = pkg.modules
+  let (modules, facts, owner) =
+    executedUnits
+      checked.paths
+      checked.outputs
+      checked.facts
+      checked.core
+      checked.modules
+  let unit = LinkedUnits {
+    unitRuntime = checked.runtime,
+    unitModules = modules,
+    unitOwner = owner,
+  }
+  let objectOf =
+    (coreD, modulesD, origins) => do
+      let units = ("core", coreD) :: modulesD
+      let pins = driverPins libs units
+      let program =
+        lowerUserVm
+          (linkedRowsOfPackage "/stdlib" pkg)
+          libs
+          linkedConfig
+          owner
+          (withSymbolOrigins origins facts)
+          pins
+          units
+      let lowered = UserLowered unit pins program (foreignNameSet program)
+      (prepared, _) <- linkLowered (interfaceDigest pkg) pkg "/lib" lowered
+      decodePrepared prepared
+  let (coreW, modulesW, originsW) =
+    mangleUnitsEvFor facts.pfSibling checked.core modules
+  let declarationsOnly =
+    (mid, decls) =>
+      if elem mid libs then
+        (mid, filter (libraryDeclaration []) decls)
+      else
+        (mid, decls)
+  traverse objectOf [
+    (coreW, modulesW, originsW),
+    mangleUnitsEvFor
+      facts.pfSibling
+      (bodilessIn libs "core" checked.core)
+      (map ((mid, decls) => (mid, bodilessIn libs mid decls)) modules),
+    (
+      snd (declarationsOnly ("core", coreW)),
+      map declarationsOnly modulesW,
+      originsW,
+    ),
+  ]
+
+test "the user-only lowering reads no library body" =
+  expectOkThen
+    (objects => match objects
+      whole :: rest => expectEqual [whole, whole] rest
+      [] => fail "no object")
+    (userObjects ())
+
+-- A library global that is no literal (a literal one unfolds into user code).
+withBoxedGlobal : List (String, String)
+withBoxedGlobal =
+  libraryModules
+    ++ [("g", "import a.{Box(..)}\n\nexport\nboxed : Box\nboxed = Box 9\n")]
+
+test "a library global the program reads is imported from the package row" =
+  expectOkThen
+    ((program, counts) => expectAll [
+      expectEqual LoweredUser counts.lowering,
+      expectOkThen
+        ((object : BytecodeObject) =>
+          expectEqual
+            [GlobalImport "g" (mangledName "g" "boxed")]
+            (filter isGlobalImport object.references))
+        (decodePrepared program),
+    ])
+    (do
+      (artifact, checked, _) <- checkedAgainst
+        withBoxedGlobal
+        ["a", "g"]
+        "import a.{unbox}\nimport g.{boxed}\n\nmain : Int\nmain = unbox boxed\n"
+        [("a", "/lib/a.mdk"), ("g", "/lib/g.mdk"), ("app", "/work/app.mdk")]
+      prepareFullVm
+        (interfaceDigest artifact.packageInterface)
+        artifact.packageInterface
+        "/lib"
+        checked)
+
+isGlobalImport : Reference -> Bool
+isGlobalImport (GlobalImport _ _) = True
+isGlobalImport _ = False
+
+test "a program naming a library module's main is lowered whole" =
+  expectOkThen
+    ((_, counts) => expectEqual (LoweredWhole "kept") counts.lowering)
+    (keptLinked untouched "import k as K\n\nmain : Int\nmain = K.main + 1\n")
+
+-- ── a drive that served the stdlib ───────────────────────────────────────────
+
+-- [checked] as a drive that served the library modules [served] hands it: each
+-- of them with an empty tree.
+servedTrees : List String -> RunProgram -> RunProgram
+servedTrees served checked = { checked |
+  modules =
+    map
+      ((mid, decls) => if elem mid served then (mid, []) else (mid, decls))
+      checked.modules,
+}
+
+-- The program [source], loading [loads] of [libraries], prepared against their
+-- package from its full drive and as a drive that served those modules would
+-- hand it, with [redrive] as that drive's full drive of the program.
+servedAndFull : List (String, String) ->
+  List String ->
+  String ->
+  List (String, String) ->
+  (RunProgram -> Result String RunProgram) ->
+  <IO, FileRead> Result String ((PreparedVm, LinkCounts), (PreparedVm, LinkCounts))
+servedAndFull libraries loads source paths redrive = do
+  (artifact, checked, stamped) <- checkedAgainst libraries loads source paths
+  let pkg = artifact.packageInterface
+  full <- prepareFullVm (interfaceDigest pkg) pkg "/lib" checked
+  let stdlib = ServedStdlib {
+    stampedModules = filter ((mid, _) => elem mid loads) stamped,
+    fullDrive = _ => redrive checked,
+  }
+  served <- prepareServedVm
+    (interfaceDigest pkg)
+    pkg
+    "/lib"
+    stdlib
+    (servedTrees loads checked)
+  Ok (full, served)
+
+test "a served drive's program links from the load's declarations as from its trees" =
+  expectOkThen
+    (((full, fullCounts), (served, servedCounts)) => expectAll [
+      expectEqual full.bytes served.bytes,
+      expectEqual fullCounts.lowering servedCounts.lowering,
+      expectEqual (LoweredUser, 1) (servedCounts.lowering, servedCounts.drives),
+    ])
+    (servedAndFull
+      libraryModules
+      ["a", "b"]
+      programBoth
+      libraryPaths
+      (_ => Err "a program the user-only lowering takes was driven again"))
+
+test "a served drive's program on the whole path is driven again in full and links" =
+  expectOkThen
+    (((full, _), (served, counts)) => expectAll [
+      expectEqual full.bytes served.bytes,
+      expectEqual (LoweredWhole "kept", 2) (counts.lowering, counts.drives),
+    ])
+    (servedAndFull
+      withKeptMain
+      ["a", "k"]
+      "import k as K\n\nmain : Int\nmain = K.main + 1\n"
+      [("a", "/lib/a.mdk"), ("k", "/lib/k.mdk"), ("app", "/work/app.mdk")]
+      Ok)
+
+-- [source] as `main.mdk` on the linked VM (`require`) with [env] set: its exit
+-- code, stdout and stderr, and the `typecheck.module` stage count of a second run.
+linkedRun : String ->
+  List String ->
+  String ->
+  <IO, Exec, FileRead, FileWrite> Result String ((Int, String, String), String)
+linkedRun dir env source = do
+  let path = dir ++ "/main.mdk"
+  _ <- writeFile path source
+  let argv =
+    ["MEDAKA_VM_LINK=require"]
+      ++ env
+      ++ [underRoot "medaka", "run", "--engine", "vm", path]
+  ran <- boundedVerb "env" argv
+  (_, _, counts) <- boundedVerb "env" (["MEDAKA_STAGE_COUNTS=1"] ++ argv)
+  Ok (
+    ran,
+    join "" (filter (contains "typecheck.module") (lines counts)),
+  )
+
+-- A program loading several stdlib modules, whose value `main` is printed.
+severalStdlib : String
+severalStdlib =
+  """
+  import map as M
+  import json.{Json(..), stringify}
+  import string.{toUpperAscii}
+  import list.{sortBy}
+
+  main = (M.size (M.fromList [(1, "a"), (2, "b")]), stringify (JString "q"), toUpperAscii "hi", sortBy (a b => compare b a) [1, 3, 2])
+  """
+
+test "a served run prints what the full drive prints" = withScratchDir
+  (dir => match (
+    linkedRun dir [] severalStdlib,
+    linkedRun dir ["MEDAKA_NO_INTERFACE=1"] severalStdlib,
+  )
+    (Ok (served, servedCount), Ok (full, fullCount)) => expectAll [
+      expectEqual full served,
+      expectEqual 0 (fst3 served),
+      expectEqual "[stage]\ttypecheck.module\t1" servedCount,
+      expectNotEqual servedCount fullCount,
+    ]
+    (Err reason, _) => fail reason
+    (_, Err reason) => fail reason)
+
+fst3 : (a, b, c) -> a
+fst3 (x, _, _) = x
+
+-- Runs [source] as `main.mdk` under eval and on the linked VM (`require`), and
+-- holds the VM to eval's exit code, stdout and stderr and its link report to
+-- the lowering [lowering].
+linkedLikeEval : String -> String -> <IO, Exec, FileRead, FileWrite> Expectation
+linkedLikeEval lowering source = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  let report = dir ++ "/report"
+  let runs = do
+    _ <- writeFile path source
+    eval <- boundedVerb (underRoot "medaka") ["run", "--engine=eval", path]
+    vm <- boundedVerb "env" [
+      "MEDAKA_VM_LINK=require",
+      "MEDAKA_VM_LINK_REPORT=\{report}",
+      underRoot "medaka",
+      "run",
+      "--engine",
+      "vm",
+      path,
+    ]
+    line <- readFile report
+    Ok (eval, vm, line)
+  match runs
+    Err reason => fail reason
+    Ok (eval, vm, line) => expectAll [
+      expectEqual eval vm,
+      expectTextContainsAll ["path=linked ", " lowered=\{lowering}\n"] line,
+    ])
+
+test "a value main's driver pin is lowered with the user modules" =
+  linkedLikeEval "user" "main = 1 + 2\n"
+
+test "a library function forwarding to an extern unfolds into user code and links" =
+  linkedLikeEval
+    "user"
+    "import string.{isAlphaAscii}\n\nmain = println (isAlphaAscii 'q', isAlphaAscii '7')\n"
+
+test "alias-qualified library constructors keep their owner beside an unrelated constructor" = withScratchDir
+  (dir =>
+    let bystander =
+      "data Local = Success Int\nvalue (Success n) = n\n\nexport\nnumber : Int\nnumber = value (Success 2)\n"
+    let source =
+      "import bystander.{number}\nimport validation as V\n\nmain = println (number, V.toResult (V.Success 3 : V.Validation String Int))\n"
+    let runs = do
+      _ <- writeFile (dir ++ "/bystander.mdk") bystander
+      (served, stages) <- linkedRun dir [] source
+      (full, _) <- linkedRun dir ["MEDAKA_NO_INTERFACE=1"] source
+      Ok (served, stages, full)
+    match runs
+      Err reason => fail reason
+      Ok (served, stages, full) => expectAll [
+        expectEqual (0, "(2, Ok 3)\n", "") served,
+        expectEqual full served,
+        expectEqual "[stage]\ttypecheck.module\t2" stages,
+      ])
+
+test "an index site reaches the package's twin on the user-only path" =
+  linkedLikeEval
+    "user"
+    "main =\n  let xs = [10, 20, 30]\n  println xs[2]\n  println xs[5]\n"
+
+test "a package built from other stdlib sources than the program is lowered against is refused" =
+  expectErrContains
+    "package fingerprint test, sources fingerprint other"
+    (map
+      (_ => ())
+      (linkedFrom "other" untouched ["a", "b"] programBoth libraryPaths))
+
+-- ── whether the package applies, and the path a program takes ────────────────
+
+libraryInterface : Unit -> <IO, FileRead> Result String PackageInterface
+libraryInterface () = do
+  (_, artifact) <- libraryBuilt ()
+  Ok artifact.packageInterface
+
+appliesTo : String -> PackageInterface -> Result String Unit
+appliesTo sources package = packageApplies (Some package) sources
+
+test "the package applies when the sources agree" =
+  expectOkThen
+    (package => expectEqual (Ok ()) (appliesTo "test" package))
+    (libraryInterface ())
+
+test "a stamped source tree links only when the package agrees with the loaded source texts" =
+  match libraryInterface ()
+    Err reason => fail reason
+    Ok pkg =>
+      let rows = [("runtime", "r"), ("core", "c"), ("deque", "original")]
+      let package = { pkg | sourceDigests = rows }
+      expectAll [
+        expectEqual
+          (Ok ())
+          (checkPackageSources package "/no-stdlib" (Some rows)),
+        expectErrContains
+          "source digest of deque differs"
+          (checkPackageSources
+            package
+            "/no-stdlib"
+            (Some [("deque", "edited")])),
+        expectErrContains
+          "source digest of core differs"
+          (checkPackageSources
+            package
+            "/no-stdlib"
+            (Some [("core", "edited")])),
+        expectErrContains
+          "source digest of runtime differs"
+          (checkPackageSources
+            package
+            "/no-stdlib"
+            (Some [("runtime", "edited")])),
+        expectErrContains
+          "cannot fingerprint the stdlib"
+          (checkPackageSources package "/no-stdlib" None),
+      ]
+
+test "the package does not apply to a binary that carries none" =
+  expectErrContains
+    "this binary carries no package"
+    (packageApplies None "test")
+
+test "the package does not apply to other stdlib sources" =
+  expectOkThen
+    (package =>
+      expectErrContains
+        "package fingerprint test, sources fingerprint edited"
+        (appliesTo "edited" package))
+    (libraryInterface ())
+
+test "the link policy reads auto, require and closed and names an unknown value" = expectAll
+  [
+    expectEqual (Ok LinkAuto) (parseVmLinkPolicy ""),
+    expectEqual (Ok LinkAuto) (parseVmLinkPolicy "auto"),
+    expectEqual (Ok LinkRequire) (parseVmLinkPolicy "require"),
+    expectEqual (Ok LinkClosed) (parseVmLinkPolicy "closed"),
+    expectErrContains "MEDAKA_VM_LINK=sometimes" (parseVmLinkPolicy "sometimes"),
+  ]
+
+pathFor : VmLinkPolicy -> Bool -> Result String Unit -> VmPath
+pathFor policy reporting applicable =
+  vmPathFor reporting (LinkVerdict policy None applicable)
+
+test "each policy takes the path the package's applicability allows" = expectAll
+  [
+    expectEqual ViaPackage (pathFor LinkAuto False (Ok ())),
+    expectEqual ViaPackage (pathFor LinkRequire False (Ok ())),
+    expectEqual (ViaClosed "stale") (pathFor LinkAuto False (Err "stale")),
+    expectEqual
+      (Refused "MEDAKA_VM_LINK=require: the package does not apply: stale")
+      (pathFor LinkRequire False (Err "stale")),
+    expectEqual
+      (ViaClosed "MEDAKA_VM_LINK=closed")
+      (pathFor LinkClosed False (Ok ())),
+    expectEqual
+      (ViaClosed "MEDAKA_VM_LINK=closed")
+      (pathFor LinkClosed False (Err "stale")),
+  ]
+
+test "JSON links a range-bearing package and falls back or refuses a start-only package" =
+  expectOkThen
+    (pkg =>
+      let path policy ranges =
+        vmPathFor
+          True
+          (LinkVerdict
+            policy
+            (Some ("test", { pkg | nativeRanges = ranges }))
+            (Ok ()))
+      expectAll [
+        expectEqual ViaPackage (path LinkAuto True),
+        expectEqual ViaPackage (path LinkRequire True),
+        expectTextContainsAll ["--json"] (closedReason (path LinkAuto False)),
+        expectTextContainsAll
+          ["MEDAKA_VM_LINK=require", "--json"]
+          (refusedReason (path LinkRequire False)),
+        expectEqual (ViaClosed "MEDAKA_VM_LINK=closed") (path LinkClosed True),
+        expectEqual (ViaClosed "stale") (pathFor LinkAuto True (Err "stale")),
+      ])
+    (libraryInterface ())
+
+closedReason : VmPath -> String
+closedReason (ViaClosed reason) = reason
+closedReason _ = "not closed"
+
+refusedReason : VmPath -> String
+refusedReason (Refused reason) = reason
+refusedReason _ = "not refused"
+
+test "a program file named like a package file keeps its own name and id" =
+  let pkg = { emptyPackage |
+    files = omInsert "\{packageFileMark}crypto/sha256.mdk" 4097 omEmpty,
+  }
+  let plan = IdentityPlan {
+    imported = pkg,
+    types = omEmpty,
+    files =
+      omInsert
+        "crypto/sha256.mdk"
+        4098
+        (omInsert "\{packageFileMark}crypto/sha256.mdk" 4097 omEmpty),
+    orderedFiles = [],
+  }
+  expectEqual
+    [SiteFile 4097 "/lib/crypto/sha256.mdk", SiteFile 4098 "crypto/sha256.mdk"]
+    (linkedSiteFiles "/lib" pkg plan)
+
+test "an unwritable link report names the variable and the path" =
+  expectErrContains
+    "MEDAKA_VM_LINK_REPORT=/nonexistent-dir/report"
+    (writeLinkReportFile "/nonexistent-dir/report" "line\n")
+
+noneHeld : HeldInBytecode
+noneHeld = HeldInBytecode {
+  synthesized = 0,
+  specialised = 0,
+  lifted = 0,
+  dead = 0,
+  kept = 0,
+}
+
+test "the report line carries the path, the counts and a one-line reason" = expectAll
+  [
+    expectEqual
+      "path=linked linked=12 instances=3 libraryFrames=0 lowered=user"
+      (linkReportLine
+        (ReportLinked LinkCounts {
+          linked = 12,
+          instances = 3,
+          libraryFrames = 0,
+          held = noneHeld,
+          lowering = LoweredUser,
+          drives = 1,
+        })),
+    expectEqual
+      "path=linked linked=2 instances=0 libraryFrames=0 lowered=whole:kept"
+      (linkReportLine
+        (ReportLinked LinkCounts {
+          linked = 2,
+          instances = 0,
+          libraryFrames = 0,
+          held = noneHeld,
+          lowering = LoweredWhole "kept",
+          drives = 1,
+        })),
+    expectEqual
+      "path=linked linked=2 instances=0 libraryFrames=0 lowered=whole:kept drives=2"
+      (linkReportLine
+        (ReportLinked LinkCounts {
+          linked = 2,
+          instances = 0,
+          libraryFrames = 0,
+          held = noneHeld,
+          lowering = LoweredWhole "kept",
+          drives = 2,
+        })),
+    expectEqual
+      "path=closed linked=0 instances=0 libraryFrames=0 reason=stale"
+      (linkReportLine (ReportClosed "stale")),
+    expectEqual
+      "path=refused linked=0 instances=0 libraryFrames=0 reason=does not link: a.f; b.g"
+      (linkReportLine (ReportRefused "does not link:\n  a.f\n  b.g")),
+  ]
+
+test "the needed library modules follow the program's initialisation order" = expectAll
+  [
+    expectEqual
+      ["c", "core", "b", "z"]
+      (needsInProgramOrder
+        ["core", "b", "c", "z"]
+        ["c", "core", "b"]
+        ["core", "b", "c", "z"]),
+    expectEqual
+      ["b", "a"]
+      (needsInProgramOrder
+        ["core", "a", "b"]
+        ["b", "b", "a", "app"]
+        ["a", "b", "app"]),
+    expectEqual
+      ["core", "a"]
+      (needsInProgramOrder
+        ["core", "a", "b"]
+        ["core", "a", "b", "app"]
+        ["core", "a", "app"]),
+  ]
+
+-- `time` is checked from source and builds a regex in a top-level value; the
+-- modules it imports are served, so the plan places `time` alone.
+test "a placed library module is not initialised before an unplaced one the package orders first" = expectAll
+  [
+    expectEqual
+      ["core", "string", "regex", "time", "io"]
+      (needsInProgramOrder
+        ["core", "string", "regex", "time", "io"]
+        ["core", "time", "app"]
+        ["core", "string", "regex", "time", "io", "app"]),
+    expectEqual
+      ["core", "a", "b", "c"]
+      (needsInProgramOrder
+        ["core", "a", "b", "c"]
+        ["c", "core", "b"]
+        ["core", "a", "b", "c"]),
+  ]
+
+-- The same order end to end. A test sibling named under the stdlib root has
+-- its subject checked from source while the modules `time` imports are served,
+-- and `time` builds a regex in a top-level value.
+test "a stdlib test sibling named under the stdlib root runs on the VM" =
+  let sibling = underRoot "stdlib/time_test.mdk"
+  let spawned = boundedVerbSeconds 300 (underRoot "medaka") [
+    "test", "--engines", "vm", sibling
+  ]
+  match spawned
+    Ok (0, _, _) => pass
+    other => fail "expected exit 0, got \{debug other}"
+
+-- A program whose `main` returns `main`'s own function as its value: the entry
+-- type is Unit, so the result carries no value and eval prints nothing more.
+-- The argument takes the branch that reads `main`.
+test "a main that returns main under an argument exits 0 on every VM policy as eval does" = withScratchDir
+  (dir =>
+    let path = dir ++ "/loop.mdk"
+    match (writeFile
+      path
+      "main =\n  println \"tick\"\n  if length (args ()) > 0 then main else ()\n")
+      Err reason => fail reason
+      Ok () =>
+        let viaPolicy =
+          policy => boundedVerb "env" [
+            "MEDAKA_VM_LINK=\{policy}",
+            underRoot "medaka",
+            "run",
+            "--engine",
+            "vm",
+            path,
+            "1",
+          ]
+        expectAll [
+          expectEqual
+            (Ok (0, "tick\n", ""))
+            (boundedVerb (underRoot "medaka") [
+              "run", "--engine=eval", path, "1"
+            ]),
+          expectEqual (Ok (0, "tick\n", "")) (viaPolicy "auto"),
+          expectEqual (Ok (0, "tick\n", "")) (viaPolicy "require"),
+          expectEqual (Ok (0, "tick\n", "")) (viaPolicy "closed"),
+        ])
+
+-- `$1` scratch dir, `$2` the stdlib to copy, `$3` the medaka binary, `$4` the
+-- engine, which also names the subdirectory the copy is made in. The program
+-- sits in the copy's stdlib directory beside the library modules it imports and
+-- the root is spelled through a symlink to the copy.
+symlinkedRootScript : String
+symlinkedRootScript =
+  """
+  set -e
+  base="$1/$4"
+  mkdir -p "$base/real"
+  cp -R "$2" "$base/real/stdlib"
+  ln -s "$base/real" "$base/link"
+  printf 'import list as L\\nmain = println (length (L.reverse [1, 2, 3]))\\n' > "$base/real/stdlib/prog_test.mdk"
+  cd "$base/real/stdlib"
+  export MEDAKA_ROOT="$base/link" MEDAKA_VM_LINK=require MEDAKA_VM_LINK_REPORT="$base/report"
+  "$3" run --engine "$4" prog_test.mdk
+  if [ "$4" = vm ]; then cat "$base/report"; fi
+  """
+
+-- The program reads `list` from the copy's real path while the root is spelled
+-- through the link. It is the same stdlib, so it runs linked and prints what
+-- eval prints, under `require`.
+test "a program inside a symlinked copy of the stdlib links under require and prints eval's output" = withScratchDir
+  (dir =>
+    let run =
+      engine => boundedVerb "sh" [
+        "-c",
+        symlinkedRootScript,
+        "sh",
+        dir,
+        underRoot "stdlib",
+        underRoot "medaka",
+        engine,
+      ]
+    expectAll [
+      expectEqual (Ok (0, "3\n", "")) (run "eval"),
+      expectOkThen
+        ((code, out, err) => expectAll [
+          expectEqual (0, "") (code, err),
+          expectTextContainsAll ["3\npath=linked "] out,
+        ])
+        (run "vm"),
+    ])
+
+-- Runs `cmd args` from `test/vm_parity_fixtures`, so a located diagnostic names
+-- a fixture by the path relative to it.
+inFixtures : Int ->
+  String ->
+  List String ->
+  <IO, Exec> Result String (Int, String, String)
+inFixtures secs cmd args =
+  boundedVerbSeconds
+    secs
+    "sh"
+    ([
+        "-c",
+        "cd \"$1\" && shift && exec \"$@\"",
+        "sh",
+        underRoot "test/vm_parity_fixtures",
+        cmd,
+      ]
+      ++ args)
+
+vmRunStderr : String -> String -> <IO, Exec> Result String (Int, String, String)
+vmRunStderr policy fixture = inFixtures spawnTimeoutSeconds "env" [
+  "MEDAKA_VM_LINK=\{policy}",
+  underRoot "medaka",
+  "run",
+  "--engine",
+  "vm",
+  fixture,
+]
+
+-- One labelled row: the VM under link policy `policy` exits 1 with `stderr`.
+policyRow : String -> String -> String -> <IO, Exec> (String, Expectation)
+policyRow fixture policy stderr = (
+  policy,
+  expectEqual (Ok (1, "", stderr)) (vmRunStderr policy fixture),
+)
+
+-- Builds the fixture natively, runs it, and holds every VM link policy's stderr
+-- to the build's compile warnings followed by the binary's stderr, byte for
+-- byte; `location` is where the trap must point, so a program both engines
+-- leave unlocated cannot pass.
+fallthroughStderrCase : String ->
+  String ->
+  <IO, Exec, FileRead, FileWrite> Expectation
+fallthroughStderrCase fixture location = withScratchDir (dir =>
+  let bin = dir ++ "/native.bin"
+  let outcome = do
+    built <- inFixtures 300 (underRoot "medaka") ["build", fixture, "-o", bin]
+    ran <- boundedVerb bin []
+    Ok (built, ran)
+  match outcome
+    Err reason => fail reason
+    Ok ((_, _, buildErr), (code, out, err)) => expectAll [
+      expectEqual (1, "") (code, out),
+      expectTextContainsAll
+        [
+          "\{location}: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match",
+        ]
+        err,
+      expectEach [
+        policyRow fixture "auto" (buildErr ++ err),
+        policyRow fixture "require" (buildErr ++ err),
+        policyRow fixture "closed" (buildErr ++ err),
+      ],
+    ])
+
+test "VM function-clause and guard fall-through print the located stderr native prints" = expectAll
+  [
+    fallthroughStderrCase "vmp_match_guard.mdk" "vmp_match_guard.mdk:2:0",
+    fallthroughStderrCase
+      "vmp_match_clause_chain.mdk"
+      "vmp_match_clause_chain.mdk:2:0",
+    fallthroughStderrCase
+      "vmp_match_guard_chain.mdk"
+      "vmp_match_guard_chain.mdk:2:0",
+    fallthroughStderrCase "vmp_match_where.mdk" "vmp_match_where.mdk:4:4",
+    fallthroughStderrCase
+      "vmp_match_other_module/main.mdk"
+      "vmp_match_other_module/lib/helper.mdk:3:0",
+  ]

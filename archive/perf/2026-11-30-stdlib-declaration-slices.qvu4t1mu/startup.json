@@ -1,0 +1,134 @@
+{
+  "vm": {
+    "parent": {
+      "counts": {
+        "desugar": 12,
+        "exhaust.guards": 12,
+        "exhaust.oracle": 14,
+        "lex.pairs": 1,
+        "load.located": 1,
+        "parse.prescan": 1,
+        "read.source": 12,
+        "resolve": 12,
+        "typecheck.drive": 1,
+        "typecheck.module": 1
+      },
+      "ms": [
+        307.777,
+        289.906,
+        288.003,
+        303.077,
+        308.58,
+        301.534,
+        301.692,
+        313.142,
+        281.176
+      ],
+      "instructions": [
+        1244124330,
+        1244129327,
+        1244136901,
+        1244122262,
+        1244142435
+      ]
+    },
+    "candidate": {
+      "counts": {
+        "desugar": 12,
+        "exhaust.guards": 12,
+        "exhaust.oracle": 14,
+        "lex.pairs": 1,
+        "load.located": 1,
+        "parse.prescan": 1,
+        "read.source": 12,
+        "resolve": 12,
+        "typecheck.drive": 1,
+        "typecheck.module": 1
+      },
+      "ms": [
+        297.015,
+        273.498,
+        279.125,
+        305.32,
+        288.64,
+        305.248,
+        282.298,
+        311.275,
+        268.024
+      ],
+      "instructions": [
+        1236837482,
+        1236830606,
+        1236843404,
+        1236839925,
+        1236855380
+      ]
+    }
+  },
+  "eval": {
+    "parent": {
+      "counts": {
+        "desugar": 12,
+        "exhaust.guards": 12,
+        "exhaust.oracle": 14,
+        "lex.pairs": 1,
+        "load.located": 1,
+        "parse.prescan": 1,
+        "read.source": 12,
+        "resolve": 12,
+        "typecheck.drive": 1,
+        "typecheck.module": 1
+      },
+      "ms": [
+        339.014,
+        354.721,
+        330.885,
+        316.564,
+        322.192,
+        347.381,
+        338.883,
+        361.422,
+        353.774
+      ],
+      "instructions": [
+        1560846072,
+        1560809506,
+        1560826565,
+        1560843935,
+        1560828867
+      ]
+    },
+    "candidate": {
+      "counts": {
+        "desugar": 12,
+        "exhaust.guards": 12,
+        "exhaust.oracle": 14,
+        "lex.pairs": 1,
+        "load.located": 1,
+        "parse.prescan": 1,
+        "read.source": 12,
+        "resolve": 12,
+        "typecheck.drive": 1,
+        "typecheck.module": 1
+      },
+      "ms": [
+        312.998,
+        324.04,
+        311.88,
+        308.925,
+        317.916,
+        328.749,
+        375.711,
+        355.593,
+        337.689
+      ],
+      "instructions": [
+        1546262353,
+        1546242221,
+        1546247535,
+        1546242578,
+        1546241578
+      ]
+    }
+  }
+}

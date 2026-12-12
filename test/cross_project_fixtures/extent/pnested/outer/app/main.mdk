@@ -1,0 +1,4 @@
+import outer.api as A
+
+main : <IO> Unit
+main = println A.leak

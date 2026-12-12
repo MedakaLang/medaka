@@ -3,62 +3,129 @@
 -- the entry, then none.  Every verb that typechecks selects through here, and
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
-import toml.{parse as parseToml}
-import support.manifest.{targetProfile, statesTargetSection}
-import support.path.{dirOf}
+import support.path.{hostText, canonicalOrSelf}
+import support.manifest.{readManifestText}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
-import driver.loader.{findProjectRoot}
+import driver.manifest_keys.{KeyFault(..), targetOf}
+import driver.loader.{
+  DerivedProject(..),
+  LoadError(..),
+  PackageNotes(..),
+  findProjectRoot,
+  projectRootFrom,
+}
+import driver.package_graph.{PackageError(..), entryDirOf, manifestPath}
 
--- The `medaka.toml` of the project holding `entry`.  The walk-up starts from
--- the entry's absolute directory: a relative entry's directory is `.`, whose
+-- The `medaka.toml` of the project holding `entry`, whose package is found from
+-- `entryDirOf` over the stdlib directory [stdlibDir].  The walk-up starts from
+-- that directory's absolute path: a relative entry's directory is `.`, whose
 -- parent is itself.
 export
-manifestPathOf : String -> <IO> Option String
-manifestPathOf entry =
-  map (++ "/medaka.toml") (findProjectRoot (canonicalizePath (dirOf entry)))
+manifestPathOf : String -> String -> <IO> Option String
+manifestPathOf stdlibDir entry =
+  entryDirOf stdlibDir entry
+    |> canonicalOrSelf
+    |> findProjectRoot
+    |> map manifestPath
 
--- The manifest's `[target] profile` for the project holding `entry`; `Err`
--- when a manifest exists but its `[target]` cannot be read.  A manifest the
--- TOML reader rejects with no `[target]` header reads as no target: its other
--- readers judge it.
+-- The manifest's `[target] profile` for the project holding `entry`
+-- (`targetOf`); `Err` when a manifest exists but its `[target]` cannot be
+-- read, located at the line of the fault.  A line the manifest reader refuses
+-- is no key of `[target]`: the package graph faults it at its line on every
+-- verb that loads.  The graph also judges `[target]`, beside every other
+-- fault of the manifest, so a verb does not report this `Err`: it selects no
+-- profile and its load reports the manifest.
 export
-manifestProfileOf : String -> <IO> Result String (Option String)
-manifestProfileOf entry = match manifestPathOf entry
-  None => Ok None
-  Some path =>
-    let read = do
-      text <- readFile path
-      match parseToml text
-        Err e =>
-          if statesTargetSection text then
-            Err "not valid TOML: \{e}"
-          else
-            Ok None
-        Ok doc => targetProfile doc
-    mapErr (why => "cannot read `[target]` in \{path}: \{why}") read
+manifestProfileOf : String ->
+  String ->
+  <IO> Result LoadError (Option TargetProfile)
+manifestProfileOf stdlibDir entry =
+  profileOfManifest (manifestPathOf stdlibDir entry)
 
--- The profile for `entry`: `flagValue` (`--target`) over the manifest.  A name
--- the profile table does not know is an `Err`.
+-- The profile of the manifest at [found], if any.
+profileOfManifest : Option String ->
+  <IO> Result LoadError (Option TargetProfile)
+profileOfManifest None = Ok None
+profileOfManifest (Some path) = match readFile path
+  Err e => Err (targetFault path None "cannot read the manifest: \{hostText e}")
+  Ok text =>
+    mapErr
+      (f => targetFault path f.kfLine f.kfReason)
+      (targetOf (readManifestText text))
+
+-- The fault of the manifest at [path] whose `[target]` selects no profile.
+targetFault : String -> Option Int -> String -> LoadError
+targetFault path line why =
+  LoadPackages
+    [ManifestUnread path line why]
+    PackageNotes {
+      pnRootManifest = path,
+      pnNames = [],
+      pnNotKeys = [],
+      pnLineNotes = [],
+    }
+
+-- The profile for `entry`: `flagValue` (`--target`) over the manifest, which
+-- is not read when the flag is given.  `Err` is the usage line for a
+-- `--target` value the profile table does not know; a manifest whose
+-- `[target]` cannot be read selects no profile (`manifestProfileOf`).
 export
 selectProjectProfile : Option String ->
   String ->
+  String ->
   <IO> Result String (Option TargetProfile)
-selectProjectProfile flagValue entry =
-  let fromManifest = match flagValue
-    Some _ => Ok None
-    None => manifestProfileOf entry
-  andThen fromManifest (selectProfile flagValue)
+selectProjectProfile (Some flag) _ _ =
+  mapErr ("error: " ++ _) (selectProfile (Some flag) None)
+selectProjectProfile None stdlibDir entry =
+  Ok (resultOr None (manifestProfileOf stdlibDir entry))
 
 -- Select and publish: after the call the typechecker reads the profile for
 -- `entry`, or no profile when it cannot be read.  A long-lived process calls
 -- this once per analysis, so a failed selection must not leave the previous
 -- project's profile behind.
 export
-carryProjectProfile : Option String -> String -> <IO> Result String Unit
-carryProjectProfile flagValue entry = match selectProjectProfile flagValue entry
-  Ok p =>
-    selectedProfile := p
-    Ok ()
-  Err m =>
-    selectedProfile := None
-    Err m
+carryProjectProfile : Option String ->
+  String ->
+  String ->
+  <IO> Result String Unit
+carryProjectProfile flagValue stdlibDir entry =
+  carried (selectProjectProfile flagValue stdlibDir entry)
+
+-- `carryProjectProfile` for a verb that aborts through [die]: a name the
+-- profile table does not know is a usage error on stderr.
+export
+carryVerbProfile : (String -> <IO> Unit) ->
+  Option String ->
+  String ->
+  String ->
+  <IO> Unit
+carryVerbProfile die flagValue stdlibDir entry =
+  match carryProjectProfile flagValue stdlibDir entry
+    Ok _ => ()
+    Err line => die line
+
+-- `carryProjectProfile` with no `--target`: the manifest's profile alone, and
+-- `manifestProfileOf`'s `Err` for a caller whose own load may not report the
+-- manifest.
+export
+carryManifestProfile : String -> String -> <IO> Result LoadError Unit
+carryManifestProfile stdlibDir entry =
+  carried (manifestProfileOf stdlibDir entry)
+
+-- `carryManifestProfile` for the entry whose project the analysis has derived
+-- already: the manifest of the root found from its home directory.
+export
+carryManifestProfileIn : DerivedProject -> <IO> Result LoadError Unit
+carryManifestProfileIn project =
+  carried
+    (profileOfManifest
+      (projectRootFrom project (canonicalOrSelf project.dpHome)
+        |> map manifestPath))
+
+carried : Result e (Option TargetProfile) -> <IO> Result e Unit
+carried (Ok p) =
+  selectedProfile := p
+  Ok ()
+carried (Err e) =
+  selectedProfile := None
+  Err e

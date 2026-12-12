@@ -250,6 +250,108 @@ test "a clash at a head imported from a user module carries no import note" =
     (tconBuiltin "Bool")
   expectEqual ["type mismatch: Int vs Bool"] (messagesOf m)
 
+test "a clash inside an argument names the argument's whole type and the slot's" =
+  let m = fresh ()
+  let int = tconBuiltin "Int"
+  let bool = tconBuiltin "Bool"
+  let listOf = TApp (tconBuiltin "List")
+  let arrayOf = TApp (tconBuiltin "Array")
+  let inSlot = slot arg => { dynFor m | dcArgument = Some (slot, arg) }
+  -- A part of each type clashes: the note carries both whole types.
+  unifyIn
+    (inSlot (listOf (listOf int)) (listOf (arrayOf int)))
+    (listOf (listOf int))
+    (listOf (arrayOf int))
+  unifyIn
+    { inSlot (listOf int) (listOf bool) | dcCallee = Some "sum" }
+    (listOf int)
+    (listOf bool)
+  -- The clash is the two whole types, in either order: nothing to add.
+  unifyIn (inSlot int bool) int bool
+  unifyIn (inSlot int bool) bool int
+  unifyIn (inSlot (listOf int) (arrayOf int)) (listOf int) (arrayOf int)
+  -- A head desugar wrote has no argument the program wrote.
+  unifyIn
+    { inSlot (listOf (listOf int)) (listOf (arrayOf int)) |
+      dcCallee = Some "$core.deferThen",
+    }
+    (listOf (listOf int))
+    (listOf (arrayOf int))
+  -- With a selectively imported head the import note moves to the help line.
+  let imp = importingTake True
+  unifyIn
+    { dynFor imp |
+      dcCallee = Some "take",
+      dcArgument = Some (listOf (listOf int), listOf (arrayOf int)),
+    }
+    (listOf (listOf int))
+    (listOf (arrayOf int))
+  expectAll [
+    expectEqual
+      [
+        "type mismatch: List Int vs Array Int; the argument is `List (Array Int)` where `List (List Int)` is expected",
+        "type mismatch: Int vs Bool; the argument is `List Bool` where `sum` takes `List Int`",
+        "type mismatch: Int vs Bool",
+        "type mismatch: Bool vs Int",
+        "type mismatch: List Int vs Array Int",
+        "type mismatch: List Int vs Array Int",
+      ]
+      (messagesOf m),
+    expectEqual
+      [
+        "type mismatch: List Int vs Array Int; the argument is `List (Array Int)` where `take` takes `List (List Int)`",
+      ]
+      (messagesOf imp),
+  ]
+
+test "applications headed by different constructors are one mismatch of the whole types" =
+  let m = fresh ()
+  let int = tconBuiltin "Int"
+  let string = tconBuiltin "String"
+  let listOf = TApp (tconBuiltin "List")
+  let optionOf = TApp (tconFrom (OriginModule "core") "Option")
+  let resultOf =
+    e a => TApp (TApp (tconFrom (OriginModule "core") "Result") e) a
+  unify m (optionOf (listOf int)) (listOf int)
+  unify m (resultOf string int) (optionOf int)
+  unify m (TApp (TRigid "f") int) (TApp (TRigid "g") string)
+  unify m (TApp (TRigid "f") int) (listOf string)
+  expectEqual
+    [
+      "type mismatch: Option (List Int) vs List Int",
+      "type mismatch: Result String Int vs Option Int",
+      "type mismatch: f Int vs g String",
+      "type mismatch: f Int vs List String",
+    ]
+    (messagesOf m)
+
+test "a clash of heads binds no variable in the arguments" =
+  let m = fresh ()
+  let a = freshVar m ()
+  let int = tconBuiltin "Int"
+  unify
+    m
+    (TApp (tconFrom (OriginModule "core") "Option") a)
+    (TApp (tconBuiltin "List") int)
+  let bound = match normalize a
+    TVar _ => False
+    _ => True
+  expectAll [
+    expectEqual ["type mismatch: Option a vs List Int"] (messagesOf m),
+    expectFalse bound,
+  ]
+
+test "a variable at the head of an application is no clash: it takes the constructor" =
+  let m = fresh ()
+  let f = freshVar m ()
+  let a = freshVar m ()
+  let int = tconBuiltin "Int"
+  unify m (TApp f a) (TApp (tconBuiltin "List") int)
+  expectAll [
+    expectEqual ["List", "Int"] (shapes [f, a]),
+    expectEqual [] (codesOf m),
+  ]
+
 test "unification descends applications and arrows and binds the variables it meets" =
   let m = fresh ()
   let a = freshVar m ()

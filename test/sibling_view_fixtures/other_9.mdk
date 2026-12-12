@@ -1,0 +1,4 @@
+-- Not the sibling: an interface method the subject only imports.
+import pcarry as A
+
+main = println (A.unbag A.empty)

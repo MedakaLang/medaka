@@ -90,6 +90,7 @@ curry|PASS
 deferFlatMap|PASS
 deferUnless|PASS
 deferWhen|PASS
+derivedDebugWrap|PASS
 derivedHashStep|PASS
 derivedShowWrap|PASS
 discard|PASS

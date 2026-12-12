@@ -458,7 +458,11 @@ check_expect_block() {
 
   # Command substitution strips trailing newlines from BOTH sides, which is
   # exactly the one difference an expectation should not be sensitive to.
-  run_out="$(cd "$run_cwd" && "$MEDAKA" run "$pending_prog" 2>"$WORK/run_err.$doc_index")"
+  #
+  # The example's standard input is empty. Left to inherit this loop's, an
+  # example that reads its input reads the rest of the document, and every
+  # block after it goes unchecked without a failure.
+  run_out="$(cd "$run_cwd" && "$MEDAKA" run "$pending_prog" 2>"$WORK/run_err.$doc_index" </dev/null)"
   run_rc=$?
   want="$(cat "$expect_file")"
   if [ -z "$want" ]; then

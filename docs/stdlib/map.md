@@ -8,12 +8,13 @@ new map and leaves the original unchanged; the two share whatever
 structure they have in common, so keeping old versions is cheap.
 
 Keys are ordered by their `Ord` instance, and `keys`, `values`, `entries`,
-and the folds visit entries in ascending key order. The `Map { k => v }`
+and the folds visit entries in ascending key order (`foldRight` combines
+from the largest key down). The `Map { k => v }`
 literal builds a map; the empty map is `empty`. For keys that are
 `Hashable` but not `Ord`, or when order does not matter, see
 `hash_map`.
 
-### `Map`
+## `Map`
 
 ```
 data Map k v
@@ -61,7 +62,7 @@ When a key appears more than once, the later pair wins. The
 ```medaka
 > keys (fromList [(3, 0), (1, 0), (2, 0)])
 [1, 2, 3]
-> findWithDefault 0 1 (fromList [(1, 10), (1, 20)])
+> getOr 0 1 (fromList [(1, 10), (1, 20)])
 20
 > size (fromList [(0.0 / 0.0, 1), (1.0, 2), (0.0 / 0.0, 3)])
 2
@@ -127,19 +128,19 @@ True
 False
 ```
 
-### `findWithDefault`
+### `getOr`
 
 ```
-findWithDefault : Ord k => v -> k -> Map k v -> v
-findWithDefault d k m
+getOr : Ord k => v -> k -> Map k v -> v
+getOr d k m
 ```
 
 The value at `k`, or `d` when the key is absent.
 
 ```medaka
-> findWithDefault 0 2 (fromList [(1, 10), (2, 20)])
+> getOr 0 2 (fromList [(1, 10), (2, 20)])
 20
-> findWithDefault 0 9 (fromList [(1, 10), (2, 20)])
+> getOr 0 9 (fromList [(1, 10), (2, 20)])
 0
 ```
 
@@ -155,7 +156,7 @@ set k v _
 The map with `v` stored at `k`, replacing any existing value.
 
 ```medaka
-> findWithDefault 0 2 (set 2 99 (fromList [(1, 10), (2, 20)]))
+> getOr 0 2 (set 2 99 (fromList [(1, 10), (2, 20)]))
 99
 ```
 
@@ -172,7 +173,7 @@ When `k` is already present, the stored value becomes `f v old`. When it
 is absent, `v` is stored as it is.
 
 ```medaka
-> findWithDefault 0 1 (insertWith (n o => n + o) 1 5 (fromList [(1, 10)]))
+> getOr 0 1 (insertWith (n o => n + o) 1 5 (fromList [(1, 10)]))
 15
 ```
 
@@ -188,7 +189,7 @@ The map with the function applied to the value at `k`.
 Unchanged when `k` is absent.
 
 ```medaka
-> findWithDefault 0 1 (adjust (n => n * 10) 1 (fromList [(1, 5), (2, 6)]))
+> getOr 0 1 (adjust (n => n * 10) 1 (fromList [(1, 5), (2, 6)]))
 50
 ```
 
@@ -373,6 +374,34 @@ of `entries`.
 [("a", 1), ("b", 2)]
 ```
 
+### `toSeq`
+
+```
+toSeq : Map k v -> Seq (k, v)
+toSeq m
+```
+
+The entries in ascending key order, produced on demand.
+
+```medaka
+> toList (toSeq (fromList [(2, "b"), (1, "a")]))
+[(1, "a"), (2, "b")]
+```
+
+### `toSeqFrom`
+
+```
+toSeqFrom : Ord k => k -> Map k v -> Seq (k, v)
+toSeqFrom from m
+```
+
+The entries whose key is at least `from`, in ascending key order.
+
+```medaka
+> toList (toSeqFrom 2 (fromList [(1, "a"), (2, "b"), (3, "c")]))
+[(2, "b"), (3, "c")]
+```
+
 ### `keys`
 
 ```
@@ -409,7 +438,7 @@ mapWithKey _f _
 ```
 
 The map with the function applied to every value, where the function also
-receives the key.
+receives the key. The function runs once per entry, in ascending key order.
 
 `map` is the form whose function sees only the value.
 
@@ -427,7 +456,8 @@ filterWithKey : Ord k => (k -> v -> <e> Bool) -> Map k v -> <e> Map k v
 filterWithKey _p _
 ```
 
-The entries whose key and value satisfy the predicate.
+The entries whose key and value satisfy the predicate. The predicate runs
+once per entry, in ascending key order.
 
 `filter` is the form whose predicate sees only the value.
 
@@ -450,8 +480,23 @@ The entries of both maps. On a shared key, the first map's value wins.
 `++` on maps is `union`.
 
 ```medaka
-> findWithDefault 0 1 (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
+> getOr 0 1 (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
 1
+```
+
+### `unions`
+
+```
+unions : Ord k => List (Map k v) -> Map k v
+unions ms
+```
+
+The entries of every map in the list. On a key in more than one map, the
+earliest map's value wins, so `unions [a, b]` is `union a b`.
+
+```medaka
+> entries (unions [fromList [(1, "a")], fromList [(1, "b"), (2, "b")]])
+[(1, "a"), (2, "b")]
 ```
 
 ### `unionWith`
@@ -464,7 +509,7 @@ unionWith _f a b
 The entries of both maps. On a shared key, the value is `f left right`.
 
 ```medaka
-> findWithDefault 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
+> getOr 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
 3
 ```
 
@@ -583,7 +628,8 @@ this is `index m k` where `get` is `get k m`.
 impl Mappable (Map k)
 ```
 
-`map` applies a function to every value, keeping the keys.
+`map` applies a function to every value, keeping the keys. The function
+runs once per entry, in ascending key order.
 
 ```medaka
 > values (map (n => n * 10) (fromList [(1, 1), (2, 2)]))
@@ -597,8 +643,8 @@ impl Filterable (Map k)
 ```
 
 `filter` and `filterMap` test each value, keeping the keys of the
-entries that survive. `filterWithKey` is the form that also sees the
-key.
+entries that survive. The function runs once per entry, in ascending key
+order. `filterWithKey` is the form that also sees the key.
 
 ### `Foldable (Map k)`
 
@@ -609,6 +655,7 @@ impl Foldable (Map k)
 The `Foldable` methods visit the values in ascending key order, so
 `toList`, `length`, `elem`, `sum`, `maximum`, `any`, and `all` fold over
 the values, not the `(k, v)` pairs. `entries` gives the pairs.
+`foldRight` combines from the largest key down.
 
 ```medaka
 > toList (fromList [(2, 20), (1, 10)])

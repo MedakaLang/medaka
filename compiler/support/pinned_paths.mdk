@@ -21,8 +21,8 @@
 --
 -- No argv and no verb names live here; flag vocabulary stays with each verb.
 
+import support.path.{hostText, dirOf, canonicalOrSelf}
 import string.{lines, stripPrefix, trim}
-import support.path.{dirOf}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 
 export
@@ -38,12 +38,12 @@ pinnedSet : List String -> OrdMap Unit
 pinnedSet paths = omFromNames paths omEmpty
 
 -- Why the target is not rewritten, or `None` when it may be.  `target` must
--- exist: `canonicalizePath` hands back a missing path unchanged, and a path
+-- exist: `canonicalOrSelf` hands back a missing path unchanged, and a path
 -- the guard cannot resolve is refused rather than looked up as spelled.
 export
 pinnedRefusal : String -> <IO> Option String
 pinnedRefusal target =
-  let canon = canonicalizePath target
+  let canon = canonicalOrSelf target
   if fileExists canon then
     refusalAbove target canon (parentDir canon)
   else
@@ -78,7 +78,7 @@ refusalAt target canon dir =
 listVerdict : String -> String -> String -> <IO> Option String
 listVerdict target canon dir =
   match readFile "\{rootPrefix dir}\{pinnedListPath}"
-    Err e => Some (unreadableMessage target e)
+    Err e => Some (unreadableMessage target (hostText e))
     Ok text =>
       if omHasKey (relativeTo dir canon) (pinnedSet (parsePinnedList text)) then
         Some (pinnedMessage target)

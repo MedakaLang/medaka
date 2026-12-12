@@ -1,0 +1,5 @@
+-- L5: `lib.hub` names only the interface `Pick`, so it carries the method `pick`,
+-- and `H.pick` through an alias of the hub is that one declaration; 1005
+import lib.hub as H
+
+main = println (H.pick 5)

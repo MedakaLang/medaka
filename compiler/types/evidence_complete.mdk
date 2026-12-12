@@ -167,6 +167,9 @@ isUnrouted : Route -> Bool
 isUnrouted RNone = True
 isUnrouted _ = False
 
+-- A route word is an instance key when it carries a type part (`route_key` writes the `|`);
+-- a word without one names a head.
+export
 isInstanceKey : String -> Bool
 isInstanceKey key = contains "|" key
 

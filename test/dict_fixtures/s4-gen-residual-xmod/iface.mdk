@@ -1,5 +1,6 @@
--- The interface and its ONE concrete instance.  `Wrap` lives here too, but its
--- CONDITIONAL instance deliberately does NOT -- see wrapimpl.mdk.
+-- The interface, its concrete instance and the CONDITIONAL instance on `Wrap`.
+-- All three live here because an impl is legal only in the module of its interface
+-- or of a type in its head.
 public export data Wrap a = Wrap a
 
 export interface Tag t where
@@ -7,3 +8,6 @@ export interface Tag t where
 
 export impl Tag Int where
   tagOf _ = "int"
+
+export impl Tag (Wrap a) requires Tag a where
+  tagOf (Wrap x) = "wrap(\{tagOf x})"

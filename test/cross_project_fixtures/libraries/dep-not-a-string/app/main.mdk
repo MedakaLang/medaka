@@ -1,0 +1,3 @@
+import dep.lib.h.{hi}
+
+main = println hi

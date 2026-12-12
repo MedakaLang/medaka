@@ -1,0 +1,13 @@
+l_build_eq	-	
+l_entries_eq	-	
+l_enum_eq	-	
+l_seq_eq	-	
+t_v0_hand	30736	
+t_va_fold	49068	
+t_va_list	143671	
+t_vb_iface	96533	
+t_vb_step	62760	
+t_vc_seq	190587	
+t_vd_foldUntil	65279	
+t_vd_reduce	66805	
+variant	run_instr_per_elem_10k_20k	failure_at_20k

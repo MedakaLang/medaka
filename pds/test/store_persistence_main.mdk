@@ -1151,7 +1151,7 @@ strayText = "planted by the gate; no store in this tree wrote it"
 plantFile : String -> <FileWrite> Result String String
 plantFile path = map (_ => path) (writeFile path strayText)
 
-plantDir : String -> <FileWrite> Result String String
+plantDir : String -> <FileRead, FileWrite> Result String String
 plantDir path = do
   () <- mkdirAll path
   _ <- plantFile "\{path}/inner"

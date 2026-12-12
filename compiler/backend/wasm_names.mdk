@@ -83,12 +83,12 @@ ubExtend sc pats = ubBumpAll sc (flatMap patBinders pats)
 
 ubPat : OrdMap Int -> Pat -> Pat
 ubPat sc (PVar x l bid) = PVar (ubNew sc x) l bid
-ubPat sc (PCon c ps) = PCon c (map (ubPat sc) ps)
+ubPat sc (PCon c org ps) = PCon c org (map (ubPat sc) ps)
 ubPat sc (PCons h t) = PCons (ubPat sc h) (ubPat sc t)
 ubPat sc (PTuple ps) = PTuple (map (ubPat sc) ps)
 ubPat sc (PList ps) = PList (map (ubPat sc) ps)
 ubPat sc (PAs x l bid p) = PAs (ubNew sc x) l bid (ubPat sc p)
-ubPat _ (p@(PWild | PLit _ | POr _ | PRng _ _ _ | PRec _ _ _ | PAnn _ _)) = p
+ubPat _ (p@(PWild | PLit _ | POr _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _)) = p
 
 ubBind : OrdMap Int -> CBind -> CBind
 ubBind sc (CBind n clauses loc bid) =

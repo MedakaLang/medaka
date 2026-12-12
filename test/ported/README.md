@@ -11,7 +11,6 @@ Run with:
     medaka test test/ported/test_eval_ported.mdk
     medaka test test/ported/test_loader_ported.mdk
     medaka test test/ported/test_eval_divergent_ported.mdk
-    medaka test test/ported/test_eval_internal_prims_ported.mdk
 
 (Or via the built binary: `./medaka test test/ported/test_run_ported.mdk`)
 
@@ -238,7 +237,7 @@ cases not yet ported. They could be added in a follow-up pass:
 | `t_if_let_match`…`t_let_else_no_match` (4) | 4 assertions | if let / let else (Phase 38) |
 | `t_rec_eq_constraint_true`…`t_rec_mutual_constraint` (4) | 4 assertions | Recursive constrained (Phase 74) |
 | `t_range_list_half_open`…`t_range_list_empty` (3) | 3 assertions | Range literals |
-| `t_range_array_half_open`…`t_array_from_list_empty` (7) | 7 assertions | Array primitives → moved to **`test_eval_internal_prims_ported.mdk`** (they reach `arrayGetUnsafe`/`arraySetUnsafe`) |
+| `t_range_array_half_open`…`t_array_from_list_empty` (7) | 7 assertions | Array primitives → moved to **`stdlib/array_test.mdk`** (they reach the internal-only `arrayGetUnsafe`/`arraySetUnsafe`, which only the stdlib may name) |
 | `t_range_pat_int_hit`…`t_range_pat_char_miss` (5) | 5 assertions | Range patterns |
 | `t_function_eval`, `t_function_guard_eval` | 2 assertions | `function` keyword (Phase 44) |
 | `t_letrec_top_fact`…`t_letrec_inline_mutual` (4) | 4 assertions | let rec (Phase 57). All four live in `test_eval_ported.mdk` |

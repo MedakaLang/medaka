@@ -1,0 +1,7 @@
+-- L2 rung 2, L3: `lib.hub2` declares `foo` and re-exports `lib.hub1`'s two
+-- declarations of it; its own declaration settles the name (T-AMBIGUOUS-REEXPORT,
+-- compiler/DIAGNOSTIC-CODES-DESIGN.md), so `lib.hub3` carries one `foo` and
+-- `println foo` is 9 on every verb
+import lib.hub3.*
+
+main = println foo

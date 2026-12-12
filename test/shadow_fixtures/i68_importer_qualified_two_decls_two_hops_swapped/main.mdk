@@ -1,0 +1,5 @@
+-- L3: the i67 shape with `lib.hub1` listing `lib.b` first; the order of a hub's
+-- lines takes no part, so `H.foo` is rejected on every verb
+import lib.hub2 as H
+
+main = println (H.foo 1)

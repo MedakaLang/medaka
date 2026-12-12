@@ -22,6 +22,7 @@
 import array.{make}
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
+import fs.{errCode}
 import list.{reverse}
 import lib.car.{Car, carBlocks, carDecode, carRoots}
 import lib.cid.{Cid, cidToString}
@@ -48,7 +49,7 @@ import string.{
   split,
   splitAt,
   toInt,
-  toUpper,
+  toUpperAscii,
   trim,
 }
 import time.{Duration, elapsedSince, monotonic, seconds, sleep}
@@ -326,11 +327,11 @@ silenceBudget = seconds 3
 armRead : Connection * -> Duration -> <Net> Unit
 armRead conn budget = ignoreResult (setTimeout conn budget)
 
--- A read that ran out its budget, as `recv` words it on each platform.
+-- A read that ran out its budget: the error token `recv` opens its message
+-- with, `EAGAIN` or `ETIMEDOUT` depending on the platform.
 isReadTimeout : String -> Bool
 isReadTimeout message =
-  message == "Resource temporarily unavailable"
-    || message == "Operation timed out"
+  errCode message == "EAGAIN" || errCode message == "ETIMEDOUT"
 
 -- Whether nothing further arrives before the armed read times out. A read
 -- that fails any other way says nothing about silence, so it is an `Err`.
@@ -929,10 +930,10 @@ updateHandleCells current = [
 -- | `alice.test` as `ALICE.test`: the current handle in a different case.
 upperFirstLabel : String -> String
 upperFirstLabel handle = match indexOf "." handle
-  None => toUpper handle
+  None => toUpperAscii handle
   Some at =>
     let (label, rest) = splitAt at handle
-    "\{toUpper label}\{rest}"
+    "\{toUpperAscii label}\{rest}"
 
 {- | Send one `updateHandle` and answer its status, header text, and body.
    The handle goes out as raw UTF-8 inside the JSON string, which is what a

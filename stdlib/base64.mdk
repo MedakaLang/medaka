@@ -3,10 +3,13 @@
    `encode` and `decode` use the standard alphabet with `=` padding;
    `encodeUrlSafe` and `decodeUrlSafe` use the URL and filename safe
    alphabet, with `-` and `_` in place of `+` and `/`, still padded.
+   `encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded` use that alphabet with
+   the trailing `=` left off, as JWS and JWT write it.
 
    Decoding is strict: the length must be a multiple of four, only the
    alphabet and trailing padding are accepted, and whitespace is not
-   skipped. -}
+   skipped. The unpadded decoder instead refuses any `=` and any length that
+   no byte string encodes to. -}
 
 -- base64/hex codec wrappers over a module-local decode share identical wrapper bodies by design.
 -- lint-disable-file rule-duplicate-body
@@ -22,6 +25,8 @@ import bytes.{
   Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array, toArray
 }
 import list.{reverse}
+import math.{floorMod}
+import string as S
 import string.{fromUtf8, toChars}
 import u8 as U8
 
@@ -75,28 +80,50 @@ b64Val c urlSafe =
 
 -- # Encoding
 
--- Characters are consed on and reversed once at the end: appending each
--- quad to the accumulator instead would be linear in the characters already
--- emitted, making the whole encode quadratic in the input's length.
-encodeGo : Bytes -> Int -> Int -> Bool -> List Char -> List Char
-encodeGo bs i0 n urlSafe acc0 = go i0 acc0
-  where
-    go i acc
-      | i >= n = reverse acc
-      | otherwise =
-        let remain = n - i
-        let b0 = byteAt i bs
-        let b1 = if remain > 1 then byteAt (i + 1) bs else 0
-        let b2 = if remain > 2 then byteAt (i + 2) bs else 0
-        let c0 = shiftRight b0 2
-        let c1 = bitOr (shiftLeft (bitAnd b0 3) 4) (shiftRight b1 4)
-        let c2 = bitOr (shiftLeft (bitAnd b1 15) 2) (shiftRight b2 6)
-        let c3 = bitAnd b2 63
-        let ch0 = b64Char c0 urlSafe
-        let ch1 = b64Char c1 urlSafe
-        let ch2 = if remain > 1 then b64Char c2 urlSafe else '='
-        let ch3 = if remain > 2 then b64Char c3 urlSafe else '='
-        go (i + 3) (ch3 :: ch2 :: ch1 :: ch0 :: acc)
+-- The byte at `i` of an `n`-byte input, or `0` past its end: a short last
+-- group encodes its missing bytes as zero bits.
+byteOrZero : Int -> Int -> Bytes -> Int
+byteOrZero i n bs = if i < n then byteAt i bs else 0
+
+-- Output character `j` of an `n`-byte input: slot `j % 4` of the group that
+-- starts at byte `3 * (j / 4)`. `arrayMakeWith` calls it once per character,
+-- so an encode builds no list and its recursion depth does not grow with the
+-- input, which keeps it inside `medaka run`'s call-depth limit.
+encodedChar : Bytes -> Int -> Bool -> Int -> Char
+encodedChar bs n urlSafe j =
+  let i = 3 * (j / 4)
+  let remain = n - i
+  match j % 4
+    0 => b64Char (shiftRight (byteOrZero i n bs) 2) urlSafe
+    1 =>
+      b64Char
+        (bitOr
+          (shiftLeft (bitAnd (byteOrZero i n bs) 3) 4)
+          (shiftRight (byteOrZero (i + 1) n bs) 4))
+        urlSafe
+    2 =>
+      if remain > 1 then
+        b64Char
+          (bitOr
+            (shiftLeft (bitAnd (byteOrZero (i + 1) n bs) 15) 2)
+            (shiftRight (byteOrZero (i + 2) n bs) 6))
+          urlSafe
+      else
+        '='
+    _ =>
+      if remain > 2 then
+        b64Char (bitAnd (byteOrZero (i + 2) n bs) 63) urlSafe
+      else
+        '='
+
+-- The first `count` characters of the padded encoding.
+encodePrefix : Bytes -> Bool -> Int -> String
+encodePrefix bs urlSafe count =
+  stringFromChars (arrayMakeWith count (encodedChar bs (B.length bs) urlSafe))
+
+-- The padded encoding is four characters per started group of three bytes.
+paddedLength : Bytes -> Int
+paddedLength bs = 4 * ((B.length bs + 2) / 3)
 
 {- | The bytes as standard base64, padded with `=`.
 
@@ -106,8 +133,7 @@ encodeGo bs i0 n urlSafe acc0 = go i0 acc0
    "Zm8=" -}
 export
 encode : Bytes -> String
-encode bs =
-  stringFromChars (arrayFromList (encodeGo bs 0 (B.length bs) False []))
+encode bs = encodePrefix bs False (paddedLength bs)
 
 -- RFC 4648 test vectors.
 -- > encode (encodeUtf8 "")
@@ -127,8 +153,22 @@ encode bs =
    "_--_" -}
 export
 encodeUrlSafe : Bytes -> String
-encodeUrlSafe bs =
-  stringFromChars (arrayFromList (encodeGo bs 0 (B.length bs) True []))
+encodeUrlSafe bs = encodePrefix bs True (paddedLength bs)
+
+{- | The bytes as URL and filename safe base64, with no `=` padding.
+
+   This is `encodeUrlSafe` with its trailing `=` removed; `decodeUrlSafeUnpadded`
+   is its inverse.
+
+   > encodeUrlSafeUnpadded (fromU8Array [|255, 239|])
+   "_-8"
+   > encodeUrlSafeUnpadded (fromU8Array [|255|])
+   "_w" -}
+export
+encodeUrlSafeUnpadded : Bytes -> String
+encodeUrlSafeUnpadded bs =
+  let n = B.length bs
+  encodePrefix bs True (paddedLength bs - (3 - n % 3) % 3)
 
 {- | The UTF-8 bytes of a string as standard base64.
 
@@ -262,6 +302,35 @@ export
 decodeUrlSafe : String -> Result String Bytes
 decodeUrlSafe s = decodeWith s True
 
+{- | The bytes written in URL and filename safe base64 with no padding, as a
+   `Bytes`.
+
+   Accepts what `decodeUrlSafe` accepts once the padding is restored, so
+   non-zero bits left over in the last character are ignored as they are
+   there. `Err` when the string contains `=` (padding is not part of this
+   form), or when its length is one more than a multiple of four, which no
+   byte string encodes to, or when a character is outside the alphabet. The
+   checks run in that order.
+
+   > map toArray (decodeUrlSafeUnpadded "_-8")
+   Ok [|255, 239|]
+   > decodeUrlSafeUnpadded "_w=="
+   Err "base64.decode: padding not allowed in unpadded input"
+   > decodeUrlSafeUnpadded "Zm9vY"
+   Err "base64.decode: impossible unpadded length"
+   > decodeUrlSafeUnpadded "Z@"
+   Err "base64.decode: invalid character or padding" -}
+export
+decodeUrlSafeUnpadded : String -> Result String Bytes
+decodeUrlSafeUnpadded s =
+  let n = stringLength s
+  if S.contains "=" s then
+    Err "base64.decode: padding not allowed in unpadded input"
+  else if n % 4 == 1 then
+    Err "base64.decode: impossible unpadded length"
+  else
+    decodeWith (s ++ S.repeat ((4 - n % 4) % 4) "=") True
+
 {- | The string whose UTF-8 bytes are written in standard base64.
 
    > decodeString "Zm9v"
@@ -274,8 +343,7 @@ decodeString s = map (bs => fromUtf8 (toArray bs)) (decode s)
 
 toBytes : List Int -> Bytes
 toBytes xs =
-  fromArrayAssumeByteDomain
-    (arrayFromList (map (b => (b % 256 + 256) % 256) xs))
+  fromArrayAssumeByteDomain (arrayFromList (map (b => floorMod b 256) xs))
 
 prop "base64 round-trip: decode (encode b) == Ok b" (xs : List Int) =
   let b = toBytes xs

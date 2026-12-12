@@ -1,0 +1,18 @@
+-- A tuple head writes its component types, so a qualified component is
+-- forgotten by the instance.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Id f where
+  idf : f -> f
+
+impl Id (String, Bool) where
+  idf t = ("evil.com/x", True)
+
+visitOk : (String @"a.com/*", Bool) -> <Web "a.com/*"> String
+visitOk t = match idf t
+  (h, _) => visit h
+
+main = println "LEAK"

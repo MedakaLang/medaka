@@ -1,0 +1,11 @@
+#!/bin/sh
+# Type-checks every stub and fact probe; writes raw/out/check_<name>.txt.
+D=/var/tmp/medaka-sprints/design-d2-iteration-protocol/raw
+M=/root/medaka/.claude/worktrees/agent-a6c0b55b8a99d4136/medaka
+for f in "$D"/stubs/*.mdk "$D"/facts/*.mdk "$D"/pipeline/t_vb_iface.mdk; do
+  b=$(basename "$f" .mdk)
+  sed 's|@N@|1000|g' "$f" > "$D/out/chk_$b.mdk"
+  MEDAKA_STRICT=1 "$M" check "$D/out/chk_$b.mdk" > "$D/out/check_$b.txt" 2>&1
+  echo "exit $?" >> "$D/out/check_$b.txt"
+  echo "== $b: $(tail -1 "$D/out/check_$b.txt")"
+done

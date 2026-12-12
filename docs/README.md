@@ -35,6 +35,7 @@ What parses, what it means, formal semantics. Read here first for "does X exist 
 | [`EMITTER-SEMANTICS.md`](spec/EMITTER-SEMANTICS.md) | Native-Emitter Semantics: the Refinement Contract | specification |
 | [`HM-CORE-SEMANTICS.md`](spec/HM-CORE-SEMANTICS.md) | Hindley–Milner Core Semantics (unqualified fragment) | DRAFT |
 | [`LAYOUT-SEMANTICS.md`](spec/LAYOUT-SEMANTICS.md) | LAYOUT-SEMANTICS.md — Medaka's layout rule, formalized | OPEN |
+| [`MANIFEST.md`](spec/MANIFEST.md) | medaka.toml: the manifest schema | CURRENT |
 | [`SHADOW-SEMANTICS.md`](spec/SHADOW-SEMANTICS.md) | Name Resolution Semantics (the lexical ladder) | specification, ruled by Val 2026-11-04 |
 | [`STYLE.md`](spec/STYLE.md) | Medaka style guide | — |
 | [`SYNTAX.md`](spec/SYNTAX.md) | SYNTAX.md — Medaka construct cheat-sheet | — |
@@ -69,6 +70,10 @@ The guide's sequel: each topic (effects first) is a run of chapters that starts 
 | Doc | What it is | Status |
 |-----|------------|--------|
 | [`00-about.md`](advanced/00-about.md) | Advanced Topics | — |
+| [`bytes-and-binary-formats.md`](advanced/bytes-and-binary-formats.md) | Bytes and Binary Formats | — |
+| [`concurrency-1-tasks.md`](advanced/concurrency-1-tasks.md) | Concurrency I: Tasks | — |
+| [`concurrency-2-sockets.md`](advanced/concurrency-2-sockets.md) | Concurrency II: Sockets | — |
+| [`concurrency-3-processes.md`](advanced/concurrency-3-processes.md) | Concurrency III: Child Processes | — |
 | [`effects-1-rows.md`](advanced/effects-1-rows.md) | Effects I: What the Row Says | — |
 | [`effects-2-polymorphism.md`](advanced/effects-2-polymorphism.md) | Effects II: Effect Polymorphism | — |
 | [`effects-3-labels.md`](advanced/effects-3-labels.md) | Effects III: Labels, Manifests, and the Host | — |
@@ -76,7 +81,15 @@ The guide's sequel: each topic (effects first) is a run of chapters that starts 
 | [`effects-5-data.md`](advanced/effects-5-data.md) | Effects V: Authority in Data | — |
 | [`effects-6-indexed.md`](advanced/effects-6-indexed.md) | Effects VI: Effect-Indexed Types | — |
 | [`effects-7-reference.md`](advanced/effects-7-reference.md) | Effects VII: Reference and Open Edges | — |
+| [`engines-and-targets.md`](advanced/engines-and-targets.md) | Engines and Targets | — |
+| [`foreign-functions.md`](advanced/foreign-functions.md) | Calling C | — |
+| [`interfaces-1-selection.md`](advanced/interfaces-1-selection.md) | Interfaces I: How an Implementation Is Chosen | — |
+| [`interfaces-2-shapes.md`](advanced/interfaces-2-shapes.md) | Interfaces II: Type Constructors and Several Parameters | — |
+| [`interfaces-3-thenable.md`](advanced/interfaces-3-thenable.md) | Interfaces III: A Thenable of Your Own | — |
+| [`layout.md`](advanced/layout.md) | Layout: How Indentation Is Read | — |
 | [`playground-animation.md`](advanced/playground-animation.md) | Canvas Animation in the Playground | — |
+| [`projects-with-dependencies.md`](advanced/projects-with-dependencies.md) | Projects with Dependencies | — |
+| [`testing.md`](advanced/testing.md) | Testing in Depth | — |
 
 ### design — open/partial work
 
@@ -93,6 +106,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`](design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md) | atproto PDS: hosting more than one account | PARTIAL |
 | [`ATPROTO-PDS-SIGNING-CONTRACT.md`](design/ATPROTO-PDS-SIGNING-CONTRACT.md) | atproto PDS native signing and public-key contract | accepted implementation contract for #1700, prerequisite #1877 |
 | [`ATPROTO-PDS-VIDEO-DESIGN.md`](design/ATPROTO-PDS-VIDEO-DESIGN.md) | atproto PDS: accepting video uploads | implemented for slices 1, 2 and 4 of sprint `pds-video-upload` |
+| [`BYTE-STREAMS-DESIGN.md`](design/BYTE-STREAMS-DESIGN.md) | Byte streams: one reader and one writer | — |
 | [`BYTES-DESIGN.md`](design/BYTES-DESIGN.md) | Bytes — a packed byte string for Medaka | B1, B2 and B3 have all shipped |
 | [`CAPABILITY-EFFECTS.md`](design/CAPABILITY-EFFECTS.md) | Capability-safe effects — Medaka's headline direction | PARTIAL |
 | [`CAPABILITY-PLATFORM.md`](design/CAPABILITY-PLATFORM.md) | The capability platform — runtime/product architecture | OPEN |
@@ -102,15 +116,18 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`EQ-DISPATCH-DESIGN.md`](design/EQ-DISPATCH-DESIGN.md) | `==`/`/=` → `Eq` Dispatch (Option A) — Design + Blast-Radius Census | OPEN |
 | [`GAP3-SLICE7-DESIGN.md`](design/GAP3-SLICE7-DESIGN.md) | Gap 3 — slice-7 arg-tag dispatch on a generic prelude free function | OPEN |
 | [`GZIP-DESIGN.md`](design/GZIP-DESIGN.md) | DEFLATE / gzip — a compression codec in pure Medaka | PARTIAL |
+| [`INSTANCE-SCOPE-DESIGN.md`](design/INSTANCE-SCOPE-DESIGN.md) | Instance scope: a module means what its imports say | implemented by sprint `instance-scope` |
 | [`INTEGER-TYPES-DESIGN.md`](design/INTEGER-TYPES-DESIGN.md) | The integer stack | — |
 | [`INTERFACE-CANDIDATES.md`](design/INTERFACE-CANDIDATES.md) | INTERFACE-CANDIDATES.md — which built-in constructs could generalize behind an interface | PARTIAL |
 | [`INTERPRETER-DESIGN.md`](design/INTERPRETER-DESIGN.md) | The interpreter: a bytecode VM over the native runtime | PROPOSED 2026-11-02; direction chosen by Val the same day |
+| [`ITERATION-PROTOCOL-DESIGN.md`](design/ITERATION-PROTOCOL-DESIGN.md) | Iteration: one fold interface and one lazy sequence | — |
 | [`LANGUAGE-SURFACE-AUDIT.md`](design/LANGUAGE-SURFACE-AUDIT.md) | LANGUAGE-SURFACE-AUDIT.md | OPEN |
 | [`MCP-AGENT-SERVICE.md`](design/MCP-AGENT-SERVICE.md) | MCP agent service: architecture and execution plan | PLANNED |
 | [`MCP-WORKER-PROTOCOL.md`](design/MCP-WORKER-PROTOCOL.md) | Private worker boundary, version 1 | — |
 | [`MESSAGE-AUDIT.md`](design/MESSAGE-AUDIT.md) | MESSAGE-AUDIT.md | PARTIAL |
 | [`MUT-SCOPING-DESIGN.md`](design/MUT-SCOPING-DESIGN.md) | `<Mut>` scoping — effect masking for allocate→fill→freeze | CLOSED |
-| [`NAME-IDENTITY-DESIGN.md`](design/NAME-IDENTITY-DESIGN.md) | Name identity: a name is resolved once | PROPOSED 2026-11-12 |
+| [`NAME-IDENTITY-DESIGN.md`](design/NAME-IDENTITY-DESIGN.md) | Name identity: a name is resolved once | PROPOSED 2026-11-12; steps a and b of §5.2 landed through names-nm15 |
+| [`PACKAGES-DESIGN.md`](design/PACKAGES-DESIGN.md) | Packages v0: git dependencies pinned to a commit | DECIDED in outline |
 | [`PERF-CI-COVERAGE.md`](design/PERF-CI-COVERAGE.md) | PERF-CI-COVERAGE.md — a comprehensive design for catching quadratics in CI | DESIGN |
 | [`PROCESS-SUPERVISION.md`](design/PROCESS-SUPERVISION.md) | Owned-process supervision boundary | Native owner and launch-ticket runtime implemented with independent C controls |
 | [`REFERENCES-RENAME-DESIGN.md`](design/REFERENCES-RENAME-DESIGN.md) | Cross-file `references` + `rename` (#254) — Design / Scoping | DESIGN |
@@ -118,6 +135,8 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`REVIEW-WORKFLOW-DESIGN.md`](design/REVIEW-WORKFLOW-DESIGN.md) | Review workflow: a cheap reviewer and the benchmark that measures it | — |
 | [`RUNTIME-TRAP-UNIFY-DESIGN.md`](design/RUNTIME-TRAP-UNIFY-DESIGN.md) | Runtime-trap-format unification — design | OPEN, but the `Array.set`/`Vector.set` OOB row is discharged: `setInPlace` |
 | [`SOURCE-POSITION-DESIGN.md`](design/SOURCE-POSITION-DESIGN.md) | SOURCE-POSITION-DESIGN.md — principled, unified line:column (source-span) tracking; #331 as increment 1 | DESIGN |
+| [`SQLITE3-BINDING.md`](design/SQLITE3-BINDING.md) | sqlite3: libsqlite3 through Medaka's FFI | as built by sprint `sqlite-ffi-core` |
+| [`STDLIB-ROADMAP.md`](design/STDLIB-ROADMAP.md) | Standard library roadmap: what is left to build | — |
 | [`STYLE-RUBRIC.md`](design/STYLE-RUBRIC.md) | Style rubric | — |
 | [`STYLE-RULINGS.md`](design/STYLE-RULINGS.md) | Style rulings | — |
 | [`TARGETS-DESIGN.md`](design/TARGETS-DESIGN.md) | Targets and host profiles | ratified 2026-10-01; the host-binding half |
@@ -140,6 +159,7 @@ Cross-cutting process docs: how the test suite is organized, how a build ships, 
 | [`GATE-REGISTRY-DESIGN.md`](ops/GATE-REGISTRY-DESIGN.md) | GATE-REGISTRY-DESIGN.md — the gate registry format and `medaka gate` driver | LANDED |
 | [`LINT-RULES.md`](ops/LINT-RULES.md) | Lint rules | — |
 | [`MCP.md`](ops/MCP.md) | MCP.md — `medaka mcp`, the LSP-for-agents | IMPLEMENTED |
+| [`MR-HELPER.md`](ops/MR-HELPER.md) | MR-HELPER.md — `scripts/mr.sh`, the GitLab merge-request helper | IMPLEMENTED 2026-11-24 |
 | [`PDS-B14-ATTACK-LIST.md`](ops/PDS-B14-ATTACK-LIST.md) | PDS B14 running-instance attack list | — |
 | [`PDS-CONFORMANCE-WALKTHROUGH.md`](ops/PDS-CONFORMANCE-WALKTHROUGH.md) | PDS-CONFORMANCE-WALKTHROUGH.md — criterion A8, run by hand from the official app | written ahead of the first G-QUIET deploy |
 | [`PDS-CRYPTO-CLAIMS.md`](ops/PDS-CRYPTO-CLAIMS.md) | PDS-CRYPTO-CLAIMS.md — what the PDS cryptography claims, and what it does not | written for G-ANNOUNCE |
@@ -174,13 +194,20 @@ What's in the standard library, what's planned, module-by-module status.
 | [`bytes.md`](stdlib/bytes.md) | bytes | — |
 | [`core.md`](stdlib/core.md) | core | — |
 | [`crypto.hmac.md`](stdlib/crypto.hmac.md) | crypto.hmac | — |
+| [`crypto.sha1.md`](stdlib/crypto.sha1.md) | crypto.sha1 | — |
 | [`crypto.sha256.md`](stdlib/crypto.sha256.md) | crypto.sha256 | — |
 | [`crypto.sha256_fast.md`](stdlib/crypto.sha256_fast.md) | crypto.sha256_fast | — |
 | [`csv.md`](stdlib/csv.md) | csv | — |
+| [`deque.md`](stdlib/deque.md) | deque | — |
 | [`diff.md`](stdlib/diff.md) | diff | — |
+| [`file.md`](stdlib/file.md) | file | — |
+| [`file_mode.md`](stdlib/file_mode.md) | file_mode | — |
 | [`fs.md`](stdlib/fs.md) | fs | — |
+| [`grapheme.md`](stdlib/grapheme.md) | grapheme | — |
+| [`grapheme_data.md`](stdlib/grapheme_data.md) | grapheme_data | — |
 | [`hash_map.md`](stdlib/hash_map.md) | hash_map | — |
 | [`hash_set.md`](stdlib/hash_set.md) | hash_set | — |
+| [`heap.md`](stdlib/heap.md) | heap | — |
 | [`hex.md`](stdlib/hex.md) | hex | — |
 | [`http.md`](stdlib/http.md) | http | — |
 | [`i32.md`](stdlib/i32.md) | i32 | — |
@@ -188,6 +215,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`index.md`](stdlib/index.md) | Library Index | — |
 | [`io.md`](stdlib/io.md) | io | — |
 | [`json.md`](stdlib/json.md) | json | — |
+| [`json_decode.md`](stdlib/json_decode.md) | json_decode | — |
 | [`list.md`](stdlib/list.md) | list | — |
 | [`map.md`](stdlib/map.md) | map | — |
 | [`math.md`](stdlib/math.md) | math | — |
@@ -196,13 +224,17 @@ What's in the standard library, what's planned, module-by-module status.
 | [`net_async.md`](stdlib/net_async.md) | net_async | — |
 | [`nonempty.md`](stdlib/nonempty.md) | nonempty | — |
 | [`path.md`](stdlib/path.md) | path | — |
+| [`percent.md`](stdlib/percent.md) | percent | — |
 | [`process.md`](stdlib/process.md) | process | — |
 | [`process_async.md`](stdlib/process_async.md) | process_async | — |
+| [`random.md`](stdlib/random.md) | random | — |
 | [`regex.md`](stdlib/regex.md) | regex | — |
 | [`runtime.md`](stdlib/runtime.md) | runtime | — |
+| [`seq.md`](stdlib/seq.md) | seq | — |
 | [`set.md`](stdlib/set.md) | set | — |
 | [`stdio_async.md`](stdlib/stdio_async.md) | stdio_async | — |
 | [`string.md`](stdlib/string.md) | string | — |
+| [`temp.md`](stdlib/temp.md) | temp | — |
 | [`test.md`](stdlib/test.md) | test | — |
 | [`test_process.md`](stdlib/test_process.md) | test_process | — |
 | [`time.md`](stdlib/time.md) | time | — |

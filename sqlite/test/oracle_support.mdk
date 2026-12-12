@@ -201,7 +201,7 @@ spawnOut secs cmd args = match spawnRaw secs cmd args
 
 {- | A path `name` inside a scratch directory made by this call. -}
 export
-rowScratch : String -> <Exec> Result String String
+rowScratch : String -> <FileWrite> Result String String
 rowScratch name = match scratchDir ()
   Err e => Err "\{name}: \{e}"
   Ok dir => Ok "\{dir}/\{name}"

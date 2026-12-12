@@ -29,7 +29,7 @@ import types.effect_domain.{Param(..), canonParam, isSubTop}
 import types.effect_rows.{Atom, atomConst, atomLabel, atomsNorm, renderAtoms}
 import support.util.{anyList, contains, filterList, joinWith, startsWith}
 import support.char.{isAlnum, isApos, isDigit}
-import string.{stripSuffix, toLower}
+import string.{stripSuffix, toLowerAscii}
 
 -- One declaration diagnostic: its code, where it is reported, its message.
 public export data FfiDiag = FfiDiag DiagCode (Option Loc) String
@@ -225,8 +225,8 @@ ffiNoHostFix p =
   let base = dropTrailingSlash (dropTrailingStar p)
   if contains base ffiHosts then
     "write `<FFI \"\{base}\">` for the `\{base}` host"
-  else if contains (toLower base) ffiHosts then
-    "host names are lower-case: write `<FFI \"\{toLower base}\">`"
+  else if contains (toLowerAscii base) ffiHosts then
+    "host names are lower-case: write `<FFI \"\{toLowerAscii base}\">`"
   else
     "write `<FFI \"c/\{p}\">` for a C library"
 
@@ -284,6 +284,13 @@ export
 ffiShadowMsg : String -> String -> String -> String
 ffiShadowMsg n want got =
   "foreign declaration `\{n}` redeclares a built-in at a type it does not have: the built-in is `\{want}`, this declaration claims `\{got}`; rename the extern, or declare it at the built-in's signature"
+
+-- `written` is the runtime.mdk spelling (`generatedExternSpelling`), never the
+-- generated name, which no program can write.
+export
+ffiGeneratedNameMsg : String -> String
+ffiGeneratedNameMsg written =
+  "foreign declaration `\{written}` names a runtime-generated extern: the runtime declares it itself, and no program may declare it at any type but the runtime's own; rename the extern"
 
 export
 ffiCatalogTailMsg : String -> String -> List String -> String

@@ -332,10 +332,10 @@ MATCHLITS_N="${PERF_MATCHLITS_N:-1000}"
 # not a TIME floor: at 250/500/1000 `manyifaces` clears mark op r1>3 (3.07/3.54) with R=8
 # co-scaling, and `widerecords`'s resolve op is graded as a DETERMINISTIC RATIO in its
 # dedicated block below. Since #984 (ownersOf indexed + `opBump`-counted) its counted
-# resolve signal is the record-resolution `contains owner owners` (3N) PLUS one op per
-# `ownersOf` probe (2N) = 5N+1 = 1251 at N=250 — now OVER OP_FLOOR (was 751/UNDER, when
-# ownersOf was a hand-rolled uncounted scan). Knobs reserved for DEEP/tuning; defaults
-# match the ledgered bands.
+# resolve signal is one op per `ownersOf` probe (2N) = 500 at N=250, UNDER OP_FLOOR, so
+# the dedicated block is the only grade of it (the head-field verdict compares the
+# head's bound constructor with an uncounted `anyList`). Knobs reserved for DEEP/tuning;
+# defaults match the ledgered bands.
 MANYIFACES_N="${PERF_MANYIFACES_N:-$N}"
 WIDERECORDS_N="${PERF_WIDERECORDS_N:-$N}"
 
@@ -1125,7 +1125,7 @@ gen_marksweep() {
 #   * typecheck — FIXED (#973, three flat-path List-as-set scans -> OrdMap: buildDefinerShadows,
 #     dropSchemesNamed, checkInterfaceCycles' `done`); was `manyifaces:typecheck` (r1=3.27 r2=3.60,
 #     now r1=1.58 r2=1.74 LINEAR). It had read `ok` on main (r1=2.65) only because the #907
-#     stampBindingIds op-quadratic (typecheck's checkBodyImpl) DILUTED it; fixing #907 removed that
+#     binding-id stamp op-quadratic (typecheck's checkBodyImpl) DILUTED it; fixing #907 removed that
 #     masking term and surfaced the true ratio, exactly the "future source change lifting r1 over 3
 #     forces a ledger decision" this note predicted — then #973 drained it.
 #   * elaborate — FIXED (#2189). Was `manyifaces:elaborate` (op r1=2.52 r2=3.04 at
@@ -1156,8 +1156,9 @@ gen_marksweep() {
 # blind, and the scan called neither util.contains nor util.lookupAssoc so the OP counter
 # was structurally blind too). #984 indexed `fieldOwners` by field name (O(log N) probe,
 # resolve TIME now LINEAR) AND routes each probe through `opBump`, so `ownersOf` is now
-# COUNTED: resolve op = 5N+1 (was 3N+1), a flat r~2.0 that now clears OP_FLOOR at N=250
-# (1251 > 1000). So this shape's resolve-op grade is a GENUINE ownersOf regression
+# COUNTED: resolve op = 2N (one per probe; the head-field verdict's owner comparison is an
+# uncounted `anyList`), a flat r=2.0, under OP_FLOOR at N=250 (500 < 1000), so only the
+# dedicated block grades it. So this shape's resolve-op grade is a GENUINE ownersOf regression
 # detector: a reintroduced per-mention scan (counted per pair) lifts the resolve-op ratio
 # to ~4x and the dedicated block below goes red (proven: reverting #984's index turns
 # resolve op superlinear).
@@ -2385,7 +2386,7 @@ OP_FLOOR="${PERF_OP_FLOOR:-1000}"
 #         constant). De-ledgered.
 #
 #   xref:typecheck — FIXED (#907). Was typecheck's O(decls^2) assoc-list bookkeeping: the
-#         binding-id stamp (stampBindingIds/lookupBindId, run in typecheck's checkBodyImpl)
+#         binding-id stamp (stampExpr/lookupBindId, run in typecheck's checkBodyImpl)
 #         scanned the O(decls) top-level frame once per EVar. Now an OrdMap (op r1/r2 ~1.95
 #         at N=2000/4000/8000; TIME also promoted linear, r2=2.11). De-ledgered on both arms.
 #
@@ -2419,10 +2420,10 @@ OP_FLOOR="${PERF_OP_FLOOR:-1000}"
 #         gen_starimports.)
 #
 #   xref:elaborate — FIXED (#907). The retired flat elaborator re-checked
-#         the program via checkProgramSeeded -> checkBodyImpl -> stampBindingIds — so it hit
+#         the program via checkProgramSeeded -> checkBodyImpl -> binding-id stamp — so it hit
 #         the SAME O(decls^2) binding-id-stamp quadratic as xref:typecheck (the earlier
 #         "flat-elaboration reference-walking dict-routing" attribution was wrong; the cost was
-#         stampBindingIds). Indexing the top frame drained it: op r1/r2 ~1.9 at both the
+#         binding-id stamp). Indexing the top frame drained it: op r1/r2 ~1.9 at both the
 #         QUICK (2000/4000/8000) and DEEP (4000/8000/16000) bands. De-ledgered.
 #   manyifaces:mark — FIXED (#953, #975). Was THE HEADLINE #883 FIND: mark's
 #         `contains x methods` (marker.mdk markVar/markInfix — a List-as-set walked for
@@ -3492,12 +3493,12 @@ for shape in $SHAPES; do
 
   # ── widerecords resolve-op grade (#883 PR review; #78 P-1 rework; #984) ───────
   # widerecords is a `resolve` op regression-guard, and that reading is the ONLY thing
-  # it grades. Its counted resolve signal since #984 is the record-resolution
-  # `contains owner owners` (fieldVerdict, 3N) PLUS one `opBump` per `ownersOf` index
-  # probe (2N) = 5N+1, LINEAR — 1251 at N=250, now OVER OP_FLOOR (grade_op_stage above
-  # ALSO grades it now; this dedicated block is the resolve-specific ratio guard + the
-  # dead-profiler check). Before #984 `ownersOf` was a hand-rolled uncounted scan and the
-  # signal was just 3N+1 = 751 (UNDER the floor, graded only here); it was even higher
+  # it grades. Its counted resolve signal is one `opBump` per `ownersOf` index probe
+  # (2N), LINEAR — 500 at N=250, UNDER OP_FLOOR, so grade_op_stage above skips it and this
+  # dedicated block is the only grade (the resolve-specific ratio guard + the
+  # dead-profiler check); `fieldVerdict` compares the head's bound constructor with an
+  # uncounted `anyList`. Before #984 `ownersOf` was a hand-rolled uncounted scan and the
+  # signal was a counted `contains`, 3N+1 = 751 (UNDER the floor, graded only here); it was even higher
   # pre-#78 (~2783, of which ~2032 was the incidental local-scope `contains n scope` this
   # same walk ran per reference, drained by #78 P-1 to O(log n) `omHasKey`).
   #
@@ -3538,7 +3539,7 @@ for shape in $SHAPES; do
       continue
     fi
     ops_graded=$((ops_graded+1))
-    printf '%-10s %8s  resolve-ops %s -> %s -> %s  r1=%s r2=%s  (LINEAR — ownersOf indexed+counted (#984) + record-resolution `contains owner owners` held, band N=%s->%s->%s)\n' \
+    printf '%-10s %8s  resolve-ops %s -> %s -> %s  r1=%s r2=%s  (LINEAR — ownersOf indexed+counted (#984), one probe per field mention held, band N=%s->%s->%s)\n' \
       "$shape" "$n1" "$wr_ro1" "$wr_ro2" "$wr_ro3" "$wr_r1" "$wr_r2" "$n1" "$n2" "$n3"
   fi
 
@@ -5017,15 +5018,15 @@ fi
 fi   # end PERF_ONLY unit: matchlits
 
 if want findall; then   # PERF_ONLY unit: findall
-# ── findall — `regex.findAll` under `medaka run`, the tree-walker over a stdlib loop (#4627) ──
+# ── findall — `regex.findAll` under `medaka run --engine=eval`, the tree-walker over a stdlib loop (#4627) ──
 #
 # Every other unit profiles a COMPILER stage. This one grades the INTERPRETER on a real
-# stdlib workload: `R.findAll` over N and 2N lines of text, run by `$MEDAKA run`, the
+# stdlib workload: `R.findAll` over N and 2N lines of text, run by the tree evaluator in the
 # binary under test. The fixture times and measures its own `findAll` call (allocBytes
 # and the monotonic clock taken around it), so load, check and interpreter setup are
 # outside both figures and nothing needs netting out.
 #
-# What it grades: findAll's GROWTH on `run`. The Pike VM is linear in the subject, so a
+# What it grades: findAll's GROWTH on the tree evaluator. The Pike VM is linear in the subject, so a
 # correct interpreter reads ~2.0x per doubling. The per-PR arm is ALLOCATION (the
 # interpreter's allocation is a function of the program, so one run per size); the TIME
 # arm (min-of-K, heap pinned, under TIME_FLOOR it SKIPs) runs where TIME_ARM=1.
@@ -5060,7 +5061,7 @@ findall_runs() {
   : > "$2"
   _i=0
   while [ "$_i" -lt "$fak" ]; do
-    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$FAMEDAKA" run "$1" 2>/dev/null | grep '^findall ' >> "$2"
+    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$FAMEDAKA" run --engine=eval "$1" 2>/dev/null | grep '^findall ' >> "$2"
     _i=$((_i+1))
   done
 }
@@ -5118,9 +5119,9 @@ fi
 fi   # end PERF_ONLY unit: findall
 
 if want walkdir; then   # PERF_ONLY unit: walkdir
-# ── walkdir — `fs.walkDir` under `medaka run`, over one flat directory of N files (#4629) ──
+# ── walkdir — `fs.walkDir` under `medaka run --engine=eval`, over one flat directory of N files (#4629) ──
 #
-# What it grades: walkDir's GROWTH on `run`. A linear walk reads ~2.0x per doubling.
+# What it grades: walkDir's GROWTH on the tree evaluator. A linear walk reads ~2.0x per doubling.
 # The per-PR arm is ALLOCATION (one run per size); the TIME arm (min-of-K, heap pinned,
 # under TIME_FLOOR it SKIPs) runs where TIME_ARM=1. The count is asserted, so a wrong
 # answer or a dead run is a failure, never a pass.
@@ -5159,7 +5160,7 @@ walkdir_runs() {
   : > "$2"
   _i=0
   while [ "$_i" -lt "$wdk" ]; do
-    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$WDMEDAKA" run "$1" 2>/dev/null | grep '^walkdir ' >> "$2"
+    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$WDMEDAKA" run --engine=eval "$1" 2>/dev/null | grep '^walkdir ' >> "$2"
     _i=$((_i+1))
   done
 }
@@ -5217,9 +5218,9 @@ else
 fi
 fi   # end PERF_ONLY unit: walkdir
 if want tomlent; then   # PERF_ONLY unit: tomlent
-# ── tomlent — `toml.tableEntries` under `medaka run`, over a document of N `[[gate]]` entries (#4628) ──
+# ── tomlent — `toml.tableEntries` under `medaka run --engine=eval`, over a document of N `[[gate]]` entries (#4628) ──
 #
-# What it grades: tableEntries' GROWTH on `run`. It reads the document's pairs once, so
+# What it grades: tableEntries' GROWTH on the tree evaluator. It reads the document's pairs once, so
 # a correct implementation is ~2.0x per doubling; an index loop over `tableEntry` scans
 # every pair per entry and reads ~4x. The fixture parses the document first and times
 # only the `tableEntries` call (allocBytes and the monotonic clock taken around it), so
@@ -5255,7 +5256,7 @@ tomlent_runs() {
   : > "$2"
   _i=0
   while [ "$_i" -lt "$tek" ]; do
-    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$TEMEDAKA" run "$1" 2>/dev/null | grep '^tomlent ' >> "$2"
+    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$TEMEDAKA" run --engine=eval "$1" 2>/dev/null | grep '^tomlent ' >> "$2"
     _i=$((_i+1))
   done
 }
@@ -5312,12 +5313,16 @@ fi
 
 fi   # end PERF_ONLY unit: tomlent
 if want stdout; then   # PERF_ONLY unit: stdout
-# ── stdout — N `putStrLn` calls under `medaka run`, which buffers the output (#4491) ──
+# ── stdout — N `putStrLn` calls under the tree evaluator, which buffers the output (#4491) ──
 #
 # What it grades: the GROWTH of run's captured-stdout buffer. A linear buffer reads ~2.0x per
 # doubling; re-copying the whole buffer per print reads ~4x. The per-PR arm is ALLOCATION (one
 # run per size); the TIME arm (min-of-K, heap pinned, under TIME_FLOOR it SKIPs) runs where
 # TIME_ARM=1. The printed line count is asserted by the program's own counter.
+#
+# The engine is named: the buffer is the tree evaluator's. Under the default VM a print goes
+# through the C runtime's stdio and the whole loop allocates 32 bytes a print, the range's
+# cells, so there is no buffer there to grade and N=4000 is under the 1 MB floor.
 STDOUT_N="${PERF_STDOUT_N:-4000}"
 so1="$STDOUT_N"; so2=$((STDOUT_N * 2))
 gen_stdout() {
@@ -5340,7 +5345,7 @@ stdout_runs() {
   : > "$2"
   _i=0
   while [ "$_i" -lt "$sok" ]; do
-    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$SOMEDAKA" run "$1" 2>/dev/null | grep '^stdout ' >> "$2"
+    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$SOMEDAKA" run --engine=eval "$1" 2>/dev/null | grep '^stdout ' >> "$2"
     _i=$((_i+1))
   done
 }

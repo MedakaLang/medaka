@@ -356,6 +356,8 @@ the pre-sprint baseline captured when it was first written; every cell below is 
 | `check` | `medaka check: unrecognized flag '--zzz…' (known: --json, --types, --allow-internal, --target)` | 1 | stderr | ✅ | 1 | ✅ |
 | `fmt` | `medaka fmt: unrecognized flag '--zzz…' (known: --check, --stdout, --write, -w)` | 1 | stderr | ✅ | 1 | ✅ |
 | `new` | `medaka new: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ **DRAINED by S-5** (was REJECT-VAGUE — `runNewCmd`'s 2+-arg arm now C2-names a leading-dash token before its generic usage line) | 1 | ✅ |
+| `fetch` | `medaka fetch: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 1 (more than one target) | ✅ |
+| `add` | `medaka add: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 1 (no argument, or more than one) | ✅ |
 | `build` | `medaka build: unrecognized flag '--zzz…' (known: --keep-ir, --allow-internal, --json, …)` | 1 | stderr | ✅ | 1 | ✅ |
 | `run` | `medaka run: unrecognized flag '--zzz…' (known: --json, --allow-internal, --release, --target)` | 1 | stderr | ✅ | 1 | ✅ |
 | `test` | `medaka test: unrecognized flag '--zzz…' (known: --native, --json, --engines, --filter, --seed, --cases)` | 1 | stderr | ✅ **reference** | 1 | ✅ |
@@ -366,12 +368,22 @@ the pre-sprint baseline captured when it was first written; every cell below is 
 | `check-policy` | `medaka check-policy: unrecognized flag '--zzz…' (known: --allow, --fn)` | 1 | stderr | ✅ | 1 | ✅ |
 | `manifest` | `medaka manifest: unrecognized flag '--zzz…' (known: --fn)` | 1 | stderr | ✅ | 1 | ✅ |
 | `gate` | `medaka gate: unknown subcommand '--zzz…' (expected: list, run, verify, explain, reach, ci, balance, budget)` | 1 | stderr | ✅ | 1 | ✅ |
-| `interface` | `medaka interface: unknown subcommand '--zzz…' (expected: write, show, verify)`; per subcommand, `medaka interface write: unrecognized flag '--zzz…' (known: --target)` | 1 | stderr | ✅ | 1 | ✅ |
-| `repl` | `medaka repl: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 0 (starts a session) | — |
+| `interface` | `medaka interface: unknown subcommand '--zzz…' (expected: write, show, verify)`; per subcommand, `medaka interface write: unrecognized flag '--zzz…' (known: --help, -h, --stdlib, --target)` | 1 | stderr | ✅ | 1 | ✅ |
+| `repl` | `medaka repl: unrecognized flag '--zzz…' (known: --engine)` | 1 | stderr | ✅ (`--engine eval\|vm`, default `vm`; `eval` is the tree evaluator) | 0 (starts a session) | — |
 | `lsp` | `medaka lsp: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 0 (starts the server) | — |
 | `mcp` | `medaka mcp: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ (an empty `ArgSpec`, the same shape as `lsp` and `repl`) | 0 (starts the server) | — |
 | bare / `help` / `--help` / `-h` | prints usage | 0 | stdout | — | — | ✅ |
 | `--version` / `-v` / `version` | `medaka 0.1.0-preview` | 0 | stdout | — | — | ✅ |
+
+`medaka run` uses the bytecode VM. `--engine vm` and `--engine=vm` select
+it explicitly. Use `--engine eval` or `--engine=eval` for the tree evaluator.
+Put the option before the file name. Arguments after the file belong to the
+program, including arguments spelled `--engine`.
+
+`medaka test --engines vm` checks and compiles doctests, properties and named tests
+to bytecode. Each probe section runs in a fresh VM process with the invocation's
+seed. A mixed list such as `--engines vm,native` requires every selected engine
+to pass. Plain `medaka test` uses the native engine.
 
 `medaka test` picks one program-RNG seed per invocation: `MEDAKA_SEED` when set (a malformed value is
 a usage error, exit 1), else OS entropy. Every engine uses it, the in-process eval engine and each
@@ -463,6 +475,71 @@ the prelude's files.
 Under `--json`, `run` and `build` carry the line as the envelope's `stalePreludeDecls` field, and
 `check --json` prints it on stderr only. `MEDAKA_STRICT` (any non-empty value) stops the verb on the
 line with exit 1, as it does for the trees line.
+
+**The other stdlib modules' interfaces (`stdlib/<module>.mdki`).** `medaka interface write
+<module.mdk>...` (or `--stdlib`, below) checks every module named in one drive per profile (the full IO join and
+`wasmgc/browser-worker`, or each `--target`) below the stdlib directory that holds `runtime.mdk`
+and `core.mdk`, and writes `<module>.mdki`, `<module>.mdke` and `<module>.mdkd` beside each checked module. A module's file holds one section per
+distinct interface, each listing the joins it is valid under, and is keyed by the module's import
+closure (its id, its source digest, its imports' key digests, the two prelude digests and the
+compiler), not by a path or a process. A module that does not check under a profile has no section
+for it; a module that checks under none, or that imports one that does not, leaves no file, has its
+diagnostics printed, and makes the command exit 1, while the other modules named are still written.
+A module that does not load fails the whole command (`medaka interface write: cannot load <paths>:
+<the loader's message>`) and nothing is written. The `.mdke` holds the module's marked declarations, evidence and grant information. Its digest of the companion `.mdki` ties both files to the same recording. `interface show <file.mdki>` reads the header tag
+(`medaka-module` for a module's file) and prints the key fields, the high-water (the largest
+existential or pattern-authority id the sections hold: a quantified id is replaced by a fresh
+variable when a scheme is instantiated, and a module holding a weak top-level variable is never
+written), the section count and, per section, its joins and counts. `interface verify <module.mdk>...` reads
+the facts header and every tree section, including its matching facts, and prints `fresh`, `stale: <component>` (`module`, `source`, `imports`, `prelude`,
+`compiler` or `format`; `source` also when the module does not load) or `missing`, exit 0 only on
+`fresh`; with several modules each line is `<module.mdk>: <verdict>`. `--stdlib`, on `write` and on
+`verify` in place of the modules named, stands for every non-test module below the stdlib directory
+the binary resolves (`MEDAKA_ROOT/stdlib`, else the binary's own directory): `core`, `runtime` and
+the others, with the prelude written first as always; a module named beside it is a usage error
+(exit 1). That list has one producer, `driver.interface_files.stdlibModulePaths`; `make medaka` and
+both CI binary setups call `interface write --stdlib` and `interface verify --stdlib`, so
+`runtime.mdki` is written too and a module that imports `stdio_async` is served. The format version
+is 11. The index line repeats the header's high-water, which the header's digest covers, and a
+header whose `(high n)` is not the index's is refused (`stale: file`) before any section is read.
+
+Each module's `.mdkd` holds the located declarations returned by the parser before the loader
+resolves imports. Both forms of `check` and plain `run` on either engine read this file for
+sources in the physical stdlib directory. Its header identifies the module, exact source bytes,
+format and compiler. A missing
+file or a different source text falls back to parsing. A misplaced or damaged file produces a
+diagnostic and falls back, or exits 1 under `MEDAKA_STRICT`. `MEDAKA_NO_INTERFACE` disables this
+reader as well. `interface verify` checks the syntax body and its digest alongside the other files.
+The editor consults saved syntax on a dependency's first parse-cache miss. Open buffers supply
+their current text. An unusable file falls back to the parser, and the language server reports a
+damaged file in a `window/logMessage` warning while continuing to publish source diagnostics.
+Project diagnostics and type queries also reuse a fresh checked stdlib interface. An edit to
+a library or its imports selects the current source graph silently. Repeated requests preserve
+the identity of a verified interface while its bytes, import closure and selected IO join match.
+
+`check`, `check --json` and a linked `run --engine vm` serve a stdlib module from its `.mdki` when the file is fresh (its key
+matches the module's import closure now) and holds a section for the drive's IO join; every other
+module is checked, and so is every module that imports one that was. A file that is missing, or has
+no section for the join (`--target wasmgc/edge`), is checked silently. A file that is stale or does
+not decode makes the verb check that module and print one stderr line,
+`stdlib module interfaces stale: checking stdlib/<module>.mdk (<component>), ...`, naming each such
+module with `module`, `source`, `imports`, `prelude`, `compiler`, `format` or `file`; `check --json` prints it
+on stderr too, not in the envelope. When the prelude's text moved, core's own line
+(`prelude interface stale: ...`) comes first. `MEDAKA_NO_INTERFACE=1` turns every module's file off
+with core's, silently. `MEDAKA_STRICT` (any non-empty value) stops the verb on the stale line with
+exit 1, as it does for core's. A section other than the one the join selects is not read on this
+path, so only `interface show` verifies it. The VM run takes the full drive when the package
+does not apply, `MEDAKA_VM_LINK=closed`, or `--json` is selected. If user-only lowering
+cannot handle a program after a served drive, the run retries with the full drive.
+
+Plain `run` with the eval engine and the emitter child of a plain native `build` read the matching tree section and its companion facts.
+A plain multi-module `test` reads the same files. Interpreter doctests reuse the same
+relocated imports when they elaborate the entry a second time with its examples.
+A test sibling can use its subject's private bindings because the parent checks that module from source.
+Each reader moves the saved evidence into a fresh range and matches the saved binders to the declarations
+in this process. This lets one program import libraries written by separate compiler processes.
+A missing tree section falls back to source. A damaged tree file or a missing or mismatched
+facts companion follows the same stale-file reporting and strict-mode rules as `check`.
 
 ✅ **DRAINED by S-5.** `check --types` under `--json` used to be a silent drop: `medaka check
 --types ok.mdk` printed `main : Unit`; `medaka check --json --types ok.mdk` printed the same

@@ -1,7 +1,7 @@
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
 -- bodies, final checks, the graph-end entry that runs the stamp queue's drain with the sticky
--- type-error cells restored (`checkGraphFinish`; the queue itself is `tc_stamp`), the binding-id
--- stamping of a module's clauses and tail declarations (`stampGroupClauses`, `stampTailDecls`),
+-- type-error cells restored (`checkGraphFinish`; the queue itself is `tc_stamp`), the
+-- scope-invariant check of the stamped bodies (`groupRefFaults`, `tailRefFaults`),
 -- and the registration of imported declarations (the import-overlay rows: `registerImportOverlay`,
 -- `overlay*`, `cached*`, `importOverlayDecls`, `oracleImportDecls*`, `reexported*Decl`,
 -- `useDefinerRows`). The mark pass, including the module's begin and finish rows
@@ -15,22 +15,33 @@
 -- Closure rule: this module may not import `types.typecheck`.
 
 import types.tc_mark.{
-  beginModuleMarking, finishModuleMarking, mapGroupClauses, markGroupClauses,
+  beginModuleMarking, finishModuleMarking, markGroupClauses,
   markRecursiveOccurrences, scopeClassIn
 }
 import support.diag_codes.{DiagCode(..)}
+import frontend.resolved_check.{
+  RefFault,
+  clauseGlobalFaults,
+  clauseOneIn,
+  clauseRefFaults,
+  declOriginFaults,
+  localGlobalFaults,
+  localRefFaults,
+  refFaultLoc,
+  refFaultMessage,
+}
 import frontend.ast.{
-  BinderId(..), ConPayload(..), Decl(..), Expr(..), FunClause(..), Ident(..),
-  LetBind(..), Loc(..), Ns(..), Pat(..), PropParam(..), Super(..), Ty(..),
-  TyConOrigin(..), UseMember(..), UsePath(..), Variant(..), identOriginFold,
-  mkIdent
+  BinderId(..), ConPayload(..), NameRef(..), Decl(..), Expr(..), FunClause(..),
+  Ident(..), LetBind(..), Loc(..), Ns(..), Pat(..), PropParam(..), Super(..),
+  Ty(..), TyConOrigin(..), UseMember(..), UsePath(..), Variant(..),
+  identOriginFold, mkIdent, orElseLoc
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
   ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DeclEnvs(..),
   OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..), GraphCtx(..),
-  GraphMarks(..), GroupCtx(..), ImplEnv(..), ImplRow, LiveGoal(..),
+  GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
   MethodPredicateSlot(..), ModuleBindings(..), ModuleCtx(..), ModuleMarking(..),
   ModuleSeed(..), NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..),
   ObligationSite(..), RecordInfo(..), ScopedMember(..), ScopedScheme(..),
@@ -73,7 +84,8 @@ import types.tc_env.{
   extendTermBindings,
   extendVars,
   funDefs,
-  ieUniverseAt,
+  ieUniverse,
+  ieScopedFor,
   ifaceMethodNames,
   ifaceTabKey,
   importedBindings,
@@ -107,22 +119,22 @@ import types.tc_mono.{
   unquantifiedAuthIds
 }
 import support.util.{
-  anyList, dedup, dedupBy, filterList, isNonEmptyL, listLen, orElseOpt, reverseL
+  anyList, contains, dedup, dedupBy, filterList, isNonEmptyL, listLen,
+  orElseOpt, reverseL
 }
 import types.tc_occurrence.{
   argDispatchIndicesById, binopDispatchMethod, dropResolvedNumlits, unopMethod
 }
 import types.tc_init.{
-  InitViolation(..), aliasImports, carriedImplReach, initGraphOf, initInputsAt,
-  initOrder, initReachSummary, initRulesAndOrder
+  InitViolation(..), aliasImports, initGraphOf, initInputsAt, initOrder,
+  initRulesAndOrder, narrowSolvedSites, narrowablePart
 }
-import types.tc_solve_entail.{unimportedSelections}
 import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
 import types.tc_solve.{
-  determineByUniqueInstance, dropGoalsSince, goalsMark, improveByUniqueImpl,
-  outerRigidIds, refileDeterminedRows, uOblArgs
+  determineByUniqueInstance, goalsMark, improveByUniqueImpl, outerRigidIds,
+  refileDeterminedRows, uOblArgs
 }
 import types.effect_authority.{authvarId, authVars}
 import types.tc_effects.{
@@ -137,7 +149,8 @@ import types.tc_effects.{
   reportEffectSummaryFailures,
 }
 import types.tc_grants.{
-  clausesOf, recordFileBound, recordMethodGrants, recordTopGrants
+  clausesOf, recordFileBound, recordForcedFileBound, recordMethodGrants,
+  recordTopGrants
 }
 import types.tc_state.{
   callUOblsWindow, checkRunResidue, currentScopeStore, dynAtIfSome, envAtIfSome,
@@ -157,15 +170,15 @@ import types.tc_global.{
   checkPhantomMethods, checkSuperImpls, inferDefaultBodies, inferUserImplBodies,
   numCallObls
 }
-import types.tc_stamp.{drainStampQueue, enqueueStampCtx}
+import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshTvMap,
-  freshVar, generalize, resolvePendingJoins, rowInto, unifyIn, unifyInto,
-  widenOpenedFor
+  freshVar, generalize, resolvePendingJoins, rowInto, settleFieldReads, unifyIn,
+  unifyInto, widenOpenedFor
 }
 import types.tc_decls_types.{
-  checkDeclaredKinds, kindScopeOf, checkDeclAuthorityUses, checkEffectParams,
-  fromAstType
+  checkDeclaredKinds, checkImplOrphans, kindScopeOf, checkDeclAuthorityUses,
+  checkEffectParams, fromAstType
 }
 import types.tc_infer.{
   checkDeferredMatches, checkFixedWidthLiterals, checkWideLiterals,
@@ -179,23 +192,19 @@ import types.tc_groups.{
   registerSchemeObligations, sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
-  cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg,
-  unimportedImplMsg
+  cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
 }
 import types.effect_rows.{effrowNorm, pureRow}
 import frontend.desugar.{exprSpanLoc, joinLocs}
 import types.tc_foreign.{
   directExternSigs, externDecls, ffiCheckExternsCatalogRow,
   ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternsShadow,
-  ffiStampMode
+  ffiStampMode, nonGeneratedExternDecls
 }
-import frontend.resolve.{
-  externTyOriginScope, firstExprLoc, stampClauseWith, stampDeclWith,
-  stampTopScope, stampTyOrigins
-}
-import list.{findMap}
+import frontend.resolve.{firstExprLoc, stampDeclWith, stampTopScope}
+import list.{findMap, updateAt}
 import types.effect_bindings.{newBindingSummary}
-import types.tc_diag.{pushTypeError, pushTypeErrorAt}
+import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorOnce}
 import types.tc_elab.{selfDeclArities, selfDeclMask}
 import types.tc_pat.{recordBinderType, settleDeferredPatLits}
 import types.tc_infer_records.{recordFieldNames}
@@ -233,8 +242,8 @@ mapLocalSchemes mctx ((n, l, m) :: rest) =
 -- Seed the table from the declaration list THIS pass treats as the prelude, so that a
 -- synthetic occurrence's key and the prelude's own `impl Num Int` key agree.
 --
--- The source list is chosen for symmetry with `insertUnivImpl`, which is what
--- correctness depends on — not for tidiness.  `insertUnivImpl` keys the impl side off
+-- The source list is chosen for symmetry with the impl rows' keys, which is what
+-- correctness depends on — not for tidiness.  The impl side is keyed off
 -- `DImpl.implOrigin`, so this side must read the origin of the interface declaration
 -- that lives in the SAME universe:
 --   * With a real prelude, the prelude pass installs all four identities from `core`.
@@ -332,17 +341,19 @@ recordTopFunBinderType gctx schemes signed n bid arity =
 -- be equally ill-formed.  The `done` ref tracks fully-explored nodes to avoid
 -- redundant traversal and re-reporting multi-root cycles.
 -- Nodes are `CeRow`s of stage K's `CE`, and an edge is followed by IDENTITY:
--- `ceLookupAt (regKeyOfTab (ifaceTabKey superOrigin superHead))`.  A bare-name scan of a decl
--- list would resolve a superinterface edge to whichever same-spelled interface appeared first
--- in the concatenation of every module's decls: two unrelated modules each declaring `Same`
--- would collapse into one node, `mod_a.Same requires mod_b.Same` could be reported as a
--- self-cycle it is not, and a genuine cycle could be masked by the other module's row
--- winning the scan, with import order selecting the symptom.  `Super` carries `superOrigin`
--- and `resolve.mdk` stamps it through the SAME `mapSuperOcc`/`tyOriginScope` walk that stamps
--- a `DImpl`'s `implOrigin`, so the occurrence and the `DInterface`'s `ifaceOrigin`
--- declaration layer meet for the same reason `ifaceTabKey`'s header argues for the
--- impl-head key.  The `done` set and the DFS `path` are keyed on `regKeyRender` rather than
--- the bare name for the identical reason.
+-- `ceLookupAt (regKeyOfTab (ifaceTabKey superOrigin superHead))`.  A bare-name
+-- scan of a decl list would resolve a superinterface edge to whichever
+-- same-spelled interface appeared first in the concatenation of every module's
+-- decls: two unrelated modules each declaring `Same` would collapse into one
+-- node, `mod_a.Same requires mod_b.Same` could be reported as a self-cycle it
+-- is not, and a genuine cycle could be masked by the other module's row winning
+-- the scan, with import order selecting the symptom.  `Super` carries
+-- `superOrigin` and `resolve.mdk` stamps it through the SAME `mapSuperOcc` walk,
+-- answered by the module scope, that stamps a `DImpl`'s `implOrigin`, so the
+-- occurrence and the `DInterface`'s `ifaceOrigin` declaration layer meet for the
+-- same reason `ifaceTabKey`'s header argues for the impl-head key.  The `done`
+-- set and the DFS `path` are keyed on `regKeyRender` rather than the bare name
+-- for the identical reason.
 --
 -- The miss arm is an abstention, and it is the one place this could go
 -- LOUD→SILENT.  An edge whose target is not in `CE` at this ordinal yields `None` and
@@ -371,17 +382,9 @@ recordTopFunBinderType gctx schemes signed n bid arity =
 -- The negative direction -- an edge that must NOT be followed -- is
 -- `1557_a35c_samespelled_iface_bystander/`.  The set is the assertion; no member is.
 --
--- ROOTS are `ceRowsVisibleAt` — the reading module's whole ordinal prefix: {prelude} ∪
--- {every earlier module in full} ∪ {this module}, members and order.  `accAll` is
--- seeded with the WHOLE `coreDecls` and grown `accAll ++ prog` (not `publicDataDecls
--- prog`; only the oracle accumulator is public-filtered) and every Module-arm driver runs
--- `AccumulateBoth`, so the prefix is the full set.  `CE` at this ordinal is that set in
--- ordinal order.
---
--- `accAll` is not public-filtered, so a PRIVATE interface of an earlier module is a
--- root: a module declaring a PRIVATE cyclic interface pair has that cycle reported in
--- a sibling module with NO import path to it.  The root set is the full prefix, with
--- no widening or narrowing by visibility.
+-- The visible class rows include private interfaces and the current module.
+-- A private cyclic pair in an earlier module can therefore be reported in a
+-- sibling with no import path to its definition.
 checkInterfaceCycles : ModuleCtx -> List Decl -> ClassEnv -> Int -> Unit
 checkInterfaceCycles mctx prog ce cur =
   -- #973: `done` is an OrdMap-backed SET (omHasKey/omInsert), NOT a growing `List` scanned
@@ -413,17 +416,18 @@ checkInterfaceCycles mctx prog ce cur =
 -- phantom, then super-impls, so no diagnostic changes rank against another family.  Pulling
 -- a member OUT of this sequence re-orders every accumulated diagnostic after it.
 -- The super-impl check reads stage K too, taking [cycCe] and [cycIe] at the same ordinal.
--- Both envs must be built over the same population: the whole-graph `deImpls` with the
--- reader's own ordinal on the Module arm, `buildFlatImplEnv` of the one list the Flat callers
--- hand `cycCe`'s peer.
+-- Both envs must be built over the same population: `deImpls` scoped to the reading
+-- module (`ieScopedFor`) on the Module arm, `buildFlatImplEnv` of the one list the Flat
+-- callers hand `cycCe`'s peer.
 -- Coherence reads stage K too, so this helper carries TWO `IE`s for the same reason it
 -- carries two `CE`s — [cohIe] is the env over the population [cohDecls] names (the USER
--- boundary, trap #5) and [cycIe] is built over the whole-graph population.  They are the
+-- boundary, trap #5) and [cycIe] is built over the module's scoped population.  They are the
 -- same env only on the paths where those two populations are already the same.  [cohIe] must
 -- contain the prelude at ordinal 0, since coherence pairs the module's own rows with the
 -- prelude's.
 --
--- The `-1` sentinel is fail-closed here, and it has to be announced at this reader.  [cur]
+-- The `-1` sentinel is fail-closed here, and it has to be announced at this reader (and, for
+-- the readers inside the body check, at `checkBodyImpl`'s entry, by the same guard).  [cur]
 -- is `declEnvsOrdOf mid` on the Module arm, whose miss
 -- value is `0 - 1` (see that function: a miss is documented fail-CLOSED, and it says in
 -- so many words that the remedy for a stray id is at the READER — "abstain loudly / fail
@@ -432,7 +436,7 @@ checkInterfaceCycles mctx prog ce cur =
 -- `cohRowsOwnedBy -1` → no rows → **it checks nothing, silently**;
 -- `checkInterfaceCycles`/`checkPhantomMethods` take
 -- `ceRowsVisibleAt -1`/`ceRowsOwnedBy -1` → likewise nothing; and `checkSuperImpls`,
--- whose row read is `ieCandidacyVisibleAt`, still finds no SUPERS
+-- whose rows come from the module-scoped env, still finds no SUPERS
 -- (`ceLookupAt … -1`) and so also reports nothing.  So the whole tail degrades to a
 -- SILENT ACCEPT — a loud→silent transition, which this repo ranks as a severity increase
 -- even while unreachable.
@@ -447,6 +451,7 @@ checkInterfaceCycles mctx prog ce cur =
 -- sentinel is the only self-identifying failure — and `globalCoherenceConflict` takes no
 -- ordinal at all (`cohRowsOf`, whole graph), so it is outside this guard entirely.
 runFinalChecks : ModuleCtx ->
+  String ->
   List Decl ->
   ClassEnv ->
   ClassEnv ->
@@ -454,20 +459,23 @@ runFinalChecks : ModuleCtx ->
   ImplEnv ->
   Int ->
   Unit
-runFinalChecks mctx cohDecls ownCe cycCe cohIe cycIe cur =
+runFinalChecks mctx mid cohDecls ownCe cycCe cohIe cycIe cur =
   ordinalSentinelGuard mctx cur
   checkCoherence mctx cohIe cur
+  checkImplOrphans mctx mid cohIe cur
   checkInterfaceCycles mctx cohDecls cycCe cur
   checkPhantomMethods mctx ownCe cur
   checkSuperImpls mctx cohDecls cycCe cycIe cur
 
 -- The sentinel guard is split out so the arm is a guard and not a `whenL`.  Medaka is strict:
 -- `whenL (cur < 0) (pushTypeError …)` would evaluate the push on EVERY call — the
--- documented not-a-stub trap.  A guarded function does not.
+-- documented not-a-stub trap.  A guarded function does not.  It is called at the head of
+-- `checkBodyImpl` and again at the tail (`runFinalChecks`), so a miss is pushed ONCE per
+-- module record: the second call is the dedup short-circuit.
 ordinalSentinelGuard : ModuleCtx -> Int -> Unit
 ordinalSentinelGuard mctx cur
   | ordinalIsSentinel cur =
-    pushTypeError mctx TInternalOrdinal ordinalSentinelMsg
+    pushTypeErrorOnce mctx TInternalOrdinal ordinalSentinelMsg
   | otherwise = ()
 
 -- is [cur] `declEnvsOrdOf`'s miss sentinel?  A real ordinal is an index into the list
@@ -588,6 +596,10 @@ checkBodyImpl : GraphCtx ->
 checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let seed = moduleSeed.msSchemes
   let mctx = freshModuleCtx gctx runSeed mid
+  -- Every ordinal read below keys on [mid] (`declEnvsOrdOf`), and two of them CHECK
+  -- (`checkGradedImplHeads`, the written-type kind judge `kindScopeOf`): at the miss
+  -- they read no row and accept.  Announce the miss once, here, before any of them.
+  ordinalSentinelGuard mctx (declEnvsOrdOf mid gctx.declEnvsRef.value)
   let moduleScope =
     Scopes.freshScope
       (currentScopeStore gctx ())
@@ -604,26 +616,24 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- envelope (Flat, single-file) is a no-op.
   reportAmbiguousImports mctx prog0
   let prog = prog0
-  let aliasSpellings = aliasMethodSpellings gctx prog
+  let aliasSpellings = aliasMethodSpellings gctx mid prog
   -- P1 (#1446) / DICT §8 I7: the four operator-and-literal classes' identities, read
   -- off the PRELUDE's own `DInterface` decls before any body is inferred (the operator
   -- handlers consult them during inference).  See `seedBuiltinClasses`.
   seedBuiltinClasses gctx mid prog
-  -- #837: stamp binding ids on the program the bodies are INFERRED from.  `prog`
-  -- itself stays unstamped for the pre-inference analyses (shadows/key table/…),
-  -- which do not need ids; only the inferred bodies (defs + impl/default/prop/test)
-  -- carry EVarId, and schemeDefIdsRef feeds registerSchemeObligations the top-level
-  -- members' ids.  Flat: a single walk (top-level frame built over the whole `prog`,
-  -- so a user body referencing a prelude fn gets the prelude fn's id), then split
-  -- back into core/user slices for the two-phase Flat inference.  Module: the
-  -- scope alone is minted here; each binding group is MARKED and then stamped as the
-  -- schedule reaches it (`processSCC`), and the tail bodies after the groups, so
-  -- `progS` is the module's UNMARKED, unstamped tree and `progT` below its inferred
-  -- twin.  The Flat callers marked their whole program before this call.
+  -- The module is stamped once, here, before it is marked: every surviving
+  -- `EVar` that names a local binder, one of the module's own top-level values or
+  -- a declaration its scope binds (`msReference`) becomes `ERef`, and the one
+  -- stamped tree is marked, inferred and returned.  The
+  -- mark pass reads an `ERef n _` as it reads `EVar n`.  `schemeDefIdsRef` feeds
+  -- registerSchemeObligations the top-level members' ids.
   let stampRes =
-    let (top, ids) = stampTopScope prog
+    let (top, ids) = stampTopScope mid prog
+    let (reference, heads) = match gctx.markSetsRef.value
+      Some ms => (ms.msReference mid, ms.msNamespace mid NsCtor)
+      None => (_ => None, _ => None)
     beginModuleMarking mctx mid prog top moduleSeed
-    (prog, ids)
+    (map (stampDeclWith reference heads top) prog, ids)
   let progS = fst stampRes
   -- #907: index name→id as an OrdMap (was a List scanned linearly per rendered
   -- scheme in ownContext / per SCC member in registerSchemeObligations → O(decls²)).
@@ -658,7 +668,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let superDecls = prog ++ implDecls
   mctx.mcCells.superDeclsRef := superDecls
   -- (BREAK #3) effect domains: FLAT populates inline; MODULE relies on the driver
-  -- preamble (checkModulesPreambleK / elaborateModules) populating ONCE over the whole
+  -- preamble (graphPreamble / elaborateModules) populating ONCE over the whole
   -- import graph — a per-module populate would wipe another module's domains.
   checkEffectParams mctx prog
   -- D2: reject non-function members of a top-level `let rec` group (the LetRecNonFunction
@@ -671,48 +681,32 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- `prog` (already O(N)).  `appendUniverseAccums` grows no impl universe: the impl
   -- population is `IE`, bound below as `moduleImplUniv`.
   appendUniverseAccums gctx prog0
-  -- THE `IE` READER: a production read of stage K's `IE`.  A second production read,
-  -- `ieRowsVisibleAt`, exists: do NOT describe this one as "the ONE place".  No `obUniv*`
-  -- `CrossRun` accumulator exists beside it: two sources of truth for "what impls exist" is
-  -- what design law L1 forbids.  The migration narrative and the whole-prefix equality
-  -- measurement are in `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §9.5a; what stays here
-  -- are the facts a reader of this line needs.
+  -- THE `IE` READER: a production read of stage K's `IE`.  `ieRowsAll` and
+  -- `ieHeadRows` are further production reads: do NOT describe this one as "the ONE
+  -- place".  No `obUniv*` `CrossRun` accumulator exists beside it: two sources of
+  -- truth for "what impls exist" is what design law L1 forbids.
   --
-  -- This is not filtered to this module's ordinal prefix.  `ieSnapAt` routes through
-  -- `ieCandidacyVisibleAt`, which is `True`, so this binding is the WHOLE GRAPH's impl
-  -- universe regardless of `mid`'s ordinal.  This line is where C4/I2 is cashed: every
-  -- obligation check on the multi-module path knows the same impl population in every
-  -- module — *"import scoping never decides which instances exist"*
-  -- (`docs/spec/DICT-SEMANTICS.md` §8 I5).  It WIDENS the same-spelled-interface reach that
-  -- topological prefix scoping narrowed by accident; expected and licensed, but an
-  -- acceptance delta.  The pin that graded that delta no longer exists:
-  -- `test/must_fail_fixtures/1072-overlap-xmod-bare-head-arm-order` is gone from the tree
-  -- (derive: `ls test/must_fail_fixtures | grep 1072`) — see §9.5a; do not read its absence
-  -- as "already drained".
-  --
-  -- `declEnvsOrdOf mid` is still passed and is now inert on this path.  It is
-  -- kept so the call site does not move and so re-scoping candidacy later is a
-  -- one-line change; do not "simplify" it away, and do not read its presence as
-  -- evidence a filter is still applied.  Its `-1` miss sentinel is likewise vacuous
-  -- here — an unknown module id now gains the whole graph rather than losing
-  -- everything, the opposite of the fail-CLOSED story `declEnvsOrdOf` documents for
-  -- the NAME axis.
+  -- The env is scoped to this module (`ieScopedFor`): the impls of the module, the
+  -- prelude and its transitive imports, never filtered by the module's ordinal
+  -- prefix.  This line is where I5 is cashed: an obligation check on the multi-module
+  -- path knows the impls the import closure declares, so a module an entry never
+  -- imports contributes none (`docs/spec/DICT-SEMANTICS.md` §8 I5).
   --
   -- Bound once, read twice, and the "once" is load-bearing.  There are TWO Module-arm
   -- consumers — `residualUnivRef` just below, and the end-of-body obligation `obUniv`.  Do
-  -- not re-derive the projection at the second site: it is a whole-prefix rebuild, so a
-  -- second call doubles this binding's already-measured per-module cost for a value that
-  -- cannot have changed (both `ord` and `IE` are immutable for the whole module).  A third
-  -- consumer should take this binding too, or say in writing why it needs a different
-  -- ordinal.
-  let moduleImplUniv =
+  -- not re-derive the view at the second site: a second call doubles this binding's
+  -- per-module cost for a value that cannot have changed (both the scope and `IE` are
+  -- immutable for the whole module).  A third consumer should take this binding too, or
+  -- say in writing why it needs a different scope.
+  let scopedImpls =
     let envs = gctx.declEnvsRef.value
-    ieUniverseAt (declEnvsOrdOf mid envs) envs.deImpls
+    ieScopedFor mid envs envs.deImpls
+  let moduleImplUniv = ieUniverse scopedImpls
   -- Stash the impl universe the RESIDUAL REDUCER entails against (`residualPredsOf`, called
   -- from each generalizing group's close).  This is NOT a third source: it is the SAME two
   -- arm-gated sources the end-of-body obligation checkers consume — `buildImplUniverse prog`
-  -- on Flat, and the `IE` projection on Module (which carries this module's own impls, its
-  -- ordinal being included by `declEnvVisibleAt`).  Built ONCE per module rather than per
+  -- on Flat, and the `IE` view on Module (which carries this module's own impls, its
+  -- ordinal being in the env's scope).  Built ONCE per module rather than per
   -- group: rebuilding it inside the reducer would be O(decls) per SCC, i.e. quadratic.
   mctx.mcCells.residualUnivRef := moduleImplUniv
   -- A name the module's scope binds to a value at rungs 2 to 5 is that value
@@ -720,13 +714,13 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- and no method row is attached to its binding.
   let methodBound n = scopeClassIn gctx mid n /= ScopeValue
   let sigs = sigsOf prog
-  -- Impl existence is read from ONE graph-global table, `bodyImplEnvRef`, seeded just below
-  -- (`ieImplExistsForHead`).  Do not add a prefix-keyed existence table here: a cumulative
-  -- TOPOLOGICAL PREFIX disagrees with S2's impl universe, which is graph-global
-  -- (`SHADOW-SEMANTICS.md:183-186`, `:226`), so an importer shadow whose receiver's impl sat
-  -- in a topologically later module would answer "no impl" and call the standalone — a
-  -- located reject became exit 0 printing a `Box` pointer fed to `n + 1`, discriminated by
-  -- the order of two `import` lines.  One substrate, one decision.
+  -- Impl existence is read from ONE table, `bodyImplEnvRef`, seeded just below from the
+  -- module's scoped env (`ieImplExistsForHead`).  Do not add a prefix-keyed existence table
+  -- here: a cumulative TOPOLOGICAL PREFIX disagrees with S2's impl universe, which is the
+  -- import closure, so an importer shadow whose receiver's impl sat in a topologically later
+  -- module would answer "no impl" and call the standalone — a located reject became exit 0
+  -- printing a `Box` pointer fed to `n + 1`, discriminated by the order of two `import`
+  -- lines.  One substrate, one decision.
   -- `bodyImplEnvRef` holds the impl population seated on `IE`'s shape, on BOTH arms: one ref,
   -- so every reader has one substrate rather than an arm gate (see `buildFlatImplEnv` for the
   -- measured hazard on a path where `IE` is empty).  Its readers are the three selection
@@ -734,7 +728,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- `grep -n bodyImplEnvRef compiler/types/*.mdk`.
   -- The Module arm is a pointer copy of the env `buildDeclEnvs` already built; it
   -- deliberately does NOT re-derive, for the reason `moduleImplUniv` gives above.
-  mctx.mcCells.bodyImplEnvRef := gctx.declEnvsRef.value.deImpls
+  mctx.mcCells.bodyImplEnvRef := scopedImpls
   -- Pre-inference ref setup (all pure/independent of the register+globalS block below,
   -- so order-safe): restore the cross-module dict accumulators `freshModuleCtx` just wiped.
 
@@ -826,10 +820,12 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   mctx.mcCells.methodScopeCtxRef :=
     Some (prog, declEnvsOrdOf mid gctx.declEnvsRef.value)
   -- #1386: the alias-qualified spellings (`A.mth`) this module's imports supply.
-  -- Built eagerly, here, because a key that names two declarations is reported
-  -- (`T-AMBIGUOUS-ALIAS-METHOD`) whether or not the module ever spells it.
+  -- Built eagerly, here, because a key the scope binds to two or more methods is
+  -- reported (`T-AMBIGUOUS-ALIAS-METHOD`) whether or not the module ever spells it.
+  -- A key it binds to a method and a value is reported only where it is written
+  -- (`reportMixedAliasUse`, L10(b)).
   mctx.mcCells.methodAliasEntriesRef :=
-    aliasQualifiedMethodEntries mctx prog omEmpty
+    aliasQualifiedMethodEntries mctx mid prog omEmpty
   -- #1386: the ORIGIN name behind each of those alias-qualified keys, from the
   -- same rows, in the same module scope, on the same line as the supply they
   -- accompany — `originMethodName`'s source.
@@ -960,10 +956,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     (envs.deIfaces, declEnvsOrdOf mid envs)
   checkGradedImplHeads mctx kinds (fst classEnvHere) (snd classEnvHere) prog
   rejectCyclicAliases mctx prog
-  -- #1280: `prog` reached here through a driver's stamping walk already, and
-  -- `stampTyHead` is first-write-immune, so the builtins-only scope can only fill
-  -- a head no driver could attribute — an `extern` written in a FLAT user file,
-  -- where there is no module id and the primitive heads are all that is knowable.
+  -- `prog`'s externs' heads and labels already carry what the module's scope
+  -- answers (the graph stamp); nothing here stamps them again.
   -- #2072: `userExternSchemes`, not `externSchemes` — this is the extern
   -- DECLARATION site (the program under check).  It builds the declared type
   -- verbatim; the two guards below are what hold a user extern to its row.
@@ -971,7 +965,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   recordMethodGrants gctx currentMethodRows
   let visibleMethodRows = ifaceMethodSchemeRows mctx implDecls
   let visibleMethodRowIndex = methodRowsByIdentity visibleMethodRows regEmpty
-  let externS = userExternSchemes mctx (externTyOriginScope []) prog
+  let externS = userExternSchemes mctx prog
   let globalS = legacyMethodSchemes currentMethodRows ++ externS
   -- #2074 / F1 (epic #2070): the USER-EXTERN DECLARATION guards, all gated on
   -- the same `ffiStampMode` ownership Bool — a stdlib-owned program's externs ARE
@@ -1004,8 +998,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
       envSeed
       (filterList
         methodBound
-        (importedMethodBindingNames gctx prog0 aliasSpellings))
-      (nameableIfaceMethodSet gctx prog0)
+        (importedMethodBindingNames gctx mid prog0 aliasSpellings))
+      (nameableIfaceMethodSet gctx mid prog0)
       visibleMethodRowIndex
   let envGlobal =
     extendVars (extendMethodRows envImported currentMethodRows) externS
@@ -1024,15 +1018,15 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- spelled like a method resolves to the value in a tail body too.  Marking and
   -- inference read this one env.
   let tailEnv = extendTermBindings envGlobal topSchemes
-  -- Module: the marked tree this call returns (the groups' marked clauses written
-  -- back, the tail bodies marked with the module's final dict-name set) and its
-  -- stamped twin, which the tail-body inference below reads.  Flat: `progS` is both.
+  -- The marked tree this call returns (the groups' marked clauses written back, the
+  -- tail bodies marked with the module's final dict-name set); the tail-body
+  -- inference below reads it too.
   let progOut = match mctx.mcCells.markingRef.value
     Some mm => finishModuleMarking mm tailEnv groupedOut progS
     None => progS
-  let progT = match mctx.mcCells.markingRef.value
-    Some mm => stampTailDecls mm.mmTop progOut
-    None => progS
+  reportRefFaults
+    mctx
+    (tailRefFaults (declaredAt mctx) mctx.mcCells.markingRef.value progOut)
   -- The module path runs a single inference pass; core is checked as its own
   -- invocation, which isolates the prelude's method bodies from a user binding
   -- that shadows an interface method (List Int vs Int).
@@ -1047,10 +1041,10 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     implDecls
     (fst classEnvHere)
     (snd classEnvHere)
-    progT
-  inferDefaultBodies tailEnv progT
-  inferPropBodies tailEnv progT
-  inferTestBodies tailEnv progT
+    progOut
+  inferDefaultBodies tailEnv progOut
+  inferPropBodies tailEnv progOut
+  inferTestBodies tailEnv progOut
   -- (#3) cross-module dict-threading SNAPSHOT — MODULE ONLY (flat SKIPS: running it would
   -- pollute the cross-module accumulators with a phantom single-file attribution).
 
@@ -1123,6 +1117,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- reach codegen through `build`'s own elaboration.  `setNumlitFloatsGo` is not called
   -- here on any driver any more: the Float literal stamp is `SSNumlitFloats`,
   -- first step of the graph-end drain every Module-arm driver now runs.
+  settleFieldReads mctx True
   recordLiveRoots mctx ()
   judgeQuiescentGoals mctx ()
   refileDeterminedRows mctx ()
@@ -1156,24 +1151,23 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
 
 -- Phase 4.55: infer each prop body with its declared params in scope, so the
 -- prepass-marked EDictAt/EMethodAt route refs inside resolve.
--- Runs unconditionally (props are eval-only; the
--- emit/golden paths have no props): infer prop_body; unify t_bool.
--- A prop body is eval-only and is NOT dict-passed for operator dispatch: like the
--- OCaml oracle (which evals raw prop bodies against the marked env), its comparison
--- operators must stay PRIMITIVE EBinOps the eval builtin handles structurally, not
--- get stamped and rewritten to eq/lt method apps (whose dict route would then be
--- applied to a non-dict-passed comparison, panic: applied non-function).  So
--- bracket the goal channel around prop inference (`dropGoalsSince`): the routes
--- the prop body NEEDS (EDictAt for the file's promoted constrained fns, via the
--- dictionary-application and return-site goals) are still collected; only the
--- operator-rewrite goals the prop body would otherwise contribute are dropped.
+-- Runs unconditionally: the native property runner compiles props as well as
+-- the interpreter running them. Infer prop_body; unify t_bool.
+-- A prop body is inferred and elaborated exactly as a `test` body is, so its
+-- operators dispatch through the instance the typechecker chose.
 inferPropBodies : TcEnv -> List Decl -> Unit
-inferPropBodies env prog =
-  let mark = goalsMark env.teDyn.dcModule.mcGraph ()
-  inferPropBodiesGo env prog
-  dropGoalsSince env.teDyn.dcModule.mcGraph mark [
-    GKBinopSite, GKUnopSite, GKArithSite
-  ]
+inferPropBodies env prog = inferPropBodiesGo env prog
+
+-- A scope opened under `parent`, at the module's current level, in `parent`'s module.
+childScope : ModuleCtx -> ScopeId -> ScopeOwner -> ScopeId
+childScope mctx parent owner =
+  let store = currentScopeStore mctx.mcGraph ()
+  Scopes.freshScope
+    store
+    (Some parent)
+    mctx.mcCells.currentLevel.value
+    (Scopes.scopeFrame store parent).sfModuleId
+    owner
 
 inferPropBodiesGo : TcEnv -> List Decl -> Unit
 inferPropBodiesGo _env [] = ()
@@ -1184,15 +1178,7 @@ inferPropBodiesGo outer ((DProp _ name params body) :: rest) =
   let local = extendPropParams env params
   enterLevel env.teDyn.dcModule ()
   let parentScope = captureScope env.teDyn.dcModule ()
-  let bodyScope =
-    Scopes.freshScope
-      (currentScopeStore env.teDyn.dcModule.mcGraph ())
-      (Some parentScope)
-      env.teDyn.dcModule.mcCells.currentLevel.value
-      (Scopes.scopeFrame
-        (currentScopeStore env.teDyn.dcModule.mcGraph ())
-        parentScope).sfModuleId
-      (PropOwner name)
+  let bodyScope = childScope env.teDyn.dcModule parentScope (PropOwner name)
   openScope env.teDyn.dcModule bodyScope
   let oblMark = wMark env.teDyn.dcModule.mcCells.implObls
   let callMark = wMark env.teDyn.dcModule.mcCells.obls
@@ -1226,15 +1212,7 @@ inferTestBodies outer ((DTest _ name body) :: rest) =
   let env = envAtIfSome (exprSpanLoc body) outer
   enterLevel env.teDyn.dcModule ()
   let parentScope = captureScope env.teDyn.dcModule ()
-  let bodyScope =
-    Scopes.freshScope
-      (currentScopeStore env.teDyn.dcModule.mcGraph ())
-      (Some parentScope)
-      env.teDyn.dcModule.mcCells.currentLevel.value
-      (Scopes.scopeFrame
-        (currentScopeStore env.teDyn.dcModule.mcGraph ())
-        parentScope).sfModuleId
-      (TestOwner name)
+  let bodyScope = childScope env.teDyn.dcModule parentScope (TestOwner name)
   openScope env.teDyn.dcModule bodyScope
   let oblMark = wMark env.teDyn.dcModule.mcCells.implObls
   let callMark = wMark env.teDyn.dcModule.mcCells.obls
@@ -1307,7 +1285,7 @@ settleClosedBody mctx bodyTy oblMark callMark dictMark =
 -- for any free type variable in ty; props are normally concrete, e.g. `List Int`).
 extendPropParams : TcEnv -> List PropParam -> TcEnv
 extendPropParams env [] = env
-extendPropParams env ((PropParam x _ ty) :: rest) =
+extendPropParams env ((PropParam x _ _ ty) :: rest) =
   let scheme =
     monoScheme
       (fromAstType
@@ -1447,12 +1425,9 @@ liveVarIdsOf mctx m =
 -- `checkBodyImpl` seam): a user extern's terminal row must ALREADY name `FFI`,
 -- whatever else it names, or the declaration is a located type error.  The scheme
 -- built here is the declaration verbatim.
-userExternSchemes : ModuleCtx ->
-  OrdMap TyConOrigin ->
-  List Decl ->
-  List (String, Scheme)
-userExternSchemes mctx scope decls =
-  externSchemesGo mctx (stampTyOrigins scope (externDecls decls))
+userExternSchemes : ModuleCtx -> List Decl -> List (String, Scheme)
+userExternSchemes mctx decls =
+  externSchemesGo mctx (nonGeneratedExternDecls (externDecls decls))
 
 -- The pre-#1280 body, unchanged, over the ORIGIN-STAMPED list.  It is split out
 -- rather than folded into `externSchemes` so that the recursion cannot re-enter
@@ -1591,9 +1566,10 @@ processTopGroups env sigs defs names exported =
       (widenOpenedFor env.teDyn.dcModule)
   -- read again after the close: a cell the root solved no longer appears
   let unsolved = rootCellsOf exported (fst result)
-  let unsolvedIds = fold (acc (_, ids) => IdMap.union acc ids) Tip unsolved
+  let unsolvedIds = IdMap.unions (map snd unsolved)
   reportEffectSummaryFailures
     env.teDyn.dcModule
+    None
     (filterList (f => not (failureMentions unsolvedIds f)) failures)
   let _ =
     fold
@@ -1607,7 +1583,7 @@ processTopGroups env sigs defs names exported =
 -- the module root.
 exportedRootCells : OrdMap Unit -> List (String, Scheme) -> Map Int Unit
 exportedRootCells exported schemes =
-  fold (acc (_, ids) => IdMap.union acc ids) Tip (rootCellsOf exported schemes)
+  IdMap.unions (map snd (rootCellsOf exported schemes))
 
 rootCellsOf : OrdMap Unit ->
   List (String, Scheme) ->
@@ -1676,17 +1652,16 @@ processSCC outer sigs grouped0 members =
   -- The group's own checks (generalization, defaulting, its signatures'
   -- coverage) are located at its members' clause bodies.
   let env = envAtIfSome (membersSpanLoc grouped0 members) outer
-  -- Marking on the schedule (ARCH §E): a Module-arm group is marked HERE, after
-  -- every group it depends on has generalized, with the dict-name set as it stands;
-  -- inference reads the stamped twin of the marked clauses.  Flat (`None`): the
-  -- caller marked and stamped the whole program, the map is used as given.
+  -- Marking on the schedule (ARCH §E): a group is marked HERE, after every group it
+  -- depends on has generalized, with the dict-name set as it stands.  The clauses
+  -- were stamped with the module, so inference reads the marked clauses.
   let marking = env.teDyn.dcModule.mcCells.markingRef.value
   let grouped = match marking
     Some mm => markGroupClauses mm env members grouped0
     None => grouped0
-  let groupedStamped = match marking
-    Some mm => stampGroupClauses mm members grouped
-    None => grouped
+  reportRefFaults
+    env.teDyn.dcModule
+    (groupRefFaults (declaredAt env.teDyn.dcModule) marking members grouped)
   enterLevel env.teDyn.dcModule ()
   beginEffectSummaryScope env.teDyn.dcModule ()
   let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
@@ -1697,7 +1672,7 @@ processSCC outer sigs grouped0 members =
     scopeMembers
       env.teDyn.dcModule
       (captureScope env.teDyn.dcModule ())
-      groupedStamped
+      grouped
       placeholders
   let (regs, sigTvMaps) = preunifySigsEx env.teDyn.dcModule scopedMembers
   let savedRigidEffects = env.teDyn.dcModule.mcCells.rigidEffvarsRef.value
@@ -1721,7 +1696,10 @@ processSCC outer sigs grouped0 members =
       savedRigidAuths
       scopedMembers
   let env2 = extendBindings env (map scopedMemberBinding scopedMembers)
-  let groupCtx = GroupCtx { gcPendingEscapes = Ref [] }
+  let groupCtx = GroupCtx {
+    gcPendingEscapes = Ref [],
+    gcDeferredEscapes = Ref [],
+  }
   let groupEnv = { env2 | teDyn = { env2.teDyn | dcGroup = Some groupCtx } }
   -- #837: the schemeObligationsRef snapshot/restore window is RETIRED.  It existed
   -- because registerLocalScheme entries were NAME-KEYED and body-scoped: a prelude
@@ -1729,13 +1707,18 @@ processSCC outer sigs grouped0 members =
   -- top-level `g` in a later body (a phantom `Num a =>` on types/numlit_bidir's
   -- signed fn).  Registration/lookup now key by (name, binding-id), so a top-level
   -- `g`'s use keys (g, its-id) and can never match a where-helper `g`'s (g, 0) entry.
-  inferMembers groupEnv sigs groupedStamped scopedMembers
+  inferMembers groupEnv sigs grouped scopedMembers
+  -- A field read still waiting for its receiver's type is resolved by the end
+  -- of the declaration it is written in: a later declaration does not choose
+  -- the record an earlier one reads.
+  settleFieldReads env.teDyn.dcModule True
   each (member => checkRecursiveValue env.teDyn member.smOwned) scopedMembers
   resolvePendingJoins env.teDyn env.teDyn.dcModule.mcCells.currentLevel.value
   let residuals =
     finishEffectSummaryScopeKeeping
       env.teDyn.dcModule
-      (quantifiableAuthorities env2 groupedStamped scopedMembers)
+      (Some groupCtx)
+      (quantifiableAuthorities env2 grouped scopedMembers)
       (fold (acc member => memberEffectRoots member acc) Tip scopedMembers)
       (fold
         (acc member =>
@@ -1745,7 +1728,7 @@ processSCC outer sigs grouped0 members =
   env.teDyn.dcModule.mcCells.rigidEffvarsRef := savedRigidEffects
   env.teDyn.dcModule.mcCells.rigidAuthvarsRef := savedRigidAuths
   checkSigsTooGeneral env.teDyn.dcModule sigTvMaps
-  checkSigsFixedByExpansive env2 groupedStamped scopedMembers sigTvMaps
+  checkSigsFixedByExpansive env2 grouped scopedMembers sigTvMaps
   registerConstraintRegs env.teDyn.dcModule regs
   flushPendingEscapes env.teDyn.dcModule (Some groupCtx)
   exitLevel env.teDyn.dcModule ()
@@ -1812,13 +1795,13 @@ processSCC outer sigs grouped0 members =
     sccSchemes
       env2
       sigs
-      groupedStamped
+      grouped
       (isLetrecGroup members)
       residuals
       0
       scopedMembers
   let scopedSchemes = alignScopedSchemes scopedMembers schemes
-  checkSigsOverExpansive env2 groupedStamped sigTvMaps
+  checkSigsOverExpansive env2 grouped sigTvMaps
   -- #23 two-hop forward: also record constraints FORWARDED from a constrained
   -- callee (living on the call delta, never in addedObls) into schemeObligationsRef,
   -- so a caller of this group re-instantiates them and its own group can ground the
@@ -1915,40 +1898,35 @@ scopeMembers : ModuleCtx ->
   OrdMap (List (List Pat, Expr)) ->
   List (String, Mono) ->
   List ScopedMember
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-scopeMembers _mctx _ _ [] = []
-scopeMembers mctx parent grouped ((name, mono) :: rest) =
-  let sid =
-    Scopes.freshScope
-      (currentScopeStore mctx.mcGraph ())
-      (Some parent)
-      mctx.mcCells.currentLevel.value
-      (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) parent).sfModuleId
-      (BindingOwner name)
-  -- This is the evaluator's topGroupValue distinction: a singleton nullary
-  -- clause is a thunk, including a thunk whose result happens to be a function.
-  let clauses = clausesOf name grouped
-  let arity = match clauses
-    (pats, _) :: _ => listLen pats
-    [] => 0
-  let owned = newBindingSummary arity (freshVar mctx) (freshEffectSummary mctx)
-  let force = match clauses
-    [([], _)] => Some owned.bsForce
-    _ => None
-  ScopedMember {
-      smName = name,
-      smMono = mono,
-      smOwned = owned,
-      smDeclaredRoots = Ref Tip,
-      smDeclaredAuths = Ref Tip,
-      smSigned = Ref False,
-      smRecursive = Ref None,
-      smForce = force,
-      smForceBound = Ref None,
-      smScope = sid,
-    }
-    :: scopeMembers mctx parent grouped rest
+scopeMembers mctx parent grouped members0 = go members0
+  where
+    go [] = []
+    go ((name, mono) :: rest) =
+      let sid = childScope mctx parent (BindingOwner name)
+      -- This is the evaluator's topGroupValue distinction: a singleton nullary
+      -- clause is a thunk, including a thunk whose result happens to be a function.
+      let clauses = clausesOf name grouped
+      let arity = match clauses
+        (pats, _) :: _ => listLen pats
+        [] => 0
+      let owned =
+        newBindingSummary arity (freshVar mctx) (freshEffectSummary mctx)
+      let force = match clauses
+        [([], _)] => Some owned.bsForce
+        _ => None
+      ScopedMember {
+          smName = name,
+          smMono = mono,
+          smOwned = owned,
+          smDeclaredRoots = Ref Tip,
+          smDeclaredAuths = Ref Tip,
+          smSigned = Ref False,
+          smRecursive = Ref None,
+          smForce = force,
+          smForceBound = Ref None,
+          smScope = sid,
+        }
+        :: go rest
 
 alignScopedSchemes : List ScopedMember ->
   List (String, Scheme) ->
@@ -2014,7 +1992,13 @@ inferMembers outer sigs grouped xs0 = go xs0
             True
             (effrowNorm bound)
             (effrowNorm (optionOr pureRow member.smForce))
-        None => ()
+        None => match member.smForce
+          Some force =>
+            fold
+              (_ cl => recordForcedFileBound env.teDyn.dcModule (snd cl) force)
+              ()
+              (clausesOf m grouped)
+          None => ()
       env.teDyn.dcModule.mcCells.currentFn := ""
       closeScope env.teDyn.dcModule ()
       -- A value signature constrains the returned value, not the cost of forcing
@@ -2079,15 +2063,17 @@ checkModuleFull prev seedVars prog = elabModuleStamp prev "" seedVars prog prog
 -- declarations, while [implDecls] lets a body dispatch against an earlier module's impl.
 -- [gctx] and [runSeed] are the drive's graph record and the module's check-run seed,
 -- passed to its mint (see `checkBodyImpl`), and the module's record is returned beside
--- its bindings.
+-- its bindings.  [initOf] makes the module's initialisation step from its check
+-- (`initStepOf`), which its stamping context carries to the drain.
 checkModuleFullImpl : GraphCtx ->
   CheckRunSeed ->
   String ->
   ModuleSeed ->
   List Decl ->
   List Decl ->
+  (ModuleBindings -> List Decl -> ModuleCtx -> Option InitStep) ->
   (ModuleBindings, List Decl, ModuleCtx)
-checkModuleFullImpl gctx runSeed mid seedVars implDecls prog =
+checkModuleFullImpl gctx runSeed mid seedVars implDecls prog initOf =
   let (schemes, marked, mctx) =
     checkBodyImpl gctx runSeed seedVars mid implDecls prog
   -- #2705 (M2 phase 2): solving is not optional.  Every module a Module-arm driver
@@ -2096,7 +2082,7 @@ checkModuleFullImpl gctx runSeed mid seedVars implDecls prog =
   -- (`drainStampQueue`, DICT §6.2 T4).  A driver that queues and never drains
   -- leaves the queue for the next driver entry, so every Module-arm driver ends
   -- with a drain (`driveGraphK`'s, or `checkGraphFinish` on a memo path).
-  enqueueStampCtx mctx mid implDecls
+  enqueueStampCtx mctx mid implDecls (initOf schemes marked mctx)
   (schemes, marked, mctx)
 
 -- Impl-completeness is not part of this fold: it reads stage K's `CE`, whose rows carry
@@ -2114,8 +2100,8 @@ appendUniverseAccums gctx prog =
   gctx.crossRun.universeMethodDispatchIdxByIdRef :=
     gctx.crossRun.universeMethodDispatchIdxByIdRef.value
       ++ argDispatchIndicesById prog
-  -- No impl universe is grown here: the Module arm's `obUniv` projects stage K's `IE` at the
-  -- reader's ordinal (`ieUniverseAt`), so this function no longer answers "what impls exist"
+  -- No impl universe is grown here: the Module arm's `obUniv` is a view of the module's
+  -- scoped `IE` (`ieUniverse`), so this function does not answer "what impls exist"
   -- at all; every line here is an interface/method accumulator.  Do not add an
   -- impl accumulator — `IE` is the one answer, and a second one is design law L1's
   -- divergence.
@@ -2176,11 +2162,12 @@ publicDataScopeDecls prog0 =
 -- names, and module-alias-qualified names.  `lookupBinding` below remains the final
 -- no-new-name gate, while this bounded list avoids walking every ordinary seed binding.
 importedMethodBindingNames : GraphCtx ->
+  String ->
   List Decl ->
   List (String, String) ->
   List String
-importedMethodBindingNames gctx prog aliases =
-  flatMap snd (nameableIfaceRows gctx prog)
+importedMethodBindingNames gctx mid prog aliases =
+  flatMap snd (nameableIfaceRows gctx mid prog)
     ++ importedMemberBindingNames prog
     ++ map fst aliases
 
@@ -2285,15 +2272,16 @@ reportAmbiguousImports : ModuleCtx -> List Decl -> Unit
 reportAmbiguousImports mctx prog0 =
   reportAmbiguousImportsIn mctx (moduleRefNameSet prog0) prog0
 
--- every name this module's own decl bodies REFERENCE, as a set.  Parallels `groupRefs`'
--- collector (`freeEVars`, which skips locally bound names; `allEVars` here keeps every
--- occurrence) one level up, at the decl layer: the top-level clause bodies plus
+-- every name this module's own decl bodies REFERENCE, as a set.  A name a local binder
+-- (parameter, `where`, `let`, lambda, arm, guard or `do` pattern) introduces is not a
+-- reference: `declRefNames` walks with `freeEVars`, the same binder-aware collector
+-- `groupRefs` uses, one level up at the decl layer: the top-level clause bodies plus
 -- the impl/default/prop/test bodies, which is every place a user program can spell
 -- an imported value.  Alias-qualified references arrive here already flattened into a
 -- single dotted `EVar "A.g"` by desugar's `rewriteAliasQual` (via `qualifiedLocal`), so
 -- the alias spelling is a plain string lookup and needs no separate walk.
 --
--- `allEVars` has no `EMethodRef` arm and does not need one: no production verb ever
+-- The walk has no `EMethodRef` arm and does not need one: no production verb ever
 -- constructs that node (it does carry `EMethodAt`/`EDictAt`, the shapes the elaborate
 -- driver's dict pre-pass actually mints).  Independently of shape, the rows being filtered
 -- come from `ambiguousExportRows` → `modulePubDefiners` → `pubTopFnNames`, i.e.
@@ -2348,8 +2336,7 @@ moduleRefNameSet decls = namesToSet (flatMap declRefNames decls) omEmpty
 -- counterexample (stubbing `declOwnedBy` to `True` regresses it to `7.0`, an answer
 -- pristine `main` gets right).  `declOwnedBy` compares the decl's own identity against
 -- `OriginModule <this import's module id>`; `useModId` yields exactly the loader
--- mid that `stampDeclOrigins` stamped with (see `aliasDictNamesOfPath`'s note, which
--- states the same equality for the qual tables).
+-- mid that `stampDeclOrigins` stamped with.
 --
 -- PERF (issue #154) — the real bound, stated for the WORK and not just the RESULT.
 -- The RESULT is bounded by import count x per-module public decl count: at most one
@@ -2659,16 +2646,16 @@ overlayHits : String ->
   (Option Decl, Option Decl, Option Decl) ->
   List OverlayHit ->
   (Option Decl, Option Decl, Option Decl)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-overlayHits _ _ _ _ acc [] = acc
-overlayHits mid n ctors cur acc (h :: rest) =
-  let acc2 =
-    if overlayHitVisible cur h then overlayScanOne mid n acc h.ohDecl else acc
-  if overlayDecided ctors acc2 then
-    acc2
-  else
-    overlayHits mid n ctors cur acc2 rest
+overlayHits mid n ctors cur acc0 hits0 = go acc0 hits0
+  where
+    go acc [] = acc
+    go acc (h :: rest) =
+      let acc2 =
+        if overlayHitVisible cur h then
+          overlayScanOne mid n acc h.ohDecl
+        else
+          acc
+      if overlayDecided ctors acc2 then acc2 else go acc2 rest
 
 -- `declEnvRowVisible`'s choice of projection, for one decl of the row: the whole row
 -- to the row's own module and its test sibling, the public projection to a later
@@ -2689,14 +2676,14 @@ overlayScanOne : String ->
   (Option Decl, Option Decl, Option Decl) ->
   Decl ->
   (Option Decl, Option Decl, Option Decl)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-overlayScanOne mid n acc (DAttrib _ d) = overlayScanOne mid n acc d
-overlayScanOne mid n acc (d@(DData { dataName = tn, dataOrigin = o })) =
-  overlayNote mid n tn o d acc
-overlayScanOne mid n acc (d@(DNewtype { newtypeName = tn, newtypeOrigin = o })) =
-  overlayNote mid n tn o d acc
-overlayScanOne _ _ acc _ = acc
+overlayScanOne mid n acc decl0 = go decl0
+  where
+    go (DAttrib _ d) = go d
+    go (d@(DData { dataName = tn, dataOrigin = o })) =
+      overlayNote mid n tn o d acc
+    go (d@(DNewtype { newtypeName = tn, newtypeOrigin = o })) =
+      overlayNote mid n tn o d acc
+    go _ = acc
 
 -- Name tests first, identity second.  `tn == n` / `declCtorNamed` compare fields
 -- already in hand; `declOwnedBy` mints an identity on both sides, so it runs only for
@@ -2972,10 +2959,7 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
           prog
           (declEnvsOrdOf mid declEnvsHere)
           declEnvsHere.deModules)
-  -- Pass the cumulative full impl universe (core + earlier modules) as implDecls.
-  -- It feeds the dispatch-index/key tables and the impl-body inference
-  -- universe alike, matching the eval path's elabModuleStamp (which passes
-  -- accAll ++ prog too).
+  -- The interface prefix includes the current module in declaration order.
   -- #749: thread the REAL module id (not "") so this module's constrained fns are
   -- attributed into crossModuleFunConstraintsQualRef under their OWN source module —
   -- SOURCE-EXACT, exactly as the emit path (elabModuleStamp mid) does.  With mid=""
@@ -2986,65 +2970,41 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
   -- residual #738 fixed only for the prelude/core coreSchemeObligationsRef flow).  The
   -- source-exact keying makes it MISS for a genuinely-unconstrained same-name import
   -- (#739's `q.f`, attributed nowhere), so no over-rejection is reintroduced.
-  let (schemes, marked, mctx) =
-    checkModuleFullImpl gctx runSeed mid seedVars accAll prog
-  -- The whole-graph `CE`, read at THIS module's ordinal — the same `declEnvsOrdOf mid` key
-  -- `seedCheckRun`'s overlay pool (`types/tc_state.mdk`) and `moduleImplUniv`
-  -- (`checkBodyImpl`) read at.  ONE env for both members; they differ only in which
+  -- L1's initialisation graph (`types/tc_init`) is built from the module's check, and
+  -- its rules, purity (I2) and cycles (I3), run in the drain with the module's order.
+  let (schemes, marked, mctx) = checkModuleFullImpl
+    gctx
+    runSeed
+    mid
+    seedVars
+    accAll
+    prog
+    (b m c => Some (initStepOf CheckRules mid seedVars b m c declEnvsHere))
+  -- The whole-graph `CE`, read at THIS module's ordinal (`declEnvsOrdOf mid`, the key the
+  -- oracle overlays above read at).  ONE env for both members; they differ only in which
   -- population they take from it (`ceRowsOwnedBy` vs `ceRowsVisibleAt`).
   let ceHere = declEnvsHere.deIfaces
   let ordHere = declEnvsOrdOf mid declEnvsHere
-  -- The whole-graph `IE`, read at the SAME `ordHere` — the same key `ceHere` and
-  -- `moduleImplUniv` (`checkBodyImpl`) read at.
-  -- Coherence reads the SAME whole-graph `IE` at the SAME `ordHere`, and takes this
+  -- The whole-graph `IE`; `cycIe` below is it scoped to this module, as `moduleImplUniv`
+  -- (`checkBodyImpl`) is.
+  -- Coherence reads the unscoped whole-graph `IE` at `ordHere`, and takes this
   -- module's OWN rows from it (`cohRowsOwnedBy`) — the population `prog` named, derived in
   -- `checkCoherence`'s header.  This env came from `buildDeclEnvs`, which seats the prelude
   -- at ordinal 0, so the module's rows are also paired with the prelude's.
   runFinalChecks
     mctx
+    mid
     prog
     ceHere
     ceHere
     declEnvsHere.deImpls
-    declEnvsHere.deImpls
+    (ieScopedFor mid declEnvsHere declEnvsHere.deImpls)
     ordHere
-  -- L1's initialisation graph (`types/tc_init`) and its rules: purity (I2), cycles (I3).
-  let initInputs =
-    initInputsAt
-      mid
-      seedVars
-      schemes
-      marked
-      mctx
-      declEnvsHere
-      ordHere
-      binopDispatchMethod
-      unopMethod
-      (moduleUnimportedSelections gctx mid mctx)
-  let graph = initGraphOf initInputs
-  let (violations, order) = initRulesAndOrder initInputs graph
-  each
-    (v => match v
-      ImpureValue name row loc =>
-        pushTypeErrorAt mctx TToplevelEffect loc (topLevelEffectMsg name row)
-      CyclicValue name path loc =>
-        pushTypeErrorAt mctx TCyclicValue loc (cyclicValueMsg name path)
-      UnimportedImpl name foreign path loc =>
-        pushTypeErrorAt
-          mctx
-          TInitUnimportedImpl
-          loc
-          (unimportedImplMsg mid name foreign path))
-    violations
   -- I4: a top-level `main` is never initialised, so no declaration may read it.
   match mainUseSite (mainSpellingsOf mctx declEnvsHere marked) marked
     Some (loc, spelling) =>
       pushTypeErrorAt mctx TMainUsed loc (mainUsedMsg spelling)
     None => ()
-  gctx.crossRun.initOrdersRef :=
-    (mid, order) :: gctx.crossRun.initOrdersRef.value
-  gctx.crossRun.initReachRef :=
-    (mid, initReachSummary graph) :: gctx.crossRun.initReachRef.value
   (
     schemes,
     marked,
@@ -3089,23 +3049,6 @@ mainSpellingsOf mctx envs marked =
           (optionOr [] (omLookup source envs.deDefiners)))
     imported
     (aliasImports marked)
-
--- The impl rows outside [mid]'s import closure, and the rows inside it that may run one
--- (`carriedImplReach`), that the sites its check just queued may select
--- (`unimportedSelections`), read from that stamping context.
-export
-moduleUnimportedSelections : GraphCtx ->
-  String ->
-  ModuleCtx ->
-  List (String, ImplRow)
-moduleUnimportedSelections gctx mid mctx = match gctx.graphRun.stampCtxs.value
-  c :: _ if c.scModule == mid =>
-    unimportedSelections
-      mctx
-      mid
-      (map fst (carriedImplReach mctx gctx.declEnvsRef.value mid))
-      c.scGoals
-  _ => panic "internal error: module `\{mid}` queued no stamping context"
 
 -- ── the other half of `selfDeclArities`, and it is NOT optional ──────────────
 -- `selfDeclArities` is a per-module VIEW; the ref it is written to is ALSO the ref the
@@ -3172,7 +3115,7 @@ attributeModuleEntries mid prog entries =
 --
 -- A module's contribution is what it declares *plus what it re-exports*, and the second
 -- half is not optional — it is the recurrence `.claude/workstreams/TYPECHECK.md` records for
--- #1283 and `renameAliasedMethods` (`types/typecheck.mdk`) already learned for the METHOD
+-- #1283 and `renameAliasedMethods` (`types/tc_scope.mdk`) already learned for the METHOD
 -- tables: "the decl's origin names the DECLARING module and the import path names the
 -- RE-EXPORTER, so the identity test misses."  Attributing only `declTopFnNames prog` means
 -- a pure re-exporter (`export import lib.def.{f}`, whose `prog` has no function definitions at
@@ -3221,20 +3164,14 @@ attributeSchemeOblsGo : String ->
   OrdMap Unit ->
   List ((String, Int), List VecObl) ->
   List ((String, String), List VecObl)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-attributeSchemeOblsGo _ _ _ [] = []
-attributeSchemeOblsGo mid progNames seen (e :: rest)
-  | not (omHasKey (fst (fst e)) progNames) =
-    attributeSchemeOblsGo mid progNames seen rest
-  | omHasKey (fst (fst e)) seen = attributeSchemeOblsGo mid progNames seen rest
-  | otherwise =
-    ((mid, fst (fst e)), snd e)
-      :: attributeSchemeOblsGo
-        mid
-        progNames
-        (omInsert (fst (fst e)) () seen)
-        rest
+attributeSchemeOblsGo mid progNames seen0 entries0 = go seen0 entries0
+  where
+    go _ [] = []
+    go seen (e :: rest)
+      | not (omHasKey (fst (fst e)) progNames) = go seen rest
+      | omHasKey (fst (fst e)) seen = go seen rest
+      | otherwise =
+        ((mid, fst (fst e)), snd e) :: go (omInsert (fst (fst e)) () seen) rest
 
 -- The method analog of `attributeModuleEntries`: attribute each method whose INTERFACE is declared in [prog]
 -- (carrying a methodPredicateSlotsRef entry) to [mid].  Keyed by the interface's module —
@@ -3287,82 +3224,186 @@ elabModuleStamp prev mid seedVars implDecls prog =
   -- Stampers execute after graph inference via `drainStampQueue`, not here.
   -- See `StampCtx` and `moduleStampOrder` for the replay mechanism.
   let seed = plainModuleSeed seedVars
-  withPreludeOrder
+  checkModuleFullImpl
+    prev.mcGraph
+    (checkRunResidue prev)
     mid
     seed
-    (checkModuleFullImpl
-      prev.mcGraph
-      (checkRunResidue prev)
-      mid
-      seed
-      implDecls
-      prog)
+    implDecls
+    prog
+    (preludeStepOf mid seed)
 
--- The core pass's result, with the prelude's initialisation order recorded under its
--- mangle id `core`, projected as `checkModuleFullDiags` projects a module's.  The core
--- pass runs neither rule (I2, I3) on the prelude.  [mid] is the pass's module id; a
--- module that is not the prelude records nothing here.
-withPreludeOrder : String ->
+-- The core pass's initialisation step: the prelude's order alone, under its mangle id
+-- `core`, as `initStepOf` makes a module's.  The core pass runs neither rule (I2, I3)
+-- on the prelude.  [mid] is the pass's module id; a module that is not the prelude has
+-- no step here.
+preludeStepOf : String ->
   ModuleSeed ->
-  (ModuleBindings, List Decl, ModuleCtx) ->
-  (ModuleBindings, List Decl, ModuleCtx)
-withPreludeOrder mid seed (bindings, marked, mctx) =
-  let envs = mctx.mcGraph.declEnvsRef.value
-  let cross = mctx.mcGraph.crossRun
+  ModuleBindings ->
+  List Decl ->
+  ModuleCtx ->
+  Option InitStep
+preludeStepOf mid seed bindings marked mctx =
   if isPreludeMid mid then
-    let inputs =
-      initInputsAt
+    Some
+      (initStepOf
+        OrderOnly
         "core"
         seed
         bindings
         marked
         mctx
-        envs
-        (declEnvsOrdOf "core" envs)
-        binopDispatchMethod
-        unopMethod
-        []
-    cross.initOrdersRef :=
-      ("core", initOrder (initGraphOf inputs)) :: cross.initOrdersRef.value
-  (bindings, marked, mctx)
+        mctx.mcGraph.declEnvsRef.value)
+  else
+    None
+
+-- What an initialisation step decides: the rules I2 and I3 with the order, or the order
+-- alone.
+data InitRules = CheckRules | OrderOnly
+
+-- The initialisation step of the module [key] whose check left [bindings], [marked] and
+-- [mctx] (`StampCtx.scInit`): the graph is built now, and the order, with the rules
+-- I2 and I3 under `CheckRules`, is decided in the drain over the graph narrowed by the
+-- routes the drain solved (`narrowSolvedSites`).  The step holds the part of the graph
+-- that narrowing can change the answer through (`narrowablePart`), the schemes the
+-- purity rule reads and the slot of the module's order row, not the marked tree; with
+-- no such part the answer is decided now and the step holds only it.  Every module's
+-- step lives until the graph-end drain, so what it holds is held for the whole drive.
+-- The slot is taken now, so the rows stay in the order the drive closed its
+-- modules whichever drain fills them.  A violation with no location is reported where
+-- the module's check ended.
+initStepOf : InitRules ->
+  String ->
+  ModuleSeed ->
+  ModuleBindings ->
+  List Decl ->
+  ModuleCtx ->
+  DeclEnvs ->
+  InitStep
+initStepOf rules key seed bindings marked mctx envs =
+  let inputs =
+    initInputsAt
+      key
+      seed
+      bindings
+      marked
+      mctx
+      envs
+      binopDispatchMethod
+      unopMethod
+  let graph = initGraphOf inputs
+  let purity = { inputs |
+    iiDecls = [],
+    iiMethodIfaces = omEmpty,
+    iiDispatchClosure = omEmpty,
+    iiCalleeIfaces = omEmpty,
+    iiImportedValues = omEmpty,
+    iiConstrained = omEmpty,
+  }
+  let at = mctx.mcLoc
+  let cross = mctx.mcGraph.crossRun
+  let older = listLen cross.initOrdersRef.value
+  cross.initOrdersRef := (key, []) :: cross.initOrdersRef.value
+  let decide g =
+    let (violations, order) = match rules
+      CheckRules => initRulesAndOrder purity g
+      OrderOnly => ([], initOrder g)
+    (map (initViolationDiag at) violations, placeOrderRow older (key, order))
+  match narrowablePart graph
+    None =>
+      let decided = decide graph
+      _ => decided
+    Some part => solved => decide (narrowSolvedSites solved part)
+
+-- The diagnostic a violation's rule reports, at the value's binding or else at [at].
+initViolationDiag : Option Loc -> InitViolation -> TcDiag
+initViolationDiag at violation =
+  let (code, loc, msg) = match violation
+    ImpureValue name row loc =>
+      (TToplevelEffect, loc, topLevelEffectMsg name row)
+    CyclicValue name path loc => (TCyclicValue, loc, cyclicValueMsg name path)
+  TcDiag code 1 (orElseLoc loc at) msg None None
+
+-- [rows], newest first, with the row [older] rows above the oldest replaced by [row].
+placeOrderRow : Int ->
+  (String, List String) ->
+  List (String, List String) ->
+  List (String, List String)
+placeOrderRow older row rows =
+  let newer = listLen rows - older - 1
+  if newer < 0 then
+    panic "internal error: an initialisation order row with no slot"
+  else
+    updateAt newer row rows
 
 -- #2705: the drain at the core pass's freeze (`checkCoreMemoized`), at a recording
 -- module's end and at a keyed drive's graph end (`diagsServe`).  Nothing is
 -- published: a check driver has no reader of the evidence table.
 --
 -- The sticky type-error cells are saved before the drain and restored after it, so
--- a recorded interface never carries a drain's diagnostics.  An unkeyed drive
--- (`driveGraphK`) keeps them instead; the two agree because the drain raises none on
--- an accepted program.  The drain's evidence holes are returned, not recorded: a
--- per-module diagnostics list is closed before any drain, so the caller attaches
--- them to it (`attachDrainFindings`).
+-- a recorded interface never carries a drain's diagnostics; the I2 and I3 verdicts
+-- are then armed again, as the unkeyed drive's `drainStampQueue` arms them.  The
+-- drain's evidence holes are returned, not recorded: a per-module diagnostics list is
+-- closed before any drain, so the caller attaches them to it (`attachDrainFindings`).
 export
 checkGraphFinish : ModuleCtx -> List DrainFinding
 checkGraphFinish mctx =
   let savedSticky = mctx.mcGraph.typeErrorsSticky.value
   let savedStickyDiags = mctx.mcGraph.typeErrorsStickyDiags.value
-  let holes = drainStampQueue mctx
+  let (holes, arm) = drainStampQueueArming mctx
   mctx.mcGraph.typeErrorsSticky := savedSticky
   mctx.mcGraph.typeErrorsStickyDiags := savedStickyDiags
+  arm ()
   holes
 
--- The stamped twin of the group's marked clauses — what inference reads.  Binding
--- ids are minted over the module's declaration heads (`stampTopScope`), so stamping
--- one group at a time yields the ids `stampBindingIds` would have.
-stampGroupClauses : ModuleMarking ->
+-- The scope invariants of the bodies stamping produced, reported as internal errors.
+-- A binding group's clauses and the tail declarations are checked; a `DFunDef` and a
+-- `DLetGroup` in the tail list are checked with their group, so the tail check skips them.
+groupRefFaults : (Ident -> Bool) ->
+  Option ModuleMarking ->
   List String ->
   OrdMap (List (List Pat, Expr)) ->
-  OrdMap (List (List Pat, Expr))
-stampGroupClauses mm members grouped =
-  mapGroupClauses (stampClauseWith mm.mmTop) members grouped
+  List RefFault
+groupRefFaults _ None _ _ = []
+groupRefFaults declared (Some _) members grouped =
+  flatMap (m => memberRefFaults declared (omLookup m grouped)) members
 
--- The stamped twin of the tail declarations, for their inference; binding groups
--- were stamped as the schedule reached them and are not walked again.
-stampTailDecls : OrdMap Int -> List Decl -> List Decl
-stampTailDecls top decls = map (stampTailDecl top) decls
+memberRefFaults : (Ident -> Bool) ->
+  Option (List (List Pat, Expr)) ->
+  List RefFault
+memberRefFaults _ None = []
+memberRefFaults declared (Some clauses) =
+  flatMap
+    ((ps, body) => clauseRefFaults ps body ++ clauseGlobalFaults declared body)
+    clauses
 
-stampTailDecl : OrdMap Int -> Decl -> Decl
-stampTailDecl _ (d@(DFunDef _ _ _ _ _ _)) = d
-stampTailDecl _ (d@(DLetGroup _ _)) = d
-stampTailDecl top (DAttrib attrs d) = DAttrib attrs (stampTailDecl top d)
-stampTailDecl top d = stampDeclWith top d
+tailRefFaults : (Ident -> Bool) ->
+  Option ModuleMarking ->
+  List Decl ->
+  List RefFault
+tailRefFaults _ None _ = []
+tailRefFaults declared (Some _) decls = flatMap (tailDeclFaults declared) decls
+
+tailDeclFaults : (Ident -> Bool) -> Decl -> List RefFault
+tailDeclFaults _ (DFunDef _ _ _ _ _ _) = []
+tailDeclFaults _ (DLetGroup _ _) = []
+tailDeclFaults declared (DAttrib _ d) = tailDeclFaults declared d
+tailDeclFaults declared d =
+  localRefFaults d ++ localGlobalFaults declared d ++ declOriginFaults d
+
+-- What the graph's declarations answer for [i]; a drive with no mark sets
+-- declares everything.
+declaredAt : ModuleCtx -> Ident -> Bool
+declaredAt mctx = match mctx.mcGraph.markSetsRef.value
+  Some ms => ms.msDeclared
+  None => _ => True
+
+-- Clause 1 is checked for a module resolve accepted only: `graphRejected` lists
+-- the modules it rejected, whose trees keep the `EVar` the error names.
+reportRefFaults : ModuleCtx -> List RefFault -> Unit
+reportRefFaults mctx faults =
+  let mid = mctx.mcCells.currentModuleRef.value
+  each
+    (f =>
+      pushTypeErrorAt mctx TInternalStamp (refFaultLoc f) (refFaultMessage f))
+    (clauseOneIn mid (not (contains mid mctx.mcGraph.graphRejected)) faults)

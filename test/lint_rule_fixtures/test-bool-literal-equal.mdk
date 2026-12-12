@@ -39,6 +39,6 @@ notEqualVerb a = expectNotEqual True (a == 1)
 test "a bool literal inside a test body" = expectEqual True (isReady 1)
 
 -- POSITIVE, inside a `prop` decl body.
--- expect-next-line rule-test-bool-literal-equal
 prop "a bool literal inside a prop body" (n : Int) =
+  -- expect-next-line rule-test-bool-literal-equal
   expectEqual (isReady n) False

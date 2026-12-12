@@ -1,0 +1,106 @@
+"""Generate typed Medaka for the twelve module interfaces used by the startup fixture."""
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import re
+import runpy
+import sys
+
+plan, values, interface, output = map(Path, sys.argv[1:])
+wire = runpy.run_path(str(Path(__file__).with_name("records.py.txt")))
+outer, (inner, *sections) = wire["parse"](values.read_bytes())
+assert outer == inner == b"list"
+header, index, *parts = interface.read_bytes().splitlines(keepends=True)
+assert len(parts) == len(sections)
+
+constructors = defaultdict(set)
+for name, (owner, _, _, _) in wire["schema"](plan).items():
+    fused = re.fullmatch(r"m([0-9a-f]+)__(.*)", name)
+    mid, label = (bytes.fromhex(fused[1]).decode(), fused[2]) if fused else (owner.rpartition(".")[0], name)
+    constructors[name].add((mid, label))
+    constructors[label].add((mid, label))
+
+aliases = {}
+ground_modules = {"types.repr", "types.effect_rows", "types.effect_domain", "types.effect_authority", "types.runtime_types"}
+
+
+def constructor(atom):
+    (qualified,) = constructors[wire["spelling"](atom)]
+    return qualified
+
+
+def section_source(number, section):
+    counts = Counter()
+    bindings = []
+    shared = {}
+    cells = set()
+
+    def freeze(node):
+        if not isinstance(node, list):
+            return node
+        key = tuple(map(freeze, node))
+        counts[key] += 1
+        return key
+
+    def expression(node):
+        tag, *args = node
+        if tag == b"ctor":
+            mid, name = constructor(args[0])
+            prefix = aliases.setdefault(mid, f"Lib{len(aliases)}") + "." if mid and mid != "core" else ""
+            fields = list(map(emit, args[1:]))
+            if (mid, name) == ("types.registry", "SpellingPop"):
+                name = "spFromProjections"
+            if (mid, name) == ("frontend.ast", "IdentBuiltin"):
+                return prefix + "identOriginBuiltin"
+            if (mid, name) == ("frontend.ast", "IdentModule"):
+                return f'(optionOrPanic "invalid module origin" ({prefix}identOriginOf ({prefix}OriginModule {fields[0]})))'
+            head = prefix + name
+            return "(" + " ".join([head, *fields]) + ")" if fields else head
+        if tag == b"bool":
+            return {b"true": "True", b"false": "False"}[args[0]]
+        if tag == b"unit":
+            return "()"
+        if tag in (b"float", b"int"):
+            return "(" + args[0].decode() + ")"
+        if tag == b"string":
+            return json.dumps(wire["spelling"](args[0]), ensure_ascii=False)
+        if tag in (b"list", b"tuple"):
+            left, right = ("[", "]") if tag == b"list" else ("(", ")")
+            return left + ", ".join(map(emit, args)) + right
+        if tag in (b"ref", b"use"):
+            name = "cell" + args[0].decode()
+            if tag == b"ref":
+                assert name not in cells
+                bindings.append((name, "Ref " + emit(args[1])))
+                cells.add(name)
+            if name not in cells:
+                raise ValueError(f"{name}: source factory requires acyclic reference initialization")
+            return name
+        raise ValueError(tag)
+
+    def emit(node):
+        if node in shared:
+            return shared[node]
+        result = expression(node)
+        ground = node[0] == b"string" or (node[0] == b"ctor" and constructor(node[1])[0] in ground_modules)
+        if counts[node] > 1 and len(result) > 35 and ground:
+            name = f"part{len(shared)}"
+            bindings.append((name, result))
+            shared[node] = name
+            return name
+        return result
+
+    body = emit(freeze(section))
+    lets = "".join(f"  let {name} = {value}\n" for name, value in bindings)
+    return f"section{number} : Unit -> ModuleSection\nsection{number} () =\n{lets}  {body}\n"
+
+
+definitions = [section_source(i, section) for i, section in enumerate(sections)]
+imports = ["import types.module_interface_sexp.{ModuleSection}"]
+imports.extend(f"import {mid} as {label}" for mid, label in sorted(aliases.items()))
+arms = []
+for i, part in enumerate(parts):
+    key = json.dumps(part.decode(), ensure_ascii=False)
+    arms.append(f"  | text == {key} = Some (section{i} ())")
+selector = "\nexport\nsectionFor : String -> Option ModuleSection\nsectionFor text\n" + "\n".join(arms) + "\n  | otherwise = None\n"
+output.write_text("\n".join(imports) + "\n\n" + "\n".join(definitions) + selector)

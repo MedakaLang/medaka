@@ -2,7 +2,7 @@ import frontend.ast.{Loc(..), Lit(..)}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CField(..), CArm(..),
   CGuard(..), CTree(..), CTBranch(..), FailSite(..), CStmt(..), CImplEntry(..),
-  CImplBody(..), siteSentinelName
+  CImplBody(..), CallSite(..), siteSentinelName
 }
 import ir.constructor_facts.{planConstructors}
 import backend.runtime_layout.{
@@ -12,7 +12,8 @@ import backend.runtime_layout.{
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames
 }
-import map.{entries, fromList, get}
+import map.{Map, entries, fromList, get, set, size}
+import list.{sortOn}
 
 public export data PackageIdentity = PackageIdentity {
   fingerprint : String,
@@ -96,7 +97,7 @@ sitePackable (Loc f sl sc el ec) =
 
 fileOf : Loc -> OrdMap Int -> OrdMap Int
 fileOf (l@(Loc f _ _ _ _)) files =
-  if sitePackable l then omInsert f 0 files else files
+  if sitePackable l && not (omHasKey f files) then omInsert f 0 files else files
 
 bindFiles : OrdMap Int -> CBind -> OrdMap Int
 bindFiles files (CBind _ clauses loc _) =
@@ -136,12 +137,14 @@ implFiles files (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body)) =
 exprFiles : OrdMap Int -> CExpr -> OrdMap Int
 exprFiles files (CLit _) = files
 exprFiles files (CVar _ _) = files
-exprFiles files (CApp (CVar name _) [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] _) =
+exprFiles files (CApp (CVar name _) [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] (CallSite _ _ loc)) =
+  let known = fileOf loc files
   if name == siteSentinelName then
-    fileOf (Loc f line col endLine endCol) files
+    fileOf (Loc f line col endLine endCol) known
   else
-    files
-exprFiles files (CApp head args _) = fold exprFiles (exprFiles files head) args
+    known
+exprFiles files (CApp head args (CallSite _ _ loc)) =
+  fold exprFiles (exprFiles (fileOf loc files) head) args
 exprFiles files (CLam _ body) = exprFiles files body
 exprFiles files (CLet _ _ rhs body) = exprFiles (exprFiles files rhs) body
 exprFiles files (CLetGroup binds body) =
@@ -260,7 +263,42 @@ export
 planPackageIdentity : String ->
   CProgram ->
   Result (List IdentityDefect) PackageIdentity
-planPackageIdentity fingerprint cp =
+planPackageIdentity = planIdentityFrom emptyPackage
+
+-- The file id a library package numbers from: its first file is
+-- `packageFileBase + 1`. A binary that links the package keeps its own program's
+-- file table at ids `1..K` and the loader joins the two, so the base sits above
+-- any program's file count and the package's ids do not depend on it. Ids
+-- between K and the base name no file.
+export
+packageFileBase : Int
+packageFileBase = 4096
+
+-- The prefix a library package puts on each file's name (the path below the root
+-- it was built from), so no program file's name equals one of the package's and
+-- takes its id.
+export
+packageFileMark : String
+packageFileMark = "<stdlib>/"
+
+-- The empty identity a library package is planned over, so its files number
+-- from `packageFileBase`.
+export
+libraryBase : PackageIdentity
+libraryBase = { emptyPackage | fileHigh = packageFileBase }
+
+-- A package's identity, its files numbered from `packageFileBase`.
+export
+planLibraryIdentity : String ->
+  CProgram ->
+  Result (List IdentityDefect) PackageIdentity
+planLibraryIdentity = planIdentityFrom libraryBase
+
+planIdentityFrom : PackageIdentity ->
+  String ->
+  CProgram ->
+  Result (List IdentityDefect) PackageIdentity
+planIdentityFrom base fingerprint cp =
   map
     (plan => PackageIdentity {
       fingerprint = fingerprint,
@@ -268,9 +306,19 @@ planPackageIdentity fingerprint cp =
       types = (plan : IdentityPlan).types,
       files = (plan : IdentityPlan).files,
       typeHigh = highWater 0 (plan : IdentityPlan).types,
-      fileHigh = highWater 0 (plan : IdentityPlan).files,
+      fileHigh = highWater base.fileHigh (plan : IdentityPlan).files,
     })
-    (planProgramIdentity emptyPackage cp)
+    (planProgramIdentity base cp)
+
+-- [base] once a program planned against it has its types: every assignment of
+-- [plan], which keeps each of [base]'s. Its files stay [base]'s, since each
+-- object carries its own.
+export
+withPlannedTypes : PackageIdentity -> IdentityPlan -> PackageIdentity
+withPlannedTypes base plan = { base |
+  types = plan.types,
+  typeHigh = highWater base.typeHigh plan.types,
+}
 
 highWater : Int -> OrdMap Int -> Int
 highWater initial table =
@@ -357,3 +405,34 @@ packSite plan (loc@(Loc f line col _ _)) =
     None => panic "identity: missing file \{f}"
     Some n =>
       n * shiftLeft 1 siteFileShift + line * shiftLeft 1 siteLineShift + col
+
+-- A package token identifies a full range even when two expressions start at
+-- the same column. The ordinary packed start resolves through the caller's
+-- file table, so the binary carries no installation-specific paths.
+export type PackageSiteMap = Map (Int, Int, Int) Int
+
+export
+packageRangeToken : Ref PackageSiteMap -> Int -> Loc -> Int
+packageRangeToken sites start (Loc _ sl sc el ec) =
+  if start == 0
+    || sl <= 0
+    || el < sl
+    || el == sl && ec < sc
+    || ec < 0
+    || el > 4294967295
+    || ec > 4294967295 then
+    start
+  else
+    let key = (start, el, ec)
+    let table = !sites
+    let index = match get key table
+      Some n => n
+      None =>
+        let n = size table
+        sites := set key n table
+        n
+    shiftLeft 1 (siteFileShift + siteFileBits) + index
+
+export
+packageRangeRows : PackageSiteMap -> List (Int, Int, Int)
+packageRangeRows sites = map fst (sortOn snd (entries sites))

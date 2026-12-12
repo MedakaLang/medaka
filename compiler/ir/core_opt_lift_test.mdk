@@ -369,12 +369,12 @@ nestedBody =
                 [PVar "m" noDeclLoc noBinderId]
                 (CBinPrim "+" (var "m") (var "b") "Int" noDeclLoc),
             ]
-            (CApp (var "inner") [var "n"] (CallSite CallExact False)))
+            (CApp (var "inner") [var "n"] (CallSite CallExact False noDeclLoc)))
           (var "a")
           "Int"
           noDeclLoc),
     ]
-    (CApp (var "outer") [CLit (LInt 10)] (CallSite CallExact True))
+    (CApp (var "outer") [CLit (LInt 10)] (CallSite CallExact True noDeclLoc))
 
 var : String -> CExpr
 var x = CVar x AGlobal

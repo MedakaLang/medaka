@@ -1,0 +1,81 @@
+-- L1/L2: a fall-through that mentions the captured name inside a nested match (body and arm guard), let (value and function), do block, if, list, tuple, range or unary minus reads the top-level `y` (10), never the 5 bound by `Some y <-`
+y : Int
+y = 10
+
+matchBody : Option Int -> Int
+matchBody x
+  | Some y <- x, y > 100 = y
+  | otherwise =
+    match x
+      Some _ => y
+      None => 0
+
+matchGuard : Option Int -> Int
+matchGuard x
+  | Some y <- x, y > 100 = y
+  | otherwise =
+    match x
+      Some z if z < y => 1
+      _ => 0
+
+letValue : Option Int -> Int
+letValue x
+  | Some y <- x, y > 100 = y
+  | otherwise =
+    let w = y
+    w + 1
+
+letFn : Option Int -> Int
+letFn x
+  | Some y <- x, y > 100 = y
+  | otherwise =
+    let g z = z + y
+    g 1
+
+doBlock : Option Int -> Option Int
+doBlock x
+  | Some y <- x, y > 100 = Some y
+  | otherwise =
+    do
+      z <- Some 1
+      pure (z + y)
+
+ifThen : Option Int -> Int
+ifThen x
+  | Some y <- x, y > 100 = y
+  | otherwise = if y > 5 then y else 0
+
+listElem : Option Int -> Int
+listElem x
+  | Some y <- x, y > 100 = y
+  | otherwise =
+    match [y, 2]
+      h :: _ => h
+      [] => 0
+
+tupleElem : Option Int -> Int
+tupleElem x
+  | Some y <- x, y > 100 = y
+  | otherwise = fst (y, 2)
+
+range : Option Int -> Int
+range x
+  | Some y <- x, y > 100 = y
+  | otherwise = length [1..=y]
+
+negate : Option Int -> Int
+negate x
+  | Some y <- x, y > 100 = y
+  | otherwise = -y
+
+main =
+  println (matchBody (Some 5))
+  println (matchGuard (Some 5))
+  println (letValue (Some 5))
+  println (letFn (Some 5))
+  println (doBlock (Some 5))
+  println (ifThen (Some 5))
+  println (listElem (Some 5))
+  println (tupleElem (Some 5))
+  println (range (Some 5))
+  println (negate (Some 5))

@@ -1,0 +1,54 @@
+from pathlib import Path
+import argparse,csv,os,random,subprocess as sp,statistics,time,select,tempfile
+
+parser=argparse.ArgumentParser(description='Measure fresh interpreter processes, with warm filesystem caches.')
+parser.add_argument('installation',type=Path,help='installed Medaka tree containing medaka, runtime and stdlib')
+parser.add_argument('fixture',type=Path,help='path to the Medaka startup4 source fixture')
+parser.add_argument('output',type=Path,help='parent of the new directory for sources and elapsed samples')
+opts=parser.parse_args()
+install=opts.installation.resolve(strict=True)
+fixture=opts.fixture.resolve(strict=True)
+d=Path(tempfile.mkdtemp(dir=opts.output.resolve(strict=True),prefix='vm-interpreter-startup-'))
+print(d,flush=True)
+print('CPU affinity', sorted(os.sched_getaffinity(0)),flush=True)
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','GHC_ENVIRONMENT','OCAMLINIT'))}
+env.update(MEDAKA_ROOT=str(install), MEDAKA_STRICT='1',TMPDIR=str(d))
+for f,src in {'Hello.hs':'main = putStrLn "hi"\n','hello.ml':'let () = print_endline "hi"\n','hello.mdk':'main = println "hi"\n','Four.hs':'import qualified Data.List\nimport qualified Data.Array\nimport qualified Data.Map.Strict\nimport qualified Data.Set\nmain = putStrLn "hi"\n','four.ml':'open List\nopen Array\nopen Map\nopen Set\nlet () = print_endline "hi"\n','four.mdk':'import list\nimport array\nimport map\nimport set\nmain = println "hi"\n'}.items(): (d/f).write_text(src)
+sp.run(['ocamlc','-o','hello.byte','hello.ml'],check=True,cwd=d,capture_output=True,env=env)
+# Keep the toplevel's input directory free of compiled interfaces for the source arms.
+(d/'hello.cmi').rename(d/'prebuilt-hello.cmi');(d/'hello.cmo').rename(d/'prebuilt-hello.cmo')
+gh=['ghci','-ignore-dot-ghci','-v0'];oc=['ocaml','-noinit'];med=[str(install/'medaka'),'run','--engine=vm']
+cases={'ghci-ready':(gh,b'putStrLn "READY"\n'), 'ocaml-ready':(oc+['-noprompt','-no-version'],b'print_endline "READY";;\n'), 'ghci-source':(gh+['-fbyte-code','Hello.hs','-e','main'],None),'ocaml-source':(oc+['hello.ml'],None),'medaka-source':(med+['hello.mdk'],None),'ghci-four':(gh+['-fbyte-code','Four.hs','-e','main'],None),'ocaml-four':(oc+['four.ml'],None),'medaka-four':(med+['four.mdk'],None),'medaka-acceptance':(med+[str(fixture)],None),'ocaml-bytecode':(['ocamlrun','hello.byte'],None)}
+def trial(name):
+ argv,form=cases[name]
+ start=time.perf_counter_ns()
+ if form is None:
+  r=sp.run(argv,stdin=sp.DEVNULL,cwd=d,capture_output=True,env=env,timeout=30)
+  end=time.perf_counter_ns()
+  assert (r.returncode,r.stdout.strip(),r.stderr)==(0,b'hi',b''),(name,r.returncode,r.stdout,r.stderr)
+ else:
+  with sp.Popen(argv,cwd=d,stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.PIPE,env=env,bufsize=0) as p:
+   seen=b''
+   p.stdin.write(form);p.stdin.flush()
+   while b'READY\n' not in seen:
+    assert select.select([p.stdout],[],[],20)[0],(name,seen)
+    chunk=os.read(p.stdout.fileno(),4096)
+    assert chunk,(name,seen,p.stderr.read())
+    seen+=chunk
+   end=time.perf_counter_ns()
+   _,err=p.communicate(b':quit\n' if name=='ghci-ready' else b'#quit;;\n',timeout=15)
+   assert p.returncode==0 and not err,(name,p.returncode,err)
+ return (end-start)/1e6
+rng=random.Random(4792)
+results={n:[] for n in cases}
+with (d/'samples.tsv').open('w') as stream:
+ w=csv.writer(stream,delimiter='\t',lineterminator='\n');w.writerow(['round','sequence','case','elapsed_ms'])
+ for i in range(-2,31):
+  names=list(cases);rng.shuffle(names)
+  for j,name in enumerate(names):
+   ms=trial(name)
+   if i>=0:results[name].append(ms);w.writerow([i,j,name,round(ms,4)])
+  stream.flush()
+  if i in (0,10,30): print(i+1,{k:round(statistics.median(v),2) for k,v in results.items()},flush=True)
+for k,v in results.items():
+ q=statistics.quantiles(v,n=4,method='inclusive');print(k,round(statistics.median(v),2),[round(q[0],2),round(q[2],2)],flush=True)

@@ -1,0 +1,2 @@
+export interface I x where
+  sz : x -> Int

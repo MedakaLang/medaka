@@ -1,0 +1,22 @@
+#!/bin/sh
+# Wasm: does each pipeline complete at 10^5 and 10^6, and its node instruction
+# count (JIT included, so only a coarse signal).  allocBytes is removed: the
+# wasm profile has no <IO>.
+D=/var/tmp/medaka-sprints/design-d2-iteration-protocol/raw
+W=/root/medaka/.claude/worktrees/agent-a6c0b55b8a99d4136
+O=$D/out/wasm; mkdir -p "$O"
+rm -f "$O/results.tsv"
+for v in t_v0_hand t_va_list t_va_fold t_vb_step t_vb_iface t_vc_seq t_vd_reduce t_vd_foldUntil; do
+  for n in 100000 1000000; do
+    S=$O/${v}_$n.mdk
+    sed -e "s|@N@|$n|g" -e '/allocBytes/d' -e '/println "alloc/d' "$D/pipeline/$v.mdk" > "$S"
+    MEDAKA_STRICT=1 MEDAKA_WASM_EMITTER="$W/test/bin/wasm_emit_modules_main" "$W/medaka" build --target wasm "$S" -o "$O/${v}_$n.wasm" > "$O/${v}_$n.build.txt" 2>&1
+    b=$?
+    timeout 300 perf stat -x, -e instructions:u -o "$O/${v}_$n.perf" node "$W/test/wasm/run.js" "$O/${v}_$n.wasm" > "$O/${v}_$n.out" 2> "$O/${v}_$n.err"
+    rc=$?
+    ins=$(grep instructions "$O/${v}_$n.perf" | cut -d, -f1)
+    err=$(head -c 120 "$O/${v}_$n.err" | tr '\n' ' ')
+    printf '%s\t%s\tbuild=%s\trun=%s\t%s\t%s\t%s\n' "$v" "$n" "$b" "$rc" "$ins" "$(head -1 "$O/${v}_$n.out")" "$err" >> "$O/results.tsv"
+  done
+done
+echo done

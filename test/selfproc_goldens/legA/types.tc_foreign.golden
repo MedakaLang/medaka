@@ -40,6 +40,7 @@ ffiSameNames : List String -> List String -> Bool
 ffiSameParam : EffParamTy -> EffParamTy -> Bool
 ffiSameRow : List EffAtomTy -> List String -> List EffAtomTy -> List String -> Bool
 ffiSameTy : List (TabKey, (List String, Ty)) -> Ty -> Ty -> Bool
+ffiSigAlphaEqual : ModuleCtx -> Ty -> Ty -> Bool
 ffiSigArgHeadsWith : List (TabKey, (List String, Ty)) -> Ty -> List String
 ffiSigInstance : ModuleCtx -> Ty -> Ty -> Option (List (String, Ty))
 ffiSigRetHeadWith : List (TabKey, (List String, Ty)) -> Ty -> String
@@ -52,7 +53,9 @@ ffiTyHeadNameWith : List (TabKey, (List String, Ty)) -> Ty -> String
 freeAuthorityNames : List String -> List EffAtomTy -> List String
 namedArgOrder : Ty -> List (String, Int)
 namedArgPositions : Ty -> Int -> List (String, Int)
+nonGeneratedExternDecls : List Decl -> List Decl
 positionCells : ModuleCtx -> List (String, Int) -> List (Int, Ref Authvar)
 positionalSigVars : List (String, Int) -> List (Int, Ref Authvar) -> SigVars
 pushFfiDiag : ModuleCtx -> FfiDiag -> Unit
+sameSpineRows : List (List EffAtomTy, List String) -> List (List EffAtomTy, List String) -> Bool
 withFreeAuths : List (String, Ref Authvar) -> SigVars -> SigVars

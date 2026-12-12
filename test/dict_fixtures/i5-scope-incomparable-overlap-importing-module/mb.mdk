@@ -1,0 +1,10 @@
+import lib.{C, c, Pair(..)}
+import ma.{TA(..)}
+
+public export data TB = TB
+
+-- Incomparable with ma's `impl C (Pair TA b)`, which this module has in scope.
+export impl C (Pair a TB) where
+  c _ = "mb"
+
+export onlyMa = c (Pair TA True)

@@ -4,6 +4,10 @@
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
 declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
+declare i64 @mdk_apply_at(i64, i64, ptr, ptr, i64)
+declare i64 @mdk_apply_tail(i64, i64, ptr, ptr)
+declare void @mdk_register_tail_vectors(ptr, i64)
+declare void @mdk_register_static_cells(ptr, i64)
 declare ptr @mdk_array_alloc(i64)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
@@ -117,6 +121,7 @@ declare i64 @mdk_string_index_of(i64, i64)
 declare i64 @mdk_string_starts_with(i64, i64)
 declare i64 @mdk_string_ends_with(i64, i64)
 declare i64 @mdk_string_count_occurrences(i64, i64)
+declare i64 @mdk_string_find_bytes_from(i64, i64, i64)
 declare i64 @mdk_string_last_index_of(i64, i64)
 declare i64 @mdk_string_to_int(i64)
 declare i64 @mdk_string_reverse(i64)
@@ -132,8 +137,17 @@ declare void @mdk_set_args(i32, ptr)
 declare i64 @mdk_args(i64)
 declare i64 @mdk_get_env(i64)
 declare i64 @mdk_with_file_bound(i64, i64, i64)
+declare i64 @mdk_file_open_read(i64, i64)
+declare i64 @mdk_file_open_write(i64, i64)
+declare i64 @mdk_file_read(i64, i64, i64, i64)
+declare i64 @mdk_file_write(i64, i64, i64, i64)
+declare i64 @mdk_file_seek_read(i64, i64, i64, i64)
+declare i64 @mdk_file_seek_write(i64, i64, i64, i64)
+declare i64 @mdk_file_close_read(i64, i64, i64)
+declare i64 @mdk_file_close_write(i64, i64, i64)
 declare i64 @mdk_read_file(i64, i64)
 declare i64 @mdk_read_file_bytes(i64, i64)
+declare i64 @mdk_copy_file(i64, i64, i64, i64)
 declare i64 @mdk_hash_file(i64, i64)
 declare i64 @mdk_write_file(i64, i64, i64)
 declare i64 @mdk_write_file_bytes(i64, i64, i64)
@@ -141,6 +155,7 @@ declare i64 @mdk_write_file_mode(i64, i64, i64, i64)
 declare i64 @mdk_append_file(i64, i64, i64)
 declare i64 @mdk_append_file_except_stdout(i64, i64, i64)
 declare i64 @mdk_file_exists(i64, i64)
+declare i64 @mdk_path_entry_exists(i64, i64)
 declare i64 @mdk_canonicalize_path(i64, i64)
 declare i64 @mdk_list_dir(i64, i64)
 declare i64 @mdk_read_line(i64)
@@ -148,15 +163,24 @@ declare i64 @mdk_read_line_opt(i64)
 declare i64 @mdk_read_all(i64)
 declare i64 @mdk_read_exactly(i64)
 declare i64 @mdk_make_dir(i64, i64)
+declare i64 @mdk_create_private_entry(i64, i64, i64)
 declare i64 @mdk_remove_file(i64, i64)
 declare i64 @mdk_rename(i64, i64, i64, i64)
 declare i64 @mdk_remove_dir(i64, i64)
 declare i64 @mdk_fsync(i64, i64)
 declare i64 @mdk_stat_file(i64, i64)
 declare i64 @mdk_file_mode(i64, i64)
+declare i64 @mdk_is_symlink(i64, i64)
+declare i64 @mdk_set_file_mode(i64, i64, i64)
+declare i64 @mdk_make_temp_dir(i64)
+declare i64 @mdk_read_link(i64, i64)
+declare i64 @mdk_create_symlink(i64, i64, i64)
+declare i64 @mdk_set_modified_time(i64, double, i64)
 declare i64 @mdk_run_command(i64, i64)
 declare i64 @mdk_run_command_batch(i64, i64, i64)
 declare i64 @mdk_executable_path(i64)
+declare i64 @mdk_current_dir(i64)
+declare i64 @mdk_environment(i64)
 declare i64 @mdk_build_fingerprint(i64)
 declare i64 @mdk_build_commit(i64)
 declare i64 @mdk_build_date(i64)
@@ -231,6 +255,12 @@ declare i64 @mdk_monotonic_sec(i64)
 declare void @mdk_sleep_ms(i64)
 declare i64 @mdk_alloc_bytes(i64)
 declare i64 @mdk_vm_load_object(i64, i64)
+declare i64 @mdk_vm_open_session(i64)
+declare i64 @mdk_vm_load_input(i64, i64, i64)
+declare i64 @mdk_vm_run_value(i64, i64)
+declare i64 @mdk_vm_read_binding(i64, i64)
+declare i64 @mdk_vm_value_scalar(i64, i64)
+declare i64 @mdk_vm_package_interface(i64)
 declare i64 @mdk_vm_run_int(i64, i64)
 declare i64 @mdk_vm_run_scalar(i64, i64, i64)
 declare i64 @mdk_vm_execute_reported(i64, i64, i64, i64, i64, i64, i64)
@@ -404,6 +434,23 @@ entry:
 }
 
 ; mdk-module program
+define internal tailcc i64 @mdk.vectortail.3(i64 %clos, ptr %argv) noinline {
+entry:
+  %t0 = getelementptr i64, ptr %argv, i64 0
+  %t1 = load i64, ptr %t0
+  %t2 = getelementptr i64, ptr %argv, i64 1
+  %t3 = load i64, ptr %t2
+  %t4 = getelementptr i64, ptr %argv, i64 2
+  %t5 = load i64, ptr %t4
+  %t6 = inttoptr i64 %clos to ptr
+  %t7 = getelementptr i8, ptr %t6, i64 8
+  %t8 = load i64, ptr %t7
+  %callee = inttoptr i64 %t8 to ptr
+  %result = musttail call tailcc i64 %callee(i64 %clos, i64 %t1, i64 %t3, i64 %t5)
+  ret i64 %result
+}
+
+; mdk-module program
 @mdk.slotclosure.5f5f757365725f5f3a3a45717c496e747c.6571 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a45717c496e747c.6571 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..3 = internal constant [2 x i64] [i64 4190803891842103885, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a45717c496e747c.6571 to i64)]
@@ -454,3 +501,8 @@ apend13:
   %t25 = load i64, ptr %t14
   ret i64 %t25
 }
+
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..4 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.3, ptr @mdk.vectortail.3, i64 3 }]
+; mdk-module program
+@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.70726f6772616d..4, i64 1 }

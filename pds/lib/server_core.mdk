@@ -45,7 +45,7 @@ import lib.credential.{
 import lib.cors.{isPreflight, preflightResponse, withAllowOrigin}
 import lib.websocket.{handshakeAccept}
 import u8 as U8
-import string.{join, splitAt, toInt, toLower, trimAscii}
+import string.{equalsIgnoreCaseAscii, join, splitAt, toInt, trimAscii}
 import lib.atsyntax.{validateHandle}
 import lib.addressing.{Addressed(..), address, inactiveRefusal}
 import lib.hosting.{
@@ -294,11 +294,11 @@ data Credential =
 data Presented = NoHeader | NotBearer | Bearer String
 
 -- RFC 7235 §2.1: the auth scheme is case-insensitive; the credential after it
--- is not, so only the scheme is lowercased.
+-- is not, so only the scheme is compared without case.
 bearerOf : String -> Presented
 bearerOf text =
   let (scheme, token) = splitAt 7 text
-  if toLower scheme == "bearer " then Bearer token else NotBearer
+  if equalsIgnoreCaseAscii scheme "bearer " then Bearer token else NotBearer
 
 -- Exactly one `Authorization` header is a credential. Two are a request whose
 -- credential is ambiguous, which is not a credential. A value that is not

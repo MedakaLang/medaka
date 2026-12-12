@@ -1,12 +1,13 @@
 # META
-source_lines=3594
+source_lines=3247
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
 -- interface continuation, serving, import seeding, publication, value-main judgment,
--- configuration and the verb-facing API; the pre-inference alias rewrite, a driver step
--- (`aliasSchemes`, `aliasSchemeEntry`, `coreAliasSchemes`, `renameAliasedMethods*`,
--- `deAliasMethod*`, `resolveAliasMethodSpellings`); and the `export import types.publish` facade.
+-- configuration and the verb-facing API; the alias seeding and restore, driver steps
+-- (`aliasSchemes`, `aliasSchemeEntry`, `coreAliasSchemes`, `deAliasMethodMembers`,
+-- `resolveAliasMethodSpellings`; the method-alias rewrite before inference is
+-- `renameAliasedMethods` in `types/tc_scope.mdk`); and the `export import types.publish` facade.
 -- Everything else the typechecker does is a `tc_*` module's: the per-module check is
 -- `types/tc_module.mdk`'s, interfaces, impls and coherence are `types/tc_global.mdk`'s, the
 -- dict-passing elaboration the backends consume is `types/tc_elab.mdk`'s, the expression
@@ -30,7 +31,7 @@ stages=DESUGAR,MARK
 -- residual and the evidence table) is what `run`, `build`'s child, `medaka test`'s
 -- phases and the emit entries consume.  They share one preamble, one per-module
 -- worker and one graph-end drain, so a module is checked against the same universe,
--- the same seed and the same mark sets on both.  `checkModulesK`, `checkModulesPartialK` and
+-- the same seed and the same mark sets on both.  `checkModules`, `checkModulesPartialK` and
 -- `checkModulesPartialLast` (LSP hover and completion reach the second through
 -- `driver/diagnostics.mdk`) are a second fold, `cmFold`: it marks but does not solve or drain,
 -- so its types are not the drive's by construction.  A keyed diagnostics drive
@@ -38,16 +39,8 @@ stages=DESUGAR,MARK
 -- which serves each unchanged module before the entry from its recorded interface
 -- (`types/module_interface.mdk`) instead of checking it.
 --
--- One thing the selections still differ on by construction, and it is observable:
--- `GOutTrees` promotes (inferred-constraint user fns join the dict-name set).  So
--- acceptance under one selection is still not proof about the other for a program that
--- promotes an inferred-constraint fn across modules; its consequence for the gate over
--- this compiler's own source is #1811.  `renameAliasedMethods` is NOT a second such
--- difference: it runs on both selections, because half (b) of it decides which
--- declaration a bare method name binds to, so skipping it on one selection would make
--- that selection typecheck a different program
--- (`test/run_check_agreement_fixtures/accept_1812_alias_import_order.mdk` and
--- `accept_1812_alias_first_then_explicit.mdk`, both accepted, printing 99).
+-- Both selections carry a definition's dictionary requirement through imports,
+-- including inferred constraints and names selected through aliases.
 --
 -- Single-file consumers are one-module projections of the same graph driver. There
 -- is no second stamper order; `checkOne*` and `elaborateOne`
@@ -55,7 +48,7 @@ stages=DESUGAR,MARK
 
 import types.invocation_basis.{
   readInvocationView,
-  requestedWrapperViewModules,
+  captureModulesOf,
   invocationResolver,
   slotVariances,
   ctorsByHead,
@@ -67,7 +60,6 @@ import types.invocation_basis.{
 import frontend.ast.{
   Ns(..),
   DataVis(..),
-  implMethodName,
   Ty(..),
   EffParamTy(..),
   TyConOrigin(..),
@@ -135,13 +127,15 @@ import types.tc_types.{
   DriveOutputs(..),
   withPublishedManifests,
   manifestDriverFor,
+  drivePrelude,
+  PreludeAnswer,
   Predicate(..),
   GraphRun(..),
   ModuleCtx(..),
   InvocationView(..),
   ModuleBindings(..),
   ExportBinding(..),
-  ModuleSeed(..),
+  ModuleSeed,
   PreludePreamble(..),
   GraphOut(..),
   ModuleServe(..),
@@ -155,9 +149,7 @@ import types.tc_types.{
 }
 import map as IdMap
 
-import types.evidence.{
-  ScopeId(..),
-}
+import types.evidence.{ScopeId(..)}
 import types.scopes.{
   ScopeOwner(..),
 }
@@ -210,7 +202,12 @@ import types.value_main.{inMainBinding}
 import frontend.resolve.{
   -- #1280: the extern-signature half of the identity supply — see `externSchemes`.
   stampTyOrigins,
-  runtimeExternTyOriginScope,
+  ResolvedProgram,
+  resolvedPreludeKey,
+  resolvedRuntime,
+  resolvedCore,
+  resolvedModules,
+  resolvedRejectedModules,
 }
 -- The type-aware non-exhaustive-`match` check (`checkMatchExhaustive` in compiler/frontend/exhaust.mdk)
 -- reuses the Maranget matrix machinery already ported in exhaust.mdk — the only
@@ -287,7 +284,8 @@ import types.runtime_types.{
 }
 import types.program_facts.{ProgramFacts, factsOfElab}
 import types.serve_policy.{
-  ServeOps(..), serveStateOf, diagsServe, treeServe, isSubject
+  DiagsPayload(..), ServeOps(..), StepKeys, diagsPayload, serveStateOf,
+  diagsServe, treeServe, isSubject
 }
 import types.prelude_interface.{
   PreludeInterface,
@@ -346,12 +344,11 @@ import types.tc_env.{
   ieRowOrd,
   ieRowsAll,
   ieRowTriple,
-  ifaceMethodNames,
+  ifaceNamedMethodRows,
   ifaceTabKey,
-  importedBindings,
   instRefMid,
   instRefSeq,
-  methodExportsIndex,
+  importerMethodRows,
   namesToSet,
   ordOfIndex,
   publicDataDecls,
@@ -363,13 +360,12 @@ import types.tc_diag_text.{
   stickyDiagsInPushOrder,
 }
 import types.tc_scope.{
-  aliasMethodNames,
-  aliasRowSpelling,
   importFormRows,
-  memberAliasCands,
-  moduleAliasKeys,
+  memberAliasSpellings,
+  qualifiedAliasSpellings,
+  renameAliasedMethods,
   seedExplicitOverWild,
-  useKeyCands,
+  seedFromBindings,
 }
 import types.tc_unify.{
   openScope,
@@ -421,6 +417,7 @@ import types.tc_mark.{
   constrainedSigNames,
   markDictNames,
   markSetsOf,
+  scopeAnswersOf,
 }
 import types.tc_occurrence.{
   argDispatchIndices, argDispatchIndicesById, methodConstraintNames
@@ -433,7 +430,7 @@ import types.tc_elab.{
   drivenEvidence,
 }
 import types.tc_global.{
-  globalCoherenceConflict,
+  graphCoherenceConflict,
 }
 import types.tc_module.{
   checkBodyImpl,
@@ -444,7 +441,9 @@ import types.tc_module.{
   externSchemesGo,
   settleClosedBody,
 }
-import types.tc_stamp.{captureTypeErrors, drainStampQueue, verdictFinding}
+import types.tc_stamp.{
+  captureTypeErrors, drainStampQueue, prependInterfaces, verdictFinding
+}
 
 -- What `IO` joins in this drive: the selected profile's grants of the alias
 -- labels, each at the parameter granted, in `hostLabels` order.  With no
@@ -522,12 +521,16 @@ defaultDriveInputs = DriveInputs {
   diExecutedMainDriver = None,
   diManifestRequests = [],
   diStdlibOwned = omEmpty,
+  diIncrements = omEmpty,
   diFlatEntryIsStdlib = False,
+  diOwnershipKnown = False,
   diTrace = None,
   diIoJoinGrants = ioJoinGrants None,
   diProfileName = "",
   diPreludeKey = None,
   diSibling = [],
+  diRejected = [],
+  diScopeAnswers = None,
 }
 
 -- The drive inputs a driver builds from the profile it selected and the loader's
@@ -543,7 +546,7 @@ defaultDriveInputs = DriveInputs {
 -- flattened the program into one anonymous decl list), so the entry's ownership
 -- arrives as its own Bool.
 --
--- NOT `projectTrustedMods` (`driver/loader.mdk`): that predicate answers a different
+-- NOT `projectTrust` (`driver/loader.mdk`): that predicate answers a different
 -- question (may module M *reference* an internal-only extern?) and is opt-in-able
 -- from any `medaka.toml` via `allow-internal` (#1713).  Routing this through it would
 -- let a user exempt their own externs from the stamp by writing one manifest line.
@@ -657,9 +660,9 @@ bindingGrantArity o _ sch =
   if o.doGrantsEnabled then listLen (grantOrder sch) else 0
 
 -- ── 1-module wrapper over the multi-module path ────────────────────────────
--- elaborateOne runs the SINGLE program [prog] (the user's decls, the live prelude
--- ALREADY shadow-dropped by the caller) through elaborateModules as the degenerate
--- 1-module list [(rootId, prog)], returning the flat shape its callers consume:
+-- elaborateOne runs the SINGLE program [resolved] (one module: the user's decls, the live
+-- prelude ALREADY shadow-dropped by the caller) through elaborateModules as the degenerate
+-- 1-module list, returning the flat shape its callers consume:
 -- core2 (dict-passed core) ++ the dict-passed module's decls.
 --
 -- The 1-module case automatically satisfies that shape's invariants — one
@@ -668,34 +671,22 @@ bindingGrantArity o _ sch =
 -- (ARGSTAMP-UNIFY Phase 4), so the return-position constrained-fn dict layer is
 -- present here too.
 --
--- The dict-name set is the module path's own: elaborateModules computes it via
--- `moduleDictNames` (the prelude's constrained names followed by the module graph's
--- FULL `constrainedSigNames`), rather than taking an externally built list.  This
--- wrapper therefore takes `coreDecls` SEPARATE (not pre-flattened into prog),
--- exactly as elaborateModules expects.  The grader for the Flat-vs-Module relation
+-- The wrapper keeps the prelude separate so its implicit bindings obey the
+-- same selection rules as a multi-module run. The one-module comparison
 -- is test/diff_compiler_flat_vs_onemodule.sh (ARCH B-2.1-a): it now pins the
 -- own acceptance and diagnostics, and grades the relation only through a clause
 -- true on both sides of the #1564 fix — every arm that ACCEPTS must compute the
 -- same value.  Read its header before changing either arm.
 export
-elaborateOne : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
-  List Decl
-elaborateOne inputs runtimeDecls coreDecls prog =
-  fst (elaborateOneFacts inputs runtimeDecls coreDecls prog)
+elaborateOne : DriveInputs -> ResolvedProgram -> List Decl
+elaborateOne inputs resolved = fst (elaborateOneFacts inputs resolved)
 
 -- `elaborateOne` with the `ProgramFacts` value its elaboration built, for a caller that lowers
 -- the flat decls.
 export
-elaborateOneFacts : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
-  (List Decl, ProgramFacts)
-elaborateOneFacts inputs runtimeDecls coreDecls (rootId, prog) =
-  let elab = elaborateModules inputs runtimeDecls coreDecls [(rootId, prog)]
+elaborateOneFacts : DriveInputs -> ResolvedProgram -> (List Decl, ProgramFacts)
+elaborateOneFacts inputs resolved =
+  let elab = elaborateModules inputs resolved
   let coreD = elab.erCore
   let modules = elab.erModules
   (coreD ++ flatMap snd modules, factsOfElab elab)
@@ -772,20 +763,11 @@ declBodyVarsOf _ _ = []
 -- blocker recorded at `dispHeadTab`, and the absent head #1279 bridges two
 -- distinct identities through.
 --
--- The scope is a parameter and not a `List Decl` prelude on purpose: two
--- `List Decl` arguments are positionally interchangeable and `stampTyHead`'s
--- immunity rule makes a wrong first stamp PERMANENT (`stampFlatTyOrigins`'
--- comment in `frontend/resolve.mdk` records that hazard costing a defect once
--- already).  Build it with `externTyOriginScope`, which owns the derivation of
--- WHY one scope is right for this population on both arms.
---
--- ⚠️ `externTyOriginScope []` at a call site is not a shrug: it is the same
--- historical "prelude boundary unknown" answer from that path when its
--- prelude declaration list is `[]` — those callers have already FLATTENED the prelude into the
--- program they check, so the prelude's own `Option`/`Ordering`/`Result`
--- declarations are unstamped on that path too and the two sides stay symmetric.
--- The builtin layer is still supplied there, so it is strictly more identity than
--- before, never a claim the driver cannot justify.
+-- The catalog is no module and has no scope of its own: its heads and labels are
+-- stamped from the prelude rung alone of the prelude the drive checks the
+-- program after ([prelude], `drivePrelude`), core's declarations by their
+-- declaring module and the language's by the builtin origin, the identity every
+-- other occurrence of those names carries.
 --
 -- 🚨 FILTER BEFORE STAMPING, AND THAT ORDER IS PERFORMANCE, NOT STYLE.  The first
 -- cut here was `externSchemesGo (stampTyOrigins scope decls)`, which is a no-op
@@ -802,11 +784,8 @@ declBodyVarsOf _ _ = []
 -- No before/after allocation number was taken, so this is a shape argument, not a
 -- perf result — do not cite it as one.  It needs no number to be the right shape:
 -- rebuilding what you are about to throw away is never the cheaper branch.
-externSchemes : ModuleCtx ->
-  OrdMap TyConOrigin ->
-  List Decl ->
-  List (String, Scheme)
-externSchemes mctx scope decls =
+externSchemes : ModuleCtx -> PreludeAnswer -> List Decl -> List (String, Scheme)
+externSchemes mctx prelude decls =
   let ds = externDecls decls
   -- #2074: THIS function is the stdlib extern CATALOG builder — its one call
   -- site passes `runtimeDecls`, and `userExternSchemes` (`types/tc_module.mdk`) is the
@@ -815,7 +794,7 @@ externSchemes mctx scope decls =
   -- answer for is known, and it is recorded here rather than re-derived.  See
   -- `ffiIsBuiltinExternName` for what reads it and why.
   noteBuiltinExternNames mctx.mcGraph ds
-  externSchemesGo mctx (stampTyOrigins scope ds)
+  externSchemesGo mctx (stampTyOrigins prelude ds)
 
 -- Union, never replace: a driver may build the catalog seed more than once per
 -- process (`medaka test` runs several engines), and a later call carrying a
@@ -953,33 +932,7 @@ ambiguousImportBinding mctx _ =
     xbScheme = Forall [ambiguousImportTyvarId] [] [] [] pureRow (TVar cell),
     xbStandalone = None,
     xbExtern = False,
-  }
-
-moduleImportSeed : ModuleCtx ->
-  List (String, Scheme) ->
-  List (String, (Option String, ExportBinding)) ->
-  ModuleSeed
-moduleImportSeed mctx base imported =
-  let selected =
-    importedBindingWinners mctx imported omEmpty (ambiguousImports imported)
-  ModuleSeed {
-    msSchemes =
-      base ++ map ((name, binding) => (name, binding.xbScheme)) selected,
-    msImportedValues =
-      omFromPairs
-        (flatMap
-          ((name, binding) => match binding.xbStandalone
-            Some scheme => [(name, scheme)]
-            None => [])
-          selected)
-        omEmpty,
-    msImportedNames = omFromNames (map fst selected) omEmpty,
-    msImportedExterns =
-      omFromNames
-        (flatMap
-          ((name, binding) => if binding.xbExtern then [name] else [])
-          selected)
-        omEmpty,
+    xbDictionary = False,
   }
 
 -- `import m as A` binds EVERY value m exports under `A.name` — so it enumerates the
@@ -1109,141 +1062,13 @@ importFormSchemes deps (UseAlias _ alias) depSchemes =
 importFormSchemes _ path depSchemes = importFormRows path depSchemes
 
 -- ── import aliasing of an interface/impl METHOD ─────────────────────────────────
--- A method is GLOBAL-BY-NAME.  Impl coalescing, dispatch routing, the emitter's method
--- tables and the METHOD-side dict-arity tables are every one of them keyed by the
--- method's own name, and there is exactly ONE cell per name — a method is deliberately
--- NOT a per-module binding (eval.mdk's globalCells / coalesceImpls).  So an alias of a
--- method is not a new binding at all: it is a second SPELLING of the same method.
---
--- No alias spelling is resolved here, module or member.  The alias spelling is what
--- makes the occurrence decidable.  Erasing `A.area` makes it the same name as an
--- unrelated imported standalone `area`, and the standalone shadow wins (#1386 Repro B);
--- erasing a member alias `import m.{area as computeArea}` makes the alias and a bare
--- `area` one name, so the import's method captures an `area` that resolve bound to
--- another declaration (#3708).  Inference gets the spelling supplied to it
--- (`aliasQualifiedMethodEntries`, `moduleMarkCtx`, `originMethodName`) and
--- `resolveAliasMethodSpellings` puts the occurrence back under its origin name once
--- inference is done, so every stage after elaboration still sees an ordinary method
--- reference and needs no alias awareness.
---
--- That is also precisely why the METHOD-side predicate carrier and its qualified
--- scoped projection need no alias re-keying the
--- way funConstraintsRef did: by the time they are built, no aliased method name survives.
--- The standalone `=>`-constrained functions are the opposite case — they ARE per-module
--- bindings that keep their local name, which is why they needed the re-keying.
---
--- What this pass does rewrite is a module alias's `DUse`: it keeps its own non-method
--- values and an `import m.{…m's methods…}` is appended beside it, so the origin name is
--- in scope for the occurrence `resolveAliasMethodSpellings` resolves it to.  A member
--- alias's `DUse` loses the member in that same restore, after inference.
--- Beside the rewritten modules it returns each module's admissions, which the drive's
--- mint installs (`GraphCtx.graphAdmittedMethodsRef`, read by `admittedIn`).
-renameAliasedMethods : List Decl ->
-  List (String, List Decl) ->
-  (OrdMap (List (String, String)), List (String, List Decl))
-renameAliasedMethods coreDecls modules =
-  let coreEntry = ("core", declMethodNames coreDecls)
-  let methodsPerMid = coreEntry :: methodsPerMidGo [coreEntry] modules
-  let admitted =
-    omFromPairs
-      (map
-        ((mid, prog) => (mid, synthesizedAdmissions methodsPerMid prog))
-        modules)
-      omEmpty
-  (admitted, map (renameAliasedMethodsIn methodsPerMid) modules)
-
+-- The rewrite before inference is `renameAliasedMethods`
+-- (compiler/types/tc_scope.mdk), whose header carries the design; the restore after
+-- inference is `resolveAliasMethodSpellings` below.  Module [mid]'s admissions, the
+-- pairs that rewrite admitted for dispatch without the program binding them.
 admittedIn : GraphCtx -> String -> List (String, String)
 admittedIn gctx mid =
   optionOr [] (omLookup mid gctx.graphAdmittedMethodsRef.value)
-
--- Every method of an alias-imported module, the names `deAliasMethodImports` admits.
--- The seed never sees that synthetic import (`explicitOverWild`), so `importSeed` reads
--- this only to leave a written import of one of those methods without a supplier.
-synthesizedAdmissions : List (String, List String) ->
-  List Decl ->
-  List (String, String)
-synthesizedAdmissions _ [] = []
-synthesizedAdmissions mm ((DAttrib _ d) :: rest) =
-  synthesizedAdmissions mm (d :: rest)
-synthesizedAdmissions mm ((DUse _ path _) :: rest) =
-  let mid = useModId path
-  let here = match lookupAssoc mid mm
-    None => []
-    Some methods => match path
-      UseAlias _ _ => map (n => (mid, n)) methods
-      _ => []
-  here ++ synthesizedAdmissions mm rest
-synthesizedAdmissions mm (_ :: rest) = synthesizedAdmissions mm rest
-
--- A module's method set is what it DECLARES *plus what it RE-EXPORTS*, folded in
--- dependency-first (loader) order so a re-export resolves against its source's
--- already-computed set (and a >1-hop chain still resolves).
---
--- The `++ reexportedMethodNames` half closes a run≠build divergence that predates
--- core re-exports and is NOT core-specific: with a module's set limited to its own
--- `declMethodNames`, a module that re-exports a method did not list it, so at an
--- importer's `import reExporter.{method as alias}` neither half of the rewrite fired
--- — the alias was not dropped from the DUse (b) and references were not renamed to the
--- origin (a).  `run` still worked (eval's import frame binds the alias to the origin's
--- cell), but a method is global-by-name with no per-module symbol, so EMIT had nothing
--- to bind `alias` to and died with `unbound variable '<alias>'`.  Observed on a pure
--- user-module chain (b defines `area`; c re-exports it; main imports `area as surface`
--- → run prints 16, build fails), and on `import list.{filter as f}` once
--- `export import core.{filter}` began re-exporting at all.
-methodsPerMidGo : List (String, List String) ->
-  List (String, List Decl) ->
-  List (String, List String)
-methodsPerMidGo _ [] = []
-methodsPerMidGo acc ((mid, decls) :: rest) =
-  let names = declMethodNames decls ++ reexportedMethodNames acc decls
-  let entry = (mid, aliasMethodNames decls names)
-  entry :: methodsPerMidGo (entry :: acc) rest
-
--- method names a module re-exports via `export import src.{…}` (`DUse True`), taken
--- from `acc` — the dependency's already-folded method set.
-reexportedMethodNames : List (String, List String) -> List Decl -> List String
-reexportedMethodNames acc ds =
-  flatMap (reexportedMethodsOf acc) (pubUsePaths ds)
-
-reexportedMethodsOf : List (String, List String) -> UsePath -> List String
-reexportedMethodsOf acc path = match lookupAssoc (useModId path) acc
-  None => []
-  Some srcMethods => match importedBindings path
-    -- `export import src.*` re-exports every one of src's methods
-    None => srcMethods
-    Some bs => filterList (n => contains n srcMethods) (map fst bs)
-
--- Only a MODULE alias is rewritten before inference (`deAliasMethodImports`).  A
--- member alias reaches inference as written, so `import m.{mth as loc}` binds `loc`
--- and not `mth`; `resolveAliasMethodSpellings` restores the origin name afterwards.
--- The pass is a no-op on a module whose imports name no method.
-renameAliasedMethodsIn : List (String, List String) ->
-  (String, List Decl) ->
-  (String, List Decl)
-renameAliasedMethodsIn methodsPerMid (mid, prog) =
-  (mid, flatMap (deAliasMethodImports methodsPerMid) prog)
-
--- `import m as A` is kept (its non-method values are still `A.f`) and gains a sibling
--- `import m.{…m's methods…}`, the origin name `resolveAliasMethodSpellings` resolves
--- `A.area` to once inference is done.  The rewrite is recorded in
--- `graphAdmittedMethodsRef` (`synthesizedAdmissions`), because the resolver never saw
--- it.  The added import keeps the alias import's path and location, which is how the
--- method scope ladder tells it from a written one (`writtenImportsOf`).
-deAliasMethodImports : List (String, List String) -> Decl -> List Decl
-deAliasMethodImports mm (DAttrib attrs d) =
-  map (DAttrib attrs) (deAliasMethodImports mm d)
-deAliasMethodImports mm (d@(DUse pub path loc)) =
-  match lookupAssoc (useModId path) mm
-    None => [d]
-    Some methods => match path
-      UseAlias quals _ => match methodMembersOf methods loc
-        [] => [d]
-        mems => [d, DUse pub (UseGroup quals mems) loc]
-      _ => [d]
-deAliasMethodImports _ d = [d]
-
-methodMembersOf : List String -> Loc -> List UseMember
-methodMembersOf methods loc = map (n => UseMember n False loc None) methods
 
 -- [qualified] holds the `A.mth` spellings: nothing but the method can be spelled that
 -- way, so every occurrence moves.  [members] holds the member-alias locals no own
@@ -1254,25 +1079,26 @@ renameMethodVar : List (String, String) -> List (String, String) -> Expr -> Expr
 renameMethodVar qualified _ (e@(EVar x)) = match lookupAssoc x qualified
   Some origin => EVar origin
   None => e
-renameMethodVar qualified _ (e@(EVarId x _)) = match lookupAssoc x qualified
-  Some origin => EVar origin
+renameMethodVar qualified _ (e@(ERef x r)) = match lookupAssoc x qualified
+  Some origin => ERef origin r
   None => e
 -- A marked occurrence: `resolveAliasMethodSpellings` runs after inference, on a tree
 -- the schedule has already marked.  Only the NAME moves — the route cell carries the
 -- dispatch decision inference reached under the alias spelling.
-renameMethodVar qualified members (e@(EMethodAt x ev)) =
+renameMethodVar qualified members (e@(EMethodAt x r ev)) =
   match lookupAssoc x qualified
-    Some origin => EMethodAt origin ev
+    Some origin => EMethodAt origin r ev
     None => match lookupAssoc x members
-      Some origin => EMethodAt origin ev
+      Some origin => EMethodAt origin r ev
       None => e
 renameMethodVar _ _ e = e
 
--- ── #1386: the alias-qualified spelling, resolved AFTER inference ───────────────
+-- ── the alias-qualified spelling, resolved AFTER inference ───────────────────────
 -- `A.mth`, and a member alias `loc` from `import m.{mth as loc}`, reach inference
 -- spelled as written, because that spelling is what makes the occurrence decidable:
 -- rewriting either to a bare `mth` up front merges it with whatever else a bare `mth`
--- names in this module (`renameAliasedMethods`' header, #1386 Repro B, #3708).  Every
+-- names in this module (see the header of `renameAliasedMethods` in
+-- `compiler/types/tc_scope.mdk`).  Every
 -- reader inference needs is supplied under that spelling — the obligation table, the
 -- mark sets, the dispatch index — so the distinction survives exactly as long as it
 -- decides something.
@@ -1287,8 +1113,8 @@ resolveAliasMethodSpellings : GraphCtx ->
   (String, List Decl) ->
   (String, List Decl)
 resolveAliasMethodSpellings gctx (mid, prog) =
-  let qualified = map aliasRowSpelling (useKeyCands (moduleAliasKeys gctx) prog)
-  let members = map aliasRowSpelling (memberAliasCands gctx prog)
+  let qualified = qualifiedAliasSpellings gctx mid prog
+  let members = memberAliasSpellings gctx mid prog
   match (qualified, members)
     ([], []) => (mid, prog)
     _ => (
@@ -1306,24 +1132,13 @@ deAliasMethodMembers rows (DAttrib attrs d) =
   DAttrib attrs (deAliasMethodMembers rows d)
 deAliasMethodMembers rows (DUse pub (UseGroup quals ms) loc) =
   DUse pub (UseGroup quals (filterList (keepsMember rows) ms)) loc
-deAliasMethodMembers _ (d@(DUse _ _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {  } | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DInterface {  } | DImpl {  } | DTypeAlias {  } | DNewtype {  } | DLetGroup _ _)) =
+deAliasMethodMembers _ (d@(DUse _ _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DInterface {} | DImpl {} | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
 keepsMember : List (String, String) -> UseMember -> Bool
 keepsMember rows (UseMember n _ _ (Some local)) =
   not (containsPair (local, n) rows)
 keepsMember _ _ = True
-
--- every interface/impl method name a decl list declares (interface methods with or
--- without a default, plus impl method names).
-declMethodNames : List Decl -> List String
-declMethodNames decls = dedup (flatMap declMethodNamesOf decls)
-
-declMethodNamesOf : Decl -> List String
-declMethodNamesOf (DAttrib _ d) = declMethodNamesOf d
-declMethodNamesOf (DInterface { methods, ... }) = ifaceMethodNames methods
-declMethodNamesOf (DImpl { methods, ... }) = map implMethodName methods
-declMethodNamesOf _ = []
 
 -- `core` is never in `depEnv` (it is the implicit prelude — `reexportSeed`'s comment
 -- carries the full reason), so it is passed separately as `coreV`, and it contributes
@@ -1336,7 +1151,7 @@ declMethodNamesOf _ = []
 -- site, which is what #95 measured for six years.
 -- Each row a use-path BINDS carries the declaration it denotes
 -- (`importSupplierKey`), the same identity the resolver's value ambiguity check
--- keys on (`frontend/name_scope.mdk`), so `moduleImportSeed` can refuse to pick a winner
+-- keys on (`frontend/name_scope.mdk`), so `moduleSeedFor` can refuse to pick a winner
 -- by import order for a name the resolver has already rejected, and still
 -- accept one declaration reached through two imports. A row the form admits
 -- without binding its name (a bare method row admitted for dispatch, a mangled
@@ -1370,11 +1185,7 @@ importSeed gctx mid coreV admitted xs0 depEnv = go xs0
           let methods =
             identKeysByName
               omEmpty
-              (importFormRows
-                path
-                (match omLookup depId (methodExportsIndex gctx ())
-                  Some rows => rows
-                  None => []))
+              (importFormRows path (importerMethodRows gctx mid depId))
           map
               (row =>
                 suppliedBy
@@ -1455,8 +1266,8 @@ coreRenameScheme coreV m = match useMemberAlias m
 -- `DUse True` is threaded, so a plain `import` never leaks the importer's names
 -- downstream.  Transitivity is automatic: pubV accumulates these and is carried
 -- forward as depEnv, so a second `export import` hop re-resolves against the enriched
--- pubV.  Methods need no special case — the source module's pubV already holds the
--- method scheme (exportedValueNames includes DInterface method names).
+-- pubV.  A method the list names only through its interface is no row of the source,
+-- so it comes from the method tables by identity (`ifaceNamedMethodRows`).
 --
 -- `core` is the one source that is NOT in depEnv: it is the implicit prelude, so its
 -- schemes go into `baseSeed`, not into the per-module dep chain.  It is therefore
@@ -1469,37 +1280,40 @@ coreRenameScheme coreV m = match useMemberAlias m
 -- [pathsOf] picks the use paths that bind: `pubUsePaths` for a module's own
 -- re-exports, `plainUsePaths` for the plain imports its test sibling sees as the
 -- module's own names (`frontend.visibility.FullView`).
-reexportSeed : (List Decl -> List UsePath) ->
+reexportSeed : GraphCtx ->
   List (String, a) ->
   List Decl ->
   List (String, List (String, a)) ->
+  (List Decl -> List UsePath) ->
   List (String, a)
-reexportSeed pathsOf coreV decls depEnv =
-  flatMap (reexportSeedOf coreV depEnv) (pathsOf decls)
+reexportSeed gctx coreV decls depEnv pathsOf =
+  flatMap (reexportSeedOf gctx coreV depEnv) (pathsOf decls)
 
-reexportSeedOf : List (String, a) ->
+reexportSeedOf : GraphCtx ->
+  List (String, a) ->
   List (String, List (String, a)) ->
   UsePath ->
   List (String, a)
-reexportSeedOf coreV depEnv path =
+reexportSeedOf gctx coreV depEnv path =
   let depId = useModId path
   let src = if depId == "core" then Some coreV else lookupAssoc depId depEnv
   match src
     None => []
-    Some depSchemes => importFormSchemes depEnv path depSchemes
+    Some depSchemes =>
+      importFormSchemes depEnv path depSchemes
+        ++ ifaceNamedMethodRows gctx coreV depEnv path
 
 foldModules : FoldPlan e acc ->
   Option (ModuleServe e) ->
   acc ->
-  List (String, List (String, ExportBinding)) ->
   OracleAcc ->
   List Decl ->
   ModuleCtx ->
   List (String, List Decl) ->
   (acc, Option (ModuleServe e), ModuleCtx)
-foldModules plan serve base depEnv oracleAcc accAll prev modules =
+foldModules plan serve base oracleAcc priorIfaces prev modules =
   let (done, served, last) =
-    workModules plan serve (depEnv, []) oracleAcc accAll [] prev modules
+    workModules plan serve ([], []) oracleAcc priorIfaces [] prev modules
   (collectModules plan.fpCollect base done, served, last)
 
 -- `foldModules`' loop: runs the worker over [modules] head-first, threading the
@@ -1518,12 +1332,12 @@ workModules : FoldPlan e acc ->
   List (String, List Decl) ->
   (List (String, e), Option (ModuleServe e), ModuleCtx)
 workModules _ serve _ _ _ done prev [] = (done, serve, prev)
-workModules plan serve envs oracleAcc accAll done prev [(mid, prog)] =
+workModules plan serve envs oracleAcc priorIfaces done prev [(mid, prog)] =
   let seen = siblingDepEnv prev mid envs
   let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
-  let (_, extra, next) = plan.fpWorker prev mid seed oracleAcc accAll prog
+  let (_, extra, next) = plan.fpWorker prev mid seed oracleAcc priorIfaces prog
   ((mid, extra) :: done, serve, next)
-workModules plan serve (depEnv, privEnv) oracleAcc accAll done prev ((mid, prog) :: rest) =
+workModules plan serve (depEnv, privEnv) oracleAcc priorIfaces done prev ((mid, prog) :: rest) =
   let step = map (policy => policy.msStep mid prog prev) serve
   let seen = siblingDepEnv prev mid (depEnv, privEnv)
   let (own, priv, done2, serve2, next) = match step
@@ -1532,22 +1346,26 @@ workModules plan serve (depEnv, privEnv) oracleAcc accAll done prev ((mid, prog)
     _ =>
       let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
       let (schemes, extra, next) =
-        plan.fpWorker prev mid seed oracleAcc accAll prog
-      let own = publicModuleExports prog schemes
-      let priv = privateModuleExports prog schemes own
+        plan.fpWorker prev mid seed oracleAcc priorIfaces prog
+      let dictionaries =
+        omFromNames
+          (constrainedSigNames prog ++ next.mcCells.promotedRef.value)
+          omEmpty
+      let own = publicModuleExports dictionaries prog schemes
+      let priv = privateModuleExports dictionaries prog schemes own
       match step
         Some (ServeCheck after) =>
           let (done3, policy) = after next own priv ((mid, extra) :: done)
           (own, priv, done3, Some policy, next)
         _ => (own, priv, (mid, extra) :: done, serve, next)
+  let carried = reexportSeed prev.mcGraph plan.fpCoreV prog depEnv
   workModules
     plan
     serve2
     (
-      (mid, own ++ reexportSeed pubUsePaths plan.fpCoreV prog depEnv) :: depEnv,
+      (mid, own ++ carried pubUsePaths) :: depEnv,
       if isSubject prev mid then
-        (mid, priv ++ reexportSeed plainUsePaths plan.fpCoreV prog depEnv)
-          :: privEnv
+        (mid, priv ++ carried plainUsePaths) :: privEnv
       else
         privEnv,
     )
@@ -1555,8 +1373,8 @@ workModules plan serve (depEnv, privEnv) oracleAcc accAll done prev ((mid, prog)
       AccumulateBoth => oracleAccExtend oracleAcc (publicDataDecls prog)
       AccumulateNone => oracleAcc)
     (match plan.fpAccumulate
-      AccumulateBoth => accAll ++ prog
-      AccumulateNone => accAll)
+      AccumulateBoth => prependInterfaces priorIfaces prog
+      AccumulateNone => priorIfaces)
     done2
     next
     rest
@@ -1571,13 +1389,14 @@ moduleSeedFor : ModuleCtx ->
   List (String, List (String, ExportBinding)) ->
   ModuleSeed
 moduleSeedFor prev baseSeed coreV mid prog depEnv =
-  moduleImportSeed
-    prev
-    baseSeed
-    (seedExplicitOverWild
+  let rows =
+    seedExplicitOverWild
       (importSeed prev.mcGraph mid coreV (admittedIn prev.mcGraph mid))
       prog
-      depEnv)
+      depEnv
+  seedFromBindings
+    baseSeed
+    (importedBindingWinners prev rows omEmpty (ambiguousImports rows))
 
 -- The right fold of `collect` over the payloads [done] (newest first): the last module
 -- first, the only one `collect` sees as last, onto [base].
@@ -1715,9 +1534,11 @@ tcConfigOf domains inputs = TcConfig {
   tcIoJoin = ioJoinAtoms domains inputs.diIoJoinGrants,
   tcIoJoinProfile = inputs.diProfileName,
   tcStdlibOwned = inputs.diStdlibOwned,
+  tcIncrements = inputs.diIncrements,
   tcFlatEntryIsStdlib = inputs.diFlatEntryIsStdlib,
+  tcOwnershipKnown = inputs.diOwnershipKnown,
   tcKey =
-    "\{inputs.diProfileName}\n\{inputs.diFlatEntryIsStdlib}\n\{joinWith "," (omKeys inputs.diStdlibOwned)}",
+    "\{inputs.diProfileName}\n\{inputs.diFlatEntryIsStdlib}\{inputs.diOwnershipKnown}\n\{joinWith "," (omKeys inputs.diStdlibOwned)}",
   tcSibling = inputs.diSibling,
 }
 
@@ -1809,14 +1630,12 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- included — reads a method's scope or a constructor's import witness.
   let declEnvs = buildDeclEnvs gctx prelude.ppEnvAcc coreRow modRows
   gctx.declEnvsRef := declEnvs
-  -- #1280: `coreDecls` arrives here ALREADY STAMPED (the caller's
-  -- `stampGraphTyOrigins` line), but the scope is derived from its type
-  -- NAMES, not its origins, so it is the same map either way.
+  -- The catalog's signatures are stamped from the drive's prelude rung.
   -- An extern's signature may index a prelude head by an authority
   -- (`netSend : Socket h -> … <Net h> …`), and a name in an index slot is an
   -- authority binder only by the head's declared kind.
   let runtimeSeed = withDeclParamKinds initial coreDecls (u =>
-    externSchemes initial (runtimeExternTyOriginScope coreDecls) runtimeDecls)
+    externSchemes initial (drivePrelude inputs coreDecls) runtimeDecls)
   seedAbstractRecordTypes gctx coreDecls modules
   -- #2705: BOTH arms MARK (solving is not optional), with the same sets, and each
   -- module is marked on the schedule inside `checkBodyImpl` — after any memo
@@ -1828,7 +1647,13 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- return-position/non-nameable axis it scopes is expressed by
   -- `test/shadow_fixtures/d24_definer_return_pos_not_nameable/`.
   let ms =
-    markSetsOf gctx prelude.ppMarkFacts coreDecls modules declEnvs.deAllDecls
+    markSetsOf
+      gctx
+      prelude.ppMarkFacts
+      coreDecls
+      modules
+      declEnvs.deAllDecls
+      inputs.diScopeAnswers
   -- Both arms PROMOTE: an unsignatured user fn whose body dispatches a method gets
   -- an inferred constraint and joins the dict-name set, so its occurrences route
   -- through its own dictionary parameter on every verb.  The completeness judgment
@@ -1837,7 +1662,7 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- the harvest cleared at the entry of every drive, which `maybeInferConstraint`
   -- reads.
   setDictEligible gctx (moduleUserFnNames modules)
-  gctx.promotionHarvestRef := []
+  gctx.promotionHarvestRef := omEmpty
   -- The core pass.  The diags arm continues from the prelude interface, cached
   -- under the caller's prelude key (see `checkCoreMemoized`, which drains core's
   -- stamping context before it freezes).  The tree arm needs core's dict-passed
@@ -1910,30 +1735,8 @@ treeArmHit inputs coreDecls gctx = do
   pe <- treeArmElab inputs coreDecls
   Some (pe, pi)
 
--- `graphPreamble`'s `(runtimeSeed, coreSchemes, record)` projection, for the
--- schemes-only driver (`checkModulesK`), which neither marks trees nor reads the mark
--- sets back.
-checkModulesPreambleK : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  (List (String, Scheme), ModuleBindings, ModuleCtx)
-checkModulesPreambleK inputs preludeKey runtimeDecls coreDecls modules =
-  let pre =
-    graphPreamble
-      inputs
-      omEmpty
-      GOutDiags
-      preludeKey
-      runtimeDecls
-      coreDecls
-      modules
-  (pre.gpRuntimeSeed, pre.gpCoreSchemes, pre.gpCoreCtx)
-
--- worker: plain per-module typecheck (no diagnostics harvest, no accAll).  Surfaces
--- `schemes` twice — once as the pubV source foldModules needs, once as the payload
--- checkModules collects.
+-- The schemes-only worker returns each module's bindings for the dependent
+-- modules and its published schemes for the caller.
 --
 -- #1508 (U2a): it calls `checkModuleFullImpl` with the module id `foldModules` hands
 -- it, so every user module reaches `checkBodyImpl`'s Module arm under its own id
@@ -1973,90 +1776,52 @@ cmCheckWorker prev mid seed _oracleAcc _accAll prog =
   -- #2705: this is the SCHEMES-ONLY query driver — LSP hover/completion
   -- (`projectEntrySchemes`) and the linear-time perf gate — and it does NOT solve:
   -- it types the marked tree (`checkBodyImpl` directly, so no stamping context is
-  -- queued) and reads schemes off inference.  A solve here would need the impl
-  -- universe (`accAll ++ prog`, the concat #154 PR-C removed from this path; MEASURED
-  -- to red `diff_compiler_perf_scaling`'s `modules` row at 4.48 against a 4.2
-  -- ceiling) and would re-solve the whole graph per hover.  The memoized solve that
-  -- makes this path one driver with the others is #2719.
+  -- queued) and reads schemes off inference. A solve here would require the
+  -- interface prefix and would re-solve the whole graph per hover.
   let (schemes, _, mctx) =
     checkBodyImpl prev.mcGraph (checkRunResidue prev) seed mid [] prog
   (schemes, publishOwn mctx schemes.mbSchemes, mctx)
 
 -- check every module in dependency order against a shared prelude + runtime.
--- modules = (moduleId, desugared program) in dependency-first order.
+-- The `ResolvedProgram`'s modules are (moduleId, desugared program) in
+-- dependency-first order.  The prelude is memoised when the program's walk carries
+-- a prelude key (`ResolveWalk.rwPreludeKey`): the desugar-cache generation pair
+-- identifying its runtime and core decls lets `checkCoreMemoized` hit the
+-- process-wide prelude interface instead of re-typechecking AND re-solving the
+-- whole prelude on every call.  A walk that keys no prelude (`openWalk`) checks
+-- it afresh.
+--
+-- Caching the interface from HERE cannot poison a later analyze: the miss arm
+-- computes the identical thing either way (`checkModuleFull` over core, then
+-- `checkGraphFinish`), and this driver's own worker (`cmCheckWorker`) queues no
+-- stamping context, so no drain interacts.
 export
 checkModules : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   List (String, List (String, PubScheme))
-checkModules inputs runtimeDecls coreDecls0 modules0 =
-  checkModulesK inputs None runtimeDecls coreDecls0 modules0
+checkModules inputs resolved =
+  let (modules, pre) = schemesPreamble inputs resolved
+  fst (cmFold pre modules)
 
--- Keyed form of `checkModules`.  `preludeKey` is the desugar-cache generation pair
--- identifying `runtimeDecls`/`coreDecls0`; passing it lets `checkCoreMemoized` hit
--- the process-wide prelude interface instead of re-typechecking AND re-solving the
--- whole prelude on every call.  `None` reproduces the unkeyed behavior exactly.
---
--- #2719 (a1): the LSP hover/completion driver (`projectEntrySchemes`) used the
--- unkeyed `checkModules`, so an unkeyed lookup never hit and every hover paid
--- a cold prelude check-and-solve.  Caching the interface from HERE cannot poison a
--- later analyze: the miss arm computes the identical thing either way
--- (`checkModuleFull` over core, then `checkGraphFinish`), and this driver's own
--- worker (`cmCheckWorker`) queues no stamping context, so no drain interacts.
-export
-checkModulesK : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  List (String, List (String, PubScheme))
-checkModulesK inputs preludeKey runtimeDecls coreDecls0 modules0 =
-  -- #1110: acquire type-constructor identity over the whole graph before anything
-  -- typechecks; the rebind shadows the raw params so no line below can read the
-  -- unstamped tree.  See `checkModulesPreambleK` for why it is here and not there.
-  let (coreDecls, modules) =
-    stampGraphDecls inputs.diSibling coreDecls0 modules0
-  let (runtimeSeed, coreSchemes, coreCtx) =
-    checkModulesPreambleK inputs preludeKey runtimeDecls coreDecls modules
-  fst (cmFold runtimeSeed coreSchemes coreCtx modules)
-
--- `checkModulesK` also handing back what its drive left for the last module it
+-- `checkModules` also handing back what its drive left for the last module it
 -- checked (its locals and import seed), taken at the drive's end.  It returns no
 -- `TcReport`: the drive harvests no diagnostics, so it judges nothing.
 export
-checkModulesPartialK : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  PartialAnalysis
-checkModulesPartialK inputs preludeKey runtimeDecls coreDecls0 modules0 =
-  fst
-    (checkModulesPartialLast inputs preludeKey runtimeDecls coreDecls0 modules0)
+checkModulesPartialK : DriveInputs -> ResolvedProgram -> PartialAnalysis
+checkModulesPartialK inputs resolved =
+  fst (checkModulesPartialLast inputs resolved)
 
 -- `checkModulesPartialK` beside the record its drive ends in, for the callers that
 -- read what the drive left (`matchWarningsNow`).
 export
 checkModulesPartialLast : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (PartialAnalysis, ModuleCtx)
-checkModulesPartialLast inputs preludeKey runtimeDecls coreDecls0 modules0 =
-  let (coreDecls, modules) =
-    stampGraphDecls inputs.diSibling coreDecls0 modules0
-  let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreCtx = coreCtx, ... } =
-    graphPreamble
-      inputs
-      omEmpty
-      GOutDiags
-      preludeKey
-      runtimeDecls
-      coreDecls
-      modules
-  let (rows, lastCtx) = cmFold runtimeSeed coreSchemes coreCtx modules
+checkModulesPartialLast inputs resolved =
+  let (modules, pre) = schemesPreamble inputs resolved
+  let GraphPreamble { gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, ... } =
+    pre
+  let (rows, lastCtx) = cmFold pre modules
   (
     partialAnalysis
       rows
@@ -2067,12 +1832,12 @@ checkModulesPartialLast inputs preludeKey runtimeDecls coreDecls0 modules0 =
 
 -- [coreCtx] is the record the core pass left current; the last module's record comes
 -- back beside the rows.
-cmFold : List (String, Scheme) ->
-  ModuleBindings ->
-  ModuleCtx ->
+cmFold : GraphPreamble ->
   List (String, List Decl) ->
   (List (String, List (String, PubScheme)), ModuleCtx)
-cmFold runtimeSeed coreSchemes coreCtx modules =
+cmFold pre modules =
+  let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCoreCtx = coreCtx, gpMarkSets = ms, ... } =
+    pre
   -- cmCheckWorker reads NEITHER accumulator, so AccumulateNone threads them unchanged
   -- (no copy) and the empty initials keep the dead values empty → the whole
   -- perf-gate `checkModules` path is O(N).  #2705: this
@@ -2086,10 +1851,12 @@ cmFold runtimeSeed coreSchemes coreCtx modules =
         fpCollect = _place mid schemes rest => (mid, schemes) :: rest,
         fpBaseSeed = runtimeSeed ++ coreSchemes.mbSchemes,
         fpCoreV =
-          tagModuleExports coreSchemes.mbStandaloneSchemes coreSchemes.mbSchemes,
+          tagModuleExports
+            ms.msPreludeDictNames
+            coreSchemes.mbStandaloneSchemes
+            coreSchemes.mbSchemes,
       }
       None
-      []
       []
       oracleAccEmpty
       []
@@ -2120,25 +1887,13 @@ cmFold runtimeSeed coreSchemes coreCtx modules =
 -- consequence of dict-passing rather than of checking: `mainSchemeRef` is written
 -- Some-only so the last module binding
 -- `main` wins (the diags arm's `collect` writes it SET-OR-CLEAR on the entry module
--- instead), and the promotion harvest unions THIS module's inferred-constraint
+-- instead), and the promotion harvest records this module's inferred-constraint
 -- promotions before the next module's `freshModuleCtx` wipes `promotedRef` —
 -- `foldModules` calls the worker HEAD-first, which is what makes that read safe.
 --
--- The impl universe is `accAll ++ prog`, NOT bare `accAll` — it includes THIS module.
--- `foldModules` never folds a module into its own
--- `accAll` (see `checkModuleFullImpl`'s E5 note: "a caller that needs this module's own
--- decls too must fold [prog] in itself"), so the readers of `checkBodyImpl`'s
--- `implDecls` on this arm — the visible-method-rows reader, `inferUserImplBodies`' field-type
--- universe and the super decls — see this
--- module's own declarations only through this fold.  Return-only dispatch on an
--- own-module impl (`test/engine_fixtures/return_only_param_dispatch.mdk`, and
--- `test/run_check_agreement_fixtures/accept_own_module_impl_return_only_dispatch.mdk`
--- for the entry module of a graph) does not depend on it: determination reads the
--- whole-graph `IE` through `improvementPool`.
--- Cost: `accAll ++ prog` copies the accumulator, so O(|accAll|) per module and
--- quadratic over the graph; this is not the perf-gated `checkModules` path, which is
--- `cmCheckWorker`'s.  Each copy is short-lived only while nothing holds it until graph
--- end, which is why a module's stamping context keeps the interface decls alone.
+-- Method schemes, superclass lookup, and return-position dispatch all read
+-- interface declarations. Preserve the source order of those declarations,
+-- including the current module, and leave attributes on their interfaces.
 --
 -- #2246: the payload carries `schemes` a SECOND time.  `foldModules` hands the worker's
 -- FIRST component to the NEXT module (it is the fold's seed, never `collect`'s), so the
@@ -2156,9 +1911,9 @@ graphModuleWorker : OrdMap Unit ->
   OracleAcc ->
   List Decl ->
   List Decl ->
-  (ModuleBindings, (List Decl, List (String, PubScheme), List TcDiag, List TcDiag, Option InvocationView), ModuleCtx)
-graphModuleWorker capture sel prev mid seed oracleAcc accAll prog =
-  let implDecls = accAll ++ prog
+  (ModuleBindings, DiagsPayload, ModuleCtx)
+graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
+  let implDecls = reverseL (prependInterfaces priorIfaces prog)
   let (schemes, marked, errs, warns, mctx) =
     checkModuleFullDiags prev.mcGraph mid seed oracleAcc implDecls prog
   let published = publishOwn mctx schemes.mbSchemes
@@ -2168,9 +1923,10 @@ graphModuleWorker capture sel prev mid seed oracleAcc accAll prog =
         Some sc => prev.mcGraph.mainSchemeRef := Some sc
         None => ()
       prev.mcGraph.promotionHarvestRef :=
-        dedup
-          (prev.mcGraph.promotionHarvestRef.value
-            ++ mctx.mcCells.promotedRef.value)
+        omInsert
+          mid
+          mctx.mcCells.promotedRef.value
+          prev.mcGraph.promotionHarvestRef.value
       marked
     GOutDiags => []
   let view =
@@ -2178,7 +1934,7 @@ graphModuleWorker capture sel prev mid seed oracleAcc accAll prog =
       Some mctx.mcCells.invocationViewRef.value
     else
       None
-  (schemes, (tree, published, errs, warns, view), mctx)
+  (schemes, diagsPayload tree published errs warns view, mctx)
 
 -- collect: keeps the worker's marked tree and its `(schemes, errs, warns)` payload
 -- per module in load order, and on the DIAGS selection's TERMINAL module records
@@ -2215,22 +1971,22 @@ graphCollect : GraphCtx ->
   GraphOut ->
   ModulePlace ->
   String ->
-  (List Decl, List (String, PubScheme), List TcDiag, List TcDiag, Option InvocationView) ->
+  DiagsPayload ->
   (List (String, List Decl), List ModDiags, List (String, InvocationView)) ->
   (List (String, List Decl), List ModDiags, List (String, InvocationView))
-graphCollect gctx sel place mid (marked, schemes, errs, warns, view) (markedRest, diagsRest, views) =
+graphCollect gctx sel place mid payload (markedRest, diagsRest, views) =
   match sel
-    GOutDiags => setMainSchemeIfEntry gctx place schemes
+    GOutDiags => setMainSchemeIfEntry gctx place payload.dpSchemes
     GOutTrees => ()
   -- The DIAGS selection keeps no tree: its `driveGraphK` arm returns
   -- `gdModules = []`, and its worker puts none in the payload (`graphModuleWorker`).
   let markedOut = match sel
     GOutDiags => markedRest
-    GOutTrees => (mid, marked) :: markedRest
+    GOutTrees => (mid, payload.dpMarked) :: markedRest
   (
     markedOut,
-    (mid, (schemes, errs, warns)) :: diagsRest,
-    option views (v => (mid, v) :: views) view,
+    (mid, (payload.dpSchemes, payload.dpErrs, payload.dpWarns)) :: diagsRest,
+    option views (v => (mid, v) :: views) payload.dpView,
   )
 
 -- the `(errs, warns)` projection of one full per-module entry, for the exported
@@ -2288,127 +2044,157 @@ export
 chainFullKey : Int -> Int -> String -> String
 chainFullKey rk ck chainKey = "\{intToString rk},\{intToString ck}\n\{chainKey}"
 
--- `driveGraphK GOutDiags` over [modules0].  Under a prelude key the drive serves the
--- modules before the entry from their interfaces (`diagsServe`), with [stepKeys]
--- pairing one source key with each module positionally.  The per-module payload is
+-- `driveGraphK GOutDiags` over [resolved]'s modules.  Under its prelude key the drive
+-- serves the modules before the entry from their interfaces (`diagsServe`), with
+-- [stepKeys] pairing one source key with each module positionally.  The per-module payload is
 -- the worker's whole `(schemes, errs, warns)` triple: a caller that also needs the
 -- graph's ENTRY REPORT derives it from this list (`entryReportFromDiags`) instead of
 -- running a second, entry-only driver over the same graph.  `dropModSchemes` is the
 -- narrower `(errs, warns)` projection the bucketing fold consumes.
 export
 checkModulesDiagsChain : DriveInputs ->
-  Option (Int, Int) ->
   String ->
-  List (Option String) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  StepKeys ->
+  ResolvedProgram ->
   List ModDiags
-checkModulesDiagsChain inputs preludeKey chainKey stepKeys runtimeDecls coreDecls0 modules0 =
-  checkModulesDiagsChainFor
-    inputs
-    False
-    preludeKey
-    chainKey
-    stepKeys
-    runtimeDecls
-    coreDecls0
-    modules0
+checkModulesDiagsChain inputs chainKey stepKeys resolved =
+  checkModulesDiagsChainFor inputs False chainKey stepKeys resolved
 
 -- `checkModulesDiagsChain` for a caller that passes its value-main candidate
 -- (`autoPrintWanted`).
 checkModulesDiagsChainFor : DriveInputs ->
   Bool ->
-  Option (Int, Int) ->
   String ->
-  List (Option String) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  StepKeys ->
+  ResolvedProgram ->
   List ModDiags
-checkModulesDiagsChainFor inputs valueMain preludeKey chainKey stepKeys runtimeDecls coreDecls0 modules0 =
+checkModulesDiagsChainFor inputs valueMain chainKey stepKeys resolved =
   (fst
     (checkModulesChainReportFor
       inputs
       valueMain
-      preludeKey
       chainKey
       stepKeys
-      runtimeDecls
-      coreDecls0
-      modules0)).trDiagnostics
+      resolved)).trDiagnostics
 
 -- `checkModulesDiagsChainFor` returning the drive's whole report beside its
 -- outputs.
 export
 checkModulesChainReportFor : DriveInputs ->
   Bool ->
-  Option (Int, Int) ->
   String ->
-  List (Option String) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  StepKeys ->
+  ResolvedProgram ->
   (TcReport, DriveOutputs)
-checkModulesChainReportFor inputs valueMain preludeKey chainKey stepKeys runtimeDecls coreDecls0 modules0 =
+checkModulesChainReportFor inputs valueMain chainKey stepKeys resolved =
   fst
     (checkModulesChainReportForGraph
-      (chainArgs
-        inputs
-        valueMain
-        preludeKey
-        chainKey
-        stepKeys
-        runtimeDecls
-        coreDecls0
-        modules0))
+      inputs
+      valueMain
+      chainKey
+      stepKeys
+      resolved)
 
--- The arguments of a drive keyed under the prelude generation pair [preludeKey] and
--- [chainKey], with one source key per module in [stepKeys]; unkeyed under `None`.
-export
+-- The arguments of a drive keyed under [resolved]'s prelude generation pair and
+-- [chainKey], with one source key per module in [stepKeys]; unkeyed when it has none.
 chainArgs : DriveInputs ->
   Bool ->
-  Option (Int, Int) ->
   String ->
-  List (Option String) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  StepKeys ->
+  ResolvedProgram ->
   DriveArgs
-chainArgs inputs valueMain preludeKey chainKey stepKeys runtimeDecls coreDecls0 modules0 =
-  let base =
-    driveArgs inputs valueMain preludeKey runtimeDecls coreDecls0 modules0
-  { base |
-    daKeyed =
-      map ((rk, ck) => (chainFullKey rk ck chainKey, stepKeys)) preludeKey,
-  }
+chainArgs inputs valueMain chainKey stepKeys resolved =
+  let preludeKey = resolvedPreludeKey resolved
+  let keyed = chainKeyed chainKey stepKeys preludeKey
+  driveArgs inputs valueMain None preludeKey keyed resolved
 
--- The arguments of an unkeyed drive that executes nothing.
+-- The arguments of a drive over [resolved], with the `async` driver [executes] it
+-- runs, the prelude interface's key [preludeKey] and the chain key [keyed].  The
+-- one place a `DriveArgs` is built from the value: `types.tc_types` cannot import
+-- `frontend.resolve`.  Built positionally and matched positionally: the
+-- interpreter that runs this module reads no field of a value built that way.
 driveArgs : DriveInputs ->
   Bool ->
+  Option String ->
   Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  Option (String, StepKeys) ->
+  ResolvedProgram ->
   DriveArgs
-driveArgs inputs valueMain preludeKey runtimeDecls coreDecls0 modules0 =
+driveArgs inputs valueMain executes preludeKey keyed resolved =
   DriveArgs
-    inputs
+    (withRejected inputs resolved)
     valueMain
-    None
+    executes
     preludeKey
-    None
-    runtimeDecls
-    coreDecls0
-    modules0
+    keyed
+    (resolvedRuntime resolved)
+    (resolvedCore resolved)
+    (resolvedModules resolved)
+
+-- [inputs] with two fields filled from the program [rp]: `diRejected`, the
+-- modules [rp] has rejected, and `diScopeAnswers`, what its module scopes answer.
+-- A drive that holds the program fills both, since an empty list answers a method
+-- miss with a panic and the mark sets refuse no answers.
+withRejected : DriveInputs -> ResolvedProgram -> DriveInputs
+withRejected inputs rp = { inputs |
+  diRejected = resolvedRejectedModules rp,
+  diScopeAnswers = Some (scopeAnswersOf rp),
+}
+
+-- The program's runtime-stamped core and modules, with type-constructor identity
+-- acquired over the whole graph (`stampGraphDecls`).
+stampedGraph : DriveInputs ->
+  ResolvedProgram ->
+  (List Decl, List (String, List Decl))
+stampedGraph inputs resolved =
+  stampGraphDecls
+    (withRejected inputs resolved)
+    (resolvedCore resolved)
+    (resolvedModules resolved)
+
+-- The program's stamped modules beside the preamble a schemes-only drive of them
+-- starts from (`checkModules`, `checkModulesPartialLast`).  Type-constructor
+-- identity is acquired over the whole graph before anything typechecks, and only
+-- the stamped modules come back, so no caller can read the unstamped tree.
+schemesPreamble : DriveInputs ->
+  ResolvedProgram ->
+  (List (String, List Decl), GraphPreamble)
+schemesPreamble inputs resolved =
+  let (coreDecls, modules) = stampedGraph inputs resolved
+  let pre =
+    graphPreamble
+      (withRejected inputs resolved)
+      omEmpty
+      GOutDiags
+      (resolvedPreludeKey resolved)
+      (resolvedRuntime resolved)
+      coreDecls
+      modules
+  (modules, pre)
+
+-- The chain key of a drive under the prelude key [preludeKey]: one source key per
+-- module in [stepKeys]; none when the prelude is unkeyed.
+chainKeyed : String ->
+  StepKeys ->
+  Option (Int, Int) ->
+  Option (String, StepKeys)
+chainKeyed chainKey stepKeys =
+  map ((rk, ck) => (chainFullKey rk ck chainKey, stepKeys))
 
 -- `checkModulesChainReportFor` beside the graph record its drive ends in, for a test
 -- that observes that record after the drive.
 export
-checkModulesChainReportForGraph : DriveArgs ->
+checkModulesChainReportForGraph : DriveInputs ->
+  Bool ->
+  String ->
+  StepKeys ->
+  ResolvedProgram ->
   ((TcReport, DriveOutputs), GraphCtx)
-checkModulesChainReportForGraph args =
-  let g = driveGraphK GOutDiags args
+checkModulesChainReportForGraph inputs valueMain chainKey stepKeys resolved =
+  let g =
+    driveGraphK
+      GOutDiags
+      (chainArgs inputs valueMain chainKey stepKeys resolved)
   ((g.gdReport, g.gdOutputs), g.gdGraph)
 
 -- ── serving modules from their interfaces ───────────────────────────────────
@@ -2580,23 +2366,21 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- the origin name the restore writes an import downstream.
   -- Only the RESTORE (`resolveAliasMethodSpellings`) is tree-arm-only: it rewrites
   -- occurrences in trees the diags arm does not emit.
-  let (admitted, modulesAliased) = renameAliasedMethods coreDecls0 modulesIn
+  let (admitted, modulesAliased) =
+    renameAliasedMethods inputs.diSibling coreDecls0 modulesIn
   -- #1110: acquire type-constructor identity over the whole graph before anything
   -- typechecks; the rebind shadows the raw params so no line below can read the
   -- unstamped tree.  It is HERE, not in the preamble, because this is the seam the
-  -- RUN path and the separate emitter BUILD process share — the emitter
-  -- never runs resolve, so acquiring identity anywhere upstream would give `check`
-  -- and `build` different trees.  Method-alias renaming comes first: it is a name
-  -- rewrite on VALUES and cannot move a type head, so the graph reaches identity
-  -- minting in its final shape and no later pass has to re-mint.
-  let (coreDecls, modules) =
-    stampGraphDecls inputs.diSibling coreDecls0 modulesAliased
+  -- RUN path and the separate emitter BUILD process share — the emitter takes its
+  -- scope answers from the resolve it runs (`withRejected`), so acquiring identity
+  -- anywhere upstream would give `check` and `build` different trees.  Method-alias
+  -- renaming comes first: it is a name rewrite on VALUES and cannot move a type
+  -- head, so the graph reaches identity minting in its final shape and no later
+  -- pass has to re-mint.
+  let (coreDecls, modules) = stampGraphDecls inputs coreDecls0 modulesAliased
   let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreTree = coreTree, gpMarkSets = ms, gpCoreCtx = coreCtx } =
     graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules
-  let capture =
-    requestedWrapperViewModules
-      inputs.diManifestRequests
-      (manifestDriverFor inputs executes)
+  let capture = captureModulesOf inputs executes
   let serve =
     map
       (k =>
@@ -2606,9 +2390,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
           GOutTrees => treeServe st)
       keyed
   if isSome serve then raiseToHighWater coreCtx.mcGraph
-  -- The worker reads BOTH the oracle accumulator and accAll (checkModuleFullImpl
-  -- implDecls).  Both are order-observable (oracle first-wins, implDecls scan order),
-  -- so accAll's concat is RETAINED — this is not the perf-gate path.
+  -- Constructor and interface lookups both observe dependency order.
   let coreView = coreCtx.mcCells.invocationViewRef.value
   let ((modules2, perModRaw, views), served, lastCtx) =
     foldModules
@@ -2618,13 +2400,15 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
         fpCollect = graphCollect coreCtx.mcGraph sel,
         fpBaseSeed = runtimeSeed ++ coreSchemes.mbSchemes,
         fpCoreV =
-          tagModuleExports coreSchemes.mbStandaloneSchemes coreSchemes.mbSchemes,
+          tagModuleExports
+            ms.msPreludeDictNames
+            coreSchemes.mbStandaloneSchemes
+            coreSchemes.mbSchemes,
       }
       serve
       ([], [], [])
-      []
       (oracleAccExtend oracleAccEmpty (publicDataDecls coreDecls))
-      coreDecls
+      (prependInterfaces [] coreDecls)
       coreCtx
       modules
   -- #2548: quiescence.  Every module (core first) has been inferred and has queued
@@ -2722,17 +2506,6 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
         { driveOutputsNow lastCtx outcome | doServedModules = servedCount },
     }
     GOutTrees =>
-      -- The set `dictPass` prepends dict params for: the bare set plus every
-      -- promotion the sweep made, with the import aliases of both — the union of
-      -- what every module was marked with (`beginModuleMarking`,
-      -- `markRecursiveOccurrences`).
-      let dictNames =
-        markDictNames
-          lastCtx.mcGraph
-          (dedup
-            (ms.msBareDictNames ++ lastCtx.mcGraph.promotionHarvestRef.value))
-          coreDecls
-          modules
       -- On a hit (`treeArmHit`: the core pass closed core) core's trees arrive
       -- dict-passed, and core's evidence and binder rows join the drive's.
       let shipped = do
@@ -2741,7 +2514,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
       let (coreD, modules3) =
         dictPassModulesIfEnabled
           lastCtx
-          dictNames
+          (markDictNames lastCtx.mcGraph)
           (isSome shipped)
           coreTree
           modules2
@@ -2795,10 +2568,9 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
 -- passes `schemes` through untouched and `attachEntryPayload` rewrites one entry,
 -- so dropping the schemes commutes with attaching.
 attachCoherenceConflict : ModuleCtx -> List ModDiags -> List ModDiags
-attachCoherenceConflict mctx perMod =
-  match globalCoherenceConflict mctx mctx.mcGraph.declEnvsRef.value.deImpls
-    (None, None) => perMod
-    (hard, soft) => attachEntryPayload (cohOntoFull hard soft) perMod
+attachCoherenceConflict mctx perMod = match graphCoherenceConflict mctx
+  (None, None) => perMod
+  (hard, soft) => attachEntryPayload (cohOntoFull hard soft) perMod
 
 cohOntoFull : Option String ->
   Option String ->
@@ -2955,7 +2727,7 @@ judgeMainUse mctx pose scheme =
   -- A variable the value restriction left in `main`'s type is a live root, and
   -- the drain that could bind it has run: at this use it is the boundary's own,
   -- as a quantified one is.
-  let fresh = flatMap (p => monoUnboundIds (snd p)) subst
+  let fresh = flatMap (p => monoUnboundIds (snd p)) subst.misTypeSubst
   let held =
     filterList (i => not (anyList (== i) fresh)) (dedupI (monoUnboundIds tau0))
   let tau =
@@ -2999,36 +2771,25 @@ autoPrintEvidence mctx mid scope iface tau =
 -- `checkOneScheme` / `checkOneDiags` / `checkOneToLinesWithRuntime` /
 -- `checkOneErrorsWithRuntime`, each of which calls this function with a SINGLETON
 -- module list.  So every clause below must be correct on a 1-module graph, not
--- merely defensible on one: `foldModules`' singleton clause is a genuinely
--- user-reachable path (it is where #2024's `accAll` = initial-value defect lives),
--- and so is the whole-graph coherence prepend at the bottom.
+-- merely defensible on one. A single-file check exercises the singleton clause
+-- of `foldModules` and the whole-graph coherence prepend.
 checkModulesEntryFull : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (List (String, PubScheme), List TcDiag, List TcDiag)
-checkModulesEntryFull inputs runtimeDecls coreDecls modules =
-  checkModulesEntryFullK inputs None runtimeDecls coreDecls modules
+checkModulesEntryFull inputs resolved =
+  checkModulesEntryFullK inputs None resolved
 
 checkModulesEntryFullK : DriveInputs ->
   Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (List (String, PubScheme), List TcDiag, List TcDiag)
-checkModulesEntryFullK inputs preludeKey runtimeDecls coreDecls modules =
+checkModulesEntryFullK inputs preludeKey resolved =
   let (_, schemes, errs, warns) =
-    checkModulesEntryFullSplitK
-      inputs
-      False
-      preludeKey
-      runtimeDecls
-      coreDecls
-      modules
+    checkModulesEntryFullSplitK inputs False preludeKey resolved
   (schemes, errs, warns)
 
 -- S-full-env-scheme-entry (#1116): the SAME driver, but ALSO returning the
--- prelude's own schemes — the `coreSchemes` `checkModulesPreambleK` already
+-- prelude's own schemes — the `coreSchemes` `graphPreamble` already
 -- computes and this function has always had in scope but dropped on the floor.
 -- Nothing else changes: `checkModulesEntryFull` above is this minus the first
 -- component, so every existing caller is byte-identical.
@@ -3050,20 +2811,10 @@ checkModulesEntryFullK inputs preludeKey runtimeDecls coreDecls modules =
 checkModulesEntryFullSplitK : DriveInputs ->
   Bool ->
   Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (List (String, PubScheme), List (String, PubScheme), List TcDiag, List TcDiag)
-checkModulesEntryFullSplitK inputs valueMain preludeKey runtimeDecls coreDecls0 modules0 =
-  entrySplit
-    (fst
-      (checkModulesEntryFullReportK
-        inputs
-        valueMain
-        preludeKey
-        runtimeDecls
-        coreDecls0
-        modules0))
+checkModulesEntryFullSplitK inputs valueMain preludeKey resolved =
+  entrySplit (entryReport inputs valueMain preludeKey resolved)
 
 -- `checkModulesEntryFullSplitK`'s four parts, read off its drive's report.
 export
@@ -3078,20 +2829,35 @@ entrySplit r =
 export
 checkModulesEntryFullReportK : DriveInputs ->
   Bool ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (TcReport, DriveOutputs)
-checkModulesEntryFullReportK inputs valueMain preludeKey runtimeDecls coreDecls0 modules0 =
+checkModulesEntryFullReportK inputs valueMain resolved =
+  entryReportOut inputs valueMain (resolvedPreludeKey resolved) resolved
+
+-- The entry report of [resolved] under [preludeKey], which a drive that never keys
+-- the prelude interface passes as `None`.
+entryReport : DriveInputs ->
+  Bool ->
+  Option (Int, Int) ->
+  ResolvedProgram ->
+  TcReport
+entryReport inputs valueMain preludeKey resolved =
+  fst (entryReportOut inputs valueMain preludeKey resolved)
+
+entryReportOut : DriveInputs ->
+  Bool ->
+  Option (Int, Int) ->
+  ResolvedProgram ->
+  (TcReport, DriveOutputs)
+entryReportOut inputs valueMain preludeKey resolved =
   fst
     (checkModulesEntryFullReportKGraph
-      (driveArgs inputs valueMain preludeKey runtimeDecls coreDecls0 modules0))
+      (driveArgs inputs valueMain None preludeKey None resolved))
 
 -- `checkModulesEntryFullReportK` beside the graph record its drive ends in.
 checkModulesEntryFullReportKGraph : DriveArgs ->
   ((TcReport, DriveOutputs), GraphCtx)
-checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain _ preludeKey _ runtimeDecls coreDecls0 modules0) =
+checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain executes preludeKey keyed runtimeDecls coreDecls0 modules0) =
   -- The single-file front door loads stdlib/core.mdk twice: once as its prelude and
   -- once as the singleton `__user__` module.  Resolve already owns the syntactic
   -- self-test that prevents double-seeding core.  Apply that same authority before
@@ -3110,10 +2876,12 @@ checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain _ preludeKey _ run
   let g =
     driveGraphK
       GOutDiags
-      (driveArgs
+      (DriveArgs
         inputs
         valueMain
+        executes
         effectivePreludeKey
+        keyed
         runtimeDecls
         effectiveCoreDecls0
         effectiveModules0)
@@ -3121,19 +2889,10 @@ checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain _ preludeKey _ run
 
 -- `checkModulesEntryReport` beside the outputs of its drive.
 checkModulesEntryReportOut : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (String, DriveOutputs)
-checkModulesEntryReportOut inputs runtimeDecls coreDecls modules =
-  let (report, outputs) =
-    checkModulesEntryFullReportK
-      inputs
-      False
-      None
-      runtimeDecls
-      coreDecls
-      modules
+checkModulesEntryReportOut inputs resolved =
+  let (report, outputs) = entryReportOut inputs False None resolved
   let (_, schemes, errs, warns) = entrySplit report
   match errs
     [] => (joinNl (schemeLines schemes ++ map tcMsg warns), outputs)
@@ -3141,16 +2900,10 @@ checkModulesEntryReportOut inputs runtimeDecls coreDecls modules =
 
 -- exit-code predicate analog of checkHasErrors: any type error in ANY module of
 -- the resolved graph (entry or imported — see checkModulesEntryFromDiags).
-checkModulesEntryHasErrors : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  Bool
-checkModulesEntryHasErrors inputs runtimeDecls coreDecls modules =
-  let (_, errs, _) = checkModulesEntryFull inputs runtimeDecls coreDecls modules
-  match errs
-    [] => False
-    _ => True
+checkModulesEntryHasErrors : DriveInputs -> ResolvedProgram -> Bool
+checkModulesEntryHasErrors inputs resolved =
+  let (_, errs, _) = checkModulesEntryFull inputs resolved
+  isNonEmptyL errs
 
 -- ── ONE-MODULE Module-arm wrapper (S-check-one-wrapper, E-1 #1115) ─────────
 -- The scheme/diagnostic-tree analogue of `elaborateOne` (above): runs a SINGLE
@@ -3166,20 +2919,16 @@ checkModulesEntryHasErrors inputs runtimeDecls coreDecls modules =
 -- with an invented module id / degenerate accumulators) gets that property for
 -- free and needs no "empty module id" convention of its own — `foldModules`'s own
 -- singleton-list clause (`[(mid, prog)]`) already IS the degenerate one-entry case,
--- run through the identical preamble every N-module call gets.  `rootId` names the
--- program's own module id (analogous to `elaborateOne`'s `rootId`); `checkModulesEntryFull`
--- has previously only been reached with 2+-module graphs (`checkModulesEntryReport`/
--- `checkModulesEntryHasErrors`, both import-bearing-only per its own header comment) —
--- this is its first 1-module caller.
+-- run through the identical preamble every N-module call gets.  The
+-- `ResolvedProgram`'s one module is the program's own module id.
+-- `checkModulesEntryFull` has previously only been reached with 2+-module
+-- graphs (`checkModulesEntryReport`/`checkModulesEntryHasErrors`, both
+-- import-bearing-only per its own header comment) — this is its first
+-- 1-module caller.
 export
-checkOneScheme : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
-  List (String, Scheme)
-checkOneScheme inputs runtimeDecls coreDecls (rootId, prog) =
-  let (schemes, _, _) =
-    checkModulesEntryFull inputs runtimeDecls coreDecls [(rootId, prog)]
+checkOneScheme : DriveInputs -> ResolvedProgram -> List (String, Scheme)
+checkOneScheme inputs resolved =
+  let (schemes, _, _) = checkModulesEntryFull inputs resolved
   pubSchemes schemes
 
 -- FULL-ENVIRONMENT sibling of `checkOneScheme` (S-full-env-scheme-entry, #1116),
@@ -3198,21 +2947,18 @@ checkOneScheme inputs runtimeDecls coreDecls (rootId, prog) =
 -- is NOT a widening of the `medaka check` front door, whose narrowed
 -- own-schemes-only report is deliberate and unchanged.
 --
--- The prelude key is for the prelude interface (see
--- `checkCoreMemoized`): pass `Some (desugaredPreludeKey runtimeSrc,
--- desugaredPreludeKey coreSrc)` when `runtimeDecls`/`coreDecls` are exactly what
+-- The `ResolvedProgram`'s prelude key is for the prelude interface (see
+-- `checkCoreMemoized`): it is `Some (desugaredPreludeKey runtimeSrc,
+-- desugaredPreludeKey coreSrc)` when its runtime and core are exactly what
 -- `desugaredPrelude` returned for those sources; `None` otherwise.
 export
 checkOneSchemeFullK : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
+  ResolvedProgram ->
   (List (String, PubScheme), List (String, PubScheme))
-checkOneSchemeFullK inputs preludeKey runtimeDecls coreDecls prog =
+checkOneSchemeFullK inputs resolved =
   fst
     (checkOneSchemeFullKGraph
-      (driveArgs inputs False preludeKey runtimeDecls coreDecls [prog]))
+      (driveArgs inputs False None (resolvedPreludeKey resolved) None resolved))
 
 -- `checkOneSchemeFullK` beside the graph record its drive ends in, for a test that
 -- observes that record after the drive.
@@ -3227,43 +2973,25 @@ checkOneSchemeFullKGraph args =
 -- return shape (`(errs, warns)`) exactly, so a call site can swap targets with no
 -- shape change (this slice's own acceptance bar — see the packet).
 export
-checkOneDiags : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
-  (List TcDiag, List TcDiag)
-checkOneDiags inputs runtimeDecls coreDecls prog =
-  checkOneDiagsK inputs False None runtimeDecls coreDecls prog
-
--- `checkOneDiags` with the prelude key for the prelude interface — same contract as
--- `checkOneSchemeFullK` — and the caller's value-main candidate (`autoPrintWanted`).
-checkOneDiagsK : DriveInputs ->
-  Bool ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
-  (List TcDiag, List TcDiag)
-checkOneDiagsK inputs valueMain preludeKey runtimeDecls coreDecls prog =
-  let (_, _, errs, warns) =
-    entrySplit
-      (checkOneReportK inputs valueMain preludeKey runtimeDecls coreDecls prog)
+checkOneDiags : DriveInputs -> ResolvedProgram -> (List TcDiag, List TcDiag)
+checkOneDiags inputs resolved =
+  let (_, _, errs, warns) = entrySplit (entryReport inputs False None resolved)
   (errs, warns)
 
--- The report-returning sibling of both `checkOneSchemeFullK` and `checkOneDiagsK`:
--- the one-module drive's whole report, which each of them projects.
+-- The report-returning sibling of `checkOneSchemeFullK`: the one-module drive's whole
+-- report, which it projects.
 export
-checkOneReportK : DriveInputs ->
-  Bool ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
-  TcReport
-checkOneReportK inputs valueMain preludeKey runtimeDecls coreDecls prog =
+checkOneReportK : DriveInputs -> Bool -> ResolvedProgram -> TcReport
+checkOneReportK inputs valueMain resolved =
   fst
     (checkOneReportKGraph
-      (driveArgs inputs valueMain preludeKey runtimeDecls coreDecls [prog]))
+      (driveArgs
+        inputs
+        valueMain
+        None
+        (resolvedPreludeKey resolved)
+        None
+        resolved))
 
 -- `checkOneReportK` beside the graph record its drive ends in.
 checkOneReportKGraph : DriveArgs -> (TcReport, GraphCtx)
@@ -3271,62 +2999,40 @@ checkOneReportKGraph args =
   let ((report, _), gctx) = checkModulesEntryFullReportKGraph args
   (report, gctx)
 
--- Thin ONE-MODULE String/Bool wrappers of the (runtimeDecls, coreProg, userProg) shape,
--- called by `compiler/tools/snapshot.mdk` and `compiler/tools/check.mdk`, so the call sites
--- swap targets with no shape change.  They delegate to the
--- entry-report/-hasErrors functions above over a singleton module list rather than
--- duplicating the rendering (`joinNl (schemeLines ++ warns)` on success,
--- `typeErrorLines` on error).  `"__user__"` mirrors `elaborateOne`'s own
--- rootId convention for a bare/no-import file (`entry_support.mdk`).
+-- Thin ONE-MODULE String/Bool wrappers over a single-file value, called by
+-- `compiler/tools/snapshot.mdk` and `compiler/tools/check.mdk`.  They delegate to the
+-- entry-report/-hasErrors functions above rather than duplicating the rendering
+-- (`joinNl (schemeLines ++ warns)` on success, `typeErrorLines` on error).  The file
+-- is named `"__user__"` by the caller, as `elaborateOne`'s own rootId convention for
+-- a bare/no-import file does (`entry_support.mdk`).
 export
 checkOneToLinesWithRuntime : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List Decl ->
+  ResolvedProgram ->
   (String, DriveOutputs)
-checkOneToLinesWithRuntime inputs runtimeDecls coreProg userProg = checkModulesEntryReportOut
-  inputs
-  runtimeDecls
-  coreProg
-  [("__user__", userProg)]
+checkOneToLinesWithRuntime inputs resolved =
+  checkModulesEntryReportOut inputs resolved
 
--- `checkOneToLinesWithRuntime` with the prelude key for the prelude interface (see
--- `checkCoreMemoized`): same contract as `checkOneSchemeFullK`.  Same render as
+-- `checkOneToLinesWithRuntime` under the `ResolvedProgram`'s prelude key for the prelude interface
+-- (see `checkCoreMemoized`): same contract as `checkOneSchemeFullK`.  Same render as
 -- `checkModulesEntryReport`, over the keyed driver.
 export
-checkOneToLinesWithRuntimeK : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List Decl ->
-  String
-checkOneToLinesWithRuntimeK inputs preludeKey runtimeDecls coreProg userProg =
-  let (schemes, errs, warns) = checkModulesEntryFullK
-    inputs
-    preludeKey
-    runtimeDecls
-    coreProg
-    [("__user__", userProg)]
+checkOneToLinesWithRuntimeK : DriveInputs -> ResolvedProgram -> String
+checkOneToLinesWithRuntimeK inputs resolved =
+  let (schemes, errs, warns) =
+    checkModulesEntryFullK inputs (resolvedPreludeKey resolved) resolved
   match errs
     [] => joinNl (schemeLines schemes ++ map tcMsg warns)
     _ => joinNl (typeErrorLines (map tcMsg errs))
 
 export
-checkOneToLines : DriveInputs -> List Decl -> String
-checkOneToLines inputs userProg =
-  fst (checkOneToLinesWithRuntime inputs [] [] userProg)
+checkOneToLines : DriveInputs -> ResolvedProgram -> String
+checkOneToLines inputs resolved =
+  fst (checkOneToLinesWithRuntime inputs resolved)
 
 export
-checkOneErrorsWithRuntime : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List Decl ->
-  Bool
-checkOneErrorsWithRuntime inputs runtimeDecls coreProg userProg = checkModulesEntryHasErrors
-  inputs
-  runtimeDecls
-  coreProg
-  [("__user__", userProg)]
+checkOneErrorsWithRuntime : DriveInputs -> ResolvedProgram -> Bool
+checkOneErrorsWithRuntime inputs resolved =
+  checkModulesEntryHasErrors inputs resolved
 
 -- One-module match-report wrapper: the type-aware
 -- non-exhaustive-match report for ONE module, runtime externs seeded and NO
@@ -3338,30 +3044,21 @@ checkOneErrorsWithRuntime inputs runtimeDecls coreProg userProg = checkModulesEn
 -- `checkOneDiags` is the wrapper this delegates to precisely because it hands the
 -- two halves back SEPARATE, so the split needs no new projection.
 --
--- The empty `coreDecls` is what makes the seed identical to the `Flat` wrapper's
--- hand-built `externSchemes (runtimeExternTyOriginScope []) runtimeDecls`: `graphPreamble`
--- computes `externSchemes (runtimeExternTyOriginScope coreDecls) runtimeDecls`, which
--- collapses to the same expression at `coreDecls = []`.  `"__user__"` mirrors
--- `checkOneToLinesWithRuntime`'s rootId convention just above.
+-- The `ResolvedProgram`'s empty core is what makes the seed the prelude-less catalog:
+-- `graphPreamble` computes `externSchemes initial (drivePrelude inputs coreDecls)
+-- runtimeDecls`, and at `coreDecls = []` the prelude rung holds no declaration of core.
 export
-checkOneMatchToLines : DriveInputs -> List Decl -> List Decl -> String
-checkOneMatchToLines inputs runtimeDecls prog =
-  let (_, warns) = checkOneDiags inputs runtimeDecls [] ("__user__", prog)
+checkOneMatchToLines : DriveInputs -> ResolvedProgram -> String
+checkOneMatchToLines inputs resolved =
+  let (_, warns) = checkOneDiags inputs resolved
   joinNl (map tcMsg warns)
 
 -- run the multi-module front-end and render the ENTRY module's own bindings as
 -- `name : scheme` per line (the harness sorts) — diffs vs dev/tc_module_probe.
 export
-checkModulesEntryLines : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  String
-checkModulesEntryLines inputs runtimeDecls coreDecls modules =
-  joinNl
-    (schemeLines
-      (publishedEntrySchemes
-        (checkModules inputs runtimeDecls coreDecls modules)))
+checkModulesEntryLines : DriveInputs -> ResolvedProgram -> String
+checkModulesEntryLines inputs resolved =
+  joinNl (schemeLines (publishedEntrySchemes (checkModules inputs resolved)))
 
 -- Emit EVERY module's bindings in one pass, each section preceded by a
 -- `## MODULE <mid>` marker line.  A single full-closure run can then cover many
@@ -3370,13 +3067,9 @@ checkModulesEntryLines inputs runtimeDecls coreDecls modules =
 -- dependency-closure (which precedes it in topo order), so a module's section
 -- is identical whether checked alone or inside a larger union closure.
 export
-checkModulesAllLines : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  String
-checkModulesAllLines inputs runtimeDecls coreDecls modules =
-  joinNl (allModuleLines (checkModules inputs runtimeDecls coreDecls modules))
+checkModulesAllLines : DriveInputs -> ResolvedProgram -> String
+checkModulesAllLines inputs resolved =
+  joinNl (allModuleLines (checkModules inputs resolved))
 
 allModuleLines : List (String, List (String, PubScheme)) -> List String
 allModuleLines [] = []
@@ -3395,11 +3088,7 @@ allModuleLines ((mid, ss) :: rest) =
 -- source uses no `=>`-constrained user polymorphism, so no EDictAt / dict params
 -- and no pendingDictApps / pendingRecDictApps to resolve.  Return shape: `ElabResult`.
 export
-elaborateModules : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  ElabResult
+elaborateModules : DriveInputs -> ResolvedProgram -> ElabResult
 -- E4: D3b's ARG-position dict-passing per module runs inside the drive
 -- (`dictPassModulesIfEnabled`), on every path (single elaboration mode, #157).
 --
@@ -3417,13 +3106,8 @@ elaborateModules : DriveInputs ->
 -- groups PROMOTE and their call sites are marked as dict applications), publishes
 -- the evidence table and dict-passes the marked trees, and that it returns the
 -- diagnostics the drive raised as its residual.
-elaborateModules inputs runtimeDecls coreDecls0 modulesIn =
-  match (elaborateModulesWithSchemes
-    inputs
-    False
-    runtimeDecls
-    coreDecls0
-    modulesIn)
+elaborateModules inputs resolved =
+  match elaborateModulesWithSchemes inputs False resolved
     (result, _, _) => result
 
 -- `elaborateModules` together with the prelude's schemes and the entry module's own
@@ -3433,19 +3117,10 @@ elaborateModules inputs runtimeDecls coreDecls0 modulesIn =
 export
 elaborateModulesWithSchemes : DriveInputs ->
   Bool ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (ElabResult, List (String, PubScheme), List (String, PubScheme))
-elaborateModulesWithSchemes inputs valueMain runtimeDecls coreDecls0 modulesIn =
-  let (result, r, _) =
-    elaborateModulesWithReport
-      inputs
-      valueMain
-      None
-      runtimeDecls
-      coreDecls0
-      modulesIn
+elaborateModulesWithSchemes inputs valueMain resolved =
+  let (result, r, _) = elaborateModulesWithReport inputs valueMain None resolved
   let (core, entrySchemes, _, _) = entrySplit r
   (result, core, entrySchemes)
 
@@ -3456,49 +3131,37 @@ export
 elaborateModulesWithReport : DriveInputs ->
   Bool ->
   Option String ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs)
-elaborateModulesWithReport inputs valueMain executes runtimeDecls coreDecls0 modulesIn =
-  fst
-    (elabTreesDrive
-      (DriveArgs
-        inputs
-        valueMain
-        executes
-        None
-        None
-        runtimeDecls
-        coreDecls0
-        modulesIn))
+elaborateModulesWithReport inputs valueMain executes resolved =
+  fst (elabTreesDrive (driveArgs inputs valueMain executes None None resolved))
 
--- `elaborateModulesWithReport` keyed as `checkModulesChainReportFor` is: under the
--- prelude generation pair and [chainKey], with one source key per module in
--- [stepKeys], each module before the entry that is unchanged since it was recorded
--- is served from its recorded trees, and each module the drive checks records them.
+-- `elaborateModulesWithReport` keyed as `checkModulesChainReportFor` is, under the
+-- prelude generation pair, [chainKey] and [stepKeys]: each module before the entry
+-- whose key matches its interface's is served from it (`serve_policy.treeServe`).
 export
 elaborateModulesChainReport : DriveInputs ->
   Bool ->
-  (Int, Int) ->
   String ->
-  List (Option String) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  StepKeys ->
+  ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs)
-elaborateModulesChainReport inputs valueMain (rk, ck) chainKey stepKeys runtimeDecls coreDecls0 modulesIn =
-  fst
-    (elabTreesDrive
-      (DriveArgs
-        inputs
-        valueMain
-        None
-        None
-        (Some (chainFullKey rk ck chainKey, stepKeys))
-        runtimeDecls
-        coreDecls0
-        modulesIn))
+elaborateModulesChainReport inputs valueMain chainKey stepKeys resolved =
+  fst (elaborateModulesKeyed inputs valueMain None chainKey stepKeys resolved)
+
+export
+elaborateModulesKeyed : DriveInputs ->
+  Bool ->
+  Option String ->
+  String ->
+  StepKeys ->
+  ResolvedProgram ->
+  ((ElabResult, TcReport, DriveOutputs), List DeclEnvModule)
+elaborateModulesKeyed inputs valueMain executes chainKey stepKeys resolved =
+  let keyed = chainKeyed chainKey stepKeys (resolvedPreludeKey resolved)
+  let (result, ctx) =
+    elabTreesDrive (driveArgs inputs valueMain executes None keyed resolved)
+  (result, ctx.declEnvsRef.value.deModules)
 
 -- The tree-producing drive of [args], as `elaborateModules` projects it.
 elabTreesDrive : DriveArgs -> ((ElabResult, TcReport, DriveOutputs), GraphCtx)
@@ -3524,19 +3187,9 @@ elabDriveResult g = (
 
 -- The report of `elaborateModules`' drive, for a test that reads it.
 export
-elaborateModulesReport : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  TcReport
-elaborateModulesReport inputs runtimeDecls coreDecls0 modulesIn =
-  match (elaborateModulesWithReport
-    inputs
-    False
-    None
-    runtimeDecls
-    coreDecls0
-    modulesIn)
+elaborateModulesReport : DriveInputs -> ResolvedProgram -> TcReport
+elaborateModulesReport inputs resolved =
+  match elaborateModulesWithReport inputs False None resolved
     (_, report, _) => report
 -- #2548 (ARCH M3/Q2, DICT §6.2 T4): ONE ordered resolve pass over the whole graph,
 -- at quiescence.  Every module's goals are stamped after every module has been
@@ -3598,15 +3251,15 @@ schemeLines [] = []
 schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "invocation_basis") ((mem "readInvocationView" false) (mem "requestedWrapperViewModules" false) (mem "invocationResolver" false) (mem "slotVariances" false) (mem "ctorsByHead" false) (mem "paramPolaritiesIn" false) (mem "frozenInvocationOps" false) (mem "completionInvocationViews" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "DataVis" true) (mem "implMethodName" false) (mem "Ty" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "Pat" true) (mem "Expr" true) (mem "Loc" true) (mem "Decl" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "TabKey" true) (mem "lookupTab" false) (mem "programIsCore" false))))
+(DUse false (UseGroup ("types" "invocation_basis") ((mem "readInvocationView" false) (mem "captureModulesOf" false) (mem "invocationResolver" false) (mem "slotVariances" false) (mem "ctorsByHead" false) (mem "paramPolaritiesIn" false) (mem "frozenInvocationOps" false) (mem "completionInvocationViews" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "DataVis" true) (mem "Ty" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "Pat" true) (mem "Expr" true) (mem "Loc" true) (mem "Decl" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "TabKey" true) (mem "lookupTab" false) (mem "programIsCore" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Tyvar" true) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "spineParts" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "builtinLabel" false) (mem "atomWith" false) (mem "pureRow" false))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseGroup ("types" "effect_invocation") ((mem "InvocationOps" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "SiteKind" true) (mem "ServeStep" true) (mem "Provenance" true) (mem "NumBoundaryDisposition" true) (mem "GoalPayload" true) (mem "DeclaringBinder" true) (mem "Accumulate" true) (mem "ModulePlace" true) (mem "FoldPlan" true) (mem "siteFor" false) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplRow" true) (mem "ImplEnv" true) (mem "ClassEnv" true) (mem "GraphCtx" true) (mem "TcConfig" true) (mem "DriveInputs" true) (mem "DriveArgs" true) (mem "DriveOutputs" true) (mem "withPublishedManifests" false) (mem "manifestDriverFor" false) (mem "Predicate" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "ModuleBindings" true) (mem "ExportBinding" true) (mem "ModuleSeed" true) (mem "PreludePreamble" true) (mem "GraphOut" true) (mem "ModuleServe" true) (mem "GraphDrive" true) (mem "GraphPreamble" true) (mem "ElabResult" true) (mem "elabFactsOf" false) (mem "DrainFinding" true) (mem "MarkSets" true) (mem "PreludeMarkFacts" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "SiteKind" true) (mem "ServeStep" true) (mem "Provenance" true) (mem "NumBoundaryDisposition" true) (mem "GoalPayload" true) (mem "DeclaringBinder" true) (mem "Accumulate" true) (mem "ModulePlace" true) (mem "FoldPlan" true) (mem "siteFor" false) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplRow" true) (mem "ImplEnv" true) (mem "ClassEnv" true) (mem "GraphCtx" true) (mem "TcConfig" true) (mem "DriveInputs" true) (mem "DriveArgs" true) (mem "DriveOutputs" true) (mem "withPublishedManifests" false) (mem "manifestDriverFor" false) (mem "drivePrelude" false) (mem "PreludeAnswer" false) (mem "Predicate" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "ModuleBindings" true) (mem "ExportBinding" true) (mem "ModuleSeed" false) (mem "PreludePreamble" true) (mem "GraphOut" true) (mem "ModuleServe" true) (mem "GraphDrive" true) (mem "GraphPreamble" true) (mem "ElabResult" true) (mem "elabFactsOf" false) (mem "DrainFinding" true) (mem "MarkSets" true) (mem "PreludeMarkFacts" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
@@ -3618,7 +3271,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "oracleAccEmpty" false) (mem "oracleAccExtend" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "pubUsePaths" false) (mem "plainUsePaths" false) (mem "nsAbstractData" false) (mem "directIn" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "inMainBinding" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "runtimeExternTyOriginScope" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangledName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "last" false))))
@@ -3629,14 +3282,14 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "hostLabels" false) (mem "ioJoinGrants" false) (mem "profileName" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false) (mem "factsOfElab" false))))
-(DUse false (UseGroup ("types" "serve_policy") ((mem "ServeOps" true) (mem "serveStateOf" false) (mem "diagsServe" false) (mem "treeServe" false) (mem "isSubject" false))))
+(DUse false (UseGroup ("types" "serve_policy") ((mem "DiagsPayload" true) (mem "ServeOps" true) (mem "StepKeys" false) (mem "diagsPayload" false) (mem "serveStateOf" false) (mem "diagsServe" false) (mem "treeServe" false) (mem "isSubject" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "PreludeInterface" false) (mem "freezeInterface" false) (mem "thawInterface" false) (mem "seedPreludeInterface" false) (mem "preludeCacheHit" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "PreludeElab" true) (mem "heldPreludeEvCounter" false) (mem "preludeElabFor" false) (mem "withShippedRows" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false) (mem "dedupI" false) (mem "headTyconMono" false) (mem "instantiateFields" false) (mem "invocationHeadKey" false) (mem "monoUnboundIds" false) (mem "substMono" false) (mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "emptyDataEnv" false) (mem "freshGraphRun" false) (mem "graphLineageRun" false) (mem "initialGraphCtx" false) (mem "initialModuleCtx" false) (mem "interners" false) (mem "internersOf" false) (mem "mctxAt" false) (mem "mintGraphCtx" false) (mem "noteHighWater" false) (mem "noteInterners" false) (mem "raiseToHighWater" false) (mem "wMark" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "boundNames" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importedBindings" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "methodExportsIndex" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "boundNames" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceNamedMethodRows" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "importerMethodRows" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "prependConflict" false) (mem "prependIncomparable" false) (mem "dropAmbiguity" false) (mem "stickyDiagsInPushOrder" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "aliasMethodNames" false) (mem "aliasRowSpelling" false) (mem "importFormRows" false) (mem "memberAliasCands" false) (mem "moduleAliasKeys" false) (mem "seedExplicitOverWild" false) (mem "useKeyCands" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false) (mem "memberAliasSpellings" false) (mem "qualifiedAliasSpellings" false) (mem "renameAliasedMethods" false) (mem "seedExplicitOverWild" false) (mem "seedFromBindings" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateTracked" false) (mem "lookupSchemeObls" false) (mem "recordObl" false) (mem "recordSchemeCallObligations" false) (mem "unify" false) (mem "closeScope" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "buildDeclEnvs" false) (mem "dataEnvFromDeclsGo" false) (mem "declEnvAccOf" false) (mem "declEnvModulesFrom" false) (mem "importerDefiners" false) (mem "privateModuleExports" false) (mem "publicModuleExports" false) (mem "siblingDepEnv" false) (mem "stampGraphDecls" false) (mem "tagModuleExports" false) (mem "withDeclParamKinds" false))))
@@ -3645,17 +3298,17 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "returnPosMethodNames" false) (mem "routesOfMonosTopV" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "grantOrder" false))))
-(DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false) (mem "markDictNames" false) (mem "markSetsOf" false))))
+(DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false) (mem "markDictNames" false) (mem "markSetsOf" false) (mem "scopeAnswersOf" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndices" false) (mem "argDispatchIndicesById" false) (mem "methodConstraintNames" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "allEVars" false))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "dictPassModulesIfEnabled" false) (mem "drivenEvidence" false))))
-(DUse false (UseGroup ("types" "tc_global") ((mem "globalCoherenceConflict" false))))
+(DUse false (UseGroup ("types" "tc_global") ((mem "graphCoherenceConflict" false))))
 (DUse false (UseGroup ("types" "tc_module") ((mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "elabModuleStamp" false) (mem "externSchemesGo" false) (mem "settleClosedBody" false))))
-(DUse false (UseGroup ("types" "tc_stamp") ((mem "captureTypeErrors" false) (mem "drainStampQueue" false) (mem "verdictFinding" false))))
+(DUse false (UseGroup ("types" "tc_stamp") ((mem "captureTypeErrors" false) (mem "drainStampQueue" false) (mem "prependInterfaces" false) (mem "verdictFinding" false))))
 (DTypeSig true "ioJoinAtoms" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "ioJoinAtoms" ((PVar "domains") (PVar "grants")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "l")) (EApp (EApp (EVar "map") (ELam ((PVar "granted")) (EApp (EApp (EVar "atomWith") (EApp (EVar "builtinLabel") (EVar "l"))) (EApp (EApp (EVar "writtenParam") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EVar "builtinLabel") (EVar "l")))) (EVar "granted"))))) (EApp (EApp (EVar "lookupAssoc") (EVar "l")) (EVar "grants"))))) (EVar "hostLabels")))
 (DTypeSig false "seedAbstractRecordTypes" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "Unit")))))
-(DFunDef false "seedAbstractRecordTypes" ((PVar "gctx") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "abstracts") (EBinOp "++" (EApp (EApp (EVar "directIn") (EVar "nsAbstractData")) (EVar "coreDecls")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "abstractTypeWords") (EApp (EVar "fst") (EVar "m"))) (EApp (EVar "snd") (EVar "m"))))) (EVar "modules")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "abstractRecordTypesRef")) (EApp (EApp (EVar "namesToSet") (EVar "abstracts")) (EVar "omEmpty"))))))
+(DFunDef false "seedAbstractRecordTypes" ((PVar "gctx") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "abstracts") (EBinOp "++" (EApp (EApp (EVar "directIn") (EVar "nsAbstractData")) (EVar "coreDecls")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "abstractTypeWords") (EApp (EVar "fst") (EVar "m"))) (EApp (EVar "snd") (EVar "m"))))) (EVar "modules")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "abstractRecordTypesRef")) (EApp (EApp (EVar "namesToSet") (EVar "abstracts")) (EVar "omEmpty"))))))
 (DTypeSig false "abstractTypeWords" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "abstractTypeWords" ((PVar "mid") (PVar "decls")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "typeTagOf") (EApp (EVar "OriginModule") (EVar "mid"))) (EVar "n")))) (EApp (EApp (EVar "directIn") (EVar "nsAbstractData")) (EVar "decls"))))
 (DTypeSig true "hadTypeErrors" (TyFun (TyCon "DriveOutputs") (TyCon "Bool")))
@@ -3665,11 +3318,11 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig true "hadMatchWarnings" (TyFun (TyCon "DriveOutputs") (TyCon "Bool")))
 (DFunDef false "hadMatchWarnings" ((PVar "o")) (EFieldAccess (EVar "o") "doHadMatchWarnings"))
 (DTypeSig true "defaultDriveInputs" (TyCon "DriveInputs"))
-(DFunDef false "defaultDriveInputs" () (ERecordCreate "DriveInputs" ((fa "diExecutedMainDriver" (EVar "None")) (fa "diManifestRequests" (EListLit)) (fa "diStdlibOwned" (EVar "omEmpty")) (fa "diFlatEntryIsStdlib" (EVar "False")) (fa "diTrace" (EVar "None")) (fa "diIoJoinGrants" (EApp (EVar "ioJoinGrants") (EVar "None"))) (fa "diProfileName" (ELit (LString ""))) (fa "diPreludeKey" (EVar "None")) (fa "diSibling" (EListLit)))))
+(DFunDef false "defaultDriveInputs" () (ERecordCreate "DriveInputs" ((fa "diExecutedMainDriver" (EVar "None")) (fa "diManifestRequests" (EListLit)) (fa "diStdlibOwned" (EVar "omEmpty")) (fa "diIncrements" (EVar "omEmpty")) (fa "diFlatEntryIsStdlib" (EVar "False")) (fa "diOwnershipKnown" (EVar "False")) (fa "diTrace" (EVar "None")) (fa "diIoJoinGrants" (EApp (EVar "ioJoinGrants") (EVar "None"))) (fa "diProfileName" (ELit (LString ""))) (fa "diPreludeKey" (EVar "None")) (fa "diSibling" (EListLit)) (fa "diRejected" (EListLit)) (fa "diScopeAnswers" (EVar "None")))))
 (DTypeSig true "driveInputsFor" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "DriveInputs")))))
 (DFunDef false "driveInputsFor" ((PVar "profile") (PVar "flatEntry") (PVar "mods")) (ERecordUpdate (EVar "defaultDriveInputs") ((fa "diStdlibOwned" (EApp (EApp (EVar "namesToSet") (EVar "mods")) (EVar "omEmpty"))) (fa "diFlatEntryIsStdlib" (EVar "flatEntry")) (fa "diIoJoinGrants" (EApp (EVar "ioJoinGrants") (EVar "profile"))) (fa "diProfileName" (EMatch (EVar "profile") (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PVar "p")) () (EApp (EVar "profileName") (EVar "p"))))))))
 (DTypeSig false "lastInvocationOps" (TyFun (TyCon "DriveOutputs") (TyCon "InvocationOps")))
-(DFunDef false "lastInvocationOps" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "doInvocationView") (arm (PCon "InvocationView" (PVar "ctors") (PVar "pols") (PVar "kinds")) () (EBlock (DoLet false false (PVar "byHead") (EApp (EApp (EVar "ctorsByHead") (EVar "invocationHeadKey")) (EVar "ctors"))) (DoLet false false (PVar "gctx") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "freshGraphRun") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "effvarCounter")) (EFieldAccess (EVar "o") "doEffvarNext"))) (DoExpr (ERecordCreate "InvocationOps" ((fa "headVariances" (ELam ((PVar "h")) (EMatch (EApp (EVar "headTyconMono") (EVar "h")) (arm (PCon "Some" (PCon "HkDecl" (PVar "key"))) () (EApp (EApp (EVar "slotVariances") (EApp (EApp (EVar "paramPolaritiesIn") (EVar "pols")) (EVar "key"))) (EApp (EApp (EVar "lookupTab") (EVar "key")) (EVar "kinds")))) (arm PWild () (EVar "None"))))) (fa "appliedFields" (ELam ((PVar "applied")) (EBlock (DoLet false false (PTuple (PVar "h") (PVar "args")) (EApp (EVar "spineParts") (EVar "applied"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "instantiateFields") (EVar "gctx")) (EVar "args")) (EVar "c")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "invocationHeadKey") (EVar "h"))) (EVar "byHead")))))))) (fa "headKey" (EVar "invocationHeadKey")))))))))
+(DFunDef false "lastInvocationOps" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "doInvocationView") (arm (PCon "InvocationView" (PVar "ctors") (PVar "pols") (PVar "kinds")) () (EBlock (DoLet false false (PVar "byHead") (EApp (EApp (EVar "ctorsByHead") (EVar "invocationHeadKey")) (EVar "ctors"))) (DoLet false false (PVar "gctx") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "freshGraphRun") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "effvarCounter")) (EFieldAccess (EVar "o") "doEffvarNext"))) (DoExpr (ERecordCreate "InvocationOps" ((fa "headVariances" (ELam ((PVar "h")) (EMatch (EApp (EVar "headTyconMono") (EVar "h")) (arm (PCon "Some" (PCon "HkDecl" (PVar "key"))) () (EApp (EApp (EVar "slotVariances") (EApp (EApp (EVar "paramPolaritiesIn") (EVar "pols")) (EVar "key"))) (EApp (EApp (EVar "lookupTab") (EVar "key")) (EVar "kinds")))) (arm PWild () (EVar "None"))))) (fa "appliedFields" (ELam ((PVar "applied")) (EBlock (DoLet false false (PTuple (PVar "h") (PVar "args")) (EApp (EVar "spineParts") (EVar "applied"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "instantiateFields") (EVar "gctx")) (EVar "args")) (EVar "c")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "invocationHeadKey") (EVar "h"))) (EVar "byHead")))))))) (fa "headKey" (EVar "invocationHeadKey")))))))))
 (DTypeSig false "ownContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "VecObl")))))
 (DFunDef false "ownContext" ((PVar "mctx") (PVar "n")) (EBlock (DoLet false false (PVar "id") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeDefIdsRef") "value")))) (DoExpr (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EApp (EVar "lookupSchemeObls") (EVar "n")) (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))))))
 (DTypeSig false "publishOwn" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))
@@ -3682,12 +3335,12 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "captureEntryTables" ((PVar "mctx") (PVar "coreContexts") (PVar "modules")) (EMatch (EApp (EVar "last") (EVar "modules")) (arm (PCon "None") () (EVar "noEntryTables")) (arm (PCon "Some" (PTuple (PVar "mid") PWild)) () (ERecordCreate "EntryTables" ((fa "etModule" (EVar "mid")) (fa "etLocals" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "loc") (PVar "s"))) (ETuple (EVar "n") (EApp (EApp (EVar "freezePub") (EVar "s")) (EApp (EApp (EVar "ownContext") (EVar "mctx")) (EVar "n"))) (EVar "loc")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "localSchemesOut") "value"))) (fa "etSeed" (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EApp (EVar "freezePub") (EApp (EVar "snd") (EVar "b"))) (EApp (EApp (EApp (EVar "seedContext") (EVar "mctx")) (EVar "coreContexts")) (EApp (EVar "fst") (EVar "b"))))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "seedSchemesOut") "value"))))))))
 (DTypeSig true "bindingGrantArity" (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "Int")))))
 (DFunDef false "bindingGrantArity" ((PVar "o") PWild (PVar "sch")) (EIf (EFieldAccess (EVar "o") "doGrantsEnabled") (EApp (EVar "listLen") (EApp (EVar "grantOrder") (EVar "sch"))) (ELit (LInt 0))))
-(DTypeSig true "elaborateOne" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "elaborateOne" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "prog")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "elaborateOneFacts") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "prog"))))
-(DTypeSig true "elaborateOneFacts" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts")))))))
-(DFunDef false "elaborateOneFacts" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PTuple (PVar "rootId") (PVar "prog"))) (EBlock (DoLet false false (PVar "elab") (EApp (EApp (EApp (EApp (EVar "elaborateModules") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EListLit (ETuple (EVar "rootId") (EVar "prog"))))) (DoLet false false (PVar "coreD") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modules") (EFieldAccess (EVar "elab") "erModules")) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modules"))) (EApp (EVar "factsOfElab") (EVar "elab"))))))
+(DTypeSig true "elaborateOne" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "elaborateOne" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EVar "elaborateOneFacts") (EVar "inputs")) (EVar "resolved"))))
+(DTypeSig true "elaborateOneFacts" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts")))))
+(DFunDef false "elaborateOneFacts" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PVar "elab") (EApp (EApp (EVar "elaborateModules") (EVar "inputs")) (EVar "resolved"))) (DoLet false false (PVar "coreD") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modules") (EFieldAccess (EVar "elab") "erModules")) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modules"))) (EApp (EVar "factsOfElab") (EVar "elab"))))))
 (DTypeSig false "setDictEligible" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "setDictEligible" ((PVar "gctx") (PVar "names")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "dictEligibleRef")) (EVar "names"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "dictEligibleSetRef")) (EApp (EApp (EVar "namesToSet") (EVar "names")) (EVar "omEmpty"))))))
+(DFunDef false "setDictEligible" ((PVar "gctx") (PVar "names")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "dictEligibleRef")) (EVar "names"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "dictEligibleSetRef")) (EApp (EApp (EVar "namesToSet") (EVar "names")) (EVar "omEmpty"))))))
 (DTypeSig false "moduleUserFnNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "moduleUserFnNames" ((PVar "modules")) (EApp (EVar "dedup") (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "funDefs") (EApp (EVar "snd") (EVar "p")))))) (EVar "modules"))))
 (DTypeSig true "preludeReturnPosDictNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -3697,12 +3350,12 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig false "declBodyVars" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "declBodyVars" ((PVar "n") (PVar "decls")) (EApp (EApp (EVar "flatMap") (EApp (EVar "declBodyVarsOf") (EVar "n"))) (EVar "decls")))
 (DTypeSig false "declBodyVarsOf" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "declBodyVarsOf" ((PVar "n") (PCon "DFunDef" PWild (PVar "m") PWild (PVar "body") PWild PWild)) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "allEVars") (EVar "body")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "declBodyVarsOf" ((PVar "n") (PCon "DFunDef" PWild (PVar "m") PWild (PVar "body") PWild PWild)) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "allEVars") (EVar "body")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "declBodyVarsOf" (PWild PWild) (EListLit))
-(DTypeSig false "externSchemes" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))
-(DFunDef false "externSchemes" ((PVar "mctx") (PVar "scope") (PVar "decls")) (EBlock (DoLet false false (PVar "ds") (EApp (EVar "externDecls") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "noteBuiltinExternNames") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "externSchemesGo") (EVar "mctx")) (EApp (EApp (EVar "stampTyOrigins") (EVar "scope")) (EVar "ds"))))))
+(DTypeSig false "externSchemes" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PreludeAnswer") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))
+(DFunDef false "externSchemes" ((PVar "mctx") (PVar "prelude") (PVar "decls")) (EBlock (DoLet false false (PVar "ds") (EApp (EVar "externDecls") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "noteBuiltinExternNames") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "externSchemesGo") (EVar "mctx")) (EApp (EApp (EVar "stampTyOrigins") (EVar "prelude")) (EVar "ds"))))))
 (DTypeSig false "noteBuiltinExternNames" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
-(DFunDef false "noteBuiltinExternNames" ((PVar "gctx") (PVar "ds")) (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "builtinExternNamesRef")) (EApp (EApp (EVar "externSigsToMap") (EVar "ds")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))
+(DFunDef false "noteBuiltinExternNames" ((PVar "gctx") (PVar "ds")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "builtinExternNamesRef")) (EApp (EApp (EVar "externSigsToMap") (EVar "ds")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))
 (DTypeSig true "checkedFfiExternTypeNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "checkedFfiExternTypeNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "denv") (EApp (EApp (EApp (EVar "dataEnvFromDeclsGo") (ELit (LInt 0))) (EVar "decls")) (EVar "emptyDataEnv"))) (DoExpr (EApp (EApp (EApp (EVar "ffiExternTypeRowsWith") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "interners") "value") "externCatalog") "value")) (EApp (EApp (EVar "aliasOwnAt") (ELit (LInt 0))) (EFieldAccess (EVar "denv") "deAliases"))) (EVar "decls")))))
 (DTypeSig true "checkedFfiExternTypeNamesModules" (TyFun (TyCon "DriveOutputs") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))))
@@ -3722,9 +3375,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "ambiguousImportsGo" ((PCons (PTuple PWild (PTuple (PCon "None") PWild)) (PVar "rest")) (PVar "firstMid") (PVar "acc")) (EApp (EApp (EApp (EVar "ambiguousImportsGo") (EVar "rest")) (EVar "firstMid")) (EVar "acc")))
 (DFunDef false "ambiguousImportsGo" ((PCons (PTuple (PVar "name") (PTuple (PCon "Some" (PVar "mid")) PWild)) (PVar "rest")) (PVar "firstMid") (PVar "acc")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "firstMid")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "ambiguousImportsGo") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "mid")) (EVar "firstMid"))) (EVar "acc"))) (arm (PCon "Some" (PVar "seen")) () (EApp (EApp (EApp (EVar "ambiguousImportsGo") (EVar "rest")) (EVar "firstMid")) (EIf (EBinOp "==" (EVar "seen") (EVar "mid")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "acc")))))))
 (DTypeSig false "ambiguousImportBinding" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "ExportBinding"))))
-(DFunDef false "ambiguousImportBinding" ((PVar "mctx") PWild) (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (EApp (EApp (EVar "Unbound") (EVar "ambiguousImportTyvarId")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))) (DoExpr (ERecordCreate "ExportBinding" ((fa "xbScheme" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit (EVar "ambiguousImportTyvarId"))) (EListLit)) (EListLit)) (EListLit)) (EVar "pureRow")) (EApp (EVar "TVar") (EVar "cell")))) (fa "xbStandalone" (EVar "None")) (fa "xbExtern" (EVar "False")))))))
-(DTypeSig false "moduleImportSeed" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "ExportBinding")))) (TyCon "ModuleSeed")))))
-(DFunDef false "moduleImportSeed" ((PVar "mctx") (PVar "base") (PVar "imported")) (EBlock (DoLet false false (PVar "selected") (EApp (EApp (EApp (EApp (EVar "importedBindingWinners") (EVar "mctx")) (EVar "imported")) (EVar "omEmpty")) (EApp (EVar "ambiguousImports") (EVar "imported")))) (DoExpr (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EBinOp "++" (EVar "base") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "binding"))) (ETuple (EVar "name") (EFieldAccess (EVar "binding") "xbScheme")))) (EVar "selected")))) (fa "msImportedValues" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") (PVar "binding"))) (EMatch (EFieldAccess (EVar "binding") "xbStandalone") (arm (PCon "Some" (PVar "scheme")) () (EListLit (ETuple (EVar "name") (EVar "scheme")))) (arm (PCon "None") () (EListLit))))) (EVar "selected"))) (EVar "omEmpty"))) (fa "msImportedNames" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "selected"))) (EVar "omEmpty"))) (fa "msImportedExterns" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") (PVar "binding"))) (EIf (EFieldAccess (EVar "binding") "xbExtern") (EListLit (EVar "name")) (EListLit)))) (EVar "selected"))) (EVar "omEmpty"))))))))
+(DFunDef false "ambiguousImportBinding" ((PVar "mctx") PWild) (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (EApp (EApp (EVar "Unbound") (EVar "ambiguousImportTyvarId")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))) (DoExpr (ERecordCreate "ExportBinding" ((fa "xbScheme" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit (EVar "ambiguousImportTyvarId"))) (EListLit)) (EListLit)) (EListLit)) (EVar "pureRow")) (EApp (EVar "TVar") (EVar "cell")))) (fa "xbStandalone" (EVar "None")) (fa "xbExtern" (EVar "False")) (fa "xbDictionary" (EVar "False")))))))
 (DTypeSig false "aliasSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "aliasSchemes" ((PVar "deps") (PVar "alias") (PVar "depSchemes")) (EBlock (DoLet false false (PVar "prefixed") (EApp (EApp (EVar "map") (ELam ((PVar "dep")) (ETuple (EApp (EApp (EVar "mangledName") (EApp (EVar "fst") (EVar "dep"))) (ELit (LString ""))) (EApp (EVar "snd") (EVar "dep"))))) (EVar "deps"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EVar "aliasSchemeEntry") (EVar "prefixed")) (EVar "alias"))) (EVar "depSchemes")))))
 (DTypeSig false "aliasSchemeEntry" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyVar "a")) (TyTuple (TyCon "String") (TyVar "a"))))))
@@ -3737,37 +3388,15 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig false "importFormSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "importFormSchemes" ((PVar "deps") (PCon "UseAlias" PWild (PVar "alias")) (PVar "depSchemes")) (EApp (EApp (EApp (EVar "aliasSchemes") (EVar "deps")) (EVar "alias")) (EVar "depSchemes")))
 (DFunDef false "importFormSchemes" (PWild (PVar "path") (PVar "depSchemes")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "depSchemes")))
-(DTypeSig false "renameAliasedMethods" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
-(DFunDef false "renameAliasedMethods" ((PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "coreEntry") (ETuple (ELit (LString "core")) (EApp (EVar "declMethodNames") (EVar "coreDecls")))) (DoLet false false (PVar "methodsPerMid") (EBinOp "::" (EVar "coreEntry") (EApp (EApp (EVar "methodsPerMidGo") (EListLit (EVar "coreEntry"))) (EVar "modules")))) (DoLet false false (PVar "admitted") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "prog"))) (ETuple (EVar "mid") (EApp (EApp (EVar "synthesizedAdmissions") (EVar "methodsPerMid")) (EVar "prog"))))) (EVar "modules"))) (EVar "omEmpty"))) (DoExpr (ETuple (EVar "admitted") (EApp (EApp (EVar "map") (EApp (EVar "renameAliasedMethodsIn") (EVar "methodsPerMid"))) (EVar "modules"))))))
 (DTypeSig false "admittedIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "admittedIn" ((PVar "gctx") (PVar "mid")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EVar "gctx") "graphAdmittedMethodsRef") "value"))))
-(DTypeSig false "synthesizedAdmissions" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "synthesizedAdmissions" (PWild (PList)) (EListLit))
-(DFunDef false "synthesizedAdmissions" ((PVar "mm") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "synthesizedAdmissions") (EVar "mm")) (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "synthesizedAdmissions" ((PVar "mm") (PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "here") (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "mm")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "methods")) () (EMatch (EVar "path") (arm (PCon "UseAlias" PWild PWild) () (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "mid") (EVar "n")))) (EVar "methods"))) (arm PWild () (EListLit)))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "synthesizedAdmissions") (EVar "mm")) (EVar "rest"))))))
-(DFunDef false "synthesizedAdmissions" ((PVar "mm") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "synthesizedAdmissions") (EVar "mm")) (EVar "rest")))
-(DTypeSig false "methodsPerMidGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "methodsPerMidGo" (PWild (PList)) (EListLit))
-(DFunDef false "methodsPerMidGo" ((PVar "acc") (PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest"))) (EBlock (DoLet false false (PVar "names") (EBinOp "++" (EApp (EVar "declMethodNames") (EVar "decls")) (EApp (EApp (EVar "reexportedMethodNames") (EVar "acc")) (EVar "decls")))) (DoLet false false (PVar "entry") (ETuple (EVar "mid") (EApp (EApp (EVar "aliasMethodNames") (EVar "decls")) (EVar "names")))) (DoExpr (EBinOp "::" (EVar "entry") (EApp (EApp (EVar "methodsPerMidGo") (EBinOp "::" (EVar "entry") (EVar "acc"))) (EVar "rest"))))))
-(DTypeSig false "reexportedMethodNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "reexportedMethodNames" ((PVar "acc") (PVar "ds")) (EApp (EApp (EVar "flatMap") (EApp (EVar "reexportedMethodsOf") (EVar "acc"))) (EApp (EVar "pubUsePaths") (EVar "ds"))))
-(DTypeSig false "reexportedMethodsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "reexportedMethodsOf" ((PVar "acc") (PVar "path")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "useModId") (EVar "path"))) (EVar "acc")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "srcMethods")) () (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "srcMethods")) (arm (PCon "Some" (PVar "bs")) () (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "srcMethods")))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "bs"))))))))
-(DTypeSig false "renameAliasedMethodsIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "renameAliasedMethodsIn" ((PVar "methodsPerMid") (PTuple (PVar "mid") (PVar "prog"))) (ETuple (EVar "mid") (EApp (EApp (EVar "flatMap") (EApp (EVar "deAliasMethodImports") (EVar "methodsPerMid"))) (EVar "prog"))))
-(DTypeSig false "deAliasMethodImports" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "deAliasMethodImports" ((PVar "mm") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "map") (EApp (EVar "DAttrib") (EVar "attrs"))) (EApp (EApp (EVar "deAliasMethodImports") (EVar "mm")) (EVar "d"))))
-(DFunDef false "deAliasMethodImports" ((PVar "mm") (PAs "d" (PCon "DUse" (PVar "pub") (PVar "path") (PVar "loc")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "useModId") (EVar "path"))) (EVar "mm")) (arm (PCon "None") () (EListLit (EVar "d"))) (arm (PCon "Some" (PVar "methods")) () (EMatch (EVar "path") (arm (PCon "UseAlias" (PVar "quals") PWild) () (EMatch (EApp (EApp (EVar "methodMembersOf") (EVar "methods")) (EVar "loc")) (arm (PList) () (EListLit (EVar "d"))) (arm (PVar "mems") () (EListLit (EVar "d") (EApp (EApp (EApp (EVar "DUse") (EVar "pub")) (EApp (EApp (EVar "UseGroup") (EVar "quals")) (EVar "mems"))) (EVar "loc")))))) (arm PWild () (EListLit (EVar "d")))))))
-(DFunDef false "deAliasMethodImports" (PWild (PVar "d")) (EListLit (EVar "d")))
-(DTypeSig false "methodMembersOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyCon "UseMember")))))
-(DFunDef false "methodMembersOf" ((PVar "methods") (PVar "loc")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "n")) (EVar "False")) (EVar "loc")) (EVar "None")))) (EVar "methods")))
 (DTypeSig false "renameMethodVar" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "EVar" (PVar "x")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
-(DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "EVarId" (PVar "x") PWild))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
-(DFunDef false "renameMethodVar" ((PVar "qualified") (PVar "members") (PAs "e" (PCon "EMethodAt" (PVar "x") (PVar "ev")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "ev"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "members")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "ev"))) (arm (PCon "None") () (EVar "e"))))))
+(DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "ERef" (PVar "x") (PVar "r")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "ERef") (EVar "origin")) (EVar "r"))) (arm (PCon "None") () (EVar "e"))))
+(DFunDef false "renameMethodVar" ((PVar "qualified") (PVar "members") (PAs "e" (PCon "EMethodAt" (PVar "x") (PVar "r") (PVar "ev")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "r")) (EVar "ev"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "members")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "r")) (EVar "ev"))) (arm (PCon "None") () (EVar "e"))))))
 (DFunDef false "renameMethodVar" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "resolveAliasMethodSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "resolveAliasMethodSpellings" ((PVar "gctx") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "qualified") (EApp (EApp (EVar "map") (EVar "aliasRowSpelling")) (EApp (EApp (EVar "useKeyCands") (EApp (EVar "moduleAliasKeys") (EVar "gctx"))) (EVar "prog")))) (DoLet false false (PVar "members") (EApp (EApp (EVar "map") (EVar "aliasRowSpelling")) (EApp (EApp (EVar "memberAliasCands") (EVar "gctx")) (EVar "prog")))) (DoExpr (EMatch (ETuple (EVar "qualified") (EVar "members")) (arm (PTuple (PList) (PList)) () (ETuple (EVar "mid") (EVar "prog"))) (arm PWild () (ETuple (EVar "mid") (EApp (EApp (EVar "mapProg") (EApp (EApp (EVar "renameMethodVar") (EVar "qualified")) (EVar "members"))) (EApp (EApp (EVar "map") (EApp (EVar "deAliasMethodMembers") (EVar "members"))) (EVar "prog")))))))))
+(DFunDef false "resolveAliasMethodSpellings" ((PVar "gctx") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "qualified") (EApp (EApp (EApp (EVar "qualifiedAliasSpellings") (EVar "gctx")) (EVar "mid")) (EVar "prog"))) (DoLet false false (PVar "members") (EApp (EApp (EApp (EVar "memberAliasSpellings") (EVar "gctx")) (EVar "mid")) (EVar "prog"))) (DoExpr (EMatch (ETuple (EVar "qualified") (EVar "members")) (arm (PTuple (PList) (PList)) () (ETuple (EVar "mid") (EVar "prog"))) (arm PWild () (ETuple (EVar "mid") (EApp (EApp (EVar "mapProg") (EApp (EApp (EVar "renameMethodVar") (EVar "qualified")) (EVar "members"))) (EApp (EApp (EVar "map") (EApp (EVar "deAliasMethodMembers") (EVar "members"))) (EVar "prog")))))))))
 (DTypeSig false "deAliasMethodMembers" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "deAliasMethodMembers" ((PVar "rows") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "deAliasMethodMembers") (EVar "rows")) (EVar "d"))))
 (DFunDef false "deAliasMethodMembers" ((PVar "rows") (PCon "DUse" (PVar "pub") (PCon "UseGroup" (PVar "quals") (PVar "ms")) (PVar "loc"))) (EApp (EApp (EApp (EVar "DUse") (EVar "pub")) (EApp (EApp (EVar "UseGroup") (EVar "quals")) (EApp (EApp (EVar "filterList") (EApp (EVar "keepsMember") (EVar "rows"))) (EVar "ms")))) (EVar "loc")))
@@ -3775,15 +3404,8 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig false "keepsMember" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "UseMember") (TyCon "Bool"))))
 (DFunDef false "keepsMember" ((PVar "rows") (PCon "UseMember" (PVar "n") PWild PWild (PCon "Some" (PVar "local")))) (EApp (EVar "not") (EApp (EApp (EVar "containsPair") (ETuple (EVar "local") (EVar "n"))) (EVar "rows"))))
 (DFunDef false "keepsMember" (PWild PWild) (EVar "True"))
-(DTypeSig false "declMethodNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "declMethodNames" ((PVar "decls")) (EApp (EVar "dedup") (EApp (EApp (EVar "flatMap") (EVar "declMethodNamesOf")) (EVar "decls"))))
-(DTypeSig false "declMethodNamesOf" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "declMethodNamesOf" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declMethodNamesOf") (EVar "d")))
-(DFunDef false "declMethodNamesOf" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EVar "ifaceMethodNames") (EVar "methods")))
-(DFunDef false "declMethodNamesOf" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EVar "map") (EVar "implMethodName")) (EVar "methods")))
-(DFunDef false "declMethodNamesOf" (PWild) (EListLit))
 (DTypeSig false "importSeed" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyVar "a")))))))))))
-(DFunDef false "importSeed" ((PVar "gctx") (PVar "mid") (PVar "coreV") (PVar "admitted") (PVar "xs0") (PVar "depEnv")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "suppliedBy") (EVar "None"))) (EApp (EApp (EVar "coreAliasSchemes") (EVar "path")) (EVar "coreV"))) (EApp (EVar "go") (EVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "depSchemes")) () (EBlock (DoLet false false (PVar "bound") (EApp (EVar "boundNames") (EVar "path"))) (DoLet false false (PVar "decls") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "importFormRows") (EVar "path")) (EApp (EApp (EApp (EVar "importerDefiners") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (EVar "omEmpty"))) (DoLet false false (PVar "methods") (EApp (EApp (EVar "identKeysByName") (EVar "omEmpty")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "depId")) (EApp (EApp (EVar "methodExportsIndex") (EVar "gctx")) (ELit LUnit))) (arm (PCon "Some" (PVar "rows")) () (EVar "rows")) (arm (PCon "None") () (EListLit)))))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EApp (EApp (EVar "suppliedBy") (EIf (EBinOp "&&" (EApp (EApp (EVar "bindsName") (EVar "bound")) (EApp (EVar "fst") (EVar "row"))) (EApp (EVar "not") (EApp (EApp (EVar "containsPair") (ETuple (EVar "depId") (EApp (EVar "fst") (EVar "row")))) (EVar "admitted")))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "importSupplierKey") (EVar "depId")) (EVar "decls")) (EVar "methods")) (EApp (EVar "fst") (EVar "row")))) (EVar "None"))) (EVar "row")))) (EApp (EApp (EApp (EVar "importFormSchemes") (EVar "depEnv")) (EVar "path")) (EVar "depSchemes"))) (EApp (EVar "go") (EVar "rest"))))))))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "importSeed" ((PVar "gctx") (PVar "mid") (PVar "coreV") (PVar "admitted") (PVar "xs0") (PVar "depEnv")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "suppliedBy") (EVar "None"))) (EApp (EApp (EVar "coreAliasSchemes") (EVar "path")) (EVar "coreV"))) (EApp (EVar "go") (EVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "depSchemes")) () (EBlock (DoLet false false (PVar "bound") (EApp (EVar "boundNames") (EVar "path"))) (DoLet false false (PVar "decls") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "importFormRows") (EVar "path")) (EApp (EApp (EApp (EVar "importerDefiners") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (EVar "omEmpty"))) (DoLet false false (PVar "methods") (EApp (EApp (EVar "identKeysByName") (EVar "omEmpty")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EApp (EApp (EApp (EVar "importerMethodRows") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EApp (EApp (EVar "suppliedBy") (EIf (EBinOp "&&" (EApp (EApp (EVar "bindsName") (EVar "bound")) (EApp (EVar "fst") (EVar "row"))) (EApp (EVar "not") (EApp (EApp (EVar "containsPair") (ETuple (EVar "depId") (EApp (EVar "fst") (EVar "row")))) (EVar "admitted")))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "importSupplierKey") (EVar "depId")) (EVar "decls")) (EVar "methods")) (EApp (EVar "fst") (EVar "row")))) (EVar "None"))) (EVar "row")))) (EApp (EApp (EApp (EVar "importFormSchemes") (EVar "depEnv")) (EVar "path")) (EVar "depSchemes"))) (EApp (EVar "go") (EVar "rest"))))))))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "importSupplierKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "String"))))))
 (DFunDef false "importSupplierKey" ((PVar "depId") (PVar "decls") (PVar "methods") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "decls")) (arm (PCon "Some" (PTuple (PVar "defMid") (PVar "origin"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "defMid")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "origin")))) (ELit (LString "")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "methods")) (arm (PCon "Some" (PVar "keys")) () (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EVar "sortUniqS") (EVar "keys")))) (arm (PCon "None") () (EApp (EVar "lenKey") (EVar "depId")))))))
 (DTypeSig false "identKeysByName" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -3805,25 +3427,25 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "coreQualScheme" ((PVar "a") (PTuple (PVar "k") (PVar "s"))) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "k")) (EVar "s")))
 (DTypeSig false "coreRenameScheme" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
 (DFunDef false "coreRenameScheme" ((PVar "coreV") (PVar "m")) (EMatch (EApp (EVar "useMemberAlias") (EVar "m")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "local")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "useMemberOrigin") (EVar "m"))) (EVar "coreV")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "s")) () (EListLit (ETuple (EVar "local") (EVar "s"))))))))
-(DTypeSig false "reexportSeed" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
-(DFunDef false "reexportSeed" ((PVar "pathsOf") (PVar "coreV") (PVar "decls") (PVar "depEnv")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "reexportSeedOf") (EVar "coreV")) (EVar "depEnv"))) (EApp (EVar "pathsOf") (EVar "decls"))))
-(DTypeSig false "reexportSeedOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "reexportSeedOf" ((PVar "coreV") (PVar "depEnv") (PVar "path")) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreV")) (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")))) (DoExpr (EMatch (EVar "src") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "depSchemes")) () (EApp (EApp (EApp (EVar "importFormSchemes") (EVar "depEnv")) (EVar "path")) (EVar "depSchemes")))))))
-(DTypeSig false "foldModules" (TyFun (TyApp (TyApp (TyCon "FoldPlan") (TyVar "e")) (TyVar "acc")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyFun (TyVar "acc") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))) (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyVar "acc") (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyCon "ModuleCtx")))))))))))
-(DFunDef false "foldModules" ((PVar "plan") (PVar "serve") (PVar "base") (PVar "depEnv") (PVar "oracleAcc") (PVar "accAll") (PVar "prev") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "done") (PVar "served") (PVar "last")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "workModules") (EVar "plan")) (EVar "serve")) (ETuple (EVar "depEnv") (EListLit))) (EVar "oracleAcc")) (EVar "accAll")) (EListLit)) (EVar "prev")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "collectModules") (EFieldAccess (EVar "plan") "fpCollect")) (EVar "base")) (EVar "done")) (EVar "served") (EVar "last")))))
+(DTypeSig false "reexportSeed" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))))
+(DFunDef false "reexportSeed" ((PVar "gctx") (PVar "coreV") (PVar "decls") (PVar "depEnv") (PVar "pathsOf")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "reexportSeedOf") (EVar "gctx")) (EVar "coreV")) (EVar "depEnv"))) (EApp (EVar "pathsOf") (EVar "decls"))))
+(DTypeSig false "reexportSeedOf" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
+(DFunDef false "reexportSeedOf" ((PVar "gctx") (PVar "coreV") (PVar "depEnv") (PVar "path")) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreV")) (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")))) (DoExpr (EMatch (EVar "src") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "depSchemes")) () (EBinOp "++" (EApp (EApp (EApp (EVar "importFormSchemes") (EVar "depEnv")) (EVar "path")) (EVar "depSchemes")) (EApp (EApp (EApp (EApp (EVar "ifaceNamedMethodRows") (EVar "gctx")) (EVar "coreV")) (EVar "depEnv")) (EVar "path"))))))))
+(DTypeSig false "foldModules" (TyFun (TyApp (TyApp (TyCon "FoldPlan") (TyVar "e")) (TyVar "acc")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyFun (TyVar "acc") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyVar "acc") (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyCon "ModuleCtx"))))))))))
+(DFunDef false "foldModules" ((PVar "plan") (PVar "serve") (PVar "base") (PVar "oracleAcc") (PVar "priorIfaces") (PVar "prev") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "done") (PVar "served") (PVar "last")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "workModules") (EVar "plan")) (EVar "serve")) (ETuple (EListLit) (EListLit))) (EVar "oracleAcc")) (EVar "priorIfaces")) (EListLit)) (EVar "prev")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "collectModules") (EFieldAccess (EVar "plan") "fpCollect")) (EVar "base")) (EVar "done")) (EVar "served") (EVar "last")))))
 (DTypeSig false "workModules" (TyFun (TyApp (TyApp (TyCon "FoldPlan") (TyVar "e")) (TyVar "acc")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))) (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "e"))) (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "e"))) (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyCon "ModuleCtx")))))))))))
 (DFunDef false "workModules" (PWild (PVar "serve") PWild PWild PWild (PVar "done") (PVar "prev") (PList)) (ETuple (EVar "done") (EVar "serve") (EVar "prev")))
-(DFunDef false "workModules" ((PVar "plan") (PVar "serve") (PVar "envs") (PVar "oracleAcc") (PVar "accAll") (PVar "done") (PVar "prev") (PList (PTuple (PVar "mid") (PVar "prog")))) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "siblingDepEnv") (EVar "prev")) (EVar "mid")) (EVar "envs"))) (DoLet false false (PVar "seed") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleSeedFor") (EVar "prev")) (EFieldAccess (EVar "plan") "fpBaseSeed")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "mid")) (EVar "prog")) (EVar "seen"))) (DoLet false false (PTuple PWild (PVar "extra") (PVar "next")) (EApp (EApp (EApp (EApp (EApp (EApp (EFieldAccess (EVar "plan") "fpWorker") (EVar "prev")) (EVar "mid")) (EVar "seed")) (EVar "oracleAcc")) (EVar "accAll")) (EVar "prog"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")) (EVar "serve") (EVar "next")))))
-(DFunDef false "workModules" ((PVar "plan") (PVar "serve") (PTuple (PVar "depEnv") (PVar "privEnv")) (PVar "oracleAcc") (PVar "accAll") (PVar "done") (PVar "prev") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "step") (EApp (EApp (EVar "map") (ELam ((PVar "policy")) (EApp (EApp (EApp (EFieldAccess (EVar "policy") "msStep") (EVar "mid")) (EVar "prog")) (EVar "prev")))) (EVar "serve"))) (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "siblingDepEnv") (EVar "prev")) (EVar "mid")) (ETuple (EVar "depEnv") (EVar "privEnv")))) (DoLet false false (PTuple (PVar "own") (PVar "priv") (PVar "done2") (PVar "serve2") (PVar "next")) (EMatch (EVar "step") (arm (PCon "Some" (PCon "ServeHit" (PVar "own") (PVar "priv") (PVar "extra") (PVar "policy"))) () (ETuple (EVar "own") (EVar "priv") (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")) (EApp (EVar "Some") (EVar "policy")) (EVar "prev"))) (arm PWild () (EBlock (DoLet false false (PVar "seed") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleSeedFor") (EVar "prev")) (EFieldAccess (EVar "plan") "fpBaseSeed")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "mid")) (EVar "prog")) (EVar "seen"))) (DoLet false false (PTuple (PVar "schemes") (PVar "extra") (PVar "next")) (EApp (EApp (EApp (EApp (EApp (EApp (EFieldAccess (EVar "plan") "fpWorker") (EVar "prev")) (EVar "mid")) (EVar "seed")) (EVar "oracleAcc")) (EVar "accAll")) (EVar "prog"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "publicModuleExports") (EVar "prog")) (EVar "schemes"))) (DoLet false false (PVar "priv") (EApp (EApp (EApp (EVar "privateModuleExports") (EVar "prog")) (EVar "schemes")) (EVar "own"))) (DoExpr (EMatch (EVar "step") (arm (PCon "Some" (PCon "ServeCheck" (PVar "after"))) () (EBlock (DoLet false false (PTuple (PVar "done3") (PVar "policy")) (EApp (EApp (EApp (EApp (EVar "after") (EVar "next")) (EVar "own")) (EVar "priv")) (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")))) (DoExpr (ETuple (EVar "own") (EVar "priv") (EVar "done3") (EApp (EVar "Some") (EVar "policy")) (EVar "next"))))) (arm PWild () (ETuple (EVar "own") (EVar "priv") (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")) (EVar "serve") (EVar "next"))))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "workModules") (EVar "plan")) (EVar "serve2")) (ETuple (EBinOp "::" (ETuple (EVar "mid") (EBinOp "++" (EVar "own") (EApp (EApp (EApp (EApp (EVar "reexportSeed") (EVar "pubUsePaths")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "prog")) (EVar "depEnv")))) (EVar "depEnv")) (EIf (EApp (EApp (EVar "isSubject") (EVar "prev")) (EVar "mid")) (EBinOp "::" (ETuple (EVar "mid") (EBinOp "++" (EVar "priv") (EApp (EApp (EApp (EApp (EVar "reexportSeed") (EVar "plainUsePaths")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "prog")) (EVar "depEnv")))) (EVar "privEnv")) (EVar "privEnv")))) (EMatch (EFieldAccess (EVar "plan") "fpAccumulate") (arm (PCon "AccumulateBoth") () (EApp (EApp (EVar "oracleAccExtend") (EVar "oracleAcc")) (EApp (EVar "publicDataDecls") (EVar "prog")))) (arm (PCon "AccumulateNone") () (EVar "oracleAcc")))) (EMatch (EFieldAccess (EVar "plan") "fpAccumulate") (arm (PCon "AccumulateBoth") () (EBinOp "++" (EVar "accAll") (EVar "prog"))) (arm (PCon "AccumulateNone") () (EVar "accAll")))) (EVar "done2")) (EVar "next")) (EVar "rest")))))
+(DFunDef false "workModules" ((PVar "plan") (PVar "serve") (PVar "envs") (PVar "oracleAcc") (PVar "priorIfaces") (PVar "done") (PVar "prev") (PList (PTuple (PVar "mid") (PVar "prog")))) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "siblingDepEnv") (EVar "prev")) (EVar "mid")) (EVar "envs"))) (DoLet false false (PVar "seed") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleSeedFor") (EVar "prev")) (EFieldAccess (EVar "plan") "fpBaseSeed")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "mid")) (EVar "prog")) (EVar "seen"))) (DoLet false false (PTuple PWild (PVar "extra") (PVar "next")) (EApp (EApp (EApp (EApp (EApp (EApp (EFieldAccess (EVar "plan") "fpWorker") (EVar "prev")) (EVar "mid")) (EVar "seed")) (EVar "oracleAcc")) (EVar "priorIfaces")) (EVar "prog"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")) (EVar "serve") (EVar "next")))))
+(DFunDef false "workModules" ((PVar "plan") (PVar "serve") (PTuple (PVar "depEnv") (PVar "privEnv")) (PVar "oracleAcc") (PVar "priorIfaces") (PVar "done") (PVar "prev") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "step") (EApp (EApp (EVar "map") (ELam ((PVar "policy")) (EApp (EApp (EApp (EFieldAccess (EVar "policy") "msStep") (EVar "mid")) (EVar "prog")) (EVar "prev")))) (EVar "serve"))) (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "siblingDepEnv") (EVar "prev")) (EVar "mid")) (ETuple (EVar "depEnv") (EVar "privEnv")))) (DoLet false false (PTuple (PVar "own") (PVar "priv") (PVar "done2") (PVar "serve2") (PVar "next")) (EMatch (EVar "step") (arm (PCon "Some" (PCon "ServeHit" (PVar "own") (PVar "priv") (PVar "extra") (PVar "policy"))) () (ETuple (EVar "own") (EVar "priv") (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")) (EApp (EVar "Some") (EVar "policy")) (EVar "prev"))) (arm PWild () (EBlock (DoLet false false (PVar "seed") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleSeedFor") (EVar "prev")) (EFieldAccess (EVar "plan") "fpBaseSeed")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "mid")) (EVar "prog")) (EVar "seen"))) (DoLet false false (PTuple (PVar "schemes") (PVar "extra") (PVar "next")) (EApp (EApp (EApp (EApp (EApp (EApp (EFieldAccess (EVar "plan") "fpWorker") (EVar "prev")) (EVar "mid")) (EVar "seed")) (EVar "oracleAcc")) (EVar "priorIfaces")) (EVar "prog"))) (DoLet false false (PVar "dictionaries") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EVar "constrainedSigNames") (EVar "prog")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "next") "mcCells") "promotedRef") "value"))) (EVar "omEmpty"))) (DoLet false false (PVar "own") (EApp (EApp (EApp (EVar "publicModuleExports") (EVar "dictionaries")) (EVar "prog")) (EVar "schemes"))) (DoLet false false (PVar "priv") (EApp (EApp (EApp (EApp (EVar "privateModuleExports") (EVar "dictionaries")) (EVar "prog")) (EVar "schemes")) (EVar "own"))) (DoExpr (EMatch (EVar "step") (arm (PCon "Some" (PCon "ServeCheck" (PVar "after"))) () (EBlock (DoLet false false (PTuple (PVar "done3") (PVar "policy")) (EApp (EApp (EApp (EApp (EVar "after") (EVar "next")) (EVar "own")) (EVar "priv")) (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")))) (DoExpr (ETuple (EVar "own") (EVar "priv") (EVar "done3") (EApp (EVar "Some") (EVar "policy")) (EVar "next"))))) (arm PWild () (ETuple (EVar "own") (EVar "priv") (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")) (EVar "serve") (EVar "next"))))))))) (DoLet false false (PVar "carried") (EApp (EApp (EApp (EApp (EVar "reexportSeed") (EFieldAccess (EVar "prev") "mcGraph")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "prog")) (EVar "depEnv"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "workModules") (EVar "plan")) (EVar "serve2")) (ETuple (EBinOp "::" (ETuple (EVar "mid") (EBinOp "++" (EVar "own") (EApp (EVar "carried") (EVar "pubUsePaths")))) (EVar "depEnv")) (EIf (EApp (EApp (EVar "isSubject") (EVar "prev")) (EVar "mid")) (EBinOp "::" (ETuple (EVar "mid") (EBinOp "++" (EVar "priv") (EApp (EVar "carried") (EVar "plainUsePaths")))) (EVar "privEnv")) (EVar "privEnv")))) (EMatch (EFieldAccess (EVar "plan") "fpAccumulate") (arm (PCon "AccumulateBoth") () (EApp (EApp (EVar "oracleAccExtend") (EVar "oracleAcc")) (EApp (EVar "publicDataDecls") (EVar "prog")))) (arm (PCon "AccumulateNone") () (EVar "oracleAcc")))) (EMatch (EFieldAccess (EVar "plan") "fpAccumulate") (arm (PCon "AccumulateBoth") () (EApp (EApp (EVar "prependInterfaces") (EVar "priorIfaces")) (EVar "prog"))) (arm (PCon "AccumulateNone") () (EVar "priorIfaces")))) (EVar "done2")) (EVar "next")) (EVar "rest")))))
 (DTypeSig false "moduleSeedFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))) (TyCon "ModuleSeed"))))))))
-(DFunDef false "moduleSeedFor" ((PVar "prev") (PVar "baseSeed") (PVar "coreV") (PVar "mid") (PVar "prog") (PVar "depEnv")) (EApp (EApp (EApp (EVar "moduleImportSeed") (EVar "prev")) (EVar "baseSeed")) (EApp (EApp (EApp (EVar "seedExplicitOverWild") (EApp (EApp (EApp (EApp (EVar "importSeed") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mid")) (EVar "coreV")) (EApp (EApp (EVar "admittedIn") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mid")))) (EVar "prog")) (EVar "depEnv"))))
+(DFunDef false "moduleSeedFor" ((PVar "prev") (PVar "baseSeed") (PVar "coreV") (PVar "mid") (PVar "prog") (PVar "depEnv")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "seedExplicitOverWild") (EApp (EApp (EApp (EApp (EVar "importSeed") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mid")) (EVar "coreV")) (EApp (EApp (EVar "admittedIn") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mid")))) (EVar "prog")) (EVar "depEnv"))) (DoExpr (EApp (EApp (EVar "seedFromBindings") (EVar "baseSeed")) (EApp (EApp (EApp (EApp (EVar "importedBindingWinners") (EVar "prev")) (EVar "rows")) (EVar "omEmpty")) (EApp (EVar "ambiguousImports") (EVar "rows")))))))
 (DTypeSig false "collectModules" (TyFun (TyFun (TyCon "ModulePlace") (TyFun (TyCon "String") (TyFun (TyVar "e") (TyFun (TyVar "acc") (TyVar "acc"))))) (TyFun (TyVar "acc") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "e"))) (TyVar "acc")))))
 (DFunDef false "collectModules" (PWild (PVar "base") (PList)) (EVar "base"))
 (DFunDef false "collectModules" ((PVar "collect") (PVar "base") (PCons (PTuple (PVar "mid") (PVar "extra")) (PVar "older"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "m") (PVar "x"))) (EApp (EApp (EApp (EApp (EVar "collect") (EVar "NotLastModule")) (EVar "m")) (EVar "x")) (EVar "acc")))) (EApp (EApp (EApp (EApp (EVar "collect") (EVar "LastModule")) (EVar "mid")) (EVar "extra")) (EVar "base"))) (EVar "older")))
 (DTypeSig false "checkCoreMemoized" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyCon "ModuleCtx"))))))))
 (DFunDef false "checkCoreMemoized" ((PVar "prev") (PVar "key") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "runtimeSeed")) (EBlock (DoLet false false (PVar "gctx") (EFieldAccess (EVar "prev") "mcGraph")) (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "cached") (EApp (EApp (EVar "$core.andThen") (EVar "key")) (ELam ((PVar "k")) (EApp (EApp (EVar "preludeCacheHit") (EVar "k")) (EVar "join"))))) (DoExpr (EMatch (EVar "cached") (arm (PCon "Some" (PVar "pi")) () (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EFieldAccess (EVar "gctx") "graphRun")) (EVar "pi"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "coreSchemes") PWild (PVar "coreCtx")) (EApp (EApp (EApp (EVar "checkModuleFull") (EVar "prev")) (EVar "runtimeSeed")) (EVar "coreDecls"))) (DoExpr (EMatch (EApp (EVar "checkGraphFinish") (EVar "coreCtx")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "f") PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "evidence hole in the prelude: ")) (EApp (EVar "$core.display") (EApp (EVar "tcMsg") (EFieldAccess (EVar "f") "dfDiag")))) (ELit (LString ""))))))) (DoLet false false (PVar "pi") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "freezeInterface") (EFieldAccess (EVar "gctx") "crossRun")) (EFieldAccess (EVar "gctx") "graphRun")) (EApp (EApp (EVar "externSigsToMap") (EVar "runtimeDecls")) (EVar "omEmpty"))) (EApp (EApp (EVar "publishCore") (EApp (EVar "coreOwnContexts") (EVar "coreCtx"))) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (EApp (EApp (EVar "omMapValues") (ELam (PWild) (ELit LUnit))) (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcCells") "invocationViewRef") "value"))) (DoExpr (EMatch (EVar "key") (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EVar "seedPreludeInterface") (EVar "k")) (EListLit (ETuple (EListLit (EVar "join")) (EVar "pi"))))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EApp (EVar "graphLineageRun") (EFieldAccess (EApp (EVar "internersOf") (EVar "gctx")) "lineage"))) (EVar "pi")))))))))
 (DTypeSig false "continueFromInterface" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GraphRun") (TyFun (TyCon "PreludeInterface") (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyCon "ModuleCtx"))))))
-(DFunDef false "continueFromInterface" ((PVar "gctx") (PVar "run") (PVar "pi")) (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "corePub") (PVar "cross") (PVar "seed")) (EApp (EApp (EVar "thawInterface") (EVar "gctx")) (EVar "pi"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "run") "tyvarCounter")) (EFieldAccess (EVar "seed") "grsTyvarNext"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "run") "effvarCounter")) (EFieldAccess (EVar "seed") "grsEffvarNext"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "run") "ctorExistentialsRef")) (EFieldAccess (EVar "seed") "grsCtorExistentials"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "run") "anyExistentialsRef")) (EFieldAccess (EVar "seed") "grsAnyExistentials"))) (DoLet false false (PVar "restored") (EVariantUpdate "GraphCtx" (EVar "gctx") ((fa "crossRun" (EVar "cross")) (fa "graphRun" (EVar "run")) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EApp (EApp (EVar "IdMap.union") (EFieldAccess (EVar "pi") "piExternNames")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))))) (DoLet false false (PVar "mctx") (EApp (EVar "initialModuleCtx") (EVar "restored"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationViewRef")) (EApp (EVar "readInvocationView") (EFieldAccess (EVar "pi") "piInvocationView")))) (DoExpr (ETuple (EVar "bindings") (EVar "corePub") (EVar "mctx")))))
+(DFunDef false "continueFromInterface" ((PVar "gctx") (PVar "run") (PVar "pi")) (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "corePub") (PVar "cross") (PVar "seed")) (EApp (EApp (EVar "thawInterface") (EVar "gctx")) (EVar "pi"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "tyvarCounter")) (EFieldAccess (EVar "seed") "grsTyvarNext"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "effvarCounter")) (EFieldAccess (EVar "seed") "grsEffvarNext"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "ctorExistentialsRef")) (EFieldAccess (EVar "seed") "grsCtorExistentials"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "anyExistentialsRef")) (EFieldAccess (EVar "seed") "grsAnyExistentials"))) (DoLet false false (PVar "restored") (EVariantUpdate "GraphCtx" (EVar "gctx") ((fa "crossRun" (EVar "cross")) (fa "graphRun" (EVar "run")) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EApp (EApp (EVar "IdMap.union") (EFieldAccess (EVar "pi") "piExternNames")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))))) (DoLet false false (PVar "mctx") (EApp (EVar "initialModuleCtx") (EVar "restored"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationViewRef")) (EApp (EVar "readInvocationView") (EFieldAccess (EVar "pi") "piInvocationView")))) (DoExpr (ETuple (EVar "bindings") (EVar "corePub") (EVar "mctx")))))
 (DTypeSig false "preludePreambleMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyTuple (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "String")) (TyCon "PreludePreamble")))))
 (DFunDef false "preludePreambleMemoRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig false "preludePreambleOf" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "DeclEnvModule") (TyCon "PreludePreamble")))))
@@ -3832,33 +3454,29 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "preludePreambleFor" ((PVar "gctx") (PCon "None") (PVar "coreDecls") (PVar "coreRow")) (EApp (EApp (EApp (EVar "preludePreambleOf") (EVar "gctx")) (EVar "coreDecls")) (EVar "coreRow")))
 (DFunDef false "preludePreambleFor" ((PVar "gctx") (PCon "Some" (PVar "k")) (PVar "coreDecls") (PVar "coreRow")) (EMatch (EUnOp "!" (EVar "preludePreambleMemoRef")) (arm (PCon "Some" (PVar "entry")) () (EIf (EBinOp "==" (EApp (EVar "fst") (EVar "entry")) (ETuple (EVar "k") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoinProfile"))) (EApp (EVar "snd") (EVar "entry")) (EApp (EApp (EApp (EApp (EVar "preludePreambleStore") (EVar "gctx")) (EVar "k")) (EVar "coreDecls")) (EVar "coreRow")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "preludePreambleStore") (EVar "gctx")) (EVar "k")) (EVar "coreDecls")) (EVar "coreRow")))))
 (DTypeSig false "preludePreambleStore" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "DeclEnvModule") (TyCon "PreludePreamble"))))))
-(DFunDef false "preludePreambleStore" ((PVar "gctx") (PVar "k") (PVar "coreDecls") (PVar "coreRow")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "preludePreambleOf") (EVar "gctx")) (EVar "coreDecls")) (EVar "coreRow"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "preludePreambleMemoRef")) (EApp (EVar "Some") (ETuple (ETuple (EVar "k") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoinProfile")) (EVar "p"))))) (DoExpr (EVar "p"))))
+(DFunDef false "preludePreambleStore" ((PVar "gctx") (PVar "k") (PVar "coreDecls") (PVar "coreRow")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "preludePreambleOf") (EVar "gctx")) (EVar "coreDecls")) (EVar "coreRow"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "preludePreambleMemoRef")) (EApp (EVar "Some") (ETuple (ETuple (EVar "k") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoinProfile")) (EVar "p"))))) (DoExpr (EVar "p"))))
 (DTypeSig true "tcConfigOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "DriveInputs") (TyCon "TcConfig"))))
-(DFunDef false "tcConfigOf" ((PVar "domains") (PVar "inputs")) (ERecordCreate "TcConfig" ((fa "tcIoJoin" (EApp (EApp (EVar "ioJoinAtoms") (EVar "domains")) (EFieldAccess (EVar "inputs") "diIoJoinGrants"))) (fa "tcIoJoinProfile" (EFieldAccess (EVar "inputs") "diProfileName")) (fa "tcStdlibOwned" (EFieldAccess (EVar "inputs") "diStdlibOwned")) (fa "tcFlatEntryIsStdlib" (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib")) (fa "tcKey" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diProfileName"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))))) (ELit (LString "")))) (fa "tcSibling" (EFieldAccess (EVar "inputs") "diSibling")))))
+(DFunDef false "tcConfigOf" ((PVar "domains") (PVar "inputs")) (ERecordCreate "TcConfig" ((fa "tcIoJoin" (EApp (EApp (EVar "ioJoinAtoms") (EVar "domains")) (EFieldAccess (EVar "inputs") "diIoJoinGrants"))) (fa "tcIoJoinProfile" (EFieldAccess (EVar "inputs") "diProfileName")) (fa "tcStdlibOwned" (EFieldAccess (EVar "inputs") "diStdlibOwned")) (fa "tcIncrements" (EFieldAccess (EVar "inputs") "diIncrements")) (fa "tcFlatEntryIsStdlib" (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib")) (fa "tcOwnershipKnown" (EFieldAccess (EVar "inputs") "diOwnershipKnown")) (fa "tcKey" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diProfileName"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diOwnershipKnown"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))))) (ELit (LString "")))) (fa "tcSibling" (EFieldAccess (EVar "inputs") "diSibling")))))
 (DTypeSig false "graphPreamble" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "GraphOut") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "GraphPreamble")))))))))
-(DFunDef false "graphPreamble" ((PVar "inputs") (PVar "admitted") (PVar "sel") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EMatch (EApp (EVar "heldPreludeEvCounter") (ELit LUnit)) (arm (PCon "Some" (PVar "k")) () (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnEvCounter")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEvCounter") "value")) (EVar "k")))))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "gctx") (EApp (EApp (EVar "mintGraphCtx") (EVar "inputs")) (EVar "admitted"))) (DoLet false false (PVar "initial") (EApp (EVar "initialModuleCtx") (EVar "gctx"))) (DoExpr (EApp (EApp (EApp (EVar "populateEffectDomainsGraph") (EVar "gctx")) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "config")) (EApp (EApp (EVar "tcConfigOf") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EVar "inputs")))) (DoLet false false (PVar "coreRow") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "gctx")) (ELit (LInt 0))) (ELit (LString "core"))) (EVar "coreDecls"))) (DoLet false false (PVar "modRows") (EApp (EApp (EApp (EVar "declEnvModulesFrom") (EVar "gctx")) (ELit (LInt 1))) (EVar "modules"))) (DoLet false false (PVar "prelude") (EApp (EApp (EApp (EApp (EVar "preludePreambleFor") (EVar "gctx")) (EVar "preludeKey")) (EVar "coreDecls")) (EVar "coreRow"))) (DoLet false false (PVar "declEnvs") (EApp (EApp (EApp (EApp (EVar "buildDeclEnvs") (EVar "gctx")) (EFieldAccess (EVar "prelude") "ppEnvAcc")) (EVar "coreRow")) (EVar "modRows"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "declEnvsRef")) (EVar "declEnvs"))) (DoLet false false (PVar "runtimeSeed") (EApp (EApp (EApp (EVar "withDeclParamKinds") (EVar "initial")) (EVar "coreDecls")) (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "externSchemes") (EVar "initial")) (EApp (EVar "runtimeExternTyOriginScope") (EVar "coreDecls"))) (EVar "runtimeDecls"))))) (DoExpr (EApp (EApp (EApp (EVar "seedAbstractRecordTypes") (EVar "gctx")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "ms") (EApp (EApp (EApp (EApp (EApp (EVar "markSetsOf") (EVar "gctx")) (EFieldAccess (EVar "prelude") "ppMarkFacts")) (EVar "coreDecls")) (EVar "modules")) (EFieldAccess (EVar "declEnvs") "deAllDecls"))) (DoExpr (EApp (EApp (EVar "setDictEligible") (EVar "gctx")) (EApp (EVar "moduleUserFnNames") (EVar "modules")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "promotionHarvestRef")) (EListLit))) (DoLet false false (PTuple (PVar "coreSchemes") (PVar "corePub") (PVar "coreContexts") (PVar "coreTree") (PVar "coreCtx")) (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "published") (PVar "coreCtx")) (EApp (EApp (EApp (EApp (EApp (EVar "checkCoreMemoized") (EVar "initial")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "runtimeSeed"))) (DoExpr (EApp (EVar "noteInterners") (EFieldAccess (EVar "coreCtx") "mcGraph"))) (DoExpr (ETuple (EVar "bindings") (EApp (EVar "Some") (EVar "published")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcGraph") "crossRun") "coreSchemeObligationsRef") "value") (EListLit) (EVar "coreCtx"))))) (arm (PCon "GOutTrees") () (EMatch (EApp (EApp (EApp (EVar "treeArmHit") (EVar "inputs")) (EVar "coreDecls")) (EVar "gctx")) (arm (PCon "Some" (PTuple (PVar "pe") (PVar "pi"))) () (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "published") (PVar "coreCtx")) (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EFieldAccess (EVar "gctx") "graphRun")) (EVar "pi"))) (DoExpr (EApp (EVar "noteInterners") (EFieldAccess (EVar "coreCtx") "mcGraph"))) (DoExpr (ETuple (EVar "bindings") (EApp (EVar "Some") (EVar "published")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcGraph") "crossRun") "coreSchemeObligationsRef") "value") (EFieldAccess (EVar "pe") "peDecls") (EVar "coreCtx"))))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "tree") (PVar "coreCtx")) (EApp (EApp (EApp (EApp (EApp (EVar "elabModuleStamp") (EVar "initial")) (ELit (LString ""))) (EVar "runtimeSeed")) (EVar "coreDecls")) (EVar "coreDecls"))) (DoExpr (ETuple (EVar "bindings") (EVar "None") (EApp (EVar "coreOwnContexts") (EVar "coreCtx")) (EVar "tree") (EVar "coreCtx"))))))))) (DoExpr (ERecordCreate "GraphPreamble" ((fa "gpRuntimeSeed" (EVar "runtimeSeed")) (fa "gpCoreSchemes" (EVar "coreSchemes")) (fa "gpCorePub" (EVar "corePub")) (fa "gpCoreContexts" (EVar "coreContexts")) (fa "gpCoreTree" (EVar "coreTree")) (fa "gpMarkSets" (EVar "ms")) (fa "gpCoreCtx" (EVar "coreCtx")))))))
+(DFunDef false "graphPreamble" ((PVar "inputs") (PVar "admitted") (PVar "sel") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EMatch (EApp (EVar "heldPreludeEvCounter") (ELit LUnit)) (arm (PCon "Some" (PVar "k")) () (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "lineage") "lnEvCounter")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEvCounter") "value")) (EVar "k")))))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "gctx") (EApp (EApp (EVar "mintGraphCtx") (EVar "inputs")) (EVar "admitted"))) (DoLet false false (PVar "initial") (EApp (EVar "initialModuleCtx") (EVar "gctx"))) (DoExpr (EApp (EApp (EApp (EVar "populateEffectDomainsGraph") (EVar "gctx")) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "config")) (EApp (EApp (EVar "tcConfigOf") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EVar "inputs")))) (DoLet false false (PVar "coreRow") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "gctx")) (ELit (LInt 0))) (ELit (LString "core"))) (EVar "coreDecls"))) (DoLet false false (PVar "modRows") (EApp (EApp (EApp (EVar "declEnvModulesFrom") (EVar "gctx")) (ELit (LInt 1))) (EVar "modules"))) (DoLet false false (PVar "prelude") (EApp (EApp (EApp (EApp (EVar "preludePreambleFor") (EVar "gctx")) (EVar "preludeKey")) (EVar "coreDecls")) (EVar "coreRow"))) (DoLet false false (PVar "declEnvs") (EApp (EApp (EApp (EApp (EVar "buildDeclEnvs") (EVar "gctx")) (EFieldAccess (EVar "prelude") "ppEnvAcc")) (EVar "coreRow")) (EVar "modRows"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "declEnvsRef")) (EVar "declEnvs"))) (DoLet false false (PVar "runtimeSeed") (EApp (EApp (EApp (EVar "withDeclParamKinds") (EVar "initial")) (EVar "coreDecls")) (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "externSchemes") (EVar "initial")) (EApp (EApp (EVar "drivePrelude") (EVar "inputs")) (EVar "coreDecls"))) (EVar "runtimeDecls"))))) (DoExpr (EApp (EApp (EApp (EVar "seedAbstractRecordTypes") (EVar "gctx")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "ms") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "markSetsOf") (EVar "gctx")) (EFieldAccess (EVar "prelude") "ppMarkFacts")) (EVar "coreDecls")) (EVar "modules")) (EFieldAccess (EVar "declEnvs") "deAllDecls")) (EFieldAccess (EVar "inputs") "diScopeAnswers"))) (DoExpr (EApp (EApp (EVar "setDictEligible") (EVar "gctx")) (EApp (EVar "moduleUserFnNames") (EVar "modules")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "promotionHarvestRef")) (EVar "omEmpty"))) (DoLet false false (PTuple (PVar "coreSchemes") (PVar "corePub") (PVar "coreContexts") (PVar "coreTree") (PVar "coreCtx")) (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "published") (PVar "coreCtx")) (EApp (EApp (EApp (EApp (EApp (EVar "checkCoreMemoized") (EVar "initial")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "runtimeSeed"))) (DoExpr (EApp (EVar "noteInterners") (EFieldAccess (EVar "coreCtx") "mcGraph"))) (DoExpr (ETuple (EVar "bindings") (EApp (EVar "Some") (EVar "published")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcGraph") "crossRun") "coreSchemeObligationsRef") "value") (EListLit) (EVar "coreCtx"))))) (arm (PCon "GOutTrees") () (EMatch (EApp (EApp (EApp (EVar "treeArmHit") (EVar "inputs")) (EVar "coreDecls")) (EVar "gctx")) (arm (PCon "Some" (PTuple (PVar "pe") (PVar "pi"))) () (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "published") (PVar "coreCtx")) (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EFieldAccess (EVar "gctx") "graphRun")) (EVar "pi"))) (DoExpr (EApp (EVar "noteInterners") (EFieldAccess (EVar "coreCtx") "mcGraph"))) (DoExpr (ETuple (EVar "bindings") (EApp (EVar "Some") (EVar "published")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcGraph") "crossRun") "coreSchemeObligationsRef") "value") (EFieldAccess (EVar "pe") "peDecls") (EVar "coreCtx"))))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "tree") (PVar "coreCtx")) (EApp (EApp (EApp (EApp (EApp (EVar "elabModuleStamp") (EVar "initial")) (ELit (LString ""))) (EVar "runtimeSeed")) (EVar "coreDecls")) (EVar "coreDecls"))) (DoExpr (ETuple (EVar "bindings") (EVar "None") (EApp (EVar "coreOwnContexts") (EVar "coreCtx")) (EVar "tree") (EVar "coreCtx"))))))))) (DoExpr (ERecordCreate "GraphPreamble" ((fa "gpRuntimeSeed" (EVar "runtimeSeed")) (fa "gpCoreSchemes" (EVar "coreSchemes")) (fa "gpCorePub" (EVar "corePub")) (fa "gpCoreContexts" (EVar "coreContexts")) (fa "gpCoreTree" (EVar "coreTree")) (fa "gpMarkSets" (EVar "ms")) (fa "gpCoreCtx" (EVar "coreCtx")))))))
 (DTypeSig false "treeArmElab" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "PreludeElab")))))
 (DFunDef false "treeArmElab" ((PVar "inputs") (PVar "coreDecls")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "inputs") "diPreludeKey")) (ELam ((PVar "k")) (EApp (EApp (EVar "preludeElabFor") (EVar "k")) (EVar "coreDecls")))))
 (DTypeSig false "treeArmHit" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "GraphCtx") (TyApp (TyCon "Option") (TyTuple (TyCon "PreludeElab") (TyCon "PreludeInterface")))))))
 (DFunDef false "treeArmHit" ((PVar "inputs") (PVar "coreDecls") (PVar "gctx")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "inputs") "diPreludeKey")) (ELam ((PVar "k")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "preludeCacheHit") (EVar "k")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin"))) (ELam ((PVar "pi")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "treeArmElab") (EVar "inputs")) (EVar "coreDecls"))) (ELam ((PVar "pe")) (EApp (EVar "Some") (ETuple (EVar "pe") (EVar "pi"))))))))))
-(DTypeSig false "checkModulesPreambleK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "ModuleBindings") (TyCon "ModuleCtx"))))))))
-(DFunDef false "checkModulesPreambleK" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "pre") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphPreamble") (EVar "inputs")) (EVar "omEmpty")) (EVar "GOutDiags")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (ETuple (EFieldAccess (EVar "pre") "gpRuntimeSeed") (EFieldAccess (EVar "pre") "gpCoreSchemes") (EFieldAccess (EVar "pre") "gpCoreCtx")))))
 (DTypeSig false "cmCheckWorker" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyCon "ModuleCtx")))))))))
 (DFunDef false "cmCheckWorker" ((PVar "prev") (PVar "mid") (PVar "seed") (PVar "_oracleAcc") (PVar "_accAll") (PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "schemes") PWild (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkBodyImpl") (EFieldAccess (EVar "prev") "mcGraph")) (EApp (EVar "checkRunResidue") (EVar "prev"))) (EVar "seed")) (EVar "mid")) (EListLit)) (EVar "prog"))) (DoExpr (ETuple (EVar "schemes") (EApp (EApp (EVar "publishOwn") (EVar "mctx")) (EFieldAccess (EVar "schemes") "mbSchemes")) (EVar "mctx")))))
-(DTypeSig true "checkModules" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))))))
-(DFunDef false "checkModules" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesK") (EVar "inputs")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0")))
-(DTypeSig true "checkModulesK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))))))))
-(DFunDef false "checkModulesK" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EBlock (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "coreDecls0")) (EVar "modules0"))) (DoLet false false (PTuple (PVar "runtimeSeed") (PVar "coreSchemes") (PVar "coreCtx")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesPreambleK") (EVar "inputs")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "cmFold") (EVar "runtimeSeed")) (EVar "coreSchemes")) (EVar "coreCtx")) (EVar "modules"))))))
-(DTypeSig true "checkModulesPartialK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "PartialAnalysis")))))))
-(DFunDef false "checkModulesPartialK" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesPartialLast") (EVar "inputs")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0"))))
-(DTypeSig true "checkModulesPartialLast" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "PartialAnalysis") (TyCon "ModuleCtx"))))))))
-(DFunDef false "checkModulesPartialLast" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EBlock (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "coreDecls0")) (EVar "modules0"))) (DoLet false false (PRec "GraphPreamble" ((rf "gpRuntimeSeed" (PVar "runtimeSeed")) (rf "gpCoreSchemes" (PVar "coreSchemes")) (rf "gpCorePub" (PVar "coreClosed")) (rf "gpCoreContexts" (PVar "coreContexts")) (rf "gpCoreCtx" (PVar "coreCtx"))) true) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphPreamble") (EVar "inputs")) (EVar "omEmpty")) (EVar "GOutDiags")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PTuple (PVar "rows") (PVar "lastCtx")) (EApp (EApp (EApp (EApp (EVar "cmFold") (EVar "runtimeSeed")) (EVar "coreSchemes")) (EVar "coreCtx")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "partialAnalysis") (EVar "rows")) (EApp (EApp (EApp (EVar "publishedCore") (EVar "coreClosed")) (EVar "coreContexts")) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (EApp (EApp (EApp (EVar "captureEntryTables") (EVar "lastCtx")) (EVar "coreContexts")) (EVar "modules"))) (EVar "lastCtx")))))
-(DTypeSig false "cmFold" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyCon "ModuleBindings") (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))) (TyCon "ModuleCtx")))))))
-(DFunDef false "cmFold" ((PVar "runtimeSeed") (PVar "coreSchemes") (PVar "coreCtx") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "rows") PWild (PVar "lastCtx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldModules") (ERecordCreate "FoldPlan" ((fa "fpAccumulate" (EVar "AccumulateNone")) (fa "fpWorker" (EVar "cmCheckWorker")) (fa "fpCollect" (ELam ((PVar "_place") (PVar "mid") (PVar "schemes") (PVar "rest")) (EBinOp "::" (ETuple (EVar "mid") (EVar "schemes")) (EVar "rest")))) (fa "fpBaseSeed" (EBinOp "++" (EVar "runtimeSeed") (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (fa "fpCoreV" (EApp (EApp (EVar "tagModuleExports") (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes")) (EFieldAccess (EVar "coreSchemes") "mbSchemes")))))) (EVar "None")) (EListLit)) (EListLit)) (EVar "oracleAccEmpty")) (EListLit)) (EVar "coreCtx")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "freezeRows") (EApp (EVar "snd") (EVar "m")))))) (EVar "rows")) (EVar "lastCtx")))))
-(DTypeSig false "graphModuleWorker" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "GraphOut") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "Option") (TyCon "InvocationView"))) (TyCon "ModuleCtx")))))))))))
-(DFunDef false "graphModuleWorker" ((PVar "capture") (PVar "sel") (PVar "prev") (PVar "mid") (PVar "seed") (PVar "oracleAcc") (PVar "accAll") (PVar "prog")) (EBlock (DoLet false false (PVar "implDecls") (EBinOp "++" (EVar "accAll") (EVar "prog"))) (DoLet false false (PTuple (PVar "schemes") (PVar "marked") (PVar "errs") (PVar "warns") (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullDiags") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mid")) (EVar "seed")) (EVar "oracleAcc")) (EVar "implDecls")) (EVar "prog"))) (DoLet false false (PVar "published") (EApp (EApp (EVar "publishOwn") (EVar "mctx")) (EFieldAccess (EVar "schemes") "mbSchemes"))) (DoLet false false (PVar "tree") (EMatch (EVar "sel") (arm (PCon "GOutTrees") () (EBlock (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "main"))) (EFieldAccess (EVar "schemes") "mbSchemes")) (arm (PCon "Some" (PVar "sc")) () (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "mainSchemeRef")) (EApp (EVar "Some") (EVar "sc")))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef")) (EApp (EVar "dedup") (EBinOp "++" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef") "value") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "promotedRef") "value"))))) (DoExpr (EVar "marked")))) (arm (PCon "GOutDiags") () (EListLit)))) (DoLet false false (PVar "view") (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "capture")) (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationViewRef") "value")) (EVar "None"))) (DoExpr (ETuple (EVar "schemes") (ETuple (EVar "tree") (EVar "published") (EVar "errs") (EVar "warns") (EVar "view")) (EVar "mctx")))))
-(DTypeSig false "graphCollect" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GraphOut") (TyFun (TyCon "ModulePlace") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "Option") (TyCon "InvocationView"))) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "InvocationView")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "InvocationView")))))))))))
-(DFunDef false "graphCollect" ((PVar "gctx") (PVar "sel") (PVar "place") (PVar "mid") (PTuple (PVar "marked") (PVar "schemes") (PVar "errs") (PVar "warns") (PVar "view")) (PTuple (PVar "markedRest") (PVar "diagsRest") (PVar "views"))) (EBlock (DoExpr (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EApp (EApp (EApp (EVar "setMainSchemeIfEntry") (EVar "gctx")) (EVar "place")) (EVar "schemes"))) (arm (PCon "GOutTrees") () (ELit LUnit)))) (DoLet false false (PVar "markedOut") (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EVar "markedRest")) (arm (PCon "GOutTrees") () (EBinOp "::" (ETuple (EVar "mid") (EVar "marked")) (EVar "markedRest"))))) (DoExpr (ETuple (EVar "markedOut") (EBinOp "::" (ETuple (EVar "mid") (ETuple (EVar "schemes") (EVar "errs") (EVar "warns"))) (EVar "diagsRest")) (EApp (EApp (EApp (EVar "option") (EVar "views")) (ELam ((PVar "v")) (EBinOp "::" (ETuple (EVar "mid") (EVar "v")) (EVar "views")))) (EVar "view"))))))
+(DTypeSig true "checkModules" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))))
+(DFunDef false "checkModules" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "modules") (PVar "pre")) (EApp (EApp (EVar "schemesPreamble") (EVar "inputs")) (EVar "resolved"))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EVar "cmFold") (EVar "pre")) (EVar "modules"))))))
+(DTypeSig true "checkModulesPartialK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "PartialAnalysis"))))
+(DFunDef false "checkModulesPartialK" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EVar "checkModulesPartialLast") (EVar "inputs")) (EVar "resolved"))))
+(DTypeSig true "checkModulesPartialLast" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "PartialAnalysis") (TyCon "ModuleCtx")))))
+(DFunDef false "checkModulesPartialLast" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "modules") (PVar "pre")) (EApp (EApp (EVar "schemesPreamble") (EVar "inputs")) (EVar "resolved"))) (DoLet false false (PRec "GraphPreamble" ((rf "gpCoreSchemes" (PVar "coreSchemes")) (rf "gpCorePub" (PVar "coreClosed")) (rf "gpCoreContexts" (PVar "coreContexts"))) true) (EVar "pre")) (DoLet false false (PTuple (PVar "rows") (PVar "lastCtx")) (EApp (EApp (EVar "cmFold") (EVar "pre")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "partialAnalysis") (EVar "rows")) (EApp (EApp (EApp (EVar "publishedCore") (EVar "coreClosed")) (EVar "coreContexts")) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (EApp (EApp (EApp (EVar "captureEntryTables") (EVar "lastCtx")) (EVar "coreContexts")) (EVar "modules"))) (EVar "lastCtx")))))
+(DTypeSig false "cmFold" (TyFun (TyCon "GraphPreamble") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))) (TyCon "ModuleCtx")))))
+(DFunDef false "cmFold" ((PVar "pre") (PVar "modules")) (EBlock (DoLet false false (PRec "GraphPreamble" ((rf "gpRuntimeSeed" (PVar "runtimeSeed")) (rf "gpCoreSchemes" (PVar "coreSchemes")) (rf "gpCoreCtx" (PVar "coreCtx")) (rf "gpMarkSets" (PVar "ms"))) true) (EVar "pre")) (DoLet false false (PTuple (PVar "rows") PWild (PVar "lastCtx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldModules") (ERecordCreate "FoldPlan" ((fa "fpAccumulate" (EVar "AccumulateNone")) (fa "fpWorker" (EVar "cmCheckWorker")) (fa "fpCollect" (ELam ((PVar "_place") (PVar "mid") (PVar "schemes") (PVar "rest")) (EBinOp "::" (ETuple (EVar "mid") (EVar "schemes")) (EVar "rest")))) (fa "fpBaseSeed" (EBinOp "++" (EVar "runtimeSeed") (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (fa "fpCoreV" (EApp (EApp (EApp (EVar "tagModuleExports") (EFieldAccess (EVar "ms") "msPreludeDictNames")) (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes")) (EFieldAccess (EVar "coreSchemes") "mbSchemes")))))) (EVar "None")) (EListLit)) (EVar "oracleAccEmpty")) (EListLit)) (EVar "coreCtx")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "freezeRows") (EApp (EVar "snd") (EVar "m")))))) (EVar "rows")) (EVar "lastCtx")))))
+(DTypeSig false "graphModuleWorker" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "GraphOut") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyCon "DiagsPayload") (TyCon "ModuleCtx")))))))))))
+(DFunDef false "graphModuleWorker" ((PVar "capture") (PVar "sel") (PVar "prev") (PVar "mid") (PVar "seed") (PVar "oracleAcc") (PVar "priorIfaces") (PVar "prog")) (EBlock (DoLet false false (PVar "implDecls") (EApp (EVar "reverseL") (EApp (EApp (EVar "prependInterfaces") (EVar "priorIfaces")) (EVar "prog")))) (DoLet false false (PTuple (PVar "schemes") (PVar "marked") (PVar "errs") (PVar "warns") (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullDiags") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mid")) (EVar "seed")) (EVar "oracleAcc")) (EVar "implDecls")) (EVar "prog"))) (DoLet false false (PVar "published") (EApp (EApp (EVar "publishOwn") (EVar "mctx")) (EFieldAccess (EVar "schemes") "mbSchemes"))) (DoLet false false (PVar "tree") (EMatch (EVar "sel") (arm (PCon "GOutTrees") () (EBlock (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "main"))) (EFieldAccess (EVar "schemes") "mbSchemes")) (arm (PCon "Some" (PVar "sc")) () (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "mainSchemeRef")) (EApp (EVar "Some") (EVar "sc")))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "promotedRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef") "value")))) (DoExpr (EVar "marked")))) (arm (PCon "GOutDiags") () (EListLit)))) (DoLet false false (PVar "view") (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "capture")) (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationViewRef") "value")) (EVar "None"))) (DoExpr (ETuple (EVar "schemes") (EApp (EApp (EApp (EApp (EApp (EVar "diagsPayload") (EVar "tree")) (EVar "published")) (EVar "errs")) (EVar "warns")) (EVar "view")) (EVar "mctx")))))
+(DTypeSig false "graphCollect" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GraphOut") (TyFun (TyCon "ModulePlace") (TyFun (TyCon "String") (TyFun (TyCon "DiagsPayload") (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "InvocationView")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "InvocationView")))))))))))
+(DFunDef false "graphCollect" ((PVar "gctx") (PVar "sel") (PVar "place") (PVar "mid") (PVar "payload") (PTuple (PVar "markedRest") (PVar "diagsRest") (PVar "views"))) (EBlock (DoExpr (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EApp (EApp (EApp (EVar "setMainSchemeIfEntry") (EVar "gctx")) (EVar "place")) (EFieldAccess (EVar "payload") "dpSchemes"))) (arm (PCon "GOutTrees") () (ELit LUnit)))) (DoLet false false (PVar "markedOut") (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EVar "markedRest")) (arm (PCon "GOutTrees") () (EBinOp "::" (ETuple (EVar "mid") (EFieldAccess (EVar "payload") "dpMarked")) (EVar "markedRest"))))) (DoExpr (ETuple (EVar "markedOut") (EBinOp "::" (ETuple (EVar "mid") (ETuple (EFieldAccess (EVar "payload") "dpSchemes") (EFieldAccess (EVar "payload") "dpErrs") (EFieldAccess (EVar "payload") "dpWarns"))) (EVar "diagsRest")) (EApp (EApp (EApp (EVar "option") (EVar "views")) (ELam ((PVar "v")) (EBinOp "::" (ETuple (EVar "mid") (EVar "v")) (EVar "views")))) (EFieldAccess (EVar "payload") "dpView"))))))
 (DTypeSig true "dropModSchemes" (TyFun (TyCon "ModDiags") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))
 (DFunDef false "dropModSchemes" ((PTuple (PVar "mid") (PTuple PWild (PVar "errs") (PVar "warns")))) (ETuple (EVar "mid") (ETuple (EVar "errs") (EVar "warns"))))
 (DTypeSig false "checkModulesEntryFromDiags" (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
@@ -3869,21 +3487,29 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "entryReportFromDiags" ((PVar "perMod")) (EMatch (EApp (EVar "checkModulesEntryFromDiags") (EVar "perMod")) (arm (PTuple (PVar "schemes") (PList) (PVar "warns")) () (EApp (EVar "joinNl") (EBinOp "++" (EApp (EVar "schemeLines") (EVar "schemes")) (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "warns"))))) (arm (PTuple PWild (PVar "errs") PWild) () (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "errs")))))))
 (DTypeSig false "setMainSchemeIfEntry" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ModulePlace") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyCon "Unit")))))
 (DFunDef false "setMainSchemeIfEntry" ((PVar "_gctx") (PCon "NotLastModule") PWild) (ELit LUnit))
-(DFunDef false "setMainSchemeIfEntry" ((PVar "gctx") (PCon "LastModule") (PVar "schemes")) (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "mainSchemeRef")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "psScheme"))) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "main"))) (EVar "schemes")))))
+(DFunDef false "setMainSchemeIfEntry" ((PVar "gctx") (PCon "LastModule") (PVar "schemes")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "mainSchemeRef")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "psScheme"))) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "main"))) (EVar "schemes")))))
 (DTypeSig true "chainFullKey" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "chainFullKey" ((PVar "rk") (PVar "ck") (PVar "chainKey")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "rk")))) (ELit (LString ","))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ck")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "chainKey"))) (ELit (LString ""))))
-(DTypeSig true "checkModulesDiagsChain" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ModDiags"))))))))))
-(DFunDef false "checkModulesDiagsChain" ((PVar "inputs") (PVar "preludeKey") (PVar "chainKey") (PVar "stepKeys") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesDiagsChainFor") (EVar "inputs")) (EVar "False")) (EVar "preludeKey")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0")))
-(DTypeSig false "checkModulesDiagsChainFor" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ModDiags")))))))))))
-(DFunDef false "checkModulesDiagsChainFor" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "chainKey") (PVar "stepKeys") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EFieldAccess (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportFor") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0"))) "trDiagnostics"))
-(DTypeSig true "checkModulesChainReportFor" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")))))))))))
-(DFunDef false "checkModulesChainReportFor" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "chainKey") (PVar "stepKeys") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EVar "fst") (EApp (EVar "checkModulesChainReportForGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "chainArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0")))))
-(DTypeSig true "chainArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "DriveArgs"))))))))))
-(DFunDef false "chainArgs" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "chainKey") (PVar "stepKeys") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0"))) (DoExpr (ERecordUpdate (EVar "base") ((fa "daKeyed" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "rk") (PVar "ck"))) (ETuple (EApp (EApp (EApp (EVar "chainFullKey") (EVar "rk")) (EVar "ck")) (EVar "chainKey")) (EVar "stepKeys")))) (EVar "preludeKey"))))))))
-(DTypeSig false "driveArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "DriveArgs"))))))))
-(DFunDef false "driveArgs" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "preludeKey")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0")))
-(DTypeSig true "checkModulesChainReportForGraph" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
-(DFunDef false "checkModulesChainReportForGraph" ((PVar "args")) (EBlock (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EVar "args"))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
+(DTypeSig true "checkModulesDiagsChain" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "ModDiags")))))))
+(DFunDef false "checkModulesDiagsChain" ((PVar "inputs") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesDiagsChainFor") (EVar "inputs")) (EVar "False")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved")))
+(DTypeSig false "checkModulesDiagsChainFor" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "ModDiags"))))))))
+(DFunDef false "checkModulesDiagsChainFor" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EFieldAccess (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportFor") (EVar "inputs")) (EVar "valueMain")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved"))) "trDiagnostics"))
+(DTypeSig true "checkModulesChainReportFor" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs"))))))))
+(DFunDef false "checkModulesChainReportFor" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "inputs")) (EVar "valueMain")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved"))))
+(DTypeSig false "chainArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyCon "DriveArgs")))))))
+(DFunDef false "chainArgs" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "preludeKey") (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (DoLet false false (PVar "keyed") (EApp (EApp (EApp (EVar "chainKeyed") (EVar "chainKey")) (EVar "stepKeys")) (EVar "preludeKey"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "preludeKey")) (EVar "keyed")) (EVar "resolved")))))
+(DTypeSig false "driveArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "StepKeys"))) (TyFun (TyCon "ResolvedProgram") (TyCon "DriveArgs"))))))))
+(DFunDef false "driveArgs" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EApp (EApp (EVar "withRejected") (EVar "inputs")) (EVar "resolved"))) (EVar "valueMain")) (EVar "executes")) (EVar "preludeKey")) (EVar "keyed")) (EApp (EVar "resolvedRuntime") (EVar "resolved"))) (EApp (EVar "resolvedCore") (EVar "resolved"))) (EApp (EVar "resolvedModules") (EVar "resolved"))))
+(DTypeSig false "withRejected" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "DriveInputs"))))
+(DFunDef false "withRejected" ((PVar "inputs") (PVar "rp")) (ERecordUpdate (EVar "inputs") ((fa "diRejected" (EApp (EVar "resolvedRejectedModules") (EVar "rp"))) (fa "diScopeAnswers" (EApp (EVar "Some") (EApp (EVar "scopeAnswersOf") (EVar "rp")))))))
+(DTypeSig false "stampedGraph" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DFunDef false "stampedGraph" ((PVar "inputs") (PVar "resolved")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EApp (EApp (EVar "withRejected") (EVar "inputs")) (EVar "resolved"))) (EApp (EVar "resolvedCore") (EVar "resolved"))) (EApp (EVar "resolvedModules") (EVar "resolved"))))
+(DTypeSig false "schemesPreamble" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "GraphPreamble")))))
+(DFunDef false "schemesPreamble" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EVar "stampedGraph") (EVar "inputs")) (EVar "resolved"))) (DoLet false false (PVar "pre") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphPreamble") (EApp (EApp (EVar "withRejected") (EVar "inputs")) (EVar "resolved"))) (EVar "omEmpty")) (EVar "GOutDiags")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EApp (EVar "resolvedRuntime") (EVar "resolved"))) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (ETuple (EVar "modules") (EVar "pre")))))
+(DTypeSig false "chainKeyed" (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "StepKeys")))))))
+(DFunDef false "chainKeyed" ((PVar "chainKey") (PVar "stepKeys")) (EApp (EVar "map") (ELam ((PTuple (PVar "rk") (PVar "ck"))) (ETuple (EApp (EApp (EApp (EVar "chainFullKey") (EVar "rk")) (EVar "ck")) (EVar "chainKey")) (EVar "stepKeys")))))
+(DTypeSig true "checkModulesChainReportForGraph" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))))))
+(DFunDef false "checkModulesChainReportForGraph" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EVar "chainArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
 (DTypeSig false "serveOps" (TyCon "ServeOps"))
 (DFunDef false "serveOps" () (ERecordCreate "ServeOps" ((fa "soDrain" (ELam ((PVar "mctx") (PVar "rows")) (EMatch (EApp (EVar "checkGraphFinish") (EVar "mctx")) (arm (PList) () (EVar "rows")) (arm (PVar "findings") () (EApp (EApp (EVar "attachDrainFindings") (EVar "findings")) (EVar "rows")))))) (fa "soUnboundIds" (EVar "monoUnboundIds")))))
 (DTypeSig false "freezeFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags")))))
@@ -3903,9 +3529,9 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "dispositionRowsOfMethods" (PWild PWild PWild PWild (PList)) (EListLit))
 (DFunDef false "dispositionRowsOfMethods" ((PVar "inst") (PVar "iface") (PVar "supplied") (PVar "required") (PCons (PVar "m") (PVar "rest"))) (EBlock (DoLet false false (PVar "restRows") (EApp (EApp (EApp (EApp (EApp (EVar "dispositionRowsOfMethods") (EVar "inst")) (EVar "iface")) (EVar "supplied")) (EVar "required")) (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EVar "supplied")) (EBinOp "::" (ERecordCreate "Supplied" ((fa "instance" (EVar "inst")) (fa "iface" (EVar "iface")) (fa "method" (EVar "m")))) (EVar "restRows")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "m")) (EVar "required"))) (EBinOp "::" (ERecordCreate "InheritedDefault" ((fa "instance" (EVar "inst")) (fa "iface" (EVar "iface")) (fa "method" (EVar "m")))) (EVar "restRows")) (EVar "restRows"))))))
 (DTypeSig false "driveGraphK" (TyFun (TyCon "GraphOut") (TyFun (TyCon "DriveArgs") (TyCon "GraphDrive"))))
-(DFunDef false "driveGraphK" ((PVar "sel") (PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn"))) (EBlock (DoLet false false (PTuple (PVar "admitted") (PVar "modulesAliased")) (EApp (EApp (EVar "renameAliasedMethods") (EVar "coreDecls0")) (EVar "modulesIn"))) (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "coreDecls0")) (EVar "modulesAliased"))) (DoLet false false (PRec "GraphPreamble" ((rf "gpRuntimeSeed" (PVar "runtimeSeed")) (rf "gpCoreSchemes" (PVar "coreSchemes")) (rf "gpCorePub" (PVar "coreClosed")) (rf "gpCoreContexts" (PVar "coreContexts")) (rf "gpCoreTree" (PVar "coreTree")) (rf "gpMarkSets" (PVar "ms")) (rf "gpCoreCtx" (PVar "coreCtx"))) false) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphPreamble") (EVar "inputs")) (EVar "admitted")) (EVar "sel")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "capture") (EApp (EApp (EVar "requestedWrapperViewModules") (EFieldAccess (EVar "inputs") "diManifestRequests")) (EApp (EApp (EVar "manifestDriverFor") (EVar "inputs")) (EVar "executes")))) (DoLet false false (PVar "serve") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EApp (EVar "serveStateOf") (EVar "serveOps")) (EVar "capture")) (EFieldAccess (EVar "coreCtx") "mcGraph")) (EVar "modules")) (EVar "k"))) (DoExpr (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EApp (EVar "diagsServe") (EVar "st"))) (arm (PCon "GOutTrees") () (EApp (EVar "treeServe") (EVar "st")))))))) (EVar "keyed"))) (DoExpr (EIf (EApp (EVar "isSome") (EVar "serve")) (EApp (EVar "raiseToHighWater") (EFieldAccess (EVar "coreCtx") "mcGraph")) (ELit LUnit))) (DoLet false false (PVar "coreView") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcCells") "invocationViewRef") "value")) (DoLet false false (PTuple (PTuple (PVar "modules2") (PVar "perModRaw") (PVar "views")) (PVar "served") (PVar "lastCtx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldModules") (ERecordCreate "FoldPlan" ((fa "fpAccumulate" (EVar "AccumulateBoth")) (fa "fpWorker" (EApp (EApp (EVar "graphModuleWorker") (EVar "capture")) (EVar "sel"))) (fa "fpCollect" (EApp (EApp (EVar "graphCollect") (EFieldAccess (EVar "coreCtx") "mcGraph")) (EVar "sel"))) (fa "fpBaseSeed" (EBinOp "++" (EVar "runtimeSeed") (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (fa "fpCoreV" (EApp (EApp (EVar "tagModuleExports") (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes")) (EFieldAccess (EVar "coreSchemes") "mbSchemes")))))) (EVar "serve")) (ETuple (EListLit) (EListLit) (EListLit))) (EListLit)) (EApp (EApp (EVar "oracleAccExtend") (EVar "oracleAccEmpty")) (EApp (EVar "publicDataDecls") (EVar "coreDecls")))) (EVar "coreDecls")) (EVar "coreCtx")) (EVar "modules"))) (DoLet false false (PVar "findings") (EIf (EApp (EVar "isSome") (EVar "serve")) (EApp (EVar "checkGraphFinish") (EVar "lastCtx")) (EApp (EVar "drainStampQueue") (EVar "lastCtx")))) (DoExpr (EIf (EApp (EVar "isSome") (EVar "serve")) (EApp (EVar "noteHighWater") (EFieldAccess (EVar "lastCtx") "mcGraph")) (ELit LUnit))) (DoLet false false (PVar "servedCount") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "map") (ELam ((PVar "policy")) (EFieldAccess (EVar "policy") "msServed"))) (EVar "served")))) (DoLet false false (PTuple (PVar "wanted") (PVar "autoPrint")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "autoPrintWanted") (EVar "lastCtx")) (EVar "valueMain")) (EVar "executes")) (EVar "findings")) (EVar "perModRaw")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EVar "entryOutcomeNow") (EVar "lastCtx")) (EApp (EVar "mainHasObligations") (EVar "lastCtx"))) (EVar "autoPrint"))) (DoLet false false (PVar "perMod") (EApp (EApp (EVar "attachCoherenceConflict") (EVar "lastCtx")) (EApp (EApp (EVar "attachDrainFindings") (EBinOp "++" (EVar "findings") (EVar "wanted"))) (EApp (EApp (EVar "freezeFrom") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "map") (ELam ((PVar "policy")) (EFieldAccess (EVar "policy") "msFrozen"))) (EVar "served")))) (EVar "perModRaw"))))) (DoLet false false (PVar "entryTables") (EApp (EApp (EApp (EVar "captureEntryTables") (EVar "lastCtx")) (EVar "coreContexts")) (EVar "modules"))) (DoLet false false (PVar "corePub") (EApp (EApp (EApp (EVar "publishedCore") (EVar "coreClosed")) (EVar "coreContexts")) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (DoLet false false (PTuple (PVar "requests") (PVar "manifests") (PVar "manifestDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "publishSelected") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "effectDomains") "value")) (EApp (EApp (EVar "invocationResolver") (EApp (EApp (EVar "frozenInvocationOps") (EVar "lastInvocationOps")) (EApp (EApp (EVar "driveOutputsNow") (EVar "lastCtx")) (EVar "outcome")))) (EApp (EApp (EApp (EVar "completionInvocationViews") (EVar "lastCtx")) (EVar "coreView")) (EVar "views")))) (EFieldAccess (EVar "inputs") "diManifestRequests")) (EVar "perMod")) (EVar "corePub")) (EVar "outcome")) (EApp (EApp (EVar "manifestDriverFor") (EVar "inputs")) (EVar "executes"))) (EVar "valueMain"))) (DoLet false false (PVar "dispositions") (EApp (EApp (EVar "buildDispositions") (EFieldAccess (EVar "lastCtx") "mcGraph")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "declEnvsRef") "value"))) (DoExpr (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (ERecordCreate "GraphDrive" ((fa "gdPerMod" (EVar "perMod")) (fa "gdCoreSchemes" (EVar "corePub")) (fa "gdCoreContexts" (EVar "coreContexts")) (fa "gdCore" (EListLit)) (fa "gdModules" (EListLit)) (fa "gdResidual" (EListLit)) (fa "gdEvTable" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "evTable") "value")) (fa "gdDispositions" (EVar "dispositions")) (fa "gdBinders" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "binderRows") "value")) (fa "gdReport" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphReportWithOutcome") (EVar "outcome")) (EVar "manifests")) (EVar "manifestDiags")) (EVar "perMod")) (EVar "corePub")) (EListLit)) (EApp (EVar "drivenEvidence") (EFieldAccess (EVar "lastCtx") "mcGraph"))) (EVar "dispositions")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "binderRows") "value")) (EVar "None")) (EVar "entryTables"))) (fa "gdGraph" (EFieldAccess (EVar "lastCtx") "mcGraph")) (fa "gdOutputs" (EApp (EApp (EApp (EVar "withPublishedManifests") (EVar "requests")) (EVar "manifests")) (ERecordUpdate (EApp (EApp (EVar "driveOutputsNow") (EVar "lastCtx")) (EVar "outcome")) ((fa "doServedModules" (EVar "servedCount"))))))))) (arm (PCon "GOutTrees") () (EBlock (DoLet false false (PVar "dictNames") (EApp (EApp (EApp (EApp (EVar "markDictNames") (EFieldAccess (EVar "lastCtx") "mcGraph")) (EApp (EVar "dedup") (EBinOp "++" (EFieldAccess (EVar "ms") "msBareDictNames") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "promotionHarvestRef") "value")))) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "shipped") (EApp (EApp (EVar "$core.andThen") (EVar "coreClosed")) (ELam (PWild) (EApp (EApp (EVar "treeArmElab") (EVar "inputs")) (EVar "coreDecls"))))) (DoLet false false (PTuple (PVar "coreD") (PVar "modules3")) (EApp (EApp (EApp (EApp (EApp (EVar "dictPassModulesIfEnabled") (EVar "lastCtx")) (EVar "dictNames")) (EApp (EVar "isSome") (EVar "shipped"))) (EVar "coreTree")) (EVar "modules2"))) (DoLet false false (PVar "modulesOut") (EApp (EApp (EVar "map") (EApp (EVar "resolveAliasMethodSpellings") (EFieldAccess (EVar "lastCtx") "mcGraph"))) (EVar "modules3"))) (DoLet false false (PVar "residual") (EApp (EVar "stickyDiagsInPushOrder") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "typeErrorsStickyDiags") "value"))) (DoLet false false (PTuple (PVar "evidence") (PVar "binders")) (EApp (EApp (EApp (EVar "withShippedRows") (EVar "shipped")) (EApp (EApp (EVar "drivenEvidence") (EFieldAccess (EVar "lastCtx") "mcGraph")) (ELit LUnit))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "binderRows") "value"))) (DoExpr (ERecordCreate "GraphDrive" ((fa "gdPerMod" (EVar "perMod")) (fa "gdCoreSchemes" (EVar "corePub")) (fa "gdCoreContexts" (EVar "coreContexts")) (fa "gdCore" (EVar "coreD")) (fa "gdModules" (EVar "modulesOut")) (fa "gdResidual" (EVar "residual")) (fa "gdEvTable" (EVar "evidence")) (fa "gdDispositions" (EVar "dispositions")) (fa "gdBinders" (EVar "binders")) (fa "gdReport" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphReportWithOutcome") (EVar "outcome")) (EVar "manifests")) (EVar "manifestDiags")) (EVar "perMod")) (EVar "corePub")) (EVar "residual")) (ELam (PWild) (EVar "evidence"))) (EVar "dispositions")) (EVar "binders")) (EApp (EVar "Some") (ETuple (EVar "coreD") (EVar "modulesOut")))) (EVar "entryTables"))) (fa "gdGraph" (EFieldAccess (EVar "lastCtx") "mcGraph")) (fa "gdOutputs" (EApp (EApp (EApp (EVar "withPublishedManifests") (EVar "requests")) (EVar "manifests")) (ERecordUpdate (EApp (EApp (EVar "driveOutputsNow") (EVar "lastCtx")) (EVar "outcome")) ((fa "doServedModules" (EVar "servedCount")))))))))))))))
+(DFunDef false "driveGraphK" ((PVar "sel") (PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn"))) (EBlock (DoLet false false (PTuple (PVar "admitted") (PVar "modulesAliased")) (EApp (EApp (EApp (EVar "renameAliasedMethods") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "coreDecls0")) (EVar "modulesIn"))) (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EVar "inputs")) (EVar "coreDecls0")) (EVar "modulesAliased"))) (DoLet false false (PRec "GraphPreamble" ((rf "gpRuntimeSeed" (PVar "runtimeSeed")) (rf "gpCoreSchemes" (PVar "coreSchemes")) (rf "gpCorePub" (PVar "coreClosed")) (rf "gpCoreContexts" (PVar "coreContexts")) (rf "gpCoreTree" (PVar "coreTree")) (rf "gpMarkSets" (PVar "ms")) (rf "gpCoreCtx" (PVar "coreCtx"))) false) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphPreamble") (EVar "inputs")) (EVar "admitted")) (EVar "sel")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "capture") (EApp (EApp (EVar "captureModulesOf") (EVar "inputs")) (EVar "executes"))) (DoLet false false (PVar "serve") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EApp (EVar "serveStateOf") (EVar "serveOps")) (EVar "capture")) (EFieldAccess (EVar "coreCtx") "mcGraph")) (EVar "modules")) (EVar "k"))) (DoExpr (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EApp (EVar "diagsServe") (EVar "st"))) (arm (PCon "GOutTrees") () (EApp (EVar "treeServe") (EVar "st")))))))) (EVar "keyed"))) (DoExpr (EIf (EApp (EVar "isSome") (EVar "serve")) (EApp (EVar "raiseToHighWater") (EFieldAccess (EVar "coreCtx") "mcGraph")) (ELit LUnit))) (DoLet false false (PVar "coreView") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcCells") "invocationViewRef") "value")) (DoLet false false (PTuple (PTuple (PVar "modules2") (PVar "perModRaw") (PVar "views")) (PVar "served") (PVar "lastCtx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldModules") (ERecordCreate "FoldPlan" ((fa "fpAccumulate" (EVar "AccumulateBoth")) (fa "fpWorker" (EApp (EApp (EVar "graphModuleWorker") (EVar "capture")) (EVar "sel"))) (fa "fpCollect" (EApp (EApp (EVar "graphCollect") (EFieldAccess (EVar "coreCtx") "mcGraph")) (EVar "sel"))) (fa "fpBaseSeed" (EBinOp "++" (EVar "runtimeSeed") (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (fa "fpCoreV" (EApp (EApp (EApp (EVar "tagModuleExports") (EFieldAccess (EVar "ms") "msPreludeDictNames")) (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes")) (EFieldAccess (EVar "coreSchemes") "mbSchemes")))))) (EVar "serve")) (ETuple (EListLit) (EListLit) (EListLit))) (EApp (EApp (EVar "oracleAccExtend") (EVar "oracleAccEmpty")) (EApp (EVar "publicDataDecls") (EVar "coreDecls")))) (EApp (EApp (EVar "prependInterfaces") (EListLit)) (EVar "coreDecls"))) (EVar "coreCtx")) (EVar "modules"))) (DoLet false false (PVar "findings") (EIf (EApp (EVar "isSome") (EVar "serve")) (EApp (EVar "checkGraphFinish") (EVar "lastCtx")) (EApp (EVar "drainStampQueue") (EVar "lastCtx")))) (DoExpr (EIf (EApp (EVar "isSome") (EVar "serve")) (EApp (EVar "noteHighWater") (EFieldAccess (EVar "lastCtx") "mcGraph")) (ELit LUnit))) (DoLet false false (PVar "servedCount") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "map") (ELam ((PVar "policy")) (EFieldAccess (EVar "policy") "msServed"))) (EVar "served")))) (DoLet false false (PTuple (PVar "wanted") (PVar "autoPrint")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "autoPrintWanted") (EVar "lastCtx")) (EVar "valueMain")) (EVar "executes")) (EVar "findings")) (EVar "perModRaw")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EVar "entryOutcomeNow") (EVar "lastCtx")) (EApp (EVar "mainHasObligations") (EVar "lastCtx"))) (EVar "autoPrint"))) (DoLet false false (PVar "perMod") (EApp (EApp (EVar "attachCoherenceConflict") (EVar "lastCtx")) (EApp (EApp (EVar "attachDrainFindings") (EBinOp "++" (EVar "findings") (EVar "wanted"))) (EApp (EApp (EVar "freezeFrom") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "map") (ELam ((PVar "policy")) (EFieldAccess (EVar "policy") "msFrozen"))) (EVar "served")))) (EVar "perModRaw"))))) (DoLet false false (PVar "entryTables") (EApp (EApp (EApp (EVar "captureEntryTables") (EVar "lastCtx")) (EVar "coreContexts")) (EVar "modules"))) (DoLet false false (PVar "corePub") (EApp (EApp (EApp (EVar "publishedCore") (EVar "coreClosed")) (EVar "coreContexts")) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (DoLet false false (PTuple (PVar "requests") (PVar "manifests") (PVar "manifestDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "publishSelected") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "effectDomains") "value")) (EApp (EApp (EVar "invocationResolver") (EApp (EApp (EVar "frozenInvocationOps") (EVar "lastInvocationOps")) (EApp (EApp (EVar "driveOutputsNow") (EVar "lastCtx")) (EVar "outcome")))) (EApp (EApp (EApp (EVar "completionInvocationViews") (EVar "lastCtx")) (EVar "coreView")) (EVar "views")))) (EFieldAccess (EVar "inputs") "diManifestRequests")) (EVar "perMod")) (EVar "corePub")) (EVar "outcome")) (EApp (EApp (EVar "manifestDriverFor") (EVar "inputs")) (EVar "executes"))) (EVar "valueMain"))) (DoLet false false (PVar "dispositions") (EApp (EApp (EVar "buildDispositions") (EFieldAccess (EVar "lastCtx") "mcGraph")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "declEnvsRef") "value"))) (DoExpr (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (ERecordCreate "GraphDrive" ((fa "gdPerMod" (EVar "perMod")) (fa "gdCoreSchemes" (EVar "corePub")) (fa "gdCoreContexts" (EVar "coreContexts")) (fa "gdCore" (EListLit)) (fa "gdModules" (EListLit)) (fa "gdResidual" (EListLit)) (fa "gdEvTable" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "evTable") "value")) (fa "gdDispositions" (EVar "dispositions")) (fa "gdBinders" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "binderRows") "value")) (fa "gdReport" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphReportWithOutcome") (EVar "outcome")) (EVar "manifests")) (EVar "manifestDiags")) (EVar "perMod")) (EVar "corePub")) (EListLit)) (EApp (EVar "drivenEvidence") (EFieldAccess (EVar "lastCtx") "mcGraph"))) (EVar "dispositions")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "binderRows") "value")) (EVar "None")) (EVar "entryTables"))) (fa "gdGraph" (EFieldAccess (EVar "lastCtx") "mcGraph")) (fa "gdOutputs" (EApp (EApp (EApp (EVar "withPublishedManifests") (EVar "requests")) (EVar "manifests")) (ERecordUpdate (EApp (EApp (EVar "driveOutputsNow") (EVar "lastCtx")) (EVar "outcome")) ((fa "doServedModules" (EVar "servedCount"))))))))) (arm (PCon "GOutTrees") () (EBlock (DoLet false false (PVar "shipped") (EApp (EApp (EVar "$core.andThen") (EVar "coreClosed")) (ELam (PWild) (EApp (EApp (EVar "treeArmElab") (EVar "inputs")) (EVar "coreDecls"))))) (DoLet false false (PTuple (PVar "coreD") (PVar "modules3")) (EApp (EApp (EApp (EApp (EApp (EVar "dictPassModulesIfEnabled") (EVar "lastCtx")) (EApp (EVar "markDictNames") (EFieldAccess (EVar "lastCtx") "mcGraph"))) (EApp (EVar "isSome") (EVar "shipped"))) (EVar "coreTree")) (EVar "modules2"))) (DoLet false false (PVar "modulesOut") (EApp (EApp (EVar "map") (EApp (EVar "resolveAliasMethodSpellings") (EFieldAccess (EVar "lastCtx") "mcGraph"))) (EVar "modules3"))) (DoLet false false (PVar "residual") (EApp (EVar "stickyDiagsInPushOrder") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "typeErrorsStickyDiags") "value"))) (DoLet false false (PTuple (PVar "evidence") (PVar "binders")) (EApp (EApp (EApp (EVar "withShippedRows") (EVar "shipped")) (EApp (EApp (EVar "drivenEvidence") (EFieldAccess (EVar "lastCtx") "mcGraph")) (ELit LUnit))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "binderRows") "value"))) (DoExpr (ERecordCreate "GraphDrive" ((fa "gdPerMod" (EVar "perMod")) (fa "gdCoreSchemes" (EVar "corePub")) (fa "gdCoreContexts" (EVar "coreContexts")) (fa "gdCore" (EVar "coreD")) (fa "gdModules" (EVar "modulesOut")) (fa "gdResidual" (EVar "residual")) (fa "gdEvTable" (EVar "evidence")) (fa "gdDispositions" (EVar "dispositions")) (fa "gdBinders" (EVar "binders")) (fa "gdReport" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphReportWithOutcome") (EVar "outcome")) (EVar "manifests")) (EVar "manifestDiags")) (EVar "perMod")) (EVar "corePub")) (EVar "residual")) (ELam (PWild) (EVar "evidence"))) (EVar "dispositions")) (EVar "binders")) (EApp (EVar "Some") (ETuple (EVar "coreD") (EVar "modulesOut")))) (EVar "entryTables"))) (fa "gdGraph" (EFieldAccess (EVar "lastCtx") "mcGraph")) (fa "gdOutputs" (EApp (EApp (EApp (EVar "withPublishedManifests") (EVar "requests")) (EVar "manifests")) (ERecordUpdate (EApp (EApp (EVar "driveOutputsNow") (EVar "lastCtx")) (EVar "outcome")) ((fa "doServedModules" (EVar "servedCount")))))))))))))))
 (DTypeSig false "attachCoherenceConflict" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags")))))
-(DFunDef false "attachCoherenceConflict" ((PVar "mctx") (PVar "perMod")) (EMatch (EApp (EApp (EVar "globalCoherenceConflict") (EVar "mctx")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deImpls")) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "perMod")) (arm (PTuple (PVar "hard") (PVar "soft")) () (EApp (EApp (EVar "attachEntryPayload") (EApp (EApp (EVar "cohOntoFull") (EVar "hard")) (EVar "soft"))) (EVar "perMod")))))
+(DFunDef false "attachCoherenceConflict" ((PVar "mctx") (PVar "perMod")) (EMatch (EApp (EVar "graphCoherenceConflict") (EVar "mctx")) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "perMod")) (arm (PTuple (PVar "hard") (PVar "soft")) () (EApp (EApp (EVar "attachEntryPayload") (EApp (EApp (EVar "cohOntoFull") (EVar "hard")) (EVar "soft"))) (EVar "perMod")))))
 (DTypeSig false "cohOntoFull" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))))
 (DFunDef false "cohOntoFull" ((PVar "hard") (PVar "soft") (PTuple (PVar "schemes") (PVar "errs") (PVar "warns"))) (ETuple (EVar "schemes") (EApp (EApp (EVar "prependConflict") (EVar "hard")) (EVar "errs")) (EApp (EApp (EVar "prependIncomparable") (EVar "soft")) (EVar "warns"))))
 (DTypeSig false "attachEntryPayload" (TyFun (TyFun (TyVar "p") (TyVar "p")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "p"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "p"))))))
@@ -3914,7 +3540,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "attachEntryPayload" ((PVar "f") (PCons (PVar "m") (PVar "rest"))) (EBinOp "::" (EVar "m") (EApp (EApp (EVar "attachEntryPayload") (EVar "f")) (EVar "rest"))))
 (DTypeSig false "autoPrintWanted" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "Option") (TyCon "EvId")))))))))))
 (DFunDef false "autoPrintWanted" ((PVar "_mctx") (PCon "False") PWild PWild PWild PWild PWild) (ETuple (EListLit) (EVar "None")))
-(DFunDef false "autoPrintWanted" ((PVar "mctx") (PCon "True") (PVar "executes") (PVar "findings") (PVar "perMod") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "decls") (EBinOp "++" (EVar "coreDecls") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modules")))) (DoExpr (EMatch (ETuple (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "mainSchemeRef") "value") (EApp (EVar "last") (EVar "modules")) (EApp (EVar "printlnIface") (EVar "decls"))) (arm (PTuple (PCon "Some" (PVar "scheme")) (PCon "Some" (PTuple (PVar "mid") (PVar "entry"))) (PCon "Some" (PVar "iface"))) () (EIf (EApp (EApp (EApp (EVar "mainIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "mainHasObligations") (EVar "mctx"))) (ELit LUnit)) (ETuple (EListLit) (EVar "None")) (EIf (EApp (EApp (EVar "mainIsAsyncNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)) (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "asyncDriverFindings") (EVar "mctx")) (EVar "executes")) (EVar "mid")) (EVar "entry")) (EVar "scheme")) (EVar "perMod")) (EVar "None")) (EBlock (DoLet false false (PVar "scope") (EApp (EApp (EApp (EApp (EApp (EVar "Scopes.freshScope") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "None")) (ELit (LInt 0))) (EVar "mid")) (EVar "ModuleOwner"))) (DoExpr (EApp (EApp (EVar "openScope") (EVar "mctx")) (EVar "scope"))) (DoLet false false (PVar "loc") (EApp (EVar "mainBodySpan") (EVar "entry"))) (DoLet false false (PVar "atMain") (EApp (EApp (EVar "mctxAt") (EVar "loc")) (EVar "mctx"))) (DoLet false false (PVar "posed") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "diags") (EApp (EApp (EVar "captureTypeErrors") (EVar "atMain")) (ELam (PWild) (EApp (EApp (EVar "setRef") (EVar "posed")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "judgeAutoPrintUse") (EVar "atMain")) (EVar "iface")) (EVar "scheme")) (EVar "loc"))))))) (DoLet false false (PVar "ev") (EMatch (ETuple (EVar "executes") (EVar "diags") (EFieldAccess (EVar "posed") "value")) (arm (PTuple (PCon "Some" PWild) (PList) (PCon "Some" (PVar "tau"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "autoPrintEvidence") (EVar "atMain")) (EVar "mid")) (EVar "scope")) (EVar "iface")) (EVar "tau")))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EApp (EVar "closeScope") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "reported") (EApp (EApp (EVar "driveErrs") (EVar "findings")) (EVar "perMod"))) (DoLet false false (PVar "kept") (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "d")) (EApp (EApp (EVar "inMainBinding") (EVar "entry")) (EApp (EVar "tcLoc") (EVar "d"))))) (EVar "reported")) (EApp (EVar "dropAmbiguity") (EVar "diags")) (EVar "diags"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EApp (EApp (EVar "verdictFinding") (EVar "mid")) (EVar "False"))) (EVar "kept")) (EVar "ev"))))))) (arm PWild () (ETuple (EListLit) (EVar "None")))))))
+(DFunDef false "autoPrintWanted" ((PVar "mctx") (PCon "True") (PVar "executes") (PVar "findings") (PVar "perMod") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "decls") (EBinOp "++" (EVar "coreDecls") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modules")))) (DoExpr (EMatch (ETuple (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "mainSchemeRef") "value") (EApp (EVar "last") (EVar "modules")) (EApp (EVar "printlnIface") (EVar "decls"))) (arm (PTuple (PCon "Some" (PVar "scheme")) (PCon "Some" (PTuple (PVar "mid") (PVar "entry"))) (PCon "Some" (PVar "iface"))) () (EIf (EApp (EApp (EApp (EVar "mainIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "mainHasObligations") (EVar "mctx"))) (ELit LUnit)) (ETuple (EListLit) (EVar "None")) (EIf (EApp (EApp (EVar "mainIsAsyncNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)) (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "asyncDriverFindings") (EVar "mctx")) (EVar "executes")) (EVar "mid")) (EVar "entry")) (EVar "scheme")) (EVar "perMod")) (EVar "None")) (EBlock (DoLet false false (PVar "scope") (EApp (EApp (EApp (EApp (EApp (EVar "Scopes.freshScope") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "None")) (ELit (LInt 0))) (EVar "mid")) (EVar "ModuleOwner"))) (DoExpr (EApp (EApp (EVar "openScope") (EVar "mctx")) (EVar "scope"))) (DoLet false false (PVar "loc") (EApp (EVar "mainBodySpan") (EVar "entry"))) (DoLet false false (PVar "atMain") (EApp (EApp (EVar "mctxAt") (EVar "loc")) (EVar "mctx"))) (DoLet false false (PVar "posed") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "diags") (EApp (EApp (EVar "captureTypeErrors") (EVar "atMain")) (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "posed")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "judgeAutoPrintUse") (EVar "atMain")) (EVar "iface")) (EVar "scheme")) (EVar "loc"))))))) (DoLet false false (PVar "ev") (EMatch (ETuple (EVar "executes") (EVar "diags") (EFieldAccess (EVar "posed") "value")) (arm (PTuple (PCon "Some" PWild) (PList) (PCon "Some" (PVar "tau"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "autoPrintEvidence") (EVar "atMain")) (EVar "mid")) (EVar "scope")) (EVar "iface")) (EVar "tau")))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EApp (EVar "closeScope") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "reported") (EApp (EApp (EVar "driveErrs") (EVar "findings")) (EVar "perMod"))) (DoLet false false (PVar "kept") (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "d")) (EApp (EApp (EVar "inMainBinding") (EVar "entry")) (EApp (EVar "tcLoc") (EVar "d"))))) (EVar "reported")) (EApp (EVar "dropAmbiguity") (EVar "diags")) (EVar "diags"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EApp (EApp (EVar "verdictFinding") (EVar "mid")) (EVar "False"))) (EVar "kept")) (EVar "ev"))))))) (arm PWild () (ETuple (EListLit) (EVar "None")))))))
 (DTypeSig false "driveErrs" (TyFun (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
 (DFunDef false "driveErrs" ((PVar "findings") (PVar "perMod")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EFieldAccess (EVar "f") "dfDiag"))) (EVar "findings")) (EApp (EApp (EVar "flatMap") (EVar "modDiagErrs")) (EVar "perMod"))))
 (DTypeSig false "judgeAutoPrintUse" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "Scheme") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono"))))))
@@ -3924,70 +3550,74 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig false "asyncDriverUse" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PubScheme") (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "asyncDriverUse" ((PVar "mctx") (PVar "driver") (PVar "tau")) (EBlock (DoLet false false (PTuple (PVar "driverTy") (PVar "subst")) (EApp (EApp (EVar "instantiateTracked") (EVar "mctx")) (EFieldAccess (EVar "driver") "psScheme"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeCallObligations") (EVar "mctx")) (ELit (LInt 0))) (EFieldAccess (EVar "driver") "psContext")) (EVar "subst"))) (DoExpr (EMatch (EApp (EVar "normalize") (EVar "driverTy")) (arm (PCon "TFun" (PVar "param") PWild PWild) () (EApp (EApp (EApp (EVar "unify") (EVar "mctx")) (EVar "param")) (EVar "tau"))) (arm PWild () (ELit LUnit))))))
 (DTypeSig false "judgeMainUse" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "Mono") (TyCon "Unit")) (TyFun (TyCon "Scheme") (TyCon "Mono")))))
-(DFunDef false "judgeMainUse" ((PVar "mctx") (PVar "pose") (PVar "scheme")) (EBlock (DoExpr (EApp (EApp (EVar "enterLevel") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "oblMark") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (DoLet false false (PVar "callMark") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))) (DoLet false false (PVar "dictMark") (EApp (EApp (EVar "goalsMark") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (DoLet false false (PTuple (PVar "tau0") (PVar "subst")) (EApp (EApp (EVar "instantiateTracked") (EVar "mctx")) (EVar "scheme"))) (DoLet false false (PVar "fresh") (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EApp (EVar "monoUnboundIds") (EApp (EVar "snd") (EVar "p"))))) (EVar "subst"))) (DoLet false false (PVar "held") (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "_s")) (EBinOp "==" (EVar "_s") (EVar "i")))) (EVar "fresh"))))) (EApp (EVar "dedupI") (EApp (EVar "monoUnboundIds") (EVar "tau0"))))) (DoLet false false (PVar "tau") (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))))) (EVar "held"))) (EListLit)) (EListLit)) (EVar "tau0"))) (DoLet false false (PVar "id") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (ELit (LString "main"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeDefIdsRef") "value")))) (DoLet false false (PVar "context") (EApp (EApp (EApp (EVar "lookupSchemeObls") (ELit (LString "main"))) (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))) (DoExpr (EApp (EVar "pose") (EVar "tau"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeCallObligations") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "context"))) (EVar "subst"))) (DoExpr (EApp (EApp (EVar "exitLevel") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "settleClosedBody") (EVar "mctx")) (EApp (EVar "tconBuiltin") (ELit (LString "Unit")))) (EVar "oblMark")) (EVar "callMark")) (EVar "dictMark"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkCallObligationsU") (EVar "mctx")) (EVar "False")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "residualUnivRef") "value")) (EApp (EApp (EVar "callUOblsWindow") (EVar "mctx")) (EVar "callMark")))) (DoExpr (EVar "tau"))))
+(DFunDef false "judgeMainUse" ((PVar "mctx") (PVar "pose") (PVar "scheme")) (EBlock (DoExpr (EApp (EApp (EVar "enterLevel") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "oblMark") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (DoLet false false (PVar "callMark") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))) (DoLet false false (PVar "dictMark") (EApp (EApp (EVar "goalsMark") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (DoLet false false (PTuple (PVar "tau0") (PVar "subst")) (EApp (EApp (EVar "instantiateTracked") (EVar "mctx")) (EVar "scheme"))) (DoLet false false (PVar "fresh") (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EApp (EVar "monoUnboundIds") (EApp (EVar "snd") (EVar "p"))))) (EFieldAccess (EVar "subst") "misTypeSubst"))) (DoLet false false (PVar "held") (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "i")))) (EVar "fresh"))))) (EApp (EVar "dedupI") (EApp (EVar "monoUnboundIds") (EVar "tau0"))))) (DoLet false false (PVar "tau") (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))))) (EVar "held"))) (EListLit)) (EListLit)) (EVar "tau0"))) (DoLet false false (PVar "id") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (ELit (LString "main"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeDefIdsRef") "value")))) (DoLet false false (PVar "context") (EApp (EApp (EApp (EVar "lookupSchemeObls") (ELit (LString "main"))) (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))) (DoExpr (EApp (EVar "pose") (EVar "tau"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeCallObligations") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "context"))) (EVar "subst"))) (DoExpr (EApp (EApp (EVar "exitLevel") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "settleClosedBody") (EVar "mctx")) (EApp (EVar "tconBuiltin") (ELit (LString "Unit")))) (EVar "oblMark")) (EVar "callMark")) (EVar "dictMark"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkCallObligationsU") (EVar "mctx")) (EVar "False")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "residualUnivRef") "value")) (EApp (EApp (EVar "callUOblsWindow") (EVar "mctx")) (EVar "callMark")))) (DoExpr (EVar "tau"))))
 (DTypeSig false "autoPrintEvidence" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "Mono") (TyCon "EvId")))))))
-(DFunDef false "autoPrintEvidence" ((PVar "mctx") (PVar "mid") (PVar "scope") (PVar "iface") (PVar "tau")) (EBlock (DoLet false false (PVar "routes") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routesOfMonosTopV") (EApp (EVar "siteFor") (EVar "mctx"))) (ELit (LString ""))) (EVar "scope")) (EListLit (EVar "tau"))) (EListLit (EVar "iface"))) (EListLit (EListLit (EVar "tau"))))) (DoLet false false (PVar "g") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun")) (DoLet false false (PVar "n") (EFieldAccess (EFieldAccess (EVar "g") "evCounter") "value")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "evCounter")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoLet false false (PVar "ev") (EApp (EApp (EVar "EvId") (EVar "mid")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "evTable")) (EBinOp "::" (EApp (EApp (EVar "EvEntry") (EVar "ev")) (EApp (EVar "EvMany") (EVar "routes"))) (EFieldAccess (EFieldAccess (EVar "g") "evTable") "value")))) (DoExpr (EVar "ev"))))
-(DTypeSig false "checkModulesEntryFull" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))
-(DFunDef false "checkModulesEntryFull" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFullK") (EVar "inputs")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules")))
-(DTypeSig false "checkModulesEntryFullK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))))))
-(DFunDef false "checkModulesEntryFullK" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PTuple PWild (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFullSplitK") (EVar "inputs")) (EVar "False")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (ETuple (EVar "schemes") (EVar "errs") (EVar "warns")))))
-(DTypeSig false "checkModulesEntryFullSplitK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))))
-(DFunDef false "checkModulesEntryFullSplitK" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EVar "entrySplit") (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFullReportK") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0")))))
+(DFunDef false "autoPrintEvidence" ((PVar "mctx") (PVar "mid") (PVar "scope") (PVar "iface") (PVar "tau")) (EBlock (DoLet false false (PVar "routes") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routesOfMonosTopV") (EApp (EVar "siteFor") (EVar "mctx"))) (ELit (LString ""))) (EVar "scope")) (EListLit (EVar "tau"))) (EListLit (EVar "iface"))) (EListLit (EListLit (EVar "tau"))))) (DoLet false false (PVar "g") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun")) (DoLet false false (PVar "n") (EFieldAccess (EFieldAccess (EVar "g") "evCounter") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "evCounter")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoLet false false (PVar "ev") (EApp (EApp (EVar "EvId") (EVar "mid")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "evTable")) (EBinOp "::" (EApp (EApp (EVar "EvEntry") (EVar "ev")) (EApp (EVar "EvMany") (EVar "routes"))) (EFieldAccess (EFieldAccess (EVar "g") "evTable") "value")))) (DoExpr (EVar "ev"))))
+(DTypeSig false "checkModulesEntryFull" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))
+(DFunDef false "checkModulesEntryFull" ((PVar "inputs") (PVar "resolved")) (EApp (EApp (EApp (EVar "checkModulesEntryFullK") (EVar "inputs")) (EVar "None")) (EVar "resolved")))
+(DTypeSig false "checkModulesEntryFullK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))))
+(DFunDef false "checkModulesEntryFullK" ((PVar "inputs") (PVar "preludeKey") (PVar "resolved")) (EBlock (DoLet false false (PTuple PWild (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFullSplitK") (EVar "inputs")) (EVar "False")) (EVar "preludeKey")) (EVar "resolved"))) (DoExpr (ETuple (EVar "schemes") (EVar "errs") (EVar "warns")))))
+(DTypeSig false "checkModulesEntryFullSplitK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))
+(DFunDef false "checkModulesEntryFullSplitK" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "resolved")) (EApp (EVar "entrySplit") (EApp (EApp (EApp (EApp (EVar "entryReport") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "resolved"))))
 (DTypeSig true "entrySplit" (TyFun (TyCon "TcReport") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
 (DFunDef false "entrySplit" ((PVar "r")) (EBlock (DoLet false false (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EVar "checkModulesEntryFromDiags") (EFieldAccess (EVar "r") "trDiagnostics"))) (DoExpr (ETuple (EFieldAccess (EFieldAccess (EVar "r") "trPartial") "paCore") (EVar "schemes") (EVar "errs") (EVar "warns")))))
-(DTypeSig true "checkModulesEntryFullReportK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")))))))))
-(DFunDef false "checkModulesEntryFullReportK" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EVar "fst") (EApp (EVar "checkModulesEntryFullReportKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0")))))
+(DTypeSig true "checkModulesEntryFullReportK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs"))))))
+(DFunDef false "checkModulesEntryFullReportK" ((PVar "inputs") (PVar "valueMain") (PVar "resolved")) (EApp (EApp (EApp (EApp (EVar "entryReportOut") (EVar "inputs")) (EVar "valueMain")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EVar "resolved")))
+(DTypeSig false "entryReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "ResolvedProgram") (TyCon "TcReport"))))))
+(DFunDef false "entryReport" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "entryReportOut") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "resolved"))))
+(DTypeSig false "entryReportOut" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")))))))
+(DFunDef false "entryReportOut" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "checkModulesEntryFullReportKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "preludeKey")) (EVar "None")) (EVar "resolved")))))
 (DTypeSig false "checkModulesEntryFullReportKGraph" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
-(DFunDef false "checkModulesEntryFullReportKGraph" ((PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") PWild (PVar "preludeKey") PWild (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0"))) (EBlock (DoLet false false (PTuple (PVar "effectivePreludeKey") (PVar "effectiveCoreDecls0") (PVar "effectiveModules0")) (EMatch (EVar "modules0") (arm (PList (PTuple PWild (PVar "prog"))) () (EIf (EApp (EVar "programIsCore") (EVar "prog")) (ETuple (EVar "None") (EListLit) (EListLit (ETuple (ELit (LString "core")) (EVar "prog")))) (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0")))) (arm PWild () (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0"))))) (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "effectivePreludeKey")) (EVar "runtimeDecls")) (EVar "effectiveCoreDecls0")) (EVar "effectiveModules0")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
-(DTypeSig false "checkModulesEntryReportOut" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))))
-(DFunDef false "checkModulesEntryReportOut" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFullReportK") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PTuple PWild (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EVar "entrySplit") (EVar "report"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (ETuple (EApp (EVar "joinNl") (EBinOp "++" (EApp (EVar "schemeLines") (EVar "schemes")) (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "warns")))) (EVar "outputs"))) (arm PWild () (ETuple (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "errs")))) (EVar "outputs")))))))
-(DTypeSig false "checkModulesEntryHasErrors" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "Bool"))))))
-(DFunDef false "checkModulesEntryHasErrors" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PTuple PWild (PVar "errs") PWild) (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFull") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EVar "False")) (arm PWild () (EVar "True"))))))
-(DTypeSig true "checkOneScheme" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))
-(DFunDef false "checkOneScheme" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PTuple (PVar "rootId") (PVar "prog"))) (EBlock (DoLet false false (PTuple (PVar "schemes") PWild PWild) (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFull") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EListLit (ETuple (EVar "rootId") (EVar "prog"))))) (DoExpr (EApp (EVar "pubSchemes") (EVar "schemes")))))
-(DTypeSig true "checkOneSchemeFullK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))))))
-(DFunDef false "checkOneSchemeFullK" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "prog")) (EApp (EVar "fst") (EApp (EVar "checkOneSchemeFullKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "False")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EListLit (EVar "prog"))))))
+(DFunDef false "checkModulesEntryFullReportKGraph" ((PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0"))) (EBlock (DoLet false false (PTuple (PVar "effectivePreludeKey") (PVar "effectiveCoreDecls0") (PVar "effectiveModules0")) (EMatch (EVar "modules0") (arm (PList (PTuple PWild (PVar "prog"))) () (EIf (EApp (EVar "programIsCore") (EVar "prog")) (ETuple (EVar "None") (EListLit) (EListLit (ETuple (ELit (LString "core")) (EVar "prog")))) (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0")))) (arm PWild () (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0"))))) (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "effectivePreludeKey")) (EVar "keyed")) (EVar "runtimeDecls")) (EVar "effectiveCoreDecls0")) (EVar "effectiveModules0")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
+(DTypeSig false "checkModulesEntryReportOut" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))
+(DFunDef false "checkModulesEntryReportOut" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "entryReportOut") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved"))) (DoLet false false (PTuple PWild (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EVar "entrySplit") (EVar "report"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (ETuple (EApp (EVar "joinNl") (EBinOp "++" (EApp (EVar "schemeLines") (EVar "schemes")) (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "warns")))) (EVar "outputs"))) (arm PWild () (ETuple (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "errs")))) (EVar "outputs")))))))
+(DTypeSig false "checkModulesEntryHasErrors" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "Bool"))))
+(DFunDef false "checkModulesEntryHasErrors" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple PWild (PVar "errs") PWild) (EApp (EApp (EVar "checkModulesEntryFull") (EVar "inputs")) (EVar "resolved"))) (DoExpr (EApp (EVar "isNonEmptyL") (EVar "errs")))))
+(DTypeSig true "checkOneScheme" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
+(DFunDef false "checkOneScheme" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "schemes") PWild PWild) (EApp (EApp (EVar "checkModulesEntryFull") (EVar "inputs")) (EVar "resolved"))) (DoExpr (EApp (EVar "pubSchemes") (EVar "schemes")))))
+(DTypeSig true "checkOneSchemeFullK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))))
+(DFunDef false "checkOneSchemeFullK" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "checkOneSchemeFullKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "False")) (EVar "None")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EVar "None")) (EVar "resolved")))))
 (DTypeSig false "checkOneSchemeFullKGraph" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (TyCon "GraphCtx"))))
 (DFunDef false "checkOneSchemeFullKGraph" ((PVar "args")) (EBlock (DoLet false false (PTuple (PVar "report") (PVar "gctx")) (EApp (EVar "checkOneReportKGraph") (EVar "args"))) (DoLet false false (PTuple (PVar "coreSchemes") (PVar "schemes") PWild PWild) (EApp (EVar "entrySplit") (EVar "report"))) (DoExpr (ETuple (ETuple (EVar "coreSchemes") (EVar "schemes")) (EVar "gctx")))))
-(DTypeSig true "checkOneDiags" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))
-(DFunDef false "checkOneDiags" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkOneDiagsK") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "prog")))
-(DTypeSig false "checkOneDiagsK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))))
-(DFunDef false "checkOneDiagsK" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "prog")) (EBlock (DoLet false false (PTuple PWild PWild (PVar "errs") (PVar "warns")) (EApp (EVar "entrySplit") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkOneReportK") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "prog")))) (DoExpr (ETuple (EVar "errs") (EVar "warns")))))
-(DTypeSig true "checkOneReportK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "TcReport"))))))))
-(DFunDef false "checkOneReportK" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "prog")) (EApp (EVar "fst") (EApp (EVar "checkOneReportKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EListLit (EVar "prog"))))))
+(DTypeSig true "checkOneDiags" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))
+(DFunDef false "checkOneDiags" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple PWild PWild (PVar "errs") (PVar "warns")) (EApp (EVar "entrySplit") (EApp (EApp (EApp (EApp (EVar "entryReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved")))) (DoExpr (ETuple (EVar "errs") (EVar "warns")))))
+(DTypeSig true "checkOneReportK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "ResolvedProgram") (TyCon "TcReport")))))
+(DFunDef false "checkOneReportK" ((PVar "inputs") (PVar "valueMain") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "checkOneReportKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EVar "None")) (EVar "resolved")))))
 (DTypeSig false "checkOneReportKGraph" (TyFun (TyCon "DriveArgs") (TyTuple (TyCon "TcReport") (TyCon "GraphCtx"))))
 (DFunDef false "checkOneReportKGraph" ((PVar "args")) (EBlock (DoLet false false (PTuple (PTuple (PVar "report") PWild) (PVar "gctx")) (EApp (EVar "checkModulesEntryFullReportKGraph") (EVar "args"))) (DoExpr (ETuple (EVar "report") (EVar "gctx")))))
-(DTypeSig true "checkOneToLinesWithRuntime" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))))
-(DFunDef false "checkOneToLinesWithRuntime" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreProg") (PVar "userProg")) (EApp (EApp (EApp (EApp (EVar "checkModulesEntryReportOut") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreProg")) (EListLit (ETuple (ELit (LString "__user__")) (EVar "userProg")))))
-(DTypeSig true "checkOneToLinesWithRuntimeK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))))
-(DFunDef false "checkOneToLinesWithRuntimeK" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreProg") (PVar "userProg")) (EBlock (DoLet false false (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFullK") (EVar "inputs")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreProg")) (EListLit (ETuple (ELit (LString "__user__")) (EVar "userProg"))))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EApp (EVar "joinNl") (EBinOp "++" (EApp (EVar "schemeLines") (EVar "schemes")) (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "warns"))))) (arm PWild () (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "errs")))))))))
-(DTypeSig true "checkOneToLines" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
-(DFunDef false "checkOneToLines" ((PVar "inputs") (PVar "userProg")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "checkOneToLinesWithRuntime") (EVar "inputs")) (EListLit)) (EListLit)) (EVar "userProg"))))
-(DTypeSig true "checkOneErrorsWithRuntime" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool"))))))
-(DFunDef false "checkOneErrorsWithRuntime" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreProg") (PVar "userProg")) (EApp (EApp (EApp (EApp (EVar "checkModulesEntryHasErrors") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreProg")) (EListLit (ETuple (ELit (LString "__user__")) (EVar "userProg")))))
-(DTypeSig true "checkOneMatchToLines" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
-(DFunDef false "checkOneMatchToLines" ((PVar "inputs") (PVar "runtimeDecls") (PVar "prog")) (EBlock (DoLet false false (PTuple PWild (PVar "warns")) (EApp (EApp (EApp (EApp (EVar "checkOneDiags") (EVar "inputs")) (EVar "runtimeDecls")) (EListLit)) (ETuple (ELit (LString "__user__")) (EVar "prog")))) (DoExpr (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "warns"))))))
-(DTypeSig true "checkModulesEntryLines" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String"))))))
-(DFunDef false "checkModulesEntryLines" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EApp (EVar "joinNl") (EApp (EVar "schemeLines") (EApp (EVar "publishedEntrySchemes") (EApp (EApp (EApp (EApp (EVar "checkModules") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))))))
-(DTypeSig true "checkModulesAllLines" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String"))))))
-(DFunDef false "checkModulesAllLines" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EApp (EVar "joinNl") (EApp (EVar "allModuleLines") (EApp (EApp (EApp (EApp (EVar "checkModules") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules")))))
+(DTypeSig true "checkOneToLinesWithRuntime" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))
+(DFunDef false "checkOneToLinesWithRuntime" ((PVar "inputs") (PVar "resolved")) (EApp (EApp (EVar "checkModulesEntryReportOut") (EVar "inputs")) (EVar "resolved")))
+(DTypeSig true "checkOneToLinesWithRuntimeK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
+(DFunDef false "checkOneToLinesWithRuntimeK" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EApp (EApp (EVar "checkModulesEntryFullK") (EVar "inputs")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EVar "resolved"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EApp (EVar "joinNl") (EBinOp "++" (EApp (EVar "schemeLines") (EVar "schemes")) (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "warns"))))) (arm PWild () (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "errs")))))))))
+(DTypeSig true "checkOneToLines" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
+(DFunDef false "checkOneToLines" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EVar "checkOneToLinesWithRuntime") (EVar "inputs")) (EVar "resolved"))))
+(DTypeSig true "checkOneErrorsWithRuntime" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "Bool"))))
+(DFunDef false "checkOneErrorsWithRuntime" ((PVar "inputs") (PVar "resolved")) (EApp (EApp (EVar "checkModulesEntryHasErrors") (EVar "inputs")) (EVar "resolved")))
+(DTypeSig true "checkOneMatchToLines" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
+(DFunDef false "checkOneMatchToLines" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple PWild (PVar "warns")) (EApp (EApp (EVar "checkOneDiags") (EVar "inputs")) (EVar "resolved"))) (DoExpr (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "warns"))))))
+(DTypeSig true "checkModulesEntryLines" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
+(DFunDef false "checkModulesEntryLines" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "joinNl") (EApp (EVar "schemeLines") (EApp (EVar "publishedEntrySchemes") (EApp (EApp (EVar "checkModules") (EVar "inputs")) (EVar "resolved"))))))
+(DTypeSig true "checkModulesAllLines" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
+(DFunDef false "checkModulesAllLines" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "joinNl") (EApp (EVar "allModuleLines") (EApp (EApp (EVar "checkModules") (EVar "inputs")) (EVar "resolved")))))
 (DTypeSig false "allModuleLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "allModuleLines" ((PList)) (EListLit))
 (DFunDef false "allModuleLines" ((PCons (PTuple (PVar "mid") (PVar "ss")) (PVar "rest"))) (EBinOp "::" (EBinOp "++" (ELit (LString "## MODULE ")) (EVar "mid")) (EBinOp "++" (EApp (EVar "schemeLines") (EVar "ss")) (EApp (EVar "allModuleLines") (EVar "rest")))))
-(DTypeSig true "elaborateModules" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ElabResult"))))))
-(DFunDef false "elaborateModules" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithSchemes") (EVar "inputs")) (EVar "False")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modulesIn")) (arm (PTuple (PVar "result") PWild PWild) () (EVar "result"))))
-(DTypeSig true "elaborateModulesWithSchemes" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ElabResult") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))))))
-(DFunDef false "elaborateModulesWithSchemes" ((PVar "inputs") (PVar "valueMain") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "r") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modulesIn"))) (DoLet false false (PTuple (PVar "core") (PVar "entrySchemes") PWild PWild) (EApp (EVar "entrySplit") (EVar "r"))) (DoExpr (ETuple (EVar "result") (EVar "core") (EVar "entrySchemes")))))
-(DTypeSig true "elaborateModulesWithReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")))))))))
-(DFunDef false "elaborateModulesWithReport" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn")) (EApp (EVar "fst") (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "None")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modulesIn")))))
-(DTypeSig true "elaborateModulesChainReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")))))))))))
-(DFunDef false "elaborateModulesChainReport" ((PVar "inputs") (PVar "valueMain") (PTuple (PVar "rk") (PVar "ck")) (PVar "chainKey") (PVar "stepKeys") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn")) (EApp (EVar "fst") (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "None")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EVar "chainFullKey") (EVar "rk")) (EVar "ck")) (EVar "chainKey")) (EVar "stepKeys")))) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modulesIn")))))
+(DTypeSig true "elaborateModules" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "ElabResult"))))
+(DFunDef false "elaborateModules" ((PVar "inputs") (PVar "resolved")) (EMatch (EApp (EApp (EApp (EVar "elaborateModulesWithSchemes") (EVar "inputs")) (EVar "False")) (EVar "resolved")) (arm (PTuple (PVar "result") PWild PWild) () (EVar "result"))))
+(DTypeSig true "elaborateModulesWithSchemes" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "ElabResult") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))))
+(DFunDef false "elaborateModulesWithSchemes" ((PVar "inputs") (PVar "valueMain") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "r") PWild) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "resolved"))) (DoLet false false (PTuple (PVar "core") (PVar "entrySchemes") PWild PWild) (EApp (EVar "entrySplit") (EVar "r"))) (DoExpr (ETuple (EVar "result") (EVar "core") (EVar "entrySchemes")))))
+(DTypeSig true "elaborateModulesWithReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")))))))
+(DFunDef false "elaborateModulesWithReport" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "None")) (EVar "None")) (EVar "resolved")))))
+(DTypeSig true "elaborateModulesChainReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs"))))))))
+(DFunDef false "elaborateModulesChainReport" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesKeyed") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved"))))
+(DTypeSig true "elaborateModulesKeyed" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyApp (TyCon "List") (TyCon "DeclEnvModule"))))))))))
+(DFunDef false "elaborateModulesKeyed" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "keyed") (EApp (EApp (EApp (EVar "chainKeyed") (EVar "chainKey")) (EVar "stepKeys")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved")))) (DoLet false false (PTuple (PVar "result") (PVar "ctx")) (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "None")) (EVar "keyed")) (EVar "resolved")))) (DoExpr (ETuple (EVar "result") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "ctx") "declEnvsRef") "value") "deModules")))))
 (DTypeSig false "elabTreesDrive" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
 (DFunDef false "elabTreesDrive" ((PVar "args")) (EApp (EVar "elabDriveResult") (EApp (EApp (EVar "driveGraphK") (EVar "GOutTrees")) (EVar "args"))))
 (DTypeSig false "elabDriveResult" (TyFun (TyCon "GraphDrive") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
 (DFunDef false "elabDriveResult" ((PVar "g")) (ETuple (ETuple (ERecordCreate "ElabResult" ((fa "erCore" (EFieldAccess (EVar "g") "gdCore")) (fa "erModules" (EFieldAccess (EVar "g") "gdModules")) (fa "erPerModule" (EApp (EApp (EVar "map") (EVar "dropModSchemes")) (EFieldAccess (EVar "g") "gdPerMod"))) (fa "erResidual" (EFieldAccess (EVar "g") "gdResidual")) (fa "erEvidence" (EFieldAccess (EVar "g") "gdEvTable")) (fa "erDispositions" (EFieldAccess (EVar "g") "gdDispositions")) (fa "erFacts" (EApp (EApp (EVar "elabFactsOf") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdBinders"))))) (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))
-(DTypeSig true "elaborateModulesReport" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "TcReport"))))))
-(DFunDef false "elaborateModulesReport" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modulesIn")) (arm (PTuple PWild (PVar "report") PWild) () (EVar "report"))))
+(DTypeSig true "elaborateModulesReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "TcReport"))))
+(DFunDef false "elaborateModulesReport" ((PVar "inputs") (PVar "resolved")) (EMatch (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved")) (arm (PTuple PWild (PVar "report") PWild) () (EVar "report"))))
 (DTypeSig false "attachDrainFindings" (TyFun (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags")))))
 (DFunDef false "attachDrainFindings" ((PList) (PVar "perMod")) (EVar "perMod"))
 (DFunDef false "attachDrainFindings" ((PVar "findings") (PVar "perMod")) (EBlock (DoLet false false (PVar "orphans") (EApp (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "pm")) (EBinOp "==" (EApp (EVar "fst") (EVar "pm")) (EFieldAccess (EVar "f") "dfModule")))) (EVar "perMod"))))) (EVar "findings"))) (DoExpr (EMatch (EVar "orphans") (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "f") PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence hole in module `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "dfModule"))) (ELit (LString "`, which has no diagnostics list: "))) (EApp (EVar "$core.display") (EApp (EVar "tcMsg") (EFieldAccess (EVar "f") "dfDiag")))) (ELit (LString ""))))))) (DoLet false false (PVar "erred") (EApp (EApp (EVar "anyList") (ELam ((PVar "pm")) (EApp (EVar "isNonEmptyL") (EApp (EVar "modDiagErrs") (EVar "pm"))))) (EVar "perMod"))) (DoLet false false (PVar "kept") (EIf (EVar "erred") (EApp (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EVar "not") (EFieldAccess (EVar "f") "dfLive")))) (EVar "findings")) (EVar "findings"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "pm")) (EApp (EApp (EVar "findingsOnto") (EVar "kept")) (EVar "pm")))) (EVar "perMod")))))
@@ -4002,15 +3632,15 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "schemeLines" ((PCons (PTuple (PVar "n") (PVar "p")) (PVar "rest"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EVar "p")))) (ELit (LString ""))) (EApp (EVar "schemeLines") (EVar "rest"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "invocation_basis") ((mem "readInvocationView" false) (mem "requestedWrapperViewModules" false) (mem "invocationResolver" false) (mem "slotVariances" false) (mem "ctorsByHead" false) (mem "paramPolaritiesIn" false) (mem "frozenInvocationOps" false) (mem "completionInvocationViews" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "DataVis" true) (mem "implMethodName" false) (mem "Ty" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "Pat" true) (mem "Expr" true) (mem "Loc" true) (mem "Decl" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "TabKey" true) (mem "lookupTab" false) (mem "programIsCore" false))))
+(DUse false (UseGroup ("types" "invocation_basis") ((mem "readInvocationView" false) (mem "captureModulesOf" false) (mem "invocationResolver" false) (mem "slotVariances" false) (mem "ctorsByHead" false) (mem "paramPolaritiesIn" false) (mem "frozenInvocationOps" false) (mem "completionInvocationViews" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "DataVis" true) (mem "Ty" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "Pat" true) (mem "Expr" true) (mem "Loc" true) (mem "Decl" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "TabKey" true) (mem "lookupTab" false) (mem "programIsCore" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Tyvar" true) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "spineParts" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "builtinLabel" false) (mem "atomWith" false) (mem "pureRow" false))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseGroup ("types" "effect_invocation") ((mem "InvocationOps" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "SiteKind" true) (mem "ServeStep" true) (mem "Provenance" true) (mem "NumBoundaryDisposition" true) (mem "GoalPayload" true) (mem "DeclaringBinder" true) (mem "Accumulate" true) (mem "ModulePlace" true) (mem "FoldPlan" true) (mem "siteFor" false) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplRow" true) (mem "ImplEnv" true) (mem "ClassEnv" true) (mem "GraphCtx" true) (mem "TcConfig" true) (mem "DriveInputs" true) (mem "DriveArgs" true) (mem "DriveOutputs" true) (mem "withPublishedManifests" false) (mem "manifestDriverFor" false) (mem "Predicate" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "ModuleBindings" true) (mem "ExportBinding" true) (mem "ModuleSeed" true) (mem "PreludePreamble" true) (mem "GraphOut" true) (mem "ModuleServe" true) (mem "GraphDrive" true) (mem "GraphPreamble" true) (mem "ElabResult" true) (mem "elabFactsOf" false) (mem "DrainFinding" true) (mem "MarkSets" true) (mem "PreludeMarkFacts" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "SiteKind" true) (mem "ServeStep" true) (mem "Provenance" true) (mem "NumBoundaryDisposition" true) (mem "GoalPayload" true) (mem "DeclaringBinder" true) (mem "Accumulate" true) (mem "ModulePlace" true) (mem "FoldPlan" true) (mem "siteFor" false) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplRow" true) (mem "ImplEnv" true) (mem "ClassEnv" true) (mem "GraphCtx" true) (mem "TcConfig" true) (mem "DriveInputs" true) (mem "DriveArgs" true) (mem "DriveOutputs" true) (mem "withPublishedManifests" false) (mem "manifestDriverFor" false) (mem "drivePrelude" false) (mem "PreludeAnswer" false) (mem "Predicate" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "ModuleBindings" true) (mem "ExportBinding" true) (mem "ModuleSeed" false) (mem "PreludePreamble" true) (mem "GraphOut" true) (mem "ModuleServe" true) (mem "GraphDrive" true) (mem "GraphPreamble" true) (mem "ElabResult" true) (mem "elabFactsOf" false) (mem "DrainFinding" true) (mem "MarkSets" true) (mem "PreludeMarkFacts" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
@@ -4022,7 +3652,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "oracleAccEmpty" false) (mem "oracleAccExtend" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "pubUsePaths" false) (mem "plainUsePaths" false) (mem "nsAbstractData" false) (mem "directIn" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "inMainBinding" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "runtimeExternTyOriginScope" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangledName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "last" false))))
@@ -4033,14 +3663,14 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "hostLabels" false) (mem "ioJoinGrants" false) (mem "profileName" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false) (mem "factsOfElab" false))))
-(DUse false (UseGroup ("types" "serve_policy") ((mem "ServeOps" true) (mem "serveStateOf" false) (mem "diagsServe" false) (mem "treeServe" false) (mem "isSubject" false))))
+(DUse false (UseGroup ("types" "serve_policy") ((mem "DiagsPayload" true) (mem "ServeOps" true) (mem "StepKeys" false) (mem "diagsPayload" false) (mem "serveStateOf" false) (mem "diagsServe" false) (mem "treeServe" false) (mem "isSubject" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "PreludeInterface" false) (mem "freezeInterface" false) (mem "thawInterface" false) (mem "seedPreludeInterface" false) (mem "preludeCacheHit" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "PreludeElab" true) (mem "heldPreludeEvCounter" false) (mem "preludeElabFor" false) (mem "withShippedRows" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false) (mem "dedupI" false) (mem "headTyconMono" false) (mem "instantiateFields" false) (mem "invocationHeadKey" false) (mem "monoUnboundIds" false) (mem "substMono" false) (mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "emptyDataEnv" false) (mem "freshGraphRun" false) (mem "graphLineageRun" false) (mem "initialGraphCtx" false) (mem "initialModuleCtx" false) (mem "interners" false) (mem "internersOf" false) (mem "mctxAt" false) (mem "mintGraphCtx" false) (mem "noteHighWater" false) (mem "noteInterners" false) (mem "raiseToHighWater" false) (mem "wMark" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "boundNames" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importedBindings" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "methodExportsIndex" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "boundNames" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceNamedMethodRows" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "importerMethodRows" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "prependConflict" false) (mem "prependIncomparable" false) (mem "dropAmbiguity" false) (mem "stickyDiagsInPushOrder" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "aliasMethodNames" false) (mem "aliasRowSpelling" false) (mem "importFormRows" false) (mem "memberAliasCands" false) (mem "moduleAliasKeys" false) (mem "seedExplicitOverWild" false) (mem "useKeyCands" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false) (mem "memberAliasSpellings" false) (mem "qualifiedAliasSpellings" false) (mem "renameAliasedMethods" false) (mem "seedExplicitOverWild" false) (mem "seedFromBindings" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateTracked" false) (mem "lookupSchemeObls" false) (mem "recordObl" false) (mem "recordSchemeCallObligations" false) (mem "unify" false) (mem "closeScope" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "buildDeclEnvs" false) (mem "dataEnvFromDeclsGo" false) (mem "declEnvAccOf" false) (mem "declEnvModulesFrom" false) (mem "importerDefiners" false) (mem "privateModuleExports" false) (mem "publicModuleExports" false) (mem "siblingDepEnv" false) (mem "stampGraphDecls" false) (mem "tagModuleExports" false) (mem "withDeclParamKinds" false))))
@@ -4049,17 +3679,17 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "returnPosMethodNames" false) (mem "routesOfMonosTopV" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "grantOrder" false))))
-(DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false) (mem "markDictNames" false) (mem "markSetsOf" false))))
+(DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false) (mem "markDictNames" false) (mem "markSetsOf" false) (mem "scopeAnswersOf" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndices" false) (mem "argDispatchIndicesById" false) (mem "methodConstraintNames" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "allEVars" false))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "dictPassModulesIfEnabled" false) (mem "drivenEvidence" false))))
-(DUse false (UseGroup ("types" "tc_global") ((mem "globalCoherenceConflict" false))))
+(DUse false (UseGroup ("types" "tc_global") ((mem "graphCoherenceConflict" false))))
 (DUse false (UseGroup ("types" "tc_module") ((mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "elabModuleStamp" false) (mem "externSchemesGo" false) (mem "settleClosedBody" false))))
-(DUse false (UseGroup ("types" "tc_stamp") ((mem "captureTypeErrors" false) (mem "drainStampQueue" false) (mem "verdictFinding" false))))
+(DUse false (UseGroup ("types" "tc_stamp") ((mem "captureTypeErrors" false) (mem "drainStampQueue" false) (mem "prependInterfaces" false) (mem "verdictFinding" false))))
 (DTypeSig true "ioJoinAtoms" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "ioJoinAtoms" ((PVar "domains") (PVar "grants")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "l")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "granted")) (EApp (EApp (EVar "atomWith") (EApp (EVar "builtinLabel") (EVar "l"))) (EApp (EApp (EVar "writtenParam") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EVar "builtinLabel") (EVar "l")))) (EVar "granted"))))) (EApp (EApp (EVar "lookupAssoc") (EVar "l")) (EVar "grants"))))) (EVar "hostLabels")))
 (DTypeSig false "seedAbstractRecordTypes" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "Unit")))))
-(DFunDef false "seedAbstractRecordTypes" ((PVar "gctx") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "abstracts") (EBinOp "++" (EApp (EApp (EVar "directIn") (EVar "nsAbstractData")) (EVar "coreDecls")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "abstractTypeWords") (EApp (EVar "fst") (EVar "m"))) (EApp (EVar "snd") (EVar "m"))))) (EVar "modules")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "abstractRecordTypesRef")) (EApp (EApp (EVar "namesToSet") (EVar "abstracts")) (EVar "omEmpty"))))))
+(DFunDef false "seedAbstractRecordTypes" ((PVar "gctx") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "abstracts") (EBinOp "++" (EApp (EApp (EVar "directIn") (EVar "nsAbstractData")) (EVar "coreDecls")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "abstractTypeWords") (EApp (EVar "fst") (EVar "m"))) (EApp (EVar "snd") (EVar "m"))))) (EVar "modules")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "abstractRecordTypesRef")) (EApp (EApp (EVar "namesToSet") (EVar "abstracts")) (EVar "omEmpty"))))))
 (DTypeSig false "abstractTypeWords" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "abstractTypeWords" ((PVar "mid") (PVar "decls")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "typeTagOf") (EApp (EVar "OriginModule") (EVar "mid"))) (EVar "n")))) (EApp (EApp (EVar "directIn") (EVar "nsAbstractData")) (EVar "decls"))))
 (DTypeSig true "hadTypeErrors" (TyFun (TyCon "DriveOutputs") (TyCon "Bool")))
@@ -4069,11 +3699,11 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig true "hadMatchWarnings" (TyFun (TyCon "DriveOutputs") (TyCon "Bool")))
 (DFunDef false "hadMatchWarnings" ((PVar "o")) (EFieldAccess (EVar "o") "doHadMatchWarnings"))
 (DTypeSig true "defaultDriveInputs" (TyCon "DriveInputs"))
-(DFunDef false "defaultDriveInputs" () (ERecordCreate "DriveInputs" ((fa "diExecutedMainDriver" (EVar "None")) (fa "diManifestRequests" (EListLit)) (fa "diStdlibOwned" (EVar "omEmpty")) (fa "diFlatEntryIsStdlib" (EVar "False")) (fa "diTrace" (EVar "None")) (fa "diIoJoinGrants" (EApp (EVar "ioJoinGrants") (EVar "None"))) (fa "diProfileName" (ELit (LString ""))) (fa "diPreludeKey" (EVar "None")) (fa "diSibling" (EListLit)))))
+(DFunDef false "defaultDriveInputs" () (ERecordCreate "DriveInputs" ((fa "diExecutedMainDriver" (EVar "None")) (fa "diManifestRequests" (EListLit)) (fa "diStdlibOwned" (EVar "omEmpty")) (fa "diIncrements" (EVar "omEmpty")) (fa "diFlatEntryIsStdlib" (EVar "False")) (fa "diOwnershipKnown" (EVar "False")) (fa "diTrace" (EVar "None")) (fa "diIoJoinGrants" (EApp (EVar "ioJoinGrants") (EVar "None"))) (fa "diProfileName" (ELit (LString ""))) (fa "diPreludeKey" (EVar "None")) (fa "diSibling" (EListLit)) (fa "diRejected" (EListLit)) (fa "diScopeAnswers" (EVar "None")))))
 (DTypeSig true "driveInputsFor" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "DriveInputs")))))
 (DFunDef false "driveInputsFor" ((PVar "profile") (PVar "flatEntry") (PVar "mods")) (ERecordUpdate (EVar "defaultDriveInputs") ((fa "diStdlibOwned" (EApp (EApp (EVar "namesToSet") (EVar "mods")) (EVar "omEmpty"))) (fa "diFlatEntryIsStdlib" (EVar "flatEntry")) (fa "diIoJoinGrants" (EApp (EVar "ioJoinGrants") (EVar "profile"))) (fa "diProfileName" (EMatch (EVar "profile") (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PVar "p")) () (EApp (EVar "profileName") (EVar "p"))))))))
 (DTypeSig false "lastInvocationOps" (TyFun (TyCon "DriveOutputs") (TyCon "InvocationOps")))
-(DFunDef false "lastInvocationOps" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "doInvocationView") (arm (PCon "InvocationView" (PVar "ctors") (PVar "pols") (PVar "kinds")) () (EBlock (DoLet false false (PVar "byHead") (EApp (EApp (EVar "ctorsByHead") (EVar "invocationHeadKey")) (EVar "ctors"))) (DoLet false false (PVar "gctx") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "freshGraphRun") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "effvarCounter")) (EFieldAccess (EVar "o") "doEffvarNext"))) (DoExpr (ERecordCreate "InvocationOps" ((fa "headVariances" (ELam ((PVar "h")) (EMatch (EApp (EVar "headTyconMono") (EVar "h")) (arm (PCon "Some" (PCon "HkDecl" (PVar "key"))) () (EApp (EApp (EVar "slotVariances") (EApp (EApp (EVar "paramPolaritiesIn") (EVar "pols")) (EVar "key"))) (EApp (EApp (EVar "lookupTab") (EVar "key")) (EVar "kinds")))) (arm PWild () (EVar "None"))))) (fa "appliedFields" (ELam ((PVar "applied")) (EBlock (DoLet false false (PTuple (PVar "h") (PVar "args")) (EApp (EVar "spineParts") (EVar "applied"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "instantiateFields") (EVar "gctx")) (EVar "args")) (EVar "c")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "invocationHeadKey") (EVar "h"))) (EVar "byHead")))))))) (fa "headKey" (EVar "invocationHeadKey")))))))))
+(DFunDef false "lastInvocationOps" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "doInvocationView") (arm (PCon "InvocationView" (PVar "ctors") (PVar "pols") (PVar "kinds")) () (EBlock (DoLet false false (PVar "byHead") (EApp (EApp (EVar "ctorsByHead") (EVar "invocationHeadKey")) (EVar "ctors"))) (DoLet false false (PVar "gctx") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "freshGraphRun") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "effvarCounter")) (EFieldAccess (EVar "o") "doEffvarNext"))) (DoExpr (ERecordCreate "InvocationOps" ((fa "headVariances" (ELam ((PVar "h")) (EMatch (EApp (EVar "headTyconMono") (EVar "h")) (arm (PCon "Some" (PCon "HkDecl" (PVar "key"))) () (EApp (EApp (EVar "slotVariances") (EApp (EApp (EVar "paramPolaritiesIn") (EVar "pols")) (EVar "key"))) (EApp (EApp (EVar "lookupTab") (EVar "key")) (EVar "kinds")))) (arm PWild () (EVar "None"))))) (fa "appliedFields" (ELam ((PVar "applied")) (EBlock (DoLet false false (PTuple (PVar "h") (PVar "args")) (EApp (EVar "spineParts") (EVar "applied"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "instantiateFields") (EVar "gctx")) (EVar "args")) (EVar "c")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "invocationHeadKey") (EVar "h"))) (EVar "byHead")))))))) (fa "headKey" (EVar "invocationHeadKey")))))))))
 (DTypeSig false "ownContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "VecObl")))))
 (DFunDef false "ownContext" ((PVar "mctx") (PVar "n")) (EBlock (DoLet false false (PVar "id") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeDefIdsRef") "value")))) (DoExpr (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EApp (EVar "lookupSchemeObls") (EVar "n")) (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))))))
 (DTypeSig false "publishOwn" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))
@@ -4086,12 +3716,12 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "captureEntryTables" ((PVar "mctx") (PVar "coreContexts") (PVar "modules")) (EMatch (EApp (EVar "last") (EVar "modules")) (arm (PCon "None") () (EVar "noEntryTables")) (arm (PCon "Some" (PTuple (PVar "mid") PWild)) () (ERecordCreate "EntryTables" ((fa "etModule" (EVar "mid")) (fa "etLocals" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "loc") (PVar "s"))) (ETuple (EVar "n") (EApp (EApp (EVar "freezePub") (EVar "s")) (EApp (EApp (EVar "ownContext") (EVar "mctx")) (EVar "n"))) (EVar "loc")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "localSchemesOut") "value"))) (fa "etSeed" (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EApp (EVar "freezePub") (EApp (EVar "snd") (EVar "b"))) (EApp (EApp (EApp (EVar "seedContext") (EVar "mctx")) (EVar "coreContexts")) (EApp (EVar "fst") (EVar "b"))))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "seedSchemesOut") "value"))))))))
 (DTypeSig true "bindingGrantArity" (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "Int")))))
 (DFunDef false "bindingGrantArity" ((PVar "o") PWild (PVar "sch")) (EIf (EFieldAccess (EVar "o") "doGrantsEnabled") (EApp (EVar "listLen") (EApp (EVar "grantOrder") (EVar "sch"))) (ELit (LInt 0))))
-(DTypeSig true "elaborateOne" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "elaborateOne" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "prog")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "elaborateOneFacts") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "prog"))))
-(DTypeSig true "elaborateOneFacts" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts")))))))
-(DFunDef false "elaborateOneFacts" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PTuple (PVar "rootId") (PVar "prog"))) (EBlock (DoLet false false (PVar "elab") (EApp (EApp (EApp (EApp (EVar "elaborateModules") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EListLit (ETuple (EVar "rootId") (EVar "prog"))))) (DoLet false false (PVar "coreD") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modules") (EFieldAccess (EVar "elab") "erModules")) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modules"))) (EApp (EVar "factsOfElab") (EVar "elab"))))))
+(DTypeSig true "elaborateOne" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "elaborateOne" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EVar "elaborateOneFacts") (EVar "inputs")) (EVar "resolved"))))
+(DTypeSig true "elaborateOneFacts" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts")))))
+(DFunDef false "elaborateOneFacts" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PVar "elab") (EApp (EApp (EVar "elaborateModules") (EVar "inputs")) (EVar "resolved"))) (DoLet false false (PVar "coreD") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modules") (EFieldAccess (EVar "elab") "erModules")) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modules"))) (EApp (EVar "factsOfElab") (EVar "elab"))))))
 (DTypeSig false "setDictEligible" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "setDictEligible" ((PVar "gctx") (PVar "names")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "dictEligibleRef")) (EVar "names"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "dictEligibleSetRef")) (EApp (EApp (EVar "namesToSet") (EVar "names")) (EVar "omEmpty"))))))
+(DFunDef false "setDictEligible" ((PVar "gctx") (PVar "names")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "dictEligibleRef")) (EVar "names"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "dictEligibleSetRef")) (EApp (EApp (EVar "namesToSet") (EVar "names")) (EVar "omEmpty"))))))
 (DTypeSig false "moduleUserFnNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "moduleUserFnNames" ((PVar "modules")) (EApp (EVar "dedup") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "funDefs") (EApp (EVar "snd") (EVar "p")))))) (EVar "modules"))))
 (DTypeSig true "preludeReturnPosDictNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -4101,12 +3731,12 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig false "declBodyVars" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "declBodyVars" ((PVar "n") (PVar "decls")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "declBodyVarsOf") (EVar "n"))) (EVar "decls")))
 (DTypeSig false "declBodyVarsOf" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "declBodyVarsOf" ((PVar "n") (PCon "DFunDef" PWild (PVar "m") PWild (PVar "body") PWild PWild)) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "allEVars") (EVar "body")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "declBodyVarsOf" ((PVar "n") (PCon "DFunDef" PWild (PVar "m") PWild (PVar "body") PWild PWild)) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "allEVars") (EVar "body")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "declBodyVarsOf" (PWild PWild) (EListLit))
-(DTypeSig false "externSchemes" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))
-(DFunDef false "externSchemes" ((PVar "mctx") (PVar "scope") (PVar "decls")) (EBlock (DoLet false false (PVar "ds") (EApp (EVar "externDecls") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "noteBuiltinExternNames") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "externSchemesGo") (EVar "mctx")) (EApp (EApp (EVar "stampTyOrigins") (EVar "scope")) (EVar "ds"))))))
+(DTypeSig false "externSchemes" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PreludeAnswer") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))
+(DFunDef false "externSchemes" ((PVar "mctx") (PVar "prelude") (PVar "decls")) (EBlock (DoLet false false (PVar "ds") (EApp (EVar "externDecls") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "noteBuiltinExternNames") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "externSchemesGo") (EVar "mctx")) (EApp (EApp (EVar "stampTyOrigins") (EVar "prelude")) (EVar "ds"))))))
 (DTypeSig false "noteBuiltinExternNames" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
-(DFunDef false "noteBuiltinExternNames" ((PVar "gctx") (PVar "ds")) (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "builtinExternNamesRef")) (EApp (EApp (EVar "externSigsToMap") (EVar "ds")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))
+(DFunDef false "noteBuiltinExternNames" ((PVar "gctx") (PVar "ds")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "builtinExternNamesRef")) (EApp (EApp (EVar "externSigsToMap") (EVar "ds")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))
 (DTypeSig true "checkedFfiExternTypeNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "checkedFfiExternTypeNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "denv") (EApp (EApp (EApp (EVar "dataEnvFromDeclsGo") (ELit (LInt 0))) (EVar "decls")) (EVar "emptyDataEnv"))) (DoExpr (EApp (EApp (EApp (EVar "ffiExternTypeRowsWith") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "interners") "value") "externCatalog") "value")) (EApp (EApp (EVar "aliasOwnAt") (ELit (LInt 0))) (EFieldAccess (EVar "denv") "deAliases"))) (EVar "decls")))))
 (DTypeSig true "checkedFfiExternTypeNamesModules" (TyFun (TyCon "DriveOutputs") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))))
@@ -4126,9 +3756,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "ambiguousImportsGo" ((PCons (PTuple PWild (PTuple (PCon "None") PWild)) (PVar "rest")) (PVar "firstMid") (PVar "acc")) (EApp (EApp (EApp (EVar "ambiguousImportsGo") (EVar "rest")) (EVar "firstMid")) (EVar "acc")))
 (DFunDef false "ambiguousImportsGo" ((PCons (PTuple (PVar "name") (PTuple (PCon "Some" (PVar "mid")) PWild)) (PVar "rest")) (PVar "firstMid") (PVar "acc")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "firstMid")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "ambiguousImportsGo") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "mid")) (EVar "firstMid"))) (EVar "acc"))) (arm (PCon "Some" (PVar "seen")) () (EApp (EApp (EApp (EVar "ambiguousImportsGo") (EVar "rest")) (EVar "firstMid")) (EIf (EBinOp "==" (EVar "seen") (EVar "mid")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "acc")))))))
 (DTypeSig false "ambiguousImportBinding" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "ExportBinding"))))
-(DFunDef false "ambiguousImportBinding" ((PVar "mctx") PWild) (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (EApp (EApp (EVar "Unbound") (EVar "ambiguousImportTyvarId")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))) (DoExpr (ERecordCreate "ExportBinding" ((fa "xbScheme" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit (EVar "ambiguousImportTyvarId"))) (EListLit)) (EListLit)) (EListLit)) (EVar "pureRow")) (EApp (EVar "TVar") (EVar "cell")))) (fa "xbStandalone" (EVar "None")) (fa "xbExtern" (EVar "False")))))))
-(DTypeSig false "moduleImportSeed" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "ExportBinding")))) (TyCon "ModuleSeed")))))
-(DFunDef false "moduleImportSeed" ((PVar "mctx") (PVar "base") (PVar "imported")) (EBlock (DoLet false false (PVar "selected") (EApp (EApp (EApp (EApp (EVar "importedBindingWinners") (EVar "mctx")) (EVar "imported")) (EVar "omEmpty")) (EApp (EVar "ambiguousImports") (EVar "imported")))) (DoExpr (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EBinOp "++" (EVar "base") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "binding"))) (ETuple (EVar "name") (EFieldAccess (EVar "binding") "xbScheme")))) (EVar "selected")))) (fa "msImportedValues" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") (PVar "binding"))) (EMatch (EFieldAccess (EVar "binding") "xbStandalone") (arm (PCon "Some" (PVar "scheme")) () (EListLit (ETuple (EVar "name") (EVar "scheme")))) (arm (PCon "None") () (EListLit))))) (EVar "selected"))) (EVar "omEmpty"))) (fa "msImportedNames" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "selected"))) (EVar "omEmpty"))) (fa "msImportedExterns" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") (PVar "binding"))) (EIf (EFieldAccess (EVar "binding") "xbExtern") (EListLit (EVar "name")) (EListLit)))) (EVar "selected"))) (EVar "omEmpty"))))))))
+(DFunDef false "ambiguousImportBinding" ((PVar "mctx") PWild) (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (EApp (EApp (EVar "Unbound") (EVar "ambiguousImportTyvarId")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))) (DoExpr (ERecordCreate "ExportBinding" ((fa "xbScheme" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit (EVar "ambiguousImportTyvarId"))) (EListLit)) (EListLit)) (EListLit)) (EVar "pureRow")) (EApp (EVar "TVar") (EVar "cell")))) (fa "xbStandalone" (EVar "None")) (fa "xbExtern" (EVar "False")) (fa "xbDictionary" (EVar "False")))))))
 (DTypeSig false "aliasSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "aliasSchemes" ((PVar "deps") (PVar "alias") (PVar "depSchemes")) (EBlock (DoLet false false (PVar "prefixed") (EApp (EApp (EMethodRef "map") (ELam ((PVar "dep")) (ETuple (EApp (EApp (EVar "mangledName") (EApp (EVar "fst") (EVar "dep"))) (ELit (LString ""))) (EApp (EVar "snd") (EVar "dep"))))) (EVar "deps"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "aliasSchemeEntry") (EVar "prefixed")) (EVar "alias"))) (EVar "depSchemes")))))
 (DTypeSig false "aliasSchemeEntry" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyVar "a")) (TyTuple (TyCon "String") (TyVar "a"))))))
@@ -4141,37 +3769,15 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig false "importFormSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "importFormSchemes" ((PVar "deps") (PCon "UseAlias" PWild (PVar "alias")) (PVar "depSchemes")) (EApp (EApp (EApp (EVar "aliasSchemes") (EVar "deps")) (EVar "alias")) (EVar "depSchemes")))
 (DFunDef false "importFormSchemes" (PWild (PVar "path") (PVar "depSchemes")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "depSchemes")))
-(DTypeSig false "renameAliasedMethods" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
-(DFunDef false "renameAliasedMethods" ((PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "coreEntry") (ETuple (ELit (LString "core")) (EApp (EVar "declMethodNames") (EVar "coreDecls")))) (DoLet false false (PVar "methodsPerMid") (EBinOp "::" (EVar "coreEntry") (EApp (EApp (EVar "methodsPerMidGo") (EListLit (EVar "coreEntry"))) (EVar "modules")))) (DoLet false false (PVar "admitted") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "prog"))) (ETuple (EVar "mid") (EApp (EApp (EVar "synthesizedAdmissions") (EVar "methodsPerMid")) (EVar "prog"))))) (EVar "modules"))) (EVar "omEmpty"))) (DoExpr (ETuple (EVar "admitted") (EApp (EApp (EMethodRef "map") (EApp (EVar "renameAliasedMethodsIn") (EVar "methodsPerMid"))) (EVar "modules"))))))
 (DTypeSig false "admittedIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "admittedIn" ((PVar "gctx") (PVar "mid")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EVar "gctx") "graphAdmittedMethodsRef") "value"))))
-(DTypeSig false "synthesizedAdmissions" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "synthesizedAdmissions" (PWild (PList)) (EListLit))
-(DFunDef false "synthesizedAdmissions" ((PVar "mm") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "synthesizedAdmissions") (EVar "mm")) (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "synthesizedAdmissions" ((PVar "mm") (PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "here") (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "mm")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "methods")) () (EMatch (EVar "path") (arm (PCon "UseAlias" PWild PWild) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "mid") (EVar "n")))) (EVar "methods"))) (arm PWild () (EListLit)))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "synthesizedAdmissions") (EVar "mm")) (EVar "rest"))))))
-(DFunDef false "synthesizedAdmissions" ((PVar "mm") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "synthesizedAdmissions") (EVar "mm")) (EVar "rest")))
-(DTypeSig false "methodsPerMidGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "methodsPerMidGo" (PWild (PList)) (EListLit))
-(DFunDef false "methodsPerMidGo" ((PVar "acc") (PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest"))) (EBlock (DoLet false false (PVar "names") (EBinOp "++" (EApp (EVar "declMethodNames") (EVar "decls")) (EApp (EApp (EVar "reexportedMethodNames") (EVar "acc")) (EVar "decls")))) (DoLet false false (PVar "entry") (ETuple (EVar "mid") (EApp (EApp (EVar "aliasMethodNames") (EVar "decls")) (EVar "names")))) (DoExpr (EBinOp "::" (EVar "entry") (EApp (EApp (EVar "methodsPerMidGo") (EBinOp "::" (EVar "entry") (EVar "acc"))) (EVar "rest"))))))
-(DTypeSig false "reexportedMethodNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "reexportedMethodNames" ((PVar "acc") (PVar "ds")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "reexportedMethodsOf") (EVar "acc"))) (EApp (EVar "pubUsePaths") (EVar "ds"))))
-(DTypeSig false "reexportedMethodsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "reexportedMethodsOf" ((PVar "acc") (PVar "path")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "useModId") (EVar "path"))) (EVar "acc")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "srcMethods")) () (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "srcMethods")) (arm (PCon "Some" (PVar "bs")) () (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "srcMethods")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "bs"))))))))
-(DTypeSig false "renameAliasedMethodsIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "renameAliasedMethodsIn" ((PVar "methodsPerMid") (PTuple (PVar "mid") (PVar "prog"))) (ETuple (EVar "mid") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "deAliasMethodImports") (EVar "methodsPerMid"))) (EVar "prog"))))
-(DTypeSig false "deAliasMethodImports" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "deAliasMethodImports" ((PVar "mm") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "DAttrib") (EVar "attrs"))) (EApp (EApp (EVar "deAliasMethodImports") (EVar "mm")) (EVar "d"))))
-(DFunDef false "deAliasMethodImports" ((PVar "mm") (PAs "d" (PCon "DUse" (PVar "pub") (PVar "path") (PVar "loc")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "useModId") (EVar "path"))) (EVar "mm")) (arm (PCon "None") () (EListLit (EVar "d"))) (arm (PCon "Some" (PVar "methods")) () (EMatch (EVar "path") (arm (PCon "UseAlias" (PVar "quals") PWild) () (EMatch (EApp (EApp (EVar "methodMembersOf") (EVar "methods")) (EVar "loc")) (arm (PList) () (EListLit (EVar "d"))) (arm (PVar "mems") () (EListLit (EVar "d") (EApp (EApp (EApp (EVar "DUse") (EVar "pub")) (EApp (EApp (EVar "UseGroup") (EVar "quals")) (EVar "mems"))) (EVar "loc")))))) (arm PWild () (EListLit (EVar "d")))))))
-(DFunDef false "deAliasMethodImports" (PWild (PVar "d")) (EListLit (EVar "d")))
-(DTypeSig false "methodMembersOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyCon "UseMember")))))
-(DFunDef false "methodMembersOf" ((PVar "methods") (PVar "loc")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "n")) (EVar "False")) (EVar "loc")) (EVar "None")))) (EVar "methods")))
 (DTypeSig false "renameMethodVar" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "EVar" (PVar "x")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
-(DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "EVarId" (PVar "x") PWild))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
-(DFunDef false "renameMethodVar" ((PVar "qualified") (PVar "members") (PAs "e" (PCon "EMethodAt" (PVar "x") (PVar "ev")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "ev"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "members")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "ev"))) (arm (PCon "None") () (EVar "e"))))))
+(DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "ERef" (PVar "x") (PVar "r")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "ERef") (EVar "origin")) (EVar "r"))) (arm (PCon "None") () (EVar "e"))))
+(DFunDef false "renameMethodVar" ((PVar "qualified") (PVar "members") (PAs "e" (PCon "EMethodAt" (PVar "x") (PVar "r") (PVar "ev")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "r")) (EVar "ev"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "members")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "r")) (EVar "ev"))) (arm (PCon "None") () (EVar "e"))))))
 (DFunDef false "renameMethodVar" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "resolveAliasMethodSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "resolveAliasMethodSpellings" ((PVar "gctx") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "qualified") (EApp (EApp (EMethodRef "map") (EVar "aliasRowSpelling")) (EApp (EApp (EVar "useKeyCands") (EApp (EVar "moduleAliasKeys") (EVar "gctx"))) (EVar "prog")))) (DoLet false false (PVar "members") (EApp (EApp (EMethodRef "map") (EVar "aliasRowSpelling")) (EApp (EApp (EVar "memberAliasCands") (EVar "gctx")) (EVar "prog")))) (DoExpr (EMatch (ETuple (EVar "qualified") (EVar "members")) (arm (PTuple (PList) (PList)) () (ETuple (EVar "mid") (EVar "prog"))) (arm PWild () (ETuple (EVar "mid") (EApp (EApp (EVar "mapProg") (EApp (EApp (EVar "renameMethodVar") (EVar "qualified")) (EVar "members"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "deAliasMethodMembers") (EVar "members"))) (EVar "prog")))))))))
+(DFunDef false "resolveAliasMethodSpellings" ((PVar "gctx") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "qualified") (EApp (EApp (EApp (EVar "qualifiedAliasSpellings") (EVar "gctx")) (EVar "mid")) (EVar "prog"))) (DoLet false false (PVar "members") (EApp (EApp (EApp (EVar "memberAliasSpellings") (EVar "gctx")) (EVar "mid")) (EVar "prog"))) (DoExpr (EMatch (ETuple (EVar "qualified") (EVar "members")) (arm (PTuple (PList) (PList)) () (ETuple (EVar "mid") (EVar "prog"))) (arm PWild () (ETuple (EVar "mid") (EApp (EApp (EVar "mapProg") (EApp (EApp (EVar "renameMethodVar") (EVar "qualified")) (EVar "members"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "deAliasMethodMembers") (EVar "members"))) (EVar "prog")))))))))
 (DTypeSig false "deAliasMethodMembers" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "deAliasMethodMembers" ((PVar "rows") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "deAliasMethodMembers") (EVar "rows")) (EVar "d"))))
 (DFunDef false "deAliasMethodMembers" ((PVar "rows") (PCon "DUse" (PVar "pub") (PCon "UseGroup" (PVar "quals") (PVar "ms")) (PVar "loc"))) (EApp (EApp (EApp (EVar "DUse") (EVar "pub")) (EApp (EApp (EVar "UseGroup") (EVar "quals")) (EApp (EApp (EVar "filterList") (EApp (EVar "keepsMember") (EVar "rows"))) (EVar "ms")))) (EVar "loc")))
@@ -4179,15 +3785,8 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig false "keepsMember" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "UseMember") (TyCon "Bool"))))
 (DFunDef false "keepsMember" ((PVar "rows") (PCon "UseMember" (PVar "n") PWild PWild (PCon "Some" (PVar "local")))) (EApp (EVar "not") (EApp (EApp (EVar "containsPair") (ETuple (EVar "local") (EVar "n"))) (EVar "rows"))))
 (DFunDef false "keepsMember" (PWild PWild) (EVar "True"))
-(DTypeSig false "declMethodNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "declMethodNames" ((PVar "decls")) (EApp (EVar "dedup") (EApp (EApp (EDictApp "flatMap") (EVar "declMethodNamesOf")) (EVar "decls"))))
-(DTypeSig false "declMethodNamesOf" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "declMethodNamesOf" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declMethodNamesOf") (EVar "d")))
-(DFunDef false "declMethodNamesOf" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EVar "ifaceMethodNames") (EVar "methods")))
-(DFunDef false "declMethodNamesOf" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EMethodRef "map") (EVar "implMethodName")) (EVar "methods")))
-(DFunDef false "declMethodNamesOf" (PWild) (EListLit))
 (DTypeSig false "importSeed" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyVar "a")))))))))))
-(DFunDef false "importSeed" ((PVar "gctx") (PVar "mid") (PVar "coreV") (PVar "admitted") (PVar "xs0") (PVar "depEnv")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "suppliedBy") (EVar "None"))) (EApp (EApp (EVar "coreAliasSchemes") (EVar "path")) (EVar "coreV"))) (EApp (EVar "go") (EVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "depSchemes")) () (EBlock (DoLet false false (PVar "bound") (EApp (EVar "boundNames") (EVar "path"))) (DoLet false false (PVar "decls") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "importFormRows") (EVar "path")) (EApp (EApp (EApp (EVar "importerDefiners") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (EVar "omEmpty"))) (DoLet false false (PVar "methods") (EApp (EApp (EVar "identKeysByName") (EVar "omEmpty")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "depId")) (EApp (EApp (EVar "methodExportsIndex") (EVar "gctx")) (ELit LUnit))) (arm (PCon "Some" (PVar "rows")) () (EVar "rows")) (arm (PCon "None") () (EListLit)))))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EApp (EApp (EVar "suppliedBy") (EIf (EBinOp "&&" (EApp (EApp (EVar "bindsName") (EVar "bound")) (EApp (EVar "fst") (EVar "row"))) (EApp (EVar "not") (EApp (EApp (EVar "containsPair") (ETuple (EVar "depId") (EApp (EVar "fst") (EVar "row")))) (EVar "admitted")))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "importSupplierKey") (EVar "depId")) (EVar "decls")) (EVar "methods")) (EApp (EVar "fst") (EVar "row")))) (EVar "None"))) (EVar "row")))) (EApp (EApp (EApp (EVar "importFormSchemes") (EVar "depEnv")) (EVar "path")) (EVar "depSchemes"))) (EApp (EVar "go") (EVar "rest"))))))))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "importSeed" ((PVar "gctx") (PVar "mid") (PVar "coreV") (PVar "admitted") (PVar "xs0") (PVar "depEnv")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "suppliedBy") (EVar "None"))) (EApp (EApp (EVar "coreAliasSchemes") (EVar "path")) (EVar "coreV"))) (EApp (EVar "go") (EVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "depSchemes")) () (EBlock (DoLet false false (PVar "bound") (EApp (EVar "boundNames") (EVar "path"))) (DoLet false false (PVar "decls") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "importFormRows") (EVar "path")) (EApp (EApp (EApp (EVar "importerDefiners") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (EVar "omEmpty"))) (DoLet false false (PVar "methods") (EApp (EApp (EVar "identKeysByName") (EVar "omEmpty")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EApp (EApp (EApp (EVar "importerMethodRows") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EApp (EApp (EVar "suppliedBy") (EIf (EBinOp "&&" (EApp (EApp (EVar "bindsName") (EVar "bound")) (EApp (EVar "fst") (EVar "row"))) (EApp (EVar "not") (EApp (EApp (EVar "containsPair") (ETuple (EVar "depId") (EApp (EVar "fst") (EVar "row")))) (EVar "admitted")))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "importSupplierKey") (EVar "depId")) (EVar "decls")) (EVar "methods")) (EApp (EVar "fst") (EVar "row")))) (EVar "None"))) (EVar "row")))) (EApp (EApp (EApp (EVar "importFormSchemes") (EVar "depEnv")) (EVar "path")) (EVar "depSchemes"))) (EApp (EVar "go") (EVar "rest"))))))))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "importSupplierKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "String"))))))
 (DFunDef false "importSupplierKey" ((PVar "depId") (PVar "decls") (PVar "methods") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "decls")) (arm (PCon "Some" (PTuple (PVar "defMid") (PVar "origin"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "defMid")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "origin")))) (ELit (LString "")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "methods")) (arm (PCon "Some" (PVar "keys")) () (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EVar "sortUniqS") (EVar "keys")))) (arm (PCon "None") () (EApp (EVar "lenKey") (EVar "depId")))))))
 (DTypeSig false "identKeysByName" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -4209,25 +3808,25 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "coreQualScheme" ((PVar "a") (PTuple (PVar "k") (PVar "s"))) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "k")) (EVar "s")))
 (DTypeSig false "coreRenameScheme" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
 (DFunDef false "coreRenameScheme" ((PVar "coreV") (PVar "m")) (EMatch (EApp (EVar "useMemberAlias") (EVar "m")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "local")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "useMemberOrigin") (EVar "m"))) (EVar "coreV")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "s")) () (EListLit (ETuple (EVar "local") (EVar "s"))))))))
-(DTypeSig false "reexportSeed" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
-(DFunDef false "reexportSeed" ((PVar "pathsOf") (PVar "coreV") (PVar "decls") (PVar "depEnv")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "reexportSeedOf") (EVar "coreV")) (EVar "depEnv"))) (EApp (EVar "pathsOf") (EVar "decls"))))
-(DTypeSig false "reexportSeedOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "reexportSeedOf" ((PVar "coreV") (PVar "depEnv") (PVar "path")) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreV")) (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")))) (DoExpr (EMatch (EVar "src") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "depSchemes")) () (EApp (EApp (EApp (EVar "importFormSchemes") (EVar "depEnv")) (EVar "path")) (EVar "depSchemes")))))))
-(DTypeSig false "foldModules" (TyFun (TyApp (TyApp (TyCon "FoldPlan") (TyVar "e")) (TyVar "acc")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyFun (TyVar "acc") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))) (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyVar "acc") (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyCon "ModuleCtx")))))))))))
-(DFunDef false "foldModules" ((PVar "plan") (PVar "serve") (PVar "base") (PVar "depEnv") (PVar "oracleAcc") (PVar "accAll") (PVar "prev") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "done") (PVar "served") (PVar "last")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "workModules") (EVar "plan")) (EVar "serve")) (ETuple (EVar "depEnv") (EListLit))) (EVar "oracleAcc")) (EVar "accAll")) (EListLit)) (EVar "prev")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "collectModules") (EFieldAccess (EVar "plan") "fpCollect")) (EVar "base")) (EVar "done")) (EVar "served") (EVar "last")))))
+(DTypeSig false "reexportSeed" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))))
+(DFunDef false "reexportSeed" ((PVar "gctx") (PVar "coreV") (PVar "decls") (PVar "depEnv") (PVar "pathsOf")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "reexportSeedOf") (EVar "gctx")) (EVar "coreV")) (EVar "depEnv"))) (EApp (EVar "pathsOf") (EVar "decls"))))
+(DTypeSig false "reexportSeedOf" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
+(DFunDef false "reexportSeedOf" ((PVar "gctx") (PVar "coreV") (PVar "depEnv") (PVar "path")) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreV")) (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")))) (DoExpr (EMatch (EVar "src") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "depSchemes")) () (EBinOp "++" (EApp (EApp (EApp (EVar "importFormSchemes") (EVar "depEnv")) (EVar "path")) (EVar "depSchemes")) (EApp (EApp (EApp (EApp (EVar "ifaceNamedMethodRows") (EVar "gctx")) (EVar "coreV")) (EVar "depEnv")) (EVar "path"))))))))
+(DTypeSig false "foldModules" (TyFun (TyApp (TyApp (TyCon "FoldPlan") (TyVar "e")) (TyVar "acc")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyFun (TyVar "acc") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyVar "acc") (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyCon "ModuleCtx"))))))))))
+(DFunDef false "foldModules" ((PVar "plan") (PVar "serve") (PVar "base") (PVar "oracleAcc") (PVar "priorIfaces") (PVar "prev") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "done") (PVar "served") (PVar "last")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "workModules") (EVar "plan")) (EVar "serve")) (ETuple (EListLit) (EListLit))) (EVar "oracleAcc")) (EVar "priorIfaces")) (EListLit)) (EVar "prev")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "collectModules") (EFieldAccess (EVar "plan") "fpCollect")) (EVar "base")) (EVar "done")) (EVar "served") (EVar "last")))))
 (DTypeSig false "workModules" (TyFun (TyApp (TyApp (TyCon "FoldPlan") (TyVar "e")) (TyVar "acc")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))) (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "e"))) (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "e"))) (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyCon "ModuleCtx")))))))))))
 (DFunDef false "workModules" (PWild (PVar "serve") PWild PWild PWild (PVar "done") (PVar "prev") (PList)) (ETuple (EVar "done") (EVar "serve") (EVar "prev")))
-(DFunDef false "workModules" ((PVar "plan") (PVar "serve") (PVar "envs") (PVar "oracleAcc") (PVar "accAll") (PVar "done") (PVar "prev") (PList (PTuple (PVar "mid") (PVar "prog")))) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "siblingDepEnv") (EVar "prev")) (EVar "mid")) (EVar "envs"))) (DoLet false false (PVar "seed") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleSeedFor") (EVar "prev")) (EFieldAccess (EVar "plan") "fpBaseSeed")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "mid")) (EVar "prog")) (EVar "seen"))) (DoLet false false (PTuple PWild (PVar "extra") (PVar "next")) (EApp (EApp (EApp (EApp (EApp (EApp (EFieldAccess (EVar "plan") "fpWorker") (EVar "prev")) (EVar "mid")) (EVar "seed")) (EVar "oracleAcc")) (EVar "accAll")) (EVar "prog"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")) (EVar "serve") (EVar "next")))))
-(DFunDef false "workModules" ((PVar "plan") (PVar "serve") (PTuple (PVar "depEnv") (PVar "privEnv")) (PVar "oracleAcc") (PVar "accAll") (PVar "done") (PVar "prev") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "step") (EApp (EApp (EMethodRef "map") (ELam ((PVar "policy")) (EApp (EApp (EApp (EFieldAccess (EVar "policy") "msStep") (EVar "mid")) (EVar "prog")) (EVar "prev")))) (EVar "serve"))) (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "siblingDepEnv") (EVar "prev")) (EVar "mid")) (ETuple (EVar "depEnv") (EVar "privEnv")))) (DoLet false false (PTuple (PVar "own") (PVar "priv") (PVar "done2") (PVar "serve2") (PVar "next")) (EMatch (EVar "step") (arm (PCon "Some" (PCon "ServeHit" (PVar "own") (PVar "priv") (PVar "extra") (PVar "policy"))) () (ETuple (EVar "own") (EVar "priv") (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")) (EApp (EVar "Some") (EVar "policy")) (EVar "prev"))) (arm PWild () (EBlock (DoLet false false (PVar "seed") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleSeedFor") (EVar "prev")) (EFieldAccess (EVar "plan") "fpBaseSeed")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "mid")) (EVar "prog")) (EVar "seen"))) (DoLet false false (PTuple (PVar "schemes") (PVar "extra") (PVar "next")) (EApp (EApp (EApp (EApp (EApp (EApp (EFieldAccess (EVar "plan") "fpWorker") (EVar "prev")) (EVar "mid")) (EVar "seed")) (EVar "oracleAcc")) (EVar "accAll")) (EVar "prog"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "publicModuleExports") (EVar "prog")) (EVar "schemes"))) (DoLet false false (PVar "priv") (EApp (EApp (EApp (EVar "privateModuleExports") (EVar "prog")) (EVar "schemes")) (EVar "own"))) (DoExpr (EMatch (EVar "step") (arm (PCon "Some" (PCon "ServeCheck" (PVar "after"))) () (EBlock (DoLet false false (PTuple (PVar "done3") (PVar "policy")) (EApp (EApp (EApp (EApp (EVar "after") (EVar "next")) (EVar "own")) (EVar "priv")) (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")))) (DoExpr (ETuple (EVar "own") (EVar "priv") (EVar "done3") (EApp (EVar "Some") (EVar "policy")) (EVar "next"))))) (arm PWild () (ETuple (EVar "own") (EVar "priv") (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")) (EVar "serve") (EVar "next"))))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "workModules") (EVar "plan")) (EVar "serve2")) (ETuple (EBinOp "::" (ETuple (EVar "mid") (EBinOp "++" (EVar "own") (EApp (EApp (EApp (EApp (EVar "reexportSeed") (EVar "pubUsePaths")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "prog")) (EVar "depEnv")))) (EVar "depEnv")) (EIf (EApp (EApp (EVar "isSubject") (EVar "prev")) (EVar "mid")) (EBinOp "::" (ETuple (EVar "mid") (EBinOp "++" (EVar "priv") (EApp (EApp (EApp (EApp (EVar "reexportSeed") (EVar "plainUsePaths")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "prog")) (EVar "depEnv")))) (EVar "privEnv")) (EVar "privEnv")))) (EMatch (EFieldAccess (EVar "plan") "fpAccumulate") (arm (PCon "AccumulateBoth") () (EApp (EApp (EVar "oracleAccExtend") (EVar "oracleAcc")) (EApp (EVar "publicDataDecls") (EVar "prog")))) (arm (PCon "AccumulateNone") () (EVar "oracleAcc")))) (EMatch (EFieldAccess (EVar "plan") "fpAccumulate") (arm (PCon "AccumulateBoth") () (EBinOp "++" (EVar "accAll") (EVar "prog"))) (arm (PCon "AccumulateNone") () (EVar "accAll")))) (EVar "done2")) (EVar "next")) (EVar "rest")))))
+(DFunDef false "workModules" ((PVar "plan") (PVar "serve") (PVar "envs") (PVar "oracleAcc") (PVar "priorIfaces") (PVar "done") (PVar "prev") (PList (PTuple (PVar "mid") (PVar "prog")))) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "siblingDepEnv") (EVar "prev")) (EVar "mid")) (EVar "envs"))) (DoLet false false (PVar "seed") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleSeedFor") (EVar "prev")) (EFieldAccess (EVar "plan") "fpBaseSeed")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "mid")) (EVar "prog")) (EVar "seen"))) (DoLet false false (PTuple PWild (PVar "extra") (PVar "next")) (EApp (EApp (EApp (EApp (EApp (EApp (EFieldAccess (EVar "plan") "fpWorker") (EVar "prev")) (EVar "mid")) (EVar "seed")) (EVar "oracleAcc")) (EVar "priorIfaces")) (EVar "prog"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")) (EVar "serve") (EVar "next")))))
+(DFunDef false "workModules" ((PVar "plan") (PVar "serve") (PTuple (PVar "depEnv") (PVar "privEnv")) (PVar "oracleAcc") (PVar "priorIfaces") (PVar "done") (PVar "prev") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "step") (EApp (EApp (EMethodRef "map") (ELam ((PVar "policy")) (EApp (EApp (EApp (EFieldAccess (EVar "policy") "msStep") (EVar "mid")) (EVar "prog")) (EVar "prev")))) (EVar "serve"))) (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "siblingDepEnv") (EVar "prev")) (EVar "mid")) (ETuple (EVar "depEnv") (EVar "privEnv")))) (DoLet false false (PTuple (PVar "own") (PVar "priv") (PVar "done2") (PVar "serve2") (PVar "next")) (EMatch (EVar "step") (arm (PCon "Some" (PCon "ServeHit" (PVar "own") (PVar "priv") (PVar "extra") (PVar "policy"))) () (ETuple (EVar "own") (EVar "priv") (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")) (EApp (EVar "Some") (EVar "policy")) (EVar "prev"))) (arm PWild () (EBlock (DoLet false false (PVar "seed") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleSeedFor") (EVar "prev")) (EFieldAccess (EVar "plan") "fpBaseSeed")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "mid")) (EVar "prog")) (EVar "seen"))) (DoLet false false (PTuple (PVar "schemes") (PVar "extra") (PVar "next")) (EApp (EApp (EApp (EApp (EApp (EApp (EFieldAccess (EVar "plan") "fpWorker") (EVar "prev")) (EVar "mid")) (EVar "seed")) (EVar "oracleAcc")) (EVar "priorIfaces")) (EVar "prog"))) (DoLet false false (PVar "dictionaries") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EVar "constrainedSigNames") (EVar "prog")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "next") "mcCells") "promotedRef") "value"))) (EVar "omEmpty"))) (DoLet false false (PVar "own") (EApp (EApp (EApp (EVar "publicModuleExports") (EVar "dictionaries")) (EVar "prog")) (EVar "schemes"))) (DoLet false false (PVar "priv") (EApp (EApp (EApp (EApp (EVar "privateModuleExports") (EVar "dictionaries")) (EVar "prog")) (EVar "schemes")) (EVar "own"))) (DoExpr (EMatch (EVar "step") (arm (PCon "Some" (PCon "ServeCheck" (PVar "after"))) () (EBlock (DoLet false false (PTuple (PVar "done3") (PVar "policy")) (EApp (EApp (EApp (EApp (EVar "after") (EVar "next")) (EVar "own")) (EVar "priv")) (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")))) (DoExpr (ETuple (EVar "own") (EVar "priv") (EVar "done3") (EApp (EVar "Some") (EVar "policy")) (EVar "next"))))) (arm PWild () (ETuple (EVar "own") (EVar "priv") (EBinOp "::" (ETuple (EVar "mid") (EVar "extra")) (EVar "done")) (EVar "serve") (EVar "next"))))))))) (DoLet false false (PVar "carried") (EApp (EApp (EApp (EApp (EVar "reexportSeed") (EFieldAccess (EVar "prev") "mcGraph")) (EFieldAccess (EVar "plan") "fpCoreV")) (EVar "prog")) (EVar "depEnv"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "workModules") (EVar "plan")) (EVar "serve2")) (ETuple (EBinOp "::" (ETuple (EVar "mid") (EBinOp "++" (EVar "own") (EApp (EVar "carried") (EVar "pubUsePaths")))) (EVar "depEnv")) (EIf (EApp (EApp (EVar "isSubject") (EVar "prev")) (EVar "mid")) (EBinOp "::" (ETuple (EVar "mid") (EBinOp "++" (EVar "priv") (EApp (EVar "carried") (EVar "plainUsePaths")))) (EVar "privEnv")) (EVar "privEnv")))) (EMatch (EFieldAccess (EVar "plan") "fpAccumulate") (arm (PCon "AccumulateBoth") () (EApp (EApp (EVar "oracleAccExtend") (EVar "oracleAcc")) (EApp (EVar "publicDataDecls") (EVar "prog")))) (arm (PCon "AccumulateNone") () (EVar "oracleAcc")))) (EMatch (EFieldAccess (EVar "plan") "fpAccumulate") (arm (PCon "AccumulateBoth") () (EApp (EApp (EVar "prependInterfaces") (EVar "priorIfaces")) (EVar "prog"))) (arm (PCon "AccumulateNone") () (EVar "priorIfaces")))) (EVar "done2")) (EVar "next")) (EVar "rest")))))
 (DTypeSig false "moduleSeedFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))) (TyCon "ModuleSeed"))))))))
-(DFunDef false "moduleSeedFor" ((PVar "prev") (PVar "baseSeed") (PVar "coreV") (PVar "mid") (PVar "prog") (PVar "depEnv")) (EApp (EApp (EApp (EVar "moduleImportSeed") (EVar "prev")) (EVar "baseSeed")) (EApp (EApp (EApp (EVar "seedExplicitOverWild") (EApp (EApp (EApp (EApp (EVar "importSeed") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mid")) (EVar "coreV")) (EApp (EApp (EVar "admittedIn") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mid")))) (EVar "prog")) (EVar "depEnv"))))
+(DFunDef false "moduleSeedFor" ((PVar "prev") (PVar "baseSeed") (PVar "coreV") (PVar "mid") (PVar "prog") (PVar "depEnv")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "seedExplicitOverWild") (EApp (EApp (EApp (EApp (EVar "importSeed") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mid")) (EVar "coreV")) (EApp (EApp (EVar "admittedIn") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mid")))) (EVar "prog")) (EVar "depEnv"))) (DoExpr (EApp (EApp (EVar "seedFromBindings") (EVar "baseSeed")) (EApp (EApp (EApp (EApp (EVar "importedBindingWinners") (EVar "prev")) (EVar "rows")) (EVar "omEmpty")) (EApp (EVar "ambiguousImports") (EVar "rows")))))))
 (DTypeSig false "collectModules" (TyFun (TyFun (TyCon "ModulePlace") (TyFun (TyCon "String") (TyFun (TyVar "e") (TyFun (TyVar "acc") (TyVar "acc"))))) (TyFun (TyVar "acc") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "e"))) (TyVar "acc")))))
 (DFunDef false "collectModules" (PWild (PVar "base") (PList)) (EVar "base"))
 (DFunDef false "collectModules" ((PVar "collect") (PVar "base") (PCons (PTuple (PVar "mid") (PVar "extra")) (PVar "older"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "m") (PVar "x"))) (EApp (EApp (EApp (EApp (EVar "collect") (EVar "NotLastModule")) (EVar "m")) (EVar "x")) (EVar "acc")))) (EApp (EApp (EApp (EApp (EVar "collect") (EVar "LastModule")) (EVar "mid")) (EVar "extra")) (EVar "base"))) (EVar "older")))
 (DTypeSig false "checkCoreMemoized" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyCon "ModuleCtx"))))))))
 (DFunDef false "checkCoreMemoized" ((PVar "prev") (PVar "key") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "runtimeSeed")) (EBlock (DoLet false false (PVar "gctx") (EFieldAccess (EVar "prev") "mcGraph")) (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "cached") (EApp (EApp (EVar "$core.andThen") (EVar "key")) (ELam ((PVar "k")) (EApp (EApp (EVar "preludeCacheHit") (EVar "k")) (EVar "join"))))) (DoExpr (EMatch (EVar "cached") (arm (PCon "Some" (PVar "pi")) () (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EFieldAccess (EVar "gctx") "graphRun")) (EVar "pi"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "coreSchemes") PWild (PVar "coreCtx")) (EApp (EApp (EApp (EVar "checkModuleFull") (EVar "prev")) (EVar "runtimeSeed")) (EVar "coreDecls"))) (DoExpr (EMatch (EApp (EVar "checkGraphFinish") (EVar "coreCtx")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "f") PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "evidence hole in the prelude: ")) (EApp (EVar "$core.display") (EApp (EVar "tcMsg") (EFieldAccess (EVar "f") "dfDiag")))) (ELit (LString ""))))))) (DoLet false false (PVar "pi") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "freezeInterface") (EFieldAccess (EVar "gctx") "crossRun")) (EFieldAccess (EVar "gctx") "graphRun")) (EApp (EApp (EVar "externSigsToMap") (EVar "runtimeDecls")) (EVar "omEmpty"))) (EApp (EApp (EVar "publishCore") (EApp (EVar "coreOwnContexts") (EVar "coreCtx"))) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (EApp (EApp (EVar "omMapValues") (ELam (PWild) (ELit LUnit))) (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcCells") "invocationViewRef") "value"))) (DoExpr (EMatch (EVar "key") (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EVar "seedPreludeInterface") (EVar "k")) (EListLit (ETuple (EListLit (EVar "join")) (EVar "pi"))))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EApp (EVar "graphLineageRun") (EFieldAccess (EApp (EVar "internersOf") (EVar "gctx")) "lineage"))) (EVar "pi")))))))))
 (DTypeSig false "continueFromInterface" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GraphRun") (TyFun (TyCon "PreludeInterface") (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyCon "ModuleCtx"))))))
-(DFunDef false "continueFromInterface" ((PVar "gctx") (PVar "run") (PVar "pi")) (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "corePub") (PVar "cross") (PVar "seed")) (EApp (EApp (EVar "thawInterface") (EVar "gctx")) (EVar "pi"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "run") "tyvarCounter")) (EFieldAccess (EVar "seed") "grsTyvarNext"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "run") "effvarCounter")) (EFieldAccess (EVar "seed") "grsEffvarNext"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "run") "ctorExistentialsRef")) (EFieldAccess (EVar "seed") "grsCtorExistentials"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "run") "anyExistentialsRef")) (EFieldAccess (EVar "seed") "grsAnyExistentials"))) (DoLet false false (PVar "restored") (EVariantUpdate "GraphCtx" (EVar "gctx") ((fa "crossRun" (EVar "cross")) (fa "graphRun" (EVar "run")) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EApp (EApp (EVar "IdMap.union") (EFieldAccess (EVar "pi") "piExternNames")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))))) (DoLet false false (PVar "mctx") (EApp (EVar "initialModuleCtx") (EVar "restored"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationViewRef")) (EApp (EVar "readInvocationView") (EFieldAccess (EVar "pi") "piInvocationView")))) (DoExpr (ETuple (EVar "bindings") (EVar "corePub") (EVar "mctx")))))
+(DFunDef false "continueFromInterface" ((PVar "gctx") (PVar "run") (PVar "pi")) (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "corePub") (PVar "cross") (PVar "seed")) (EApp (EApp (EVar "thawInterface") (EVar "gctx")) (EVar "pi"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "tyvarCounter")) (EFieldAccess (EVar "seed") "grsTyvarNext"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "effvarCounter")) (EFieldAccess (EVar "seed") "grsEffvarNext"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "ctorExistentialsRef")) (EFieldAccess (EVar "seed") "grsCtorExistentials"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "anyExistentialsRef")) (EFieldAccess (EVar "seed") "grsAnyExistentials"))) (DoLet false false (PVar "restored") (EVariantUpdate "GraphCtx" (EVar "gctx") ((fa "crossRun" (EVar "cross")) (fa "graphRun" (EVar "run")) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EApp (EApp (EVar "IdMap.union") (EFieldAccess (EVar "pi") "piExternNames")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))))) (DoLet false false (PVar "mctx") (EApp (EVar "initialModuleCtx") (EVar "restored"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationViewRef")) (EApp (EVar "readInvocationView") (EFieldAccess (EVar "pi") "piInvocationView")))) (DoExpr (ETuple (EVar "bindings") (EVar "corePub") (EVar "mctx")))))
 (DTypeSig false "preludePreambleMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyTuple (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "String")) (TyCon "PreludePreamble")))))
 (DFunDef false "preludePreambleMemoRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig false "preludePreambleOf" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "DeclEnvModule") (TyCon "PreludePreamble")))))
@@ -4236,33 +3835,29 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "preludePreambleFor" ((PVar "gctx") (PCon "None") (PVar "coreDecls") (PVar "coreRow")) (EApp (EApp (EApp (EVar "preludePreambleOf") (EVar "gctx")) (EVar "coreDecls")) (EVar "coreRow")))
 (DFunDef false "preludePreambleFor" ((PVar "gctx") (PCon "Some" (PVar "k")) (PVar "coreDecls") (PVar "coreRow")) (EMatch (EUnOp "!" (EVar "preludePreambleMemoRef")) (arm (PCon "Some" (PVar "entry")) () (EIf (EBinOp "==" (EApp (EVar "fst") (EVar "entry")) (ETuple (EVar "k") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoinProfile"))) (EApp (EVar "snd") (EVar "entry")) (EApp (EApp (EApp (EApp (EVar "preludePreambleStore") (EVar "gctx")) (EVar "k")) (EVar "coreDecls")) (EVar "coreRow")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "preludePreambleStore") (EVar "gctx")) (EVar "k")) (EVar "coreDecls")) (EVar "coreRow")))))
 (DTypeSig false "preludePreambleStore" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "DeclEnvModule") (TyCon "PreludePreamble"))))))
-(DFunDef false "preludePreambleStore" ((PVar "gctx") (PVar "k") (PVar "coreDecls") (PVar "coreRow")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "preludePreambleOf") (EVar "gctx")) (EVar "coreDecls")) (EVar "coreRow"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "preludePreambleMemoRef")) (EApp (EVar "Some") (ETuple (ETuple (EVar "k") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoinProfile")) (EVar "p"))))) (DoExpr (EVar "p"))))
+(DFunDef false "preludePreambleStore" ((PVar "gctx") (PVar "k") (PVar "coreDecls") (PVar "coreRow")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "preludePreambleOf") (EVar "gctx")) (EVar "coreDecls")) (EVar "coreRow"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "preludePreambleMemoRef")) (EApp (EVar "Some") (ETuple (ETuple (EVar "k") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoinProfile")) (EVar "p"))))) (DoExpr (EVar "p"))))
 (DTypeSig true "tcConfigOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "DriveInputs") (TyCon "TcConfig"))))
-(DFunDef false "tcConfigOf" ((PVar "domains") (PVar "inputs")) (ERecordCreate "TcConfig" ((fa "tcIoJoin" (EApp (EApp (EVar "ioJoinAtoms") (EVar "domains")) (EFieldAccess (EVar "inputs") "diIoJoinGrants"))) (fa "tcIoJoinProfile" (EFieldAccess (EVar "inputs") "diProfileName")) (fa "tcStdlibOwned" (EFieldAccess (EVar "inputs") "diStdlibOwned")) (fa "tcFlatEntryIsStdlib" (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib")) (fa "tcKey" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diProfileName"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))))) (ELit (LString "")))) (fa "tcSibling" (EFieldAccess (EVar "inputs") "diSibling")))))
+(DFunDef false "tcConfigOf" ((PVar "domains") (PVar "inputs")) (ERecordCreate "TcConfig" ((fa "tcIoJoin" (EApp (EApp (EVar "ioJoinAtoms") (EVar "domains")) (EFieldAccess (EVar "inputs") "diIoJoinGrants"))) (fa "tcIoJoinProfile" (EFieldAccess (EVar "inputs") "diProfileName")) (fa "tcStdlibOwned" (EFieldAccess (EVar "inputs") "diStdlibOwned")) (fa "tcIncrements" (EFieldAccess (EVar "inputs") "diIncrements")) (fa "tcFlatEntryIsStdlib" (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib")) (fa "tcOwnershipKnown" (EFieldAccess (EVar "inputs") "diOwnershipKnown")) (fa "tcKey" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diProfileName"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diOwnershipKnown"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))))) (ELit (LString "")))) (fa "tcSibling" (EFieldAccess (EVar "inputs") "diSibling")))))
 (DTypeSig false "graphPreamble" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "GraphOut") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "GraphPreamble")))))))))
-(DFunDef false "graphPreamble" ((PVar "inputs") (PVar "admitted") (PVar "sel") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EMatch (EApp (EVar "heldPreludeEvCounter") (ELit LUnit)) (arm (PCon "Some" (PVar "k")) () (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnEvCounter")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEvCounter") "value")) (EVar "k")))))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "gctx") (EApp (EApp (EVar "mintGraphCtx") (EVar "inputs")) (EVar "admitted"))) (DoLet false false (PVar "initial") (EApp (EVar "initialModuleCtx") (EVar "gctx"))) (DoExpr (EApp (EApp (EApp (EVar "populateEffectDomainsGraph") (EVar "gctx")) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "config")) (EApp (EApp (EVar "tcConfigOf") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EVar "inputs")))) (DoLet false false (PVar "coreRow") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "gctx")) (ELit (LInt 0))) (ELit (LString "core"))) (EVar "coreDecls"))) (DoLet false false (PVar "modRows") (EApp (EApp (EApp (EVar "declEnvModulesFrom") (EVar "gctx")) (ELit (LInt 1))) (EVar "modules"))) (DoLet false false (PVar "prelude") (EApp (EApp (EApp (EApp (EVar "preludePreambleFor") (EVar "gctx")) (EVar "preludeKey")) (EVar "coreDecls")) (EVar "coreRow"))) (DoLet false false (PVar "declEnvs") (EApp (EApp (EApp (EApp (EVar "buildDeclEnvs") (EVar "gctx")) (EFieldAccess (EVar "prelude") "ppEnvAcc")) (EVar "coreRow")) (EVar "modRows"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "declEnvsRef")) (EVar "declEnvs"))) (DoLet false false (PVar "runtimeSeed") (EApp (EApp (EApp (EVar "withDeclParamKinds") (EVar "initial")) (EVar "coreDecls")) (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "externSchemes") (EVar "initial")) (EApp (EVar "runtimeExternTyOriginScope") (EVar "coreDecls"))) (EVar "runtimeDecls"))))) (DoExpr (EApp (EApp (EApp (EVar "seedAbstractRecordTypes") (EVar "gctx")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "ms") (EApp (EApp (EApp (EApp (EApp (EVar "markSetsOf") (EVar "gctx")) (EFieldAccess (EVar "prelude") "ppMarkFacts")) (EVar "coreDecls")) (EVar "modules")) (EFieldAccess (EVar "declEnvs") "deAllDecls"))) (DoExpr (EApp (EApp (EVar "setDictEligible") (EVar "gctx")) (EApp (EVar "moduleUserFnNames") (EVar "modules")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "promotionHarvestRef")) (EListLit))) (DoLet false false (PTuple (PVar "coreSchemes") (PVar "corePub") (PVar "coreContexts") (PVar "coreTree") (PVar "coreCtx")) (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "published") (PVar "coreCtx")) (EApp (EApp (EApp (EApp (EApp (EVar "checkCoreMemoized") (EVar "initial")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "runtimeSeed"))) (DoExpr (EApp (EVar "noteInterners") (EFieldAccess (EVar "coreCtx") "mcGraph"))) (DoExpr (ETuple (EVar "bindings") (EApp (EVar "Some") (EVar "published")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcGraph") "crossRun") "coreSchemeObligationsRef") "value") (EListLit) (EVar "coreCtx"))))) (arm (PCon "GOutTrees") () (EMatch (EApp (EApp (EApp (EVar "treeArmHit") (EVar "inputs")) (EVar "coreDecls")) (EVar "gctx")) (arm (PCon "Some" (PTuple (PVar "pe") (PVar "pi"))) () (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "published") (PVar "coreCtx")) (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EFieldAccess (EVar "gctx") "graphRun")) (EVar "pi"))) (DoExpr (EApp (EVar "noteInterners") (EFieldAccess (EVar "coreCtx") "mcGraph"))) (DoExpr (ETuple (EVar "bindings") (EApp (EVar "Some") (EVar "published")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcGraph") "crossRun") "coreSchemeObligationsRef") "value") (EFieldAccess (EVar "pe") "peDecls") (EVar "coreCtx"))))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "tree") (PVar "coreCtx")) (EApp (EApp (EApp (EApp (EApp (EVar "elabModuleStamp") (EVar "initial")) (ELit (LString ""))) (EVar "runtimeSeed")) (EVar "coreDecls")) (EVar "coreDecls"))) (DoExpr (ETuple (EVar "bindings") (EVar "None") (EApp (EVar "coreOwnContexts") (EVar "coreCtx")) (EVar "tree") (EVar "coreCtx"))))))))) (DoExpr (ERecordCreate "GraphPreamble" ((fa "gpRuntimeSeed" (EVar "runtimeSeed")) (fa "gpCoreSchemes" (EVar "coreSchemes")) (fa "gpCorePub" (EVar "corePub")) (fa "gpCoreContexts" (EVar "coreContexts")) (fa "gpCoreTree" (EVar "coreTree")) (fa "gpMarkSets" (EVar "ms")) (fa "gpCoreCtx" (EVar "coreCtx")))))))
+(DFunDef false "graphPreamble" ((PVar "inputs") (PVar "admitted") (PVar "sel") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EMatch (EApp (EVar "heldPreludeEvCounter") (ELit LUnit)) (arm (PCon "Some" (PVar "k")) () (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "lineage") "lnEvCounter")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEvCounter") "value")) (EVar "k")))))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "gctx") (EApp (EApp (EVar "mintGraphCtx") (EVar "inputs")) (EVar "admitted"))) (DoLet false false (PVar "initial") (EApp (EVar "initialModuleCtx") (EVar "gctx"))) (DoExpr (EApp (EApp (EApp (EVar "populateEffectDomainsGraph") (EVar "gctx")) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "config")) (EApp (EApp (EVar "tcConfigOf") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EVar "inputs")))) (DoLet false false (PVar "coreRow") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "gctx")) (ELit (LInt 0))) (ELit (LString "core"))) (EVar "coreDecls"))) (DoLet false false (PVar "modRows") (EApp (EApp (EApp (EVar "declEnvModulesFrom") (EVar "gctx")) (ELit (LInt 1))) (EVar "modules"))) (DoLet false false (PVar "prelude") (EApp (EApp (EApp (EApp (EVar "preludePreambleFor") (EVar "gctx")) (EVar "preludeKey")) (EVar "coreDecls")) (EVar "coreRow"))) (DoLet false false (PVar "declEnvs") (EApp (EApp (EApp (EApp (EVar "buildDeclEnvs") (EVar "gctx")) (EFieldAccess (EVar "prelude") "ppEnvAcc")) (EVar "coreRow")) (EVar "modRows"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "declEnvsRef")) (EVar "declEnvs"))) (DoLet false false (PVar "runtimeSeed") (EApp (EApp (EApp (EVar "withDeclParamKinds") (EVar "initial")) (EVar "coreDecls")) (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "externSchemes") (EVar "initial")) (EApp (EApp (EVar "drivePrelude") (EVar "inputs")) (EVar "coreDecls"))) (EVar "runtimeDecls"))))) (DoExpr (EApp (EApp (EApp (EVar "seedAbstractRecordTypes") (EVar "gctx")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "ms") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "markSetsOf") (EVar "gctx")) (EFieldAccess (EVar "prelude") "ppMarkFacts")) (EVar "coreDecls")) (EVar "modules")) (EFieldAccess (EVar "declEnvs") "deAllDecls")) (EFieldAccess (EVar "inputs") "diScopeAnswers"))) (DoExpr (EApp (EApp (EVar "setDictEligible") (EVar "gctx")) (EApp (EVar "moduleUserFnNames") (EVar "modules")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "promotionHarvestRef")) (EVar "omEmpty"))) (DoLet false false (PTuple (PVar "coreSchemes") (PVar "corePub") (PVar "coreContexts") (PVar "coreTree") (PVar "coreCtx")) (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "published") (PVar "coreCtx")) (EApp (EApp (EApp (EApp (EApp (EVar "checkCoreMemoized") (EVar "initial")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "runtimeSeed"))) (DoExpr (EApp (EVar "noteInterners") (EFieldAccess (EVar "coreCtx") "mcGraph"))) (DoExpr (ETuple (EVar "bindings") (EApp (EVar "Some") (EVar "published")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcGraph") "crossRun") "coreSchemeObligationsRef") "value") (EListLit) (EVar "coreCtx"))))) (arm (PCon "GOutTrees") () (EMatch (EApp (EApp (EApp (EVar "treeArmHit") (EVar "inputs")) (EVar "coreDecls")) (EVar "gctx")) (arm (PCon "Some" (PTuple (PVar "pe") (PVar "pi"))) () (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "published") (PVar "coreCtx")) (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EFieldAccess (EVar "gctx") "graphRun")) (EVar "pi"))) (DoExpr (EApp (EVar "noteInterners") (EFieldAccess (EVar "coreCtx") "mcGraph"))) (DoExpr (ETuple (EVar "bindings") (EApp (EVar "Some") (EVar "published")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcGraph") "crossRun") "coreSchemeObligationsRef") "value") (EFieldAccess (EVar "pe") "peDecls") (EVar "coreCtx"))))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "tree") (PVar "coreCtx")) (EApp (EApp (EApp (EApp (EApp (EVar "elabModuleStamp") (EVar "initial")) (ELit (LString ""))) (EVar "runtimeSeed")) (EVar "coreDecls")) (EVar "coreDecls"))) (DoExpr (ETuple (EVar "bindings") (EVar "None") (EApp (EVar "coreOwnContexts") (EVar "coreCtx")) (EVar "tree") (EVar "coreCtx"))))))))) (DoExpr (ERecordCreate "GraphPreamble" ((fa "gpRuntimeSeed" (EVar "runtimeSeed")) (fa "gpCoreSchemes" (EVar "coreSchemes")) (fa "gpCorePub" (EVar "corePub")) (fa "gpCoreContexts" (EVar "coreContexts")) (fa "gpCoreTree" (EVar "coreTree")) (fa "gpMarkSets" (EVar "ms")) (fa "gpCoreCtx" (EVar "coreCtx")))))))
 (DTypeSig false "treeArmElab" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "PreludeElab")))))
 (DFunDef false "treeArmElab" ((PVar "inputs") (PVar "coreDecls")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "inputs") "diPreludeKey")) (ELam ((PVar "k")) (EApp (EApp (EVar "preludeElabFor") (EVar "k")) (EVar "coreDecls")))))
 (DTypeSig false "treeArmHit" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "GraphCtx") (TyApp (TyCon "Option") (TyTuple (TyCon "PreludeElab") (TyCon "PreludeInterface")))))))
 (DFunDef false "treeArmHit" ((PVar "inputs") (PVar "coreDecls") (PVar "gctx")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "inputs") "diPreludeKey")) (ELam ((PVar "k")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "preludeCacheHit") (EVar "k")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin"))) (ELam ((PVar "pi")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "treeArmElab") (EVar "inputs")) (EVar "coreDecls"))) (ELam ((PVar "pe")) (EApp (EVar "Some") (ETuple (EVar "pe") (EVar "pi"))))))))))
-(DTypeSig false "checkModulesPreambleK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "ModuleBindings") (TyCon "ModuleCtx"))))))))
-(DFunDef false "checkModulesPreambleK" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "pre") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphPreamble") (EVar "inputs")) (EVar "omEmpty")) (EVar "GOutDiags")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (ETuple (EFieldAccess (EVar "pre") "gpRuntimeSeed") (EFieldAccess (EVar "pre") "gpCoreSchemes") (EFieldAccess (EVar "pre") "gpCoreCtx")))))
 (DTypeSig false "cmCheckWorker" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyCon "ModuleCtx")))))))))
 (DFunDef false "cmCheckWorker" ((PVar "prev") (PVar "mid") (PVar "seed") (PVar "_oracleAcc") (PVar "_accAll") (PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "schemes") PWild (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkBodyImpl") (EFieldAccess (EVar "prev") "mcGraph")) (EApp (EVar "checkRunResidue") (EVar "prev"))) (EVar "seed")) (EVar "mid")) (EListLit)) (EVar "prog"))) (DoExpr (ETuple (EVar "schemes") (EApp (EApp (EVar "publishOwn") (EVar "mctx")) (EFieldAccess (EVar "schemes") "mbSchemes")) (EVar "mctx")))))
-(DTypeSig true "checkModules" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))))))
-(DFunDef false "checkModules" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesK") (EVar "inputs")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0")))
-(DTypeSig true "checkModulesK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))))))))
-(DFunDef false "checkModulesK" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EBlock (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "coreDecls0")) (EVar "modules0"))) (DoLet false false (PTuple (PVar "runtimeSeed") (PVar "coreSchemes") (PVar "coreCtx")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesPreambleK") (EVar "inputs")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "cmFold") (EVar "runtimeSeed")) (EVar "coreSchemes")) (EVar "coreCtx")) (EVar "modules"))))))
-(DTypeSig true "checkModulesPartialK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "PartialAnalysis")))))))
-(DFunDef false "checkModulesPartialK" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesPartialLast") (EVar "inputs")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0"))))
-(DTypeSig true "checkModulesPartialLast" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "PartialAnalysis") (TyCon "ModuleCtx"))))))))
-(DFunDef false "checkModulesPartialLast" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EBlock (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "coreDecls0")) (EVar "modules0"))) (DoLet false false (PRec "GraphPreamble" ((rf "gpRuntimeSeed" (PVar "runtimeSeed")) (rf "gpCoreSchemes" (PVar "coreSchemes")) (rf "gpCorePub" (PVar "coreClosed")) (rf "gpCoreContexts" (PVar "coreContexts")) (rf "gpCoreCtx" (PVar "coreCtx"))) true) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphPreamble") (EVar "inputs")) (EVar "omEmpty")) (EVar "GOutDiags")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PTuple (PVar "rows") (PVar "lastCtx")) (EApp (EApp (EApp (EApp (EVar "cmFold") (EVar "runtimeSeed")) (EVar "coreSchemes")) (EVar "coreCtx")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "partialAnalysis") (EVar "rows")) (EApp (EApp (EApp (EVar "publishedCore") (EVar "coreClosed")) (EVar "coreContexts")) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (EApp (EApp (EApp (EVar "captureEntryTables") (EVar "lastCtx")) (EVar "coreContexts")) (EVar "modules"))) (EVar "lastCtx")))))
-(DTypeSig false "cmFold" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyCon "ModuleBindings") (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))) (TyCon "ModuleCtx")))))))
-(DFunDef false "cmFold" ((PVar "runtimeSeed") (PVar "coreSchemes") (PVar "coreCtx") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "rows") PWild (PVar "lastCtx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldModules") (ERecordCreate "FoldPlan" ((fa "fpAccumulate" (EVar "AccumulateNone")) (fa "fpWorker" (EVar "cmCheckWorker")) (fa "fpCollect" (ELam ((PVar "_place") (PVar "mid") (PVar "schemes") (PVar "rest")) (EBinOp "::" (ETuple (EVar "mid") (EVar "schemes")) (EVar "rest")))) (fa "fpBaseSeed" (EBinOp "++" (EVar "runtimeSeed") (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (fa "fpCoreV" (EApp (EApp (EVar "tagModuleExports") (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes")) (EFieldAccess (EVar "coreSchemes") "mbSchemes")))))) (EVar "None")) (EListLit)) (EListLit)) (EVar "oracleAccEmpty")) (EListLit)) (EVar "coreCtx")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "freezeRows") (EApp (EVar "snd") (EVar "m")))))) (EVar "rows")) (EVar "lastCtx")))))
-(DTypeSig false "graphModuleWorker" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "GraphOut") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "Option") (TyCon "InvocationView"))) (TyCon "ModuleCtx")))))))))))
-(DFunDef false "graphModuleWorker" ((PVar "capture") (PVar "sel") (PVar "prev") (PVar "mid") (PVar "seed") (PVar "oracleAcc") (PVar "accAll") (PVar "prog")) (EBlock (DoLet false false (PVar "implDecls") (EBinOp "++" (EVar "accAll") (EVar "prog"))) (DoLet false false (PTuple (PVar "schemes") (PVar "marked") (PVar "errs") (PVar "warns") (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullDiags") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mid")) (EVar "seed")) (EVar "oracleAcc")) (EVar "implDecls")) (EVar "prog"))) (DoLet false false (PVar "published") (EApp (EApp (EVar "publishOwn") (EVar "mctx")) (EFieldAccess (EVar "schemes") "mbSchemes"))) (DoLet false false (PVar "tree") (EMatch (EVar "sel") (arm (PCon "GOutTrees") () (EBlock (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "main"))) (EFieldAccess (EVar "schemes") "mbSchemes")) (arm (PCon "Some" (PVar "sc")) () (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "mainSchemeRef")) (EApp (EVar "Some") (EVar "sc")))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef")) (EApp (EVar "dedup") (EBinOp "++" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef") "value") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "promotedRef") "value"))))) (DoExpr (EVar "marked")))) (arm (PCon "GOutDiags") () (EListLit)))) (DoLet false false (PVar "view") (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "capture")) (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationViewRef") "value")) (EVar "None"))) (DoExpr (ETuple (EVar "schemes") (ETuple (EVar "tree") (EVar "published") (EVar "errs") (EVar "warns") (EVar "view")) (EVar "mctx")))))
-(DTypeSig false "graphCollect" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GraphOut") (TyFun (TyCon "ModulePlace") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "Option") (TyCon "InvocationView"))) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "InvocationView")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "InvocationView")))))))))))
-(DFunDef false "graphCollect" ((PVar "gctx") (PVar "sel") (PVar "place") (PVar "mid") (PTuple (PVar "marked") (PVar "schemes") (PVar "errs") (PVar "warns") (PVar "view")) (PTuple (PVar "markedRest") (PVar "diagsRest") (PVar "views"))) (EBlock (DoExpr (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EApp (EApp (EApp (EVar "setMainSchemeIfEntry") (EVar "gctx")) (EVar "place")) (EVar "schemes"))) (arm (PCon "GOutTrees") () (ELit LUnit)))) (DoLet false false (PVar "markedOut") (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EVar "markedRest")) (arm (PCon "GOutTrees") () (EBinOp "::" (ETuple (EVar "mid") (EVar "marked")) (EVar "markedRest"))))) (DoExpr (ETuple (EVar "markedOut") (EBinOp "::" (ETuple (EVar "mid") (ETuple (EVar "schemes") (EVar "errs") (EVar "warns"))) (EVar "diagsRest")) (EApp (EApp (EApp (EVar "option") (EVar "views")) (ELam ((PVar "v")) (EBinOp "::" (ETuple (EVar "mid") (EVar "v")) (EVar "views")))) (EVar "view"))))))
+(DTypeSig true "checkModules" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))))
+(DFunDef false "checkModules" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "modules") (PVar "pre")) (EApp (EApp (EVar "schemesPreamble") (EVar "inputs")) (EVar "resolved"))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EVar "cmFold") (EVar "pre")) (EVar "modules"))))))
+(DTypeSig true "checkModulesPartialK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "PartialAnalysis"))))
+(DFunDef false "checkModulesPartialK" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EVar "checkModulesPartialLast") (EVar "inputs")) (EVar "resolved"))))
+(DTypeSig true "checkModulesPartialLast" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "PartialAnalysis") (TyCon "ModuleCtx")))))
+(DFunDef false "checkModulesPartialLast" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "modules") (PVar "pre")) (EApp (EApp (EVar "schemesPreamble") (EVar "inputs")) (EVar "resolved"))) (DoLet false false (PRec "GraphPreamble" ((rf "gpCoreSchemes" (PVar "coreSchemes")) (rf "gpCorePub" (PVar "coreClosed")) (rf "gpCoreContexts" (PVar "coreContexts"))) true) (EVar "pre")) (DoLet false false (PTuple (PVar "rows") (PVar "lastCtx")) (EApp (EApp (EVar "cmFold") (EVar "pre")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "partialAnalysis") (EVar "rows")) (EApp (EApp (EApp (EVar "publishedCore") (EVar "coreClosed")) (EVar "coreContexts")) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (EApp (EApp (EApp (EVar "captureEntryTables") (EVar "lastCtx")) (EVar "coreContexts")) (EVar "modules"))) (EVar "lastCtx")))))
+(DTypeSig false "cmFold" (TyFun (TyCon "GraphPreamble") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))) (TyCon "ModuleCtx")))))
+(DFunDef false "cmFold" ((PVar "pre") (PVar "modules")) (EBlock (DoLet false false (PRec "GraphPreamble" ((rf "gpRuntimeSeed" (PVar "runtimeSeed")) (rf "gpCoreSchemes" (PVar "coreSchemes")) (rf "gpCoreCtx" (PVar "coreCtx")) (rf "gpMarkSets" (PVar "ms"))) true) (EVar "pre")) (DoLet false false (PTuple (PVar "rows") PWild (PVar "lastCtx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldModules") (ERecordCreate "FoldPlan" ((fa "fpAccumulate" (EVar "AccumulateNone")) (fa "fpWorker" (EVar "cmCheckWorker")) (fa "fpCollect" (ELam ((PVar "_place") (PVar "mid") (PVar "schemes") (PVar "rest")) (EBinOp "::" (ETuple (EVar "mid") (EVar "schemes")) (EVar "rest")))) (fa "fpBaseSeed" (EBinOp "++" (EVar "runtimeSeed") (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (fa "fpCoreV" (EApp (EApp (EApp (EVar "tagModuleExports") (EFieldAccess (EVar "ms") "msPreludeDictNames")) (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes")) (EFieldAccess (EVar "coreSchemes") "mbSchemes")))))) (EVar "None")) (EListLit)) (EVar "oracleAccEmpty")) (EListLit)) (EVar "coreCtx")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "freezeRows") (EApp (EVar "snd") (EVar "m")))))) (EVar "rows")) (EVar "lastCtx")))))
+(DTypeSig false "graphModuleWorker" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "GraphOut") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyCon "DiagsPayload") (TyCon "ModuleCtx")))))))))))
+(DFunDef false "graphModuleWorker" ((PVar "capture") (PVar "sel") (PVar "prev") (PVar "mid") (PVar "seed") (PVar "oracleAcc") (PVar "priorIfaces") (PVar "prog")) (EBlock (DoLet false false (PVar "implDecls") (EApp (EVar "reverseL") (EApp (EApp (EVar "prependInterfaces") (EVar "priorIfaces")) (EVar "prog")))) (DoLet false false (PTuple (PVar "schemes") (PVar "marked") (PVar "errs") (PVar "warns") (PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModuleFullDiags") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mid")) (EVar "seed")) (EVar "oracleAcc")) (EVar "implDecls")) (EVar "prog"))) (DoLet false false (PVar "published") (EApp (EApp (EVar "publishOwn") (EVar "mctx")) (EFieldAccess (EVar "schemes") "mbSchemes"))) (DoLet false false (PVar "tree") (EMatch (EVar "sel") (arm (PCon "GOutTrees") () (EBlock (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "main"))) (EFieldAccess (EVar "schemes") "mbSchemes")) (arm (PCon "Some" (PVar "sc")) () (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "mainSchemeRef")) (EApp (EVar "Some") (EVar "sc")))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "promotedRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef") "value")))) (DoExpr (EVar "marked")))) (arm (PCon "GOutDiags") () (EListLit)))) (DoLet false false (PVar "view") (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "capture")) (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationViewRef") "value")) (EVar "None"))) (DoExpr (ETuple (EVar "schemes") (EApp (EApp (EApp (EApp (EApp (EVar "diagsPayload") (EVar "tree")) (EVar "published")) (EVar "errs")) (EVar "warns")) (EVar "view")) (EVar "mctx")))))
+(DTypeSig false "graphCollect" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GraphOut") (TyFun (TyCon "ModulePlace") (TyFun (TyCon "String") (TyFun (TyCon "DiagsPayload") (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "InvocationView")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "InvocationView")))))))))))
+(DFunDef false "graphCollect" ((PVar "gctx") (PVar "sel") (PVar "place") (PVar "mid") (PVar "payload") (PTuple (PVar "markedRest") (PVar "diagsRest") (PVar "views"))) (EBlock (DoExpr (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EApp (EApp (EApp (EVar "setMainSchemeIfEntry") (EVar "gctx")) (EVar "place")) (EFieldAccess (EVar "payload") "dpSchemes"))) (arm (PCon "GOutTrees") () (ELit LUnit)))) (DoLet false false (PVar "markedOut") (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EVar "markedRest")) (arm (PCon "GOutTrees") () (EBinOp "::" (ETuple (EVar "mid") (EFieldAccess (EVar "payload") "dpMarked")) (EVar "markedRest"))))) (DoExpr (ETuple (EVar "markedOut") (EBinOp "::" (ETuple (EVar "mid") (ETuple (EFieldAccess (EVar "payload") "dpSchemes") (EFieldAccess (EVar "payload") "dpErrs") (EFieldAccess (EVar "payload") "dpWarns"))) (EVar "diagsRest")) (EApp (EApp (EApp (EVar "option") (EVar "views")) (ELam ((PVar "v")) (EBinOp "::" (ETuple (EVar "mid") (EVar "v")) (EVar "views")))) (EFieldAccess (EVar "payload") "dpView"))))))
 (DTypeSig true "dropModSchemes" (TyFun (TyCon "ModDiags") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))
 (DFunDef false "dropModSchemes" ((PTuple (PVar "mid") (PTuple PWild (PVar "errs") (PVar "warns")))) (ETuple (EVar "mid") (ETuple (EVar "errs") (EVar "warns"))))
 (DTypeSig false "checkModulesEntryFromDiags" (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
@@ -4273,21 +3868,29 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "entryReportFromDiags" ((PVar "perMod")) (EMatch (EApp (EVar "checkModulesEntryFromDiags") (EVar "perMod")) (arm (PTuple (PVar "schemes") (PList) (PVar "warns")) () (EApp (EVar "joinNl") (EBinOp "++" (EApp (EVar "schemeLines") (EVar "schemes")) (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "warns"))))) (arm (PTuple PWild (PVar "errs") PWild) () (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "errs")))))))
 (DTypeSig false "setMainSchemeIfEntry" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ModulePlace") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyCon "Unit")))))
 (DFunDef false "setMainSchemeIfEntry" ((PVar "_gctx") (PCon "NotLastModule") PWild) (ELit LUnit))
-(DFunDef false "setMainSchemeIfEntry" ((PVar "gctx") (PCon "LastModule") (PVar "schemes")) (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "mainSchemeRef")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "psScheme"))) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "main"))) (EVar "schemes")))))
+(DFunDef false "setMainSchemeIfEntry" ((PVar "gctx") (PCon "LastModule") (PVar "schemes")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "mainSchemeRef")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "psScheme"))) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "main"))) (EVar "schemes")))))
 (DTypeSig true "chainFullKey" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "chainFullKey" ((PVar "rk") (PVar "ck") (PVar "chainKey")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "rk")))) (ELit (LString ","))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ck")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "chainKey"))) (ELit (LString ""))))
-(DTypeSig true "checkModulesDiagsChain" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ModDiags"))))))))))
-(DFunDef false "checkModulesDiagsChain" ((PVar "inputs") (PVar "preludeKey") (PVar "chainKey") (PVar "stepKeys") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesDiagsChainFor") (EVar "inputs")) (EVar "False")) (EVar "preludeKey")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0")))
-(DTypeSig false "checkModulesDiagsChainFor" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ModDiags")))))))))))
-(DFunDef false "checkModulesDiagsChainFor" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "chainKey") (PVar "stepKeys") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EFieldAccess (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportFor") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0"))) "trDiagnostics"))
-(DTypeSig true "checkModulesChainReportFor" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")))))))))))
-(DFunDef false "checkModulesChainReportFor" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "chainKey") (PVar "stepKeys") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EVar "fst") (EApp (EVar "checkModulesChainReportForGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "chainArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0")))))
-(DTypeSig true "chainArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "DriveArgs"))))))))))
-(DFunDef false "chainArgs" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "chainKey") (PVar "stepKeys") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0"))) (DoExpr (ERecordUpdate (EVar "base") ((fa "daKeyed" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "rk") (PVar "ck"))) (ETuple (EApp (EApp (EApp (EVar "chainFullKey") (EVar "rk")) (EVar "ck")) (EVar "chainKey")) (EVar "stepKeys")))) (EVar "preludeKey"))))))))
-(DTypeSig false "driveArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "DriveArgs"))))))))
-(DFunDef false "driveArgs" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "preludeKey")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0")))
-(DTypeSig true "checkModulesChainReportForGraph" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
-(DFunDef false "checkModulesChainReportForGraph" ((PVar "args")) (EBlock (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EVar "args"))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
+(DTypeSig true "checkModulesDiagsChain" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "ModDiags")))))))
+(DFunDef false "checkModulesDiagsChain" ((PVar "inputs") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesDiagsChainFor") (EVar "inputs")) (EVar "False")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved")))
+(DTypeSig false "checkModulesDiagsChainFor" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "ModDiags"))))))))
+(DFunDef false "checkModulesDiagsChainFor" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EFieldAccess (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportFor") (EVar "inputs")) (EVar "valueMain")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved"))) "trDiagnostics"))
+(DTypeSig true "checkModulesChainReportFor" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs"))))))))
+(DFunDef false "checkModulesChainReportFor" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "inputs")) (EVar "valueMain")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved"))))
+(DTypeSig false "chainArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyCon "DriveArgs")))))))
+(DFunDef false "chainArgs" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "preludeKey") (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (DoLet false false (PVar "keyed") (EApp (EApp (EApp (EVar "chainKeyed") (EVar "chainKey")) (EVar "stepKeys")) (EVar "preludeKey"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "preludeKey")) (EVar "keyed")) (EVar "resolved")))))
+(DTypeSig false "driveArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "StepKeys"))) (TyFun (TyCon "ResolvedProgram") (TyCon "DriveArgs"))))))))
+(DFunDef false "driveArgs" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EApp (EApp (EVar "withRejected") (EVar "inputs")) (EVar "resolved"))) (EVar "valueMain")) (EVar "executes")) (EVar "preludeKey")) (EVar "keyed")) (EApp (EVar "resolvedRuntime") (EVar "resolved"))) (EApp (EVar "resolvedCore") (EVar "resolved"))) (EApp (EVar "resolvedModules") (EVar "resolved"))))
+(DTypeSig false "withRejected" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "DriveInputs"))))
+(DFunDef false "withRejected" ((PVar "inputs") (PVar "rp")) (ERecordUpdate (EVar "inputs") ((fa "diRejected" (EApp (EVar "resolvedRejectedModules") (EVar "rp"))) (fa "diScopeAnswers" (EApp (EVar "Some") (EApp (EVar "scopeAnswersOf") (EVar "rp")))))))
+(DTypeSig false "stampedGraph" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DFunDef false "stampedGraph" ((PVar "inputs") (PVar "resolved")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EApp (EApp (EVar "withRejected") (EVar "inputs")) (EVar "resolved"))) (EApp (EVar "resolvedCore") (EVar "resolved"))) (EApp (EVar "resolvedModules") (EVar "resolved"))))
+(DTypeSig false "schemesPreamble" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "GraphPreamble")))))
+(DFunDef false "schemesPreamble" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EVar "stampedGraph") (EVar "inputs")) (EVar "resolved"))) (DoLet false false (PVar "pre") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphPreamble") (EApp (EApp (EVar "withRejected") (EVar "inputs")) (EVar "resolved"))) (EVar "omEmpty")) (EVar "GOutDiags")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EApp (EVar "resolvedRuntime") (EVar "resolved"))) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (ETuple (EVar "modules") (EVar "pre")))))
+(DTypeSig false "chainKeyed" (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "StepKeys")))))))
+(DFunDef false "chainKeyed" ((PVar "chainKey") (PVar "stepKeys")) (EApp (EMethodRef "map") (ELam ((PTuple (PVar "rk") (PVar "ck"))) (ETuple (EApp (EApp (EApp (EVar "chainFullKey") (EVar "rk")) (EVar "ck")) (EVar "chainKey")) (EVar "stepKeys")))))
+(DTypeSig true "checkModulesChainReportForGraph" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))))))
+(DFunDef false "checkModulesChainReportForGraph" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EVar "chainArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
 (DTypeSig false "serveOps" (TyCon "ServeOps"))
 (DFunDef false "serveOps" () (ERecordCreate "ServeOps" ((fa "soDrain" (ELam ((PVar "mctx") (PVar "rows")) (EMatch (EApp (EVar "checkGraphFinish") (EVar "mctx")) (arm (PList) () (EVar "rows")) (arm (PVar "findings") () (EApp (EApp (EVar "attachDrainFindings") (EVar "findings")) (EVar "rows")))))) (fa "soUnboundIds" (EVar "monoUnboundIds")))))
 (DTypeSig false "freezeFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags")))))
@@ -4307,9 +3910,9 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "dispositionRowsOfMethods" (PWild PWild PWild PWild (PList)) (EListLit))
 (DFunDef false "dispositionRowsOfMethods" ((PVar "inst") (PVar "iface") (PVar "supplied") (PVar "required") (PCons (PVar "m") (PVar "rest"))) (EBlock (DoLet false false (PVar "restRows") (EApp (EApp (EApp (EApp (EApp (EVar "dispositionRowsOfMethods") (EVar "inst")) (EVar "iface")) (EVar "supplied")) (EVar "required")) (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EVar "supplied")) (EBinOp "::" (ERecordCreate "Supplied" ((fa "instance" (EVar "inst")) (fa "iface" (EVar "iface")) (fa "method" (EVar "m")))) (EVar "restRows")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "m")) (EVar "required"))) (EBinOp "::" (ERecordCreate "InheritedDefault" ((fa "instance" (EVar "inst")) (fa "iface" (EVar "iface")) (fa "method" (EVar "m")))) (EVar "restRows")) (EVar "restRows"))))))
 (DTypeSig false "driveGraphK" (TyFun (TyCon "GraphOut") (TyFun (TyCon "DriveArgs") (TyCon "GraphDrive"))))
-(DFunDef false "driveGraphK" ((PVar "sel") (PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn"))) (EBlock (DoLet false false (PTuple (PVar "admitted") (PVar "modulesAliased")) (EApp (EApp (EVar "renameAliasedMethods") (EVar "coreDecls0")) (EVar "modulesIn"))) (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "coreDecls0")) (EVar "modulesAliased"))) (DoLet false false (PRec "GraphPreamble" ((rf "gpRuntimeSeed" (PVar "runtimeSeed")) (rf "gpCoreSchemes" (PVar "coreSchemes")) (rf "gpCorePub" (PVar "coreClosed")) (rf "gpCoreContexts" (PVar "coreContexts")) (rf "gpCoreTree" (PVar "coreTree")) (rf "gpMarkSets" (PVar "ms")) (rf "gpCoreCtx" (PVar "coreCtx"))) false) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphPreamble") (EVar "inputs")) (EVar "admitted")) (EVar "sel")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "capture") (EApp (EApp (EVar "requestedWrapperViewModules") (EFieldAccess (EVar "inputs") "diManifestRequests")) (EApp (EApp (EVar "manifestDriverFor") (EVar "inputs")) (EVar "executes")))) (DoLet false false (PVar "serve") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EApp (EVar "serveStateOf") (EVar "serveOps")) (EVar "capture")) (EFieldAccess (EVar "coreCtx") "mcGraph")) (EVar "modules")) (EVar "k"))) (DoExpr (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EApp (EVar "diagsServe") (EVar "st"))) (arm (PCon "GOutTrees") () (EApp (EVar "treeServe") (EVar "st")))))))) (EVar "keyed"))) (DoExpr (EIf (EApp (EVar "isSome") (EVar "serve")) (EApp (EVar "raiseToHighWater") (EFieldAccess (EVar "coreCtx") "mcGraph")) (ELit LUnit))) (DoLet false false (PVar "coreView") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcCells") "invocationViewRef") "value")) (DoLet false false (PTuple (PTuple (PVar "modules2") (PVar "perModRaw") (PVar "views")) (PVar "served") (PVar "lastCtx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldModules") (ERecordCreate "FoldPlan" ((fa "fpAccumulate" (EVar "AccumulateBoth")) (fa "fpWorker" (EApp (EApp (EVar "graphModuleWorker") (EVar "capture")) (EVar "sel"))) (fa "fpCollect" (EApp (EApp (EVar "graphCollect") (EFieldAccess (EVar "coreCtx") "mcGraph")) (EVar "sel"))) (fa "fpBaseSeed" (EBinOp "++" (EVar "runtimeSeed") (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (fa "fpCoreV" (EApp (EApp (EVar "tagModuleExports") (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes")) (EFieldAccess (EVar "coreSchemes") "mbSchemes")))))) (EVar "serve")) (ETuple (EListLit) (EListLit) (EListLit))) (EListLit)) (EApp (EApp (EVar "oracleAccExtend") (EVar "oracleAccEmpty")) (EApp (EVar "publicDataDecls") (EVar "coreDecls")))) (EVar "coreDecls")) (EVar "coreCtx")) (EVar "modules"))) (DoLet false false (PVar "findings") (EIf (EApp (EVar "isSome") (EVar "serve")) (EApp (EVar "checkGraphFinish") (EVar "lastCtx")) (EApp (EVar "drainStampQueue") (EVar "lastCtx")))) (DoExpr (EIf (EApp (EVar "isSome") (EVar "serve")) (EApp (EVar "noteHighWater") (EFieldAccess (EVar "lastCtx") "mcGraph")) (ELit LUnit))) (DoLet false false (PVar "servedCount") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "policy")) (EFieldAccess (EVar "policy") "msServed"))) (EVar "served")))) (DoLet false false (PTuple (PVar "wanted") (PVar "autoPrint")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "autoPrintWanted") (EVar "lastCtx")) (EVar "valueMain")) (EVar "executes")) (EVar "findings")) (EVar "perModRaw")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EVar "entryOutcomeNow") (EVar "lastCtx")) (EApp (EVar "mainHasObligations") (EVar "lastCtx"))) (EVar "autoPrint"))) (DoLet false false (PVar "perMod") (EApp (EApp (EVar "attachCoherenceConflict") (EVar "lastCtx")) (EApp (EApp (EVar "attachDrainFindings") (EBinOp "++" (EVar "findings") (EVar "wanted"))) (EApp (EApp (EVar "freezeFrom") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "policy")) (EFieldAccess (EVar "policy") "msFrozen"))) (EVar "served")))) (EVar "perModRaw"))))) (DoLet false false (PVar "entryTables") (EApp (EApp (EApp (EVar "captureEntryTables") (EVar "lastCtx")) (EVar "coreContexts")) (EVar "modules"))) (DoLet false false (PVar "corePub") (EApp (EApp (EApp (EVar "publishedCore") (EVar "coreClosed")) (EVar "coreContexts")) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (DoLet false false (PTuple (PVar "requests") (PVar "manifests") (PVar "manifestDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "publishSelected") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "effectDomains") "value")) (EApp (EApp (EVar "invocationResolver") (EApp (EApp (EVar "frozenInvocationOps") (EVar "lastInvocationOps")) (EApp (EApp (EVar "driveOutputsNow") (EVar "lastCtx")) (EVar "outcome")))) (EApp (EApp (EApp (EVar "completionInvocationViews") (EVar "lastCtx")) (EVar "coreView")) (EVar "views")))) (EFieldAccess (EVar "inputs") "diManifestRequests")) (EVar "perMod")) (EVar "corePub")) (EVar "outcome")) (EApp (EApp (EVar "manifestDriverFor") (EVar "inputs")) (EVar "executes"))) (EVar "valueMain"))) (DoLet false false (PVar "dispositions") (EApp (EApp (EVar "buildDispositions") (EFieldAccess (EVar "lastCtx") "mcGraph")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "declEnvsRef") "value"))) (DoExpr (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (ERecordCreate "GraphDrive" ((fa "gdPerMod" (EVar "perMod")) (fa "gdCoreSchemes" (EVar "corePub")) (fa "gdCoreContexts" (EVar "coreContexts")) (fa "gdCore" (EListLit)) (fa "gdModules" (EListLit)) (fa "gdResidual" (EListLit)) (fa "gdEvTable" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "evTable") "value")) (fa "gdDispositions" (EVar "dispositions")) (fa "gdBinders" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "binderRows") "value")) (fa "gdReport" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphReportWithOutcome") (EVar "outcome")) (EVar "manifests")) (EVar "manifestDiags")) (EVar "perMod")) (EVar "corePub")) (EListLit)) (EApp (EVar "drivenEvidence") (EFieldAccess (EVar "lastCtx") "mcGraph"))) (EVar "dispositions")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "binderRows") "value")) (EVar "None")) (EVar "entryTables"))) (fa "gdGraph" (EFieldAccess (EVar "lastCtx") "mcGraph")) (fa "gdOutputs" (EApp (EApp (EApp (EVar "withPublishedManifests") (EVar "requests")) (EVar "manifests")) (ERecordUpdate (EApp (EApp (EVar "driveOutputsNow") (EVar "lastCtx")) (EVar "outcome")) ((fa "doServedModules" (EVar "servedCount"))))))))) (arm (PCon "GOutTrees") () (EBlock (DoLet false false (PVar "dictNames") (EApp (EApp (EApp (EApp (EVar "markDictNames") (EFieldAccess (EVar "lastCtx") "mcGraph")) (EApp (EVar "dedup") (EBinOp "++" (EFieldAccess (EVar "ms") "msBareDictNames") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "promotionHarvestRef") "value")))) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "shipped") (EApp (EApp (EVar "$core.andThen") (EVar "coreClosed")) (ELam (PWild) (EApp (EApp (EVar "treeArmElab") (EVar "inputs")) (EVar "coreDecls"))))) (DoLet false false (PTuple (PVar "coreD") (PVar "modules3")) (EApp (EApp (EApp (EApp (EApp (EVar "dictPassModulesIfEnabled") (EVar "lastCtx")) (EVar "dictNames")) (EApp (EVar "isSome") (EVar "shipped"))) (EVar "coreTree")) (EVar "modules2"))) (DoLet false false (PVar "modulesOut") (EApp (EApp (EMethodRef "map") (EApp (EVar "resolveAliasMethodSpellings") (EFieldAccess (EVar "lastCtx") "mcGraph"))) (EVar "modules3"))) (DoLet false false (PVar "residual") (EApp (EVar "stickyDiagsInPushOrder") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "typeErrorsStickyDiags") "value"))) (DoLet false false (PTuple (PVar "evidence") (PVar "binders")) (EApp (EApp (EApp (EVar "withShippedRows") (EVar "shipped")) (EApp (EApp (EVar "drivenEvidence") (EFieldAccess (EVar "lastCtx") "mcGraph")) (ELit LUnit))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "binderRows") "value"))) (DoExpr (ERecordCreate "GraphDrive" ((fa "gdPerMod" (EVar "perMod")) (fa "gdCoreSchemes" (EVar "corePub")) (fa "gdCoreContexts" (EVar "coreContexts")) (fa "gdCore" (EVar "coreD")) (fa "gdModules" (EVar "modulesOut")) (fa "gdResidual" (EVar "residual")) (fa "gdEvTable" (EVar "evidence")) (fa "gdDispositions" (EVar "dispositions")) (fa "gdBinders" (EVar "binders")) (fa "gdReport" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphReportWithOutcome") (EVar "outcome")) (EVar "manifests")) (EVar "manifestDiags")) (EVar "perMod")) (EVar "corePub")) (EVar "residual")) (ELam (PWild) (EVar "evidence"))) (EVar "dispositions")) (EVar "binders")) (EApp (EVar "Some") (ETuple (EVar "coreD") (EVar "modulesOut")))) (EVar "entryTables"))) (fa "gdGraph" (EFieldAccess (EVar "lastCtx") "mcGraph")) (fa "gdOutputs" (EApp (EApp (EApp (EVar "withPublishedManifests") (EVar "requests")) (EVar "manifests")) (ERecordUpdate (EApp (EApp (EVar "driveOutputsNow") (EVar "lastCtx")) (EVar "outcome")) ((fa "doServedModules" (EVar "servedCount")))))))))))))))
+(DFunDef false "driveGraphK" ((PVar "sel") (PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn"))) (EBlock (DoLet false false (PTuple (PVar "admitted") (PVar "modulesAliased")) (EApp (EApp (EApp (EVar "renameAliasedMethods") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "coreDecls0")) (EVar "modulesIn"))) (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EVar "inputs")) (EVar "coreDecls0")) (EVar "modulesAliased"))) (DoLet false false (PRec "GraphPreamble" ((rf "gpRuntimeSeed" (PVar "runtimeSeed")) (rf "gpCoreSchemes" (PVar "coreSchemes")) (rf "gpCorePub" (PVar "coreClosed")) (rf "gpCoreContexts" (PVar "coreContexts")) (rf "gpCoreTree" (PVar "coreTree")) (rf "gpMarkSets" (PVar "ms")) (rf "gpCoreCtx" (PVar "coreCtx"))) false) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphPreamble") (EVar "inputs")) (EVar "admitted")) (EVar "sel")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "capture") (EApp (EApp (EVar "captureModulesOf") (EVar "inputs")) (EVar "executes"))) (DoLet false false (PVar "serve") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EApp (EVar "serveStateOf") (EVar "serveOps")) (EVar "capture")) (EFieldAccess (EVar "coreCtx") "mcGraph")) (EVar "modules")) (EVar "k"))) (DoExpr (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (EApp (EVar "diagsServe") (EVar "st"))) (arm (PCon "GOutTrees") () (EApp (EVar "treeServe") (EVar "st")))))))) (EVar "keyed"))) (DoExpr (EIf (EApp (EVar "isSome") (EVar "serve")) (EApp (EVar "raiseToHighWater") (EFieldAccess (EVar "coreCtx") "mcGraph")) (ELit LUnit))) (DoLet false false (PVar "coreView") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "coreCtx") "mcCells") "invocationViewRef") "value")) (DoLet false false (PTuple (PTuple (PVar "modules2") (PVar "perModRaw") (PVar "views")) (PVar "served") (PVar "lastCtx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldModules") (ERecordCreate "FoldPlan" ((fa "fpAccumulate" (EVar "AccumulateBoth")) (fa "fpWorker" (EApp (EApp (EVar "graphModuleWorker") (EVar "capture")) (EVar "sel"))) (fa "fpCollect" (EApp (EApp (EVar "graphCollect") (EFieldAccess (EVar "coreCtx") "mcGraph")) (EVar "sel"))) (fa "fpBaseSeed" (EBinOp "++" (EVar "runtimeSeed") (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (fa "fpCoreV" (EApp (EApp (EApp (EVar "tagModuleExports") (EFieldAccess (EVar "ms") "msPreludeDictNames")) (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes")) (EFieldAccess (EVar "coreSchemes") "mbSchemes")))))) (EVar "serve")) (ETuple (EListLit) (EListLit) (EListLit))) (EApp (EApp (EVar "oracleAccExtend") (EVar "oracleAccEmpty")) (EApp (EVar "publicDataDecls") (EVar "coreDecls")))) (EApp (EApp (EVar "prependInterfaces") (EListLit)) (EVar "coreDecls"))) (EVar "coreCtx")) (EVar "modules"))) (DoLet false false (PVar "findings") (EIf (EApp (EVar "isSome") (EVar "serve")) (EApp (EVar "checkGraphFinish") (EVar "lastCtx")) (EApp (EVar "drainStampQueue") (EVar "lastCtx")))) (DoExpr (EIf (EApp (EVar "isSome") (EVar "serve")) (EApp (EVar "noteHighWater") (EFieldAccess (EVar "lastCtx") "mcGraph")) (ELit LUnit))) (DoLet false false (PVar "servedCount") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "policy")) (EFieldAccess (EVar "policy") "msServed"))) (EVar "served")))) (DoLet false false (PTuple (PVar "wanted") (PVar "autoPrint")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "autoPrintWanted") (EVar "lastCtx")) (EVar "valueMain")) (EVar "executes")) (EVar "findings")) (EVar "perModRaw")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EVar "entryOutcomeNow") (EVar "lastCtx")) (EApp (EVar "mainHasObligations") (EVar "lastCtx"))) (EVar "autoPrint"))) (DoLet false false (PVar "perMod") (EApp (EApp (EVar "attachCoherenceConflict") (EVar "lastCtx")) (EApp (EApp (EVar "attachDrainFindings") (EBinOp "++" (EVar "findings") (EVar "wanted"))) (EApp (EApp (EVar "freezeFrom") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "policy")) (EFieldAccess (EVar "policy") "msFrozen"))) (EVar "served")))) (EVar "perModRaw"))))) (DoLet false false (PVar "entryTables") (EApp (EApp (EApp (EVar "captureEntryTables") (EVar "lastCtx")) (EVar "coreContexts")) (EVar "modules"))) (DoLet false false (PVar "corePub") (EApp (EApp (EApp (EVar "publishedCore") (EVar "coreClosed")) (EVar "coreContexts")) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (DoLet false false (PTuple (PVar "requests") (PVar "manifests") (PVar "manifestDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "publishSelected") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "effectDomains") "value")) (EApp (EApp (EVar "invocationResolver") (EApp (EApp (EVar "frozenInvocationOps") (EVar "lastInvocationOps")) (EApp (EApp (EVar "driveOutputsNow") (EVar "lastCtx")) (EVar "outcome")))) (EApp (EApp (EApp (EVar "completionInvocationViews") (EVar "lastCtx")) (EVar "coreView")) (EVar "views")))) (EFieldAccess (EVar "inputs") "diManifestRequests")) (EVar "perMod")) (EVar "corePub")) (EVar "outcome")) (EApp (EApp (EVar "manifestDriverFor") (EVar "inputs")) (EVar "executes"))) (EVar "valueMain"))) (DoLet false false (PVar "dispositions") (EApp (EApp (EVar "buildDispositions") (EFieldAccess (EVar "lastCtx") "mcGraph")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "declEnvsRef") "value"))) (DoExpr (EMatch (EVar "sel") (arm (PCon "GOutDiags") () (ERecordCreate "GraphDrive" ((fa "gdPerMod" (EVar "perMod")) (fa "gdCoreSchemes" (EVar "corePub")) (fa "gdCoreContexts" (EVar "coreContexts")) (fa "gdCore" (EListLit)) (fa "gdModules" (EListLit)) (fa "gdResidual" (EListLit)) (fa "gdEvTable" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "evTable") "value")) (fa "gdDispositions" (EVar "dispositions")) (fa "gdBinders" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "binderRows") "value")) (fa "gdReport" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphReportWithOutcome") (EVar "outcome")) (EVar "manifests")) (EVar "manifestDiags")) (EVar "perMod")) (EVar "corePub")) (EListLit)) (EApp (EVar "drivenEvidence") (EFieldAccess (EVar "lastCtx") "mcGraph"))) (EVar "dispositions")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "binderRows") "value")) (EVar "None")) (EVar "entryTables"))) (fa "gdGraph" (EFieldAccess (EVar "lastCtx") "mcGraph")) (fa "gdOutputs" (EApp (EApp (EApp (EVar "withPublishedManifests") (EVar "requests")) (EVar "manifests")) (ERecordUpdate (EApp (EApp (EVar "driveOutputsNow") (EVar "lastCtx")) (EVar "outcome")) ((fa "doServedModules" (EVar "servedCount"))))))))) (arm (PCon "GOutTrees") () (EBlock (DoLet false false (PVar "shipped") (EApp (EApp (EVar "$core.andThen") (EVar "coreClosed")) (ELam (PWild) (EApp (EApp (EVar "treeArmElab") (EVar "inputs")) (EVar "coreDecls"))))) (DoLet false false (PTuple (PVar "coreD") (PVar "modules3")) (EApp (EApp (EApp (EApp (EApp (EVar "dictPassModulesIfEnabled") (EVar "lastCtx")) (EApp (EVar "markDictNames") (EFieldAccess (EVar "lastCtx") "mcGraph"))) (EApp (EVar "isSome") (EVar "shipped"))) (EVar "coreTree")) (EVar "modules2"))) (DoLet false false (PVar "modulesOut") (EApp (EApp (EMethodRef "map") (EApp (EVar "resolveAliasMethodSpellings") (EFieldAccess (EVar "lastCtx") "mcGraph"))) (EVar "modules3"))) (DoLet false false (PVar "residual") (EApp (EVar "stickyDiagsInPushOrder") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "typeErrorsStickyDiags") "value"))) (DoLet false false (PTuple (PVar "evidence") (PVar "binders")) (EApp (EApp (EApp (EVar "withShippedRows") (EVar "shipped")) (EApp (EApp (EVar "drivenEvidence") (EFieldAccess (EVar "lastCtx") "mcGraph")) (ELit LUnit))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "lastCtx") "mcGraph") "graphRun") "binderRows") "value"))) (DoExpr (ERecordCreate "GraphDrive" ((fa "gdPerMod" (EVar "perMod")) (fa "gdCoreSchemes" (EVar "corePub")) (fa "gdCoreContexts" (EVar "coreContexts")) (fa "gdCore" (EVar "coreD")) (fa "gdModules" (EVar "modulesOut")) (fa "gdResidual" (EVar "residual")) (fa "gdEvTable" (EVar "evidence")) (fa "gdDispositions" (EVar "dispositions")) (fa "gdBinders" (EVar "binders")) (fa "gdReport" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphReportWithOutcome") (EVar "outcome")) (EVar "manifests")) (EVar "manifestDiags")) (EVar "perMod")) (EVar "corePub")) (EVar "residual")) (ELam (PWild) (EVar "evidence"))) (EVar "dispositions")) (EVar "binders")) (EApp (EVar "Some") (ETuple (EVar "coreD") (EVar "modulesOut")))) (EVar "entryTables"))) (fa "gdGraph" (EFieldAccess (EVar "lastCtx") "mcGraph")) (fa "gdOutputs" (EApp (EApp (EApp (EVar "withPublishedManifests") (EVar "requests")) (EVar "manifests")) (ERecordUpdate (EApp (EApp (EVar "driveOutputsNow") (EVar "lastCtx")) (EVar "outcome")) ((fa "doServedModules" (EVar "servedCount")))))))))))))))
 (DTypeSig false "attachCoherenceConflict" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags")))))
-(DFunDef false "attachCoherenceConflict" ((PVar "mctx") (PVar "perMod")) (EMatch (EApp (EApp (EVar "globalCoherenceConflict") (EVar "mctx")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deImpls")) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "perMod")) (arm (PTuple (PVar "hard") (PVar "soft")) () (EApp (EApp (EVar "attachEntryPayload") (EApp (EApp (EVar "cohOntoFull") (EVar "hard")) (EVar "soft"))) (EVar "perMod")))))
+(DFunDef false "attachCoherenceConflict" ((PVar "mctx") (PVar "perMod")) (EMatch (EApp (EVar "graphCoherenceConflict") (EVar "mctx")) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "perMod")) (arm (PTuple (PVar "hard") (PVar "soft")) () (EApp (EApp (EVar "attachEntryPayload") (EApp (EApp (EVar "cohOntoFull") (EVar "hard")) (EVar "soft"))) (EVar "perMod")))))
 (DTypeSig false "cohOntoFull" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))))
 (DFunDef false "cohOntoFull" ((PVar "hard") (PVar "soft") (PTuple (PVar "schemes") (PVar "errs") (PVar "warns"))) (ETuple (EVar "schemes") (EApp (EApp (EVar "prependConflict") (EVar "hard")) (EVar "errs")) (EApp (EApp (EVar "prependIncomparable") (EVar "soft")) (EVar "warns"))))
 (DTypeSig false "attachEntryPayload" (TyFun (TyFun (TyVar "p") (TyVar "p")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "p"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "p"))))))
@@ -4318,7 +3921,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "attachEntryPayload" ((PVar "f") (PCons (PVar "m") (PVar "rest"))) (EBinOp "::" (EVar "m") (EApp (EApp (EVar "attachEntryPayload") (EVar "f")) (EVar "rest"))))
 (DTypeSig false "autoPrintWanted" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "Option") (TyCon "EvId")))))))))))
 (DFunDef false "autoPrintWanted" ((PVar "_mctx") (PCon "False") PWild PWild PWild PWild PWild) (ETuple (EListLit) (EVar "None")))
-(DFunDef false "autoPrintWanted" ((PVar "mctx") (PCon "True") (PVar "executes") (PVar "findings") (PVar "perMod") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "decls") (EBinOp "++" (EVar "coreDecls") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modules")))) (DoExpr (EMatch (ETuple (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "mainSchemeRef") "value") (EApp (EVar "last") (EVar "modules")) (EApp (EVar "printlnIface") (EVar "decls"))) (arm (PTuple (PCon "Some" (PVar "scheme")) (PCon "Some" (PTuple (PVar "mid") (PVar "entry"))) (PCon "Some" (PVar "iface"))) () (EIf (EApp (EApp (EApp (EVar "mainIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "mainHasObligations") (EVar "mctx"))) (ELit LUnit)) (ETuple (EListLit) (EVar "None")) (EIf (EApp (EApp (EVar "mainIsAsyncNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)) (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "asyncDriverFindings") (EVar "mctx")) (EVar "executes")) (EVar "mid")) (EVar "entry")) (EVar "scheme")) (EVar "perMod")) (EVar "None")) (EBlock (DoLet false false (PVar "scope") (EApp (EApp (EApp (EApp (EApp (EVar "Scopes.freshScope") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "None")) (ELit (LInt 0))) (EVar "mid")) (EVar "ModuleOwner"))) (DoExpr (EApp (EApp (EVar "openScope") (EVar "mctx")) (EVar "scope"))) (DoLet false false (PVar "loc") (EApp (EVar "mainBodySpan") (EVar "entry"))) (DoLet false false (PVar "atMain") (EApp (EApp (EVar "mctxAt") (EVar "loc")) (EVar "mctx"))) (DoLet false false (PVar "posed") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "diags") (EApp (EApp (EVar "captureTypeErrors") (EVar "atMain")) (ELam (PWild) (EApp (EApp (EVar "setRef") (EVar "posed")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "judgeAutoPrintUse") (EVar "atMain")) (EVar "iface")) (EVar "scheme")) (EVar "loc"))))))) (DoLet false false (PVar "ev") (EMatch (ETuple (EVar "executes") (EVar "diags") (EFieldAccess (EVar "posed") "value")) (arm (PTuple (PCon "Some" PWild) (PList) (PCon "Some" (PVar "tau"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "autoPrintEvidence") (EVar "atMain")) (EVar "mid")) (EVar "scope")) (EVar "iface")) (EVar "tau")))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EApp (EVar "closeScope") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "reported") (EApp (EApp (EVar "driveErrs") (EVar "findings")) (EVar "perMod"))) (DoLet false false (PVar "kept") (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "d")) (EApp (EApp (EVar "inMainBinding") (EVar "entry")) (EApp (EVar "tcLoc") (EVar "d"))))) (EVar "reported")) (EApp (EVar "dropAmbiguity") (EVar "diags")) (EVar "diags"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "verdictFinding") (EVar "mid")) (EVar "False"))) (EVar "kept")) (EVar "ev"))))))) (arm PWild () (ETuple (EListLit) (EVar "None")))))))
+(DFunDef false "autoPrintWanted" ((PVar "mctx") (PCon "True") (PVar "executes") (PVar "findings") (PVar "perMod") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "decls") (EBinOp "++" (EVar "coreDecls") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modules")))) (DoExpr (EMatch (ETuple (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "mainSchemeRef") "value") (EApp (EVar "last") (EVar "modules")) (EApp (EVar "printlnIface") (EVar "decls"))) (arm (PTuple (PCon "Some" (PVar "scheme")) (PCon "Some" (PTuple (PVar "mid") (PVar "entry"))) (PCon "Some" (PVar "iface"))) () (EIf (EApp (EApp (EApp (EVar "mainIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "mainHasObligations") (EVar "mctx"))) (ELit LUnit)) (ETuple (EListLit) (EVar "None")) (EIf (EApp (EApp (EVar "mainIsAsyncNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)) (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "asyncDriverFindings") (EVar "mctx")) (EVar "executes")) (EVar "mid")) (EVar "entry")) (EVar "scheme")) (EVar "perMod")) (EVar "None")) (EBlock (DoLet false false (PVar "scope") (EApp (EApp (EApp (EApp (EApp (EVar "Scopes.freshScope") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "None")) (ELit (LInt 0))) (EVar "mid")) (EVar "ModuleOwner"))) (DoExpr (EApp (EApp (EVar "openScope") (EVar "mctx")) (EVar "scope"))) (DoLet false false (PVar "loc") (EApp (EVar "mainBodySpan") (EVar "entry"))) (DoLet false false (PVar "atMain") (EApp (EApp (EVar "mctxAt") (EVar "loc")) (EVar "mctx"))) (DoLet false false (PVar "posed") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "diags") (EApp (EApp (EVar "captureTypeErrors") (EVar "atMain")) (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "posed")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "judgeAutoPrintUse") (EVar "atMain")) (EVar "iface")) (EVar "scheme")) (EVar "loc"))))))) (DoLet false false (PVar "ev") (EMatch (ETuple (EVar "executes") (EVar "diags") (EFieldAccess (EVar "posed") "value")) (arm (PTuple (PCon "Some" PWild) (PList) (PCon "Some" (PVar "tau"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "autoPrintEvidence") (EVar "atMain")) (EVar "mid")) (EVar "scope")) (EVar "iface")) (EVar "tau")))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EApp (EVar "closeScope") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "reported") (EApp (EApp (EVar "driveErrs") (EVar "findings")) (EVar "perMod"))) (DoLet false false (PVar "kept") (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "d")) (EApp (EApp (EVar "inMainBinding") (EVar "entry")) (EApp (EVar "tcLoc") (EVar "d"))))) (EVar "reported")) (EApp (EVar "dropAmbiguity") (EVar "diags")) (EVar "diags"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "verdictFinding") (EVar "mid")) (EVar "False"))) (EVar "kept")) (EVar "ev"))))))) (arm PWild () (ETuple (EListLit) (EVar "None")))))))
 (DTypeSig false "driveErrs" (TyFun (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
 (DFunDef false "driveErrs" ((PVar "findings") (PVar "perMod")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EFieldAccess (EVar "f") "dfDiag"))) (EVar "findings")) (EApp (EApp (EDictApp "flatMap") (EVar "modDiagErrs")) (EVar "perMod"))))
 (DTypeSig false "judgeAutoPrintUse" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "Scheme") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono"))))))
@@ -4328,70 +3931,74 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig false "asyncDriverUse" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PubScheme") (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "asyncDriverUse" ((PVar "mctx") (PVar "driver") (PVar "tau")) (EBlock (DoLet false false (PTuple (PVar "driverTy") (PVar "subst")) (EApp (EApp (EVar "instantiateTracked") (EVar "mctx")) (EFieldAccess (EVar "driver") "psScheme"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeCallObligations") (EVar "mctx")) (ELit (LInt 0))) (EFieldAccess (EVar "driver") "psContext")) (EVar "subst"))) (DoExpr (EMatch (EApp (EVar "normalize") (EVar "driverTy")) (arm (PCon "TFun" (PVar "param") PWild PWild) () (EApp (EApp (EApp (EVar "unify") (EVar "mctx")) (EVar "param")) (EVar "tau"))) (arm PWild () (ELit LUnit))))))
 (DTypeSig false "judgeMainUse" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "Mono") (TyCon "Unit")) (TyFun (TyCon "Scheme") (TyCon "Mono")))))
-(DFunDef false "judgeMainUse" ((PVar "mctx") (PVar "pose") (PVar "scheme")) (EBlock (DoExpr (EApp (EApp (EVar "enterLevel") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "oblMark") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (DoLet false false (PVar "callMark") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))) (DoLet false false (PVar "dictMark") (EApp (EApp (EVar "goalsMark") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (DoLet false false (PTuple (PVar "tau0") (PVar "subst")) (EApp (EApp (EVar "instantiateTracked") (EVar "mctx")) (EVar "scheme"))) (DoLet false false (PVar "fresh") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EApp (EVar "monoUnboundIds") (EApp (EVar "snd") (EVar "p"))))) (EVar "subst"))) (DoLet false false (PVar "held") (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "_s")) (EBinOp "==" (EVar "_s") (EVar "i")))) (EVar "fresh"))))) (EApp (EVar "dedupI") (EApp (EVar "monoUnboundIds") (EVar "tau0"))))) (DoLet false false (PVar "tau") (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))))) (EVar "held"))) (EListLit)) (EListLit)) (EVar "tau0"))) (DoLet false false (PVar "id") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (ELit (LString "main"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeDefIdsRef") "value")))) (DoLet false false (PVar "context") (EApp (EApp (EApp (EVar "lookupSchemeObls") (ELit (LString "main"))) (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))) (DoExpr (EApp (EVar "pose") (EVar "tau"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeCallObligations") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "context"))) (EVar "subst"))) (DoExpr (EApp (EApp (EVar "exitLevel") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "settleClosedBody") (EVar "mctx")) (EApp (EVar "tconBuiltin") (ELit (LString "Unit")))) (EVar "oblMark")) (EVar "callMark")) (EVar "dictMark"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkCallObligationsU") (EVar "mctx")) (EVar "False")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "residualUnivRef") "value")) (EApp (EApp (EVar "callUOblsWindow") (EVar "mctx")) (EVar "callMark")))) (DoExpr (EVar "tau"))))
+(DFunDef false "judgeMainUse" ((PVar "mctx") (PVar "pose") (PVar "scheme")) (EBlock (DoExpr (EApp (EApp (EVar "enterLevel") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "oblMark") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (DoLet false false (PVar "callMark") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))) (DoLet false false (PVar "dictMark") (EApp (EApp (EVar "goalsMark") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (DoLet false false (PTuple (PVar "tau0") (PVar "subst")) (EApp (EApp (EVar "instantiateTracked") (EVar "mctx")) (EVar "scheme"))) (DoLet false false (PVar "fresh") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EApp (EVar "monoUnboundIds") (EApp (EVar "snd") (EVar "p"))))) (EFieldAccess (EVar "subst") "misTypeSubst"))) (DoLet false false (PVar "held") (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "i")))) (EVar "fresh"))))) (EApp (EVar "dedupI") (EApp (EVar "monoUnboundIds") (EVar "tau0"))))) (DoLet false false (PVar "tau") (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))))) (EVar "held"))) (EListLit)) (EListLit)) (EVar "tau0"))) (DoLet false false (PVar "id") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (ELit (LString "main"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeDefIdsRef") "value")))) (DoLet false false (PVar "context") (EApp (EApp (EApp (EVar "lookupSchemeObls") (ELit (LString "main"))) (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))) (DoExpr (EApp (EVar "pose") (EVar "tau"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeCallObligations") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "context"))) (EVar "subst"))) (DoExpr (EApp (EApp (EVar "exitLevel") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "settleClosedBody") (EVar "mctx")) (EApp (EVar "tconBuiltin") (ELit (LString "Unit")))) (EVar "oblMark")) (EVar "callMark")) (EVar "dictMark"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkCallObligationsU") (EVar "mctx")) (EVar "False")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "residualUnivRef") "value")) (EApp (EApp (EVar "callUOblsWindow") (EVar "mctx")) (EVar "callMark")))) (DoExpr (EVar "tau"))))
 (DTypeSig false "autoPrintEvidence" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "Mono") (TyCon "EvId")))))))
-(DFunDef false "autoPrintEvidence" ((PVar "mctx") (PVar "mid") (PVar "scope") (PVar "iface") (PVar "tau")) (EBlock (DoLet false false (PVar "routes") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routesOfMonosTopV") (EApp (EVar "siteFor") (EVar "mctx"))) (ELit (LString ""))) (EVar "scope")) (EListLit (EVar "tau"))) (EListLit (EVar "iface"))) (EListLit (EListLit (EVar "tau"))))) (DoLet false false (PVar "g") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun")) (DoLet false false (PVar "n") (EFieldAccess (EFieldAccess (EVar "g") "evCounter") "value")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "evCounter")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoLet false false (PVar "ev") (EApp (EApp (EVar "EvId") (EVar "mid")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "evTable")) (EBinOp "::" (EApp (EApp (EVar "EvEntry") (EVar "ev")) (EApp (EVar "EvMany") (EVar "routes"))) (EFieldAccess (EFieldAccess (EVar "g") "evTable") "value")))) (DoExpr (EVar "ev"))))
-(DTypeSig false "checkModulesEntryFull" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))
-(DFunDef false "checkModulesEntryFull" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFullK") (EVar "inputs")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules")))
-(DTypeSig false "checkModulesEntryFullK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))))))
-(DFunDef false "checkModulesEntryFullK" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PTuple PWild (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFullSplitK") (EVar "inputs")) (EVar "False")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (ETuple (EVar "schemes") (EVar "errs") (EVar "warns")))))
-(DTypeSig false "checkModulesEntryFullSplitK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))))
-(DFunDef false "checkModulesEntryFullSplitK" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EVar "entrySplit") (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFullReportK") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0")))))
+(DFunDef false "autoPrintEvidence" ((PVar "mctx") (PVar "mid") (PVar "scope") (PVar "iface") (PVar "tau")) (EBlock (DoLet false false (PVar "routes") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routesOfMonosTopV") (EApp (EVar "siteFor") (EVar "mctx"))) (ELit (LString ""))) (EVar "scope")) (EListLit (EVar "tau"))) (EListLit (EVar "iface"))) (EListLit (EListLit (EVar "tau"))))) (DoLet false false (PVar "g") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun")) (DoLet false false (PVar "n") (EFieldAccess (EFieldAccess (EVar "g") "evCounter") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "evCounter")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoLet false false (PVar "ev") (EApp (EApp (EVar "EvId") (EVar "mid")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "evTable")) (EBinOp "::" (EApp (EApp (EVar "EvEntry") (EVar "ev")) (EApp (EVar "EvMany") (EVar "routes"))) (EFieldAccess (EFieldAccess (EVar "g") "evTable") "value")))) (DoExpr (EVar "ev"))))
+(DTypeSig false "checkModulesEntryFull" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))
+(DFunDef false "checkModulesEntryFull" ((PVar "inputs") (PVar "resolved")) (EApp (EApp (EApp (EVar "checkModulesEntryFullK") (EVar "inputs")) (EVar "None")) (EVar "resolved")))
+(DTypeSig false "checkModulesEntryFullK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))))
+(DFunDef false "checkModulesEntryFullK" ((PVar "inputs") (PVar "preludeKey") (PVar "resolved")) (EBlock (DoLet false false (PTuple PWild (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFullSplitK") (EVar "inputs")) (EVar "False")) (EVar "preludeKey")) (EVar "resolved"))) (DoExpr (ETuple (EVar "schemes") (EVar "errs") (EVar "warns")))))
+(DTypeSig false "checkModulesEntryFullSplitK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))
+(DFunDef false "checkModulesEntryFullSplitK" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "resolved")) (EApp (EVar "entrySplit") (EApp (EApp (EApp (EApp (EVar "entryReport") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "resolved"))))
 (DTypeSig true "entrySplit" (TyFun (TyCon "TcReport") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
 (DFunDef false "entrySplit" ((PVar "r")) (EBlock (DoLet false false (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EVar "checkModulesEntryFromDiags") (EFieldAccess (EVar "r") "trDiagnostics"))) (DoExpr (ETuple (EFieldAccess (EFieldAccess (EVar "r") "trPartial") "paCore") (EVar "schemes") (EVar "errs") (EVar "warns")))))
-(DTypeSig true "checkModulesEntryFullReportK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")))))))))
-(DFunDef false "checkModulesEntryFullReportK" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0")) (EApp (EVar "fst") (EApp (EVar "checkModulesEntryFullReportKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modules0")))))
+(DTypeSig true "checkModulesEntryFullReportK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs"))))))
+(DFunDef false "checkModulesEntryFullReportK" ((PVar "inputs") (PVar "valueMain") (PVar "resolved")) (EApp (EApp (EApp (EApp (EVar "entryReportOut") (EVar "inputs")) (EVar "valueMain")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EVar "resolved")))
+(DTypeSig false "entryReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "ResolvedProgram") (TyCon "TcReport"))))))
+(DFunDef false "entryReport" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "entryReportOut") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "resolved"))))
+(DTypeSig false "entryReportOut" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")))))))
+(DFunDef false "entryReportOut" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "checkModulesEntryFullReportKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "preludeKey")) (EVar "None")) (EVar "resolved")))))
 (DTypeSig false "checkModulesEntryFullReportKGraph" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
-(DFunDef false "checkModulesEntryFullReportKGraph" ((PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") PWild (PVar "preludeKey") PWild (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0"))) (EBlock (DoLet false false (PTuple (PVar "effectivePreludeKey") (PVar "effectiveCoreDecls0") (PVar "effectiveModules0")) (EMatch (EVar "modules0") (arm (PList (PTuple PWild (PVar "prog"))) () (EIf (EApp (EVar "programIsCore") (EVar "prog")) (ETuple (EVar "None") (EListLit) (EListLit (ETuple (ELit (LString "core")) (EVar "prog")))) (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0")))) (arm PWild () (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0"))))) (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "effectivePreludeKey")) (EVar "runtimeDecls")) (EVar "effectiveCoreDecls0")) (EVar "effectiveModules0")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
-(DTypeSig false "checkModulesEntryReportOut" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))))
-(DFunDef false "checkModulesEntryReportOut" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFullReportK") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PTuple PWild (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EVar "entrySplit") (EVar "report"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (ETuple (EApp (EVar "joinNl") (EBinOp "++" (EApp (EVar "schemeLines") (EVar "schemes")) (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "warns")))) (EVar "outputs"))) (arm PWild () (ETuple (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "errs")))) (EVar "outputs")))))))
-(DTypeSig false "checkModulesEntryHasErrors" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "Bool"))))))
-(DFunDef false "checkModulesEntryHasErrors" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PTuple PWild (PVar "errs") PWild) (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFull") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EVar "False")) (arm PWild () (EVar "True"))))))
-(DTypeSig true "checkOneScheme" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))
-(DFunDef false "checkOneScheme" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PTuple (PVar "rootId") (PVar "prog"))) (EBlock (DoLet false false (PTuple (PVar "schemes") PWild PWild) (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFull") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EListLit (ETuple (EVar "rootId") (EVar "prog"))))) (DoExpr (EApp (EVar "pubSchemes") (EVar "schemes")))))
-(DTypeSig true "checkOneSchemeFullK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))))))
-(DFunDef false "checkOneSchemeFullK" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "prog")) (EApp (EVar "fst") (EApp (EVar "checkOneSchemeFullKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "False")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EListLit (EVar "prog"))))))
+(DFunDef false "checkModulesEntryFullReportKGraph" ((PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0"))) (EBlock (DoLet false false (PTuple (PVar "effectivePreludeKey") (PVar "effectiveCoreDecls0") (PVar "effectiveModules0")) (EMatch (EVar "modules0") (arm (PList (PTuple PWild (PVar "prog"))) () (EIf (EApp (EVar "programIsCore") (EVar "prog")) (ETuple (EVar "None") (EListLit) (EListLit (ETuple (ELit (LString "core")) (EVar "prog")))) (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0")))) (arm PWild () (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0"))))) (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "effectivePreludeKey")) (EVar "keyed")) (EVar "runtimeDecls")) (EVar "effectiveCoreDecls0")) (EVar "effectiveModules0")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
+(DTypeSig false "checkModulesEntryReportOut" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))
+(DFunDef false "checkModulesEntryReportOut" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "entryReportOut") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved"))) (DoLet false false (PTuple PWild (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EVar "entrySplit") (EVar "report"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (ETuple (EApp (EVar "joinNl") (EBinOp "++" (EApp (EVar "schemeLines") (EVar "schemes")) (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "warns")))) (EVar "outputs"))) (arm PWild () (ETuple (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "errs")))) (EVar "outputs")))))))
+(DTypeSig false "checkModulesEntryHasErrors" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "Bool"))))
+(DFunDef false "checkModulesEntryHasErrors" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple PWild (PVar "errs") PWild) (EApp (EApp (EVar "checkModulesEntryFull") (EVar "inputs")) (EVar "resolved"))) (DoExpr (EApp (EVar "isNonEmptyL") (EVar "errs")))))
+(DTypeSig true "checkOneScheme" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
+(DFunDef false "checkOneScheme" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "schemes") PWild PWild) (EApp (EApp (EVar "checkModulesEntryFull") (EVar "inputs")) (EVar "resolved"))) (DoExpr (EApp (EVar "pubSchemes") (EVar "schemes")))))
+(DTypeSig true "checkOneSchemeFullK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))))
+(DFunDef false "checkOneSchemeFullK" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "checkOneSchemeFullKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "False")) (EVar "None")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EVar "None")) (EVar "resolved")))))
 (DTypeSig false "checkOneSchemeFullKGraph" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (TyCon "GraphCtx"))))
 (DFunDef false "checkOneSchemeFullKGraph" ((PVar "args")) (EBlock (DoLet false false (PTuple (PVar "report") (PVar "gctx")) (EApp (EVar "checkOneReportKGraph") (EVar "args"))) (DoLet false false (PTuple (PVar "coreSchemes") (PVar "schemes") PWild PWild) (EApp (EVar "entrySplit") (EVar "report"))) (DoExpr (ETuple (ETuple (EVar "coreSchemes") (EVar "schemes")) (EVar "gctx")))))
-(DTypeSig true "checkOneDiags" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))
-(DFunDef false "checkOneDiags" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkOneDiagsK") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "prog")))
-(DTypeSig false "checkOneDiagsK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))))
-(DFunDef false "checkOneDiagsK" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "prog")) (EBlock (DoLet false false (PTuple PWild PWild (PVar "errs") (PVar "warns")) (EApp (EVar "entrySplit") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkOneReportK") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "prog")))) (DoExpr (ETuple (EVar "errs") (EVar "warns")))))
-(DTypeSig true "checkOneReportK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "TcReport"))))))))
-(DFunDef false "checkOneReportK" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "prog")) (EApp (EVar "fst") (EApp (EVar "checkOneReportKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EListLit (EVar "prog"))))))
+(DTypeSig true "checkOneDiags" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))
+(DFunDef false "checkOneDiags" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple PWild PWild (PVar "errs") (PVar "warns")) (EApp (EVar "entrySplit") (EApp (EApp (EApp (EApp (EVar "entryReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved")))) (DoExpr (ETuple (EVar "errs") (EVar "warns")))))
+(DTypeSig true "checkOneReportK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "ResolvedProgram") (TyCon "TcReport")))))
+(DFunDef false "checkOneReportK" ((PVar "inputs") (PVar "valueMain") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "checkOneReportKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EVar "None")) (EVar "resolved")))))
 (DTypeSig false "checkOneReportKGraph" (TyFun (TyCon "DriveArgs") (TyTuple (TyCon "TcReport") (TyCon "GraphCtx"))))
 (DFunDef false "checkOneReportKGraph" ((PVar "args")) (EBlock (DoLet false false (PTuple (PTuple (PVar "report") PWild) (PVar "gctx")) (EApp (EVar "checkModulesEntryFullReportKGraph") (EVar "args"))) (DoExpr (ETuple (EVar "report") (EVar "gctx")))))
-(DTypeSig true "checkOneToLinesWithRuntime" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))))
-(DFunDef false "checkOneToLinesWithRuntime" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreProg") (PVar "userProg")) (EApp (EApp (EApp (EApp (EVar "checkModulesEntryReportOut") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreProg")) (EListLit (ETuple (ELit (LString "__user__")) (EVar "userProg")))))
-(DTypeSig true "checkOneToLinesWithRuntimeK" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))))
-(DFunDef false "checkOneToLinesWithRuntimeK" ((PVar "inputs") (PVar "preludeKey") (PVar "runtimeDecls") (PVar "coreProg") (PVar "userProg")) (EBlock (DoLet false false (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesEntryFullK") (EVar "inputs")) (EVar "preludeKey")) (EVar "runtimeDecls")) (EVar "coreProg")) (EListLit (ETuple (ELit (LString "__user__")) (EVar "userProg"))))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EApp (EVar "joinNl") (EBinOp "++" (EApp (EVar "schemeLines") (EVar "schemes")) (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "warns"))))) (arm PWild () (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "errs")))))))))
-(DTypeSig true "checkOneToLines" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
-(DFunDef false "checkOneToLines" ((PVar "inputs") (PVar "userProg")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "checkOneToLinesWithRuntime") (EVar "inputs")) (EListLit)) (EListLit)) (EVar "userProg"))))
-(DTypeSig true "checkOneErrorsWithRuntime" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool"))))))
-(DFunDef false "checkOneErrorsWithRuntime" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreProg") (PVar "userProg")) (EApp (EApp (EApp (EApp (EVar "checkModulesEntryHasErrors") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreProg")) (EListLit (ETuple (ELit (LString "__user__")) (EVar "userProg")))))
-(DTypeSig true "checkOneMatchToLines" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
-(DFunDef false "checkOneMatchToLines" ((PVar "inputs") (PVar "runtimeDecls") (PVar "prog")) (EBlock (DoLet false false (PTuple PWild (PVar "warns")) (EApp (EApp (EApp (EApp (EVar "checkOneDiags") (EVar "inputs")) (EVar "runtimeDecls")) (EListLit)) (ETuple (ELit (LString "__user__")) (EVar "prog")))) (DoExpr (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "warns"))))))
-(DTypeSig true "checkModulesEntryLines" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String"))))))
-(DFunDef false "checkModulesEntryLines" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EApp (EVar "joinNl") (EApp (EVar "schemeLines") (EApp (EVar "publishedEntrySchemes") (EApp (EApp (EApp (EApp (EVar "checkModules") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules"))))))
-(DTypeSig true "checkModulesAllLines" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String"))))))
-(DFunDef false "checkModulesAllLines" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "modules")) (EApp (EVar "joinNl") (EApp (EVar "allModuleLines") (EApp (EApp (EApp (EApp (EVar "checkModules") (EVar "inputs")) (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "modules")))))
+(DTypeSig true "checkOneToLinesWithRuntime" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))
+(DFunDef false "checkOneToLinesWithRuntime" ((PVar "inputs") (PVar "resolved")) (EApp (EApp (EVar "checkModulesEntryReportOut") (EVar "inputs")) (EVar "resolved")))
+(DTypeSig true "checkOneToLinesWithRuntimeK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
+(DFunDef false "checkOneToLinesWithRuntimeK" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EApp (EApp (EVar "checkModulesEntryFullK") (EVar "inputs")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EVar "resolved"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EApp (EVar "joinNl") (EBinOp "++" (EApp (EVar "schemeLines") (EVar "schemes")) (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "warns"))))) (arm PWild () (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "errs")))))))))
+(DTypeSig true "checkOneToLines" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
+(DFunDef false "checkOneToLines" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EVar "checkOneToLinesWithRuntime") (EVar "inputs")) (EVar "resolved"))))
+(DTypeSig true "checkOneErrorsWithRuntime" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "Bool"))))
+(DFunDef false "checkOneErrorsWithRuntime" ((PVar "inputs") (PVar "resolved")) (EApp (EApp (EVar "checkModulesEntryHasErrors") (EVar "inputs")) (EVar "resolved")))
+(DTypeSig true "checkOneMatchToLines" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
+(DFunDef false "checkOneMatchToLines" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple PWild (PVar "warns")) (EApp (EApp (EVar "checkOneDiags") (EVar "inputs")) (EVar "resolved"))) (DoExpr (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "warns"))))))
+(DTypeSig true "checkModulesEntryLines" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
+(DFunDef false "checkModulesEntryLines" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "joinNl") (EApp (EVar "schemeLines") (EApp (EVar "publishedEntrySchemes") (EApp (EApp (EVar "checkModules") (EVar "inputs")) (EVar "resolved"))))))
+(DTypeSig true "checkModulesAllLines" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
+(DFunDef false "checkModulesAllLines" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "joinNl") (EApp (EVar "allModuleLines") (EApp (EApp (EVar "checkModules") (EVar "inputs")) (EVar "resolved")))))
 (DTypeSig false "allModuleLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "allModuleLines" ((PList)) (EListLit))
 (DFunDef false "allModuleLines" ((PCons (PTuple (PVar "mid") (PVar "ss")) (PVar "rest"))) (EBinOp "::" (EBinOp "++" (ELit (LString "## MODULE ")) (EVar "mid")) (EBinOp "++" (EApp (EVar "schemeLines") (EVar "ss")) (EApp (EVar "allModuleLines") (EVar "rest")))))
-(DTypeSig true "elaborateModules" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ElabResult"))))))
-(DFunDef false "elaborateModules" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithSchemes") (EVar "inputs")) (EVar "False")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modulesIn")) (arm (PTuple (PVar "result") PWild PWild) () (EVar "result"))))
-(DTypeSig true "elaborateModulesWithSchemes" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ElabResult") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))))))
-(DFunDef false "elaborateModulesWithSchemes" ((PVar "inputs") (PVar "valueMain") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "r") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modulesIn"))) (DoLet false false (PTuple (PVar "core") (PVar "entrySchemes") PWild PWild) (EApp (EVar "entrySplit") (EVar "r"))) (DoExpr (ETuple (EVar "result") (EVar "core") (EVar "entrySchemes")))))
-(DTypeSig true "elaborateModulesWithReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")))))))))
-(DFunDef false "elaborateModulesWithReport" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn")) (EApp (EVar "fst") (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "None")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modulesIn")))))
-(DTypeSig true "elaborateModulesChainReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")))))))))))
-(DFunDef false "elaborateModulesChainReport" ((PVar "inputs") (PVar "valueMain") (PTuple (PVar "rk") (PVar "ck")) (PVar "chainKey") (PVar "stepKeys") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn")) (EApp (EVar "fst") (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "None")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EVar "chainFullKey") (EVar "rk")) (EVar "ck")) (EVar "chainKey")) (EVar "stepKeys")))) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modulesIn")))))
+(DTypeSig true "elaborateModules" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "ElabResult"))))
+(DFunDef false "elaborateModules" ((PVar "inputs") (PVar "resolved")) (EMatch (EApp (EApp (EApp (EVar "elaborateModulesWithSchemes") (EVar "inputs")) (EVar "False")) (EVar "resolved")) (arm (PTuple (PVar "result") PWild PWild) () (EVar "result"))))
+(DTypeSig true "elaborateModulesWithSchemes" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "ElabResult") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))))
+(DFunDef false "elaborateModulesWithSchemes" ((PVar "inputs") (PVar "valueMain") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "r") PWild) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "resolved"))) (DoLet false false (PTuple (PVar "core") (PVar "entrySchemes") PWild PWild) (EApp (EVar "entrySplit") (EVar "r"))) (DoExpr (ETuple (EVar "result") (EVar "core") (EVar "entrySchemes")))))
+(DTypeSig true "elaborateModulesWithReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")))))))
+(DFunDef false "elaborateModulesWithReport" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "None")) (EVar "None")) (EVar "resolved")))))
+(DTypeSig true "elaborateModulesChainReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs"))))))))
+(DFunDef false "elaborateModulesChainReport" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesKeyed") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved"))))
+(DTypeSig true "elaborateModulesKeyed" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyApp (TyCon "List") (TyCon "DeclEnvModule"))))))))))
+(DFunDef false "elaborateModulesKeyed" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "keyed") (EApp (EApp (EApp (EVar "chainKeyed") (EVar "chainKey")) (EVar "stepKeys")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved")))) (DoLet false false (PTuple (PVar "result") (PVar "ctx")) (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "None")) (EVar "keyed")) (EVar "resolved")))) (DoExpr (ETuple (EVar "result") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "ctx") "declEnvsRef") "value") "deModules")))))
 (DTypeSig false "elabTreesDrive" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
 (DFunDef false "elabTreesDrive" ((PVar "args")) (EApp (EVar "elabDriveResult") (EApp (EApp (EVar "driveGraphK") (EVar "GOutTrees")) (EVar "args"))))
 (DTypeSig false "elabDriveResult" (TyFun (TyCon "GraphDrive") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
 (DFunDef false "elabDriveResult" ((PVar "g")) (ETuple (ETuple (ERecordCreate "ElabResult" ((fa "erCore" (EFieldAccess (EVar "g") "gdCore")) (fa "erModules" (EFieldAccess (EVar "g") "gdModules")) (fa "erPerModule" (EApp (EApp (EMethodRef "map") (EVar "dropModSchemes")) (EFieldAccess (EVar "g") "gdPerMod"))) (fa "erResidual" (EFieldAccess (EVar "g") "gdResidual")) (fa "erEvidence" (EFieldAccess (EVar "g") "gdEvTable")) (fa "erDispositions" (EFieldAccess (EVar "g") "gdDispositions")) (fa "erFacts" (EApp (EApp (EVar "elabFactsOf") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdBinders"))))) (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))
-(DTypeSig true "elaborateModulesReport" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "TcReport"))))))
-(DFunDef false "elaborateModulesReport" ((PVar "inputs") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modulesIn")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "runtimeDecls")) (EVar "coreDecls0")) (EVar "modulesIn")) (arm (PTuple PWild (PVar "report") PWild) () (EVar "report"))))
+(DTypeSig true "elaborateModulesReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "TcReport"))))
+(DFunDef false "elaborateModulesReport" ((PVar "inputs") (PVar "resolved")) (EMatch (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved")) (arm (PTuple PWild (PVar "report") PWild) () (EVar "report"))))
 (DTypeSig false "attachDrainFindings" (TyFun (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags")))))
 (DFunDef false "attachDrainFindings" ((PList) (PVar "perMod")) (EVar "perMod"))
 (DFunDef false "attachDrainFindings" ((PVar "findings") (PVar "perMod")) (EBlock (DoLet false false (PVar "orphans") (EApp (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "pm")) (EBinOp "==" (EApp (EVar "fst") (EVar "pm")) (EFieldAccess (EVar "f") "dfModule")))) (EVar "perMod"))))) (EVar "findings"))) (DoExpr (EMatch (EVar "orphans") (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "f") PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence hole in module `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "dfModule"))) (ELit (LString "`, which has no diagnostics list: "))) (EApp (EVar "$core.display") (EApp (EVar "tcMsg") (EFieldAccess (EVar "f") "dfDiag")))) (ELit (LString ""))))))) (DoLet false false (PVar "erred") (EApp (EApp (EVar "anyList") (ELam ((PVar "pm")) (EApp (EVar "isNonEmptyL") (EApp (EVar "modDiagErrs") (EVar "pm"))))) (EVar "perMod"))) (DoLet false false (PVar "kept") (EIf (EVar "erred") (EApp (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EVar "not") (EFieldAccess (EVar "f") "dfLive")))) (EVar "findings")) (EVar "findings"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "pm")) (EApp (EApp (EVar "findingsOnto") (EVar "kept")) (EVar "pm")))) (EVar "perMod")))))

@@ -60,6 +60,12 @@ test "located traps and panic carry the emitted noreturn prototypes" = expectAll
       (Some "declare void @mdk_oob_at_at(i64, i64) noreturn")
       (map declareLine (siteTrapDecl "mdk_oob_at")),
     expectEqual
+      (Some "declare void @mdk_oob_msg_at(i64, i64) noreturn")
+      (map declareLine (siteTrapDecl "mdk_oob_msg")),
+    expectEqual
+      (Some "declare void @mdk_slice_oob_at(i64, i64, i64) noreturn")
+      (map declareLine (siteTrapDecl "mdk_slice_oob")),
+    expectEqual
       (Some "declare void @mdk_int_overflow_at(i64, i64, i64, i64) noreturn")
       (map declareLine (siteTrapDecl "mdk_int_overflow")),
     expectEqual
