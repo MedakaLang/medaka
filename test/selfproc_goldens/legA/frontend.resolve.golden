@@ -153,6 +153,7 @@ foldDeclProvenance : (UsePath -> String -> String) -> (Map String (List String),
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
 foldMergedProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
 foreignKeywordNotes : List (String, String)
+foreignValueAliases : List (String, String)
 funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
 hasNullaryClause : List FunClause -> Bool
 haskellCtorAliases : List (String, String)
@@ -210,7 +211,7 @@ letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
 letBindBinderId : LetBind -> BinderId
 letBindDupErrors : Option Loc -> String -> List FunClause -> List ResError
 letBinders : List LetBind -> List (String, BinderId)
-libraryRenames : List (String, String)
+libraryRenames : List (String, (String, List String))
 locKey : Option Loc -> String
 localBinding : Env -> Scope -> String -> Bool
 localMember : String -> String -> String

@@ -1,0 +1,10 @@
+total : List Int -> Int
+total xs = len xs
+
+shown : Int -> String
+shown n = str n
+
+codeOf : Char -> Int
+codeOf c = ord c
+
+main = println (shown (total [1, 2] + codeOf 'a'))

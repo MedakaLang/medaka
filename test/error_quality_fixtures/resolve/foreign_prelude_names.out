@@ -1,0 +1,18 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/resolve/foreign_prelude_names.mdk:2:11: unbound variable `len`; did you mean `length`?
+  |
+2 | total xs = len xs
+  |            ^
+  help: did you mean `length`?
+error: test/error_quality_fixtures/resolve/foreign_prelude_names.mdk:5:10: unbound variable `str`; did you mean `display`?
+  |
+5 | shown n = str n
+  |           ^
+  help: did you mean `display`?
+error: test/error_quality_fixtures/resolve/foreign_prelude_names.mdk:8:11: unbound variable `ord`; did you mean `charCode`? (Haskell's `ord` is `charCode` in Medaka)
+  |
+8 | codeOf c = ord c
+  |            ^
+  help: did you mean `charCode`?

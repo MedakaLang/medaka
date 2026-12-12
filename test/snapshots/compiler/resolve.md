@@ -1,5 +1,5 @@
 # META
-source_lines=6524
+source_lines=6614
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -1314,15 +1314,18 @@ renamedHint : List (String, List String) ->
   ResError
 renamedHint exports n l s = match lookupAssoc n libraryRenames
   None => UnboundVariable n l s
-  Some sug => match sortUniqS (flatMap (matchesExport sug) exports)
-    [] => UnboundVariable n l s
-    mods => UnboundVariableRenamed n sug mods l
+  Some (sug, homes) =>
+    let exporters = sortUniqS (flatMap (matchesExport sug) exports)
+    match filter (m => contains m homes) exporters
+      [] => UnboundVariable n l s
+      mods => UnboundVariableRenamed n sug mods l
 
 -- The library's spelling of `n` and the imported modules that export it.
 renamedIn : Env -> String -> Option (String, List String)
 renamedIn env n = do
-  sug <- lookupAssoc n libraryRenames
-  match dedup (modulesExportingName env sug)
+  (sug, homes) <- lookupAssoc n libraryRenames
+  let exporters = dedup (modulesExportingName env sug)
+  match filter (m => contains m homes) exporters
     [] => None
     mods => Some (sug, mods)
 
@@ -1336,7 +1339,7 @@ hintableUnboundNames errs = dedup (flatMap hintableName errs)
 hintableName : ResError -> List String
 hintableName (UnboundVariable n _ _) = match splitOnChar '.' n
   [_] => match lookupAssoc n libraryRenames
-    Some sug => [n, sug]
+    Some (sug, _) => [n, sug]
     None => [n]
   _ => []
 hintableName (UnboundVariableExported n _ _) = [n]
@@ -1591,21 +1594,107 @@ haskellValueAliases = [
   ("undefined", "panic"),
   ("id", "identity"),
   ("null", "isEmpty"),
+  ("maybe", "option"),
+  ("either", "result"),
+  ("isLeft", "isErr"),
+  ("isRight", "isOk"),
+  ("fromJust", "optionOrPanic"),
+  ("mapM", "traverse"),
+  ("forM", "traverse"),
+  ("even", "isEven"),
+  ("odd", "isOdd"),
+  ("ord", "charCode"),
+  ("chr", "charFromCode"),
+  ("fromIntegral", "intToFloat"),
+  ("ceiling", "ceil"),
+  ("exitWith", "exit"),
+  ("getLine", "readLine"),
+  ("getContents", "readAll"),
+  ("getArgs", "args"),
+]
+
+-- A prelude value as Python, JavaScript, Rust, Scala, Elm or the shell names
+-- it.  The answer is the bare did-you-mean: no one language owns these names.
+foreignValueAliases : List (String, String)
+foreignValueAliases = [
+  ("len", "length"),
+  ("strlen", "stringLength"),
+  ("str", "display"),
+  ("toString", "display"),
+  ("input", "readLine"),
+  ("puts", "println"),
+  ("echo", "println"),
+  ("die", "panic"),
+  ("environ", "environment"),
+  ("flatten", "flat"),
+  ("foldLeft", "fold"),
+  ("unwrap", "optionOrPanic"),
+  ("unwrapOr", "optionOr"),
+  ("unwrap_or", "optionOr"),
+  ("getOrElse", "optionOr"),
+  ("withDefault", "optionOr"),
 ]
 
 -- A value another language's library has under one name and this one has under
--- another, in a module rather than the prelude.  A row answers only where a
--- module exports its right-hand name, and the answer names that module.
-libraryRenames : List (String, String)
+-- another, in a module rather than the prelude: the name written, the library's
+-- name, and the modules it is meant in.  A row answers only where one of those
+-- modules exports the library's name, and the answer names that module: a
+-- module that exports the same name for another type (`toInt` of `u8`) is not
+-- what the writer of `parseInt` was after.
+libraryRenames : List (String, (String, List String))
 libraryRenames = [
-  ("isAlpha", "isAlphaAscii"),
-  ("isLetter", "isAlphaAscii"),
-  ("isAlphaNum", "isAlphaNumAscii"),
-  ("isAlnum", "isAlphaNumAscii"),
-  ("isUpper", "isUpperAscii"),
-  ("isLower", "isLowerAscii"),
-  ("isPunctuation", "isPunctAscii"),
-  ("isPunct", "isPunctAscii"),
+  ("isAlpha", ("isAlphaAscii", ["string"])),
+  ("isalpha", ("isAlphaAscii", ["string"])),
+  ("isLetter", ("isAlphaAscii", ["string"])),
+  ("isAlphaNum", ("isAlphaNumAscii", ["string"])),
+  ("isAlnum", ("isAlphaNumAscii", ["string"])),
+  ("isalnum", ("isAlphaNumAscii", ["string"])),
+  ("isUpper", ("isUpperAscii", ["string"])),
+  ("isupper", ("isUpperAscii", ["string"])),
+  ("isLower", ("isLowerAscii", ["string"])),
+  ("islower", ("isLowerAscii", ["string"])),
+  ("isPunctuation", ("isPunctAscii", ["string"])),
+  ("isPunct", ("isPunctAscii", ["string"])),
+  ("isdigit", ("isDigit", ["string"])),
+  ("isspace", ("isSpace", ["string"])),
+  ("upper", ("toUpper", ["string"])),
+  ("toUpperCase", ("toUpper", ["string"])),
+  ("lower", ("toLower", ["string"])),
+  ("toLowerCase", ("toLower", ["string"])),
+  ("strip", ("trim", ["string"])),
+  ("lstrip", ("trimLeft", ["string"])),
+  ("trimStart", ("trimLeft", ["string"])),
+  ("rstrip", ("trimRight", ["string"])),
+  ("trimEnd", ("trimRight", ["string"])),
+  ("startswith", ("startsWith", ["string"])),
+  ("isPrefixOf", ("startsWith", ["list", "string"])),
+  ("endswith", ("endsWith", ["string"])),
+  ("isSuffixOf", ("endsWith", ["list", "string"])),
+  ("isInfixOf", ("contains", ["string"])),
+  ("includes", ("contains", ["string"])),
+  ("substring", ("sliceClamped", ["string"])),
+  ("substr", ("sliceClamped", ["string"])),
+  ("splitOn", ("split", ["list", "string"])),
+  ("splitlines", ("lines", ["string"])),
+  ("parseInt", ("toInt", ["string"])),
+  ("parseFloat", ("toFloat", ["string"])),
+  ("enumerate", ("indexed", ["list"])),
+  ("zipWithIndex", ("indexed", ["list"])),
+  ("imap", ("mapWithIndex", ["array", "list"])),
+  ("sorted", ("sort", ["array", "list"])),
+  ("reversed", ("reverse", ["array", "list", "string"])),
+  ("uniq", ("nub", ["list"])),
+  ("unique", ("nub", ["list"])),
+  ("distinct", ("nub", ["list"])),
+  ("dedup", ("nub", ["list"])),
+  ("catMaybes", ("somes", ["list"])),
+  ("mapMaybe", ("filterMap", ["list"])),
+  ("lefts", ("errs", ["list"])),
+  ("rights", ("oks", ["list"])),
+  ("scanl", ("scanLeft", ["list"])),
+  ("scanr", ("scanRight", ["list"])),
+  ("chunksOf", ("chunks", ["list"])),
+  ("mod", ("floorMod", ["math"])),
 ]
 
 haskellCtorAliases : List (String, String)
@@ -1654,10 +1743,11 @@ haskellNote bad sug =
 -- meant a local).
 suggestName : Env -> Scope -> String -> Option String
 suggestName env scope n =
-  match lookupAssoc n (haskellValueAliases ++ haskellCtorAliases)
+  let aliases = haskellValueAliases ++ foreignValueAliases ++ haskellCtorAliases
+  match lookupAssoc n aliases
     Some sug => Some sug
     None => match lookupAssoc n libraryRenames
-      Some sug if lookupValue env scope sug => Some sug
+      Some (sug, _) if lookupValue env scope sug => Some sug
       _ => suggestNameFuzzy env scope n
 
 suggestNameFuzzy : Env -> Scope -> String -> Option String
@@ -6783,13 +6873,13 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "hintFromExports" ((PVar "exports") (PCon "UnboundVariableExported" (PVar "n") (PVar "imported") (PVar "l"))) (EBlock (DoLet false false (PVar "others") (EApp (EVar "sortUniqS") (EApp (EApp (EVar "flatMap") (EApp (EVar "matchesExport") (EVar "n"))) (EVar "exports")))) (DoExpr (EApp (EApp (EApp (EVar "UnboundVariableExported") (EVar "n")) (EBinOp "++" (EVar "imported") (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "m")) (EVar "imported"))))) (EVar "others")))) (EVar "l")))))
 (DFunDef false "hintFromExports" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "renamedHint" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "ResError"))))))
-(DFunDef false "renamedHint" ((PVar "exports") (PVar "n") (PVar "l") (PVar "s")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "l")) (EVar "s"))) (arm (PCon "Some" (PVar "sug")) () (EMatch (EApp (EVar "sortUniqS") (EApp (EApp (EVar "flatMap") (EApp (EVar "matchesExport") (EVar "sug"))) (EVar "exports"))) (arm (PList) () (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "l")) (EVar "s"))) (arm (PVar "mods") () (EApp (EApp (EApp (EApp (EVar "UnboundVariableRenamed") (EVar "n")) (EVar "sug")) (EVar "mods")) (EVar "l")))))))
+(DFunDef false "renamedHint" ((PVar "exports") (PVar "n") (PVar "l") (PVar "s")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "l")) (EVar "s"))) (arm (PCon "Some" (PTuple (PVar "sug") (PVar "homes"))) () (EBlock (DoLet false false (PVar "exporters") (EApp (EVar "sortUniqS") (EApp (EApp (EVar "flatMap") (EApp (EVar "matchesExport") (EVar "sug"))) (EVar "exports")))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EApp (EApp (EVar "contains") (EVar "m")) (EVar "homes")))) (EVar "exporters")) (arm (PList) () (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "l")) (EVar "s"))) (arm (PVar "mods") () (EApp (EApp (EApp (EApp (EVar "UnboundVariableRenamed") (EVar "n")) (EVar "sug")) (EVar "mods")) (EVar "l")))))))))
 (DTypeSig false "renamedIn" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "renamedIn" ((PVar "env") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames"))) (ELam ((PVar "sug")) (EMatch (EApp (EVar "dedup") (EApp (EApp (EVar "modulesExportingName") (EVar "env")) (EVar "sug"))) (arm (PList) () (EVar "None")) (arm (PVar "mods") () (EApp (EVar "Some") (ETuple (EVar "sug") (EVar "mods"))))))))
+(DFunDef false "renamedIn" ((PVar "env") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "sug") (PVar "homes")) () (ELet false (PVar "exporters") (EApp (EVar "dedup") (EApp (EApp (EVar "modulesExportingName") (EVar "env")) (EVar "sug"))) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EApp (EApp (EVar "contains") (EVar "m")) (EVar "homes")))) (EVar "exporters")) (arm (PList) () (EVar "None")) (arm (PVar "mods") () (EApp (EVar "Some") (ETuple (EVar "sug") (EVar "mods")))))))))))
 (DTypeSig true "hintableUnboundNames" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "hintableUnboundNames" ((PVar "errs")) (EApp (EVar "dedup") (EApp (EApp (EVar "flatMap") (EVar "hintableName")) (EVar "errs"))))
 (DTypeSig false "hintableName" (TyFun (TyCon "ResError") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "hintableName" ((PCon "UnboundVariable" (PVar "n") PWild PWild)) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList PWild) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PVar "sug")) () (EListLit (EVar "n") (EVar "sug"))) (arm (PCon "None") () (EListLit (EVar "n"))))) (arm PWild () (EListLit))))
+(DFunDef false "hintableName" ((PCon "UnboundVariable" (PVar "n") PWild PWild)) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList PWild) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) () (EListLit (EVar "n") (EVar "sug"))) (arm (PCon "None") () (EListLit (EVar "n"))))) (arm PWild () (EListLit))))
 (DFunDef false "hintableName" ((PCon "UnboundVariableExported" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "hintableName" (PWild) (EListLit))
 (DTypeSig true "exportedValueNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -6841,9 +6931,11 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "haskellTypeAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "haskellTypeAliases" () (EListLit (ETuple (ELit (LString "Functor")) (ELit (LString "Mappable"))) (ETuple (ELit (LString "Monad")) (ELit (LString "Thenable"))) (ETuple (ELit (LString "Maybe")) (ELit (LString "Option"))) (ETuple (ELit (LString "Either")) (ELit (LString "Result")))))
 (DTypeSig false "haskellValueAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellValueAliases" () (EListLit (ETuple (ELit (LString "fmap")) (ELit (LString "map"))) (ETuple (ELit (LString "return")) (ELit (LString "pure"))) (ETuple (ELit (LString "show")) (ELit (LString "debug"))) (ETuple (ELit (LString "mappend")) (ELit (LString "append"))) (ETuple (ELit (LString "mempty")) (ELit (LString "empty"))) (ETuple (ELit (LString "foldr")) (ELit (LString "foldRight"))) (ETuple (ELit (LString "foldl")) (ELit (LString "fold"))) (ETuple (ELit (LString "concatMap")) (ELit (LString "flatMap"))) (ETuple (ELit (LString "mapM_")) (ELit (LString "each"))) (ETuple (ELit (LString "forM_")) (ELit (LString "each"))) (ETuple (ELit (LString "traverse_")) (ELit (LString "each"))) (ETuple (ELit (LString "fromMaybe")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "isJust")) (ELit (LString "isSome"))) (ETuple (ELit (LString "isNothing")) (ELit (LString "isNone"))) (ETuple (ELit (LString "print")) (ELit (LString "println"))) (ETuple (ELit (LString "error")) (ELit (LString "panic"))) (ETuple (ELit (LString "undefined")) (ELit (LString "panic"))) (ETuple (ELit (LString "id")) (ELit (LString "identity"))) (ETuple (ELit (LString "null")) (ELit (LString "isEmpty")))))
-(DTypeSig false "libraryRenames" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "libraryRenames" () (EListLit (ETuple (ELit (LString "isAlpha")) (ELit (LString "isAlphaAscii"))) (ETuple (ELit (LString "isLetter")) (ELit (LString "isAlphaAscii"))) (ETuple (ELit (LString "isAlphaNum")) (ELit (LString "isAlphaNumAscii"))) (ETuple (ELit (LString "isAlnum")) (ELit (LString "isAlphaNumAscii"))) (ETuple (ELit (LString "isUpper")) (ELit (LString "isUpperAscii"))) (ETuple (ELit (LString "isLower")) (ELit (LString "isLowerAscii"))) (ETuple (ELit (LString "isPunctuation")) (ELit (LString "isPunctAscii"))) (ETuple (ELit (LString "isPunct")) (ELit (LString "isPunctAscii")))))
+(DFunDef false "haskellValueAliases" () (EListLit (ETuple (ELit (LString "fmap")) (ELit (LString "map"))) (ETuple (ELit (LString "return")) (ELit (LString "pure"))) (ETuple (ELit (LString "show")) (ELit (LString "debug"))) (ETuple (ELit (LString "mappend")) (ELit (LString "append"))) (ETuple (ELit (LString "mempty")) (ELit (LString "empty"))) (ETuple (ELit (LString "foldr")) (ELit (LString "foldRight"))) (ETuple (ELit (LString "foldl")) (ELit (LString "fold"))) (ETuple (ELit (LString "concatMap")) (ELit (LString "flatMap"))) (ETuple (ELit (LString "mapM_")) (ELit (LString "each"))) (ETuple (ELit (LString "forM_")) (ELit (LString "each"))) (ETuple (ELit (LString "traverse_")) (ELit (LString "each"))) (ETuple (ELit (LString "fromMaybe")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "isJust")) (ELit (LString "isSome"))) (ETuple (ELit (LString "isNothing")) (ELit (LString "isNone"))) (ETuple (ELit (LString "print")) (ELit (LString "println"))) (ETuple (ELit (LString "error")) (ELit (LString "panic"))) (ETuple (ELit (LString "undefined")) (ELit (LString "panic"))) (ETuple (ELit (LString "id")) (ELit (LString "identity"))) (ETuple (ELit (LString "null")) (ELit (LString "isEmpty"))) (ETuple (ELit (LString "maybe")) (ELit (LString "option"))) (ETuple (ELit (LString "either")) (ELit (LString "result"))) (ETuple (ELit (LString "isLeft")) (ELit (LString "isErr"))) (ETuple (ELit (LString "isRight")) (ELit (LString "isOk"))) (ETuple (ELit (LString "fromJust")) (ELit (LString "optionOrPanic"))) (ETuple (ELit (LString "mapM")) (ELit (LString "traverse"))) (ETuple (ELit (LString "forM")) (ELit (LString "traverse"))) (ETuple (ELit (LString "even")) (ELit (LString "isEven"))) (ETuple (ELit (LString "odd")) (ELit (LString "isOdd"))) (ETuple (ELit (LString "ord")) (ELit (LString "charCode"))) (ETuple (ELit (LString "chr")) (ELit (LString "charFromCode"))) (ETuple (ELit (LString "fromIntegral")) (ELit (LString "intToFloat"))) (ETuple (ELit (LString "ceiling")) (ELit (LString "ceil"))) (ETuple (ELit (LString "exitWith")) (ELit (LString "exit"))) (ETuple (ELit (LString "getLine")) (ELit (LString "readLine"))) (ETuple (ELit (LString "getContents")) (ELit (LString "readAll"))) (ETuple (ELit (LString "getArgs")) (ELit (LString "args")))))
+(DTypeSig false "foreignValueAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
+(DFunDef false "foreignValueAliases" () (EListLit (ETuple (ELit (LString "len")) (ELit (LString "length"))) (ETuple (ELit (LString "strlen")) (ELit (LString "stringLength"))) (ETuple (ELit (LString "str")) (ELit (LString "display"))) (ETuple (ELit (LString "toString")) (ELit (LString "display"))) (ETuple (ELit (LString "input")) (ELit (LString "readLine"))) (ETuple (ELit (LString "puts")) (ELit (LString "println"))) (ETuple (ELit (LString "echo")) (ELit (LString "println"))) (ETuple (ELit (LString "die")) (ELit (LString "panic"))) (ETuple (ELit (LString "environ")) (ELit (LString "environment"))) (ETuple (ELit (LString "flatten")) (ELit (LString "flat"))) (ETuple (ELit (LString "foldLeft")) (ELit (LString "fold"))) (ETuple (ELit (LString "unwrap")) (ELit (LString "optionOrPanic"))) (ETuple (ELit (LString "unwrapOr")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "unwrap_or")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "getOrElse")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "withDefault")) (ELit (LString "optionOr")))))
+(DTypeSig false "libraryRenames" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "libraryRenames" () (EListLit (ETuple (ELit (LString "isAlpha")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isalpha")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isLetter")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isAlphaNum")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isAlnum")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isalnum")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isUpper")) (ETuple (ELit (LString "isUpperAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isupper")) (ETuple (ELit (LString "isUpperAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isLower")) (ETuple (ELit (LString "isLowerAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "islower")) (ETuple (ELit (LString "isLowerAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isPunctuation")) (ETuple (ELit (LString "isPunctAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isPunct")) (ETuple (ELit (LString "isPunctAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isdigit")) (ETuple (ELit (LString "isDigit")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isspace")) (ETuple (ELit (LString "isSpace")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "upper")) (ETuple (ELit (LString "toUpper")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "toUpperCase")) (ETuple (ELit (LString "toUpper")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "lower")) (ETuple (ELit (LString "toLower")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "toLowerCase")) (ETuple (ELit (LString "toLower")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "strip")) (ETuple (ELit (LString "trim")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "lstrip")) (ETuple (ELit (LString "trimLeft")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "trimStart")) (ETuple (ELit (LString "trimLeft")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "rstrip")) (ETuple (ELit (LString "trimRight")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "trimEnd")) (ETuple (ELit (LString "trimRight")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "startswith")) (ETuple (ELit (LString "startsWith")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isPrefixOf")) (ETuple (ELit (LString "startsWith")) (EListLit (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "endswith")) (ETuple (ELit (LString "endsWith")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isSuffixOf")) (ETuple (ELit (LString "endsWith")) (EListLit (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "isInfixOf")) (ETuple (ELit (LString "contains")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "includes")) (ETuple (ELit (LString "contains")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "substring")) (ETuple (ELit (LString "sliceClamped")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "substr")) (ETuple (ELit (LString "sliceClamped")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "splitOn")) (ETuple (ELit (LString "split")) (EListLit (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "splitlines")) (ETuple (ELit (LString "lines")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "parseInt")) (ETuple (ELit (LString "toInt")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "parseFloat")) (ETuple (ELit (LString "toFloat")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "enumerate")) (ETuple (ELit (LString "indexed")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "zipWithIndex")) (ETuple (ELit (LString "indexed")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "imap")) (ETuple (ELit (LString "mapWithIndex")) (EListLit (ELit (LString "array")) (ELit (LString "list"))))) (ETuple (ELit (LString "sorted")) (ETuple (ELit (LString "sort")) (EListLit (ELit (LString "array")) (ELit (LString "list"))))) (ETuple (ELit (LString "reversed")) (ETuple (ELit (LString "reverse")) (EListLit (ELit (LString "array")) (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "uniq")) (ETuple (ELit (LString "nub")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "unique")) (ETuple (ELit (LString "nub")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "distinct")) (ETuple (ELit (LString "nub")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "dedup")) (ETuple (ELit (LString "nub")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "catMaybes")) (ETuple (ELit (LString "somes")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "mapMaybe")) (ETuple (ELit (LString "filterMap")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "lefts")) (ETuple (ELit (LString "errs")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "rights")) (ETuple (ELit (LString "oks")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "scanl")) (ETuple (ELit (LString "scanLeft")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "scanr")) (ETuple (ELit (LString "scanRight")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "chunksOf")) (ETuple (ELit (LString "chunks")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "mod")) (ETuple (ELit (LString "floorMod")) (EListLit (ELit (LString "math")))))))
 (DTypeSig false "haskellCtorAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "haskellCtorAliases" () (EListLit (ETuple (ELit (LString "Just")) (ELit (LString "Some"))) (ETuple (ELit (LString "Nothing")) (ELit (LString "None"))) (ETuple (ELit (LString "Left")) (ELit (LString "Err"))) (ETuple (ELit (LString "Right")) (ELit (LString "Ok"))) (ETuple (ELit (LString "LT")) (ELit (LString "Lt"))) (ETuple (ELit (LString "EQ")) (ELit (LString "Eq"))) (ETuple (ELit (LString "GT")) (ELit (LString "Gt")))))
 (DTypeSig false "isHaskellAliasPair" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -6854,7 +6946,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "haskellNote" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "haskellNote" ((PVar "bad") (PVar "sug")) (EIf (EApp (EApp (EVar "isHaskellAliasPair") (EVar "bad")) (EVar "sug")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (Haskell's `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "` is `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "` in Medaka)"))) (ELit (LString ""))))
 (DTypeSig false "suggestName" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PVar "sug")) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))
+(DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases")) (EVar "haskellCtorAliases"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "aliases")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))))
 (DTypeSig false "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestNameFuzzy" ((PVar "env") (PVar "scope") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "q") (EApp (EVar "sugQueryOf") (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "bestOfNames") (EVar "q")) (EApp (EVar "scopeNames") (EVar "scope"))) (arm (PCon "Some" (PVar "best")) () (EApp (EVar "Some") (EVar "best"))) (arm (PCon "None") () (EApp (EApp (EVar "bestOfPool") (EVar "q")) (EApp (EVar "sugValuePool") (EVar "env"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "placeholderNote" (TyCon "String"))
@@ -8340,13 +8432,13 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "hintFromExports" ((PVar "exports") (PCon "UnboundVariableExported" (PVar "n") (PVar "imported") (PVar "l"))) (EBlock (DoLet false false (PVar "others") (EApp (EVar "sortUniqS") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "matchesExport") (EVar "n"))) (EVar "exports")))) (DoExpr (EApp (EApp (EApp (EVar "UnboundVariableExported") (EVar "n")) (EBinOp "++" (EVar "imported") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "m")) (EVar "imported"))))) (EVar "others")))) (EVar "l")))))
 (DFunDef false "hintFromExports" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "renamedHint" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "ResError"))))))
-(DFunDef false "renamedHint" ((PVar "exports") (PVar "n") (PVar "l") (PVar "s")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "l")) (EVar "s"))) (arm (PCon "Some" (PVar "sug")) () (EMatch (EApp (EVar "sortUniqS") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "matchesExport") (EVar "sug"))) (EVar "exports"))) (arm (PList) () (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "l")) (EVar "s"))) (arm (PVar "mods") () (EApp (EApp (EApp (EApp (EVar "UnboundVariableRenamed") (EVar "n")) (EVar "sug")) (EVar "mods")) (EVar "l")))))))
+(DFunDef false "renamedHint" ((PVar "exports") (PVar "n") (PVar "l") (PVar "s")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "l")) (EVar "s"))) (arm (PCon "Some" (PTuple (PVar "sug") (PVar "homes"))) () (EBlock (DoLet false false (PVar "exporters") (EApp (EVar "sortUniqS") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "matchesExport") (EVar "sug"))) (EVar "exports")))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EApp (EApp (EVar "contains") (EVar "m")) (EVar "homes")))) (EVar "exporters")) (arm (PList) () (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "l")) (EVar "s"))) (arm (PVar "mods") () (EApp (EApp (EApp (EApp (EVar "UnboundVariableRenamed") (EVar "n")) (EVar "sug")) (EVar "mods")) (EVar "l")))))))))
 (DTypeSig false "renamedIn" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "renamedIn" ((PVar "env") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames"))) (ELam ((PVar "sug")) (EMatch (EApp (EVar "dedup") (EApp (EApp (EVar "modulesExportingName") (EVar "env")) (EVar "sug"))) (arm (PList) () (EVar "None")) (arm (PVar "mods") () (EApp (EVar "Some") (ETuple (EVar "sug") (EVar "mods"))))))))
+(DFunDef false "renamedIn" ((PVar "env") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "sug") (PVar "homes")) () (ELet false (PVar "exporters") (EApp (EVar "dedup") (EApp (EApp (EVar "modulesExportingName") (EVar "env")) (EVar "sug"))) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EApp (EApp (EVar "contains") (EVar "m")) (EVar "homes")))) (EVar "exporters")) (arm (PList) () (EVar "None")) (arm (PVar "mods") () (EApp (EVar "Some") (ETuple (EVar "sug") (EVar "mods")))))))))))
 (DTypeSig true "hintableUnboundNames" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "hintableUnboundNames" ((PVar "errs")) (EApp (EVar "dedup") (EApp (EApp (EDictApp "flatMap") (EVar "hintableName")) (EVar "errs"))))
 (DTypeSig false "hintableName" (TyFun (TyCon "ResError") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "hintableName" ((PCon "UnboundVariable" (PVar "n") PWild PWild)) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList PWild) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PVar "sug")) () (EListLit (EVar "n") (EVar "sug"))) (arm (PCon "None") () (EListLit (EVar "n"))))) (arm PWild () (EListLit))))
+(DFunDef false "hintableName" ((PCon "UnboundVariable" (PVar "n") PWild PWild)) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList PWild) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) () (EListLit (EVar "n") (EVar "sug"))) (arm (PCon "None") () (EListLit (EVar "n"))))) (arm PWild () (EListLit))))
 (DFunDef false "hintableName" ((PCon "UnboundVariableExported" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "hintableName" (PWild) (EListLit))
 (DTypeSig true "exportedValueNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -8398,9 +8490,11 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "haskellTypeAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "haskellTypeAliases" () (EListLit (ETuple (ELit (LString "Functor")) (ELit (LString "Mappable"))) (ETuple (ELit (LString "Monad")) (ELit (LString "Thenable"))) (ETuple (ELit (LString "Maybe")) (ELit (LString "Option"))) (ETuple (ELit (LString "Either")) (ELit (LString "Result")))))
 (DTypeSig false "haskellValueAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellValueAliases" () (EListLit (ETuple (ELit (LString "fmap")) (ELit (LString "map"))) (ETuple (ELit (LString "return")) (ELit (LString "pure"))) (ETuple (ELit (LString "show")) (ELit (LString "debug"))) (ETuple (ELit (LString "mappend")) (ELit (LString "append"))) (ETuple (ELit (LString "mempty")) (ELit (LString "empty"))) (ETuple (ELit (LString "foldr")) (ELit (LString "foldRight"))) (ETuple (ELit (LString "foldl")) (ELit (LString "fold"))) (ETuple (ELit (LString "concatMap")) (ELit (LString "flatMap"))) (ETuple (ELit (LString "mapM_")) (ELit (LString "each"))) (ETuple (ELit (LString "forM_")) (ELit (LString "each"))) (ETuple (ELit (LString "traverse_")) (ELit (LString "each"))) (ETuple (ELit (LString "fromMaybe")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "isJust")) (ELit (LString "isSome"))) (ETuple (ELit (LString "isNothing")) (ELit (LString "isNone"))) (ETuple (ELit (LString "print")) (ELit (LString "println"))) (ETuple (ELit (LString "error")) (ELit (LString "panic"))) (ETuple (ELit (LString "undefined")) (ELit (LString "panic"))) (ETuple (ELit (LString "id")) (ELit (LString "identity"))) (ETuple (ELit (LString "null")) (ELit (LString "isEmpty")))))
-(DTypeSig false "libraryRenames" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "libraryRenames" () (EListLit (ETuple (ELit (LString "isAlpha")) (ELit (LString "isAlphaAscii"))) (ETuple (ELit (LString "isLetter")) (ELit (LString "isAlphaAscii"))) (ETuple (ELit (LString "isAlphaNum")) (ELit (LString "isAlphaNumAscii"))) (ETuple (ELit (LString "isAlnum")) (ELit (LString "isAlphaNumAscii"))) (ETuple (ELit (LString "isUpper")) (ELit (LString "isUpperAscii"))) (ETuple (ELit (LString "isLower")) (ELit (LString "isLowerAscii"))) (ETuple (ELit (LString "isPunctuation")) (ELit (LString "isPunctAscii"))) (ETuple (ELit (LString "isPunct")) (ELit (LString "isPunctAscii")))))
+(DFunDef false "haskellValueAliases" () (EListLit (ETuple (ELit (LString "fmap")) (ELit (LString "map"))) (ETuple (ELit (LString "return")) (ELit (LString "pure"))) (ETuple (ELit (LString "show")) (ELit (LString "debug"))) (ETuple (ELit (LString "mappend")) (ELit (LString "append"))) (ETuple (ELit (LString "mempty")) (ELit (LString "empty"))) (ETuple (ELit (LString "foldr")) (ELit (LString "foldRight"))) (ETuple (ELit (LString "foldl")) (ELit (LString "fold"))) (ETuple (ELit (LString "concatMap")) (ELit (LString "flatMap"))) (ETuple (ELit (LString "mapM_")) (ELit (LString "each"))) (ETuple (ELit (LString "forM_")) (ELit (LString "each"))) (ETuple (ELit (LString "traverse_")) (ELit (LString "each"))) (ETuple (ELit (LString "fromMaybe")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "isJust")) (ELit (LString "isSome"))) (ETuple (ELit (LString "isNothing")) (ELit (LString "isNone"))) (ETuple (ELit (LString "print")) (ELit (LString "println"))) (ETuple (ELit (LString "error")) (ELit (LString "panic"))) (ETuple (ELit (LString "undefined")) (ELit (LString "panic"))) (ETuple (ELit (LString "id")) (ELit (LString "identity"))) (ETuple (ELit (LString "null")) (ELit (LString "isEmpty"))) (ETuple (ELit (LString "maybe")) (ELit (LString "option"))) (ETuple (ELit (LString "either")) (ELit (LString "result"))) (ETuple (ELit (LString "isLeft")) (ELit (LString "isErr"))) (ETuple (ELit (LString "isRight")) (ELit (LString "isOk"))) (ETuple (ELit (LString "fromJust")) (ELit (LString "optionOrPanic"))) (ETuple (ELit (LString "mapM")) (ELit (LString "traverse"))) (ETuple (ELit (LString "forM")) (ELit (LString "traverse"))) (ETuple (ELit (LString "even")) (ELit (LString "isEven"))) (ETuple (ELit (LString "odd")) (ELit (LString "isOdd"))) (ETuple (ELit (LString "ord")) (ELit (LString "charCode"))) (ETuple (ELit (LString "chr")) (ELit (LString "charFromCode"))) (ETuple (ELit (LString "fromIntegral")) (ELit (LString "intToFloat"))) (ETuple (ELit (LString "ceiling")) (ELit (LString "ceil"))) (ETuple (ELit (LString "exitWith")) (ELit (LString "exit"))) (ETuple (ELit (LString "getLine")) (ELit (LString "readLine"))) (ETuple (ELit (LString "getContents")) (ELit (LString "readAll"))) (ETuple (ELit (LString "getArgs")) (ELit (LString "args")))))
+(DTypeSig false "foreignValueAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
+(DFunDef false "foreignValueAliases" () (EListLit (ETuple (ELit (LString "len")) (ELit (LString "length"))) (ETuple (ELit (LString "strlen")) (ELit (LString "stringLength"))) (ETuple (ELit (LString "str")) (ELit (LString "display"))) (ETuple (ELit (LString "toString")) (ELit (LString "display"))) (ETuple (ELit (LString "input")) (ELit (LString "readLine"))) (ETuple (ELit (LString "puts")) (ELit (LString "println"))) (ETuple (ELit (LString "echo")) (ELit (LString "println"))) (ETuple (ELit (LString "die")) (ELit (LString "panic"))) (ETuple (ELit (LString "environ")) (ELit (LString "environment"))) (ETuple (ELit (LString "flatten")) (ELit (LString "flat"))) (ETuple (ELit (LString "foldLeft")) (ELit (LString "fold"))) (ETuple (ELit (LString "unwrap")) (ELit (LString "optionOrPanic"))) (ETuple (ELit (LString "unwrapOr")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "unwrap_or")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "getOrElse")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "withDefault")) (ELit (LString "optionOr")))))
+(DTypeSig false "libraryRenames" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "libraryRenames" () (EListLit (ETuple (ELit (LString "isAlpha")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isalpha")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isLetter")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isAlphaNum")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isAlnum")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isalnum")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isUpper")) (ETuple (ELit (LString "isUpperAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isupper")) (ETuple (ELit (LString "isUpperAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isLower")) (ETuple (ELit (LString "isLowerAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "islower")) (ETuple (ELit (LString "isLowerAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isPunctuation")) (ETuple (ELit (LString "isPunctAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isPunct")) (ETuple (ELit (LString "isPunctAscii")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isdigit")) (ETuple (ELit (LString "isDigit")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isspace")) (ETuple (ELit (LString "isSpace")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "upper")) (ETuple (ELit (LString "toUpper")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "toUpperCase")) (ETuple (ELit (LString "toUpper")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "lower")) (ETuple (ELit (LString "toLower")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "toLowerCase")) (ETuple (ELit (LString "toLower")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "strip")) (ETuple (ELit (LString "trim")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "lstrip")) (ETuple (ELit (LString "trimLeft")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "trimStart")) (ETuple (ELit (LString "trimLeft")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "rstrip")) (ETuple (ELit (LString "trimRight")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "trimEnd")) (ETuple (ELit (LString "trimRight")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "startswith")) (ETuple (ELit (LString "startsWith")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isPrefixOf")) (ETuple (ELit (LString "startsWith")) (EListLit (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "endswith")) (ETuple (ELit (LString "endsWith")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isSuffixOf")) (ETuple (ELit (LString "endsWith")) (EListLit (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "isInfixOf")) (ETuple (ELit (LString "contains")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "includes")) (ETuple (ELit (LString "contains")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "substring")) (ETuple (ELit (LString "sliceClamped")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "substr")) (ETuple (ELit (LString "sliceClamped")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "splitOn")) (ETuple (ELit (LString "split")) (EListLit (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "splitlines")) (ETuple (ELit (LString "lines")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "parseInt")) (ETuple (ELit (LString "toInt")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "parseFloat")) (ETuple (ELit (LString "toFloat")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "enumerate")) (ETuple (ELit (LString "indexed")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "zipWithIndex")) (ETuple (ELit (LString "indexed")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "imap")) (ETuple (ELit (LString "mapWithIndex")) (EListLit (ELit (LString "array")) (ELit (LString "list"))))) (ETuple (ELit (LString "sorted")) (ETuple (ELit (LString "sort")) (EListLit (ELit (LString "array")) (ELit (LString "list"))))) (ETuple (ELit (LString "reversed")) (ETuple (ELit (LString "reverse")) (EListLit (ELit (LString "array")) (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "uniq")) (ETuple (ELit (LString "nub")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "unique")) (ETuple (ELit (LString "nub")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "distinct")) (ETuple (ELit (LString "nub")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "dedup")) (ETuple (ELit (LString "nub")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "catMaybes")) (ETuple (ELit (LString "somes")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "mapMaybe")) (ETuple (ELit (LString "filterMap")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "lefts")) (ETuple (ELit (LString "errs")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "rights")) (ETuple (ELit (LString "oks")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "scanl")) (ETuple (ELit (LString "scanLeft")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "scanr")) (ETuple (ELit (LString "scanRight")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "chunksOf")) (ETuple (ELit (LString "chunks")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "mod")) (ETuple (ELit (LString "floorMod")) (EListLit (ELit (LString "math")))))))
 (DTypeSig false "haskellCtorAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "haskellCtorAliases" () (EListLit (ETuple (ELit (LString "Just")) (ELit (LString "Some"))) (ETuple (ELit (LString "Nothing")) (ELit (LString "None"))) (ETuple (ELit (LString "Left")) (ELit (LString "Err"))) (ETuple (ELit (LString "Right")) (ELit (LString "Ok"))) (ETuple (ELit (LString "LT")) (ELit (LString "Lt"))) (ETuple (ELit (LString "EQ")) (ELit (LString "Eq"))) (ETuple (ELit (LString "GT")) (ELit (LString "Gt")))))
 (DTypeSig false "isHaskellAliasPair" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -8411,7 +8505,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "haskellNote" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "haskellNote" ((PVar "bad") (PVar "sug")) (EIf (EApp (EApp (EVar "isHaskellAliasPair") (EVar "bad")) (EVar "sug")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (Haskell's `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "` is `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "` in Medaka)"))) (ELit (LString ""))))
 (DTypeSig false "suggestName" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PVar "sug")) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))
+(DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases")) (EVar "haskellCtorAliases"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "aliases")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))))
 (DTypeSig false "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestNameFuzzy" ((PVar "env") (PVar "scope") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "q") (EApp (EVar "sugQueryOf") (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "bestOfNames") (EVar "q")) (EApp (EVar "scopeNames") (EVar "scope"))) (arm (PCon "Some" (PVar "best")) () (EApp (EVar "Some") (EVar "best"))) (arm (PCon "None") () (EApp (EApp (EVar "bestOfPool") (EVar "q")) (EApp (EVar "sugValuePool") (EVar "env"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "placeholderNote" (TyCon "String"))

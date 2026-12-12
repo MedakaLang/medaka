@@ -1310,15 +1310,18 @@ renamedHint : List (String, List String) ->
   ResError
 renamedHint exports n l s = match lookupAssoc n libraryRenames
   None => UnboundVariable n l s
-  Some sug => match sortUniqS (flatMap (matchesExport sug) exports)
-    [] => UnboundVariable n l s
-    mods => UnboundVariableRenamed n sug mods l
+  Some (sug, homes) =>
+    let exporters = sortUniqS (flatMap (matchesExport sug) exports)
+    match filter (m => contains m homes) exporters
+      [] => UnboundVariable n l s
+      mods => UnboundVariableRenamed n sug mods l
 
 -- The library's spelling of `n` and the imported modules that export it.
 renamedIn : Env -> String -> Option (String, List String)
 renamedIn env n = do
-  sug <- lookupAssoc n libraryRenames
-  match dedup (modulesExportingName env sug)
+  (sug, homes) <- lookupAssoc n libraryRenames
+  let exporters = dedup (modulesExportingName env sug)
+  match filter (m => contains m homes) exporters
     [] => None
     mods => Some (sug, mods)
 
@@ -1332,7 +1335,7 @@ hintableUnboundNames errs = dedup (flatMap hintableName errs)
 hintableName : ResError -> List String
 hintableName (UnboundVariable n _ _) = match splitOnChar '.' n
   [_] => match lookupAssoc n libraryRenames
-    Some sug => [n, sug]
+    Some (sug, _) => [n, sug]
     None => [n]
   _ => []
 hintableName (UnboundVariableExported n _ _) = [n]
@@ -1587,21 +1590,107 @@ haskellValueAliases = [
   ("undefined", "panic"),
   ("id", "identity"),
   ("null", "isEmpty"),
+  ("maybe", "option"),
+  ("either", "result"),
+  ("isLeft", "isErr"),
+  ("isRight", "isOk"),
+  ("fromJust", "optionOrPanic"),
+  ("mapM", "traverse"),
+  ("forM", "traverse"),
+  ("even", "isEven"),
+  ("odd", "isOdd"),
+  ("ord", "charCode"),
+  ("chr", "charFromCode"),
+  ("fromIntegral", "intToFloat"),
+  ("ceiling", "ceil"),
+  ("exitWith", "exit"),
+  ("getLine", "readLine"),
+  ("getContents", "readAll"),
+  ("getArgs", "args"),
+]
+
+-- A prelude value as Python, JavaScript, Rust, Scala, Elm or the shell names
+-- it.  The answer is the bare did-you-mean: no one language owns these names.
+foreignValueAliases : List (String, String)
+foreignValueAliases = [
+  ("len", "length"),
+  ("strlen", "stringLength"),
+  ("str", "display"),
+  ("toString", "display"),
+  ("input", "readLine"),
+  ("puts", "println"),
+  ("echo", "println"),
+  ("die", "panic"),
+  ("environ", "environment"),
+  ("flatten", "flat"),
+  ("foldLeft", "fold"),
+  ("unwrap", "optionOrPanic"),
+  ("unwrapOr", "optionOr"),
+  ("unwrap_or", "optionOr"),
+  ("getOrElse", "optionOr"),
+  ("withDefault", "optionOr"),
 ]
 
 -- A value another language's library has under one name and this one has under
--- another, in a module rather than the prelude.  A row answers only where a
--- module exports its right-hand name, and the answer names that module.
-libraryRenames : List (String, String)
+-- another, in a module rather than the prelude: the name written, the library's
+-- name, and the modules it is meant in.  A row answers only where one of those
+-- modules exports the library's name, and the answer names that module: a
+-- module that exports the same name for another type (`toInt` of `u8`) is not
+-- what the writer of `parseInt` was after.
+libraryRenames : List (String, (String, List String))
 libraryRenames = [
-  ("isAlpha", "isAlphaAscii"),
-  ("isLetter", "isAlphaAscii"),
-  ("isAlphaNum", "isAlphaNumAscii"),
-  ("isAlnum", "isAlphaNumAscii"),
-  ("isUpper", "isUpperAscii"),
-  ("isLower", "isLowerAscii"),
-  ("isPunctuation", "isPunctAscii"),
-  ("isPunct", "isPunctAscii"),
+  ("isAlpha", ("isAlphaAscii", ["string"])),
+  ("isalpha", ("isAlphaAscii", ["string"])),
+  ("isLetter", ("isAlphaAscii", ["string"])),
+  ("isAlphaNum", ("isAlphaNumAscii", ["string"])),
+  ("isAlnum", ("isAlphaNumAscii", ["string"])),
+  ("isalnum", ("isAlphaNumAscii", ["string"])),
+  ("isUpper", ("isUpperAscii", ["string"])),
+  ("isupper", ("isUpperAscii", ["string"])),
+  ("isLower", ("isLowerAscii", ["string"])),
+  ("islower", ("isLowerAscii", ["string"])),
+  ("isPunctuation", ("isPunctAscii", ["string"])),
+  ("isPunct", ("isPunctAscii", ["string"])),
+  ("isdigit", ("isDigit", ["string"])),
+  ("isspace", ("isSpace", ["string"])),
+  ("upper", ("toUpper", ["string"])),
+  ("toUpperCase", ("toUpper", ["string"])),
+  ("lower", ("toLower", ["string"])),
+  ("toLowerCase", ("toLower", ["string"])),
+  ("strip", ("trim", ["string"])),
+  ("lstrip", ("trimLeft", ["string"])),
+  ("trimStart", ("trimLeft", ["string"])),
+  ("rstrip", ("trimRight", ["string"])),
+  ("trimEnd", ("trimRight", ["string"])),
+  ("startswith", ("startsWith", ["string"])),
+  ("isPrefixOf", ("startsWith", ["list", "string"])),
+  ("endswith", ("endsWith", ["string"])),
+  ("isSuffixOf", ("endsWith", ["list", "string"])),
+  ("isInfixOf", ("contains", ["string"])),
+  ("includes", ("contains", ["string"])),
+  ("substring", ("sliceClamped", ["string"])),
+  ("substr", ("sliceClamped", ["string"])),
+  ("splitOn", ("split", ["list", "string"])),
+  ("splitlines", ("lines", ["string"])),
+  ("parseInt", ("toInt", ["string"])),
+  ("parseFloat", ("toFloat", ["string"])),
+  ("enumerate", ("indexed", ["list"])),
+  ("zipWithIndex", ("indexed", ["list"])),
+  ("imap", ("mapWithIndex", ["array", "list"])),
+  ("sorted", ("sort", ["array", "list"])),
+  ("reversed", ("reverse", ["array", "list", "string"])),
+  ("uniq", ("nub", ["list"])),
+  ("unique", ("nub", ["list"])),
+  ("distinct", ("nub", ["list"])),
+  ("dedup", ("nub", ["list"])),
+  ("catMaybes", ("somes", ["list"])),
+  ("mapMaybe", ("filterMap", ["list"])),
+  ("lefts", ("errs", ["list"])),
+  ("rights", ("oks", ["list"])),
+  ("scanl", ("scanLeft", ["list"])),
+  ("scanr", ("scanRight", ["list"])),
+  ("chunksOf", ("chunks", ["list"])),
+  ("mod", ("floorMod", ["math"])),
 ]
 
 haskellCtorAliases : List (String, String)
@@ -1650,10 +1739,11 @@ haskellNote bad sug =
 -- meant a local).
 suggestName : Env -> Scope -> String -> Option String
 suggestName env scope n =
-  match lookupAssoc n (haskellValueAliases ++ haskellCtorAliases)
+  let aliases = haskellValueAliases ++ foreignValueAliases ++ haskellCtorAliases
+  match lookupAssoc n aliases
     Some sug => Some sug
     None => match lookupAssoc n libraryRenames
-      Some sug if lookupValue env scope sug => Some sug
+      Some (sug, _) if lookupValue env scope sug => Some sug
       _ => suggestNameFuzzy env scope n
 
 suggestNameFuzzy : Env -> Scope -> String -> Option String

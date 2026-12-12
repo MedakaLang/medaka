@@ -25,7 +25,7 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectNone,
   expectTrue, fail
 }
-import list.{last, replicate, sort}
+import list.{last, nub, replicate, sort}
 import frontend.name_scope_test.{
   bareVarsOf,
   declId,
@@ -58,6 +58,9 @@ import frontend.resolve.{
   firstExprLoc,
   hintableUnboundNames,
   withStdlibExports,
+  haskellValueAliases,
+  foreignValueAliases,
+  libraryRenames,
   mapOriginsInDecl,
   importNamesIn,
   ownModuleOrigin,
@@ -323,27 +326,64 @@ test "a name the library has under another spelling is answered with it and its 
         (UnboundVariableRenamed "isAlpha" "isAlphaAscii" ["string"] None)),
   ]
 
--- `text` exports the library's spelling of a character class; the importer
--- imports another of its names and writes the class as Haskell and Python do.
+-- This `string` exports the library's spelling of a character class; the
+-- importer imports another of its names and writes the class as Haskell and
+-- Python do.
 renamedImportGraph : List (String, List Decl)
 renamedImportGraph = [
   (
-    "text",
+    "string",
     desugar
       (parse
         "export\nisAlphaAscii : Int -> Int\nisAlphaAscii n = n\n\nexport\nstep : Int\nstep = 1\n"),
   ),
-  ("entry", desugar (parse "import text.{step}\nmain = isAlpha step\n")),
+  ("entry", desugar (parse "import string.{step}\nmain = isAlpha step\n")),
 ]
 
 test "the other spelling is found in a module the file already imports" =
   expectEqual
     [
-      "unbound variable `isAlpha`; did you mean `isAlphaAscii`? add `import text.{isAlphaAscii}`",
+      "unbound variable `isAlpha`; did you mean `isAlphaAscii`? add `import string.{isAlphaAscii}`",
     ]
     (resolvedErrors
         (resolveGraph (openWalk catalogDecls scopeCore) renamedImportGraph)
       |> map ppResError)
+
+renamedWith : List (String, List String) -> String -> List String
+renamedWith exports name =
+  map ppResError (withStdlibExports exports [UnboundVariable name None None])
+
+test "a rename is offered from the modules it is meant in and no other" = expectAll
+  [
+    expectEqual
+      [
+        "unbound variable `parseInt`; did you mean `toInt`? add `import string.{toInt}`",
+      ]
+      (renamedWith [("string", ["toInt"]), ("u8", ["toInt"])] "parseInt"),
+    expectEqual
+      ["unbound variable `parseInt`"]
+      (renamedWith [("u8", ["toInt"])] "parseInt"),
+    expectEqual
+      [
+        "unbound variable `isPrefixOf`; did you mean `startsWith`? add `import list.{startsWith}` or `import string.{startsWith}`",
+      ]
+      (renamedWith
+        [
+          ("bytes", ["startsWith"]),
+          ("list", ["startsWith"]),
+          ("string", ["startsWith"]),
+        ]
+        "isPrefixOf"),
+  ]
+
+test "no name has two answers in the alias tables, and no answer is itself a row" =
+  let prelude = haskellValueAliases ++ foreignValueAliases
+  let written = map fst prelude ++ map fst libraryRenames
+  let answers = map snd prelude ++ map (row => fst (snd row)) libraryRenames
+  expectAll [
+    expectEqual (sort written) (sort (nub written)),
+    expectEqual [] (filter (name => elem name answers) written),
+  ]
 
 test "an import of a prelude name says the name needs no import" =
   expectEqual
