@@ -91,9 +91,10 @@ an empty list starts it with no variables. `stdin`, `stdout` and `stderr`
 choose each stream's connection, and `group` its process group.
 
 The options are refused with `InvalidSpawn` when the program or `cwd` is
-not an absolute path, when any string holds a NUL character, when there
-are more than 256 arguments or 256 variables, or when the strings
-together come to 64 KiB or more.
+not an absolute path, or when any string holds a NUL character. `submit`,
+which copies them into a slot of its queue, also refuses more than 256
+arguments, more than 256 variables, and strings that together come to
+64 KiB or more; `start` and `run` have no such limits.
 
 Instances: `Eq`, `Debug`
 

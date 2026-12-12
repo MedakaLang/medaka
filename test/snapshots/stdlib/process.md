@@ -1,5 +1,5 @@
 # META
-source_lines=917
+source_lines=921
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes: starting a program, exchanging bytes with it, and
@@ -63,9 +63,10 @@ public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
    choose each stream's connection, and `group` its process group.
 
    The options are refused with `InvalidSpawn` when the program or `cwd` is
-   not an absolute path, when any string holds a NUL character, when there
-   are more than 256 arguments or 256 variables, or when the strings
-   together come to 64 KiB or more. -}
+   not an absolute path, or when any string holds a NUL character. `submit`,
+   which copies them into a slot of its queue, also refuses more than 256
+   arguments, more than 256 variables, and strings that together come to
+   64 KiB or more; `start` and `run` have no such limits. -}
 public export data SpawnOptions = SpawnOptions {
   argv : List String,
   cwd : String,
@@ -666,8 +667,11 @@ untilClock limit now w = match (w.stopAt, limit)
   (Some t, _) => if w.killed then None else Some (ceilMs (t + graceSec - now))
   _ => None
 
+-- `nap` cuts every wait to `sliceMs` and looks at the clock again, so a span
+-- longer than a day is answered with a day: the product of a limit near the
+-- end of `Int` would not fit.
 ceilMs : Float -> Int
-ceilMs sec = floatToInt (sec * 1000.0) + 1
+ceilMs sec = floatToInt (min 86400000.0 (sec * 1000.0)) + 1
 
 -- The descriptors the loop has a reason to wake for, with what it wants of
 -- each: bit 1 readable, bit 2 writable. The child's own descriptor reads as
@@ -1077,7 +1081,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "untilClock" (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "untilClock" ((PVar "limit") (PVar "now") (PVar "w")) (EMatch (ETuple (EFieldAccess (EVar "w") "stopAt") (EVar "limit")) (arm (PTuple (PCon "None") (PCon "Some" (PVar "deadline"))) () (EApp (EVar "Some") (EApp (EVar "ceilMs") (EBinOp "-" (EVar "deadline") (EVar "now"))))) (arm (PTuple (PCon "Some" (PVar "t")) PWild) () (EIf (EFieldAccess (EVar "w") "killed") (EVar "None") (EApp (EVar "Some") (EApp (EVar "ceilMs") (EBinOp "-" (EBinOp "+" (EVar "t") (EVar "graceSec")) (EVar "now")))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ceilMs" (TyFun (TyCon "Float") (TyCon "Int")))
-(DFunDef false "ceilMs" ((PVar "sec")) (EBinOp "+" (EApp (EVar "floatToInt") (EBinOp "*" (EVar "sec") (ELit (LFloat 1000.0)))) (ELit (LInt 1))))
+(DFunDef false "ceilMs" ((PVar "sec")) (EBinOp "+" (EApp (EVar "floatToInt") (EApp (EApp (EVar "min") (ELit (LFloat 86400000.0))) (EBinOp "*" (EVar "sec") (ELit (LFloat 1000.0))))) (ELit (LInt 1))))
 (DTypeSig false "interests" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Watch") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "interests" ((PTuple (PVar "fin") (PVar "fout") (PVar "ferr") (PVar "fexit")) (PVar "w")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EIf (EFieldAccess (EVar "w") "outOpen") (EListLit (ETuple (EVar "fout") (ELit (LInt 1)))) (EListLit)) (EIf (EFieldAccess (EVar "w") "errOpen") (EListLit (ETuple (EVar "ferr") (ELit (LInt 1)))) (EListLit))) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "w") "pending")) (EListLit (ETuple (EVar "fin") (ELit (LInt 2)))) (EListLit))) (EIf (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "w") "status")) (EBinOp ">=" (EVar "fexit") (ELit (LInt 0)))) (EListLit (ETuple (EVar "fexit") (ELit (LInt 1)))) (EListLit))))
 (DTypeSig false "nap" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyEffect ("Clock") None (TyCon "Watch")))))))
@@ -1271,7 +1275,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "untilClock" (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "untilClock" ((PVar "limit") (PVar "now") (PVar "w")) (EMatch (ETuple (EFieldAccess (EVar "w") "stopAt") (EVar "limit")) (arm (PTuple (PCon "None") (PCon "Some" (PVar "deadline"))) () (EApp (EVar "Some") (EApp (EVar "ceilMs") (EBinOp "-" (EVar "deadline") (EVar "now"))))) (arm (PTuple (PCon "Some" (PVar "t")) PWild) () (EIf (EFieldAccess (EVar "w") "killed") (EVar "None") (EApp (EVar "Some") (EApp (EVar "ceilMs") (EBinOp "-" (EBinOp "+" (EVar "t") (EVar "graceSec")) (EVar "now")))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ceilMs" (TyFun (TyCon "Float") (TyCon "Int")))
-(DFunDef false "ceilMs" ((PVar "sec")) (EBinOp "+" (EApp (EVar "floatToInt") (EBinOp "*" (EVar "sec") (ELit (LFloat 1000.0)))) (ELit (LInt 1))))
+(DFunDef false "ceilMs" ((PVar "sec")) (EBinOp "+" (EApp (EVar "floatToInt") (EApp (EApp (EMethodRef "min") (ELit (LFloat 86400000.0))) (EBinOp "*" (EVar "sec") (ELit (LFloat 1000.0))))) (ELit (LInt 1))))
 (DTypeSig false "interests" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Watch") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "interests" ((PTuple (PVar "fin") (PVar "fout") (PVar "ferr") (PVar "fexit")) (PVar "w")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EIf (EFieldAccess (EVar "w") "outOpen") (EListLit (ETuple (EVar "fout") (ELit (LInt 1)))) (EListLit)) (EIf (EFieldAccess (EVar "w") "errOpen") (EListLit (ETuple (EVar "ferr") (ELit (LInt 1)))) (EListLit))) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "w") "pending")) (EListLit (ETuple (EVar "fin") (ELit (LInt 2)))) (EListLit))) (EIf (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "w") "status")) (EBinOp ">=" (EVar "fexit") (ELit (LInt 0)))) (EListLit (ETuple (EVar "fexit") (ELit (LInt 1)))) (EListLit))))
 (DTypeSig false "nap" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyEffect ("Clock") None (TyCon "Watch")))))))

@@ -59,9 +59,10 @@ public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
    choose each stream's connection, and `group` its process group.
 
    The options are refused with `InvalidSpawn` when the program or `cwd` is
-   not an absolute path, when any string holds a NUL character, when there
-   are more than 256 arguments or 256 variables, or when the strings
-   together come to 64 KiB or more. -}
+   not an absolute path, or when any string holds a NUL character. `submit`,
+   which copies them into a slot of its queue, also refuses more than 256
+   arguments, more than 256 variables, and strings that together come to
+   64 KiB or more; `start` and `run` have no such limits. -}
 public export data SpawnOptions = SpawnOptions {
   argv : List String,
   cwd : String,
@@ -662,8 +663,11 @@ untilClock limit now w = match (w.stopAt, limit)
   (Some t, _) => if w.killed then None else Some (ceilMs (t + graceSec - now))
   _ => None
 
+-- `nap` cuts every wait to `sliceMs` and looks at the clock again, so a span
+-- longer than a day is answered with a day: the product of a limit near the
+-- end of `Int` would not fit.
 ceilMs : Float -> Int
-ceilMs sec = floatToInt (sec * 1000.0) + 1
+ceilMs sec = floatToInt (min 86400000.0 (sec * 1000.0)) + 1
 
 -- The descriptors the loop has a reason to wake for, with what it wants of
 -- each: bit 1 readable, bit 2 writable. The child's own descriptor reads as

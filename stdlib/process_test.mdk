@@ -370,6 +370,11 @@ test "run lets a child that finishes inside the limit end by itself" =
     (Ok (ended 0 "quick\n" ""))
     (run "/bin/sh" { sh "echo quick" | timeoutMs = Some 5000 })
 
+test "a time limit at the end of Int is a limit never reached" =
+  expectEqual
+    (Ok (ended 0 "quick\n" ""))
+    (run "/bin/sh" { sh "echo quick" | timeoutMs = Some 4611686018427387903 })
+
 test "a time limit of zero ends the child at the first look" =
   match run "/bin/sh" { sh "sleep 30" | timeoutMs = Some 0 }
     Ok r => expectEqual (TimedOut (Signalled 15 False)) r.outcome
