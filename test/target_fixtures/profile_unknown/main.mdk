@@ -1,0 +1,3 @@
+-- The manifest's profile is a name no profile has.
+main : <Stdout> Unit
+main = println "hi"

@@ -12,19 +12,22 @@
 import test_process.{medakaBin, medakaRoot, underRoot, boundedVerb}
 import test.{Expectation, expectEach, expectGolden, fail}
 import io.{getEnvOr}
-import string.{replaceAll}
+import string.{replaceAll, startsWith}
 
 fixtureDir : Unit -> <Env {"MEDAKA_ROOT"}> String
 fixtureDir () = underRoot "test/target_fixtures"
 
 -- The transcript a golden holds: the exit code, then each stream, with the
--- fixture directory spelled `<fixtures>` so the golden does not name a tree.
+-- fixture directory spelled `<fixtures>` so the golden does not name a tree,
+-- and the tree root spelled `<root>` (a stdlib path is named under it).  The
+-- root is replaced only when it is absolute: unset, it is `.`, and replacing
+-- `.` would rewrite every dot in the transcript.
 transcript : Int -> String -> String -> <IO> String
 transcript code out err =
-  replaceAll
-    (fixtureDir ())
-    "<fixtures>"
-    "exit=\{intToString code}\n--- stdout\n\{out}--- stderr\n\{err}"
+  let text = "exit=\{intToString code}\n--- stdout\n\{out}--- stderr\n\{err}"
+  let fixtures = replaceAll (fixtureDir ()) "<fixtures>" text
+  let root = medakaRoot ()
+  if startsWith "/" root then replaceAll root "<root>" fixtures else fixtures
 
 -- One case: `medaka <verb> <flags> <fixture>`, graded against
 -- `<stem>.golden`.
@@ -283,6 +286,22 @@ test "target_fixtures: a project's target is found from any directory and read o
       "bad_manifest_target/main.mdk",
     targetCase "profile_not_string" "check" [] "profile_not_string/main.mdk",
     targetCase "profile_not_string_run" "run" [] "profile_not_string/main.mdk",
+    targetCase "profile_unknown" "check" [] "profile_unknown/main.mdk",
+    targetCase
+      "profile_control_char"
+      "check"
+      []
+      "profile_control_char/main.mdk",
+    targetCase
+      "profile_control_char_run"
+      "run"
+      []
+      "profile_control_char/main.mdk",
+    targetCase
+      "profile_control_char_build"
+      "build"
+      ["-o", "/dev/null"]
+      "profile_control_char/main.mdk",
   ]
 
 -- `T-TARGET-NO-BINDING`: an extern the program reaches, with no binding for
@@ -503,3 +522,122 @@ test "target_fixtures: build's last --target wins" = expectEach [
     "eval/run"
     "net_reached.mdk",
 ]
+
+-- `medaka build <fixture> -o /dev/null` with `MEDAKA_PERF=1` and no wasm
+-- emitter, graded against `<stem>.golden`.  The perf rows keep their names and
+-- lose their times, so a build that ran the emitter before it refused shows an
+-- `emit-ir` row in the transcript.
+judgedCase : String -> String -> <Exec, IO, FileRead> (String, Expectation)
+judgedCase stem fixture = (
+  stem,
+  spawnCase stem "sh" [
+    "-c",
+    "out=$(unset MEDAKA_WASM_EMITTER; MEDAKA_PERF=1 \"$1\" build \"$2\" -o /dev/null 2>&1); code=$?; printf '%s\\n' \"$out\" | sed 's/^\\[perf\\] \\([a-z-]*\\).*/[perf] \\1/'; echo \"build=$code\"",
+    "sh",
+    medakaBin (),
+    "\{fixtureDir ()}/\{fixture}",
+  ],
+)
+
+test "target_fixtures: build judges the graph and site-root before any emitter step" = expectEach
+  [
+    judgedCase "bad_manifest_wasm_build" "bad_manifest_wasm/main.mdk",
+    judgedCase "site_root_wasm_build" "site_root_wasm/main.mdk",
+    judgedCase "site_root_native_build" "site_root_native/main.mdk",
+  ]
+
+-- `medaka run <flags> --policy <policy> <fixture>`, both files under
+-- test/target_fixtures/policy, graded against `<stem>.golden`.
+policyCase : String ->
+  List String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead> (String, Expectation)
+policyCase stem flags policy fixture =
+  targetCase
+    stem
+    "run"
+    (flags ++ ["--policy", "\{fixtureDir ()}/policy/\{policy}"])
+    "policy/\{fixture}"
+
+-- `T-RUN-POLICY`: a run started under a policy performs only what the policy
+-- grants.  A program whose `main` performs more is refused before any of it
+-- runs, with the effect and the calls that reach it; one the policy admits
+-- starts the subprocesses `run` refuses without a policy.
+test "target_fixtures: a run under a policy starts what it grants and refuses the rest before it runs" = expectEach
+  [
+    policyCase "policy_accepts_honest" [] "echo_stdout.toml" "honest.mdk",
+    targetCase "policy_absent_refuses_exec" "run" [] "policy/honest.mdk",
+    policyCase
+      "policy_tree_engine_refuses_exec"
+      ["--engine", "eval"]
+      "echo_stdout.toml"
+      "honest.mdk",
+    policyCase
+      "policy_refuses_helper_chain"
+      []
+      "echo_stdout.toml"
+      "helper_chain.mdk",
+    policyCase
+      "policy_json_refuses_helper_chain"
+      ["--json"]
+      "echo_stdout.toml"
+      "helper_chain.mdk",
+    policyCase
+      "policy_refuses_computed_program"
+      []
+      "env_echo.toml"
+      "computed.mdk",
+    policyCase
+      "policy_refuses_declared_io"
+      []
+      "echo_stdout.toml"
+      "io_declared.mdk",
+    policyCase
+      "policy_refuses_read_outside"
+      []
+      "data_only.toml"
+      "reads_outside.mdk",
+    policyCase "policy_nothing_refuses_stdout" [] "nothing.toml" "pure.mdk",
+    policyCase
+      "policy_manifest_table_grants_nothing"
+      []
+      "manifest.toml"
+      "pure.mdk",
+  ]
+
+-- A policy file the run cannot hold itself to stops the run: one it cannot
+-- read, and one that states a rule this reader does not apply.
+test "target_fixtures: a policy file that cannot be applied stops the run" = expectEach
+  [
+    policyCase "policy_file_missing" [] "no_such.toml" "pure.mdk",
+    policyCase "policy_file_unread_table" [] "unread_table.toml" "pure.mdk",
+    policyCase "policy_file_false_grant" [] "false_grant.toml" "pure.mdk",
+  ]
+
+-- A refusal reached through an imported stdlib body: `runCommandOk` in
+-- `stdlib/io.mdk` calls the built-in `runCommand`, which `eval/run` does not
+-- provide, so every door that selects it refuses with `T-TARGET-NOT-PROVIDED`.
+test "target_fixtures: a refusal reached through an imported stdlib body, on every door that runs the target gate" = expectEach
+  [
+    targetCase
+      "evalrun_refuses_via_stdlib_body"
+      "check"
+      ["--target", "eval/run"]
+      "via_stdlib_body.mdk",
+    targetCase
+      "evalrun_json_refuses_via_stdlib_body"
+      "check"
+      ["--json", "--target", "eval/run"]
+      "via_stdlib_body.mdk",
+    targetCase
+      "vm_refuses_via_stdlib_body"
+      "run"
+      ["--engine", "vm"]
+      "via_stdlib_body.mdk",
+    targetCase
+      "manifest_evalrun_refuses_via_stdlib_body"
+      "check"
+      []
+      "project_evalrun/main.mdk",
+  ]

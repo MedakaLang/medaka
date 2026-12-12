@@ -1,0 +1,22 @@
+-- An impl over a partially applied indexed type: the index row is the head's
+-- variable, and the body stores a thunk at that row.
+-- Expected value from the source: `ran`, 2, 3.
+data Box (e : Effect) a = Box (Unit -> <e> a) a
+
+interface Fmap f where
+  fmapB : (a -> b) -> f a -> f b
+
+impl Fmap (Box e) where
+  fmapB g (Box t x) = Box (u => g (t ())) (g x)
+
+main =
+  let b : Box <Stdout> Int =
+    Box
+      (u =>
+        putStr "ran\n"
+        1)
+      2
+  match fmapB (+ 1) b
+    Box t x =>
+      println (t ())
+      println x

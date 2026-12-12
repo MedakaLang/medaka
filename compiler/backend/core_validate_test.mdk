@@ -55,6 +55,7 @@ import frontend.marker.{declRefs}
 import map as BM
 import types.annotate.{annotateProgram}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
+import frontend.resolve.{openWalk, resolveFile}
 import types.program_facts.{emptyFacts}
 import ir.core_ir.{
   CBind(..),
@@ -89,18 +90,20 @@ import ir.core_ir_lower.{
 }
 import backend.extern_catalog.{catalogRow, ledgerEntry, rowLlvm, rowWasm}
 import backend.core_validate.{
-  validateForEmission, coreDefectMessage, validateMethodResults,
-  validateMethodTables
+  validateForEmission, coreDefectMessage,
+  validateMethodResults as resultsFromWalk, validateMethodTables
 }
 import backend.emit_plan.{InstanceTable(..), MethodTables(..), SlotCallee(..)}
 import support.ordmap.{omMapValues}
 import backend.core_validate.{
   CheckedTarget, checkedTarget, checkedTargetOf, ExternFinding(..),
   isUnprovidedOn, missingCatalogRows, missingRowsMessage, renderExternFinding,
-  renderExternRefusalUnder, validateCalls, validateDispatchEvidence,
-  validateExterns, validateImplSymbols, implSymbolCollision,
-  validateMethodContexts, validateRecords, validateTails, validateBinderStamps,
-  validateScalarOperators
+  renderExternRefusalUnder, validateCalls as callsFromWalk,
+  validateDispatchEvidence as evidenceFromWalk,
+  validateExterns as externsFromWalk, validateImplSymbols, implSymbolCollision,
+  validateMethodContexts as contextsFromWalk,
+  validateRecords as recordsFromWalk, validateTails, validateBinderStamps,
+  validateScalarOperators as scalarsFromWalk, walkProgram
 }
 import backend.wasm_emit.{
   WasmEmitInput,
@@ -118,6 +121,7 @@ import backend.llvm_emit.{
   emitProgramWithVmBridges as llvmVmBridgesChecked,
   emitProgramForVmInterop as llvmVmInteropChecked,
   emitProgramForVmExports as llvmVmExportsChecked,
+  emitPackage as llvmPackageChecked,
   emitProgramRecord as llvmRecordChecked,
   emitProgramGaps as llvmCensusChecked,
   makeEmitInput,
@@ -178,6 +182,10 @@ llvmVmInterop li plan cp = vmText (llvmVmInteropChecked li plan cp)
 
 llvmVmExports : EmitInput -> EmitPlan -> CProgram -> String
 llvmVmExports li plan cp = vmText (llvmVmExportsChecked [] li plan cp)
+
+llvmPackage : EmitInput -> EmitPlan -> CProgram -> String
+llvmPackage li plan cp =
+  vmText (map (emitted => emitted.text) (llvmPackageChecked [] li plan cp))
 
 llvmRecord : EmitInput -> EmitPlan -> CProgram -> (String, List String)
 llvmRecord li plan cp = match llvmRecordChecked li plan cp
@@ -252,14 +260,33 @@ test "missing-extern-abi is a fatal metadata defect before target gaps" =
         expectEqual [] (map findingExtern validation.externFindings),
       ]
 
+validateCalls : CProgram -> List String
+validateCalls cp = callsFromWalk cp (walkProgram LlvmBackend cp)
+
+validateDispatchEvidence : CProgram -> List String
+validateDispatchEvidence cp = evidenceFromWalk (walkProgram LlvmBackend cp)
+
+validateMethodContexts : CProgram -> List String
+validateMethodContexts cp = contextsFromWalk cp (walkProgram LlvmBackend cp)
+
+validateMethodResults : EmitPlan -> CProgram -> List String
+validateMethodResults plan cp =
+  resultsFromWalk plan cp (walkProgram LlvmBackend cp)
+
+validateRecords : CProgram -> List String
+validateRecords cp = recordsFromWalk (walkProgram LlvmBackend cp)
+
+validateScalarOperators : CProgram -> List String
+validateScalarOperators cp = scalarsFromWalk (walkProgram LlvmBackend cp)
+
 -- The extern names `backend` refuses in `src`, in order of first reference.
 refused : Backend -> String -> List String
 refused backend src =
-  map findingExtern (validateExterns backend [] (lowered src))
+  map findingExtern (externsFromWalk (walkProgram backend (lowered src)))
 
 refusalLines : Backend -> String -> List String
 refusalLines backend src =
-  map renderExternFinding (validateExterns backend [] (lowered src))
+  map renderExternFinding (externsFromWalk (walkProgram backend (lowered src)))
 
 -- The reason the extern's wasm or llvm row gives, as the row states it.
 wasmReason : String -> String
@@ -425,7 +452,7 @@ wasmRefusalUnder profile src =
     (t =>
       renderExternRefusalUnder
         (Some t)
-        (validateExterns WasmBackend [] (lowered src)))
+        (externsFromWalk (walkProgram WasmBackend (lowered src))))
     (checkedUnder profile)
 
 -- What a build says of an extern the profile withholds: `check` should have
@@ -498,10 +525,10 @@ test "(y) under a checked target, every finding names a compiler bug, and a with
         "main = netTcpConnect \"localhost\" 80") [
         renderExternRefusalUnder
           None
-          (validateExterns
-            WasmBackend
-            []
-            (lowered "main = netTcpConnect \"localhost\" 80")),
+          (externsFromWalk
+            (walkProgram
+              WasmBackend
+              (lowered "main = netTcpConnect \"localhost\" 80"))),
       ],
     ),
   ]
@@ -705,11 +732,13 @@ i2078Src =
 
 typedLowered : String -> String -> CProgram
 typedLowered preludeSrc src =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-    (parse preludeSrc)) (
-    "calls",
-    grantWholeDomain (desugar (parse src)),
-  )
+  let (decls, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse preludeSrc)))
+        "calls"
+        (grantWholeDomain (desugar (parse src))))
   lowerProgramEmitWith { facts | pfInitOrders = None } decls
 
 -- [prog] with every application whose head is the variable [name] re-stamped
@@ -729,15 +758,15 @@ restampClause name mode (CClause pats body) =
 restampExpr : String -> CallMode -> CExpr -> CExpr
 restampExpr name mode ex0 = go ex0
   where
-    go (CApp hd args (CallSite old tailPos)) =
+    go (CApp hd args (CallSite old tailPos loc)) =
       let args2 = map go args
       match hd
         CVar x _ =>
           if x == name then
-            CApp hd args2 (CallSite mode tailPos)
+            CApp hd args2 (CallSite mode tailPos loc)
           else
-            CApp hd args2 (CallSite old tailPos)
-        _ => CApp (go hd) args2 (CallSite old tailPos)
+            CApp hd args2 (CallSite old tailPos loc)
+        _ => CApp (go hd) args2 (CallSite old tailPos loc)
     go (CLet r pat rhs body) = CLet r pat (go rhs) (go body)
     go (CBlock stmts) = CBlock (map (restampStmt name mode) stmts)
     go (e@(CLit _ | CVar _ _ | CLam _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _)) =
@@ -805,7 +834,8 @@ test "(m) an application with no arguments, or whose head is an application, is 
       "no arguments",
       expectEqual
         ["call: application with no arguments [in main]"]
-        (validateCalls (unstamped (CApp zero [] (CallSite CallDynamic False)))),
+        (validateCalls
+          (unstamped (CApp zero [] (CallSite CallDynamic False noDeclLoc)))),
     ),
     (
       "a nested head",
@@ -814,9 +844,9 @@ test "(m) an application with no arguments, or whose head is an application, is 
         (validateCalls
           (unstamped
             (CApp
-              (CApp zero [zero] (CallSite CallDynamic False))
+              (CApp zero [zero] (CallSite CallDynamic False noDeclLoc))
               [zero]
-              (CallSite CallDynamic False)))),
+              (CallSite CallDynamic False noDeclLoc)))),
     ),
   ]
 
@@ -839,15 +869,15 @@ reflagClause name flag (CClause pats body) =
 reflagExpr : String -> Bool -> CExpr -> CExpr
 reflagExpr name flag ex0 = go ex0
   where
-    go (CApp hd args (CallSite mode old)) =
+    go (CApp hd args (CallSite mode old loc)) =
       let args2 = map go args
       match hd
         CVar x _ =>
           if x == name then
-            CApp hd args2 (CallSite mode flag)
+            CApp hd args2 (CallSite mode flag loc)
           else
-            CApp hd args2 (CallSite mode old)
-        _ => CApp (go hd) args2 (CallSite mode old)
+            CApp hd args2 (CallSite mode old loc)
+        _ => CApp (go hd) args2 (CallSite mode old loc)
     go (CLet r pat rhs body) = CLet r pat (go rhs) (go body)
     go (CIf c t e) = CIf (go c) (go t) (go e)
     go (e@(CLit _ | CVar _ _ | CLam _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _)) =
@@ -1428,6 +1458,7 @@ evidenceProg body =
       factBinders = [],
       factEntryOutcome = None,
       factExterns = noDeclFacts.factExterns,
+      factLinked = noDeclFacts.factLinked,
       factManifests = [],
     }
 
@@ -1491,6 +1522,14 @@ test "(v) a dispatch node's evidence denotes dictionaries its callee binds" = ex
           "dispatch evidence: g (constrained) carries scalar route `Int` [in main]",
         ]
         (validateDispatchEvidence (evidenceProg (CDict "g" [RScalar "Int"]))),
+    ),
+    (
+      "a scalar route as a method's receiver dispatch is refused",
+      expectEqual
+        ["dispatch evidence: method show carries scalar route `Int` [in main]"]
+        (validateDispatchEvidence
+          (evidenceProg
+            (CMethod "show" (MethodEvidence "Show" 1 (RScalar "Int") [] [])))),
     ),
     (
       "a dictionary slot with no route is refused",
@@ -1694,23 +1733,36 @@ refValueSrc : String
 refValueSrc =
   "data Entry = Entry { name : String, value : Int }\nmain =\n  let e = Entry { name = \"k\", value = 42 }\n  let r = e\n  !r"
 
-test "(s) `.value` is the Ref read, never a record field" = expectEach [
-  (
-    "lowering leaves `!r` unstamped though a record declares `value`",
-    expectAll [
-      labelFail "native" (expectEqual [] (recordFindings refValueSrc)),
-      labelFail "wasm" (expectEqual [] (recordFindings refValueSrc)),
-    ],
-  ),
-  (
-    "a `.value` read stamped with a record ordinal is refused",
-    expectEqual
-      [
-        "record: CFieldAccess Entry.value: a Ref read stamped with field ordinal 1 [in main]",
-      ]
-      (validateRecords (unstamped (CFieldAccess zero "value" "Entry" 1))),
-  ),
-]
+test "(s) `.value` is the Ref read unless it names a record that declares the field" = expectEach
+  [
+    (
+      "lowering leaves `!r` unstamped though a record declares `value`",
+      expectAll [
+        labelFail "native" (expectEqual [] (recordFindings refValueSrc)),
+        labelFail "wasm" (expectEqual [] (recordFindings refValueSrc)),
+      ],
+    ),
+    (
+      "a `.value` read with an ordinal and no record is refused",
+      expectEqual
+        [
+          "record: CFieldAccess .value: a Ref read stamped with field ordinal 1 [in main]",
+        ]
+        (validateRecords (unstamped (CFieldAccess zero "value" "" 1))),
+    ),
+    (
+      "a `.value` read that names a record is that record's field",
+      expectEqual
+        []
+        (validateRecords (unstamped (CFieldAccess zero "value" "Entry" 1))),
+    ),
+    (
+      "a `.value` read that names a record needs its ordinal",
+      expectEqual
+        ["record: CFieldAccess Entry.value: unstamped field ordinal [in main]"]
+        (validateRecords (unstamped (CFieldAccess zero "value" "Entry" (-1)))),
+    ),
+  ]
 
 -- ── binder stamps ───────────────────────────────────────────────────────────
 
@@ -1754,11 +1806,13 @@ loweredSource : String -> <IO, FileRead> Result String CProgram
 loweredSource src = do
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
   csrc <- readFile (underRoot "stdlib/core.mdk")
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs (desugar
-    (parse rsrc)) (desugar (parse csrc)) (
-    "main",
-    grantWholeDomain (desugar (parse src)),
-  )
+  let (decls, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile
+        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        "main"
+        (grantWholeDomain (desugar (parse src))))
   Ok (lowerProgramEmitWith facts decls)
 
 stampFixture : String -> <IO, FileRead> Expectation
@@ -1890,6 +1944,7 @@ intLetProg ty =
       factSupers = [],
       factEntryOutcome = None,
       factExterns = noDeclFacts.factExterns,
+      factLinked = noDeclFacts.factLinked,
       factManifests = [],
       factBinders = [
         BinderRow {
@@ -2165,7 +2220,9 @@ emissionVictim "group-method" = typedLowered "" mixedGroupSrc
 emissionVictim "F1" =
   replaceMain (CRecord "P" [CField "a" (-1) zero]) emissionControl
 emissionVictim "F2" =
-  replaceMain (CApp zero [] (CallSite CallDynamic False)) emissionControl
+  replaceMain
+    (CApp zero [] (CallSite CallDynamic False noDeclLoc))
+    emissionControl
 emissionVictim "F3" =
   let (CProgram gs cs ts _ ms fs) = emissionControl
   CProgram
@@ -2177,7 +2234,7 @@ emissionVictim "F3" =
     fs
 emissionVictim "F4" =
   replaceMain
-    (CApp (CVar "opaque" AGlobal) [zero] (CallSite CallDynamic True))
+    (CApp (CVar "opaque" AGlobal) [zero] (CallSite CallDynamic True noDeclLoc))
     emissionControl
 emissionVictim "F5" =
   let (CProgram gs cs ts is ms fs) = emissionControl
@@ -2470,11 +2527,20 @@ globalVictims = [
   "global-main", "global-function", "global-dependency"
 ]
 
+-- The text a route's control emission must hold: a program has an entry point, a
+-- package an initialiser for its export table (internal: a package exports only
+-- its record).
+controlMarker : String -> String
+controlMarker route
+  | route == "llvm-package" = "define internal void @mdk_vm_export_init"
+  | stringStartsWith "llvm-" route = "define i32 @mdk_program_main"
+  | otherwise = "(module"
+
 emissionRoutes : List String
 emissionRoutes = [
   "llvm-stats", "llvm-strict", "llvm-vm-bridges", "llvm-vm-interop",
-  "llvm-vm-exports", "llvm-record", "llvm-census", "wasm-strict",
-  "wasm-unchecked", "wasm-record", "wasm-census"
+  "llvm-vm-exports", "llvm-package", "llvm-record", "llvm-census",
+  "wasm-strict", "wasm-unchecked", "wasm-record", "wasm-census"
 ]
 
 physicalVictims : List String
@@ -2582,6 +2648,7 @@ rendererRoute "llvm-strict" = "llvm/emitProgram"
 rendererRoute "llvm-vm-bridges" = "llvm/emitProgramWithVmBridges"
 rendererRoute "llvm-vm-interop" = "llvm/emitProgramForVmInterop"
 rendererRoute "llvm-vm-exports" = "llvm/emitProgramForVmExports"
+rendererRoute "llvm-package" = "llvm/emitPackage"
 rendererRoute "llvm-record" = "llvm/emitProgramRecord"
 rendererRoute "llvm-census" = "llvm/emitProgramGaps"
 rendererRoute "wasm-strict" = "wasm/emitProgram"
@@ -2649,6 +2716,7 @@ emissionText route victim =
     "llvm-vm-bridges" => llvmVmBridges li plan cp
     "llvm-vm-interop" => llvmVmInterop li plan cp
     "llvm-vm-exports" => llvmVmExports li plan cp
+    "llvm-package" => llvmPackage li plan cp
     "llvm-record" => fst (llvmRecord li plan cp)
     "llvm-census" => joinNl (llvmCensus li plan cp)
     "wasm-strict" => wasmStrict wi plan cp
@@ -2757,12 +2825,7 @@ test "global route controls emit nonempty modules and gaps remain empty" =
               expectEqual "" (emissionText route "global-valid")
             else
               expectTextContainsAll
-                [
-                  if contains "llvm" route then
-                    "define i32 @mdk_program_main"
-                  else
-                    "(module",
-                ]
+                [controlMarker route]
                 (emissionText route "global-valid"),
           ))
           (emissionRoutes ++ ["playground"]))
@@ -3203,12 +3266,7 @@ test "explicit raw and checked Float protocol controls emit nonempty modules in 
                   expectEqual "" (emissionText route victim)
                 else
                   expectTextContainsAll
-                    [
-                      if stringStartsWith "llvm-" route then
-                        "define i32 @mdk_program_main"
-                      else
-                        "(module",
-                    ]
+                    [controlMarker route]
                     (emissionText route victim),
               ))
               ["manifest-raw", "manifest-host", "manifest-valid"])
@@ -3320,12 +3378,7 @@ test "constructor-fact passing neighbors produce text and empty gap censuses" =
               expectEqual "" (emissionText route "ctor-valid")
             else
               expectTextContainsAll
-                [
-                  if contains "llvm" route then
-                    "define i32 @mdk_program_main"
-                  else
-                    "(module",
-                ]
+                [controlMarker route]
                 (emissionText route "ctor-valid"),
           ))
           emissionRoutes)
@@ -3449,12 +3502,7 @@ test "impl partition passing neighbor emits on both renderers" =
               expectEqual "" (emissionText route "group-valid")
             else
               expectTextContainsAll
-                [
-                  if contains "llvm" route then
-                    "define i32 @mdk_program_main"
-                  else
-                    "(module",
-                ]
+                [controlMarker route]
                 (emissionText route "group-valid"),
           ))
           emissionRoutes)

@@ -1,0 +1,11 @@
+-- Shows: a string interpolation of 1 + 1 at Int is solved, and the local Display impl reads c.
+-- Expected: accepted, prints v=2 on run, vm, native and Wasm.
+data T = A Int
+
+impl Display T where
+  display _ = c
+
+c : String
+c = "v=\{1 + 1}"
+
+main = println c

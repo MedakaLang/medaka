@@ -22,7 +22,7 @@
 -- ⚠️ Why the 3-ENGINE corpus and not an eval-only one: the defect's signature was
 -- that the engines DISAGREED, so a single-engine fixture could have gone green on
 -- whichever engine was already right.  Here all three must agree.
-import armod.{Cfg}
+import armod.{Cfg(..)}
 import zrmod.{zrf}
 
 v : Cfg

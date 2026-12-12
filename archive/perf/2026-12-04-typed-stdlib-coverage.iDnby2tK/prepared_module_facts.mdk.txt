@@ -1,0 +1,141 @@
+import driver.prepared_args_facts as Prepared0
+import driver.prepared_array_facts as Prepared1
+import driver.prepared_async_facts as Prepared2
+import driver.prepared_base32_facts as Prepared3
+import driver.prepared_base64_facts as Prepared4
+import driver.prepared_bytebuilder_facts as Prepared5
+import driver.prepared_byteparser_facts as Prepared6
+import driver.prepared_bytes_facts as Prepared7
+import driver.prepared_crypto_hmac_facts as Prepared8
+import driver.prepared_crypto_sha1_facts as Prepared9
+import driver.prepared_crypto_sha256_facts as Prepared10
+import driver.prepared_crypto_sha256_fast_facts as Prepared11
+import driver.prepared_csv_facts as Prepared12
+import driver.prepared_deque_facts as Prepared13
+import driver.prepared_diff_facts as Prepared14
+import driver.prepared_file_facts as Prepared15
+import driver.prepared_file_mode_facts as Prepared16
+import driver.prepared_fs_facts as Prepared17
+import driver.prepared_grapheme_facts as Prepared18
+import driver.prepared_grapheme_data_facts as Prepared19
+import driver.prepared_hash_map_facts as Prepared20
+import driver.prepared_hash_set_facts as Prepared21
+import driver.prepared_heap_facts as Prepared22
+import driver.prepared_hex_facts as Prepared23
+import driver.prepared_http_facts as Prepared24
+import driver.prepared_i32_facts as Prepared25
+import driver.prepared_i64_facts as Prepared26
+import driver.prepared_io_facts as Prepared27
+import driver.prepared_json_facts as Prepared28
+import driver.prepared_json_decode_facts as Prepared29
+import driver.prepared_list_facts as Prepared30
+import driver.prepared_map_facts as Prepared31
+import driver.prepared_math_facts as Prepared32
+import driver.prepared_mut_bytes_facts as Prepared33
+import driver.prepared_net_facts as Prepared34
+import driver.prepared_net_async_facts as Prepared35
+import driver.prepared_nonempty_facts as Prepared36
+import driver.prepared_path_facts as Prepared37
+import driver.prepared_percent_facts as Prepared38
+import driver.prepared_process_facts as Prepared39
+import driver.prepared_process_async_facts as Prepared40
+import driver.prepared_random_facts as Prepared41
+import driver.prepared_regex_facts as Prepared42
+import driver.prepared_runtime_facts as Prepared43
+import driver.prepared_seq_facts as Prepared44
+import driver.prepared_set_facts as Prepared45
+import driver.prepared_stdio_async_facts as Prepared46
+import driver.prepared_string_facts as Prepared47
+import driver.prepared_temp_facts as Prepared48
+import driver.prepared_test_facts as Prepared49
+import driver.prepared_test_process_facts as Prepared50
+import driver.prepared_time_facts as Prepared51
+import driver.prepared_toml_facts as Prepared52
+import driver.prepared_u16_facts as Prepared53
+import driver.prepared_u32_facts as Prepared54
+import driver.prepared_u64_facts as Prepared55
+import driver.prepared_u8_facts as Prepared56
+import driver.prepared_validation_facts as Prepared57
+import driver.prepared_vector_facts as Prepared58
+import types.module_interface.{ModuleKey, freshModuleSerial, moduleKeyText}
+import types.module_interface_sexp.{ModuleSection, ModuleFileCodec(..), factsFileCodec}
+import types.interface_frame.{InterfaceFault}
+
+sectionFor : String -> String -> Option ModuleSection
+sectionFor mid text = match mid
+  "args" => Prepared0.sectionFor text
+  "array" => Prepared1.sectionFor text
+  "async" => Prepared2.sectionFor text
+  "base32" => Prepared3.sectionFor text
+  "base64" => Prepared4.sectionFor text
+  "bytebuilder" => Prepared5.sectionFor text
+  "byteparser" => Prepared6.sectionFor text
+  "bytes" => Prepared7.sectionFor text
+  "crypto.hmac" => Prepared8.sectionFor text
+  "crypto.sha1" => Prepared9.sectionFor text
+  "crypto.sha256" => Prepared10.sectionFor text
+  "crypto.sha256_fast" => Prepared11.sectionFor text
+  "csv" => Prepared12.sectionFor text
+  "deque" => Prepared13.sectionFor text
+  "diff" => Prepared14.sectionFor text
+  "file" => Prepared15.sectionFor text
+  "file_mode" => Prepared16.sectionFor text
+  "fs" => Prepared17.sectionFor text
+  "grapheme" => Prepared18.sectionFor text
+  "grapheme_data" => Prepared19.sectionFor text
+  "hash_map" => Prepared20.sectionFor text
+  "hash_set" => Prepared21.sectionFor text
+  "heap" => Prepared22.sectionFor text
+  "hex" => Prepared23.sectionFor text
+  "http" => Prepared24.sectionFor text
+  "i32" => Prepared25.sectionFor text
+  "i64" => Prepared26.sectionFor text
+  "io" => Prepared27.sectionFor text
+  "json" => Prepared28.sectionFor text
+  "json_decode" => Prepared29.sectionFor text
+  "list" => Prepared30.sectionFor text
+  "map" => Prepared31.sectionFor text
+  "math" => Prepared32.sectionFor text
+  "mut_bytes" => Prepared33.sectionFor text
+  "net" => Prepared34.sectionFor text
+  "net_async" => Prepared35.sectionFor text
+  "nonempty" => Prepared36.sectionFor text
+  "path" => Prepared37.sectionFor text
+  "percent" => Prepared38.sectionFor text
+  "process" => Prepared39.sectionFor text
+  "process_async" => Prepared40.sectionFor text
+  "random" => Prepared41.sectionFor text
+  "regex" => Prepared42.sectionFor text
+  "runtime" => Prepared43.sectionFor text
+  "seq" => Prepared44.sectionFor text
+  "set" => Prepared45.sectionFor text
+  "stdio_async" => Prepared46.sectionFor text
+  "string" => Prepared47.sectionFor text
+  "temp" => Prepared48.sectionFor text
+  "test" => Prepared49.sectionFor text
+  "test_process" => Prepared50.sectionFor text
+  "time" => Prepared51.sectionFor text
+  "toml" => Prepared52.sectionFor text
+  "u16" => Prepared53.sectionFor text
+  "u32" => Prepared54.sectionFor text
+  "u64" => Prepared55.sectionFor text
+  "u8" => Prepared56.sectionFor text
+  "validation" => Prepared57.sectionFor text
+  "vector" => Prepared58.sectionFor text
+  _ => None
+
+export
+preparedHits : Ref Int
+preparedHits = Ref 0
+
+readSection : ModuleKey -> String -> String -> String -> Result InterfaceFault ModuleSection
+readSection key path digest text = match sectionFor key.mkModule digest
+  None => factsFileCodec.mfDecode key path digest text
+  Some section =>
+    preparedHits := !preparedHits + 1
+    let mi = { section.msInterface | miKey = key, miKeyText = moduleKeyText key, miSerial = freshModuleSerial () }
+    Ok ({ section | msInterface = mi })
+
+export
+preparedFileCodec : ModuleFileCodec
+preparedFileCodec = { factsFileCodec | mfDecode = readSection }

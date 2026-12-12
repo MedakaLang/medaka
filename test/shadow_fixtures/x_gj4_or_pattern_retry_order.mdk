@@ -1,0 +1,22 @@
+-- L1/L2: a later guard that fails under one or-alternative re-tries the next, left to right; with an earlier plain bind the fall-through `y` is the top-level 10, not the 1 bound by `Some y <-`
+y : Int
+y = 10
+
+g : (Option Int, Option Int) -> Int
+g p
+  | ((Some y, _) | (_, Some y)) <- p, y > 100 = y
+  | otherwise = 0
+
+f : Option Int -> (Option Int, Option Int) -> Int
+f w p
+  | Some y <- w, ((Some z, _) | (_, Some z)) <- p, z > 100 = z + y
+  | otherwise = y
+
+main =
+  println (g (Some 5, Some 200))
+  println (g (Some 300, Some 200))
+  println (g (Some 5, Some 6))
+  println (f (Some 1) (Some 5, Some 200))
+  println (f (Some 1) (Some 300, Some 200))
+  println (f (Some 1) (Some 5, Some 6))
+  println (f None (Some 300, Some 200))

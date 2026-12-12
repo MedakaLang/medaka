@@ -18,8 +18,8 @@ import types.tc_types.{
   DynCtx,
   GraphCtx,
   ModuleCtx,
-  RecordInfo,
-  RecordSubst,
+  RecordInfo(..),
+  RecordSubst(..),
 }
 import types.tc_mono.{
   authCellsIn,
@@ -44,6 +44,7 @@ import types.tc_diag_text.{
   fieldTypeDiffersMsg,
   missingFieldMsg,
   partialExistentialUpdateMsg,
+  undeclaredFieldMsg,
   unknownFieldMsg,
   unknownRecordMsg,
   updateMultiCtorMsg,
@@ -73,7 +74,7 @@ import types.registry.{
   spCandsOf,
   spRows,
 }
-import types.repr.{Mono(..), normalize}
+import types.repr.{Mono(..), normalize, ppMono}
 import support.ordmap.{omHasKey, omLookup, omSize, OrdMap}
 import types.effect_domain.{Param(..)}
 import map.{Map(..)}
@@ -458,7 +459,7 @@ fieldOwnerNames mctx fname =
     (sortUniqS (optionOr [] (omLookup fname mctx.mcCells.fieldOwnersRef.value)))
 
 -- #1597, and it fails open twice over — deliberately, because the owner half of
--- the seed is the LOUD one (zero owners ⇒ `pushUnknownField`, exit 1), so a filter
+-- the seed is the LOUD one (zero owners ⇒ `undeclaredFieldMsg`, exit 1), so a filter
 -- that could empty a non-empty owner set would convert a silent-wrongness family into
 -- a false-reject one.
 --   1. An owner key the index does not know is KEPT.  Locally minted keys (mangled
@@ -743,11 +744,58 @@ resolveFieldByOwners mctx te fname =
     Some pair => Some pair
     None => match owners
       [] =>
-        pushUnknownField mctx fname "<unknown>"
+        pushTypeError
+          mctx
+          TUnknownField
+          (undeclaredFieldMsg fname (knownReceiver (normalize te)))
         None
       _ => match normalize te
         TVar _ => resolveFieldUnknownReceiver mctx fname owners
         _ => resolveFieldAmbiguous mctx te fname owners
+
+-- The receiver's type as a diagnostic names it, or None while it is still a
+-- variable and so says nothing a reader can use.
+knownReceiver : Mono -> Option String
+knownReceiver (TVar _) = None
+knownReceiver te = Some (ppMono te)
+
+-- Whether `.fname` on a receiver of type [te] waits for that type: the receiver
+-- is still a variable and more than one record type declares the field, which
+-- `resolveFieldUnknownReceiver` could only report as ambiguous.  A later
+-- argument of the same application usually fixes the receiver
+-- (`map (r => r.f) rows`), so the read is held for it (`holdFieldRead`).
+export
+fieldReadWaits : ModuleCtx -> Mono -> String -> Bool
+fieldReadWaits mctx (TVar _) fname =
+  let owners = fieldOwnerNames mctx fname
+  match visibleFieldDecls mctx fname owners
+    [_] => False
+    [] => listLen owners > 1
+    _ => True
+fieldReadWaits _ _ _ = False
+
+-- Whether `.value` on a receiver of type [te] waits for that type: the
+-- receiver is still a variable and some record in reach declares a field
+-- `value`, so the read may yet be that field and not the `Ref` read.
+export
+valueReadWaits : ModuleCtx -> Mono -> Bool
+valueReadWaits mctx (TVar _) = match fieldOwnerNames mctx "value"
+  [] => False
+  _ => True
+valueReadWaits _ _ = False
+
+-- Whether [te] is a type one of whose constructors declares a field [fname]:
+-- its head is the head of a declaration in reach that declares the field.  The
+-- comparison is `recordCandIsReceiverDecl`'s, on identity, so a receiver that
+-- only shares a declaration's spelling is not one.
+export
+receiverDeclaresField : ModuleCtx -> Mono -> String -> Bool
+receiverDeclaresField mctx te fname = match fieldOwnerNames mctx fname
+  [] => False
+  owners => match headTyconMono te
+    None => False
+    rk =>
+      any (recordCandIsReceiverDecl rk) (visibleFieldDecls mctx fname owners)
 
 -- An unannotated receiver says nothing about its type, so the candidates are the
 -- record declarations visible here that declare `fname`.  An owner key names a
@@ -777,7 +825,11 @@ resolveFieldUnknownReceiver mctx fname owners =
       pushTypeError
         mctx
         TAmbiguousField
-        (ambiguousFieldDeclsMsg fname owners cands)
+        (ambiguousFieldDeclsMsg
+          mctx.mcCells.currentModuleRef.value
+          fname
+          owners
+          cands)
       None
 
 -- The declarations under the owner keys that declare `fname`, reachable from this
@@ -868,15 +920,15 @@ ownerDeclOfReceiver mctx te fname owners = do
 -- Every owner key whose companion rows hold the declaration `ident` names, with
 -- that row's `RecordInfo`.
 ownerDeclMatches : GraphCtx -> Ident -> List String -> List (String, RecordInfo)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-ownerDeclMatches _gctx _ [] = []
-ownerDeclMatches gctx ident (k :: rest) =
-  match omLookup k (spRows gctx.crossRun.universeRecordPop.value)
-    None => ownerDeclMatches gctx ident rest
-    Some cs => match recordCandForType ident cs
-      None => ownerDeclMatches gctx ident rest
-      Some ri => (k, ri) :: ownerDeclMatches gctx ident rest
+ownerDeclMatches gctx ident owners = go owners
+  where
+    go [] = []
+    go (k :: rest) =
+      match omLookup k (spRows gctx.crossRun.universeRecordPop.value)
+        None => go rest
+        Some cs => match recordCandForType ident cs
+          None => go rest
+          Some ri => (k, ri) :: go rest
 
 -- A concrete receiver that is not itself a known record: one owner is that owner;
 -- several are narrowed by the receiver's own declaration identity, and only if that
@@ -1096,10 +1148,6 @@ ownerCandidates mctx (key :: rest) = match lookupRecordByName mctx key
 
 pairRecordByName : ModuleCtx -> String -> Option (String, RecordInfo)
 pairRecordByName mctx r = map (ri => (r, ri)) (lookupRecordByName mctx r)
-
-pushUnknownField : ModuleCtx -> String -> String -> Unit
-pushUnknownField mctx fname rname =
-  pushTypeError mctx TUnknownField (unknownFieldMsg fname rname)
 
 -- `declared`: the record's own field names, so a genuine typo (`aeg` for
 -- `age`) can be suggested (ERROR-QUALITY dim F).  When a close-enough

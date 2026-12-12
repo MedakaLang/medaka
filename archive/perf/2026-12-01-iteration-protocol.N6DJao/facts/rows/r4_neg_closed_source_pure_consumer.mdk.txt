@@ -1,0 +1,36 @@
+data ESeq (e : Effect) a = ESeq (Unit -> <e> Option (a, ESeq e a))
+
+next : ESeq e a -> <e> Option (a, ESeq e a)
+next (ESeq step) = step ()
+
+fold : (b -> a -> <e> b) -> b -> ESeq e a -> <e> b
+fold f acc source = match next source
+  None => acc
+  Some (x, rest) => fold f (f acc x) rest
+
+fromList : List a -> ESeq e a
+fromList [] = ESeq (_ => None)
+fromList (x :: rest) = ESeq (_ => Some (x, fromList rest))
+
+zip : ESeq e a -> ESeq e b -> ESeq e (a, b)
+zip xs ys =
+  ESeq (_ => match next xs
+    None => None
+    Some (x, xs1) => match next ys
+      None => None
+      Some (y, ys1) => Some ((x, y), zip xs1 ys1))
+
+unfold0 : (Unit -> <e> Option a) -> ESeq e a
+unfold0 step = ESeq (_ => match step ()
+  None => None
+  Some x => Some (x, unfold0 step))
+
+stdinLines : ESeq <Stdin> String
+stdinLines = unfold0 (_ => match readLineOpt ()
+  None => None
+  Some line => Some line)
+
+countLines : Unit -> Int
+countLines _ = fold (acc _ => acc + 1) 0 stdinLines
+
+main = println (debug (countLines ()))

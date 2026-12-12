@@ -1,0 +1,95 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <gc.h>
+#include "medaka_runtime.h"
+#include "medaka_abi.h"
+
+typedef int64_t word;
+typedef struct { uintptr_t key; size_t value; } Slot;
+typedef struct { size_t n, used; Slot *a; } Map;
+static size_t index_for(uintptr_t k, size_t n) {
+  k >>= 3; k ^= k >> 30; k *= UINT64_C(0xbf58476d1ce4e5b9); k ^= k >> 27;
+  return (size_t)k & (n-1);
+}
+static size_t pos(Map *m, uintptr_t k) {
+  size_t i=index_for(k,m->n);
+  while (m->a[i].key && m->a[i].key!=k) i=(i+1)&(m->n-1);
+  return i;
+}
+static void put(Map *m, uintptr_t k, size_t val) {
+  if (!m->n || m->used*10 >= m->n*7) {
+    Map old=*m; m->n=old.n?old.n*2:1024; m->used=0; m->a=calloc(m->n,sizeof(Slot)); if(!m->a)abort();
+    for(size_t j=0;j<old.n;j++) if(old.a[j].key){m->a[pos(m,old.a[j].key)]=old.a[j];m->used++;}
+    free(old.a);
+  }
+  size_t i=pos(m,k); if(!m->a[i].key)m->used++;
+  m->a[i]=(Slot){k,val};
+}
+static size_t get(Map *m,uintptr_t k) {return m->n?m->a[pos(m,k)].value:0;}
+static Map sizes, nodes;
+static word *values; static size_t used, capacity;
+static size_t intern(word v) {
+  if(v==0 || (v&1)) abort();
+  size_t id=get(&nodes,(uintptr_t)v); if(id)return id;
+  if(used==capacity){capacity=capacity?capacity*2:1024;values=realloc(values,sizeof(word)*capacity);if(!values)abort();}
+  values[used++]=v;put(&nodes,(uintptr_t)v,used);return used;
+}
+extern void *__real_mdk_alloc(long long);
+#ifdef RECORDING
+void *__wrap_mdk_alloc(long long n) {
+  void *p=__real_mdk_alloc(n);if(p&&n>0)put(&sizes,(uintptr_t)p,(size_t)n);return p;
+}
+#endif
+static void number(FILE *f,uint64_t n){if(fwrite(&n,8,1,f)!=1)abort();}
+#include "value_layouts.h"
+static const char *chars(word w){return (const char*)(intptr_t)w+MDK_STRING_BYTES_OFFSET;}
+static int capturing_facts;
+static void write_node(FILE *f,word v) {
+  word *p=(word*)(intptr_t)v;size_t exact=get(&sizes,(uintptr_t)p);
+  size_t bound=0;
+  if(GC_base(p)==p)bound=GC_size(p);
+  else {long long bytes=mdk_static_cell_bytes(p); if(bytes>0)bound=exact=(size_t)bytes;}
+  if(bound<8) {fprintf(stderr,"unrecognized value in immutable syntax\n");exit(2);}
+  word h=p[0];size_t n=0;unsigned char type='v';
+  if(h==MDK_STR_TAG && bound>=24 && p[1]>=0 && (uint64_t)p[1]<bound-24 && p[2]>=0 && p[2]<=p[1] && chars(v)[p[1]]==0){type='b';n=25+(size_t)p[1];}
+  else if((h==MDK_FLOAT_TAG || h==MDK_U64_TAG || h==MDK_I64_TAG) && bound>=16){type='b';n=16;}
+  else if((h==MDK_TUPLE_TAG || layout(h,exact) || (capturing_facts && h==MDK_REF_TAG && exact==16)) && h!=MDK_BYTEBLOCK_TAG && exact>=8 && exact<=bound && exact%8==0){n=exact;}
+  else {fprintf(stderr,"unsupported immutable value header %lld size %zu bound %zu\n",(long long)h,exact,bound);exit(2);}
+  fputc(type,f);number(f,n);
+  if(type=='b'){if(fwrite(p,1,n,f)!=n)abort();return;}
+  number(f,(uint64_t)h);
+  for(size_t j=1;j<n/8;j++) {
+    word child=p[j];fputc((child&1)?'i':'r',f);number(f,(child&1)?(uint64_t)child:intern(child));
+  }
+}
+void capture_tree(word mid,word compiler,word src,word bytes,word result) {
+#ifdef RECORDING
+  if(result&1)return;
+  if(strlen(chars(mid))==15 && !strcmp(chars(mid),"@linked-package")) {if(((word*)(intptr_t)result)[0]!=MDK_TAG_OK)return;} else if(((word*)(intptr_t)result)[0]!=MDK_TAG_SOME)abort();
+  static unsigned captured;const char *dir=getenv("VM_IMAGE_OUT");if(!dir)return;
+  char path[2048];if(snprintf(path,sizeof(path),"%s/%05u.tree",dir,captured++)>=(int)sizeof(path))abort();
+  FILE *f=fopen(path,"wbx");if(!f)abort();used=0;free(nodes.a);nodes=(Map){0};
+  capturing_facts=mid==compiler || !strcmp(chars(mid),"@prelude-facts");
+  word roots[]={mid,compiler,src,bytes,result};
+  for(size_t j=0;j<5;j++)number(f,intern(roots[j]));
+  for(size_t j=0;j<used;j++)write_node(f,values[j]);
+  if(fclose(f))abort();
+#endif
+}
+word prepared_syntax(word mid,word compiler,word src,word bytes) {return 0;}
+word study_facts_slot(word mid,word text,word value) {
+  if(value&1) {
+    word found=prepared_syntax(mid,mid,text,text);
+    return found?found:value;
+  }
+  capture_tree(mid,mid,text,text,value);
+  return value;
+}
+
+word study_core_value(word label,word text,word value) {
+  if(value&1) {word found=prepared_syntax(label,text,text,text);return found?found:value;}
+  capture_tree(label,text,text,text,value);
+  return value;
+}

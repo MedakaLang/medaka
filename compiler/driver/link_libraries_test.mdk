@@ -1,0 +1,717 @@
+-- Sibling test for `compiler/driver/link_libraries.mdk` ([P-TEST-SIBLING]).
+
+import test.{Expectation(..), expectEach, expectEqual}
+import test_process.{makeSymlink, withScratchDir}
+import fs.{mkdirAll}
+import driver.package_graph.{
+  PackageError(..), PackageGraph, packageCacheRoot, packageGraphOf
+}
+import driver.manifest_keys.{Declared(..), KeyFault(..), foreignLibrariesOf}
+import driver.link_libraries.{
+  ForeignLib(..),
+  LinkPlan(..),
+  OtherLine(..),
+  Remedy(..),
+  linkPlanOf,
+  readForeignLibs,
+  remedyFrom,
+  rootLib,
+}
+import support.manifest.{readManifestText}
+import support.path.{dirOf}
+
+-- ── the lines of one manifest ────────────────────────────────────────────────
+
+-- The libraries of a manifest text as the root package `r` declares them:
+-- each name with its search directory, or the reason of the first fault.
+libsOf : String -> Result String (List (String, String))
+libsOf text =
+  readManifestText text
+    |> foreignLibrariesOf
+    |> mapErr (f => f.kfReason)
+    |> map (map (asRootLib "r"))
+
+asRootLib : String -> Declared -> (String, String)
+asRootLib root d =
+  let lib = rootLib root d
+  (lib.flName, lib.flDir)
+
+test "foreign libraries are the string keys of [foreign-libraries]" = expectEach
+  [
+    (
+      "a comment on the header",
+      expectEqual
+        (Ok [("m", "")])
+        (libsOf "[foreign-libraries] # libm\nm = \"\""),
+    ),
+    (
+      "a spaced header",
+      expectEqual (Ok [("m", "")]) (libsOf "[ foreign-libraries ]\nm = \"\""),
+    ),
+    (
+      "a byte order mark before the header",
+      expectEqual
+        (Ok [("m", "")])
+        (libsOf "\u{feff}[foreign-libraries]\nm = \"\""),
+    ),
+    (
+      "a directory is joined to the root",
+      expectEqual
+        (Ok [("m", ""), ("mylib", "r/vendor/lib")])
+        (libsOf
+          """
+          [foreign-libraries]
+          m = "" # libm
+          mylib = "vendor/lib"
+          """),
+    ),
+    (
+      "an absolute directory is kept",
+      expectEqual
+        (Ok [("m", "/opt/lib")])
+        (libsOf "[foreign-libraries]\nm = \"/opt/lib\""),
+    ),
+    (
+      "a line the reader refuses is no library, the rest are read",
+      expectEqual
+        (Ok [("k", "r/x")])
+        (libsOf """
+          [foreign-libraries]
+          bare = # none
+          m = vendor
+          k = "x"
+          """),
+    ),
+    (
+      "the section ends at the next header",
+      expectEqual
+        (Ok [("m", "")])
+        (libsOf """
+          [foreign-libraries]
+          m = ""
+          [package]
+          n = "x"
+          """),
+    ),
+    (
+      "a table below it is another section",
+      expectEqual (Ok []) (libsOf "[foreign-libraries.x]\nm = \"\""),
+    ),
+    (
+      "an integer is loud",
+      expectEqual
+        (Err
+          "`m` is not a string; write a search directory, such as `m = \"vendor/lib\"`, or `\"\"` for none")
+        (libsOf "[foreign-libraries]\nm = 5"),
+    ),
+    (
+      "a library after a multi-line string is not read",
+      expectEqual
+        (Ok [])
+        (libsOf "[foreign-libraries]\nn = \"\"\"\nm = \"\"\n\"\"\""),
+    ),
+    (
+      "an escaped NUL in a directory is loud",
+      expectEqual
+        (Err
+          "`m` holds a control character (U+0000), which a path cannot hold; write the path without the escape")
+        (libsOf "[foreign-libraries]\nm = \"vendor\\u0000/x\""),
+    ),
+    (
+      "an escaped newline in a directory is loud",
+      expectEqual
+        (Err
+          "`m` holds a control character (U+000A), which a path cannot hold; write the path without the escape")
+        (libsOf "[foreign-libraries]\nm = \"vendor\\n./medaka.toml:1: fake\""),
+    ),
+    (
+      "an escaped NUL in a name is loud, and printed escaped",
+      expectEqual
+        (Err
+          "`\"twice\\u0000junk\"` holds a control character (U+0000), which a library name cannot hold; write the name without the escape")
+        (libsOf "[foreign-libraries]\n\"twice\\u0000junk\" = \"vendor\""),
+    ),
+    (
+      "an escaped newline in a name is loud, and printed escaped",
+      expectEqual
+        (Err
+          "`\"a\\nb\"` holds a control character (U+000A), which a library name cannot hold; write the name without the escape")
+        (libsOf "[foreign-libraries]\n\"a\\nb\" = \"\""),
+    ),
+    (
+      "a name is judged before its value, which would print it",
+      expectEqual
+        (Err
+          "`\"a\\nb\"` holds a control character (U+000A), which a library name cannot hold; write the name without the escape")
+        (libsOf "[foreign-libraries]\n\"a\\nb\" = 5"),
+    ),
+    (
+      "a quoted name is read decoded, and the remedy for a value that is not a string writes it quoted",
+      expectEqual
+        (Err
+          "`stdc++` is not a string; write a search directory, such as `\"stdc++\" = \"vendor/lib\"`, or `\"\"` for none")
+        (libsOf "[foreign-libraries]\n\"stdc++\" = 5"),
+    ),
+  ]
+
+foreignManifest : String
+foreignManifest =
+  "[foreign-libraries]\nm = \"\" # libm\nmylib = \"vendor/lib\" # mine\nbare = # none\nplain = \"x\"\n"
+
+-- A `#` after a quoted value is a comment, as it is in `[dependencies]`.
+test "a trailing comment on a foreign library value is not part of its directory" = withScratchDir
+  (dir => match writeFile "\{dir}/medaka.toml" foreignManifest
+    Err e => Fail e "a written manifest" "none"
+    Ok _ =>
+      expectEqual
+        (Ok [
+          ("m", ""),
+          ("mylib", "\{dir}/vendor/lib"),
+          ("plain", "\{dir}/x"),
+        ])
+        (map (map (asRootLib dir)) (readForeignLibs dir)))
+
+-- ── the plan of a build's packages ───────────────────────────────────────────
+
+-- The plan of the build of `<dir>/app/main.mdk` once [files] (each a path
+-- below [dir] and its text) are written, or why there is none.
+planIn : String -> List (String, String) -> <IO> Result String LinkPlan
+planIn dir files = match graphIn dir files
+  Err faults => Err "the package graph faults: \{debug faults}"
+  Ok g => linkPlanOf g
+
+-- The package graph of the build of `<dir>/app/main.mdk` once [files] are
+-- written, or its faults.
+graphIn : String ->
+  List (String, String) ->
+  <IO> Result (List PackageError) PackageGraph
+graphIn dir files = match writeTree dir files
+  Err e => Err [ManifestUnread dir None "could not write the tree: \{e}"]
+  Ok _ => packageGraphOf "\{dir}/app/main.mdk" ["\{dir}/app", "\{dir}/std"]
+
+-- The faults of the graph of [files], none when it is valid.
+graphFaultsIn : String -> List (String, String) -> <IO> List PackageError
+graphFaultsIn dir files = match graphIn dir files
+  Err faults => faults
+  Ok _ => []
+
+writeTree : String -> List (String, String) -> <IO> Result String Unit
+writeTree _ [] = Ok ()
+writeTree dir ((rel, text) :: rest) = do
+  let path = "\{dir}/\{rel}"
+  _ <- mkdirAll (dirOf path)
+  _ <- writeFile path text
+  writeTree dir rest
+
+lib : String -> String -> String -> Int -> Remedy -> ForeignLib
+lib name d manifest line remedy = ForeignLib {
+  flName = name,
+  flDir = d,
+  flManifest = manifest,
+  flLine = line,
+  flRemedy = remedy,
+  flAlso = [],
+}
+
+-- [l] with the other dependency lines [also] of its name.
+withAlso : List OtherLine -> ForeignLib -> ForeignLib
+withAlso also l = { l | flAlso = also }
+
+mainText : String
+mainText = "main = println 1\n"
+
+test "the root's libraries come first, then each dependency's in reach order, each name at its first place" = withScratchDir
+  (dir =>
+    let app = "\{dir}/app/medaka.toml"
+    let p = "\{dir}/app/../p/medaka.toml"
+    let q = "\{dir}/app/../q/medaka.toml"
+    let r = "\{dir}/app/../p/../r/medaka.toml"
+    expectEqual
+      (Ok LinkPlan {
+        lpLibs = [
+          withAlso
+            [OtherLine { olManifest = r, olLine = 6, olDir = None }]
+            (lib "z" "" app 9 NoRemedy),
+          lib "y" "" p 8 NoRemedy,
+          withAlso
+            [OtherLine { olManifest = q, olLine = 5, olDir = None }]
+            (lib "x" "" p 9 NoRemedy),
+          lib "w" "" q 6 NoRemedy,
+          lib "v" "" r 5 NoRemedy,
+        ],
+        lpNotes = [],
+      })
+      (planIn dir [
+        ("app/main.mdk", mainText),
+        (
+          "app/medaka.toml",
+          """
+          [package]
+          name = "app"
+
+          [dependencies]
+          p = "../p"
+          q = "../q"
+
+          [foreign-libraries]
+          z = ""
+          """,
+        ),
+        (
+          "p/medaka.toml",
+          """
+          [package]
+          name = "p"
+
+          [dependencies]
+          r = "../r"
+
+          [foreign-libraries]
+          y = ""
+          x = ""
+          """,
+        ),
+        (
+          "q/medaka.toml",
+          """
+          [package]
+          name = "q"
+
+          [foreign-libraries]
+          x = ""
+          w = ""
+          """,
+        ),
+        (
+          "r/medaka.toml",
+          """
+          [package]
+          name = "r"
+
+          [foreign-libraries]
+          v = ""
+          z = ""
+          """,
+        ),
+      ]))
+
+test "the root's line decides a name and names the dependency line of it, and a dependency's directory is never searched but draws a note" = withScratchDir
+  (dir =>
+    let app = "\{dir}/app/medaka.toml"
+    let p = "\{dir}/app/../p/medaka.toml"
+    expectEqual
+      (Ok LinkPlan {
+        lpLibs = [
+          withAlso
+            [OtherLine { olManifest = p, olLine = 5, olDir = Some "pv" }]
+            (lib "t" "\{dir}/app/vendor" app 8 NoRemedy),
+          lib "u" "" p 6 (WriteDir "../p/uv"),
+          lib "n" "" p 7 NoRemedy,
+        ],
+        lpNotes = [
+          "\{p}:6: note: the directory `uv` of the foreign library `u` is not searched: a dependency's `[foreign-libraries]` gives library names, and the root manifest gives directories. To link from it, write `u = \"../p/uv\"` under [foreign-libraries] in \{app}.",
+        ],
+      })
+      (planIn dir [
+        ("app/main.mdk", mainText),
+        (
+          "app/medaka.toml",
+          """
+          [package]
+          name = "app"
+
+          [dependencies]
+          p = "../p"
+
+          [foreign-libraries]
+          t = "vendor"
+          """,
+        ),
+        (
+          "p/medaka.toml",
+          """
+          [package]
+          name = "p"
+
+          [foreign-libraries]
+          t = "pv"
+          u = "uv"
+          n = ""
+          """,
+        ),
+      ]))
+
+test "a dependency's value that cannot name a directory is the graph's fault at its line" = withScratchDir
+  (dir =>
+    let deps = """
+      [package]
+      name = "app"
+
+      [dependencies]
+      p = "../p"
+      """
+    let depsAndK =
+      """
+      [package]
+      name = "app"
+
+      [dependencies]
+      p = "../p"
+
+      [foreign-libraries]
+      k = ""
+      """
+    expectEach [
+      (
+        "not a string",
+        expectEqual
+          [
+            ManifestUnread
+              "\{dir}/app/../p/medaka.toml"
+              (Some 5)
+              "`m` is not a string; write a search directory, such as `m = \"vendor/lib\"`, or `\"\"` for none",
+          ]
+          (graphFaultsIn dir [
+            ("app/main.mdk", mainText),
+            ("app/medaka.toml", depsAndK),
+            (
+              "p/medaka.toml",
+              """
+              [package]
+              name = "p"
+
+              [foreign-libraries]
+              m = 5
+              """,
+            ),
+          ]),
+      ),
+      (
+        "a control character",
+        expectEqual
+          [
+            ManifestUnread
+              "\{dir}/app/../p/medaka.toml"
+              (Some 5)
+              "`m` holds a control character (U+0000), which a path cannot hold; write the path without the escape",
+          ]
+          (graphFaultsIn dir [
+            ("app/main.mdk", mainText),
+            ("app/medaka.toml", deps),
+            (
+              "p/medaka.toml",
+              """
+              [package]
+              name = "p"
+
+              [foreign-libraries]
+              m = "v\\u0000"
+              """,
+            ),
+          ]),
+      ),
+    ])
+
+test "a library two dependencies declare names the deciding line and each other dependency line in reach order" = withScratchDir
+  (dir =>
+    let app = "\{dir}/app/medaka.toml"
+    let p = "\{dir}/app/../p/medaka.toml"
+    let q = "\{dir}/app/../q/medaka.toml"
+    let r = "\{dir}/app/../r/medaka.toml"
+    expectEqual
+      (Ok LinkPlan {
+        lpLibs = [
+          lib "t" "\{dir}/app/vendor" app 10 NoRemedy,
+          withAlso
+            [
+              OtherLine { olManifest = q, olLine = 5, olDir = Some "qv" },
+              OtherLine { olManifest = r, olLine = 5, olDir = None },
+            ]
+            (lib "v" "" p 5 (WriteDir "../p/pv")),
+        ],
+        lpNotes = [
+          "\{p}:5: note: the directory `pv` of the foreign library `v` is not searched: a dependency's `[foreign-libraries]` gives library names, and the root manifest gives directories. To link from it, write `v = \"../p/pv\"` under [foreign-libraries] in \{app}.",
+          "\{q}:5: note: the directory `qv` of the foreign library `v` is not searched: a dependency's `[foreign-libraries]` gives library names, and the root manifest gives directories. To link from it, write `v = \"../q/qv\"` under [foreign-libraries] in \{app}.",
+        ],
+      })
+      (planIn dir [
+        ("app/main.mdk", mainText),
+        (
+          "app/medaka.toml",
+          """
+          [package]
+          name = "app"
+
+          [dependencies]
+          p = "../p"
+          q = "../q"
+          r = "../r"
+
+          [foreign-libraries]
+          t = "vendor"
+          """,
+        ),
+        (
+          "p/medaka.toml",
+          """
+          [package]
+          name = "p"
+
+          [foreign-libraries]
+          v = "pv"
+          """,
+        ),
+        (
+          "q/medaka.toml",
+          """
+          [package]
+          name = "q"
+
+          [foreign-libraries]
+          v = "qv"
+          """,
+        ),
+        (
+          "r/medaka.toml",
+          """
+          [package]
+          name = "r"
+
+          [foreign-libraries]
+          v = ""
+          """,
+        ),
+      ]))
+
+test "a name the root declares is decided by the root line and names each dependency line of it in reach order" = withScratchDir
+  (dir =>
+    let app = "\{dir}/app/medaka.toml"
+    let p = "\{dir}/app/../p/medaka.toml"
+    let q = "\{dir}/app/../q/medaka.toml"
+    expectEqual
+      (Ok LinkPlan {
+        lpLibs = [
+          withAlso
+            [
+              OtherLine { olManifest = p, olLine = 5, olDir = None },
+              OtherLine { olManifest = q, olLine = 5, olDir = Some "qv" },
+            ]
+            (lib "v" "" app 9 NoRemedy),
+        ],
+        lpNotes = [],
+      })
+      (planIn dir [
+        ("app/main.mdk", mainText),
+        (
+          "app/medaka.toml",
+          """
+          [package]
+          name = "app"
+
+          [dependencies]
+          p = "../p"
+          q = "../q"
+
+          [foreign-libraries]
+          v = ""
+          """,
+        ),
+        (
+          "p/medaka.toml",
+          """
+          [package]
+          name = "p"
+
+          [foreign-libraries]
+          v = ""
+          """,
+        ),
+        (
+          "q/medaka.toml",
+          """
+          [package]
+          name = "q"
+
+          [foreign-libraries]
+          v = "qv"
+          """,
+        ),
+      ]))
+
+test "a dependency's name that holds a control character is the graph's fault at its line" = withScratchDir
+  (dir =>
+    expectEqual
+      [
+        ManifestUnread
+          "\{dir}/app/../p/medaka.toml"
+          (Some 5)
+          "`\"m\\u0000x\"` holds a control character (U+0000), which a library name cannot hold; write the name without the escape",
+      ]
+      (graphFaultsIn dir [
+        ("app/main.mdk", mainText),
+        (
+          "app/medaka.toml",
+          """
+          [package]
+          name = "app"
+
+          [dependencies]
+          p = "../p"
+          """,
+        ),
+        (
+          "p/medaka.toml",
+          """
+          [package]
+          name = "p"
+
+          [foreign-libraries]
+          "m\\u0000x" = "v"
+          """,
+        ),
+      ]))
+
+test "the note and the remedy write a name that needs quotes quoted, and a directory escaped" = withScratchDir
+  (dir =>
+    let app = "\{dir}/app/medaka.toml"
+    let p = "\{dir}/app/../p/medaka.toml"
+    expectEqual
+      (Ok LinkPlan {
+        lpLibs = [lib "tw+ice" "" p 5 (WriteDir "../p/v\"\\d")],
+        lpNotes = [
+          "\{p}:5: note: the directory `v\"\\d` of the foreign library `tw+ice` is not searched: a dependency's `[foreign-libraries]` gives library names, and the root manifest gives directories. To link from it, write `\"tw+ice\" = \"../p/v\\\"\\\\d\"` under [foreign-libraries] in \{app}.",
+        ],
+      })
+      (planIn dir [
+        ("app/main.mdk", mainText),
+        (
+          "app/medaka.toml",
+          """
+          [package]
+          name = "app"
+
+          [dependencies]
+          p = "../p"
+          """,
+        ),
+        (
+          "p/medaka.toml",
+          """
+          [package]
+          name = "p"
+
+          [foreign-libraries]
+          "tw+ice" = "v\\"\\\\d"
+          """,
+        ),
+      ]))
+
+test "a package inside the package cache has a cache remedy, and no other directory does" =
+  match packageCacheRoot ()
+    None => Fail "a package cache" "none" "none"
+    Some cache => expectEach [
+      (
+        "a package in the cache",
+        expectEqual
+          CacheEntry
+          (remedyFrom "/r/app" "\{cache}/repo/c0ffee" "vendor"),
+      ),
+      (
+        "an absolute directory in a package in the cache",
+        expectEqual
+          CacheEntry
+          (remedyFrom "/r/app" "\{cache}/repo/c0ffee" "/opt/lib"),
+      ),
+      (
+        "a sibling of the cache",
+        expectEqual
+          (WriteDir "../dep/vendor")
+          (remedyFrom "/r/app" "/r/dep" "vendor"),
+      ),
+      (
+        "a line with no directory, in the cache or not",
+        expectEqual
+          [NoRemedy, NoRemedy]
+          [
+            remedyFrom "/r/app" "\{cache}/repo/c0ffee" "",
+            remedyFrom "/r/app" "/r/dep" "",
+          ],
+      ),
+    ]
+
+test "a remedy whose directory holds a control character is no remedy, as the reader refuses the line it would print" = withScratchDir
+  (dir =>
+    let real = "\{dir}/re\nal"
+    match (mkdirAll "\{real}/vendor", makeSymlink real "\{dir}/dep")
+      (Ok _, Ok _) => expectEach [
+        (
+          "a relative directory reached through a link to a directory with a newline",
+          expectEqual NoRemedy (remedyFrom "\{dir}/app" "\{dir}/dep" "vendor"),
+        ),
+        (
+          "an absolute directory with a newline",
+          expectEqual NoRemedy (remedyFrom "\{dir}/app" "\{dir}/dep" "/x/a\nb"),
+        ),
+        (
+          "an absolute directory without one, in the same package",
+          expectEqual
+            (WriteDir "/opt/lib")
+            (remedyFrom "\{dir}/app" "\{dir}/dep" "/opt/lib"),
+        ),
+      ]
+      (e1, e2) => Fail "a scratch tree" "none" "\{debug e1} \{debug e2}")
+
+test "a dependency cycle back to the root reads the root once" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok LinkPlan {
+        lpLibs = [
+          withAlso
+            [
+              OtherLine {
+                olManifest = "\{dir}/app/../p/medaka.toml",
+                olLine = 9,
+                olDir = Some "x",
+              },
+            ]
+            (lib "a" "" "\{dir}/app/medaka.toml" 8 NoRemedy),
+          lib "b" "" "\{dir}/app/../p/medaka.toml" 8 NoRemedy,
+        ],
+        lpNotes = [],
+      })
+      (planIn dir [
+        ("app/main.mdk", mainText),
+        (
+          "app/medaka.toml",
+          """
+          [package]
+          name = "app"
+
+          [dependencies]
+          p = "../p"
+
+          [foreign-libraries]
+          a = ""
+          """,
+        ),
+        (
+          "p/medaka.toml",
+          """
+          [package]
+          name = "p"
+
+          [dependencies]
+          app = "../app"
+
+          [foreign-libraries]
+          b = ""
+          a = "x"
+          """,
+        ),
+      ]))
+
+test "a root package with no manifest declares no library" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok LinkPlan { lpLibs = [], lpNotes = [] })
+      (planIn dir [("app/main.mdk", mainText)]))

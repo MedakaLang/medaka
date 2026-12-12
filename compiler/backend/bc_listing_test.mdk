@@ -1,0 +1,112 @@
+-- Tests of `backend.bc_listing`: a listing names every function, puts every
+-- instruction at its byte offset, and shows each operand with what it names.
+
+import backend.bc_isa.{Instruction(..), encodeInstructions, opcodeNamed}
+import backend.bc_listing.{renderListing}
+import backend.bc_object.{
+  BytecodeObject(..), Constant(..), FunctionCode(..), NumberKind(..),
+  Reference(..), SourceSite(..)
+}
+import bytes as B
+import string.{join}
+import test.{expectEqual, expectTextContainsAll}
+
+op : String -> List Int -> Instruction
+op name operands = match opcodeNamed name
+  Some row => Instruction row.ordinal operands
+  None => panic "no opcode named \{name}"
+
+codeOf : List Instruction -> B.Bytes
+codeOf instructions = match encodeInstructions instructions
+  Ok bytes => bytes
+  Err fault => panic "the test's instructions do not encode: \{fault}"
+
+objectOf : List FunctionCode -> BytecodeObject
+objectOf functions = BytecodeObject {
+  isaVersion = 1,
+  nativeAbiVersion = 2,
+  moduleName = "sample",
+  package = None,
+  needs = [],
+  siteFiles = [],
+  constants = [TextConstant "hi", NumberConstant IntBits 7],
+  references = [
+    BytecodeFunction 1,
+    NativeFunction "core" "println" 2,
+    RuntimeExtern "intToFloat",
+  ],
+  functions = functions,
+  sites = [NoSourceSite],
+  initializer = None,
+}
+
+sample : BytecodeObject
+sample = objectOf [
+  FunctionCode {
+    name = "main",
+    argumentCount = 0,
+    slotCount = 1,
+    captureCount = 0,
+    code = codeOf [
+      op "CONST" [0],
+      op "LOAD_SLOT" [0],
+      op "CALL_EXACT" [0, 1],
+      op "EXTERN_CALL" [2, 1, 0],
+      op "RETURN" [],
+    ],
+  },
+  FunctionCode {
+    name = "helper",
+    argumentCount = 1,
+    slotCount = 2,
+    captureCount = 0,
+    code = codeOf [op "LOAD_SLOT" [0], op "RETURN" []],
+  },
+]
+
+test "a listing puts each instruction at its offset and names its operands" =
+  expectEqual
+    (join "\n" [
+      "function 0 main: arguments 0, slots 1, captures 0",
+      "  0: CONST TextConstant \"hi\"",
+      "  5: LOAD_SLOT slot 0",
+      "  10: CALL_EXACT function 1 helper 1",
+      "  19: EXTERN_CALL RuntimeExtern \"intToFloat\" 1 site 0",
+      "  32: RETURN",
+      "function 1 helper: arguments 1, slots 2, captures 0",
+      "  0: LOAD_SLOT slot 0",
+      "  5: RETURN",
+      "",
+    ])
+    (renderListing sample)
+
+test "an operand past its table is shown, not dropped" =
+  expectTextContainsAll
+    [
+      "  0: CONST constant 9 (out of range)",
+      "  5: CALL_EXACT reference 7 (out of range) 0"
+    ]
+    (renderListing
+      (objectOf [
+        FunctionCode {
+          name = "wild",
+          argumentCount = 0,
+          slotCount = 1,
+          captureCount = 0,
+          code = codeOf [op "CONST" [9], op "CALL_EXACT" [7, 0], op "RETURN" []],
+        },
+      ]))
+
+test "a function whose code does not decode keeps its header" =
+  expectTextContainsAll
+    ["function 0 torn: arguments 0, slots 1, captures 0", "  does not decode: "]
+    (renderListing
+      (objectOf [
+        FunctionCode {
+          name = "torn",
+          argumentCount = 0,
+          slotCount = 1,
+          captureCount = 0,
+          code = B.fromArrayAssumeByteDomain [|255|],
+        },
+      ]))

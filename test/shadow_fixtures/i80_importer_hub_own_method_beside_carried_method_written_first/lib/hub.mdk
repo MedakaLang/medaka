@@ -1,0 +1,7 @@
+export interface Mine a where
+  pick : a -> Int
+
+export impl Mine String where
+  pick s = 7
+
+export import lib.c.*

@@ -1,0 +1,114 @@
+-- A saved module contributes to two ordinal-indexed tables. Desugaring owns
+-- the reader's binder ordinals. Evidence occupies a disjoint block reserved
+-- before the reader mints its graph.
+import frontend.ast.{BinderId(..), EvId(..), EvEntry(..)}
+import types.module_interface.{
+  ModuleInterface(..), ModuleKey(..), ModuleTrees(..)
+}
+import types.prelude_elab.{BinderRun(..), binderSpan, binderRunIs, mapTreeIds}
+import types.evidence_coverage.{EvShape(..), evShapeOf, foldNamedEvidenceSites}
+import support.ordmap.{omEmpty, omFromNames, omHasKey}
+import types.runtime_types.{BinderRow(..)}
+
+inBlock : Int -> Int -> Int -> Bool
+inBlock first size i = i >= first && i - first < size
+
+-- Checked before allocating the bitmap. A process's absolute ordinals can be
+-- much larger than any one module's block.
+maxBlock : Int
+maxBlock = 4194304
+
+export
+treeIdProblem : ModuleInterface -> ModuleTrees -> Option String
+treeIdProblem mi t
+  | fst mi.miRow /= mi.miKey.mkModule = Some "tree module differs from its key"
+  | t.mtEvFirst < 0 || t.mtEvCount < 0 || t.mtEvCount > maxBlock =
+    Some "evidence block is out of range"
+  | otherwise =
+    let mid = mi.miKey.mkModule
+    let inside = inBlock t.mtEvFirst t.mtEvCount
+    let seen = arrayMake t.mtEvCount None
+    let claim =
+      (EvEntry (EvId m i) value) =>
+        if m /= mid || not (inside i) then
+          False
+        else
+          let j = i - t.mtEvFirst
+          let used = isSome (arrayGetUnsafe j seen)
+          arraySetUnsafe j (Some (evShapeOf value)) seen
+          not used
+    if not (all claim mi.miEvTable && all claim t.mtEvidence) then
+      Some "evidence rows overlap or lie outside their module's block"
+    else if not
+      (all (row => inside (fst row)) t.mtGrantOccs
+        && all inside t.mtGrantOnly) then
+      Some "grant occurrence lies outside the evidence block"
+    else if not (markedSitesFit mid t seen) then
+      Some "marked site has no matching evidence in its module's block"
+    else match binderSpan t.mtMarked
+      Some run if binderRunIs run t.mtMarked
+        && all
+          (row => match row.brId
+            BinderId owner i =>
+              (owner == mid || owner == "")
+                && inBlock run.brFirst run.brCount i)
+          mi.miBinders => None
+      _ => Some "binder ordinals differ from the module's declarations"
+
+-- The grant pass removes a grant-only dictionary head, and local dictionary
+-- passing restores a plain variable when its binder abstracted nothing.
+-- Neither occurrence has a published dictionary row before those passes.
+markedSitesFit : String -> ModuleTrees -> Array (Option EvShape) -> Bool
+markedSitesFit mid t rows =
+  let only = arrayMake t.mtEvCount False
+  each (i => arraySetUnsafe (i - t.mtEvFirst) True only) t.mtGrantOnly
+  let plain =
+    omFromNames (map fst (filter (p => isNone (snd p)) t.mtLocalAbs)) omEmpty
+  let covered =
+    id shape name ok => match id
+      EvId owner i if i >= 0 =>
+        let j = i - t.mtEvFirst
+        ok
+          && owner == mid
+          && inBlock t.mtEvFirst t.mtEvCount i
+          && (match arrayGetUnsafe j rows
+            Some actual => actual == shape
+            None =>
+              shape == ShapeMany
+                && (arrayGetUnsafe j only || omHasKey name plain))
+      _ => ok
+  foldNamedEvidenceSites covered t.mtMarked True
+
+-- Move every use of an ordinal along with its definition. Type variables and
+-- authorities use the file header's high-water mark; their ids differ from
+-- the occurrence keys that index the grant tables.
+export
+relocateTreeInterface : String ->
+  BinderRun ->
+  BinderRun ->
+  Int ->
+  ModuleInterface ->
+  ModuleTrees ->
+  ModuleInterface
+relocateTreeInterface owner source target evidenceFirst mi trees =
+  let move = i => evidenceFirst + (i - trees.mtEvFirst)
+  let ev = (evId@(EvId mid i)) => if i < 0 then evId else EvId mid (move i)
+  let binder =
+    (bid@(BinderId _ i)) =>
+      if i < 0 then
+        bid
+      else
+        BinderId owner (target.brFirst + (i - source.brFirst))
+  let entry = (EvEntry id value) => EvEntry (ev id) value
+  let t = { trees |
+    mtMarked = mapTreeIds binder ev trees.mtMarked,
+    mtEvidence = map entry trees.mtEvidence,
+    mtEvFirst = evidenceFirst,
+    mtGrantOccs = map ((i, row) => (move i, row)) trees.mtGrantOccs,
+    mtGrantOnly = map move trees.mtGrantOnly,
+  }
+  { mi |
+    miTrees = Some t,
+    miEvTable = map entry mi.miEvTable,
+    miBinders = map (row => { row | brId = binder row.brId }) mi.miBinders,
+  }

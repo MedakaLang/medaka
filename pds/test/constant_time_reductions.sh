@@ -132,6 +132,15 @@ check_emitted_helpers() {
 # canonicalizeLimbs and subPSelect, and u64's bitNot worker (allowlisted in
 # u64_callees_ok). Every U64 operation is an inline kernel.
 #
+# The carryOut row was re-derived for the literal-forwarding unfolding
+# (`ForwardWithLiteral` in compiler/ir/core_opt_unfold.mdk). `U64.bitNot x` is
+# `u64BitXor x 0xFFFFFFFFFFFFFFFF`, a wrapper that forwards its parameter and
+# one literal, so carryOut__rw no longer calls u64's bitNot worker: it loads
+# the all-ones constant from static data and does the xor itself, which is
+# the worker's body. Its callee list is empty and its call column 1 -> 0.
+# Every other field and scalar helper's emitted body is the one it was, up to
+# the index of a static U64 constant in its module.
+#
 # The scalar rows were re-derived from scratch when the scalar moved to 8 x 32
 # limbs (N5): every scalar helper is straight-line, so its callees are the
 # literal-index reads, the rawSc accessor and the next helper down
@@ -156,7 +165,7 @@ ir_call_shape_ok() {
     canonicalize) expected='2171586591 143' ;;
     canonicalizeLimbs__rw) expected='2669741125 31' ;;
     subPSelect__rw) expected='4294967295 0' ;;
-    carryOut__rw) expected='3139796342 20' ;;
+    carryOut__rw) expected='4294967295 0' ;;
     zeroBitOf__rw) expected='4294967295 0' ;;
     feMul) expected='2590972494 1133' ;;
     feAdd) expected='126786081 292' ;;
@@ -232,8 +241,9 @@ ovf_operands_public() {
 # is a branch on the amount. So in the audited helpers no u64 shift call may
 # remain (every shift amount is a literal, never secret-derived:
 # docs/design/ATPROTO-PDS-CONSTANT-TIME.md §5.1), and any other u64 callee
-# must be one of the straight-line helpers on the allowlist. bitNot is not an
-# inline kernel; the field's carryOut reaches its raw worker, bitNot__rw.
+# must be one of the straight-line helpers on the allowlist. bitNot is a
+# wrapper over the xor kernel and unfolds into its caller, so no helper calls
+# its worker.
 u64_callees_ok() {
   ir=$1
   dir=$2
@@ -241,7 +251,7 @@ u64_callees_ok() {
   callees=$(sed -n 's/.*call i64 @\(mdk_u64__[A-Za-z0-9_]*\)(.*/\1/p' "$dir.u64-bodies" | sort -u)
   for callee in $callees; do
     case $callee in
-      mdk_u64__bitAnd|mdk_u64__bitXor|mdk_u64__truncate|mdk_u64__toIntTruncating|mdk_u64__bitNot__rw|mdk_u64__fromU8__rw) ;;
+      mdk_u64__bitAnd|mdk_u64__bitXor|mdk_u64__truncate|mdk_u64__toIntTruncating|mdk_u64__fromU8__rw) ;;
       *) return 1 ;;
     esac
     awk -v s="$callee" '$0 ~ ("^define i64 @" s "\\(") { p = 1 } p { print } p && /^}/ { exit }' "$ir" > "$dir.u64-callee.ll"
@@ -1067,7 +1077,7 @@ run_probe() {
   expected=$2
   label=$3
   out="$WORK/probe.out"
-  if ! MEDAKA_STRICT=1 "$MEDAKA" run "$file" > "$out" 2>&1 || ! grep -F -q "$expected" "$out"; then
+  if ! MEDAKA_STRICT=1 "$MEDAKA" run --engine=eval "$file" > "$out" 2>&1 || ! grep -F -q "$expected" "$out"; then
     cat "$out" >&2
     fail "$label"
   fi
@@ -1098,7 +1108,7 @@ run_probe_red() {
   label=$2
   expected_failure=${3:-}
   out="$WORK/probe-red.out"
-  if MEDAKA_STRICT=1 "$MEDAKA" run "$file" > "$out" 2>&1; then
+  if MEDAKA_STRICT=1 "$MEDAKA" run --engine=eval "$file" > "$out" 2>&1; then
     cat "$out" >&2
     fail "$label"
   fi
@@ -1609,7 +1619,7 @@ MEDAKA_STRICT=1 ct_build_ir build "$WORK/field_emit.mdk" -o "$WORK/field_emit" -
 check_emitted_helpers "$WORK/field_emit.ll" "$WORK/field-ir" \
   canonicalizeLimbs__rw:0:0:0:0:0:0:1:0:- subPSelect__rw:0:0:0:0:0:0:0:0:- \
   canonicalize:0:0:5:0:0:0:6:0:- \
-  carryOut__rw:0:0:0:0:0:0:1:0:- zeroBitOf__rw:0:0:0:0:0:0:0:0:- \
+  carryOut__rw:0:0:0:0:0:0:0:0:- zeroBitOf__rw:0:0:0:0:0:0:0:0:- \
   feZeroBit:0:0:5:0:0:0:7:0:- feEqualBit:0:0:10:0:0:0:13:0:- \
   feSelect:0:0:10:0:0:0:12:0:- feNegateCt:0:0:5:0:0:0:7:0:- \
   feAdd:0:0:10:0:0:0:13:0:- feMul:0:0:10:0:0:0:42:0:-

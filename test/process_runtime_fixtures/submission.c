@@ -29,6 +29,7 @@ extern int mdk_process_test_pid(long long);
 extern int mdk_process_test_pidfd(long long);
 extern void mdk_process_test_submit_hold(int, int, int);
 extern void mdk_process_test_child_hold(int, int);
+extern void mdk_process_test_borrowed_hold(int);
 extern void mdk_process_test_faults(int, int, int);
 extern void mdk_process_test_lock(int);
 extern int mdk_process_test_pipe(int[2]);
@@ -151,6 +152,30 @@ static void before_exec(void) {
   mdk_process_test_faults(0,0,0);CHECK(kind(drain(p,1))==3);empty();
   int status;CHECK(waitpid(mdk_process_test_pid(p),&status,WNOHANG)==-1 && errno==ECHILD);
   gate_close(&g);CHECK(fds()==baseline);puts("pre-exec cancellation, signal/wait denial, retained owner and exact pidfd reap passed");
+}
+/* The outcome of aborting `p`, asked for once a millisecond; 0 when it is still pending after `ms`. */
+static long long abort_within(long long p,int ms) {
+  for (int i=0;i<ms;++i) {
+    long long r=mdk_process_abort_start(p);
+    if (field(r,0)==MDK_TAG_ERR) { CHECK(code(r)==MDK_PROCESS_BUSY); }
+    else if (kind(r)!=0) return r;
+    usleep(1000);
+  }
+  return 0;
+}
+static void borrowed_before_exec(void) {
+  int baseline=fds();Gate g;gate_open(&g);
+  mdk_process_test_child_hold(g.gate[0],g.ready[1]);mdk_process_test_borrowed_hold(1);
+  long long p=ticket("/bin/true");gate_ready(&g);
+  /* The child is held before its execve; where it borrows this address space the worker is suspended on it. */
+  pending_work(p);CHECK(mdk_process_test_permits()==1 && mdk_process_test_roots()==1);
+  long long stopped_before_exec=abort_within(p,2000);
+  CHECK(stopped_before_exec && kind(stopped_before_exec)==3);CHECK(mdk_process_test_pid(p)>0);empty();
+  int status;CHECK(waitpid(mdk_process_test_pid(p),&status,WNOHANG)==-1 && errno==ECHILD);
+  mdk_process_test_child_hold(-1,-1);mdk_process_test_borrowed_hold(0);
+  gate_close(&g);CHECK(fds()==baseline);
+  long long q=ticket("/bin/true");CHECK(kind(drain(q,0))==1);finish(q);empty();
+  puts("a submitted child held before execve is stopped with its gate shut, and the worker launches again passed");
 }
 static void overflow(void) {
   int baseline=fds();Gate g;gate_open(&g);
@@ -320,7 +345,7 @@ int mdk_program_main(int argc,char **argv) {
   else if (argc>1 && !strcmp(argv[1],"signal")) kernel_denial(1);
   else if (argc>1 && !strcmp(argv[1],"wait")) kernel_denial(0);
   else {
-    pipe_failure_slots();bounds();repeated_resources();before_creation();creation_race();before_exec();overflow();wait_denial();lost_wait();trylocks();roots_and_env();synchronous_retry();
+    pipe_failure_slots();bounds();repeated_resources();before_creation();creation_race();before_exec();borrowed_before_exec();overflow();wait_denial();lost_wait();trylocks();roots_and_env();synchronous_retry();
   }
   CHECK(checks>10);printf("submission controls: %d passed\n",checks);return 0;
 }

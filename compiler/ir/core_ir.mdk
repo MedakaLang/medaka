@@ -62,7 +62,9 @@ import frontend.ast.{
   noDeclLoc,
   noBinderId,
 }
-import support.ordmap.{OrdMap, omEmpty, omLookup}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromPairs, omInsert, omLookup, omMapValues
+}
 import ir.extern_types.{ExternDeclFact}
 import types.runtime_types.{BinderRow(..), RuntimeType(..)}
 import support.util.{lenKey, reverseL, startsWith}
@@ -220,7 +222,7 @@ public export data CallMode =
 -- `CallOver` the flag means the final application of the result is the tail
 -- call.  The flag is positional only: whether an emitter turns it into a jump
 -- is the emitter's decision.
-public export data CallSite = CallSite CallMode Bool
+public export data CallSite = CallSite CallMode Bool Loc
 
 -- An application whose mode is not decided yet.  A lowering's `stampCallModes`
 -- decides every mode it returns, and an emitter's own rewrites read none.  A
@@ -229,11 +231,12 @@ public export data CallSite = CallSite CallMode Bool
 export
 mkApp : CExpr -> List CExpr -> CExpr
 mkApp f [] = f
-mkApp (CApp f args _) more = CApp f (args ++ more) undecidedCall
+mkApp (CApp f args (CallSite _ _ loc)) more =
+  CApp f (args ++ more) (CallSite CallDynamic False loc)
 mkApp f args = CApp f args undecidedCall
 
 undecidedCall : CallSite
-undecidedCall = CallSite CallDynamic False
+undecidedCall = CallSite CallDynamic False noDeclLoc
 
 -- the leading `$dict_*` parameters dict-passing prepended to a default's clause.
 -- Lives here, not in `core_ir_lower`, so an analysis that only counts them does
@@ -277,6 +280,14 @@ export
 entryKey : CImplEntry -> String
 entryKey (CImplEntry _ _ _ (CImplTagged _ key _ _ _ _ _)) = key
 entryKey (CImplEntry _ _ _ (CImplDefault _ _ key _ _ _ _)) = key
+
+-- The parameters an impl entry takes after its leading dictionaries: the arity
+-- a call at its route is stamped against, and the one a package records for it.
+export
+entryValueArity : CImplEntry -> Int
+entryValueArity entry =
+  let (pats, _) = entryParts entry
+  length pats - leadingDictParams pats
 
 -- Injective (`lenKey`): the routing identity two entries share only when they
 -- are one impl, exactly what an `RKey` route names.
@@ -387,10 +398,11 @@ synthBind : String -> List CClause -> CBind
 synthBind name clauses = CBind name clauses noDeclLoc noBinderId
 
 -- Trap-site literals carry a file and four range coordinates. Native and Wasm
--- pack the start into an Int; the VM interns the full range in its object.
+-- pack the start into an Int; the VM interns the full range in its object. The
+-- `$` makes it unspellable, so no user binder can hold or capture it.
 export
 siteSentinelName : String
-siteSentinelName = "__site__"
+siteSentinelName = "$site"
 public export data CClause = CClause (List Pat) CExpr
 
 -- ── typeclass impls (slice 5) ───────────────────────────────────────────────
@@ -503,10 +515,176 @@ public export data EntryFact = EntryFact {
   entryMainIsFloat : Bool,
 }
 
+-- A function or global value of a linked library, by its Core name: the module
+-- that owns it, its physical arity (dictionaries, then values; 0 for a global
+-- value) and how many of those parameters are leading dictionaries.
+public export data LinkedBinding = LinkedBinding {
+  lbName : String,
+  lbOwner : String,
+  lbArity : Int,
+  lbDicts : Int,
+} deriving (Eq, Debug)
+
+-- One method of a linked instance and the value parameters its entry takes
+-- after its leading dictionaries.
+public export data LinkedMethod = LinkedMethod {
+  lmMethod : String,
+  lmArity : Int,
+} deriving (Eq, Debug)
+
+-- A dictionary a linked library owns: its instance key, its interface word,
+-- the field counts of its dictionary `[hash | supers | slots | requires]`, and
+-- each method entry it holds.
+public export data LinkedInstance = LinkedInstance {
+  liKey : String,
+  liIface : String,
+  liSupers : Int,
+  liRequires : Int,
+  liSlots : Int,
+  liMethods : List LinkedMethod,
+} deriving (Eq, Debug)
+
+-- What a call of a trivial definition unfolds to (`core_opt_unfold`).
+public export data Unfolding =
+  -- a literal value: zero parameters
+  | Literal Lit
+  -- the one argument itself
+  | Identity
+  -- the head applied to the arguments, of which there are the arity
+  | Forward Int UnfoldHead Loc
+  -- Slot, inclusive Int lower bound, then the arity, head and forwarding site.
+  | ForwardAtLeast Int Int Int UnfoldHead Loc
+  -- The head receives one literal after the wrapper parameters.
+  | ForwardWithLiteral Lit Int UnfoldHead Loc
+
+-- A head an unfolding may carry: a name, or a method or constrained-function
+-- occurrence, each as the Core node of that name holds it.
+public export data UnfoldHead =
+  | HeadVar String Addr
+  | HeadMethod String MethodEvidence
+  | HeadDict String (List Route)
+
+-- A definition an unfolding stands for: a top-level binding by its Core name,
+-- an impl entry by its method and its instance's route word.
+public export data UnfoldTarget = TopLevel String | ImplEntry String String
+
+-- A trivial definition of a linked library with its unfolding.
+public export data LinkedUnfolding = LinkedUnfolding {
+  luTarget : UnfoldTarget,
+  luUnfolding : Unfolding,
+}
+
+-- What a program lowered without a library's bodies reads of that library: the
+-- rows stand where the library's `CBind`s and impl entries would, for every
+-- reader that needs an arity, a dictionary count, an instance or an unfolding.
+-- The program's own binding of the same name wins over a row.  `linkedTables`
+-- holds the rows' lookup tables, so a reader that runs once per pass does not
+-- rebuild them; `linkedRowsOf` is the one constructor that builds them.
+public export data LinkedRows = LinkedRows {
+  linkedBindings : List LinkedBinding,
+  linkedInstances : List LinkedInstance,
+  linkedUnfoldings : List LinkedUnfolding,
+  linkedTables : LinkedTables,
+}
+
+-- The rows' tables: each binding's physical arity and leading dictionary count
+-- by Core name, each linked method entry's value arity by its group key
+-- (`entryArityKey`), and each method's least entry value arity.
+public export data LinkedTables = LinkedTables {
+  ltArities : OrdMap Int,
+  ltDicts : OrdMap Int,
+  ltEntries : OrdMap Int,
+  ltLeast : OrdMap Int,
+}
+
+-- [bindings], [instances] and [unfoldings] as linked rows, with their tables.
+-- A name a later row repeats takes that row's counts.
+export
+linkedRowsOf : List LinkedBinding ->
+  List LinkedInstance ->
+  List LinkedUnfolding ->
+  LinkedRows
+linkedRowsOf bindings instances unfoldings =
+  let byName =
+    fold (acc (b : LinkedBinding) => omInsert b.lbName b acc) omEmpty bindings
+  LinkedRows {
+    linkedBindings = bindings,
+    linkedInstances = instances,
+    linkedUnfoldings = unfoldings,
+    linkedTables = LinkedTables {
+      ltArities = omMapValues ((b : LinkedBinding) => b.lbArity) byName,
+      ltDicts = omMapValues ((b : LinkedBinding) => b.lbDicts) byName,
+      ltEntries = omFromPairs (flatMap linkedEntryRows instances) omEmpty,
+      ltLeast = fold leastLinkedArity omEmpty instances,
+    },
+  }
+
+-- Later bindings shadow earlier counts just as in linkedRowsOf. The package
+-- supplies the instance tables for every input in the session.
+export
+extendLinkedBindings : LinkedRows -> List LinkedBinding -> LinkedRows
+extendLinkedBindings rows bindings =
+  let add tables row =
+    let (arities, dicts) = tables
+    let b : LinkedBinding = row
+    (omInsert b.lbName b.lbArity arities, omInsert b.lbName b.lbDicts dicts)
+  let tables = rows.linkedTables
+  let (arities, dicts) = fold add (tables.ltArities, tables.ltDicts) bindings
+  { rows |
+    linkedBindings = rows.linkedBindings ++ bindings,
+    linkedTables = { tables | ltArities = arities, ltDicts = dicts },
+  }
+
+-- [rows] with [instances] after its own. A key or method a later row repeats
+-- takes that row's counts, as in `linkedRowsOf`.
+export
+extendLinkedInstances : LinkedRows -> List LinkedInstance -> LinkedRows
+extendLinkedInstances rows instances =
+  let tables = rows.linkedTables
+  { rows |
+    linkedInstances = rows.linkedInstances ++ instances,
+    linkedTables = { tables |
+      ltEntries =
+        omFromPairs (flatMap linkedEntryRows instances) tables.ltEntries,
+      ltLeast = fold leastLinkedArity tables.ltLeast instances,
+    },
+  }
+
+export
+noLinkedRows : LinkedRows
+noLinkedRows = linkedRowsOf [] [] []
+
+-- The table key of an impl group: its method and its instance key, injectively.
+export
+entryArityKey : String -> String -> String
+entryArityKey method key = lenKey method ++ key
+
+-- Each method of a linked instance by its group key, with its value arity.
+linkedEntryRows : LinkedInstance -> List (String, Int)
+linkedEntryRows inst =
+  map
+    ((m : LinkedMethod) => (entryArityKey m.lmMethod inst.liKey, m.lmArity))
+    inst.liMethods
+
+leastLinkedArity : OrdMap Int -> LinkedInstance -> OrdMap Int
+leastLinkedArity acc inst =
+  fold
+    (least (m : LinkedMethod) =>
+      omInsert
+        m.lmMethod
+        (match omLookup m.lmMethod least
+          Some k => min k m.lmArity
+          None => m.lmArity)
+        least)
+    acc
+    inst.liMethods
+
 -- `factInitOrder` is the typechecker's per-module initialisation order
 -- (`ProgramFacts.pfInitOrders`) in lowered Core names: one row per module, in
 -- drive order, each listing the module's value binds Core holds.  `None` means
 -- the program was not typechecked, so no order was carried.
+-- `factLinked` holds the rows of the libraries the program links instead of
+-- lowering (`noLinkedRows` when it lowered everything it runs).
 public export data DeclFacts = DeclFacts {
   factSymbolOrigins : Option CoreSymbolOrigins,
   factInitOrder : Option (List (String, List String)),
@@ -517,6 +695,7 @@ public export data DeclFacts = DeclFacts {
   factMethodResults : List MethodResultFact,
   factEntryOutcome : Option EntryFact,
   factExterns : OrdMap ExternDeclFact,
+  factLinked : LinkedRows,
 }
 
 export
@@ -531,7 +710,42 @@ noDeclFacts = DeclFacts {
   factEntryOutcome = None,
   factExterns = omEmpty,
   factManifests = [],
+  factLinked = noLinkedRows,
 }
+
+-- [facts] carrying [rows], with each linked instance's `requires` count and its
+-- interface's super count added to `factRequires` and `factSupers`, so every
+-- reader of those tables holds a dictionary of a linked instance to the same
+-- counts.  A key or word the program's own facts already count keeps its count.
+export
+withLinkedRows : LinkedRows -> DeclFacts -> DeclFacts
+withLinkedRows rows facts =
+  let requireCounts = omFromPairs facts.factRequires omEmpty
+  let superCounts = omFromPairs facts.factSupers omEmpty
+  { facts |
+    factLinked = rows,
+    factRequires =
+      facts.factRequires
+        ++ newPairs
+          requireCounts
+          (map
+            ((i : LinkedInstance) => (i.liKey, i.liRequires))
+            rows.linkedInstances),
+    factSupers =
+      facts.factSupers
+        ++ newPairs
+          superCounts
+          (map
+            ((i : LinkedInstance) => (i.liIface, i.liSupers))
+            rows.linkedInstances),
+  }
+
+-- The pairs of [rows] whose key neither [known] nor an earlier pair has.
+newPairs : OrdMap Int -> List (String, Int) -> List (String, Int)
+newPairs _ [] = []
+newPairs known ((k, n) :: rest) = match omLookup k known
+  Some _ => newPairs known rest
+  None => (k, n) :: newPairs (omInsert k n known) rest
 
 -- Whether the Core function [name] is the source `main` of some module, by its
 -- origin row: a `main` in any module is never initialised (spec rule I4).
@@ -663,6 +877,7 @@ withBinderRows rows (CProgram groups ctorArs ctorTypes impls mctx facts) = CProg
     factEntryOutcome = facts.factEntryOutcome,
     factExterns = facts.factExterns,
     factManifests = facts.factManifests,
+    factLinked = facts.factLinked,
   }
 
 -- Every binder id of [prog], in walk order.
@@ -713,7 +928,7 @@ mapPatBinders (BinderWalk PatternPass f) hint (PVar x l bid) =
   PVar x l (f (PatternBinder hint) x bid)
 mapPatBinders _ _ PWild = PWild
 mapPatBinders _ _ (PLit l) = PLit l
-mapPatBinders f _ (PCon c ps) = PCon c (map (mapPatBinders f None) ps)
+mapPatBinders f _ (PCon c org ps) = PCon c org (map (mapPatBinders f None) ps)
 mapPatBinders f _ (PCons a b) =
   let a2 = mapPatBinders f None a
   PCons a2 (mapPatBinders f None b)
@@ -724,8 +939,8 @@ mapPatBinders (w@(BinderWalk _ f)) _ (PAs x l bid p) =
   PAs x l bid2 (mapPatBinders w None p)
 mapPatBinders _ _ (PRng lo hi incl) = PRng lo hi incl
 mapPatBinders f _ (POr ps) = POr (map (mapPatBinders f None) ps)
-mapPatBinders f _ (PRec name fields rest) =
-  PRec name (map (mapRecFieldBinders f) fields) rest
+mapPatBinders f _ (PRec name org fields rest) =
+  PRec name org (map (mapRecFieldBinders f) fields) rest
 
 mapRecFieldBinders : BinderWalk -> RecPatField -> RecPatField
 mapRecFieldBinders (BinderWalk _ f) (RecPatField n l bid None) =

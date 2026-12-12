@@ -15,6 +15,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  refBindingId,
   BuiltinClass(..),
   CDeclared(..),
   CDeclaredPrefix(..),
@@ -24,6 +25,7 @@ import types.tc_types.{
   DynCtx(..),
   EnvBinding(..),
   GoalKind(..),
+  HeldFieldRead(..),
   JoinContext(..),
   NumBoundary(..),
   NumBoundaryDisposition(..),
@@ -70,6 +72,7 @@ import types.tc_diag_text.{
   bangOnBoolMsg,
   binderNonExhaustiveMsg,
   bindOutsideDoMsg,
+  calleeSpelling,
   containerArgHint,
   containerArgMsg,
   discardedValueFix,
@@ -88,7 +91,6 @@ import types.tc_diag_text.{
   renderCallArgs,
   tyOfMsg,
   u64RangeText,
-  unboundVarMsg,
   unknownFieldMsg,
   unreachableAltWarning,
   unreachableArmWarning,
@@ -109,9 +111,10 @@ import types.tc_env.{
   extendLocalVar,
   extendLocalVars,
   funClausePair,
+  lookupCtor,
   lookupLocalFlag,
+  lookupHeadRecord,
   lookupMethodRow,
-  lookupRecordByName,
   lookupVar,
   seedAlphaLets,
 }
@@ -130,6 +133,7 @@ import types.tc_unify.{
   monoHasNonCovariantSlot,
   noteNumlitCtx,
   openRow,
+  operandSlot,
   optionOrFresh,
   performEffect,
   poisonMismatchVars,
@@ -137,6 +141,7 @@ import types.tc_unify.{
   predicateSlotCSlots,
   recordFileValueFlow,
   refStored,
+  settleFieldReads,
   unify,
   unifyIn,
   unifyIntoOrd,
@@ -211,6 +216,7 @@ import types.tc_occurrence.{
   recordUnopSite,
   siteHeadCell,
   siteRouteCell,
+  unboundVarFresh,
 }
 import types.tc_groups.{
   checkAnnotTooGeneral,
@@ -247,6 +253,7 @@ import types.tc_infer_records.{
   assignedFieldNames,
   checkMissingFields,
   fieldAssignNamePair,
+  fieldReadWaits,
   fieldSelectionWellTyped,
   firstFieldName,
   inferFieldOfRecord,
@@ -254,11 +261,13 @@ import types.tc_infer_records.{
   instantiateRecordUpdate,
   recordFieldMap,
   recordFieldNames,
+  receiverDeclaresField,
   recordUpdateWellTyped,
   resolveFieldRecord,
   stampedRecordHead,
   substRecordField,
   unknownRecordFresh,
+  valueReadWaits,
 }
 import frontend.ast.{
   Arm(..),
@@ -268,13 +277,17 @@ import frontend.ast.{
   Expr(..),
   FieldAssign(..),
   Guard(..),
+  Ident(..),
   LetBind(..),
   Lit(..),
   Loc(..),
+  NameRef(..),
+  Ns(..),
   Pat(..),
   Route(..),
   TabKey(..),
   Ty(..),
+  TyConOrigin,
   intMinLiteralHelp,
   intMinLiteralMsg,
   isI64Head,
@@ -364,9 +377,9 @@ infer _env (ELit l) = litType l
 infer env (ENumLit n ev _) = inferNumLit env n ev
 infer env (EWideLit hi lo ev lx) = inferWideLit env hi lo ev lx
 infer env (EVar x) = inferVar env x
--- #837: EVarId carries the resolve-minted binding id; thread it to
--- instantiateVarTrackedId so obligation lookup keys by (name, id).
-infer env (EVarId x id) = inferVarId env x id
+-- A stamped reference threads its binding id to instantiateVarTrackedId so
+-- obligation lookup keys by (name, id).
+infer env (ERef x r) = inferRef env x r
 infer env (EApp f x) = inferAppExpr env f x
 infer env (ELam pats body) = inferLam env pats body
 infer env (ELet _ isFun pat e1 e2) = inferLet env isFun pat e1 e2
@@ -387,16 +400,17 @@ infer env (EUnOp op e ev) =
     e
     (siteRouteCell env.teDyn.dcModule.mcGraph ev)
 infer env (EInfix op l r) = inferInfix env op l r
-infer env (ERecordCreate name fields) = inferRecordCreate env name fields
+infer env (ERecordCreate name org fields) =
+  inferRecordCreate env name org fields
 infer env (EFieldAccess e fname ev) =
   inferFieldAccess (envAtIfSome (exprSpanLoc e) env) e fname ev
 infer env (ERecordUpdate base fields ev) = inferRecordUpdate env base fields ev
-infer env (EVariantUpdate cname base fields) =
-  inferVariantUpdate env cname base fields
+infer env (EVariantUpdate cname org base fields) =
+  inferVariantUpdate env cname org base fields
 infer env (EBlock stmts) = inferBlock env stmts
-infer env (EMethodAt name ev) =
+infer env (EMethodAt name _ ev) =
   inferMethodAtCell env name (methodCellOf env.teDyn.dcModule.mcGraph ev)
-infer env (EDictAt name ev) = inferGrantedAt env name ev
+infer env (EDictAt name _ ev) = inferGrantedAt env name ev
 infer env (EArrayLit es) = inferArrayLit env es
 infer env (ERangeList lo hi _) = inferIntRange env lo hi (tconBuiltin "List")
 infer env (ERangeArray lo hi _) = inferIntRange env lo hi (tconBuiltin "Array")
@@ -435,10 +449,11 @@ doChainIsDeferred : Expr -> Bool
 doChainIsDeferred (EApp f _) = doChainIsDeferred f
 doChainIsDeferred (ELoc _ e) = doChainIsDeferred e
 doChainIsDeferred (EDoOrigin _ (EVar x)) = isPreludeSpelling "deferThen" x
-doChainIsDeferred (EDoOrigin _ (EVarId x _)) = isPreludeSpelling "deferThen" x
-doChainIsDeferred (EDoOrigin _ (EMethodAt x _)) =
+doChainIsDeferred (EDoOrigin _ (ERef x _)) = isPreludeSpelling "deferThen" x
+doChainIsDeferred (EDoOrigin _ (EMethodAt x _ _)) =
   isPreludeSpelling "deferThen" x
-doChainIsDeferred (EDoOrigin _ (EDictAt x _)) = isPreludeSpelling "deferThen" x
+doChainIsDeferred (EDoOrigin _ (EDictAt x _ _)) =
+  isPreludeSpelling "deferThen" x
 doChainIsDeferred _ = False
 
 inferArrayLit : TcEnv -> List Expr -> Mono
@@ -533,7 +548,7 @@ inferGlobalDictAt env name ev = match lookupVar env name
     let occurrence = (inst.mtiBody, inst.mtiSubstitution.misTypeSubst)
     match bindingDeclaredAt env name inst
       Some dc => inferDeclaredDictAt env.teDyn.dcModule name ev dc occurrence
-      None => inferDictAtFound env.teDyn.dcModule name ev occurrence
+      None => inferDictAtFound env.teDyn.dcModule name ev inst
 
 -- An `EDictAt` use: a dictionary application, a grant-only use, or both.  The
 -- instantiation inference makes for it is recorded for its grants; a grant-only
@@ -679,11 +694,11 @@ stmtCalleeName (EDoOrigin _ e) = stmtCalleeName e
 stmtCalleeName (EAnnot e _) = stmtCalleeName e
 stmtCalleeName (EApp f _) = stmtCalleeName f
 stmtCalleeName (EVar n) = Some n
-stmtCalleeName (EVarId n _) = Some n
+stmtCalleeName (ERef n _) = Some n
 stmtCalleeName (EVarAt n _) = Some n
 stmtCalleeName (EMethodRef n) = Some n
-stmtCalleeName (EMethodAt n _) = Some n
-stmtCalleeName (EDictAt n _) = Some n
+stmtCalleeName (EMethodAt n _ _) = Some n
+stmtCalleeName (EDictAt n _ _) = Some n
 stmtCalleeName _ = None
 
 exemptInPlaceIndexMutHeads : List String
@@ -800,9 +815,9 @@ blockLet env pat e =
   checkBinderPat env (fst pr) pat
   extendLocalVars env (snd pr)
 
-inferRecordCreate : TcEnv -> String -> List FieldAssign -> Mono
-inferRecordCreate env name fields =
-  match lookupRecordByName env.teDyn.dcModule name
+inferRecordCreate : TcEnv -> String -> TyConOrigin -> List FieldAssign -> Mono
+inferRecordCreate env name org fields =
+  match lookupHeadRecord env.teDyn.dcModule name org
     None => unknownRecordFresh env.teDyn.dcModule name
     Some ri => inferRecordCreateWith env name ri fields
 
@@ -855,13 +870,28 @@ unifyFieldAssignIdx : TcEnv ->
   Expr ->
   Unit
 unifyFieldAssignIdx env rname ri subst fn val =
+  flowFieldAssign env rname ri subst fn val None
+
+-- One supplied field into its slot.  The value's type is inferred here unless
+-- it was inferred before the record was picked (`holdRecordUpdate`).
+flowFieldAssign : TcEnv ->
+  String ->
+  RecordInfo ->
+  RecordSubst ->
+  String ->
+  Expr ->
+  Option Mono ->
+  Unit
+flowFieldAssign env rname ri subst fn val known =
   match omLookup fn (recordFieldMap ri)
     None =>
       pushTypeError env.teDyn.dcModule TUnknownField (unknownFieldMsg fn rname)
     Some fm =>
       -- A supplied field flows into its slot at the value's span.
       let at = envAtIfSome (exprSpanLoc val) env
-      let vt = infer at val
+      let vt = match known
+        Some t => t
+        None => infer at val
       argumentIntoOrd
         True
         at
@@ -872,37 +902,78 @@ unifyFieldAssignIdx env rname ri subst fn val =
 -- Receiver-directed field resolution.  Infer the
 -- receiver FIRST, then pick the owning record by its head tycon when known; if
 -- the receiver is still an unbound var and the field is owned by several
--- records, the access is ambiguous.  `value` keeps the Ref-projection special case (no
--- record in compiler/stdlib declares a `value` field, so this matches the
--- oracle's structural `(Ref a).value → a`).
+-- records, the read waits for the receiver's type (`holdFieldRead`).  `value`
+-- is also the `Ref` read (`inferValueField`).
 inferFieldAccess : TcEnv -> Expr -> String -> EvId -> Mono
 inferFieldAccess env e fname ev
-  | fname == "value" = inferValueField env e
+  | fname == "value" = inferValueField env e ev
   | otherwise =
     let te = normalize (infer env e)
-    match resolveFieldRecord env.teDyn.dcModule te fname
-      None => freshVar env.teDyn.dcModule ()
-      Some (rname, ri) =>
-        siteHeadCell env.teDyn.dcModule.mcGraph ev := stampedRecordHead rname ri
-        let ft = inferFieldOfRecord env.teDyn te rname ri fname
-        -- #1468: the WELL-TYPEDNESS half, and it runs AFTER `inferFieldOfRecord`
-        -- on purpose — that call is what unifies `te` with the record's result
-        -- type, so only here does the receiver's head name the type whose
-        -- constructor set has to be asked about.
-        fieldSelectionWellTyped env.teDyn.dcModule te rname ri fname ft
+    if fieldReadWaits env.teDyn.dcModule te fname then
+      holdFieldRead env te False (t => readFieldOf env t fname ev)
+    else
+      readFieldOf env te fname ev
 
--- `cell.value` projects a Ref's contents.  Unify the receiver with `Ref a`
--- (forcing it, like the reference's `(Ref a).value → a` special case) and return
--- `a` — done by unification, not a structural match, so it also works when the
--- receiver's type is still an unsolved tyvar at this point (the self-hosted
--- typecheck infers function params as fresh vars, not yet pinned to their sig).
-inferValueField : TcEnv -> Expr -> Mono
-inferValueField env e = refStored env.teDyn (infer env e)
+-- The type of `.fname` read off a receiver of type [te], which resolves the
+-- record that owns the field and stamps it on the node.
+readFieldOf : TcEnv -> Mono -> String -> EvId -> Mono
+readFieldOf env te fname ev =
+  match resolveFieldRecord env.teDyn.dcModule te fname
+    None => reportedRead env.teDyn.dcModule
+    Some (rname, ri) =>
+      siteHeadCell env.teDyn.dcModule.mcGraph ev := stampedRecordHead rname ri
+      let ft = inferFieldOfRecord env.teDyn te rname ri fname
+      -- #1468: the WELL-TYPEDNESS half, and it runs AFTER `inferFieldOfRecord`
+      -- on purpose — that call is what unifies `te` with the record's result
+      -- type, so only here does the receiver's head name the type whose
+      -- constructor set has to be asked about.
+      fieldSelectionWellTyped env.teDyn.dcModule te rname ri fname ft
 
-unboundVarFresh : ModuleCtx -> String -> Mono
-unboundVarFresh mctx name =
-  pushTypeError mctx TUnbound (unboundVarMsg name)
-  freshVar mctx ()
+-- The type of a read `resolveFieldRecord` could not resolve. Each of its `None`
+-- answers has reported the read, so the variable is marked as already
+-- explained and a use of it adds no ambiguous-instance error of its own.
+reportedRead : ModuleCtx -> Mono
+reportedRead mctx =
+  let v = freshVar mctx ()
+  poisonMismatchVars mctx v v
+  v
+
+-- A read whose receiver type is not known yet (`fieldReadWaits`,
+-- `valueReadWaits`) answers a fresh variable and is held: `settleFieldReads`
+-- resolves it with [read], as the read would have been resolved on the spot,
+-- once the receiver has its type or its binding is closed.  [env] keeps the
+-- read's own span for whatever the resolution reports.
+holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
+holdFieldRead env te isValue read =
+  let result = freshVar env.teDyn.dcModule ()
+  let settle _ = unifyIn env.teDyn result (read (normalize te))
+  env.teDyn.dcModule.mcCells.fieldReadsHeld :=
+    HeldFieldRead te [result] isValue settle
+      :: env.teDyn.dcModule.mcCells.fieldReadsHeld.value
+  result
+
+-- `x.value` is two reads.  On a record that declares a field `value` it is
+-- that field.  On anything else it projects a `Ref`'s contents, by unifying the
+-- receiver with `Ref a`: a receiver that never gets a type is a `Ref`, as it
+-- was before a record's own `value` could be read.
+--
+-- A receiver that has no type yet waits for one only where some record in reach
+-- declares `value` (`valueReadWaits`); in every other module the read is the
+-- `Ref` read on the spot.
+inferValueField : TcEnv -> Expr -> EvId -> Mono
+inferValueField env e ev =
+  let te = normalize (infer env e)
+  if valueReadWaits env.teDyn.dcModule te then
+    holdFieldRead env te True (t => readValueOf env t ev)
+  else
+    readValueOf env te ev
+
+readValueOf : TcEnv -> Mono -> EvId -> Mono
+readValueOf env te ev =
+  if receiverDeclaresField env.teDyn.dcModule te "value" then
+    readFieldOf env te "value" ev
+  else
+    refStored env.teDyn te
 
 inferRecordUpdate : TcEnv -> Expr -> List FieldAssign -> EvId -> Mono
 inferRecordUpdate env base fields ev = match firstFieldName fields
@@ -913,9 +984,14 @@ inferRecordUpdate env base fields ev = match firstFieldName fields
 -- `DInterface { d | methods = … }`).  Resolve the variant's field layout by the
 -- CONSTRUCTOR name (registered via registerNamedFieldVariants); both `base` and
 -- the result have the variant's DATA type, only the provided fields are typed.
-inferVariantUpdate : TcEnv -> String -> Expr -> List FieldAssign -> Mono
-inferVariantUpdate env cname base fields =
-  match lookupRecordByName env.teDyn.dcModule cname
+inferVariantUpdate : TcEnv ->
+  String ->
+  TyConOrigin ->
+  Expr ->
+  List FieldAssign ->
+  Mono
+inferVariantUpdate env cname org base fields =
+  match lookupHeadRecord env.teDyn.dcModule cname org
     None => unknownRecordFresh env.teDyn.dcModule cname
     Some ri => inferRecordUpdateWith env cname base fields ri
 
@@ -930,7 +1006,9 @@ inferRecordUpdateField : TcEnv ->
   Mono
 inferRecordUpdateField env base fields fn ev =
   let bt = normalize (infer env base)
-  match resolveFieldRecord env.teDyn.dcModule bt fn
+  if fieldReadWaits env.teDyn.dcModule bt fn then
+    holdRecordUpdate env bt fields fn ev
+  else match resolveFieldRecord env.teDyn.dcModule bt fn
     None => freshVar env.teDyn.dcModule ()
     Some (rname, ri) =>
       -- stamp the RESOLVED receiver record onto the node (bug #38): both emitters
@@ -939,6 +1017,57 @@ inferRecordUpdateField env base fields fn ev =
       -- two records share a field name at different indices).
       siteHeadCell env.teDyn.dcModule.mcGraph ev := stampedRecordHead rname ri
       inferRecordUpdatePicked rname bt env fields ri
+
+-- An update whose base has no type yet, where several records declare its
+-- first field (`fieldReadWaits`), is held as a read is (`holdFieldRead`).  The
+-- assigned values are inferred where they stand; `settleRecordUpdate` picks
+-- the record once the base has its type and flows each value into its field.
+-- An update has its base's type, so that is the answer here.
+holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
+holdRecordUpdate env bt fields fn ev =
+  let typed = map (inferFieldAssign env) fields
+  let settle _ = settleRecordUpdate env (normalize bt) typed fn ev
+  env.teDyn.dcModule.mcCells.fieldReadsHeld :=
+    HeldFieldRead bt (map snd typed) False settle
+      :: env.teDyn.dcModule.mcCells.fieldReadsHeld.value
+  bt
+
+inferFieldAssign : TcEnv -> FieldAssign -> (FieldAssign, Mono)
+inferFieldAssign env (FieldAssign fn val) =
+  (FieldAssign fn val, infer (envAtIfSome (exprSpanLoc val) env) val)
+
+-- `inferRecordUpdateField` for a held update, over values already inferred.
+-- A base that still has no type is reported by `resolveFieldRecord`, as the
+-- update on the spot would have been.
+settleRecordUpdate : TcEnv ->
+  Mono ->
+  List (FieldAssign, Mono) ->
+  String ->
+  EvId ->
+  Unit
+settleRecordUpdate env bt typed fn ev =
+  match resolveFieldRecord env.teDyn.dcModule bt fn
+    None => ()
+    Some (rname, ri) =>
+      siteHeadCell env.teDyn.dcModule.mcGraph ev := stampedRecordHead rname ri
+      let sr =
+        instantiateRecordUpdate
+          env.teDyn.dcModule
+          rname
+          ri
+          (assignedFieldNames (map fst typed))
+      unifyIn env.teDyn bt (snd sr)
+      recordUpdateWellTyped env.teDyn.dcModule bt rname ri fn
+      each (flowTypedAssign env rname ri (fst sr)) typed
+
+flowTypedAssign : TcEnv ->
+  String ->
+  RecordInfo ->
+  RecordSubst ->
+  (FieldAssign, Mono) ->
+  Unit
+flowTypedAssign env rname ri subst (FieldAssign fn val, vt) =
+  flowFieldAssign env rname ri subst fn val (Some vt)
 
 inferRecordUpdatePicked : String ->
   Mono ->
@@ -1051,10 +1180,9 @@ inferBinop _dyn op _ _ = panic ("typecheck: unsupported operator " ++ op)
 -- is the abstraction's business (`alphaOf`), never inherited from an operand.
 appendOp : DynCtx -> Mono -> Mono -> Mono
 appendOp dyn lt rt =
-  let plain = peelQual lt
-  unifyIn dyn plain rt
-  recordIfaceObligation dyn.dcModule BSemigroup plain
-  plain
+  let slot = operandSlot dyn (peelQual lt) rt
+  recordIfaceObligation dyn.dcModule BSemigroup slot
+  slot
 
 -- G2: arithmetic `+ - * / %` carry a `Num` obligation on their (unified) operand
 -- type — a `No impl of Num for <T>` reject.
@@ -1080,9 +1208,9 @@ numArithOp dyn lt rt =
   -- T` (the `+` is the culprit) rather than being reframed as a bare mismatch.
   markNumlitOpTaint dyn.dcModule lt
   markNumlitOpTaint dyn.dcModule rt
-  unifyIn dyn lt rt
-  recordIfaceObligation dyn.dcModule BNum lt
-  lt
+  let slot = operandSlot dyn lt rt
+  recordIfaceObligation dyn.dcModule BNum slot
+  slot
 
 -- A wide literal's magnitude (its halves) fits `I64`: below 2^63, or exactly 2^63
 -- when it is negated.
@@ -1224,7 +1352,8 @@ checkFixedWidthLiterals mctx ((m, n, loc) :: rest) =
 -- a polymorphic var (an `Eq a =>` site) allConcreteHeads defers it to the caller
 -- — exactly the Num behaviour.  `<`/`>`/`<=`/`>=` carry the sibling `Ord`
 -- obligation via `ordCompareOp` below.  `/=` shares this seam and lowers to
--- `not (eq …)` at the dict layer (binopMethodApp), so it does not double-report.
+-- `if eq … then False else True` at the dict layer (binopMethodApp), so it does
+-- not double-report.
 --
 -- Gated on the PRELUDE's `Eq` being present (`builtinClassPresent BEq`, #1539): the
 -- bare-HM no-prelude oracle (tc_probe / typecheck_main)
@@ -1232,8 +1361,7 @@ checkFixedWidthLiterals mctx ((m, n, loc) :: rest) =
 -- drivers byte-identical while full check_main (prelude) rejects.
 eqCompareOp : DynCtx -> Mono -> Mono -> Mono
 eqCompareOp dyn lt rt =
-  unifyIn dyn lt rt
-  recordIfaceObligation dyn.dcModule BEq lt
+  recordIfaceObligation dyn.dcModule BEq (operandSlot dyn lt rt)
   tconBuiltin "Bool"
 
 -- Stage-1 Ord dispatch (EQ-DISPATCH-DESIGN.md §"sibling Ord follow-up"): the four
@@ -1252,8 +1380,7 @@ eqCompareOp dyn lt rt =
 -- Gated on the PRELUDE's `Ord` being present (`builtinClassPresent BOrd`, #1539).
 ordCompareOp : DynCtx -> Mono -> Mono -> Mono
 ordCompareOp dyn lt rt =
-  unifyIn dyn lt rt
-  recordIfaceObligation dyn.dcModule BOrd lt
+  recordIfaceObligation dyn.dcModule BOrd (operandSlot dyn lt rt)
   tconBuiltin "Bool"
 
 boolOp : DynCtx -> Mono -> Mono -> Mono
@@ -1298,15 +1425,16 @@ composeOp dyn gt ht False =
 composeOp dyn gt ht True = composeOp dyn ht gt False
 
 inferUnop : DynCtx -> String -> Mono -> Mono
-inferUnop dyn "-" t = negateOp dyn.dcModule t
+inferUnop dyn "-" t = negateOp dyn t
 inferUnop dyn "!" t = derefOp dyn t
 inferUnop _dyn op _ = panic ("typecheck: unsupported unary op " ++ op)
 
 -- #1739 half A: `!x` is Ref-DEREFERENCE, not boolean negation — `not` is the sole
 -- boolean negation (it is already a prelude fn).  The unify is the same one
--- `inferValueField` does for `x.value`, and deliberately so: the two spellings must
--- infer identically, since desugar-free lowering sends both to `CFieldAccess _
--- "value"`.  Unification rather than a structural match, so it also works when the
+-- `inferValueField` does for `x.value` on a `Ref`, and deliberately so: the two
+-- spellings of the `Ref` read must infer identically, since desugar-free lowering
+-- sends both to an unstamped `CFieldAccess _ "value"`.  `!x` is never a record's
+-- field.  Unification rather than a structural match, so it also works when the
 -- receiver is still an unsolved tyvar (a param not yet pinned to its signature).
 --
 -- The `Bool` arm is the REQUIRED diagnostic (user, 2026-07-10).  `!aBool` is the OLD
@@ -1348,11 +1476,12 @@ derefOp dyn t =
 -- markNumlitOpTaint keeps the same literal-provenance error framing as
 -- the binary arithmetic operators (`-"x"` blames the operator, not a bare
 -- literal-vs-String mismatch).
-negateOp : ModuleCtx -> Mono -> Mono
-negateOp mctx t =
-  markNumlitOpTaint mctx t
-  recordIfaceObligation mctx BNum t
-  t
+negateOp : DynCtx -> Mono -> Mono
+negateOp dyn t =
+  markNumlitOpTaint dyn.dcModule t
+  let slot = operandSlot dyn t t
+  recordIfaceObligation dyn.dcModule BNum slot
+  slot
 
 -- backtick infix `x `f` y` is just f applied to x then y
 inferInfix : TcEnv -> String -> Expr -> Expr -> Mono
@@ -1363,12 +1492,14 @@ inferInfix env op l r =
   -- reconstruct the equivalent app spine so a hole-bearing extern fills from
   -- its FIRST arg (l) — mirror of the EApp path (v2 Stage 2b).
   let inner = EApp (EVar op) l
-  inferApp env (EApp inner r) (inferApp env inner ft lt) rt
+  let res = inferApp env (EApp inner r) (inferApp env inner ft lt) rt
+  settleFieldReads env.teDyn.dcModule False
+  res
 
 inferVar : TcEnv -> String -> Mono
 inferVar env x = inferVarId env x 0
 
--- #837: the id-carrying entry point.  id 0 (every non-EVarId caller, e.g.
+-- #837: the id-carrying entry point.  id 0 (every non-ERef caller, e.g.
 -- inferInfix) is the bare-name fallback — byte-identical to the pre-#837 path.
 inferVarId : TcEnv -> String -> Int -> Mono
 inferVarId env x id = match maybeStandaloneValueMono env x
@@ -1376,21 +1507,33 @@ inferVarId env x id = match maybeStandaloneValueMono env x
   Some m => m
   None => inferVarPlainId env x id
 
+-- A stamped occurrence.  A reference to a constructor reads the constructor's
+-- scheme, not the value `lookupVar` prefers: a capitalised extern of the
+-- runtime catalog (`extern Ref`) holds the value row of the same spelling.
+inferRef : TcEnv -> String -> NameRef -> Mono
+inferRef env x (Global (Ident NsCtor _ _)) = match lookupCtor env x
+  Some s => inferVarSchemeId env x 0 s
+  None => inferVarId env x 0
+inferRef env x r = inferVarId env x (refBindingId env.teDyn.dcModule x r)
+
 inferVarPlainId : TcEnv -> String -> Int -> Mono
 inferVarPlainId env x id = match lookupVar env x
-  Some s => match lookupMethodRow env x
-    Some _ =>
-      let inst = instantiateVarTrackedWithSubst env x id s
-      recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
-    None =>
-      let mono = instantiateVarTrackedId env x id s
-      recordMethodObligationGuarded
-        env
-        x
-        s
-        mono
-        (methodOmittedVars env.teDyn.dcModule x)
+  Some s => inferVarSchemeId env x id s
   None => unboundVarFresh env.teDyn.dcModule x
+
+inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
+inferVarSchemeId env x id s = match lookupMethodRow env x
+  Some _ =>
+    let inst = instantiateVarTrackedWithSubst env x id s
+    recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
+  None =>
+    let mono = instantiateVarTrackedId env x id s
+    recordMethodObligationGuarded
+      env
+      x
+      s
+      mono
+      (methodOmittedVars env.teDyn.dcModule x)
 
 -- The span of an application's outermost argument (Bite 3): peel any ELoc
 -- wrapper on the `EApp` head, then read the argument Expr's span (an unwrapped
@@ -1499,8 +1642,8 @@ appSpineExprGo e args = (e, args)
 plainAppHead : Expr -> Bool
 plainAppHead (ELoc _ inner) = plainAppHead inner
 plainAppHead (EVar _) = True
-plainAppHead (EVarId _ _) = True
-plainAppHead (EDictAt _ _) = True
+plainAppHead (ERef _ _) = True
+plainAppHead (EDictAt _ _ _) = True
 plainAppHead _ = False
 
 -- the arrows of [ft] peeled [n] deep, then the result unified with [expected]
@@ -1515,7 +1658,9 @@ inferAppResultFirst env hd args expected =
   match resultAfterArrows (listLen args) ft
     Some res => unifyIn env.teDyn res expected
     None => ()
-  inferAppArgsAgainst env hd ft args
+  let res = inferAppArgsAgainst env hd ft args
+  settleFieldReads env.teDyn.dcModule False
+  res
 
 inferAppArgsAgainst : TcEnv -> Expr -> Mono -> List Expr -> Mono
 inferAppArgsAgainst _env _ ft [] = ft
@@ -1539,7 +1684,9 @@ inferAppExpr env f x = match lamUnderLoc x
     -- type.  Peel that, then peel the lambda type itself for its per-param types.
     let lamExpected = funDomain env.teDyn.dcModule (normalize ft)
     let xt = inferLamChecked (envAtIfSome loc env) (Some lamExpected) pats body
-    inferApp env (EApp f x) ft xt
+    let res = inferApp env (EApp f x) ft xt
+    settleFieldReads env.teDyn.dcModule False
+    res
   None =>
     let ft = infer env f
     let xt = infer env x
@@ -1548,6 +1695,9 @@ inferAppExpr env f x = match lamUnderLoc x
     -- downstream no-impl / mismatch can surface the tailored hint.
     let pend = tupleCallShapeHint f x ft
     let res = inferApp env (EApp f x) ft xt
+    -- An argument fixes what an earlier one left open: the receiver of a field
+    -- read inside a lambda takes its type from the list the lambda is mapped over.
+    settleFieldReads env.teDyn.dcModule False
     match pend
       Some (help, fix) =>
         env.teDyn.dcModule.mcCells.tupleCallCandidates :=
@@ -1639,18 +1789,14 @@ isDoLoweredAndThenCalleeExpr (ELoc _ e) = isDoLoweredAndThenCalleeExpr e
 -- until it is done.  `defer` blocks (#824) lower through the same `callAndThen`
 -- with `deferThen` as the bind method, so they get the same tailored reframing.
 isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EVar x)) = isDoBindMethod x
--- `resolve` rewrites every surviving `EVar` to `EVarId name id` (a stable
--- per-binding identity) — by the time `inferApp` runs, the callee `lowerDo`
--- tagged is an `EVarId`, not the raw `EVar` it started as. Debugged
--- with `medaka check` + a one-off shape dump: the untagged-`EVar` arm above
--- never actually fires post-resolve; keep it anyway as the honest pre-resolve
--- shape (harmless — it just never matches here).
-isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EVarId x _)) = isDoBindMethod x
+-- A stamped callee is an `ERef`; one the stamp does not hold stays the `EVar`
+-- `lowerDo` spelled.  Both arms are live.
+isDoLoweredAndThenCalleeExpr (EDoOrigin _ (ERef x _)) = isDoBindMethod x
 -- #2705: the mark pass runs on every driver before inference, and `andThen` /
 -- `deferThen` are interface methods, so `lowerDo`'s callee reaches `inferApp` as
 -- the marked occurrence shape; the wrapper is the same.
-isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EMethodAt x _)) = isDoBindMethod x
-isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EDictAt x _)) = isDoBindMethod x
+isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EMethodAt x _ _)) = isDoBindMethod x
+isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EDictAt x _ _)) = isDoBindMethod x
 isDoLoweredAndThenCalleeExpr _ = False
 
 isDoBindMethod : String -> Bool
@@ -1781,7 +1927,7 @@ inferApp env appExpr ft xt =
           else if isThenable then
             thenableArgHint scalarTy
           else
-            containerArgHint scalarTy
+            containerArgHint (appSpineName appExpr) scalarTy
         pushTypeErrorHelpFixAt
           env.teDyn.dcModule
           TTypeMismatch
@@ -1866,9 +2012,10 @@ applicationRow env appExpr ft xt result = match normalize ft
     let callee = match appSpineName appExpr
       Some name if not (lookupLocalFlag env name) => Some name
       _ => None
-    let calleeEnv = { env | teDyn = { env.teDyn | dcCallee = callee } }
-    argumentInto calleeEnv (appArgExpr appExpr) dom xt
-    bindFrom calleeEnv.teDyn result res
+    let calleeDyn = { env.teDyn | dcCallee = callee }
+    let argEnv = { env | teDyn = { calleeDyn | dcArgument = Some (dom, xt) } }
+    argumentInto argEnv (appArgExpr appExpr) dom xt
+    bindFrom calleeDyn result res
     row
   _ =>
     let unknown = openRow env.teDyn.dcModule ()
@@ -1885,7 +2032,7 @@ inferAppNotFunction mctx appExpr ft r =
   let takes = applied - 1
   -- Reported at the application, not at a construct around it.
   let loc = appSpanLoc mctx.mcLoc appExpr
-  match appSpineName appExpr
+  match map calleeSpelling (appSpineName appExpr)
     Some name =>
       if takes >= 1 then
         pushTypeError
@@ -2500,22 +2647,22 @@ armUnreachable : ModuleCtx ->
   Bool ->
   Pat ->
   Bool
-armUnreachable _mctx oracle col0 prec heads offCol (PCon c args)
+armUnreachable _mctx oracle col0 prec heads offCol (PCon c org args)
   | not offCol && not (omHasKey c heads) = False
-  | otherwise = patUnreachable oracle col0 prec (PCon c args)
+  | otherwise = patUnreachable oracle col0 prec (PCon c org args)
 armUnreachable _mctx oracle col0 prec _ _ dp =
   patUnreachable oracle col0 prec dp
 
 noteHeadCtor : Pat -> OrdMap Unit -> OrdMap Unit
-noteHeadCtor (PCon c _) heads = omInsert c () heads
+noteHeadCtor (PCon c _ _) heads = omInsert c () heads
 noteHeadCtor (POr alts) heads = fold (h a => noteHeadCtor a h) heads alts
-noteHeadCtor (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ | PAnn _ _) heads =
+noteHeadCtor (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) heads =
   heads
 
 isConPat : Pat -> Bool
-isConPat (PCon _ _) = True
+isConPat (PCon _ _ _) = True
 isConPat (POr alts) = allList isConPat alts
-isConPat (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ | PAnn _ _) =
+isConPat (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
   False
 
 -- Only UNGUARDED arms contribute to the covered set (a guarded arm may not fire).
@@ -2570,12 +2717,12 @@ nonGuardedRows mctx ((Arm pat [] _) :: rest) =
 nonGuardedRows mctx ((Arm _ _ _) :: rest) = nonGuardedRows mctx rest
 
 inferArms : TcEnv -> Mono -> List Arm -> List (Option Loc, Mono)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-inferArms _env _ [] = []
-inferArms env scrutTy ((Arm pat gs body) :: rest) =
-  let value = inferArm env scrutTy pat gs body
-  (exprLoc body, value) :: inferArms env scrutTy rest
+inferArms env scrutTy arms = go arms
+  where
+    go [] = []
+    go ((Arm pat gs body) :: rest) =
+      let value = inferArm env scrutTy pat gs body
+      (exprLoc body, value) :: go rest
 
 inferArm : TcEnv -> Mono -> Pat -> List Guard -> Expr -> Mono
 inferArm env scrutTy pat gs body

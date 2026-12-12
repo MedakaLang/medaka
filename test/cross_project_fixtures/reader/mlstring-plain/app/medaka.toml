@@ -1,0 +1,6 @@
+[package]
+name = "app"
+description = """
+A two-line
+description.
+"""

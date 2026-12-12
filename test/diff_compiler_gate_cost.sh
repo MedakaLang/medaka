@@ -452,6 +452,65 @@ else
   fi
 fi
 
+# ── 7a. a re-serialised report is REFUSED, never recorded as zero gates (#5449) ─
+# _synth is defined in section 4. Its one-per-line layout is the control; the
+# compact and indent=2 layouts are what a JSON round trip writes, and the reader
+# counts zero of their rows while the file still holds two "name": keys.
+_synth "$TMP/rs-rows.json" 5101 "gate_a:100:true" "gate_b:200:true"
+rm -f "$TMP/rs-base.json"
+sh "$INGEST" --baseline "$TMP/rs-base.json" "$TMP/rs-rows.json" >/dev/null 2>&1 \
+  || bad "ingest failed on the one-per-line two-gate control report"
+cp "$TMP/rs-base.json" "$TMP/rs-base.pre"
+# indent: every gate row object spread over lines. oneline: the rows joined onto a
+# single line under an intact schema line, so the schema check passes and only the
+# count can refuse it. compact: the whole file on one line, which the schema-line
+# check already refuses before any count runs.
+awk '/^    [{]"name": /{ sub(/^    [{]"name": /, "    {\n      \"name\": "); gsub(/, "/, ",\n      \"") } { print }' \
+  "$TMP/rs-rows.json" >"$TMP/rs-indent.json"
+awk '/^    [{]"name": /{ row = substr($0, 5); sub(/,$/, "", row); buf = buf (buf == "" ? "" : ", ") row; next }
+     buf != "" && /^  \]$/ { print "    " buf; buf = "" }
+     { print }' "$TMP/rs-rows.json" >"$TMP/rs-oneline.json"
+tr '\n' ' ' <"$TMP/rs-rows.json" >"$TMP/rs-compact.json"
+# brokenrow: the first row cut in two lines, so it is still counted as a row but is
+# no longer a row the sample reader records. spacebeforecolon / twospaceafter: the
+# "name" key spelled with other whitespace, which the row grep does not see at all.
+awk '/^    [{]"name": / && !cut { print substr($0, 1, 30); print substr($0, 31); cut = 1; next } { print }' \
+  "$TMP/rs-rows.json" >"$TMP/rs-brokenrow.json"
+sed 's/^    {"name": /    {"name" : /' "$TMP/rs-rows.json" >"$TMP/rs-spacebeforecolon.json"
+sed 's/^    {"name": "/    {"name":  "/' "$TMP/rs-rows.json" >"$TMP/rs-twospaceafter.json"
+for _lay in indent oneline compact brokenrow spacebeforecolon twospaceafter; do
+  sh "$INGEST" --baseline "$TMP/rs-base.json" "$TMP/rs-$_lay.json" >"$TMP/rs-$_lay.out" 2>&1
+  _rc=$?
+  case "$_lay" in
+    indent)  _want='gate name(s) but 0 one-per-line row(s)' ;;
+    oneline) _want='gate name(s) but 1 one-per-line row(s)' ;;
+    brokenrow) _want='has 2 gate row(s) but only 1 well-formed' ;;
+    spacebeforecolon) _want='gate name(s) but 0 one-per-line row(s)' ;;
+    twospaceafter) _want='has 2 gate row(s) but only 0 well-formed' ;;
+    *)       _want='is not a .gate-cost/1. or .oracle-cost/1. report' ;;
+  esac
+  if [ "$_rc" = 1 ] && grep -q 'REFUSED' "$TMP/rs-$_lay.out" \
+     && grep -q "$_want" "$TMP/rs-$_lay.out" \
+     && cmp -s "$TMP/rs-base.json" "$TMP/rs-base.pre"; then
+    ok "ingest refuses the $_lay-layout re-serialised report, baseline byte-identical"
+  else
+    bad "ingest did not refuse the $_lay-layout re-serialised report (rc $_rc) or changed the baseline"
+    cat "$TMP/rs-$_lay.out"
+  fi
+done
+
+# A report whose gates list is genuinely empty (a shard that ran nothing) has no
+# name keys to miss, so the two counts agree at zero and it is still admitted.
+_synth "$TMP/empty-hdr.json" 5201
+{ sed -n '/^  "gates": \[$/q;p' "$TMP/empty-hdr.json"; echo '  "gates": []'; echo '}'; } >"$TMP/empty.json"
+rm -f "$TMP/empty-base.json"
+sh "$INGEST" --baseline "$TMP/empty-base.json" "$TMP/empty.json" >"$TMP/empty.out" 2>&1
+if [ $? = 0 ] && grep -q '^  gates: 0$' "$TMP/empty.out"; then
+  ok "a report with an empty gates list is admitted with gates: 0"
+else
+  bad "an empty gates list was not admitted as gates: 0"; cat "$TMP/empty.out"
+fi
+
 # ── 7b. oracle build cost is recorded data (#2209) ────────────────────────────
 # Producer: test/build_oracles.sh appends one sample per COLD build to
 # ORACLE_TIMING_LOG and wraps the log into an oracle-cost/1 report. A cache hit

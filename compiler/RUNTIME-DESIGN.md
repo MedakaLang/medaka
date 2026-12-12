@@ -254,8 +254,7 @@ takes two. Elaboration saturates every use, so no backend sees a partial one.
 The C runtime's `mdk_confine` (and the interpreter's `confinePath` in
 `compiler/eval/eval.mdk`, which follows the same rules) refuses a path whose
 canonical form no granted element admits (`EFFECTS-SEMANTICS.md` §2.3): an
-`Err` naming the path and the grant, or a panic from `fileExists` and
-`canonicalizePath`. Nil skips the check, so a bare-label call costs nothing.
+`Err` naming the path and the grant, or a panic from `fileExists`. Nil skips the check, so a bare-label call costs nothing.
 The WasmGC host imports carry the path alone and do not confine.
 
 | `putStr` | `String -> <IO> Unit` | IO | |
@@ -621,9 +620,15 @@ arities, closure calls, dictionary slots, and saturated forwarding wrappers.
 Calls with work remaining are marked `notail`: LLVM 21 can otherwise introduce
 an accumulator after another `musttail` exit when eliminating recursion. This
 classification follows Core call-site facts and the physical worker/overapplication
-steps; it does not disable optimization across the whole function. Runtime apply
-slow paths and representation-changing calls still prevent a universal tail-call
-guarantee (#4789).
+steps. The executable supplies an immutable table pairing its ordinary and tail vector
+adapters by arity. Packages and embedding objects register additional tables at startup.
+A linker can discard the executable's table when no live code uses tail application. When a tail application finishes flattening a PAP for a
+registered native entry, the runtime passes the original closure and a GC-owned
+vector back to the caller. Two `musttail` jumps invoke the adapter and the
+native function. An over-application can transfer once its intermediate calls
+have completed and its remaining arguments exactly fill a native closure.
+C-only vectors, older images and calls with pending representation conversions
+retain their ordinary call behavior.
 
 Non-tail native calls with more than eight operands use an internal, typed C-ABI
 bridge marked `noinline`. LLVM's AArch64 backend can reload caller spills before

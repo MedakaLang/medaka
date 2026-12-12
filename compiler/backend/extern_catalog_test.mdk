@@ -1,3 +1,4 @@
+import support.util.{sentinelExternName}
 import support.diag_codes.{codeText}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{prepareWasmPlan}
@@ -81,7 +82,7 @@ export
 externDeclNames : List Decl -> List String
 externDeclNames [] = []
 externDeclNames ((DExtern (ExternDecl { edName = n, ... })) :: rest) =
-  n :: externDeclNames rest
+  sentinelExternName n :: externDeclNames rest
 externDeclNames ((DAttrib _ d) :: rest) = externDeclNames (d :: rest)
 externDeclNames (_ :: rest) = externDeclNames rest
 
@@ -213,7 +214,7 @@ test "(b) wasm: each demand has exactly its producers and implies its cofactors"
     ),
     (
       "FileBytes: the byte-clean file externs",
-      demandedBy UseFileBytes ["readFileBytes", "writeFileBytes"],
+      demandedBy UseFileBytes ["readFileBytes", "copyFileRaw", "writeFileBytes"],
     ),
     (
       "FileBytes uses the IO path channel, $arr and $str",

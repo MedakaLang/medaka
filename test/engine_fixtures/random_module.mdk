@@ -1,0 +1,47 @@
+-- `random`: from one seed, the library draws the same values on every engine.
+-- The rejection loop of `intBetween`, the 2^-53 scaling of `float`, the
+-- forward Fisher-Yates of `shuffle` and `sample`, and the bytes of `bytes`
+-- all sit on top of the one seeded stream, so this prints values of each:
+-- spans that are and are not powers of two, a span above 2^62 (the draw over
+-- the whole `Int` range with rejection), the full `Int` range, a float range
+-- wider than the largest finite float. The entropy functions are not here:
+-- their values differ per run, and the engines differential's interpreter
+-- does not bind the extern they read.
+import bytes as B
+import random.{
+  bool,
+  bytes,
+  choice,
+  float,
+  floatBetween,
+  intBetween,
+  sample,
+  shuffle
+}
+
+main =
+  setSeed 42
+  println (intBetween 1 6)
+  println (intBetween 0 7)
+  println (intBetween 0 1000000007)
+  println (intBetween (-5) 5)
+  println (intBetween 0 3458764513820540927)
+  println (intBetween (-4000000000000000000) 4000000000000000000)
+  println (intBetween intMinBound intMaxBound)
+  println (intBetween 0 intMaxBound)
+  println (intBetween 9 2)
+  println (float ())
+  println (float ())
+  println (floatBetween 10.0 20.0)
+  println (floatBetween (0.0 - 1.0e308) 1.0e308)
+  println (floatBetween 3.0 3.0)
+  println (bool ())
+  println (bool ())
+  println (choice ([] : List Int))
+  println (choice [10, 20, 30, 40, 50])
+  println (shuffle [1..=10])
+  println (sample 3 [1..=10])
+  println (sample 0 [1..=10])
+  println (sample 20 [1..=5])
+  println (B.toArray (bytes 12))
+  println (B.length (bytes 0))

@@ -1,0 +1,137 @@
+from pathlib import Path
+import sys
+w=Path(sys.argv[1])/'compiler'
+(w/'frontend/study_library.mdk').write_text('''import frontend.ast.{Decl}
+import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert}
+
+export
+studyOn : Ref Bool
+studyOn = Ref False
+
+generations : Ref Int
+generations = Ref 0
+
+export
+seenTrees : Ref (OrdMap Int)
+seenTrees = Ref omEmpty
+
+syntax : Ref (OrdMap (String, String, String, Int, List Decl))
+syntax = Ref omEmpty
+
+desugared : Ref (OrdMap (Int, List Decl))
+desugared = Ref omEmpty
+
+export
+syntaxHits : Ref Int
+syntaxHits = Ref 0
+
+export
+desugarHits : Ref Int
+desugarHits = Ref 0
+
+export
+resolveHits : Ref Int
+resolveHits = Ref 0
+
+export
+studySyntax mid path compiler src bytes decode =
+  if not !studyOn then decode ()
+  else match omLookup path !syntax
+    Some (writer, source, dataBytes, serial, decls) if writer == compiler && source == src && bytes == dataBytes =>
+      seenTrees := omInsert mid serial !seenTrees
+      syntaxHits := !syntaxHits + 1
+      Some decls
+    _ => match decode ()
+      None => None
+      Some decls =>
+        let serial = !generations + 1
+        generations := serial
+        syntax := omInsert path (compiler, src, bytes, serial, decls) !syntax
+        seenTrees := omInsert mid serial !seenTrees
+        Some decls
+
+export
+studyDesugar mid raw make =
+  match omLookup mid !seenTrees
+    Some serial => match omLookup mid !desugared
+      Some (v, tree) if v == serial =>
+        desugarHits := !desugarHits + 1
+        tree
+      _ =>
+        let tree = make mid raw
+        desugared := omInsert mid (serial, tree) !desugared
+        tree
+    None => make mid raw
+
+export
+studyStart _ =
+  seenTrees := omEmpty
+  syntaxHits := 0
+  desugarHits := 0
+  resolveHits := 0
+''')
+p=w/'driver/interface_files.mdk';t=p.read_text()
+t='import frontend.study_library.{studyOn, studySyntax}\n'+t
+a=t.index('    match (readModuleDecls',t.index('savedSyntax notice root compiler path src ='));b=t.index('\n-- One module of a load:',a)
+t=t[:a]+'    studySyntax mid file compiler src text (_ =>\n'+'\n'.join('  '+l if l else '' for l in t[a:b].strip('\n').splitlines())+')\n'+t[b:]
+a='  let done = seedFilesFrom (FactFiles None) inputs owned loaded'
+assert t.count(a)==1
+t=t.replace(a,'''  let kept = Ref omEmpty
+  let files = if !studyOn then FactFiles (Some (FactMemo !studyFacts kept)) else FactFiles None
+  let done = seedFilesFrom files inputs owned loaded
+  if !studyOn then studyFacts := !kept''')
+t=t.replace('data FactMemo =','studyFacts : Ref (OrdMap FactReceipt)\nstudyFacts = Ref omEmpty\n\ndata FactMemo =')
+p.write_text(t)
+p=w/'frontend/resolve.mdk';t='import frontend.study_library.{studyOn, seenTrees, resolveHits}\n'+p.read_text()
+a=t.index('resolveGraphFrom :');t=t[:a]+'''studyResolved : Ref (OrdMap ((Int, Int), List (String, Int), ResolvedModule))
+studyResolved = Ref omEmpty
+
+'''+t[a:]
+t=t.replace('resolveGraphFrom checked walk known0 mods = go known0 mods','resolveGraphFrom checked walk known0 mods = go (Some []) known0 mods')
+a=t.index('    go _ [] = []',t.index('resolveGraphFrom checked walk known0 mods ='));b=t.index('\n-- One module of a graph',a)
+t=t[:a]+'''    go _ _ [] = []
+    go prefix known ((mid, prog) :: rest) =
+      let verified = omHasKey mid checked && isNonEmptyL rest
+      let subject = subjectOf mid
+      let fresh _ = resolveGraphModule verified walk subject known mid prog
+      let nextPrefix = if !studyOn && verified && isNone subject && moduleTrusted walk.rwAllowInternal walk.rwTrusted mid then do
+          previous <- prefix
+          serial <- omLookup mid !seenTrees
+          Some ((mid, serial) :: previous)
+        else None
+      let m = match (nextPrefix, walk.rwPreludeKey)
+        (Some stamp, Some pk) => match omLookup mid !studyResolved
+          Some (key, old, found) if key == pk && old == stamp && isEmpty (resolvedModuleErrors found) =>
+            resolveHits := !resolveHits + 1
+            found
+          _ =>
+            let found = fresh ()
+            studyResolved := omInsert mid (pk, stamp, found) !studyResolved
+            found
+        _ => fresh ()
+      m :: go nextPrefix (knownAfter m known) rest
+''' +t[b:];p.write_text(t)
+p=w/'tools/run_cmd.mdk';t='import frontend.study_library.{studyDesugar, studyStart}\n'+p.read_text();t=t.replace('      let modsWithPath =','      studyStart ()\n      let modsWithPath =').replace('let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods','let modsD = map ((mid, ds) => (mid, studyDesugar mid ds desugarIn)) mods');p.write_text(t)
+(w/'entries/prepared_libraries.mdk').write_text('''import tools.run_cmd.{runRunCmd}
+import frontend.study_library.{studyOn, syntaxHits, desugarHits, resolveHits}
+import support.util.{envOr}
+import support.timer.{now}
+import io.{runCommandOk}
+
+preludeBytes root = map (s => readFile (root ++ "/stdlib/core.mdk" ++ s)) ["d", "e", "i"]
+
+main =
+  let root = envOr "MEDAKA_ROOT" "."
+  let mode = envOr "VM_STUDY_ENV" "cold"
+  studyOn := mode == "prepared"
+  let first = envOr "VM_STUDY_PRIME" ""
+  let before = preludeBytes root
+  if mode /= "cold" then runRunCmd False ["--engine=vm", first]
+  let start = now ()
+  let allocated = allocBytes ()
+  if before /= preludeBytes root then panic "prelude changed during the study"
+  runRunCmd False (args ())
+  let done = now ()
+  let delta = allocBytes () - allocated
+  ePutStrLn (stringConcat ["study ", floatToString (done - start), " ", floatToString delta, " ", intToString !syntaxHits, " ", intToString !desugarHits, " ", intToString !resolveHits])
+''')

@@ -4,6 +4,7 @@
 #include "medaka_abi.h"
 #include "vm/apply.h"
 #include "vm/opcodes.h"
+#include "vm/package.h"
 #include "vm/value.h"
 #include "vm/vm.h"
 #include <gc.h>
@@ -19,22 +20,22 @@ typedef struct { unsigned char data[1024]; size_t n; } object;
 static void word(object *o, uint32_t v) {
   for (unsigned i = 0; i < 4; ++i) o->data[o->n++] = (unsigned char)(v >> (8 * i));
 }
-static void captured_function(object *o, char name, unsigned arity, unsigned captures,
-                              const unsigned char *code, size_t n) {
+static void function_layout(object *o, char name, unsigned arity, unsigned slots,
+                            unsigned captures, const unsigned char *code, size_t n) {
   word(o, 1); o->data[o->n++] = (unsigned char)name;
-  word(o, arity); word(o, arity); word(o, captures); word(o, (uint32_t)n);
+  word(o, arity); word(o, slots); word(o, captures); word(o, (uint32_t)n);
   memcpy(o->data + o->n, code, n); o->n += n;
 }
 static void function(object *o, char name, unsigned arity, const unsigned char *code, size_t n) {
-  captured_function(o, name, arity, 0, code, n);
+  function_layout(o, name, arity, arity, 0, code, n);
 }
-static object make_object(void) {
+static object make_object(unsigned constant) {
   object o = {{'M', 'D', 'K', 'B'}, 4};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
-  word(&o, 1); o.data[o.n++] = 'm';
-  word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0; word(&o, 42); word(&o, 0);
+  word(&o, 1); o.data[o.n++] = 'm'; o.data[o.n++] = 0; word(&o, 0);
+  word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0; word(&o, constant); word(&o, 0);
   word(&o, 2); o.data[o.n++] = 0; word(&o, 1); o.data[o.n++] = 0; word(&o, 2);
-  word(&o, 8);
+  word(&o, 10);
   const unsigned char entry[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_RETURN};
   const unsigned char tuple[] = {MDK_BC_LOAD_SLOT, 0, 0, 0, 0,
     MDK_BC_LOAD_SLOT, 1, 0, 0, 0, MDK_BC_LOAD_SLOT, 2, 0, 0, 0,
@@ -51,9 +52,23 @@ static object make_object(void) {
   function(&o, 'w', 33, wide, sizeof(wide));
   const unsigned char next[] = {MDK_BC_LOAD_CAPTURE, 0, 0, 0, 0, MDK_BC_RETURN};
   const unsigned char identity[] = {MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_RETURN};
-  captured_function(&o, 'n', 0, 1, next, sizeof(next));
+  function_layout(&o, 'n', 0, 2, 1, next, sizeof(next));
   function(&o, 'i', 1, identity, sizeof(identity));
-  word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0;
+  const unsigned char both[] = {
+    MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_CALL_DYNAMIC, 0, 0, 0, 0,
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_TUPLE, 2, 0, 0, 0, MDK_BC_RETURN
+  };
+  const unsigned char located[] = {
+    MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_CALL_DYNAMIC_AT, 0, 0, 0, 0, 1, 0, 0, 0,
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_TUPLE, 2, 0, 0, 0, MDK_BC_RETURN
+  };
+  if (constant & 1) function(&o, 'b', 1, located, sizeof(located));
+  else function(&o, 'b', 1, both, sizeof(both));
+  function_layout(&o, 'c', 0, 0, 16, next, sizeof(next));
+  word(&o, 2); o.data[o.n++] = 0; o.data[o.n++] = 1;
+  word(&o, 1); o.data[o.n++] = 'm';
+  word(&o, 1); word(&o, 4); word(&o, 1); word(&o, 8);
+  o.data[o.n++] = 0;
   return o;
 }
 
@@ -63,6 +78,48 @@ static int apply_error(mdk_vm_word target, const mdk_vm_word *args, uint32_t cou
   int ok = mdk_vm_apply(target, args, count, limits, &result, &fault);
   if (ok) { mdk_vm_result_destroy(&result); return 0; }
   return fault.reason && !strcmp(fault.reason, reason);
+}
+
+static int integer_argument_call(void) {
+  object o = {{'M','D','K','B'}, 4};
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
+  word(&o, 1); o.data[o.n++] = 'm'; o.data[o.n++] = 0; word(&o, 0);
+  word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0; word(&o, 42); word(&o, 0);
+  word(&o, 2); o.data[o.n++] = 0; word(&o, 1); o.data[o.n++] = 0; word(&o, 2);
+  const unsigned char entry[] = {
+    MDK_BC_CONST, 0,0,0,0, MDK_BC_CALL_EXACT, 0,0,0,0, 1,0,0,0, MDK_BC_RETURN
+  };
+  const unsigned char add[] = {
+    MDK_BC_LOAD_SLOT, 0,0,0,0, MDK_BC_CONST, 0,0,0,0,
+    MDK_BC_ADD_CHECKED, MDK_BC_KIND_INT,0,0,0, 0,0,0,0,
+    MDK_BC_CALL_EXACT, 1,0,0,0, 1,0,0,0, MDK_BC_RETURN
+  };
+  const unsigned char identity[] = {MDK_BC_LOAD_SLOT, 0,0,0,0, MDK_BC_RETURN};
+  word(&o, 3);
+  function(&o, 'e', 0, entry, sizeof(entry));
+  function(&o, 'a', 1, add, sizeof(add));
+  function(&o, 'i', 1, identity, sizeof(identity));
+  word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0;
+  mdk_vm_fault fault;
+  mdk_vm_program *program = mdk_vm_load(o.data, o.n, &fault);
+  if (!program) return 0;
+  mdk_vm_result result = {0};
+  int ok = mdk_vm_run(program, 0, (mdk_vm_limits){6,3,10}, &result, &fault) &&
+    result.value == 169 && result.steps == 10 && result.peak_words == 6 && result.peak_frames == 3;
+  mdk_vm_result_destroy(&result);
+  const struct { mdk_vm_limits limits; uint32_t function, offset; int stack; } cases[] = {
+    {{4,3,10}, 1,5,1}, {{6,2,10}, 1,19,1},
+    {{6,3,4}, 1,10,0}, {{6,3,5}, 1,19,0}, {{6,3,6}, 2,0,0},
+  };
+  for (size_t i = 0; ok && i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    ok = !mdk_vm_run(program, 0, cases[i].limits, &result, &fault) &&
+      fault.function == cases[i].function && fault.offset == cases[i].offset &&
+      fault.stack_limit == cases[i].stack && fault.reason &&
+      !strcmp(fault.reason, cases[i].stack ? "VM stack limit reached" : "VM instruction limit reached");
+    mdk_vm_result_destroy(&result);
+  }
+  mdk_vm_program_destroy(program);
+  return ok;
 }
 
 typedef struct {
@@ -80,7 +137,7 @@ static void *create_escaped(void *arg) {
   lifetime *test = arg;
   int registered = register_worker();
   if (registered != GC_SUCCESS && registered != GC_DUPLICATE) return NULL;
-  object o = make_object(); mdk_vm_fault fault;
+  object o = make_object(42); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.data, o.n, &fault);
   if (program) {
     mdk_vm_word closure = mdk_vm_closure_new(program, 1, NULL);
@@ -253,11 +310,135 @@ static int native_chain_depth(mdk_vm_program *program) {
   return !created && pthread_join(thread, NULL) == 0 && test.ok;
 }
 
+/* The second module reads the first input's scalar and calls its saved
+   closure through ordinary global imports. */
+static object importing_object(void) {
+  object o = {{'M', 'D', 'K', 'B'}, 4};
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
+  word(&o, 1); o.data[o.n++] = 'n'; o.data[o.n++] = 0; word(&o, 0);
+  word(&o, 0); word(&o, 2);
+  for (unsigned i = 0; i < 2; ++i) {
+    o.data[o.n++] = 7; word(&o, 1); o.data[o.n++] = 'm';
+    word(&o, 1); o.data[o.n++] = i ? 'x' : 'f';
+  }
+  word(&o, 1);
+  const unsigned char code[] = {MDK_BC_GLOBAL_GET, 0, 0, 0, 0, MDK_BC_CALL_DYNAMIC, 0, 0, 0, 0,
+    MDK_BC_GLOBAL_GET, 1, 0, 0, 0, MDK_BC_TUPLE, 2, 0, 0, 0, MDK_BC_RETURN};
+  function(&o, 'e', 0, code, sizeof(code));
+  word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0;
+  return o;
+}
+
+static int frozen_input_imports(mdk_vm_session *session, const mdk_vm_program *earlier,
+                                mdk_vm_word saved, mdk_vm_limits limits) {
+  object input = importing_object();
+  mdk_vm_fault fault = {0};
+  mdk_vm_input_binding bindings[] = {{earlier, "m", "f", saved}, {earlier, "m", "x", 43}};
+  if (mdk_vm_session_load(session, input.data, input.n, bindings, 1, &fault) ||
+      !fault.reason || !strstr(fault.reason, "unresolved session global: m.x")) return 0;
+  mdk_vm_session *other = mdk_vm_session_open(NULL, &fault);
+  if (!other) return 0;
+  mdk_vm_program *foreign = mdk_vm_session_load(other, input.data, input.n, bindings, 2, &fault);
+  mdk_vm_session_close(other);
+  if (foreign || !fault.reason || strcmp(fault.reason, "invalid session input binding")) return 0;
+  bindings[1].module = "n";
+  if (mdk_vm_session_load(session, input.data, input.n, bindings, 2, &fault) ||
+      !fault.reason || strcmp(fault.reason, "invalid session input binding")) return 0;
+  bindings[1].module = "m";
+  bindings[1].name = "f";
+  if (mdk_vm_session_load(session, input.data, input.n, bindings, 2, &fault) ||
+      !fault.reason || strcmp(fault.reason, "duplicate native export identity")) return 0;
+  bindings[1].name = "x";
+  mdk_vm_program *linked = mdk_vm_session_load(session, input.data, input.n, bindings, 2, &fault);
+  if (!linked) return 0;
+  bindings[1].value = 1;
+  bindings[0].value = 1;
+  GC_gcollect();
+  mdk_vm_result out = {0};
+  int ok = mdk_vm_run(linked, 0, limits, &out, &fault);
+  mdk_vm_word *pair = ok ? mdk_vm_cell(out.value, 3) : NULL;
+  ok = pair && pair[0] == MDK_TUPLE_TAG && pair[1] == 23 && pair[2] == 43;
+  mdk_vm_result_destroy(&out);
+  mdk_vm_program_destroy(linked);
+  return ok;
+}
+
+static int input_constants(void) {
+  mdk_vm_fault fault = {0};
+  mdk_vm_limits limits = {32, 4, 100};
+  mdk_vm_session *session = mdk_vm_session_open(NULL, &fault);
+  if (!session) return 0;
+  object first = make_object(11);
+  mdk_vm_program *earlier = mdk_vm_session_load(session, first.data, first.n, NULL, 0, &fault);
+  if (!earlier) return 0;
+  mdk_vm_word saved = mdk_vm_closure_new(earlier, 0, NULL);
+  mdk_vm_program_destroy(earlier);
+  if (!frozen_input_imports(session, earlier, saved, limits)) return 0;
+  for (unsigned i = 0; i < 200; ++i) {
+    object next = make_object(i);
+    mdk_vm_program *later = mdk_vm_session_load(session, next.data, next.n, NULL, 0, &fault);
+    if (!later) return 0;
+    mdk_vm_word caller = mdk_vm_closure_new(later, 8, NULL);
+    mdk_vm_program_destroy(later);
+    if (!(i % 16)) GC_gcollect();
+    mdk_vm_result out = {0};
+    if (!mdk_vm_apply(caller, &saved, 1, limits, &out, &fault)) return 0;
+    mdk_vm_word *pair = mdk_vm_cell(out.value, 3);
+    int ok = pair && pair[0] == MDK_TUPLE_TAG && pair[1] == 23 && pair[2] == 2*i+1;
+    mdk_vm_result_destroy(&out);
+    if (!ok) return 0;
+  }
+  mdk_vm_session_close(session);
+  mdk_vm_result value = {0};
+  int ok = mdk_vm_apply(saved, NULL, 0, limits, &value, &fault) && value.value == 23;
+  mdk_vm_result_destroy(&value);
+  return ok;
+}
+
+static int capture_extent(mdk_vm_program *program) {
+  mdk_vm_word captures[16] = {0};
+  mdk_vm_word closure = mdk_vm_closure_new(program, 9, captures);
+  mdk_vm_word *header = GC_malloc(MDK_VM_CAPTURE_START * sizeof(*header));
+  if (!closure || !header) return 0;
+  memcpy(header, (const void *)(uintptr_t)closure, MDK_VM_CAPTURE_START * sizeof(*header));
+  mdk_vm_word short_closure = (mdk_vm_word)(uintptr_t)header;
+  mdk_vm_callable_info info;
+  return mdk_vm_callable(closure, program, &info) && info.owner == program && info.target == 9 &&
+         !mdk_vm_callable(short_closure, program, &info) && !mdk_vm_callable(short_closure, NULL, &info);
+}
+
+static int saturated_capture_limits(mdk_vm_program *program) {
+  mdk_vm_word captured = 85;
+  mdk_vm_word closure = mdk_vm_closure_new(program, 6, &captured);
+  mdk_vm_result result = {0};
+  mdk_vm_fault fault;
+  if (!mdk_vm_apply(closure, NULL, 0, (mdk_vm_limits){4,1,3}, &result, &fault)) return 0;
+  int ok = result.value == captured && result.steps == 3 &&
+           result.peak_words == 4 && result.peak_frames == 1;
+  mdk_vm_result_destroy(&result);
+  const struct { mdk_vm_limits limits; uint32_t function, offset; int stack; } cases[] = {
+    {{2,1,3}, MDK_VM_APPLY_FRAME,0,1}, {{3,1,3}, 6,0,1},
+    {{4,1,1}, 6,0,0}, {{4,1,2}, 6,5,0},
+  };
+  for (size_t i = 0; ok && i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    ok = !mdk_vm_apply(closure, NULL, 0, cases[i].limits, &result, &fault) &&
+         fault.function == cases[i].function && fault.offset == cases[i].offset &&
+         fault.stack_limit == cases[i].stack && fault.reason &&
+         !strcmp(fault.reason, cases[i].stack ? "VM stack limit reached" : "VM instruction limit reached");
+    mdk_vm_result_destroy(&result);
+  }
+  return ok;
+}
+
 int vm_apply_tests(void) {
-  object o = make_object(); mdk_vm_fault fault;
+  if (!integer_argument_call()) {
+    fprintf(stderr, "integer argument call changed a result, stack limit or instruction location\n");
+    return 1;
+  }
+  object o = make_object(42); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.data, o.n, &fault);
   mdk_vm_result r1 = {0}, r2 = {0}, r3 = {0}, r4 = {0};
-  if (!program) goto fail;
+  if (!program || !capture_extent(program) || !saturated_capture_limits(program)) goto fail;
   const mdk_vm_limits limits = {256, 32, 1000};
   mdk_vm_word values[] = {3, 5, 7};
   const mdk_vm_word factory_args[] = {3, 5, 7};
@@ -324,8 +505,8 @@ int vm_apply_tests(void) {
   if (!tuple || tuple[0] != MDK_TUPLE_TAG || tuple[1] != 3 || tuple[2] != 5 || tuple[3] != 7) goto fail;
   if (!apply_error(loop, values, 1, (mdk_vm_limits){256, 32, 100}, "VM instruction limit reached") ||
       !apply_error(scalar, values, 1, limits, "dynamic target is not a local VM callable") ||
-      !apply_error(original, values, 3, (mdk_vm_limits){2, 32, 100}, "VM stack limit or allocation failure") ||
-      !apply_error(factory, values, 3, (mdk_vm_limits){256, 1, 100}, "VM stack limit or allocation failure")) goto fail;
+      !apply_error(original, values, 3, (mdk_vm_limits){2, 32, 100}, "VM stack limit reached") ||
+      !apply_error(factory, values, 3, (mdk_vm_limits){256, 1, 100}, "VM stack limit reached")) goto fail;
   mdk_vm_word bad = mdk_vm_pap(original, 1, values);
   pap = mdk_vm_cell(bad, MDK_PAP_ARGS_SLOT + 1);
   if (!pap) goto fail;
@@ -340,7 +521,7 @@ int vm_apply_tests(void) {
   mdk_vm_result_destroy(&r1); mdk_vm_result_destroy(&r2);
   mdk_vm_result_destroy(&r3); mdk_vm_result_destroy(&r4);
   mdk_vm_program_destroy(program);
-  if (!escaped_lifetime()) goto fail;
+  if (!escaped_lifetime() || !input_constants()) goto fail;
   return 0;
 fail:
   mdk_vm_result_destroy(&r1); mdk_vm_result_destroy(&r2);

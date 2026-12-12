@@ -42,7 +42,7 @@ module and worth dropping once the module grows: a later addition to `greet.mdk`
 can collide with a name from another import, which is an error at the use site, or
 be silently hidden by a local definition with the same name.
 
-A selective member list may not name a `data` constructor directly —
+A selective member list may not name a `data` constructor directly.
 `import colors.{Red}` is rejected, since `Red` is a constructor of `Color`,
 not a type of its own. Write `import colors.{Color(..)}` to bring in all of
 `Color`'s constructors, or alias the module and write `C.Red`.
@@ -123,38 +123,43 @@ not work either, because only aliases support the `Module.name` qualifier:
 ```
 
 What any import does, including this one, is bring the module's `impl`s into scope
-for the rest of the file. If `greet.mdk` defines `impl Display Message`, importing
-`greet` in any form is what makes `display` work on a `Message` here. That matters
-when a type and its implementations live in different files:
+for the rest of the file, along with those of every module it imports in turn. If
+`greet.mdk` defines `impl Display Message`, importing `greet` in any form is what
+makes `display` work on a `Message` here.
 
-```medaka-project
--- file: widget.mdk
-public export data Widget = Widget Int
--- file: display_widget.mdk
-import widget.{Widget}
+You rarely need an import for its impls alone. An `impl` has to live in the file that
+declares its interface or in the file that declares a type it is written for, so the
+import that gave you the type or the interface has already brought the impl with it.
+An impl anywhere else is an error:
 
-impl Display Widget where
-  display (Widget n) = "widget#\{n}"
--- file: main.mdk
-import widget.{Widget(..)}
-import display_widget
+```
+error: ./display_widget.mdk:3:5: impl of `Display` for `Widget` is an orphan: this module declares
+neither the interface nor a type in the head. Declare it in the module of `Display` or of one of
+the head's types (`core`, `widget`), or wrap the type in a local `data`
+```
 
-main = println (display (Widget 5))
+The sized integers are where a bare import does the work. `U8` is a built-in type you
+can name without importing anything, and its impls are in the `u8` module:
+
+```medaka
+import u8
+
+main =
+  let level : U8 = 200
+  println (display level)
 ```
 
 ```medaka-expect
-widget#5
+200
 ```
 
-Delete the `import display_widget` line and `Widget 5` still compiles, since
-`Widget` comes from `widget`. The `display` call no longer does, because the only
-`impl Display Widget` in the program is in a file this one no longer imports:
+Delete the `import u8` line and the `display` call no longer compiles:
 
 ```
-error: ./main.mdk:3:16: no impl of Display for Widget; add `deriving Display` to `Widget` or write `impl Display Widget`
+error: ./main.mdk:3:11: no impl of Display for U8
   |
-3 | main = println (display (Widget 5))
-  |                 ^
+3 |   println (display level)
+  |            ^
 ```
 
 ## Exporting
@@ -211,7 +216,7 @@ Importers of this module then see `reverse` and `take` as if it had defined them
 A re-export carries whatever the import spelling beside it carries, constructors
 included: `export import account.{Point(..)}` re-exports `Point` with its
 constructors, and `export import account.{Point}` re-exports it abstractly. There is
-no separate spelling for the first — `public` applies to `data` declarations, never
+no separate spelling for the first: `public` applies to `data` declarations, never
 to an import.
 
 ## `medaka.toml` and project layout
@@ -253,10 +258,14 @@ Hello, Medaka
 
 There is no required directory layout. A small project keeps its `.mdk` files next
 to `medaka.toml`. A larger one can nest them, since a module's name comes from its
-path. `medaka.toml` can also list `[dependencies]` on sibling projects and
-`[foreign-libraries]` to link against, neither of which this guide covers.
+path. `medaka.toml` can also list `[dependencies]` on other projects, by path or by
+git commit, and `[foreign-libraries]` to link against. Advanced Topics covers both, in
+[Projects with Dependencies](../advanced/projects-with-dependencies.md) and
+[Calling C](../advanced/foreign-functions.md). Every section and key the compiler
+reads from `medaka.toml` is listed in the
+[manifest schema](../spec/MANIFEST.md).
 
 ---
 
-The last chapter, [Tooling & Workflow](10-tooling-and-workflow.md), is about the
+The next chapter, [Tooling & Workflow](10-tooling-and-workflow.md), is about the
 commands you run while writing Medaka: checking, formatting, linting, and testing.

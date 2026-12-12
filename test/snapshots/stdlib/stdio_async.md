@@ -1,7 +1,23 @@
 # META
-source_lines=130
+source_lines=165
 stages=DESUGAR,MARK
 # SOURCE
+{- | The program's own standard input and output as a byte channel, for
+   the async scheduler.
+
+   Use it for a program that speaks a byte protocol with whatever started
+   it, such as a server driven over its standard streams. `open` takes the
+   two streams, `readUntil` and `writeUntil` move bytes with a deadline and
+   a cancellation token from `process_async`, and `release` gives the
+   streams back.
+
+   While the channel is open, the protocol has standard output to itself.
+   Anything else the program prints, with `println` for example, goes to
+   standard error instead, and the ordinary input functions such as
+   `readLine` read end of input.
+
+   This works only in a program built with `medaka build`. -}
+
 import async.{
   Async, Wait, liftIO, awaitAny, deadlineAfter, expiredNow, waitRead, waitWrite,
   yield
@@ -15,14 +31,20 @@ import process_async.{
   deadlineWait
 }
 
-{- | A lease on the process's own stdin and stdout as a byte channel. The
-descriptors are fetched once at `open`, because the fd query performs both
-`Stdin` and `Stdout` and a reader or writer row carries only one. -}
+{- | An open channel over the program's standard input and output, from
+   `open`. A program holds at most one at a time. -}
 export data Stdio = Stdio StdioToken Int Int
 
-{- | Why a channel operation failed. `StdioUnsupported` means the process or
-endpoint cannot host a channel: `open` refuses it when legacy input already
-read stdin, or when stderr is the same file as stdout or stdin. -}
+{- | Why a channel operation failed.
+
+   - `StdioUnsupported`: the streams cannot carry a channel. `open` answers
+     this when the program has already read standard input another way, or
+     when standard error is the same file as standard input or output.
+   - `StdioBusy`: a channel is already open.
+   - `StdioClosed`: the channel has been released.
+   - `StdioInvalid`: an argument was out of range.
+   - `StdioFailed`: the host reported an error, carried as its number and
+     message. -}
 public export data StdioError =
   | StdioUnsupported String
   | StdioBusy
@@ -50,12 +72,17 @@ park : Deadline <Clock | e> ->
 park deadline token extra = deferThen (deadlineAfter (millis 10)) (tick =>
   awaitAny ([deadlineWait deadline, cancelWait token, tick] ++ extra))
 
-{- | Takes the process's stdin and stdout as a channel. A second open before
-`release` is `StdioBusy`. Legacy stdin must not have been read, and stdout and
-stderr must be different files; otherwise the result is `StdioUnsupported` and
-nothing has changed. Bytes written to stdout before `open` are not part of the
-protocol and may reach stdout or stderr, depending on buffer state and
-endpoint; flush first if they must reach the client. -}
+{- | Opens the channel, taking over the program's standard input and
+   output until `release`.
+
+   `Err StdioBusy` when a channel is already open. `Err` with
+   `StdioUnsupported` when the program has already read standard input
+   another way, or when standard error is the same file as standard input
+   or output. Nothing has changed in either case.
+
+   Output printed before the call is not part of the protocol, and may
+   arrive on standard output or on standard error. Call `flushStdout` first
+   when the other side has to receive it. -}
 export
 open : Unit -> <Stdin, Stdout> Result StdioError Stdio
 open _ = match stdioOpenRaw ()
@@ -68,15 +95,20 @@ open _ = match stdioOpenRaw ()
       Err (decodeError e)
   Err e => Err (decodeError e)
 
-{- | Ends the lease so the channel can be opened again. -}
+{- | Closes the channel and gives the program its standard input and
+   output back. `open` can then be called again. -}
 export
 release : Stdio -> <Stdin, Stdout> Result StdioError Unit
 release (Stdio token _ _) = match stdioReleaseRaw token
   Ok _ => Ok ()
   Err e => Err (decodeError e)
 
-{- | Reads one chunk of at most `limit` bytes, stopping on cancellation or
-deadline. Cancellation wins over expiry, which wins over I/O. -}
+{- | Reads one chunk of at most `limit` bytes, parking until some arrive.
+
+   The result is whatever one read delivers, not a whole message: call it
+   again for more. When the token is cancelled, the deadline has passed and
+   bytes are ready all at once, cancellation is reported first, then the
+   deadline. -}
 export
 readUntil : Stdio ->
   Int ->
@@ -100,10 +132,13 @@ readUntil (Stdio token inFd _) limit deadline cancelToken = go ()
             Err err => deferPure (Err (decodeError err))))
         identity
 
-{- | Writes all of `bytes` in chunks, stopping on cancellation or deadline.
-The count of bytes already committed is never replayed; it is carried in every
-result and error. A cancelled or timed-out result whose count equals the length
-of `bytes` means every byte was committed, so compare the count to the length. -}
+{- | Writes all of `bytes`, parking whenever standard output is full.
+
+   Every result carries the number of bytes written so far, and so does a
+   failure, in the second half of its `Err`. To resume after a write that
+   stopped early, write the rest of `bytes`, from that count on. A write
+   can be cancelled or time out just as its last byte goes out, so compare
+   the count with the length of `bytes` before resuming. -}
 export
 writeUntil : Stdio ->
   Bytes ->

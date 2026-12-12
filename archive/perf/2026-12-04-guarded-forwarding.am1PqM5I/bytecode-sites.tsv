@@ -1,0 +1,17 @@
+program	arm	instruction	target	count
+public	base	CALL_EXACT_AT	public-left	3
+public	base	CALL_EXACT_AT	public-right	3
+public	base	CALL_PARTIAL	public-right	1
+public	candidate	CALL_EXACT_AT	public-left	1
+public	candidate	CALL_PARTIAL	public-right	1
+public	candidate	U64_SHL	application	2
+public	candidate	U64_SHL	runtime adapter	1
+public	candidate	U64_SHR	application	3
+public	candidate	U64_SHR	runtime adapter	1
+pds	base	CALL_EXACT_AT	public-left	26
+pds	base	CALL_EXACT_AT	public-right	247
+pds	base	TAIL_EXACT_AT	public-right	1
+pds	candidate	U64_SHL	application	26
+pds	candidate	U64_SHL	runtime adapter	1
+pds	candidate	U64_SHR	application	248
+pds	candidate	U64_SHR	runtime adapter	1

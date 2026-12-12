@@ -1,0 +1,63 @@
+-- L1/L2: a fall-through that mentions the captured name through an interpolation, record pun, section, lambda, container literal or pipe reads the top-level `y` (10), never the 5 bound by `Some y <-`
+import map.{Map, entries}
+
+y : Int
+y = 10
+
+data Q = Q { y : Int }
+
+unQ : Q -> Int
+unQ (Q { y = z }) = z
+
+interp : Option Int -> String
+interp x
+  | Some y <- x, y > 100 = "big"
+  | otherwise = "v=\{y}"
+
+recPun : Option Int -> Int
+recPun x
+  | Some y <- x, y > 100 = y
+  | otherwise = unQ (Q { y })
+
+secRight : Option Int -> Int
+secRight x
+  | Some y <- x, y > 100 = y
+  | otherwise = (+ y) 1
+
+secLeft : Option Int -> Int
+secLeft x
+  | Some y <- x, y > 100 = y
+  | otherwise = (y * _) 2
+
+lam : Option Int -> Int
+lam x
+  | Some y <- x, y > 100 = y
+  | otherwise = (z => z + y) 1
+
+interpLam : Option Int -> String
+interpLam x
+  | Some y <- x, y > 100 = "big"
+  | otherwise = (z => "\{z}=\{y}") "v"
+
+mapLit : Option Int -> Int
+mapLit x
+  | Some y <- x, y > 100 = y
+  | otherwise =
+    match entries Map { 1 => y }
+      (_, v) :: _ => v
+      [] => 0
+
+pipe : Option Int -> Int
+pipe x
+  | Some y <- x, y > 100 = y
+  | otherwise = y |> (+ 1)
+
+main =
+  println (interp (Some 5))
+  println (recPun (Some 5))
+  println (secRight (Some 5))
+  println (secLeft (Some 5))
+  println (lam (Some 5))
+  println (interpLam (Some 5))
+  println (mapLit (Some 5))
+  println (pipe (Some 5))

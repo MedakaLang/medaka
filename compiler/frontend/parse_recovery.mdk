@@ -4,7 +4,8 @@ import frontend.parser as P
 import frontend.lex_token.{Token(..), isNoiseTok, isEofTok}
 import frontend.parse_engine.{
   ParseContext, PR(..), newParseContext, contextTokens, contextOffsets,
-  contextLineStarts, peekTok, mark, rewind, failProblem, locOfSpan
+  contextLineStarts, peekTok, mark, rewind, failProblem, locOfSpan,
+  discardedBeyond, reportedFailure, reportedFatal
 }
 import frontend.parse_result.{
   ParsedSource, parsedDecls, parsedPositions, parseErrorDiagnostic
@@ -245,16 +246,23 @@ recoverLoop run state =
                 reject run state (parseErrorDiagnostic err)
           else
             rewind saved
-            reject
-              run
-              state
-              (failureDiag
-                ctx
-                size
-                q
-                (GenericParse "declaration did not end at a safe boundary"))
-        PErr f q => rejectFailure f q
-        PFatal f q => rejectFailure f q
+            match discardedBeyond ctx q
+              Some (said, at) => rejectFailure said at
+              None =>
+                reject
+                  run
+                  state
+                  (failureDiag
+                    ctx
+                    size
+                    q
+                    (GenericParse "declaration did not end at a safe boundary"))
+        PErr f q =>
+          let (said, at) = reportedFailure ctx f q
+          rejectFailure said at
+        PFatal f q =>
+          let (said, at) = reportedFatal ctx f q
+          rejectFailure said at
 
 reject : RecoveryContext -> RecoveryState -> ParseDiagnostic -> RecoveredSource
 reject run state diagnostic =

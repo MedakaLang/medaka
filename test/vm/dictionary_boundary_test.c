@@ -46,7 +46,7 @@ static void function(object *o, const char *name, unsigned args, unsigned slots,
 static object program_object(void) {
   object o = {{'M', 'D', 'K', 'B'}, 4};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
-  text(&o, "test");
+  text(&o, "test"); byte(&o, 0); word(&o, 0);
   word(&o, 0);
   word(&o, 5);
   byte(&o, 0); word(&o, M);

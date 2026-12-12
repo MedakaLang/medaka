@@ -3,15 +3,18 @@ boundaryOwnsOpen : ModuleCtx -> Map String Unit -> Int -> Bool
 erredDuring : ModuleCtx -> (Unit -> a) -> (Bool, a)
 firstTupleCallHint : ModuleCtx -> List Mono -> Option (String, Option (Loc, String))
 headIsStdlibOwned : GraphCtx -> Mono -> Bool
-noImplFoundMsgHinted : ModuleCtx -> String -> List Mono -> (String, Option String)
-noImplHint : ModuleCtx -> String -> List Mono -> Option String
-noImplHintFor : ModuleCtx -> String -> String -> Option String
+ifaceIsStdlibOwned : GraphCtx -> IfaceRef -> Bool
+noImplFoundMsgHinted : ModuleCtx -> IfaceRef -> String -> List Mono -> (String, Option String)
+noImplHint : ModuleCtx -> IfaceRef -> String -> List Mono -> Option String
+noImplHintFor : ModuleCtx -> String -> String -> Int -> Option String
 noteTypeErrorDetected : ModuleCtx -> Unit -> Unit
 pushAmbiguityAt : ModuleCtx -> Bool -> Option Loc -> String -> Unit
 pushBoundaryAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> Option Loc -> String -> Unit
-pushNoImplError : ModuleCtx -> String -> Option Loc -> List Mono -> Unit
+pushNoImplError : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> Unit
+pushNoImplErrorAs : ModuleCtx -> IfaceRef -> String -> Option Loc -> List Mono -> Unit
 pushTypeError : ModuleCtx -> DiagCode -> String -> Unit
 pushTypeErrorAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
+pushTypeErrorHelp : ModuleCtx -> DiagCode -> String -> String -> Unit
 pushTypeErrorHelpFixAt : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Option (Loc, String) -> Unit
 pushTypeErrorOnce : ModuleCtx -> DiagCode -> String -> Unit
 pushTypeErrorOnceAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
@@ -19,5 +22,6 @@ pushTypeErrorOncePerSite : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 recordTypeError : ModuleCtx -> TcDiag -> Unit
 recordUnlessSeen : ModuleCtx -> Bool -> TcDiag -> Unit
 replaceAmbiguityAt : ModuleCtx -> String -> TcDiag -> Unit
+stdlibOwnsModule : GraphCtx -> String -> Bool
 tupleCallHintFor : ModuleCtx -> Mono -> Option (String, Option (Loc, String))
 typeErrorsArmed : GraphCtx -> Unit -> Bool

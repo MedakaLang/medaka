@@ -1,0 +1,26 @@
+import process.{ExitStatus(..), RunEnd(..), RunResult(..), run, runOptions}
+
+describe : RunEnd -> String
+describe (Ended (Exited code)) = "exit \{code}"
+describe (Ended (Signalled n _)) = "killed by signal \{n}"
+describe (TimedOut _) = "stopped at the time limit"
+
+limited : (program : String) ->
+  List String ->
+  Int ->
+  <Exec program, Clock, Stdout> Unit
+limited program arguments ms =
+  let options = { runOptions |
+    arguments = arguments,
+    environment = [("PATH", "/usr/bin:/bin")],
+    timeoutMs = Some ms,
+  }
+  match run program options
+    Err _ => println "did not start"
+    Ok result =>
+      print result.out
+      println (describe result.outcome)
+
+main =
+  limited "/bin/sh" ["-c", "echo quick"] 5000
+  limited "/bin/sh" ["-c", "echo slow; sleep 30; echo never"] 200

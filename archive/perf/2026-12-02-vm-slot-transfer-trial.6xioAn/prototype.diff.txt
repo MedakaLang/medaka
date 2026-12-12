@@ -1,0 +1,155 @@
+diff --git a/runtime/vm/interp.c b/runtime/vm/interp.c
+index 89cfdb132..48c3e9112 100644
+--- a/runtime/vm/interp.c
++++ b/runtime/vm/interp.c
+@@ -157,6 +157,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
+     [MDK_VM_SLOT_CONST_INT] = &&slot_const_int,
+     [MDK_VM_SLOT_INT_BRANCH] = &&slot_int_branch,
+     [MDK_VM_SLOT_INT_CALL] = &&slot_int_call,
++    [MDK_VM_SLOT_RETURN] = &&slot_return, [MDK_VM_SLOT_STORE] = &&slot_store,
+     [MDK_BC_CONST] = &&constant,
+     [MDK_BC_WITH_FILE_READ] = &&file_bound,
+     [MDK_BC_WITH_FILE_WRITE] = &&file_bound,
+@@ -472,6 +473,22 @@ load_capture:
+     value = cell[MDK_VM_CAPTURE_START + OPERAND(0)];
+   }
+   goto push;
++slot_store:
++  value = stack.words[frame->base + OPERAND(0)];
++  if (stack.word_count < stack.word_capacity && budget.root->steps < budget.deadline) {
++    ++budget.root->steps;
++    if (stack.word_count + 1 > stack.peak_words) stack.peak_words = stack.word_count + 1;
++    stack.words[frame->base + mdk_vm_u32(function->code + pc + 1)] = value;
++    pc += 5;
++    goto next_instruction;
++  }
++  goto push;
++slot_return:
++  value = stack.words[frame->base + OPERAND(0)];
++  if (!mdk_vm_stack_push(&stack, value)) goto failed;
++  at = pc;
++  if (!mdk_vm_budget_tick(&budget)) goto exhausted;
++  goto return_value;
+ load_slot:
+   value = stack.words[frame->base + OPERAND(0)];
+   goto push;
+@@ -493,7 +510,12 @@ slot_int_call:
+     stack.words[base] = value;
+     mdk_vm_stack_frame_reserved(&stack, (mdk_vm_frame){target, 0, base, base + 2});
+     budget.root->steps += 3;
+-    goto next_frame;
++    /* The reserved frame follows its caller in the same frame array. */
++    ++frame;
++    owner = target;
++    function = program->functions + target;
++    pc = 0;
++    goto next_instruction;
+   }
+   goto push;
+ slot_int_branch:
+diff --git a/runtime/vm/link.c b/runtime/vm/link.c
+index 803d17973..7de456a87 100644
+--- a/runtime/vm/link.c
++++ b/runtime/vm/link.c
+@@ -667,12 +667,17 @@ static int edge(uint32_t target, uint32_t height, const mdk_vm_function *f,
+ }
+ 
+ /* Keep every byte offset and instruction entry point. Branches into the
+-   middle of a sequence still execute the original constant or binary op. */
+-static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f) {
++   middle of a sequence still execute the original instruction. */
++static void specialize_slot_sequences(mdk_vm_program *p, const mdk_vm_function *f) {
+   unsigned char *code = p->image + (f->code - p->image);
+-  for (uint32_t at = 0; f->code_size - at >= 15;) {
++  for (uint32_t at = 0; at < f->code_size;) {
+     unsigned operands = (f->layout[at] - 1u) & 3u;
+-    if (code[at] == MDK_BC_LOAD_SLOT && code[at + 5] == MDK_BC_CONST) {
++    uint32_t remaining = f->code_size - at;
++    if (code[at] == MDK_BC_LOAD_SLOT && remaining >= 6 && code[at + 5] == MDK_BC_RETURN) {
++      code[at] = MDK_VM_SLOT_RETURN;
++    } else if (code[at] == MDK_BC_LOAD_SLOT && remaining >= 10 && code[at + 5] == MDK_BC_STORE_SLOT) {
++      code[at] = MDK_VM_SLOT_STORE;
++    } else if (code[at] == MDK_BC_LOAD_SLOT && remaining >= 15 && code[at + 5] == MDK_BC_CONST) {
+       const unsigned char *binary = code + at + 10;
+       if (*binary >= MDK_BC_ADD && *binary <= MDK_BC_GE &&
+           mdk_vm_u32(binary + 1) == MDK_BC_KIND_INT &&
+@@ -930,7 +935,7 @@ mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
+     if (!validate_function(p, i, &switch_budget, fault)) r.failed = 1;
+   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
+   for (uint32_t i = 0; i < p->function_count; ++i)
+-    specialize_int_sequences(p, &p->functions[i]);
++    specialize_slot_sequences(p, &p->functions[i]);
+   p->init_state = p->initializer == UINT32_MAX && !p->needed_count ? MDK_VM_READY : MDK_VM_LOADED;
+   return p;
+ }
+diff --git a/runtime/vm/object.h b/runtime/vm/object.h
+index 9b04c6ab6..3621e752e 100644
+--- a/runtime/vm/object.h
++++ b/runtime/vm/object.h
+@@ -11,7 +11,7 @@
+ /* Only the loader's private, validated code image can contain these opcodes. */
+ enum {
+   MDK_VM_SLOT_CONST_INT = MDK_BC_OPCODE_COUNT, MDK_VM_SLOT_INT_BRANCH,
+-  MDK_VM_SLOT_INT_CALL, MDK_VM_DISPATCH_COUNT
++  MDK_VM_SLOT_INT_CALL, MDK_VM_SLOT_RETURN, MDK_VM_SLOT_STORE, MDK_VM_DISPATCH_COUNT
+ };
+ _Static_assert(MDK_VM_DISPATCH_COUNT - 1 <= UINT8_MAX, "VM dispatch opcodes fit a byte");
+ 
+diff --git a/test/vm/object_test.c b/test/vm/object_test.c
+index 5024a67e7..30e599d65 100644
+--- a/test/vm/object_test.c
++++ b/test/vm/object_test.c
+@@ -122,6 +122,45 @@ static int scalar_sequence(void) {
+   return !ok;
+ }
+ 
++static int slot_transfers(void) {
++  const unsigned char code[] = {
++    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_STORE_SLOT, 0, 0, 0, 0,
++    MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_STORE_SLOT, 1, 0, 0, 0,
++    MDK_BC_LOAD_SLOT, 1, 0, 0, 0, MDK_BC_RETURN
++  };
++  object b = make_object(code, sizeof(code), 2);
++  mdk_vm_fault fault;
++  mdk_vm_result result;
++  mdk_vm_program *p = mdk_vm_load(b.bytes, b.size, &fault);
++  if (!p) return 1;
++  int ok = mdk_vm_run(p, 0, (mdk_vm_limits){4, 1, 6}, &result, &fault);
++  if (ok) {
++    ok = result.value == 85 && result.steps == 6 && result.peak_words == 4;
++    mdk_vm_result_destroy(&result);
++  }
++  for (unsigned steps = 1; ok && steps < 6; ++steps) {
++    ok = !mdk_vm_run(p, 0, (mdk_vm_limits){4, 1, steps}, &result, &fault) &&
++      fault.function == 0 && fault.offset == steps * 5 && fault.reason &&
++      !strcmp(fault.reason, "VM instruction limit reached");
++  }
++  mdk_vm_program_destroy(p);
++  /* The store and return remain valid destinations when a branch supplies
++     their operand instead of the preceding load. */
++  for (unsigned target = 15; ok && target <= 25; target += 10) {
++    b.bytes[b.code + 5] = MDK_BC_JUMP;
++    patch(&b, b.code + 6, target);
++    p = mdk_vm_load(b.bytes, b.size, &fault);
++    ok = p && mdk_vm_run(p, 0, (mdk_vm_limits){4, 1, 5}, &result, &fault);
++    if (ok) {
++      ok = result.value == 85 && result.steps == (target == 15 ? 5 : 3);
++      mdk_vm_result_destroy(&result);
++    }
++    mdk_vm_program_destroy(p);
++  }
++  if (!ok) fputs("slot transfer changed a value, budget, or branch target\n", stderr);
++  return !ok;
++}
++
+ static int integer_branch(unsigned comparison, int negate, int taken) {
+   const unsigned char code[] = {
+     MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_JUMP, 10, 0, 0, 0,
+@@ -247,6 +286,7 @@ int vm_object_tests(void) {
+     if (rejected(changed, "unsupported opcode")) return 1;
+   }
+   if (scalar_sequence()) return 1;
++  if (slot_transfers()) return 1;
+   if (integer_branch(MDK_BC_EQ, 0, 0) || integer_branch(MDK_BC_NE, 0, 1) ||
+       integer_branch(MDK_BC_LT, 1, 0) || integer_branch(MDK_BC_LE, 0, 0) ||
+       integer_branch(MDK_BC_GT, 1, 1) || integer_branch(MDK_BC_GE, 0, 0)) return 1;

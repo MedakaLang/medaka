@@ -1,0 +1,16 @@
+-- The same scheme used at a function that prints: the goal is
+-- `Runner (Int -> <Stdout> Int)`, and the instance holds at the empty row only.
+interface Runner f where
+  run : f -> Int
+
+impl Runner (Int -> Int) where
+  run f = f 1
+
+h f = run (y => f y)
+
+noisy : Int -> <Stdout> Int
+noisy x =
+  println "LEAK"
+  x
+
+main = println (h noisy)

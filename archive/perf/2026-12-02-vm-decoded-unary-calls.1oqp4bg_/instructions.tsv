@@ -1,0 +1,11 @@
+program	arm	instructions
+fib	control	102116548
+fib	candidate	95075812
+depth	control	4898442
+depth	candidate	4666666
+tailrec	control	3432002
+tailrec	candidate	3432002
+listwalk	control	20313954
+listwalk	candidate	20313954
+cons	control	18188283
+cons	candidate	18188283

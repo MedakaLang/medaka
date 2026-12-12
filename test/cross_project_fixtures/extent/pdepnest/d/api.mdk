@@ -1,0 +1,5 @@
+import inner.y as Y
+
+export
+val : String
+val = Y.val

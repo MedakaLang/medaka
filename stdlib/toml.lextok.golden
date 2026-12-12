@@ -1,5 +1,11 @@
 NEWLINE
 IMPORT
+IDENT "array"
+DOT_LBRACE
+IDENT "sliceClamped"
+RBRACE
+NEWLINE
+IMPORT
 IDENT "list"
 DOT_LBRACE
 IDENT "reverse"
@@ -15,7 +21,11 @@ RPAREN
 COMMA
 IDENT "get"
 COMMA
+IDENT "has"
+COMMA
 IDENT "insertWith"
+COMMA
+IDENT "set"
 RBRACE
 NEWLINE
 IMPORT
@@ -23,9 +33,15 @@ IDENT "string"
 DOT_LBRACE
 IDENT "lines"
 COMMA
+IDENT "split"
+COMMA
 IDENT "toInt"
 COMMA
 IDENT "startsWith"
+COMMA
+IDENT "endsWith"
+COMMA
+IDENT "take"
 COMMA
 IDENT "drop"
 COMMA
@@ -40,24 +56,16 @@ COMMA
 IDENT "toDigit"
 COMMA
 IDENT "padLeft"
+COMMA
+IDENT "isAlphaNumAscii"
+COMMA
+IDENT "isDigit"
 RBRACE
 NEWLINE
 IMPORT
 IDENT "core"
 DOT_LBRACE
 UPPER "Display"
-RBRACE
-NEWLINE
-IMPORT
-IDENT "regex"
-DOT_LBRACE
-UPPER "Regex"
-COMMA
-IDENT "mustCompile"
-COMMA
-IDENT "find"
-AS
-IDENT "reFind"
 RBRACE
 NEWLINE
 PUBLIC
@@ -128,36 +136,53 @@ IDENT "stripCommentGo"
 IDENT "arr"
 INT 0
 IDENT "n"
-UPPER "False"
+UPPER "NoQuote"
 UPPER "False"
 LBRACKET
 RBRACKET
 NEWLINE
 DEDENT
 NEWLINE
+DATA
+UPPER "QuoteState"
+EQUAL
+UPPER "NoQuote"
+PIPE
+UPPER "InBasic"
+PIPE
+UPPER "InLiteral"
+NEWLINE
 IDENT "stripCommentGo"
 COLON
 UPPER "Array"
 UPPER "Char"
 ARROW
+INDENT
 UPPER "Int"
 ARROW
+NEWLINE
 UPPER "Int"
 ARROW
+NEWLINE
+UPPER "QuoteState"
+ARROW
+NEWLINE
 UPPER "Bool"
 ARROW
-UPPER "Bool"
-ARROW
+NEWLINE
 UPPER "List"
 UPPER "Char"
 ARROW
+NEWLINE
 UPPER "String"
+NEWLINE
+DEDENT
 NEWLINE
 IDENT "stripCommentGo"
 IDENT "arr"
 IDENT "i"
 IDENT "n"
-IDENT "inStr"
+IDENT "q"
 IDENT "esc"
 IDENT "acc"
 INDENT
@@ -182,7 +207,7 @@ IDENT "stripCommentStep"
 IDENT "arr"
 IDENT "i"
 IDENT "n"
-IDENT "inStr"
+IDENT "q"
 IDENT "esc"
 IDENT "acc"
 LPAREN
@@ -205,7 +230,7 @@ NEWLINE
 UPPER "Int"
 ARROW
 NEWLINE
-UPPER "Bool"
+UPPER "QuoteState"
 ARROW
 NEWLINE
 UPPER "Bool"
@@ -226,15 +251,19 @@ IDENT "stripCommentStep"
 IDENT "arr"
 IDENT "i"
 IDENT "n"
-IDENT "inStr"
+IDENT "q"
 IDENT "esc"
 IDENT "acc"
 IDENT "c"
+EQUAL
+IDENT "go"
+IDENT "q"
 INDENT
-PIPE
-IDENT "inStr"
-AND
-IDENT "esc"
+WHERE
+INDENT
+IDENT "keep"
+IDENT "q2"
+IDENT "e"
 EQUAL
 IDENT "stripCommentGo"
 IDENT "arr"
@@ -244,76 +273,98 @@ PLUS
 INT 1
 RPAREN
 IDENT "n"
-UPPER "True"
-UPPER "False"
+IDENT "q2"
+IDENT "e"
 LPAREN
 IDENT "c"
 CONS
 IDENT "acc"
 RPAREN
 NEWLINE
+IDENT "go"
+UPPER "InBasic"
+INDENT
 PIPE
-IDENT "inStr"
-AND
-IDENT "charCode"
+IDENT "esc"
+EQUAL
+IDENT "keep"
+UPPER "InBasic"
+UPPER "False"
+NEWLINE
+PIPE
 IDENT "c"
 EQ_EQ
-INT 92
+CHAR "\\"
 EQUAL
-INDENT
-IDENT "stripCommentGo"
-IDENT "arr"
-LPAREN
-IDENT "i"
-PLUS
-INT 1
-RPAREN
-IDENT "n"
+IDENT "keep"
+UPPER "InBasic"
 UPPER "True"
-UPPER "True"
-LPAREN
+NEWLINE
+PIPE
 IDENT "c"
-CONS
-IDENT "acc"
-RPAREN
+EQ_EQ
+CHAR "\""
+EQUAL
+IDENT "keep"
+UPPER "NoQuote"
+UPPER "False"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "keep"
+UPPER "InBasic"
+UPPER "False"
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "go"
+UPPER "InLiteral"
+INDENT
 PIPE
-IDENT "charCode"
 IDENT "c"
 EQ_EQ
-INT 34
+CHAR "'"
 EQUAL
-IDENT "stripCommentGo"
-IDENT "arr"
-LPAREN
-IDENT "i"
-PLUS
-INT 1
-RPAREN
-IDENT "n"
-LPAREN
-IDENT "not"
-IDENT "inStr"
-RPAREN
+IDENT "keep"
+UPPER "NoQuote"
 UPPER "False"
-LPAREN
-IDENT "c"
-CONS
-IDENT "acc"
-RPAREN
 NEWLINE
 PIPE
-IDENT "charCode"
+IDENT "otherwise"
+EQUAL
+IDENT "keep"
+UPPER "InLiteral"
+UPPER "False"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "go"
+UPPER "NoQuote"
+INDENT
+PIPE
 IDENT "c"
 EQ_EQ
-INT 35
-AND
-IDENT "not"
-IDENT "inStr"
+CHAR "\""
 EQUAL
-INDENT
+IDENT "keep"
+UPPER "InBasic"
+UPPER "False"
+NEWLINE
+PIPE
+IDENT "c"
+EQ_EQ
+CHAR "'"
+EQUAL
+IDENT "keep"
+UPPER "InLiteral"
+UPPER "False"
+NEWLINE
+PIPE
+IDENT "c"
+EQ_EQ
+CHAR "#"
+EQUAL
 IDENT "stringFromChars"
 LPAREN
 IDENT "arrayFromList"
@@ -323,26 +374,16 @@ IDENT "acc"
 RPAREN
 RPAREN
 NEWLINE
-DEDENT
-NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
-IDENT "stripCommentGo"
-IDENT "arr"
-LPAREN
-IDENT "i"
-PLUS
-INT 1
-RPAREN
-IDENT "n"
-IDENT "inStr"
+IDENT "keep"
+UPPER "NoQuote"
 UPPER "False"
-LPAREN
-IDENT "c"
-CONS
-IDENT "acc"
-RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -516,26 +557,12 @@ PIPE
 IDENT "isRawControl"
 IDENT "c"
 EQUAL
-INDENT
 UPPER "Err"
 LPAREN
-IDENT "stringConcat"
-LBRACKET
-STRING "invalid string for key '"
-COMMA
+IDENT "rawControlMsg"
 IDENT "key"
-COMMA
-STRING "': raw control character "
-COMMA
-IDENT "describeChar"
 IDENT "c"
-COMMA
-STRING " must be escaped"
-COMMA
-RBRACKET
 RPAREN
-NEWLINE
-DEDENT
 NEWLINE
 PIPE
 IDENT "otherwise"
@@ -557,6 +584,33 @@ NEWLINE
 DEDENT
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "rawControlMsg"
+COLON
+UPPER "String"
+ARROW
+UPPER "Char"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "rawControlMsg"
+IDENT "key"
+IDENT "c"
+EQUAL
+IDENT "stringConcat"
+LBRACKET
+STRING "invalid string for key '"
+COMMA
+IDENT "key"
+COMMA
+STRING "': raw control character "
+COMMA
+IDENT "describeChar"
+IDENT "c"
+COMMA
+STRING " must be escaped"
+COMMA
+RBRACKET
 NEWLINE
 IDENT "unterminatedMsg"
 COLON
@@ -782,10 +836,15 @@ IDENT "key"
 RPAREN
 NEWLINE
 PIPE
-IDENT "c"
-EQ_EQ
-CHAR "u"
+IDENT "otherwise"
 EQUAL
+MATCH
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+INDENT
+CHAR "u"
+FAT_ARROW
 IDENT "parseUnicodeEscape"
 IDENT "key"
 IDENT "arr"
@@ -797,11 +856,8 @@ RPAREN
 INT 4
 IDENT "acc"
 NEWLINE
-PIPE
-IDENT "c"
-EQ_EQ
 CHAR "U"
-EQUAL
+FAT_ARROW
 IDENT "parseUnicodeEscape"
 IDENT "key"
 IDENT "arr"
@@ -813,9 +869,8 @@ RPAREN
 INT 8
 IDENT "acc"
 NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
+IDENT "c"
+FAT_ARROW
 MATCH
 IDENT "simpleEscape"
 IDENT "c"
@@ -880,14 +935,6 @@ NEWLINE
 DEDENT
 NEWLINE
 DEDENT
-NEWLINE
-WHERE
-INDENT
-IDENT "c"
-EQUAL
-IDENT "arrayGetUnsafe"
-IDENT "i"
-IDENT "arr"
 NEWLINE
 DEDENT
 NEWLINE
@@ -1352,7 +1399,11 @@ UPPER "Err"
 LPAREN
 IDENT "stringConcat"
 LBRACKET
-STRING "unexpected char in array: '"
+STRING "array for key '"
+COMMA
+IDENT "key"
+COMMA
+STRING "' holds an item that is not a quoted string (it starts with '"
 COMMA
 IDENT "charToStr"
 LPAREN
@@ -1361,7 +1412,7 @@ IDENT "i"
 IDENT "arr"
 RPAREN
 COMMA
-STRING "'"
+STRING "'); only an array of strings is read"
 COMMA
 RBRACKET
 RPAREN
@@ -1644,6 +1695,401 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "skipWhite"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "skipWhite"
+IDENT "arr"
+IDENT "i0"
+IDENT "n"
+EQUAL
+IDENT "go"
+IDENT "i0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "i"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "n"
+EQUAL
+IDENT "n"
+NEWLINE
+PIPE
+IDENT "charIsSpace"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+RPAREN
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "i"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "quotedKeyLabel"
+COLON
+UPPER "String"
+NEWLINE
+IDENT "quotedKeyLabel"
+EQUAL
+STRING "(quoted key)"
+NEWLINE
+IDENT "isBareKeyChar"
+COLON
+UPPER "Char"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isBareKeyChar"
+IDENT "c"
+EQUAL
+IDENT "isAlphaNumAscii"
+IDENT "c"
+OR
+IDENT "c"
+EQ_EQ
+CHAR "_"
+OR
+IDENT "c"
+EQ_EQ
+CHAR "-"
+NEWLINE
+IDENT "readKey"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "Option"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Int"
+RPAREN
+RPAREN
+NEWLINE
+IDENT "readKey"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "n"
+EQUAL
+UPPER "Ok"
+UPPER "None"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+MATCH
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+INDENT
+CHAR "\""
+FAT_ARROW
+IDENT "map"
+UPPER "Some"
+LPAREN
+IDENT "parseQuotedStr"
+IDENT "quotedKeyLabel"
+IDENT "arr"
+IDENT "i"
+RPAREN
+NEWLINE
+CHAR "'"
+FAT_ARROW
+IDENT "map"
+UPPER "Some"
+LPAREN
+IDENT "parseLiteralKey"
+IDENT "arr"
+IDENT "n"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+LBRACKET
+RBRACKET
+RPAREN
+NEWLINE
+UNDERSCORE
+FAT_ARROW
+INDENT
+LET
+IDENT "j"
+EQUAL
+IDENT "bareEnd"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+NEWLINE
+IF
+IDENT "j"
+EQ_EQ
+IDENT "i"
+THEN
+UPPER "Ok"
+UPPER "None"
+ELSE
+UPPER "Ok"
+LPAREN
+UPPER "Some"
+LPAREN
+IDENT "charsText"
+IDENT "arr"
+IDENT "i"
+IDENT "j"
+COMMA
+IDENT "j"
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "charsText"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "charsText"
+IDENT "arr"
+IDENT "lo"
+IDENT "hi"
+EQUAL
+IDENT "arr"
+PIPE_RIGHT
+IDENT "sliceClamped"
+IDENT "lo"
+IDENT "hi"
+PIPE_RIGHT
+IDENT "stringFromChars"
+NEWLINE
+IDENT "bareEnd"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "bareEnd"
+IDENT "arr"
+IDENT "n"
+IDENT "i0"
+EQUAL
+IDENT "go"
+IDENT "i0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "i"
+INDENT
+PIPE
+IDENT "i"
+LT
+IDENT "n"
+AND
+IDENT "isBareKeyChar"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+RPAREN
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "i"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "parseLiteralKey"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "List"
+UPPER "Char"
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "parseLiteralKey"
+IDENT "arr"
+IDENT "n"
+IDENT "i0"
+IDENT "acc0"
+EQUAL
+IDENT "go"
+IDENT "i0"
+IDENT "acc0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "i"
+IDENT "acc"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "n"
+EQUAL
+UPPER "Err"
+LPAREN
+IDENT "unterminatedMsg"
+IDENT "quotedKeyLabel"
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "literalChar"
+IDENT "i"
+IDENT "acc"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "literalChar"
+IDENT "i"
+IDENT "acc"
+IDENT "c"
+INDENT
+PIPE
+IDENT "c"
+EQ_EQ
+CHAR "'"
+EQUAL
+UPPER "Ok"
+LPAREN
+IDENT "stringFromChars"
+LPAREN
+IDENT "arrayFromList"
+LPAREN
+IDENT "reverse"
+IDENT "acc"
+RPAREN
+RPAREN
+COMMA
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "isRawControl"
+IDENT "c"
+EQUAL
+UPPER "Err"
+LPAREN
+IDENT "rawControlMsg"
+IDENT "quotedKeyLabel"
+IDENT "c"
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+LPAREN
+IDENT "c"
+CONS
+IDENT "acc"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "parseKv"
 COLON
 UPPER "String"
@@ -1672,14 +2118,169 @@ EQUAL
 IDENT "arrayLength"
 IDENT "arr"
 NEWLINE
-IDENT "findEq"
+MATCH
+IDENT "readKey"
 IDENT "arr"
 IDENT "n"
+LPAREN
+IDENT "skipWhite"
+IDENT "arr"
 INT 0
+IDENT "n"
+RPAREN
+INDENT
+UPPER "Err"
+IDENT "e"
+FAT_ARROW
+UPPER "Err"
+IDENT "e"
+NEWLINE
+UPPER "Ok"
+UPPER "None"
+FAT_ARROW
+IDENT "noKey"
+IDENT "arr"
+IDENT "n"
+LPAREN
+IDENT "skipWhite"
+IDENT "arr"
+INT 0
+IDENT "n"
+RPAREN
+NEWLINE
+UPPER "Ok"
+LPAREN
+UPPER "Some"
+LPAREN
+IDENT "key"
+COMMA
+IDENT "j"
+RPAREN
+RPAREN
+FAT_ARROW
+INDENT
+LET
+IDENT "eq"
+EQUAL
+IDENT "skipWhite"
+IDENT "arr"
+IDENT "j"
+IDENT "n"
+NEWLINE
+IF
+IDENT "eq"
+GEQ
+IDENT "n"
+OR
+IDENT "arrayGetUnsafe"
+IDENT "eq"
+IDENT "arr"
+NEQ
+CHAR "="
+THEN
+INDENT
+IDENT "noKey"
+IDENT "arr"
+IDENT "n"
+IDENT "eq"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "keyedValue"
+IDENT "arr"
+IDENT "n"
+IDENT "key"
+LPAREN
+IDENT "skipSpaces"
+IDENT "arr"
+LPAREN
+IDENT "eq"
+PLUS
+INT 1
+RPAREN
+IDENT "n"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "findEq"
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "keyedValue"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "TomlValue"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "keyedValue"
+IDENT "arr"
+IDENT "n"
+IDENT "key"
+IDENT "valStart"
+INDENT
+PIPE
+IDENT "key"
+EQ_EQ
+STRING ""
+EQUAL
+UPPER "Err"
+STRING "empty key: write a key before '='"
+NEWLINE
+PIPE
+IDENT "contains"
+STRING "."
+IDENT "key"
+EQUAL
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "stringConcat"
+LBRACKET
+STRING "key '"
+COMMA
+IDENT "key"
+COMMA
+STRING "' holds a '.', and a key is one name: use table headers instead"
+RBRACKET
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "parseKvValue"
+IDENT "arr"
+IDENT "n"
+IDENT "valStart"
+IDENT "key"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "noKey"
 COLON
 UPPER "Array"
 UPPER "Char"
@@ -1696,7 +2297,114 @@ COMMA
 UPPER "TomlValue"
 RPAREN
 NEWLINE
-IDENT "findEq"
+IDENT "noKey"
+IDENT "arr"
+IDENT "n"
+IDENT "at"
+EQUAL
+MATCH
+IDENT "firstEqual"
+IDENT "arr"
+IDENT "n"
+INT 0
+INDENT
+UPPER "None"
+FAT_ARROW
+UPPER "Err"
+LPAREN
+IDENT "stringConcat"
+LBRACKET
+STRING "expected '=' in: "
+COMMA
+IDENT "stringFromChars"
+IDENT "arr"
+RBRACKET
+RPAREN
+NEWLINE
+UPPER "Some"
+IDENT "e"
+FAT_ARROW
+INDENT
+LET
+IDENT "text"
+EQUAL
+IDENT "charsText"
+IDENT "arr"
+INT 0
+IDENT "e"
+PIPE_RIGHT
+IDENT "trimAscii"
+NEWLINE
+IF
+IDENT "at"
+LT
+IDENT "n"
+AND
+IDENT "arrayGetUnsafe"
+IDENT "at"
+IDENT "arr"
+EQ_EQ
+CHAR "."
+THEN
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "stringConcat"
+LBRACKET
+STRING "dotted key '"
+COMMA
+IDENT "text"
+COMMA
+STRING "' is not supported: use table headers instead"
+RBRACKET
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "text"
+EQ_EQ
+STRING ""
+THEN
+INDENT
+UPPER "Err"
+STRING "empty key: write a key before '='"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "stringConcat"
+LBRACKET
+STRING "key '"
+COMMA
+IDENT "text"
+COMMA
+STRING "' is not a bare key (letters, digits, `_` and `-`): write it in quotes"
+COMMA
+RBRACKET
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "firstEqual"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Option"
+UPPER "Int"
+NEWLINE
+IDENT "firstEqual"
 IDENT "arr"
 IDENT "n"
 IDENT "i0"
@@ -1714,16 +2422,7 @@ IDENT "i"
 GEQ
 IDENT "n"
 EQUAL
-UPPER "Err"
-LPAREN
-IDENT "stringConcat"
-LBRACKET
-STRING "expected '=' in: "
-COMMA
-IDENT "stringFromChars"
-IDENT "arr"
-RBRACKET
-RPAREN
+UPPER "None"
 NEWLINE
 PIPE
 IDENT "arrayGetUnsafe"
@@ -1732,9 +2431,7 @@ IDENT "arr"
 EQ_EQ
 CHAR "="
 EQUAL
-IDENT "parseKvAfterEq"
-IDENT "arr"
-IDENT "n"
+UPPER "Some"
 IDENT "i"
 NEWLINE
 PIPE
@@ -1748,94 +2445,6 @@ INT 1
 RPAREN
 NEWLINE
 DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseKvAfterEq"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Result"
-UPPER "String"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "TomlValue"
-RPAREN
-NEWLINE
-IDENT "parseKvAfterEq"
-IDENT "arr"
-IDENT "n"
-IDENT "eq"
-EQUAL
-INDENT
-LET
-IDENT "keyRaw"
-EQUAL
-IDENT "stringFromChars"
-LPAREN
-IDENT "arrayMakeWith"
-IDENT "eq"
-LPAREN
-IDENT "k"
-FAT_ARROW
-IDENT "arrayGetUnsafe"
-IDENT "k"
-IDENT "arr"
-RPAREN
-RPAREN
-NEWLINE
-LET
-IDENT "key"
-EQUAL
-IDENT "trimAscii"
-IDENT "keyRaw"
-NEWLINE
-IF
-IDENT "contains"
-STRING "."
-IDENT "key"
-THEN
-INDENT
-UPPER "Err"
-LPAREN
-IDENT "stringConcat"
-LBRACKET
-STRING "dotted key '"
-COMMA
-IDENT "key"
-COMMA
-STRING "' is not supported: use table headers instead"
-RBRACKET
-RPAREN
-NEWLINE
-DEDENT
-ELSE
-INDENT
-LET
-IDENT "valStart"
-EQUAL
-IDENT "skipSpaces"
-IDENT "arr"
-LPAREN
-IDENT "eq"
-PLUS
-INT 1
-RPAREN
-IDENT "n"
-NEWLINE
-IDENT "parseKvValue"
-IDENT "arr"
-IDENT "n"
-IDENT "valStart"
-IDENT "key"
 NEWLINE
 DEDENT
 NEWLINE
@@ -2112,32 +2721,12 @@ IDENT "arr"
 IDENT "n"
 IDENT "i"
 EQUAL
-INDENT
-IDENT "trimAscii"
-LPAREN
-IDENT "stringFromChars"
-LPAREN
-IDENT "arrayMakeWith"
-LPAREN
-IDENT "n"
-MINUS
-IDENT "i"
-RPAREN
-LPAREN
-IDENT "j"
-FAT_ARROW
-IDENT "arrayGetUnsafe"
-LPAREN
-IDENT "i"
-PLUS
-IDENT "j"
-RPAREN
+IDENT "charsText"
 IDENT "arr"
-RPAREN
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
+IDENT "i"
+IDENT "n"
+PIPE_RIGHT
+IDENT "trimAscii"
 NEWLINE
 IDENT "parseKvScalar"
 COLON
@@ -2216,13 +2805,267 @@ STRING "': "
 COMMA
 IDENT "tok"
 COMMA
-STRING " (expected a quoted string, a string array, an integer, or true/false)"
+STRING " ("
+COMMA
+IDENT "unreadForm"
+IDENT "tok"
+COMMA
+STRING ")"
+COMMA
 RBRACKET
 RPAREN
 NEWLINE
 DEDENT
 NEWLINE
 DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "unreadForm"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "unreadForm"
+IDENT "tok"
+EQUAL
+INDENT
+LET
+IDENT "body"
+EQUAL
+INDENT
+IF
+IDENT "startsWith"
+STRING "+"
+IDENT "tok"
+OR
+IDENT "startsWith"
+STRING "-"
+IDENT "tok"
+THEN
+IDENT "drop"
+INT 1
+IDENT "tok"
+ELSE
+IDENT "tok"
+NEWLINE
+DEDENT
+NEWLINE
+LET
+IDENT "chars"
+EQUAL
+IDENT "stringToChars"
+IDENT "body"
+NEWLINE
+IF
+IDENT "digitAt"
+IDENT "chars"
+INT 0
+AND
+IDENT "all"
+IDENT "isDigit"
+IDENT "chars"
+THEN
+INDENT
+STRING "an integer outside -4611686018427387904 to 4611686018427387903 is not read"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "dateShaped"
+IDENT "chars"
+THEN
+INDENT
+STRING "a date or a time is not read; quote it to carry its text"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "floatShaped"
+IDENT "body"
+IDENT "chars"
+THEN
+INDENT
+STRING "a float is not read; quote it to carry its text"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+STRING "expected a quoted string, a string array, an integer, or true/false"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "digitAt"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "digitAt"
+IDENT "arr"
+IDENT "i"
+EQUAL
+IDENT "i"
+LT
+IDENT "arrayLength"
+IDENT "arr"
+AND
+IDENT "isDigit"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+RPAREN
+NEWLINE
+IDENT "isCharAt"
+COLON
+UPPER "Char"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isCharAt"
+IDENT "c"
+IDENT "arr"
+IDENT "i"
+EQUAL
+IDENT "i"
+LT
+IDENT "arrayLength"
+IDENT "arr"
+AND
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+IDENT "c"
+NEWLINE
+IDENT "dateShaped"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "dateShaped"
+IDENT "arr"
+EQUAL
+INDENT
+IDENT "digitAt"
+IDENT "arr"
+INT 0
+AND
+IDENT "digitAt"
+IDENT "arr"
+INT 1
+AND
+LPAREN
+IDENT "isCharAt"
+CHAR ":"
+IDENT "arr"
+INT 2
+OR
+IDENT "digitAt"
+IDENT "arr"
+INT 2
+AND
+IDENT "digitAt"
+IDENT "arr"
+INT 3
+AND
+IDENT "isCharAt"
+CHAR "-"
+IDENT "arr"
+INT 4
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "floatShaped"
+COLON
+UPPER "String"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "floatShaped"
+IDENT "body"
+IDENT "arr"
+EQUAL
+INDENT
+IDENT "body"
+EQ_EQ
+STRING "inf"
+OR
+IDENT "body"
+EQ_EQ
+STRING "nan"
+OR
+IDENT "digitAt"
+IDENT "arr"
+INT 0
+AND
+IDENT "all"
+IDENT "isFloatChar"
+IDENT "arr"
+AND
+IDENT "not"
+LPAREN
+IDENT "all"
+IDENT "isDigit"
+IDENT "arr"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "isFloatChar"
+COLON
+UPPER "Char"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isFloatChar"
+IDENT "c"
+EQUAL
+INDENT
+IDENT "isDigit"
+IDENT "c"
+OR
+IDENT "c"
+EQ_EQ
+CHAR "."
+OR
+IDENT "c"
+EQ_EQ
+CHAR "e"
+OR
+IDENT "c"
+EQ_EQ
+CHAR "E"
+OR
+IDENT "c"
+EQ_EQ
+CHAR "+"
+OR
+IDENT "c"
+EQ_EQ
+CHAR "-"
+OR
+IDENT "c"
+EQ_EQ
+CHAR "_"
 NEWLINE
 DEDENT
 NEWLINE
@@ -2230,92 +3073,114 @@ DATA
 UPPER "Header"
 EQUAL
 UPPER "HTable"
+UPPER "Int"
 UPPER "String"
 PIPE
 UPPER "HArrayTable"
+UPPER "Int"
 UPPER "String"
 NEWLINE
-IDENT "arrayTableRe"
-COLON
-UPPER "Regex"
-NEWLINE
-IDENT "arrayTableRe"
+TYPE
+UPPER "Entry"
 EQUAL
-IDENT "mustCompile"
-STRING "^\\[\\[(.+)\\]\\]$"
+LPAREN
+UPPER "Int"
+COMMA
+UPPER "String"
+COMMA
+UPPER "TomlValue"
+RPAREN
 NEWLINE
-IDENT "tableRe"
+IDENT "bracketed"
 COLON
-UPPER "Regex"
-NEWLINE
-IDENT "tableRe"
-EQUAL
-IDENT "mustCompile"
-STRING "^\\[(.+)\\]$"
-NEWLINE
-IDENT "headerName"
-COLON
-UPPER "Regex"
+UPPER "String"
+ARROW
+UPPER "String"
 ARROW
 UPPER "String"
 ARROW
 UPPER "Option"
 UPPER "String"
 NEWLINE
-IDENT "headerName"
-IDENT "re"
+IDENT "bracketed"
+IDENT "open"
+IDENT "close"
+IDENT "s"
+INDENT
+PIPE
+IDENT "stringLength"
+IDENT "s"
+LEQ
+IDENT "stringLength"
+IDENT "open"
+PLUS
+IDENT "stringLength"
+IDENT "close"
+EQUAL
+UPPER "None"
+NEWLINE
+PIPE
+IDENT "startsWith"
+IDENT "open"
+IDENT "s"
+AND
+IDENT "endsWith"
+IDENT "close"
 IDENT "s"
 EQUAL
-DO
 INDENT
-IDENT "m"
-LARROW
-IDENT "reFind"
-IDENT "re"
+UPPER "Some"
+LPAREN
 IDENT "s"
-NEWLINE
-MATCH
-IDENT "m"
-DOT
-IDENT "groups"
-INDENT
+PIPE_RIGHT
+IDENT "take"
 LPAREN
-UPPER "Some"
-IDENT "g"
+IDENT "stringLength"
+IDENT "s"
+MINUS
+IDENT "stringLength"
+IDENT "close"
 RPAREN
-CONS
-LBRACKET
-RBRACKET
-FAT_ARROW
-UPPER "Some"
+PIPE_RIGHT
+IDENT "drop"
 LPAREN
+IDENT "stringLength"
+IDENT "open"
+RPAREN
+PIPE_RIGHT
 IDENT "trimAscii"
-IDENT "g"
-DOT
-IDENT "text"
 RPAREN
 NEWLINE
-UNDERSCORE
-FAT_ARROW
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
 UPPER "None"
 NEWLINE
 DEDENT
 NEWLINE
-DEDENT
-NEWLINE
 IDENT "parseHeader"
 COLON
+UPPER "Int"
+ARROW
 UPPER "String"
 ARROW
 UPPER "Option"
+LPAREN
+UPPER "Result"
+UPPER "String"
 UPPER "Header"
+RPAREN
 NEWLINE
 IDENT "parseHeader"
+IDENT "ln"
 IDENT "s"
 EQUAL
 MATCH
-IDENT "headerName"
-IDENT "arrayTableRe"
+IDENT "bracketed"
+STRING "[["
+STRING "]]"
 IDENT "s"
 INDENT
 UPPER "Some"
@@ -2323,21 +3188,262 @@ IDENT "name"
 FAT_ARROW
 UPPER "Some"
 LPAREN
+IDENT "map"
+LPAREN
 UPPER "HArrayTable"
+IDENT "ln"
+RPAREN
+LPAREN
+IDENT "tableName"
 IDENT "name"
+RPAREN
 RPAREN
 NEWLINE
 UPPER "None"
 FAT_ARROW
 IDENT "map"
-UPPER "HTable"
 LPAREN
-IDENT "headerName"
-IDENT "tableRe"
+IDENT "name"
+FAT_ARROW
+IDENT "map"
+LPAREN
+UPPER "HTable"
+IDENT "ln"
+RPAREN
+LPAREN
+IDENT "tableName"
+IDENT "name"
+RPAREN
+RPAREN
+LPAREN
+IDENT "bracketed"
+STRING "["
+STRING "]"
 IDENT "s"
 RPAREN
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "tableName"
+COLON
+UPPER "String"
+ARROW
+UPPER "Result"
+UPPER "String"
+UPPER "String"
+NEWLINE
+IDENT "tableName"
+IDENT "text"
+INDENT
+PIPE
+IDENT "text"
+EQ_EQ
+STRING ""
+EQUAL
+UPPER "Ok"
+STRING ""
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "tableSegments"
+LPAREN
+IDENT "stringToChars"
+IDENT "text"
+RPAREN
+IDENT "text"
+INT 0
+LBRACKET
+RBRACKET
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "tableSegments"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "List"
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+UPPER "String"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "tableSegments"
+IDENT "arr"
+IDENT "text"
+IDENT "i0"
+IDENT "acc0"
+EQUAL
+IDENT "go"
+IDENT "i0"
+IDENT "acc0"
+INDENT
+WHERE
+INDENT
+IDENT "n"
+EQUAL
+IDENT "arrayLength"
+IDENT "arr"
+NEWLINE
+IDENT "go"
+IDENT "i"
+IDENT "acc"
+EQUAL
+MATCH
+IDENT "readKey"
+IDENT "arr"
+IDENT "n"
+LPAREN
+IDENT "skipWhite"
+IDENT "arr"
+IDENT "i"
+IDENT "n"
+RPAREN
+INDENT
+UPPER "Err"
+IDENT "e"
+FAT_ARROW
+UPPER "Err"
+IDENT "e"
+NEWLINE
+UPPER "Ok"
+UPPER "None"
+FAT_ARROW
+UPPER "Err"
+LPAREN
+IDENT "badTableName"
+IDENT "text"
+RPAREN
+NEWLINE
+UPPER "Ok"
+LPAREN
+UPPER "Some"
+LPAREN
+IDENT "seg"
+COMMA
+IDENT "j"
+RPAREN
+RPAREN
+FAT_ARROW
+INDENT
+LET
+IDENT "next"
+EQUAL
+IDENT "skipWhite"
+IDENT "arr"
+IDENT "j"
+IDENT "n"
+NEWLINE
+IF
+IDENT "seg"
+EQ_EQ
+STRING ""
+OR
+IDENT "contains"
+STRING "."
+IDENT "seg"
+THEN
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "badTableName"
+IDENT "text"
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "next"
+GEQ
+IDENT "n"
+THEN
+INDENT
+UPPER "Ok"
+LPAREN
+IDENT "stringConcat"
+LPAREN
+IDENT "reverse"
+LPAREN
+IDENT "seg"
+CONS
+IDENT "acc"
+RPAREN
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "arrayGetUnsafe"
+IDENT "next"
+IDENT "arr"
+EQ_EQ
+CHAR "."
+THEN
+INDENT
+IDENT "go"
+LPAREN
+IDENT "next"
+PLUS
+INT 1
+RPAREN
+LPAREN
+STRING "."
+CONS
+IDENT "seg"
+CONS
+IDENT "acc"
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "badTableName"
+IDENT "text"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "badTableName"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "badTableName"
+IDENT "text"
+EQUAL
+IDENT "stringConcat"
+LBRACKET
+STRING "table name '"
+COMMA
+IDENT "text"
+COMMA
+STRING "' is not a TOML table name: each segment is a bare key (letters, digits, `_` and `-`) or a quoted one, and none is empty or holds a '.'"
+COMMA
+RBRACKET
 NEWLINE
 IDENT "qualifyKey"
 COLON
@@ -2493,12 +3599,33 @@ IDENT "rest"
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "atLine"
+COLON
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "atLine"
+IDENT "n"
+IDENT "msg"
+EQUAL
+INTERP_OPEN "line "
+IDENT "n"
+INTERP_MID ": "
+IDENT "msg"
+INTERP_END ""
+NEWLINE
 IDENT "parseLinesAcc"
 COLON
+UPPER "Int"
+ARROW
+INDENT
 UPPER "List"
 UPPER "String"
 ARROW
-INDENT
+NEWLINE
 UPPER "String"
 ARROW
 NEWLINE
@@ -2511,40 +3638,45 @@ RPAREN
 ARROW
 NEWLINE
 UPPER "List"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "TomlValue"
-RPAREN
+UPPER "Header"
+ARROW
+NEWLINE
+UPPER "List"
+UPPER "Entry"
 ARROW
 NEWLINE
 UPPER "Result"
 UPPER "String"
 LPAREN
 UPPER "List"
-LPAREN
-UPPER "String"
+UPPER "Header"
 COMMA
-UPPER "TomlValue"
-RPAREN
+UPPER "List"
+UPPER "Entry"
 RPAREN
 NEWLINE
 DEDENT
 NEWLINE
 IDENT "parseLinesAcc"
+UNDERSCORE
 LBRACKET
 RBRACKET
 UNDERSCORE
 UNDERSCORE
+IDENT "headers"
 IDENT "acc"
 EQUAL
 UPPER "Ok"
 LPAREN
 IDENT "reverse"
+IDENT "headers"
+COMMA
+IDENT "reverse"
 IDENT "acc"
 RPAREN
 NEWLINE
 IDENT "parseLinesAcc"
+IDENT "ln"
 LPAREN
 IDENT "l"
 CONS
@@ -2552,6 +3684,7 @@ IDENT "ls"
 RPAREN
 IDENT "section"
 IDENT "counts"
+IDENT "headers"
 IDENT "acc"
 EQUAL
 INDENT
@@ -2571,33 +3704,76 @@ STRING ""
 THEN
 INDENT
 IDENT "parseLinesAcc"
+LPAREN
+IDENT "ln"
+PLUS
+INT 1
+RPAREN
 IDENT "ls"
 IDENT "section"
 IDENT "counts"
+IDENT "headers"
 IDENT "acc"
 NEWLINE
 DEDENT
 ELSE
 MATCH
 IDENT "parseHeader"
+IDENT "ln"
 IDENT "trimmed"
 INDENT
 UPPER "Some"
 LPAREN
-UPPER "HTable"
-IDENT "hdr"
+UPPER "Err"
+IDENT "e"
 RPAREN
 FAT_ARROW
-IDENT "parseLinesAcc"
-IDENT "ls"
-IDENT "hdr"
-IDENT "counts"
-IDENT "acc"
+UPPER "Err"
+LPAREN
+IDENT "atLine"
+IDENT "ln"
+IDENT "e"
+RPAREN
 NEWLINE
 UPPER "Some"
 LPAREN
-UPPER "HArrayTable"
+UPPER "Ok"
+LPAREN
+UPPER "HTable"
+UNDERSCORE
 IDENT "hdr"
+RPAREN
+RPAREN
+FAT_ARROW
+INDENT
+IDENT "parseLinesAcc"
+LPAREN
+IDENT "ln"
+PLUS
+INT 1
+RPAREN
+IDENT "ls"
+IDENT "hdr"
+IDENT "counts"
+LPAREN
+UPPER "HTable"
+IDENT "ln"
+IDENT "hdr"
+CONS
+IDENT "headers"
+RPAREN
+IDENT "acc"
+NEWLINE
+DEDENT
+NEWLINE
+UPPER "Some"
+LPAREN
+UPPER "Ok"
+LPAREN
+UPPER "HArrayTable"
+UNDERSCORE
+IDENT "hdr"
+RPAREN
 RPAREN
 FAT_ARROW
 INDENT
@@ -2609,6 +3785,11 @@ IDENT "hdr"
 IDENT "counts"
 NEWLINE
 IDENT "parseLinesAcc"
+LPAREN
+IDENT "ln"
+PLUS
+INT 1
+RPAREN
 IDENT "ls"
 LPAREN
 IDENT "stringConcat"
@@ -2626,6 +3807,13 @@ IDENT "bumpCount"
 IDENT "hdr"
 IDENT "counts"
 RPAREN
+LPAREN
+UPPER "HArrayTable"
+IDENT "ln"
+IDENT "hdr"
+CONS
+IDENT "headers"
+RPAREN
 IDENT "acc"
 NEWLINE
 DEDENT
@@ -2640,7 +3828,11 @@ UPPER "Err"
 IDENT "e"
 FAT_ARROW
 UPPER "Err"
+LPAREN
+IDENT "atLine"
+IDENT "ln"
 IDENT "e"
+RPAREN
 NEWLINE
 UPPER "Ok"
 LPAREN
@@ -2651,11 +3843,19 @@ RPAREN
 FAT_ARROW
 INDENT
 IDENT "parseLinesAcc"
+LPAREN
+IDENT "ln"
+PLUS
+INT 1
+RPAREN
 IDENT "ls"
 IDENT "section"
 IDENT "counts"
+IDENT "headers"
 LPAREN
 LPAREN
+IDENT "ln"
+COMMA
 IDENT "qualifyKey"
 IDENT "section"
 IDENT "k"
@@ -2674,6 +3874,756 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "repeatReason"
+COLON
+UPPER "List"
+UPPER "Header"
+ARROW
+UPPER "List"
+UPPER "Entry"
+ARROW
+UPPER "Option"
+UPPER "String"
+NEWLINE
+IDENT "repeatReason"
+IDENT "headers"
+IDENT "entries"
+EQUAL
+IDENT "orElseWith"
+LPAREN
+IDENT "orElseWith"
+LPAREN
+IDENT "repeatedTable"
+IDENT "headers"
+UPPER "Tip"
+UPPER "Tip"
+RPAREN
+LPAREN
+UNDERSCORE
+FAT_ARROW
+INDENT
+IDENT "firstRepeat"
+IDENT "entries"
+UPPER "Tip"
+NEWLINE
+DEDENT
+RPAREN
+RPAREN
+LPAREN
+UNDERSCORE
+FAT_ARROW
+INDENT
+IDENT "keyAsTable"
+IDENT "headers"
+LPAREN
+IDENT "keyLines"
+IDENT "entries"
+UPPER "Tip"
+RPAREN
+NEWLINE
+DEDENT
+RPAREN
+NEWLINE
+IDENT "keyLines"
+COLON
+UPPER "List"
+UPPER "Entry"
+ARROW
+UPPER "Map"
+UPPER "String"
+UPPER "Int"
+ARROW
+UPPER "Map"
+UPPER "String"
+UPPER "Int"
+NEWLINE
+IDENT "keyLines"
+LBRACKET
+RBRACKET
+IDENT "seen"
+EQUAL
+IDENT "seen"
+NEWLINE
+IDENT "keyLines"
+LPAREN
+LPAREN
+IDENT "ln"
+COMMA
+IDENT "name"
+COMMA
+UNDERSCORE
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "seen"
+EQUAL
+IDENT "keyLines"
+IDENT "rest"
+LPAREN
+IDENT "set"
+IDENT "name"
+IDENT "ln"
+IDENT "seen"
+RPAREN
+NEWLINE
+IDENT "keyAsTable"
+COLON
+UPPER "List"
+UPPER "Header"
+ARROW
+UPPER "Map"
+UPPER "String"
+UPPER "Int"
+ARROW
+UPPER "Option"
+UPPER "String"
+NEWLINE
+IDENT "keyAsTable"
+LBRACKET
+RBRACKET
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "keyAsTable"
+LPAREN
+IDENT "header"
+CONS
+IDENT "rest"
+RPAREN
+IDENT "keys"
+EQUAL
+INDENT
+LET
+LPAREN
+IDENT "ln"
+COMMA
+IDENT "table"
+RPAREN
+EQUAL
+IDENT "headerAt"
+IDENT "header"
+NEWLINE
+MATCH
+IDENT "keyOnPath"
+LPAREN
+IDENT "split"
+STRING "."
+IDENT "table"
+RPAREN
+STRING ""
+IDENT "keys"
+INDENT
+UPPER "Some"
+LPAREN
+IDENT "key"
+COMMA
+IDENT "first"
+RPAREN
+FAT_ARROW
+UPPER "Some"
+LPAREN
+IDENT "keyAndTable"
+IDENT "key"
+IDENT "table"
+IDENT "first"
+IDENT "ln"
+RPAREN
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IDENT "keyAsTable"
+IDENT "rest"
+IDENT "keys"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "headerAt"
+COLON
+UPPER "Header"
+ARROW
+LPAREN
+UPPER "Int"
+COMMA
+UPPER "String"
+RPAREN
+NEWLINE
+IDENT "headerAt"
+LPAREN
+UPPER "HTable"
+IDENT "ln"
+IDENT "name"
+RPAREN
+EQUAL
+LPAREN
+IDENT "ln"
+COMMA
+IDENT "name"
+RPAREN
+NEWLINE
+IDENT "headerAt"
+LPAREN
+UPPER "HArrayTable"
+IDENT "ln"
+IDENT "name"
+RPAREN
+EQUAL
+LPAREN
+IDENT "ln"
+COMMA
+IDENT "name"
+RPAREN
+NEWLINE
+IDENT "keyOnPath"
+COLON
+UPPER "List"
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Map"
+UPPER "String"
+UPPER "Int"
+ARROW
+UPPER "Option"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+IDENT "keyOnPath"
+LBRACKET
+RBRACKET
+UNDERSCORE
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "keyOnPath"
+LPAREN
+IDENT "segment"
+CONS
+IDENT "rest"
+RPAREN
+IDENT "before"
+IDENT "keys"
+EQUAL
+INDENT
+LET
+IDENT "here"
+EQUAL
+IDENT "qualifyKey"
+IDENT "before"
+IDENT "segment"
+NEWLINE
+MATCH
+IDENT "get"
+IDENT "here"
+IDENT "keys"
+INDENT
+UPPER "Some"
+IDENT "first"
+FAT_ARROW
+UPPER "Some"
+LPAREN
+IDENT "here"
+COMMA
+IDENT "first"
+RPAREN
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IDENT "keyOnPath"
+IDENT "rest"
+IDENT "here"
+IDENT "keys"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "firstRepeat"
+COLON
+UPPER "List"
+UPPER "Entry"
+ARROW
+UPPER "Map"
+UPPER "String"
+UPPER "Int"
+ARROW
+UPPER "Option"
+UPPER "String"
+NEWLINE
+IDENT "firstRepeat"
+LBRACKET
+RBRACKET
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "firstRepeat"
+LPAREN
+LPAREN
+IDENT "ln"
+COMMA
+IDENT "name"
+COMMA
+UNDERSCORE
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "seen"
+EQUAL
+MATCH
+IDENT "get"
+IDENT "name"
+IDENT "seen"
+INDENT
+UPPER "Some"
+IDENT "first"
+FAT_ARROW
+UPPER "Some"
+LPAREN
+IDENT "keyTwice"
+IDENT "name"
+IDENT "ln"
+IDENT "first"
+RPAREN
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IDENT "firstRepeat"
+IDENT "rest"
+LPAREN
+IDENT "set"
+IDENT "name"
+IDENT "ln"
+IDENT "seen"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "repeatedTable"
+COLON
+UPPER "List"
+UPPER "Header"
+ARROW
+UPPER "Map"
+UPPER "String"
+UPPER "Int"
+ARROW
+UPPER "Map"
+UPPER "String"
+UPPER "Int"
+ARROW
+UPPER "Option"
+UPPER "String"
+NEWLINE
+IDENT "repeatedTable"
+LBRACKET
+RBRACKET
+UNDERSCORE
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "repeatedTable"
+LPAREN
+LPAREN
+UPPER "HTable"
+UNDERSCORE
+STRING ""
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "tables"
+IDENT "arrays"
+EQUAL
+INDENT
+IDENT "repeatedTable"
+IDENT "rest"
+IDENT "tables"
+IDENT "arrays"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "repeatedTable"
+LPAREN
+LPAREN
+UPPER "HTable"
+IDENT "ln"
+IDENT "name"
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "tables"
+IDENT "arrays"
+EQUAL
+MATCH
+IDENT "get"
+IDENT "name"
+IDENT "arrays"
+INDENT
+UPPER "Some"
+IDENT "first"
+FAT_ARROW
+UPPER "Some"
+LPAREN
+IDENT "tableAndArray"
+IDENT "name"
+IDENT "ln"
+IDENT "first"
+RPAREN
+NEWLINE
+UPPER "None"
+FAT_ARROW
+MATCH
+IDENT "get"
+IDENT "name"
+IDENT "tables"
+INDENT
+UPPER "Some"
+IDENT "first"
+FAT_ARROW
+UPPER "Some"
+LPAREN
+IDENT "tableTwice"
+IDENT "name"
+LPAREN
+IDENT "enclosingArray"
+IDENT "name"
+IDENT "arrays"
+RPAREN
+IDENT "ln"
+IDENT "first"
+RPAREN
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IDENT "repeatedTable"
+IDENT "rest"
+LPAREN
+IDENT "set"
+IDENT "name"
+IDENT "ln"
+IDENT "tables"
+RPAREN
+IDENT "arrays"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "repeatedTable"
+LPAREN
+LPAREN
+UPPER "HArrayTable"
+IDENT "ln"
+IDENT "name"
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "tables"
+IDENT "arrays"
+EQUAL
+INDENT
+MATCH
+IDENT "get"
+IDENT "name"
+IDENT "tables"
+INDENT
+UPPER "Some"
+IDENT "first"
+FAT_ARROW
+UPPER "Some"
+LPAREN
+IDENT "tableAndArray"
+IDENT "name"
+IDENT "ln"
+IDENT "first"
+RPAREN
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IDENT "repeatedTable"
+IDENT "rest"
+IDENT "tables"
+LPAREN
+IF
+IDENT "has"
+IDENT "name"
+IDENT "arrays"
+THEN
+IDENT "arrays"
+ELSE
+IDENT "set"
+IDENT "name"
+IDENT "ln"
+IDENT "arrays"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "enclosingArray"
+COLON
+UPPER "String"
+ARROW
+UPPER "Map"
+UPPER "String"
+UPPER "Int"
+ARROW
+UPPER "Option"
+UPPER "String"
+NEWLINE
+IDENT "enclosingArray"
+IDENT "name"
+IDENT "arrays"
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "split"
+STRING "."
+IDENT "name"
+RPAREN
+STRING ""
+INDENT
+WHERE
+INDENT
+IDENT "go"
+LBRACKET
+RBRACKET
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "go"
+LBRACKET
+UNDERSCORE
+RBRACKET
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "go"
+LPAREN
+IDENT "segment"
+CONS
+IDENT "rest"
+RPAREN
+IDENT "before"
+EQUAL
+INDENT
+LET
+IDENT "here"
+EQUAL
+IDENT "qualifyKey"
+IDENT "before"
+IDENT "segment"
+NEWLINE
+IF
+IDENT "has"
+IDENT "here"
+IDENT "arrays"
+THEN
+UPPER "Some"
+IDENT "here"
+ELSE
+IDENT "go"
+IDENT "rest"
+IDENT "here"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "keyTwice"
+COLON
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "keyTwice"
+IDENT "key"
+IDENT "ln"
+IDENT "first"
+EQUAL
+INDENT
+IDENT "atLine"
+IDENT "ln"
+INTERP_OPEN "key '"
+IDENT "key"
+INTERP_MID "' is defined twice (first on line "
+IDENT "first"
+INTERP_END "); a TOML document defines a key once"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "tableTwice"
+COLON
+UPPER "String"
+ARROW
+UPPER "Option"
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "tableTwice"
+IDENT "name"
+UPPER "None"
+IDENT "ln"
+IDENT "first"
+EQUAL
+INDENT
+IDENT "atLine"
+IDENT "ln"
+INTERP_OPEN "table '"
+IDENT "name"
+INTERP_MID "' is opened twice (first on line "
+IDENT "first"
+INTERP_MID ") (`["
+IDENT "name"
+INTERP_MID "]`); a TOML document opens a table once, and an array of tables is written `[["
+IDENT "name"
+INTERP_END "]]`"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "tableTwice"
+IDENT "name"
+LPAREN
+UPPER "Some"
+IDENT "array"
+RPAREN
+IDENT "ln"
+IDENT "first"
+EQUAL
+INDENT
+IDENT "atLine"
+IDENT "ln"
+INTERP_OPEN "table '"
+IDENT "name"
+INTERP_MID "' is opened twice (first on line "
+IDENT "first"
+INTERP_MID ") (`["
+IDENT "name"
+INTERP_MID "]`); a table inside an element of `[["
+IDENT "array"
+INTERP_END "]]` is not read, so give each element its keys directly"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "keyAndTable"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "keyAndTable"
+IDENT "key"
+IDENT "table"
+IDENT "keyLine"
+IDENT "tableLine"
+EQUAL
+INDENT
+IDENT "atLine"
+LPAREN
+IDENT "max"
+IDENT "keyLine"
+IDENT "tableLine"
+RPAREN
+INTERP_OPEN "'"
+IDENT "key"
+INTERP_MID "' is written as a key on line "
+IDENT "keyLine"
+INTERP_MID " and as the table `"
+IDENT "table"
+INTERP_MID "` on line "
+IDENT "tableLine"
+INTERP_END "; a TOML document gives a name one meaning"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "tableAndArray"
+COLON
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "tableAndArray"
+IDENT "name"
+IDENT "ln"
+IDENT "first"
+EQUAL
+INDENT
+IDENT "atLine"
+IDENT "ln"
+INTERP_OPEN "'"
+IDENT "name"
+INTERP_MID "' is opened both as a table (`["
+IDENT "name"
+INTERP_MID "]`) and as an array of tables (`[["
+IDENT "name"
+INTERP_MID "]]`) (first on line "
+IDENT "first"
+INTERP_END "); a TOML document uses one form for a name"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "entryPair"
+COLON
+UPPER "Entry"
+ARROW
+LPAREN
+UPPER "String"
+COMMA
+UPPER "TomlValue"
+RPAREN
+NEWLINE
+IDENT "entryPair"
+LPAREN
+UNDERSCORE
+COMMA
+IDENT "k"
+COMMA
+IDENT "v"
+RPAREN
+EQUAL
+LPAREN
+IDENT "k"
+COMMA
+IDENT "v"
+RPAREN
+NEWLINE
 EXPORT
 NEWLINE
 IDENT "parse"
@@ -2687,10 +4637,16 @@ NEWLINE
 IDENT "parse"
 IDENT "s"
 EQUAL
-IDENT "map"
-UPPER "Toml"
+DO
+INDENT
 LPAREN
+IDENT "headers"
+COMMA
+IDENT "entries"
+RPAREN
+LARROW
 IDENT "parseLinesAcc"
+INT 1
 LPAREN
 IDENT "lines"
 IDENT "s"
@@ -2700,7 +4656,81 @@ LBRACKET
 RBRACKET
 LBRACKET
 RBRACKET
+LBRACKET
+RBRACKET
+NEWLINE
+MATCH
+IDENT "repeatReason"
+IDENT "headers"
+IDENT "entries"
+INDENT
+UPPER "Some"
+IDENT "why"
+FAT_ARROW
+UPPER "Err"
+IDENT "why"
+NEWLINE
+UPPER "None"
+FAT_ARROW
+UPPER "Ok"
+LPAREN
+UPPER "Toml"
+LPAREN
+IDENT "map"
+IDENT "entryPair"
+IDENT "entries"
 RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "parseKeepingRepeats"
+COLON
+UPPER "String"
+ARROW
+UPPER "Result"
+UPPER "String"
+UPPER "Toml"
+NEWLINE
+IDENT "parseKeepingRepeats"
+IDENT "s"
+EQUAL
+INDENT
+IDENT "map"
+LPAREN
+IDENT "read"
+FAT_ARROW
+UPPER "Toml"
+LPAREN
+IDENT "map"
+IDENT "entryPair"
+LPAREN
+IDENT "snd"
+IDENT "read"
+RPAREN
+RPAREN
+RPAREN
+LPAREN
+IDENT "parseLinesAcc"
+INT 1
+LPAREN
+IDENT "lines"
+IDENT "s"
+RPAREN
+STRING ""
+LBRACKET
+RBRACKET
+LBRACKET
+RBRACKET
+LBRACKET
+RBRACKET
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 IDENT "lookupKvs"
 COLON

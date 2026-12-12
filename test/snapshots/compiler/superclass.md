@@ -25,7 +25,7 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{Super(..)}
 import list.{reverse}
-import types.repr.{IfaceRef}
+import types.repr.{IfaceRef(..)}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 
 -- One predicate in a closure.  `superPath` is empty for nothing: a seed's path
@@ -150,7 +150,7 @@ keepFresh key (n :: rest) seen =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Super" true))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DData Public "SuperNode" ("p") ((variant "SuperNode" (ConNamed (field "superPath" (TyApp (TyCon "List") (TyCon "Int"))) (field "superIface" (TyCon "IfaceRef")) (field "superPayload" (TyVar "p"))))) ())
 (DTypeSig true "superClosure" (TyFun (TyFun (TyCon "IfaceRef") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Super"))))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyVar "p") (TyFun (TyCon "Super") (TyApp (TyCon "Option") (TyVar "p"))))) (TyFun (TyFun (TyCon "IfaceRef") (TyFun (TyVar "p") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyVar "p"))) (TyApp (TyCon "List") (TyApp (TyCon "SuperNode") (TyVar "p"))))))))
@@ -162,10 +162,10 @@ keepFresh key (n :: rest) seen =
 (DTypeSig true "lookupPos" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))))
 (DFunDef false "lookupPos" (PWild (PList) PWild) (EVar "None"))
 (DFunDef false "lookupPos" (PWild PWild (PList)) (EVar "None"))
-(DFunDef false "lookupPos" ((PVar "name") (PCons (PVar "n") (PVar "ns")) (PCons (PVar "v") (PVar "vs"))) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "lookupPos") (EVar "name")) (EVar "ns")) (EVar "vs")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "lookupPos" ((PVar "name") (PCons (PVar "n") (PVar "ns")) (PCons (PVar "v") (PVar "vs"))) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "lookupPos") (EVar "name")) (EVar "ns")) (EVar "vs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "mapAll" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Option") (TyVar "b"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyVar "b"))))))
 (DFunDef false "mapAll" (PWild (PList)) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "mapAll" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "f") (EVar "x"))) (ELam ((PVar "y")) (EApp (EApp (EVar "map") (ELam ((PVar "_s")) (EBinOp "::" (EVar "y") (EVar "_s")))) (EApp (EApp (EVar "mapAll") (EVar "f")) (EVar "xs"))))))
+(DFunDef false "mapAll" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "f") (EVar "x"))) (ELam ((PVar "y")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "y") (EVar "$sec$s")))) (EApp (EApp (EVar "mapAll") (EVar "f")) (EVar "xs"))))))
 (DTypeSig false "seedNodesFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyVar "p"))) (TyApp (TyCon "List") (TyApp (TyCon "SuperNode") (TyVar "p"))))))
 (DFunDef false "seedNodesFrom" (PWild (PList)) (EListLit))
 (DFunDef false "seedNodesFrom" ((PVar "i") (PCons (PTuple (PVar "iface") (PVar "payload")) (PVar "rest"))) (EBinOp "::" (ERecordCreate "SuperNode" ((fa "superPath" (EListLit (EVar "i"))) (fa "superIface" (EVar "iface")) (fa "superPayload" (EVar "payload")))) (EApp (EApp (EVar "seedNodesFrom") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
@@ -183,7 +183,7 @@ keepFresh key (n :: rest) seen =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Super" true))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DData Public "SuperNode" ("p") ((variant "SuperNode" (ConNamed (field "superPath" (TyApp (TyCon "List") (TyCon "Int"))) (field "superIface" (TyCon "IfaceRef")) (field "superPayload" (TyVar "p"))))) ())
 (DTypeSig true "superClosure" (TyFun (TyFun (TyCon "IfaceRef") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Super"))))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyVar "p") (TyFun (TyCon "Super") (TyApp (TyCon "Option") (TyVar "p"))))) (TyFun (TyFun (TyCon "IfaceRef") (TyFun (TyVar "p") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyVar "p"))) (TyApp (TyCon "List") (TyApp (TyCon "SuperNode") (TyVar "p"))))))))
@@ -195,10 +195,10 @@ keepFresh key (n :: rest) seen =
 (DTypeSig true "lookupPos" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))))
 (DFunDef false "lookupPos" (PWild (PList) PWild) (EVar "None"))
 (DFunDef false "lookupPos" (PWild PWild (PList)) (EVar "None"))
-(DFunDef false "lookupPos" ((PVar "name") (PCons (PVar "n") (PVar "ns")) (PCons (PVar "v") (PVar "vs"))) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "lookupPos") (EVar "name")) (EVar "ns")) (EVar "vs")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "lookupPos" ((PVar "name") (PCons (PVar "n") (PVar "ns")) (PCons (PVar "v") (PVar "vs"))) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "lookupPos") (EVar "name")) (EVar "ns")) (EVar "vs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "mapAll" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Option") (TyVar "b"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyVar "b"))))))
 (DFunDef false "mapAll" (PWild (PList)) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "mapAll" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "f") (EVar "x"))) (ELam ((PVar "y")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "_s")) (EBinOp "::" (EVar "y") (EVar "_s")))) (EApp (EApp (EVar "mapAll") (EVar "f")) (EVar "xs"))))))
+(DFunDef false "mapAll" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "f") (EVar "x"))) (ELam ((PVar "y")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "y") (EVar "$sec$s")))) (EApp (EApp (EVar "mapAll") (EVar "f")) (EVar "xs"))))))
 (DTypeSig false "seedNodesFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyVar "p"))) (TyApp (TyCon "List") (TyApp (TyCon "SuperNode") (TyVar "p"))))))
 (DFunDef false "seedNodesFrom" (PWild (PList)) (EListLit))
 (DFunDef false "seedNodesFrom" ((PVar "i") (PCons (PTuple (PVar "iface") (PVar "payload")) (PVar "rest"))) (EBinOp "::" (ERecordCreate "SuperNode" ((fa "superPath" (EListLit (EVar "i"))) (fa "superIface" (EVar "iface")) (fa "superPayload" (EVar "payload")))) (EApp (EApp (EVar "seedNodesFrom") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))

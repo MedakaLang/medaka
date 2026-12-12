@@ -246,7 +246,7 @@ expectOkThen _ (Err e) =
   Fail
     "expected Ok but got Err \{derivedShowWrap (display e)}"
     "Ok _"
-    "Err \{derivedShowWrap (debug e)}"
+    "Err \{derivedDebugWrap (debug e)}"
 
 {- | Passes when the option is `Some`.
 
@@ -548,9 +548,31 @@ expectFindings _ (Ok hits) =
 
 -- # Reading an expectation
 
--- These four read an `Expectation` without naming its constructors, which a
+-- These read an `Expectation` without naming its constructors, which a
 -- caller that also declares a `Pass` or a `Fail` of its own cannot otherwise
 -- do: the constructors resolve in this module, the accessors travel.
+
+{- | Whether an expectation passed.
+
+   The body of a `prop` is a `Bool`, so an assertion from this module becomes
+   one with `holds`:
+
+   ```medaka
+   import list.{reverse}
+   import test.{expectEqual, holds}
+
+   prop "reversing twice gives the list back" (xs : List Int) =
+     holds (expectEqual xs (reverse (reverse xs)))
+   ```
+
+   > holds (expectEqual 1 1)
+   True
+   > holds (expectEqual 1 2)
+   False -}
+export
+holds : Expectation -> Bool
+holds (Pass _ _) = True
+holds (Fail _ _ _) = False
 
 {- | The name of the outcome's constructor, `"Pass"` or `"Fail"`.
 
@@ -623,7 +645,7 @@ runTests tests = goTests tests 0 0
    that does not exist yet, is a `Fail` naming the path.
 
    > expectGolden "stdlib/no-such-golden-doctest-fixture.golden" "hello"
-   Fail "expected golden stdlib/no-such-golden-doctest-fixture.golden: No such file or directory" "" "hello" -}
+   Fail "expected golden stdlib/no-such-golden-doctest-fixture.golden: ENOENT: No such file or directory" "" "hello" -}
 export
 expectGolden : (path : String) -> String -> <FileRead path> Expectation
 expectGolden path actual = match readFile path
@@ -677,3 +699,8 @@ prop "expectEqualText never conflates a value with that value plus a digit" (n :
   match expectEqualText s (s ++ "0")
     Pass _ _ => False
     Fail _ _ _ => True
+
+-- LAW: `holds` reads the outcome and nothing else, so it is True for `pass`
+-- and for every assertion that passed, and False for every `fail`.
+prop "holds is True for a pass and False for a fail" (n : Int) (m : String) =
+  holds pass && holds (expectEqual n n) && not (holds (fail m))

@@ -1,0 +1,6 @@
+import lib.{C, c, Pair(..)}
+
+public export data TA = TA
+
+export impl C (Pair TA b) where
+  c _ = "ma"

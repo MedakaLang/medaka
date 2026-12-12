@@ -1,0 +1,16 @@
+-- A given at the unqualified type consumes a qualified value as the instance
+-- at that head does.
+-- Expected value from the source: `2`.
+interface Sz f where
+  sz : f -> Int
+
+impl Sz (List String) where
+  sz xs = length xs
+
+useIt : Sz (List String) => List (String @"cfg/*") -> Int
+useIt xs = sz xs
+
+a : String @"cfg/*"
+a = "cfg/a"
+
+main = println (useIt [a, a])

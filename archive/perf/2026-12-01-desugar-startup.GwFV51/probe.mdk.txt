@@ -1,0 +1,19 @@
+import frontend.parser.{parseLocatedResult}
+import frontend.desugar.{desugarIn}
+import frontend.ast_codec.{declsSExp}
+import support.sexp_value.{renderSExp}
+import types.interface_frame.{sha256Hex}
+import support.timer.{allocSnap}
+
+sample path =
+  match readFile path
+    Err _ => panic path
+    Ok src => match parseLocatedResult src
+      Err _ => println ("parse-error\t" ++ path)
+      Ok ds =>
+        let before = allocSnap ()
+        let lowered = desugarIn "sample" ds
+        let after = allocSnap ()
+        println ("ok\t" ++ sha256Hex (renderSExp (declsSExp lowered)) ++ "\t" ++ floatToString (after - before) ++ "\t" ++ path)
+
+main = each sample (args ())

@@ -1,0 +1,18 @@
+-- §3 determination under §8 I5: an importer's instance cannot make a library's
+-- determined goal ambiguous. Hand-derived: ACCEPT on all three verbs, prints
+-- string, then color (this module's own `Conv Int Color`, selected by the
+-- annotation).
+import lib.{Conv, conv, Render, render, go}
+
+data Color = Red
+
+impl Conv Int Color where
+  conv _ = Red
+
+impl Render Color where
+  render _ = "color"
+
+main =
+  println (go 1)
+  let c : Color = conv 1
+  println (render c)

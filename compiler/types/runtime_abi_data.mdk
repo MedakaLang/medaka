@@ -113,6 +113,105 @@ runtimeAbiRows = [
       canonicalSignature = "v1:Ref a -> a -> Unit",
     },
   ),
+  -- "$setRef" is `support.util.setRefName`
+  (
+    "$setRef",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["Ref", "a"],
+      resultHead = "Unit",
+      canonicalSignature = "v1:Ref a -> a -> Unit",
+    },
+  ),
+  (
+    "fileOpenReadRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileRead path> Result (Int, String) Int",
+    },
+  ),
+  (
+    "fileOpenWriteRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileWrite path> Result (Int, String) Int",
+    },
+  ),
+  (
+    "fileReadRaw",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "Int", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> Int -> <FileRead path> Result (Int, String) (Array Int)",
+    },
+  ),
+  (
+    "fileWriteRaw",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "Int", "Array"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> Array Int -> <FileWrite path> Result (Int, String) Unit",
+    },
+  ),
+  (
+    "fileSeekReadRaw",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "Int", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> Int -> <FileRead path> Result (Int, String) Unit",
+    },
+  ),
+  (
+    "fileSeekWriteRaw",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "Int", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> Int -> <FileWrite path> Result (Int, String) Unit",
+    },
+  ),
+  (
+    "fileCloseReadRaw",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> <FileRead path> Result (Int, String) Unit",
+    },
+  ),
+  (
+    "fileCloseWriteRaw",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> <FileWrite path> Result (Int, String) Unit",
+    },
+  ),
   (
     "readFile",
     CallableShape {
@@ -122,6 +221,17 @@ runtimeAbiRows = [
       resultHead = "Result",
       canonicalSignature =
         "v1:(path : String) -> <FileRead path> Result String String",
+    },
+  ),
+  (
+    "copyFileRaw",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit",
     },
   ),
   (
@@ -201,6 +311,16 @@ runtimeAbiRows = [
     },
   ),
   (
+    "pathEntryExists",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Bool",
+      canonicalSignature = "v1:(path : String) -> <FileRead path> Bool",
+    },
+  ),
+  (
     "fileMode",
     CallableShape {
       writtenValueArity = 1,
@@ -217,8 +337,9 @@ runtimeAbiRows = [
       writtenValueArity = 1,
       loweredCoreArity = 2,
       parameterHeads = ["String"],
-      resultHead = "String",
-      canonicalSignature = "v1:(path : String) -> <FileRead path> String",
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileRead path> Result String String",
     },
   ),
   (
@@ -230,6 +351,17 @@ runtimeAbiRows = [
       resultHead = "Result",
       canonicalSignature =
         "v1:(path : String) -> <FileRead path> Result String (List String)",
+    },
+  ),
+  (
+    "createPrivateEntryRaw",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "Bool"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Bool -> <FileWrite path> Result String Bool",
     },
   ),
   (
@@ -299,6 +431,72 @@ runtimeAbiRows = [
     },
   ),
   (
+    "isSymlink",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileRead path> Result String Bool",
+    },
+  ),
+  (
+    "setFileMode",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> <FileWrite path> Result String Unit",
+    },
+  ),
+  (
+    "makeTempDir",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(prefix : String) -> <FileWrite> Result String String",
+    },
+  ),
+  (
+    "readLink",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileRead path> Result String String",
+    },
+  ),
+  (
+    "createSymlink",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(target : String) -> (path : String) -> <FileWrite path> Result String Unit",
+    },
+  ),
+  (
+    "setModifiedTime",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "Float"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Float -> <FileWrite path> Result String Unit",
+    },
+  ),
+  (
     "args",
     CallableShape {
       writtenValueArity = 1,
@@ -326,6 +524,26 @@ runtimeAbiRows = [
       parameterHeads = ["Unit"],
       resultHead = "String",
       canonicalSignature = "v1:Unit -> <Env> String",
+    },
+  ),
+  (
+    "currentDir",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["Unit"],
+      resultHead = "Result",
+      canonicalSignature = "v1:Unit -> <Env> Result String String",
+    },
+  ),
+  (
+    "environment",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["Unit"],
+      resultHead = "List",
+      canonicalSignature = "v1:Unit -> <Env> List (String, String)",
     },
   ),
   (
@@ -386,8 +604,8 @@ runtimeAbiRows = [
       writtenValueArity = 1,
       loweredCoreArity = 1,
       parameterHeads = ["Int"],
-      resultHead = "Unit",
-      canonicalSignature = "v1:Int -> Unit",
+      resultHead = "a",
+      canonicalSignature = "v1:Int -> a",
     },
   ),
   (
@@ -482,6 +700,16 @@ runtimeAbiRows = [
     },
   ),
   (
+    "vmPackageInterface",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["Unit"],
+      resultHead = "Option",
+      canonicalSignature = "v1:Unit -> <IO> Option String",
+    },
+  ),
+  (
     "vmRunInt",
     CallableShape {
       writtenValueArity = 2,
@@ -500,6 +728,57 @@ runtimeAbiRows = [
       resultHead = "Result",
       canonicalSignature =
         "v1:VmProgram -> Int -> Int -> <IO> Result String String",
+    },
+  ),
+  (
+    "vmOpenSession",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["List"],
+      resultHead = "Result",
+      canonicalSignature = "v1:List String -> <IO> Result String VmSession",
+    },
+  ),
+  (
+    "vmLoadInput",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 3,
+      parameterHeads = ["VmSession", "ByteBlock", "Array"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:VmSession -> ByteBlock -> Array (String, String, VmValue) -> <IO> Result String VmProgram",
+    },
+  ),
+  (
+    "vmRunValue",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["VmProgram", "Int"],
+      resultHead = "Result",
+      canonicalSignature = "v1:VmProgram -> Int -> <IO> Result String VmValue",
+    },
+  ),
+  (
+    "vmReadBinding",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["VmProgram", "Int"],
+      resultHead = "Result",
+      canonicalSignature = "v1:VmProgram -> Int -> <IO> Result String VmValue",
+    },
+  ),
+  (
+    "vmValueScalar",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["VmValue", "Int"],
+      resultHead = "Result",
+      canonicalSignature = "v1:VmValue -> Int -> <IO> Result String String",
     },
   ),
   (
@@ -524,8 +803,9 @@ runtimeAbiRows = [
       canonicalSignature = "v1:String -> String -> Unit",
     },
   ),
+  -- "$fallthrough" is `support.util.fallthroughName`
   (
-    "__fallthrough__",
+    "$fallthrough",
     CallableShape {
       writtenValueArity = 1,
       loweredCoreArity = 1,
@@ -2111,6 +2391,16 @@ runtimeAbiRows = [
       parameterHeads = ["String", "String"],
       resultHead = "Int",
       canonicalSignature = "v1:String -> String -> Int",
+    },
+  ),
+  (
+    "stringFindBytesFrom",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "String", "Int"],
+      resultHead = "Int",
+      canonicalSignature = "v1:String -> String -> Int -> Int",
     },
   ),
   (

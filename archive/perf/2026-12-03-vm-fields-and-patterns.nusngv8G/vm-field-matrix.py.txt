@@ -1,0 +1,12 @@
+from pathlib import Path
+import tempfile,sys,subprocess as sp,os
+old,new,s=map(Path,sys.argv[1:]);d=Path(tempfile.mkdtemp(dir=s,prefix='vm-field-matrix-'));print(d,flush=True)
+for label,repo,flags in [('parent',old,['-DPREVIOUS']),('candidate',new,[])]:
+    rt=repo/'runtime'
+    for opt in ('-O0','-O2'):
+        exe=d/(label+opt)
+        sp.run(['clang-21','-std=c11',opt,*flags,'-pthread','-I'+str(rt),s/'vm-field-matrix.c',*sorted((rt/'vm').glob('*.c')),rt/'medaka_rt.c',rt/'medaka_process.c',rt/'medaka_stdio.c','-lgc','-lm','-ldl','-o',exe],check=True)
+        for setting in ('0','1'):
+            env={**os.environ,'GC_ALL_INTERIOR_POINTERS':setting,'GC_MARKERS':'1'}
+            p=sp.run([exe],env=env,capture_output=True,timeout=30);assert p.returncode==0 and not p.stderr,(label,opt,setting,p.stdout,p.stderr)
+            print(label,opt,setting,p.stdout.decode().strip(),flush=True)

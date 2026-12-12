@@ -196,6 +196,11 @@ Together the two commands are the whole story of "effects as capabilities". The
 compiler computes what a module needs. The host decides what it is willing to
 give. Neither has to trust the other's prose.
 
+`medaka run --policy <file>` applies the same comparison to a whole program: it
+reads the grants from a file and runs the program only if the row of `main` fits
+them. [Engines and targets](engines-and-targets.md#running-under-a-policy) shows
+the file.
+
 ## What the host charges
 
 The manifest is the row of *invoking* the entry, which is more than the row of

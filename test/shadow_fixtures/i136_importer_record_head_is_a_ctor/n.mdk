@@ -1,0 +1,4 @@
+export newtype W = W Int
+
+export mk : Int -> W
+mk n = W n

@@ -22,6 +22,13 @@
 #      only by regenerating the file (`sh test/diff_compiler_lint_baseline.sh
 #      --write`), never by hand. Only findings in STAGED files, and cross-file
 #      findings, block the commit: an unstaged edit elsewhere is not this commit's.
+#      A staged file outside the $CROSS_ROOTS is refused only for the cross-file
+#      findings its commit adds: a cross-file error involving it that the lint of
+#      its HEAD blob prints too (same line once :LINE:COL is removed) is passed
+#      over with one stderr line, and a file new at HEAD has no earlier errors
+#      (test/precommit_cross_ratchet.awk; MedakaLang/medaka#5585). A cross-file
+#      error between files inside the roots, and any error outside the cross-file
+#      section, blocks as before.
 #      test/diff_compiler_lint_baseline.sh re-checks the whole tree in CI, over the
 #      same project roots, so `--no-verify` cannot smuggle an increase past this.
 #   4. SNAPSHOT: `make snapshot-check` — the per-stage snapshot suite, CHECK ONLY.
@@ -112,7 +119,9 @@ LINT_BASELINE_FILE="test/lint_baseline.toml"
 LINT_EXEMPT_FILE="test/lint_path_exempt.toml"
 # Roots of the project-wide cross-file scan. Narrower than the per-file check on
 # purpose: the other projects carry cross-file findings that are not yet drained
-# (#2881), so scanning them would block every commit.
+# (#2881), so scanning them whole would block every commit. A staged file outside
+# the roots is scanned too, and refused only for cross-file errors that its HEAD
+# blob does not already have.
 CROSS_ROOTS="compiler stdlib sqlite"
 
 ROOT="$(git rev-parse --show-toplevel)"
@@ -195,6 +204,7 @@ for f in $files; do
   [ -f "$f" ] && lintfiles="$lintfiles $f"
 done
 targets=""
+outfiles=""
 for r in $CROSS_ROOTS; do
   [ -d "$ROOT/$r" ] && targets="$targets $r"
 done
@@ -203,12 +213,17 @@ for f in $lintfiles; do
   for r in $CROSS_ROOTS; do
     case "$f" in "$r"/*) inside=1 ;; esac
   done
-  [ "$inside" = 1 ] || targets="$targets $f"
+  if [ "$inside" = 0 ]; then
+    targets="$targets $f"
+    outfiles="$outfiles $f"
+  fi
 done
 
 lintout="$(mktemp)"
 lintErr="$(mktemp)"
-trap 'rm -f "$lintout" "$lintErr"' EXIT
+headdir=""
+shoutdir=""
+trap 'rm -f "$lintout" "$lintErr"; for d in "$headdir" "$shoutdir"; do [ -n "$d" ] && rm -rf "$d"; done; :' EXIT
 if [ -n "$lintfiles" ]; then
   lintst=0
   # stderr goes to its own file: interleaved with stdout it splices into `error:`
@@ -218,14 +233,53 @@ if [ -n "$lintfiles" ]; then
     --exempt="$ROOT/$LINT_EXEMPT_FILE" --only="$ONLY_RULES" --deny="$ALL_GATED" \
     $targets >"$lintout" 2>"$lintErr" || lintst=$?
   if [ "$lintst" -ne 0 ]; then
-    # An error counts when it is in a staged file or in the cross-file section.
-    blocking="$(awk -v staged="$lintfiles " '
-      /^cross-file:$/ { cross = 1 }
-      /^error: / {
-        if ($2 !~ /:[0-9]+:[0-9]+:$/) { print "(finding without a location)"; next }
-        split($2, loc, ":")
-        if (cross || index(staged, " " loc[1] " ") > 0) print loc[1]
-      }' "$lintout" | sort -u)"
+    # An error counts when it is in a staged file or in the cross-file section,
+    # except a cross-file error involving a staged file outside the roots that
+    # the lint of that file's HEAD blob prints too (test/precommit_cross_ratchet.awk).
+    ratchet="$ROOT/test/precommit_cross_ratchet.awk"
+    passed=""
+    if [ -f "$ratchet" ]; then
+      decide="$(awk -v staged="$lintfiles " -v outroot="$outfiles " -v headfile= -v prefix= \
+        -f "$ratchet" "$lintout")"
+      involved="$(printf '%s\n' "$decide" | sed -n 's/^I //p' | sort -u)"
+      if [ -n "$involved" ]; then
+        # The same lint over the roots, with each such file's HEAD blob in its
+        # place. A file with no HEAD blob (new, or no HEAD yet) has no earlier
+        # errors, so it stays out of this run.
+        headdir="$(mktemp -d)"
+        headtargets=""
+        for f in $involved; do
+          mkdir -p "$headdir/$(dirname "$f")"
+          if git show "HEAD:$f" >"$headdir/$f" 2>/dev/null; then
+            headtargets="$headtargets $headdir/$f"
+          fi
+        done
+        if [ -n "$headtargets" ]; then
+          headtargets="$(for r in $CROSS_ROOTS; do [ -d "$ROOT/$r" ] && printf ' %s' "$r"; done)$headtargets"
+          # shellcheck disable=SC2086
+          "$MEDAKA" lint --cache --internal --baseline="$ROOT/$LINT_BASELINE_FILE" \
+            --exempt="$ROOT/$LINT_EXEMPT_FILE" --only="$ONLY_RULES" --deny="$ALL_GATED" \
+            $headtargets >"$headdir/lint.out" 2>"$headdir/lint.err" || true
+          decide="$(awk -v staged="$lintfiles " -v outroot="$outfiles " \
+            -v headfile="$headdir/lint.out" -v prefix="$headdir/" -f "$ratchet" "$lintout")"
+        fi
+      fi
+      blocking="$(printf '%s\n' "$decide" | sed -n 's/^B //p' | sort -u)"
+      passed="$(printf '%s\n' "$decide" | sed -n 's/^P //p' | sort | uniq -c)"
+    else
+      blocking="$(awk -v staged="$lintfiles " '
+        /^cross-file:$/ { cross = 1 }
+        /^error: / {
+          if ($2 !~ /:[0-9]+:[0-9]+:$/) { print "(finding without a location)"; next }
+          split($2, loc, ":")
+          if (cross || index(staged, " " loc[1] " ") > 0) print loc[1]
+        }' "$lintout" | sort -u)"
+    fi
+    if [ -n "$passed" ]; then
+      printf '%s\n' "$passed" | while read -r n f; do
+        echo "pre-commit: lint: $n cross-file error(s) in $f are already present at HEAD; passed over (this commit adds none)." >&2
+      done
+    fi
     # A failure that printed no error line at all (a crash, an unreadable file)
     # is never passed over.
     if [ -n "$blocking" ] || ! grep -q '^error: ' "$lintout"; then
@@ -406,7 +460,6 @@ done
 badshout=""
 if [ -n "$shout_candidates" ]; then
   shoutdir="$(mktemp -d)"
-  trap 'rm -f "$lintout" "$lintErr"; rm -rf "$shoutdir"' EXIT
   : >"$shoutdir/index"
   shout_targets=""
   i=0

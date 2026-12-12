@@ -1,0 +1,9 @@
+-- NS4: two bare imports install two labels `E` at the wildcard rung, so `<E>`
+-- is ambiguous
+import a
+import b
+
+f : Unit -> <E> Unit
+f () = ()
+
+main = println "unreached"

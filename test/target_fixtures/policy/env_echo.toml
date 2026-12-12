@@ -1,0 +1,4 @@
+[agent.capabilities]
+Stdout = true
+Env = ["TOOL"]
+Exec = ["echo"]

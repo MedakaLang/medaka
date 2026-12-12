@@ -1,0 +1,5 @@
+-- L2 rung 2, L3: the i72 shape imported from `lib.hub2` itself; the hub's own
+-- declaration settles `foo` at every hop, so 9 on every verb, as at two hops
+import lib.hub2.*
+
+main = println foo

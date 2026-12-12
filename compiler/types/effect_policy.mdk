@@ -113,10 +113,10 @@ collectEVars (EInfix _ a b) = collectEVars a ++ collectEVars b
 collectEVars (EAnnot e _) = collectEVars e
 collectEVars (EHeadAnnot e _) = collectEVars e
 collectEVars (EFieldAccess e _ _) = collectEVars e
-collectEVars (ERecordCreate _ flds) = concatMapCP collectFieldAssign flds
+collectEVars (ERecordCreate _ _ flds) = concatMapCP collectFieldAssign flds
 collectEVars (ERecordUpdate e flds _) =
   collectEVars e ++ concatMapCP collectFieldAssign flds
-collectEVars (EVariantUpdate _ e flds) =
+collectEVars (EVariantUpdate _ _ e flds) =
   collectEVars e ++ concatMapCP collectFieldAssign flds
 collectEVars (ETuple es) = concatMapCP collectEVars es
 collectEVars (EListLit es) = concatMapCP collectEVars es
@@ -128,7 +128,7 @@ collectEVars (ESlice a b c _) =
 collectEVars (EIndex a b) = collectEVars a ++ collectEVars b
 collectEVars (EBlock stmts) = concatMapCP collectStmt stmts
 collectEVars (EDo _ stmts) = concatMapCP collectStmt stmts
-collectEVars (ELit _ | ESection _ | EStringInterp _ | EGuards _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+collectEVars (ELit _ | ESection _ | EStringInterp _ | EGuards _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 collectBind : LetBind -> List String

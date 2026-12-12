@@ -9,7 +9,7 @@ and run the file with `medaka test`, which also runs the file's doctests
 and `prop` declarations. `runTests` runs a list of tests from an ordinary
 program instead.
 
-### `Expectation`
+## `Expectation`
 
 ```
 data Expectation
@@ -546,6 +546,32 @@ Fail "injected secret: could not read shell.mdk" "a finding" "the check could no
 
 ## Reading an expectation
 
+### `holds`
+
+```
+holds : Expectation -> Bool
+```
+
+Whether an expectation passed.
+
+The body of a `prop` is a `Bool`, so an assertion from this module becomes
+one with `holds`:
+
+```medaka
+import list.{reverse}
+import test.{expectEqual, holds}
+
+prop "reversing twice gives the list back" (xs : List Int) =
+holds (expectEqual xs (reverse (reverse xs)))
+```
+
+```medaka
+> holds (expectEqual 1 1)
+True
+> holds (expectEqual 1 2)
+False
+```
+
 ### `expectationTag`
 
 ```
@@ -633,6 +659,6 @@ that does not exist yet, is a `Fail` naming the path.
 
 ```medaka
 > expectGolden "stdlib/no-such-golden-doctest-fixture.golden" "hello"
-Fail "expected golden stdlib/no-such-golden-doctest-fixture.golden: No such file or directory" "" "hello"
+Fail "expected golden stdlib/no-such-golden-doctest-fixture.golden: ENOENT: No such file or directory" "" "hello"
 ```
 

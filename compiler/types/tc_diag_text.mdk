@@ -64,8 +64,7 @@ import types.repr.{
 }
 import types.tc_types.{
   DeclaringBinder(..),
-  ForeignImpl,
-  KeyEntry,
+  KeyEntry(..),
   Kind(..),
   MethodBodyKind(..),
   RecordInfo,
@@ -84,6 +83,7 @@ import support.util.{
   joinWith,
   listLen,
   reverseL,
+  setRefName,
   sortUniqS,
   splitOnChar,
   startsWith,
@@ -476,6 +476,39 @@ paramVarianceMismatchMsg : List Atom -> List Atom -> String
 paramVarianceMismatchMsg l1 l2 =
   "effect row mismatch inside a non-covariant type argument: <\{renderAtoms l1}> vs <\{renderAtoms l2}>; the two rows must be equal here, so write the same row on both sides, or eta-expand a freshly built function, `(s => f s)`"
 
+-- A selected instance whose head writes another effect row than the type it
+-- was selected for.  Both are rendered under one naming, so a variable the two
+-- share prints once.
+export
+instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
+instanceRowsDifferMsg iface heads goals =
+  let ctx = Ref []
+  let cnt = Ref 0
+  let head = joinWith " " (ppEach ctx cnt 3 heads)
+  let goal = joinWith " " (ppEach ctx cnt 3 goals)
+  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the effect rows its head writes; the two differ in a row, so give this use the head's own type (an annotation fixes a row that is inferred) or declare the instance at this row"
+
+-- The report for a selected instance whose head is unqualified where the goal
+-- carries a qualifier that is not its domain's top.
+export
+instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
+instanceQualifiersDifferMsg iface heads goals =
+  let ctx = Ref []
+  let cnt = Ref 0
+  let head = joinWith " " (ppEach ctx cnt 3 heads)
+  let goal = joinWith " " (ppEach ctx cnt 3 goals)
+  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the type its head writes, which carries no authority; a value it returns is bounded by nothing, so use it at `\{head}`, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"
+
+-- The same report for a goal a constraint in scope answers.
+export
+givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
+givenQualifiersDifferMsg iface given goals =
+  let ctx = Ref []
+  let cnt = Ref 0
+  let held = joinWith " " (ppEach ctx cnt 3 given)
+  let goal = joinWith " " (ppEach ctx cnt 3 goals)
+  "the constraint `\{iface} \{held}` answers `\{iface} \{goal}`, and its dictionary holds only at the type the constraint writes; the two differ in an authority qualifier, so use it at `\{held}` or write the constraint at this type"
+
 export
 elselessIfHelp : String
 elselessIfHelp =
@@ -617,7 +650,7 @@ authorityTermAsTypeMsg p =
 export
 typeVarAsAuthorityMsg : String -> String -> String
 typeVarAsAuthorityMsg n l =
-  "`\{n}` is a type variable, but this slot is `Authority \{l}`; write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"
+  "`\{n}` is a type variable, but this slot is `Authority \{l}`; declare a parameter of the type as one in its head, `(\{n} : Authority \{l})`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"
 
 export
 typeAsAuthorityMsg : String -> String -> String
@@ -702,19 +735,30 @@ updateMultiCtorMsg fn tname rname others ctors =
 -- Distinct owner keys keep the owner-list message.  When one key holds two of the
 -- declarations, the key alone cannot tell them apart, so each is named by its type
 -- and declaring module, sorted so the text does not depend on import-clause order.
+--
+-- [own] is the module being checked.  The annotation the message shows names a
+-- type that module declares when one is a candidate: a record of an imported
+-- module can be one this module has no name for.
 export
 ambiguousFieldDeclsMsg : String ->
+  String ->
   List String ->
   List (String, RecordInfo) ->
   String
-ambiguousFieldDeclsMsg fname owners cands =
+ambiguousFieldDeclsMsg own fname owners cands =
   let keys = map fst cands
   if listLen (dedup keys) == listLen keys then
-    ambiguousFieldMsg fname owners
+    ambiguousFieldExampleMsg fname owners (ownedKeyOr (headL owners) own cands)
   else
     let tys = sortUniqS (map fieldDeclTypeName cands)
     let descrs = sortUniqS (map fieldDeclDescr cands)
     "ambiguous field `.\{fname}`: it is declared by \{joinWith " and by " descrs} and the record type is undetermined; annotate the record, as in `(r : \{headL tys}).\{fname}`"
+
+ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
+ownedKeyOr fallback own cands =
+  match filter ((_, ri) => recordOwnerModule ri == Some own) cands
+    (k, _) :: _ => k
+    [] => fallback
 
 fieldDeclTypeName : (String, RecordInfo) -> String
 fieldDeclTypeName (k, ri) = optionOr k (headTyconNameMono (recordResultMono ri))
@@ -753,9 +797,19 @@ export
 unknownFieldMsg : String -> String -> String
 unknownFieldMsg fname rname = "no field `\{fname}` in `\{rname}`"
 
--- Dot-access on a type exported abstractly: byte-identical to resolve.mdk's
--- AbstractFieldAccess ppResError, so a destructure (`Point { x }`, caught in
--- resolve) and a dot-access (`p.x`, caught here in typecheck) read the same.
+-- A field read that no record type in scope can answer, whatever the
+-- receiver; [receiver] is the receiver's type when it has one.
+export
+undeclaredFieldMsg : String -> Option String -> String
+undeclaredFieldMsg fname receiver =
+  let whose = match receiver
+    Some ty => " in `\{ty}`"
+    None => ""
+  "no field `\{fname}`\{whose}: no record type in scope declares a field of that name"
+
+-- Dot-access (`p.x`) on a value of a type exported abstractly.  A record head
+-- over such a type (`Point { x }`) never reaches here: it is a constructor
+-- occurrence the import does not bind, refused in resolve.
 export
 abstractFieldMsg : String -> String -> String
 abstractFieldMsg tname fname =
@@ -769,7 +823,11 @@ missingFieldMsg fname rname = "missing field `\{fname}` in `\{rname}`"
 export
 ambiguousFieldMsg : String -> List String -> String
 ambiguousFieldMsg fname owners =
-  "ambiguous field `.\{fname}`: it is declared by \{joinAnd (map backticked owners)} and the record type is undetermined; annotate the record, as in `(r : \{headL owners}).\{fname}`"
+  ambiguousFieldExampleMsg fname owners (headL owners)
+
+ambiguousFieldExampleMsg : String -> List String -> String -> String
+ambiguousFieldExampleMsg fname owners example =
+  "ambiguous field `.\{fname}`: it is declared by \{joinAnd (map backticked owners)} and the record type is undetermined; annotate the record, as in `(r : \{example}).\{fname}`"
 
 -- TYPECHECK-AUDIT D1: convert resolve-not-pre-screened error shapes (unknown
 -- record / constructor, unbound variable) from uncatchable interpreter panics
@@ -845,6 +903,13 @@ overAppliedMsg : String -> Int -> Int -> String
 overAppliedMsg name takes applied =
   "`\{name}` takes \{argumentCount takes} but is applied to \{intToString applied}"
 
+-- A callee name as a message spells it: a generated name is rendered by its role
+-- (the write behind `:=` is `setRef`), since the generated name itself is
+-- unspellable in source and so names nothing a reader can look up.
+export
+calleeSpelling : String -> String
+calleeSpelling n = if n == setRefName then "setRef" else n
+
 -- The callee as a message names it: backticked when known, else a generic phrase.
 calleeLabel : Option String -> String
 calleeLabel (Some n) = "`\{n}`"
@@ -853,16 +918,20 @@ calleeLabel None = "this function"
 export
 containerArgMsg : Option String -> String -> String
 containerArgMsg fn argTy =
-  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint argTy}"
+  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint fn argTy}"
 
 -- Actionable-fix hint appended to `containerArgMsg`.  Special-cases `String`
 -- (the most common scalar handed to `map`): a String's characters are reachable
 -- via `string.toChars`, so name that conversion rather than a generic one.
+-- `length` of a string is not a walk over its characters: the `string` module
+-- has the function, under the name the prelude's `length` already holds.
 export
-containerArgHint : String -> String
-containerArgHint "String" =
+containerArgHint : Option String -> String -> String
+containerArgHint (Some "length") "String" =
+  "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`"
+containerArgHint _ "String" =
   "to work over the string's characters, convert it with `string.toChars` first"
-containerArgHint argTy = "convert the `\{argTy}` to a `List` first"
+containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
 
 -- #894: `containerArgMsg` above hard-codes "a container (like List or Array)",
 -- which is right for a genuine container-consuming HOF (`map`, `filter`, …) but
@@ -887,6 +956,8 @@ doBindArgMsg argTy =
 
 export
 doBindArgHint : String -> String
+doBindArgHint "Unit" =
+  "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`"
 doBindArgHint argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
 
 -- The same container-vs-scalar shape, when the parameter's head variable carries
@@ -915,11 +986,11 @@ renderCallArg (ELit (LString s)) = Some ("\"" ++ s ++ "\"")
 renderCallArg (ELit (LChar c)) = Some ("'" ++ c ++ "'")
 renderCallArg (ELit (LByte n)) = Some (intToString n)
 renderCallArg (EVar n) = Some n
-renderCallArg (EVarId n _) = Some n
-renderCallArg (EMethodAt n _) = Some n
-renderCallArg (EDictAt n _) = Some n
+renderCallArg (ERef n _) = Some n
+renderCallArg (EMethodAt n _ _) = Some n
+renderCallArg (EDictAt n _ _) = Some n
 renderCallArg (EUnOp "-" e _) = map ("-" ++ _) (renderCallArg e)
-renderCallArg (ELit _ | EUnOp _ _ _ | EApp _ _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EDoOrigin _ _) =
+renderCallArg (ELit _ | EUnOp _ _ _ | EApp _ _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EDoOrigin _ _) =
   None
 
 -- all-or-nothing render of every tuple element.
@@ -1017,6 +1088,11 @@ implHeadIndexMsg : String -> String -> String
 implHeadIndexMsg head written =
   "impl head `\{head} \{written}` writes an `Authority` index, but an instance is chosen by the type's head and covers every index; write a name in the slot instead of `\{written}`"
 
+export
+implHeadQualifierMsg : String -> String
+implHeadQualifierMsg written =
+  "impl head writes `\{written}`, but an instance is chosen by the type's shape and states no authority: it holds at the unqualified type, where a qualified value is used with its qualifier forgotten; write the type without the qualifier"
+
 -- the coherence error string for one conflicting pair (OverlappingImpls).  Reached
 -- ONLY by the HARD class since F-3d — two mutually-⊑ (α-equal up to renaming) heads,
 -- for which "make them disjoint" really is the fix, because no third impl can rank
@@ -1060,6 +1136,16 @@ cohCrossModuleMsg : String -> String -> String -> String
 cohCrossModuleMsg iface mid1 mid2 =
   "conflicting `impl \{iface}`: defined in both `\{mid2}` and `\{mid1}`"
 
+-- two incomparable heads in modules that do not import each other.  The remedy is
+-- in the message because the hard channel carries no `help`.  Importing one module
+-- from the other puts both impls in one scope, where a goal matching both is
+-- reported at the goal, and the impl at the common instance is legal there.
+export
+cohUnrelatedMsg : String -> List Mono -> List Mono -> String -> String -> String
+cohUnrelatedMsg iface xs ys mid1 mid2 = match cohPpPair xs ys
+  (s1, s2) =>
+    "overlapping impls of \{iface} (defined in `\{mid2}` and `\{mid1}`): neither \{s1} nor \{s2} is more specific than the other, and neither module imports the other, so each would pick its own impl for a type both match; import one module from the other and add an impl at the two heads' common instance there, or make the two heads disjoint"
+
 export
 superContextUndeclaredMsg : String ->
   Bool ->
@@ -1089,7 +1175,7 @@ missingImplMethodMsg iface tys method =
 export
 ordinalSentinelMsg : String
 ordinalSentinelMsg =
-  "internal error: the whole-program final checks (coherence, interface cycles, phantom methods, superinterface existence) were reached with an unknown module ordinal, so they cannot say what is in scope here. This is a compiler bug, not a problem with this program — please report it. The checks below this point may be incomplete"
+  "internal error: this module was checked with an unknown module ordinal, so the checks that read what is in scope for a module (written-type kinds, graded impl heads, coherence, interface cycles, phantom methods, superinterface existence) cannot say what is in scope here. This is a compiler bug, not a problem with this program — please report it. Those checks may be incomplete"
 
 -- e.g. ["A", "B", "A"] → "cyclic superinterface: A requires B requires A"
 export
@@ -1292,6 +1378,15 @@ effectEscapeMsg : String -> List Atom -> List String -> List Atom -> String
 effectEscapeMsg name declared tail extras =
   "`\{name}` performs <\{renderAtoms extras}> but its signature allows only \{renderDeclaredRow declared tail}; add <\{renderAtoms extras}> to the declared row"
 
+-- The `help:` line of an effect that a binding performs beyond the closed
+-- row of its own signature.
+export
+signatureRowHelp : String -> List Atom -> List Atom -> String
+signatureRowHelp name [] extras =
+  "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras}>` before its result type, or leave the signature off"
+signatureRowHelp name declared _ =
+  "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
+
 renderDeclaredRow : List Atom -> List String -> String
 renderDeclaredRow declared [] = "<\{renderAtoms declared}>"
 renderDeclaredRow [] tails = "<\{joinWith " | " tails}>"
@@ -1410,6 +1505,17 @@ ambigReexportHelp : String -> String -> List String -> String
 ambigReexportHelp n depId mids =
   "`\{depId}` re-exports more than one `\{n}`; import the definition you mean directly, as in `import \{firstMid mids}.{\{n}}`"
 
+-- A use of alias key [k] bound to [n] declarations of the modules [mids]
+-- (SHADOW-SEMANTICS L10(b)).  The remedy depends on each declaring module's own
+-- surface, which `check` reads, so the message points there.
+export
+ambiguousAliasUseMsg : String -> Int -> List String -> String
+ambiguousAliasUseMsg k n mids =
+  let through = match splitOnChar '.' k
+    [a, _] => " through the alias `\{a}`"
+    _ => ""
+  "ambiguous occurrence: `\{k}` is bound\{through} to \{intToString n} declarations, in \{joinAnd (map backticked mids)}, and this use does not pick one; import the one you mean from its declaring module under a member alias instead"
+
 firstMid : List String -> String
 firstMid (m :: _) = m
 firstMid [] = "<module>"
@@ -1444,12 +1550,12 @@ appSpineName (EDoOrigin _ e) = appSpineName e
 appSpineName (EAnnot e _) = appSpineName e
 appSpineName (EApp f _) = appSpineName f
 appSpineName (EVar n) = Some n
-appSpineName (EVarId n _) = Some n
+appSpineName (ERef n _) = Some n
 appSpineName (EVarAt n _) = Some n
 -- #2705: every driver marks now, so a callee can arrive as the marked occurrence
 -- shape; it still has the name a message wants.
-appSpineName (EMethodAt n _) = Some n
-appSpineName (EDictAt n _) = Some n
+appSpineName (EMethodAt n _ _) = Some n
+appSpineName (EDictAt n _ _) = Some n
 appSpineName _ = None
 
 -- The ordinal of the zero-based position [i].
@@ -1483,11 +1589,30 @@ noImplFoundMsg iface args = "no impl of \{iface} for \{ppPredArgsShared args}"
 -- pre-existing user-interface case (`No impl of Printable for Foo`).  For those the
 -- only real fix is to write the impl, so that is all we advise.
 export
-noImplAdvice : String -> String -> String
-noImplAdvice iface n
+noImplAdvice : String -> String -> Int -> String
+noImplAdvice iface n applied
   | derivableIface iface =
-    "add `deriving \{iface}` to `\{n}` or write `impl \{iface} \{n}`"
-  | otherwise = "write `impl \{iface} \{n}`"
+    "add `deriving \{iface}` to `\{n}` or write `impl \{iface} \{head}`"
+  | otherwise = "write `impl \{iface} \{head}`"
+  where
+    head = implHeadText n applied
+
+-- How many arguments the head of [t] is applied to.
+export
+appliedArgs : Mono -> Int
+appliedArgs t = match normalize t
+  TApp a _ => 1 + appliedArgs a
+  TQual a _ => appliedArgs a
+  _ => 0
+
+-- The head an `impl` for the type [n] is written with, for a goal that has
+-- [n] applied to [applied] arguments: an impl head takes a variable for each,
+-- and the bare name is the head only of a goal at the constructor itself
+-- (`Mappable Option`).
+implHeadText : String -> Int -> String
+implHeadText n applied
+  | applied <= 0 = n
+  | otherwise = "(\{n} \{joinWith " " (take applied missingArgNames)})"
 
 -- The interfaces desugar.mdk can actually synthesize an impl for (deriveForData /
 -- deriveForNewtype).  `Generic` is data-only; the other four cover both.
@@ -1580,12 +1705,18 @@ cyclicValueMsg : String -> List String -> String
 cyclicValueMsg name path =
   "top-level value `\{name}` evaluates itself while it is initialised, through `\{joinWith " -> " path}`; a top-level value is initialised once, in dependency order, so it cannot depend on itself. Make it a function, `\{name} () = ...`, or move the recursive reference under a `defer` block or a lambda that initialisation does not call"
 
--- [path] runs from the value through the nodes it may reach to the impl, spelled `impl I T`;
--- an imported function is spelled as the module names it.  The fix offered is never an
--- import of [implModule], which may import [mid] itself.
+-- [head] is the impl's argument types as written; [homes] are the modules that may declare
+-- it, empty where the drive carries no module identity (a flat probe with the prelude
+-- inlined).
 export
-unimportedImplMsg : String -> String -> ForeignImpl -> List String -> String
-unimportedImplMsg mid name foreign path =
-  let implLabel = foreign.fiLabel
-  let implModule = foreign.fiModule
-  "top-level value `\{name}` may run `\{implLabel}` (declared in module `\{implModule}`) while it is initialised, through `\{joinWith " -> " path}`; module `\{mid}` does not import `\{implModule}`, and modules are initialised in import order, so `\{implModule}` can be initialised after `\{name}`. Move the impl into `\{mid}` or a module it imports, or make `\{name}` a function, `\{name} () = ...`"
+orphanImplMsg : String -> String -> List String -> String
+orphanImplMsg iface head homes =
+  let named = if isEmptyL homes then "" else " (\{quotedNames homes})"
+  "impl of `\{iface}` for `\{head}` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `\{iface}` or of one of the head's types\{named}, or wrap the type in a local `data`"
+
+-- The help a diagnostic carries for [help].  A caller with nothing to add
+-- passes `""`, and every `Some` is rendered as a `help:` line.
+export
+helpText : String -> Option String
+helpText "" = None
+helpText help = Some help

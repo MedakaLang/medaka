@@ -1,0 +1,45 @@
+{- | `ensureDirIn` (`pds/shell/datadir.mdk`) on each kind of path it can be
+   given: a path that holds a regular file or a dangling link is an `Err`
+   carrying the host's `EEXIST` text, an existing directory and a fresh path
+   are `Ok ()`. -}
+
+import fs.{errCode, isDir}
+import io.{runVerb}
+import path.{joinPath}
+import test.{Expectation, expectEqual, fail}
+import test_process.{withScratchDir}
+import shell.datadir.{ensureDirIn}
+
+-- The token a host `Err` opens with, `"Ok"` for a success.
+codeOf : Result String a -> String
+codeOf (Ok _) = "Ok"
+codeOf (Err e) = errCode e
+
+-- `file.txt`, a regular file; `adir`, a directory; `dangling`, a link to nothing.
+buildDataDirFixtures : String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+buildDataDirFixtures root = do
+  () <- writeFile (joinPath root "file.txt") "x"
+  () <- makeDir (joinPath root "adir")
+  _ <- runVerb "ln" ["-s", "nowhere", joinPath root "dangling"]
+  Ok ()
+
+withDataDir : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withDataDir check = withScratchDir (dir => match buildDataDirFixtures dir
+  Err e => fail "could not build the fixtures: \{e}"
+  Ok _ => check dir)
+
+test "ensureDirIn of a regular file is an EEXIST Err" = withDataDir (dir =>
+  expectEqual "EEXIST" (codeOf (ensureDirIn dir (joinPath dir "file.txt"))))
+
+test "ensureDirIn of a dangling link is an EEXIST Err" = withDataDir (dir =>
+  expectEqual "EEXIST" (codeOf (ensureDirIn dir (joinPath dir "dangling"))))
+
+test "ensureDirIn of a directory that exists is Ok" = withDataDir (dir =>
+  expectEqual (Ok ()) (ensureDirIn dir (joinPath dir "adir")))
+
+test "ensureDirIn of a fresh path is Ok and creates the directory" = withDataDir
+  (dir =>
+    let fresh = joinPath dir "fresh"
+    expectEqual (Ok (), Ok True) (ensureDirIn dir fresh, isDir fresh))

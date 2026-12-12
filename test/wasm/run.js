@@ -67,13 +67,48 @@ const vfs = {
     try { fs.fchmodSync(fd, mode); fs.writeFileSync(fd, buf); } finally { fs.closeSync(fd); }
   },
   appendFile: (p, buf) => fs.appendFileSync(p, buf), // creates the file when absent
-  // stat(2) following links; the time is whole seconds, as st_mtime
+  // stat(2) following links; the time is seconds with their fraction, as st_mtim
   stat: (p) => {
     const st = fs.statSync(p);
-    return { size: st.size, isDir: st.isDirectory(), isFile: st.isFile(), mtime: Math.floor(st.mtimeMs / 1000), mode: st.mode & 0o7777 };
+    return { size: st.size, isDir: st.isDirectory(), isFile: st.isFile(), mtime: st.mtimeMs / 1000, mode: st.mode & 0o7777 };
   },
   readdir: (p) => fs.readdirSync(p),
   rename: (a, b) => fs.renameSync(a, b),
+  createPrivateEntry: (p, directory) => {
+    if (directory) {
+      try { fs.mkdirSync(p, 0o700); }
+      catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+      return true;
+    }
+    let fd;
+    try { fd = fs.openSync(p, 'wx', 0o600); }
+    catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+    try { fs.closeSync(fd); }
+    catch (e) {
+      try { fs.unlinkSync(p); } catch (_) { /* Preserve the close failure. */ }
+      throw e;
+    }
+    return true;
+  },
+  // readlink(2): the text the link holds
+  readlink: (p) => fs.readlinkSync(p),
+  // symlink(2): the target is stored as written and never resolved
+  symlink: (target, p) => fs.symlinkSync(target, p),
+  // utimensat(2) following links: access and modification time, in seconds with their fraction
+  utimes: (p, seconds) => fs.utimesSync(p, seconds, seconds),
+  // lstat(2): whether the entry itself is a link, a dangling one included
+  isSymlink: (p) => fs.lstatSync(p).isSymbolicLink(),
+  // chmod(2) on the entry itself, never a link's target
+  chmod: (p, mode) => {
+    if (fs.lstatSync(p).isSymbolicLink()) {
+      const e = new Error(`EOPNOTSUPP: operation not supported on socket, chmod '${p}'`);
+      e.code = 'EOPNOTSUPP';
+      throw e;
+    }
+    fs.chmodSync(p, mode);
+  },
+  // mkdtemp(3) under `base`; the path is made absolute
+  mkdtemp: (base, prefix) => nodePath.resolve(fs.mkdtempSync(nodePath.join(base, prefix))),
   mkdir: (p) => fs.mkdirSync(p, 0o755),
   unlink: (p) => fs.unlinkSync(p),   // a link is removed itself, not its target
   rmdir: (p) => fs.rmdirSync(p),

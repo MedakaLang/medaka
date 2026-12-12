@@ -21,12 +21,20 @@
 -- ⚠️ Its body must NOT be `index _ _ = []`: `[]` is what a broken impl returning
 -- the empty list yields too, and it is what the prelude would print for an
 -- out-of-range index. The SECOND ROW is a value only this impl can produce.
-impl Index (List (List b)) Int (List b) where
-  index xss _ = match xss
-    _::y::_ => y
-    _ => []
+-- The rows are `Cell`s, a type of this module, so the user impl sits below the
+-- prelude's `List` head and is legal; the goal and its two matching impls keep
+-- the shape they had at `List (List b)`.
+data Cell a = Cell a
 
-firstRow : List (List a) -> List a
+unCell : Cell a -> a
+unCell (Cell x) = x
+
+impl Index (List (Cell b)) Int (Cell b) where
+  index xss _ = match xss
+    _ :: y :: _ => y
+    _ => panic "no second row"
+
+firstRow : List (Cell a) -> Cell a
 firstRow xss = index xss 0
 
-main = println (firstRow [[1, 2], [3]])
+main = println (unCell (firstRow [Cell 1, Cell 2]))

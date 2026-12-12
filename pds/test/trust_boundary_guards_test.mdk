@@ -5,7 +5,7 @@
    value: its result type has no `Result` channel. Medaka has no catchable panics, so they cannot be
    asserted IN PROCESS — the first abort would shadow every later assertion.
    This gate spawns `pds/test/guard_probes_main.mdk` ONE CASE PER PROCESS
-   (`medaka run … <case>`) and grades the outcome from outside, exactly as
+   (`medaka run --engine=eval … <case>`) and grades the outcome from outside, exactly as
    the retired script did — `io.runVerb`, reached here through
    `test_process`, is the same spawn the shell used.
 
@@ -25,7 +25,7 @@
    literal, which `test/fixed_width_refusal_fixtures` pins.
 
    SCOPE, stated honestly (inherited from the retired script): this is the
-   EVAL arm only (`medaka run`). `uvarintEncode` has no native cell.
+   EVAL arm only (`medaka run --engine=eval`). `uvarintEncode` has no native cell.
 
    ANTI-ROT FLOOR (docs/ops/TESTING-DESIGN.md §0: "this didn't run" is
    indistinguishable from "this passed"): `cells` below is the roster every
@@ -55,7 +55,10 @@ probe () = underRoot "pds/test/guard_probes_main.mdk"
    is the exact inversion a control case exists to catch. -}
 expectControlCase : String -> String -> <Exec, IO> Expectation
 expectControlCase caseName wantLine =
-  expectSpawnOkLine (medakaBin ()) ["run", probe (), caseName] wantLine
+  expectSpawnOkLine
+    (medakaBin ())
+    ["run", "--engine=eval", probe (), caseName]
+    wantLine
 
 -- The cells, from RUN-PDS0-036 / #1727 and #3210: case name paired
 -- with its grading shape and the exact text that must appear. `Err` is a
@@ -72,8 +75,13 @@ cellFloor : Int
 cellFloor = 2
 
 runCell : (String, Result String String) -> <Exec, IO> (String, Expectation)
-runCell (name, Err wantMessage) =
-  (name, expectSpawnFails (medakaBin ()) ["run", probe (), name] wantMessage)
+runCell (name, Err wantMessage) = (
+  name,
+  expectSpawnFails
+    (medakaBin ())
+    ["run", "--engine=eval", probe (), name]
+    wantMessage,
+)
 runCell (name, Ok wantLine) = (name, expectControlCase name wantLine)
 
 -- Every cell spawned exactly once, shared by every assertion below —

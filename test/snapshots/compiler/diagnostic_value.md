@@ -1,11 +1,11 @@
 # META
-source_lines=56
+source_lines=60
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc}
 import support.diag_codes.{DiagCode, DiagKind(..), codeKind, codeText, kindText}
 
-public export data Severity = SevError | SevWarning
+public export data Severity = SevError | SevWarning deriving (Eq)
 
 -- A structured diagnostic: severity + human-readable message + an optional
 -- source span (B.10.2b).  `Some` for type errors (expr-level span from the
@@ -25,7 +25,10 @@ public export data Severity = SevError | SevWarning
 -- `Loc` span with the replacement string.
 -- `FixEdits` is a lint fix: an applicability name ("safe", "unsafe",
 -- "suggest") and several span edits that apply together.
-public export data Fix = Fix Loc String | FixEdits String (List (Loc, String))
+public export data Fix =
+  | Fix Loc String
+  | FixEdits String (List (Loc, String))
+  deriving (Eq)
 
 -- A diagnostic id is a compiler code or a lint rule name, two sources that share the one
 -- `Diag`; neither is the other's failure case, so `Result` does not fit.
@@ -34,6 +37,7 @@ public export data DiagId = Coded DiagCode | LintRule String deriving (Eq)
 
 public export data Diag =
   Diag Severity DiagId String (Option Loc) (Option String) (Option Fix)
+  deriving (Eq)
 
 -- The text of [i] as `--json`, the LSP and the baselines carry it.
 export
@@ -63,10 +67,13 @@ mkDiag sev code msg loc = Diag sev (Coded code) msg loc None None
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" false) (mem "DiagKind" true) (mem "codeKind" false) (mem "codeText" false) (mem "kindText" false))))
 (DData Public "Severity" () ((variant "SevError" (ConPos)) (variant "SevWarning" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "Severity")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SevError") (PCon "SevError")) () (EVar "True")) (arm (PTuple (PCon "SevWarning") (PCon "SevWarning")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "Fix" () ((variant "Fix" (ConPos (TyCon "Loc") (TyCon "String"))) (variant "FixEdits" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "String")))))) ())
+(DImpl true "Eq" ((TyCon "Fix")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Fix" (PVar "$der$a0") (PVar "$der$a1")) (PCon "Fix" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "FixEdits" (PVar "$der$a0") (PVar "$der$a1")) (PCon "FixEdits" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "DiagId" () ((variant "Coded" (ConPos (TyCon "DiagCode"))) (variant "LintRule" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "DiagId")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "Coded" (PVar "__a0")) (PCon "Coded" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple (PCon "LintRule" (PVar "__a0")) (PCon "LintRule" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Eq" ((TyCon "DiagId")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Coded" (PVar "$der$a0")) (PCon "Coded" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LintRule" (PVar "$der$a0")) (PCon "LintRule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "Diag" () ((variant "Diag" (ConPos (TyCon "Severity") (TyCon "DiagId") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix"))))) ())
+(DImpl true "Eq" ((TyCon "Diag")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Diag" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3") (PVar "$der$a4") (PVar "$der$a5")) (PCon "Diag" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2") (PVar "$der$b3") (PVar "$der$b4") (PVar "$der$b5"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
 (DTypeSig true "diagIdText" (TyFun (TyCon "DiagId") (TyCon "String")))
 (DFunDef false "diagIdText" ((PCon "Coded" (PVar "c"))) (EApp (EVar "codeText") (EVar "c")))
 (DFunDef false "diagIdText" ((PCon "LintRule" (PVar "r"))) (EVar "r"))
@@ -83,10 +90,13 @@ mkDiag sev code msg loc = Diag sev (Coded code) msg loc None None
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" false) (mem "DiagKind" true) (mem "codeKind" false) (mem "codeText" false) (mem "kindText" false))))
 (DData Public "Severity" () ((variant "SevError" (ConPos)) (variant "SevWarning" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "Severity")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SevError") (PCon "SevError")) () (EVar "True")) (arm (PTuple (PCon "SevWarning") (PCon "SevWarning")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "Fix" () ((variant "Fix" (ConPos (TyCon "Loc") (TyCon "String"))) (variant "FixEdits" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "String")))))) ())
+(DImpl true "Eq" ((TyCon "Fix")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Fix" (PVar "$der$a0") (PVar "$der$a1")) (PCon "Fix" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "FixEdits" (PVar "$der$a0") (PVar "$der$a1")) (PCon "FixEdits" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "DiagId" () ((variant "Coded" (ConPos (TyCon "DiagCode"))) (variant "LintRule" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "DiagId")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "Coded" (PVar "__a0")) (PCon "Coded" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple (PCon "LintRule" (PVar "__a0")) (PCon "LintRule" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Eq" ((TyCon "DiagId")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Coded" (PVar "$der$a0")) (PCon "Coded" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LintRule" (PVar "$der$a0")) (PCon "LintRule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "Diag" () ((variant "Diag" (ConPos (TyCon "Severity") (TyCon "DiagId") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix"))))) ())
+(DImpl true "Eq" ((TyCon "Diag")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Diag" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3") (PVar "$der$a4") (PVar "$der$a5")) (PCon "Diag" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2") (PVar "$der$b3") (PVar "$der$b4") (PVar "$der$b5"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
 (DTypeSig true "diagIdText" (TyFun (TyCon "DiagId") (TyCon "String")))
 (DFunDef false "diagIdText" ((PCon "Coded" (PVar "c"))) (EApp (EVar "codeText") (EVar "c")))
 (DFunDef false "diagIdText" ((PCon "LintRule" (PVar "r"))) (EVar "r"))

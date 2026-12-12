@@ -116,3 +116,40 @@ export
 initList : List a -> List a
 initList [] = []
 initList (x::xs) = x :: initList xs
+
+-- Delimiter splitting and counting newlines are distinct from grapheme work.
+import string as S
+splitDot : String -> List String
+splitDot s = S.split "." s
+
+splitComma : String -> List String
+splitComma s = S.split "," s
+
+countNl : String -> Int
+countNl s = S.countOccurrences "\n" s
+
+countOf : String -> Int
+countOf s = stringLength s
+
+-- A grapheme-named wrapper remains a candidate for grapheme's exports.
+import grapheme as G
+graphemeCount : String -> Int
+-- expect-next-line rule-stdlib-reimpl
+graphemeCount s = G.count s + 0
+
+countGraphemes : String -> Int
+-- expect-next-line rule-stdlib-reimpl
+countGraphemes s = G.count s + 0
+
+splitGraphemes : String -> List String
+-- expect-next-line rule-stdlib-reimpl
+splitGraphemes s = G.split s ++ []
+
+graphemeSplit : String -> List String
+-- expect-next-line rule-stdlib-reimpl
+graphemeSplit s = G.split s ++ []
+
+-- Another module's split remains a candidate under its usual naming rules.
+splitParts : String -> String -> List String
+-- expect-next-line rule-stdlib-reimpl
+splitParts _ s = [s]

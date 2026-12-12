@@ -16,6 +16,7 @@ import test_process.{underRoot}
 import frontend.parser.{parse, parseLocated}
 import frontend.desugar.{desugar, desugarIn}
 import frontend.ast.{BinderId(..)}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
 import types.tc_types.{ElabFacts(..), ElabResult(..)}
 import types.runtime_types.{
@@ -41,11 +42,11 @@ rowsOf modules = do
   let ElabResult { erFacts = facts, ... } =
     elaborateModules
       defaultDriveInputs
-      (desugar (parse rsrc))
-      (desugar (parse csrc))
-      (map
-        (m => (fst m, desugarIn (fst m) (parseLocated (joinNl (snd m)))))
-        modules)
+      (resolveGraph
+        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        (map
+          (m => (fst m, desugarIn (fst m) (parseLocated (joinNl (snd m)))))
+          modules))
   Ok (values facts.efBinders)
 
 -- The table holding exactly [rows].
@@ -196,7 +197,7 @@ test "the two section binders of one function are typed apart" =
       "sec xs ys = (map (+ 1) xs, map (+ 1.5) ys)",
       "main = println (sec [1] [2.0])",
     ]
-    (rows => expectEqual [RTFloat, RTInt] (typesOf "_s" rows))
+    (rows => expectEqual [RTFloat, RTInt] (typesOf "$sec$s" rows))
 
 test "two lambdas binding the same name are typed apart" =
   withMain
@@ -226,7 +227,7 @@ test "a derived Eq binds each constructor's field at its own type" =
       "data Shape = Circle Float | Square Int deriving (Eq)",
       "main = println (Circle 1.0 == Square 2)",
     ]
-    (rows => expectEqual [RTFloat, RTInt] (typesOf "__a0" rows))
+    (rows => expectEqual [RTFloat, RTInt] (typesOf "$der$a0" rows))
 
 test "constructor cells, the other scalars and opaque values" =
   withMain

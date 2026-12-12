@@ -1,0 +1,66 @@
+-- Large-input tests for `concurrentAtMost` and `withPermit` of
+-- `stdlib/async.mdk`.
+--
+-- These run lists of 20,000 tasks through a pool or a semaphore, which the tree evaluator
+-- cannot do in reasonable time: it has no tail-call optimisation and caps call
+-- depth at 25000.  The module is therefore rostered native-only in
+-- `test/stdlib_suite_test.mdk`.
+
+import async.{
+  Async,
+  concurrent,
+  concurrentAtMost,
+  liftIO,
+  newSemaphore,
+  runAsync,
+  withPermit,
+  yield,
+}
+import list.{isSorted}
+import test.{expectAll, expectAtMost, expectEqual, expectTrue}
+
+test "20,000 trivial tasks with a limit of 8 answer their values in input order" =
+  let values =
+    runAsync (concurrentAtMost 8 (map (k => deferPure k) [0..=19999]))
+  expectEqual [0..=19999] values
+
+test "20,000 tasks that each yield, with a limit of 8, answer their values in input order" =
+  let tasks = map (k => deferThen yield (_ => deferPure (k * 2))) [0..=19999]
+  let values = runAsync (concurrentAtMost 8 tasks)
+  expectAll [
+    expectEqual 20000 (length values),
+    expectTrue (isSorted values),
+    expectEqual (sum (map (* 2) [0..=19999])) (sum values),
+  ]
+
+test "20,000 tasks that each take one of 8 permits answer their values in input order" =
+  let tasks sem = map (k => withPermit sem (deferPure k)) [0..=19999]
+  let values =
+    runAsync (deferThen (newSemaphore 8) (sem => concurrent (tasks sem)))
+  expectEqual [0..=19999] values
+
+-- Counts itself inside while it yields once, and answers `k`.
+holding : Ref Int -> Ref Int -> Int -> Async e Int
+holding inside peak k = deferThen (liftIO (u =>
+  enterOne inside peak)) (_ => deferThen yield (_ => liftIO (u =>
+  leaveOne inside k)))
+
+test "20,000 tasks that each yield inside one of 8 permits answer their values in input order, with at most 8 inside at once" =
+  let inside = Ref 0
+  let peak = Ref 0
+  let task sem k = withPermit sem (holding inside peak k)
+  let values =
+    runAsync
+      (deferThen (newSemaphore 8) (sem =>
+        concurrent (map (task sem) [0..=19999])))
+  expectAll [expectEqual [0..=19999] values, expectAtMost 8 !peak]
+
+enterOne : Ref Int -> Ref Int -> Unit
+enterOne inside peak =
+  inside := !inside + 1
+  peak := max !peak !inside
+
+leaveOne : Ref Int -> Int -> Int
+leaveOne inside k =
+  inside := !inside - 1
+  k

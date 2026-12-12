@@ -1,0 +1,81 @@
+from pathlib import Path
+import ctypes as c
+import json
+import shutil
+import struct
+import subprocess as sp
+import sys
+import tempfile
+
+repo, raw, scratch = map(Path, sys.argv[1:])
+out = Path(tempfile.mkdtemp(prefix="vm-packed-library-", dir=scratch))
+print(out, flush=True)
+data = (raw / "library-offsets.bin").read_bytes()
+rows = [list(map(int, line[6:].split(","))) for line in (raw / "library-offsets.S").read_text().splitlines() if line.startswith(".long ")]
+z = c.CDLL("libzstd.so.1")
+z.ZSTD_compressBound.argtypes = [c.c_size_t]
+z.ZSTD_compressBound.restype = c.c_size_t
+z.ZSTD_compress.argtypes = [c.c_void_p, c.c_size_t, c.c_void_p, c.c_size_t, c.c_int]
+z.ZSTD_compress.restype = c.c_size_t
+z.ZSTD_isError.argtypes = [c.c_size_t]
+names = []
+records = []
+packed = bytearray()
+for start,n,refs,nrefs,sizes,ncells,*roots in rows:
+    assert refs == start+n and sizes == refs+4*nrefs
+    mid = start+roots[0]
+    length = struct.unpack_from("<Q",data,mid+8)[0]
+    name = data[mid+24:mid+24+length].decode("ascii")
+    end = sizes+4*ncells
+    part = data[start:end]
+    buf = c.create_string_buffer(z.ZSTD_compressBound(len(part)))
+    k = z.ZSTD_compress(buf,len(buf),part,len(part),5)
+    assert not z.ZSTD_isError(k)
+    records.append([len(packed),k,len(part),n,refs-start,nrefs,sizes-start,ncells,*roots])
+    packed.extend(buf.raw[:k])
+    names.append(name)
+assert len(rows) == 122
+(out/"packed.bin").write_bytes(packed)
+print("independently compressed records", len(records), "raw",len(data),"packed",len(packed),flush=True)
+(out/"packed.S").write_text('.section .rodata\n.globl packed_data\npacked_data:\n.incbin "packed.bin"\n.section .note.GNU-stack,"",@progbits\n')
+sp.run(["clang-21","-c","packed.S","-o","packed.o"],cwd=out,check=True)
+source=(raw/"load.c").read_text()
+i=source.index("typedef struct")
+j=source.index("static unsigned char **loaded",i)
+source=source[:i]+'''#include <zstd.h>
+typedef struct { uint32_t start, compressed, total, bytes, refs, nrefs, sizes, ncells, roots[5]; } Entry;
+extern const unsigned char packed_data[];
+static const Entry compact_entries[] = {
+'''+''.join('{'+','.join(map(str,row[:8]))+',{'+','.join(map(str,row[8:]))+'}},\n' for row in records)+'''};
+static const char *const names[] = {'''+','.join(map(json.dumps,names))+'''};
+static const size_t compact_count = sizeof(compact_entries)/sizeof(Entry);
+static unsigned char *expand(const Entry *e) {
+  unsigned char *buf=malloc(e->total);
+  if(!buf)return NULL;
+  if(ZSTD_decompress(buf,e->total,packed_data+e->start,e->compressed)!=e->total){
+    free(buf); return NULL;
+  }
+  return buf;
+}
+'''+source[j:]
+source=source.replace('load_entry(const Entry *e)', 'load_entry(const Entry *e,const unsigned char *compact_data)').replace('fresh_entry(const Entry *e)', 'fresh_entry(const Entry *e,const unsigned char *compact_data)')
+source=source.replace('compact_data+e->start','compact_data')
+i=source.index('const Entry *e=&compact_entries[j];')
+j=source.index('    if(facts || mutable)',i)
+source=source[:i]+'''const Entry *e=&compact_entries[j];
+    if(strcmp((const char*)(intptr_t)mid+24,names[j]) || facts!=(e->roots[0]==e->roots[1]))continue;
+    unsigned char *base=expand(e);
+    if(!base)return 0;
+    if(!equal_string(mid,base+e->roots[0]) || !equal_string(compiler,base+e->roots[1]) || !equal_string(src,base+e->roots[2]) || !equal_string(bytes,base+e->roots[3])){free(base); continue;}
+'''+source[j:]
+source=source.replace('word value=fresh_entry(e);','word value=fresh_entry(e,base);\n      free(base);').replace('loaded[j]=load_entry(e);','loaded[j]=load_entry(e,base);').replace('pthread_mutex_unlock(&lock);','pthread_mutex_unlock(&lock);\n    free(base);')
+(out/"load.c").write_text(source)
+install=out/"install"
+shutil.copytree(raw/"installation/stdlib",install/"stdlib")
+cc=["clang-21","-O2","-g","-pthread","-I"+str(repo/"runtime")]
+rt=sorted(raw.glob('rt-*.o'))
+sp.run([*cc,raw/"cli.o",raw/"package.o",raw/"provenance.c",*rt,out/"load.c",out/"packed.o","-Wl,-u,mdk_pkg","-lgc","-lm","-ldl","-lzstd","-o",install/"medaka"],check=True)
+audit=(raw/"audit.c").read_text().replace('  word *left=', '  unsigned char *compact_data=expand(e);assert(compact_data);\n  word *left=').replace('fresh_entry(e)','fresh_entry(e,compact_data)').replace('(compact_data+e->start)','compact_data').replace('free(queue);','free(compact_data);free(queue);').replace('(const char*)compact_data+e->start+e->roots[0]+24','names[i]')
+(out/"audit.c").write_text(audit)
+sp.run([*cc,out/"audit.c",out/"packed.o",*rt,"-lgc","-lm","-ldl","-lzstd","-o",out/"audit"],check=True)
+print("ELF", (install/"medaka").stat().st_size,"raw ELF",(raw/"installation/medaka").stat().st_size,flush=True)

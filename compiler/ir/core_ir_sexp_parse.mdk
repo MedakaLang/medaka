@@ -65,6 +65,8 @@ import ir.core_ir.{
 import types.runtime_types.{BinderRow(..), RuntimeType, runtimeTypeFromName}
 import map as BM
 import support.util.{reverseL}
+import support.char.{isHexDigit}
+import string.{toIntRadix}
 
 -- ── tokenizer ─────────────────────────────────────────────────────────────────
 
@@ -78,11 +80,11 @@ buildSlice : Array Char -> Int -> Int -> String
 buildSlice cs i end = stringConcat (sliceChars cs i end)
 
 sliceChars : Array Char -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-sliceChars cs i end
-  | i >= end = []
-  | otherwise = charToStr (arrayGetUnsafe i cs) :: sliceChars cs (i + 1) end
+sliceChars cs i0 end = go i0
+  where
+    go i
+      | i >= end = []
+      | otherwise = charToStr (arrayGetUnsafe i cs) :: go (i + 1)
 
 isSpaceChar : Char -> Bool
 isSpaceChar ' ' = True
@@ -144,7 +146,7 @@ escPair 't' = "\\t"
 escPair 'r' = "\\r"
 escPair '"' = "\\\""
 escPair '\\' = "\\\\"
-escPair c = charToStr c
+escPair c = "\\" ++ charToStr c
 
 -- ── generic S-expression tree ─────────────────────────────────────────────────
 
@@ -183,17 +185,45 @@ unquote s =
   if n < 2 then s else stringConcat (unqFrom cs 1 (n - 1))
 
 unqFrom : Array Char -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-unqFrom cs i lim
-  | i >= lim = []
-  | otherwise =
-    let c = arrayGetUnsafe i cs
-    if c == '\\' && i + 1 < lim then
-      let next = arrayGetUnsafe (i + 1) cs
-      unescOne next :: unqFrom cs (i + 2) lim
+unqFrom cs i0 lim = go i0
+  where
+    go i
+      | i >= lim = []
+      | otherwise =
+        let c = arrayGetUnsafe i cs
+        if c == '\\' && i + 1 < lim then match unescBraced cs i lim
+          Some (str, j) => str :: go j
+          None =>
+            let next = arrayGetUnsafe (i + 1) cs
+            unescOne next :: go (i + 2)
+        else
+          charToStr c :: go (i + 1)
+
+-- `\u{H...}` at index i (the backslash): the decoded character and the index after the
+-- closing brace.  `None` when malformed (no brace, a non-hex digit, no digits, or not a
+-- scalar value), so the caller keeps the plain one-character decoding.
+unescBraced : Array Char -> Int -> Int -> Option (String, Int)
+unescBraced cs i lim
+  | i + 2 < lim
+    && arrayGetUnsafe (i + 1) cs == 'u'
+    && arrayGetUnsafe (i + 2) cs == '{' =
+    let close = hexRunEnd cs (i + 3) lim
+    if close > i + 3 && close < lim && arrayGetUnsafe close cs == '}' then do
+      code <- toIntRadix 16 (buildSlice cs (i + 3) close)
+      ch <- charFromCode code
+      Some (charToStr ch, close + 1)
     else
-      charToStr c :: unqFrom cs (i + 1) lim
+      None
+  | otherwise = None
+
+-- The index of the first character at or after j that is not a hex digit (lim if none).
+hexRunEnd : Array Char -> Int -> Int -> Int
+hexRunEnd cs j0 lim = go j0
+  where
+    go j
+      | j >= lim = lim
+      | isHexDigit (arrayGetUnsafe j cs) = go (j + 1)
+      | otherwise = j
 
 unescOne : Char -> String
 unescOne 'n' = "\n"
@@ -201,6 +231,7 @@ unescOne 't' = "\t"
 unescOne 'r' = "\r"
 unescOne '"' = "\""
 unescOne '\\' = "\\"
+unescOne '0' = "\0"
 unescOne c = charToStr c
 
 -- ── typed converters: SExp → Core IR types ───────────────────────────────────
@@ -270,7 +301,7 @@ toPat (SList ((SAtom "PVar") :: [n])) =
 toPat (SAtom "PWild") = PWild
 toPat (SList ((SAtom "PLit") :: [l])) = PLit (toLit l)
 toPat (SList ((SAtom "PCon") :: name :: args)) =
-  PCon (toStr name) (map toPat args)
+  PCon (toStr name) OriginUnresolved (map toPat args)
 toPat (SList ((SAtom "PCons") :: [h, t])) = PCons (toPat h) (toPat t)
 toPat (SList ((SAtom "PTuple") :: ps)) = PTuple (map toPat ps)
 toPat (SList ((SAtom "PList") :: ps)) = PList (map toPat ps)
@@ -279,7 +310,7 @@ toPat (SList ((SAtom "PAs") :: [n, p])) =
 toPat (SList ((SAtom "PRng") :: [lo, hi, incl])) =
   PRng (toLit lo) (toLit hi) (toBool incl)
 toPat (SList ((SAtom "PRec") :: [name, SList fields, rest])) =
-  PRec (toStr name) (map toRecPatField fields) (toBool rest)
+  PRec (toStr name) OriginUnresolved (map toRecPatField fields) (toBool rest)
 toPat (SList ((SAtom "POr") :: ps)) = POr (map toPat ps)
 toPat other = panic ("core_ir_sexp_parse: bad Pat: " ++ sexprToStr other)
 
@@ -365,7 +396,7 @@ toCExpr (SList ((SAtom "CApp") :: [f, SList args, mode, tailPos])) =
   CApp
     (toCExpr f)
     (map toCExpr args)
-    (CallSite (toCallMode mode) (toBool tailPos))
+    (CallSite (toCallMode mode) (toBool tailPos) noDeclLoc)
 toCExpr (SList ((SAtom "CLam") :: [SList pats, body])) =
   CLam (map toPat pats) (toCExpr body)
 toCExpr (SList ((SAtom "CLet") :: [isRec, pat, e1, e2])) =

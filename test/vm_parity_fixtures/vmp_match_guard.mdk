@@ -1,0 +1,4 @@
+f : Int -> String
+f n | n > 10 = "big"
+
+main = println (f 3)

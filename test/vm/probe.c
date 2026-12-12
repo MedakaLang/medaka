@@ -13,14 +13,21 @@ int vm_closure_tests(void);
 int vm_apply_tests(void);
 int vm_number_tests(void);
 int vm_dictionary_tests(void);
+int vm_dictionary_ownership_test(void);
 int vm_dictionary_null(void);
 int vm_array_tests(void);
 int vm_global_tests(void);
+int vm_global_ownership_test(void);
 int vm_constructor_tests(void);
 int vm_extern_tests(void);
 int vm_entry_tests(void);
 int vm_sequence_tests(void);
 int vm_file_bound_tests(void);
+/* The native binary owns the first two packed file ids. */
+static const char *const own_table[] = {"cli/one.mdk", "cli/two.mdk", NULL};
+const char *const *const mdk_site_files = own_table;
+
+int vm_package_load_tests(void);
 int vm_stdin_tests(void);
 int vm_host_query_tests(void);
 int vm_debug_hash_tests(void);
@@ -29,6 +36,7 @@ int vm_source_location_tests(void);
 int vm_json_report_tests(void);
 int vm_bit_tests(void);
 int vm_trap_tests(void);
+int vm_recover_tests(void);
 
 const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 
@@ -40,8 +48,11 @@ int mdk_program_main(int argc, char **argv) {
     return 0;
   }
   if (argc == 2 && !strcmp(argv[1], "--null-dictionary")) return vm_dictionary_null();
+  if (argc == 2 && !strcmp(argv[1], "--dictionary-ownership")) return vm_dictionary_ownership_test();
+  if (argc == 2 && !strcmp(argv[1], "--global-ownership")) return vm_global_ownership_test();
+  if (argc == 2 && !strcmp(argv[1], "--result-ownership")) return vm_result_tests();
   if (argc == 2 && !strcmp(argv[1], "--self-test")) {
-    if (vm_object_tests() || vm_stack_tests() || vm_result_tests() || vm_integer_test() || vm_closure_tests() || vm_apply_tests() || vm_number_tests() || vm_dictionary_tests() || vm_array_tests() || vm_global_tests() || vm_constructor_tests() || vm_extern_tests() || vm_entry_tests() || vm_sequence_tests() || vm_file_bound_tests() || vm_stdin_tests() || vm_trap_tests() || vm_host_query_tests() || vm_debug_hash_tests() || vm_byteblock_tests() || vm_bit_tests() || vm_source_location_tests() || vm_json_report_tests()) return 1;
+    if (vm_object_tests() || vm_stack_tests() || vm_integer_test() || vm_closure_tests() || vm_apply_tests() || vm_number_tests() || vm_dictionary_tests() || vm_array_tests() || vm_global_tests() || vm_constructor_tests() || vm_extern_tests() || vm_entry_tests() || vm_sequence_tests() || vm_file_bound_tests() || vm_stdin_tests() || vm_trap_tests() || vm_recover_tests() || vm_host_query_tests() || vm_debug_hash_tests() || vm_byteblock_tests() || vm_bit_tests() || vm_source_location_tests() || vm_json_report_tests() || vm_package_load_tests()) return 1;
     puts("VM runtime self-tests passed");
     return 0;
   }

@@ -1,0 +1,46 @@
+"""Measure whole source commands using two installed distributions."""
+import argparse,csv,hashlib,os,random,statistics,subprocess,time,zlib
+from pathlib import Path
+p=argparse.ArgumentParser(description=__doc__)
+for key in ('source','baseline','candidate','fixtures','reference','output'):
+    p.add_argument(key,type=Path)
+p.add_argument('--mode',choices=('hardware','wall'),default='hardware')
+p.add_argument('--cpu',type=int,required=True)
+p.add_argument('--rounds',type=int,default=5)
+a=p.parse_args();out=a.output.resolve();out.mkdir(exist_ok=False)
+os.sched_setaffinity(0,{a.cpu})
+roots={'base':a.baseline.resolve(),'candidate':a.candidate.resolve()}
+s=a.source.resolve();pds=s/'pds/test';entry=pds/'repo_vectors_main.mdk';corpus=pds/'vectors/repo_reference_corpus.txt'
+cases={'four':([s/'test/stage_count_fixtures/startup4.mdk'],b'hi\n'),
+       'fib25':([a.fixtures/'fib.mdk','25'],b'75025\n'),
+       'sql':([s/'sqlite/sql_probe.mdk'],b'round-trip (parseSelect . renderSelect == id): 87/87 PASS\nrejection  (unsupported SQL is a clean Err):   38/38 PASS\nshape      (exact canonical rendering):        12/12 PASS\nTOTAL: PASS\n'),
+       'gzip':([s/'gzip/inflate_demo.mdk',a.fixtures/'65536-L6.gz',out/'decoded'],b''),
+       'representative':([entry,'--representative',corpus],(a.reference/'representative-native.out').read_bytes()),
+       'full':([entry,corpus],(a.reference/'full-native.out').read_bytes())}
+bg={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_'))};rng=random.Random(1872+a.cpu)
+with (out/'results.tsv').open('w',buffering=1) as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(['round','case','arm','elapsed_ms','instructions','cycles'])
+    for i in range(-1,a.rounds):
+        names=list(cases);rng.shuffle(names)
+        for case in names:
+            args,want=cases[case];arms=list(roots);rng.shuffle(arms)
+            for arm in arms:
+                root=roots[arm];route=out/(case+'-'+arm+'.route')
+                env=dict(bg,MEDAKA_ROOT=os.environ['VM_REPLAY_INSTALL'],MEDAKA_STRICT='1',MEDAKA_VM_LINK='require',VM_FIB_N='25')
+                if case in ('full','representative'):env['VM_NUMBER_OBJECT']=os.environ['VM_REPLAY_OBJECT']
+                if a.mode=='hardware':env['GC_MARKERS']='1'
+                cmd=[root/'medaka','run','--engine=vm',*args]
+                if case=='gzip':(out/'decoded').unlink(missing_ok=True)
+                if i<0:env['MEDAKA_VM_LINK_REPORT']=str(route)
+                elif a.mode=='hardware':cmd=['perf','stat','-x','\t','-e','instructions:u,cycles:u','-o',out/'events','--',*cmd]
+                start=time.monotonic_ns();v=subprocess.run(cmd,cwd=out,env=env,capture_output=True,timeout=240);ms=(time.monotonic_ns()-start)/1e6
+                assert (v.returncode,v.stdout,v.stderr)==(0,want,b''),(case,arm,v.returncode,v.stdout[-200:],v.stderr[-500:])
+                if case=='gzip':assert (out/'decoded').read_bytes()==zlib.decompress(Path(args[1]).read_bytes(),31)
+                if i<0:
+                    t=route.read_text();assert 'path=linked' in t and 'libraryFrames=0' in t and 'lowered=user' in t
+                elif a.mode=='wall':writer.writerow([i,case,arm,round(ms,3),'NA','NA'])
+                else:
+                    rows=[line.split('\t') for line in (out/'events').read_text().splitlines() if '\t' in line]
+                    assert [row[2] for row in rows]==['instructions:u','cycles:u']
+                    writer.writerow([i,case,arm,round(ms,3),*(int(row[0]) for row in rows)])
+        print(i,flush=True)

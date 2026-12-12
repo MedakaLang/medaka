@@ -1,0 +1,8 @@
+-- L10(a,b), L2 rung 4: `lib.m` declares its own value `pick` and re-exports the
+-- method `pick` of `lib.c`; the own value settles the carried method, and both
+-- the alias occurrence and the bare occurrence denote it, so the sum prints
+-- 17 * 10000 + 17 = 170017 on every verb
+import lib.m as H
+import lib.m.*
+
+main = println (H.pick 5 * 10000 + pick 5)

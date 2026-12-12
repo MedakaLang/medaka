@@ -1,0 +1,7 @@
+-- L2 rung 1: the let-bound `otherwise` (n * 2) is the bare name, so `f 20` is 41, never the prelude `True` read as 1
+f : Int -> Int
+f n =
+  let otherwise = n * 2
+  otherwise + 1
+
+main = println (f 20)

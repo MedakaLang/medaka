@@ -48,6 +48,7 @@ static void restore_at_exit(void);
 
 long long mdk_stdio_open(long long unit) {
   (void)unit;
+  mdk_session_withheld("hand over its standard streams", MDK_SESSION_BUILD_INSTEAD);
   if (live) return fail(MDK_STDIO_BUSY, 0, "stdio channel already open");
   if (generation == 0x3fffffffffffffffLL) return fail(MDK_STDIO_FAILED, EOVERFLOW, "stdio token space exhausted");
   if (mdk_stdin_legacy_read) return fail(MDK_STDIO_UNSUPPORTED, 0, "stdin was already read through legacy input");

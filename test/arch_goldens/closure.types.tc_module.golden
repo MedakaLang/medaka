@@ -5,6 +5,7 @@ frontend.exhaust
 frontend.marker
 frontend.name_scope
 frontend.resolve
+frontend.resolved_check
 frontend.runtime_constructors
 frontend.visibility
 support.char
@@ -34,6 +35,7 @@ types.evidence_coverage
 types.expr_loc
 types.extern_source
 types.ffi_bindings
+types.impl_orphan
 types.invocation_basis
 types.manifest_publish
 types.module_interface

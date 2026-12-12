@@ -1,0 +1,54 @@
+"""Measure the ordinary package, the compact package, and its ordinary-reader control."""
+import argparse,csv,os,random,subprocess,time
+from pathlib import Path
+p=argparse.ArgumentParser(description=__doc__)
+for name in ['source','release','prepared','out']:p.add_argument(name,type=Path)
+p.add_argument('--cpu',type=int,required=True)
+p.add_argument('--fixed',action='store_true')
+p.add_argument('--unshared',type=Path)
+a=p.parse_args()
+out=a.out.resolve();out.mkdir();os.sched_setaffinity(0,{a.cpu})
+src=a.source.resolve();base=a.release.resolve();image=a.prepared.resolve()
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_IMAGE'))}
+env['MEDAKA_STRICT']='1';env['MEDAKA_CODEGEN_JOBS']='1'
+if a.fixed:env['GC_INITIAL_HEAP_SIZE']='2147483648'
+ref=src/'archive/perf/2026-12-02-linked-run-acceptance.xm1fvRlY'
+fib=out/'fib.mdk';fib.write_bytes((ref/'fib.mdk.txt').read_bytes())
+native=out/'fib-native'
+subprocess.run([base/'medaka','build',fib,'-o',native],env=env,cwd=out,capture_output=True,check=True)
+four=out/'first-use.mdk';four.write_text((src/'test/stage_count_fixtures/startup4.mdk').read_text()+'\nmarkerInUnseenProgram = 6197\n')
+cases={'four':(four,[],out,b'hi\n'),'fib0':(fib,['0'],out,b'0\n'),'fib25':(fib,['25'],out,b'75025\n'),
+       'async':(src/'test/engine_fixtures/async_main_dispatch.mdk',[],out,b'start\n[1, 2, 3]\n46\n')}
+for name in ('port_02','port_04'):
+ d=src/'test/vm_split_fixtures'/name;cases[name]=(d/'entry.mdk',(d/'args').read_text().splitlines(),d,(d/'expected.out').read_bytes())
+arms={'release':base,'off':image,'image':image}
+if a.unshared:arms['unshared']=a.unshared.resolve()
+rng=random.Random(a.cpu+819)
+with (out/'results.tsv').open('w',buffering=1) as stream:
+ writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(('round','metric','case','arm','elapsed_ms','instructions','rss_kib'))
+ for metric,n in [('proof',1),('wall',9),('hardware',3),('rss',3)]:
+  for i in range(n):
+   runs=[(case,arm) for arm in arms for case in cases]+[('fib25','native')];rng.shuffle(runs)
+   for c,arm in runs:
+    path,args,cwd,expect=cases[c];child=dict(env);root=arms.get(arm,base);receipt=out/(c+'-'+arm+'.route')
+    cmd=[root/'medaka','run',path,*args] if arm!='native' else [native,*args]
+    if arm=='off':child['VM_IMAGE_OFF']='1'
+    if metric=='proof':
+     child['MEDAKA_VM_LINK_REPORT']=str(receipt);child['VM_IMAGE_TRACE']='1'
+    elif metric=='hardware':
+     child['GC_MARKERS']='1';cmd=['perf','stat','-x','\t','-e','instructions:u','-o',out/'events','--',*cmd]
+    elif metric=='rss':cmd=['/usr/bin/time','-f','%M','-o',out/'mem','--',*cmd]
+    start=time.monotonic_ns();proc=subprocess.run(cmd,cwd=cwd,env=child,capture_output=True,timeout=120);elapsed=(time.monotonic_ns()-start)/1e6
+    assert (proc.returncode,proc.stdout)==(0,expect),(arm,c,proc)
+    if metric=='proof' and arm!='native':
+     route=receipt.read_text();assert 'path=linked ' in route and 'lowered=user' in route and 'libraryFrames=0' in route
+     lines=proc.stderr.decode().splitlines()
+     if arm in ('image','unshared'):
+      assert 'package-image @linked-package' in lines and all('-image ' in line for line in lines)
+      if c=='four':assert len(lines)==28 and sum(line.startswith('facts-image ') for line in lines)==12
+     else:assert not lines
+    else:assert not proc.stderr,proc.stderr
+    ins=next(l.split('\t')[0] for l in (out/'events').read_text().splitlines() if '\t' in l) if metric=='hardware' else ''
+    rss=(out/'mem').read_text().strip() if metric=='rss' else ''
+    writer.writerow([i,metric,c,arm,round(elapsed,3),ins,rss])
+print(out,flush=True)

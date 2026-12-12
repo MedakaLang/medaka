@@ -1,6 +1,10 @@
 -- The middle of the chain: it imports `instances`, `main` imports only this.
-import iface.{Coin(..)}
-import instances.{bump}
+import instances.{Coin(..), bump}
 
-export bump2 : Coin -> Coin
+export
+mkCoin : Int -> Coin
+mkCoin n = Coin n
+
+export
+bump2 : Coin -> Coin
 bump2 c = bump (bump c)

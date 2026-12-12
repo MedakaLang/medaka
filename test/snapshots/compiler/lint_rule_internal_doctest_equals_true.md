@@ -27,7 +27,7 @@ import tools.lint_core.{
   mkRule,
   noFix,
 }
-import tools.lint_shared.{ruleNameDoctestEqualsTrue}
+import tools.lint_shared.{lineLoc, ruleNameDoctestEqualsTrue}
 
 export
 rule : Rule
@@ -181,7 +181,7 @@ finding line = Finding {
   message =
     "doctest `> e == x` expecting `True`: write `> e` and give `x` as the expected output",
   severity = SevWarning,
-  loc = Some (Loc "" line 1 line 1),
+  loc = Some (lineLoc "" line),
   fix = noFix,
 }
 # DESUGAR
@@ -194,7 +194,7 @@ finding line = Finding {
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "exampleExpected" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "extractExamples" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "factComments" false) (mem "mkRule" false) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameDoctestEqualsTrue" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "ruleNameDoctestEqualsTrue" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameDoctestEqualsTrue")) (fa "summary" (ELit (LString "doctest example `> e == x` expects `True` where `x` is a showable value; state `x` as the expected output instead"))) (fa "doc" (ELit (LString "A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.\n\nThe rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. Only an example `medaka test` runs counts: `-- > e` or a `> e` line inside a block comment, with `True` as its whole expected output. A `-- | > e` line or a `{- | > e` opener is not a doctest and is not read.\n\nBefore:\n  -- > reverse [1, 2] == [2, 1]\n  -- True\nAfter:\n  -- > reverse [1, 2]\n  -- [2, 1]"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (ELam (PWild PWild (PVar "facts") PWild PWild) (EApp (EVar "doctestFindings") (EVar "facts")))) (EVar "None")))
 (DTypeSig false "doctestFindings" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "Finding"))))
@@ -214,7 +214,7 @@ finding line = Finding {
 (DFunDef false "rhsOfEq" ((PVar "d") PWild (PCons (PVar "t") (PVar "rest"))) (EApp (EApp (EApp (EVar "rhsOfEq") (EBinOp "+" (EVar "d") (EApp (EVar "depthStep") (EVar "t")))) (EVar "True")) (EVar "rest")))
 (DFunDef false "rhsOfEq" (PWild PWild (PList)) (EVar "None"))
 (DTypeSig false "depthStep" (TyFun (TyCon "Token") (TyCon "Int")))
-(DFunDef false "depthStep" ((PVar "t")) (EIf (EApp (EVar "isOpener") (EVar "t")) (ELit (LInt 1)) (EIf (EApp (EVar "isCloser") (EVar "t")) (EUnOp "-" (ELit (LInt 1))) (EIf (EVar "otherwise") (ELit (LInt 0)) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "depthStep" ((PVar "t")) (EIf (EApp (EVar "isOpener") (EVar "t")) (ELit (LInt 1)) (EIf (EApp (EVar "isCloser") (EVar "t")) (EUnOp "-" (ELit (LInt 1))) (EIf (EVar "otherwise") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "isOpener" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isOpener" ((PCon "TLParen")) (EVar "True"))
 (DFunDef false "isOpener" ((PCon "TLBracket")) (EVar "True"))
@@ -232,8 +232,8 @@ finding line = Finding {
 (DFunDef false "isCloser" ((PCon "TInterpEnd" PWild)) (EVar "True"))
 (DFunDef false "isCloser" (PWild) (EVar "False"))
 (DTypeSig false "showable" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Token")))))
-(DFunDef false "showable" ((PCons (PCon "TMinus") (PCons (PVar "t") (PVar "rest")))) (EIf (EApp (EVar "isNumber") (EVar "t")) (EApp (EVar "Some") (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
-(DFunDef false "showable" ((PCons (PCon "TMinusTight") (PCons (PVar "t") (PVar "rest")))) (EIf (EApp (EVar "isNumber") (EVar "t")) (EApp (EVar "Some") (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
+(DFunDef false "showable" ((PCons (PCon "TMinus") (PCons (PVar "t") (PVar "rest")))) (EIf (EApp (EVar "isNumber") (EVar "t")) (EApp (EVar "Some") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "showable" ((PCons (PCon "TMinusTight") (PCons (PVar "t") (PVar "rest")))) (EIf (EApp (EVar "isNumber") (EVar "t")) (EApp (EVar "Some") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "showable" ((PCons (PCon "TUpper" PWild) (PVar "rest"))) (EApp (EVar "Some") (EApp (EVar "ctorArgs") (EApp (EVar "dropQualified") (EVar "rest")))))
 (DFunDef false "showable" ((PVar "ts")) (EApp (EVar "atom") (EVar "ts")))
 (DTypeSig false "dropQualified" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyCon "Token"))))
@@ -242,7 +242,7 @@ finding line = Finding {
 (DTypeSig false "ctorArgs" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyCon "Token"))))
 (DFunDef false "ctorArgs" ((PVar "ts")) (EMatch (EApp (EVar "atom") (EVar "ts")) (arm (PCon "Some" (PVar "rest")) () (EApp (EVar "ctorArgs") (EVar "rest"))) (arm (PCon "None") () (EVar "ts"))))
 (DTypeSig false "atom" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Token")))))
-(DFunDef false "atom" ((PCons (PVar "t") (PVar "rest"))) (EIf (EApp (EVar "isLiteral") (EVar "t")) (EApp (EVar "Some") (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
+(DFunDef false "atom" ((PCons (PVar "t") (PVar "rest"))) (EIf (EApp (EVar "isLiteral") (EVar "t")) (EApp (EVar "Some") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "atom" ((PCons (PCon "TUpper" PWild) (PVar "rest"))) (EApp (EVar "Some") (EApp (EVar "dropQualified") (EVar "rest"))))
 (DFunDef false "atom" ((PCons (PCon "TLParen") (PCons (PCon "TRParen") (PVar "rest")))) (EApp (EVar "Some") (EVar "rest")))
 (DFunDef false "atom" ((PCons (PCon "TLParen") (PVar "rest"))) (EApp (EApp (EVar "itemsUntil") (EVar "TRParen")) (EVar "rest")))
@@ -269,7 +269,7 @@ finding line = Finding {
 (DFunDef false "isNumber" ((PCon "TFloat" PWild)) (EVar "True"))
 (DFunDef false "isNumber" (PWild) (EVar "False"))
 (DTypeSig false "finding" (TyFun (TyCon "Int") (TyCon "Finding")))
-(DFunDef false "finding" ((PVar "line")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameDoctestEqualsTrue")) (fa "message" (ELit (LString "doctest `> e == x` expecting `True`: write `> e` and give `x` as the expected output"))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "line")) (ELit (LInt 1))) (EVar "line")) (ELit (LInt 1))))) (fa "fix" (EVar "noFix")))))
+(DFunDef false "finding" ((PVar "line")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameDoctestEqualsTrue")) (fa "message" (ELit (LString "doctest `> e == x` expecting `True`: write `> e` and give `x` as the expected output"))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EApp (EVar "Some") (EApp (EApp (EVar "lineLoc") (ELit (LString ""))) (EVar "line")))) (fa "fix" (EVar "noFix")))))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
@@ -280,7 +280,7 @@ finding line = Finding {
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "exampleExpected" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "extractExamples" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "factComments" false) (mem "mkRule" false) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameDoctestEqualsTrue" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "ruleNameDoctestEqualsTrue" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameDoctestEqualsTrue")) (fa "summary" (ELit (LString "doctest example `> e == x` expects `True` where `x` is a showable value; state `x` as the expected output instead"))) (fa "doc" (ELit (LString "A doctest `> e == x` with expected output `True` proves less and reads worse than `> e` with expected output `x`: a failure prints only `False`, never the value. Run the example to read off the value's rendering before rewriting it, or move the check to the `*_test.mdk` sibling when the value does not show.\n\nThe rule fires only when `x`, the text after the example's first `==` outside brackets, is a value the doctest can show: a literal (number, possibly negative, string, char, byte), a constructor applied to such values, or a list, array, tuple, parenthesised group or record `{ f = v }` of them. When `x` is a name or a call, such as `numIntWord == implRouteKeyWord ...`, the equality itself is the property under test and the rule stays silent. Only an example `medaka test` runs counts: `-- > e` or a `> e` line inside a block comment, with `True` as its whole expected output. A `-- | > e` line or a `{- | > e` opener is not a doctest and is not read.\n\nBefore:\n  -- > reverse [1, 2] == [2, 1]\n  -- True\nAfter:\n  -- > reverse [1, 2]\n  -- [2, 1]"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (ELam (PWild PWild (PVar "facts") PWild PWild) (EApp (EVar "doctestFindings") (EVar "facts")))) (EVar "None")))
 (DTypeSig false "doctestFindings" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "Finding"))))
@@ -300,7 +300,7 @@ finding line = Finding {
 (DFunDef false "rhsOfEq" ((PVar "d") PWild (PCons (PVar "t") (PVar "rest"))) (EApp (EApp (EApp (EVar "rhsOfEq") (EBinOp "+" (EVar "d") (EApp (EVar "depthStep") (EVar "t")))) (EVar "True")) (EVar "rest")))
 (DFunDef false "rhsOfEq" (PWild PWild (PList)) (EVar "None"))
 (DTypeSig false "depthStep" (TyFun (TyCon "Token") (TyCon "Int")))
-(DFunDef false "depthStep" ((PVar "t")) (EIf (EApp (EVar "isOpener") (EVar "t")) (ELit (LInt 1)) (EIf (EApp (EVar "isCloser") (EVar "t")) (EUnOp "-" (ELit (LInt 1))) (EIf (EVar "otherwise") (ELit (LInt 0)) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "depthStep" ((PVar "t")) (EIf (EApp (EVar "isOpener") (EVar "t")) (ELit (LInt 1)) (EIf (EApp (EVar "isCloser") (EVar "t")) (EUnOp "-" (ELit (LInt 1))) (EIf (EVar "otherwise") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "isOpener" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isOpener" ((PCon "TLParen")) (EVar "True"))
 (DFunDef false "isOpener" ((PCon "TLBracket")) (EVar "True"))
@@ -318,8 +318,8 @@ finding line = Finding {
 (DFunDef false "isCloser" ((PCon "TInterpEnd" PWild)) (EVar "True"))
 (DFunDef false "isCloser" (PWild) (EVar "False"))
 (DTypeSig false "showable" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Token")))))
-(DFunDef false "showable" ((PCons (PCon "TMinus") (PCons (PVar "t") (PVar "rest")))) (EIf (EApp (EVar "isNumber") (EVar "t")) (EApp (EVar "Some") (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
-(DFunDef false "showable" ((PCons (PCon "TMinusTight") (PCons (PVar "t") (PVar "rest")))) (EIf (EApp (EVar "isNumber") (EVar "t")) (EApp (EVar "Some") (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
+(DFunDef false "showable" ((PCons (PCon "TMinus") (PCons (PVar "t") (PVar "rest")))) (EIf (EApp (EVar "isNumber") (EVar "t")) (EApp (EVar "Some") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "showable" ((PCons (PCon "TMinusTight") (PCons (PVar "t") (PVar "rest")))) (EIf (EApp (EVar "isNumber") (EVar "t")) (EApp (EVar "Some") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "showable" ((PCons (PCon "TUpper" PWild) (PVar "rest"))) (EApp (EVar "Some") (EApp (EVar "ctorArgs") (EApp (EVar "dropQualified") (EVar "rest")))))
 (DFunDef false "showable" ((PVar "ts")) (EApp (EVar "atom") (EVar "ts")))
 (DTypeSig false "dropQualified" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyCon "Token"))))
@@ -328,7 +328,7 @@ finding line = Finding {
 (DTypeSig false "ctorArgs" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyCon "Token"))))
 (DFunDef false "ctorArgs" ((PVar "ts")) (EMatch (EApp (EVar "atom") (EVar "ts")) (arm (PCon "Some" (PVar "rest")) () (EApp (EVar "ctorArgs") (EVar "rest"))) (arm (PCon "None") () (EVar "ts"))))
 (DTypeSig false "atom" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Token")))))
-(DFunDef false "atom" ((PCons (PVar "t") (PVar "rest"))) (EIf (EApp (EVar "isLiteral") (EVar "t")) (EApp (EVar "Some") (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
+(DFunDef false "atom" ((PCons (PVar "t") (PVar "rest"))) (EIf (EApp (EVar "isLiteral") (EVar "t")) (EApp (EVar "Some") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "atom" ((PCons (PCon "TUpper" PWild) (PVar "rest"))) (EApp (EVar "Some") (EApp (EVar "dropQualified") (EVar "rest"))))
 (DFunDef false "atom" ((PCons (PCon "TLParen") (PCons (PCon "TRParen") (PVar "rest")))) (EApp (EVar "Some") (EVar "rest")))
 (DFunDef false "atom" ((PCons (PCon "TLParen") (PVar "rest"))) (EApp (EApp (EVar "itemsUntil") (EVar "TRParen")) (EVar "rest")))
@@ -355,4 +355,4 @@ finding line = Finding {
 (DFunDef false "isNumber" ((PCon "TFloat" PWild)) (EVar "True"))
 (DFunDef false "isNumber" (PWild) (EVar "False"))
 (DTypeSig false "finding" (TyFun (TyCon "Int") (TyCon "Finding")))
-(DFunDef false "finding" ((PVar "line")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameDoctestEqualsTrue")) (fa "message" (ELit (LString "doctest `> e == x` expecting `True`: write `> e` and give `x` as the expected output"))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "line")) (ELit (LInt 1))) (EVar "line")) (ELit (LInt 1))))) (fa "fix" (EVar "noFix")))))
+(DFunDef false "finding" ((PVar "line")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameDoctestEqualsTrue")) (fa "message" (ELit (LString "doctest `> e == x` expecting `True`: write `> e` and give `x` as the expected output"))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EApp (EVar "Some") (EApp (EApp (EVar "lineLoc") (ELit (LString ""))) (EVar "line")))) (fa "fix" (EVar "noFix")))))

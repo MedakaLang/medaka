@@ -1,6 +1,8 @@
 #include "medaka_abi.h"
 #include "medaka_runtime.h"
 #include "vm/value.h"
+#include "vm/constructor.h"
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -9,6 +11,8 @@ const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 
 static const mdk_vm_word tuple[] = {MDK_TUPLE_TAG, 41, 45};
 static const mdk_vm_word short_tuple[] = {MDK_TUPLE_TAG, 41};
+static const mdk_vm_word pair[] = {101, 41, 45};
+static const mdk_vm_word short_pair[] = {101, 41};
 static const mdk_vm_word list[] = {MDK_TAG_CONS, 85, MDK_TAG_NIL * 2 + 1};
 static const mdk_vm_word short_list[] = {MDK_TAG_CONS, 85};
 static const struct {
@@ -22,6 +26,7 @@ static const struct {
 static const mdk_vm_word static_array[] = {2, 41, 45};
 static const mdk_vm_word static_block[] = {MDK_BYTEBLOCK_TAG, 0};
 static const mdk_vm_word unregistered[] = {MDK_TUPLE_TAG, 41, 45};
+static const mdk_vm_word many_cells[521][3];
 
 static mdk_vm_word word(const void *p) { return (mdk_vm_word)(uintptr_t)p; }
 
@@ -29,10 +34,15 @@ static mdk_vm_word word(const void *p) { return (mdk_vm_word)(uintptr_t)p; }
   if (!(condition)) { fprintf(stderr, "static cell registry: %s\n", message); return 1; } \
 } while (0)
 
+static void *register_many(void *rows) {
+  mdk_register_static_cells(rows, 522);
+  return NULL;
+}
+
 int mdk_program_main(int argc, char **argv) {
   (void)argc; (void)argv;
   struct mdk_static_cell rows[] = {
-    {tuple, 3}, {short_tuple, 2}, {list, 3}, {short_list, 2},
+    {tuple, 3}, {short_tuple, 2}, {pair, 3}, {short_pair, 2}, {list, 3}, {short_list, 2},
     {&text, 4}, {&bad_text, 4}, {static_array, 3}, {static_block, 2},
     {tuple, 3},
   };
@@ -44,14 +54,37 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(mdk_static_cell_bytes(tuple) == 24, "duplicate tuple descriptor");
   CHECK(mdk_static_cell_bytes((const char *)tuple + 8) == 0, "interior descriptor");
   CHECK(mdk_static_cell_bytes(unregistered) == 0, "unregistered descriptor");
+  struct mdk_static_cell many[522];
+  for (size_t i = 0; i < 521; ++i) {
+    size_t index = (i * 197) % 521;
+    many[i] = (struct mdk_static_cell){many_cells[index], (long long)(1 + index % 3)};
+  }
+  many[521] = many[0];
+  CHECK(mdk_static_cell_bytes(many_cells[0]) == 0, "future descriptor");
+  pthread_t registrar;
+  CHECK(pthread_create(&registrar, NULL, register_many, many) == 0, "start registration");
+  CHECK(pthread_join(registrar, NULL) == 0, "finish registration");
+  CHECK(mdk_static_cell_bytes(many_cells[0]) == 8, "descriptor published after a miss");
+  for (size_t i = 0; i < 521; ++i) {
+    CHECK(mdk_static_cell_bytes(many_cells[i]) == (long long)(8 * (1 + i % 3)),
+          "large shuffled segment size");
+    CHECK(mdk_static_cell_bytes(many_cells[i] + 1) == 0, "large segment interior");
+  }
   CHECK(mdk_vm_tuple(word(tuple), 2), "registered tuple");
   CHECK(!mdk_vm_tuple(word(short_tuple), 2), "short tuple");
   CHECK(!mdk_vm_tuple(word(unregistered), 2), "unregistered tuple");
   CHECK(!mdk_vm_cell(word(tuple + 1), 1), "interior pointer");
   CHECK(!mdk_vm_cell(2, 1) && !mdk_vm_cell(0, 1) && !mdk_vm_cell(3, 1), "forged pointers");
+  mdk_vm_constructor pair_ctor = {.arity = 2, .header = pair[0]};
+  mdk_vm_constructor *constructors[] = {&pair_ctor};
+  mdk_vm_program program = {.constructors = constructors, .constructor_count = 1};
   mdk_vm_word field = 0;
-  CHECK(mdk_vm_field(word(tuple), 1, &field) && field == 45, "tuple field");
-  CHECK(!mdk_vm_field(word(tuple), 2, &field), "tuple field bound");
+  CHECK(mdk_vm_project_field(&program, word(pair), 0, &field) && field == 41, "constructor first field");
+  CHECK(mdk_vm_project_field(&program, word(pair), 1, &field) && field == 45, "constructor last field");
+  CHECK(!mdk_vm_project_field(&program, word(short_pair), 0, &field), "constructor requires its full extent");
+  CHECK(!mdk_vm_project_field(&program, word(pair), UINT32_MAX, &field), "field index bound");
+  CHECK(mdk_vm_project_field(&program, word(tuple), 1, &field) && field == 45, "tuple field");
+  CHECK(!mdk_vm_project_field(&program, word(tuple), 2, &field), "tuple field bound");
   CHECK(mdk_vm_list(word(list)) && mdk_vm_cons(word(list)), "registered list");
   CHECK(!mdk_vm_list(word(short_list)), "short list");
   CHECK(mdk_vm_string(word(&text)), "registered string");

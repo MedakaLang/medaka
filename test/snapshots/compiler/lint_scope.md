@@ -266,15 +266,15 @@ ownerNames (OwnerProp _ params) = flatMap propParamNames params
 ownerNames (OwnerLetGroup _ ps) = flatMap patNames ps
 
 propParamNames : PropParam -> List String
-propParamNames (PropParam _ _ ty) = tyNames ty
+propParamNames (PropParam _ _ _ ty) = tyNames ty
 
 -- The names an expression node writes itself: annotations, record and
 -- collection literals, operators.  Its patterns are `patNames`' business.
 leafNames : Expr -> List String
 leafNames (EAnnot _ ty) = tyNames ty
 leafNames (EHeadAnnot _ ty) = tyNames ty
-leafNames (ERecordCreate n _) = [n]
-leafNames (EVariantUpdate n _ _) = [n]
+leafNames (ERecordCreate n _ _) = [n]
+leafNames (EVariantUpdate n _ _ _) = [n]
 leafNames (EMapLit n _) = [n]
 leafNames (ESetLit n _) = [n]
 leafNames (EBinOp op _ _ _) = [op]
@@ -289,13 +289,13 @@ sectionNames (SecRight op _) = [op]
 sectionNames (SecLeft _ op) = [op]
 
 patNames : Pat -> List String
-patNames (PCon n ps) = n :: flatMap patNames ps
+patNames (PCon n _ ps) = n :: flatMap patNames ps
 patNames (PCons a b) = patNames a ++ patNames b
 patNames (PTuple ps) = flatMap patNames ps
 patNames (PList ps) = flatMap patNames ps
 patNames (PAs _ _ _ p) = patNames p
 patNames (POr ps) = flatMap patNames ps
-patNames (PRec n fields _) = n :: flatMap recFieldNames fields
+patNames (PRec n _ fields _) = n :: flatMap recFieldNames fields
 patNames (PAnn p ty) = patNames p ++ tyNames ty
 patNames (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
 
@@ -401,14 +401,14 @@ patNameSites : Pat -> List NameSite
 patNameSites (PVar x l _) = [NameSite x l SitePlain]
 patNameSites PWild = []
 patNameSites (PLit _) = []
-patNameSites (PCon _ ps) = flatMap patNameSites ps
+patNameSites (PCon _ _ ps) = flatMap patNameSites ps
 patNameSites (PCons a b) = patNameSites a ++ patNameSites b
 patNameSites (PTuple ps) = flatMap patNameSites ps
 patNameSites (PList ps) = flatMap patNameSites ps
 patNameSites (PAs x l _ p) = NameSite x l SiteAs :: patNameSites p
 patNameSites (POr ps) = flatMap patNameSites ps
 patNameSites (PRng _ _ _) = []
-patNameSites (PRec _ fields _) = flatMap recFieldNameSites fields
+patNameSites (PRec _ _ fields _) = flatMap recFieldNameSites fields
 patNameSites (PAnn p _) = patNameSites p
 
 recFieldNameSites : RecPatField -> List NameSite
@@ -426,7 +426,7 @@ ownerNameSites (OwnerProp _ params) = map propParamNameSite params
 ownerNameSites (OwnerLetGroup _ ps) = flatMap patNameSites ps
 
 propParamNameSite : PropParam -> NameSite
-propParamNameSite (PropParam n l _) = NameSite n l SitePlain
+propParamNameSite (PropParam n l _ _) = NameSite n l SitePlain
 
 binderSite : BinderKind -> NameSite -> Site
 binderSite k (NameSite n l _) = plainSite n l k
@@ -642,8 +642,8 @@ walkAssign w scope loc x e =
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "get" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "startsWith" false))))
 (DData Public "BinderKind" () ((variant "BParam" (ConPos)) (variant "BLet" (ConPos)) (variant "BLambda" (ConPos)) (variant "BMatchArm" (ConPos)) (variant "BDoBind" (ConPos)) (variant "BWhere" (ConPos)) (variant "BLetGroup" (ConPos)) (variant "BImport" (ConPos)) (variant "BTopLevel" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "BinderKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "BParam") (PCon "BParam")) () (EVar "True")) (arm (PTuple (PCon "BLet") (PCon "BLet")) () (EVar "True")) (arm (PTuple (PCon "BLambda") (PCon "BLambda")) () (EVar "True")) (arm (PTuple (PCon "BMatchArm") (PCon "BMatchArm")) () (EVar "True")) (arm (PTuple (PCon "BDoBind") (PCon "BDoBind")) () (EVar "True")) (arm (PTuple (PCon "BWhere") (PCon "BWhere")) () (EVar "True")) (arm (PTuple (PCon "BLetGroup") (PCon "BLetGroup")) () (EVar "True")) (arm (PTuple (PCon "BImport") (PCon "BImport")) () (EVar "True")) (arm (PTuple (PCon "BTopLevel") (PCon "BTopLevel")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "BinderKind")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "BParam") () (ELit (LString "BParam"))) (arm (PCon "BLet") () (ELit (LString "BLet"))) (arm (PCon "BLambda") () (ELit (LString "BLambda"))) (arm (PCon "BMatchArm") () (ELit (LString "BMatchArm"))) (arm (PCon "BDoBind") () (ELit (LString "BDoBind"))) (arm (PCon "BWhere") () (ELit (LString "BWhere"))) (arm (PCon "BLetGroup") () (ELit (LString "BLetGroup"))) (arm (PCon "BImport") () (ELit (LString "BImport"))) (arm (PCon "BTopLevel") () (ELit (LString "BTopLevel")))))))
+(DImpl true "Eq" ((TyCon "BinderKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "BParam") (PCon "BParam")) () (EVar "True")) (arm (PTuple (PCon "BLet") (PCon "BLet")) () (EVar "True")) (arm (PTuple (PCon "BLambda") (PCon "BLambda")) () (EVar "True")) (arm (PTuple (PCon "BMatchArm") (PCon "BMatchArm")) () (EVar "True")) (arm (PTuple (PCon "BDoBind") (PCon "BDoBind")) () (EVar "True")) (arm (PTuple (PCon "BWhere") (PCon "BWhere")) () (EVar "True")) (arm (PTuple (PCon "BLetGroup") (PCon "BLetGroup")) () (EVar "True")) (arm (PTuple (PCon "BImport") (PCon "BImport")) () (EVar "True")) (arm (PTuple (PCon "BTopLevel") (PCon "BTopLevel")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "BinderKind")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "BParam") () (ELit (LString "BParam"))) (arm (PCon "BLet") () (ELit (LString "BLet"))) (arm (PCon "BLambda") () (ELit (LString "BLambda"))) (arm (PCon "BMatchArm") () (ELit (LString "BMatchArm"))) (arm (PCon "BDoBind") () (ELit (LString "BDoBind"))) (arm (PCon "BWhere") () (ELit (LString "BWhere"))) (arm (PCon "BLetGroup") () (ELit (LString "BLetGroup"))) (arm (PCon "BImport") () (ELit (LString "BImport"))) (arm (PCon "BTopLevel") () (ELit (LString "BTopLevel")))))))
 (DData Public "Binder" () ((variant "Binder" (ConNamed (field "binderName" (TyCon "String")) (field "binderKind" (TyCon "BinderKind")) (field "binderSpan" (TyCon "Loc")) (field "binderId" (TyCon "Int")) (field "binderFrom" (TyApp (TyCon "List") (TyCon "String"))) (field "binderOrigin" (TyCon "String"))))) ())
 (DData Public "Use" () ((variant "Use" (ConNamed (field "useName" (TyCon "String")) (field "useSite" (TyCon "Loc")) (field "useBinder" (TyApp (TyCon "Option") (TyCon "Binder")))))) ())
 (DData Abstract "FileScopes" () ((variant "FileScopes" (ConNamed (field "fsBinders" (TyApp (TyCon "List") (TyCon "Binder"))) (field "fsUses" (TyApp (TyCon "List") (TyCon "Use"))) (field "fsWild" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))) (field "fsSites" (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Binder"))) (field "fsCounts" (TyApp (TyCon "Array") (TyCon "Int")))))) ())
@@ -685,7 +685,7 @@ walkAssign w scope loc x e =
 (DTypeSig false "noteMentions" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "noteMentions" ((PVar "w") (PVar "scope") (PVar "names")) (EApp (EApp (EVar "each") (EApp (EApp (EVar "noteMention") (EVar "w")) (EVar "scope"))) (EVar "names")))
 (DTypeSig false "noteMention" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyFun (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "noteMention" ((PCon "W" PWild PWild PWild PWild (PVar "ms")) (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupFrames") (EVar "n")) (EVar "scope")) (arm (PCon "Some" (PVar "b")) () (EApp (EApp (EVar "setRef") (EVar "ms")) (EBinOp "::" (EVar "b") (EUnOp "!" (EVar "ms"))))) (arm (PCon "None") () (ELit LUnit))))
+(DFunDef false "noteMention" ((PCon "W" PWild PWild PWild PWild (PVar "ms")) (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupFrames") (EVar "n")) (EVar "scope")) (arm (PCon "Some" (PVar "b")) () (EApp (EApp (EVar "$setRef") (EVar "ms")) (EBinOp "::" (EVar "b") (EUnOp "!" (EVar "ms"))))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig false "declNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declNames" ((PCon "DTypeSig" PWild PWild (PVar "ty") PWild)) (EApp (EVar "tyNames") (EVar "ty")))
 (DFunDef false "declNames" ((PCon "DExtern" (PRec "ExternDecl" ((rf "edTy" (PVar "ty"))) true))) (EApp (EVar "tyNames") (EVar "ty")))
@@ -731,12 +731,12 @@ walkAssign w scope loc x e =
 (DFunDef false "ownerNames" ((PCon "OwnerProp" PWild (PVar "params"))) (EApp (EApp (EVar "flatMap") (EVar "propParamNames")) (EVar "params")))
 (DFunDef false "ownerNames" ((PCon "OwnerLetGroup" PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNames")) (EVar "ps")))
 (DTypeSig false "propParamNames" (TyFun (TyCon "PropParam") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "propParamNames" ((PCon "PropParam" PWild PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
+(DFunDef false "propParamNames" ((PCon "PropParam" PWild PWild PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
 (DTypeSig false "leafNames" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "leafNames" ((PCon "EAnnot" PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
 (DFunDef false "leafNames" ((PCon "EHeadAnnot" PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
-(DFunDef false "leafNames" ((PCon "ERecordCreate" (PVar "n") PWild)) (EListLit (EVar "n")))
-(DFunDef false "leafNames" ((PCon "EVariantUpdate" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "leafNames" ((PCon "ERecordCreate" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "leafNames" ((PCon "EVariantUpdate" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "leafNames" ((PCon "EMapLit" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "leafNames" ((PCon "ESetLit" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "leafNames" ((PCon "EBinOp" (PVar "op") PWild PWild PWild)) (EListLit (EVar "op")))
@@ -749,13 +749,13 @@ walkAssign w scope loc x e =
 (DFunDef false "sectionNames" ((PCon "SecRight" (PVar "op") PWild)) (EListLit (EVar "op")))
 (DFunDef false "sectionNames" ((PCon "SecLeft" PWild (PVar "op"))) (EListLit (EVar "op")))
 (DTypeSig false "patNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "patNames" ((PCon "PCon" (PVar "n") (PVar "ps"))) (EBinOp "::" (EVar "n") (EApp (EApp (EVar "flatMap") (EVar "patNames")) (EVar "ps"))))
+(DFunDef false "patNames" ((PCon "PCon" (PVar "n") PWild (PVar "ps"))) (EBinOp "::" (EVar "n") (EApp (EApp (EVar "flatMap") (EVar "patNames")) (EVar "ps"))))
 (DFunDef false "patNames" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patNames") (EVar "a")) (EApp (EVar "patNames") (EVar "b"))))
 (DFunDef false "patNames" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNames")) (EVar "ps")))
 (DFunDef false "patNames" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNames")) (EVar "ps")))
 (DFunDef false "patNames" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patNames") (EVar "p")))
 (DFunDef false "patNames" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNames")) (EVar "ps")))
-(DFunDef false "patNames" ((PCon "PRec" (PVar "n") (PVar "fields") PWild)) (EBinOp "::" (EVar "n") (EApp (EApp (EVar "flatMap") (EVar "recFieldNames")) (EVar "fields"))))
+(DFunDef false "patNames" ((PCon "PRec" (PVar "n") PWild (PVar "fields") PWild)) (EBinOp "::" (EVar "n") (EApp (EApp (EVar "flatMap") (EVar "recFieldNames")) (EVar "fields"))))
 (DFunDef false "patNames" ((PCon "PAnn" (PVar "p") (PVar "ty"))) (EBinOp "++" (EApp (EVar "patNames") (EVar "p")) (EApp (EVar "tyNames") (EVar "ty"))))
 (DFunDef false "patNames" ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit))
 (DTypeSig false "recFieldNames" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
@@ -801,20 +801,20 @@ walkAssign w scope loc x e =
 (DTypeSig false "letBindSite" (TyFun (TyCon "BinderKind") (TyFun (TyCon "LetBind") (TyCon "Site"))))
 (DFunDef false "letBindSite" ((PVar "k") (PCon "LetBind" (PVar "n") PWild (PVar "loc") PWild)) (EApp (EApp (EApp (EVar "plainSite") (EVar "n")) (EVar "loc")) (EVar "k")))
 (DData Public "SiteKind" () ((variant "SitePlain" (ConPos)) (variant "SitePun" (ConPos)) (variant "SiteAs" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "SiteKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "SitePlain") (PCon "SitePlain")) () (EVar "True")) (arm (PTuple (PCon "SitePun") (PCon "SitePun")) () (EVar "True")) (arm (PTuple (PCon "SiteAs") (PCon "SiteAs")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Eq" ((TyCon "SiteKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SitePlain") (PCon "SitePlain")) () (EVar "True")) (arm (PTuple (PCon "SitePun") (PCon "SitePun")) () (EVar "True")) (arm (PTuple (PCon "SiteAs") (PCon "SiteAs")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "NameSite" () ((variant "NameSite" (ConPos (TyCon "String") (TyCon "Loc") (TyCon "SiteKind")))) ())
 (DTypeSig true "patNameSites" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "NameSite"))))
 (DFunDef false "patNameSites" ((PCon "PVar" (PVar "x") (PVar "l") PWild)) (EListLit (EApp (EApp (EApp (EVar "NameSite") (EVar "x")) (EVar "l")) (EVar "SitePlain"))))
 (DFunDef false "patNameSites" ((PCon "PWild")) (EListLit))
 (DFunDef false "patNameSites" ((PCon "PLit" PWild)) (EListLit))
-(DFunDef false "patNameSites" ((PCon "PCon" PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNameSites")) (EVar "ps")))
+(DFunDef false "patNameSites" ((PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DFunDef false "patNameSites" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patNameSites") (EVar "a")) (EApp (EVar "patNameSites") (EVar "b"))))
 (DFunDef false "patNameSites" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DFunDef false "patNameSites" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DFunDef false "patNameSites" ((PCon "PAs" (PVar "x") (PVar "l") PWild (PVar "p"))) (EBinOp "::" (EApp (EApp (EApp (EVar "NameSite") (EVar "x")) (EVar "l")) (EVar "SiteAs")) (EApp (EVar "patNameSites") (EVar "p"))))
 (DFunDef false "patNameSites" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DFunDef false "patNameSites" ((PCon "PRng" PWild PWild PWild)) (EListLit))
-(DFunDef false "patNameSites" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "recFieldNameSites")) (EVar "fields")))
+(DFunDef false "patNameSites" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "recFieldNameSites")) (EVar "fields")))
 (DFunDef false "patNameSites" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patNameSites") (EVar "p")))
 (DTypeSig false "recFieldNameSites" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "NameSite"))))
 (DFunDef false "recFieldNameSites" ((PCon "RecPatField" (PVar "name") (PVar "l") PWild (PCon "None"))) (EListLit (EApp (EApp (EApp (EVar "NameSite") (EVar "name")) (EVar "l")) (EVar "SitePun"))))
@@ -827,7 +827,7 @@ walkAssign w scope loc x e =
 (DFunDef false "ownerNameSites" ((PCon "OwnerProp" PWild (PVar "params"))) (EApp (EApp (EVar "map") (EVar "propParamNameSite")) (EVar "params")))
 (DFunDef false "ownerNameSites" ((PCon "OwnerLetGroup" PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DTypeSig false "propParamNameSite" (TyFun (TyCon "PropParam") (TyCon "NameSite")))
-(DFunDef false "propParamNameSite" ((PCon "PropParam" (PVar "n") (PVar "l") PWild)) (EApp (EApp (EApp (EVar "NameSite") (EVar "n")) (EVar "l")) (EVar "SitePlain")))
+(DFunDef false "propParamNameSite" ((PCon "PropParam" (PVar "n") (PVar "l") PWild PWild)) (EApp (EApp (EApp (EVar "NameSite") (EVar "n")) (EVar "l")) (EVar "SitePlain")))
 (DTypeSig false "binderSite" (TyFun (TyCon "BinderKind") (TyFun (TyCon "NameSite") (TyCon "Site"))))
 (DFunDef false "binderSite" ((PVar "k") (PCon "NameSite" (PVar "n") (PVar "l") PWild)) (EApp (EApp (EApp (EVar "plainSite") (EVar "n")) (EVar "l")) (EVar "k")))
 (DTypeSig false "patSites" (TyFun (TyCon "BinderKind") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Site")))))
@@ -844,9 +844,9 @@ walkAssign w scope loc x e =
 (DFunDef false "mintFrameGo" (PWild (PVar "acc") (PList)) (EVar "acc"))
 (DFunDef false "mintFrameGo" ((PVar "w") (PVar "acc") (PCons (PCon "Site" (PVar "n") (PVar "l") (PVar "k") (PVar "from") (PVar "origin")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "findBinder") (EVar "n")) (EVar "acc")) (arm (PCon "Some" (PVar "b")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushAlt") (EVar "w")) (EVar "l")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "mintFrameGo") (EVar "w")) (EVar "acc")) (EVar "rest"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "mintFrameGo") (EVar "w")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mintOne") (EVar "w")) (EVar "n")) (EVar "l")) (EVar "k")) (EVar "from")) (EVar "origin")) (EVar "acc"))) (EVar "rest")))))
 (DTypeSig false "pushAlt" (TyFun (TyCon "W") (TyFun (TyCon "Loc") (TyFun (TyCon "Binder") (TyCon "Unit")))))
-(DFunDef false "pushAlt" ((PCon "W" PWild PWild (PVar "alts") PWild PWild) (PVar "l") (PVar "b")) (EApp (EApp (EVar "setRef") (EVar "alts")) (EBinOp "::" (ETuple (EVar "l") (EVar "b")) (EUnOp "!" (EVar "alts")))))
+(DFunDef false "pushAlt" ((PCon "W" PWild PWild (PVar "alts") PWild PWild) (PVar "l") (PVar "b")) (EApp (EApp (EVar "$setRef") (EVar "alts")) (EBinOp "::" (ETuple (EVar "l") (EVar "b")) (EUnOp "!" (EVar "alts")))))
 (DTypeSig false "mintOne" (TyFun (TyCon "W") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "BinderKind") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Binder"))))))))
-(DFunDef false "mintOne" ((PCon "W" (PVar "bs") PWild PWild (PVar "counter") PWild) (PVar "n") (PVar "l") (PVar "k") (PVar "from") (PVar "origin")) (EBlock (DoLet false false (PVar "id") (EUnOp "!" (EVar "counter"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "counter")) (EBinOp "+" (EVar "id") (ELit (LInt 1))))) (DoLet false false (PVar "b") (ERecordCreate "Binder" ((fa "binderName" (EVar "n")) (fa "binderKind" (EVar "k")) (fa "binderSpan" (EVar "l")) (fa "binderId" (EVar "id")) (fa "binderFrom" (EVar "from")) (fa "binderOrigin" (EVar "origin"))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "bs")) (EBinOp "::" (EVar "b") (EUnOp "!" (EVar "bs"))))) (DoExpr (EVar "b"))))
+(DFunDef false "mintOne" ((PCon "W" (PVar "bs") PWild PWild (PVar "counter") PWild) (PVar "n") (PVar "l") (PVar "k") (PVar "from") (PVar "origin")) (EBlock (DoLet false false (PVar "id") (EUnOp "!" (EVar "counter"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "counter")) (EBinOp "+" (EVar "id") (ELit (LInt 1))))) (DoLet false false (PVar "b") (ERecordCreate "Binder" ((fa "binderName" (EVar "n")) (fa "binderKind" (EVar "k")) (fa "binderSpan" (EVar "l")) (fa "binderId" (EVar "id")) (fa "binderFrom" (EVar "from")) (fa "binderOrigin" (EVar "origin"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "bs")) (EBinOp "::" (EVar "b") (EUnOp "!" (EVar "bs"))))) (DoExpr (EVar "b"))))
 (DTypeSig false "findBinder" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Binder")) (TyApp (TyCon "Option") (TyCon "Binder")))))
 (DFunDef false "findBinder" ((PVar "n")) (EApp (EVar "find") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "binderName") (EVar "n")))))
 (DTypeSig false "lookupFrame" (TyFun (TyCon "String") (TyFun (TyCon "Frame") (TyApp (TyCon "Option") (TyCon "Binder")))))
@@ -856,7 +856,7 @@ walkAssign w scope loc x e =
 (DFunDef false "lookupFrames" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupFrames" ((PVar "n") (PCons (PVar "frame") (PVar "rest"))) (EMatch (EApp (EApp (EVar "lookupFrame") (EVar "n")) (EVar "frame")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "lookupFrames") (EVar "n")) (EVar "rest")))))
 (DTypeSig false "noteUse" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyCon "Unit"))))))
-(DFunDef false "noteUse" ((PCon "W" PWild (PVar "us") PWild PWild PWild) (PVar "scope") (PVar "loc") (PVar "n")) (EApp (EApp (EVar "setRef") (EVar "us")) (EBinOp "::" (ERecordCreate "Use" ((fa "useName" (EVar "n")) (fa "useSite" (EVar "loc")) (fa "useBinder" (EApp (EApp (EVar "lookupFrames") (EVar "n")) (EVar "scope"))))) (EUnOp "!" (EVar "us")))))
+(DFunDef false "noteUse" ((PCon "W" PWild (PVar "us") PWild PWild PWild) (PVar "scope") (PVar "loc") (PVar "n")) (EApp (EApp (EVar "$setRef") (EVar "us")) (EBinOp "::" (ERecordCreate "Use" ((fa "useName" (EVar "n")) (fa "useSite" (EVar "loc")) (fa "useBinder" (EApp (EApp (EVar "lookupFrames") (EVar "n")) (EVar "scope"))))) (EUnOp "!" (EVar "us")))))
 (DTypeSig false "walkDecls" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
 (DFunDef false "walkDecls" ((PVar "w") (PVar "scope") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "noteMentions") (EVar "w")) (EVar "scope")) (EApp (EVar "declNames") (EVar "d")))) (DoExpr (EApp (EApp (EApp (EVar "walkBodies") (EVar "w")) (EVar "scope")) (EApp (EVar "declBodies") (EVar "d")))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "walkBodies" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyCon "Unit")))))
@@ -898,8 +898,8 @@ walkAssign w scope loc x e =
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "get" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "startsWith" false))))
 (DData Public "BinderKind" () ((variant "BParam" (ConPos)) (variant "BLet" (ConPos)) (variant "BLambda" (ConPos)) (variant "BMatchArm" (ConPos)) (variant "BDoBind" (ConPos)) (variant "BWhere" (ConPos)) (variant "BLetGroup" (ConPos)) (variant "BImport" (ConPos)) (variant "BTopLevel" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "BinderKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "BParam") (PCon "BParam")) () (EVar "True")) (arm (PTuple (PCon "BLet") (PCon "BLet")) () (EVar "True")) (arm (PTuple (PCon "BLambda") (PCon "BLambda")) () (EVar "True")) (arm (PTuple (PCon "BMatchArm") (PCon "BMatchArm")) () (EVar "True")) (arm (PTuple (PCon "BDoBind") (PCon "BDoBind")) () (EVar "True")) (arm (PTuple (PCon "BWhere") (PCon "BWhere")) () (EVar "True")) (arm (PTuple (PCon "BLetGroup") (PCon "BLetGroup")) () (EVar "True")) (arm (PTuple (PCon "BImport") (PCon "BImport")) () (EVar "True")) (arm (PTuple (PCon "BTopLevel") (PCon "BTopLevel")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "BinderKind")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "BParam") () (ELit (LString "BParam"))) (arm (PCon "BLet") () (ELit (LString "BLet"))) (arm (PCon "BLambda") () (ELit (LString "BLambda"))) (arm (PCon "BMatchArm") () (ELit (LString "BMatchArm"))) (arm (PCon "BDoBind") () (ELit (LString "BDoBind"))) (arm (PCon "BWhere") () (ELit (LString "BWhere"))) (arm (PCon "BLetGroup") () (ELit (LString "BLetGroup"))) (arm (PCon "BImport") () (ELit (LString "BImport"))) (arm (PCon "BTopLevel") () (ELit (LString "BTopLevel")))))))
+(DImpl true "Eq" ((TyCon "BinderKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "BParam") (PCon "BParam")) () (EVar "True")) (arm (PTuple (PCon "BLet") (PCon "BLet")) () (EVar "True")) (arm (PTuple (PCon "BLambda") (PCon "BLambda")) () (EVar "True")) (arm (PTuple (PCon "BMatchArm") (PCon "BMatchArm")) () (EVar "True")) (arm (PTuple (PCon "BDoBind") (PCon "BDoBind")) () (EVar "True")) (arm (PTuple (PCon "BWhere") (PCon "BWhere")) () (EVar "True")) (arm (PTuple (PCon "BLetGroup") (PCon "BLetGroup")) () (EVar "True")) (arm (PTuple (PCon "BImport") (PCon "BImport")) () (EVar "True")) (arm (PTuple (PCon "BTopLevel") (PCon "BTopLevel")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "BinderKind")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "BParam") () (ELit (LString "BParam"))) (arm (PCon "BLet") () (ELit (LString "BLet"))) (arm (PCon "BLambda") () (ELit (LString "BLambda"))) (arm (PCon "BMatchArm") () (ELit (LString "BMatchArm"))) (arm (PCon "BDoBind") () (ELit (LString "BDoBind"))) (arm (PCon "BWhere") () (ELit (LString "BWhere"))) (arm (PCon "BLetGroup") () (ELit (LString "BLetGroup"))) (arm (PCon "BImport") () (ELit (LString "BImport"))) (arm (PCon "BTopLevel") () (ELit (LString "BTopLevel")))))))
 (DData Public "Binder" () ((variant "Binder" (ConNamed (field "binderName" (TyCon "String")) (field "binderKind" (TyCon "BinderKind")) (field "binderSpan" (TyCon "Loc")) (field "binderId" (TyCon "Int")) (field "binderFrom" (TyApp (TyCon "List") (TyCon "String"))) (field "binderOrigin" (TyCon "String"))))) ())
 (DData Public "Use" () ((variant "Use" (ConNamed (field "useName" (TyCon "String")) (field "useSite" (TyCon "Loc")) (field "useBinder" (TyApp (TyCon "Option") (TyCon "Binder")))))) ())
 (DData Abstract "FileScopes" () ((variant "FileScopes" (ConNamed (field "fsBinders" (TyApp (TyCon "List") (TyCon "Binder"))) (field "fsUses" (TyApp (TyCon "List") (TyCon "Use"))) (field "fsWild" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))) (field "fsSites" (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Binder"))) (field "fsCounts" (TyApp (TyCon "Array") (TyCon "Int")))))) ())
@@ -941,7 +941,7 @@ walkAssign w scope loc x e =
 (DTypeSig false "noteMentions" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "noteMentions" ((PVar "w") (PVar "scope") (PVar "names")) (EApp (EApp (EVar "each") (EApp (EApp (EVar "noteMention") (EVar "w")) (EVar "scope"))) (EVar "names")))
 (DTypeSig false "noteMention" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyFun (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "noteMention" ((PCon "W" PWild PWild PWild PWild (PVar "ms")) (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupFrames") (EVar "n")) (EVar "scope")) (arm (PCon "Some" (PVar "b")) () (EApp (EApp (EVar "setRef") (EVar "ms")) (EBinOp "::" (EVar "b") (EUnOp "!" (EVar "ms"))))) (arm (PCon "None") () (ELit LUnit))))
+(DFunDef false "noteMention" ((PCon "W" PWild PWild PWild PWild (PVar "ms")) (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupFrames") (EVar "n")) (EVar "scope")) (arm (PCon "Some" (PVar "b")) () (EApp (EApp (EVar "$setRef") (EVar "ms")) (EBinOp "::" (EVar "b") (EUnOp "!" (EVar "ms"))))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig false "declNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declNames" ((PCon "DTypeSig" PWild PWild (PVar "ty") PWild)) (EApp (EVar "tyNames") (EVar "ty")))
 (DFunDef false "declNames" ((PCon "DExtern" (PRec "ExternDecl" ((rf "edTy" (PVar "ty"))) true))) (EApp (EVar "tyNames") (EVar "ty")))
@@ -987,12 +987,12 @@ walkAssign w scope loc x e =
 (DFunDef false "ownerNames" ((PCon "OwnerProp" PWild (PVar "params"))) (EApp (EApp (EDictApp "flatMap") (EVar "propParamNames")) (EVar "params")))
 (DFunDef false "ownerNames" ((PCon "OwnerLetGroup" PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNames")) (EVar "ps")))
 (DTypeSig false "propParamNames" (TyFun (TyCon "PropParam") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "propParamNames" ((PCon "PropParam" PWild PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
+(DFunDef false "propParamNames" ((PCon "PropParam" PWild PWild PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
 (DTypeSig false "leafNames" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "leafNames" ((PCon "EAnnot" PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
 (DFunDef false "leafNames" ((PCon "EHeadAnnot" PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
-(DFunDef false "leafNames" ((PCon "ERecordCreate" (PVar "n") PWild)) (EListLit (EVar "n")))
-(DFunDef false "leafNames" ((PCon "EVariantUpdate" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "leafNames" ((PCon "ERecordCreate" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "leafNames" ((PCon "EVariantUpdate" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "leafNames" ((PCon "EMapLit" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "leafNames" ((PCon "ESetLit" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "leafNames" ((PCon "EBinOp" (PVar "op") PWild PWild PWild)) (EListLit (EVar "op")))
@@ -1005,13 +1005,13 @@ walkAssign w scope loc x e =
 (DFunDef false "sectionNames" ((PCon "SecRight" (PVar "op") PWild)) (EListLit (EVar "op")))
 (DFunDef false "sectionNames" ((PCon "SecLeft" PWild (PVar "op"))) (EListLit (EVar "op")))
 (DTypeSig false "patNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "patNames" ((PCon "PCon" (PVar "n") (PVar "ps"))) (EBinOp "::" (EVar "n") (EApp (EApp (EDictApp "flatMap") (EVar "patNames")) (EVar "ps"))))
+(DFunDef false "patNames" ((PCon "PCon" (PVar "n") PWild (PVar "ps"))) (EBinOp "::" (EVar "n") (EApp (EApp (EDictApp "flatMap") (EVar "patNames")) (EVar "ps"))))
 (DFunDef false "patNames" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patNames") (EVar "a")) (EApp (EVar "patNames") (EVar "b"))))
 (DFunDef false "patNames" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNames")) (EVar "ps")))
 (DFunDef false "patNames" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNames")) (EVar "ps")))
 (DFunDef false "patNames" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patNames") (EVar "p")))
 (DFunDef false "patNames" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNames")) (EVar "ps")))
-(DFunDef false "patNames" ((PCon "PRec" (PVar "n") (PVar "fields") PWild)) (EBinOp "::" (EVar "n") (EApp (EApp (EDictApp "flatMap") (EVar "recFieldNames")) (EVar "fields"))))
+(DFunDef false "patNames" ((PCon "PRec" (PVar "n") PWild (PVar "fields") PWild)) (EBinOp "::" (EVar "n") (EApp (EApp (EDictApp "flatMap") (EVar "recFieldNames")) (EVar "fields"))))
 (DFunDef false "patNames" ((PCon "PAnn" (PVar "p") (PVar "ty"))) (EBinOp "++" (EApp (EVar "patNames") (EVar "p")) (EApp (EVar "tyNames") (EVar "ty"))))
 (DFunDef false "patNames" ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit))
 (DTypeSig false "recFieldNames" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
@@ -1057,20 +1057,20 @@ walkAssign w scope loc x e =
 (DTypeSig false "letBindSite" (TyFun (TyCon "BinderKind") (TyFun (TyCon "LetBind") (TyCon "Site"))))
 (DFunDef false "letBindSite" ((PVar "k") (PCon "LetBind" (PVar "n") PWild (PVar "loc") PWild)) (EApp (EApp (EApp (EVar "plainSite") (EVar "n")) (EVar "loc")) (EVar "k")))
 (DData Public "SiteKind" () ((variant "SitePlain" (ConPos)) (variant "SitePun" (ConPos)) (variant "SiteAs" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "SiteKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "SitePlain") (PCon "SitePlain")) () (EVar "True")) (arm (PTuple (PCon "SitePun") (PCon "SitePun")) () (EVar "True")) (arm (PTuple (PCon "SiteAs") (PCon "SiteAs")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Eq" ((TyCon "SiteKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SitePlain") (PCon "SitePlain")) () (EVar "True")) (arm (PTuple (PCon "SitePun") (PCon "SitePun")) () (EVar "True")) (arm (PTuple (PCon "SiteAs") (PCon "SiteAs")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "NameSite" () ((variant "NameSite" (ConPos (TyCon "String") (TyCon "Loc") (TyCon "SiteKind")))) ())
 (DTypeSig true "patNameSites" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "NameSite"))))
 (DFunDef false "patNameSites" ((PCon "PVar" (PVar "x") (PVar "l") PWild)) (EListLit (EApp (EApp (EApp (EVar "NameSite") (EVar "x")) (EVar "l")) (EVar "SitePlain"))))
 (DFunDef false "patNameSites" ((PCon "PWild")) (EListLit))
 (DFunDef false "patNameSites" ((PCon "PLit" PWild)) (EListLit))
-(DFunDef false "patNameSites" ((PCon "PCon" PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNameSites")) (EVar "ps")))
+(DFunDef false "patNameSites" ((PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DFunDef false "patNameSites" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patNameSites") (EVar "a")) (EApp (EVar "patNameSites") (EVar "b"))))
 (DFunDef false "patNameSites" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DFunDef false "patNameSites" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DFunDef false "patNameSites" ((PCon "PAs" (PVar "x") (PVar "l") PWild (PVar "p"))) (EBinOp "::" (EApp (EApp (EApp (EVar "NameSite") (EVar "x")) (EVar "l")) (EVar "SiteAs")) (EApp (EVar "patNameSites") (EVar "p"))))
 (DFunDef false "patNameSites" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DFunDef false "patNameSites" ((PCon "PRng" PWild PWild PWild)) (EListLit))
-(DFunDef false "patNameSites" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "recFieldNameSites")) (EVar "fields")))
+(DFunDef false "patNameSites" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "recFieldNameSites")) (EVar "fields")))
 (DFunDef false "patNameSites" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patNameSites") (EVar "p")))
 (DTypeSig false "recFieldNameSites" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "NameSite"))))
 (DFunDef false "recFieldNameSites" ((PCon "RecPatField" (PVar "name") (PVar "l") PWild (PCon "None"))) (EListLit (EApp (EApp (EApp (EVar "NameSite") (EVar "name")) (EVar "l")) (EVar "SitePun"))))
@@ -1083,7 +1083,7 @@ walkAssign w scope loc x e =
 (DFunDef false "ownerNameSites" ((PCon "OwnerProp" PWild (PVar "params"))) (EApp (EApp (EMethodRef "map") (EVar "propParamNameSite")) (EVar "params")))
 (DFunDef false "ownerNameSites" ((PCon "OwnerLetGroup" PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DTypeSig false "propParamNameSite" (TyFun (TyCon "PropParam") (TyCon "NameSite")))
-(DFunDef false "propParamNameSite" ((PCon "PropParam" (PVar "n") (PVar "l") PWild)) (EApp (EApp (EApp (EVar "NameSite") (EVar "n")) (EVar "l")) (EVar "SitePlain")))
+(DFunDef false "propParamNameSite" ((PCon "PropParam" (PVar "n") (PVar "l") PWild PWild)) (EApp (EApp (EApp (EVar "NameSite") (EVar "n")) (EVar "l")) (EVar "SitePlain")))
 (DTypeSig false "binderSite" (TyFun (TyCon "BinderKind") (TyFun (TyCon "NameSite") (TyCon "Site"))))
 (DFunDef false "binderSite" ((PVar "k") (PCon "NameSite" (PVar "n") (PVar "l") PWild)) (EApp (EApp (EApp (EVar "plainSite") (EVar "n")) (EVar "l")) (EVar "k")))
 (DTypeSig false "patSites" (TyFun (TyCon "BinderKind") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Site")))))
@@ -1100,9 +1100,9 @@ walkAssign w scope loc x e =
 (DFunDef false "mintFrameGo" (PWild (PVar "acc") (PList)) (EVar "acc"))
 (DFunDef false "mintFrameGo" ((PVar "w") (PVar "acc") (PCons (PCon "Site" (PVar "n") (PVar "l") (PVar "k") (PVar "from") (PVar "origin")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "findBinder") (EVar "n")) (EVar "acc")) (arm (PCon "Some" (PVar "b")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushAlt") (EVar "w")) (EVar "l")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "mintFrameGo") (EVar "w")) (EVar "acc")) (EVar "rest"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "mintFrameGo") (EVar "w")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mintOne") (EVar "w")) (EVar "n")) (EVar "l")) (EVar "k")) (EVar "from")) (EVar "origin")) (EVar "acc"))) (EVar "rest")))))
 (DTypeSig false "pushAlt" (TyFun (TyCon "W") (TyFun (TyCon "Loc") (TyFun (TyCon "Binder") (TyCon "Unit")))))
-(DFunDef false "pushAlt" ((PCon "W" PWild PWild (PVar "alts") PWild PWild) (PVar "l") (PVar "b")) (EApp (EApp (EVar "setRef") (EVar "alts")) (EBinOp "::" (ETuple (EVar "l") (EVar "b")) (EUnOp "!" (EVar "alts")))))
+(DFunDef false "pushAlt" ((PCon "W" PWild PWild (PVar "alts") PWild PWild) (PVar "l") (PVar "b")) (EApp (EApp (EVar "$setRef") (EVar "alts")) (EBinOp "::" (ETuple (EVar "l") (EVar "b")) (EUnOp "!" (EVar "alts")))))
 (DTypeSig false "mintOne" (TyFun (TyCon "W") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "BinderKind") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Binder"))))))))
-(DFunDef false "mintOne" ((PCon "W" (PVar "bs") PWild PWild (PVar "counter") PWild) (PVar "n") (PVar "l") (PVar "k") (PVar "from") (PVar "origin")) (EBlock (DoLet false false (PVar "id") (EUnOp "!" (EVar "counter"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "counter")) (EBinOp "+" (EVar "id") (ELit (LInt 1))))) (DoLet false false (PVar "b") (ERecordCreate "Binder" ((fa "binderName" (EVar "n")) (fa "binderKind" (EVar "k")) (fa "binderSpan" (EVar "l")) (fa "binderId" (EVar "id")) (fa "binderFrom" (EVar "from")) (fa "binderOrigin" (EVar "origin"))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "bs")) (EBinOp "::" (EVar "b") (EUnOp "!" (EVar "bs"))))) (DoExpr (EVar "b"))))
+(DFunDef false "mintOne" ((PCon "W" (PVar "bs") PWild PWild (PVar "counter") PWild) (PVar "n") (PVar "l") (PVar "k") (PVar "from") (PVar "origin")) (EBlock (DoLet false false (PVar "id") (EUnOp "!" (EVar "counter"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "counter")) (EBinOp "+" (EVar "id") (ELit (LInt 1))))) (DoLet false false (PVar "b") (ERecordCreate "Binder" ((fa "binderName" (EVar "n")) (fa "binderKind" (EVar "k")) (fa "binderSpan" (EVar "l")) (fa "binderId" (EVar "id")) (fa "binderFrom" (EVar "from")) (fa "binderOrigin" (EVar "origin"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "bs")) (EBinOp "::" (EVar "b") (EUnOp "!" (EVar "bs"))))) (DoExpr (EVar "b"))))
 (DTypeSig false "findBinder" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Binder")) (TyApp (TyCon "Option") (TyCon "Binder")))))
 (DFunDef false "findBinder" ((PVar "n")) (EApp (EDictApp "find") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "binderName") (EVar "n")))))
 (DTypeSig false "lookupFrame" (TyFun (TyCon "String") (TyFun (TyCon "Frame") (TyApp (TyCon "Option") (TyCon "Binder")))))
@@ -1112,7 +1112,7 @@ walkAssign w scope loc x e =
 (DFunDef false "lookupFrames" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupFrames" ((PVar "n") (PCons (PVar "frame") (PVar "rest"))) (EMatch (EApp (EApp (EVar "lookupFrame") (EVar "n")) (EVar "frame")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "lookupFrames") (EVar "n")) (EVar "rest")))))
 (DTypeSig false "noteUse" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyCon "Unit"))))))
-(DFunDef false "noteUse" ((PCon "W" PWild (PVar "us") PWild PWild PWild) (PVar "scope") (PVar "loc") (PVar "n")) (EApp (EApp (EVar "setRef") (EVar "us")) (EBinOp "::" (ERecordCreate "Use" ((fa "useName" (EVar "n")) (fa "useSite" (EVar "loc")) (fa "useBinder" (EApp (EApp (EVar "lookupFrames") (EVar "n")) (EVar "scope"))))) (EUnOp "!" (EVar "us")))))
+(DFunDef false "noteUse" ((PCon "W" PWild (PVar "us") PWild PWild PWild) (PVar "scope") (PVar "loc") (PVar "n")) (EApp (EApp (EVar "$setRef") (EVar "us")) (EBinOp "::" (ERecordCreate "Use" ((fa "useName" (EVar "n")) (fa "useSite" (EVar "loc")) (fa "useBinder" (EApp (EApp (EVar "lookupFrames") (EVar "n")) (EVar "scope"))))) (EUnOp "!" (EVar "us")))))
 (DTypeSig false "walkDecls" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
 (DFunDef false "walkDecls" ((PVar "w") (PVar "scope") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "noteMentions") (EVar "w")) (EVar "scope")) (EApp (EVar "declNames") (EVar "d")))) (DoExpr (EApp (EApp (EApp (EVar "walkBodies") (EVar "w")) (EVar "scope")) (EApp (EVar "declBodies") (EVar "d")))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "walkBodies" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyCon "Unit")))))

@@ -130,7 +130,7 @@ Ok 0
 ### `scratchDir`
 
 ```
-scratchDir : Unit -> <Exec "mktemp*"> Result String String
+scratchDir : Unit -> <FileWrite> Result String String
 ```
 
 A fresh, empty directory for a test that has to write files.
@@ -148,7 +148,7 @@ Ok True
 ### `withScratchDir`
 
 ```
-withScratchDir : (String -> <Exec, IO, FileRead, FileWrite> Expectation) -> <Exec, IO, FileRead, FileWrite> Expectation
+withScratchDir : (String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation
 withScratchDir body
 ```
 
@@ -166,6 +166,38 @@ a mode-000 directory behind does not by itself fail the cleanup.
 > withScratchDir (dir => if startsWith "/" dir then Pass "abs" "abs" else Fail "relative" "abs" dir)
 Pass "" ""
 > withScratchDir (dir => expectSpawnOk "ls" [dir])
+Pass "" ""
+```
+
+## Staging a tree
+
+### `makeSymlink`
+
+```
+makeSymlink : String -> String -> <FileWrite> Result String Unit
+makeSymlink target at
+```
+
+Makes `at` a symbolic link to `target`.
+
+`target` is stored as written, so a relative `target` is read from the
+directory `at` lies in, and it need not exist. `at` must not exist: a path
+that exists, whether a file, a directory or a link to either, is an `Err`
+(`EEXIST`), and so is an `at` in a directory that is not there. A `target`
+or `at` that begins with `-` is a path like any other.
+
+```medaka
+> withScratchDir (dir => if makeSymlink "t" "\{dir}/l" == Ok () then Pass "linked" "linked" else Fail "no link" "linked" "none")
+Pass "" ""
+> withScratchDir (dir => if makeSymlink "-x" "\{dir}/l" == Ok () then expectTrue (readLink "\{dir}/l" == Ok "-x") else Fail "no link" "linked" "none")
+Pass "" ""
+> withScratchDir (dir => expectTrue (isErr (makeSymlink "t" dir)))
+Pass "" ""
+> withScratchDir (dir => expectTrue (makeSymlink dir "\{dir}/l" == Ok () && isErr (makeSymlink "t" "\{dir}/l")))
+Pass "" ""
+> withScratchDir (dir => expectTrue (isOk (writeFile "\{dir}/f" "") && isErr (makeSymlink "t" "\{dir}/f")))
+Pass "" ""
+> withScratchDir (dir => expectTrue (isErr (makeSymlink "t" "\{dir}/no/such/l")))
 Pass "" ""
 ```
 

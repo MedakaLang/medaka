@@ -1,0 +1,14 @@
+again : Int -> Float -> Float
+again n x =
+  let f = if n < 0 then done else loop
+  f n x
+
+done : Int -> Float -> Float
+done _ x = x
+
+loop : Int -> Float -> Float
+loop n x = if n == 0 then x else if n == 1 then loop 0 x else again (n - 1) (x + 1.0)
+
+main = match args ()
+  [n] => println (loop (optionOr 0 (stringToInt n)) 0.0)
+  _ => panic "expected depth"

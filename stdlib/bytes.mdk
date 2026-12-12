@@ -78,15 +78,15 @@ import core.{
   Hashable,
 }
 import array.{findIndex, fromList}
-import string.{toDigit}
+import string.{asciiLowerCode, toDigit}
 import u8 as U8
 
 {- | The byte-string type.
 
    The constructor is private. Build a value with `fromArray`,
    `fromArrayAssumeByteDomain` or `encodeUtf8`, and read it back with
-   `toArray`, `decodeUtf8` or `decodeUtf8Lossy`. The functions under Runtime interop
-   doors cross to and from the runtime's `ByteBlock` without a conversion.
+   `toArray`, `decodeUtf8` or `decodeUtf8Lossy`. The functions under Runtime
+   interop cross to and from the runtime's `ByteBlock` without a conversion.
 
    > option 0 length (fromArray [|1, 2, 3|])
    3 -}
@@ -329,7 +329,7 @@ elemIndexGo v bb i n =
    None -}
 export
 elemIndex : U8 -> Bytes -> Option Int
-elemIndex v (Bytes bb) = elemIndexGo (u8ToInt v) bb 0 (byteBlockLength bb)
+elemIndex v (Bytes bb) = searchRange (u8ToInt v) bb 0 (byteBlockLength bb)
 
 {- | The index of the first byte equal to `v` within `[lo, hi)`, or `None`
    when no byte in that range is.
@@ -347,7 +347,7 @@ elemIndexWithin lo hi v (Bytes bb) =
   let n = byteBlockLength bb
   let lo' = if lo < 0 then 0 else min lo n
   let hi' = if hi < lo' then lo' else min hi n
-  elemIndexGo (u8ToInt v) bb lo' hi'
+  searchRange (u8ToInt v) bb lo' hi'
 
 -- Whether the `n` bytes of `nb` equal `hb`'s `[pos, pos + n)`, read in place.
 -- Slicing that window out to compare it with `eq` would allocate an `n`-byte
@@ -603,11 +603,11 @@ map f (Bytes bb) =
 {- | The bytes of the left operand followed by the bytes of the right, in a
    new byte string.
 
-   `b1 ++ b2` reaches this instance from every position: infix, in an
-   operator section, in a body constrained by `Semigroup`, and bound to a
-   name first, as `let f = (++)` or `let f = (x y => x ++ y)`. A local
-   binding cannot carry the constraint, so a name bound to `++` serves one
-   type; used at two, it is rejected, as `let f = append` is.
+   `b1 ++ b2` is this operation, and `concat` does the same for a whole
+   list of byte strings. A name bound to the operator first, as in
+   `let f = (++)`, works at one type only, as any local binding of an
+   interface method does. Used at `Bytes` and at a second type in the same
+   body, it is rejected.
 
    > toArray (append (fromArrayAssumeByteDomain [|1, 2|]) (fromArrayAssumeByteDomain [|3|]))
    [|1, 2, 3|]
@@ -709,6 +709,31 @@ compareGo a b i na nb =
 export impl Ord Bytes where
   compare (Bytes a) (Bytes b) =
     compareGo a b 0 (byteBlockLength a) (byteBlockLength b)
+
+{- | Whether two byte strings are the same except for the case of ASCII
+   letters.
+
+   A byte of `0x80` or above matches only itself. Neither byte string is
+   copied.
+
+   > equalsIgnoreCaseAscii (encodeUtf8 "Content-Length") (encodeUtf8 "content-length")
+   True
+   > equalsIgnoreCaseAscii (encodeUtf8 "a") (encodeUtf8 "ab")
+   False -}
+export
+equalsIgnoreCaseAscii : Bytes -> Bytes -> Bool
+equalsIgnoreCaseAscii (Bytes a) (Bytes b) =
+  let n = byteBlockLength a
+  n == byteBlockLength b && foldedEqGo a b 0 n
+
+foldedEqGo : ByteBlock -> ByteBlock -> Int -> Int -> Bool
+foldedEqGo a b i n =
+  if i >= n then
+    True
+  else
+    let x = asciiLowerCode (byteBlockGetUnsafe i a)
+    let y = asciiLowerCode (byteBlockGetUnsafe i b)
+    if x == y then foldedEqGo a b (i + 1) n else False
 
 -- The prelude's compound fold, `acc * 33 + hash byte`, one `derivedHashStep`
 -- per byte.
@@ -861,13 +886,13 @@ utf8StepAt bb i n =
   else
     utf8Ill 1
 
-utf8ValidFrom : ByteBlock -> Int -> Int -> Bool
-utf8ValidFrom bb i n =
-  if i >= n then
-    True
+utf8Scan : ByteBlock -> Int -> Int -> Int -> Int
+utf8Scan bb i stop end =
+  if i >= stop then
+    i
   else
-    let step = utf8StepAt bb i n
-    step > 0 && utf8ValidFrom bb (i + step) n
+    let step = utf8StepAt bb i end
+    if step < 0 then -1 else utf8Scan bb (i + step) stop end
 
 {- | The string `b` encodes, read as UTF-8, or `None` when `b` is not valid
    UTF-8.
@@ -887,10 +912,7 @@ utf8ValidFrom bb i n =
 export
 decodeUtf8 : Bytes -> Option String
 decodeUtf8 (Bytes bb) =
-  if utf8ValidFrom bb 0 (byteBlockLength bb) then
-    Some (byteBlockToString bb)
-  else
-    None
+  if utf8Valid bb then Some (byteBlockToString bb) else None
 
 {- | The string `b` encodes, read as UTF-8, with one U+FFFD replacement
    character substituted for each ill-formed sequence.
@@ -1002,3 +1024,30 @@ adoptByteBlockUnsafe bb = Bytes bb
 export
 lendByteBlockUnsafe : Bytes -> ByteBlock
 lendByteBlockUnsafe (Bytes bb) = bb
+
+-- Short linear scans keep evaluator call depth bounded on long byte strings.
+searchRange : Int -> ByteBlock -> Int -> Int -> Option Int
+searchRange byte bb = search
+  where
+    search lo hi =
+      if hi - lo <= 64 then
+        elemIndexGo byte bb lo hi
+      else
+        let mid = lo + (hi - lo) / 2
+        match search lo mid
+          Some found => Some found
+          None => search mid hi
+
+-- The left scan can finish past the midpoint. It returns the offset of the
+-- next complete character, or -1 on failure.
+utf8Valid : ByteBlock -> Bool
+utf8Valid bb = validate 0 n == n
+  where
+    n = byteBlockLength bb
+    validate lo hi =
+      if hi - lo <= 64 then
+        utf8Scan bb lo hi n
+      else
+        let mid = lo + (hi - lo) / 2
+        let next = validate lo mid
+        if next < 0 then next else validate next hi

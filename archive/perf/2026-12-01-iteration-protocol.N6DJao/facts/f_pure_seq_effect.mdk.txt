@@ -1,0 +1,12 @@
+-- Can today's pure `seq.Seq a` carry an effectful producer?  `S.unfold`
+-- takes `s -> Option (a, s)` with no row, so a step that reads standard
+-- input should be rejected.
+
+import seq as S
+
+stdinLines : S.Seq String
+stdinLines = S.unfold (_ => match readLineOpt ()
+  None => None
+  Some line => Some (line, ())) ()
+
+main = println (debug (S.fold (acc _ => acc + 1) 0 stdinLines))

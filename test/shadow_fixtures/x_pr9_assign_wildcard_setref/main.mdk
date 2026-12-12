@@ -1,0 +1,6 @@
+import lib.*
+
+main =
+  let r = Ref helper
+  r := 5
+  println !r

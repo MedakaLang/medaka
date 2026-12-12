@@ -1,5 +1,5 @@
 # META
-source_lines=202
+source_lines=198
 stages=DESUGAR,MARK
 # SOURCE
 {- | Base32 encoding and decoding, per RFC 4648.
@@ -9,9 +9,9 @@ stages=DESUGAR,MARK
    padding, non-alphabet characters, non-zero residual bits, and
    non-canonical lengths are rejected rather than normalized.
 
-   Under the interpreter (`medaka run`, `medaka test`), both overflow the
-   stack on inputs of more than a few kilobytes. Native builds have no such
-   limit. -}
+   Under the interpreter (`medaka run`, `medaka test`), `base32Decode`
+   overflows the stack on inputs of more than a few kilobytes. Native builds
+   have no such limit. -}
 
 -- base32Encode/base32Decode declare the same signatures as base64's
 -- encode/decode — a signature-only match between two distinct codecs; the
@@ -26,8 +26,9 @@ stages=DESUGAR,MARK
 
 import bytes as B
 import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, toArray}
-import string.{fromChars, toChars}
+import string.{toChars}
 import list.{reverse}
+import math.{floorMod}
 import u8 as U8
 
 alphabet : String
@@ -39,28 +40,22 @@ alphabetChars = toChars alphabet
 alphabetAt : Int -> Char
 alphabetAt i = alphabetChars[i]
 
-byteList : Bytes -> Int -> List Int
-byteList bs i =
-  if i >= B.length bs then [] else U8.toInt bs[i] :: byteList bs (i + 1)
+-- The byte at `i` of an `n`-byte input, or `0` past its end: the last
+-- character's missing low bits are zero.
+byteOrZero : Bytes -> Int -> Int -> Int
+byteOrZero bs n i = if i < n then U8.toInt bs[i] else 0
 
-encodeGo : List Int -> Int -> Int -> List Char
-encodeGo [] bits buffer =
-  if bits == 0 then
-    []
-  else
-    [alphabetAt (bitAnd (shiftLeft buffer (5 - bits)) 31)]
-encodeGo (b :: rest) bits buffer =
-  let next = bitOr (shiftLeft buffer 8) b
-  emitGroups rest (bits + 8) next
-
-emitGroups : List Int -> Int -> Int -> List Char
-emitGroups rest bits buffer =
-  if bits < 5 then
-    encodeGo rest bits buffer
-  else
-    let remaining = bits - 5
-    alphabetAt (bitAnd (shiftRight buffer remaining) 31)
-      :: emitGroups rest remaining (bitAnd buffer (shiftLeft 1 remaining - 1))
+-- Output character `j` holds the five bits that start at bit `5 * j`, most
+-- significant first; they lie in byte `5 * j / 8` and possibly the next.
+-- `arrayMakeWith` calls it once per character, so an encode builds no list
+-- and its recursion depth does not grow with the input, which keeps it inside
+-- `medaka run`'s call-depth limit.
+encodedChar : Bytes -> Int -> Int -> Char
+encodedChar bs n j =
+  let bit = 5 * j
+  let i = bit / 8
+  let pair = bitOr (shiftLeft (byteOrZero bs n i) 8) (byteOrZero bs n (i + 1))
+  alphabetAt (bitAnd (shiftRight pair (11 - bit % 8)) 31)
 
 {- | The bytes as lowercase, unpadded base32.
 
@@ -68,7 +63,9 @@ emitGroups rest bits buffer =
    "mzxw6" -}
 export
 base32Encode : Bytes -> String
-base32Encode bs = fromChars (encodeGo (byteList bs 0) 0 0)
+base32Encode bs =
+  let n = B.length bs
+  stringFromChars (arrayMakeWith ((8 * n + 4) / 5) (encodedChar bs n))
 
 -- RFC 4648 test vectors, padding stripped (this module's canonical form has
 -- none).
@@ -198,8 +195,7 @@ base32Decode text = do
 
 toBytes : List Int -> Bytes
 toBytes xs =
-  fromArrayAssumeByteDomain
-    (arrayFromList (map (b => (b % 256 + 256) % 256) xs))
+  fromArrayAssumeByteDomain (arrayFromList (map (b => floorMod b 256) xs))
 
 prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
   let b = toBytes xs
@@ -208,8 +204,9 @@ prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
-(DUse false (UseGroup ("string") ((mem "fromChars" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "toChars" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "alphabet" (TyCon "String"))
 (DFunDef false "alphabet" () (ELit (LString "abcdefghijklmnopqrstuvwxyz234567")))
@@ -217,30 +214,28 @@ prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
 (DFunDef false "alphabetChars" () (EApp (EVar "toChars") (EVar "alphabet")))
 (DTypeSig false "alphabetAt" (TyFun (TyCon "Int") (TyCon "Char")))
 (DFunDef false "alphabetAt" ((PVar "i")) (EApp (EApp (EVar "$core.index") (EVar "alphabetChars")) (EVar "i")))
-(DTypeSig false "byteList" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "byteList" ((PVar "bs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "B.length") (EVar "bs"))) (EListLit) (EBinOp "::" (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "bs")) (EVar "i"))) (EApp (EApp (EVar "byteList") (EVar "bs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
-(DTypeSig false "encodeGo" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "encodeGo" ((PList) (PVar "bits") (PVar "buffer")) (EIf (EBinOp "==" (EVar "bits") (ELit (LInt 0))) (EListLit) (EListLit (EApp (EVar "alphabetAt") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "shiftLeft") (EVar "buffer")) (EBinOp "-" (ELit (LInt 5)) (EVar "bits")))) (ELit (LInt 31)))))))
-(DFunDef false "encodeGo" ((PCons (PVar "b") (PVar "rest")) (PVar "bits") (PVar "buffer")) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EVar "buffer")) (ELit (LInt 8)))) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "emitGroups") (EVar "rest")) (EBinOp "+" (EVar "bits") (ELit (LInt 8)))) (EVar "next")))))
-(DTypeSig false "emitGroups" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "emitGroups" ((PVar "rest") (PVar "bits") (PVar "buffer")) (EIf (EBinOp "<" (EVar "bits") (ELit (LInt 5))) (EApp (EApp (EApp (EVar "encodeGo") (EVar "rest")) (EVar "bits")) (EVar "buffer")) (EBlock (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "bits") (ELit (LInt 5)))) (DoExpr (EBinOp "::" (EApp (EVar "alphabetAt") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "shiftRight") (EVar "buffer")) (EVar "remaining"))) (ELit (LInt 31)))) (EApp (EApp (EApp (EVar "emitGroups") (EVar "rest")) (EVar "remaining")) (EApp (EApp (EVar "bitAnd") (EVar "buffer")) (EBinOp "-" (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "remaining")) (ELit (LInt 1))))))))))
+(DTypeSig false "byteOrZero" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "byteOrZero" ((PVar "bs") (PVar "n") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "bs")) (EVar "i"))) (ELit (LInt 0))))
+(DTypeSig false "encodedChar" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Char")))))
+(DFunDef false "encodedChar" ((PVar "bs") (PVar "n") (PVar "j")) (EBlock (DoLet false false (PVar "bit") (EBinOp "*" (ELit (LInt 5)) (EVar "j"))) (DoLet false false (PVar "i") (EBinOp "/" (EVar "bit") (ELit (LInt 8)))) (DoLet false false (PVar "pair") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EApp (EVar "byteOrZero") (EVar "bs")) (EVar "n")) (EVar "i"))) (ELit (LInt 8)))) (EApp (EApp (EApp (EVar "byteOrZero") (EVar "bs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (DoExpr (EApp (EVar "alphabetAt") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "shiftRight") (EVar "pair")) (EBinOp "-" (ELit (LInt 11)) (EBinOp "%" (EVar "bit") (ELit (LInt 8)))))) (ELit (LInt 31)))))))
 (DTypeSig true "base32Encode" (TyFun (TyCon "Bytes") (TyCon "String")))
-(DFunDef false "base32Encode" ((PVar "bs")) (EApp (EVar "fromChars") (EApp (EApp (EApp (EVar "encodeGo") (EApp (EApp (EVar "byteList") (EVar "bs")) (ELit (LInt 0)))) (ELit (LInt 0))) (ELit (LInt 0)))))
+(DFunDef false "base32Encode" ((PVar "bs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "B.length") (EVar "bs"))) (DoExpr (EApp (EVar "stringFromChars") (EApp (EApp (EVar "arrayMakeWith") (EBinOp "/" (EBinOp "+" (EBinOp "*" (ELit (LInt 8)) (EVar "n")) (ELit (LInt 4))) (ELit (LInt 5)))) (EApp (EApp (EVar "encodedChar") (EVar "bs")) (EVar "n")))))))
 (DTypeSig false "digit" (TyFun (TyCon "Char") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))
 (DFunDef false "digit" ((PVar "c")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "="))) (EApp (EVar "Err") (ELit (LString "base32: padding is not allowed"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65))) (EBinOp "<=" (EVar "n") (ELit (LInt 90)))) (EApp (EVar "Err") (ELit (LString "base32: uppercase is not canonical"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 97))) (EBinOp "<=" (EVar "n") (ELit (LInt 122)))) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 122))) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EVar "n") (ELit (LInt 97)))) (DoExpr (EIf (EBinOp "<" (EVar "d") (ELit (LInt 26))) (EApp (EVar "Ok") (EVar "d")) (EApp (EVar "Err") (ELit (LString "base32: invalid alphabet character")))))) (EApp (EVar "Err") (ELit (LString "base32: invalid alphabet character")))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 50))) (EBinOp "<=" (EVar "n") (ELit (LInt 55)))) (EApp (EVar "Ok") (EBinOp "-" (EVar "n") (ELit (LInt 24)))) (EApp (EVar "Err") (ELit (LString "base32: invalid alphabet character"))))))))))
 (DTypeSig false "decodeChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int") (TyCon "Int")))))))))
 (DFunDef false "decodeChars" ((PVar "chars") (PVar "i") (PVar "bits") (PVar "buffer") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "chars"))) (EApp (EVar "Ok") (ETuple (EApp (EVar "reverse") (EVar "acc")) (EVar "bits") (EVar "buffer"))) (EMatch (EApp (EVar "digit") (EApp (EApp (EVar "$core.index") (EVar "chars")) (EVar "i"))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Err") (EVar "message"))) (arm (PCon "Ok" (PVar "d")) () (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EVar "buffer")) (ELit (LInt 5)))) (EVar "d"))) (DoLet false false (PVar "nextBits") (EBinOp "+" (EVar "bits") (ELit (LInt 5)))) (DoExpr (EIf (EBinOp ">=" (EVar "nextBits") (ELit (LInt 8))) (EBlock (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "nextBits") (ELit (LInt 8)))) (DoLet false false (PVar "b") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "shiftRight") (EVar "next")) (EVar "remaining"))) (ELit (LInt 255)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "decodeChars") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "remaining")) (EApp (EApp (EVar "bitAnd") (EVar "next")) (EBinOp "-" (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "remaining")) (ELit (LInt 1))))) (EBinOp "::" (EVar "b") (EVar "acc"))))) (EApp (EApp (EApp (EApp (EApp (EVar "decodeChars") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "nextBits")) (EVar "next")) (EVar "acc")))))))))
 (DTypeSig true "base32Decode" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
-(DFunDef false "base32Decode" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decodeChars") (EApp (EVar "toChars") (EVar "text"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "decoded") (PVar "bits") (PVar "residual")) () (EIf (EBinOp "/=" (EVar "residual") (ELit (LInt 0))) (EApp (EVar "Err") (ELit (LString "base32: non-zero trailing bits"))) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "decoded")))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "base32Encode") (EVar "bytes")) (EVar "text")) (EApp (EVar "Err") (ELit (LString "base32: non-canonical length"))) (EApp (EVar "Ok") (EVar "bytes")))))))))))
+(DFunDef false "base32Decode" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decodeChars") (EApp (EVar "toChars") (EVar "text"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "decoded") (PVar "bits") (PVar "residual")) () (EIf (EBinOp "/=" (EVar "residual") (ELit (LInt 0))) (EApp (EVar "Err") (ELit (LString "base32: non-zero trailing bits"))) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "decoded")))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "base32Encode") (EVar "bytes")) (EVar "text")) (EApp (EVar "Err") (ELit (LString "base32: non-canonical length"))) (EApp (EVar "Ok") (EVar "bytes")))))))))))
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
-(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "b") (ELit (LInt 256))) (ELit (LInt 256))) (ELit (LInt 256))))) (EVar "xs")))))
+(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EVar "floorMod") (EVar "b")) (ELit (LInt 256))))) (EVar "xs")))))
 (DProp false "base32 round-trip: decode (encode b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "base32Decode") (EApp (EVar "base32Encode") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
-(DUse false (UseGroup ("string") ((mem "fromChars" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "toChars" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "alphabet" (TyCon "String"))
 (DFunDef false "alphabet" () (ELit (LString "abcdefghijklmnopqrstuvwxyz234567")))
@@ -248,21 +243,18 @@ prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
 (DFunDef false "alphabetChars" () (EApp (EVar "toChars") (EVar "alphabet")))
 (DTypeSig false "alphabetAt" (TyFun (TyCon "Int") (TyCon "Char")))
 (DFunDef false "alphabetAt" ((PVar "i")) (EApp (EApp (EVar "$core.index") (EVar "alphabetChars")) (EVar "i")))
-(DTypeSig false "byteList" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "byteList" ((PVar "bs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "B.length") (EVar "bs"))) (EListLit) (EBinOp "::" (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "bs")) (EVar "i"))) (EApp (EApp (EVar "byteList") (EVar "bs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
-(DTypeSig false "encodeGo" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "encodeGo" ((PList) (PVar "bits") (PVar "buffer")) (EIf (EBinOp "==" (EVar "bits") (ELit (LInt 0))) (EListLit) (EListLit (EApp (EVar "alphabetAt") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "shiftLeft") (EVar "buffer")) (EBinOp "-" (ELit (LInt 5)) (EVar "bits")))) (ELit (LInt 31)))))))
-(DFunDef false "encodeGo" ((PCons (PVar "b") (PVar "rest")) (PVar "bits") (PVar "buffer")) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EVar "buffer")) (ELit (LInt 8)))) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "emitGroups") (EVar "rest")) (EBinOp "+" (EVar "bits") (ELit (LInt 8)))) (EVar "next")))))
-(DTypeSig false "emitGroups" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "emitGroups" ((PVar "rest") (PVar "bits") (PVar "buffer")) (EIf (EBinOp "<" (EVar "bits") (ELit (LInt 5))) (EApp (EApp (EApp (EVar "encodeGo") (EVar "rest")) (EVar "bits")) (EVar "buffer")) (EBlock (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "bits") (ELit (LInt 5)))) (DoExpr (EBinOp "::" (EApp (EVar "alphabetAt") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "shiftRight") (EVar "buffer")) (EVar "remaining"))) (ELit (LInt 31)))) (EApp (EApp (EApp (EVar "emitGroups") (EVar "rest")) (EVar "remaining")) (EApp (EApp (EVar "bitAnd") (EVar "buffer")) (EBinOp "-" (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "remaining")) (ELit (LInt 1))))))))))
+(DTypeSig false "byteOrZero" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "byteOrZero" ((PVar "bs") (PVar "n") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "bs")) (EVar "i"))) (ELit (LInt 0))))
+(DTypeSig false "encodedChar" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Char")))))
+(DFunDef false "encodedChar" ((PVar "bs") (PVar "n") (PVar "j")) (EBlock (DoLet false false (PVar "bit") (EBinOp "*" (ELit (LInt 5)) (EVar "j"))) (DoLet false false (PVar "i") (EBinOp "/" (EVar "bit") (ELit (LInt 8)))) (DoLet false false (PVar "pair") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EApp (EVar "byteOrZero") (EVar "bs")) (EVar "n")) (EVar "i"))) (ELit (LInt 8)))) (EApp (EApp (EApp (EVar "byteOrZero") (EVar "bs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (DoExpr (EApp (EVar "alphabetAt") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "shiftRight") (EVar "pair")) (EBinOp "-" (ELit (LInt 11)) (EBinOp "%" (EVar "bit") (ELit (LInt 8)))))) (ELit (LInt 31)))))))
 (DTypeSig true "base32Encode" (TyFun (TyCon "Bytes") (TyCon "String")))
-(DFunDef false "base32Encode" ((PVar "bs")) (EApp (EVar "fromChars") (EApp (EApp (EApp (EVar "encodeGo") (EApp (EApp (EVar "byteList") (EVar "bs")) (ELit (LInt 0)))) (ELit (LInt 0))) (ELit (LInt 0)))))
+(DFunDef false "base32Encode" ((PVar "bs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "B.length") (EVar "bs"))) (DoExpr (EApp (EVar "stringFromChars") (EApp (EApp (EVar "arrayMakeWith") (EBinOp "/" (EBinOp "+" (EBinOp "*" (ELit (LInt 8)) (EVar "n")) (ELit (LInt 4))) (ELit (LInt 5)))) (EApp (EApp (EVar "encodedChar") (EVar "bs")) (EVar "n")))))))
 (DTypeSig false "digit" (TyFun (TyCon "Char") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))
 (DFunDef false "digit" ((PVar "c")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "="))) (EApp (EVar "Err") (ELit (LString "base32: padding is not allowed"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65))) (EBinOp "<=" (EVar "n") (ELit (LInt 90)))) (EApp (EVar "Err") (ELit (LString "base32: uppercase is not canonical"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 97))) (EBinOp "<=" (EVar "n") (ELit (LInt 122)))) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 122))) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EVar "n") (ELit (LInt 97)))) (DoExpr (EIf (EBinOp "<" (EVar "d") (ELit (LInt 26))) (EApp (EVar "Ok") (EVar "d")) (EApp (EVar "Err") (ELit (LString "base32: invalid alphabet character")))))) (EApp (EVar "Err") (ELit (LString "base32: invalid alphabet character")))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 50))) (EBinOp "<=" (EVar "n") (ELit (LInt 55)))) (EApp (EVar "Ok") (EBinOp "-" (EVar "n") (ELit (LInt 24)))) (EApp (EVar "Err") (ELit (LString "base32: invalid alphabet character"))))))))))
 (DTypeSig false "decodeChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int") (TyCon "Int")))))))))
 (DFunDef false "decodeChars" ((PVar "chars") (PVar "i") (PVar "bits") (PVar "buffer") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "chars"))) (EApp (EVar "Ok") (ETuple (EApp (EVar "reverse") (EVar "acc")) (EVar "bits") (EVar "buffer"))) (EMatch (EApp (EVar "digit") (EApp (EApp (EVar "$core.index") (EVar "chars")) (EVar "i"))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Err") (EVar "message"))) (arm (PCon "Ok" (PVar "d")) () (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EVar "buffer")) (ELit (LInt 5)))) (EVar "d"))) (DoLet false false (PVar "nextBits") (EBinOp "+" (EVar "bits") (ELit (LInt 5)))) (DoExpr (EIf (EBinOp ">=" (EVar "nextBits") (ELit (LInt 8))) (EBlock (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "nextBits") (ELit (LInt 8)))) (DoLet false false (PVar "b") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "shiftRight") (EVar "next")) (EVar "remaining"))) (ELit (LInt 255)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "decodeChars") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "remaining")) (EApp (EApp (EVar "bitAnd") (EVar "next")) (EBinOp "-" (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "remaining")) (ELit (LInt 1))))) (EBinOp "::" (EVar "b") (EVar "acc"))))) (EApp (EApp (EApp (EApp (EApp (EVar "decodeChars") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "nextBits")) (EVar "next")) (EVar "acc")))))))))
 (DTypeSig true "base32Decode" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
-(DFunDef false "base32Decode" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decodeChars") (EApp (EVar "toChars") (EVar "text"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "decoded") (PVar "bits") (PVar "residual")) () (EIf (EBinOp "/=" (EVar "residual") (ELit (LInt 0))) (EApp (EVar "Err") (ELit (LString "base32: non-zero trailing bits"))) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "decoded")))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "base32Encode") (EVar "bytes")) (EVar "text")) (EApp (EVar "Err") (ELit (LString "base32: non-canonical length"))) (EApp (EVar "Ok") (EVar "bytes")))))))))))
+(DFunDef false "base32Decode" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decodeChars") (EApp (EVar "toChars") (EVar "text"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "decoded") (PVar "bits") (PVar "residual")) () (EIf (EBinOp "/=" (EVar "residual") (ELit (LInt 0))) (EApp (EVar "Err") (ELit (LString "base32: non-zero trailing bits"))) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "decoded")))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "base32Encode") (EVar "bytes")) (EVar "text")) (EApp (EVar "Err") (ELit (LString "base32: non-canonical length"))) (EApp (EVar "Ok") (EVar "bytes")))))))))))
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
-(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "b") (ELit (LInt 256))) (ELit (LInt 256))) (ELit (LInt 256))))) (EVar "xs")))))
+(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EApp (EVar "floorMod") (EVar "b")) (ELit (LInt 256))))) (EVar "xs")))))
 (DProp false "base32 round-trip: decode (encode b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "base32Decode") (EApp (EVar "base32Encode") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))

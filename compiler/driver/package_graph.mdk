@@ -1,0 +1,2114 @@
+-- The packages of one load and what each may import.
+--
+-- A load starts at an entry file and a list of search roots, the stdlib root
+-- last.  The entry's package is the directory of the nearest `medaka.toml`
+-- above the entry; its search roots are every root but the last (or the one
+-- root, when there is only one).  Each `[dependencies]` line names a package by
+-- a directory, or by a commit of a git repository whose directory is that
+-- commit's entry in the package cache, and the graph is every package
+-- reachable through those lines.  Nothing here fetches; a git line's entry is
+-- known, and judged, before it is fetched.  The rules it enforces:
+--
+--   * A module's imports resolve against its own package alone: the package's
+--     declared dependency names, then its search roots, then the stdlib.
+--     Nothing is inherited from the module that imported it.
+--   * In one load a dependency name means one directory.  Two packages that
+--     require one name at two directories are rejected, unless the entry's
+--     manifest declares that name too: its choice then holds for every package.
+--   * An import whose first segment is a declared name resolves in that
+--     package or fails.  A declared name that is also a top-level module or
+--     directory of the declaring package, of the root package (the directory
+--     of the entry's manifest) or of the stdlib is rejected.
+--   * Every declared directory exists and is a directory, and every git
+--     line's entry is fetched.
+--   * A manifest is read as `toml.parse` reads it (`support/manifest.mdk`).
+--     A line it refuses is a fault at its line, and after a line that opens a
+--     multi-line string or array no line is read.
+--   * A dependency is a line `name = value`, under `[dependencies]` and not in
+--     a `[dependencies.<name>]` table.  A value is a string, a path or
+--     `git+<url>#<commit>`, the URL's transport `https://`, `ssh://` or
+--     `file://` and the commit a full id; a name is a TOML bare key and one
+--     import segment.
+--   * A path line of a package that lies in a cache entry names a directory
+--     inside that entry.
+--   * A dependency is a package: its directory holds a `medaka.toml` that
+--     states a `[package] name`, and is not the stdlib's or inside it.
+--   * A dependency is declared under its package's own name: a line whose
+--     key is not the `[package] name` of the directory it names is the one
+--     fault of that line.
+--
+-- Reading the disk (`readFacts`) is kept apart from deciding (`decide`), so
+-- the decision is a function of what was read and not of the order it was read
+-- in.  Faults are returned as data; the loader words them.
+
+import list.{insertAt, last, sortOn, take}
+import support.char.{isControlChar, isHexDigit, isSpace}
+import support.path.{
+  baseOf, cacheRootOf, canonicalOrSelf, dirOf, hostText, relativeBetween
+}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omFromPairs,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+}
+import string as Str
+import support.manifest.{
+  ManifestLine(..),
+  Opener,
+  controlIn,
+  isDependenciesSection,
+  lineKey,
+  manifestThere,
+  readManifestAt,
+  readManifestText,
+  tryReadManifestAt,
+  withoutBom,
+}
+import support.util.{joinWith, reverseL, splitNl, startsWith, sortUniqS}
+import toml.{TomlValue(..)}
+import driver.manifest_keys.{
+  KeyFault(..), packageKeyFaults, packageNameOf, rootKeyFaults
+}
+
+-- ── the dependency lines of a manifest ───────────────────────────────────────
+
+-- One `name = "source"` line of a `[dependencies]` section.  `dlPath` is the
+-- value as written and `dlSource` what it names.  `dlRoot` is the directory:
+-- a path joined onto the manifest's directory, or a git source's cache entry.
+-- A line that names nothing, or a git line when no cache directory applies,
+-- keeps the value joined onto the manifest's directory, which the graph
+-- rejects.
+public export data DepLine = DepLine {
+  dlManifest : String,
+  dlLine : Int,
+  dlName : String,
+  dlPath : String,
+  dlSource : DepSource,
+  dlRoot : String,
+} deriving (Eq, Debug)
+
+-- What a dependency line names: a directory by its path; a commit of a git
+-- repository, by the URL written after `git+` and the commit; or nothing the
+-- reader can mean, and why.
+public export data DepSource =
+  | PathSource
+  | GitSource String String
+  | BadSource FormFault
+  deriving (Eq, Debug)
+
+-- Why a dependency line names nothing: its value is not a double-quoted
+-- string (with the multi-line value it opens, after which no line is read);
+-- its value holds a control character (its code point carried); its name has
+-- a dot, or is otherwise not an identifier, so it is not one import segment;
+-- its name is quoted (the key as written carried); it is a
+-- `[dependencies.<name>]` table header; it has no `=`; it is another TOML
+-- spelling of the dependencies, a top-level key `dependencies` or
+-- `dependencies.<name>`, or a `[[dependencies]]` header; it is the quoted
+-- header `["dependencies"]`, whose lines are read as those of `[dependencies]`;
+-- its git URL (carried) does not start with an allowed transport; or what
+-- stands where the commit goes (carried) is not a full commit id.
+public export data FormFault =
+  | NotAString (Option Opener)
+  | ControlChar Int
+  | DottedName
+  | NotAName
+  | QuotedName String
+  | TableHeader
+  | NoEquals
+  | OtherSpelling
+  | QuotedHeader
+  | TransportNotAllowed String
+  | NotACommit String
+  deriving (Eq, Debug)
+
+-- The nearest directory at or above [cur] holding a `medaka.toml`, spelled as
+-- `nearestAbove` spells it.
+export
+findManifestDir : String -> <IO> Option String
+findManifestDir cur = nearestAbove manifestThere cur
+
+-- The nearest directory at or above [cur] that [isRoot] holds for.  A relative
+-- [cur] is walked past the working directory (`.`, then `..`, then `../..`) and
+-- the answer keeps that spelling, so a path printed under it reads as it was
+-- named.  The walk ends at the filesystem root, where `..` is the directory
+-- itself.
+nearestAbove : (String -> <IO> Bool) -> String -> <IO> Option String
+nearestAbove isRoot cur =
+  if isRoot cur then
+    Some cur
+  else
+    let p = parentSpelling cur
+    if p == cur || stringLength p == 0 then
+      None
+    else if baseOf p == ".." && canonicalOrSelf p == canonicalOrSelf cur then
+      None
+    else
+      nearestAbove isRoot p
+
+-- The directory the package of the entry file [entry] is found from: the
+-- entry's own directory, unless the entry's real path lies in another package
+-- than that directory does; then the real path's directory, spelled relative
+-- to the working directory when [entry] is relative and absolute otherwise.
+-- A package root here is a directory that holds a `medaka.toml`, or
+-- [stdlibDir]: the graph is not decided before the entry is.  An entry with no
+-- real path, or whose real path lies under no package root, keeps its
+-- directory, and so does one whose two package roots are one directory.
+export
+entryDirOf : String -> String -> <IO> String
+entryDirOf stdlibDir entry =
+  let dir = dirOf entry
+  match canonicalizePath entry
+    Err _ => dir
+    Ok real =>
+      let cStdlib = canonicalOrSelf stdlibDir
+      let isRoot = d => manifestThere d || canonicalOrSelf d == cStdlib
+      let realDir = dirOf real
+      match nearestAbove isRoot realDir
+        None => dir
+        Some realRoot =>
+          if map canonicalOrSelf (nearestAbove isRoot dir) == Some realRoot then
+            dir
+          else
+            spelledAs entry realDir
+
+-- `entryDirOf` over the stdlib directory of a load's [roots], the last one by
+-- the order `targetSearchRoots` builds them in.  No roots name no stdlib, and
+-- the entry keeps its own directory.
+export
+entryDirOfRoots : List String -> String -> <IO> String
+entryDirOfRoots roots entry = match last roots
+  Some stdlibDir => entryDirOf stdlibDir entry
+  None => dirOf entry
+
+-- The absolute directory [dir] spelled as [entry] is: as it is when [entry] is
+-- absolute, else relative to the working directory.
+spelledAs : String -> String -> <IO> String
+spelledAs entry dir =
+  if startsWith "/" entry then
+    dir
+  else
+    let rel = relativeBetween (canonicalOrSelf ".") dir
+    optionOr rel (Str.stripPrefix "./" rel)
+
+-- The spelling of the directory above [dir].  `dirOf` alone reads the parent
+-- of `.` or of a name ending in `..` as a child, so those two step upward by
+-- adding a `..`; a trailing `/` or `/.` names the directory it follows.
+parentSpelling : String -> String
+parentSpelling dir =
+  if dir == "" then
+    ""
+  else if dir == "." then
+    ".."
+  else if baseOf dir == ".." then
+    "\{dir}/.."
+  else if dir /= "/" && (baseOf dir == "" || baseOf dir == ".") then
+    parentSpelling (dirOf dir)
+  else
+    dirOf dir
+
+-- The manifest of the package whose directory is [dir].
+export
+manifestPath : String -> String
+manifestPath dir = stringConcat [dir, "/medaka.toml"]
+
+-- A line of a manifest that the reader refuses outside `[dependencies]`: the
+-- manifest, the line's number and text, the reader's reason, and the value the
+-- line opens, after which no line of the manifest is read.
+public export data Unread = Unread {
+  urManifest : String,
+  urLine : Int,
+  urText : String,
+  urReason : String,
+  urOpens : Option Opener,
+} deriving (Eq, Debug)
+
+-- What a line of a manifest says to the graph: a dependency line, or a line the
+-- reader refuses outside `[dependencies]`.  Neither is a failure of the other.
+-- lint-disable-next-line rule-clone-type
+data Said = SaysDep DepLine | SaysUnread Unread
+
+-- The dependency lines of [said] and its unread lines, each in order.
+partitionSaid : List Said -> (List DepLine, List Unread)
+partitionSaid [] = ([], [])
+partitionSaid ((SaysDep d) :: rest) =
+  let (deps, unread) = partitionSaid rest
+  (d :: deps, unread)
+partitionSaid ((SaysUnread u) :: rest) =
+  let (deps, unread) = partitionSaid rest
+  (deps, u :: unread)
+
+-- The lines of [deps] for the dependency [key].
+depsNamed : String -> List DepLine -> List DepLine
+depsNamed key = filter (d => d.dlName == key)
+
+-- What the lines of `<dir>/medaka.toml` say, git sources placed under the
+-- package cache; nothing when there is no manifest.
+readSaid : String -> <IO> List Said
+readSaid dir = match readManifestAt dir
+  Some ls => scanDeps (packageCacheRoot ()) dir ls
+  None => []
+
+-- The `[dependencies]` lines of `<dir>/medaka.toml`, or [] when there is none.
+export
+readDepLines : String -> <IO> List DepLine
+readDepLines dir = fst (partitionSaid (readSaid dir))
+
+-- The `name` of `<dir>/medaka.toml`'s `[package]` section, if it states one
+-- that the graph does not fault.
+export
+readPackageName : String -> <IO> Option String
+readPackageName dir = do
+  ls <- readManifestAt dir
+  resultOr None (packageNameOf ls)
+
+-- What the lines [ls] of the manifest of [dir] say.  A line that names nothing
+-- is still a dependency line, so that the graph rejects it at its line number:
+-- a header that spells the dependencies another way, a key that does before
+-- any header, and a line of the section that the reader refuses, whose text
+-- stands as its value when it has no `=`.
+scanDeps : Option String -> String -> List ManifestLine -> List Said
+scanDeps cache dir ls = go "" ls
+  where
+    depLine n name written source = SaysDep DepLine {
+      dlManifest = manifestPath dir,
+      dlLine = n,
+      dlName = name,
+      dlPath = written,
+      dlSource = source,
+      dlRoot = sourceDir cache dir written source,
+    }
+    go _ [] = []
+    go section (l :: rest) = match l
+      HeaderLine n opened isArray text =>
+        let headerFault =
+          depsHeaderFault
+            HeaderWriting {
+              hwArray = isArray,
+              hwQuoted = isQuoted (codeOf text),
+            }
+            (headerName isArray opened)
+        let said = match headerFault
+          Some (name, fault) => [depLine n name (codeOf text) (BadSource fault)]
+          None => []
+        said ++ go opened rest
+      KeyLine n s key value text =>
+        let said =
+          if isDependenciesSection s then
+            [
+              depLine
+                n
+                key
+                (writtenOf value text)
+                (sourceOf (leadingQuote text) key value),
+            ]
+          else if s == "" then
+            topLevel n key text
+          else
+            []
+        said ++ go section rest
+      RefusedLine n text why opens =>
+        let code = codeOf text
+        let key = lineKeyOf text code
+        let said =
+          if isDependenciesSection section
+            && not (Str.contains "=" code)
+            && isNone (lineKey text) then
+            [depLine n code code (BadSource NoEquals)]
+          else if isDependenciesSection section then
+            let (name, fault) = refusedName text code
+            [
+              depLine
+                n
+                name
+                (refusedValue (Str.trimAscii text))
+                (BadSource (refusedFault opens fault)),
+            ]
+          else if section == "" && isSome (depsKeyName key) then
+            topLevel n key text
+          else
+            [
+              SaysUnread Unread {
+                urManifest = manifestPath dir,
+                urLine = n,
+                urText = text,
+                urReason = why,
+                urOpens = opens,
+              },
+            ]
+        said ++ go section rest
+    topLevel n key text = match depsKeyName key
+      Some name =>
+        [depLine n name (Str.trimAscii text) (BadSource OtherSpelling)]
+      None => []
+
+-- The name of the table a header opens: its section, or for an element of an
+-- array of tables the section without the element's index.
+headerName : Bool -> String -> String
+headerName False opened = opened
+headerName True opened = match Str.lastIndexOf "." opened
+  Some i => stringSlice 0 i opened
+  None => opened
+
+-- How a header is written: as an element of an array of tables (`[[x]]`), and
+-- with quotes around its name.
+data HeaderWriting = HeaderWriting { hwArray : Bool, hwQuoted : Bool }
+
+-- A header that names the dependencies and does not open `[dependencies]`,
+-- whatever its quotes and spaces, with the dependency name it names: TOML's
+-- table of one dependency, `[dependencies.<name>]`, or another spelling of the
+-- dependencies, `[[dependencies]]` or `["dependencies"]` ([quoted]: the header
+-- is written with quotes), naming `dependencies`.
+depsHeaderFault : HeaderWriting -> String -> Option (String, FormFault)
+depsHeaderFault writing name
+  | writing.hwArray = map (n => (n, OtherSpelling)) (depsKeyName name)
+  | isDependenciesSection name =
+    if writing.hwQuoted then Some ("dependencies", QuotedHeader) else None
+  | otherwise = do
+    rest <- Str.stripPrefix "dependencies" (squeezed name)
+    if rest == "" then
+      Some ("dependencies", OtherSpelling)
+    else
+      map (key => (key, TableHeader)) (Str.stripPrefix "." rest)
+
+-- A dependency value as written: the string the reader reads, or the text of
+-- a value of another type.
+writtenOf : TomlValue -> String -> String
+writtenOf (TString s) _ = s
+writtenOf _ text = depValue (Str.trimAscii text)
+
+-- The value of a refused line of the section as written: from its quote to the
+-- line's end when it starts with one, else as `depValue` reads it.
+refusedValue : String -> String
+refusedValue t =
+  let raw = rawValAfterEq t
+  if startsWith "\"" raw then raw else depValue t
+
+-- What `setDependencyLine` did: the new text, the line written (1-based) and
+-- how that line changed.
+public export data DepEdit = DepEdit {
+  deText : String,
+  deLine : Int,
+  deChange : DepChange,
+} deriving (Eq, Debug)
+
+-- How the written line changed: a new line; a line whose old value, as
+-- `depValue` reads it, is replaced; or a line already holding the value.
+public export data DepChange =
+  | Added
+  | Replaced String
+  | Unchanged
+  deriving (Eq, Debug)
+
+-- Why nothing is written: the key has two or more lines (their line numbers);
+-- the value holds a quote, a backslash or a control character; the key is not
+-- one import segment; the reader refuses the manifest's dependency lines; or
+-- the line to replace (its number) has text after its value (that text,
+-- trimmed) that is neither blank nor a comment.
+public export data DepEditFault =
+  | DuplicateKey (List Int)
+  | BadValue
+  | BadKey
+  | ReaderFault
+  | TailAfterValue Int String
+  deriving (Eq, Debug)
+
+-- The dependency `setDependencyLine` writes: its name, and its value (a path,
+-- or `git+<url>#<commit>`).  Two records of one type would let the two
+-- strings be swapped unseen.
+public export data NewDep = NewDep {
+  ndName : String,
+  ndValue : String,
+} deriving (Eq, Debug)
+
+-- Writes `key = "value"` into the manifest text [text], the one writer of a
+-- `[dependencies]` line.  The section is the last one the reader reads as
+-- `[dependencies]`, and the result is read back: it must read as one line for
+-- [key] holding [value].  A line of [key] whose value the reader faults is
+-- replaced, unless the line opens a multi-line value; any other line the
+-- reader refuses, in the section or not, refuses the edit, so the editor never
+-- writes into a manifest the reader would reject.
+export
+setDependencyLine : String -> NewDep -> Result DepEditFault DepEdit
+setDependencyLine text dep
+  | not (isName dep.ndName) = Err BadKey
+  | badValue dep.ndValue = Err BadValue
+  | otherwise = editDependency text dep.ndName dep.ndValue
+
+-- Whether [value] cannot be held between the quotes of a line: it has a `"`, a
+-- backslash or a control character.
+export
+badValue : String -> Bool
+badValue value =
+  Str.contains "\"" value
+    || Str.contains "\\" value
+    || any isControlChar (Str.toChars value)
+
+editDependency : String -> String -> String -> Result DepEditFault DepEdit
+editDependency text key value =
+  let body = withoutBom text
+  let bom = optionOr "" (Str.stripSuffix body text)
+  let read = readManifestText body
+  let said = scanDeps None "." read
+  let (deps, _) = partitionSaid said
+  let mine = depsNamed key deps
+  if refusesAny key said then
+    Err ReaderFault
+  else match mine
+    [] => readBack key value (insertDependency bom body read deps key value)
+    [d] => do
+      edit <- writtenOver (replaceValue bom text body value d) (splitNl body)
+      readBack key value edit
+    _ => Err (DuplicateKey (map (d => d.dlLine) mine))
+
+-- Whether what the lines of a manifest say refuses an edit of [key]: a line
+-- the reader refuses outside `[dependencies]`, or a dependency line that
+-- `refusesEdit`.
+refusesAny : String -> List Said -> Bool
+refusesAny key said =
+  let (deps, unread) = partitionSaid said
+  not (isEmpty unread) || any (refusesEdit key) deps
+
+-- [edit] when the reader reads its text as one line for [key] holding [value]
+-- and refuses nothing an edit of [key] would refuse.
+readBack : String -> String -> DepEdit -> Result DepEditFault DepEdit
+readBack key value edit =
+  let said = scanDeps None "." (readManifestText edit.deText)
+  let mine = depsNamed key (fst (partitionSaid said))
+  match mine
+    [d] if isGoodSource d.dlSource
+      && d.dlPath == value
+      && not (refusesAny key said) => Ok edit
+    _ => Err ReaderFault
+
+-- Whether the reader refuses [d] for an edit of [key]: a table-form, quoted,
+-- top-level or no-`=` fault, a line that opens a multi-line value, or any fault
+-- on a line for another name.  Another fault on a line for [key] is not a
+-- refusal, because that line's value is replaced; an opener's value runs onto
+-- the lines after it, which replacing the line would leave as lines of their
+-- own.
+refusesEdit : String -> DepLine -> Bool
+refusesEdit key d = match d.dlSource
+  BadSource TableHeader => True
+  BadSource OtherSpelling => True
+  BadSource QuotedHeader => True
+  BadSource (QuotedName _) => True
+  BadSource NoEquals => True
+  BadSource (NotAString (Some _)) => True
+  BadSource _ => d.dlName /= key
+  _ => False
+
+-- [edit] unless it rewrites a line that has text after its value token which is
+-- neither blank nor a comment.  The reader took the token's end for the value's
+-- end, so that text is not what the file means, and the editor leaves such a
+-- manifest to the user.
+writtenOver : DepEdit -> List String -> Result DepEditFault DepEdit
+writtenOver edit ls
+  | edit.deChange == Unchanged = Ok edit
+  | otherwise = match tailOf (lineAt edit.deLine ls)
+    Some t => Err (TailAfterValue edit.deLine t)
+    None => Ok edit
+
+-- The 1-based line [n] of [ls], or "" when there is none.
+lineAt : Int -> List String -> String
+lineAt n ls = go 1 ls
+  where
+    go _ [] = ""
+    go i (l :: rest) = if i == n then l else go (i + 1) rest
+
+-- The text of [line] after its value token, trimmed, when it is neither blank
+-- nor a comment.  The token is read as `depValue` reads it, so a `"` escaped by
+-- a backslash ends it.
+tailOf : String -> Option String
+tailOf line = do
+  (_, _, tail) <- valueParts line
+  let t = Str.trimAscii tail
+  if t /= "" && not (startsWith "#" t) then Some t else None
+
+-- The manifest with [d]'s line holding [value].  A line already holding [value]
+-- as a readable source is left as it is.
+replaceValue : String -> String -> String -> String -> DepLine -> DepEdit
+replaceValue bom text body value d =
+  if isGoodSource d.dlSource && d.dlPath == value then
+    DepEdit { deText = text, deLine = d.dlLine, deChange = Unchanged }
+  else
+    DepEdit {
+      deText =
+        bom
+          ++ joinWith "\n" (mapLine d.dlLine (writeValue value) (splitNl body)),
+      deLine = d.dlLine,
+      deChange = Replaced d.dlPath,
+    }
+
+isGoodSource : DepSource -> Bool
+isGoodSource (BadSource _) = False
+isGoodSource _ = True
+
+-- `key = "value"` as a new line where [key] has none: after the last line of
+-- the last `[dependencies]` section (its header when it holds no line), or else
+-- a new section at the end of the text.
+insertDependency : String ->
+  String ->
+  List ManifestLine ->
+  List DepLine ->
+  String ->
+  String ->
+  DepEdit
+insertDependency bom body read deps key value =
+  let line = "\{key} = \"\{value}\""
+  match lastDepsHeader read
+    Some h => insertInSection bom body (nextHeaderAfter h read) deps h line
+    None => newSection bom body line
+
+-- [after] is a line of the text (the section's header or its last dependency
+-- line), so `insertAt` never runs past the end, where it would append.  The
+-- section ends before [stop], if it ends.
+insertInSection : String ->
+  String ->
+  Option Int ->
+  List DepLine ->
+  Int ->
+  String ->
+  DepEdit
+insertInSection bom body stop deps h line =
+  let eol = eolOf body
+  let ls = splitNl body
+  let after = lastKeyLine h stop deps
+  let whole =
+    if after == length ls && not (endsNl body) then body ++ eol else body
+  DepEdit {
+    deText =
+      bom ++ joinWith "\n" (insertAt after (line ++ crOf eol) (splitNl whole)),
+    deLine = after + 1,
+    deChange = Added,
+  }
+
+-- A new `[dependencies]` section at the end of [body]: a blank line between it
+-- and a non-empty text, and the text's final line ended first when it lacks one.
+newSection : String -> String -> String -> DepEdit
+newSection bom body line =
+  let eol = eolOf body
+  let whole = if body == "" || endsNl body then body else body ++ eol
+  let blank = if body == "" then "" else eol
+  DepEdit {
+    deText = "\{bom}\{whole}\{blank}[dependencies]\{eol}\{line}\{eol}",
+    deLine = if body == "" then 2 else length (splitNl whole) + 2,
+    deChange = Added,
+  }
+
+-- The number of the last header of [ls] that opens `[dependencies]`, if there
+-- is one.
+lastDepsHeader : List ManifestLine -> Option Int
+lastDepsHeader ls = ls |> flatMap depsHeaderAt |> last
+
+depsHeaderAt : ManifestLine -> List Int
+depsHeaderAt (HeaderLine n section False _)
+  | isDependenciesSection section = [n]
+depsHeaderAt _ = []
+
+-- The number of the first header of [ls] after line [h], if there is one.
+nextHeaderAfter : Int -> List ManifestLine -> Option Int
+nextHeaderAfter _ [] = None
+nextHeaderAfter h ((HeaderLine n _ _ _) :: rest) =
+  if n > h then Some n else nextHeaderAfter h rest
+nextHeaderAfter h (_ :: rest) = nextHeaderAfter h rest
+
+-- The line of the last dependency line of the section that opens at [h] and
+-- ends before [stop] (`None`: it does not end), or [h] when the section has
+-- none.
+lastKeyLine : Int -> Option Int -> List DepLine -> Int
+lastKeyLine h stop deps =
+  deps |> filter (inSection h stop) |> map (d => d.dlLine) |> last |> optionOr h
+
+-- Whether [d] lies after the header at [h] and before [stop], if there is one.
+inSection : Int -> Option Int -> DepLine -> Bool
+inSection h (Some s) d = d.dlLine > h && d.dlLine < s
+inSection h None d = d.dlLine > h
+
+-- [ls] with its 1-based line [n] replaced by [f] applied to that line.
+mapLine : Int -> (String -> String) -> List String -> List String
+mapLine n f ls = go 1 ls
+  where
+    go _ [] = []
+    go i (l :: rest) = (if i == n then f l else l) :: go (i + 1) rest
+
+-- [line] with the value token after its `=` written as `"value"`.  The token is
+-- what `depValue` reads; the indentation, key, spacing and comment stay.
+writeValue : String -> String -> String
+writeValue value line = match valueParts line
+  None => line
+  Some (before, _, tail) => "\{before}\"\{value}\"\{tail}"
+
+-- [line] cut into the text up to the value token, the token, and the text after
+-- it, or `None` when it has no `=`.
+valueParts : String -> Option (String, String, String)
+valueParts line = do
+  i <- stringIndexOf "=" line
+  let rest = stringSlice (i + 1) (stringLength line) line
+  let lead = stringSlice 0 (leadingBlanks rest) rest
+  let after = stringSlice (stringLength lead) (stringLength rest) rest
+  let token = valueToken after
+  Some (
+    "\{stringSlice 0 (i + 1) line}\{lead}",
+    token,
+    stringSlice (stringLength token) (stringLength after) after,
+  )
+
+-- The number of spaces and tabs at the start of [s].
+leadingBlanks : String -> Int
+leadingBlanks s = go 0
+  where
+    cs = Str.toChars s
+    go i =
+      if i < arrayLength cs && isSpace (arrayGetUnsafe i cs) then
+        go (i + 1)
+      else
+        i
+
+-- The value token at the start of [s], as `depValue` reads it: a double-quoted
+-- string through its closing quote, or else the text up to a `#`, trimmed.
+valueToken : String -> String
+valueToken s
+  | startsWith "\"" s = quotedToken s
+  | otherwise = Str.trimAscii (beforeComment s)
+
+quotedToken : String -> String
+quotedToken s = match stringIndexOf "\"" (stringSlice 1 (stringLength s) s)
+  Some j => stringSlice 0 (j + 2) s
+  None => Str.trimAscii s
+
+-- The line ending a new line takes: CRLF when the text has CRLF, else LF.
+eolOf : String -> String
+eolOf body = if Str.contains "\r\n" body then "\r\n" else "\n"
+
+-- The carriage return a line joined by LF needs before its newline.
+crOf : String -> String
+crOf eol = if eol == "\r\n" then "\r" else ""
+
+endsNl : String -> Bool
+endsNl s = Str.endsWith "\n" s
+
+-- The dependency name a key spells when it is `dependencies` or
+-- `dependencies.<name>`, whatever its quotes and spaces: `dependencies` for
+-- the first, which names no dependency.
+depsKeyName : String -> Option String
+depsKeyName key = do
+  rest <- Str.stripPrefix "dependencies" (squeezed key)
+  match rest
+    "" => Some "dependencies"
+    dotted => do
+      name <- Str.stripPrefix "." dotted
+      Some (if name == "" then "dependencies" else name)
+
+-- [s] without its quotes and spaces, so that `"dependencies" . 'json5'` and
+-- `dependencies.json5` are one key path.
+squeezed : String -> String
+squeezed s =
+  s
+    |> Str.toChars
+    |> toList
+    |> filter (c => c /= '"' && c /= '\'' && c /= ' ' && c /= '\t')
+    |> Str.fromChars
+
+-- Whether [code] holds a quote character: a header or key written quoted.
+isQuoted : String -> Bool
+isQuoted code = Str.contains "\"" code || Str.contains "'" code
+
+-- The quote character a line starts with, when it opens with a quoted key.
+leadingQuote : String -> Option String
+leadingQuote text =
+  let first = stringSlice 0 1 (Str.trimAscii text)
+  if first == "\"" || first == "'" then Some first else None
+
+-- The name of a refused `[dependencies]` line and why it is no dependency name,
+-- if it is not.  The key is the one the reader reads from the line; for a line
+-- whose key it cannot read, the text before the first `=`, without the quotes
+-- that wrap it.
+refusedName : String -> String -> (String, Option FormFault)
+refusedName text code = match lineKey text
+  Some k => (k, keyFault (leadingQuote text) k)
+  None =>
+    let raw = keyBeforeEq code
+    let key = bareKey raw
+    (key, keyFault (quoteOf raw) key)
+
+-- The fault of a refused `[dependencies]` line: an opener is worded as one,
+-- whatever its key, since its value runs onto the lines after it; any other
+-- line by its key's fault when it has one, else by its value.
+refusedFault : Option Opener -> Option FormFault -> FormFault
+refusedFault (Some opens) _ = NotAString (Some opens)
+refusedFault None fault = optionOr (NotAString None) fault
+
+-- The key of a refused line: the reader's, else the text before its first `=`.
+lineKeyOf : String -> String -> String
+lineKeyOf text code = optionOrElse (_ => keyBeforeEq code) (lineKey text)
+
+-- A key without the quotes of a TOML quoted key: the name a quoted key means.
+bareKey : String -> String
+bareKey k = match quoteOf k
+  Some _ => stringSlice 1 (stringLength k - 1) k
+  None => k
+
+-- The quote character around [k], when it is a quoted key.
+quoteOf : String -> Option String
+quoteOf k =
+  let n = stringLength k
+  let first = stringSlice 0 1 k
+  if n >= 2
+    && (first == "\"" || first == "'")
+    && stringSlice (n - 1) n k == first then
+    Some first
+  else
+    None
+
+-- What the dependency line of [key] holding [value] names, [quote] the quote
+-- character the line wrote its key in, if any.  A value holding a control
+-- character names nothing: the system reads a path up to its first NUL, and
+-- a newline would print as a line of its own.  That fault comes before the
+-- key's, since the key's wording (`QuotedName`) prints the value.
+sourceOf : Option String -> String -> TomlValue -> DepSource
+sourceOf quote key value = match (value, keyFault quote key)
+  (TString s, fault) => match (controlIn s, fault, Str.stripPrefix "git+" s)
+    (Some code, _, _) => BadSource (ControlChar code)
+    (None, Some f, _) => BadSource f
+    (None, None, None) => PathSource
+    (None, None, Some rest) => gitSourceOf rest
+  (_, Some f) => BadSource f
+  (_, None) => BadSource (NotAString None)
+
+-- Why [key], as the reader returns it, is no dependency name, if it is not:
+-- it has a dot, is otherwise not a name (`isName`), or is a name written in
+-- [quote].  A dependency name has one spelling, the bare one; a quoted key
+-- that is no name is faulted for that, as an unquoted one is.
+keyFault : Option String -> String -> Option FormFault
+keyFault quote key
+  | Str.contains "." key = Some DottedName
+  | not (isName key) = Some NotAName
+  | otherwise = map (q => QuotedName "\{q}\{key}\{q}") quote
+
+-- Whether [key] can be a dependency name: a TOML bare key that is the first
+-- segment of an import, so a letter or `_` and then letters, digits and `_`,
+-- and not `_` alone.
+export
+isName : String -> Bool
+isName key = match toList (Str.toChars key)
+  first :: rest =>
+    (Str.isAlphaAscii first || first == '_')
+      && all (c => Str.isAlphaNumAscii c || c == '_') rest
+      && key /= "_"
+  [] => False
+
+-- A git source from the text after `git+`: a URL, `#`, then a commit.  Only
+-- `https://`, `ssh://` and `file://` reach `git`; another transport, such as
+-- `ext::`, can run a command.  A branch, a tag or a shortened id is not a
+-- commit: the commit names the content, and a full id cannot move.
+gitSourceOf : String -> DepSource
+gitSourceOf rest = match Str.lastIndexOf "#" rest
+  Some i =>
+    gitSourceAt
+      (stringSlice 0 i rest)
+      (stringSlice (i + 1) (stringLength rest) rest)
+  None =>
+    if allowedTransport rest then
+      BadSource (NotACommit "")
+    else
+      BadSource (TransportNotAllowed rest)
+
+gitSourceAt : String -> String -> DepSource
+gitSourceAt url commit
+  | not (allowedTransport url) = BadSource (TransportNotAllowed url)
+  | not (isCommitId commit) = BadSource (NotACommit commit)
+  | otherwise = GitSource url commit
+
+export
+allowedTransport : String -> Bool
+allowedTransport url =
+  any (s => startsWith s url) ["https://", "ssh://", "file://"]
+
+-- Whether [s] is a full commit id: 40 lowercase hex digits, the form
+-- `git rev-parse` prints, so that one commit has one spelling.
+export
+isCommitId : String -> Bool
+isCommitId s =
+  stringLength s == 40
+    && all (c => isHexDigit c && not (Str.isUpperAscii c)) (Str.toChars s)
+
+-- The directory a line names: a git source's cache entry when the package
+-- cache [cache] is known, else the value joined onto [dir].
+sourceDir : Option String -> String -> String -> DepSource -> String
+sourceDir (Some cache) _ _ (GitSource url commit) =
+  gitCacheEntry cache url commit
+sourceDir _ dir written _ = joinPathL dir written
+
+-- The cache entry of a commit of the repository at [url], under the package
+-- cache [cache] (`packageCacheRoot`): `<cache>/<repo>/<commit>`.  `<repo>` is
+-- the last segment of the URL's path, or the one before it when the last is
+-- `.git` (the repository of a working copy), without a trailing `.git`, each
+-- character outside `[A-Za-z0-9._-]` replaced by `_`, and `_` put before one
+-- that is empty or all dots, so an entry never leaves the cache.  The commit
+-- is the content's key; the URL only makes the entry readable.
+export
+gitCacheEntry : String -> String -> String -> String
+gitCacheEntry cache url commit = "\{cache}/\{repoSegment url}/\{commit}"
+
+repoSegment : String -> String
+repoSegment url =
+  let path = dropTrailingSlashes url
+  let repo = optionOr path (Str.stripSuffix "/.git" path)
+  let last = baseOf (dropTrailingSlashes repo)
+  let name = optionOr last (Str.stripSuffix ".git" last)
+  let safe = name |> Str.toChars |> toList |> map safeChar |> Str.fromChars
+  if all (== '.') (Str.toChars safe) then "_\{safe}" else safe
+
+dropTrailingSlashes : String -> String
+dropTrailingSlashes s = match Str.stripSuffix "/" s
+  Some shorter => dropTrailingSlashes shorter
+  None => s
+
+safeChar : Char -> Char
+safeChar c =
+  if Str.isAlphaNumAscii c || c == '.' || c == '_' || c == '-' then c else '_'
+
+-- The package cache, `pkg` under the medaka cache directory, absolute; `None`
+-- when no cache directory applies.  The one place a git source's directory is
+-- found from, with `gitCacheEntry`.
+export
+packageCacheRoot : Unit -> <IO> Option String
+packageCacheRoot _ = do
+  root <- cacheRootOf
+    (getEnv "MEDAKA_CACHE_DIR")
+    (getEnv "XDG_CACHE_HOME")
+    (getEnv "HOME")
+  if startsWith "/" root then
+    Some "\{root}/pkg"
+  else
+    Some "\{canonicalOrSelf "."}/\{root}/pkg"
+
+-- A manifest line without its surrounding whitespace and its `#` comment.
+codeOf : String -> String
+codeOf line = line |> Str.trimAscii |> beforeComment |> Str.trimAscii
+
+-- The text before the first `#`.
+beforeComment : String -> String
+beforeComment t = match stringIndexOf "#" t
+  Some i => stringSlice 0 i t
+  None => t
+
+-- A dependency value: the text of a quoted string up to its closing quote, or
+-- an unquoted value up to a comment.  Any `key = value` line of a manifest is
+-- read this way, so a `#` after the closing quote is a comment, not part of it.
+depValue : String -> String
+depValue t =
+  let raw = rawValAfterEq t
+  let n = stringLength raw
+  if startsWith "\"" raw then match stringIndexOf "\"" (stringSlice 1 n raw)
+    Some i => stringSlice 1 (i + 1) raw
+    None => unquote raw
+  else
+    Str.trimAscii (beforeComment raw)
+
+-- Surrounding ASCII double quotes stripped from a trimmed value, if present.
+unquote : String -> String
+unquote s =
+  let n = stringLength s
+  if n >= 2 && stringSlice 0 1 s == "\"" && stringSlice (n - 1) n s == "\"" then
+    stringSlice 1 (n - 1) s
+  else
+    s
+
+-- The trimmed text before the first `=`; "" if there is no `=`.
+keyBeforeEq : String -> String
+keyBeforeEq line = match stringIndexOf "=" line
+  Some i => Str.trimAscii (stringSlice 0 i line)
+  None => ""
+
+-- The trimmed but still quoted text after the first `=`; "" if there is no `=`.
+rawValAfterEq : String -> String
+rawValAfterEq line = match stringIndexOf "=" line
+  Some i => Str.trimAscii (stringSlice (i + 1) (stringLength line) line)
+  None => ""
+
+-- A manifest path joined onto its manifest's directory [root].  An absolute
+-- path is kept; `..` is left for the operating system to resolve.
+-- `rule-stdlib-reimpl` matches on the declared signature alone, which
+-- `path.joinPath` shares; that one appends an absolute [p] under [root].
+export
+joinPathL : String -> String -> String
+-- lint-disable-next-line rule-stdlib-reimpl
+joinPathL root p =
+  if startsWith "/" p then
+    p
+  else if root == "" then
+    p
+  else
+    stringConcat [root, "/", p]
+
+-- ── faults ───────────────────────────────────────────────────────────────────
+
+-- Whose top-level module or directory a dependency name is also the name of.
+-- The root package's modules are, like the stdlib's, known by unprefixed ids,
+-- so a name any package declares must not be one of theirs.
+public export data ShadowOwner =
+  | DeclaringPackage
+  | RootPackage
+  | StdlibPackage
+  deriving (Eq, Debug)
+
+-- Whether what a dependency name shadows is a `.mdk` file or a directory.
+public export data ShadowKind =
+  | ShadowModule
+  | ShadowDirectory
+  deriving (Eq, Debug)
+
+-- A top-level module file or directory that a dependency name is also the name
+-- of: `shOwner` says whose, `shKind` which of the two it is, `shPath` where it
+-- is.
+public export data Shadowed = Shadowed {
+  shOwner : ShadowOwner,
+  shKind : ShadowKind,
+  shPath : String,
+} deriving (Eq, Debug)
+
+-- What makes a load's packages invalid.  `TwoRoots` carries two lines that
+-- require one name at two directories; `ShadowingName` a line whose name is
+-- also the module file or directory it carries; `MissingDirectory` a path line
+-- whose directory does not exist; `NotADirectory` one that names a file, or a
+-- git line whose cache entry is a file; `BadForm` a line that names nothing;
+-- `NotFetched` a git line whose cache entry does not exist or is an empty
+-- directory; `NoCacheDirectory` a git line when no cache directory
+-- applies; `LeavesEntry` a path line of a package inside a cache entry (the
+-- one carried) whose directory is outside it; `UnreadLine` a line the reader
+-- refuses outside `[dependencies]`; `ManifestUnread manifest line reason` a
+-- key of the manifest whose value its reader refuses (`driver.manifest_keys`),
+-- at its line, or a manifest that exists and cannot be read, which has no line;
+-- `KeyNotName line name` a line whose key is not the `[package] name` of the
+-- package it names; `NamesNoPackage line unnamed` a line whose directory is not
+-- a package a dependency can be, `unnamed` saying why.
+public export data PackageError =
+  | TwoRoots DepLine DepLine
+  | ShadowingName DepLine Shadowed
+  | MissingDirectory DepLine
+  | NotADirectory DepLine
+  | BadForm DepLine FormFault
+  | NotFetched DepLine
+  | NoCacheDirectory DepLine
+  | LeavesEntry DepLine String
+  | UnreadLine Unread
+  | ManifestUnread String (Option Int) String
+  | KeyNotName DepLine String
+  | NamesNoPackage DepLine Unnamed
+  deriving (Eq, Debug)
+
+-- Why a directory a dependency line names is no package: it holds no
+-- `medaka.toml`, its `medaka.toml` states no `[package] name` the reader reads,
+-- or it is the stdlib, whose modules are imported by their own names.
+public export data Unnamed =
+  | NoManifest
+  | NoName
+  | TheStdlib
+  deriving (Eq, Debug)
+
+-- The (manifest, line) of each line [err] is at.
+export
+faultSites : PackageError -> List (String, Int)
+faultSites (TwoRoots a b) = [siteOf a, siteOf b]
+faultSites (ShadowingName l _) = [siteOf l]
+faultSites (MissingDirectory l) = [siteOf l]
+faultSites (NotADirectory l) = [siteOf l]
+faultSites (BadForm l _) = [siteOf l]
+faultSites (NotFetched l) = [siteOf l]
+faultSites (NoCacheDirectory l) = [siteOf l]
+faultSites (LeavesEntry l _) = [siteOf l]
+faultSites (UnreadLine u) = [(u.urManifest, u.urLine)]
+faultSites (ManifestUnread manifest (Some n) _) = [(manifest, n)]
+faultSites (ManifestUnread _ None _) = []
+faultSites (KeyNotName l _) = [siteOf l]
+faultSites (NamesNoPackage l _) = [siteOf l]
+
+-- The manifests [err] is in, one for each line it is at; a fault of a key or of
+-- an unreadable manifest is in its manifest whether or not it has a line.
+export
+faultManifests : PackageError -> List String
+faultManifests (ManifestUnread manifest _ _) = [manifest]
+faultManifests err = map fst (faultSites err)
+
+-- Whether what [err] says of its manifest depends on the root whose graph
+-- judged it, so that a graph from another root reading the same manifest can
+-- say otherwise.  A fault that does not is the manifest's alone.
+export
+rootDependent : PackageError -> Bool
+-- the root's graph decides which packages require one name, and where
+rootDependent (TwoRoots _ _) = True
+rootDependent (ShadowingName _ what) = match what.shOwner
+  DeclaringPackage => False
+  -- the root package's top-level entries are searched
+  RootPackage => True
+  -- found only when the root package has no entry of that name
+  StdlibPackage => True
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (MissingDirectory _) = True
+-- replaced when the root names it too; a git line clashing in the root's graph is not judged
+rootDependent (NotADirectory _) = True
+-- a named line is replaced when the root names it too; one whose name is only guessed never is
+rootDependent (BadForm l _) = not (guessesName l)
+-- replaced when the root names it too; a git line clashing in the root's graph is not judged
+rootDependent (NotFetched _) = True
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (NoCacheDirectory _) = True
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (LeavesEntry _ _) = True
+rootDependent (UnreadLine _) = False
+rootDependent (ManifestUnread _ _ _) = False
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (KeyNotName _ _) = True
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (NamesNoPackage _ _) = True
+
+siteOf : DepLine -> (String, Int)
+siteOf l = (l.dlManifest, l.dlLine)
+
+-- ── what the disk says ───────────────────────────────────────────────────────
+
+-- What is at a line's directory.
+data OnDisk = Absent | AFile | ADirectory deriving (Eq, Debug)
+
+-- One dependency line, with its directory's identity, whether the graph can
+-- place it, what is there, and the module or directory its name shadows.  The
+-- identity of a path line is its directory's canonical spelling; that of a git
+-- line its cache entry under the canonical package cache, whether or not the
+-- entry exists.  A line is placed when it has an identity: a path line whose
+-- directory exists, or a git line when the package cache is known.  A line
+-- that names nothing is never placed, and nothing is read at its directory.
+data LineFact = LineFact {
+  lfLine : DepLine,
+  lfCanon : String,
+  lfPlaced : Bool,
+  lfOnDisk : OnDisk,
+  lfShadows : Option Shadowed,
+} deriving (Eq, Debug)
+
+-- Everything the graph is decided from.  `fCanon` holds the canonical spelling
+-- of each load root; `fCachePkg` the canonical package cache, when one applies;
+-- `fPackages` holds the dependency lines, in manifest order, of every package
+-- any line names, keyed by its identity, the entry's package under
+-- `fRootCanon`; `fUnread` the lines of each of their manifests that the reader
+-- refuses outside `[dependencies]`, keyed alike; `fKeyFaults` the faults of
+-- the keys each manifest states (`ManifestUnread`), in line order, or the one
+-- fault of a manifest that cannot be read; `fDirs` the directory each was
+-- read from, spelled as its manifest's faults spell it; `fHeld` the packages
+-- whose directory holds a manifest (read, whether or not it could be);
+-- `fRootOnly` the faults of the keys the entry's manifest alone is judged for;
+-- `fNames` the `[package] name` each package states, keyed alike; `fUnnamed`
+-- each package whose directory holds no manifest, or whose manifest was read
+-- and states no `[package] name`, keyed alike.
+data Facts = Facts {
+  fRoots : List String,
+  fStdlib : Option String,
+  fCanon : OrdMap String,
+  fRootCanon : String,
+  fCachePkg : Option String,
+  fPackages : OrdMap (List LineFact),
+  fUnread : OrdMap (List Unread),
+  fKeyFaults : OrdMap (List PackageError),
+  fDirs : OrdMap String,
+  fHeld : OrdMap Unit,
+  fRootOnly : List PackageError,
+  fNames : OrdMap String,
+  fUnnamed : OrdMap Unnamed,
+}
+
+readFacts : (String -> <IO> Option String) ->
+  String ->
+  List String ->
+  <IO> Facts
+readFacts findRoot entry roots =
+  let stdlib = lastRoot roots
+  let entryDir = dirOf entry
+  let rootDir = optionOr entryDir (findRoot entryDir)
+  let rootCanon = canonicalOrSelf rootDir
+  let cachePkg = map canonicalOrSelf (packageCacheRoot ())
+  let read = readPackages cachePkg rootDir rootCanon stdlib
+  Facts {
+    fRoots = roots,
+    fStdlib = stdlib,
+    fCanon = omFromPairs (map (r => (r, canonicalOrSelf r)) roots) omEmpty,
+    fRootCanon = rootCanon,
+    fCachePkg = cachePkg,
+    fPackages = read.rpLines,
+    fUnread = read.rpUnread,
+    fKeyFaults = read.rpKeyFaults,
+    fDirs = read.rpDirs,
+    fHeld = read.rpHeld,
+    fRootOnly = read.rpRootOnly,
+    fNames = read.rpNames,
+    fUnnamed = read.rpUnnamed,
+  }
+
+-- The stdlib is the last root of a load; every caller orders its roots so.  A
+-- single root is both the stdlib and the entry's package.
+lastRoot : List String -> Option String
+lastRoot roots = match reverseL roots
+  r :: _ => Some r
+  [] => None
+
+-- What `readPackages` read, each map keyed by a package's identity: its
+-- dependency lines, the lines of its manifest the reader refuses outside
+-- `[dependencies]`, the faults of its manifest's keys, and the directory it
+-- was read from, the packages whose directory holds a manifest, the faults
+-- of the keys only the root package's manifest is judged for, the name each
+-- package states, and why each package that states none has none.
+data ReadPackages = ReadPackages {
+  rpLines : OrdMap (List LineFact),
+  rpUnread : OrdMap (List Unread),
+  rpKeyFaults : OrdMap (List PackageError),
+  rpDirs : OrdMap String,
+  rpHeld : OrdMap Unit,
+  rpRootOnly : List PackageError,
+  rpNames : OrdMap String,
+  rpUnnamed : OrdMap Unnamed,
+}
+
+-- Every package reachable through any line from the root package's directory
+-- [rootDir] (canonically [rootCanon]), each read once, at the spelling it was
+-- first reached by.  The root package's manifest is also judged for the keys
+-- read from the entry project's alone.  [cachePkg] is the canonical package
+-- cache.
+readPackages : Option String ->
+  String ->
+  String ->
+  Option String ->
+  <IO> ReadPackages
+readPackages cachePkg rootDir rootCanon stdlib = go [(rootCanon, rootDir)] noneRead
+  where
+    noneRead = ReadPackages {
+      rpLines = omEmpty,
+      rpUnread = omEmpty,
+      rpKeyFaults = omEmpty,
+      rpDirs = omEmpty,
+      rpHeld = omEmpty,
+      rpRootOnly = [],
+      rpNames = omEmpty,
+      rpUnnamed = omEmpty,
+    }
+    go [] acc = acc
+    go ((c, dir) :: rest) acc =
+      if omHasKey c acc.rpLines then
+        go rest acc
+      else
+        let read = readPackage (c == rootCanon) dir
+        let (deps, unreads) = partitionSaid read.prSaid
+        let roots = canonicalSet (map (l => l.dlRoot) deps ++ toList stdlib)
+        let lines = map (lineFact cachePkg dir rootDir stdlib roots) deps
+        go (lineTargets lines ++ rest) ReadPackages {
+          rpLines = omInsert c lines acc.rpLines,
+          rpUnread = omInsert c unreads acc.rpUnread,
+          rpKeyFaults = omInsert c read.prKeyFaults acc.rpKeyFaults,
+          rpDirs = omInsert c dir acc.rpDirs,
+          rpHeld = if read.prHeld then omInsert c () acc.rpHeld else acc.rpHeld,
+          rpRootOnly = acc.rpRootOnly ++ read.prRootOnly,
+          rpNames = match read.prName
+            Some n => omInsert c n acc.rpNames
+            None => acc.rpNames,
+          rpUnnamed = match read.prUnnamed
+            Some why => omInsert c why acc.rpUnnamed
+            None => acc.rpUnnamed,
+        }
+
+-- What one manifest says: its dependency lines, the faults of the keys it
+-- states, those of them that only the root package's manifest is judged for,
+-- whether the directory holds a manifest at all, and the `[package] name` it
+-- states, when the reader takes it, and why it states none when it does not
+-- (`prUnnamed`: no manifest, or a manifest the reader read that has no
+-- `[package] name`; an unreadable manifest, or a `name` of another type, is a
+-- fault of its own and has no reason here).
+data PackageRead = PackageRead {
+  prSaid : List Said,
+  prKeyFaults : List PackageError,
+  prRootOnly : List PackageError,
+  prHeld : Bool,
+  prName : Option String,
+  prUnnamed : Option Unnamed,
+}
+
+-- What the lines of `<dir>/medaka.toml` say, git sources placed under the
+-- package cache, and the faults of the keys [isRoot] says are read in them;
+-- nothing when there is no manifest, and one fault with no line when it exists
+-- and cannot be read.
+readPackage : Bool -> String -> <IO> PackageRead
+readPackage isRoot dir =
+  let manifest = manifestPath dir
+  let faultOfKey = f => ManifestUnread manifest f.kfLine f.kfReason
+  match tryReadManifestAt dir
+    Ok (Some ls) =>
+      let shared = packageKeyFaults ls
+      let judged = if isRoot then rootKeyFaults ls else shared
+      PackageRead {
+        prSaid = scanDeps (packageCacheRoot ()) dir ls,
+        prKeyFaults = map faultOfKey judged,
+        prRootOnly = map faultOfKey (filter (f => not (elem f shared)) judged),
+        prHeld = True,
+        prName = resultOr None (packageNameOf ls),
+        prUnnamed = match packageNameOf ls
+          Ok None => Some NoName
+          _ => None,
+      }
+    Ok None => PackageRead {
+      prSaid = [],
+      prKeyFaults = [],
+      prRootOnly = [],
+      prHeld = False,
+      prName = None,
+      prUnnamed = Some NoManifest,
+    }
+    Err why => PackageRead {
+      prSaid = [],
+      prKeyFaults = [
+        ManifestUnread manifest None "cannot read the manifest: \{hostText why}",
+      ],
+      prRootOnly = [],
+      prHeld = True,
+      prName = None,
+      prUnnamed = None,
+    }
+
+-- The canonical spellings of [dirs], as a set.
+canonicalSet : List String -> <IO> OrdMap Unit
+canonicalSet dirs = omFromNames (map canonicalOrSelf dirs) omEmpty
+
+-- [roots] are the canonical package roots a top-level directory of the
+-- declaring package may be (`shadowedBy`).
+lineFact : Option String ->
+  String ->
+  String ->
+  Option String ->
+  OrdMap Unit ->
+  DepLine ->
+  <IO> LineFact
+lineFact cachePkg dir rootDir stdlib roots l =
+  let shadows =
+    if guessesName l then None else shadowedBy roots dir rootDir stdlib l.dlName
+  match (l.dlSource, cachePkg)
+    (BadSource _, _) => unplaced l shadows
+    (GitSource _ _, None) => unplaced l shadows
+    (GitSource url commit, Some pkg) => LineFact {
+      lfLine = l,
+      lfCanon = gitCacheEntry pkg url commit,
+      lfPlaced = True,
+      lfOnDisk = entryOnDisk l.dlRoot,
+      lfShadows = shadows,
+    }
+    (PathSource, _) =>
+      let onDisk = onDiskAt l.dlRoot
+      LineFact {
+        lfLine = l,
+        lfCanon = canonicalOrSelf l.dlRoot,
+        lfPlaced = onDisk == ADirectory,
+        lfOnDisk = onDisk,
+        lfShadows = shadows,
+      }
+
+-- Whether a line's name is no name its author wrote: an empty key, or the
+-- whole of a line with no `=`.  Such a line is judged by its form alone, as
+-- nothing it says can shadow or be replaced.
+guessesName : DepLine -> Bool
+guessesName l = l.dlName == "" || l.dlSource == BadSource NoEquals
+
+unplaced : DepLine -> Option Shadowed -> LineFact
+unplaced l shadows = LineFact {
+  lfLine = l,
+  lfCanon = l.dlRoot,
+  lfPlaced = False,
+  lfOnDisk = Absent,
+  lfShadows = shadows,
+}
+
+onDiskAt : String -> <IO> OnDisk
+onDiskAt path = match statFile path
+  Ok (_, True, _, _) => ADirectory
+  Ok _ => AFile
+  Err _ => Absent
+
+-- What is at a git line's cache entry.  An entry holds a commit's tree, so an
+-- empty directory there holds no commit: it counts as absent, and a fetch
+-- fills it.
+entryOnDisk : String -> <IO> OnDisk
+entryOnDisk path = match onDiskAt path
+  ADirectory => match listDir path
+    Ok [] => Absent
+    _ => ADirectory
+  other => other
+
+-- Whether the cache entry at [path] is fetched, as the graph judges it.
+export
+entryFetched : String -> <IO> Bool
+entryFetched path = entryOnDisk path == ADirectory
+
+-- Whether [lf]'s directory exists, so that its package can be read.
+present : LineFact -> Bool
+present lf = lf.lfOnDisk == ADirectory
+
+lineTargets : List LineFact -> List (String, String)
+lineTargets [] = []
+lineTargets (lf :: rest) =
+  if present lf then
+    (lf.lfCanon, lf.lfLine.dlRoot) :: lineTargets rest
+  else
+    lineTargets rest
+
+-- The top-level module or directory named [name] in the declaring package's
+-- directory [dir], else in the root package's directory [rootDir], else in the
+-- stdlib.  A directory of the declaring or the root package that is a package
+-- root (`packageRootAt` over [roots]) is another package, not one of theirs,
+-- so an import cannot reach it by its name and it shadows nothing.
+export
+shadowedBy : OrdMap Unit ->
+  String ->
+  String ->
+  Option String ->
+  String ->
+  <IO> Option Shadowed
+shadowedBy roots dir rootDir stdlib name =
+  firstEntry
+    roots
+    name
+    ([(DeclaringPackage, dir), (RootPackage, rootDir)]
+      ++ map (s => (StdlibPackage, s)) (toList stdlib))
+
+-- The first of the (owner, directory) pairs whose directory has a top-level
+-- entry [name]; a directory of "" has none.  A `match` and not `orElse`: each
+-- later directory is read from the disk only when the earlier ones have no
+-- such entry, and `orElse` would read them all.
+firstEntry : OrdMap Unit ->
+  String ->
+  List (ShadowOwner, String) ->
+  <IO> Option Shadowed
+firstEntry roots name owners = go owners
+  where
+    go [] = None
+    go ((owner, dir) :: rest) =
+      let found = if dir == "" then None else topLevelEntry roots owner dir name
+      match found
+        Some p => Some p
+        None => go rest
+
+topLevelEntry : OrdMap Unit ->
+  ShadowOwner ->
+  String ->
+  String ->
+  <IO> Option Shadowed
+topLevelEntry roots owner dir name =
+  let file = "\{dir}/\{name}.mdk"
+  let sub = "\{dir}/\{name}"
+  if fileExists file then
+    Some Shadowed { shOwner = owner, shKind = ShadowModule, shPath = file }
+  else match listDir sub
+    Ok _ =>
+      if owner /= StdlibPackage
+        && packageRootAt roots sub (canonicalOrSelf sub) then
+        None
+      else
+        Some Shadowed {
+          shOwner = owner,
+          shKind = ShadowDirectory,
+          shPath = sub,
+        }
+    Err _ => None
+
+-- Whether the directory [dir], canonically [c], is a package root: one of the
+-- canonical [roots] a load names (a dependency's root, the stdlib's), or a
+-- directory holding a `medaka.toml`.
+packageRootAt : OrdMap Unit -> String -> String -> <IO> Bool
+packageRootAt roots dir c = omHasKey c roots || manifestThere dir
+
+-- ── the graph ────────────────────────────────────────────────────────────────
+
+-- The packages of one load.  `pgEntryCanon` is the set of the entry package's
+-- canonical roots; `pgPackages` maps each other package's canonical directory to
+-- its declared names; `pgCanon` the canonical spelling of every root the graph
+-- hands out; `pgPackageRoots` the canonical roots of every package of the load
+-- but the entry's: each dependency's and the stdlib's; `pgRootCanon` the
+-- canonical directory of the root package; `pgDirs` the directory of each
+-- package, in reach order, as its manifest's faults spell it.
+export data PackageGraph = PackageGraph {
+  pgRoots : List String,
+  pgRootCanon : String,
+  pgStdlib : Option String,
+  pgStdlibCanon : Option String,
+  pgEntryCanon : OrdMap Unit,
+  pgPackageRoots : OrdMap Unit,
+  pgEntryNames : OrdMap String,
+  pgPackages : OrdMap (OrdMap String),
+  pgCanon : OrdMap String,
+  pgRootNames : OrdMap String,
+  pgDeclarers : OrdMap DepLine,
+  pgOverrides : List (DepLine, DepLine),
+  pgDirs : List String,
+}
+
+-- What a graph's judgement read, whether or not it found a fault: `grManifests`
+-- the manifests it read, the root package's first and then in reach order,
+-- spelled as its faults spell them (one that cannot be read is among them, a
+-- package directory without a manifest is not), and `grRootFaults` the faults
+-- of the keys the entry project's manifest alone is judged for.
+public export data GraphReading = GraphReading {
+  grManifests : List String,
+  grRootFaults : List PackageError,
+} deriving (Eq, Debug)
+
+-- The packages of the load of [entry] over [roots] (the stdlib root last), or
+-- every fault in them.
+export
+packageGraphOf : String ->
+  List String ->
+  <IO> Result (List PackageError) PackageGraph
+packageGraphOf entry roots = snd (judgePackageGraph entry roots)
+
+-- `packageGraphOf` beside what the judgement read, on either outcome.
+export
+judgePackageGraph : String ->
+  List String ->
+  <IO> (GraphReading, Result (List PackageError) PackageGraph)
+judgePackageGraph entry roots = judgePackageGraphBy findManifestDir entry roots
+
+-- `judgePackageGraph` finding the project root of the entry's directory with
+-- [findRoot], for a caller that has already walked to it.
+export
+judgePackageGraphBy : (String -> <IO> Option String) ->
+  String ->
+  List String ->
+  <IO> (GraphReading, Result (List PackageError) PackageGraph)
+judgePackageGraphBy findRoot entry roots =
+  decide (readFacts findRoot entry roots)
+
+decide : Facts -> (GraphReading, Result (List PackageError) PackageGraph)
+decide facts =
+  let choice = rootChoice facts
+  let order = reachOrder facts choice
+  let byName = requirements facts choice order
+  let lineErrs = lineErrors facts choice order (conflicted byName)
+  let twoRoots = twoRootErrors byName
+  let verdict = match lineErrs ++ twoRoots
+    [] => Ok (graphOf facts choice order)
+    errs => Err errs
+  (readingOf facts order, verdict)
+
+-- The manifests of the packages of [order] whose directory holds one, and the
+-- root-only faults.  A held package has its directory in `fDirs`, both written
+-- under one key; a package without one would list no manifest.
+readingOf : Facts -> List String -> GraphReading
+readingOf facts order = GraphReading {
+  grManifests =
+    filterMap
+      (c =>
+        if omHasKey c facts.fHeld then
+          map manifestPath (omLookup c facts.fDirs)
+        else
+          None)
+      order,
+  grRootFaults = facts.fRootOnly,
+}
+
+-- The entry manifest's line for each name it declares; the first line wins.
+rootChoice : Facts -> OrdMap LineFact
+rootChoice facts =
+  omFromFirst
+    (map (lf => (lf.lfLine.dlName, lf)) (linesOf facts facts.fRootCanon))
+
+-- The map of [pairs] in which the first pair of a key wins.  `omFromPairs` lets
+-- the last win, so the pairs go in reversed.
+omFromFirst : List (String, a) -> OrdMap a
+omFromFirst pairs = omFromPairs (reverseL pairs) omEmpty
+
+linesOf : Facts -> String -> List LineFact
+linesOf facts c = optionOr [] (omLookup c facts.fPackages)
+
+-- The line that decides where [lf] of package [c] points: the entry manifest's
+-- line for the same name, when there is one and [c] is not the entry package.
+effectiveLine : Facts -> OrdMap LineFact -> String -> LineFact -> LineFact
+effectiveLine facts choice c lf =
+  if c == facts.fRootCanon then
+    lf
+  else
+    optionOr lf (omLookup lf.lfLine.dlName choice)
+
+-- The packages reachable through effective lines, nearest the entry's package
+-- first, each distance in canonical order.  The order depends only on the
+-- edges, never on the order lines or packages were read in.
+reachOrder : Facts -> OrdMap LineFact -> List String
+reachOrder facts choice = go (omFromNames [root] omEmpty) [root]
+  where
+    root = facts.fRootCanon
+    -- [frontier] is one distance, [seen] every package of it and nearer.
+    go _ [] = []
+    go seen frontier =
+      let next =
+        newTargets seen (sortUniqS (flatMap (childrenOf facts choice) frontier))
+      frontier ++ go (omFromNames next seen) next
+
+childrenOf : Facts -> OrdMap LineFact -> String -> List String
+childrenOf facts choice c =
+  linesOf facts c
+    |> map (effectiveLine facts choice c)
+    |> filter present
+    |> map (lf => lf.lfCanon)
+
+newTargets : OrdMap Unit -> List String -> List String
+newTargets seen cs = filter (c => not (omHasKey c seen)) cs
+
+-- Whether [lf] of package [c] was replaced by the entry manifest's line.
+replaced : Facts -> OrdMap LineFact -> String -> LineFact -> Bool
+replaced facts choice c lf =
+  c /= facts.fRootCanon
+    && not (guessesName lf.lfLine)
+    && omHasKey lf.lfLine.dlName choice
+
+-- The faults of single lines, package by package in reach order and each
+-- package's in line order: its refused lines, its keys' faults and its
+-- dependency lines' faults.  A line the entry manifest replaced is not judged;
+-- [clashing] holds the names a two-roots fault reports, whose git lines get no
+-- not-fetched fault.
+lineErrors : Facts ->
+  OrdMap LineFact ->
+  List String ->
+  OrdMap Unit ->
+  List PackageError
+lineErrors facts choice order clashing =
+  flatMap
+    (c =>
+      inLineOrder
+        (sortOn
+          fst
+          (map
+              (u => (u.urLine, [UnreadLine u]))
+              (optionOr [] (omLookup c facts.fUnread))
+            ++ map
+              (e => (optionOr 0 (faultLine e), [e]))
+              (optionOr [] (omLookup c facts.fKeyFaults))))
+        (map
+          (lf => (lf.lfLine.dlLine, lineFaults facts choice clashing c lf))
+          (linesOf facts c)))
+    order
+
+-- The line [err] is at in its manifest, none when it is at none.
+faultLine : PackageError -> Option Int
+faultLine err = match faultSites err
+  (_, n) :: _ => Some n
+  [] => None
+
+-- The faults of two lists each in line order, merged in line order.
+inLineOrder : List (Int, List PackageError) ->
+  List (Int, List PackageError) ->
+  List PackageError
+inLineOrder [] ys = flatMap snd ys
+inLineOrder xs [] = flatMap snd xs
+inLineOrder ((n, x) :: xs) ((m, y) :: ys) =
+  if n <= m then
+    x ++ inLineOrder xs ((m, y) :: ys)
+  else
+    y ++ inLineOrder ((n, x) :: xs) ys
+
+lineFaults : Facts ->
+  OrdMap LineFact ->
+  OrdMap Unit ->
+  String ->
+  LineFact ->
+  List PackageError
+lineFaults facts choice clashing c lf =
+  let shadow = match lf.lfShadows
+    Some what => [ShadowingName lf.lfLine what]
+    None => []
+  if replaced facts choice c lf then
+    shadow
+  else
+    let own = sourceFaults facts clashing c lf
+    if any isNamingFault own then own else shadow ++ own
+
+isNamingFault : PackageError -> Bool
+isNamingFault (KeyNotName _ _) = True
+isNamingFault (NamesNoPackage _ _) = True
+isNamingFault _ = False
+
+sourceFaults : Facts -> OrdMap Unit -> String -> LineFact -> List PackageError
+sourceFaults facts clashing c lf =
+  let l = lf.lfLine
+  match l.dlSource
+    BadSource why => [BadForm l why]
+    GitSource _ _ =>
+      if not lf.lfPlaced then
+        [NoCacheDirectory l]
+      else if present lf then
+        namingFault facts clashing lf
+      else if omHasKey l.dlName clashing then
+        []
+      else if lf.lfOnDisk == AFile then
+        [NotADirectory l]
+      else
+        [NotFetched l]
+    PathSource => match entryLeft facts c lf
+      Some entry => [LeavesEntry l entry]
+      None => match lf.lfOnDisk
+        ADirectory => namingFault facts clashing lf
+        AFile => [NotADirectory l]
+        Absent => [MissingDirectory l]
+
+-- The fault of the line [lf] whose directory is no package a dependency can be
+-- (the stdlib, a directory with no manifest, a manifest with no `[package]
+-- name`), or whose key is not the `[package] name` of the package it names.  A
+-- name two directories require is the two-roots fault's.  A manifest with
+-- refused lines is faulted for them alone, and a manifest the reader cannot
+-- read, or whose `name` is of another type, has a fault of its own.
+namingFault : Facts -> OrdMap Unit -> LineFact -> List PackageError
+namingFault facts clashing lf
+  | omHasKey lf.lfLine.dlName clashing = []
+  | isStdlibDir facts lf.lfCanon = [NamesNoPackage lf.lfLine TheStdlib]
+  | otherwise = match omLookup lf.lfCanon facts.fNames
+    Some name =>
+      if name /= lf.lfLine.dlName then [KeyNotName lf.lfLine name] else []
+    None => match omLookup lf.lfCanon facts.fUnnamed
+      Some NoName =>
+        if hasUnread facts lf.lfCanon then
+          []
+        else
+          [NamesNoPackage lf.lfLine NoName]
+      Some why => [NamesNoPackage lf.lfLine why]
+      None => []
+
+-- Whether the canonical directory [c] is the stdlib's or lies inside it.
+isStdlibDir : Facts -> String -> Bool
+isStdlibDir facts c = match facts.fStdlib
+  Some s =>
+    let root = optionOr s (omLookup s facts.fCanon)
+    c == root || startsWith "\{root}/" c
+  None => False
+
+-- Whether the manifest of the package [c] has a line the reader refuses.
+hasUnread : Facts -> String -> Bool
+hasUnread facts c = not (isEmpty (optionOr [] (omLookup c facts.fUnread)))
+
+-- The cache entry holding the package [c], when [lf], one of its path lines,
+-- names a directory outside that entry.  Judged by where the package lies, not
+-- by the line that reached it, so a package named by a plain path into the
+-- cache is held to its entry too.
+entryLeft : Facts -> String -> LineFact -> Option String
+entryLeft facts c lf = do
+  entry <- entryHolding facts.fCachePkg c
+  if lf.lfCanon == entry || startsWith "\{entry}/" lf.lfCanon then
+    None
+  else
+    Some entry
+
+-- The cache entry `<cachePkg>/<repo>/<commit>` that the canonical directory
+-- [c] is or lies in.
+entryHolding : Option String -> String -> Option String
+entryHolding None _ = None
+entryHolding (Some pkg) c = do
+  rest <- Str.stripPrefix "\{pkg}/" c
+  match Str.split "/" rest
+    repo :: commit :: _ =>
+      if repo == "" || commit == "" then
+        None
+      else
+        Some "\{pkg}/\{repo}/\{commit}"
+    _ => None
+
+-- The names required at two or more directories.
+conflicted : OrdMap (OrdMap LineFact) -> OrdMap Unit
+conflicted byName =
+  omFromNames
+    (filter
+      (n => length (omKeys (optionOr omEmpty (omLookup n byName))) > 1)
+      (omKeys byName))
+    omEmpty
+
+-- One fault per name and per directory beyond the first that the name is
+-- required at.  The first directory is the least in canonical order, and each
+-- directory is represented by its first requiring line in reach order.
+twoRootErrors : OrdMap (OrdMap LineFact) -> List PackageError
+twoRootErrors byName =
+  flatMap (n => namedTwoRoots (omLookup n byName)) (omKeys byName)
+
+namedTwoRoots : Option (OrdMap LineFact) -> List PackageError
+namedTwoRoots None = []
+namedTwoRoots (Some byRoot) = match map (r => omLookup r byRoot) (omKeys byRoot)
+  (Some first) :: rest => flatMap (twoRootsWith first) rest
+  _ => []
+
+twoRootsWith : LineFact -> Option LineFact -> List PackageError
+twoRootsWith first (Some other) = [TwoRoots first.lfLine other.lfLine]
+twoRootsWith _ None = []
+
+-- name -> identity -> its first requiring line, over the lines that were not
+-- replaced and are placed: a git line counts whether or not it is fetched, so
+-- one name at two commits is rejected before either is.
+requirements : Facts ->
+  OrdMap LineFact ->
+  List String ->
+  OrdMap (OrdMap LineFact)
+requirements facts choice order =
+  fold
+    (acc lf => addRequirement lf acc)
+    omEmpty
+    (flatMap (standing facts choice) order)
+
+standing : Facts -> OrdMap LineFact -> String -> List LineFact
+standing facts choice c =
+  filter
+    (lf => lf.lfPlaced && not (replaced facts choice c lf))
+    (linesOf facts c)
+
+addRequirement : LineFact ->
+  OrdMap (OrdMap LineFact) ->
+  OrdMap (OrdMap LineFact)
+addRequirement lf acc =
+  let name = lf.lfLine.dlName
+  let byRoot = optionOr omEmpty (omLookup name acc)
+  if omHasKey lf.lfCanon byRoot then
+    acc
+  else
+    omInsert name (omInsert lf.lfCanon lf byRoot) acc
+
+graphOf : Facts -> OrdMap LineFact -> List String -> PackageGraph
+graphOf facts choice order =
+  let others = filter (/= facts.fRootCanon) order
+  let effective =
+    flatMap (c => map (effectiveLine facts choice c) (linesOf facts c)) order
+  let stdlibCanon =
+    map (s => optionOr s (omLookup s facts.fCanon)) facts.fStdlib
+  PackageGraph {
+    pgRoots = facts.fRoots,
+    pgRootCanon = facts.fRootCanon,
+    pgStdlib = facts.fStdlib,
+    pgStdlibCanon = stdlibCanon,
+    pgPackageRoots = omFromNames (others ++ toList stdlibCanon) omEmpty,
+    pgEntryCanon =
+      omFromNames
+        (map
+          (r => optionOr r (omLookup r facts.fCanon))
+          (entryRoots facts.fRoots))
+        omEmpty,
+    pgEntryNames = namesOf (linesOf facts facts.fRootCanon),
+    pgPackages = packageNames facts choice others,
+    pgCanon =
+      omFromPairs
+        (map (lf => (lf.lfLine.dlRoot, lf.lfCanon)) effective)
+        facts.fCanon,
+    pgRootNames =
+      omFromFirst (map (lf => (lf.lfCanon, lf.lfLine.dlName)) effective),
+    pgDeclarers =
+      flatMap (linesOf facts) order
+        |> map (lf => (lf.lfLine.dlName, lf.lfLine))
+        |> omFromFirst,
+    pgOverrides = overrides facts choice others,
+    pgDirs = map (c => optionOr c (omLookup c facts.fDirs)) order,
+  }
+
+-- The roots of the entry's package: every root but the stdlib, or the one root.
+entryRoots : List String -> List String
+entryRoots roots = match reverseL roots
+  _ :: rest@(_ :: _) => reverseL rest
+  _ => roots
+
+-- A package's declared names, each to the directory its effective line names.
+namesOf : List LineFact -> OrdMap String
+namesOf lines =
+  omFromFirst (map (lf => (lf.lfLine.dlName, lf.lfLine.dlRoot)) lines)
+
+packageNames : Facts -> OrdMap LineFact -> List String -> OrdMap (OrdMap String)
+packageNames facts choice cs =
+  fold
+    (acc c =>
+      omInsert
+        c
+        (namesOf (map (effectiveLine facts choice c) (linesOf facts c)))
+        acc)
+    omEmpty
+    cs
+
+overrides : Facts -> OrdMap LineFact -> List String -> List (DepLine, DepLine)
+overrides facts choice others =
+  flatMap (c => flatMap (overrideOf facts choice c) (linesOf facts c)) others
+
+overrideOf : Facts ->
+  OrdMap LineFact ->
+  String ->
+  LineFact ->
+  List (DepLine, DepLine)
+overrideOf facts choice c lf = match omLookup lf.lfLine.dlName choice
+  Some chosen =>
+    if c /= facts.fRootCanon
+      && (chosen.lfCanon /= lf.lfCanon || not (present lf)) then
+      [(lf.lfLine, chosen.lfLine)]
+    else
+      []
+  None => []
+
+-- The dependency name a package directory is known by in this load: the name
+-- nearest the entry's manifest, and the first of a manifest's names for it.
+export
+rootName : PackageGraph -> String -> Option String
+rootName g root = omLookup (canonOf g root) g.pgRootNames
+
+-- The canonical directory of the root package, whose top-level names an import
+-- of any package of the load may mean (`shadowedBy`).
+export
+rootPackageDir : PackageGraph -> String
+rootPackageDir g = g.pgRootCanon
+
+-- The directory of each package of [g]: the root package's, then every other
+-- in reach order, each spelled as the faults of its manifest spell it.
+export
+graphPackages : PackageGraph -> List String
+graphPackages g = g.pgDirs
+
+-- The requirements the entry manifest replaced: each package's line, then the
+-- entry manifest's line that holds instead.
+export
+rootOverrides : PackageGraph -> List (DepLine, DepLine)
+rootOverrides g = g.pgOverrides
+
+-- Whether [root], the root a module was found under, is a dependency's: a
+-- package of the load other than the entry's.  The entry's package may itself
+-- be named by a manifest (a dependency cycle), and is still not one.
+export
+inDependency : PackageGraph -> String -> Bool
+inDependency g root =
+  let c = canonOf g root
+  not (omHasKey c g.pgEntryCanon) && omHasKey c g.pgPackages
+
+canonOf : PackageGraph -> String -> String
+canonOf g root = optionOr root (omLookup root g.pgCanon)
+
+-- ── contexts and resolution ──────────────────────────────────────────────────
+
+-- What one package's modules may import: its search roots, the stdlib last,
+-- and its declared names, each to its directory.  `pcDeclarers` names, for
+-- each dependency name of the load, a line that declares it.  `pcEntry` holds
+-- the canonical roots of the entry's package and `pcBounds` those of the
+-- load's other packages, which bound every package's files (`boundaryBelow`).
+-- `pcCanon` maps a root as the load spells it to its canonical directory, so
+-- that judging an import canonicalizes the file and not its root again.
+export data PackageCtx = PackageCtx {
+  pcRoots : List String,
+  pcNames : OrdMap String,
+  pcDeclarers : OrdMap DepLine,
+  pcEntry : OrdMap Unit,
+  pcBounds : OrdMap Unit,
+  pcCanon : OrdMap String,
+}
+
+-- The context of the package that owns [root], the root a module was found
+-- under.  The entry's package searches [root] first, then the load's roots in
+-- their order: a module's own imports resolve against its own root first, so
+-- a user file named `list.mdk` beside the entry cannot stand in for the
+-- stdlib's `list` inside the stdlib, and the load's order, stdlib last, is
+-- kept behind it.  The stdlib's modules see the stdlib alone; a dependency's
+-- see its own directory, then the stdlib.
+export
+contextOf : PackageGraph -> String -> PackageCtx
+contextOf g root =
+  let c = canonOf g root
+  let entryCtx = PackageCtx {
+    pcRoots = g.pgRoots,
+    pcNames = g.pgEntryNames,
+    pcDeclarers = g.pgDeclarers,
+    pcEntry = g.pgEntryCanon,
+    pcBounds = g.pgPackageRoots,
+    pcCanon = g.pgCanon,
+  }
+  if omHasKey c g.pgEntryCanon then
+    { entryCtx | pcRoots = ownRootFirst root g.pgRoots }
+  else if Some c == g.pgStdlibCanon then
+    { entryCtx |
+      pcRoots = ownRootFirst root (toList g.pgStdlib),
+      pcNames = omEmpty,
+    }
+  else match omLookup c g.pgPackages
+    Some names => { entryCtx |
+      pcRoots = ownRootFirst root (toList g.pgStdlib),
+      pcNames = names,
+    }
+    None => entryCtx
+
+-- The names [ctx]'s package declares, each with the directory its effective
+-- line names.
+export
+declaredNamesOf : PackageCtx -> List (String, String)
+declaredNamesOf ctx =
+  map
+    (name => (name, optionOr "" (omLookup name ctx.pcNames)))
+    (omKeys ctx.pcNames)
+
+-- [root] ahead of [roots], unless it already leads them.  Its later place in
+-- [roots] is kept, because a module id is measured from the last root that
+-- contains the file.
+ownRootFirst : String -> List String -> List String
+ownRootFirst root [] = [root]
+ownRootFirst root (r :: rs) = if r == root then r :: rs else root :: r :: rs
+
+-- The context of one project's own declared list [deps] over [roots]: the
+-- roots but the last are the project's, the last is the stdlib.
+export
+declaredContext : List (String, String) -> List String -> <IO> PackageCtx
+declaredContext deps roots = PackageCtx {
+  pcRoots = roots,
+  pcNames = omFromFirst deps,
+  pcDeclarers = omEmpty,
+  pcEntry = canonicalSet (entryRoots roots),
+  pcBounds = canonicalSet (map snd deps ++ toList (lastRoot roots)),
+  pcCanon =
+    omFromPairs
+      (map (r => (r, canonicalOrSelf r)) (map snd deps ++ roots))
+      omEmpty,
+}
+
+-- What an import resolved to: a file and the root it was found under; a
+-- declared package that has no such module (its name and directory); a name
+-- that another package of the load declares and the importing package does
+-- not (that package's line); a file of another package, whose root lies
+-- between the root the import was spelled under and the file, or above the
+-- file's real path (the file and that package's root, both as that root
+-- spells them); nothing at all.
+public export data ImportTarget =
+  | Found String String
+  | NotInPackage String String
+  | Undeclared DepLine
+  | OtherPackage String String
+  | NotFound
+  deriving (Eq, Debug)
+
+-- Resolve the import [modId] from [ctx].  A first segment that the package
+-- declares resolves inside that package or not at all.  Otherwise the first
+-- root holding the file decides: a file that belongs to another package
+-- there is that package's, and no later root is tried.
+export
+resolveImport : PackageCtx -> String -> <IO> ImportTarget
+resolveImport ctx modId = match Str.split "." modId
+  [] => NotFound
+  segs@(seg0 :: rest) => match omLookup seg0 ctx.pcNames
+    Some root => inPackage ctx seg0 root rest
+    None => match firstUnder ctx ctx.pcRoots segs
+      Some found => found
+      None => match omLookup seg0 ctx.pcDeclarers
+        Some l => Undeclared l
+        None => NotFound
+
+inPackage : PackageCtx -> String -> String -> List String -> <IO> ImportTarget
+inPackage _ name root [] = NotInPackage name root
+inPackage ctx name root segs =
+  let path = modulePath root segs
+  if fileExists path then
+    reachedUnder ctx root segs path
+  else
+    NotInPackage name root
+
+firstUnder : PackageCtx ->
+  List String ->
+  List String ->
+  <IO> Option ImportTarget
+firstUnder ctx roots segs = go roots
+  where
+    go [] = None
+    go (r :: rs) =
+      let path = modulePath r segs
+      if fileExists path then Some (reachedUnder ctx r segs path) else go rs
+
+-- The file [path], which [segs] spell below [root]: found there, unless it
+-- belongs to another package by its spelling or by its real path.
+reachedUnder : PackageCtx ->
+  String ->
+  List String ->
+  String ->
+  <IO> ImportTarget
+reachedUnder ctx root segs path = match boundaryBelow ctx root segs
+  Some boundary => OtherPackage path boundary
+  None => match linkedPackage ctx root segs path
+    Some (file, boundary) => OtherPackage file boundary
+    None => Found path root
+
+-- The file [path] and the root of its package, both as [root] spells them,
+-- when the real path of [path] lies in a package other than [root]'s: a link
+-- on the way, the file itself included, can lead into another package's
+-- directory.  A real path that is the spelling below [root]'s real path has
+-- no link on the way, so the spelling alone decides; that costs one
+-- `canonicalOrSelf` call (the root's is in the context) and no walk.  A real
+-- path under no package root is judged by its spelling too.
+linkedPackage : PackageCtx ->
+  String ->
+  List String ->
+  String ->
+  <IO> Option (String, String)
+linkedPackage ctx root segs path =
+  let cRoot = canonicalRoot ctx root
+  let cPath = canonicalOrSelf path
+  if cPath == modulePath cRoot segs then
+    None
+  else do
+    pkg <- packageAbove ctx (dirOf cPath)
+    if samePackage ctx pkg (packageAbove ctx cRoot) then
+      None
+    else
+      let written = spelledFrom ctx root cRoot pkg
+      let below = optionOr cPath (Str.stripPrefix "\{pkg}/" cPath)
+      Some ("\{written}/\{below}", written)
+
+-- The nearest package root at or above the canonical directory [dir]: a root
+-- of the entry's package, or a package root (`packageRootAt`).
+packageAbove : PackageCtx -> String -> <IO> Option String
+packageAbove ctx dir =
+  if dir == "" || dir == "/" || dir == "." then
+    None
+  else if omHasKey dir ctx.pcEntry || packageRootAt ctx.pcBounds dir dir then
+    Some dir
+  else
+    packageAbove ctx (dirOf dir)
+
+-- Whether the package root [pkg] and [own] are one package; the roots of the
+-- entry's package are one.
+samePackage : PackageCtx -> String -> Option String -> Bool
+samePackage _ _ None = False
+samePackage ctx pkg (Some own) =
+  pkg == own || omHasKey pkg ctx.pcEntry && omHasKey own ctx.pcEntry
+
+-- The canonical directory [c] as a load spells it: a root of [ctx] that
+-- names it, else its way from [root], whose real path is [cRoot].
+spelledFrom : PackageCtx -> String -> String -> String -> <IO> String
+spelledFrom ctx root cRoot c =
+  match find (r => canonicalOrSelf r == c) ctx.pcRoots
+    Some r => r
+    None =>
+      let way = relativeBetween cRoot c
+      "\{root}/\{optionOr way (Str.stripPrefix "./" way)}"
+
+-- The innermost package root strictly between [root] and the file [segs]
+-- spell below it, as [root] spells it: a directory on the way, the file's own
+-- included, that is a package root (`packageRootAt`).  The roots of the
+-- entry's package are one package, so one of them that is a package root
+-- bounds only a search from a root outside it.  A file at a root's top level
+-- stats nothing.
+boundaryBelow : PackageCtx -> String -> List String -> <IO> Option String
+boundaryBelow ctx root segs = go root (take (length segs - 1) segs) None
+  where
+    go _ [] innermost = innermost
+    go dir (seg :: rest) innermost =
+      let sub = "\{dir}/\{seg}"
+      let c = canonicalOrSelf sub
+      let bounds =
+        packageRootAt ctx.pcBounds sub c
+          && not
+            (omHasKey c ctx.pcEntry
+              && omHasKey (canonicalRoot ctx root) ctx.pcEntry)
+      go sub rest (if bounds then Some sub else innermost)
+
+-- The canonical directory of [root]: the context's own record of it, else its
+-- real path.
+canonicalRoot : PackageCtx -> String -> <IO> String
+canonicalRoot ctx root = match omLookup root ctx.pcCanon
+  Some c => c
+  None => canonicalOrSelf root
+
+modulePath : String -> List String -> String
+modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]

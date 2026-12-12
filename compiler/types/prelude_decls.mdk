@@ -20,7 +20,7 @@
 -- `frontend.ast_codec`, never built as an `SExp`.
 
 import frontend.ast.{Decl}
-import frontend.ast_codec.{declsSExp, readDecls}
+import frontend.ast_codec.{declsSExp, readDecls, decodeDecls}
 import string as S
 import support.sexp_value.{
   SExp(..), SexpError(..), atomInt, cursorAtEnd, cursorOf, cursorOffset,
@@ -31,7 +31,7 @@ import types.interface_frame.{
   keyFields, noGate, refuse, renderFramedFault
 }
 import types.prelude_elab.{BinderRun(..), binderRunIs, binderSpan}
-import types.prelude_interface.{InterfaceKey(..)}
+import types.prelude_interface.{InterfaceKey(..), interfaceKeyOf, keysMatch}
 
 -- ── the value ───────────────────────────────────────────────────────────────
 
@@ -211,3 +211,49 @@ decodeBody (rr, cr) body
 
 negativeRun : BinderRun -> Bool
 negativeRun run = run.brFirst < 0 || run.brCount < 0
+
+-- A library module's located parser output, before the loader rewrites any
+-- imports. Parsing depends only on the source bytes and the parser version.
+export
+moduleDeclsTag : String
+moduleDeclsTag = "medaka-module-syntax"
+
+moduleDeclsVersion : Int
+moduleDeclsVersion = 1
+
+export
+moduleDeclsKey : String -> String -> String -> InterfaceKey
+moduleDeclsKey mid digest compiler =
+  interfaceKeyOf moduleDeclsVersion [(mid, digest)] compiler
+
+export
+encodeModuleDecls : InterfaceKey -> List Decl -> String
+encodeModuleDecls key decls =
+  framedFile
+    moduleDeclsTag
+    moduleDeclsVersion
+    (keyFields key)
+    (renderSExp (declsSExp decls))
+
+export
+readModuleDecls : KeyGate ->
+  String ->
+  Result InterfaceFault (InterfaceKey, List Decl)
+readModuleDecls gate text = do
+  (key, body) <- checkedFramed moduleDeclsTag moduleDeclsVersion gate text
+  decls <- mapErr Malformed (decodeDecls body)
+  Ok (key, decls)
+
+-- A newer text of the same module is an ordinary parser-cache miss. A file
+-- installed under another module's name is a misplaced artifact.
+export
+moduleDeclsGate : String -> String -> String -> KeyGate
+moduleDeclsGate mid digest compiler key = match key.ikSources
+  [(name, _)] if name == mid =>
+    keysMatch (moduleDeclsKey mid digest compiler) key
+  _ => Some "module"
+
+export
+renderModuleDeclsFault : InterfaceFault -> String
+renderModuleDeclsFault =
+  renderFramedFault "module declarations" moduleDeclsVersion

@@ -1,0 +1,21 @@
+applyOne : (Int -> Int) -> Int -> Int
+applyOne f n = f n
+
+partial : (Int -> Int -> Int) -> Int -> (Int -> Int)
+partial f k = f k
+
+step : Int -> Int -> Int
+step k n =
+  if n == 0 then k
+  else applyOne (partial (if n > 0 then step else other) k) (n - 1)
+
+other : Int -> Int -> Int
+other k n = k + n
+
+direct : Int -> Int -> Int
+direct k n = if n == 0 then k else direct k (n - 1)
+
+main = match args ()
+  ["indirect", n] => println (step 42 (optionOr 0 (stringToInt n)))
+  ["direct", n] => println (direct 42 (optionOr 0 (stringToInt n)))
+  _ => println 0

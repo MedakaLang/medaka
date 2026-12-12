@@ -23,7 +23,7 @@ import tools.lint_core.{
   mkRule,
   noFix,
 }
-import tools.lint_shared.{ruleNameDoctestEqualsTrue}
+import tools.lint_shared.{lineLoc, ruleNameDoctestEqualsTrue}
 
 export
 rule : Rule
@@ -177,6 +177,6 @@ finding line = Finding {
   message =
     "doctest `> e == x` expecting `True`: write `> e` and give `x` as the expected output",
   severity = SevWarning,
-  loc = Some (Loc "" line 1 line 1),
+  loc = Some (lineLoc "" line),
   fix = noFix,
 }

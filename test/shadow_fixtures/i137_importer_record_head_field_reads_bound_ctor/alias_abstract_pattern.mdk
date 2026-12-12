@@ -1,0 +1,7 @@
+-- The record-pattern form of the same head: one unknown constructor
+import k as A
+
+f : A.K -> Int
+f (A.K { v }) = v
+
+main = println (debug (f (A.mk 1)))

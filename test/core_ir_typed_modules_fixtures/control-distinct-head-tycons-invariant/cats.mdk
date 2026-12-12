@@ -1,4 +1,6 @@
-import critters.{Cat(..), Tagged, tag}
+import critters.{Tagged, tag}
+
+public export data Cat = Cat
 
 export impl Tagged Cat where
   tag Cat = "meow"

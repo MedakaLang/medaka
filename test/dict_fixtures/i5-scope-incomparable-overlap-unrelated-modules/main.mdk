@@ -1,0 +1,6 @@
+import ma.{TA(..), fa}
+import mb.{TB(..), fb}
+
+main =
+  println (fa TB)
+  println (fb TA)

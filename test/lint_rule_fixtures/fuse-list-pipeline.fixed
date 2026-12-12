@@ -51,9 +51,9 @@ prop "length of a filter" (xs : List Int) = count odd xs >= 0
 let rec loop xs = isEmpty xs
 
 -- POSITIVE: a comment above the body, inside the declaration, survives the fix.
--- expect-next-line rule-fuse-list-pipeline
 commentOut xs =
   -- keep this note
+  -- expect-next-line rule-fuse-list-pipeline
   isEmpty xs
 
 -- POSITIVE, unfixed: a comment inside the matched span withholds the fix.
@@ -93,15 +93,15 @@ reboundFilter xs = length (filter even xs)
     filter p ys = ys
 
 -- POSITIVE, unfixed: a `let` binding named `somes` is the file's own.
--- expect-next-line rule-fuse-list-pipeline unfixed
 reboundSomes f xs =
   let somes = id
+  -- expect-next-line rule-fuse-list-pipeline unfixed
   somes (map f xs)
 
 -- POSITIVE: a binder of an unrelated name does not stand in the way.
--- expect-next-line rule-fuse-list-pipeline
 otherBinder xs =
   let ys = xs
+  -- expect-next-line rule-fuse-list-pipeline
   isEmpty ys
 
 -- NEGATIVE: a directive suppresses the finding.

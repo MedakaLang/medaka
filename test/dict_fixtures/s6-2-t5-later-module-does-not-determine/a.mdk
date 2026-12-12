@@ -1,0 +1,4 @@
+export cell = Ref None
+
+-- `Display (Option ?a)`: nothing in this module grounds `?a`.
+export shown u = display !cell

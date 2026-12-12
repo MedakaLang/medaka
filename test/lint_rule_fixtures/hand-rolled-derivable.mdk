@@ -21,10 +21,10 @@ classify n = match n
 -- `data`/`record` declaration (with constructors) VISIBLE in the linted file —
 -- otherwise `deriving` isn't even available for it.
 --
--- The negative cases implement `Ord` for primitives the prelude has no `Ord` impl
--- for: an `impl Eq Int` here would be α-equal to the prelude's and rejected by
--- coherence (DICT-SEMANTICS §6.1), and this file should stay a program
--- `medaka check` accepts.
+-- The negative cases implement `Ord` for primitives.  Each is an orphan impl
+-- (`T-ORPHAN-IMPL`), so `medaka check` rejects this file; lint reads the syntax
+-- alone and must stay silent on them, because no `data` declaration here could
+-- carry a `deriving`.
 
 -- NEGATIVE: `Bool` is a primitive with no `data` decl here → deriving is
 -- impossible → does NOT fire (this used to be a false positive).

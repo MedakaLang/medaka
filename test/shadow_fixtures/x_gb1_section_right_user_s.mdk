@@ -1,0 +1,4 @@
+-- L1: the section's own operand is the user's `_s` (10), never a binder the section invents
+main =
+  let _s = 10
+  println (map (+ _s) [1, 2])

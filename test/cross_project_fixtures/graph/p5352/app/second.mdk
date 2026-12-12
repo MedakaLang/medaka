@@ -1,0 +1,7 @@
+import gamma.core as G
+import alpha.api as A
+
+main : <IO> Unit
+main =
+  println A.describe
+  println G.version

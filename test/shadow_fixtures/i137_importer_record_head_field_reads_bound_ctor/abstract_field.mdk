@@ -1,0 +1,8 @@
+-- The head is q's positional constructor `Point`, not abs's abstract type of
+-- the same spelling: one unknown field, as if abs were not imported
+import abs.{Point, mkp}
+import q.{Q(..)}
+
+f (Point { x }) = x
+
+main = println (debug (f (Point 3)))

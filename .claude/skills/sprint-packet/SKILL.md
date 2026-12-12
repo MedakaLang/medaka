@@ -73,6 +73,34 @@ contract's §4; add slice-specific ones. This section is what keeps the slice
 short — but everything NOT in it that the work rests on, the implementer
 verifies first-hand.
 
+A packet or report that attributes a red to the base names a commit that is on the
+remote main (the sprint's cut SHA), never a sprint-branch commit, and states the SHA it
+measured. A "red at base" measured against a branch that contains the slice's own commit
+is not a base measurement.
+
+A packet that adds or moves a diagnostic's remedy text lists the doors that print the
+diagnostic and probes the command or flag the text names on each; a door that lacks it
+gets a text that works there (names-nm4-qualified-occurrences; packages-every-manifest,
+EM4: `--allow-internal` exists on 3 of the 7 doors that print `R-INTERNAL-EXTERN`).
+
+An example or printed value that acceptance names is run at the packet's base before dispatch,
+and the packet records its `Checked-at:` result. A value that only holds after the fix is
+reached by a spike with the fix applied, or the packet lists the open findings it depends on.
+This includes a fixture's "red at base": the new row is run on the pre-sprint binary and the packet
+records what it printed; a review finding that already says the base prints the value settles it.
+
+A packet or report that says a verb or door (`run`, native `test`, the native doctest runner, a test
+sibling, LSP) behaves as stage Y does, or "has no Z", cites a probe run on that door. An unprobed door
+is listed as a risk and gets a battery column.
+A packet that adds a door, or a message that names or claims parity with `medaka check`, probes the same
+input on `check` and on that door and compares the printed remedy text; every door routes resolve's errors
+through the one hint function `check` uses.
+
+A slice that adds or tightens a text scanner (a reader, a renamer) lists in §4 the spellings the token's neighbours can
+take (quoting, spacing, a prefix or BOM, a rewritten token inside a string) and a row per spelling, with a mutant that goes
+red without the guard. A contract that bounds a reader's forms states the normalisation that maps every spelling to
+one, not an enumeration of the ones found. Say 'the rest has no S0' only for what the normalisation proves.
+
 **§5 Sites.** The files/functions to change, best-effort complete, including
 known mirrors — the paired eval drivers (`evalModulesWith`/`cevalModules` must
 move in lockstep), wildcard `_ =>` arms audited as a SET when an AST ctor is
@@ -87,11 +115,6 @@ whose claims change. Record only the concrete affected paths, not a standing
 checklist in every packet. This completes edit ownership; it does not require
 running every referencing gate. License known required golden moves by path
 in §6, and choose the claim-bearing tests within its existing 3–5-check ceiling.
-
-A packet that adds a stdlib file names its three pins in §5: the `diagnostics_test`
-module count, the `stage_counts` lint_probe pairs, and the lib suites/exempt row in
-`pds/test/inlang_test_oracle_test.mdk` or `sqlite/test/inlang_test_oracle_test.mdk`.
-Stopgap until #4882 (stdlib-file pins no tool derives) lands; then delete it.
 
 When a site is a test file, name the assertion verb the slice should reach for,
 from the `write-tests` skill's § "The assertion vocabulary — pick the verb,
@@ -120,9 +143,9 @@ reject), exit code, diagnostic code and message class on both arms; location,
 envelope and ordering are free unless the slice is about them. Byte equality
 is demanded only for an accepted program's output.
 
-**Two standing checks sit outside the ceiling** because they are cheap and the
-record shows them red only at the merge queue: `medaka test <touched compiler
-directory>` and `medaka gate verify` followed by
+**Two standing checks are required in every packet's §6, named by command,
+despite the ceiling:** `medaka test <each touched compiler directory>` and
+`medaka gate verify` then
 `sh test/run_gates.sh diff_compiler_gate_registry diff_compiler_check_wrapper_callers`.
 They are not an invitation to enumerate further.
 
@@ -138,13 +161,6 @@ for one gate was still omitted in later sprints. The end-of-sprint unnarrowed CI
 (`sprint-orchestrator` end-of-sprint step 1b) executes all of them mechanically
 and does not depend on a packet author remembering. §6 names the checks that
 prove THIS slice's own claim; everything else is that run's job.
-
-**"LEG A diff must be additive-only" allows one exception, stated up front if
-it applies: a verified pure signature change** (row count unchanged, the
-content diff is exactly the signature/comment move and nothing else) is a
-legitimate modified-row diff, not a violation. If a slice's transform is known ahead of time to
-rename/re-sign rather than purely add, say so in §6 rather than leaving the
-implementer or reviewer to argue it after the fact.
 
 ## The refusal license — implied verbatim in every packet
 
@@ -201,10 +217,17 @@ author-side half of the `style-review` pass, and they front-load the findings
 that pass would otherwise raise a day later.
 
 1. **Which `stdlib/` or `compiler/support/` functions did you look for before
-   writing any new helper? Name them** — or say "no new helper written". (The
+   writing any new helper? Name them, and the file you edit and its siblings
+   (grep it for the verb you are about to define)** — or say "no new helper
+   written". (The
    reference is `docs/stdlib/index.md`, name-by-name; `rule-stdlib-reimpl` in
    `compiler/tools/lint.mdk` is a floor, not the check — it cannot see a
    renamed reimplementation.)
+   A helper copied because "the import direction forbids reuse", or because
+   sharing it moves goldens or closure pins, is a stop, not a disclosure:
+   look for a module both sides already import (a `support` or `*_support`
+   module) and put the helper there in the same slice, or have the packet
+   license the churn (R50, R51).
 2. **Where did the new code land, and does that match the placement and
    shape the contract stated?** Name the directory, and for a module the
    contract gave a shape (responsibility, exports, forbidden imports), say

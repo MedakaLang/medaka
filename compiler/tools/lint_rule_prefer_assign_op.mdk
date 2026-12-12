@@ -73,10 +73,10 @@ rule =
 -- The two halves have DIFFERENT equivalence arguments — do not collapse them into
 -- one claim:
 --
---   * `setRef r v` → `r := v` is IR-identical BY CONSTRUCTION.  `:=` is pure
---     surface sugar that `rewriteSugar` (`frontend/desugar.mdk`) lowers straight
---     back to `setRef r v` before typecheck runs, so the Core IR is unchanged —
---     verified by diffing `core_ir_dump_main` across the rewrite.
+--   * `setRef r v` → `r := v` is IR-identical up to the callee's spelling.  `:=`
+--     is pure surface sugar that `rewriteSugar` (`frontend/desugar.mdk`) lowers
+--     to the same extern under its generated name (`setRefName`) before
+--     typecheck runs, so the Core IR differs only in that name.
 --
 --   * `let _ = w` → `w` genuinely CHANGES the Core IR: `CSLet false PWild w`
 --     becomes `CSExpr w`.  It is still semantics-preserving, but by argument
@@ -99,16 +99,22 @@ rule =
 -- value, or a partially-applied `setRef r`, has NO `:=` spelling — the operator is
 -- grammar, not a function — and both shapes are real in this tree, so narrowing to
 -- the saturated form is load-bearing, not defensive.
-preferAssignOf : Expr -> Option Expr
-preferAssignOf (EApp fn v) = setRefWriteOf (unwrapLoc fn) v
-preferAssignOf (EBlock stmts) = collapsedBlockOf stmts
-preferAssignOf _ = None
+preferAssignOf : StdlibIndex -> FileFacts -> Expr -> Option Expr
+preferAssignOf idx facts (EApp fn v) = setRefWriteOf idx facts (unwrapLoc fn) v
+preferAssignOf _ _ (EBlock stmts) = collapsedBlockOf stmts
+preferAssignOf _ _ _ = None
 
 -- the saturated `setRef r v` spine (head already loc-unwrapped by the caller).
-setRefWriteOf : Expr -> Expr -> Option Expr
-setRefWriteOf (EApp hd r) v =
-  if isEVarNamed "setRef" hd then Some (EBinOp ":=" r v unminted) else None
-setRefWriteOf _ _ = None
+-- The callee must be the prelude's `setRef`: `:=` writes through the runtime's
+-- own, so advising `r := v` for a `setRef` the file binds would change what the
+-- program does.
+setRefWriteOf : StdlibIndex -> FileFacts -> Expr -> Expr -> Option Expr
+setRefWriteOf idx facts (EApp hd r) v =
+  if isEVarNamed "setRef" hd && usesPreludeName idx facts hd then
+    Some (EBinOp ":=" r v unminted)
+  else
+    None
+setRefWriteOf _ _ _ _ = None
 
 -- `let _ = <write>` → a bare `<write>` statement, for every statement in a block.
 -- Returns `None` when nothing moved, so the generic drivers' change-detection and
@@ -147,7 +153,7 @@ ruleForPreferAssign : StdlibIndex ->
 ruleForPreferAssign idx _ facts _ _ =
   exprRuleEditVisitors
     noExcl
-    preferAssignOf
+    (preferAssignOf idx facts)
     (preferAssignFix idx facts)
     preferAssignFinding
 
@@ -172,9 +178,9 @@ preferAssignMessage rewritten =
     ++ exprToString rewritten
     ++ "'"
 
--- A `setRef` rewrite reads the prelude's `setRef`, so it is withheld where the
--- file binds that name: the call it matched would then be the file's own.  The
--- collapse reads no name (`:=` is grammar).
+-- The finding already requires the prelude's `setRef` (`setRefWriteOf`); the fix
+-- checks the same predicate again at the span it edits.  The collapse reads no
+-- name (`:=` is grammar).
 preferAssignFix : StdlibIndex -> FileFacts -> Ctx -> Expr -> Expr -> Option Fix
 preferAssignFix _ _ _ (EBlock stmts) _ = collapseFix stmts
 preferAssignFix idx facts ctx e rewritten = setRefFix idx facts ctx e rewritten

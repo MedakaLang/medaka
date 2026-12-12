@@ -1,0 +1,39 @@
+from pathlib import Path
+import collections,csv,os,random,statistics,subprocess as sp,sys,tempfile,time
+tree,install,worker,scratch=map(Path,sys.argv[1:5]); rounds=int(sys.argv[5])
+d=Path(tempfile.mkdtemp(dir=scratch,prefix='vm-prelude-budget-samples-'));print(d,flush=True)
+base={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_STUDY'))}
+base.update(MEDAKA_ROOT=str(install),MEDAKA_STRICT='1',MEDAKA_VM_LINK='require',GC_MARKERS='1',GC_INITIAL_HEAP_SIZE='268435456')
+empty=d/'nothing.mdk';empty.write_text('main = ()\n')
+imports=d/'other.mdk';imports.write_text('import map\nimport fs\nimport json\nimport regex\nmain = ()\n')
+fib=d/'fib.mdk';fib.write_text('fib : Int -> Int\nfib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\nmain = println (fib 25)\n')
+cases={'startup4':(tree/'test/stage_count_fixtures/startup4.mdk',d,[],b'hi\n'),'fib25':(fib,d,[],b'75025\n'),'async':(tree/'test/engine_fixtures/async_main_dispatch.mdk',d,[],b'start\n[1, 2, 3]\n46\n')}
+for k in ('port_02','port_04'):
+    p=tree/'test/vm_split_fixtures'/k
+    cases[k]=(p/'entry.mdk',p,(p/'args').read_text().splitlines(),(p/'expected.out').read_bytes())
+def run(k,mode,i):
+    p,cwd,args,expected=cases[k]
+    stage='program' if mode in ('empty','imported') else mode
+    route=d/(k+'-'+mode+'.route')
+    env={**base,'VM_STUDY_WARM':stage,'VM_STUDY_EMPTY':str(imports if mode=='imported' else empty),'MEDAKA_VM_LINK_REPORT':str(route)}
+    cmd=[install/'medaka','run'] if mode=='installed' else [worker]
+    start=time.monotonic_ns();proc=sp.run([*cmd,'--engine=vm',p,*args],cwd=cwd,env=env,capture_output=True,timeout=60);total=(time.monotonic_ns()-start)/1e6
+    assert (proc.returncode,proc.stdout)==(0,expected),(k,mode,proc)
+    assert route.read_text().startswith('path=linked '),route.read_text()
+    if mode=='installed':
+        assert not proc.stderr,proc.stderr
+        return total,0,0,0
+    fields=proc.stderr.decode().strip().split();assert len(fields)==4 and fields[0]=='study',(k,mode,proc)
+    prep,timed,allocated=map(float,fields[1:]);return total,prep*1000,timed*1000,allocated/1e6
+rng=random.Random(8221);obs=collections.defaultdict(list)
+modes=('cold','prelude','empty','imported')
+with (d/'samples.tsv').open('w',buffering=1) as f:
+    w=csv.writer(f,delimiter='\t',lineterminator='\n');w.writerow(['round','program','mode','total_ms','prepare_ms','run_ms','allocated_MB'])
+    for k in cases:run(k,'installed',0)
+    for i in range(rounds):
+        order=[(k,m) for k in cases for m in modes];rng.shuffle(order)
+        for k,m in order:
+            row=run(k,m,i);obs[k,m].append(row);w.writerow([i,k,m,*row])
+for k in cases:
+    for m in modes:
+        print(k,m,*[round(statistics.median(col),2) for col in zip(*obs[k,m])],flush=True)

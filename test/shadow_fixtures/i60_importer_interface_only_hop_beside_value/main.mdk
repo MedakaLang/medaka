@@ -1,0 +1,5 @@
+-- L2 rung 4, L5: `lib.hub2` names only the interface `Pick` of a hub that also
+-- carries an unrelated value `pick`; the bare `pick` is the method, so 1005
+import lib.hub2.*
+
+main = println (pick 5)

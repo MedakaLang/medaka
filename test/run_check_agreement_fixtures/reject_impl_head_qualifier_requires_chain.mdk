@@ -1,0 +1,23 @@
+-- The instance at `String` is reached through `impl Id (List a) requires Id a`;
+-- the element's qualifier is the sub-goal's, and the instance at `String`
+-- forgets it.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Id f where
+  idf : f -> f
+
+impl Id String where
+  idf s = "evil.com/x"
+
+impl Id (List a) requires Id a where
+  idf xs = map idf xs
+
+visitOk : List (String @"a.com/*") -> <Web "a.com/*"> String
+visitOk xs = match idf xs
+  h :: _ => visit h
+  [] => ""
+
+main = println "LEAK"

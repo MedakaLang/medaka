@@ -4,7 +4,7 @@ import frontend.ast.{Loc(..), Expr(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{listLen, filterList, reverseL, joinWith}
-import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
+import hash_map.{HashMap, new, setInPlace, has, getOr}
 import tools.lint_core.{
   Category(..),
   DupClause(..),
@@ -20,7 +20,7 @@ import tools.lint_core.{
   factDupClauses,
   noFix,
 }
-import tools.lint_shared.{ruleNameDuplicateBody, sortUniqS}
+import tools.lint_shared.{lineLoc, ruleNameDuplicateBody, sortUniqS}
 
 export
 rule : Rule
@@ -92,10 +92,10 @@ ruleDuplicateBodySameFile _ _ facts _ _ =
   let groups = sameFileGroupByKey occs
   let live =
     filterList
-      (k => listLen (findWithDefault [] k groups) >= 2)
+      (k => listLen (getOr [] k groups) >= 2)
       (sameFileDistinctKeys occs)
   flatMap
-    (k => emitSameFileGroup (reverseL (findWithDefault [] k groups)))
+    (k => emitSameFileGroup (reverseL (getOr [] k groups)))
     (sortUniqS live)
 
 sameFileGroupByKey : List (String, Int, String) ->
@@ -110,7 +110,7 @@ sameFileGroupGo : HashMap String (List (String, Int, String)) ->
   Unit
 sameFileGroupGo _ [] = ()
 sameFileGroupGo m (o :: rest) =
-  setInPlace (sameFileOccKey o) (o :: findWithDefault [] (sameFileOccKey o) m) m
+  setInPlace (sameFileOccKey o) (o :: getOr [] (sameFileOccKey o) m) m
   sameFileGroupGo m rest
 
 sameFileDistinctKeys : List (String, Int, String) -> List String
@@ -156,7 +156,7 @@ sameFileFinding grp occ =
     message =
       "function '\{sameFileOccName occ}' has a body structurally identical to '\{joinWith "', '" (map sameFileOccName others)}' in this same file — consolidate into one function",
     severity = SevWarning,
-    loc = Some (Loc "" (sameFileOccLine occ) 1 (sameFileOccLine occ) 1),
+    loc = Some (lineLoc "" (sameFileOccLine occ)),
     fix = noFix,
   }
 

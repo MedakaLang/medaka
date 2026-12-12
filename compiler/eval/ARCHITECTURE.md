@@ -3,15 +3,16 @@
 **Status:** CURRENT — re-derived from source at `ffd3bdb65897da35db70d06dbb5df3df35d884d7` on 2026-10-15. When it drifts, re-derive; do not patch.
 
 ## What this directory is
-The interpreter behind `medaka run`, the REPL and the Core IR equivalence oracle (`ARCHITECTURE.md`
-section 1). By A1 it sits beside `ir/` above `types/`: it reads the desugared, elaborated program and
+The tree evaluator runs `medaka run --engine eval`, the interactive REPL and
+the reference programs for the Core IR equivalence checks. Plain `medaka run`
+executes bytecode in [the VM](../../runtime/vm/README.md). By A1 it sits beside `ir/` above `types/`: it reads the desugared, elaborated program and
 runs it. `eval.mdk` is one very large module; the rest of the directory is one helper. The
 interpreter is itself a Medaka program, so its `Int` is 63 bits wide.
 
 ## Parts
 | Module | Owns | Entry points |
 |---|---|---|
-| `eval.mdk` | The engine: values, environments, pattern matching, typeclass dispatch (`VMulti`, `VTypedImpl`, dict application), externs, the multi-module driver | `evalModulesWith`, `evalModulesWith`, `ppValue` |
+| `eval.mdk` | The engine: values, environments, pattern matching, typeclass dispatch (`VMulti`, `VTypedImpl`, dict application), externs, the multi-module driver | `evalModulesWith`, `ppValue` |
 | `u64_halves.mdk` | `U64` and `I64` arithmetic as two 32-bit `Int` halves, so no intermediate exceeds 2^62; total and bit-for-bit equal to the native operations | `add`, `mul`, `compareU64` |
 
 ## Laws that bind it

@@ -79,7 +79,8 @@ call1 fn arg scrut = EApp (EApp (EVar fn) arg) scrut
 
 -- `Some x => x` / `Ok x => x`: the success arm hands its payload back.
 isIdentityArm : String -> Pat -> Expr -> Bool
-isIdentityArm ctor (PCon c [PVar x _ _]) body = c == ctor && isEVarNamed x body
+isIdentityArm ctor (PCon c _ [PVar x _ _]) body =
+  c == ctor && isEVarNamed x body
 isIdentityArm _ _ _ = False
 
 -- `panic m` with a movable message.
@@ -107,11 +108,11 @@ elimPair facts scrut (Arm ps gs bs) (Arm pf gf bf)
   | otherwise = None
 
 isSomeWild : Pat -> Bool
-isSomeWild (PCon "Some" [PWild]) = True
+isSomeWild (PCon "Some" _ [PWild]) = True
 isSomeWild _ = False
 
 isErrWild : Pat -> Bool
-isErrWild (PCon "Err" [PWild]) = True
+isErrWild (PCon "Err" _ [PWild]) = True
 isErrWild _ = False
 
 -- detector (matches the RAW `EMatch`, never its `ELoc` wrapper); either arm order.

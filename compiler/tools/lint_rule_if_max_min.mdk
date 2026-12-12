@@ -27,6 +27,7 @@ import tools.lint_core.{
   factDeclLocs,
 }
 import tools.lint_shared.{
+  exprLoc,
   rebinds,
   replaceNodeFix,
   ruleNameIfMaxMin,
@@ -139,7 +140,7 @@ ifMaxMinAt idx ordLocs facts ctx (e@(EIf cond t el)) =
   match ifMaxMinOf cond t el
     Some hit => [
       ifMaxMinFinding
-        ctx.ctxDeclLoc
+        (exprLoc ctx)
         hit
         (fixLater (_ => ifMaxMinFix idx ordLocs facts ctx e hit)),
     ]

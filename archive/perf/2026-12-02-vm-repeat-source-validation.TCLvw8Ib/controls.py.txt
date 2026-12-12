@@ -1,0 +1,57 @@
+from pathlib import Path
+import os,subprocess as sp,sys,tempfile
+exe,lib,tmp=map(Path,sys.argv[1:])
+d=Path(tempfile.mkdtemp(dir=tmp,prefix="vm-validity-controls-"));print(d,flush=True)
+rows=d/"rows";rows.mkdir()
+proj=d/"app";proj.mkdir()
+sub=proj/"scripts";sub.mkdir()
+entry=sub/"main.mdk";entry.write_text('import dep.values.{x}\nmain = println x\n')
+one=d/"one";two=d/"two"
+for path in [one,two]:
+    path.mkdir()
+    (path/"medaka.toml").write_text('[package]\nname = "values"\n')
+    (path/"values.mdk").write_text("export\nx : Int\nx = 1\n")
+manifest=proj/"medaka.toml"
+base='[package]\nname = "app"\n\n[dependencies]\ndep = "../one"\n'
+manifest.write_text(base)
+def invoke(mode):
+    return sp.run([exe,mode,rows,entry,lib],cwd=d,capture_output=True,timeout=10)
+def get(mode):
+    p=invoke(mode);assert p.returncode==0 and not p.stderr,(mode,p.stderr);return p.stdout
+def first():
+    graph=get("record")
+    assert get("warm")==graph
+    return graph
+def change(name,original,edit):
+    edit()
+    new=first();assert original!=new,(name,original)
+    print("different graph:",name,flush=True)
+    return new
+original=first()
+src=one/"values.mdk"
+stat=src.stat()
+def edit_content():
+    src.write_text(src.read_text().replace("x = 1","x = 2"))
+    os.utime(src,ns=(stat.st_atime_ns,stat.st_mtime_ns))
+    p=invoke("warm");assert p.returncode and not p.stdout,p
+new=change("same size and nanosecond mtime",original,edit_content)
+src.write_text(src.read_text().replace("x = 2","x = 1"))
+assert get("warm")==original
+change("different package with identical source bytes",original,lambda:manifest.write_text(base.replace('"../one"','"../two"')))
+manifest.write_text(base);assert get("warm")==original
+change("project opt-in to internal calls",original,lambda:manifest.write_text(base.replace('name = "app"','name = "app"\nallow-internal = true')))
+manifest.write_text(base)
+near=sub/"medaka.toml"
+near.write_text(base.replace('"../one"','"../../two"'))
+assert first()!=original
+print("different graph: nearer manifest and equivalent source at another path",flush=True)
+near.unlink()
+(one/"copy.mdk").write_bytes(src.read_bytes())
+src.unlink();src.symlink_to(one/"copy.mdk")
+change("retarget a source symlink inside its package",original,lambda:None)
+src.unlink();src.symlink_to(two/"values.mdk")
+p=invoke("warm");assert p.returncode and b"belongs to package" in p.stderr and not p.stdout,p
+print("cross-package symlink refused",flush=True)
+src.unlink();p=invoke("warm");assert p.returncode and not p.stdout,(p.returncode,p.stdout,p.stderr)
+print("missing module refused",flush=True)
+print("PASS",flush=True)

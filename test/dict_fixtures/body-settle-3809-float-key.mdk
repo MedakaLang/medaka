@@ -5,15 +5,21 @@
 -- would leave `Index (Array a) k Int`, which no head unifies with while the head's
 -- `a` is held, so `e` is withheld and the second determination fixes `e = a`.
 -- Hand-derived: 1.5 + 2.25 = 3.75, then 3 + 4 = 7.
-impl Index (Array a) Float a where
-  index xs _ = xs[1]
+-- The Int and Float keys are on the local `Vec` wrapper, so both impls are in this module.
+data Vec a = Vec (Array a)
+
+impl Index (Vec a) Int a where
+  index (Vec xs) i = xs[i]
+
+impl Index (Vec a) Float a where
+  index (Vec xs) _ = xs[1]
 
 interface Report t where
   report : t -> String
 
-impl Report (Array a) requires Num a, Debug a where
+impl Report (Vec a) requires Num a, Debug a where
   report v = debug (v[0] + v[1])
 
 main =
-  println (report [|1.5, 2.25|])
-  println (report [|3, 4|])
+  println (report (Vec [|1.5, 2.25|]))
+  println (report (Vec [|3, 4|]))

@@ -20,6 +20,7 @@ import types.typecheck.{
   defaultDriveInputs, elaborateModules, elaborateModulesWithReport
 }
 import types.typecheck.{checkedFfiExternTypeNamesModules}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.extern_source.{ExternSource(..), ExternProvenance(..)}
 import types.runtime_abi_types.{CallableShape(..)}
 import support.util.{joinNl}
@@ -51,24 +52,23 @@ test "checked elaborated source and evidence facts preserve frozen manifest iden
         HostInvocation,
     ],
   }
-  let (elab, report, outputs) = elaborateModulesWithReport
-    inputs
-    False
-    None
-    []
-    []
-    [
-      (
-        "entry",
-        desugar
-          (parseLocated
-            """
+  let (elab, report, outputs) =
+    elaborateModulesWithReport
+      inputs
+      False
+      None
+      (resolveGraph (openWalk [] []) [
+        (
+          "entry",
+          desugar
+            (parseLocated
+              """
 declared : Unit -> <Clock> Unit
 declared _ = ()
 main = ()
 """),
-      ),
-    ]
+        ),
+      ])
   let table = elab.erEvidence
   let checked = option emptyFacts (factsOfChecked outputs) report.trChecked
   let sourceFacts =
@@ -105,11 +105,11 @@ twoModuleFacts =
   factsOfElab
     (elaborateModules
       defaultDriveInputs
-      []
-      []
-      (map
-        (m => (fst m, desugar (parseLocated (snd m))))
-        [("pick_owner", owner), ("pick_entry", entry)]))
+      (resolveGraph
+        (openWalk [] [])
+        (map
+          (m => (fst m, desugar (parseLocated (snd m))))
+          [("pick_owner", owner), ("pick_entry", entry)])))
 
 isMethodEntry : EvEntry -> Bool
 isMethodEntry (EvEntry _ (EvMethod _ _ _ _ _)) = True
@@ -145,9 +145,9 @@ outcomeFacts =
       }
       True
       (Some "runMain")
-      []
-      entryOutcomePrelude
-      [("entry", desugar (parseLocated "main = 1"))]
+      (resolveGraph (openWalk [] entryOutcomePrelude) [
+        ("entry", desugar (parseLocated "main = 1")),
+      ])
   let table = elab.erEvidence
   let checked = match report.trChecked
     Some program => factsOfChecked outputs program
@@ -198,24 +198,23 @@ test "physical wrapper adjustment preserves the original frozen invocation" =
   ]
 
 test "source-aware checked facts retain module ownership and checked alias heads" =
-  let (elab, _, outputs) = elaborateModulesWithReport
-    defaultDriveInputs
-    False
-    None
-    []
-    []
-    [
-      (
-        "a",
-        desugar
-          (parseLocated
-            "type Number = Int\nextern shared : Number -> <FFI \"c\"> Number\n"),
-      ),
-      (
-        "b",
-        desugar (parseLocated "extern shared : Float -> <FFI \"c\"> Float\n"),
-      ),
-    ]
+  let (elab, _, outputs) =
+    elaborateModulesWithReport
+      defaultDriveInputs
+      False
+      None
+      (resolveGraph (openWalk [] []) [
+        (
+          "a",
+          desugar
+            (parseLocated
+              "type Number = Int\nextern shared : Number -> <FFI \"c\"> Number\n"),
+        ),
+        (
+          "b",
+          desugar (parseLocated "extern shared : Float -> <FFI \"c\"> Float\n"),
+        ),
+      ])
   let table = elab.erEvidence
   let facts =
     factsOfElabSources checkedFfiExternTypeNamesModules outputs elab table
@@ -261,7 +260,11 @@ initOrderMods =
 
 test "checked and elaborated facts carry each module's init order in drive order" =
   let (elab, report, outputs) =
-    elaborateModulesWithReport defaultDriveInputs False None [] [] initOrderMods
+    elaborateModulesWithReport
+      defaultDriveInputs
+      False
+      None
+      (resolveGraph (openWalk [] []) initOrderMods)
   let expected = Some [
     ("core", []),
     ("io_lib", ["base", "total", "label"]),

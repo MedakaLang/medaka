@@ -960,8 +960,8 @@ IDENT "pos"
 GEQ
 IDENT "len"
 EQUAL
-IDENT "endOne"
-IDENT "ctx"
+UPPER "REnd"
+IDENT "len"
 NEWLINE
 PIPE
 IDENT "otherwise"
@@ -4252,7 +4252,7 @@ THEN
 INDENT
 UPPER "RTripleInterpOpen"
 IDENT "s"
-IDENT "start"
+IDENT "quote"
 IDENT "next"
 NEWLINE
 DEDENT
@@ -4263,7 +4263,7 @@ LPAREN
 UPPER "TInterpOpen"
 IDENT "s"
 RPAREN
-IDENT "start"
+IDENT "quote"
 IDENT "next"
 NEWLINE
 DEDENT
@@ -5157,11 +5157,6 @@ IDENT "cursorFrame"
 EQUAL
 UPPER "Ref"
 UPPER "CodeFrame"
-COMMA
-IDENT "cursorReady"
-EQUAL
-UPPER "Ref"
-UPPER "True"
 COMMA
 IDENT "cursorLength"
 EQUAL
@@ -6606,8 +6601,8 @@ DEDENT
 NEWLINE
 IDENT "singleOp"
 IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
+IDENT "src"
+IDENT "len"
 IDENT "pos"
 IDENT "_depth"
 IDENT "_id"
@@ -6622,7 +6617,38 @@ IDENT "pos"
 PLUS
 INT 1
 RPAREN
-UPPER "HsDollar"
+LPAREN
+IDENT "dollarProblem"
+IDENT "src"
+IDENT "len"
+IDENT "pos"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "singleOp"
+IDENT "ctx"
+IDENT "_src"
+IDENT "_len"
+IDENT "pos"
+IDENT "_depth"
+IDENT "_id"
+CHAR "^"
+EQUAL
+INDENT
+IDENT "lexErrorTok"
+IDENT "ctx"
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+LPAREN
+UPPER "HsOperator"
+STRING "^"
+STRING "pow x y"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -6651,6 +6677,68 @@ IDENT "charToStr"
 IDENT "c"
 RPAREN
 RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "dollarProblem"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "ParseDiagnosticKind"
+NEWLINE
+IDENT "dollarProblem"
+IDENT "src"
+IDENT "len"
+IDENT "pos"
+EQUAL
+INDENT
+IF
+IDENT "pos"
+GT
+INT 0
+AND
+IDENT "at"
+IDENT "src"
+LPAREN
+IDENT "pos"
+MINUS
+INT 1
+RPAREN
+EQ_EQ
+CHAR "<"
+AND
+IDENT "pos"
+PLUS
+INT 1
+LT
+IDENT "len"
+AND
+IDENT "at"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+EQ_EQ
+CHAR ">"
+THEN
+INDENT
+UPPER "HsOperator"
+STRING "<$>"
+STRING "map f xs"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+UPPER "HsDollar"
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -7995,11 +8083,6 @@ COLON
 UPPER "Ref"
 UPPER "LexFrame"
 COMMA
-IDENT "cursorReady"
-COLON
-UPPER "Ref"
-UPPER "Bool"
-COMMA
 IDENT "cursorLength"
 COLON
 UPPER "Int"
@@ -8044,23 +8127,25 @@ DOT
 IDENT "cursorFrame"
 RPAREN
 INDENT
+IDENT "end"
+AS_AT
+LPAREN
+UPPER "REnd"
+UNDERSCORE
+RPAREN
+FAT_ARROW
+LBRACKET
+IDENT "end"
+RBRACKET
+NEWLINE
 IDENT "token"
 FAT_ARROW
-IF
-BANG
-IDENT "cursor"
-DOT
-IDENT "cursorReady"
-THEN
 IDENT "token"
 CONS
 IDENT "scan"
 IDENT "src"
 IDENT "len"
 IDENT "cursor"
-ELSE
-LBRACKET
-RBRACKET
 NEWLINE
 DEDENT
 NEWLINE
@@ -8107,29 +8192,6 @@ COLONEQ
 IDENT "frame"
 NEWLINE
 IDENT "token"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "endOne"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "endOne"
-IDENT "cursor"
-EQUAL
-INDENT
-IDENT "cursor"
-DOT
-IDENT "cursorReady"
-COLONEQ
-UPPER "False"
-NEWLINE
-UPPER "RTok"
-UPPER "TEof"
-INT 0
-INT 0
 NEWLINE
 DEDENT
 NEWLINE

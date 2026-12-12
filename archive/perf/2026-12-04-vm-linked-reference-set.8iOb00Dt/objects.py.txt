@@ -1,0 +1,56 @@
+"""Compare the BCO consumed by two Linux x86-64 VM installations."""
+import csv
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+control, candidate, source, output = (Path(arg).resolve() for arg in sys.argv[1:])
+output.mkdir(parents=True, exist_ok=False)
+root = output / "install"
+environment = {k: v for k, v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_"))}
+environment.update(MEDAKA_STRICT="1", MEDAKA_VM_LINK="require", GC_MARKERS="1", MEDAKA_ROOT=str(root))
+pds = source / "pds/test"
+cases = {
+    "startup": [source / "test/stage_count_fixtures/startup4.mdk"],
+    "sql": [source / "sqlite/sql_probe.mdk"],
+    "project": [pds / "performance_resource_main.mdk", "mst-insert", "0"],
+    "vectors": [pds / "mst_vectors_main.mdk", pds / "vectors/mst_reference_corpus.txt",
+                pds / "vectors/mst_covering_proof_corpus.txt"],
+}
+
+
+def capture(arm, installation, case, args):
+    # Source locations in the bytecode include the effective stdlib path.
+    root.unlink(missing_ok=True)
+    root.symlink_to(installation, target_is_directory=True)
+    obj = output / f"{arm}-{case}.bco"
+    route = output / f"{arm}-{case}.route"
+    script = output / "capture.gdb"
+    script.write_text(
+        "set pagination off\nset confirm off\nset disable-randomization off\n"
+        "handle SIGPWR nostop noprint pass\nhandle SIGXCPU nostop noprint pass\n"
+        "break *mdk_vm_load_object\ncommands\nsilent\n"
+        "set $size = ((long long*)$rdi)[1]\n"
+        f"dump binary memory {obj} $rdi+16 $rdi+16+$size\ncontinue\nend\nrun\n"
+    )
+    command = ["gdb", "--nx", "-q", "-batch", "-x", script, "--args",
+               installation / "medaka", "run", "--engine=vm", *args]
+    p = subprocess.run(command, cwd=output, env=dict(environment, MEDAKA_VM_LINK_REPORT=str(route)),
+                       capture_output=True, timeout=240, check=True)
+    assert b"exited normally" in p.stdout, (p.stdout, p.stderr)
+    data = obj.read_bytes()
+    line = route.read_text().strip()
+    assert len(data) > 100 and line.startswith("path=linked ") and "libraryFrames=0" in line and "lowered=user" in line
+    return data, line
+
+
+with (output / "objects.tsv").open("w") as stream:
+    writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    writer.writerow(["case", "bytes", "sha256", "route"])
+    for case, args in cases.items():
+        data, line = capture("control", control, case, args)
+        assert (data, line) == capture("candidate", candidate, case, args), case
+        writer.writerow([case, len(data), hashlib.sha256(data).hexdigest(), line])
+        stream.flush()

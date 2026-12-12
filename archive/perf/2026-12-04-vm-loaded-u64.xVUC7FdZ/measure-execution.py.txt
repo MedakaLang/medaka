@@ -1,0 +1,58 @@
+"""Measure loaded bytecode separately from compiling source in an installed CLI."""
+import csv
+import os
+from pathlib import Path
+import random
+import subprocess
+import sys
+import time
+import zlib
+
+source, cli, work, inputs, generic = (Path(arg).resolve() for arg in sys.argv[1:6])
+cpu = int(sys.argv[6])
+out = work/"execution-controls"
+out.mkdir()
+os.sched_setaffinity(0, {cpu})
+env = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_"))}
+env.update(MEDAKA_ROOT=str(cli), MEDAKA_STRICT="1", MEDAKA_VM_LINK="require", GC_MARKERS="1", VM_FIB_N="25")
+cases = {
+    "generic-fib": (generic, [], b"75025\n"),
+    "typed-fib": (inputs/"fib.mdk", ["25"], b"75025\n"),
+    "four": (source/"test/stage_count_fixtures/startup4.mdk", [], b"hi\n"),
+    "sql": (source/"sqlite/sql_probe.mdk", [], b"round-trip (parseSelect . renderSelect == id): 87/87 PASS\nrejection  (unsupported SQL is a clean Err):   38/38 PASS\nshape      (exact canonical rendering):        12/12 PASS\nTOTAL: PASS\n"),
+    "gzip": (source/"gzip/inflate_demo.mdk", [inputs/"65536-L6.gz", out/"plain"], b""),
+}
+expected_gzip = zlib.decompress((inputs/"65536-L6.gz").read_bytes(),31)
+pds = source/"pds/test/repo_vectors_main.mdk"
+corpus = source/"pds/test/vectors/repo_reference_corpus.txt"
+cases.update({key:(pds,[*args,corpus],(inputs/(key+"-native.out")).read_bytes())
+              for key,args in [("representative",["--representative"]),("full",[])]})
+objects = {}
+for (entry, _, _) in cases.values():
+    if entry in objects: continue
+    idx = Path(sys.argv[7])/("id-"+str(len(objects)))
+    objects[entry] = (idx.with_suffix(".bco"),str(int(idx.read_text())))
+rng = random.Random(2734+cpu)
+with (out/"results.tsv").open("x",buffering=1) as stream:
+    writer = csv.writer(stream,delimiter="\t",lineterminator="\n")
+    writer.writerow(["round","case","arm","elapsed_ms","instructions","cycles"])
+    for lap in range(-1,5):
+        shuffled = list(cases); rng.shuffle(shuffled)
+        for key in shuffled:
+            entry,args,expected = cases[key]
+            arms = ["control","product"]; rng.shuffle(arms)
+            for arm in arms:
+                if key=="gzip": (out/"plain").unlink(missing_ok=True)
+                cmd=[(work/"base" if arm=="control" else work/"bridge"),*objects[entry],"11",*args]
+                if lap>=0:
+                    cmd=["perf","stat","-x","\t","-e","instructions:u,cycles:u","-o",out/"events","--",*cmd]
+                start=time.monotonic_ns()
+                v=subprocess.run(cmd,cwd=out,env=env,capture_output=True,timeout=180)
+                ms=(time.monotonic_ns()-start)/1e6
+                assert (v.returncode,v.stdout,v.stderr)==(0,expected,b""),(key,arm,v.returncode,v.stdout[-200:],v.stderr[-500:])
+                if key=="gzip": assert (out/"plain").read_bytes()==expected_gzip
+                if lap>=0:
+                    counters=[row.split("\t") for row in (out/"events").read_text().splitlines() if "\t" in row]
+                    assert [row[2] for row in counters]==["instructions:u","cycles:u"]
+                    writer.writerow([lap,key,arm,round(ms,3),*(int(row[0]) for row in counters)])
+        print(lap,flush=True)

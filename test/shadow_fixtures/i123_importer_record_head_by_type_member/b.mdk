@@ -1,0 +1,7 @@
+public export data S = Z | R Int
+
+export
+unS : S -> Int
+unS s = match s
+  R n => n
+  Z => 0

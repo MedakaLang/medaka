@@ -1,0 +1,714 @@
+import seq as S
+import array as A
+import list as L
+import map as M
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectNone,
+  expectTrue,
+  fail,
+}
+
+test "fromList preserves empty and finite inputs" = expectAll [
+  expectEqual ([] : List Int) (S.toList (S.fromList [])),
+  expectEqual [3, 1, 3, 2] (S.toList (S.fromList [3, 1, 3, 2])),
+]
+
+test "next returns one value and a usable remaining sequence" =
+  let calls = Ref 0
+  let source =
+    S.unfold
+      (n =>
+        calls := !calls + 1
+        if n < 2 then Some (n, n + 1) else None)
+      0
+  match S.next source
+    None => fail "first value missing"
+    Some (first, rest) =>
+      let firstCalls = !calls
+      let tail = S.toList rest
+      expectAll [
+        expectEqual 0 first,
+        expectEqual 1 firstCalls,
+        expectEqual [1] tail,
+        expectEqual 3 !calls,
+      ]
+
+test "take handles nonpositive and oversized counts" =
+  let source = S.fromList [1, 2, 3]
+  expectAll [
+    expectEqual ([] : List Int) (S.toList (S.take (-1) source)),
+    expectEqual ([] : List Int) (S.toList (S.take 0 source)),
+    expectEqual [1, 2, 3] (S.toList (S.take 5 source)),
+  ]
+
+test "take leaves its source untouched until consumed and stops at its limit" =
+  let calls = Ref 0
+  let source = countingFrom 0 calls
+  let limited = S.take 3 source
+  let before = !calls
+  let result = S.toList limited
+  let after = !calls
+  let empty = S.toList (S.take 0 source)
+  expectAll [
+    expectEqual 0 before,
+    expectEqual [0, 1, 2] result,
+    expectEqual 3 after,
+    expectEqual ([] : List Int) empty,
+    expectEqual 3 !calls,
+  ]
+
+test "finding a match stops before the following element" =
+  let visited = Ref []
+  let source =
+    S.unfold
+      (n =>
+        visited := n :: !visited
+        Some (n, n + 1))
+      0
+  let found = S.find (== 3) source
+  expectAll [expectEqual (Some 3) found, expectEqual [3, 2, 1, 0] !visited]
+
+test "a sequence can be traversed again from the same value" =
+  let calls = Ref 0
+  let source =
+    S.unfold
+      (n =>
+        calls := !calls + 1
+        if n < 3 then Some (n, n + 1) else None)
+      0
+  let first = S.toList source
+  let firstCalls = !calls
+  let second = S.toList source
+  expectAll [
+    expectEqual [0, 1, 2] first,
+    expectEqual first second,
+    expectEqual 4 firstCalls,
+    expectEqual 8 !calls,
+  ]
+
+test "map and filter remain lazy and run in element order" =
+  let mapped = Ref []
+  let tested = Ref []
+  let source =
+    S.fromList [1, 2, 3, 4, 5]
+      |> S.map (x =>
+        mapped := x :: !mapped
+        x * 2)
+      |> S.filter (x =>
+        tested := x :: !tested
+        x >= 6)
+  let before = (!mapped, !tested)
+  let found = S.find (> 0) source
+  expectAll [
+    expectEqual ([] : List Int, [] : List Int) before,
+    expectEqual (Some 6) found,
+    expectEqual [3, 2, 1] !mapped,
+    expectEqual [6, 4, 2] !tested,
+  ]
+
+test "find returns None when no element matches" =
+  expectNone (S.find (> 9) (S.fromList [1, 2, 3]))
+
+test "filter can skip a long rejected prefix" =
+  let source = S.iterate (+ 1) 0
+  expectEqual (Some 30000) (S.find (_ => True) (S.filter (>= 30000) source))
+
+test "a long finite sequence folds and materializes in order" =
+  let source = S.take 30000 (S.iterate (+ 1) 1)
+  let values = arrayFromList (S.toList source)
+  expectAll [
+    expectEqual 30000 (arrayLength values),
+    expectEqual (Some 1) (A.get 0 values),
+    expectEqual (Some 30000) (A.get 29999 values),
+    expectEqual 450015000 (S.fold (+) 0 source),
+  ]
+
+test "fold visits elements in order with the provided seed" =
+  expectEqual
+    "seed:1:2:3"
+    (S.fold (acc n => "\{acc}:\{intToString n}") "seed" (S.fromList [1, 2, 3]))
+
+prop "mapping over a sequence agrees with mapping over a list" (xs : List Int) =
+  S.toList (S.map (+ 1) (S.fromList xs)) == map (+ 1) xs
+
+prop "filtering a sequence agrees with filtering a list" (xs : List Int) =
+  S.toList (S.filter (> 0) (S.fromList xs)) == filter (> 0) xs
+
+-- # Foldable, Semigroup and Monoid instances
+
+bigN : Int
+bigN = 100000
+
+-- The first and last element of the `bigN` integers from 0, and their count.
+expectEnds : Array Int -> Expectation
+expectEnds values = expectAll [
+  expectEqual bigN (arrayLength values),
+  expectEqual (Some 0) (A.get 0 values),
+  expectEqual (Some (bigN - 1)) (A.get (bigN - 1) values),
+]
+
+test "find, append and empty work through the instances" = expectAll [
+  expectEqual (Some 16) (find (> 10) (S.iterate (* 2) 1)),
+  expectEqual [1, 2, 3] (toList (S.fromList [1, 2] ++ S.fromList [3])),
+  expectEqual [1, 2] (toList (append (S.fromList [1]) (S.fromList [2]))),
+  expectEqual
+    (toList fiveElements)
+    (toList ((empty : S.Seq Int) ++ fiveElements)),
+  expectEqual
+    (toList fiveElements)
+    (toList (fiveElements ++ (empty : S.Seq Int))),
+  expectFalse (isEmpty (S.iterate (+ 1) 0)),
+  expectTrue (isEmpty (empty : S.Seq Int)),
+  expectFalse (all (< 3) (S.iterate (+ 1) 0)),
+]
+
+test "the defaulted consumers agree with the list instance" = expectAll [
+  expectEqual 15 (sum fiveElements),
+  expectEqual 5 (length fiveElements),
+  expectEqual [1, 2, 3, 4, 5] (toList fiveElements),
+  expectTrue (any (== 4) fiveElements),
+  expectTrue (all (> 0) fiveElements),
+  expectTrue (elem 4 fiveElements),
+  expectFalse (elem 9 fiveElements),
+  expectEqual (Some 5) (maximum fiveElements),
+  expectEqual (-15) (fold (-) 0 fiveElements),
+  expectEqual [1, 2, 3, 4, 5] (foldRight (::) [] fiveElements),
+  expectEqual [1, 1, 2, 2] (foldMap (x => [x, x]) (S.take 2 fiveElements)),
+  expectEqual
+    3
+    (foldUntil
+      (acc x => if x > 2 then Break acc else Continue (acc + x))
+      0
+      fiveElements),
+]
+
+test "any finds a late element of an unbounded sequence" =
+  expectTrue (any (== 7) (S.range 0 1000000))
+
+test "sum of a long sequence" = expectEqual 4999950000 (sum (S.range 0 bigN))
+
+test "length of a long sequence" = expectEqual bigN (length (S.range 0 bigN))
+
+test "toList of a long sequence" =
+  expectEnds (arrayFromList (toList (S.range 0 bigN)))
+
+test "any, all and elem scan a long sequence" = expectAll [
+  expectTrue (any (== bigN - 1) (S.range 0 bigN)),
+  expectTrue (all (>= 0) (S.range 0 bigN)),
+  expectTrue (elem (bigN - 1) (S.range 0 bigN)),
+]
+
+test "find and maximum scan a long sequence" = expectAll [
+  expectEqual (Some (bigN - 1)) (find (== bigN - 1) (S.range 0 bigN)),
+  expectEqual (Some (bigN - 1)) (maximum (S.range 0 bigN)),
+]
+
+test "fold and foldUntil to the end visit a long sequence" = expectAll [
+  expectEqual 4999950000 (fold (+) 0 (S.range 0 bigN)),
+  expectEqual
+    4999950000
+    (foldUntil (acc x => Continue (acc + x)) 0 (S.range 0 bigN)),
+]
+
+test "foldRight over a long sequence" =
+  expectEqual 4999950000 (foldRight (+) 0 (S.range 0 bigN))
+
+test "foldMap over a long sequence into a Map" =
+  expectEqual bigN (M.size (foldMap (x => M.singleton x x) (S.range 0 bigN)))
+
+test "foldMap over a long sequence into a list" =
+  expectEnds (arrayFromList (foldMap (x => [x]) (S.range 0 bigN)))
+
+test "isEmpty of a long sequence reads one element" =
+  expectFalse (isEmpty (S.range 0 bigN))
+
+-- A source that counts the elements it hands out; element i is start + i.
+countingFrom : Int -> Ref Int -> S.Seq Int
+countingFrom start visited =
+  S.unfold
+    (i =>
+      visited := !visited + 1
+      Some (i, i + 1))
+    start
+
+breakAt : Int -> Int -> Int -> ControlFlow Int
+breakAt stop acc x = if x == stop then Break acc else Continue (acc + x)
+
+test "foldUntil breaking on the 16th element visits 16 elements" =
+  let visited = Ref 0
+  let total = foldUntil (breakAt 16) 0 (countingFrom 1 visited)
+  expectAll [expectEqual 120 total, expectEqual 16 !visited]
+
+test "foldUntil breaking on the 17th element visits 17 elements" =
+  let visited = Ref 0
+  let total = foldUntil (breakAt 17) 0 (countingFrom 1 visited)
+  expectAll [expectEqual 136 total, expectEqual 17 !visited]
+
+foldTrace : Foldable t => t Int -> (Int, List Int)
+foldTrace xs =
+  let seen = Ref []
+  let total =
+    fold
+      (acc x =>
+        seen := x :: !seen
+        acc + x)
+      0
+      xs
+  (total, !seen)
+
+foldUntilTrace : Foldable t => t Int -> (Int, List Int)
+foldUntilTrace xs =
+  let seen = Ref []
+  let total =
+    foldUntil
+      (acc x =>
+        seen := x :: !seen
+        if x == 3 then Break acc else Continue (acc + x))
+      0
+      xs
+  (total, !seen)
+
+foldMapTrace : Foldable t => t Int -> (List Int, List Int)
+foldMapTrace xs =
+  let seen = Ref []
+  let total =
+    foldMap
+      (x =>
+        seen := x :: !seen
+        [x, x])
+      xs
+  (total, !seen)
+
+foldRightTrace : Foldable t => t Int -> (Int, List Int)
+foldRightTrace xs =
+  let seen = Ref []
+  let total =
+    foldRight
+      (x acc =>
+        seen := x :: !seen
+        acc * 2 + x)
+      0
+      xs
+  (total, !seen)
+
+test "fold, foldUntil, foldMap and foldRight call back in the order the list instance does" = expectAll
+  [
+    expectEqual
+      (foldTrace [1, 2, 3, 4, 5])
+      (foldTrace (S.fromList [1, 2, 3, 4, 5])),
+    expectEqual
+      (foldUntilTrace [1, 2, 3, 4, 5])
+      (foldUntilTrace (S.fromList [1, 2, 3, 4, 5])),
+    expectEqual
+      (foldMapTrace [1, 2, 3, 4, 5])
+      (foldMapTrace (S.fromList [1, 2, 3, 4, 5])),
+    expectEqual
+      (foldRightTrace [1, 2, 3, 4, 5])
+      (foldRightTrace (S.fromList [1, 2, 3, 4, 5])),
+  ]
+
+test "find through the instance visits exactly what seq.find visits" =
+  let viaInstance = Ref []
+  let viaModule = Ref []
+  let counting =
+    visited =>
+      S.unfold
+        (n =>
+          visited := n :: !visited
+          Some (n, n + 1))
+        0
+  let found = find (== 3) (counting viaInstance)
+  let foundDirect = S.find (== 3) (counting viaModule)
+  expectAll [
+    expectEqual (Some 3) found,
+    expectEqual (Some 3) foundDirect,
+    expectEqual [3, 2, 1, 0] !viaInstance,
+    expectEqual !viaModule !viaInstance,
+  ]
+
+test "appending steps neither sequence until the result is stepped" =
+  let leftCalls = Ref 0
+  let rightCalls = Ref 0
+  let left = countingFrom 0 leftCalls
+  let right = countingFrom 100 rightCalls
+  let both = left ++ right
+  let beforeLeft = !leftCalls
+  let beforeRight = !rightCalls
+  let first = map fst (S.next both)
+  expectAll [
+    expectEqual 0 beforeLeft,
+    expectEqual 0 beforeRight,
+    expectEqual (Some 0) first,
+    expectEqual 1 !leftCalls,
+    expectEqual 0 !rightCalls,
+  ]
+
+prop "the instance's fold agrees with seq.fold" (xs : List Int) =
+  S.fold (acc x => acc * 3 - x) 7 (S.fromList xs)
+    == fold (acc x => acc * 3 - x) 7 (S.fromList xs)
+
+prop "the instance's find agrees with seq.find" (xs : List Int) =
+  S.find (> 2) (S.fromList xs) == find (> 2) (S.fromList xs)
+
+prop "the instance's toList agrees with seq.toList" (xs : List Int) =
+  S.toList (S.fromList xs) == toList (S.fromList xs)
+
+prop "the instance's fold agrees with the list's" (xs : List Int) =
+  fold (acc x => acc * 3 - x) 7 (S.fromList xs)
+    == fold (acc x => acc * 3 - x) 7 xs
+
+prop "the instance's foldRight agrees with the list's" (xs : List Int) =
+  foldRight (x acc => acc * 3 - x) 7 (S.fromList xs)
+    == foldRight (x acc => acc * 3 - x) 7 xs
+
+prop "the instance's foldMap agrees with the list's" (xs : List Int) =
+  foldMap (x => [x, x + 1]) (S.fromList xs) == foldMap (x => [x, x + 1]) xs
+
+-- # Generators
+
+test "range, iterate, repeat and cycle produce the approved prefixes" = expectAll
+  [
+    expectEqual [2, 3, 4] (S.toList (S.range 2 5)),
+    expectEqual ([] : List Int) (S.toList (S.range 5 2)),
+    expectEqual ([] : List Int) (S.toList (S.range 3 3)),
+    expectEqual [-2, -1, 0] (S.toList (S.range (-2) 1)),
+    expectEqual [1, 2, 4, 8] (S.toList (S.take 4 (S.iterate (* 2) 1))),
+    expectEqual ['x', 'x', 'x'] (S.toList (S.take 3 (S.repeat 'x'))),
+    expectEqual
+      [1, 2, 1, 2, 1]
+      (S.toList (S.take 5 (S.cycle (S.fromList [1, 2])))),
+    expectEqual [7, 7, 7] (S.toList (S.take 3 (S.cycle (S.fromList [7])))),
+    expectEqual ([] : List Int) (S.toList (S.cycle (empty : S.Seq Int))),
+  ]
+
+test "cycle and iterate give the same prefix when traversed twice" =
+  let cycled = S.take 5 (S.cycle (S.fromList [1, 2]))
+  let iterated = S.take 4 (S.iterate (* 2) 1)
+  let cycleFirst = S.toList cycled
+  let cycleSecond = S.toList cycled
+  let iterateFirst = S.toList iterated
+  let iterateSecond = S.toList iterated
+  expectAll [
+    expectEqual [1, 2, 1, 2, 1] cycleFirst,
+    expectEqual cycleFirst cycleSecond,
+    expectEqual [1, 2, 4, 8] iterateFirst,
+    expectEqual iterateFirst iterateSecond,
+  ]
+
+-- Five elements of the cycle take five source steps. The two-element source
+-- ends once per pass, and each end is one more step: 5 + 2 = 7.
+test "cycle steps its source only as far as its elements need" =
+  let calls = Ref 0
+  let source =
+    S.unfold
+      (i =>
+        calls := !calls + 1
+        if i >= 2 then None else Some (i + 1, i + 1))
+      0
+  let cycled = S.cycle source
+  let before = !calls
+  let prefix = S.toList (S.take 5 cycled)
+  let after = !calls
+  expectAll [
+    expectEqual 0 before,
+    expectEqual [1, 2, 1, 2, 1] prefix,
+    expectEqual 7 after,
+  ]
+
+test "range sums a hundred thousand elements" =
+  expectEqual 4999950000 (sum (S.range 0 bigN))
+
+test "iterate takes a hundred thousand elements" =
+  expectEqual bigN (length (S.take bigN (S.iterate (+ 1) 0)))
+
+test "repeat takes a hundred thousand elements" =
+  expectEqual bigN (length (S.take bigN (S.repeat 1)))
+
+test "cycle takes a hundred thousand elements" =
+  expectEqual bigN (length (S.take bigN (S.cycle (S.fromList [1, 2]))))
+
+-- # Transformers
+
+fiveElements : S.Seq Int
+fiveElements = S.fromList [1, 2, 3, 4, 5]
+
+test "drop skips a prefix and clamps its count" = expectAll [
+  expectEqual [3, 4, 5] (S.toList (S.drop 2 fiveElements)),
+  expectEqual ([] : List Int) (S.toList (S.drop 9 fiveElements)),
+  expectEqual ([] : List Int) (S.toList (S.drop 5 fiveElements)),
+  expectEqual [1, 2, 3, 4, 5] (S.toList (S.drop 0 fiveElements)),
+  expectEqual [1, 2, 3, 4, 5] (S.toList (S.drop (-1) fiveElements)),
+]
+
+test "takeWhile stops at the first failure, even on an infinite source" = expectAll
+  [
+    expectEqual [1, 2] (S.toList (S.takeWhile (< 3) fiveElements)),
+    expectEqual [0, 1, 2] (S.toList (S.takeWhile (< 3) (S.iterate (+ 1) 0))),
+    expectEqual [1] (S.toList (S.takeWhile (< 3) (S.fromList [1, 5, 1]))),
+    expectEqual ([] : List Int) (S.toList (S.takeWhile (< 0) fiveElements)),
+  ]
+
+test "dropWhile skips the passing prefix only" = expectAll [
+  expectEqual [3, 4, 5] (S.toList (S.dropWhile (< 3) fiveElements)),
+  expectEqual [5, 1] (S.toList (S.dropWhile (< 3) (S.fromList [1, 5, 1]))),
+  expectEqual ([] : List Int) (S.toList (S.dropWhile (< 9) fiveElements)),
+  expectEqual [1, 2, 3, 4, 5] (S.toList (S.dropWhile (< 0) fiveElements)),
+]
+
+test "zip is as long as the shorter side" = expectAll [
+  expectEqual
+    [(1, 'a'), (2, 'a'), (3, 'a'), (4, 'a'), (5, 'a')]
+    (S.toList (S.zip fiveElements (S.repeat 'a'))),
+  expectEqual 5 (length (S.zip fiveElements (S.repeat 'a'))),
+  expectEqual 5 (length (S.zip (S.repeat 'a') fiveElements)),
+  expectEqual
+    [(1, "x"), (2, "y")]
+    (S.toList (S.zip fiveElements (S.fromList ["x", "y"]))),
+  expectEqual 0 (length (S.zip fiveElements (S.fromList ([] : List Int)))),
+]
+
+test "indexed counts from zero" = expectAll [
+  expectEqual
+    [(0, "a"), (1, "b")]
+    (S.toList (S.indexed (S.fromList ["a", "b"]))),
+  expectEqual ([] : List (Int, Int)) (S.toList (S.indexed (S.fromList []))),
+]
+
+test "scanLeft yields the seed and each running value" = expectAll [
+  expectEqual [0, 1, 3, 6] (S.toList (S.scanLeft (+) 0 (S.fromList [1, 2, 3]))),
+  expectEqual [7] (S.toList (S.scanLeft (+) 7 (S.fromList []))),
+  expectEqual [0, 1, 2, 3] (S.toList (S.take 4 (S.scanLeft (+) 0 (S.repeat 1)))),
+]
+
+test "chunks groups in source order and the last group is shorter" = expectAll [
+  expectEqual [[1, 2], [3, 4], [5]] (S.toList (S.chunks 2 fiveElements)),
+  expectEqual [[1, 2, 3], [4, 5]] (S.toList (S.chunks 3 fiveElements)),
+  expectEqual [[1, 2, 3, 4, 5]] (S.toList (S.chunks 9 fiveElements)),
+  expectEqual [[1], [2], [3], [4], [5]] (S.toList (S.chunks 1 fiveElements)),
+  expectEqual ([] : List (List Int)) (S.toList (S.chunks 2 (S.fromList []))),
+  expectEqual ([] : List (List Int)) (S.toList (S.chunks 0 fiveElements)),
+  expectEqual ([] : List (List Int)) (S.toList (S.chunks (-1) fiveElements)),
+]
+
+test "flatMap concatenates in order" =
+  expectEqual
+    [1, 1, 2, 2]
+    (S.toList (S.flatMap (x => S.fromList [x, x]) (S.fromList [1, 2])))
+
+test "flatMap skips empty inner sequences first, last and throughout" =
+  let pair = x => S.fromList [x, x]
+  let none = (_ : Int) => S.fromList [] : S.Seq Int
+  expectAll [
+    expectEqual
+      [3, 3]
+      (S.toList
+        (S.flatMap (x => if x < 3 then none x else pair x) fiveElements
+          |> S.take 2)),
+    expectEqual
+      [1, 1]
+      (S.toList
+        (S.flatMap (x => if x > 1 then none x else pair x) fiveElements)),
+    expectEqual ([] : List Int) (S.toList (S.flatMap none fiveElements)),
+    expectEqual
+      [1, 1, 3, 3, 5, 5]
+      (S.toList
+        (S.flatMap (x => if isEven x then none x else pair x) fiveElements)),
+    expectEqual ([] : List Int) (S.toList (S.flatMap pair (S.fromList []))),
+  ]
+
+-- Expected groups from the definition: [0..k-1], [k..2k-1], ... over 0..total-1.
+expectedGroups : Int -> Int -> List (List Int)
+expectedGroups total k = go 0
+  where
+    go start =
+      if start >= total then
+        []
+      else
+        [start..=min (start + k - 1) (total - 1)] :: go (start + k)
+
+test "drop and chunks agree with the definition around chunk boundaries" =
+  let forK =
+    k => expectAll [
+      expectEqual [k..=39] (S.toList (S.drop k (S.range 0 40))),
+      expectEqual (expectedGroups 40 k) (S.toList (S.chunks k (S.range 0 40))),
+      expectEqual (expectedGroups 200 k) (S.toList (S.chunks k (S.range 0 200))),
+    ]
+  expectAll (map forK [15, 16, 17, 31, 32, 33, 64, 65])
+
+test "dropping a hundred thousand skipped elements" =
+  expectEqual
+    [bigN - 2, bigN - 1]
+    (S.toList (S.drop (bigN - 2) (S.range 0 bigN)))
+
+test "dropWhile skips a hundred thousand elements" =
+  expectEqual
+    [bigN - 2, bigN - 1]
+    (S.toList (S.dropWhile (< bigN - 2) (S.range 0 bigN)))
+
+test "takeWhile passes a hundred thousand elements" =
+  expectEqual bigN (length (S.takeWhile (< bigN) (S.range 0 bigN)))
+
+test "zip pairs a hundred thousand elements" =
+  expectEqual bigN (length (S.zip (S.range 0 bigN) (S.range 0 bigN)))
+
+test "indexed numbers a hundred thousand elements" =
+  expectEqual bigN (length (S.indexed (S.range 0 bigN)))
+
+test "scanLeft runs over a hundred thousand elements" =
+  expectEqual
+    (bigN + 1)
+    (length (S.scanLeft (acc _ => acc + 1) 0 (S.range 0 bigN)))
+
+test "chunks collects a hundred thousand groups of one thousand" =
+  expectEqual 100 (length (S.chunks 1000 (S.range 0 bigN)))
+
+test "chunks collects one group of a hundred thousand elements" =
+  match S.next (S.chunks bigN (S.range 0 bigN))
+    None => fail "group missing"
+    Some (group, rest) =>
+      expectAll [expectEnds (arrayFromList group), expectTrue (isEmpty rest)]
+
+test "flatMap skips ninety-nine thousand empty inner sequences" =
+  expectEqual
+    [bigN - 1, bigN - 1]
+    (S.toList
+      (S.flatMap
+        (x => if x < bigN - 1 then S.fromList [] else S.fromList [x, x])
+        (S.range 0 bigN)))
+
+test "flatMap concatenates a hundred thousand pairs" =
+  expectEqual
+    (2 * bigN)
+    (length (S.flatMap (x => S.fromList [x, x]) (S.range 0 bigN)))
+
+-- A flatMap callback that counts its calls. Its inner sequence holds `x`, `x % 3`
+-- times, so 0, 3, 6 and 9 give empty ones.
+repeatedByThree : Ref Int -> Int -> S.Seq Int
+repeatedByThree calls x =
+  calls := !calls + 1
+  S.take (x % 3) (S.repeat x)
+
+test "flatMap runs its function once per element, with empty inner sequences first, last and throughout" =
+  let calls = Ref 0
+  let result = S.toList (S.flatMap (repeatedByThree calls) (S.range 0 10))
+  expectAll [
+    expectEqual [1, 2, 2, 4, 5, 5, 7, 8, 8] result,
+    expectEqual 10 !calls,
+  ]
+
+test "one next of a flatMap runs its function once" =
+  let calls = Ref 0
+  match S.next (S.flatMap (repeatedByThree calls) (S.range 1 10))
+    None => fail "first value missing"
+    Some (first, _) => expectAll [expectEqual 1 first, expectEqual 1 !calls]
+
+test "a three-deep flatMap runs its innermost function once per element" =
+  let calls = Ref 0
+  let digits = S.range 0 10
+  let nested =
+    S.flatMap
+      (a =>
+        S.flatMap
+          (b =>
+            S.flatMap
+              (c =>
+                calls := !calls + 1
+                S.fromList [100 * a + 10 * b + c])
+              digits)
+          digits)
+      digits
+  let total = length nested
+  expectAll [expectEqual 1000 total, expectEqual 1000 !calls]
+
+-- The elements pulled and the callbacks run once a transformer is built, not
+-- stepped. `build` gets a counting callback and a counting source.
+costOfBuilding : ((Int -> Int) -> S.Seq Int -> S.Seq b) -> (Int, Int)
+costOfBuilding build =
+  let pulled = Ref 0
+  let called = Ref 0
+  let note =
+    x =>
+      called := !called + 1
+      x
+  match build note (countingFrom 1 pulled)
+    _ => (!pulled, !called)
+
+test "building a transformer pulls nothing and runs no callback" = expectAll [
+  expectEqual (0, 0) (costOfBuilding (_ src => S.drop 3 src)),
+  expectEqual
+    (0, 0)
+    (costOfBuilding (note src => S.takeWhile (x => note x < 5) src)),
+  expectEqual
+    (0, 0)
+    (costOfBuilding (note src => S.dropWhile (x => note x < 5) src)),
+  expectEqual (0, 0) (costOfBuilding (_ src => S.zip src src)),
+  expectEqual (0, 0) (costOfBuilding (_ src => S.indexed src)),
+  expectEqual
+    (0, 0)
+    (costOfBuilding (note src => S.scanLeft (acc x => note (acc + x)) 0 src)),
+  expectEqual (0, 0) (costOfBuilding (_ src => S.chunks 2 src)),
+  expectEqual
+    (0, 0)
+    (costOfBuilding (note src => S.flatMap (x => S.fromList [note x]) src)),
+]
+
+-- The elements a counting source hands out while one `next` steps the
+-- sequence `transform` builds from it.
+pullsForOneNext : (S.Seq Int -> S.Seq b) -> Int
+pullsForOneNext transform =
+  let pulled = Ref 0
+  match S.next (transform (countingFrom 1 pulled))
+    _ => !pulled
+
+test "one next pulls only what that step needs" = expectAll [
+  expectEqual 4 (pullsForOneNext (S.drop 3)),
+  expectEqual 2 (pullsForOneNext (S.chunks 2)),
+  expectEqual 1 (pullsForOneNext (S.flatMap (x => S.fromList [x, x]))),
+  expectEqual 1 (pullsForOneNext (S.takeWhile (< 9))),
+  expectEqual 1 (pullsForOneNext (src => S.zip src (S.repeat 'a'))),
+  expectEqual 0 (pullsForOneNext (S.scanLeft (+) 0)),
+]
+
+test "each transformer gives the same list when traversed twice" =
+  let twice = xs => (S.toList xs, S.toList xs)
+  let agree = pair => expectEqual (fst pair) (snd pair)
+  expectAll [
+    agree (twice (S.drop 2 fiveElements)),
+    agree (twice (S.takeWhile (< 4) fiveElements)),
+    agree (twice (S.dropWhile (< 4) fiveElements)),
+    agree (twice (S.zip fiveElements fiveElements)),
+    agree (twice (S.indexed fiveElements)),
+    agree (twice (S.scanLeft (+) 0 fiveElements)),
+    agree (twice (S.chunks 2 fiveElements)),
+    agree (twice (S.flatMap (x => S.fromList [x, x]) fiveElements)),
+  ]
+
+prop "drop agrees with the list's" (n : Int) (xs : List Int) =
+  S.toList (S.drop n (S.fromList xs)) == L.drop n xs
+
+prop "takeWhile agrees with the list's" (xs : List Int) =
+  S.toList (S.takeWhile (> 0) (S.fromList xs)) == L.takeWhile (> 0) xs
+
+prop "dropWhile agrees with the list's" (xs : List Int) =
+  S.toList (S.dropWhile (> 0) (S.fromList xs)) == L.dropWhile (> 0) xs
+
+prop "zip agrees with the list's" (xs : List Int) (ys : List Int) =
+  S.toList (S.zip (S.fromList xs) (S.fromList ys)) == L.zip xs ys
+
+prop "indexed agrees with the list's" (xs : List Int) =
+  S.toList (S.indexed (S.fromList xs)) == L.indexed xs
+
+prop "scanLeft agrees with the list's" (xs : List Int) =
+  S.toList (S.scanLeft (acc x => acc * 3 - x) 7 (S.fromList xs))
+    == L.scanLeft (acc x => acc * 3 - x) 7 xs
+
+prop "chunks agrees with the list's" (n : Int) (xs : List Int) =
+  S.toList (S.chunks n (S.fromList xs)) == L.chunks n xs
+
+prop "flatMap agrees with concatenating the mapped lists" (xs : List Int) =
+  S.toList (S.flatMap (x => S.fromList [x, x + 1]) (S.fromList xs))
+    == foldMap (x => [x, x + 1]) xs

@@ -104,10 +104,19 @@ Instances: `Eq`, `Debug`
 
 ```
 data ArgSpec
-  = ArgSpec { verb : String, flags : List FlagSpec, trailing : Trailing, unknown : Unknown, strictDash : Bool }
+  = ArgSpec { program : String, verb : String, flags : List FlagSpec, trailing : Trailing, unknown : Unknown, strictDash : Bool, operands : String, takesOperands : Bool }
 ```
 
 A command's whole argument vocabulary.
+
+`program` and `verb` name the command in an error sentence and in
+`usageOf`: `medaka fmt` for a specification built with `spec "fmt"`, and
+the script's own name for one built with `script`.
+
+`operands` is what the usage line says the command takes after its
+flags. It is text for the reader, set by `withOperands`, and the parse
+does not read it. `takesOperands` is whether the parse accepts an
+argument no flag claims; `withNoOperands` turns it off.
 
 `strictDash` controls an undeclared single-dash token such as `-x`.
 When `False`, the default, it is a positional, so a file name starting
@@ -240,6 +249,22 @@ section, and unknown flags rejected.
 ["--write", "-w"]
 ```
 
+### `script`
+
+```
+script : String -> List FlagSpec -> ArgSpec
+script name fs
+```
+
+A specification for a script called `name`, with the given flags, no
+trailing section, and unknown flags rejected. Its error sentences and
+its usage text start with `name` alone.
+
+```medaka
+> unknownFlagMessage (script "census" [switch ["--all"] "count every file"]) "--zzz"
+"census: unrecognized flag '--zzz' (known: --all)"
+```
+
 ### `withTrailing`
 
 ```
@@ -274,6 +299,38 @@ See `ArgSpec`.
 Err "medaka x: unrecognized flag '-foo' (known: none)"
 ```
 
+### `withOperands`
+
+```
+withOperands : String -> ArgSpec -> ArgSpec
+withOperands text sp
+```
+
+The specification with `text` as what its usage line says the command
+takes, in place of `[arguments]`.
+
+```medaka
+> usageOf (withOperands "<directory>..." (script "census" []))
+"usage: census <directory>..."
+```
+
+### `withNoOperands`
+
+```
+withNoOperands : ArgSpec -> ArgSpec
+withNoOperands sp
+```
+
+The specification of a command that takes nothing but its flags. Its
+usage line names no operands, and an argument no flag claims is refused.
+
+```medaka
+> usageOf (withNoOperands (script "census" []))
+"usage: census"
+> parseArgs (withNoOperands (script "census" [])) ["src"]
+Err "census: unexpected argument 'src' (census takes no arguments)"
+```
+
 ## Renderings of a specification
 
 ### `canonical`
@@ -306,6 +363,22 @@ This is the `(known: ...)` list in an unknown-flag error.
 ["--json", "--release", "-r"]
 ```
 
+### `commandOf`
+
+```
+commandOf : ArgSpec -> String
+commandOf sp
+```
+
+The name a specification's messages start with.
+
+```medaka
+> commandOf (spec "fmt" [])
+"medaka fmt"
+> commandOf (script "census" [])
+"census"
+```
+
 ### `unknownFlagMessage`
 
 ```
@@ -318,6 +391,21 @@ The error for a flag the specification does not know.
 ```medaka
 > unknownFlagMessage (spec "fmt" [switch ["--write", "-w"] "w"]) "--zzz"
 "medaka fmt: unrecognized flag '--zzz' (known: --write, -w)"
+```
+
+### `unexpectedOperandMessage`
+
+```
+unexpectedOperandMessage : ArgSpec -> String -> String
+unexpectedOperandMessage sp tok
+```
+
+The error for an argument no flag claims, given to a command that
+takes none.
+
+```medaka
+> unexpectedOperandMessage (script "census" []) "src"
+"census: unexpected argument 'src' (census takes no arguments)"
 ```
 
 ### `missingValueMessage`
@@ -383,6 +471,23 @@ name.
 "--check"
 ```
 
+### `usageOf`
+
+```
+usageOf : ArgSpec -> String
+usageOf sp
+```
+
+The usage text of a command: its name and what it takes, then the flag
+table of `helpBlockOf` when it has a public flag. No trailing newline.
+
+```medaka
+> usageOf (script "census" [switch ["--all", "-a"] "count every file"])
+"usage: census [options] [arguments]\n\noptions:\n  --all, -a   count every file"
+> usageOf (script "census" [])
+"usage: census [arguments]"
+```
+
 ### `usageExitCode`
 
 ```
@@ -417,6 +522,67 @@ Ok ["a.mdk", "b.mdk"]
 > map (_ => "ok") (parseArgs (spec "fmt" [switch ["--write", "-w"] "w"]) ["--zzz"])
 Err "medaka fmt: unrecognized flag '--zzz' (known: --write, -w)"
 ```
+
+## A script's own arguments
+
+### `Outcome`
+
+```
+data Outcome
+  = Parsed Args
+  | HelpAsked
+  | Refused String
+```
+
+What a script does with its argument list: go on with the parsed
+arguments, print the usage text, or stop on an error sentence.
+
+Instances: `Eq`, `Debug`
+
+### `outcomeOf`
+
+```
+outcomeOf : ArgSpec -> List String -> Outcome
+outcomeOf sp argv
+```
+
+The outcome of an argument list against a specification.
+
+`--help` or `-h` before any `--` asks for the usage text, unless the
+specification declares a flag of that name itself.
+
+```medaka
+> outcomeOf (script "census" [switch ["--all"] "a"]) ["x", "--help"]
+HelpAsked
+> outcomeOf (script "census" [switch ["--all"] "a"]) ["--zzz"]
+Refused "census: unrecognized flag '--zzz' (known: --all)"
+```
+
+### `scriptUsageExitCode`
+
+```
+scriptUsageExitCode : Int
+```
+
+The exit code of a script whose arguments were refused.
+
+```medaka
+> scriptUsageExitCode
+2
+```
+
+### `parseOrExit`
+
+```
+parseOrExit : ArgSpec -> <Stdout, Stderr> Args
+parseOrExit sp
+```
+
+The program's own arguments parsed against a specification.
+
+On `--help` or `-h` it prints `usageOf` on standard output and exits
+with status 0. On an argument the specification refuses it prints the
+error sentence on standard error and exits with `scriptUsageExitCode`.
 
 ## Querying a parse
 

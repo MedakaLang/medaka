@@ -1,0 +1,6 @@
+-- L2 rung 2, L3, L5: `lib.hub` declares the method `pick` and re-exports the
+-- value `pick`; its own declaration settles the name, so `pick 5` through a
+-- second hub is the method's 1005 on every verb
+import lib.hub2.*
+
+main = println (pick 5)

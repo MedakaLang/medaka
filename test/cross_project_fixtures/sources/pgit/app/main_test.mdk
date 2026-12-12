@@ -1,0 +1,4 @@
+import json5.core as J
+import test.{expectEqual}
+
+test "the cached package is read" = expectEqual "json5-from-cache" J.hello

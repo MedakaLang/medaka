@@ -1,0 +1,5 @@
+-- L1/L2: a call of the parameter spelled `__site__` calls the parameter with its five arguments
+app : (String -> Int -> Int -> Int -> Int -> Int) -> Int
+app __site__ = __site__ "fish" 2 3 4 5
+
+main = println (app (s x y ex ey => x + y))

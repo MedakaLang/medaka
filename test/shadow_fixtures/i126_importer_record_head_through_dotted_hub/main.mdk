@@ -1,0 +1,9 @@
+-- A hub's dotted `export import a.R` re-exports the type alone, so the record
+-- heads of `import h.{R}` are each unbound, remedy `import a.{R(..)}`
+import h.{R}
+
+getV : R -> Int
+getV r = match r
+  R { v } => v + 100
+
+main = println (getV (R { v = 4 }))

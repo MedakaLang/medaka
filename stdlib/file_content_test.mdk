@@ -1,0 +1,187 @@
+-- Tests for `file.sameContent`.
+--
+-- The tests of its private comparison, with readers that return blocks of
+-- different lengths, are in `stdlib/file_test.mdk`.
+
+import array as A
+import file.{FileError(..), FileErrorKind(..), sameContent}
+import list.{replicate}
+import path.{joinPath}
+import string.{startsWith}
+import test.{Expectation, expectAll, expectEqual, expectTrue, fail, holds}
+import test_process.{makeSymlink, withScratchDir}
+
+-- The bytes 0 to 250 over and over, `n` of them.
+patterned : Int -> Array Int
+patterned n = A.makeWith n (i => i % 251)
+
+-- `arr` with the byte at `at` changed to another value.
+changedAt : Int -> Array Int -> Array Int
+changedAt at arr =
+  A.mapWithIndex (i x => if i == at then (x + 1) % 256 else x) arr
+
+-- The verdict of `sameContent` on two new files holding `x` and `y`.
+sameContentOf : String ->
+  Array Int ->
+  Array Int ->
+  <FileRead, FileWrite> Result FileError Bool
+sameContentOf dir x y =
+  let a = joinPath dir "a.bin"
+  let b = joinPath dir "b.bin"
+  match (writeFileBytes a x, writeFileBytes b y)
+    (Ok _, Ok _) => sameContent a b
+    other => Err FileError {
+      kind = Other,
+      message = "setup failed: \{debug other}",
+    }
+
+-- An `Err` of `kind` whose message begins with the path it is about.
+expectErrAbout : FileErrorKind -> String -> Result FileError Bool -> Expectation
+expectErrAbout _ path (Ok verdict) =
+  fail "expected an Err about \{path}, got Ok \{debug verdict}"
+expectErrAbout kind path (Err e) = expectAll [
+  expectEqual kind e.kind,
+  expectTrue (startsWith "\{path}: " e.message),
+]
+
+-- Larger than two of the 64 KiB blocks `sameContent` asks for.
+bigBytes : Array Int
+bigBytes = patterned 200000
+
+test "sameContent of two files with equal bytes is Ok True" = withScratchDir
+  (dir => expectEqual (Ok True) (sameContentOf dir bigBytes bigBytes))
+
+test "sameContent finds a difference in the first byte" = withScratchDir (dir =>
+  expectEqual (Ok False) (sameContentOf dir bigBytes (changedAt 0 bigBytes)))
+
+test "sameContent finds a difference in the middle of a file" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok False)
+      (sameContentOf dir bigBytes (changedAt 100000 bigBytes)))
+
+test "sameContent finds a difference in the last byte" = withScratchDir (dir =>
+  expectEqual
+    (Ok False)
+    (sameContentOf dir bigBytes (changedAt 199999 bigBytes)))
+
+test "sameContent finds a difference in a small file" = withScratchDir (dir =>
+  expectEqual (Ok False) (sameContentOf dir [|97, 98, 99|] [|97, 98, 100|]))
+
+test "sameContent of files of different sizes with a common prefix is Ok False" = withScratchDir
+  (dir => expectAll [
+    expectEqual
+      (Ok False)
+      (sameContentOf dir bigBytes (A.take 150000 bigBytes)),
+    expectEqual (Ok False) (sameContentOf dir (A.take 150000 bigBytes) bigBytes),
+  ])
+
+-- Writes `text` to `path` unless it already holds it, so that a second run in
+-- another process never truncates a file the first is reading.
+holding : (path : String) ->
+  String ->
+  <FileRead path, FileWrite path> Result String Unit
+holding path text =
+  if readFile path == Ok text then Ok () else writeFile path text
+
+-- Every other test here computes its paths, and a computed path holds the whole
+-- `FileRead` domain. Two literal paths give `sameContent` one grant for each
+-- file, and reading the second inside the first one's reader must be within
+-- both.
+test "sameContent reads both files when each path is a grant of its own" =
+  let made = do
+    () <- holding "/tmp/medaka_fs_content_grant_a.txt" "the same\n"
+    () <- holding "/tmp/medaka_fs_content_grant_b.txt" "the same\n"
+    holding "/tmp/medaka_fs_content_grant_c.txt" "another\n"
+  expectAll [
+    expectEqual (Ok ()) made,
+    expectEqual
+      (Ok True)
+      (sameContent
+        "/tmp/medaka_fs_content_grant_a.txt"
+        "/tmp/medaka_fs_content_grant_b.txt"),
+    expectEqual
+      (Ok False)
+      (sameContent
+        "/tmp/medaka_fs_content_grant_a.txt"
+        "/tmp/medaka_fs_content_grant_c.txt"),
+  ]
+
+test "sameContent of two empty files is Ok True" =
+  withScratchDir (dir => expectEqual (Ok True) (sameContentOf dir [||] [||]))
+
+test "sameContent of an empty file and a file of one byte is Ok False" = withScratchDir
+  (dir => expectAll [
+    expectEqual (Ok False) (sameContentOf dir [||] [|0|]),
+    expectEqual (Ok False) (sameContentOf dir [|0|] [||]),
+  ])
+
+test "sameContent of a file against itself is Ok True" = withScratchDir (dir =>
+  let path = joinPath dir "a.bin"
+  match writeFileBytes path bigBytes
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectEqual (Ok True) (sameContent path path))
+
+test "sameContent of a file against a link to it is Ok True" = withScratchDir
+  (dir =>
+    let path = joinPath dir "a.bin"
+    let link = joinPath dir "link"
+    match (writeFileBytes path bigBytes, makeSymlink path link)
+      (Ok _, Ok _) => expectAll [
+        expectEqual (Ok True) (sameContent path link),
+        expectEqual (Ok True) (sameContent link path),
+      ]
+      other => fail "setup failed: \{debug other}")
+
+test "sameContent of a directory is a WrongKind Err naming it, on either side" = withScratchDir
+  (dir =>
+    let path = joinPath dir "a.bin"
+    match writeFileBytes path [|1|]
+      Err e => fail "setup failed: \{e}"
+      Ok _ => expectAll [
+        expectErrAbout WrongKind dir (sameContent dir path),
+        expectErrAbout WrongKind dir (sameContent path dir),
+      ])
+
+test "sameContent of a missing path is a NotFound Err naming it, on either side" = withScratchDir
+  (dir =>
+    let path = joinPath dir "a.bin"
+    let absent = joinPath dir "absent"
+    match writeFileBytes path [|1|]
+      Err e => fail "setup failed: \{e}"
+      Ok _ => expectAll [
+        expectErrAbout NotFound absent (sameContent absent path),
+        expectErrAbout NotFound absent (sameContent path absent),
+      ])
+
+-- How many descriptors this process holds, where the host lists them.
+openDescriptors : Unit -> <FileRead> Option Int
+openDescriptors () = match listDir "/proc/self/fd"
+  Ok names => Some (length names)
+  Err _ => None
+
+test "sameContent closes both readers whether the files match or differ" = withScratchDir
+  (dir =>
+    let a = joinPath dir "a.bin"
+    let b = joinPath dir "b.bin"
+    let c = joinPath dir "c.bin"
+    match (
+      writeFileBytes a bigBytes,
+      writeFileBytes b bigBytes,
+      writeFileBytes c (changedAt 70000 bigBytes),
+    )
+      (Ok _, Ok _, Ok _) =>
+        let before = openDescriptors ()
+        let verdicts =
+          map (_ => (sameContent a b, sameContent a c)) (replicate 20 ())
+        expectAll [
+          expectEqual (replicate 20 (Ok True, Ok False)) verdicts,
+          expectEqual before (openDescriptors ()),
+        ]
+      other => fail "setup failed: \{debug other}")
+
+prop "sameContent agrees with == on the bytes" (xs : List Int) (ys : List Int) (same : Bool) =
+  let x = A.fromList (map (n => bitAnd n 255) xs)
+  let y = if same then x else A.fromList (map (n => bitAnd n 255) ys)
+  holds
+    (withScratchDir (dir => expectEqual (Ok (x == y)) (sameContentOf dir x y)))

@@ -1,0 +1,23 @@
+import frontend.desugar.{desugar}
+import frontend.parser.{parseLocated}
+import frontend.name_scope.{bareBinding, qualifiedBinding, importedSurfaces, nameScopeOf}
+import frontend.visibility.{buildExportsWith, coreExports}
+import support.ordmap.{omEmpty}
+
+main : <IO> Unit
+main =
+  let (imports, reads) = match args ()
+    [kind, n] => (if kind == "alias" then "import lib as L" else "import lib", optionOr 0 (stringToInt n))
+    _ => panic "expected kind and read count"
+  let prog = desugar (parseLocated (imports ++ "\nmain = 1\n"))
+  let exports = desugar (parseLocated (stringJoin "\n" (map (i => "export val" ++ intToString i ++ " = 1") [1..=128])))
+  let prelude = coreExports []
+  let surface = buildExportsWith prelude omEmpty "lib" exports []
+  let importsOf = flatMap (importedSurfaces (_ => Some surface)) prog
+  let before = allocBytes ()
+  let count = sum (map (i =>
+    let scope = nameScopeOf (intToString i) prog importsOf prelude
+    let local = if isSome (bareBinding scope "main") then 1 else 0
+    local + length (filter (j => isSome (qualifiedBinding scope ("L.val" ++ intToString (1 + j % 128)))) [0..reads])) [1..=45])
+  let after = allocBytes ()
+  println (intToString count ++ " " ++ floatToString (after - before))

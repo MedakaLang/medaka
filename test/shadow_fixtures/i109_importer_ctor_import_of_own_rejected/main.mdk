@@ -1,0 +1,7 @@
+-- NS1: `T(..)` brings a's constructor `Node`, which this module also declares,
+-- so the member is an error
+import a.{T(..)}
+
+data W = Node Bool
+
+main = println "unreached"

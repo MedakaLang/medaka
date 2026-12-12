@@ -1,5 +1,8 @@
 "main.mdk"
 "padded"
+guide.md
+True
+['a', 'b', 'c']
 ...ab
 ababab
 ["a", "b"]
@@ -8,5 +11,5 @@ ababab
 [1, 1, 2, 2]
 6
 True
-Err "No such file or directory"
-Err "No such file or directory"
+Err "ENOENT: No such file or directory"
+Err "ENOENT: no-such-dir: No such file or directory"

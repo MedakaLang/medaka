@@ -1,0 +1,34 @@
+from pathlib import Path
+import os,subprocess,sys
+d,r,release,base,candidate,refs=map(Path,sys.argv[1:]);vm=r/'runtime/vm';rt=vm.parent;s=r.parent
+pds=r/'pds/test';entry=pds/'repo_vectors_main.mdk';corpus=pds/'vectors/repo_reference_corpus.txt'
+t=(vm/'enter.c').read_text();i=t.index('  if (mdk_pkg.digest && mdk_vm_object_names_package(bytes, length))')
+t=t[:i]+'''  const char *path = getenv("VM_NUMBER_OBJECT");
+  if (path) {
+    FILE *f=fopen(path,"rb"); if(!f || fseek(f,0,SEEK_END))abort();
+    long n=ftell(f); if(n<=0 || fseek(f,0,SEEK_SET))abort();
+    void *p=malloc(n);if(!p || fread(p,1,n,f)!=(size_t)n || fclose(f))abort();
+    mdk_vm_program *res=mdk_vm_load_with_package(p,(size_t)n,&mdk_pkg,fault);
+    free(p);return res;
+  }
+'''+t[i:];(d/'replay-enter.c').write_text(t)
+cc=['clang-21','-O2','-g','-pthread','-I'+str(vm),'-I'+str(rt)]
+rt_objs=[p for p in d.glob('rt-*.o') if p.stem not in {'rt-enter','rt-number','rt-integer','rt-interp'}]
+assert len(rt_objs)>15
+exe=d/'replay-count'
+subprocess.run(cc+[d/'cli.o',d/'package.o',d/'stamp.c',d/'counts.c',d/'replay-enter.c',*rt_objs,*sorted(d.glob('count-*.o')),'-Wl,-u,mdk_pkg','-lgc','-lm','-ldl','-o',exe],check=True)
+bg={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_NUMBER_'))};os.sched_setaffinity(0,{10})
+for name,install in [('base',base),('candidate',candidate)]:
+    path=d/(name+'-repo-index')
+    env=dict(bg,MEDAKA_STRICT='1',MEDAKA_VM_LINK='require',MEDAKA_ROOT=str(install))
+    p=subprocess.run([install/'medaka','test','--vm-probe','build',entry,path,entry],cwd=d,env=env,capture_output=True,timeout=240)
+    assert p.returncode==0 and path.is_file(),(name,p.stdout[-500:],p.stderr[-1000:])
+    obj=path.with_suffix('.bco')
+    assert obj.is_file() and obj.stat().st_size>10000
+    if name=='candidate':assert path.read_bytes()==(d/'base-repo-index').read_bytes()
+    for case,args in [('representative',['--representative',corpus]),('full',[corpus])]:
+        counts=d/(name+'-replay-'+case+'.tsv')
+        e=dict(env,MEDAKA_ROOT=str(release),VM_NUMBER_OBJECT=str(obj),VM_NUMBER_COUNTS=str(counts))
+        p=subprocess.run([exe,'run',entry,*args],cwd=d,env=e,capture_output=True,timeout=150)
+        assert not p.returncode and not p.stderr and p.stdout==(refs/(case+'-native.out')).read_bytes(),(name,case,p.returncode,p.stdout[-100:],p.stderr[-500:])
+        print(name,case,'entry',path.read_text().strip(),'bytes',obj.stat().st_size,flush=True)

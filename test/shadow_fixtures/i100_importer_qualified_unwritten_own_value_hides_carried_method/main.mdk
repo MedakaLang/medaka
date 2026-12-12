@@ -1,0 +1,8 @@
+-- L10(a,b), L3: `lib.h`'s own value `pick` settles the method `pick` it
+-- re-exports from `lib.e`, so the alias `A` binds `pick` to the method of `lib.c`
+-- and the value of `lib.h`, one method; the program never writes `A.pick`, so
+-- nothing is ambiguous and `A.other 1` is 2 on every verb
+import lib.c as A
+import lib.h as A
+
+main = println (A.other 1)

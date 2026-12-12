@@ -1,0 +1,5 @@
+import g.core as G
+
+export
+val : String
+val = G.v

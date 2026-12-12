@@ -1,0 +1,9 @@
+-- An instance head states no authority, so a qualifier in one is refused at
+-- the declaration.
+interface Mk f where
+  mk : Unit -> f
+
+impl Mk (List (String @"cfg/*")) where
+  mk _ = []
+
+main = println "x"

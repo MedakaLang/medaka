@@ -99,7 +99,7 @@ After:
 
 top-level function reimplements a stdlib function under a different name (same declared signature) (STYLE §7a)
 
-A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. Call the stdlib function.
+A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. A candidate for grapheme.count or grapheme.split must name graphemes. Call the stdlib function.
 
 ```
 Before:

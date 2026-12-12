@@ -10,7 +10,7 @@
 -- a plain name all abstain.  No `types.*` import: the index holds signatures as
 -- written.
 
-import frontend.ast.{Decl, DoStmt(..), Expr(..), Loc, Pat(..), Ty(..)}
+import frontend.ast.{Decl, DoStmt(..), Expr(..), Loc(..), Pat(..), Ty(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.parser.{Positions(..)}
 import list.{last}
@@ -44,7 +44,7 @@ import tools.lint_scope.{
   binderOf,
   wildImports,
 }
-import tools.lint_shared.{unwrapLoc}
+import tools.lint_shared.{factFilePath, unwrapLoc}
 
 -- Whether a block is a bare statement block or a `do` block.
 public export data BlockKind = PlainBlock | DoBlock deriving (Eq, Debug)
@@ -144,12 +144,6 @@ plainBlockVisitors stmtFindings idx path facts _ _ = [
       (factScopes facts)
       (factFilePath facts path)),
 ]
-
--- The path the index knows the file by: its canonical path when the caller
--- looked, else the path as typed.
-factFilePath : FileFacts -> String -> String
-factFilePath facts path =
-  if facts.ffCanonPath == "" then path else facts.ffCanonPath
 
 plainBlockAt : (ProjectIndex -> FileScopes -> String -> DoStmt -> List Finding) ->
   ProjectIndex ->

@@ -42,6 +42,7 @@ collectAuthvarIds : List Mono -> List Int
 collectRowEffvarIds : List Mono -> List Int
 collectTyIds : List Mono -> List Int
 concreteHeadVarIds : Mono -> List Int
+concreteSpineHead : Mono -> Option Mono
 containerParamScalarArg : Mono -> Mono -> Option String
 containsI : Int -> List Int -> Bool
 declaredOblArgId : List Int -> Mono -> List Int
@@ -109,6 +110,7 @@ monoArgUnboundIds : Mono -> List Int
 monoClosed : Mono -> Bool
 monoHasArrow : Mono -> Bool
 monoHasArrowInSlot : Mono -> Bool
+monoHasQualifier : Mono -> Bool
 monoHeadIsDecl : Mono -> Bool
 monoIndexEffvarIds : Mono -> List Int
 monoIndexEffvarIdsOnto : Mono -> List Int -> List Int
@@ -122,7 +124,6 @@ monoScheme : Mono -> Scheme
 monoSize : Mono -> Int
 monoSizes : List Mono -> Int
 monoSpineDepth : Mono -> Int
-monoSpineHeadIsCon : Mono -> Bool
 monoTyvarId : Mono -> Int
 monoTyvarIds : Mono -> List Int
 monoUnboundIds : Mono -> List Int
@@ -142,10 +143,15 @@ peelQual : Mono -> Mono
 preferConcrete : Mono -> Mono -> Mono
 propParamNamesTc : List PropParam -> List String
 qualifierAuthIds : Mono -> Map Int Unit -> Map Int Unit
+qualifierDebtHolds : QualifierDebt -> Bool
+qualifierDebtsOf : List Mono -> List Mono -> List QualifierDebt
+qualifierDebtsOnto : Ref (List (Int, Mono)) -> Mono -> Mono -> List QualifierDebt -> List QualifierDebt
+qualifierDebtsThrough : Ref (List (Int, Mono)) -> List Mono -> List Mono -> List QualifierDebt
 recordAuthCells : List Int -> Mono -> List (String, Mono) -> Map Int (Ref Authvar)
 recordOwnerModule : RecordInfo -> Option String
 recordResultMono : RecordInfo -> Mono
 resultAfterArrows : Int -> Mono -> Option Mono
+rigidOrConName : Mono -> String
 rigidSigPairs : GraphCtx -> Map String Unit -> List (Mono, Mono) -> List (Mono, Mono)
 rootIdOf : Mono -> Int
 rootVarId : Mono -> Int
@@ -166,6 +172,7 @@ sigStandIn : Ref Tyvar -> String
 sigTvarIds : List Mono -> List Int
 spineHead : Mono -> Mono
 spineHeadMono : Mono -> Mono
+spineHeadsClash : Mono -> Mono -> Bool
 stripArrows : Mono -> Mono
 stripEff : Ty -> Ty
 stripTyConstraints : Ty -> Ty
@@ -176,8 +183,8 @@ substAuth : List (Int, Authority) -> Authority -> Authority
 substMember : List (Int, Ref Effvar) -> Ref Effvar -> Ref Effvar
 substMono : GraphCtx -> List (Int, Mono) -> List (Int, Ref Effvar) -> List (Int, Authority) -> Mono -> Mono
 substMonos : List Int -> List (Int, Mono) -> Option (List Mono)
-substOblArg : List Int -> Mono -> List (Int, Mono) -> Option Mono
-substOblArgs : List Int -> List Mono -> List (Int, Mono) -> Option (List Mono)
+substOblArg : GraphCtx -> List Int -> Mono -> MethodInstantiationSubst -> Option Mono
+substOblArgs : GraphCtx -> List Int -> List Mono -> MethodInstantiationSubst -> Option (List Mono)
 substRow : GraphCtx -> List (Int, Ref Effvar) -> List (Int, Authority) -> EffRow -> EffRow
 tconBuiltin : String -> Mono
 tconFrom : TyConOrigin -> String -> Mono
@@ -186,7 +193,6 @@ tconTupleHead : Int -> Mono
 tconUnresolved : String -> Mono
 tupleMono : List Mono -> Mono
 tupleSpineOf : Mono -> List Mono -> Mono
-tupleUnifyClash : Mono -> Mono -> Bool
 tyAppSpine : Ty -> (Ty, List Ty)
 tyAppSpineOnto : Ty -> List Ty -> (Ty, List Ty)
 tyArrowCount : Ty -> Int

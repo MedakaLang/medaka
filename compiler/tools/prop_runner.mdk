@@ -17,15 +17,15 @@
 import frontend.ast.{
   Decl(..),
   Expr,
-  PropParam,
+  PropParam(..),
   Ty(..),
 }
 import eval.eval.{
   Value(..), EvalEnv(..), EnvFrame(..), apply, eval, extendEnv, envFrameCells,
-  force, lookupEnv, lookupRuntimeBinding, ppValue
+  force, lookupEnv, lookupRuntimeBinding, ppValue, recordCreateValue
 }
 import types.program_facts.{ProgramFacts}
-import support.util.{listLen, lookupAssoc, isEmptyL}
+import support.util.{joinWith, listLen, lookupAssoc, isEmptyL, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 import tools.prop_plan.{
   deleteEach,
@@ -33,7 +33,7 @@ import tools.prop_plan.{
   prependBefore,
   PlanEnv(..),
   PlanError,
-  PlanModule,
+  PlanModule(..),
   TypeKey(..),
   GenPlan(..),
   CustomPlan(..),
@@ -333,25 +333,23 @@ genInputs : GenEnv ->
   EvalEnv (Value e) ->
   List PropParam ->
   <e> List (String, Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genInputs _ _ [] = []
-genInputs genEnv evalEnv ((PropParam x _ ty) :: rest) =
-  (x, genParam genEnv evalEnv ty) :: genInputs genEnv evalEnv rest
+genInputs genEnv evalEnv params = go params
+  where
+    go [] = []
+    go ((PropParam x _ _ ty) :: rest) =
+      (x, genParam genEnv evalEnv ty) :: go rest
 
 genInputsPlanned : GenEnv ->
   EvalEnv (Value e) ->
   List PropParam ->
   List GenPlan ->
   <e> List (String, Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genInputsPlanned _ _ [] [] = []
-genInputsPlanned genEnv evalEnv ((PropParam x _ _) :: rest) (plan :: plans) =
-  (x, genFromPlan genEnv evalEnv 0 plan)
-    :: genInputsPlanned genEnv evalEnv rest plans
-genInputsPlanned _ _ _ _ =
-  panic "property runner: prepared parameter plan mismatch"
+genInputsPlanned genEnv evalEnv params0 plans0 = go params0 plans0
+  where
+    go [] [] = []
+    go ((PropParam x _ _ _) :: rest) (plan :: plans) =
+      (x, genFromPlan genEnv evalEnv 0 plan) :: go rest plans
+    go _ _ = panic "property runner: prepared parameter plan mismatch"
 
 genParam : GenEnv -> EvalEnv (Value e) -> Ty -> <e> Value e
 genParam (ge@(GenEnv planEnv _)) evalEnv ty =
@@ -509,11 +507,10 @@ genPlanList : GenEnv ->
   GenPlan ->
   Int ->
   <e> List (Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genPlanList _ _ _ _ 0 = []
-genPlanList ge env depth plan n =
-  genFromPlan ge env depth plan :: genPlanList ge env depth plan (n - 1)
+genPlanList ge env depth plan n0 = go n0
+  where
+    go 0 = []
+    go n = genFromPlan ge env depth plan :: go (n - 1)
 
 chooseOption : GenEnv ->
   EvalEnv (Value e) ->
@@ -596,16 +593,15 @@ genPlannedFields : GenEnv ->
   Int ->
   List (Option String, GenPlan) ->
   <e> List (Option String, Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genPlannedFields _ _ _ [] = []
-genPlannedFields ge env depth ((name, plan) :: rest) =
-  (name, genFromPlan ge env depth plan) :: genPlannedFields ge env depth rest
+genPlannedFields ge env depth fields = go fields
+  where
+    go [] = []
+    go ((name, plan) :: rest) = (name, genFromPlan ge env depth plan) :: go rest
 
 plannedCtorValue : String -> List (Option String, Value e) -> Value e
 plannedCtorValue runtime [] = VCon runtime []
 plannedCtorValue runtime ((Some name, value) :: rest) =
-  VRecord runtime ((name, value) :: namedPlanFields rest)
+  recordCreateValue runtime ((name, value) :: namedPlanFields rest)
 plannedCtorValue runtime ((None, value) :: rest) =
   VCon runtime (value :: positionalPlanFields rest)
 
@@ -963,7 +959,7 @@ tryShrinkOne genEnv evalEnv params body candidate i0 = go i0
     go i
       | i >= listLen params = None
       | otherwise =
-        let (PropParam x _ ty) = nthList params i
+        let (PropParam x _ _ ty) = nthList params i
         let currentV = assocVal x candidate
         let smaller = shrinkForParam genEnv evalEnv ty currentV
         match findSmaller evalEnv body candidate x smaller
@@ -992,12 +988,12 @@ replaceVal : String ->
   Value e ->
   List (String, Value e) ->
   List (String, Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-replaceVal _ _ [] = []
-replaceVal x sv ((k, v) :: rest)
-  | k == x = (k, sv) :: replaceVal x sv rest
-  | otherwise = (k, v) :: replaceVal x sv rest
+replaceVal x sv vals = go vals
+  where
+    go [] = []
+    go ((k, v) :: rest)
+      | k == x = (k, sv) :: go rest
+      | otherwise = (k, v) :: go rest
 
 -- ── run all props in a program ───────────────────────────────────────────────
 
@@ -1065,12 +1061,11 @@ runEach : ProgramFacts ->
   List (String, Value e) ->
   List Decl ->
   <IO | e> List Bool
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-runEach _ _ _ _ _ _ [] = []
-runEach facts cases target propLines genEnv evalEnv (p :: rest) =
-  runProp facts genEnv evalEnv p cases target propLines
-    :: runEach facts cases target propLines genEnv evalEnv rest
+runEach facts cases target propLines genEnv evalEnv props = go props
+  where
+    go [] = []
+    go (p :: rest) =
+      runProp facts genEnv evalEnv p cases target propLines :: go rest
 
 countTrue : List Bool -> Int
 countTrue [] = 0
@@ -1250,39 +1245,39 @@ prepareRequests : PlanEnv ->
   List PropRequest ->
   List Decl ->
   List PreparedPropRequest
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-prepareRequests _ _ [] _ = []
-prepareRequests env all ((request@(PropRequest name seed cases)) :: rest) props =
-  let row =
-    if requestNameRepeated name all then
-      PreparedResult (duplicateRequest name seed cases)
-    else if cases <= 0 then
-      PreparedResult
-        (PropResult
-          "eval"
-          name
-          PropErroredResult
-          (Some PropProtocolError)
-          "property request has a non-positive case count"
-          seed
-          cases)
-    else match propsNamed name props
-      [decl@(DProp _ _ params _)] => match planPropParams env name params
-        Ok plans => PreparedRun request decl plans
-        Err e => PreparedResult (capabilityResult name seed cases e)
-      [] => PreparedResult (missingRequest request)
-      _ =>
-        PreparedResult
-          (PropResult
-            "eval"
-            name
-            PropErroredResult
-            (Some PropProtocolError)
-            "property request is ambiguous: the root module declares '{name}' more than once"
-            seed
-            cases)
-  row :: prepareRequests env all rest props
+prepareRequests env all requests0 props = go requests0
+  where
+    go [] = []
+    go ((request@(PropRequest name seed cases)) :: rest) =
+      let row =
+        if requestNameRepeated name all then
+          PreparedResult (duplicateRequest name seed cases)
+        else if cases <= 0 then
+          PreparedResult
+            (PropResult
+              "eval"
+              name
+              PropErroredResult
+              (Some PropProtocolError)
+              "property request has a non-positive case count"
+              seed
+              cases)
+        else match propsNamed name props
+          [decl@(DProp _ _ params _)] => match planPropParams env name params
+            Ok plans => PreparedRun request decl plans
+            Err e => PreparedResult (capabilityResult name seed cases e)
+          [] => PreparedResult (missingRequest request)
+          _ =>
+            PreparedResult
+              (PropResult
+                "eval"
+                name
+                PropErroredResult
+                (Some PropProtocolError)
+                "property request is ambiguous: the root module declares '\{name}' more than once"
+                seed
+                cases)
+      row :: go rest
 
 export
 runPreparedPropRequestsResults : PlanEnv ->
@@ -1292,40 +1287,64 @@ runPreparedPropRequestsResults : PlanEnv ->
   EvalEnv (Value e) ->
   List Decl ->
   <e> List PropResult
-runPreparedPropRequestsResults planEnv helpers rows propLines evalEnv runtimeDecls =
-  runPreparedRows
-    (buildGenEnvWithHelpers runtimeDecls planEnv helpers)
-    rows
-    propLines
-    evalEnv
+runPreparedPropRequestsResults planEnv helpers rows propLines evalEnv runtimeDecls = runPreparedRows
+  (buildGenEnvWithHelpers runtimeDecls planEnv helpers)
+  0
+  rows
+  propLines
+  evalEnv
+  (_ _ => ())
 
-runPreparedRows : GenEnv ->
+-- [onRow i row] runs the moment request [i]'s row is known and before the next
+-- request starts, so a caller that watches the process sees every row that
+-- finished ahead of a panic.
+export
+streamPreparedPropRequests : PlanEnv ->
+  List PropHelper ->
   List PreparedPropRequest ->
   List (String, Int) ->
   EvalEnv (Value e) ->
+  List Decl ->
+  (Int -> PropResult -> <e> Unit) ->
+  <e> Unit
+streamPreparedPropRequests planEnv helpers rows propLines evalEnv runtimeDecls onRow =
+  let _ =
+    runPreparedRows
+      (buildGenEnvWithHelpers runtimeDecls planEnv helpers)
+      0
+      rows
+      propLines
+      evalEnv
+      onRow
+  ()
+
+runPreparedRows : GenEnv ->
+  Int ->
+  List PreparedPropRequest ->
+  List (String, Int) ->
+  EvalEnv (Value e) ->
+  (Int -> PropResult -> <e> Unit) ->
   <e> List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-runPreparedRows _ [] _ _ = []
-runPreparedRows genEnv ((PreparedResult result) :: rest) propLines evalEnv =
-  result :: runPreparedRows genEnv rest propLines evalEnv
-runPreparedRows genEnv ((PreparedRun (PropRequest name seed cases) (DProp _ _ params body) plans) :: rest) propLines evalEnv =
-  seedPropRng seed
-  (match helperFailure genEnv evalEnv plans
-      Some detail => runtimeResult name seed cases detail
-      None =>
-        beginCustomPropStream seed
-        propResultOf
-          (genEnvPlan genEnv)
-          plans
-          cases
-          seed
-          (lineOfPropName name propLines)
-          name
-          (findFailurePlanned genEnv evalEnv params plans body cases 1))
-    :: runPreparedRows genEnv rest propLines evalEnv
-runPreparedRows genEnv (_ :: rest) propLines evalEnv =
-  runPreparedRows genEnv rest propLines evalEnv
+runPreparedRows genEnv i0 rows propLines evalEnv onRow = go i0 rows
+  where
+    go _ [] = []
+    go i ((PreparedResult result) :: rest) =
+      onRow i result
+      result :: go (i + 1) rest
+    go i ((PreparedRun (PropRequest name seed cases) (DProp _ _ params body) plans) :: rest) =
+      seedPropRng seed
+      let result = runPlannedProp
+        genEnv
+        evalEnv
+        plans
+        name
+        seed
+        cases
+        propLines
+        (_ => findFailurePlanned genEnv evalEnv params plans body cases 1)
+      onRow i result
+      result :: go (i + 1) rest
+    go i (_ :: rest) = go i rest
 
 export
 runAllPlannedPropRequestsWithHelpersResults : String ->
@@ -1391,7 +1410,7 @@ runPropRequestsChecked : List PropRequest ->
   EvalEnv (Value e) ->
   List Decl ->
   <e> List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take seven parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 runPropRequestsChecked _ [] _ _ _ _ _ = []
 runPropRequestsChecked all ((request@(PropRequest name seed cases)) :: rest) propLines genEnv evalEnv rootEnv props =
@@ -1418,7 +1437,7 @@ duplicateRequest name seed cases =
     name
     PropErroredResult
     (Some PropProtocolError)
-    "property request names '{name}' more than once"
+    "property request names '\{name}' more than once"
     seed
     cases
 
@@ -1446,18 +1465,15 @@ runPropRequest (request@(PropRequest name seed cases)) propLines genEnv _ rootEn
       [DProp _ _ params body] =>
         match planPropParams (genEnvPlan genEnv) name params
           Err e => capabilityResult name seed cases e
-          Ok plans => match helperFailure genEnv rootEnv plans
-            Some detail => runtimeResult name seed cases detail
-            None =>
-              beginCustomPropStream seed
-              propResultOf
-                (genEnvPlan genEnv)
-                plans
-                cases
-                seed
-                (lineOfPropName name propLines)
-                name
-                (findFailure genEnv rootEnv params body cases 1)
+          Ok plans => runPlannedProp
+            genEnv
+            rootEnv
+            plans
+            name
+            seed
+            cases
+            propLines
+            (_ => findFailure genEnv rootEnv params body cases 1)
       _ => missingRequest request
   else if listLen matches == 0 then
     missingRequest request
@@ -1496,28 +1512,24 @@ runEachResult : Int ->
   EvalEnv (Value e) ->
   List Decl ->
   <e> List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-runEachResult _ _ _ _ _ [] = []
-runEachResult cases propLines genEnv evalEnv rootEnv ((DProp _ name params body) :: rest) =
-  let seedAtStart = !propRngStateRef
-  (match planPropParams (genEnvPlan genEnv) name params
-      Err e => capabilityResult name seedAtStart cases e
-      Ok plans => match helperFailure genEnv rootEnv plans
-        Some detail => runtimeResult name seedAtStart cases detail
-        None =>
-          beginCustomPropStream seedAtStart
-          propResultOf
-            (genEnvPlan genEnv)
+runEachResult cases propLines genEnv _evalEnv rootEnv decls = go decls
+  where
+    go [] = []
+    go ((DProp _ name params body) :: rest) =
+      let seedAtStart = !propRngStateRef
+      (match planPropParams (genEnvPlan genEnv) name params
+          Err e => capabilityResult name seedAtStart cases e
+          Ok plans => runPlannedProp
+            genEnv
+            rootEnv
             plans
-            cases
-            seedAtStart
-            (lineOfPropName name propLines)
             name
-            (findFailure genEnv rootEnv params body cases 1))
-    :: runEachResult cases propLines genEnv evalEnv rootEnv rest
-runEachResult cases propLines genEnv evalEnv rootEnv (_ :: rest) =
-  runEachResult cases propLines genEnv evalEnv rootEnv rest
+            seedAtStart
+            cases
+            propLines
+            (_ => findFailure genEnv rootEnv params body cases 1))
+        :: go rest
+    go (_ :: rest) = go rest
 
 planPropParams : PlanEnv ->
   String ->
@@ -1526,7 +1538,7 @@ planPropParams : PlanEnv ->
 planPropParams planEnv propName params0 = go params0
   where
     go [] = Ok []
-    go ((PropParam param _ ty) :: rest) = match (
+    go ((PropParam param _ _ ty) :: rest) = match (
       planFor planEnv propName param ty,
       go rest,
     )
@@ -1555,6 +1567,33 @@ runtimeResult name seed cases detail =
     detail
     seed
     cases
+
+-- Runs one planned prop: an unusable helper binding is the row, otherwise
+-- [finder] runs after the custom stream is seeded, so the draws it makes start
+-- from [seed].
+runPlannedProp : GenEnv ->
+  EvalEnv (Value e) ->
+  List GenPlan ->
+  String ->
+  Int ->
+  Int ->
+  List (String, Int) ->
+  (Unit -> <e> PropOutcome (Value e)) ->
+  <e> PropResult
+runPlannedProp genEnv env plans name seed cases propLines finder =
+  match helperFailure genEnv env plans
+    Some detail => runtimeResult name seed cases detail
+    None =>
+      beginCustomPropStream seed
+      propResultOf
+        (genEnvPlan genEnv)
+        plans
+        cases
+        seed
+        (lineOfPropName name propLines)
+        name
+        (finder ())
+
 propResultOf : PlanEnv ->
   List GenPlan ->
   Int ->
@@ -1618,35 +1657,61 @@ renderCounterexample _ _ [(name, _)] = name ++ " = <unplanned>"
 renderCounterexample env [] ((name, _) :: rest) =
   "\{name} = <unplanned>, \{renderCounterexample env [] rest}"
 
+-- A witness is written as `debug` writes the value. A piece that is a
+-- constructor applied to something, or a negative number, is `Applied`: it
+-- takes parentheses where it is a constructor argument and nowhere else.
+-- lint-disable-next-line rule-clone-type
+data Shown = Atom String | Applied String
+
+shownText : Shown -> String
+shownText (Atom text) = text
+shownText (Applied text) = text
+
+shownArg : Shown -> String
+shownArg (Atom text) = text
+shownArg (Applied text) = "(" ++ text ++ ")"
+
 renderPlanValue : PlanEnv -> GenPlan -> Value e -> String
-renderPlanValue _ GInt value = ppValue value
-renderPlanValue _ GBool (VBool True) = "True"
-renderPlanValue _ GBool (VBool False) = "False"
-renderPlanValue _ GBool value = ppValue value
-renderPlanValue _ GFloat value = ppValue value
-renderPlanValue _ GChar value = ppValue value
-renderPlanValue _ GString value = ppValue value
-renderPlanValue _ GUnit value = ppValue value
-renderPlanValue env (GList plan) (VList values) =
-  "[" ++ renderPlanValues env plan values ++ "]"
-renderPlanValue env (GArray plan) (VArray values) =
-  "[" ++ renderPlanValues env plan (arrayValues values) ++ "]"
-renderPlanValue _ (GOption _) (VCon "None" []) = "None"
-renderPlanValue env (GOption plan) (VCon "Some" [value]) =
-  "Some(" ++ renderPlanValue env plan value ++ ")"
-renderPlanValue env (GResult err _) (VCon "Err" [value]) =
-  "Err(" ++ renderPlanValue env err value ++ ")"
-renderPlanValue env (GResult _ ok) (VCon "Ok" [value]) =
-  "Ok(" ++ renderPlanValue env ok value ++ ")"
-renderPlanValue env (GTuple plans) (VTuple values) =
-  "(" ++ renderPlanValuePairs env plans values ++ ")"
-renderPlanValue env (nominal@(GNominal key _)) value =
+renderPlanValue env plan value = shownText (renderShown env plan value)
+
+renderShown : PlanEnv -> GenPlan -> Value e -> Shown
+renderShown _ GInt value = shownNumber value
+renderShown _ GBool (VBool True) = Atom "True"
+renderShown _ GBool (VBool False) = Atom "False"
+renderShown _ GBool value = Atom (ppValue value)
+renderShown _ GFloat value = shownNumber value
+renderShown _ GChar (VChar c) =
+  Atom (debugCharLit (arrayGetUnsafe 0 (stringToChars c)))
+renderShown _ GChar value = Atom (ppValue value)
+renderShown _ GString (VString s) = Atom (debugStringLit s)
+renderShown _ GString value = Atom (ppValue value)
+renderShown _ GUnit value = Atom (ppValue value)
+renderShown env (GList plan) (VList values) =
+  Atom ("[" ++ renderPlanValues env plan values ++ "]")
+renderShown env (GArray plan) (VArray values) =
+  Atom ("[|" ++ renderPlanValues env plan (arrayValues values) ++ "|]")
+renderShown _ (GOption _) (VCon "None" []) = Atom "None"
+renderShown env (GOption plan) (VCon "Some" [value]) =
+  Applied ("Some " ++ shownArg (renderShown env plan value))
+renderShown env (GResult err _) (VCon "Err" [value]) =
+  Applied ("Err " ++ shownArg (renderShown env err value))
+renderShown env (GResult _ ok) (VCon "Ok" [value]) =
+  Applied ("Ok " ++ shownArg (renderShown env ok value))
+renderShown env (GTuple plans) (VTuple values) =
+  Atom ("(" ++ renderPlanValuePairs env plans values ++ ")")
+renderShown env (nominal@(GNominal key _)) value =
   renderNominalValue env nominal key value
-renderPlanValue env (GCustom (CustomPlan key carrier _)) value =
+renderShown env (GCustom (CustomPlan key carrier _)) value =
   match displayCarrierPlans env (carrierArgs carrier)
     Some args => renderNominalValue env (GNominal key args) key value
     None => hiddenType key
-renderPlanValue _ _ _ = "<value>"
+renderShown _ _ _ = Atom "<value>"
+
+-- A number renders as `debug` does, in parentheses when it is negative.
+shownNumber : Value e -> Shown
+shownNumber value =
+  let text = ppValue value
+  if startsWith "-" text then Applied text else Atom text
 
 renderPlanValues : PlanEnv -> GenPlan -> List (Value e) -> String
 renderPlanValues env plan xs0 = go xs0
@@ -1659,12 +1724,11 @@ arrayValues : Array a -> List a
 arrayValues values = arrayValuesGo values 0 (arrayLength values)
 
 arrayValuesGo : Array a -> Int -> Int -> List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-arrayValuesGo _ index size
-  | index >= size = []
-arrayValuesGo values index size =
-  arrayGetUnsafe index values :: arrayValuesGo values (index + 1) size
+arrayValuesGo values index0 size = go index0
+  where
+    go index
+      | index >= size = []
+      | otherwise = arrayGetUnsafe index values :: go (index + 1)
 
 renderPlanValuePairs : PlanEnv -> List GenPlan -> List (Value e) -> String
 renderPlanValuePairs _ [] [] = ""
@@ -1676,7 +1740,7 @@ renderPlanValuePairs env (plan :: plans) (value :: values) =
     "\{rendered}, \{renderPlanValuePairs env plans values}"
 renderPlanValuePairs _ _ _ = "<value>"
 
-renderNominalValue : PlanEnv -> GenPlan -> TypeKey -> Value e -> String
+renderNominalValue : PlanEnv -> GenPlan -> TypeKey -> Value e -> Shown
 renderNominalValue env nominal key value = match planDef env key
   Ok (PlanDef _ owner _ visibility ctors) =>
     if nominalVisible env owner visibility then
@@ -1690,18 +1754,20 @@ nominalVisible _ _ PlanPublicCtors = True
 nominalVisible (PlanEnv root _ _ _ _) owner PlanLocal = owner == root
 nominalVisible (PlanEnv root _ _ _ _) owner PlanAbstract = owner == root
 
-hiddenType : TypeKey -> String
-hiddenType (TypeKey name _) = "<" ++ name ++ ">"
+hiddenType : TypeKey -> Shown
+hiddenType (TypeKey name _) = Atom ("<" ++ name ++ ">")
 
 renderVisibleNominal : PlanEnv ->
   GenPlan ->
   TypeKey ->
   List PlanCtor ->
   Value e ->
-  String
+  Shown
 renderVisibleNominal env nominal key ctors (VCon runtime values) =
   match runtimeCtor runtime ctors
     Some ctor => match instantiateCtor env nominal ctor
+      Ok (fields@((Some _, _) :: _)) =>
+        renderNamedCtor env ctor fields (zipNames (filterMap fst fields) values)
       Ok fields => renderPositionalCtor env ctor fields values
       Err _ => hiddenType key
     None => hiddenType key
@@ -1723,30 +1789,31 @@ renderPositionalCtor : PlanEnv ->
   PlanCtor ->
   List (Option String, GenPlan) ->
   List (Value e) ->
-  String
+  Shown
+renderPositionalCtor _ (PlanCtor source _ _) [] [] = Atom source
 renderPositionalCtor env (PlanCtor source _ _) fields values =
-  "\{source}(\{renderFields env fields values})"
+  match renderArgs env fields values
+    Some args => Applied (joinWith " " (source :: args))
+    None => Atom "<value>"
 
 renderNamedCtor : PlanEnv ->
   PlanCtor ->
   List (Option String, GenPlan) ->
   List (String, Value e) ->
-  String
+  Shown
 renderNamedCtor env (PlanCtor source _ _) fields values =
-  "\{source} { \{renderNamedFields env fields values} }"
+  Applied "\{source} { \{renderNamedFields env fields values} }"
 
-renderFields : PlanEnv ->
+-- The constructor arguments, each parenthesised where `debug` parenthesises it;
+-- `None` when the fields and the values disagree in number.
+renderArgs : PlanEnv ->
   List (Option String, GenPlan) ->
   List (Value e) ->
-  String
-renderFields _ [] [] = ""
-renderFields env ((_, plan) :: plans) (value :: values) =
-  let rendered = renderPlanValue env plan value
-  if isEmptyL plans || isEmptyL values then
-    rendered
-  else
-    "\{rendered}, \{renderFields env plans values}"
-renderFields _ _ _ = "<value>"
+  Option (List String)
+renderArgs _ [] [] = Some []
+renderArgs env ((_, plan) :: plans) (value :: values) =
+  map (shownArg (renderShown env plan value) :: _) (renderArgs env plans values)
+renderArgs _ _ _ = None
 
 renderNamedFields : PlanEnv ->
   List (Option String, GenPlan) ->

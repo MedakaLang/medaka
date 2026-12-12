@@ -1,0 +1,34 @@
+run	workload	metric	base_a18ef20a5	spares_941065250	candidate	candidate_source
+final_n11	list-walk	median_ms	172.85	158.80	107.13	0fe879126
+final_n11	list-walk	min_ms	165.30	152.93	104.54	0fe879126
+final_n11	cons-and-sum	median_ms	222.61	211.35	148.42	0fe879126
+final_n11	cons-and-sum	min_ms	215.25	205.97	143.93	0fe879126
+final_n11	linked-fold-callback	median_ms	316.80	138.81	118.80	0fe879126
+final_n11	linked-fold-callback	min_ms	309.20	132.03	116.11	0fe879126
+final_n11	list-walk	user_instructions_G	4.677	4.669	3.229	0fe879126
+final_n11	linked-fold-callback	user_instructions_G	6.043	4.131	3.419	0fe879126
+sites_memo_n9	list-walk	median_ms	176.9	163.7	158.6	working tree: inline call sites + per-address memo
+sites_memo_n9	cons-and-sum	median_ms	231.6	226.4	221.1	working tree: inline call sites + per-address memo
+sites_memo_n9	linked-fold-callback	median_ms	332.1	147.2	132.4	working tree: inline call sites + per-address memo
+sites_memo_n9	list-walk	user_instructions_G	4.677	4.669	4.533	working tree: inline call sites + per-address memo
+sites_memo_n9	linked-fold-callback	user_instructions_G	6.043	4.131	3.951	working tree: inline call sites + per-address memo
+word_moves_n7	list-walk	median_ms	169.77	159.50	151.01	238d1130d
+word_moves_n7	cons-and-sum	median_ms	225.28	213.29	205.43	238d1130d
+word_moves_n7	linked-fold-callback	median_ms	314.91	140.52	126.69	238d1130d
+word_moves_n7	list-walk	user_instructions_G	4.677	4.669	4.543	238d1130d
+word_moves_n7	linked-fold-callback	user_instructions_G	6.042	4.131	3.935	238d1130d
+page_bitmap_n5	list-walk	median_ms		164.80	158.63	working tree: per-page memo, 64 rows of start maps
+page_bitmap_n5	linked-fold-callback	median_ms		145.41	141.22	working tree: per-page memo, 64 rows of start maps
+page_bitmap_n5	list-walk	user_instructions_G		4.669	4.527	working tree: per-page memo, 64 rows of start maps
+page_bitmap_n5	linked-fold-callback	user_instructions_G		4.131	4.098	working tree: per-page memo, 64 rows of start maps
+page_rows_n5	list-walk	median_ms		166.50	159.74	working tree: per-page memo, 512 rows of size, phase, reciprocal
+page_rows_n5	linked-fold-callback	median_ms		141.80	138.56	working tree: per-page memo, 512 rows of size, phase, reciprocal
+page_rows_n5	list-walk	user_instructions_G		4.669	4.561	working tree: per-page memo, 512 rows of size, phase, reciprocal
+page_rows_n5	linked-fold-callback	user_instructions_G		4.131	4.153	working tree: per-page memo, 512 rows of size, phase, reciprocal
+fused_n5	list-walk	median_ms	175.38	164.13	113.13	0fe879126
+fused_n5	cons-and-sum	median_ms	226.98	213.18	152.48	0fe879126
+fused_n5	linked-fold-callback	median_ms	321.84	143.29	122.47	0fe879126
+ports_min_of_5	callback micro-benchmark	user_s	1.95	0.84	0.75	0fe879126
+ports_min_of_5	source-tree census	user_s	0.49	0.41	0.34	0fe879126
+ports_min_of_5	output normaliser	user_s	2.42	2.18	1.77	0fe879126
+ports_3_runs	JSON report	user_s		4.5	3.54 3.69 3.89	0fe879126

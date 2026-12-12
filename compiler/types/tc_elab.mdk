@@ -32,11 +32,11 @@ import types.tc_types.{
   MethodPredicateSlot,
   MethodReturnRequest,
   ModuleCtx,
-  PassEvidence,
-  PassMethod,
-  PendingEntry,
+  PassEvidence(..),
+  PassMethod(..),
+  PendingEntry(..),
   PendingMethodDict,
-  RecDictApp,
+  RecDictApp(..),
 }
 import types.tc_mono.{anyMember}
 import types.tc_state.{dictParamName, interners}
@@ -110,6 +110,8 @@ import frontend.ast.{
   Lit(..),
   Loc(..),
   MethodDefault(..),
+  NameRef(..),
+  Ns(..),
   Pat(..),
   Route(..),
   Ty(..),
@@ -119,6 +121,7 @@ import frontend.ast.{
   isI64Head,
   isU64Head,
   mapFunClause,
+  mkIdent,
   noBinderId,
   noDeclLoc,
   taggedFixedRange,
@@ -173,6 +176,7 @@ import support.util.{
 import list.{drop, elemIndex, range, replicate, reverse, take}
 import types.runtime_grants.{fileGrantExterns}
 import types.chain_key.{isConstrainedTy}
+import frontend.ast_walk.{mapDeclBodies}
 import frontend.desugar.{mapChildren, mapProg}
 import map as IdMap
 
@@ -212,11 +216,11 @@ localAbsFor gctx name =
 -- dict_pass for locals: an abstracted binder takes its dictionary parameters, and an
 -- occurrence of a binder that abstracted nothing is a plain variable again.
 rewriteLocalDictExpr : GraphCtx -> Expr -> Expr
-rewriteLocalDictExpr gctx (EDictAt n ev)
+rewriteLocalDictExpr gctx (EDictAt n r ev)
   | isLocalAbsName n = match localAbsFor gctx n
-    Some _ => EDictAt n ev
+    Some _ => EDictAt n r ev
     None => EVar n
-  | otherwise = EDictAt n ev
+  | otherwise = EDictAt n r ev
 rewriteLocalDictExpr gctx (ELet m r (PVar x xloc bid) e1 e2) =
   match localAbsFor gctx x
     Some la => ELet m r (PVar x xloc bid) (prependLocalDicts la.laParams e1) e2
@@ -283,46 +287,6 @@ wholeDomainExpr st (EVar n) = match omLookup n fileGrantExterns
 -- every other node: its children, through the one traversal every pass shares
 wholeDomainExpr st e = mapChildren (wholeDomainExpr st) e
 
--- Apply [f] once to the root of every expression a declaration holds.
-mapDeclBodies : (Expr -> Expr) -> Decl -> Decl
-mapDeclBodies f (DFunDef pub n ps e site bid) = DFunDef pub n ps (f e) site bid
-mapDeclBodies f (DLetGroup pub binds) =
-  DLetGroup
-    pub
-    (map
-      (b => match b
-        LetBind n clauses site bid =>
-          LetBind n (map (mapFunClause f) clauses) site bid)
-      binds)
-mapDeclBodies f (d@(DInterface { methods, ... })) = DInterface { d |
-  methods =
-    map
-      (m => match m
-        IfaceMethod n ty def mloc =>
-          IfaceMethod
-            n
-            ty
-            (map
-              (dm => match dm
-                MethodDefault cs => MethodDefault (map (mapFunClause f) cs))
-              def)
-            mloc)
-      methods,
-}
-mapDeclBodies f (d@(DImpl { methods, ... })) = DImpl { d |
-  methods =
-    map
-      (m => match m
-        ImplMethod n ps e => ImplMethod n ps (f e))
-      methods,
-}
-mapDeclBodies f (DProp pub name params body) = DProp pub name params (f body)
-mapDeclBodies f (DTest pub name body) = DTest pub name (f body)
-mapDeclBodies f (DAttrib attrs d) = DAttrib attrs (mapDeclBodies f d)
--- a declaration with no expression body (data, signatures, imports, externs)
-mapDeclBodies _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
-  d
-
 isSourceless : GraphCtx -> Int -> Bool
 isSourceless gctx i = IdMap.has i gctx.graphRun.grants.gsSourceless.value
 
@@ -334,6 +298,19 @@ builtinMethodIfaceWord : GraphCtx -> String -> String
 builtinMethodIfaceWord gctx method = match builtinClassOfMethod method
   Some c => ifaceWordOf (builtinClassOrigin gctx c) (builtinClassName c)
   None => ""
+
+-- The identity of the method an operator or literal denotes: the built-in class's own
+-- method, wherever the module's scope binds the spelling.  A class the drive has no
+-- identity for is a defect of the drive's class table, not something to spell.
+builtinMethodRef : GraphCtx -> String -> NameRef
+builtinMethodRef gctx method =
+  let ident = do
+    c <- builtinClassOfMethod method
+    mkIdent NsMethod (builtinClassOrigin gctx c) method
+  Global
+    (optionOrPanic
+      "builtinMethodRef: no identity for the method of an operator or literal"
+      ident)
 
 builtinClassOfMethod : String -> Option BuiltinClass
 builtinClassOfMethod "eq" = Some BEq
@@ -748,7 +725,7 @@ grantDecl gctx pe mid decl0 = go decl0
     go (DTest pub name body) = DTest pub name (grantExpr gctx pe body)
     go (DAttrib attrs d) = DAttrib attrs (go d)
     -- a declaration with no expression body (data, signatures, imports, externs)
-    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
+    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
       d
 
 -- A method that takes grants declares them after its value arguments, so the
@@ -885,7 +862,7 @@ grantExpr gctx pe e =
 grantExprInner : GraphCtx -> PassEvidence -> Expr -> Expr
 grantExprInner gctx pe (ELam pats body) = ELam pats (grantBody gctx pe body)
 grantExprInner gctx pe (e@(EApp _ _)) = match grantSpine e []
-  (EDictAt n ev, args) => match grantOccOf gctx ev
+  (EDictAt n _ ev, args) => match grantOccOf gctx ev
     Some occ => match occ.goTrailing
       Some arity =>
         saturateGrants
@@ -896,21 +873,21 @@ grantExprInner gctx pe (e@(EApp _ _)) = match grantSpine e []
           (map (grantExpr gctx pe) args)
       None => mapChildren (grantExpr gctx pe) e
     None => mapChildren (grantExpr gctx pe) e
-  (EMethodAt n ev, args) => match methodGrantUse gctx pe n ev
+  (EMethodAt n r ev, args) => match methodGrantUse gctx pe n ev
     MethodGrants arity grants =>
       saturateGrants
         gctx.graphRun.grants
-        (EMethodAt n ev)
+        (EMethodAt n r ev)
         arity
         grants
         (map (grantExpr gctx pe) args)
     NoGrants => mapChildren (grantExpr gctx pe) e
   _ => mapChildren (grantExpr gctx pe) e
-grantExprInner gctx _ (EDictAt n ev) = grantUse gctx n ev
-grantExprInner gctx pe (EMethodAt n ev) = match methodGrantUse gctx pe n ev
+grantExprInner gctx _ (EDictAt n r ev) = grantUse gctx n r ev
+grantExprInner gctx pe (EMethodAt n r ev) = match methodGrantUse gctx pe n ev
   MethodGrants arity grants =>
-    saturateGrants gctx.graphRun.grants (EMethodAt n ev) arity grants []
-  NoGrants => EMethodAt n ev
+    saturateGrants gctx.graphRun.grants (EMethodAt n r ev) arity grants []
+  NoGrants => EMethodAt n r ev
 grantExprInner gctx pe (ELet m r (PVar x xloc bid) e1 e2) =
   ELet
     m
@@ -961,9 +938,9 @@ grantSpine e args = (e, args)
 
 -- A use of a source binding: the head applied to its grants.  A grant-only use
 -- of a binding that quantifies nothing is the plain variable it stood for.
-grantUse : GraphCtx -> String -> EvId -> Expr
-grantUse gctx n ev =
-  let head = if isGrantOnlyEv gctx ev then EVar n else EDictAt n ev
+grantUse : GraphCtx -> String -> NameRef -> EvId -> Expr
+grantUse gctx n r ev =
+  let head = if isGrantOnlyEv gctx ev then ERef n r else EDictAt n r ev
   match grantOccOf gctx ev
     None => head
     Some occ => match occ.goTrailing
@@ -1265,6 +1242,7 @@ rewriteBinopExpr mctx pe (ENumLit n ev _) = match evSiteLitIn (passIndex pe) ev
       EApp
         (EMethodAt
           "fromInt"
+          (builtinMethodRef mctx.mcGraph "fromInt")
           (mintMethodCellWith
             mctx
             pe
@@ -1305,7 +1283,7 @@ rewriteBinopExpr _mctx _ e = e
 negatedI32Lit : Expr -> Option Int
 negatedI32Lit (ELoc _ e) = negatedI32Lit e
 negatedI32Lit (ELit (LInt n)) = negatedInI32 n
-negatedI32Lit (EApp (EMethodAt "fromInt" _) (ELit (LInt n))) = negatedInI32 n
+negatedI32Lit (EApp (EMethodAt "fromInt" _ _) (ELit (LInt n))) = negatedInI32 n
 -- Every other operand is ordinary negation, which `Num I32` wraps.
 negatedI32Lit _ = None
 
@@ -1349,6 +1327,8 @@ binopRouteSplit : Route -> (Route, List Route)
 binopRouteSplit (RKey tag reqs sups) = (RKey tag [] sups, reqs)
 binopRouteSplit r = (r, [])
 
+-- `/=` negates the `eq` call with a conditional, not a call of `not`: a name the pass
+-- inserts after resolve is captured by any binder of that spelling in scope.
 binopMethodApp : ModuleCtx ->
   PassEvidence ->
   String ->
@@ -1364,6 +1344,7 @@ binopMethodApp mctx pe op l r route =
       (EApp
         (EMethodAt
           method
+          (builtinMethodRef mctx.mcGraph method)
           (mintMethodCellWith
             mctx
             pe
@@ -1373,7 +1354,7 @@ binopMethodApp mctx pe op l r route =
             (snd split)))
         l)
       r
-  if op == "/=" then EApp (EVar "not") call else call
+  if op == "/=" then EIf call (ELit (LBool False)) (ELit (LBool True)) else call
 
 -- The EUnOp analogue of binopMethodApp: one operand, no `/=`-style postfix
 -- (unopMethod only ever routes `-`).  Reuses binopRouteSplit (a generic
@@ -1385,6 +1366,7 @@ unopMethodApp mctx pe op e route =
   EApp
     (EMethodAt
       method
+      (builtinMethodRef mctx.mcGraph method)
       (mintMethodCellWith
         mctx
         pe
@@ -1432,7 +1414,7 @@ dictPassDecl mctx pe names decl0 = go decl0
     go (d@(DInterface { typarams, methods, ... })) =
       DInterface { d | methods = map (ifaceDictPassMethod typarams) methods }
     go (DAttrib attrs d) = DAttrib attrs (go d)
-    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DTypeAlias {  } | DNewtype {  })) =
+    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DTypeAlias {} | DNewtype {})) =
       d
 
 -- DLetGroup binding dict-pass: prepend the member's dict params to every clause.
@@ -1595,9 +1577,9 @@ routeRDictName (RNone | RScalar _) = []
 -- there, so both are scanned for implDictPassMethods' usesImplDict gate to prepend
 -- the matching param.
 collectDictSites : PassEvidence -> Expr -> List String
-collectDictSites pe (EDictAt _ ev) =
+collectDictSites pe (EDictAt _ _ ev) =
   siteRDictNamesL (evDictRoutesIn (passIndex pe) ev)
-collectDictSites pe (EMethodAt _ ev) =
+collectDictSites pe (EMethodAt _ _ ev) =
   let (PassMethod _ tag dicts) = passMethodOf pe ev
   siteRDictName tag ++ siteRDictNamesL dicts
 collectDictSites pe (ELoc _ e) = collectDictSites pe e
@@ -1632,12 +1614,13 @@ collectDictSites pe (EIndex e i) =
   collectDictSites pe e ++ collectDictSites pe i
 collectDictSites pe (EAnnot e _) = collectDictSites pe e
 collectDictSites pe (EBlock stmts) = flatMap (doStmtDictSites pe) stmts
-collectDictSites pe (ERecordCreate _ fs) = flatMap (fieldAssignDictSites pe) fs
+collectDictSites pe (ERecordCreate _ _ fs) =
+  flatMap (fieldAssignDictSites pe) fs
 collectDictSites pe (ERecordUpdate e fs _) =
   collectDictSites pe e ++ flatMap (fieldAssignDictSites pe) fs
-collectDictSites pe (EVariantUpdate _ e fs) =
+collectDictSites pe (EVariantUpdate _ _ e fs) =
   collectDictSites pe e ++ flatMap (fieldAssignDictSites pe) fs
-collectDictSites _ (ELit _ | EVar _ | ESection _ | EDo _ _ | EStringInterp _ | EGuards _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+collectDictSites _ (ELit _ | EVar _ | ESection _ | EDo _ _ | EStringInterp _ | EGuards _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 letBindDictSites : PassEvidence -> LetBind -> List String
@@ -1694,7 +1677,7 @@ dictParamsFrom n start count
       :: dictParamsFrom n (start + 1) (count - 1)
 
 -- E5/E6: final dict-pass of the stamped module trees, on every path.
--- [dictNames] is the prelude + module `=>`-constrained fn set.
+-- [dictNames] gives each module's definitions that take dictionary parameters.
 -- E6: each module's typecheck calls `freshModuleCtx`, which clears funConstraintsRef,
 -- so by this final pass only the LAST module's constraint arities survive — a
 -- core-level constrained fn like `clamp` would get `dictArityOf` = 0 and NO leading
@@ -1721,7 +1704,7 @@ dictParamsFrom n start count
 -- shipped trees), so only the user modules are passed.
 export
 dictPassModulesIfEnabled : ModuleCtx ->
-  List String ->
+  (String -> List Decl -> List String) ->
   Bool ->
   List Decl ->
   List (String, List Decl) ->
@@ -1913,7 +1896,7 @@ scopeSlotsFor (ScopeSlotIndexed core defs proms) promoted mods scope =
 -- question for every module, so nothing here re-walks the import graph.
 dictPassModulesScoped : ModuleCtx ->
   EvIndex ->
-  List String ->
+  (String -> List Decl -> List String) ->
   List ((String, String), List PredicateSlot) ->
   OrdMap (OrdMap Unit) ->
   List Decl ->
@@ -1956,7 +1939,7 @@ dictPassModulesScoped mctx idx dn pq reach core2 mods xs = go xs
         scopeMethodPredicateSlots
           mctx.mcGraph.crossRun.crossModuleMethodPredicateSlotsQualRef.value
           scopeMods
-      (mid, dictPass mctx idx mid dn prog) :: go rest
+      (mid, dictPass mctx idx mid (dn mid prog) prog) :: go rest
 
 -- the arity table for a scope: every `=>`-constrained signature in [scope]
 -- (constrainedSigPredicateSlots) PLUS the joint-discovered promoted-fn slots whose fn is

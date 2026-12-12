@@ -1,0 +1,26 @@
+import types.publish.{PubScheme(..), LiveCell(..), VarKind(..), graphCells}
+import types.repr.{Mono(..), Tyvar(..), Scheme(..)}
+import types.effect_rows.{pureRow}
+import list.{replicate}
+import support.timer.{allocSnap}
+
+row name ty = (name, PubScheme {
+  psScheme = Forall [] [] [] [] pureRow ty,
+  psContext = [],
+})
+
+main =
+  let count = match args ()
+    ["many"] => 100000
+    ["wide"] => 20000
+    _ => 1000
+  let both = TFun (TVar (Ref (Unbound 10 1))) pureRow (TVar (Ref (Unbound 11 1)))
+  let rows = [row "first" both] ++ replicate count (row "clean" (TRigid "s"))
+  let more = [row "last" (TVar (Ref (Unbound 19 1)))]
+  let before = allocSnap ()
+  let cells = graphCells [rows, [], more]
+  let after = allocSnap ()
+  if cells == [WeakVar "first" TyVarK 10, WeakVar "first" TyVarK 11, WeakVar "last" TyVarK 19] then
+    println (floatToString (after - before))
+  else
+    panic "wrong cell order or multiplicity"

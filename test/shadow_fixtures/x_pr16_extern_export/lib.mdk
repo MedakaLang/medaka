@@ -1,0 +1,6 @@
+export
+extern __setRef__ : Ref Int -> Int -> Unit
+
+export
+helper : Int
+helper = 1

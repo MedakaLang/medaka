@@ -1,0 +1,66 @@
+#include "load.c"
+#include <gc/gc.h>
+#include <assert.h>
+
+const long long MDK_PROGRAM_ABI_SYMBOL=MDK_ABI_VERSION;
+static uint32_t u32(const unsigned char *p){uint32_t x;memcpy(&x,p,4);return x;}
+typedef struct { word *a,*b; unsigned words; int pointer; } Cell;
+static size_t cells,edges,shared,variables,tests;
+static void check(const Entry *e, int broken) {
+  word *left=(word*)(intptr_t)fresh_entry(e);
+  word *right=broken?left:(word*)(intptr_t)fresh_entry(e);
+  assert(left && right);
+  GC_gcollect();
+  size_t n=e->bytes/8;
+  const word *expected=(const word*)(compact_data+e->start);
+  Cell *seen=calloc(n,sizeof(*seen));size_t *queue=calloc(e->ncells,sizeof(*queue));
+  size_t p=0;
+  for(unsigned i=0;i<e->ncells;i++) {
+    unsigned size=u32(compact_data+e->sizes+4*i);
+    assert(size && p+size<=n);
+    seen[p].words=size;p+=size;
+  }
+  assert(p==n);
+  for(unsigned i=0;i<e->nrefs;i++)seen[u32(compact_data+e->refs+4*i)].pointer=1;
+  p=e->roots[4]/8;seen[p].a=left;seen[p].b=right;
+  size_t head=0,tail=0;queue[tail++]=p;
+  while(head<tail) {
+    p=queue[head++];Cell c=seen[p];
+    assert(c.words && GC_base(c.a)==c.a && GC_base(c.b)==c.b);
+    assert(GC_size(c.a)>=c.words*8 && GC_size(c.b)>=c.words*8);
+    for(unsigned i=0;i<c.words;i++) {
+      if(!seen[p+i].pointer) {
+        assert(c.a[i]==expected[p+i] && c.b[i]==expected[p+i]);continue;
+      }
+      size_t target=(uint64_t)expected[p+i]/8;
+      assert(expected[p+i]%8==0 && target<n && seen[target].words);
+      word *a=(word*)(intptr_t)c.a[i],*b=(word*)(intptr_t)c.b[i];
+      if(seen[target].a) {assert(seen[target].a==a && seen[target].b==b);shared++;}
+      else {assert(a && b && tail<e->ncells);seen[target].a=a;seen[target].b=b;queue[tail++]=target;}
+      edges++;
+    }
+    cells++;
+  }
+  for(size_t i=0;i<tail;i++) {
+    Cell c=seen[queue[i]];
+    if(c.a[0]==MDK_REF_TAG) {
+      assert(c.words==2);
+      word save=c.a[1],other=c.b[1];
+      c.a[1]=other==13?17:13;
+      assert(c.b[1]==other);
+      c.a[1]=save;variables++;
+    }
+  }
+  GC_reachable_here(left);GC_reachable_here(right);
+  free(queue);free(seen);tests++;
+}
+int mdk_program_main(int argc,char **argv){
+  printf("interior pointers %d\n",GC_get_all_interior_pointers());
+  if(getenv("EXPECT_INTERIOR")) assert(atoi(getenv("EXPECT_INTERIOR"))==GC_get_all_interior_pointers());
+  for(size_t i=0;i<compact_count;i++){const Entry *e=compact_entries+i;
+    const char *name=(const char*)compact_data+e->start+e->roots[0]+24;
+    if(e->roots[0]==e->roots[1] || !strcmp(name,"@prelude-facts"))check(e,argc>1);
+  }
+  printf("%zu modules, %zu cells, %zu links, %zu repeated references, %zu independent mutable cells\n",tests,cells,edges,shared,variables);
+  return tests && variables && shared?0:1;
+}

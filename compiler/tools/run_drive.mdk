@@ -1,0 +1,125 @@
+-- The run engine determines which parts of the checked program must come
+-- from this drive. Only the linked VM can execute library code without trees.
+import support.ordmap.{omEmpty, omKeys}
+import tools.run_args.{RunEngine(..)}
+import tools.vm_run.{
+  RunProgram, LinkVerdict(..), ServedStdlib(..), VmPath(..), vmPathFor,
+  vmLinkVerdict
+}
+import types.serve_policy.{ServedLibraries(..), noServedLibraries}
+import driver.interface_files.{
+  PreludeInputs, seedCheckedLibraries, seedStdlibTreeFiles
+}
+import driver.diagnostics.{FrontDriveIn(..), servingKeys, servingTreeKeys}
+import driver.loader.{LoadedDecls}
+import driver.main_autoprint.{
+  asyncMainShapeError, executedMainInputs, valueMainCandidate
+}
+import frontend.ast.{Decl}
+import frontend.resolve.{resolvedCore, resolvedModules}
+import tools.check_policy.{EntryAnalysis, analyzeKeyedReport}
+import types.tc_types.{DriveOutputs(..)}
+import types.publish.{TcReport}
+import types.capability_manifest.{EntryKey(..)}
+
+-- How `run` drives the program: serving its stdlib modules from their
+-- interface files, or checking every module.
+public export data RunDrive =
+  | ServeStdlib
+  | ServeTrees
+  | CheckAll
+  deriving (Eq, Debug)
+
+-- What `run`'s drive is chosen from, all of it known before the drive: the
+-- engine, the VM's link verdict, whether `--json` was given, whether interface
+-- files are read at all (`MEDAKA_NO_INTERFACE`) and whether the program loads a
+-- stdlib module.
+public export data DriveFacts = DriveFacts {
+  dfEngine : RunEngine,
+  dfLink : Result String LinkVerdict,
+  dfJson : Bool,
+  dfInterfaces : Bool,
+  dfStdlibImport : Bool,
+}
+
+-- A linked VM lowers only the user modules. A plain evaluator run can
+-- instead take the marked library trees from the files its loader verified.
+export
+runDriveFor : DriveFacts -> RunDrive
+runDriveFor facts = match (facts.dfEngine, facts.dfLink)
+  (VmEngine, Ok verdict) if facts.dfInterfaces
+    && facts.dfStdlibImport
+    && not facts.dfJson
+    && vmPathFor False verdict == ViaPackage => ServeStdlib
+  (EvalEngine, _) if facts.dfInterfaces
+    && facts.dfStdlibImport
+    && not facts.dfJson => ServeTrees
+  _ => CheckAll
+
+-- The VM's link verdict for the stdlib under [stdlibRoot]; the eval engine
+-- reads no package, and never reads this.
+export
+runLinkVerdict : RunEngine ->
+  String ->
+  (Unit -> <IO> Option (List (String, String))) ->
+  <IO, FileRead> Result String LinkVerdict
+runLinkVerdict EvalEngine _ _ = Err "the eval engine links no package"
+runLinkVerdict VmEngine root loaded = vmLinkVerdict root loaded
+
+-- What the VM is told of a drive that served the stdlib: the drive's stamped
+-- stdlib declarations [modules], and [fullDrive], a full drive of the same
+-- program (`ServedStdlib`); None for a drive that checked every module.
+export
+servedFor : RunDrive ->
+  List (String, List Decl) ->
+  (Unit -> <IO> Result String RunProgram) ->
+  Option ServedStdlib
+servedFor ServeTrees _ _ = None
+servedFor CheckAll _ _ = None
+servedFor ServeStdlib modules fullDrive = Some ServedStdlib {
+  stampedModules = modules,
+  fullDrive = fullDrive,
+}
+
+-- The libraries whose trees or facts this drive loaded from disk, and what their
+-- facts files carry (nothing for trees).
+export
+seedRun : (String -> <IO> Unit) ->
+  RunDrive ->
+  PreludeInputs ->
+  List String ->
+  List LoadedDecls ->
+  List (String, List Decl) ->
+  <IO> ServedLibraries
+seedRun stop ServeTrees prelude owned raw decls = ServedLibraries {
+  slIds = omKeys (seedStdlibTreeFiles stop prelude owned raw decls),
+  slDiags = omEmpty,
+}
+seedRun stop ServeStdlib prelude owned raw _ =
+  seedCheckedLibraries stop prelude owned raw
+seedRun _ CheckAll _ _ _ _ = noServedLibraries
+
+export
+elaborateRun : (String -> <IO> Unit) ->
+  RunDrive ->
+  List String ->
+  FrontDriveIn ->
+  EntryKey ->
+  <IO> (EntryAnalysis, TcReport, DriveOutputs)
+elaborateRun stop drive seeded d executionDriver =
+  let resolved = d.fdResolved
+  let modsD = resolvedModules resolved
+  let (analysis, report, outputs) =
+    analyzeKeyedReport
+      (match drive
+        ServeStdlib => servingKeys d
+        ServeTrees => servingTreeKeys seeded d
+        CheckAll => None)
+      (executedMainInputs d.fdInputs executionDriver modsD)
+      (valueMainCandidate (resolvedCore resolved) modsD)
+      (Some executionDriver.binding)
+      resolved
+  let _ = match asyncMainShapeError outputs.doEntryOutcome modsD
+    Some msg => stop msg
+    None => ()
+  (analysis, report, outputs)

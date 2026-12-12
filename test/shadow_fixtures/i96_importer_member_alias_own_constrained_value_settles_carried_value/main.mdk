@@ -1,0 +1,5 @@
+-- L10(a,c), L5: the i95 hub read through a member alias `{pick as p2}`; the
+-- alias binds the own constrained value, so `p2 5` is 17 on every verb
+import lib.h.{pick as p2}
+
+main = println (p2 5)

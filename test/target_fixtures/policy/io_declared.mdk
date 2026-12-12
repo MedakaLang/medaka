@@ -1,0 +1,5 @@
+-- `IO` in a signature stands for every host effect.
+main : <IO> Unit
+main = match runCommand "echo" ["hi"]
+  Ok (_, out, _) => putStr out
+  Err reason => putStrLn reason

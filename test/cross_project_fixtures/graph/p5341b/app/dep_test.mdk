@@ -1,0 +1,4 @@
+import test.{expectEqual}
+import lib.one as O
+
+test "the dependency module" = expectEqual "dep lib.one" O.who

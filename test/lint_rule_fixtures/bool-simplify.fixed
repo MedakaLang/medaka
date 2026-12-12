@@ -1,8 +1,8 @@
 -- Fixture for rule-bool-simplify.  The line below each `expect-next-line`
--- marker is the line the rule reports.  The rule reports the line of the
--- declaration that holds the expression, so each positive is a one-line
--- declaration; a finding inside an interface default is reported at the
--- interface header.
+-- marker is the line the rule reports.  The rule reports the line where the
+-- expression starts, so a positive inside a longer body has its marker
+-- directly above that line, and one in an interface default sits in the
+-- interface.
 
 -- expect-next-line rule-bool-simplify
 ifTrueFalse c = c
@@ -31,10 +31,10 @@ prop "redundant comparison in a prop body" (b : Bool) = b == b
 -- expect-next-line rule-bool-simplify
 let rec loop b = b
 
--- expect-next-line rule-bool-simplify
 interface Flag a where
   flag : a -> Bool
   both : a -> Bool
+  -- expect-next-line rule-bool-simplify
   both x = flag x
 
 nearMisses c x =

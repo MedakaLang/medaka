@@ -1,0 +1,5 @@
+-- L2 rung 1: the parameter `otherwise` (41) is the bare name, so `f 41` is 42, never the prelude `True` read as 1
+f : Int -> Int
+f otherwise = otherwise + 1
+
+main = println (f 41)

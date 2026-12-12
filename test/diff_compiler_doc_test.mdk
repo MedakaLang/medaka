@@ -15,8 +15,8 @@ import compiler_cli_test_support.{fixtureStems}
 import string.{lines, startsWith, endsWith, replaceAll, split, join}
 import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import test.{
-  Expectation, expectAll, expectEach, expectGolden, expectAtLeast,
-  expectSatisfies, expectTextContainsAll, fail, pass
+  Expectation, expectAll, expectEach, expectGolden, expectAtLeast, expectFalse,
+  expectSatisfies, expectTextContainsAll, expectTrue, fail, pass
 }
 
 fixDir : Unit -> <IO> String
@@ -226,6 +226,95 @@ test "medaka doc: library mode refuses a duplicate module basename" = withScratc
         Ok _ => fail "duplicate basename wrote samename.md before refusing"
         Err _ => pass)
 
+-- `--out` names a path that already exists: a directory is reused, anything
+-- else (a regular file, a dangling link, a path under a file) is refused with
+-- the line `medaka doc: --out <out>: <host text>` on stderr. Graded on the exit
+-- code and on that line: `Some line` must be printed, `None` must not be.
+docOutExpect : String ->
+  Int ->
+  Option String ->
+  <Exec, IO, FileRead> Expectation
+docOutExpect out wantCode wantLine =
+  let args = ["doc", "--out", out, "\{libFix ()}/alpha.mdk"]
+  match boundedVerb (medakaBin ()) args
+    Err e => fail "could not spawn medaka doc --out \{out}: \{e}"
+    Ok (code, stdout, stderr) =>
+      if code /= wantCode then
+        fail
+          "medaka doc --out \{out} exited \{intToString code}, wanted \{intToString wantCode}:\n\{stdout}\{stderr}"
+      else match wantLine
+        Some line => expectTextContainsAll [line] (stdout ++ stderr)
+        None => expectFalse (hasSubstr "medaka doc: --out" (stdout ++ stderr))
+
+-- `afile`, a regular file; `dangling`, a link to nothing; `adir`, a directory.
+docOutFixtures : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+docOutFixtures base = do
+  () <- writeFile "\{base}/afile" "x"
+  () <- mkdirAll "\{base}/adir"
+  match boundedVerb "ln" ["-s", "nowhere", "\{base}/dangling"]
+    Err e => Err e
+    Ok (0, _, _) => Ok ()
+    Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
+
+test "medaka doc: --out refuses a regular file, a dangling link or a path under a file and reuses a directory" = withScratchDir
+  (base => match docOutFixtures base
+    Err e => fail "could not stage the --out fixtures: \{e}"
+    Ok _ => expectAll [
+      docOutExpect
+        "\{base}/afile"
+        1
+        (Some "medaka doc: --out \{base}/afile: File exists"),
+      docOutExpect
+        "\{base}/dangling"
+        1
+        (Some "medaka doc: --out \{base}/dangling: File exists"),
+      docOutExpect
+        "\{base}/afile/sub"
+        1
+        (Some "medaka doc: --out \{base}/afile/sub: Not a directory"),
+      docOutExpect "\{base}/adir" 0 None,
+    ])
+
+-- A `*_test.mdk` target holds a module's tests, not library surface: it gets no
+-- page, no index section and no inventory row, while its sibling does.
+-- `base` is the caller's own directory (withScratchDir).
+testTargetRun : String ->
+  <Exec, IO, FileRead> Result String (Int, String, String)
+testTargetRun base = do
+  a <- readFile "\{libFix ()}/alpha.mdk"
+  _ <- mkdirAll "\{base}/out"
+  _ <- writeFile "\{base}/probe_test.mdk" a
+  res <- boundedVerb (medakaBin ()) [
+    "doc",
+    "--out",
+    "\{base}/out",
+    "\{libFix ()}/alpha.mdk",
+    "\{base}/probe_test.mdk",
+  ]
+  Ok res
+
+testTargetChecks : String -> <FileRead> Expectation
+testTargetChecks out = match readFile "\{out}/index.md"
+  Err e => fail "library mode wrote no index.md: \{e}"
+  Ok index => match readFile "\{out}/inventory.json"
+    Err e => fail "library mode wrote no inventory.json: \{e}"
+    Ok inventory => expectAll [
+      expectTrue (present (pageOf out "alpha.md")),
+      expectFalse (present (pageOf out "probe_test.md")),
+      expectTrue (hasSubstr "\"module\":\"alpha\"" inventory),
+      expectFalse (hasSubstr "probe_test" inventory),
+      expectFalse (hasSubstr "probe_test" index),
+    ]
+
+test "medaka doc: library mode writes no page or inventory row for a *_test.mdk target" = withScratchDir
+  (base => match testTargetRun base
+    Err e => fail "could not stage the test-sibling probe: \{e}"
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail "library-mode doc exited \{intToString code}: \{out}\{err}"
+      else
+        testTargetChecks "\{base}/out")
+
 -- ── rendered examples and layout (direct property checks) ──────────────────
 
 -- Fence count must agree with medaka test's doctest count (one each).
@@ -306,3 +395,136 @@ malformedDocIn dir =
 
 test "medaka doc reports malformed single-file input" =
   withScratchDir malformedDocIn
+
+-- A project whose package graph is rejected has no page: `doc` prints the
+-- load error's own text, the line `medaka check` prints, and exits 1, also for a
+-- file that imports nothing.  `ok/` is the clean control.
+docInProject : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
+docInProject dir manifest main = do
+  _ <- boundedVerb "mkdir" ["-p", dir]
+  _ <- writeFile "\{dir}/medaka.toml" manifest
+  _ <- writeFile "\{dir}/main.mdk" main
+  boundedVerb (medakaBin ()) ["doc", "\{dir}/main.mdk"]
+
+faultRow : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> (String, Expectation)
+faultRow label manifest main needles = (
+  label,
+  withScratchDir (dir => match docInProject "\{dir}/p" manifest main
+    Err e => fail "could not stage or run: \{e}"
+    Ok (1, _, err) => expectAll [
+      expectTextContainsAll needles err,
+      expectFalse (hasSubstr "unresolved import graph" err),
+    ]
+    Ok (code, _, err) =>
+      fail "doc exited \{intToString code}, wanted 1: \{err}"),
+)
+
+test "medaka doc of a project with a package fault prints the fault and exits 1" = expectEach
+  [
+    faultRow
+      "a path dependency whose directory is missing, in a file with no import"
+      "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
+      "main = println \"hi\"\n"
+      ["medaka.toml:5: dependency `x` names a directory that does not exist"],
+    faultRow
+      "a git dependency that is not fetched"
+      "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"git+file:///nonexist/json5.git#0123456789abcdef0123456789abcdef01234567\"\n"
+      "import json5.core as J\nmain = println J.v\n"
+      [
+        "dependency `json5`",
+        "is not fetched",
+        "Run `medaka fetch`",
+      ],
+    faultRow
+      "a manifest line that is refused"
+      "[package]\nname = \"app\"\nkey = \"\"\"\nabc\n\"\"\"\n"
+      "main = println \"hi\"\n"
+      ["`key` opens a multi-line string"],
+    (
+      "a clean project still renders its page",
+      withScratchDir
+        (dir =>
+          match (docInProject
+            "\{dir}/p"
+            "[package]\nname = \"app\"\n"
+            "main = println \"hi\"\n")
+            Err e => fail "could not stage or run: \{e}"
+            Ok (0, out, _) => expectTextContainsAll ["# main"] out
+            Ok (code, _, err) =>
+              fail "doc exited \{intToString code}, wanted 0: \{err}"),
+    ),
+  ]
+
+-- An import fault prints as `medaka check` prints it: the file and line of the
+-- import, a caret under it, the available modules for an unknown module.  Each
+-- file is `(directory under the scratch dir, name, text)`; the page is asked of
+-- `app/main.mdk`.
+stageFiles : String ->
+  List (String, String, String) ->
+  <IO, FileRead, FileWrite> Result String Unit
+stageFiles _ [] = Ok ()
+stageFiles dir ((sub, name, text) :: rest) = do
+  _ <- mkdirAll "\{dir}/\{sub}"
+  _ <- writeFile "\{dir}/\{sub}/\{name}" text
+  stageFiles dir rest
+
+importFaultRow : String ->
+  List (String, String, String) ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> (String, Expectation)
+importFaultRow label files needles = (
+  label,
+  withScratchDir (dir => match stageFiles dir files
+    Err e => fail "could not stage: \{e}"
+    Ok _ => match boundedVerb (medakaBin ()) ["doc", "\{dir}/app/main.mdk"]
+      Err e => fail "could not spawn medaka doc: \{e}"
+      Ok (1, _, err) => expectAll [
+        expectTextContainsAll needles err,
+        expectFalse (hasSubstr "unresolved import graph" err),
+      ]
+      Ok (code, _, err) =>
+        fail "doc exited \{intToString code}, wanted 1: \{err}"),
+)
+
+test "medaka doc of a file with an import fault prints it located, as check does" = expectEach
+  [
+    importFaultRow
+      "an unknown module in the entry"
+      [
+        ("app", "medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app", "main.mdk", "import nosuch.mod as N\nmain = println \"hi\"\n"),
+      ]
+      [
+        "main.mdk:1:0: unknown module: nosuch.mod; available modules:",
+        "1 | import nosuch.mod as N",
+      ],
+    importFaultRow
+      "a cycle"
+      [
+        ("app", "medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app", "a.mdk", "import b.{w}\nexport\nv = 1\n"),
+        ("app", "b.mdk", "import a.{v}\nexport\nw = 1\n"),
+        ("app", "main.mdk", "import a.{v}\nmain = println v\n"),
+      ]
+      ["b.mdk:1:0: cyclic dependency: a", "1 | import a.{v}"],
+    importFaultRow
+      "an unknown module imported by a module of a dependency"
+      [
+        (
+          "app",
+          "medaka.toml",
+          "[package]\nname = \"app\"\n\n[dependencies]\nd = \"../d\"\n",
+        ),
+        ("d", "medaka.toml", "[package]\nname = \"d\"\n"),
+        ("d", "m.mdk", "import nosuch3\nexport\nv = 1\n"),
+        ("app", "main.mdk", "import d.m as Dm\nmain = println Dm.v\n"),
+      ]
+      ["m.mdk:1:0: import `nosuch3`", "1 | import nosuch3"],
+  ]

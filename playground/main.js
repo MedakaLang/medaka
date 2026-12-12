@@ -34,7 +34,7 @@ const FUNNEL_DISMISS_KEY = 'medaka-playground-funnel-dismissed';
 // ── Embedded examples ─────────────────────────────────────────────────────────
 const EXAMPLES = {
   ...ANIMATION_EXAMPLES,
-  hello: `-- Medaka playground — edit me and hit Run!
+  hello: `-- Medaka playground: edit this program and press Run.
 
 main =
   println (sum [1, 2, 3, 4, 5])

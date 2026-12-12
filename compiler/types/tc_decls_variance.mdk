@@ -316,8 +316,8 @@ declEnvPolarityEntries : List (TabKey, List Polarity) ->
 declEnvPolarityEntries _ [] = []
 declEnvPolarityEntries tab ((DAttrib _ d) :: rest) =
   declEnvPolarityEntries tab (d :: rest)
-declEnvPolarityEntries tab ((DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataOrigin = o }) :: rest) =
-  let entry = (tyTabKey o n, inferParamPolarities tab ps ks vs)
+declEnvPolarityEntries tab ((DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataOrigin = o, dataExtern = ext }) :: rest) =
+  let entry = (tyTabKey o n, dataParamPolarities tab ext ps ks vs)
   entry :: declEnvPolarityEntries (entry :: tab) rest
 declEnvPolarityEntries tab ((DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = ks, newtypeCtor = con, newtypeFieldTy = fty, newtypeOrigin = o }) :: rest) =
   let entry =
@@ -408,6 +408,24 @@ inferParamPolarities tab params anns variants =
         joinPolarities
           (flatMap (t => paramOccPolarities tab (fst pk) PCo t) fieldTys))
     (zipL params (padAnns params anns))
+
+-- A data declaration's parameter polarities.  An `extern data` has no
+-- constructor fields to read them from: its values are built and consumed by
+-- externs this walk never sees, so a parameter with no occurrence here is not
+-- phantom, it is unread, and every parameter is held invariant
+-- (EFFECTS-SEMANTICS §6.8: an unknown parameter requires equality).
+export
+dataParamPolarities : List (TabKey, List Polarity) ->
+  Bool ->
+  List String ->
+  List (Option KindAnn) ->
+  List Variant ->
+  List Polarity
+dataParamPolarities tab isExtern params anns variants =
+  if isExtern then
+    map (_ => PInv) params
+  else
+    inferParamPolarities tab params anns variants
 
 export
 variantPayload : Variant -> ConPayload

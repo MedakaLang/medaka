@@ -1,0 +1,16 @@
+-- A row variable the head writes on two arrows is one row.
+-- Expected diagnostic: the instance and the goal differ in a row.
+interface Conv a b where
+  conv : a -> b
+
+impl Conv (Unit -> <e> Unit) (Unit -> <e> Unit) where
+  conv x = x
+
+pureCaller : Unit -> Unit
+pureCaller _u =
+  let f : Unit -> Unit = conv (v => putStr "LEAK\n")
+  f ()
+
+main =
+  pureCaller ()
+  println "done"

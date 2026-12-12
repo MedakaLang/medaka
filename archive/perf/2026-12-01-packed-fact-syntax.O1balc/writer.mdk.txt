@@ -1,0 +1,56 @@
+import support.sexp_value.{SExp(..), atomText}
+import bytebuilder as BB
+import bytes as B
+import map as M
+import string as S
+import u8 as U8
+
+data Writer = Writer {
+  bytes : BB.Builder,
+  count : Ref Int,
+  atoms : Ref (M.Map String Int),
+  lists : Ref (M.Map (List Int) Int),
+}
+
+writeNumber : BB.Builder -> Int -> Unit
+writeNumber out n =
+  if n < 32 then BB.emitU8 (U8.truncate (33 + n)) out
+  else
+    BB.emitU8 (U8.truncate (65 + n % 32)) out
+    writeNumber out (n / 32)
+
+fresh : Writer -> Int
+fresh w =
+  let id = w.count.value
+  w.count := id + 1
+  id
+
+writeNode : Writer -> SExp -> Int
+writeNode w (SAtom atom) = match M.get atom w.atoms.value
+  Some id => id
+  None =>
+    let id = fresh w
+    let lexeme = atomText atom
+    w.atoms := M.set atom id w.atoms.value
+    writeNumber w.bytes (4 * S.byteLength lexeme + (if atom == lexeme then 0 else 1))
+    BB.emitBytes (B.encodeUtf8 lexeme) w.bytes
+    id
+writeNode w (SList xs) =
+  let ids = map (writeNode w) xs
+  match M.get ids w.lists.value
+    Some id => id
+    None =>
+      let id = fresh w
+      w.lists := M.set ids id w.lists.value
+      writeNumber w.bytes (4 * length ids + 2)
+      each (writeNumber w.bytes) ids
+      id
+
+export
+packSyntax : SExp -> String
+packSyntax node =
+  let writer = Writer (BB.newBuilder ()) (Ref 0) (Ref M.Tip) (Ref M.Tip)
+  let _ = writeNode writer node
+  let prefix = BB.newBuilder ()
+  writeNumber prefix writer.count.value
+  "~S1" ++ B.decodeUtf8Lossy (BB.buildBytes prefix) ++ B.decodeUtf8Lossy (BB.buildBytes writer.bytes) ++ "\n"

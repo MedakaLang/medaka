@@ -1,0 +1,67 @@
+{
+  "cpu": 9,
+  "vm": {
+    "parsed": {
+      "times_ms": [
+        288.87,
+        305.6,
+        328.89,
+        310.31,
+        296.42
+      ],
+      "instructions": [
+        1319158076,
+        1319182977,
+        1319160995
+      ],
+      "stages": "[perf] load\t0.11460590362548828s\ttest/stage_count_fixtures/startup4.mdk\n[perf] check\t0.10504293441772461s\ttest/stage_count_fixtures/startup4.mdk\n[perf] eval\t0.0232851505279541s\t27.573257446289062MB\ttest/stage_count_fixtures/startup4.mdk\t1764\n[perf] total\t0.242933988571167s\n[stage]\tdesugar\t12\n[stage]\texhaust.guards\t12\n[stage]\texhaust.oracle\t14\n[stage]\tlex.pairs\t12\n[stage]\tload.located\t1\n[stage]\tparse.prescan\t12\n[stage]\tread.source\t12\n[stage]\tresolve\t12\n[stage]\ttypecheck.drive\t1\n[stage]\ttypecheck.module\t1\n"
+    },
+    "saved": {
+      "times_ms": [
+        254.96,
+        252.33,
+        250.61,
+        308.0,
+        250.08
+      ],
+      "instructions": [
+        1262031098,
+        1262038534,
+        1262038587
+      ],
+      "stages": "[perf] load\t0.07899308204650879s\ttest/stage_count_fixtures/startup4.mdk\n[perf] check\t0.09598088264465332s\ttest/stage_count_fixtures/startup4.mdk\n[perf] eval\t0.026868104934692383s\t27.588531494140625MB\ttest/stage_count_fixtures/startup4.mdk\t1764\n[perf] total\t0.2018420696258545s\n[stage]\tdesugar\t12\n[stage]\texhaust.guards\t12\n[stage]\texhaust.oracle\t14\n[stage]\tlex.pairs\t1\n[stage]\tload.located\t1\n[stage]\tparse.prescan\t1\n[stage]\tread.source\t12\n[stage]\tresolve\t12\n[stage]\ttypecheck.drive\t1\n[stage]\ttypecheck.module\t1\n"
+    }
+  },
+  "eval": {
+    "parsed": {
+      "times_ms": [
+        356.39,
+        336.54,
+        302.81,
+        295.32,
+        300.19
+      ],
+      "instructions": [
+        1633656332,
+        1633664358,
+        1633666029
+      ],
+      "stages": "[perf] load\t0.1525728702545166s\ttest/stage_count_fixtures/startup4.mdk\n[perf] check\t0.1387331485748291s\ttest/stage_count_fixtures/startup4.mdk\n[perf] eval\t0.010478019714355469s\t8.21319580078125MB\ttest/stage_count_fixtures/startup4.mdk\t243780\n[perf] total\t0.30178403854370117s\n[stage]\tdesugar\t12\n[stage]\texhaust.guards\t12\n[stage]\texhaust.oracle\t14\n[stage]\tlex.pairs\t12\n[stage]\tload.located\t1\n[stage]\tparse.prescan\t12\n[stage]\tread.source\t12\n[stage]\tresolve\t12\n[stage]\ttypecheck.drive\t1\n[stage]\ttypecheck.module\t1\n"
+    },
+    "saved": {
+      "times_ms": [
+        306.82,
+        305.29,
+        242.35,
+        258.51,
+        285.77
+      ],
+      "instructions": [
+        1576517829,
+        1576517481,
+        1576526517
+      ],
+      "stages": "[perf] load\t0.12040185928344727s\ttest/stage_count_fixtures/startup4.mdk\n[perf] check\t0.13078999519348145s\ttest/stage_count_fixtures/startup4.mdk\n[perf] eval\t0.012467145919799805s\t8.213134765625MB\ttest/stage_count_fixtures/startup4.mdk\t243780\n[perf] total\t0.2636590003967285s\n[stage]\tdesugar\t12\n[stage]\texhaust.guards\t12\n[stage]\texhaust.oracle\t14\n[stage]\tlex.pairs\t1\n[stage]\tload.located\t1\n[stage]\tparse.prescan\t1\n[stage]\tread.source\t12\n[stage]\tresolve\t12\n[stage]\ttypecheck.drive\t1\n[stage]\ttypecheck.module\t1\n"
+    }
+  }
+}

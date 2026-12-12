@@ -1,0 +1,20 @@
+import support.symbol_encoding.{encodePair}
+import support.timer.{allocSnap}
+import hex.{encode, encodeUpper}
+import bytes.{fromArrayAssumeByteDomain}
+
+main = match args ()
+  [moduleId] =>
+    let before = allocSnap ()
+    let loop i size =
+      if i == 0 then size
+      else loop (i - 1) (size + stringLength (encodePair moduleId (intToString i)))
+    let size = loop 12000 0
+    let after = allocSnap ()
+    println (intToString size)
+    println (floatToString (after - before))
+    println (encodePair moduleId "member")
+    let all = fromArrayAssumeByteDomain (arrayFromList [0..=255])
+    println (encode all)
+    println (encodeUpper all)
+  _ => panic "expected module identifier"

@@ -1,5 +1,5 @@
 # META
-source_lines=87
+source_lines=91
 stages=DESUGAR,MARK
 # SOURCE
 import backend.runtime_layout.{abiVersion}
@@ -34,6 +34,8 @@ public export data LlvmName =
   | LSlotFunction String String
   | LSlotClosure String String
   | LSlotCall Int
+  | LTailApply Int
+  | LVectorTail Int
   | LVectorCall Int
   | LNativeCallBridge String
   | LVmBridge String
@@ -78,6 +80,8 @@ llvmName (LSlotFunction key method) =
 llvmName (LSlotClosure key method) =
   "mdk.slotclosure.\{encodeComponent key}.\{encodeComponent method}"
 llvmName (LSlotCall arity) = "mdk.slotcall." ++ intToString arity
+llvmName (LTailApply arity) = "mdk.tailapply." ++ intToString arity
+llvmName (LVectorTail arity) = "mdk.vectortail." ++ intToString arity
 llvmName (LVectorCall arity) = "mdk.vectorcall." ++ intToString arity
 llvmName (LNativeCallBridge signature) =
   "mdk.nativebridge." ++ encodeComponent signature
@@ -94,7 +98,7 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos)) (variant "GenCString" (ConPos))) ())
-(DData Public "LlvmName" () ((variant "LUserFunction" (ConPos (TyCon "String"))) (variant "LUserGlobal" (ConPos (TyCon "String"))) (variant "LModuleInit" (ConPos (TyCon "String"))) (variant "LRawWorker" (ConPos (TyCon "String"))) (variant "LFloatWorker" (ConPos (TyCon "String"))) (variant "LImplMethod" (ConPos (TyCon "String") (TyCon "String"))) (variant "LDefaultMethod" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "LSlotFunction" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotClosure" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotCall" (ConPos (TyCon "Int"))) (variant "LVectorCall" (ConPos (TyCon "Int"))) (variant "LNativeCallBridge" (ConPos (TyCon "String"))) (variant "LVmBridge" (ConPos (TyCon "String"))) (variant "LRuntimeAbi" (ConPos)) (variant "LProgramAbi" (ConPos)) (variant "LPreludeAbi" (ConPos)) (variant "LSuperCount" (ConPos (TyCon "String"))) (variant "LConstructor" (ConPos (TyCon "String"))) (variant "LGeneratedName" (ConPos (TyCon "GeneratedFamily") (TyCon "String") (TyCon "String") (TyCon "Int")))) ())
+(DData Public "LlvmName" () ((variant "LUserFunction" (ConPos (TyCon "String"))) (variant "LUserGlobal" (ConPos (TyCon "String"))) (variant "LModuleInit" (ConPos (TyCon "String"))) (variant "LRawWorker" (ConPos (TyCon "String"))) (variant "LFloatWorker" (ConPos (TyCon "String"))) (variant "LImplMethod" (ConPos (TyCon "String") (TyCon "String"))) (variant "LDefaultMethod" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "LSlotFunction" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotClosure" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotCall" (ConPos (TyCon "Int"))) (variant "LTailApply" (ConPos (TyCon "Int"))) (variant "LVectorTail" (ConPos (TyCon "Int"))) (variant "LVectorCall" (ConPos (TyCon "Int"))) (variant "LNativeCallBridge" (ConPos (TyCon "String"))) (variant "LVmBridge" (ConPos (TyCon "String"))) (variant "LRuntimeAbi" (ConPos)) (variant "LProgramAbi" (ConPos)) (variant "LPreludeAbi" (ConPos)) (variant "LSuperCount" (ConPos (TyCon "String"))) (variant "LConstructor" (ConPos (TyCon "String"))) (variant "LGeneratedName" (ConPos (TyCon "GeneratedFamily") (TyCon "String") (TyCon "String") (TyCon "Int")))) ())
 (DTypeSig false "familyTag" (TyFun (TyCon "GeneratedFamily") (TyCon "String")))
 (DFunDef false "familyTag" ((PCon "GenString")) (ELit (LString "string")))
 (DFunDef false "familyTag" ((PCon "GenTrap")) (ELit (LString "trap")))
@@ -123,6 +127,8 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DFunDef false "llvmName" ((PCon "LSlotFunction" (PVar "key") (PVar "method"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mdk.slot.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "key")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "method")))) (ELit (LString ""))))
 (DFunDef false "llvmName" ((PCon "LSlotClosure" (PVar "key") (PVar "method"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mdk.slotclosure.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "key")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "method")))) (ELit (LString ""))))
 (DFunDef false "llvmName" ((PCon "LSlotCall" (PVar "arity"))) (EBinOp "++" (ELit (LString "mdk.slotcall.")) (EApp (EVar "intToString") (EVar "arity"))))
+(DFunDef false "llvmName" ((PCon "LTailApply" (PVar "arity"))) (EBinOp "++" (ELit (LString "mdk.tailapply.")) (EApp (EVar "intToString") (EVar "arity"))))
+(DFunDef false "llvmName" ((PCon "LVectorTail" (PVar "arity"))) (EBinOp "++" (ELit (LString "mdk.vectortail.")) (EApp (EVar "intToString") (EVar "arity"))))
 (DFunDef false "llvmName" ((PCon "LVectorCall" (PVar "arity"))) (EBinOp "++" (ELit (LString "mdk.vectorcall.")) (EApp (EVar "intToString") (EVar "arity"))))
 (DFunDef false "llvmName" ((PCon "LNativeCallBridge" (PVar "signature"))) (EBinOp "++" (ELit (LString "mdk.nativebridge.")) (EApp (EVar "encodeComponent") (EVar "signature"))))
 (DFunDef false "llvmName" ((PCon "LVmBridge" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.vmbridge.")) (EApp (EVar "encodeComponent") (EVar "name"))))
@@ -137,7 +143,7 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos)) (variant "GenCString" (ConPos))) ())
-(DData Public "LlvmName" () ((variant "LUserFunction" (ConPos (TyCon "String"))) (variant "LUserGlobal" (ConPos (TyCon "String"))) (variant "LModuleInit" (ConPos (TyCon "String"))) (variant "LRawWorker" (ConPos (TyCon "String"))) (variant "LFloatWorker" (ConPos (TyCon "String"))) (variant "LImplMethod" (ConPos (TyCon "String") (TyCon "String"))) (variant "LDefaultMethod" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "LSlotFunction" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotClosure" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotCall" (ConPos (TyCon "Int"))) (variant "LVectorCall" (ConPos (TyCon "Int"))) (variant "LNativeCallBridge" (ConPos (TyCon "String"))) (variant "LVmBridge" (ConPos (TyCon "String"))) (variant "LRuntimeAbi" (ConPos)) (variant "LProgramAbi" (ConPos)) (variant "LPreludeAbi" (ConPos)) (variant "LSuperCount" (ConPos (TyCon "String"))) (variant "LConstructor" (ConPos (TyCon "String"))) (variant "LGeneratedName" (ConPos (TyCon "GeneratedFamily") (TyCon "String") (TyCon "String") (TyCon "Int")))) ())
+(DData Public "LlvmName" () ((variant "LUserFunction" (ConPos (TyCon "String"))) (variant "LUserGlobal" (ConPos (TyCon "String"))) (variant "LModuleInit" (ConPos (TyCon "String"))) (variant "LRawWorker" (ConPos (TyCon "String"))) (variant "LFloatWorker" (ConPos (TyCon "String"))) (variant "LImplMethod" (ConPos (TyCon "String") (TyCon "String"))) (variant "LDefaultMethod" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "LSlotFunction" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotClosure" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotCall" (ConPos (TyCon "Int"))) (variant "LTailApply" (ConPos (TyCon "Int"))) (variant "LVectorTail" (ConPos (TyCon "Int"))) (variant "LVectorCall" (ConPos (TyCon "Int"))) (variant "LNativeCallBridge" (ConPos (TyCon "String"))) (variant "LVmBridge" (ConPos (TyCon "String"))) (variant "LRuntimeAbi" (ConPos)) (variant "LProgramAbi" (ConPos)) (variant "LPreludeAbi" (ConPos)) (variant "LSuperCount" (ConPos (TyCon "String"))) (variant "LConstructor" (ConPos (TyCon "String"))) (variant "LGeneratedName" (ConPos (TyCon "GeneratedFamily") (TyCon "String") (TyCon "String") (TyCon "Int")))) ())
 (DTypeSig false "familyTag" (TyFun (TyCon "GeneratedFamily") (TyCon "String")))
 (DFunDef false "familyTag" ((PCon "GenString")) (ELit (LString "string")))
 (DFunDef false "familyTag" ((PCon "GenTrap")) (ELit (LString "trap")))
@@ -166,6 +172,8 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DFunDef false "llvmName" ((PCon "LSlotFunction" (PVar "key") (PVar "method"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mdk.slot.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "key")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "method")))) (ELit (LString ""))))
 (DFunDef false "llvmName" ((PCon "LSlotClosure" (PVar "key") (PVar "method"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mdk.slotclosure.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "key")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "method")))) (ELit (LString ""))))
 (DFunDef false "llvmName" ((PCon "LSlotCall" (PVar "arity"))) (EBinOp "++" (ELit (LString "mdk.slotcall.")) (EApp (EVar "intToString") (EVar "arity"))))
+(DFunDef false "llvmName" ((PCon "LTailApply" (PVar "arity"))) (EBinOp "++" (ELit (LString "mdk.tailapply.")) (EApp (EVar "intToString") (EVar "arity"))))
+(DFunDef false "llvmName" ((PCon "LVectorTail" (PVar "arity"))) (EBinOp "++" (ELit (LString "mdk.vectortail.")) (EApp (EVar "intToString") (EVar "arity"))))
 (DFunDef false "llvmName" ((PCon "LVectorCall" (PVar "arity"))) (EBinOp "++" (ELit (LString "mdk.vectorcall.")) (EApp (EVar "intToString") (EVar "arity"))))
 (DFunDef false "llvmName" ((PCon "LNativeCallBridge" (PVar "signature"))) (EBinOp "++" (ELit (LString "mdk.nativebridge.")) (EApp (EVar "encodeComponent") (EVar "signature"))))
 (DFunDef false "llvmName" ((PCon "LVmBridge" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.vmbridge.")) (EApp (EVar "encodeComponent") (EVar "name"))))

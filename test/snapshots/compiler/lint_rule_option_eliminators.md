@@ -1,5 +1,5 @@
 # META
-source_lines=183
+source_lines=184
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-option-eliminators: an Option/Result eliminator written as a 2-arm `match` that a prelude function names. Prefer `optionOr`, `optionOrPanic`, `isSome`, `isNone`, `resultOr`.
@@ -83,7 +83,8 @@ call1 fn arg scrut = EApp (EApp (EVar fn) arg) scrut
 
 -- `Some x => x` / `Ok x => x`: the success arm hands its payload back.
 isIdentityArm : String -> Pat -> Expr -> Bool
-isIdentityArm ctor (PCon c [PVar x _ _]) body = c == ctor && isEVarNamed x body
+isIdentityArm ctor (PCon c _ [PVar x _ _]) body =
+  c == ctor && isEVarNamed x body
 isIdentityArm _ _ _ = False
 
 -- `panic m` with a movable message.
@@ -111,11 +112,11 @@ elimPair facts scrut (Arm ps gs bs) (Arm pf gf bf)
   | otherwise = None
 
 isSomeWild : Pat -> Bool
-isSomeWild (PCon "Some" [PWild]) = True
+isSomeWild (PCon "Some" _ [PWild]) = True
 isSomeWild _ = False
 
 isErrWild : Pat -> Bool
-isErrWild (PCon "Err" [PWild]) = True
+isErrWild (PCon "Err" _ [PWild]) = True
 isErrWild _ = False
 
 -- detector (matches the RAW `EMatch`, never its `ELoc` wrapper); either arm order.
@@ -199,17 +200,17 @@ panicRebound idx facts e = match panicHead e
 (DTypeSig false "call1" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "call1" ((PVar "fn") (PVar "arg") (PVar "scrut")) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "fn"))) (EVar "arg"))) (EVar "scrut")))
 (DTypeSig false "isIdentityArm" (TyFun (TyCon "String") (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Bool")))))
-(DFunDef false "isIdentityArm" ((PVar "ctor") (PCon "PCon" (PVar "c") (PList (PCon "PVar" (PVar "x") PWild PWild))) (PVar "body")) (EBinOp "&&" (EBinOp "==" (EVar "c") (EVar "ctor")) (EApp (EApp (EVar "isEVarNamed") (EVar "x")) (EVar "body"))))
+(DFunDef false "isIdentityArm" ((PVar "ctor") (PCon "PCon" (PVar "c") PWild (PList (PCon "PVar" (PVar "x") PWild PWild))) (PVar "body")) (EBinOp "&&" (EBinOp "==" (EVar "c") (EVar "ctor")) (EApp (EApp (EVar "isEVarNamed") (EVar "x")) (EVar "body"))))
 (DFunDef false "isIdentityArm" (PWild PWild PWild) (EVar "False"))
 (DTypeSig false "panicMessage" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr")))))
 (DFunDef false "panicMessage" ((PVar "facts") (PVar "body")) (EMatch (EApp (EVar "unwrapLoc") (EVar "body")) (arm (PCon "EApp" (PVar "hd") (PVar "m")) () (EIf (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (ELit (LString "panic"))) (EVar "hd")) (EApp (EApp (EVar "movableDefault") (EVar "facts")) (EVar "m"))) (EApp (EVar "Some") (EVar "m")) (EVar "None"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "elimPair" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyFun (TyCon "Arm") (TyFun (TyCon "Arm") (TyApp (TyCon "Option") (TyCon "Expr")))))))
-(DFunDef false "elimPair" ((PVar "facts") (PVar "scrut") (PCon "Arm" (PVar "ps") (PVar "gs") (PVar "bs")) (PCon "Arm" (PVar "pf") (PVar "gf") (PVar "bf"))) (EIf (EApp (EVar "not") (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "gs")) (EApp (EVar "isEmptyL") (EVar "gf")))) (EVar "None") (EIf (EBinOp "&&" (EApp (EApp (EApp (EVar "isIdentityArm") (ELit (LString "Some"))) (EVar "ps")) (EVar "bs")) (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "pf"))) (EIf (EApp (EApp (EVar "movableDefault") (EVar "facts")) (EVar "bf")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "call1") (ELit (LString "optionOr"))) (EVar "bf")) (EVar "scrut"))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "call1") (ELit (LString "optionOrPanic"))) (EVar "m")) (EVar "scrut")))) (EApp (EApp (EVar "panicMessage") (EVar "facts")) (EVar "bf")))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "isIdentityArm") (ELit (LString "Ok"))) (EVar "ps")) (EVar "bs")) (EApp (EVar "isErrWild") (EVar "pf"))) (EApp (EApp (EVar "movableDefault") (EVar "facts")) (EVar "bf"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "call1") (ELit (LString "resultOr"))) (EVar "bf")) (EVar "scrut"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSomeWild") (EVar "ps")) (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "pf"))) (EApp (EVar "isTrueLit") (EVar "bs"))) (EApp (EVar "isFalseLit") (EVar "bf"))) (EApp (EVar "Some") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (ELit (LString "isSome")))) (EVar "scrut"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSomeWild") (EVar "ps")) (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "pf"))) (EApp (EVar "isFalseLit") (EVar "bs"))) (EApp (EVar "isTrueLit") (EVar "bf"))) (EApp (EVar "Some") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (ELit (LString "isNone")))) (EVar "scrut"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit)))))))))
+(DFunDef false "elimPair" ((PVar "facts") (PVar "scrut") (PCon "Arm" (PVar "ps") (PVar "gs") (PVar "bs")) (PCon "Arm" (PVar "pf") (PVar "gf") (PVar "bf"))) (EIf (EApp (EVar "not") (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "gs")) (EApp (EVar "isEmptyL") (EVar "gf")))) (EVar "None") (EIf (EBinOp "&&" (EApp (EApp (EApp (EVar "isIdentityArm") (ELit (LString "Some"))) (EVar "ps")) (EVar "bs")) (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "pf"))) (EIf (EApp (EApp (EVar "movableDefault") (EVar "facts")) (EVar "bf")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "call1") (ELit (LString "optionOr"))) (EVar "bf")) (EVar "scrut"))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "call1") (ELit (LString "optionOrPanic"))) (EVar "m")) (EVar "scrut")))) (EApp (EApp (EVar "panicMessage") (EVar "facts")) (EVar "bf")))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "isIdentityArm") (ELit (LString "Ok"))) (EVar "ps")) (EVar "bs")) (EApp (EVar "isErrWild") (EVar "pf"))) (EApp (EApp (EVar "movableDefault") (EVar "facts")) (EVar "bf"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "call1") (ELit (LString "resultOr"))) (EVar "bf")) (EVar "scrut"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSomeWild") (EVar "ps")) (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "pf"))) (EApp (EVar "isTrueLit") (EVar "bs"))) (EApp (EVar "isFalseLit") (EVar "bf"))) (EApp (EVar "Some") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (ELit (LString "isSome")))) (EVar "scrut"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSomeWild") (EVar "ps")) (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "pf"))) (EApp (EVar "isFalseLit") (EVar "bs"))) (EApp (EVar "isTrueLit") (EVar "bf"))) (EApp (EVar "Some") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (ELit (LString "isNone")))) (EVar "scrut"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))))
 (DTypeSig false "isSomeWild" (TyFun (TyCon "Pat") (TyCon "Bool")))
-(DFunDef false "isSomeWild" ((PCon "PCon" (PLit (LString "Some")) (PList (PCon "PWild")))) (EVar "True"))
+(DFunDef false "isSomeWild" ((PCon "PCon" (PLit (LString "Some")) PWild (PList (PCon "PWild")))) (EVar "True"))
 (DFunDef false "isSomeWild" (PWild) (EVar "False"))
 (DTypeSig false "isErrWild" (TyFun (TyCon "Pat") (TyCon "Bool")))
-(DFunDef false "isErrWild" ((PCon "PCon" (PLit (LString "Err")) (PList (PCon "PWild")))) (EVar "True"))
+(DFunDef false "isErrWild" ((PCon "PCon" (PLit (LString "Err")) PWild (PList (PCon "PWild")))) (EVar "True"))
 (DFunDef false "isErrWild" (PWild) (EVar "False"))
 (DTypeSig false "optionElimOf" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr")))))
 (DFunDef false "optionElimOf" ((PVar "facts") (PCon "EMatch" (PVar "scrut") (PVar "arms"))) (EMatch (EVar "arms") (arm (PList (PVar "a1") (PVar "a2")) () (EApp (EApp (EVar "orElse") (EApp (EApp (EApp (EApp (EVar "elimPair") (EVar "facts")) (EVar "scrut")) (EVar "a1")) (EVar "a2"))) (EApp (EApp (EApp (EApp (EVar "elimPair") (EVar "facts")) (EVar "scrut")) (EVar "a2")) (EVar "a1")))) (arm PWild () (EVar "None"))))
@@ -241,17 +242,17 @@ panicRebound idx facts e = match panicHead e
 (DTypeSig false "call1" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "call1" ((PVar "fn") (PVar "arg") (PVar "scrut")) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "fn"))) (EVar "arg"))) (EVar "scrut")))
 (DTypeSig false "isIdentityArm" (TyFun (TyCon "String") (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Bool")))))
-(DFunDef false "isIdentityArm" ((PVar "ctor") (PCon "PCon" (PVar "c") (PList (PCon "PVar" (PVar "x") PWild PWild))) (PVar "body")) (EBinOp "&&" (EBinOp "==" (EVar "c") (EVar "ctor")) (EApp (EApp (EVar "isEVarNamed") (EVar "x")) (EVar "body"))))
+(DFunDef false "isIdentityArm" ((PVar "ctor") (PCon "PCon" (PVar "c") PWild (PList (PCon "PVar" (PVar "x") PWild PWild))) (PVar "body")) (EBinOp "&&" (EBinOp "==" (EVar "c") (EVar "ctor")) (EApp (EApp (EVar "isEVarNamed") (EVar "x")) (EVar "body"))))
 (DFunDef false "isIdentityArm" (PWild PWild PWild) (EVar "False"))
 (DTypeSig false "panicMessage" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr")))))
 (DFunDef false "panicMessage" ((PVar "facts") (PVar "body")) (EMatch (EApp (EVar "unwrapLoc") (EVar "body")) (arm (PCon "EApp" (PVar "hd") (PVar "m")) () (EIf (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (ELit (LString "panic"))) (EVar "hd")) (EApp (EApp (EVar "movableDefault") (EVar "facts")) (EVar "m"))) (EApp (EVar "Some") (EVar "m")) (EVar "None"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "elimPair" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyFun (TyCon "Arm") (TyFun (TyCon "Arm") (TyApp (TyCon "Option") (TyCon "Expr")))))))
-(DFunDef false "elimPair" ((PVar "facts") (PVar "scrut") (PCon "Arm" (PVar "ps") (PVar "gs") (PVar "bs")) (PCon "Arm" (PVar "pf") (PVar "gf") (PVar "bf"))) (EIf (EApp (EVar "not") (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "gs")) (EApp (EVar "isEmptyL") (EVar "gf")))) (EVar "None") (EIf (EBinOp "&&" (EApp (EApp (EApp (EVar "isIdentityArm") (ELit (LString "Some"))) (EVar "ps")) (EVar "bs")) (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "pf"))) (EIf (EApp (EApp (EVar "movableDefault") (EVar "facts")) (EVar "bf")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "call1") (ELit (LString "optionOr"))) (EVar "bf")) (EVar "scrut"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "call1") (ELit (LString "optionOrPanic"))) (EVar "m")) (EVar "scrut")))) (EApp (EApp (EVar "panicMessage") (EVar "facts")) (EVar "bf")))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "isIdentityArm") (ELit (LString "Ok"))) (EVar "ps")) (EVar "bs")) (EApp (EVar "isErrWild") (EVar "pf"))) (EApp (EApp (EVar "movableDefault") (EVar "facts")) (EVar "bf"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "call1") (ELit (LString "resultOr"))) (EVar "bf")) (EVar "scrut"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSomeWild") (EVar "ps")) (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "pf"))) (EApp (EVar "isTrueLit") (EVar "bs"))) (EApp (EVar "isFalseLit") (EVar "bf"))) (EApp (EVar "Some") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (ELit (LString "isSome")))) (EVar "scrut"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSomeWild") (EVar "ps")) (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "pf"))) (EApp (EVar "isFalseLit") (EVar "bs"))) (EApp (EVar "isTrueLit") (EVar "bf"))) (EApp (EVar "Some") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (ELit (LString "isNone")))) (EVar "scrut"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit)))))))))
+(DFunDef false "elimPair" ((PVar "facts") (PVar "scrut") (PCon "Arm" (PVar "ps") (PVar "gs") (PVar "bs")) (PCon "Arm" (PVar "pf") (PVar "gf") (PVar "bf"))) (EIf (EApp (EVar "not") (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "gs")) (EApp (EVar "isEmptyL") (EVar "gf")))) (EVar "None") (EIf (EBinOp "&&" (EApp (EApp (EApp (EVar "isIdentityArm") (ELit (LString "Some"))) (EVar "ps")) (EVar "bs")) (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "pf"))) (EIf (EApp (EApp (EVar "movableDefault") (EVar "facts")) (EVar "bf")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "call1") (ELit (LString "optionOr"))) (EVar "bf")) (EVar "scrut"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "call1") (ELit (LString "optionOrPanic"))) (EVar "m")) (EVar "scrut")))) (EApp (EApp (EVar "panicMessage") (EVar "facts")) (EVar "bf")))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "isIdentityArm") (ELit (LString "Ok"))) (EVar "ps")) (EVar "bs")) (EApp (EVar "isErrWild") (EVar "pf"))) (EApp (EApp (EVar "movableDefault") (EVar "facts")) (EVar "bf"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "call1") (ELit (LString "resultOr"))) (EVar "bf")) (EVar "scrut"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSomeWild") (EVar "ps")) (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "pf"))) (EApp (EVar "isTrueLit") (EVar "bs"))) (EApp (EVar "isFalseLit") (EVar "bf"))) (EApp (EVar "Some") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (ELit (LString "isSome")))) (EVar "scrut"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSomeWild") (EVar "ps")) (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "pf"))) (EApp (EVar "isFalseLit") (EVar "bs"))) (EApp (EVar "isTrueLit") (EVar "bf"))) (EApp (EVar "Some") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (ELit (LString "isNone")))) (EVar "scrut"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))))
 (DTypeSig false "isSomeWild" (TyFun (TyCon "Pat") (TyCon "Bool")))
-(DFunDef false "isSomeWild" ((PCon "PCon" (PLit (LString "Some")) (PList (PCon "PWild")))) (EVar "True"))
+(DFunDef false "isSomeWild" ((PCon "PCon" (PLit (LString "Some")) PWild (PList (PCon "PWild")))) (EVar "True"))
 (DFunDef false "isSomeWild" (PWild) (EVar "False"))
 (DTypeSig false "isErrWild" (TyFun (TyCon "Pat") (TyCon "Bool")))
-(DFunDef false "isErrWild" ((PCon "PCon" (PLit (LString "Err")) (PList (PCon "PWild")))) (EVar "True"))
+(DFunDef false "isErrWild" ((PCon "PCon" (PLit (LString "Err")) PWild (PList (PCon "PWild")))) (EVar "True"))
 (DFunDef false "isErrWild" (PWild) (EVar "False"))
 (DTypeSig false "optionElimOf" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr")))))
 (DFunDef false "optionElimOf" ((PVar "facts") (PCon "EMatch" (PVar "scrut") (PVar "arms"))) (EMatch (EVar "arms") (arm (PList (PVar "a1") (PVar "a2")) () (EApp (EApp (EMethodRef "orElse") (EApp (EApp (EApp (EApp (EVar "elimPair") (EVar "facts")) (EVar "scrut")) (EVar "a1")) (EVar "a2"))) (EApp (EApp (EApp (EApp (EVar "elimPair") (EVar "facts")) (EVar "scrut")) (EVar "a2")) (EVar "a1")))) (arm PWild () (EVar "None"))))

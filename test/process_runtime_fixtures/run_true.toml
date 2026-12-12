@@ -1,0 +1,5 @@
+# What the typed fixtures perform when `medaka run` starts them.
+[agent.capabilities]
+Stdout = true
+Clock = true
+Exec = ["/bin/true"]

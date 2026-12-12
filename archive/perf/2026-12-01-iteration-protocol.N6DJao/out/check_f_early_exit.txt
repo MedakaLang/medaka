@@ -1,0 +1,5 @@
+n : Int
+probe : String -> (Ref Int -> Option Int) -> <IO> Unit
+counting : Ref Int -> Int -> Bool
+main : <IO> Unit
+exit 0

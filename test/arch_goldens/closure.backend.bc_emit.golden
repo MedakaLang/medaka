@@ -28,6 +28,7 @@ backend.global_plan
 backend.impl_groups
 backend.llvm_symbol_names
 backend.package_identity
+backend.package_plan
 backend.runtime_layout
 backend.trmc_analysis
 backend.wasm_demand

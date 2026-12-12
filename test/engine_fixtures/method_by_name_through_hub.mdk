@@ -1,0 +1,7 @@
+-- `pick` reaches this module through a hub that re-exports it by name without its
+-- interface `Pick` (#5222).  The bare `pick` is still the interface method
+-- (docs/spec/SHADOW-SEMANTICS.md L5), so every engine dispatches it at `Int`:
+-- pick 5 = 5 + 1000 = 1005.
+import method_by_name_through_hub.hub.{pick}
+
+main = println (pick 5)

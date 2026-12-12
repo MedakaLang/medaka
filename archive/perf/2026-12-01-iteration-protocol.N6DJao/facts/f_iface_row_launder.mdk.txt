@@ -1,0 +1,27 @@
+-- Does an interface method whose row appears only in its result's type
+-- argument (`toSeq : t a -> Seq e a`) let an impl perform an effect that a
+-- pure caller then runs?  (The #784 well-formedness rule covers a free row on
+-- the method's own arrow; this probes a free row inside a result type.)
+
+data Seq (e : Effect) a = Seq (Unit -> <e> Option (a, Seq e a))
+
+next : Seq e a -> <e> Option (a, Seq e a)
+next (Seq step) = step ()
+
+interface IntoSeq t where
+  toSeq : t a -> Seq e a
+
+data Noisy a = Noisy a
+
+impl IntoSeq Noisy where
+  toSeq (Noisy x) =
+    Seq (_ =>
+      println "side effect inside a pure sequence"
+      Some (x, Seq (_ => None)))
+
+firstPure : Noisy Int -> Option Int
+firstPure n = match next (toSeq n)
+  None => None
+  Some (x, _) => Some x
+
+main = println (debug (firstPure (Noisy 7)))

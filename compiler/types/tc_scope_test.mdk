@@ -8,6 +8,7 @@
 -- is a doctest.
 
 import support.diag_codes.{codeText}
+import support.util.{lookupAssoc}
 import list.{last}
 import test.{
   expectAll,
@@ -23,14 +24,18 @@ import frontend.ast.{
   UseMember(..),
   UsePath(..),
   Ns(..),
+  SiblingPair(..),
   ifaceIdentity,
   mkIdent,
 }
 import frontend.parser.{parse}
-import support.ordmap.{omEmpty, omFromNames, omInsert, omKeys, omLookup}
+import support.ordmap.{
+  omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys, omLookup
+}
 import types.publish.{tcCode}
 import types.repr.{IfaceRef(..), ppScheme}
 import types.registry.{spEmpty}
+import types.tc_decls.{declEnvModulesFrom}
 import types.tc_env.{addCtor, declEnvModule, envFor, lookupCtor, methodEnvGo}
 import types.tc_mono.{monoScheme, tconUnresolved}
 import types.tc_scope.{
@@ -49,18 +54,22 @@ import types.tc_scope.{
   methodVisibleHere,
   nameableIfaceMethodSet,
   nameableIfaceRows,
+  reportMixedAliasUse,
   resolveMemberRows,
   sortIfaceRefs,
 }
+import types.tc_test_support.{placeholderMarkSets}
 import types.tc_state.{
   blankModuleCtx,
   probeGraphCtx,
   wAll,
 }
 import types.tc_types.{
+  AliasKeyBinding(..),
   DeclEnvModule,
   DeclEnvs(..),
-  GraphCtx,
+  GraphCtx(..),
+  MarkSets(..),
   MethodRow(..),
   ModuleCtx(..),
 }
@@ -96,7 +105,11 @@ readerOf mods =
 graphOf : List Mod -> GraphCtx
 graphOf mods =
   let g = probeGraphCtx ()
-  let rows = map (m => rowOf g m) mods
+  withRows g (map (m => rowOf g m) mods)
+
+-- [g] with its method environment holding [rows].
+withRows : GraphCtx -> List DeclEnvModule -> GraphCtx
+withRows g rows =
   let empty = g.declEnvsRef.value
   g.declEnvsRef := { empty |
     deMethods = methodEnvGo g rows empty.deMethods,
@@ -189,17 +202,17 @@ test "importFormRows admits every row for a wildcard, the named rows for a membe
     expectEqual [] (importFormRows (UseAlias ["m"] "A") rows),
   ]
 
-test "a constructor name is bound by the member that names it or by its type's constructor list" = expectAll
-  [
-    expectTrue
-      (memberBindsCtorName "Mk" "T" (UseMember "Mk" False dummyLoc None)),
-    expectTrue
-      (memberBindsCtorName "Mk" "T" (UseMember "T" True dummyLoc None)),
-    expectFalse
-      (memberBindsCtorName "Mk" "T" (UseMember "T" False dummyLoc None)),
-    expectFalse
-      (memberBindsCtorName "Mk" "T" (UseMember "U" True dummyLoc None)),
-  ]
+-- docs/spec/SYNTAX.md's import table: only `T(..)` binds a constructor of `T`; a plain
+-- member binds none, even one spelled as the member.
+test "a constructor name is bound only by its type's (..) member" = expectAll [
+  expectTrue (memberBindsCtorName "Mk" "T" (UseMember "T" True dummyLoc None)),
+  expectFalse
+    (memberBindsCtorName "Mk" "T" (UseMember "Mk" False dummyLoc None)),
+  expectFalse
+    (memberBindsCtorName "Mk" "T" (UseMember "T" False dummyLoc None)),
+  expectFalse (memberBindsCtorName "T" "T" (UseMember "T" False dummyLoc None)),
+  expectFalse (memberBindsCtorName "Mk" "T" (UseMember "U" True dummyLoc None)),
+]
 
 -- ── the method-scope ladder ───────────────────────────────────────────────
 
@@ -327,7 +340,7 @@ test "a module alias is the last rung: it decides only when nothing else does" =
 
 aliasTable : ModuleCtx -> List Decl -> List (Option String)
 aliasTable m prog =
-  let tab = aliasQualifiedMethodEntries m prog omEmpty
+  let tab = aliasQualifiedMethodEntries m "user" prog omEmpty
   map (k => originOf (map (e => iface e) (omLookup k tab))) ["A.mth", "B.mth"]
 
 iface : (IfaceRef, a, b, c) -> IfaceRef
@@ -339,12 +352,26 @@ readerProg m = match m.mcCells.methodScopeCtxRef.value
   None => []
 
 test "an alias-qualified method spelling resolves to the aliased module's declaration" =
-  let m = readTwo "import ma as A\nimport mb as B\n"
+  let m =
+    withAliasKeys
+      (methodKeys [("A.mth", "ma"), ("B.mth", "mb")])
+      (readTwo """
+import ma as A
+import mb as B
+""")
   expectEqual [Some "ma::IA", Some "mb::IB"] (aliasTable m (readerProg m))
 
 test "two modules aliased under one name give no entry and one ambiguity, in either import order" =
-  let ab = readTwo "import ma as A\nimport mb as A\n"
-  let ba = readTwo "import mb as A\nimport ma as A\n"
+  let ambiguous =
+    withAliasKeys [("A.mth", AliasKeyAmbiguous (methodIdents ["ma", "mb"]) [])]
+  let ab = ambiguous (readTwo """
+import ma as A
+import mb as A
+""")
+  let ba = ambiguous (readTwo """
+import mb as A
+import ma as A
+""")
   let codes = m => map (d => codeText (tcCode d)) (wAll m.mcCells.typeErrors)
   let rowsAb = aliasTable ab (readerProg ab)
   let rowsBa = aliasTable ba (readerProg ba)
@@ -356,23 +383,263 @@ test "two modules aliased under one name give no entry and one ambiguity, in eit
   ]
 
 test "aliasMethodSpellings lists the local spelling and the origin name of each alias row" =
-  let m = readTwo "import ma as A\nimport mb.{mth as loc}\n"
+  let m =
+    withAliasKeys
+      (methodKeys [("A.mth", "ma"), ("loc", "mb")])
+      (readTwo """
+import ma as A
+import mb.{mth as loc}
+""")
   expectEqual
     [("A.mth", "mth"), ("loc", "mth")]
-    (aliasMethodSpellings m.mcGraph (readerProg m))
+    (aliasMethodSpellings m.mcGraph "user" (readerProg m))
 
 test "a member alias is dropped when the module declares the local name itself" =
   let m = readTwo "import mb.{mth as loc}\nloc = 1\n"
   let kept = readTwo "import mb.{mth as loc}\n"
   expectAll [
-    expectEqual [] (map aliasKey (memberAliasCands m.mcGraph (readerProg m))),
+    expectEqual
+      []
+      (map aliasKey (memberAliasCands m.mcGraph "user" (readerProg m))),
     expectEqual
       ["loc"]
-      (map aliasKey (memberAliasCands kept.mcGraph (readerProg kept))),
+      (map aliasKey (memberAliasCands kept.mcGraph "user" (readerProg kept))),
   ]
 
 aliasKey : (String, String, String, a, Loc) -> String
 aliasKey (k, _, _, _, _) = k
+
+-- ── a test sibling reads its subject's full rows ──────────────────────────
+
+-- `ifc` declares `Sized`; `foo` imports it plainly and re-exports nothing; the
+-- last module imports `foo`'s `size` under a member alias.
+carriedMods : List Mod
+carriedMods = [
+  Mod 1 "ifc" """
+interface Sized a where
+  size : a -> Int
+""",
+  Mod 2 "foo" "import ifc.{Sized}\n",
+  carriedSibling,
+]
+
+carriedSibling : Mod
+carriedSibling = Mod 3 "foo_test" "import foo.{size as sz}\n"
+
+-- The graph of `carriedMods` whose test-sibling pairs are [siblings], with the
+-- subject's sibling ordinal set the way the drive sets it (`declEnvModulesFrom`).
+carriedGraph : List SiblingPair -> GraphCtx
+carriedGraph siblings =
+  let g0 = probeGraphCtx ()
+  let config = { g0.config.value | tcSibling = siblings }
+  let g = GraphCtx { g0 | config = Ref config }
+  withRows
+    g
+    (declEnvModulesFrom
+      g
+      1
+      (map
+        (m => match m
+          Mod _ mid _ => (mid, modDecls m))
+        carriedMods))
+
+fooSibling : List SiblingPair
+fooSibling = [SiblingPair { spSibling = "foo_test", spSubject = "foo" }]
+
+carriedReader : List Decl
+carriedReader = modDecls carriedSibling
+
+test "a member alias of a method its subject imports is a candidate row for the sibling only" =
+  let full = carriedGraph fooSibling
+  let exported = carriedGraph []
+  expectAll [
+    expectEqual
+      ["sz"]
+      (map aliasKey (memberAliasCands full "foo_test" carriedReader)),
+    expectEqual
+      []
+      (map aliasKey (memberAliasCands exported "foo_test" carriedReader)),
+    expectEqual [] (map aliasKey (memberAliasCands full "other" carriedReader)),
+  ]
+
+test "an interface its subject imports is nameable in the sibling only" =
+  let full = carriedGraph fooSibling
+  let exported = carriedGraph []
+  expectAll [
+    expectTrue
+      (omHasKey "size" (nameableIfaceMethodSet full "foo_test" carriedReader)),
+    expectFalse
+      (omHasKey
+        "size"
+        (nameableIfaceMethodSet exported "foo_test" carriedReader)),
+    expectFalse
+      (omHasKey "size" (nameableIfaceMethodSet full "other" carriedReader)),
+  ]
+
+-- ── the supply reads the module's scope ───────────────────────────────────
+
+-- [m] with the reader's scope answering each alias key of [keys] as given, and no
+-- other key, as a driver's mark sets would (`msAliasKey`).
+withAliasKeys : List (String, AliasKeyBinding) -> ModuleCtx -> ModuleCtx
+withAliasKeys keys m =
+  let marks = { placeholderMarkSets |
+    msAliasKey =
+      mid k => match mid
+        "user" => optionOr AliasKeyUnknown (lookupAssoc k keys)
+        _ => AliasKeyUnknown,
+  }
+  m.mcGraph.markSetsRef := Some marks
+  m
+
+-- The keys the supply gives an entry to, and the spellings the mark context, the
+-- origin map and the post-inference rename read.
+supplied : ModuleCtx -> (List String, List (String, String))
+supplied m =
+  let prog = readerProg m
+  (
+    omKeys (aliasQualifiedMethodEntries m "user" prog omEmpty),
+    aliasMethodSpellings m.mcGraph "user" prog,
+  )
+
+methodIdent : String -> Option Ident
+methodIdent mid = mkIdent NsMethod (OriginModule mid) "mth"
+
+-- Each key bound to the method `mth` that the paired module declares.
+methodKeys : List (String, String) -> List (String, AliasKeyBinding)
+methodKeys pairs = flatMap methodKey pairs
+
+methodKey : (String, String) -> List (String, AliasKeyBinding)
+methodKey (k, mid) = match methodIdent mid
+  Some i => [(k, AliasKeyMethod i)]
+  None => []
+
+-- The identity of the method `mth` of each module of [mids].
+methodIdents : List String -> List Ident
+methodIdents mids = flatMap methodIdentL mids
+
+methodIdentL : String -> List Ident
+methodIdentL mid = match methodIdent mid
+  Some i => [i]
+  None => []
+
+typeCodes : ModuleCtx -> List String
+typeCodes m = map (d => codeText (tcCode d)) (wAll m.mcCells.typeErrors)
+
+test "L10, L5: a key the scope binds to a value supplies no method entry and no spelling" =
+  let src = """
+import ma as A
+import mb as B
+import mb.{mth as loc}
+"""
+  let settled =
+    withAliasKeys
+      [("A.mth", AliasKeyValue), ("loc", AliasKeyValue)]
+      (readTwo src)
+  expectAll [
+    expectEqual (["B.mth"], [("B.mth", "mth")]) (supplied settled),
+    expectEqual [] (typeCodes settled),
+  ]
+
+test "L10: a key the scope binds to one method supplies that method's entry, chosen by identity" =
+  let m = readTwo """
+import ma as A
+import mb as A
+"""
+  let chosen = match methodIdent "mb"
+    Some i => withAliasKeys [("A.mth", AliasKeyMethod i)] m
+    None => m
+  expectAll [
+    expectEqual (["A.mth"], [("A.mth", "mth")]) (supplied chosen),
+    expectEqual [Some "mb::IB", None] (aliasTable chosen (readerProg chosen)),
+    expectEqual [] (typeCodes chosen),
+  ]
+
+test "L10, L3: a key the scope binds to a method and a value supplies none and leaves the verdict to its occurrence" =
+  let mixed =
+    withAliasKeys
+      [
+        (
+          "A.mth",
+          AliasKeyAmbiguous (methodIdents ["ma"]) ["mv"],
+        ),
+      ]
+      (readTwo "import ma as A\n")
+  expectAll [
+    expectEqual ([], [("A.mth", "mth")]) (supplied mixed),
+    expectEqual [] (typeCodes mixed),
+  ]
+
+-- `mb`'s surface binds `mth` to its own value, which settles the method `mb`
+-- re-exports; the raw export rows still carry that method.
+test "L10(a), L3: a method a surface's own value settles is not counted toward the key's ambiguity" =
+  let settled =
+    withAliasKeys
+      [
+        (
+          "A.mth",
+          AliasKeyAmbiguous (methodIdents ["ma"]) ["mb"],
+        ),
+      ]
+      (readTwo """
+import ma as A
+import mb as A
+""")
+  expectAll [
+    expectEqual ([], [("A.mth", "mth")]) (supplied settled),
+    expectEqual [] (typeCodes settled),
+  ]
+
+test "L10, L3: a key the scope binds to two methods stays T-AMBIGUOUS-ALIAS-METHOD at the import" =
+  let both =
+    withAliasKeys
+      [("A.mth", AliasKeyAmbiguous (methodIdents ["ma", "mb"]) [])]
+      (readTwo """
+import ma as A
+import mb as A
+""")
+  let keys = fst (supplied both)
+  expectAll [
+    expectEqual [] keys,
+    expectEqual ["T-AMBIGUOUS-ALIAS-METHOD"] (typeCodes both),
+  ]
+
+-- The codes a method occurrence of [k] reports in [m], once the supply has run.
+occurrenceCodes : String -> ModuleCtx -> List String
+occurrenceCodes k m =
+  let prog = readerProg m
+  m.mcCells.methodAliasEntriesRef :=
+    aliasQualifiedMethodEntries m "user" prog omEmpty
+  m.mcCells.aliasMethodOriginsRef :=
+    omFromPairs (aliasMethodSpellings m.mcGraph "user" prog) omEmpty
+  reportMixedAliasUse m k
+  typeCodes m
+
+test "L10(b): a use of a key bound to a method and a value is a located ambiguity where resolve did not run" =
+  let src = """
+import ma as A
+import mb as B
+"""
+  let mixed = AliasKeyAmbiguous (methodIdents ["ma"]) ["mv"]
+  expectAll [
+    expectEqual
+      ["R-AMBIGUOUS-OCCURRENCE"]
+      (occurrenceCodes
+        "A.mth"
+        (withAliasKeys [("A.mth", mixed)] (readTwo src))),
+    expectEqual
+      ["T-AMBIGUOUS-ALIAS-METHOD"]
+      (occurrenceCodes
+        "A.mth"
+        (withAliasKeys
+          [("A.mth", AliasKeyAmbiguous (methodIdents ["ma", "mb"]) [])]
+          (readTwo """
+import ma as A
+import mb as A
+"""))),
+    expectEqual
+      []
+      (occurrenceCodes "B.mth" (withAliasKeys [("A.mth", mixed)] (readTwo src))),
+  ]
 
 -- ── the constructor scope override ────────────────────────────────────────
 
@@ -418,13 +685,23 @@ ctorAfter src =
 
 test "a constructor an import names replaces the environment's entry for that spelling" = expectAll
   [
-    expectEqual "U" (ctorAfter "import mb.{Mk}\n"),
-    expectEqual "T" (ctorAfter "import ma.{Mk}\n"),
+    expectEqual "U" (ctorAfter "import mb.{Mk(..)}\n"),
+    expectEqual "T" (ctorAfter "import ma.{Mk(..)}\n"),
     expectEqual "U" (ctorAfter "import mb.{U(..)}\n"),
   ]
 
+-- docs/spec/SYNTAX.md's import table: a plain member binds no constructor.
+test "a plain member naming a constructor or its type leaves the environment's entry" = expectAll
+  [
+    expectEqual "Base" (ctorAfter "import mb.{Mk}\n"),
+    expectEqual "Base" (ctorAfter "import mb.{U}\n"),
+  ]
+
 test "a constructor the reader declares itself is left to the environment" =
-  expectEqual "Base" (ctorAfter "import mb.{Mk}\ndata V = Mk\n")
+  expectEqual "Base" (ctorAfter """
+import mb.{U(..)}
+data V = Mk
+""")
 
 test "two imports that both witness a constructor leave the environment's entry" = expectAll
   [
@@ -467,7 +744,10 @@ mineSrc = """interface Mine a where
 nameableKeys : String -> List String
 nameableKeys src =
   omKeys
-    (nameableIfaceMethodSet (nameableGraph src) (modDecls (Mod 3 "user" src)))
+    (nameableIfaceMethodSet
+      (nameableGraph src)
+      "user"
+      (modDecls (Mod 3 "user" src)))
 
 freshKeys : String -> List String
 freshKeys src =
@@ -475,7 +755,10 @@ freshKeys src =
     (omFromNames
       (flatMap
         snd
-        (nameableIfaceRows (nameableGraph src) (modDecls (Mod 3 "user" src))))
+        (nameableIfaceRows
+          (nameableGraph src)
+          "user"
+          (modDecls (Mod 3 "user" src))))
       omEmpty)
 
 test "the nameable set equals the from-scratch flattening of its rows" = expectAll

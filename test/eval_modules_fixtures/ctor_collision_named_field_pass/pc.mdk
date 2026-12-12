@@ -1,0 +1,9 @@
+-- A `Pass` whose field names neither other module declares, built by literal.
+data RC = Pass { name : String, n : Int }
+
+export
+cLine : Unit -> String
+cLine _ =
+  let lit = Pass { n = 7, name = "q" }
+  let moved = { lit | n = 9 }
+  "c \{lit.name} \{intToString lit.n} \{intToString moved.n}"

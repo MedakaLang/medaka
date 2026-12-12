@@ -1,0 +1,12 @@
+-- A rigid applied variable may not widen its argument's arrow row: at
+-- `f := Sink` the result takes an effectful callback into a pure consumer.
+-- Expected diagnostic: effect row mismatch inside a non-covariant type
+-- argument: <> vs <Stdout>.
+data Sink a = Sink (a -> Unit)
+
+coerceF : f (Unit -> Unit) -> f (Unit -> <Stdout> Unit)
+coerceF x = x
+
+main : <> Unit
+main = match coerceF (Sink (g => g ()))
+  Sink k => k (v => putStr "LEAK\n")

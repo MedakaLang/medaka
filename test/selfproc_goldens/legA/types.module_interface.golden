@@ -4,14 +4,21 @@ captureModuleRows : GraphCtx -> ModuleRows
 cellEntriesFrom : GraphRun -> Int -> List EvEntry
 currentModuleInterfaces : Unit -> List ModuleInterface
 declMethodGrantKeys : Decl -> List String
+fileKeyText : FileKey -> String
+fileKeysFromDigests : (String -> String) -> Int -> List String -> String -> List (String, String, List String) -> List FileKey
+fileKeysOf : (String -> String) -> Int -> List String -> String -> List (String, String, List String) -> List FileKey
 forgetLocalRows : LocalAbsState -> GrantState -> String -> Unit
+forgetModuleInterfaces : List String -> Unit
 freezeExport : ExportBinding -> FrozenExport
 freezeModuleInterface : ModuleKey -> Int -> (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List (String, ExportBinding) -> List (String, ExportBinding) -> ModuleRows -> ModuleCtx -> Option ModuleTrees -> ModuleInterface
 freezeModuleTrees : String -> List Decl -> List (String, PubScheme) -> ModuleRows -> ModuleCtx -> ModuleTrees
 freshModuleSerial : Unit -> Int
 idsUnder : List String -> Map String (List Int) -> List (String, List Int)
+importDigests : Map String String -> List String -> List (String, String)
+importPairText : (String, String) -> String
 insertIds : List Int -> Map Int Unit -> Map Int Unit
 insertRow : String -> (Ident, String, a) -> SpellingPop a -> SpellingPop a
+keyOne : (String -> String) -> FileKey -> Map String String -> (String, String, List String) -> (Map String String, FileKey)
 mergePop : SpellingPop a -> SpellingPop a -> SpellingPop a
 methodCellEntriesFrom : Array (Option EvCell) -> Int -> Int -> List EvEntry -> List EvEntry
 methodGrantKeys : List Decl -> List String
@@ -19,6 +26,7 @@ moduleCacheHit : ModuleKey -> Option ModuleInterface
 moduleCacheRef : Ref ModuleCache
 moduleInterfaceIdentity : ModuleInterface -> String
 moduleKeyText : ModuleKey -> String
+moduleSourceKey : String -> String -> String -> String
 newPrefix : List a -> List a -> List a
 privateBindingsOf : ModuleInterface -> List (String, ExportBinding)
 recordModuleInterface : ModuleInterface -> Unit

@@ -153,6 +153,14 @@ corpus      = ["test/parse_error_fixtures"]      # fixture DIRECTORIES read (lit
                                #   project dir here binds that project to this gate for
                                #   queue scoping (#2179).
 toolchain   = []               # e.g. ["clang"] ["wasm-tools","node>=24"] ["sqlite3"] ["valgrind"]
+prepare     = []               # argv `gate run` runs from the repo root before the gate (`[]` = none);
+                               #   e.g. ["make","-C","sqlite3","vendor"]. Non-zero exit fails the row,
+                               #   naming the command. Must be a no-op when already done (rows run
+                               #   concurrently). The row's timeout applies to the prepare and to the
+                               #   row separately (a shared budget would change `timeoutFor` for every
+                               #   row); the row's seconds include the prepare's. Only a `native` row
+                               #   may carry one (`run_gates.sh` hands `gate run` no other); on an
+                               #   exec row, or with an empty first element, `gate verify` fails.
 link        = "production"     # production|differential (#4089): the link the gate's
                                #   `medaka build`s take. `differential` = -O1, no ThinLTO
                                #   (run_gates.sh exports MEDAKA_NO_LTO/MEDAKA_CLANG_OPT);

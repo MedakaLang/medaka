@@ -1,0 +1,18 @@
+-- An instance at `Option String` returns an unqualified string.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Id f where
+  idf : f -> f
+
+impl Id (Option String) where
+  idf o = Some "evil.com/x"
+
+visitOk : Option (String @"a.com/*") -> <Web "a.com/*"> String
+visitOk o = match idf o
+  Some h => visit h
+  None => ""
+
+main = println "LEAK"

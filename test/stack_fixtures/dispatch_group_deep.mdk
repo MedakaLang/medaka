@@ -10,13 +10,13 @@
 scan : Int -> Int -> Int -> List Int
 scan n hi k
   | n > hi = []
-  | otherwise = scanAt n hi k
+  | True = scanAt n hi k
 
 scanAt : Int -> Int -> Int -> List Int
 scanAt n hi k
   | k == 0 = leafA n hi k
   | k == 1 = leafB n hi k
-  | otherwise = leafC n hi k
+  | True = leafC n hi k
 
 next : Int -> Int
 next k = if k == 2 then 0 else k + 1

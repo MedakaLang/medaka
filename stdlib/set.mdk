@@ -5,7 +5,8 @@
    new set and leaves the original unchanged; the two share whatever
    structure they have in common.
 
-   `toList` and the `Foldable` methods visit elements in ascending order.
+   `toList` and the `Foldable` methods visit elements in ascending order,
+   except `foldRight`, which combines from the largest down.
    The `Set { x, ... }` literal builds a set; the empty set is `empty`. For
    elements that are `Hashable` but not `Ord`, or when order does not
    matter, see `hash_set`. -}
@@ -40,7 +41,8 @@ import core.{
   Option,
   FromEntries,
 }
-import list.{intersperse, sort, sortBy}
+import list.{intersperse, isSortedBy, sort, sortBy}
+import seq.{Seq, unfold}
 
 {- | The set type.
 
@@ -355,6 +357,44 @@ foldlSet : (b -> a -> <e> b) -> b -> Set a -> <e> b
 foldlSet _f z Tip = z
 foldlSet f z (Bin _ x l r) = foldlSet f (f (foldlSet f z l) x) r
 
+-- The elements still to visit: the next element, its right subtree, and the
+-- frames above it. Invariant: every element in a frame's right subtree is
+-- above the frame's element and below the element of the frame above it, so
+-- the head of an `Enum` is always the smallest element not yet produced.
+data Enum a = End | More a (Set a) (Enum a)
+
+consEnum : Set a -> Enum a -> Enum a
+consEnum Tip e = e
+consEnum (Bin _ x l r) e = consEnum l (More x r e)
+
+consEnumFrom : Ord a => a -> Set a -> Enum a -> Enum a
+consEnumFrom _ Tip e = e
+consEnumFrom from (Bin _ x l r) e =
+  if x < from then consEnumFrom from r e else consEnumFrom from l (More x r e)
+
+-- An adapter's sequence carries its `Enum` as a thunk, so the descent that
+-- builds it runs when an element is requested, not when the sequence is built.
+stepEnum : (Unit -> Enum a) -> Option (a, Unit -> Enum a)
+stepEnum pending = match pending ()
+  End => None
+  More x r e => Some (x, _ => consEnum r e)
+
+{- | The elements in ascending order, produced on demand.
+
+   > toList (toSeq (fromList [3, 1, 2]))
+   [1, 2, 3] -}
+export
+toSeq : Set a -> Seq a
+toSeq s = unfold stepEnum (_ => consEnum s End)
+
+{- | The elements that are at least `from`, in ascending order.
+
+   > toList (toSeqFrom 2 (fromList [3, 1, 2]))
+   [2, 3] -}
+export
+toSeqFrom : Ord a => a -> Set a -> Seq a
+toSeqFrom from s = unfold stepEnum (_ => consEnumFrom from s End)
+
 -- ── Split / join ────────────────────────────────────────────────────────
 
 {- The join-based kit (Adams 1992; Blelloch, Ferizovic & Sun 2016) — the mirror
@@ -422,6 +462,31 @@ splitMember x (Bin _ y l r) = match compare x y
     let (below, found, above) = splitMember x r
     (link y l below, found, above)
   Eq => (l, True, r)
+
+-- # Filtering
+
+-- `Filterable` requires `Mappable`, and a set cannot be mapped without `Ord`
+-- on the result, so `Set` has no `Filterable` instance.
+
+{- | The elements that satisfy the predicate. The predicate is called once per
+   element, in ascending order.
+
+   `Set` has no `Filterable` instance, so the prelude `filter` does not take a
+   set.
+
+   This `filter` shadows the prelude's `filter` under `import set.*` and
+   `import set.{filter}`.
+
+   > toList (filter (n => n % 2 == 0) (fromList [1, 2, 3, 4]))
+   [2, 4] -}
+export
+filter : (a -> <e> Bool) -> Set a -> <e> Set a
+filter _p Tip = Tip
+filter p (Bin _ x l r) =
+  let l2 = filter p l
+  let keep = p x
+  let r2 = filter p r
+  if keep then link x l2 r2 else link2 l2 r2
 
 -- # Set algebra
 
@@ -512,8 +577,30 @@ subsetGo (Bin _ x l r) b =
 
 -- ── Typeclass instances ─────────────────────────────────────────────────
 
+-- In-order walk that stops at the first `Break`. A step's own `ControlFlow` is
+-- returned as it came, so a walk allocates nothing beyond what `f` allocates.
+foldUntilTree : (b -> a -> <e> ControlFlow b) -> b -> Set a -> <e> ControlFlow b
+foldUntilTree f z0 t0 = go z0 t0
+  where
+    go z Tip = Continue z
+    go z (Bin _ x l r) = match l
+      Tip => visit z x r
+      _ =>
+        let left = go z l
+        match left
+          Break _ => left
+          Continue z' => visit z' x r
+    visit z x r =
+      let step = f z x
+      match step
+        Break _ => step
+        Continue z' => match r
+          Tip => step
+          _ => go z' r
+
 {- | The `Foldable` methods visit elements in ascending order, so `toList`,
    `length`, `elem`, `sum`, `maximum`, `any`, and `all` work on a set.
+   `foldRight` combines from the largest down.
 
    > toList (fromList [3, 1, 2, 1])
    [1, 2, 3]
@@ -522,6 +609,9 @@ subsetGo (Bin _ x l r) b =
 export impl Foldable Set where
   fold f z s = foldlSet f z s
   foldRight f z s = foldrSet f z s
+  foldUntil f z s = match foldUntilTree f z s
+    Continue r => r
+    Break r => r
   toList s = elementsOnto s []
   isEmpty Tip = True
   isEmpty _ = False
@@ -533,14 +623,14 @@ export impl Foldable Set where
    > eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
    True -}
 export impl Eq (Set a) requires Eq a where
-  eq a b = if size a /= size b then False else eq (toList a) (toList b)
+  eq a b = size a == size b && walkEnums eqLeaf (enumAll a) (enumAll b)
 
 {- | Sets compare lexicographically by their ascending element lists.
 
    > compare (fromList [1, 2]) (fromList [1, 3])
    Lt -}
 export impl Ord (Set a) requires Ord a where
-  compare a b = compare (toList a) (toList b)
+  compare a b = walkEnums compareLeaf (enumAll a) (enumAll b)
 
 {- | Sets hash by their ascending element list, so equal sets hash equally. -}
 export impl Hashable (Set a) requires Hashable a where
@@ -616,10 +706,59 @@ balancedAt l r =
   let sr = size r
   if sl + sr <= 1 then True else sl <= 3 * sr && sr <= 3 * sl
 
-ascending : Ord a => List a -> Bool
-ascending [] = True
-ascending [_x] = True
-ascending (x :: y :: rest) = lt x y && ascending (y :: rest)
+-- # Lockstep walks for Eq and Ord
+
+enumAll : Set a -> Enum a
+enumAll s = consEnum s End
+
+-- A lockstep walk over two enumerations: a verdict, or both enumerations
+-- resumed after a chunk. A verdict ends the walk without visiting the rest.
+data Walk a r = Decided r | Resume (Enum a) (Enum a)
+
+-- Chunks of 16 elements, then doubling sizes: the per-element step stays a
+-- leaf call, and the recursion depth stays logarithmic in the element count.
+walkEnums : (Int -> Enum a -> Enum a -> Walk a r) -> Enum a -> Enum a -> r
+walkEnums leaf x0 y0 = more 16 x0 y0
+  where
+    more size x y = match walkChunk leaf size x y
+      Decided result => result
+      Resume x1 y1 => more (walkNextSize size) x1 y1
+
+walkNextSize : Int -> Int
+walkNextSize size = if size < 1073741824 then size * 2 else size
+
+walkChunk : (Int -> Enum a -> Enum a -> Walk a r) ->
+  Int ->
+  Enum a ->
+  Enum a ->
+  Walk a r
+walkChunk leaf size x y =
+  if size <= 16 then
+    leaf size x y
+  else
+    let left = size / 2
+    match walkChunk leaf left x y
+      Resume x1 y1 => walkChunk leaf (size - left) x1 y1
+      done => done
+
+eqLeaf : Eq a => Int -> Enum a -> Enum a -> Walk a Bool
+eqLeaf 0 x y = Resume x y
+eqLeaf _ End End = Decided True
+eqLeaf count (More a1 r1 e1) (More a2 r2 e2) =
+  if a1 == a2 then
+    eqLeaf (count - 1) (consEnum r1 e1) (consEnum r2 e2)
+  else
+    Decided False
+eqLeaf _ _ _ = Decided False
+
+compareLeaf : Ord a => Int -> Enum a -> Enum a -> Walk a Ordering
+compareLeaf 0 x y = Resume x y
+compareLeaf _ End End = Decided Eq
+compareLeaf _ End _ = Decided Lt
+compareLeaf _ _ End = Decided Gt
+compareLeaf count (More a1 r1 e1) (More a2 r2 e2) = match compare a1 a2
+  Eq => compareLeaf (count - 1) (consEnum r1 e1) (consEnum r2 e2)
+  other => Decided other
 
 -- ── Properties ──────────────────────────────────────────────────────────
 
@@ -643,7 +782,7 @@ prop "minView and maxView keep the set well-formed at every step" (xs : List Int
     _ => False
 
 prop "elements come out strictly ascending (sorted, deduped)" (xs : List Int) =
-  ascending (toList (fromList xs))
+  isSortedBy (<) (toList (fromList xs))
 
 prop "insert then member" (x : Int) (xs : List Int) =
   has x (insert x (fromList xs))
@@ -721,7 +860,7 @@ prop "union agrees with naive fold-insert and stays well-formed" (xs : List Int)
   eq (toList got) (toList (naiveUnion a b)) && wellFormed got
 
 prop "union elements stay strictly ascending" (xs : List Int) (ys : List Int) =
-  ascending (toList (union (fromList xs) (fromList ys)))
+  isSortedBy (<) (toList (union (fromList xs) (fromList ys)))
 
 prop "intersection agrees with naive and stays well-formed" (xs : List Int) (ys : List Int) =
   let a = fromList xs

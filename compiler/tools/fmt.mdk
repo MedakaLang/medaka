@@ -66,7 +66,7 @@ import frontend.parser.{
 }
 import frontend.parse_result.{
   ParsedSource, parsedDecls, parsedPositions, parsedMetadata,
-  metadataTrailingCommas, metadataUnitStarts
+  metadataTrailingCommas, metadataUnitStarts, parseErrorMessage
 }
 import support.util.{
   listLen,
@@ -766,6 +766,17 @@ formatSourceChecked src toks pairs = match prescanErrorPairs src toks pairs
         (_ => formatSourcePairs src toks pairs)
         (parseResultPairs src toks pairs)
 
+-- What the parser says of [formatted], when it does not parse.  `medaka fmt
+-- --write` asks this of the text it is about to put in a file's place: text
+-- the parser refuses is a fault of the formatter, and the file is worth more
+-- than the rewrite.
+export
+formattedParseFault : String -> Option String
+formattedParseFault formatted = match tokenizeWithOffsetPairs formatted
+  (toks, pairs) => match parseResultPairs formatted toks pairs
+    Err e => Some (parseErrorMessage e)
+    Ok _ => None
+
 -- ── Verbatim-spelled literal preservation ─────────────
 -- `formatProgram` re-renders every string literal in the canonical
 -- double-quoted spelling (`printLit`, tools/printer.mdk) — the AST's `Lit`
@@ -786,97 +797,39 @@ isRawStringAt : String -> Int -> Bool
 isRawStringAt src pos = stringSlice pos (pos + 2) src == "r\""
 
 -- Each string literal in source order as (start, end).  A plain literal is one
--- `TString` token.  An interpolated literal is the run from its opening quote
--- to the `TInterpEnd` that closes it, nested interpolations included, and is
--- followed by the literals inside its holes (outer before inner, so spans can
--- nest).  Its `TInterpOpen` span starts at the `\{`, not the quote, so the
--- quote is found from the end of the token before it.
-stringLitSpans : String -> List Token -> List (Int, Int) -> List (Int, Int)
-stringLitSpans src toks spans = stringLitGo src 0 toks spans
-
-stringLitGo : String -> Int -> List Token -> List (Int, Int) -> List (Int, Int)
-stringLitGo _ _ [] _ = []
-stringLitGo _ _ _ [] = []
-stringLitGo src _ ((TString _) :: ts) ((s, e) :: ps) =
-  (s, e) :: stringLitGo src e ts ps
-stringLitGo src prevEnd ((TInterpOpen _) :: ts) (_ :: ps) =
-  match interpLitBody src prevEnd ts ps
+-- `TString` token.  An interpolated literal is the run from its `TInterpOpen`,
+-- whose span starts at the opening quote, to the `TInterpEnd` that closes it,
+-- nested interpolations included, and is followed by the literals inside its
+-- holes (outer before inner, so spans can nest).
+stringLitSpans : List Token -> List (Int, Int) -> List (Int, Int)
+stringLitSpans [] _ = []
+stringLitSpans _ [] = []
+stringLitSpans ((TString _) :: ts) ((s, e) :: ps) =
+  (s, e) :: stringLitSpans ts ps
+stringLitSpans ((TInterpOpen _) :: ts) ((s, _) :: ps) =
+  match interpLitBody ts ps
     None => []
-    Some (end, inner, ts2, ps2) =>
-      (openingQuoteAfter src prevEnd, end)
-        :: inner ++ stringLitGo src end ts2 ps2
-stringLitGo src _ (_ :: ts) ((_, e) :: ps) = stringLitGo src e ts ps
+    Some (end, inner, ts2, ps2) => (s, end) :: inner ++ stringLitSpans ts2 ps2
+stringLitSpans (_ :: ts) (_ :: ps) = stringLitSpans ts ps
 
 -- The end of the interpolated literal whose opening was just consumed, the
 -- literals inside its holes, and the tokens after it.
-interpLitBody : String ->
-  Int ->
-  List Token ->
+interpLitBody : List Token ->
   List (Int, Int) ->
   Option (Int, List (Int, Int), List Token, List (Int, Int))
-interpLitBody _ _ [] _ = None
-interpLitBody _ _ _ [] = None
-interpLitBody _ _ ((TInterpEnd _) :: ts) ((_, e) :: ps) = Some (e, [], ts, ps)
-interpLitBody src _ ((TString _) :: ts) ((s, e) :: ps) =
+interpLitBody [] _ = None
+interpLitBody _ [] = None
+interpLitBody ((TInterpEnd _) :: ts) ((_, e) :: ps) = Some (e, [], ts, ps)
+interpLitBody ((TString _) :: ts) ((s, e) :: ps) =
   map
     ((end, inner, ts2, ps2) => (end, (s, e) :: inner, ts2, ps2))
-    (interpLitBody src e ts ps)
-interpLitBody src prevEnd ((TInterpOpen _) :: ts) (_ :: ps) = do
-  (nend, nested, ts2, ps2) <- interpLitBody src prevEnd ts ps
+    (interpLitBody ts ps)
+interpLitBody ((TInterpOpen _) :: ts) ((s, _) :: ps) = do
+  (nend, nested, ts2, ps2) <- interpLitBody ts ps
   map
-    ((end, inner, ts3, ps3) => (
-      end,
-      (openingQuoteAfter src prevEnd, nend) :: nested ++ inner,
-      ts3,
-      ps3,
-    ))
-    (interpLitBody src nend ts2 ps2)
-interpLitBody src _ (_ :: ts) ((_, e) :: ps) = interpLitBody src e ts ps
-
--- Only whitespace and comments sit between two tokens, so the next literal's
--- opening quote is the first `"` after `pos` that is not inside a comment.
---
--- The scans through applyTripleGo slice one string at ascending offsets. That
--- is linear on the native runtime, whose one-entry cursor cache resumes the
--- codepoint walk; this module is not shipped to the WasmGC engine, which has
--- no such cache.
-openingQuoteAfter : String -> Int -> Int
-openingQuoteAfter src pos
-  | pos >= stringLength src = pos
-  -- Bound: one source string scanned forward, linear on the native runtime; see the note above openingQuoteAfter.
-  -- lint-disable-next-line rule-reslice-in-loop
-  | stringSlice pos (pos + 1) src == "\"" = pos
-  -- Bound: same forward scan, comment-opener probe.
-  -- lint-disable-next-line rule-reslice-in-loop
-  | stringSlice pos (pos + 2) src == "--" =
-    openingQuoteAfter src (lineEndAfter src pos)
-  -- Bound: same forward scan, block-comment-opener probe.
-  -- lint-disable-next-line rule-reslice-in-loop
-  | stringSlice pos (pos + 2) src == "{-" =
-    openingQuoteAfter src (blockCommentEnd src (pos + 2) 1)
-  | otherwise = openingQuoteAfter src (pos + 1)
-
-lineEndAfter : String -> Int -> Int
-lineEndAfter src pos
-  | pos >= stringLength src = pos
-  -- Bound: same forward scan, newline probe.
-  -- lint-disable-next-line rule-reslice-in-loop
-  | stringSlice pos (pos + 1) src == "\n" = pos + 1
-  | otherwise = lineEndAfter src (pos + 1)
-
--- `pos` is just past a `{-`; `depth` is how many comments are still open.
-blockCommentEnd : String -> Int -> Int -> Int
-blockCommentEnd src pos depth
-  | pos >= stringLength src || depth == 0 = pos
-  -- Bound: same forward scan, nested comment-opener probe.
-  -- lint-disable-next-line rule-reslice-in-loop
-  | stringSlice pos (pos + 2) src == "{-" =
-    blockCommentEnd src (pos + 2) (depth + 1)
-  -- Bound: same forward scan, comment-closer probe.
-  -- lint-disable-next-line rule-reslice-in-loop
-  | stringSlice pos (pos + 2) src == "-}" =
-    blockCommentEnd src (pos + 2) (depth - 1)
-  | otherwise = blockCommentEnd src (pos + 1) depth
+    ((end, inner, ts3, ps3) => (end, (s, nend) :: nested ++ inner, ts3, ps3))
+    (interpLitBody ts2 ps2)
+interpLitBody (_ :: ts) (_ :: ps) = interpLitBody ts ps
 
 -- Whether each literal is triple-quoted or raw, paired with its source text
 -- (empty for any other literal, which is never restored).
@@ -933,7 +886,6 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
   True => match tokenizeWithOffsetPairs src
     (origToks, origSpans) => match tokenizeWithOffsetPairs formatted
       (fmtToks, fmtSpans) =>
-        let origInfo =
-          verbatimLitInfo src (stringLitSpans src origToks origSpans)
-        let fmtStrSpans = stringLitSpans formatted fmtToks fmtSpans
+        let origInfo = verbatimLitInfo src (stringLitSpans origToks origSpans)
+        let fmtStrSpans = stringLitSpans fmtToks fmtSpans
         applyTripleSubs (tripleStringSubs origInfo fmtStrSpans) formatted

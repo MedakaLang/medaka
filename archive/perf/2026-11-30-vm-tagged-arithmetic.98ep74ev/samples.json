@@ -1,0 +1,336 @@
+{
+  "fib25": {
+    "control": {
+      "wall": [
+        0.1167,
+        0.1382,
+        0.1423,
+        0.1145,
+        0.1035,
+        0.1327,
+        0.1137,
+        0.1052,
+        0.1054
+      ],
+      "instructions": [
+        585895064,
+        585896183,
+        585902208,
+        585901661,
+        585894724
+      ]
+    },
+    "candidate": {
+      "wall": [
+        0.2333,
+        0.1246,
+        0.1015,
+        0.1186,
+        0.1236,
+        0.12,
+        0.1024,
+        0.0943,
+        0.0999
+      ],
+      "instructions": [
+        576203650,
+        576192899,
+        576196742,
+        576197895,
+        576242996
+      ]
+    },
+    "native": {
+      "wall": [
+        0.0037,
+        0.0024,
+        0.003,
+        0.0026,
+        0.0035,
+        0.0035,
+        0.0033,
+        0.0031,
+        0.0027
+      ],
+      "instructions": [
+        11063716,
+        11065417,
+        11068757,
+        11067632,
+        11067707
+      ]
+    }
+  },
+  "fib35": {
+    "control": {
+      "wall": [
+        2.1222,
+        2.322,
+        2.2263,
+        2.4424,
+        2.5121,
+        2.2158,
+        2.2342
+      ],
+      "instructions": [
+        29901466104,
+        29901452534,
+        29901455838
+      ]
+    },
+    "candidate": {
+      "wall": [
+        1.9581,
+        1.9987,
+        2.2477,
+        2.3357,
+        2.3446,
+        2.2338,
+        2.1387
+      ],
+      "instructions": [
+        28707039284,
+        28707028938,
+        28707052106
+      ]
+    },
+    "native": {
+      "wall": [
+        0.05,
+        0.0524,
+        0.0514,
+        0.051,
+        0.0574,
+        0.0522,
+        0.0577
+      ],
+      "instructions": [
+        493467974,
+        493459426,
+        493463333
+      ]
+    }
+  },
+  "fib35_hardware": {
+    "vm-operand-read": [
+      {
+        "cycles:u": 7029144777.0,
+        "instructions:u": 29907633228.0,
+        "branches:u": 5813454157.0,
+        "branch-misses:u": 15361489.0,
+        "task-clock": 2435.47
+      },
+      {
+        "cycles:u": 6739251965.0,
+        "instructions:u": 29907637379.0,
+        "branches:u": 5813455713.0,
+        "branch-misses:u": 15728318.0,
+        "task-clock": 2203.6
+      },
+      {
+        "cycles:u": 6788735163.0,
+        "instructions:u": 29907625769.0,
+        "branches:u": 5813452589.0,
+        "branch-misses:u": 15409397.0,
+        "task-clock": 2195.12
+      },
+      {
+        "cycles:u": 6597094754.0,
+        "instructions:u": 29907645778.0,
+        "branches:u": 5813455444.0,
+        "branch-misses:u": 15869091.0,
+        "task-clock": 2155.5
+      },
+      {
+        "cycles:u": 7809150249.0,
+        "instructions:u": 29907689341.0,
+        "branches:u": 5813455733.0,
+        "branch-misses:u": 15084047.0,
+        "task-clock": 2504.27
+      },
+      {
+        "cycles:u": 8240367385.0,
+        "instructions:u": 29907633271.0,
+        "branches:u": 5813454666.0,
+        "branch-misses:u": 15555232.0,
+        "task-clock": 2692.28
+      },
+      {
+        "cycles:u": 7890515745.0,
+        "instructions:u": 29907686273.0,
+        "branches:u": 5813460447.0,
+        "branch-misses:u": 15271189.0,
+        "task-clock": 2543.08
+      },
+      {
+        "cycles:u": 7566949584.0,
+        "instructions:u": 29907645449.0,
+        "branches:u": 5813458647.0,
+        "branch-misses:u": 15481759.0,
+        "task-clock": 2565.23
+      },
+      {
+        "cycles:u": 7580847832.0,
+        "instructions:u": 29907630697.0,
+        "branches:u": 5813453491.0,
+        "branch-misses:u": 15043735.0,
+        "task-clock": 2498.2
+      },
+      {
+        "cycles:u": 6684776658.0,
+        "instructions:u": 29907633617.0,
+        "branches:u": 5813454816.0,
+        "branch-misses:u": 17325505.0,
+        "task-clock": 2230.42
+      },
+      {
+        "cycles:u": 6515685576.0,
+        "instructions:u": 29907631986.0,
+        "branches:u": 5813454565.0,
+        "branch-misses:u": 14983347.0,
+        "task-clock": 2124.0
+      }
+    ],
+    "vm-arithmetic-resume": [
+      {
+        "cycles:u": 7787648532.0,
+        "instructions:u": 28713236761.0,
+        "branches:u": 5723882484.0,
+        "branch-misses:u": 14944245.0,
+        "task-clock": 2524.81
+      },
+      {
+        "cycles:u": 6875968861.0,
+        "instructions:u": 28713210684.0,
+        "branches:u": 5723872925.0,
+        "branch-misses:u": 15895137.0,
+        "task-clock": 2223.89
+      },
+      {
+        "cycles:u": 6277773637.0,
+        "instructions:u": 28713216568.0,
+        "branches:u": 5723875311.0,
+        "branch-misses:u": 15294653.0,
+        "task-clock": 2032.19
+      },
+      {
+        "cycles:u": 6695004239.0,
+        "instructions:u": 28713222709.0,
+        "branches:u": 5723877152.0,
+        "branch-misses:u": 15275746.0,
+        "task-clock": 2175.21
+      },
+      {
+        "cycles:u": 7503026424.0,
+        "instructions:u": 28713212180.0,
+        "branches:u": 5723871591.0,
+        "branch-misses:u": 14728758.0,
+        "task-clock": 2416.58
+      },
+      {
+        "cycles:u": 7731272884.0,
+        "instructions:u": 28713214925.0,
+        "branches:u": 5723874810.0,
+        "branch-misses:u": 16297571.0,
+        "task-clock": 2483.39
+      },
+      {
+        "cycles:u": 8520337284.0,
+        "instructions:u": 28713218649.0,
+        "branches:u": 5723876680.0,
+        "branch-misses:u": 15326198.0,
+        "task-clock": 2765.3
+      },
+      {
+        "cycles:u": 9121756714.0,
+        "instructions:u": 28713220756.0,
+        "branches:u": 5723877207.0,
+        "branch-misses:u": 14668728.0,
+        "task-clock": 2969.15
+      },
+      {
+        "cycles:u": 6869618751.0,
+        "instructions:u": 28713285173.0,
+        "branches:u": 5723887101.0,
+        "branch-misses:u": 15247526.0,
+        "task-clock": 2258.51
+      },
+      {
+        "cycles:u": 7051267217.0,
+        "instructions:u": 28713221893.0,
+        "branches:u": 5723877839.0,
+        "branch-misses:u": 15240423.0,
+        "task-clock": 2320.3
+      },
+      {
+        "cycles:u": 6615754352.0,
+        "instructions:u": 28713272076.0,
+        "branches:u": 5723881702.0,
+        "branch-misses:u": 16092267.0,
+        "task-clock": 2164.84
+      }
+    ]
+  },
+  "execute": {
+    "control": {
+      "fib": {
+        "result": 75025,
+        "steps": 2549242,
+        "peak_frames": 26,
+        "peak_words": 54,
+        "instructions": 209408837
+      },
+      "tail": {
+        "result": 8000,
+        "steps": 88011,
+        "peak_frames": 2,
+        "peak_words": 7,
+        "instructions": 6992333
+      },
+      "depth": {
+        "result": 8000,
+        "steps": 88010,
+        "peak_frames": 8002,
+        "peak_words": 24005,
+        "instructions": 8324712
+      },
+      "list": {
+        "result": 8000,
+        "steps": 392031,
+        "peak_frames": 2,
+        "peak_words": 15,
+        "instructions": 30247783
+      }
+    },
+    "resume-tagged": {
+      "fib": {
+        "result": 75025,
+        "steps": 2549242,
+        "peak_frames": 26,
+        "peak_words": 54,
+        "instructions": 198969098
+      },
+      "tail": {
+        "result": 8000,
+        "steps": 88011,
+        "peak_frames": 2,
+        "peak_words": 7,
+        "instructions": 6616305
+      },
+      "depth": {
+        "result": 8000,
+        "steps": 88010,
+        "peak_frames": 8002,
+        "peak_words": 24005,
+        "instructions": 7932686
+      },
+      "list": {
+        "result": 8000,
+        "steps": 392031,
+        "peak_frames": 2,
+        "peak_words": 15,
+        "instructions": 29263713
+      }
+    }
+  }
+}

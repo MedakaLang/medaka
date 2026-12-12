@@ -316,3 +316,56 @@ test "wrapping native integer results require an Int result type" =
     [row]
     [prototype]
     [("probe", shape)]
+
+test "every extern the evaluator binds for run has a native call" =
+  expectAll
+    (map
+      (key => expectEqual (Ok True) (map isSome (nativeCall key)))
+      [
+        "fileOpenReadRaw", "fileOpenWriteRaw", "fileReadRaw", "fileWriteRaw",
+        "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw",
+        "fileCloseWriteRaw", "writeFileMode", "appendFileExceptStdout",
+        "fileMode", "canonicalizePath", "fsync", "hashFile", "buildFingerprint",
+        "buildCommit", "buildDate", "allocBytes", "stashRunStdout",
+        "enableRunStdoutFlush", "setAbortReport"
+      ])
+
+shapeOf : String ->
+  Result NativeCallFault (Option (List NativeArgument, NativeResult))
+shapeOf key =
+  map
+    (map (call => ((call : NativeCall).arguments, call.result)))
+    (nativeCall key)
+
+test "stream and mode adapters carry the hidden grant after the written arguments" = expectAll
+  [
+    expectEqual
+      (Ok (Some ([PassWord, PassWord, IntArray, StringList], ReturnWord)))
+      (shapeOf "fileWriteRaw"),
+    expectEqual
+      (Ok (Some ([PassWord, PassWord, StringList], ReturnWord)))
+      (shapeOf "fileCloseReadRaw"),
+    expectEqual
+      (Ok (Some ([PassWord, PassWord, PassWord, StringList], ReturnWord)))
+      (shapeOf "writeFileMode"),
+  ]
+
+test "the allocation counter is a native leaf and the sentinel is not an extern" = expectAll
+  [
+    expectEqual
+      (Ok (Some ([PassWord], ReturnWord, "mdk_alloc_bytes")))
+      (map
+        (map (call => (
+          (call : NativeCall).arguments,
+          call.result,
+          call.symbol,
+        )))
+        (nativeCall "allocBytes")),
+    expectEqual (Ok None) (nativeCall "$fallthrough"),
+    rejects
+      "extern is not an admitted native leaf"
+      [spec]
+      [ExternRow "probe" (CSymbol LlvmPerf "mdk_probe") Interpreted Interpreted]
+      [prototype]
+      [("probe", shape)],
+  ]

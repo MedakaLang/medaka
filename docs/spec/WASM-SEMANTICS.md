@@ -104,7 +104,7 @@ above Core IR; these laws are the wasm peers of EMITTER-SEMANTICS §2 (V1–V6).
   carries.**
   A nullary top-level binding is a wasm value **global**. Every module with a value has one
   initialiser, `$f.init.<module>`, that stores the module's values in the order of
-  `GlobalInitPlan.moduleOrder` (language-design § Top-level initialisation, I1 to I7); the
+  `GlobalInitPlan.moduleOrder` (language-design § Top-level initialisation, I1 to I6); the
   module's `start` function calls the initialisers in module order, prelude first, before
   `mdk_main` runs. Init runs in `start` rather than `mdk_main` because
   `playground/compile.mjs` re-enters `mdk_main` on one instance and the initialisers must run
@@ -251,7 +251,7 @@ import surface part of the semantics, with laws:
 | `mdk_path_reset` / `mdk_path_push` | ~1106–1107 | `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `rename`, `listDir`, `statFile`, `fileExists`, `canonicalizePath`, `getEnv`, `stringToFloat` reached | real | real | real | guest→host byte channel (`rename` pushes its source and then its destination, without a reset between) | — |
 | `mdk_grant_reset` / `mdk_grant_push` | `hostImportSig` | a file extern whose path is an authority (`readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `rename`, `listDir`, `statFile`, `fileExists`, `canonicalizePath`), or a declared file bound, reached | real | real | real | guest→host grant channel: reset, then each element's bytes, each element ended by `push(-1)`; no element is the whole domain. `push(-2)` ends the grant pushed so far and starts the next, which is how `rename` passes the grant of each path. The next file operation or bound entry takes the grant (`rename` both); an operation that finds none is refused | confinement |
 | `mdk_read_file` / `mdk_file_exists` / `mdk_get_env` | ~1108–1110 | `readFile` and `readFileBytes` / `fileExists` / `getEnv` reached, each its own key | real (Node fs/env) | `fs` real over a per-run in-memory vfs (empty at the start of each run; a missing path is `Err "ENOENT: no such file or directory, open '<path>'"`); `get_env` a capability error (`env` withheld) | **real vfs** (`read_file`/`file_exists` read the in-memory vfs — this seam FEEDS the compiler its sources); `get_env` → empty | 1/0 + cached result bytes; the file reads confine the path first (a refusal is 0 with its text as the result), and `mdk_file_exists` answers 2 for a refusal, which the guest panics with | capability, confinement |
-| `mdk_canonicalize_path` | `hostImportSig` | `canonicalizePath` reached | real (`realpath(3)`) | real over the vfs (`/` + the vfs key) | real over the source vfs | confine, then 1 + the canonical path, or the path unchanged when it has none, as the result; 0 + the refusal text, which the guest panics with | confinement |
+| `mdk_canonicalize_path` | `hostImportSig` | `canonicalizePath` reached | real (`realpath(3)`) | real over the vfs (`/` + the vfs key) | real over the source vfs | confine, then 1 + the canonical path as the result (`Ok`); 0 + the error, or `ENOTCAPABLE: ` and the refusal text, as the result (`Err`) | confinement |
 | `mdk_file_bound_enter` / `mdk_file_bound_exit` | `hostImportSig` | a declared file bound (`$withFileReadBound`/`$withFileWriteBound`) reached | real | real | real | `enter(write, keep)` takes the pushed grant as a bound of its mode; an empty grant, or an equal active bound of the mode, adds no restriction. `keep` 1 (off a tail position) always records a frame that `exit` pops; `keep` 0 (a tail position) records one only when it restricts and answers whether it did, so a re-entered bound keeps its body's tail call (`mdk_with_file_bound`) | confinement |
 | `mdk_args_count` / `mdk_arg_len` / `mdk_arg_byte` | ~1111–1113 | `args` reached | real (`MDK_ARGS`) | capability error (`args` withheld) | real (guest argv = the `compile`/`hover`/`complete` call) | argv marshaling | capability |
 | `mdk_read_line` / `mdk_read_all` / `mdk_read_exactly` | `hostImportSig` | `readLine` and `readLineOpt` / `readAll` / `readExactly` reached (`readLine` and `readLineOpt` share a key) | real (fd 0 through `createHost`'s `stdin` source: `fs.readSync`, blocking, `EAGAIN` retried) | withheld (`stdin` is not granted) | withheld | one host-side buffer behind all four readers, as the C `stdin` stream is; the source returns bytes and zero bytes is end of input, which stays end. `mdk_read_line` answers 1 with the line on the result channel (only `\n` ends it; a final unterminated line counts) or 0 at end with nothing read; `readLine` takes the empty result, `readLineOpt` takes `None`. `mdk_read_all` drains the buffer. `mdk_read_exactly(n)` answers 1 with `n` bytes, or 0 when fewer remain, consuming them; `n <= 0` is an empty 1. Bytes are read as UTF-8 by the guest, each ill-formed sequence one U+FFFD | capability |
@@ -270,9 +270,15 @@ import surface part of the semantics, with laws:
 | `mdk_remove_dir` | `hostImportSig` | `removeDir` reached | real (`fs.rmdirSync`) | real over the per-run vfs (`ENOTEMPTY` when it has entries, `ENOTDIR` for a file) | real over the source vfs | confined in entry mode `(1, 1)`; 1, or 0 + the refusal or error text | confinement |
 | `mdk_write_file_mode` | `hostImportSig` | `writeFileMode` reached | real (`fs.openSync(p, 'w', mode)` then `fs.fchmodSync`, before the bytes) | real over the per-run vfs (the mode is stored at the write, even over an existing file) | real over the source vfs | `writeFileMode`'s commit, arity 4 (path, mode, contents, grant): the bytes streamed with `mdk_write_file_push` go to the path, confined `(entry 0, write 1)`, and the file is left at `mode & 0o7777`; 1, or 0 + the error text | confinement |
 | `mdk_file_mode` | `hostImportSig` | `fileMode` reached | real (`fs.statSync`, the mode field) | real over the per-run vfs (the stored mode; default `0o644`, a directory `0o755`) | real over the source vfs | the stat `mdk_stat_file` takes, confined `(0, 0)`; `fileMode` reads field 4 through `mdk_stat_field`; 1, or 0 + the error text | confinement |
+| `mdk_is_symlink` | `hostImportSig` | `isSymlink` reached | real (`fs.lstatSync`, `isSymbolicLink`) | real over the per-run vfs (it has no links, so an entry that exists is not one and a missing path is `ENOENT`) | real over the source vfs | confined in entry mode `(1, 0)`, so a link is judged itself; 2 for a link, 1 for none, or 0 + the refusal or error text | confinement |
+| `mdk_set_file_mode` | `hostImportSig` | `setFileMode` reached | real (`fs.chmodSync`; a link is refused with `EOPNOTSUPP` rather than followed) | real over the per-run vfs (the stored mode of an existing file or directory) | real over the source vfs | `setFileMode(mode)`: confined in entry mode `(1, 1)`; a mode above `0o7777` is `EINVAL`; 1, or 0 + the refusal or error text | confinement |
+| `mdk_make_temp_dir` | `hostImportSig` | `makeTempDir` reached | real (`fs.mkdtempSync` under `TMPDIR`, else `/tmp`, made absolute) | real over the per-run vfs (a directory at `0o700` under `TMPDIR`, else `/tmp`, which the vfs creates when absent) | real over the source vfs | the prefix on the path channel, no grant (the row is the whole `FileWrite` domain); a `/` in the prefix is `EINVAL`; 1 + the absolute path as the result, or 0 + the error text | — |
+| `mdk_read_link` | `hostImportSig` | `readLink` reached | real (`fs.readlinkSync`) | real over the per-run vfs (it has no links, so an entry that exists is `EINVAL` and a missing path `ENOENT`) | real over the source vfs | confined in entry mode `(1, 0)`, so a link is read itself; 1 + the link's text as the result, or 0 + the refusal or error text | confinement |
+| `mdk_create_symlink` | `hostImportSig` | `createSymlink` reached | real (`fs.symlinkSync`; the target is stored as written, never resolved) | real over the per-run vfs (it can hold no links: an existing path is `EEXIST`, a missing parent `ENOENT`, anything else `EPERM`) | real over the source vfs | `createSymlink(targetLen)`: the target's bytes, then the path's, on the path channel, split at `targetLen`; only the path is confined, in entry mode `(1, 1)`; 1, or 0 + the refusal or error text | confinement |
+| `mdk_set_modified_time` | `hostImportSig` | `setModifiedTime` reached | real (`fs.utimesSync`, which follows links, access and modification time alike) | real over the per-run vfs (the stored time of an existing file or directory, in seconds with the fraction) | real over the source vfs | `setModifiedTime(seconds)` with the time as an f64: confined `(0, 1)`; a time that is not finite, is negative or is `9.0e18` or more is `EINVAL`; 1, or 0 + the refusal or error text | confinement |
 | `mdk_fsync` | `hostImportSig` | `fsync` reached | real (`fs.fsyncSync` on a read-only open) | real over the per-run vfs (`ENOENT` unless the path exists; a file or a directory) | real over the source vfs | confined `(0, 1)`; 1, or 0 + the refusal or error text | confinement |
 | `mdk_list_dir` | `hostImportSig` | `listDir` reached | real (`fs.readdirSync`) | real over the per-run vfs | real over the source vfs | confined `(0, 0)`; 1 + the entry names as the result, each followed by a NUL byte and in byte order of their UTF-8 (native's order is the directory's, reversed), or 0 + the error text | confinement |
-| `mdk_stat_file` / `mdk_stat_field` | `hostImportSig` | `statFile` reached | real (`fs.statSync`) | real over the per-run vfs (a directory reads size 0, mtime 0, mode `0o755`; a file the vfs holds its stored mode, default `0o644`) | real over the source vfs | `mdk_stat_file` confines `(0, 0)` and takes the stat, answering 1 or 0 + the error text; `mdk_stat_field(i)` reads its field `i` as an f64: 0 size, 1 is-directory, 2 is-file, 3 mtime in whole seconds, 4 permission bits | confinement |
+| `mdk_stat_file` / `mdk_stat_field` | `hostImportSig` | `statFile` reached | real (`fs.statSync`) | real over the per-run vfs (a directory reads size 0, mtime 0, mode `0o755`; a file the vfs holds its stored mode, default `0o644`) | real over the source vfs | `mdk_stat_file` confines `(0, 0)` and takes the stat, answering 1 or 0 + the error text; `mdk_stat_field(i)` reads its field `i` as an f64: 0 size, 1 is-directory, 2 is-file, 3 mtime in seconds with their fraction, 4 permission bits | confinement |
 | `mdk_write_int` / `mdk_write_bool` | ~53–54 | **never** (dead W2 scaffold; verified unreferenced) | absent | absent | n/a (never emitted in ref mode) | legacy | — |
 
 **The in-memory vfs (`MemoryVfs`, `playground/medaka_host.mjs`).** The worker's
@@ -281,7 +287,7 @@ also the working directory, so `.` and `/` both name it and `a.txt` and `/a.txt`
 are one file, as they are for a native program run from `/`; this is a model
 choice, not a defect. The empty path names nothing, as on native (`open`, `access`
 and `realpath` find no entry): `listDir ""`, `statFile ""` and `readFile ""` are
-each an `Err`, `fileExists ""` is `False`, and `canonicalizePath ""` is `""`. Empty
+each an `Err`, `fileExists ""` is `False`, and `canonicalizePath ""` is an `Err`. Empty
 and `.` components are dropped and `..` steps up a level, never above the root, so
 `./a.txt`, `.//a.txt` and `a.txt` are one file. Every component that a `/`
 follows must be an existing directory. The root always exists. Another directory
@@ -291,7 +297,7 @@ a write into a directory that does not exist, and a write to a directory are eac
 an `Err`. The error texts are Node's, as on `run.js`: `ENOENT: no such file or
 directory, open '<path>'`, `EISDIR: illegal operation on a directory, read`, and
 `ENOTDIR: not a directory, open '<path>'`. Native prints the C library's text,
-for example `No such file or directory`. A file's permission bits are stored per file:
+for example `ENOENT: No such file or directory`. A file's permission bits are stored per file:
 a file made without a mode reads `0o644`, a mode given at write sticks, an overwrite
 without one keeps it, and a rename carries it; a directory reads `0o755`. Pinned by
 `playground/medaka_host_test.mjs` probes (e), (g), (l), (m) and (p).
@@ -302,9 +308,10 @@ ports `mdk_canon_path`, `mdk_element_admits` and `mdk_confine_bounds`. A path's
 canonical form is the `realpath` of its longest prefix that resolves, then the
 rest, which may hold no `..` and whose first component must be absent; each
 element is canonicalized the same way, and the operation's grant and then each
-active bound of its mode must admit the path. A refusal is the native text,
-`<path> is outside the granted authority ["e1", "e2"]`: an `Err` from a
-`Result` extern, a panic from `fileExists` and `canonicalizePath`. The vfs
+active bound of its mode must admit the path. A refusal is the native text:
+an `Err` from a `Result` extern is `ENOTCAPABLE: <path> is outside the granted
+authority ["e1", "e2"]`, and a panic from `fileExists` or `pathEntryExists` is the same text without
+the token. The vfs
 supplies `realpath` and `lexists` (`run.js`: `fs.realpathSync.native`, `lstat`;
 `MemoryVfs`: no symbolic links). Both take and return byte strings, one char
 per byte, and every comparison and length is over those bytes, as `strcmp`,
@@ -313,15 +320,23 @@ not UTF-8 stay distinct, where text decoded with U+FFFD would make them equal.
 `canonicalizePath` hands the guest a resolved name that is not UTF-8 with each
 ill-formed subpart as U+FFFD, as native's `mdk_str_lossy` does. A bound entered
 with no grant pushed refuses every path of its mode, as an operation with no
-grant does. The known differences from native are three. The worker's vfs has no
-symbolic links. The host measures lengths against Linux's `PATH_MAX`, 4096
-bytes, where a native build on macOS has 1024. A path holding a NUL byte is an
-`Err` on the host (Node refuses it), where native reads the path up to the NUL.
+grant does. A path holding a NUL byte is refused with `Err "EINVAL: …"` before
+the grant is judged (`fileExists` and `pathEntryExists` answer `False`), as native does. The known
+differences from native are two. The worker's vfs has no symbolic links. The
+host measures lengths against Linux's `PATH_MAX`, 4096 bytes, where a native
+build on macOS has 1024.
 The modes follow `runtime/medaka_rt.c`
 (`MDK_CONFINE(path, grant, entry, write)`): `readFile`, `readFileBytes`, `fileMode`,
 `fileExists`, `canonicalizePath`, `listDir` and `statFile` are `(0, 0)`; `writeFile`,
-`appendFile`, `writeFileBytes`, `writeFileMode` and `fsync` are `(0, 1)`; `makeDir`,
-`removeFile` and `removeDir` are `(1, 1)`; `rename` is `(1, 1)` on both paths. Grant and bound state belong to one run:
+`appendFile`, `writeFileBytes`, `writeFileMode`, `fsync` and `setModifiedTime` are `(0, 1)`; `makeDir`,
+`removeFile`, `removeDir`, `setFileMode` and `createSymlink` are `(1, 1)`; `isSymlink` and
+`readLink` are `(1, 0)`;
+`rename` is `(1, 1)` on both paths.
+
+`pathEntryExists` uses a read grant and inspects the final directory entry. A dangling or
+looping link is present. A trailing slash or dot requires the preceding directory to resolve.
+
+Grant and bound state belong to one run:
 `reset()` clears them, and a trap ends the run, so a frame a trap unwinds
 through is never seen by a later run. Pinned by the wasm arm of
 `confine_case` in `test/native_fixtures/run.sh` (`lossy_names` for the bytes) and
@@ -471,7 +486,7 @@ landed, #370 reached only TWO of the three — `playground/compile.mjs` was left
 dead until #543 completed it and made the gate derive its host set) (leading-ws-only, full consumption, inf/nan spellings, C99 hex floats), derived from the C oracle over a 621-case battery and pinned on all three engines by `test/llvm_fixtures/str_to_float_frontier.mdk`; `mdk_float_fmt` ✅ verified (N9 row) |
 | WH3 — one key set, LinkError ban | ✅ | one host module (`playground/medaka_host.mjs`) installs every slice key on every host, withheld ones as named CapabilityError callables; `worker.js`'s missing `mdk_write_file_*` trio (#375) is the `fs` slice over its per-run vfs. The shim copies once byte-diffed across `run.js`, `worker.js` and `compile.mjs` (#543 shipped through an uncounted third copy) are gone; the import-key check (checkImportKeys) refuses an import key the host's profile does not install (a module imports only the keys its reached externs call), and `compiler/types/target_profile_host_test.mdk` pins the host's grants to the compiler's rows. Probes: `playground/medaka_host_test.mjs` (b), (c) |
 | WH4 — flush discipline | ✅ | one implementation (`deliverAll` in `playground/medaka_host.mjs`, called by `runProgram` on every way out); `run.js` `mdk_exit` now delivers stderr too (#376), and its exit leaves queued pipe writes to drain. Probes: `playground/medaka_host_test.mjs` (a), (d), (h) |
-| WP10 — value globals initialised strictly, once, in the carried order (language-design I1 to I7) | ✅ | one `$f.init.<module>` per module with a value, called from `start` in module order, prelude first; no lazy global, no force function, no sort. A failing initialiser aborts startup before `main` with native's stdout, stderr and exit code. Gates: `test/llvm_fixtures/eager_global_call_hidden.mdk` and its control `eager_global_call_ordered.mdk`, `eager_global_guard.mdk`, `test/build_diff_fixtures/eager_call_hidden.mdk`, `test/wasm_host_probes_test.mdk` (#543, #553, #4787) |
+| WP10 — value globals initialised strictly, once, in the carried order (language-design I1 to I6) | ✅ | one `$f.init.<module>` per module with a value, called from `start` in module order, prelude first; no lazy global, no force function, no sort. A failing initialiser aborts startup before `main` with native's stdout, stderr and exit code. Gates: `test/llvm_fixtures/eager_global_call_hidden.mdk` and its control `eager_global_call_ordered.mdk`, `eager_global_guard.mdk`, `test/build_diff_fixtures/eager_call_hidden.mdk`, `test/wasm_host_probes_test.mdk` (#543, #553, #4787) |
 | WH5 — byte-channel only | ✅ | no GC ref crosses an import signature (inventory) |
 | WH6 — engine baseline | ⚠ | node 24 + wasm-tools pinned in CI — **one composite-action pin** (`wasm-tools-version`/`wasm-node-version` inputs, defaulted in `.github/actions/setup-medaka/action.yml`), shared by the two jobs that install the toolchain (`wasm:` and the `engines` gate shard, #597), so the two cannot drift; playground WasmGC feature-detect still open (**#75**). The "wasm job is not a required check" caveat is **retired** — it is required (R1 row) |
 

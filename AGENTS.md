@@ -29,9 +29,9 @@ here? Add the rule and the command; put the story in the dossier.**
 `frontend/ types/ ir/ backend/ eval/ driver/ tools/`, plus `support/` (compiler-private
 mini-stdlib), `entries/` (per-stage probes), `seed/` (LLVM IR seed for cold bootstrap).
 
-Order (`compiler/driver/medaka_cli.mdk`): `lexer → parser → ast → desugar → resolve →
-typecheck (calls exhaust per EMatch) → eval`. All in `compiler/frontend/` except
-`types/` (entry `typecheck.mdk`, the rest `tc_*`) and `eval/eval.mdk`.
+`medaka run` follows lexer → parser → desugar → resolve → typecheck → Core IR →
+bytecode → VM. Select the tree evaluator with `medaka run --engine eval`.
+The driver is `compiler/tools/run_cmd.mdk` and the VM executes in `runtime/vm/`.
 
 - ⚠️ **[P-DESUGAR-FIRST]** `desugar.mdk` runs before resolve/typecheck. Sugar-shape checks must
   run on the raw AST (`checkGuardExhaustiveness`, `compiler/frontend/exhaust.mdk`).
@@ -84,6 +84,13 @@ sh scripts/pr.sh land --number N     # arm auto-merge; wait until merged AND on 
 queue bounce. They exit on the FIRST event with a `verdict:` line: 0 GREEN/MERGED, 1 RED,
 2 CONFLICT, 3 QUEUE_FAILED, 4 HEAD_MOVED, 5 CLOSED, 6 STUCK, 7 TIMEOUT, 8 NOT_ON_MAIN.
 🛠️ **[W-PR-HELPER]** Also `body`/`receipt`/`complete`; see `docs/ops/PR-HELPER.md`.
+**[W-GITLAB-INTERIM]** The GitHub org is restored (2026-12-11): work lands on GitHub again, through
+[W-PR-FLOW]. GitLab (public; remote `gitlab` = `git@gitlab.com:medakalang/medaka.git`) carried
+development from 2026-11-23 until then and is not a landing path. Its `main` is never force-pushed or
+rewritten, and that period's commits write issue refs as `MedakaLang/medaka#N`. `scripts/mr.sh` is its
+helper (`status|jobs|log` read a merge request); `pr.sh` is GitHub-only. While `.gitlab-ci.yml` is in the
+tree, after `medaka gate balance && make gen-ci` also run `sh scripts/gitlab_sync_shards.sh --write`
+(`test/pr_helper_test.sh` reds on a drifted copy). Details: `.claude/dossier/gitlab.md`, `docs/ops/MR-HELPER.md`.
 - **[W-ARCH-TRAILERS]** Commit-message trailers (not PR-body lines) opt out of the architecture
   ratchet: `Arch-Growth-Override:`, `Arch-Pin-Raise:`, `Hooks-Field:`. See `test/arch_ratchet.sh`.
 
@@ -168,8 +175,9 @@ make -C /abs/worktree medaka   # in a worktree (cwd resets between calls)
   `make -C <abs-worktree> medaka`. A fresh worktree is usually cache-served (~1s). A forced or
   cold rebuild costs ~1.5 min. Timings: dossier. [B-BORROW-EMITTER]: `sprint-orchestrator` skill.
 - 🚨 **[B-ISOLATION-COMPOUND]** (#1148) In an isolated worktree the classifier refuses compound
-  shells (`cd X && …`, `;`-chains, heredocs, `for`, pipes into `git`, redirect + `-C`). **One
-  plain command per Bash call**; multi-step work goes into a script file. If `make medaka` is
+  shells (`cd X && …`, `;`-chains, heredocs, `for`, pipes into `git`, redirect + `-C`) and any
+  command with the word `eval` in an argument (`--engines eval`, a grep pattern). **One plain
+  command per Bash call**; multi-step work goes into a script file. If `make medaka` is
   denied, try `sh test/build_native_medaka.sh`. If every form is denied, stop and report. Don't
   degrade to source-only work.
 - 🚨 **[B-RELPATH-DENY]** (#1823) `medaka fmt --write`/`lint` on a relative path can be denied.
@@ -241,7 +249,7 @@ make docs-index         # regenerate docs/README.md (generated — never hand-ed
 
 *Dossier: `.claude/dossier/tooling.md`.* It runs over staged `.mdk`, excluding `test/`.
 Reinstall: `cp .githooks/pre-commit "$(git rev-parse --git-common-dir)/hooks/pre-commit"`.
-`--no-verify` bypasses it. With `medaka` unbuilt, it warns and allows.
+`--no-verify` bypasses it. With `medaka` unbuilt, it refuses (exit 1, #437); `MEDAKA=<path>` points it at a binary.
 - **[H-FMT]** `medaka fmt --write <abs path>` then re-`git add` (bare `fmt` is read-only). The
   tree is not fully fmt-clean; to see the current set: `make fmt-clean-census`.
 - **[H-LINT]** All rules gated. Run `medaka lint` on what you touch; read the output, because

@@ -45,7 +45,7 @@
 -- `Ref`-list push (NEVER `xs ++ [x]`).  The one NON-hash step is the innermost-
 -- first scope-frame walk (`lookupScope`/`assocFind`): resolving a local occurrence
 -- costs O(D), the lexical nesting depth of its site — bounded by nesting, NOT by
--- project size, exactly the bound `resolve.mdk`'s own `lookupBindId` lives with.
+-- project size, exactly the bound `resolve.mdk`'s stamp walk lives with.
 -- That walk IS `bump`-counted, so a regression that let a frame grow to O(project)
 -- (e.g. one flat frame accumulating every binder) shows up in the ratio.  A
 -- `usesOf` query is O(1)+O(#uses) and `defsOf` is O(1)+O(#def sites) (both reverse
@@ -98,7 +98,7 @@ import frontend.parser.{
 }
 import driver.loader.{
   loadProgramFilesLocatedCached,
-  moduleIdOfPath,
+  canonicalPathId,
 }
 import frontend.visibility.{
   explicitOverWild,
@@ -270,14 +270,14 @@ patBinders : Loc -> Pat -> List (String, Loc)
 patBinders _ (PVar x l _) = [(x, l)]
 patBinders _ PWild = []
 patBinders _ (PLit _) = []
-patBinders fb (PCon _ ps) = flatMap (patBinders fb) ps
+patBinders fb (PCon _ _ ps) = flatMap (patBinders fb) ps
 patBinders fb (PCons a b) = patBinders fb a ++ patBinders fb b
 patBinders fb (PTuple ps) = flatMap (patBinders fb) ps
 patBinders fb (PList ps) = flatMap (patBinders fb) ps
 patBinders fb (PAs x l _ p) = (x, l) :: patBinders fb p
 patBinders fb (POr ps) = flatMap (patBinders fb) ps
 patBinders _ (PRng _ _ _) = []
-patBinders fb (PRec _ fields _) = flatMap (recFieldBinders fb) fields
+patBinders fb (PRec _ _ fields _) = flatMap (recFieldBinders fb) fields
 patBinders fb (PAnn p _) = patBinders fb p
 
 recFieldBinders : Loc -> RecPatField -> List (String, Loc)
@@ -588,13 +588,13 @@ walkExpr w scope curLoc (EBlock stmts) = walkStmts w scope curLoc stmts
 walkExpr w scope curLoc (EDo _ stmts) = walkStmts w scope curLoc stmts
 walkExpr w scope curLoc (EStringInterp parts) = walkInterp w scope curLoc parts
 walkExpr w scope curLoc (EGuards arms) = walkGuardArms w scope curLoc arms
-walkExpr w scope curLoc (ERecordCreate name fs) =
+walkExpr w scope curLoc (ERecordCreate name _ fs) =
   recordRef (ctxOf w) (resolveCtor w name) (uriOf w) curLoc
   walkFields w scope curLoc fs
 walkExpr w scope curLoc (ERecordUpdate e0 fs _) =
   walkExpr w scope curLoc e0
   walkFields w scope curLoc fs
-walkExpr w scope curLoc (EVariantUpdate con e0 fs) =
+walkExpr w scope curLoc (EVariantUpdate con _ e0 fs) =
   recordRef (ctxOf w) (resolveCtor w con) (uriOf w) curLoc
   walkExpr w scope curLoc e0
   walkFields w scope curLoc fs
@@ -603,7 +603,7 @@ walkExpr w scope curLoc (ESetLit _ es) = walkEach w scope curLoc es
 walkExpr w scope curLoc (EAsPat _ e0) = walkExpr w scope curLoc e0
 walkExpr w scope curLoc (EOrPat es) = walkEach w scope curLoc es
 walkExpr w scope curLoc (ESection s) = walkSection w scope curLoc s
-walkExpr _ _ _ (ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+walkExpr _ _ _ (ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   ()
 
 -- alias-qualified `A.f` vs a genuine record field access `record.field`.
@@ -845,7 +845,7 @@ locWithUriOf w l = withUri (uriOf w) l
 -- a prop param paired with its OWN name-token `Loc` (#913 Inc 2b): renaming a
 -- prop param must land on its token, not the prop's DProp decl loc.
 ppNameLoc : PropParam -> (String, Loc)
-ppNameLoc (PropParam n l _) = (n, l)
+ppNameLoc (PropParam n l _ _) = (n, l)
 
 ifName : IfaceMethod -> String
 ifName (IfaceMethod n _ _ _) = n
@@ -1037,7 +1037,7 @@ methodDefs : Ctx ->
   List IfaceMethod ->
   List (Option Loc) ->
   List DefEntry
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take seven parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 methodDefs _ _ _ _ _ [] _ = []
 methodDefs ctx mid uri loc pub (m :: ms) [] =
@@ -1443,7 +1443,7 @@ importRows _ _ = []
 
 importPathRows : ImportScope -> UsePath -> List (String, String, String)
 importPathRows sc (UseName ns) = match splitLastL ns
-  Some (pre, nm) => importOneRows sc (joinDotL pre) nm nm
+  Some (pre, nm) => importPlainRows sc (joinDotL pre) nm nm
   None => []
 importPathRows sc (UseGroup srcPath members) =
   flatMap (importMemberRows sc (joinDotL srcPath)) members
@@ -1451,20 +1451,23 @@ importPathRows sc (UseWild srcPath) = importWildRows sc (joinDotL srcPath)
 importPathRows _ (UseAlias _ _) = []
 
 -- `import m.{T(..)}`: the constructors of `T` that `srcMod` exports enter scope
--- under their own names, after the member itself.
+-- under their own names, after the member itself; a plain member binds none
+-- (`importPlainRows`).
 importMemberRows : ImportScope ->
   String ->
   UseMember ->
   List (String, String, String)
 importMemberRows sc srcMod m =
   let o = useMemberOrigin m
-  let ctors = match m
-    UseMember _ True _ _ =>
+  let (own, ctors) = match m
+    UseMember _ True _ _ => (
+      importOneRows sc srcMod o (useMemberLocal m),
       flatMap
         (c => importNsRows sc srcMod c c nsCtor)
-        (tyCtorsOf sc.impCtx sc.impMe srcMod o)
-    _ => []
-  importOneRows sc srcMod o (useMemberLocal m) ++ ctors
+        (tyCtorsOf sc.impCtx sc.impMe srcMod o),
+    )
+    _ => (importPlainRows sc srcMod o (useMemberLocal m), [])
+  own ++ ctors
 
 whenAll : UseMember -> (Unit -> Unit) -> Unit
 whenAll (UseMember _ True _ _) f = f ()
@@ -1497,6 +1500,17 @@ importOneRows : ImportScope ->
   String ->
   List (String, String, String)
 importOneRows sc srcMod o l = flatMap (importNsRows sc srcMod o l) namespaces
+
+-- The rows of a plain member or a dotted name: `importOneRows` without a
+-- constructor row, since such an import binds no constructor
+-- (docs/spec/SYNTAX.md's import table).
+importPlainRows : ImportScope ->
+  String ->
+  String ->
+  String ->
+  List (String, String, String)
+importPlainRows sc srcMod o l =
+  flatMap (importNsRows sc srcMod o l) (filter (/= nsCtor) namespaces)
 
 importNsRows : ImportScope ->
   String ->
@@ -1685,7 +1699,7 @@ processParsed ctx ((mid, path, decls, positions) :: rest) =
   indexParsed ctx mid path decls positions
   processParsed ctx rest
 
-getSrc : (String -> Option String) -> String -> <IO> Option String
+getSrc : (String -> <FileRead> Option String) -> String -> <IO> Option String
 getSrc read path = match read path
   Some s => Some s
   None => match readFile path
@@ -1778,15 +1792,13 @@ noOverride _ = None
 -- O(total project tokens); see test/diff_compiler_references_scaling.sh's
 -- `--project` measurement.
 --
--- Module id per file: `moduleIdOfPath [projectRoot] path` — the SAME
--- path-to-id function the entry-rooted loader itself uses (now exported from
--- `driver.loader`), so a file discovered by directory walk gets the IDENTICAL
--- BinderKey module prefix a sibling's `import <id>` would resolve to. This
--- does NOT replicate the loader's `[dependencies]` multi-root canonicalization
--- (`rewriteDecls`/`canonicalModId`) — a no-op for the common single-root
--- project (no declared deps), and out of scope for this fast-follow; a
--- declared-dependency project's cross-package aliasing is a documented
--- residual, not attempted here.
+-- Module key per file: the loader's own (`canonicalPathId`), with the project
+-- root as the one root, so a file discovered by directory walk gets the
+-- BinderKey module prefix a sibling's `import <id>` resolves to.  The index
+-- has no stdlib root and no declared dependencies: a file named like a stdlib
+-- module keeps its spelling here, since the index reads no stdlib module but
+-- the prelude, and a declared dependency's modules are not keyed under its
+-- name.
 
 -- Recursively enumerate every `.mdk` file under `root`, depth-first, skipping
 -- dot-entries (dotfiles/dot-dirs, e.g. `.git`) — mirrors
@@ -1839,7 +1851,7 @@ dropDotEntries (n :: rest)
 -- Every enumerated file paired with its loader-consistent module id.
 midPathsOf : String -> <IO> List (String, String)
 midPathsOf root =
-  map (path => (moduleIdOfPath [root] path, path)) (enumerateMdkFiles root)
+  map (path => (canonicalPathId [] [root] path, path)) (enumerateMdkFiles root)
 
 -- ── dependency-first ORDERING (the part `listDir` doesn't give you) ─────────
 --
@@ -1892,8 +1904,8 @@ midsOf [] = []
 midsOf ((mid, _) :: rest) = mid :: midsOf rest
 
 topoVisitAll : Ctx ->
-  (String -> Option String) ->
-  (String -> String -> Option (List Decl, Positions)) ->
+  (String -> <FileRead> Option String) ->
+  (String -> String -> <FileRead> Option (List Decl, Positions)) ->
   HashMap String String ->
   HashMap String Unit ->
   Ref (List (String, String, List Decl, Positions)) ->
@@ -1912,8 +1924,8 @@ topoVisitAll ctx read parse byMid visited acc xs0 = go xs0
 -- in `acc` than its dependent. `mid`s outside the enumerated set (`byMid`
 -- miss) or a file that fails to parse both no-op (F2: best-effort).
 topoVisit : Ctx ->
-  (String -> Option String) ->
-  (String -> String -> Option (List Decl, Positions)) ->
+  (String -> <FileRead> Option String) ->
+  (String -> String -> <FileRead> Option (List Decl, Positions)) ->
   HashMap String String ->
   HashMap String Unit ->
   Ref (List (String, String, List Decl, Positions)) ->
@@ -1945,8 +1957,8 @@ topoVisit ctx read parse byMid visited acc mid = match hmGetC ctx visited mid
 -- twice) exactly once, regardless of how many OTHER files import it. The
 -- result carries each module's parse, so indexing needs no second read.
 topoOrderModules : Ctx ->
-  (String -> Option String) ->
-  (String -> String -> Option (List Decl, Positions)) ->
+  (String -> <FileRead> Option String) ->
+  (String -> String -> <FileRead> Option (List Decl, Positions)) ->
   List (String, String) ->
   <IO> List (String, String, List Decl, Positions)
 topoOrderModules ctx read parse midPaths =
@@ -1976,8 +1988,8 @@ buildRefIndexProject read projectRoot runtimeSrc coreSrc =
     coreSrc
 
 export
-buildRefIndexProjectWithParsed : (String -> Option String) ->
-  (String -> String -> Option (List Decl, Positions)) ->
+buildRefIndexProjectWithParsed : (String -> <FileRead> Option String) ->
+  (String -> String -> <FileRead> Option (List Decl, Positions)) ->
   String ->
   String ->
   String ->

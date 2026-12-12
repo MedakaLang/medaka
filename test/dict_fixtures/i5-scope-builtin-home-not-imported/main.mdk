@@ -1,0 +1,7 @@
+-- §8 I5: this module imports `u8`, but `user.mdk` does not, and a goal is
+-- answered from the closure of the module it arises in. Hand-derived: REJECT on
+-- all three verbs with T-NO-IMPL located in `user.mdk`.
+import u8.{truncate}
+import user.{same}
+
+main = println (same (truncate 3))

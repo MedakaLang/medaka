@@ -1,0 +1,21 @@
+-- The same instance at the row its head writes: a named function, a lambda, a
+-- partial application and a let-bound lambda, each pure.
+-- Expected value from the source: 1, 3, 4, 5.
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> Int) where
+  runIt f = f ()
+
+quiet : Unit -> Int
+quiet _u = 1
+
+add : Int -> Unit -> Int
+add n _u = n
+
+main =
+  println (runIt quiet)
+  println (runIt (u => 3))
+  println (runIt (add 4))
+  let g = u => 5
+  println (runIt g)

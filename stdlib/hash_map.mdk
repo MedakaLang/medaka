@@ -1,10 +1,10 @@
 {- | A mutable hash table from keys to values.
 
    `HashMap k v` gives `O(1)` average lookup, insertion, and deletion. The
-   writing operations, `setInPlace` and `deleteInPlace`, change the table in
-   place and return `Unit`; every other operation reads it. Iteration order
-   is unspecified. Use `map` instead when you want an immutable value or
-   ordered keys.
+   writing operations, `setInPlace`, `deleteInPlace`, `insertWithInPlace`,
+   and `adjustInPlace`, change the table in place and return `Unit`; every
+   other operation reads it. Iteration order is unspecified. Use `map`
+   instead when you want an immutable value or ordered keys.
 
    Keys need `Eq` and `Hashable`, and the two must agree: equal keys must
    hash equally. `deriving (Hashable)` gives a key type an instance that
@@ -23,7 +23,7 @@
 -- line, since its single-application body can't soft-break) and the recursion
 -- base-cases (`reinsertAll`, `collectBuckets`), where `| i >= n` reads best.
 
--- hash_map/hash_set share identical resize/rehash bodies over DISTINCT ADTs; consolidation needs a shared-core refactor (out of scope).
+-- Four bodies equal their `hash_set.mdk` twins: `collectBuckets`, `resize`, `maybeResize`, `foldUntilBuckets`. One copy needs a shared bucket-array module (a new file) that both tables import; the stdlib has none.
 -- lint-disable-file rule-duplicate-body
 
 import core.{Ordering(..), Ord, Debug, Display, Option, Hashable, Index}
@@ -82,6 +82,14 @@ insertAll ((k, v) :: rest) m =
   setInPlace k v m
   insertAll rest m
 
+{- | A table holding the one entry `key => val`.
+
+   > get 1 (singleton 1 10)
+   Some 10 -}
+export
+singleton : (Eq k, Hashable k) => k -> v -> HashMap k v
+singleton key val = fromList [(key, val)]
+
 -- # Query
 
 {- | The number of entries, in `O(1)`.
@@ -122,11 +130,11 @@ has key m = isSome (get key m)
 
 {- | The value at `key`, or `d` when the key is absent.
 
-   > findWithDefault 0 9 (fromList [(1, 10)])
+   > getOr 0 9 (fromList [(1, 10)])
    0 -}
 export
-findWithDefault : (Eq k, Hashable k) => v -> k -> HashMap k v -> v
-findWithDefault d key m = optionOr d (get key m)
+getOr : (Eq k, Hashable k) => v -> k -> HashMap k v -> v
+getOr d key m = optionOr d (get key m)
 
 -- ── Bucket helpers (for insert/delete) ──────────────────────────────────
 
@@ -227,6 +235,34 @@ putRaw key val buckets count =
   arraySetUnsafe idx ((key, val) :: arrayGetUnsafe idx arr) arr
   count := !count + 1
 
+{- | Stores `val` at `key`, combining with the value already there.
+
+   When `key` is present the table keeps `f val old`, the new value first, as
+   `map.insertWith` does; when it is absent the table keeps `val`. The table is
+   changed in place. With `m` holding `1 => 10`, after
+   `insertWithInPlace (new old => new * 100 + old) 1 7 m` the call `get 1 m`
+   answers `Some 710`. -}
+export
+insertWithInPlace : (Eq k, Hashable k) =>
+  (v -> v -> v) ->
+  k ->
+  v ->
+  HashMap k v ->
+  Unit
+insertWithInPlace f key val m = match get key m
+  Some old => setInPlace key (f val old) m
+  None => setInPlace key val m
+
+{- | Replaces the value at `key` with `f` of it, in place.
+
+   Nothing happens when the key is absent. With `m` holding `1 => 10`, after
+   `adjustInPlace (+ 1) 1 m` the call `get 1 m` answers `Some 11`. -}
+export
+adjustInPlace : (Eq k, Hashable k) => (v -> v) -> k -> HashMap k v -> Unit
+adjustInPlace f key m = match get key m
+  Some old => setInPlace key (f old) m
+  None => ()
+
 -- # Deletion
 
 {- | Removes the entry at `key` from the table, in place.
@@ -249,6 +285,134 @@ deleteAt key arr idx count =
   if bucketHas key (arrayGetUnsafe idx arr) then
     arraySetUnsafe idx (bucketRemove key (arrayGetUnsafe idx arr)) arr
     count := !count - 1
+
+-- # Combining
+
+{- | A new table holding the entries of both, `a` winning on a shared key.
+
+   The result shares nothing mutable with either argument.
+
+   > get 1 (union (fromList [(1, 10)]) (fromList [(1, 99), (2, 20)]))
+   Some 10
+   > size (union (fromList [(1, 10)]) (fromList [(1, 99), (2, 20)]))
+   2 -}
+export
+union : (Eq k, Hashable k) => HashMap k v -> HashMap k v -> HashMap k v
+union a b = unionWith const a b
+
+{- | A new table holding the entries of both, where a shared key holds
+   `f va vb`, the value from `a` first.
+
+   The result shares nothing mutable with either argument.
+
+   > get 1 (unionWith (-) (fromList [(1, 10)]) (fromList [(1, 3), (2, 20)]))
+   Some 7 -}
+export
+unionWith : (Eq k, Hashable k) =>
+  (v -> v -> v) ->
+  HashMap k v ->
+  HashMap k v ->
+  HashMap k v
+unionWith f a b =
+  let m = fromList (entries b)
+  insertAllWith f (entries a) m
+  m
+
+insertAllWith : (Eq k, Hashable k) =>
+  (v -> v -> v) ->
+  List (k, v) ->
+  HashMap k v ->
+  Unit
+insertAllWith f xs0 m = go xs0
+  where
+    go [] = ()
+    go ((k, v) :: rest) =
+      insertWithInPlace f k v m
+      go rest
+
+{- | A new table holding the entries of `a` whose key is not in `b`.
+
+   The values of `b` may have any type. The result shares nothing mutable with
+   either argument.
+
+   > entries (difference (fromList [(1, 10), (2, 20)]) (fromList [(2, "x")]))
+   [(1, 10)] -}
+export
+difference : (Eq k, Hashable k) => HashMap k v -> HashMap k w -> HashMap k v
+difference a b = fromList (filter ((k, _) => not (has k b)) (entries a))
+
+{- | A new table holding `f va vb` for each key present in both `a` and `b`,
+   the value from `a` first.
+
+   The result shares nothing mutable with either argument.
+
+   > entries (intersectionWith (-) (fromList [(1, 10), (2, 20)]) (fromList [(1, 3), (3, 30)]))
+   [(1, 7)] -}
+export
+intersectionWith : (Eq k, Hashable k) =>
+  (v -> w -> x) ->
+  HashMap k v ->
+  HashMap k w ->
+  HashMap k x
+intersectionWith f a b = fromList (intersectEntries f (entries a) b)
+
+intersectEntries : (Eq k, Hashable k) =>
+  (v -> w -> x) ->
+  List (k, v) ->
+  HashMap k w ->
+  List (k, x)
+intersectEntries f xs b =
+  filterMap ((k, v) => map (w => (k, f v w)) (get k b)) xs
+
+-- # Transformation
+
+{- | A new table holding the entries for which `p key val` is true.
+
+   `p` runs once per entry, in an unspecified order, and may have effects.
+   The result shares nothing mutable with the argument. `p` sees the table as
+   it was when the call began; changes `p` makes to the argument reach the
+   argument only.
+
+   > entries (filterWithKey (k _ => k > 1) (fromList [(1, 10), (2, 20)]))
+   [(2, 20)] -}
+export
+filterWithKey : (Eq k, Hashable k) =>
+  (k -> v -> <e> Bool) ->
+  HashMap k v ->
+  <e> HashMap k v
+filterWithKey p (HashMap buckets _) =
+  let snapshot = arrayCopy !buckets
+  let out = arrayMakeWith (arrayLength snapshot) (i =>
+    filter ((k, v) => p k v) (arrayGetUnsafe i snapshot))
+  HashMap (Ref out) (Ref (countEntries out))
+
+{- | A new table holding `f key val` at each key.
+
+   `f` runs once per entry, in an unspecified order, and may have effects.
+   The result shares nothing mutable with the argument. `f` sees the table as
+   it was when the call began; changes `f` makes to the argument reach the
+   argument only.
+
+   > entries (mapWithKey (k v => k + v) (fromList [(1, 10)]))
+   [(1, 11)] -}
+export
+mapWithKey : (Eq k, Hashable k) =>
+  (k -> v -> <e> w) ->
+  HashMap k v ->
+  <e> HashMap k w
+mapWithKey f (HashMap buckets _) =
+  let snapshot = arrayCopy !buckets
+  let out = arrayMakeWith (arrayLength snapshot) (i =>
+    map ((k, v) => (k, f k v)) (arrayGetUnsafe i snapshot))
+  HashMap (Ref out) (Ref (countEntries snapshot))
+
+countEntries : Array (List (k, v)) -> Int
+countEntries arr = go 0 0
+  where
+    n = arrayLength arr
+    go i acc
+      | i >= n = acc
+      | otherwise = go (i + 1) (acc + length (arrayGetUnsafe i arr))
 
 -- # Iteration
 
@@ -286,10 +450,40 @@ values m = map snd (entries m)
 
 -- ── Instances ───────────────────────────────────────────────────────────
 
+-- Walks one bucket and returns the step's own `ControlFlow` for its last
+-- value, so the bucket's frames are gone before the next bucket starts.
+foldUntilBucket : (b -> v -> <e> ControlFlow b) ->
+  b ->
+  (k, v) ->
+  List (k, v) ->
+  <e> ControlFlow b
+foldUntilBucket f z (_, v) [] = f z v
+foldUntilBucket f z (_, v) (y :: rest) = match f z v
+  Continue z' => foldUntilBucket f z' y rest
+  Break r => Break r
+
+-- Visits the values in the order of `values`: buckets from the last index
+-- down to 0, each bucket front to back. The depth is the bucket count plus
+-- the longest bucket, not the element count.
+foldUntilBuckets : (b -> v -> <e> ControlFlow b) ->
+  Array (List (k, v)) ->
+  b ->
+  <e> b
+foldUntilBuckets f arr z0 = go z0 (arrayLength arr - 1)
+  where
+    go z next
+      | next < 0 = z
+      | otherwise = match arrayGetUnsafe next arr
+        [] => go z (next - 1)
+        x :: rest => match foldUntilBucket f z x rest
+          Continue z' => go z' (next - 1)
+          Break r => r
+
 {- | The `Foldable` methods fold over the values, in the same unspecified
    order as `keys` and `entries`. `toList`, `length`, `elem`, `sum`, and
    `any` all work on a table, but the order they see the elements in is not
-   one a caller can rely on.
+   one a caller can rely on. A step that changes the table while `foldUntil`
+   runs may see the change; `fold` sees the table as it was when it started.
 
    > toList (fromList [(5, 50)])
    [50]
@@ -304,6 +498,7 @@ values m = map snd (entries m)
 export impl Foldable (HashMap k) where
   fold f z m = fold f z (values m)
   foldRight f z m = foldRight f z (values m)
+  foldUntil f z (HashMap buckets _) = foldUntilBuckets f !buckets z
   toList m = values m
   isEmpty m = size m == 0
   length m = size m
@@ -376,7 +571,7 @@ prop "Display HashMap is layout-independent" (xs : List (Int, Int)) =
   display m == display (fromList (entries m))
     && display m == display (fromList (L.reverse (entries m)))
 
--- LAW: the fixed order is ASCENDING BY KEY, and `Display` agrees with `Eq` --
+-- LAW: the fixed order is ascending by key, and `Display` agrees with `Eq` --
 -- two tables that compare equal render identically.
 prop "Display HashMap agrees with Eq and lists keys ascending" (xs : List (Int, Int)) =
   let a = fromList xs

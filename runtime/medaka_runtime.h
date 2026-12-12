@@ -2,8 +2,12 @@
 #define MEDAKA_RUNTIME_H
 
 #include "medaka_abi.h"
+#include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
+
+/* Hands what the program has printed on standard output to the OS. */
+void mdk_stdout_sync(void);
 
 /* Explicit locations belong to the calling program, independent of native file IDs. */
 struct mdk_source_location {
@@ -13,22 +17,113 @@ struct mdk_source_location {
   uint32_t end_line, end_column;
 };
 
+struct mdk_call_scope {
+  struct mdk_call_scope *previous;
+  const struct mdk_source_location *(*lookup)(const struct mdk_call_scope *, struct mdk_source_location *);
+};
+void mdk_enter_call_scope(struct mdk_call_scope *);
+void mdk_leave_call_scope(const struct mdk_call_scope *);
+
+/* Linked bytecode owns its extra native file ids and the counted paths in its
+   image. Its rows are sorted by id and never overlap the host's file table. */
+struct mdk_site_file { uint32_t id; const unsigned char *path; uint32_t size; };
+struct mdk_package_site { uint64_t start; uint32_t end_line, end_column; };
+struct mdk_package_sites { size_t count; const struct mdk_package_site *rows; };
+struct mdk_site_file_table {
+  uint32_t count;
+  struct mdk_site_file *rows;
+  const struct mdk_package_sites *ranges;
+  uint32_t object_count;
+  const struct mdk_source_location *object_sites;
+};
+size_t mdk_binary_site_file_count(void);
+const struct mdk_site_file_table *mdk_swap_site_files(const struct mdk_site_file_table *);
+int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *source);
+
 /* Report strings and the entry table must remain in malloc-owned storage while
    active: fatal-signal reporting cannot depend on GC reachability. */
+struct mdk_abort_message;
 struct mdk_abort_scope {
   struct mdk_abort_scope *previous;
   const char *envelope, *fallback, *clean;
+  const char *located;
   const char *const *entries;
   uintptr_t source_base;
   size_t source_count;
+  void (*render)(const struct mdk_abort_scope *, unsigned long long,
+                 const struct mdk_source_location *, const struct mdk_abort_message *);
 };
 void mdk_abort_scope_enter(struct mdk_abort_scope *);
 void mdk_abort_scope_leave(struct mdk_abort_scope *);
 
+/* A caller that takes a coded runtime error as text: while its scope is the
+   innermost on the thread, such an error jumps to `resume` with its report in
+   `text` and the process goes on. `mdk_recover_leave` puts back the thread's
+   site files, call scope, abort scope, program arguments and file bounds as
+   `mdk_recover_enter` found them, so it is called on both ways out. Stack
+   exhaustion found by the fault handler still ends the process. */
+struct mdk_args_scope;
+struct mdk_file_bound;
+struct mdk_recover_scope {
+  jmp_buf resume;
+  struct mdk_recover_scope *previous;
+  const struct mdk_site_file_table *site_files;
+  struct mdk_call_scope *call_scope;
+  struct mdk_abort_scope *abort_scope;
+  struct mdk_args_scope *arguments;
+  struct mdk_file_bound *file_bounds;
+  size_t size;
+  char text[2048];
+};
+void mdk_recover_enter(struct mdk_recover_scope *);
+void mdk_recover_leave(struct mdk_recover_scope *);
+
+_Noreturn void mdk_vm_stack_overflow(void);
+/* The abort of an execution a SIGINT stopped (`mdk_vm_interrupt_arm`). */
+_Noreturn void mdk_vm_interrupted(void);
+/* An input of a VM session acquires nothing `medaka run` withholds from a
+   program started without a policy: a subprocess, a socket, the stdio
+   channel.  A session has no policy, and the package it links runs the
+   standard library's callers of those natively, past any check of the input's
+   bytecode, so the acquiring runtime entries ask: `mdk_session_withheld`
+   aborts the input when one is executing and returns otherwise. */
+void mdk_session_input_enter(void);
+void mdk_session_input_leave(void);
+void mdk_session_withheld(const char *what, const char *instead);
+#define MDK_SESSION_EXEC_INSTEAD \
+  "run a program that does under a policy that grants `Exec`, `medaka run --policy <file>`"
+#define MDK_SESSION_BUILD_INSTEAD "build a program that does with `medaka build`"
 _Noreturn void mdk_div_zero_source(const struct mdk_source_location *);
 _Noreturn void mdk_mod_zero_source(const struct mdk_source_location *);
 _Noreturn void mdk_int_overflow_source(long long, long long, long long,
                                       const struct mdk_source_location *);
+
+/* On tagged Ints, signed overflow of (2a + 1) +/- 2b or a * 2b is
+   exactly overflow of the 63-bit result. Trap operands are untagged. */
+static inline long long mdk_tagged_add(long long l, long long r,
+                                       const struct mdk_source_location *source) {
+  long long result;
+  if (__builtin_add_overflow(l, r - 1, &result))
+    mdk_int_overflow_source(0, l >> 1, r >> 1, source);
+  return result;
+}
+
+static inline long long mdk_tagged_sub(long long l, long long r,
+                                       const struct mdk_source_location *source) {
+  long long result;
+  if (__builtin_sub_overflow(l, r - 1, &result))
+    mdk_int_overflow_source(1, l >> 1, r >> 1, source);
+  return result;
+}
+
+static inline long long mdk_tagged_mul(long long l, long long r,
+                                       const struct mdk_source_location *source) {
+  long long result;
+  if (__builtin_mul_overflow(l >> 1, r - 1, &result))
+    mdk_int_overflow_source(2, l >> 1, r >> 1, source);
+  return result | 1;
+}
+
 _Noreturn void mdk_nonexhaustive_match_source(const struct mdk_source_location *);
 _Noreturn void mdk_let_refute_source(const struct mdk_source_location *);
 _Noreturn void mdk_variant_update_miss_source(long long, const struct mdk_source_location *);
@@ -43,6 +138,26 @@ struct mdk_static_cell {
 };
 void mdk_register_static_cells(const void *rows, long long count);
 long long mdk_static_cell_bytes(const void *address);
+
+/* Compiler images retain these immutable adapter tables for process lifetime. */
+struct mdk_tail_vector {
+  void *ordinary;
+  void *tail;
+  long long arity;
+};
+void mdk_register_tail_vectors(const struct mdk_tail_vector *rows, long long count);
+
+/* A non-null entry transfers control to tailcc with the closure and a GC-owned
+   argument vector. A null entry means the ordinary return value is final. */
+struct mdk_apply_transfer {
+  void *entry;
+  long long closure;
+  const long long *arguments;
+};
+long long mdk_apply_at(long long closure, long long argc, const long long *argv,
+                       struct mdk_apply_transfer *transfer, unsigned long long packed);
+long long mdk_apply_tail(long long closure, long long argc, const long long *argv,
+                         struct mdk_apply_transfer *transfer);
 
 void *mdk_alloc(long long n);
 long long mdk_none(void);

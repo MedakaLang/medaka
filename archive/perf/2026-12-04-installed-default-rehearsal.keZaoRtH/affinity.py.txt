@@ -1,0 +1,44 @@
+"""Measure how CPU availability and GC marker count affect fresh default-VM commands."""
+import csv
+import os
+from pathlib import Path
+import random
+import subprocess
+import sys
+import time
+
+source, root, output = (Path(arg).resolve() for arg in sys.argv[1:])
+output.mkdir(parents=True, exist_ok=False)
+available = os.sched_getaffinity(0)
+chosen = 9 if 9 in available else min(available)
+sets = {"one": {chosen}, "all": available}
+env = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_"))}
+env.update(MEDAKA_ROOT=str(root), MEDAKA_STRICT="1")
+fib = output/"fib.mdk"
+fib.write_bytes((source/"archive/perf/2026-12-02-linked-run-acceptance.xm1fvRlY/fib.mdk.txt").read_bytes())
+cases = {"four":([source/"test/stage_count_fixtures/startup4.mdk"],b"hi\n"),
+         "fib0":([fib,"0"],b"0\n"), "fib25":([fib,"25"],b"75025\n"),
+         "sql":([source/"sqlite/sql_probe.mdk"], b"round-trip (parseSelect . renderSelect == id): 87/87 PASS\nrejection  (unsupported SQL is a clean Err):   38/38 PASS\nshape      (exact canonical rendering):        12/12 PASS\nTOTAL: PASS\n")}
+rng = random.Random(12761)
+with (output/"samples.tsv").open("w",buffering=1) as stream:
+    writer = csv.writer(stream,delimiter="\t",lineterminator="\n")
+    writer.writerow(["round","case","affinity","markers","ms"])
+    for lap in range(-1,9):
+        arms=[(case, aff, markers) for case in cases for aff in sets for markers in ("default","1")]
+        rng.shuffle(arms)
+        for case, aff, markers in arms:
+            os.sched_setaffinity(0,sets[aff])
+            cmd=[root/"medaka","run",*cases[case][0]]
+            e=dict(env)
+            if markers!="default":e["GC_MARKERS"]=markers
+            if lap<0:e["MEDAKA_VM_LINK_REPORT"]=str(output/"route")
+            start=time.monotonic_ns()
+            p=subprocess.run(cmd,cwd=output,env=e,capture_output=True,timeout=60)
+            elapsed=(time.monotonic_ns()-start)/1e6
+            assert (p.returncode,p.stdout,p.stderr)==(0,cases[case][1],b""),(case,aff,markers,p.stderr)
+            if lap>=0:
+                writer.writerow([lap,case,aff,markers,round(elapsed,3)])
+            else:
+                r=(output/"route").read_text()
+                assert r.startswith("path=linked ") and "libraryFrames=0" in r and "lowered=user" in r
+        print("round",lap,"complete",flush=True)

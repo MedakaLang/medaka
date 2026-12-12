@@ -36,7 +36,7 @@ walks the bytes, `==` included, fails with `E-STACK-OVERFLOW` on a byte
 string longer than about 25,000 bytes. Compiled programs have no such
 limit.
 
-### `Bytes`
+## `Bytes`
 
 ```
 newtype Bytes = Bytes ByteBlock
@@ -46,8 +46,8 @@ The byte-string type.
 
 The constructor is private. Build a value with `fromArray`,
 `fromArrayAssumeByteDomain` or `encodeUtf8`, and read it back with
-`toArray`, `decodeUtf8` or `decodeUtf8Lossy`. The functions under Runtime interop
-doors cross to and from the runtime's `ByteBlock` without a conversion.
+`toArray`, `decodeUtf8` or `decodeUtf8Lossy`. The functions under Runtime
+interop cross to and from the runtime's `ByteBlock` without a conversion.
 
 ```medaka
 > option 0 length (fromArray [|1, 2, 3|])
@@ -536,6 +536,25 @@ The byte strings joined end to end, in one new byte string.
 Some "héllo"
 ```
 
+### `equalsIgnoreCaseAscii`
+
+```
+equalsIgnoreCaseAscii : Bytes -> Bytes -> Bool
+```
+
+Whether two byte strings are the same except for the case of ASCII
+letters.
+
+A byte of `0x80` or above matches only itself. Neither byte string is
+copied.
+
+```medaka
+> equalsIgnoreCaseAscii (encodeUtf8 "Content-Length") (encodeUtf8 "content-length")
+True
+> equalsIgnoreCaseAscii (encodeUtf8 "a") (encodeUtf8 "ab")
+False
+```
+
 ## Text
 
 ### `encodeUtf8`
@@ -721,11 +740,11 @@ impl Semigroup Bytes
 The bytes of the left operand followed by the bytes of the right, in a
 new byte string.
 
-`b1 ++ b2` reaches this instance from every position: infix, in an
-operator section, in a body constrained by `Semigroup`, and bound to a
-name first, as `let f = (++)` or `let f = (x y => x ++ y)`. A local
-binding cannot carry the constraint, so a name bound to `++` serves one
-type; used at two, it is rejected, as `let f = append` is.
+`b1 ++ b2` is this operation, and `concat` does the same for a whole
+list of byte strings. A name bound to the operator first, as in
+`let f = (++)`, works at one type only, as any local binding of an
+interface method does. Used at `Bytes` and at a second type in the same
+body, it is rejected.
 
 ```medaka
 > toArray (append (fromArrayAssumeByteDomain [|1, 2|]) (fromArrayAssumeByteDomain [|3|]))

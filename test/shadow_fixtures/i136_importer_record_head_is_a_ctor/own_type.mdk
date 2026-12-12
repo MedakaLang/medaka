@@ -1,0 +1,7 @@
+-- The head names the type `R`, whose constructor is `Mk`; no constructor `R`
+-- is in scope, so the head is one unknown-constructor error
+data R = Mk { v : Int }
+
+r = R { v = 1 }
+
+main = println (debug r.v)

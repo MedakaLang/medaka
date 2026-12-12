@@ -1,5 +1,6 @@
 import tools.run_args.{
-  RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
+  RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven,
+  runPolicyFlag
 }
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTrue, expectFalse,
@@ -15,7 +16,7 @@ engineName argv =
     (runEngine argv)
 
 test "run engine flags stop at the program positional" = expectAll [
-  expectEqual (Ok "eval") (engineName []),
+  expectEqual (Ok "vm") (engineName []),
   expectEqual
     (Ok "vm")
     (engineName ["--target", "host", "--engine", "vm", "main.mdk"]),
@@ -350,27 +351,27 @@ test "run target flag matrix" =
 test "run engine matrix" =
   expectEach
     (map engineCase [
-      ("no args", [], Ok "eval"),
-      ("bare --json", ["--json"], Ok "eval"),
-      ("--release then positional", ["--release", "main.mdk"], Ok "eval"),
+      ("no args", [], Ok "vm"),
+      ("bare --json", ["--json"], Ok "vm"),
+      ("--release then positional", ["--release", "main.mdk"], Ok "vm"),
       (
         "--allow-internal, positional, flag progarg",
         ["--allow-internal", "main.mdk", "--json"],
-        Ok "eval",
+        Ok "vm",
       ),
       (
         "--types, positional, flag progarg",
         ["--types", "main.mdk", "--release"],
-        Ok "eval",
+        Ok "vm",
       ),
-      ("--target value", ["--target", "host"], Ok "eval"),
+      ("--target value", ["--target", "host"], Ok "vm"),
       (
         "--target value then positional",
         ["--target", "host", "main.mdk"],
-        Ok "eval",
+        Ok "vm",
       ),
-      ("--target= then positional", ["--target=host", "main.mdk"], Ok "eval"),
-      ("--target= alone", ["--target=host"], Ok "eval"),
+      ("--target= then positional", ["--target=host", "main.mdk"], Ok "vm"),
+      ("--target= alone", ["--target=host"], Ok "vm"),
       ("--engine vm alone", ["--engine", "vm"], Ok "vm"),
       ("--engine vm then positional", ["--engine", "vm", "main.mdk"], Ok "vm"),
       (
@@ -399,48 +400,48 @@ test "run engine matrix" =
         ["--engine=", "main.mdk"],
         Err "unknown run engine: ; expected eval or vm",
       ),
-      ("trailing bare --target", ["--target"], Ok "eval"),
-      ("trailing bare --engine", ["--engine"], Ok "eval"),
-      ("--target swallows positional", ["--target", "main.mdk"], Ok "eval"),
+      ("trailing bare --target", ["--target"], Ok "vm"),
+      ("trailing bare --engine", ["--engine"], Ok "vm"),
+      ("--target swallows positional", ["--target", "main.mdk"], Ok "vm"),
       (
         "--target swallows flag-looking token",
         ["--target", "--json", "main.mdk"],
-        Ok "eval",
+        Ok "vm",
       ),
       (
         "--engine swallows flag-looking token",
         ["--engine", "--release", "main.mdk"],
         Err "unknown run engine: --release; expected eval or vm",
       ),
-      ("--json=1 is not glued", ["--json=1", "main.mdk"], Ok "eval"),
+      ("--json=1 is not glued", ["--json=1", "main.mdk"], Ok "vm"),
       (
         "unknown flag stops the scan",
         ["--frob", "main.mdk", "--json"],
-        Ok "eval",
+        Ok "vm",
       ),
-      ("unknown flag before switch", ["--frob", "--json"], Ok "eval"),
+      ("unknown flag before switch", ["--frob", "--json"], Ok "vm"),
       (
         "positional first, flags after",
         ["main.mdk", "--json", "--target", "host"],
-        Ok "eval",
+        Ok "vm",
       ),
       (
         "positional first, engine after",
         ["main.mdk", "--engine", "vm"],
-        Ok "eval",
+        Ok "vm",
       ),
       (
         "last --target wins",
         ["--target", "a", "--target", "b", "main.mdk"],
-        Ok "eval",
+        Ok "vm",
       ),
-      ("glued then bare target", ["--target=a", "--target", "b"], Ok "eval"),
+      ("glued then bare target", ["--target=a", "--target", "b"], Ok "vm"),
       (
         "last --engine wins",
         ["--engine", "vm", "--engine", "eval", "main.mdk"],
         Ok "eval",
       ),
-      ("empty glued target", ["--target=", "main.mdk"], Ok "eval"),
+      ("empty glued target", ["--target=", "main.mdk"], Ok "vm"),
       (
         "mixed valued flags, progargs",
         ["--target", "x", "--engine", "vm", "--json", "main.mdk", "--json"],
@@ -457,7 +458,7 @@ test "run engine matrix" =
       (
         "--target swallows --engine",
         ["--target", "--engine", "vm", "main.mdk"],
-        Ok "eval",
+        Ok "vm",
       ),
       (
         "--engine swallows --target",
@@ -472,7 +473,7 @@ test "run engine matrix" =
       (
         "every switch, no positional",
         ["--json", "--release", "--allow-internal", "--types"],
-        Ok "eval",
+        Ok "vm",
       ),
       (
         "engine, target, positional, engine",
@@ -582,3 +583,16 @@ test "run switch scan matrix" =
         [],
       ),
     ])
+
+test "a run names at most one policy, before the program file" = expectAll [
+  expectEqual (Ok None) (runPolicyFlag ["main.mdk", "--policy", "p.toml"]),
+  expectEqual
+    (Ok (Some "p.toml"))
+    (runPolicyFlag ["--json", "--policy", "p.toml", "main.mdk"]),
+  expectEqual
+    (Ok (Some "p.toml"))
+    (runPolicyFlag ["--policy=p.toml", "--engine", "vm", "main.mdk"]),
+  expectEqual
+    (Err "`--policy` is given more than once; give one policy file")
+    (runPolicyFlag ["--policy", "p.toml", "--policy=q.toml", "main.mdk"]),
+]

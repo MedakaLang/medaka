@@ -1,0 +1,9 @@
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_option_b_iface_2.mdk:31:46: performs <Stdin> where only <> is allowed
+  |
+31 | firstNumbered _ = next (zip (toSeq [1, 2, 3]) stdinLines)
+  |                                               ^
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_option_b_iface_2.mdk:31:18: effect index mismatch: <Stdin> vs <>; an effect row in a type argument is invariant, so write the same row on both sides or use a row variable, `<Stdin | e>`
+  |
+31 | firstNumbered _ = next (zip (toSeq [1, 2, 3]) stdinLines)
+  |                   ^
+exit 1

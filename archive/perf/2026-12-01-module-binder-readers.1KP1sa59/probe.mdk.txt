@@ -1,0 +1,27 @@
+import types.interface_frame.{noGate}
+import types.prelude_decls.{readModuleDecls}
+import types.module_interface.{ModuleKey(..)}
+import types.module_interface_sexp.{decodeModuleSectionGatedWith, factsFileCodec}
+import string as S
+import support.timer.{allocSnap}
+
+countFile : String -> <IO> Int
+countFile path = match readFile path
+  Err msg => panic msg
+  Ok text =>
+    if S.endsWith ".mdkd" path then match readModuleDecls noGate text
+      Ok (_, decls) => length decls
+      Err _ => panic "could not decode module declarations"
+    else
+      let key = ModuleKey { mkModule = path, mkSource = "", mkImports = [], mkGraph = "" }
+      match decodeModuleSectionGatedWith factsFileCodec (_ => None) (_ => True) key text
+        Ok (_, Some _) => 1
+        _ => panic "could not decode facts"
+
+main : <IO> Unit
+main =
+  let paths = args ()
+  let before = allocSnap ()
+  let total = sum (map countFile paths)
+  let after = allocSnap ()
+  println (intToString total ++ " " ++ floatToString (after - before))

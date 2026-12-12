@@ -665,6 +665,9 @@ export
 find : (a -> <e> Bool) -> Array a -> <e> Option a
 find pred arr = findGo pred arr 0 (arrayLength arr)
 
+-- Not the prelude's `find`: through `foldUntil` an array miss costs about 52 Ir
+-- per element against about 8 for this loop (native, 4000 scans of 10000
+-- elements, whole-process callgrind).
 findGo : (a -> <e> Bool) -> Array a -> Int -> Int -> <e> Option a
 findGo pred arr i0 n = go i0
   where
@@ -694,6 +697,33 @@ findIndexGo pred arr i0 n = go i0
         Some i
       else
         go (i + 1)
+
+{- | The index of the first element for which `pred` is false.
+
+   When `pred` holds for a prefix of the array and fails for the rest, this is
+   the length of that prefix: `length arr` when `pred` holds throughout, `0`
+   for an empty array. So on a sorted array `partitionPoint (< x)` is the
+   lower bound of `x` and `partitionPoint (<= x)` its upper bound. `pred` is
+   called `O(log n)` times. When `pred` does not partition the array, the
+   result is some index from `0` to `length arr`, and not a particular one.
+
+   > partitionPoint (< 3) (fromList [1, 2, 3, 3, 5])
+   2
+   > partitionPoint (<= 3) (fromList [1, 2, 3, 3, 5])
+   4 -}
+export
+partitionPoint : (a -> <e> Bool) -> Array a -> <e> Int
+partitionPoint pred arr = partitionPointGo pred arr 0 (arrayLength arr)
+
+partitionPointGo : (a -> <e> Bool) -> Array a -> Int -> Int -> <e> Int
+partitionPointGo pred arr lo0 hi0 = go lo0 hi0
+  where
+    go lo hi =
+      if lo >= hi then
+        lo
+      else
+        let mid = lo + (hi - lo) / 2
+        if pred (arrayGetUnsafe mid arr) then go (mid + 1) hi else go lo mid
 
 {- `elem`, `sum`, and `product` are *not* defined here either: the generic
    `Foldable` versions in core (`elem : (Foldable t, Eq a) => …`,
@@ -789,7 +819,7 @@ mapWithIndex f arr =
 
 -- ── Properties (executed by `medaka test`) ──────────────────────────────
 
--- Ascending-order check for props below.
+-- Ascending-order check for props below, over `Array`; `list.isSorted` takes a list.
 isSortedArr : Ord a => Array a -> Bool
 isSortedArr arr = isSortedArrGo arr 0 (arrayLength arr)
 
@@ -909,3 +939,60 @@ prop "take, drop and sliceClamped agree with an index filter" (xs : List Int) (l
   eq (toList (sliceClamped lo hi arr)) (map snd (filter inRange pairs))
     && eq (toList (take lo arr)) (map snd (filter (p => fst p < lo) pairs))
     && eq (toList (drop lo arr)) (map snd (filter (p => fst p >= lo) pairs))
+
+-- LAW: `partitionPoint (< x)` and `partitionPoint (<= x)` on a sorted array
+-- are the lower and upper bound of `x`: everything before the index passes
+-- the predicate and everything from it on fails.
+prop "partitionPoint (< x) is the lower bound on a sorted array" (xs : List Int) (x : Int) =
+  let sorted = sort (fromList xs)
+  let i = partitionPoint (< x) sorted
+  all (< x) (take i sorted) && all (>= x) (drop i sorted)
+
+prop "partitionPoint (<= x) is the upper bound on a sorted array" (xs : List Int) (x : Int) =
+  let sorted = sort (fromList xs)
+  let i = partitionPoint (<= x) sorted
+  all (<= x) (take i sorted) && all (> x) (drop i sorted)
+
+prop "partitionPoint stays within 0 and length for a predicate that does not partition" (xs : List Int) =
+  let arr = fromList xs
+  let inRange = i => i >= 0 && i <= length arr
+  inRange (partitionPoint (x => x % 3 == 0) arr)
+    && inRange (partitionPoint isOdd arr)
+    && inRange (partitionPoint (< 0) (reverse (sort arr)))
+
+prop "partitionPoint on empty, one-element, all-true and all-false arrays" (x : Int) (xs : List Int) =
+  let arr = fromList xs
+  partitionPoint (_ => False) (fromList ([] : List Int)) == 0
+    && partitionPoint (_ => True) (fromList ([] : List Int)) == 0
+    && partitionPoint (_ => True) (singleton x) == 1
+    && partitionPoint (_ => False) (singleton x) == 0
+    && partitionPoint (_ => True) arr == length arr
+    && partitionPoint (_ => False) arr == 0
+
+-- Largest `k` with `2 ^ k <= n`, for `n >= 1`.
+log2Floor : Int -> Int
+log2Floor n = go 0 n
+  where
+    go k m = if m <= 1 then k else go (k + 1) (m / 2)
+
+-- Calls to a counting predicate are tallied in `calls`.
+countingLt : Ref Int -> Int -> Int -> Bool
+countingLt calls x y =
+  calls := !calls + 1
+  y < x
+
+prop "partitionPoint calls the predicate at most floor(log2 n) + 2 times" (xs : List Int) (x : Int) =
+  let sorted = sort (fromList xs)
+  let calls = Ref 0
+  let _ = partitionPoint (countingLt calls x) sorted
+  !calls <= log2Floor (max 1 (length sorted)) + 2
+
+-- At the size where a list walk would pass the interpreter's frame cap: the
+-- search is logarithmic and the array comes from `range` without a list.
+prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
+  let big = 100000
+  let half = big / 2
+  let callBound = 18
+  let calls = Ref 0
+  let i = partitionPoint (countingLt calls half) (range 0 big)
+  i == half && !calls <= callBound

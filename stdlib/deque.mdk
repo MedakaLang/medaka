@@ -1,0 +1,295 @@
+{- | A persistent FIFO and double-ended queue.
+
+   `Deque a` holds its elements in order from front to back. Pushing and
+   popping at either end take amortized `O(1)` time, `peekFront` and
+   `peekBack` take `O(1)`, and `size` is `O(1)`. The `Foldable` instance
+   folds front to back, except `foldRight`, which combines from the back, so
+   `toList`, `sum` and `elem` work on a deque, and `isEmpty` and `empty` come
+   from `Foldable` and `Monoid`.
+
+   A deque is a value: every operation returns a new deque and leaves its
+   argument alone. The amortized bound holds when each version is used once,
+   as a queue or a stack is. Popping an old version again can repeat a
+   rebalance, so a program that keeps several versions and pops them all
+   pays that cost each time. -}
+
+-- Representation: `Deque frontCount front backCount back`. `front` holds the
+-- first elements in order; `back` holds the last elements REVERSED, so the
+-- last element is its head. The sequence is `front ++ reverse back`.
+-- Invariant: when one list is empty the other holds at most one element, so
+-- both ends are always reachable in `O(1)`.
+-- A pop that empties its side splits the other side in half rather than
+-- reversing it whole; reversing whole would let alternating `popFront` and
+-- `popBack` pay for the whole deque on every call.
+-- Every walk over a side goes through the chunked loops below, so no call
+-- chain is deeper than `n / walkChunk + walkChunk` frames for `n` elements:
+-- `medaka run` has no tail calls and stops a call chain at 25,000 frames.
+
+{- | The deque type. Build one with `fromList`, `empty` or the push
+   operations. -}
+export data Deque a = Deque Int (List a) Int (List a)
+
+-- Elements a walk visits before it returns to its chunk loop.
+walkChunk : Int
+walkChunk = 256
+
+-- `xs` reversed, in front of `acc`.
+revOnto : List a -> List a -> List a
+revOnto [] acc = acc
+revOnto xs acc = match revChunk walkChunk xs acc
+  (rest, acc2) => revOnto rest acc2
+
+-- Up to `k` elements of `xs` reversed onto `acc`, and the rest of `xs`.
+revChunk : Int -> List a -> List a -> (List a, List a)
+revChunk _ [] acc = ([], acc)
+revChunk 0 xs acc = (xs, acc)
+revChunk k (x :: xs) acc = revChunk (k - 1) xs (x :: acc)
+
+-- The first `k` elements of `xs` reversed onto `acc`, and the rest of `xs`.
+takeRev : Int -> List a -> List a -> (List a, List a)
+takeRev k xs acc
+  | k <= 0 = (acc, xs)
+  | otherwise = match xs
+    [] => (acc, [])
+    _ => match revChunk (min k walkChunk) xs acc
+      (rest, acc2) => takeRev (k - walkChunk) rest acc2
+
+-- `list.splitAt`, in chunks.
+splitList : Int -> List a -> (List a, List a)
+splitList k xs = match takeRev k xs []
+  (firstRev, rest) => (revOnto firstRev [], rest)
+
+-- A left fold over a list, in chunks.
+foldList : (b -> a -> <e> b) -> b -> List a -> <e> b
+foldList f z xs = match foldChunk walkChunk f z xs
+  (acc, []) => acc
+  (acc, rest) => foldList f acc rest
+
+foldChunk : Int -> (b -> a -> <e> b) -> b -> List a -> <e> (b, List a)
+foldChunk _ _ acc [] = (acc, [])
+foldChunk 0 _ acc xs = (acc, xs)
+foldChunk k f acc (x :: xs) = foldChunk (k - 1) f (f acc x) xs
+
+-- A left fold over a list that stops at the first `Break`, in chunks.
+untilList : (b -> a -> <e> ControlFlow b) ->
+  ControlFlow b ->
+  List a ->
+  <e> ControlFlow b
+untilList f st xs = match untilChunk walkChunk f st xs
+  (Continue acc, rest@(_ :: _)) => untilList f (Continue acc) rest
+  (done, _) => done
+
+untilChunk : Int ->
+  (b -> a -> <e> ControlFlow b) ->
+  ControlFlow b ->
+  List a ->
+  <e> (ControlFlow b, List a)
+untilChunk _ _ st [] = (st, [])
+untilChunk _ _ (Break r) xs = (Break r, xs)
+untilChunk 0 _ st xs = (st, xs)
+untilChunk k f (Continue acc) (x :: xs) = untilChunk (k - 1) f (f acc x) xs
+
+flowValue : ControlFlow b -> b
+flowValue (Continue r) = r
+flowValue (Break r) = r
+
+-- Whether two sequences hold equal elements in the same order, each given as
+-- the list still to visit and a back list visited reversed after it. A back
+-- list is reversed only when its side's list runs out, so a difference in
+-- the front lists is found without reversing anything.
+sameSeq : Eq a => List a -> List a -> List a -> List a -> Bool
+sameSeq [] (xb@(_ :: _)) ys yb = sameSeq (revOnto xb []) [] ys yb
+sameSeq xs xb [] (yb@(_ :: _)) = sameSeq xs xb (revOnto yb []) []
+sameSeq [] _ [] _ = True
+sameSeq [] _ _ _ = False
+sameSeq _ _ [] _ = False
+sameSeq xs xb ys yb = match sameChunk walkChunk xs ys
+  (False, _, _) => False
+  (True, xs2, ys2) => sameSeq xs2 xb ys2 yb
+
+-- Up to `k` pairs compared; stops early when either list runs out.
+sameChunk : Eq a => Int -> List a -> List a -> (Bool, List a, List a)
+sameChunk _ [] ys = (True, [], ys)
+sameChunk _ xs [] = (True, xs, [])
+sameChunk 0 xs ys = (True, xs, ys)
+sameChunk k (x :: xs) (y :: ys) =
+  if x == y then sameChunk (k - 1) xs ys else (False, [], [])
+
+-- The elements, front to back.
+elems : Deque a -> List a
+elems (Deque _ front _ back) = revOnto (revOnto front []) (revOnto back [])
+
+-- Restore the invariant after an operation changed one side by one element.
+-- The side that is empty while the other holds two or more takes the half of
+-- the elements nearest its own end.
+rebalance : Deque a -> Deque a
+rebalance (d@(Deque fn front bn back))
+  | fn == 0 && bn > 1 =
+    let keep = bn - bn / 2
+    let (back2, moved) = splitList keep back
+    Deque (bn - keep) (revOnto moved []) keep back2
+  | bn == 0 && fn > 1 =
+    let keep = fn - fn / 2
+    let (front2, moved) = splitList keep front
+    Deque keep front2 (fn - keep) (revOnto moved [])
+  | otherwise = d
+
+{- | A deque holding the elements of a list, in order.
+
+   > toList (fromList [1, 2, 3])
+   [1, 2, 3] -}
+export
+fromList : List a -> Deque a
+fromList xs =
+  let n = foldList (acc _ => acc + 1) 0 xs
+  let (front, rest) = splitList (n - n / 2) xs
+  Deque (n - n / 2) front (n / 2) (revOnto rest [])
+
+{- | Add an element at the back.
+
+   > toList (pushBack 3 (fromList [1, 2]))
+   [1, 2, 3] -}
+export
+pushBack : a -> Deque a -> Deque a
+pushBack x (Deque fn front bn back) =
+  rebalance (Deque fn front (bn + 1) (x :: back))
+
+{- | Add an element at the front.
+
+   > toList (pushFront 0 (fromList [1, 2]))
+   [0, 1, 2] -}
+export
+pushFront : a -> Deque a -> Deque a
+pushFront x (Deque fn front bn back) =
+  rebalance (Deque (fn + 1) (x :: front) bn back)
+
+{- | The front element and the deque without it, or `None` when empty.
+
+   > map fst (popFront (fromList [1, 2, 3]))
+   Some 1
+   > map (toList << snd) (popFront (fromList [1, 2, 3]))
+   Some [2, 3] -}
+export
+popFront : Deque a -> Option (a, Deque a)
+popFront (Deque fn front bn back) = match front
+  x :: rest => Some (x, rebalance (Deque (fn - 1) rest bn back))
+  [] => match revOnto back []
+    [] => None
+    x :: rest => Some (x, fromList rest)
+
+{- | The back element and the deque without it, or `None` when empty.
+
+   > map fst (popBack (fromList [1, 2, 3]))
+   Some 3
+   > map (toList << snd) (popBack (fromList [1, 2, 3]))
+   Some [1, 2] -}
+export
+popBack : Deque a -> Option (a, Deque a)
+popBack (Deque fn front bn back) = match back
+  x :: rest => Some (x, rebalance (Deque fn front (bn - 1) rest))
+  [] => match revOnto front []
+    [] => None
+    x :: rest => Some (x, fromList (revOnto rest []))
+
+{- | The front element, or `None` when empty.
+
+   > peekFront (fromList [1, 2, 3])
+   Some 1 -}
+export
+peekFront : Deque a -> Option a
+peekFront (Deque _ front _ back) = match front
+  x :: _ => Some x
+  [] => match back
+    x :: _ => Some x
+    [] => None
+
+{- | The back element, or `None` when empty.
+
+   > peekBack (fromList [1, 2, 3])
+   Some 3 -}
+export
+peekBack : Deque a -> Option a
+peekBack (Deque _ front _ back) = match back
+  x :: _ => Some x
+  [] => match front
+    x :: _ => Some x
+    [] => None
+
+{- | The number of elements, in `O(1)`.
+
+   > size (pushBack 4 (fromList [1, 2, 3]))
+   4 -}
+export
+size : Deque a -> Int
+size (Deque fn _ bn _) = fn + bn
+
+{- | `fold` and `toList` visit the elements from front to back, and
+   `foldRight` combines from the back to the front. `length` is `size`.
+
+   > fold (acc x => acc * 10 + x) 0 (fromList [1, 2, 3])
+   123
+   > foldRight (x acc => acc * 10 + x) 0 (fromList [1, 2, 3])
+   321 -}
+export impl Foldable Deque where
+  fold f z (Deque _ front _ back) =
+    foldList f (foldList f z front) (revOnto back [])
+  foldRight f z (Deque _ front _ back) =
+    foldList
+      (acc x => f x acc)
+      (foldList (acc x => f x acc) z back)
+      (revOnto front [])
+  foldMap f d =
+    foldList (acc m => append m acc) empty (fold (acc x => f x :: acc) [] d)
+  foldUntil f z (Deque _ front _ back) = match untilList f (Continue z) front
+    Continue acc => flowValue (untilList f (Continue acc) (revOnto back []))
+    Break r => r
+  toList d = elems d
+  isEmpty d = size d == 0
+  length d = size d
+
+{- | `map` applies the function front to back.
+
+   > toList (map (+ 1) (fromList [1, 2, 3]))
+   [2, 3, 4] -}
+export impl Mappable Deque where
+  map f (Deque fn front bn back) =
+    let front2 = revOnto (foldList (acc x => f x :: acc) [] front) []
+    Deque fn front2 bn (foldList (acc x => f x :: acc) [] (revOnto back []))
+
+{- | Two deques are equal when they hold equal elements in the same order,
+   however the elements are split between the two ends.
+
+   > eq (pushFront 1 (fromList [2, 3])) (pushBack 3 (fromList [1, 2]))
+   True -}
+export impl Eq (Deque a) requires Eq a where
+  eq (a@(Deque _ fa _ ba)) (b@(Deque _ fb _ bb)) =
+    size a == size b && sameSeq fa ba fb bb
+
+{- | `debug` renders a deque as `fromList [x, ...]`.
+
+   > debug (fromList [1, 2, 3])
+   "fromList [1, 2, 3]" -}
+export impl Debug (Deque a) requires Debug a where
+  debug d = "fromList \{debug (elems d)}"
+
+{- | `display` renders a deque as `fromList [x, ...]`, with the elements in
+   their own `display` form.
+
+   > display (fromList ["a", "b"])
+   "fromList [a, b]" -}
+export impl Display (Deque a) requires Display a where
+  display d = "fromList \{display (elems d)}"
+
+{- | `append` puts the elements of the second deque after those of the first.
+
+   > toList (append (fromList [1, 2]) (fromList [3]))
+   [1, 2, 3] -}
+export impl Semigroup (Deque a) where
+  append a b = fromList (revOnto (revOnto (elems a) []) (elems b))
+
+{- | The empty deque is the identity for `append`.
+
+   > size (empty : Deque Int)
+   0 -}
+export impl Monoid (Deque a) where
+  empty = Deque 0 [] 0 []

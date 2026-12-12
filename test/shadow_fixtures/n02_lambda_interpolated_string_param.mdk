@@ -1,0 +1,3 @@
+name = "x"
+
+main = println (("id-\{name}" => "matched") "something else")

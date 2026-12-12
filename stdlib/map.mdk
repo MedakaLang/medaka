@@ -6,7 +6,8 @@
    structure they have in common, so keeping old versions is cheap.
 
    Keys are ordered by their `Ord` instance, and `keys`, `values`, `entries`,
-   and the folds visit entries in ascending key order. The `Map { k => v }`
+   and the folds visit entries in ascending key order (`foldRight` combines
+   from the largest key down). The `Map { k => v }`
    literal builds a map; the empty map is `empty`. For keys that are
    `Hashable` but not `Ord`, or when order does not matter, see
    `hash_map`. -}
@@ -44,7 +45,8 @@ import core.{
   FromEntries,
   Index,
 }
-import list.{intersperse, reverse, take, sort, sortBy}
+import list.{intersperse, isSortedBy, reverse, take, sort, sortBy}
+import seq.{Seq, unfold}
 
 {- | The map type.
 
@@ -151,7 +153,7 @@ singleton k v = Bin 1 k v Tip Tip
 
    > keys (fromList [(3, 0), (1, 0), (2, 0)])
    [1, 2, 3]
-   > findWithDefault 0 1 (fromList [(1, 10), (1, 20)])
+   > getOr 0 1 (fromList [(1, 10), (1, 20)])
    20
    > size (fromList [(0.0 / 0.0, 1), (1.0, 2), (0.0 / 0.0, 3)])
    2 -}
@@ -206,7 +208,7 @@ buildNode n xs =
 
 -- > size (Map { 1 => 10, 2 => 20, 3 => 30 })
 -- 3
--- > findWithDefault 0 2 (Map { 1 => 10, 2 => 20 })
+-- > getOr 0 2 (Map { 1 => 10, 2 => 20 })
 -- 20
 -- > size (Map { } : Map Int Int)
 -- 0
@@ -271,13 +273,13 @@ has k (Bin _ k2 _ l r) = match compare k k2
 
 {- | The value at `k`, or `d` when the key is absent.
 
-   > findWithDefault 0 2 (fromList [(1, 10), (2, 20)])
+   > getOr 0 2 (fromList [(1, 10), (2, 20)])
    20
-   > findWithDefault 0 9 (fromList [(1, 10), (2, 20)])
+   > getOr 0 9 (fromList [(1, 10), (2, 20)])
    0 -}
 export
-findWithDefault : Ord k => v -> k -> Map k v -> v
-findWithDefault d k m = go m
+getOr : Ord k => v -> k -> Map k v -> v
+getOr d k m = go m
   where
     go Tip = d
     go (Bin _ k2 v l r) = match compare k k2
@@ -289,7 +291,7 @@ findWithDefault d k m = go m
 
 {- | The map with `v` stored at `k`, replacing any existing value.
 
-   > findWithDefault 0 2 (set 2 99 (fromList [(1, 10), (2, 20)]))
+   > getOr 0 2 (set 2 99 (fromList [(1, 10), (2, 20)]))
    99 -}
 export
 set : Ord k => k -> v -> Map k v -> Map k v
@@ -306,7 +308,7 @@ set k v (Bin s k2 v2 l r) = match compare k k2
    When `k` is already present, the stored value becomes `f v old`. When it
    is absent, `v` is stored as it is.
 
-   > findWithDefault 0 1 (insertWith (n o => n + o) 1 5 (fromList [(1, 10)]))
+   > getOr 0 1 (insertWith (n o => n + o) 1 5 (fromList [(1, 10)]))
    15 -}
 export
 insertWith : Ord k => (v -> v -> v) -> k -> v -> Map k v -> Map k v
@@ -322,7 +324,7 @@ insertWith f k v (Bin s k2 v2 l r) = match compare k k2
 
    Unchanged when `k` is absent.
 
-   > findWithDefault 0 1 (adjust (n => n * 10) 1 (fromList [(1, 5), (2, 6)]))
+   > getOr 0 1 (adjust (n => n * 10) 1 (fromList [(1, 5), (2, 6)]))
    50 -}
 export
 adjust : Ord k => (v -> v) -> k -> Map k v -> Map k v
@@ -509,6 +511,44 @@ entriesFrom start limit m =
   let (Scan taken _ _) = scanFrom start m (scanStart limit)
   reverse taken
 
+-- The entries still to visit: the next node's key and value, its right
+-- subtree, and the frames above it. Invariant: every key in a frame's right
+-- subtree is above the frame's key and below the key of the frame above it,
+-- so the head of an `Enum` is always the smallest entry not yet produced.
+data Enum k v = End | More k v (Map k v) (Enum k v)
+
+consEnum : Map k v -> Enum k v -> Enum k v
+consEnum Tip e = e
+consEnum (Bin _ k v l r) e = consEnum l (More k v r e)
+
+consEnumFrom : Ord k => k -> Map k v -> Enum k v -> Enum k v
+consEnumFrom _ Tip e = e
+consEnumFrom from (Bin _ k v l r) e =
+  if k < from then consEnumFrom from r e else consEnumFrom from l (More k v r e)
+
+-- An adapter's sequence carries its `Enum` as a thunk, so the descent that
+-- builds it runs when an entry is requested, not when the sequence is built.
+stepEnum : (Unit -> Enum k v) -> Option ((k, v), Unit -> Enum k v)
+stepEnum pending = match pending ()
+  End => None
+  More k v r e => Some ((k, v), _ => consEnum r e)
+
+{- | The entries in ascending key order, produced on demand.
+
+   > toList (toSeq (fromList [(2, "b"), (1, "a")]))
+   [(1, "a"), (2, "b")] -}
+export
+toSeq : Map k v -> Seq (k, v)
+toSeq m = unfold stepEnum (_ => consEnum m End)
+
+{- | The entries whose key is at least `from`, in ascending key order.
+
+   > toList (toSeqFrom 2 (fromList [(1, "a"), (2, "b"), (3, "c")]))
+   [(2, "b"), (3, "c")] -}
+export
+toSeqFrom : Ord k => k -> Map k v -> Seq (k, v)
+toSeqFrom from m = unfold stepEnum (_ => consEnumFrom from m End)
+
 {- The entries taken so far in reverse traversal order, how many more the limit
    still allows, and whether the limit is filled. Every later step is a no-op
    once it is. -}
@@ -581,7 +621,7 @@ valuesOnto Tip acc = acc
 valuesOnto (Bin _ _ v l r) acc = valuesOnto l (v :: valuesOnto r acc)
 
 {- | The map with the function applied to every value, where the function also
-   receives the key.
+   receives the key. The function runs once per entry, in ascending key order.
 
    `map` is the form whose function sees only the value.
 
@@ -589,8 +629,16 @@ valuesOnto (Bin _ _ v l r) acc = valuesOnto l (v :: valuesOnto r acc)
    [11, 22] -}
 export
 mapWithKey : (k -> v -> <e> w) -> Map k v -> <e> Map k w
+-- The `let` chain fixes the order the callback runs in: left subtree, this
+-- entry, right subtree. A single `Bin s k (f k v) (go l) (go r)` leaves the
+-- argument evaluation order, and with it the order of the callback's effects,
+-- to the engine.
 mapWithKey _f Tip = Tip
-mapWithKey f (Bin s k v l r) = Bin s k (f k v) (mapWithKey f l) (mapWithKey f r)
+mapWithKey f (Bin s k v l r) =
+  let l2 = mapWithKey f l
+  let w = f k v
+  let r2 = mapWithKey f r
+  Bin s k w l2 r2
 
 -- ── Split / join ────────────────────────────────────────────────────────
 
@@ -678,7 +726,8 @@ splitLookup k (Bin _ k2 v2 l r) = match compare k k2
 
 -- # Filtering
 
-{- | The entries whose key and value satisfy the predicate.
+{- | The entries whose key and value satisfy the predicate. The predicate runs
+   once per entry, in ascending key order.
 
    `filter` is the form whose predicate sees only the value.
 
@@ -686,11 +735,13 @@ splitLookup k (Bin _ k2 v2 l r) = match compare k k2
    [2, 3] -}
 export
 filterWithKey : Ord k => (k -> v -> <e> Bool) -> Map k v -> <e> Map k v
+-- Same order, same reason as `mapWithKey`: left, this entry, right.
 filterWithKey _p Tip = Tip
 filterWithKey p (Bin _ k v l r) =
   let l2 = filterWithKey p l
+  let keep = p k v
   let r2 = filterWithKey p r
-  if p k v then link k v l2 r2 else link2 l2 r2
+  if keep then link k v l2 r2 else link2 l2 r2
 
 -- # Combining
 
@@ -701,7 +752,7 @@ filterWithKey p (Bin _ k v l r) =
 
    `++` on maps is `union`.
 
-   > findWithDefault 0 1 (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
+   > getOr 0 1 (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
    1 -}
 export
 union : Ord k => Map k v -> Map k v -> Map k v
@@ -734,9 +785,34 @@ unionSplit (Bin _ k v l r) b =
 -- > size (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
 -- 2
 
+{- | The entries of every map in the list. On a key in more than one map, the
+   earliest map's value wins, so `unions [a, b]` is `union a b`.
+
+   > entries (unions [fromList [(1, "a")], fromList [(1, "b"), (2, "b")]])
+   [(1, "a"), (2, "b")] -}
+export
+unions : Ord k => List (Map k v) -> Map k v
+unions ms = unionsFrom Tip ms
+
+-- The list is walked in chunks of 1024 maps, so a list of `n` maps costs at
+-- most `n / 1024 + 1024` frames on an evaluator with no tail calls.
+unionsFrom : Ord k => Map k v -> List (Map k v) -> Map k v
+unionsFrom acc [] = acc
+unionsFrom acc ms = match unionsChunk 1024 acc ms
+  (acc2, rest) => unionsFrom acc2 rest
+
+unionsChunk : Ord k =>
+  Int ->
+  Map k v ->
+  List (Map k v) ->
+  (Map k v, List (Map k v))
+unionsChunk _ acc [] = (acc, [])
+unionsChunk 0 acc ms = (acc, ms)
+unionsChunk k acc (m :: rest) = unionsChunk (k - 1) (union acc m) rest
+
 {- | The entries of both maps. On a shared key, the value is `f left right`.
 
-   > findWithDefault 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
+   > getOr 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
    3 -}
 export
 unionWith : Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
@@ -808,29 +884,62 @@ intersection a b = intersectionWith (x _ => x) a b
 
 -- ── Typeclass instances ─────────────────────────────────────────────────
 
-{- | `map` applies a function to every value, keeping the keys.
+{- | `map` applies a function to every value, keeping the keys. The function
+   runs once per entry, in ascending key order.
 
    > values (map (n => n * 10) (fromList [(1, 1), (2, 2)]))
    [10, 20] -}
 export impl Mappable (Map k) where
+  -- Same order, same reason as `mapWithKey`: left, this entry, right.
   map _f Tip = Tip
-  map f (Bin s k v l r) = Bin s k (f v) (map f l) (map f r)
+  map f (Bin s k v l r) =
+    let l2 = map f l
+    let v2 = f v
+    let r2 = map f r
+    Bin s k v2 l2 r2
 
 {- | `filter` and `filterMap` test each value, keeping the keys of the
-   entries that survive. `filterWithKey` is the form that also sees the
-   key. -}
+   entries that survive. The function runs once per entry, in ascending key
+   order. `filterWithKey` is the form that also sees the key. -}
 export impl Filterable (Map k) where
+  -- Same order, same reason as `mapWithKey`: left, this entry, right.
   filterMap _f Tip = Tip
   filterMap f (Bin _ k v l r) =
     let l2 = filterMap f l
+    let kept = f v
     let r2 = filterMap f r
-    match f v
+    match kept
       Some w => link k w l2 r2
       None => link2 l2 r2
+
+-- In-order walk that stops at the first `Break`. A step's own `ControlFlow` is
+-- returned as it came, so a walk allocates nothing beyond what `f` allocates.
+foldUntilTree : (b -> v -> <e> ControlFlow b) ->
+  b ->
+  Map k v ->
+  <e> ControlFlow b
+foldUntilTree f z0 t0 = go z0 t0
+  where
+    go z Tip = Continue z
+    go z (Bin _ _ v l r) = match l
+      Tip => visit z v r
+      _ =>
+        let left = go z l
+        match left
+          Break _ => left
+          Continue z' => visit z' v r
+    visit z v r =
+      let step = f z v
+      match step
+        Break _ => step
+        Continue z' => match r
+          Tip => step
+          _ => go z' r
 
 {- | The `Foldable` methods visit the values in ascending key order, so
    `toList`, `length`, `elem`, `sum`, `maximum`, `any`, and `all` fold over
    the values, not the `(k, v)` pairs. `entries` gives the pairs.
+   `foldRight` combines from the largest key down.
 
    > toList (fromList [(2, 20), (1, 10)])
    [10, 20]
@@ -845,6 +954,9 @@ export impl Filterable (Map k) where
 export impl Foldable (Map k) where
   fold f z m = foldlWithKey (acc _ v => f acc v) z m
   foldRight f z m = foldrWithKey (_ v acc => f v acc) z m
+  foldUntil f z m = match foldUntilTree f z m
+    Continue r => r
+    Break r => r
   toList m = values m
   isEmpty Tip = True
   isEmpty _ = False
@@ -856,14 +968,14 @@ export impl Foldable (Map k) where
    > eq (fromList [(1, 10), (2, 20)]) (fromList [(2, 20), (1, 10)])
    True -}
 export impl Eq (Map k v) requires Eq k, Eq v where
-  eq a b = if size a /= size b then False else eq (entries a) (entries b)
+  eq a b = size a == size b && walkEnums eqLeaf (enumAll a) (enumAll b)
 
 {- | Maps compare lexicographically by their ascending `(key, value)` pairs.
 
    > compare (fromList [(1, 10)]) (fromList [(1, 20)])
    Lt -}
 export impl Ord (Map k v) requires Ord k, Ord v where
-  compare a b = compare (entries a) (entries b)
+  compare a b = walkEnums compareLeaf (enumAll a) (enumAll b)
 
 {- | Maps hash by their ascending `(key, value)` pairs, so equal maps hash equally. -}
 export impl Hashable (Map k v) requires Hashable k, Hashable v where
@@ -968,11 +1080,64 @@ balancedAt l r =
   let sr = size r
   if sl + sr <= 1 then True else sl <= 3 * sr && sr <= 3 * sl
 
--- Strictly-ascending check used by the key-ordering property.
-ascending : Ord a => List a -> Bool
-ascending [] = True
-ascending [_x] = True
-ascending (x :: y :: rest) = lt x y && ascending (y :: rest)
+-- # Lockstep walks for Eq and Ord
+
+enumAll : Map k v -> Enum k v
+enumAll m = consEnum m End
+
+-- A lockstep walk over two enumerations: a verdict, or both enumerations
+-- resumed after a chunk. A verdict ends the walk without visiting the rest.
+data Walk k v r = Decided r | Resume (Enum k v) (Enum k v)
+
+-- Chunks of 16 entries, then doubling sizes: the per-entry step stays a leaf
+-- call, and the recursion depth stays logarithmic in the entry count.
+walkEnums : (Int -> Enum k v -> Enum k v -> Walk k v r) ->
+  Enum k v ->
+  Enum k v ->
+  r
+walkEnums leaf x0 y0 = more 16 x0 y0
+  where
+    more size x y = match walkChunk leaf size x y
+      Decided result => result
+      Resume x1 y1 => more (walkNextSize size) x1 y1
+
+walkNextSize : Int -> Int
+walkNextSize size = if size < 1073741824 then size * 2 else size
+
+walkChunk : (Int -> Enum k v -> Enum k v -> Walk k v r) ->
+  Int ->
+  Enum k v ->
+  Enum k v ->
+  Walk k v r
+walkChunk leaf size x y =
+  if size <= 16 then
+    leaf size x y
+  else
+    let left = size / 2
+    match walkChunk leaf left x y
+      Resume x1 y1 => walkChunk leaf (size - left) x1 y1
+      done => done
+
+eqLeaf : (Eq k, Eq v) => Int -> Enum k v -> Enum k v -> Walk k v Bool
+eqLeaf 0 x y = Resume x y
+eqLeaf _ End End = Decided True
+eqLeaf count (More k1 v1 r1 e1) (More k2 v2 r2 e2) =
+  if k1 == k2 && v1 == v2 then
+    eqLeaf (count - 1) (consEnum r1 e1) (consEnum r2 e2)
+  else
+    Decided False
+eqLeaf _ _ _ = Decided False
+
+compareLeaf : (Ord k, Ord v) => Int -> Enum k v -> Enum k v -> Walk k v Ordering
+compareLeaf 0 x y = Resume x y
+compareLeaf _ End End = Decided Eq
+compareLeaf _ End _ = Decided Lt
+compareLeaf _ _ End = Decided Gt
+compareLeaf count (More k1 v1 r1 e1) (More k2 v2 r2 e2) = match compare k1 k2
+  Eq => match compare v1 v2
+    Eq => compareLeaf (count - 1) (consEnum r1 e1) (consEnum r2 e2)
+    other => Decided other
+  other => Decided other
 
 -- ── Properties ──────────────────────────────────────────────────────────
 
@@ -980,7 +1145,7 @@ prop "fromList builds a well-formed tree" (xs : List (Int, Int)) =
   wellFormed (fromList xs)
 
 prop "keys come out strictly ascending" (xs : List (Int, Int)) =
-  ascending (keys (fromList xs))
+  isSortedBy (<) (keys (fromList xs))
 
 prop "insert then lookup returns the inserted value" (k : Int) (v : Int) (xs : List (Int, Int)) =
   eq (get k (set k v (fromList xs))) (Some v)
@@ -1317,7 +1482,7 @@ tagIfAt : Int -> Tagged -> Option Int
 tagIfAt n (Tagged i t) = if i == n then Some t else None
 
 prop "union and unionWith keep the first map's key on a shared key" (j : Int) =
-  let n = (j % 64 + 64) % 64
+  let n = bitAnd j 63
   let big = fromList (map (i => (Tagged i 0, i)) [0..=63])
   let small = fromList [(Tagged n 1, 7)]
   let sameSize = fromList (map (i => (Tagged i 1, i)) [0..=63])
@@ -1329,7 +1494,7 @@ prop "union and unionWith keep the first map's key on a shared key" (j : Int) =
     && eq (taggedAt n (unionWith (+) sameSize big)) [1]
 
 prop "union keys stay strictly ascending" (xs : List (Int, Int)) (ys : List (Int, Int)) =
-  ascending (keys (union (fromList xs) (fromList ys)))
+  isSortedBy (<) (keys (union (fromList xs) (fromList ys)))
 
 prop "unionWith agrees with naive and stays well-formed" (xs : List (Int, Int)) (ys : List (Int, Int)) =
   let a = fromList xs

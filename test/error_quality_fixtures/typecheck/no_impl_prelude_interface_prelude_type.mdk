@@ -1,0 +1,1 @@
+main = println (debug (Some 1 + Some 2))

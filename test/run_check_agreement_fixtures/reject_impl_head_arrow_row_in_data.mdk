@@ -1,0 +1,12 @@
+-- The head's arrow is a constructor argument.
+-- Expected diagnostic: the instance and the goal differ in a row.
+data Box a = Box a
+
+interface Runner f where
+  runIt : f -> Unit
+
+impl Runner (Box (Unit -> Unit)) where
+  runIt (Box f) = f ()
+
+main : <> Unit
+main = runIt (Box (u => putStr "LEAK\n"))

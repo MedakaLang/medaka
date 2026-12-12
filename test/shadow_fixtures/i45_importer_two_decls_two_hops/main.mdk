@@ -1,0 +1,6 @@
+-- L3 (#4953): `lib.hub1` re-exports two distinct declarations of `foo` and `lib.hub2`
+-- re-exports `lib.hub1` whole; the second hop carries both, so the occurrence is a
+-- located ambiguity on every verb, as at one hop
+import lib.hub2.{foo}
+
+main = println (foo 1)

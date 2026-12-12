@@ -1,0 +1,12 @@
+-- L1/L2: a field access on the fall-through `y` reads the top-level record `y` (v = 10), whose type differs from the Int bound by `Some y <-`
+data R = R { v : Int }
+
+y : R
+y = R { v = 10 }
+
+f : Option Int -> Int
+f x
+  | Some y <- x, y > 100 = y
+  | otherwise = y.v
+
+main = println (f (Some 5))

@@ -1,0 +1,22 @@
+-- Option C over the existing Foldable: the same composed step handed to
+-- `foldUntil` on a materialised list, the path any container takes today.
+
+n : Int
+n = @N@
+
+mapping : (a -> b) -> (r -> b -> ControlFlow r) -> r -> a -> ControlFlow r
+mapping f step = acc x => step acc (f x)
+
+filtering : (a -> Bool) -> (r -> a -> ControlFlow r) -> r -> a -> ControlFlow r
+filtering p step = acc x => if p x then step acc x else Continue acc
+
+summing : Int -> Int -> ControlFlow Int
+summing acc x = Continue (acc + x)
+
+main =
+  let before = allocBytes ()
+  let r =
+    foldUntil (mapping (x => x * 3) (filtering (x => x % 2 == 0) summing)) 0 [1..=n]
+  let after = allocBytes ()
+  println (debug r)
+  println "alloc \{floatToString (after - before)}"

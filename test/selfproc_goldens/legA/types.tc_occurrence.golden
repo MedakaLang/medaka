@@ -27,7 +27,7 @@ hasMethodLevelConstraint : List String -> Ty -> Bool
 hasPredicateSlots : String -> PredicateSlotIndex -> Bool
 indexWithSlot : Ref (Array (Option a)) -> Int -> Array (Option a)
 inferDeclaredDictAt : ModuleCtx -> String -> EvId -> CDeclared -> (Mono, List (Int, Mono)) -> Mono
-inferDictAtFound : ModuleCtx -> String -> EvId -> (Mono, List (Int, Mono)) -> Mono
+inferDictAtFound : ModuleCtx -> String -> EvId -> MethodTrackedInstantiation -> Mono
 inferMethodAt : TcEnv -> String -> Ref String -> Ref (Option Int) -> Ref Route -> Ref (List Route) -> Ref (List Route) -> Ref Inner -> Mono
 inferMethodAtCell : TcEnv -> String -> EvCell -> Mono
 inferNumLit : TcEnv -> Int -> EvId -> Mono
@@ -59,6 +59,7 @@ methodReturnRequest : ModuleCtx -> MethodSchemeRow -> Mono -> MethodInstantiatio
 methodSlotSubst : List Int -> List Int -> List (Int, Mono) -> Option (List (Int, Mono))
 mintMethodCellRaw : ModuleCtx -> String -> Option Int -> Route -> List Route -> EvId
 mkMethodOccObl : IfaceRef -> List String -> Ty -> Mono -> List (String, Mono) -> Provenance -> Option Loc -> ScopeId -> UObligation
+moduleRejected : ModuleCtx -> Bool
 notAnOpSite : EvId -> a
 nthMethodMono : Int -> List Mono -> Mono
 omittedParamVars : ModuleCtx -> List String -> Ty -> List (String, Mono)
@@ -107,5 +108,6 @@ siteObligation : GoalKind -> Ref Inner -> PendingEntry -> Obligation
 siteRouteCell : GraphCtx -> EvId -> Ref Route
 stripLeadingMethodConstraints : Ty -> Ty
 taintAndDrop : ModuleCtx -> Int -> List (Mono, Loc) -> List (Mono, Loc)
+unboundVarFresh : ModuleCtx -> String -> Mono
 unopMethod : String -> Option String
 zipMethodSlotSubst : List Int -> List Int -> List Mono -> List (Int, Mono)

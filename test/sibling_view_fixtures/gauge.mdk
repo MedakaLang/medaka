@@ -1,0 +1,6 @@
+-- A second interface whose method is spelled like `weigh`'s.
+export interface Gauged a where
+  weight : a -> Int
+
+export impl Gauged Int where
+  weight n = n + 1

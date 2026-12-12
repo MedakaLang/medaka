@@ -112,6 +112,13 @@ export
 joinNl : List String -> String
 joinNl xs = joinWith "\n" xs
 
+-- [a] and [b] on two lines; the other alone when one is empty.
+export
+joinNonEmpty : String -> String -> String
+joinNonEmpty "" b = b
+joinNonEmpty a "" = a
+joinNonEmpty a b = "\{a}\n\{b}"
+
 -- Split a string on '\n' into its lines.  No newline is retained; a trailing
 -- '\n' yields a final empty string, and the empty string yields [""].  Inverse
 -- of joinNl on newline-free pieces.  (Centralizes the latent splitNl cluster —
@@ -234,19 +241,10 @@ escFrom cs i
   | otherwise = escOne (arrayGetUnsafe i cs) :: escFrom cs (i + 1)
 
 escOne : Char -> String
--- Escapes NUL and every other C0 control char rather than passing it through raw.
--- Its twin in printer.mdk did NOT, and `medaka fmt` consequently wrote a literal NUL
--- byte into printer.mdk's own source — which made the file BINARY to grep, so
--- `grep printDecl printer.mdk` silently found nothing on a file with 34 matches.
--- See the long note at printer.mdk's escStringLit. Keep these two in lockstep.
---
--- Cross-file duplicate of printer.mdk's `escSOne`, which the two are REQUIRED
--- to be (the lockstep above), so the constraint is not "these may diverge" —
--- it is that `escOne` is private to this module while `escSOne` is private to
--- printer.mdk, and neither module's escaping helper is part of a public
--- surface either wants to grow. Exporting one and deleting the other is a real
--- consolidation, not a suppression, and it is not what this directive is for.
--- lint-disable-next-line rule-duplicate-body
+-- Escapes NUL and every other C0 control char rather than passing it through
+-- raw. `escSOne` in compiler/tools/printer.mdk writes source text and escapes
+-- more: every character a reader of the source cannot see. Neither may write
+-- a raw control: a raw NUL in a `.mdk` file makes it binary to grep.
 escOne c
   | c == '\\' = "\\\\"
   | c == '"' = "\\\""
@@ -257,9 +255,7 @@ escOne c
   | charCode c < 32 = "\\u{\{escOneHex2 (charCode c)}}"
   | otherwise = charToStr c
 
--- Shared with printer.mdk's escSOne (which imports it). escOne/escSOne are
--- private-per-module copies held in lockstep; the hex digits are neither —
--- one exported copy, used by both.
+-- Shared with the escapes of compiler/tools/printer.mdk, which imports it.
 export
 escOneHex2 : Int -> String
 escOneHex2 b = escOneHexDigit (b / 16) ++ escOneHexDigit (b % 16)
@@ -553,10 +549,53 @@ parseDecChecked s =
 
 -- The guard-desugar fallthrough sentinel: desugar emits `EVar fallthroughName`
 -- as a non-exhaustive-match trap, eval binds it to a VFallthrough prim, and the
--- emitter intercepts it in emitApp.  All three MUST use the same string.
+-- emitter intercepts it in emitApp.  All three MUST use the same string.  The
+-- `$` makes it unspellable, so no user binder can hold or capture it.
 export
 fallthroughName : String
-fallthroughName = "__fallthrough__"
+fallthroughName = "$fallthrough"
+
+-- How stdlib/runtime.mdk spells the sentinel's extern declaration.  Desugar
+-- renames that declaration to `fallthroughName`; a reader of the raw
+-- runtime.mdk text applies `sentinelExternName` to match.
+export
+fallthroughExternDecl : String
+fallthroughExternDecl = "__fallthrough__"
+
+-- The generated reference desugar emits for `r := v`: the runtime's `setRef`
+-- under a name no program can bind, so a user, imported, parameter or local
+-- `setRef` leaves the write alone.  `setRefExternDecl` is how runtime.mdk
+-- declares it.
+export
+setRefName : String
+setRefName = "$setRef"
+
+export
+setRefExternDecl : String
+setRefExternDecl = "__setRef__"
+
+export
+sentinelExternName : String -> String
+sentinelExternName n =
+  if n == fallthroughExternDecl then
+    fallthroughName
+  else if n == setRefExternDecl then
+    setRefName
+  else
+    n
+
+-- The runtime.mdk spelling of a generated extern name, `None` for any other
+-- name: the reverse of `sentinelExternName`, so a message about a user
+-- declaration of the generated name can quote what the user wrote.
+export
+generatedExternSpelling : String -> Option String
+generatedExternSpelling n =
+  if n == fallthroughName then
+    Some fallthroughExternDecl
+  else if n == setRefName then
+    Some setRefExternDecl
+  else
+    None
 
 -- Default head-tag for a None with no resolved type-constructor head; both the
 -- interpreter (eval) and the IR lowering compute dispatch off it, so they must
@@ -609,3 +648,9 @@ hexDigits k n acc =
 export
 preludeModuleId : String
 preludeModuleId = "core"
+
+export
+envOr : String -> String -> <IO> String
+envOr name dflt = match getEnv name
+  Some v => if v == "" then dflt else v
+  None => dflt

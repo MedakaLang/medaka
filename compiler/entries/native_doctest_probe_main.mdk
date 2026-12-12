@@ -35,6 +35,7 @@ import tools.doctest.{
   runPassed,
 }
 import tools.native_doctest.{runNativeDoctests}
+import tools.probe_backend.{ProbeBackend(..)}
 import entries.entry_support.{failWith}
 
 main = match args ()
@@ -53,6 +54,7 @@ runProbe target = match readFile target
         report
           target
           (runNativeDoctests
+            NativeProbe
             target
             tsrc
             userDecls

@@ -49,7 +49,7 @@ import frontend.ast.{
   Decl(..),
 }
 import frontend.desugar.{mapExpr, mapDecl}
-import support.util.{contains}
+import support.util.{anyList, contains}
 import support.ordmap.{OrdMap, omHasKey, omFromNames, omEmpty}
 
 -- ── Name-set collection ───────────────────────────────────────────────────
@@ -239,12 +239,12 @@ shadowedMethodsOf : OrdMap Unit ->
   String ->
   List IfaceMethod ->
   List (String, String, Option Loc)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-shadowedMethodsOf _ _ [] = []
-shadowedMethodsOf pool iface ((IfaceMethod n _ _ mloc) :: rest)
-  | omHasKey n pool = (iface, n, mloc) :: shadowedMethodsOf pool iface rest
-  | otherwise = shadowedMethodsOf pool iface rest
+shadowedMethodsOf pool iface methods = go methods
+  where
+    go [] = []
+    go ((IfaceMethod n _ _ mloc) :: rest)
+      | omHasKey n pool = (iface, n, mloc) :: go rest
+      | otherwise = go rest
 
 -- A prelude plain fn is *droppable* only if no OTHER prelude decl references it
 -- (dropping one the prelude uses internally — e.g. `clamp`, used in a core prop —
@@ -323,10 +323,10 @@ collectVars (EUnOp _ a _) = collectVars a
 -- operator symbols (`+`/`==`) never name a DFunDef, so adding them is inert.
 collectVars (EInfix op a b) = op :: collectVars a ++ collectVars b
 collectVars (EFieldAccess e0 _ _) = collectVars e0
-collectVars (ERecordCreate _ fs) = flatMap fieldAssignVars fs
+collectVars (ERecordCreate _ _ fs) = flatMap fieldAssignVars fs
 collectVars (ERecordUpdate e0 fs _) =
   collectVars e0 ++ flatMap fieldAssignVars fs
-collectVars (EVariantUpdate _ e0 fs) =
+collectVars (EVariantUpdate _ _ e0 fs) =
   collectVars e0 ++ flatMap fieldAssignVars fs
 collectVars (EArrayLit es) = flatMap collectVars es
 collectVars (EListLit es) = flatMap collectVars es
@@ -351,8 +351,8 @@ collectVars (ESection (SecLeft e0 _)) = collectVars e0
 -- fns EDictAt, and resolved vars EVarAt).  Missing one here would silently drop a
 -- still-reachable binding.
 collectVars (EVarAt x _) = [x]
-collectVars (EMethodAt x _) = [x]
-collectVars (EDictAt x _) = [x]
+collectVars (EMethodAt x _ _) = [x]
+collectVars (EDictAt x _ _) = [x]
 -- Remaining reference-bearing forms (for soundness as a DCE reference walk; some
 -- are desugared away before the prelude reaches DCE, but the user program may
 -- still carry them).  Missing one risks dropping a reachable binding.
@@ -363,7 +363,7 @@ collectVars (EMapLit _ kvs) = flatMap mapLitPairVars kvs
 collectVars (ESetLit _ es) = flatMap collectVars es
 collectVars (ELoc _ e) = collectVars e
 collectVars (EDoOrigin _ e) = collectVars e
-collectVars (EVarId x _) = [x]
+collectVars (ERef x _) = [x]
 collectVars (ELit _ | ESection (SecBare _) | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
@@ -423,10 +423,10 @@ localBoundExpr (EBinOp _ a b _) = localBoundExpr a ++ localBoundExpr b
 localBoundExpr (EUnOp _ a _) = localBoundExpr a
 localBoundExpr (EInfix _ a b) = localBoundExpr a ++ localBoundExpr b
 localBoundExpr (EFieldAccess e0 _ _) = localBoundExpr e0
-localBoundExpr (ERecordCreate _ fs) = flatMap fieldAssignBound fs
+localBoundExpr (ERecordCreate _ _ fs) = flatMap fieldAssignBound fs
 localBoundExpr (ERecordUpdate e0 fs _) =
   localBoundExpr e0 ++ flatMap fieldAssignBound fs
-localBoundExpr (EVariantUpdate _ e0 fs) =
+localBoundExpr (EVariantUpdate _ _ e0 fs) =
   localBoundExpr e0 ++ flatMap fieldAssignBound fs
 localBoundExpr (EArrayLit es) = flatMap localBoundExpr es
 localBoundExpr (EListLit es) = flatMap localBoundExpr es
@@ -450,7 +450,7 @@ localBoundExpr (EMapLit _ kvs) = flatMap mapLitPairBound kvs
 localBoundExpr (ESetLit _ es) = flatMap localBoundExpr es
 localBoundExpr (ELoc _ e) = localBoundExpr e
 localBoundExpr (EDoOrigin _ e) = localBoundExpr e
-localBoundExpr (ELit _ | EVar _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+localBoundExpr (ELit _ | EVar _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 letBindBound : LetBind -> List String
@@ -501,6 +501,120 @@ declLocalBound d = flatMap localBoundExpr (declBodies d)
 export
 localBoundNames : List Decl -> List String
 localBoundNames prog = flatMap declLocalBound prog
+
+-- Whether `name` is bound anywhere in `prog` by a local pattern or a local
+-- function: the question `localBoundNames` answers as a list, asked without
+-- building one.  Walks the same positions as `localBoundExpr`, plus the names of
+-- let-bound functions, which `localBoundNames` leaves out.  The raw guard pass
+-- asks it once per module that spells a guard `otherwise`, on the compiler's own
+-- sources, so a short-circuiting walk with no intermediate lists is the cost.
+export
+bindsLocalName : String -> List Decl -> Bool
+bindsLocalName name prog = anyList (declBindsLocal name) prog
+
+declBindsLocal : String -> Decl -> Bool
+declBindsLocal name (DFunDef _ _ ps body _ _) =
+  patsBindName name ps || exprBindsLocal name body
+declBindsLocal name (DAttrib _ d) = declBindsLocal name d
+declBindsLocal name (DLetGroup _ binds) = anyList (letBindBinds name) binds
+declBindsLocal name d = anyList (exprBindsLocal name) (declBodies d)
+
+patsBindName : String -> List Pat -> Bool
+patsBindName name ps = anyList (p => contains name (patBindings p)) ps
+
+exprBindsLocal : String -> Expr -> Bool
+exprBindsLocal name (ELam ps b) = patsBindName name ps || exprBindsLocal name b
+exprBindsLocal name (ELet _ _ p e1 e2) =
+  contains name (patBindings p)
+    || exprBindsLocal name e1
+    || exprBindsLocal name e2
+exprBindsLocal name (ELetGroup bs e2) =
+  anyList (letBindBinds name) bs || exprBindsLocal name e2
+exprBindsLocal name (EMatch e0 arms) =
+  exprBindsLocal name e0 || anyList (armBinds name) arms
+exprBindsLocal name (EApp a b) = exprBindsLocal name a || exprBindsLocal name b
+exprBindsLocal name (EIf c t el) =
+  exprBindsLocal name c || exprBindsLocal name t || exprBindsLocal name el
+exprBindsLocal name (EBinOp _ a b _) =
+  exprBindsLocal name a || exprBindsLocal name b
+exprBindsLocal name (EUnOp _ a _) = exprBindsLocal name a
+exprBindsLocal name (EInfix _ a b) =
+  exprBindsLocal name a || exprBindsLocal name b
+exprBindsLocal name (EFieldAccess e0 _ _) = exprBindsLocal name e0
+exprBindsLocal name (ERecordCreate _ _ fs) = anyList (fieldAssignBinds name) fs
+exprBindsLocal name (ERecordUpdate e0 fs _) =
+  exprBindsLocal name e0 || anyList (fieldAssignBinds name) fs
+exprBindsLocal name (EVariantUpdate _ _ e0 fs) =
+  exprBindsLocal name e0 || anyList (fieldAssignBinds name) fs
+exprBindsLocal name (EArrayLit es) = anyList (exprBindsLocal name) es
+exprBindsLocal name (EListLit es) = anyList (exprBindsLocal name) es
+exprBindsLocal name (ETuple es) = anyList (exprBindsLocal name) es
+exprBindsLocal name (EIndex e0 i) =
+  exprBindsLocal name e0 || exprBindsLocal name i
+exprBindsLocal name (ERangeList lo hi _) =
+  exprBindsLocal name lo || exprBindsLocal name hi
+exprBindsLocal name (ERangeArray lo hi _) =
+  exprBindsLocal name lo || exprBindsLocal name hi
+exprBindsLocal name (ESlice e0 lo hi _) =
+  exprBindsLocal name e0 || exprBindsLocal name lo || exprBindsLocal name hi
+exprBindsLocal name (EBlock stmts) = anyList (stmtBinds name) stmts
+exprBindsLocal name (EDo _ stmts) = anyList (stmtBinds name) stmts
+exprBindsLocal name (EAnnot e0 _) = exprBindsLocal name e0
+exprBindsLocal name (EStringInterp parts) = anyList (interpBinds name) parts
+exprBindsLocal name (EGuards arms) = anyList (guardArmBinds name) arms
+exprBindsLocal name (ESection (SecRight _ e0)) = exprBindsLocal name e0
+exprBindsLocal name (ESection (SecLeft e0 _)) = exprBindsLocal name e0
+exprBindsLocal name (EHeadAnnot e0 _) = exprBindsLocal name e0
+exprBindsLocal name (EAsPat _ e0) = exprBindsLocal name e0
+exprBindsLocal name (EOrPat es) = anyList (exprBindsLocal name) es
+exprBindsLocal name (EMapLit _ kvs) = anyList (mapLitPairBinds name) kvs
+exprBindsLocal name (ESetLit _ es) = anyList (exprBindsLocal name) es
+exprBindsLocal name (ELoc _ e) = exprBindsLocal name e
+exprBindsLocal name (EDoOrigin _ e) = exprBindsLocal name e
+exprBindsLocal _ (ELit _ | EVar _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+  False
+
+letBindBinds : String -> LetBind -> Bool
+letBindBinds name (LetBind bound clauses _ _) =
+  bound == name || anyList (funClauseBinds name) clauses
+
+funClauseBinds : String -> FunClause -> Bool
+funClauseBinds name (FunClause ps body) =
+  patsBindName name ps || exprBindsLocal name body
+
+armBinds : String -> Arm -> Bool
+armBinds name (Arm p gs body) =
+  contains name (patBindings p)
+    || anyList (guardBinds name) gs
+    || exprBindsLocal name body
+
+guardBinds : String -> Guard -> Bool
+guardBinds name (GBool e) = exprBindsLocal name e
+guardBinds name (GBind p e) =
+  contains name (patBindings p) || exprBindsLocal name e
+
+guardArmBinds : String -> GuardArm -> Bool
+guardArmBinds name (GuardArm gs body) =
+  anyList (guardBinds name) gs || exprBindsLocal name body
+
+fieldAssignBinds : String -> FieldAssign -> Bool
+fieldAssignBinds name (FieldAssign _ e) = exprBindsLocal name e
+
+stmtBinds : String -> DoStmt -> Bool
+stmtBinds name (DoExpr e) = exprBindsLocal name e
+stmtBinds name (DoBind p e) =
+  contains name (patBindings p) || exprBindsLocal name e
+stmtBinds name (DoLet _ _ p e _) =
+  contains name (patBindings p) || exprBindsLocal name e
+stmtBinds name (DoAssign _ e) = exprBindsLocal name e
+stmtBinds name (DoFieldAssign _ _ e) = exprBindsLocal name e
+
+interpBinds : String -> InterpPart -> Bool
+interpBinds _ (InterpStr _) = False
+interpBinds name (InterpExpr e) = exprBindsLocal name e
+
+mapLitPairBinds : String -> (Expr, Expr) -> Bool
+mapLitPairBinds name (k, v) = exprBindsLocal name k || exprBindsLocal name v
 
 -- ── Top-level entry ───────────────────────────────────────────────────────
 -- `preludeProg` is the desugared prelude (core.mdk); `prog` the desugared

@@ -1,15 +1,31 @@
+import support.ordmap.{omEmpty, omInsert}
 import test.{Expectation, expectAll, expectEqual, labelFail}
-import frontend.ast.{Decl}
+import frontend.ast.{Decl, Lit(..), Addr(..), noDeclLoc}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
+import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{ProgramFacts}
-import ir.core_ir.{CBind(..), CClause(..), CProgram(..)}
+import ir.core_ir.{
+  CBind(..),
+  CExpr(..),
+  CallSite(..),
+  CallMode(..),
+  CClause(..),
+  CProgram(..),
+  LinkedUnfolding(..),
+  UnfoldTarget(..),
+  Unfolding(..),
+  linkedRowsOf,
+  withLinkedRows,
+}
 import ir.core_ir_lower.{lowerTypedProgramWith, noInlineFnNames}
 import ir.core_ir_eval.{cevalMainOf}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_unfold.{
+  forwarding,
+  unfoldAt,
   inlineTrivialCalls,
   propagateLiteralGlobals,
   renameCapturingLocals,
@@ -71,11 +87,13 @@ passCaseWith pre prepare pass target src =
 -- source [pre]: the declarations and facts a lowering takes.
 export
 elaboratedWith : String -> String -> String -> (List Decl, ProgramFacts)
-elaboratedWith pre name src = elaborateOneFacts defaultDriveInputs [] (desugar
-  (parse pre)) (
-  name,
-  grantWholeDomain (desugar (parse src)),
-)
+elaboratedWith pre name src =
+  elaborateOneFacts
+    defaultDriveInputs
+    (resolveFile
+      (openWalk [] (desugar (parse pre)))
+      name
+      (grantWholeDomain (desugar (parse src))))
 
 -- The program [src] lowers to over the prelude source [pre], without a pass.
 export
@@ -603,3 +621,118 @@ main = g 1
 """
     "(CVar \"k\" AGlobal)"
     "(CVar \"k\" AGlobal)"
+
+-- [prog] linking a library whose rows hold [unfoldings].
+linking : List LinkedUnfolding -> CProgram -> CProgram
+linking unfoldings (CProgram binds ctors types impls ctx facts) =
+  CProgram
+    binds
+    ctors
+    types
+    impls
+    ctx
+    (withLinkedRows (linkedRowsOf [] [] unfoldings) facts)
+
+-- The vehicle's `Num Float` is the program's own entry, so a linked row of its
+-- key does not replace it.
+test "a program's own entry wins over a linked unfolding of its key" =
+  expectCase
+    (callAt "Float" (intLit 2) "false")
+    (callAt "Float" "(CLit (LInt 2))" "false")
+    "1.5"
+    (passCase
+      (p =>
+        inlineAll
+          (linking
+            [LinkedUnfolding (ImplEntry "fromInt" "core::Num|Float|") Identity]
+            p))
+      "main"
+      "main = (fromInt 2 : Float)")
+
+test "a guarded forward requires the tested Int literal and preserves every argument" =
+  let undecidedCall = CallSite CallDynamic False noDeclLoc
+  let var x = CVar x AGlobal
+  let lit n = CLit (LInt n)
+  let guard x tag = CBinPrim "<" (var x) (lit 2) tag noDeclLoc
+  let call args = CApp (var "consume") args undecidedCall
+  let fast = call [var "payload", var "amount"]
+  let readValue = CApp (var "read") [CLit LUnit] undecidedCall
+  let apply cond yes args =
+    let body = CIf cond (var "slow") yes
+    do
+      found <- forwarding
+        (omInsert "payload" True (omInsert "always" True omEmpty))
+        ["payload", "amount"]
+        body
+      map (cexprSexp defaultSexpMode) (unfoldAt found args undecidedCall)
+  let run args = apply (guard "amount" "Int") fast args
+  expectAll [
+    expectEqual
+      (Some (cexprSexp defaultSexpMode (call [readValue, lit 2])))
+      (run [readValue, lit 2]),
+    expectEqual
+      (Some (cexprSexp defaultSexpMode (call [lit 9, lit 2])))
+      (apply (guard "amount" "Int") (CIf (var "always") fast (var "slow")) [
+        lit 9,
+        lit 2,
+      ]),
+    expectEqual
+      None
+      (apply (guard "amount" "Int") (CIf (var "payload") fast (var "slow")) [
+        lit 9,
+        lit 2,
+      ]),
+    expectEqual None (run [lit 9, lit 1]),
+    expectEqual None (run [lit 9, readValue]),
+    expectEqual None (run [lit 9]),
+    expectEqual None (run [lit 9, lit 2, lit 8]),
+    expectEqual None (apply (guard "other" "Int") fast [lit 9, lit 2]),
+    expectEqual None (apply (guard "amount" "U64") fast [lit 9, lit 2]),
+    expectEqual
+      None
+      (apply (guard "amount" "Int") (call [var "amount", var "payload"]) [
+        lit 9,
+        lit 2,
+      ]),
+  ]
+
+test "a fixed literal follows the original operands only at a saturated call" =
+  let site = CallSite CallDynamic False noDeclLoc
+  let var x = CVar x AGlobal
+  let mask = CLit (LU64 4294967295 4294967295)
+  let call head args = CApp (var head) args site
+  let read x = call x [CLit LUnit]
+  let body = [var "a", var "b", mask]
+  let args = [read "first", read "second"]
+  let apply head operands actual = do
+    row <- forwarding omEmpty ["a", "b"] (call head operands)
+    map (cexprSexp defaultSexpMode) (unfoldAt row actual site)
+  expectAll [
+    expectEqual
+      (Some (cexprSexp defaultSexpMode (call "worker" (args ++ [mask]))))
+      (apply "worker" body args),
+    expectEqual None (apply "worker" body [read "first"]),
+    expectEqual None (apply "worker" body (args ++ [mask])),
+    expectEqual None (apply "worker" [var "b", var "a", mask] args),
+    expectEqual None (apply "worker" [var "a", var "a", mask] args),
+    expectEqual None (apply "worker" [var "a", mask] args),
+    expectEqual None (apply "worker" [var "a", var "b", read "extra"] args),
+    expectEqual None (apply "worker" [var "a", var "b", mask, mask] args),
+    expectEqual None (apply "a" body args),
+  ]
+
+test "a forwarding chain keeps the scalar argument of its final worker" =
+  expectCase
+    (callOf "chain" (intLit 4) "false")
+    (callOf "worker" "(CLit (LInt 4)) (CLit (LChar \"b\"))" "false")
+    "5"
+    (passCase
+      inlineAll
+      "main"
+      """
+worker : Int -> Char -> Int
+worker x _ = x + 1
+withChar x = worker x 'b'
+chain x = withChar x
+main = chain 4
+""")

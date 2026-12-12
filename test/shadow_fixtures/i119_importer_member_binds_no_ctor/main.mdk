@@ -1,0 +1,5 @@
+-- MedakaLang/medaka#5478: `import a.{T}` binds the type `T` alone, so the
+-- constructor `T` is unbound and the remedy is `import a.{T(..)}`
+import a.{T}
+
+main = println (debug (T 5))

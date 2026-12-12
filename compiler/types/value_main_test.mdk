@@ -1,0 +1,51 @@
+-- Sibling test for `compiler/types/value_main.mdk`: where a declaration's use of a
+-- top-level `main` is located (language-design I4).  The typechecker marks a
+-- module after stamping it, so a module's own use of `main` reaches the walk as
+-- a stamped occurrence `ERef`, and the diagnostic stays at that reference.
+
+import test.{expectAll, expectEqual, labelFail}
+import frontend.ast.{
+  Decl(..), Expr(..), Ident(..), Loc(..), NameRef(..), Ns(..),
+  identOriginBuiltin, noBinderId
+}
+import types.value_main.{MainSpelling(..), mainUseSite}
+
+ownMain : List MainSpelling
+ownMain = [MainSpelling { msName = "main", msOwner = None }]
+
+-- `again u = main`: the declaration at 1:0 and the use at 4:10.
+declSite : Loc
+declSite = Loc "m.mdk" 1 0 1 5
+
+useSite : Loc
+useSite = Loc "m.mdk" 4 10 4 14
+
+declUsing : Expr -> Decl
+declUsing occurrence =
+  DFunDef False "again" [] (ELoc useSite occurrence) declSite noBinderId
+
+-- Where the first use of the module's own `main` is reported, as `line:column`.
+useAt : Expr -> Option (Option String)
+useAt occurrence =
+  map (fst >> map lineColumn) (mainUseSite ownMain [declUsing occurrence])
+
+lineColumn : Loc -> String
+lineColumn (Loc _ line col _ _) = "\{line}:\{col}"
+
+stampedMain : Expr
+stampedMain = ERef "main" (Global (Ident NsValue identOriginBuiltin "main"))
+
+test "a stamped occurrence of the module's own main is located at the reference" = expectAll
+  [
+    labelFail
+      "an occurrence the stamp gave a Global identity"
+      (expectEqual (Some (Some "4:10")) (useAt stampedMain)),
+    labelFail
+      "the same place as the EVar spelling"
+      (expectEqual (Some (Some "4:10")) (useAt (EVar "main"))),
+  ]
+
+test "a declaration that does not use main is no use" =
+  expectEqual
+    None
+    (useAt (ERef "other" (Global (Ident NsValue identOriginBuiltin "other"))))

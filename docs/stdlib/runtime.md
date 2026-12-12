@@ -3,16 +3,14 @@
 > These are the host primitives. They are in scope everywhere without an
 > import, and their `<type><Op>` names (`stringToUpper`, `intToString`)
 > mark them as the primitive layer. Prefer the library name where one
-> exists (`string.toUpper`, `string.toFloat`), and reach for a name on this
+> exists (`string.toUpperAscii`, `string.toFloat`), and reach for a name on this
 > page only when no library module covers it.
 
 The host primitives.
 
-Every name here is an `extern` implemented by the runtime, in scope in
-every program without an import. Most have a friendlier form in a
-library module (`string.toUpper` over `stringToUpper`, `io.readLines`
-over `readFile`); use this page when no library module covers what you
-need.
+Every name here is an `extern`: a function the runtime implements, where
+the rest of the library is written in Medaka. A name that ends in Raw is
+the plumbing under a library module, and the module is the form to call.
 
 An effect on a return type (`<Stdout>`, `<FileRead>`, `<Net>`,
 `<IO>`) names what the primitive touches. A primitive with no effect is
@@ -123,6 +121,15 @@ The contents of a file as a string, or `Err` with the host's message.
 A file that is not valid UTF-8 is an `Err` naming the path; read it with
 `readFileBytes`.
 
+### `copyFileRaw`
+
+```
+copyFileRaw : (src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit
+```
+
+Copies bytes after reading the complete source. The source is staged in
+temporary disk space before the destination is opened.
+
 ### `readFileBytes`
 
 ```
@@ -190,6 +197,15 @@ fileExists : (path : String) -> <FileRead path> Bool
 
 Whether a path exists.
 
+### `pathEntryExists`
+
+```
+pathEntryExists : (path : String) -> <FileRead path> Bool
+```
+
+Whether the path names a directory entry, including a dangling symbolic
+link. A trailing slash requires the target to be a directory.
+
 ### `fileMode`
 
 ```
@@ -202,13 +218,14 @@ A path's permission bits, `0` to `4095` (`384` is `rw-------`), or
 ### `canonicalizePath`
 
 ```
-canonicalizePath : (path : String) -> <FileRead path> String
+canonicalizePath : (path : String) -> <FileRead path> Result String String
 ```
 
-The absolute path with `.`, `..`, and symbolic links resolved. The
-input, unchanged, when it cannot be resolved. A resolved path whose bytes
-are not valid UTF-8 reads with U+FFFD in their place, and so may not name
-the entry it came from.
+The absolute path with `.`, `..`, and symbolic links resolved, or
+`Err` with the host's message when it cannot be resolved (a missing
+path is `ENOENT`; a path the granted authority refuses is
+`Err "ENOTCAPABLE: …"`). A resolved path whose bytes are not valid UTF-8 reads
+with U+FFFD in their place, and so may not name the entry it came from.
 
 ### `listDir`
 
@@ -219,7 +236,8 @@ listDir : (path : String) -> <FileRead path> Result String (List String)
 The names of the entries in a directory. A name whose bytes are not
 valid UTF-8 reads with U+FFFD in their place, so two such names can read
 alike and a returned name may not open the entry it came from. The order
-of the names is unspecified; sort them, or walk with fs.walkFiles, for a stable one.
+of the names is unspecified; sort them, or walk with `fs.walkFiles`, for a
+stable one.
 
 ### `makeDir`
 
@@ -270,8 +288,73 @@ statFile : (path : String) -> <FileRead path> Result String (Int, Bool, Bool, Fl
 ```
 
 A path's size in bytes, whether it is a directory, whether it is a
-regular file, and its modification time in seconds. `fs.stat` returns the
-same as a record.
+regular file, and its modification time in seconds since the Unix epoch,
+with the fraction the host keeps. `fs.stat` returns the same as a record.
+
+### `isSymlink`
+
+```
+isSymlink : (path : String) -> <FileRead path> Result String Bool
+```
+
+Whether the entry at a path is itself a symbolic link, judged without
+following it: `Ok True` for a link, a dangling one included, `Ok False` for
+a file, a directory or anything else, and `Err` with the host's message
+when the entry cannot be examined (a missing path is `ENOENT`).
+
+### `setFileMode`
+
+```
+setFileMode : (path : String) -> Int -> <FileWrite path> Result String Unit
+```
+
+Sets a path's permission bits to the integer, which names them
+(`0o755` is `rwxr-xr-x`) and must lie in `0` to `4095`, else it is an `Err`.
+It acts on the entry itself and never follows a symbolic link: a path
+that is a link is an `Err` on Linux and has its own mode changed on macOS.
+
+### `makeTempDir`
+
+```
+makeTempDir : (prefix : String) -> <FileWrite> Result String String
+```
+
+Makes a new, empty directory that only its owner can use, and returns
+its absolute path. The directory is made under the one the `TMPDIR`
+variable names (`/tmp` when it is unset or empty) and its name starts with
+`prefix`, which must not contain `/`. The caller removes it.
+
+### `readLink`
+
+```
+readLink : (path : String) -> <FileRead path> Result String String
+```
+
+The text a symbolic link holds, as it was stored: a relative target stays
+relative and is not resolved, and a target of any length comes back whole.
+It is `Err` with the host's message when the path is not a link (`EINVAL`) or
+cannot be examined (a missing path is `ENOENT`).
+
+### `createSymlink`
+
+```
+createSymlink : (target : String) -> (path : String) -> <FileWrite path> Result String Unit
+```
+
+Makes `path` a symbolic link that holds `target`, which is stored as
+written and need not exist. It never replaces: a `path` that exists, of any
+kind, is an `Err` (`EEXIST`).
+
+### `setModifiedTime`
+
+```
+setModifiedTime : (path : String) -> Float -> <FileWrite path> Result String Unit
+```
+
+Sets a file's modification time, and its access time to the same instant,
+to a number of seconds since the Unix epoch, with the fraction the host
+keeps (nanoseconds on Linux and macOS). It follows a symbolic link, as
+`statFile` does. A time that is negative or not finite is an `Err`.
 
 ## Processes and environment
 
@@ -301,6 +384,27 @@ executablePath : Unit -> <Env> String
 
 The absolute path of the running executable. Bytes that are not valid
 UTF-8 read as U+FFFD, one per ill-formed sequence.
+
+### `currentDir`
+
+```
+currentDir : Unit -> <Env> Result String String
+```
+
+The absolute path of the process's current directory, or `Err` with the
+system's message when it cannot be read, for instance because the
+directory has been removed. Bytes that are not valid UTF-8 read as U+FFFD,
+one per ill-formed sequence.
+
+### `environment`
+
+```
+environment : Unit -> <Env> List (String, String)
+```
+
+Every environment variable as (name, value), in the order the system
+lists them. An entry with no `=` is left out, and a value may contain `=`.
+Bytes that are not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
 
 ### `runCommand`
 
@@ -335,19 +439,16 @@ way the other runs still happen.
 [Ok (0, "a\n", ""), Ok (0, "b\n", "")]
 > runCommandBatch "echo" 0 [["x"], ["y"], ["z"]]
 [Ok (0, "x\n", ""), Ok (0, "y\n", ""), Ok (0, "z\n", "")]
-> map (r => map ((c, o, e) => (c, o, e /= "")) r) (runCommandBatch "medaka-no-such-program" 2 [[], ["a"], ["b"]])
-[Ok (127, "", True), Ok (127, "", True), Ok (127, "", True)]
-> map (r => map ((c, o, _) => (c, stringLength o, stringSlice 1048560 1048576 o)) r) (runCommandBatch "sh" 2 [["-c", "yes 0123456789abcde | head -c 1048576"], ["-c", "yes 0123456789abcde | head -c 1048576"]])
-[Ok (0, 1048576, "0123456789abcde\n"), Ok (0, 1048576, "0123456789abcde\n")]
 ```
 
 ### `exit`
 
 ```
-exit : Int -> Unit
+exit : Int -> a
 ```
 
-Ends the program with an exit code.
+Ends the program with an exit code. The call does not return, so it
+stands where a value of any type is due, as `panic` does.
 
 ### `panic`
 
@@ -487,9 +588,11 @@ The descriptor number of a listener, for `ioPoll`.
 pdsSignalStart : Unit -> <Signal> Result String Int
 ```
 
-Installs an opt-in SIGTERM handler for a native PDS, returning a pipe
-descriptor readable on shutdown. A binary that never calls this retains
-the operating system's default signal behavior. Call once after bind.
+Installs a handler for the termination signal, SIGTERM, and returns a
+descriptor that becomes readable when the signal arrives, so that a server
+can finish its work before it exits. A program that never calls this keeps
+the operating system's default behavior. Call it once, after the server has
+started listening.
 
 ### `pdsSignalRequested`
 
@@ -497,8 +600,8 @@ the operating system's default signal behavior. Call once after bind.
 pdsSignalRequested : Unit -> <Signal> Bool
 ```
 
-Whether SIGTERM has been observed since `pdsSignalStart`. Stays true;
-the descriptor remains readable. Only call from ordinary task context.
+Whether the termination signal has arrived since `pdsSignalStart`. Once
+`True` it stays `True`, and the descriptor stays readable.
 
 ### `ioPoll`
 
@@ -750,9 +853,8 @@ osEntropyBytes : Int -> <Rand> Array Int
 ```
 
 Exactly the given number of bytes from the operating system's entropy
-source.
-Independent of `setSeed`. Panics for a negative length or when the source
-fails.
+source. Independent of `setSeed`. Panics for a negative length or when the
+source fails.
 
 ## Hashing
 
@@ -1371,7 +1473,7 @@ stringLastIndexOf : String -> String -> Option Int
 ```
 
 The position of the last occurrence of the first string in the second,
-or `None`.  Occurrences may overlap; an empty needle is at the end.
+or `None`. Occurrences may overlap; an empty needle is at the end.
 
 ### `stringToInt`
 
@@ -1455,7 +1557,10 @@ Whether a character is an ASCII lowercase letter.
 charIsPunct : Char -> Bool
 ```
 
-Whether a character is ASCII punctuation.
+Whether a character is ASCII and in a Unicode punctuation category. The
+ASCII symbols `$`, `+`, `<`, `=`, `>`, `^`, `|`, `~` and the backtick
+are not, and no non-ASCII character is; `string.isPunctAscii` accepts all
+32 ASCII punctuation characters.
 
 ### `charToUpper`
 
@@ -1489,11 +1594,19 @@ stringToLower : String -> String
 
 A string with every ASCII letter in lowercase.
 
+## Child processes
+
 ### `processSubmitRaw`
 
 ```
 processSubmitRaw : (program : String) -> List String -> String -> List (String, String) -> Int -> Int -> Int -> Int -> <Exec program> Result (Int, Int, String) (LaunchTicket program)
 ```
+
+The primitive behind `process.submit`. The four integers choose what
+standard input, output and error are connected to, and the process group.
+An error is a code for the kind of failure, the host's error number, and
+the name of the step that failed, which `process` decodes into a
+`process.ProcessError`.
 
 ### `processStartRaw`
 
@@ -1501,11 +1614,17 @@ processSubmitRaw : (program : String) -> List String -> String -> List (String, 
 processStartRaw : (program : String) -> List String -> String -> List (String, String) -> Int -> Int -> Int -> Int -> <Exec program> Result (Int, Int, String, Option (LaunchTicket program)) (Process program)
 ```
 
+The primitive behind `process.start`, with the arguments of
+`processSubmitRaw`. An error also carries a ticket when a child may still
+exist.
+
 ### `processRetryStartRaw`
 
 ```
 processRetryStartRaw : LaunchTicket p -> <Exec p> Result (Int, Int, String, Option (LaunchTicket p)) (Process p)
 ```
+
+The primitive behind `process.retryStart`.
 
 ### `processCheckStartRaw`
 
@@ -1513,11 +1632,18 @@ processRetryStartRaw : LaunchTicket p -> <Exec p> Result (Int, Int, String, Opti
 processCheckStartRaw : LaunchTicket p -> <Exec p> Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String))
 ```
 
+The primitive behind `process.checkStart`. The result is a code for
+where the launch stands, the process when it has started, and the error
+when it has failed.
+
 ### `processAbortStartRaw`
 
 ```
 processAbortStartRaw : LaunchTicket p -> <Exec p> Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String))
 ```
+
+The primitive behind `process.abortStart`, with the result of
+`processCheckStartRaw`.
 
 ### `processPollExitRaw`
 
@@ -1525,11 +1651,17 @@ processAbortStartRaw : LaunchTicket p -> <Exec p> Result (Int, Int, String) (Int
 processPollExitRaw : Process p -> <Exec p> Result (Int, Int, String) (Option (Int, Int, Bool))
 ```
 
+The primitive behind `process.pollExit`. An exit is a code for how the
+child ended, its exit code or signal number, and whether it left a core
+dump.
+
 ### `processCloseStdinRaw`
 
 ```
 processCloseStdinRaw : Process p -> <Exec p> Result (Int, Int, String) Unit
 ```
+
+The primitive behind `process.closeStdin`.
 
 ### `processDisposeRaw`
 
@@ -1537,11 +1669,16 @@ processCloseStdinRaw : Process p -> <Exec p> Result (Int, Int, String) Unit
 processDisposeRaw : Process p -> <Exec p> Result (Int, Int, String) Unit
 ```
 
+The primitive behind `process.dispose`.
+
 ### `processSignalRaw`
 
 ```
 processSignalRaw : Process p -> Int -> <Exec p> Result (Int, Int, String) Unit
 ```
+
+The primitive behind `process.signal`: `0` asks the child to exit and
+`1` kills it.
 
 ### `processTryReadRaw`
 
@@ -1549,11 +1686,17 @@ processSignalRaw : Process p -> Int -> <Exec p> Result (Int, Int, String) Unit
 processTryReadRaw : Process p -> Int -> Int -> <Exec p> Result (Int, Int, String) (Option ByteBlock)
 ```
 
+The primitive behind `process.tryRead`: the stream, `1` for standard
+output or `2` for standard error, then the most bytes to read.
+
 ### `processTryWriteRaw`
 
 ```
 processTryWriteRaw : Process p -> ByteBlock -> Int -> Int -> <Exec p> Result (Int, Int, String) (Option Int)
 ```
+
+The primitive behind `process.tryWrite`: the bytes, then the offset to
+start at and the number of bytes to write.
 
 ### `processStreamFdRaw`
 
@@ -1561,11 +1704,18 @@ processTryWriteRaw : Process p -> ByteBlock -> Int -> Int -> <Exec p> Result (In
 processStreamFdRaw : Process p -> Int -> <Exec p> Result (Int, Int, String) Int
 ```
 
+The primitive behind `process.streamFd` and `process.exitFd`.
+
+## Standard streams as a channel
+
 ### `StdioToken`
 
 ```
 extern data StdioToken
 ```
+
+The program's standard input and output, held open as a byte channel.
+`stdio_async.Stdio` wraps one, and that module is the form to use.
 
 ### `stdioOpenRaw`
 
@@ -1573,11 +1723,18 @@ extern data StdioToken
 stdioOpenRaw : Unit -> <Stdin, Stdout> Result (Int, Int, String) StdioToken
 ```
 
+The primitive behind `stdio_async.open`. An error is a code for the kind
+of failure, the host's error number, and a fixed label naming the step that
+failed, not the host's message.
+
 ### `stdioTryReadRaw`
 
 ```
 stdioTryReadRaw : StdioToken -> Int -> <Stdin> Result (Int, Int, String) (Option ByteBlock)
 ```
+
+Reads up to the given number of bytes from the channel without waiting.
+`None` means nothing is available yet, and an empty block is end of input.
 
 ### `stdioTryWriteRaw`
 
@@ -1585,15 +1742,24 @@ stdioTryReadRaw : StdioToken -> Int -> <Stdin> Result (Int, Int, String) (Option
 stdioTryWriteRaw : StdioToken -> ByteBlock -> Int -> Int -> <Stdout> Result (Int, Int, String) (Option Int)
 ```
 
+Writes bytes of a block to the channel without waiting: the block, the
+offset to start at, and the number of bytes. `None` means the output is
+full, and otherwise the result is the number of bytes written.
+
 ### `stdioFdRaw`
 
 ```
 stdioFdRaw : StdioToken -> Int -> <Stdin, Stdout> Result (Int, Int, String) Int
 ```
 
+The descriptor number of one side of the channel, `0` for input and `1`
+for output, for waiting with `async.waitRead` and `async.waitWrite`.
+
 ### `stdioReleaseRaw`
 
 ```
 stdioReleaseRaw : StdioToken -> <Stdin, Stdout> Result (Int, Int, String) Unit
 ```
+
+The primitive behind `stdio_async.release`.
 

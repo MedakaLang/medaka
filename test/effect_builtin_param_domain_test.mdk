@@ -54,6 +54,13 @@ test "Exec builtin rejects a concrete path outside its Prefix bound" = expectChe
   (fixture "exec_hole_reject.mdk")
   ["performs <Exec \"/usr/bin/ls\">"]
 
+test "Exec compares program paths in their lexical normal form" =
+  expectCheckAccept (fixture "exec_path_within_accept.mdk")
+
+test "Exec rejects a path that leaves its bound through `..`" = expectCheckReject
+  (fixture "exec_path_dotdot_reject.mdk")
+  ["performs <Exec \"/usr/bin/../sbin/ldconfig\">"]
+
 test "FileRead builtin fills a concrete path inside its Prefix bound" =
   expectCheckAccept (fixture "fileread_hole_accept.mdk")
 

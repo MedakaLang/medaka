@@ -1,1 +1,1 @@
-(AbstractFieldAccess "Point" "x")
+(AbstractCtorUnbound "Point" "shapes")

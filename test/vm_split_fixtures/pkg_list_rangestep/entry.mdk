@@ -1,0 +1,10 @@
+import list.{rangeStep}
+
+-- `list.rangeStep` is a member of a dispatch group that is not an entry of
+-- a whole program: the package defines and exports every member.
+step : Int -> Int
+step n = if n > 100 then 7 else 3
+
+main =
+  println (rangeStep 0 10 (step 1))
+  println (rangeStep 5 0 (-2))

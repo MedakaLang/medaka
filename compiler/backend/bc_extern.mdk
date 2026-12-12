@@ -1,7 +1,7 @@
 import backend.extern_catalog.{
   ExternRow, Disposition(..), rowName, rowLlvm, catalogRows
 }
-import backend.bc_isa.{OpcodeRow, opcodeRows}
+import backend.bc_isa.{OpcodeRow, opcodeRows, inlineAliases}
 import map as M
 
 public export data VmLowering =
@@ -22,7 +22,7 @@ public export data VmExternFault =
 indexInline : List OpcodeRow -> Result VmExternFault (M.Map String Int)
 indexInline rows = go rows empty
   where
-    go [] index = Ok index
+    go [] index = Ok (fold aliasEntry index inlineAliases)
     go (row :: rest) index = match row.inlineExtern
       None => go rest index
       Some name =>
@@ -30,6 +30,11 @@ indexInline rows = go rows empty
           Err (DuplicateInline name)
         else
           go rest (M.set name row.ordinal index)
+
+aliasEntry : M.Map String Int -> (String, String) -> M.Map String Int
+aliasEntry index (alias, owner) = match M.get owner index
+  Some ordinal => M.set alias ordinal index
+  None => index
 
 checkOrdinals : List OpcodeRow -> Result VmExternFault Unit
 checkOrdinals rows = go rows empty

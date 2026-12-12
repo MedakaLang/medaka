@@ -22,7 +22,19 @@ BCO linking and additional host-I/O operations remain to be connected.
 The loader checks table bounds, symbolic identities, instruction boundaries,
 call arities and control-flow stack heights. Opcode sizes and stack effects come
 from the generated `opcodes.h`, whose authority is `compiler/backend/bc_isa.mdk`.
+The instruction-start table retains the encoded operand count and the number of
+stack inputs in one byte per code byte. Large argument lists use the count in
+the instruction itself. The dispatcher checks the live stack height before it
+executes the instruction. Each handler reads its operands directly from the
+validated bytecode. A bytecode frame saves its next byte offset when it
+suspends to run a callee or continuation.
 Validation is structural; it does not replace the language typechecker.
+
+After validation, the loader marks slot-load, constant, integer-operation
+sequences in its private copy. Their first instruction can compute the result
+in one dispatch. The other two keep their original byte offsets and can still
+be branch targets. The VM counts all three instructions and the intermediate
+stack height. At a step or capacity boundary it executes them individually.
 
 List construction loops keep a private builder in a frame slot. Append links only
 fresh cells owned by that builder; finish attaches the final tail, invalidates the
@@ -45,14 +57,26 @@ changes. Frames contain indices into the movable word buffer. Boehm scans that
 buffer through `GC_malloc_uncollectable`; resizing clears dead words and freeing
 the stack releases it explicitly. Each frame has a hidden scanned closure word
 after its local slots. Metadata frames contain no language values.
+Returning from a bytecode call writes the result at the callee's base and
+clears the surplus words before the caller resumes.
+[Frame return measurements](../../archive/perf/2026-11-30-vm-frame-return.8bbgt5u1/REPORT.md)
 
 Word and frame limits must be positive. A zero instruction limit means unlimited;
-nonzero limits count dispatched instructions. Loader and resource failures return
+nonzero limits count bytecode instructions and synthetic frame dispatches. Loader and resource failures return
 a fault without exiting. Language traps use the existing runtime diagnostics and
 exit behavior. Located checked arithmetic and pattern failures report their object source site.
 
+A match or index failure without its own range inherits the nearest active
+application range. For a direct call, the saved return PC identifies the call
+instruction and its source operand. Tail calls overwrite their frame, so the VM
+saves the range at that depth and replaces it on the next located tail transfer.
+Returning exposes the enclosing call. The same lookup follows a suspended
+caller across bytecode objects and native callbacks.
+
 Language entry points use an unlimited instruction budget, retaining their word
-and frame guards. Embedded callers can pass a nonzero instruction limit through
+and frame guards. Exhausting either guard reports `E-STACK-OVERFLOW` to a language
+program. An embedding receives a fault with `stack_limit` set and can recover.
+Embedded callers can pass a nonzero instruction limit through
 `mdk_vm_run` or `mdk_vm_apply` when they need a bounded execution.
 
 `test/diff_compiler_eval_scaling.sh` profiles tail recursion, non-tail depth and
@@ -83,8 +107,12 @@ recognize a zero native entry.
 
 `mdk_vm_apply` accepts VM closures and private native bridge closures for exact, partial and over-application;
 callers retain roots for the closure and arguments for the duration of the call.
-Dynamic calls within a program require a closure belonging to that same program,
-or an ordinary native closure, which belongs to no program.
+A standalone program accepts its own closures and ordinary native closures.
+Programs loaded through the same `mdk_vm_session_open` handle can also call
+each other's initialized VM closures and private native bridges. The callee
+uses its own bytecode, constants, globals and source files. A non-tail call
+restores the caller at return. A tail transfer reuses its frame even across
+inputs. Both count against the same instruction, frame and word limits.
 
 `mdk_vm_callable` recognizes three closure kinds, alone or as the inner closure
 of a PAP: VM closures, private native bridges, and ordinary native closures built
@@ -94,9 +122,15 @@ registered static cell of at least three words whose header is an arity in
 outside the GC heap and the static-cell registry, and not one of the VM's own
 entries. The VM trusts typing for the rest, so a mistyped word that also passes
 those checks is not caught; any other word is refused before control leaves the
-VM. The native-frame dispatcher calls such a closure through
+VM. By default, the native-frame dispatcher calls such a closure through
 `mdk_vm_native_closure_call`, which passes the borrowed frame arguments to its
-vector and returns the result as a value. A PAP over a native closure flattens like
+vector and returns the result as a value. For compiled package functions with a
+registered tail-callback entry, the dispatcher invokes that entry using the same
+closure word. For a lifted package function the dispatcher can also look up
+its code address in the calling program's image and check the ordinary vector
+and arity. It passes the actual closure word so each invocation reads its own
+captures. An adapter registered for one specific closure takes precedence.
+A PAP over a native closure flattens like
 one over a VM closure: saved arguments precede new ones and the inner closure's
 arity decides exact, partial or surplus application. A PAP whose inner word is
 itself a PAP is refused; neither runtime builds one. `mdk_vm_apply` refuses an
@@ -113,9 +147,12 @@ captures. Ordinary native consumers always receive a language value from the
 public vector. Only the VM dispatcher invokes the raw function. Its explicit
 result distinguishes a value from a tail transfer; it never interprets an
 arbitrary language word as control metadata. Raw functions are trusted internal
-code and must construct transfers with `mdk_vm_native_transfer`, which copies
-arguments into scanned GC storage. Borrowed VM stack buffers cannot be returned
-as transfer arguments. The target must belong to the same program.
+code and construct transfers with `mdk_vm_native_transfer` or
+`mdk_vm_native_transfer_at`. Both copy arguments into scanned GC storage. The
+located form preserves the package callback site while the dispatcher transfers
+control. Borrowed VM stack buffers cannot be returned
+as transfer arguments. Bytecode and private bridge targets must belong to the current program or its
+live session identity.
 
 A raw transfer replaces the current VM frame. Partial and surplus applications
 use the same apply continuations as bytecode, so alternating native/VM tail calls
@@ -127,17 +164,28 @@ budget. Genuine non-tail C callback nesting still consumes C stack; raw function
 must return normally rather than unwind past the VM with `longjmp`.
 
 `mdk_vm_load_with_exports` resolves `NativeFunction` references against an explicit
-host table of module-qualified names, physical arities, and either a trusted raw
-entry pointer or an ordinary native closure of that arity, exactly one per row.
-A closure row links to the closure itself; an entry row links to a program-bound
-bridge. It rejects missing symbols, duplicate identities and arity mismatches
-before executing code. The loader copies the export index for sorting and retains
-program-bound closures rather than the caller's table. Native closures, exact and
-tail calls, partial application and overapplication use the shared dispatcher.
+host table of module-qualified names and physical arities. A function row
+can provide an ordinary native closure, a trusted raw entry, or both. A closure
+row links to the closure itself. A raw-only row links to a program-bound bridge.
+When both are present the raw entry applies to that closure identity, including
+when bytecode receives it as a first-class value. Aliases of the same closure
+can share an entry. Before execution, the loader checks for conflicting entries
+on a closure, missing symbols, duplicate identities and arity mismatches. The loader copies the export index for sorting and retains
+program-bound closures rather than the caller's table. For each native function
+reference it retains the entry selected by this image. An exact call appends the
+closure to the arguments already on the stack and enters the native frame. An
+exact tail call reuses the caller's frame. Calls through values, partial
+applications and overapplications use the shared dynamic dispatcher.
 The default `mdk_vm_load` entry remains closed to native function references.
 A row may instead be a dictionary instance: its name is the instance key, its module
 the owner of the impl, and it carries the instance's super, `requires` and slot counts
-and a pointer to the slot closure words. Function references refuse an instance row.
+and a pointer to the slot closure words. If a method tail-calls a callback, the
+compiler also emits a parallel array of raw entries indexed by method slot. Empty
+entries use the ordinary closure. The VM associates each raw entry with its slot
+closure, including when a dictionary or a partial application outlives the loader.
+A compiled function that tail-calls a method through a given dictionary transfers
+to that same slot closure, passing its receiver and witnesses in native ABI order.
+Function references refuse an instance row.
 A dictionary reference (kind 5) names an instance key with its interface and the
 super, `requires` and slot counts the bytecode expects. The loader finds the instance row
 by key, whatever module owns it, and refuses an unknown key or any count that differs
@@ -161,17 +209,18 @@ null unless the call's evidence supplies them.
 
 The split harness (`runVmSplit`) lowers one program, so its native half carries the
 entry module's own impls and runs them without that module's globals. Library code
-that names an impl owned by a non-library module (an orphan impl, or a more specific
-overlapping instance, reached through an `RKey` evidence route) is therefore refused
-with an error naming the library item and the user-owned key, instead of running
-wrongly. The check is syntactic over the library's bodies, so an unused library
-function that names such an impl is refused too (`libraryUserImplRefs`,
-`compiler/backend/package_plan.mdk`).
+never names such an impl: an impl is declared in the module of its interface or of a
+type in its head, and a goal is solved from its module's import closure
+(`docs/spec/DICT-SEMANTICS.md` I5), so every impl a library item selects is in the
+library half.
 
 `emitProgramWithVmBridges` emits an additional raw entry for explicitly selected
-captureless, single-clause functions with plain parameters. Its initial subset
-supports parameter values, Int arithmetic/comparisons, Bool and Unit constants,
-conditionals, and tail calls to callback parameters. Other bodies are refused.
+captureless functions. Their argument patterns and ordered clauses use the native
+pattern matcher. The supported bodies return bound values, integer operations,
+Boolean or unit constants, or tail calls to callbacks, including under conditionals.
+Package emission selects eligible functions automatically and evaluates callback
+arguments using their ordinary native semantics. Explicit selection reports an
+unsupported body to the caller.
 Ordinary native entries retain their value-returning ABI. Empty selection emits
 exactly the ordinary program IR. The bytecode and LLVM selections must use the
 same checked Core program and matching emission plans.
@@ -190,6 +239,28 @@ must use the interop emission entry.
 The embedding host still supplies the export table with matching value-layout
 and package identities; native stdlib package assembly is not implemented.
 This protocol does not change the native ABI or bytecode format.
+
+Object format 6 writes two header fields directly after the module name: an option
+tag byte with the digest text of the package the object was compiled against, then a
+word count and that many module-id texts (the library modules the program needs, in
+the order it lists them). The loader reads them before it resolves a reference.
+`mdk_vm_load_with_package(bytes, length, package, fault)` (`package.h`) links against
+`package->exports` as `mdk_vm_load_with_exports` does, after two checks: the object's
+digest is present and equals `package->digest` (the message names both digests), and
+every needed name is a `package->modules` name (the message names the missing one).
+`mdk_vm_load` and `mdk_vm_load_with_exports` refuse an object that names a package.
+An object that names no package and needs no module loads through all three entries
+as before; needs without a package are malformed. Loading executes no code.
+`mdk_vm_initialize` first runs the `init` of each needed module that has not run for
+that package record, in the order the object lists them (the program's own
+initialisation order, kept by the loader; a module listed twice is refused),
+skipping a NULL `init`, and then the program's own initializer. A reference to a
+native row the package lacks is refused naming it as `module.name`. The record of what has run is
+per process and keyed by the package's address, so a second object loaded against the
+same package runs nothing already run. A module the object does not need is never
+initialised. The package record, its tables and its init functions must outlive every
+program loaded against it, and initialization needs the exclusive ownership
+`mdk_vm_initialize` already requires.
 
 PAPs copy supplied words into the native `[-1, original closure, count, args...]`
 layout. Reapplication flattens saved arguments before newly supplied arguments.
@@ -215,6 +286,13 @@ when arbitrary interior pointers are disabled. The template retains its owning
 program and method closures. Projections validate logical field partitions.
 Null witnesses dispatch through the existing missing-implementation trap, and
 cannot be returned as public values.
+
+During linking, the VM can prepare one immutable dictionary per template with
+zero witnesses or one known witness. At execution, a unary construction reuses
+that value only when its incoming witness is the same word. A branch can supply
+a different dictionary or null at the same instruction. Each program keeps
+a small read-only index of prepared values for slot and field access. A miss
+takes the ordinary layout checks, including recognition of foreign dictionaries.
 
 A dictionary built by compiled code has no prefix. The VM accepts one at
 `MAKE_DICT` (as a witness), `DICT_SLOT` and `FIELD_GET` when the word is nonzero,
@@ -259,6 +337,13 @@ intersect, and empty or repeated equal grants add no scope. Tail calls through
 an existing bound reuse the current frame. Grants must be finite proper lists of
 validated Strings before entering the native authority machinery. These scope
 instructions do not themselves admit file-operation externs or select host grants.
+
+`mdk_vm_session_load` copies and validates each input independently. It uses
+the session's prepared native export index when an input names the package,
+and the closed loader otherwise. As with native calls, the host compiler
+must give values exchanged between inputs compatible types and constructor
+identities. The C host releases the index with `mdk_vm_session_close`. Values
+that retain their defining programs can still call each other after close.
 
 Module globals live in scanned program-owned cells. Loading validates their names,
 references and initializer without executing it. `mdk_vm_initialize` runs the
@@ -321,13 +406,42 @@ helpers; generic array elements remain opaque words. Allocation results return
 to the VM stack before another instruction. A native call counts as one VM
 instruction; the step limit does not preempt work inside an admitted C leaf.
 
-`enter.c` exposes the internal `vmLoadObject`, `vmRunInt`, and `vmRunScalar` operations. A
+`enter.c` exposes the internal `vmLoadObject`, `vmRunInt`, and `vmRunScalar` operations,
+and `vmPackageInterface`, the interface text of the package the binary links (`mdk_pkg`,
+`None` for the weak default). `vmLoadObject` and `vmExecuteReported` load an object that
+names a package through `mdk_vm_load_with_package` against `mdk_pkg`, and any other object
+closed. For structured errors the CLI supplies a single template for the file and
+range, plus a fallback entry for an unknown site. The runtime fills the template
+from the failing operation, including a callback into another loaded object.
+Embeddings can also supply one preformatted entry for each site in the root object.
+
+The VM behind `medaka run` and `medaka run --engine vm` links the program
+against the package when it applies. It uses a closed bytecode object when the
+binary lacks a package or the stdlib sources differ. It refuses to run if an
+applicable package disagrees with the program. Set
+`MEDAKA_VM_LINK=auto|require|closed` to select the policy.
+`MEDAKA_VM_LINK_REPORT=<file>` receives one `path=linked|closed|refused` line. A
 collector-scanned opaque `VmProgram` handle owns the loaded program after its
 temporary C root is released. The handle also owns its validated program-argument
 list; initialization and each entry call install that list in a thread-local
-scope and restore the previous scope on return. Dropping the handle permits collection; no global
+scope and restore the previous scope on return. A linked object retains its
+packed native source-file ids as sorted rows pointing into its own image.
+Initialization, entry calls and callbacks select those rows for the executing
+thread, then restore the caller's rows. Native host file ids continue to name
+the binary's own files. Dropping the handle permits collection; no global
 handle registry or manual language-level disposal is required. Loading copies
 and validates the ByteBlock, then initializes the program before publishing it.
+
+The compiler can open a `VmSession` with `vmOpenSession arguments`.
+`vmLoadInput` links and initializes one object with the frozen values its
+driver supplies as `(module, name, VmValue)` entries. The load checks the
+source session and module of each entry. `vmRunValue` executes a checked
+entry once and retains its result and source program in a scanned handle.
+`vmReadBinding` takes a reference index in that program. It can read an
+initialized strict global or return an unapplied top-level function as a
+closure. Both keep the defining program alive for later inputs.
+`vmValueScalar` renders that saved result with the driver’s checked scalar
+kind. Rendering and linking a saved value do not repeat its effects.
 
 The compiled `vm_main` and `vm_modules_main` probes use the real prelude and
 require a checked builtin scalar entry type before interpreting the returned
@@ -384,6 +498,14 @@ has a null range. Successful execution emits an envelope only when warnings or
 notices are pending. VM preparation failures use `E-VM-FAILURE` before program
 effects run.
 
+A version 6 native package carries full ranges for its checked operations.
+Its range table uses package-relative file IDs. Each loaded bytecode object
+resolves those IDs against its own installed paths and supplies its own ranges
+for user expressions passed into the package. A version 5 package still runs
+text commands. Structured runs use the closed VM with that package under
+`MEDAKA_VM_LINK=auto`, and `require` reports the missing range information
+before execution.
+
 The stdin adapters `readLine`, `readLineOpt`, `readAll`, and `readExactly`
 share the native stream and text-decoding semantics. `flushStdout` flushes the
 native output stream. Loading a program from `medaka run --engine vm -`
@@ -397,15 +519,23 @@ on termination. The `panicAt` and `indexErrorAtSite` adapters resolve their tagg
 site argument against the calling object's source table before invoking the
 runtime. Site zero means unknown. Lowering turns source-site literals into local
 IDs, so imported calls retain the originating expression's location.
-Checked unary negation retains the operator expression’s location; errors raised
-while evaluating its operand retain the operand’s location. Fully generic `Index`
-dispatch still lacks sites in Core lowering.
+Checked unary negation retains the operator expression’s location. Errors raised
+while evaluating its operand retain the operand’s location.
+
+Computed calls and dictionary dispatch carry the source range of the application.
+If an index or pattern failure has no site of its own, the VM reports the nearest
+active application with a range. A tail transfer can replace that range, and
+returning restores the caller's range. Partial application activates a range
+when the resulting function receives enough arguments to enter its body.
+When a linked native package calls a bytecode closure, the runtime retains
+the package's file table and call position until the callback returns.
+An explicit trap location inside the callback takes precedence.
 The loader retains validated UTF-8 filenames and 32-bit start/end coordinates
 in GC-owned program storage. Runtime trap formatting accepts that location
 explicitly, without changing the native program's file table or process state.
 
-Environment and clock adapters provide `getEnv`, `executablePath`, `wallTimeSec`,
-`monotonicSec`, and `sleepMs`. They use the native host operations after validating
+Environment and clock adapters provide `getEnv`, `executablePath`, `currentDir`,
+`environment`, `wallTimeSec`, `monotonicSec`, and `sleepMs`. They use the native host operations after validating
 the String, Unit, or Int argument. Environment values preserve the distinction
 between unset and empty and use the runtime's lossy UTF-8 decoding. Clock results
 are already boxed Float words; sleep durations retain their tagged Int ABI.

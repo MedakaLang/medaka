@@ -1,0 +1,14 @@
+-- NS2: `import a.{Sized, size}` binds a's interface; the constraint, the impl
+-- head and `size` are a's, so 40 + 3 + 3 = 46 (b's `Int` impl would give 200)
+import a.{Sized, size}
+import b.*
+
+data W = W
+
+impl Sized W where
+  size _ = 40
+
+twice : Sized x => x -> Int
+twice v = size v + size v
+
+main = println (intToString (size W + twice 3))

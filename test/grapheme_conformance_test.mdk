@@ -1,0 +1,115 @@
+{- | Unicode 17.0.0 GraphemeBreakTest conformance cases.
+
+   Each row supplies codepoints with explicit break and no-break markers.
+   The test derives its expected boundary offsets from those markers. -}
+
+import grapheme as G
+import file as F
+import seq as Seq
+import list.{reverse}
+import string as S
+import string.{fromChars, split, toChars, words}
+import test.{
+  Expectation(..), expectEach, expectEqual, expectTrue, fail, labelFail, pass
+}
+
+corpusPath : String
+corpusPath = "test/grapheme_fixtures/GraphemeBreakTest.txt"
+
+hexDigit : Char -> Int
+hexDigit c =
+  let cp = charCode c
+  if cp >= 48 && cp <= 57 then
+    cp - 48
+  else if cp >= 65 && cp <= 70 then
+    cp - 55
+  else
+    panic "invalid hexadecimal digit in grapheme corpus"
+
+hexValue : String -> Int
+hexValue text =
+  fold (value c => value * 16 + hexDigit c) 0 (toList (toChars text))
+
+parseTokens : List String -> Int -> List Char -> List Int -> (String, List Int)
+parseTokens [] _ chars offsets = (fromChars (reverse chars), reverse offsets)
+parseTokens ("÷" :: rest) index chars offsets =
+  parseTokens rest index chars (index :: offsets)
+parseTokens ("×" :: rest) index chars offsets =
+  parseTokens rest index chars offsets
+parseTokens (code :: rest) index chars offsets =
+  let c =
+    optionOrPanic
+      "invalid codepoint in grapheme corpus"
+      (charFromCode (hexValue code))
+  parseTokens rest (index + 1) (c :: chars) offsets
+
+caseText : String -> String
+caseText line = match split "#" line
+  text :: _ => text
+  [] => ""
+
+clustersAt : String -> List Int -> List String
+clustersAt text (lo :: hi :: rest) =
+  stringSlice lo hi text :: clustersAt text (hi :: rest)
+clustersAt _ _ = []
+
+row : Int -> List String -> (String, Expectation)
+row number tokens =
+  let (text, expected) = parseTokens tokens 0 [] []
+  (
+    "case \{intToString number}",
+    expectEach [
+      ("boundaries", expectEqual expected (G.boundaries text)),
+      ("count", expectEqual (length expected - 1) (G.count text)),
+      (
+        "lazy clusters",
+        expectEqual (clustersAt text expected) (Seq.toList (G.lazySplit text)),
+      ),
+    ],
+  )
+
+gradeLine : (Int, Expectation) ->
+  String ->
+  Result F.FileError (Int, Expectation)
+gradeLine (count, firstFailure) line =
+  let tokens = words (caseText line)
+  if isEmpty tokens then
+    Ok (count, firstFailure)
+  else
+    let number = count + 1
+    let (label, outcome) = row number tokens
+    let nextFailure = match firstFailure
+      Pass _ _ => labelFail label outcome
+      Fail _ _ _ => firstFailure
+    Ok (number, nextFailure)
+
+test "all Unicode grapheme boundary cases" =
+  let grade = reader => F.foldLines reader gradeLine (0, pass)
+  match F.withReader corpusPath grade
+    Err error => fail "cannot read Unicode grapheme corpus: \{error.message}"
+    Ok (count, firstFailure) => match expectEqual 766 count
+      Pass _ _ => firstFailure
+      failure => labelFail "case count" failure
+
+firstClusterCost : String -> <IO> (Option String, Float)
+firstClusterCost text =
+  let before = allocBytes ()
+  let cluster = map fst (Seq.next (G.lazySplit text))
+  (cluster, allocBytes () - before)
+
+test "reading the first cluster has bounded allocation as the suffix grows" =
+  let (shortFirst, shortCost) = firstClusterCost (S.repeat 32 "áb")
+  let (longFirst, longCost) = firstClusterCost (S.repeat 65536 "áb")
+  expectEach [
+    ("short input", expectEqual (Some "á") shortFirst),
+    ("long input", expectEqual shortFirst longFirst),
+    ("suffix adds at most 64 KiB", expectTrue (longCost <= shortCost + 65536.0)),
+  ]
+
+test "splitting a long non-ASCII string preserves each cluster" =
+  let text = S.repeat 20000 "é"
+  let parts = G.split text
+  expectEach [
+    ("cluster count", expectEqual 20000 (length parts)),
+    ("roundtrip", expectEqual text (S.join "" parts)),
+  ]

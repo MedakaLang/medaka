@@ -1,0 +1,23 @@
+-- A `requires` that writes the head's row variable poses its goal at the row
+-- the use gives the variable.
+-- Expected diagnostic: the instance and the goal differ in a row.
+data Box a = Box a
+
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> Int) where
+  runIt f = f ()
+
+impl Runner (Box (Unit -> <e> Int)) requires Runner (Unit -> <e> Int) where
+  runIt (Box x) = runIt x
+
+noisy : Unit -> <Stdout> Int
+noisy _u =
+  putStr "LEAK\n"
+  1
+
+pureCaller : Unit -> Int
+pureCaller _u = runIt (Box noisy)
+
+main = println (pureCaller ())
