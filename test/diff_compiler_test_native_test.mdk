@@ -1310,6 +1310,23 @@ test "a test that dies shows what it wrote and names the abort" =
       ["native", "vm"])
 
 -- A parameter typed with an alias is generated as the type the alias stands for.
+test "a property parameter typed with an alias is generated" =
+  expectEach
+    (map
+      (engine => (
+        engine,
+        evalWorkerRun
+          "alias parameter [\{engine}]"
+          0
+          ["--engines", engine, fixture "prop_alias_param.mdk"]
+          [
+            "Testing \"a plain alias\" [\{engine}] ... OK (100 tests passed)",
+            "Testing \"an alias with a parameter\" [\{engine}] ... OK (100 tests passed)",
+            "Testing \"an alias inside an alias\" [\{engine}] ... OK (100 tests passed)",
+          ],
+      ))
+      ["native", "vm", "eval"])
+
 -- A test file of a stdlib module is built with the module it tests among the
 -- probe's own modules; the probe must still read every other stdlib module's
 -- recorded interface.

@@ -1,0 +1,13 @@
+-- Properties whose parameters are typed with aliases: a plain one, one with a
+-- parameter, and one nested in another.
+type Pair = (Int, Bool)
+
+type Keyed a = (String, a)
+
+type Rows = List (Keyed Pair)
+
+prop "a plain alias" (p : Pair) = fst p == fst p
+
+prop "an alias with a parameter" (k : Keyed Int) = snd k == snd k
+
+prop "an alias inside an alias" (rows : Rows) = length rows >= 0
