@@ -96,8 +96,11 @@ entryKindAt path = do
    entry itself: its canonical path is not the canonical path of `dir`
    followed by its name. The runtime offers no lstat call, and this is the
    one answer it gives about the entry rather than about what it points to.
-   A link that leaves the authority `d` is not answered, so the caller grades
-   the entry with `entryKindIn` first, which refuses one. -}
+   An entry that cannot be resolved (a link that leaves the authority `d`, a
+   dangling link) is answered `True`: nothing shows it is the entry itself,
+   and a caller refuses or unlinks a linked entry rather than following it.
+   The caller still grades the entry with `entryKindIn` first, which names
+   the fault. -}
 export
 entryLinkedIn : DataDir d -> String -> <FileRead d> Bool
 entryLinkedIn (DataDir root) name = entryLinkedAt "\{root}\{name}" root name
@@ -110,8 +113,12 @@ entryLinkedAt : (path : String) ->
   (parent : String) ->
   String ->
   <FileRead path, FileRead parent> Bool
-entryLinkedAt path parent name =
-  canonicalizePath path /= "\{canonicalizePath parent}/\{name}"
+entryLinkedAt path parent name = match (
+  canonicalizePath path,
+  canonicalizePath parent,
+)
+  (Ok resolved, Ok home) => resolved /= "\{home}/\{name}"
+  _ => True
 
 {- | Why an entry cannot be read, as a refusal ends: it is a fifo, a socket or
    a device, and opening one for reading blocks or fails. The one place the

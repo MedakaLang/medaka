@@ -64,6 +64,7 @@ import shell.datadir.{
   entryFaultReason,
   entryKindAt,
   entryKindIn,
+  entryLinkedAt,
   listedEntryKindIn,
   notRegularReason,
   readableEntryIn,
@@ -232,17 +233,15 @@ tombstoneDirOf (DataDir root) did =
 
 {- | Whether the entry `accounts/<did>` under `dir` is a symbolic link rather
    than a directory: its canonical path is not the canonical path of
-   `accounts/` followed by its name. A link that leaves the authority `d` is
-   not answered: resolving it is refused, as every other read through it is.
-   The runtime offers no lstat call, and this is the one answer it gives
+   `accounts/` followed by its name. An entry that cannot be resolved, such as
+   a link that leaves the authority `d`, is answered `True`. The runtime offers no lstat call, and this is the one answer it gives
    about the entry itself rather than about what it points to. The caller has
    already read the entry through a `Result` (`hostedAccounts` listed it), so
-   a link that leaves `d` has been refused before this resolves it. -}
+   a link that leaves `d` has been named there. -}
 export
 accountEntryLinked : DataDir d -> String -> <FileRead d> Bool
 accountEntryLinked dir did =
-  canonicalizePath (accountEntryOf dir did)
-    /= "\{canonicalizePath (accountsDirIn dir)}/\{did}"
+  entryLinkedAt (accountEntryOf dir did) (accountsDirIn dir) did
 
 {- | `accountEntryLinked` for the tombstone `accounts/.deleted/<did>`: a link
    put there by hand after the commit rename would be emptied, with what it
@@ -251,8 +250,7 @@ accountEntryLinked dir did =
 export
 tombstoneEntryLinked : DataDir d -> String -> <FileRead d> Bool
 tombstoneEntryLinked dir did =
-  canonicalizePath (tombstoneEntryOf dir did)
-    /= "\{canonicalizePath (tombstonesDirIn dir)}/\{did}"
+  entryLinkedAt (tombstoneEntryOf dir did) (tombstonesDirIn dir) did
 
 -- # Bundles
 --
