@@ -9,6 +9,7 @@ import tools.doctest.{
   extractExamples,
   exampleInput,
   exampleExpected,
+  exampleLabel,
   printedUnder,
   withoutPrinted,
   synthSrc,
@@ -61,6 +62,43 @@ test "a lint directive under an example is not part of its expected output" = ex
     expectEqual
       [("note 1", Some "lint-disable is a word here")]
       (extracted "-- > note 1\n-- lint-disable is a word here\nnote n = n\n"),
+  ]
+
+test "an input line indented under an input line is a further line of its example" = expectAll
+  [
+    expectEqual
+      [("match f 1\n  0 => \"zero\"\n  _ => \"other\"", Some "\"other\"")]
+      (extracted
+        "-- > match f 1\n-- >   0 => \"zero\"\n-- >   _ => \"other\"\n-- \"other\"\nf n = n\n"),
+    expectEqual
+      [("xs\n  |> map inc", Some "[2]")]
+      (extracted
+        "{- | E.\n\n   > xs\n   >   |> map inc\n   [2] -}\ninc n = n + 1\n"),
+    expectEqual
+      [("f 1", None), ("f 2", Some "2")]
+      (extracted "-- > f 1\n-- > f 2\n-- 2\nf n = n\n"),
+    expectEqual
+      [("f 1", Some "1"), ("  f 2", Some "2")]
+      (extracted "-- > f 1\n-- 1\n-- >   f 2\n-- 2\nf n = n\n"),
+  ]
+
+test "an example of several lines is reported under its first line" = expectAll
+  [
+    expectEqual "f 1" (exampleLabel (Example "f 1" (Some "1") 1)),
+    expectEqual
+      "match f 1 ..."
+      (exampleLabel (Example "match f 1\n  0 => 2" (Some "1") 1)),
+  ]
+
+-- Between the brackets of `debug (…)` a line break ends no `match` arm, so the
+-- lines of such an example are the body of a function of their own.
+test "an example of several lines is synthesized outside brackets" =
+  let ex = Example "match 1\n  0 => \"zero\"\n  _ => \"other\"" (Some "x") 2
+  expectAll [
+    expectEqual
+      "__ndt_x_1__v () = match 1\n  0 => \"zero\"\n  _ => \"other\"\n__ndt_x_1__ () = debug (__ndt_x_1__v ())"
+      (synthSrcNamed "__ndt_x_1__" ex),
+    expectEqual [Ok ["$dt$0"]] (map synthVerdict (buildSynthResults [] [ex])),
   ]
 
 -- A top-level value must have an empty effect row, and an example may perform

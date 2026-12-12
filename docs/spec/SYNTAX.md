@@ -1698,6 +1698,10 @@ main =
 
 -- > 1 + 1        -- doctest side-channel: `-- > expr` then the expected value
 -- 2
+-- > match 1 + 1  -- an input line indented under the one above continues it
+-- >   2 => "two"
+-- >   _ => "other"
+-- "two"
 main = println "ok"
 ```
 

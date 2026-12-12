@@ -170,6 +170,7 @@ import tools.doctest.{
   runErrors,
   exampleExpected,
   exampleInput,
+  exampleLabel,
   exampleLine,
   synthBinderName,
   exResultJsonFields,
@@ -2593,9 +2594,9 @@ renderOneExample : List (String, Value e) ->
 renderOneExample _ _ (Err synthMsg) _ _ = Err synthMsg
 renderOneExample env diags (Ok _) i ex =
   match omLookup (intToString (exampleLine ex)) diags
-    Some msg => Err "could not evaluate: \{exampleInput ex}: \{msg}"
+    Some msg => Err "could not evaluate: \{exampleLabel ex}: \{msg}"
     None => match lookupBinding (synthBinderName i) env
-      None => Err ("could not evaluate: " ++ exampleInput ex)
+      None => Err ("could not evaluate: " ++ exampleLabel ex)
       Some v => Ok (ppValue (force (applyValue (force v) VUnit)))
 
 -- The loader-derived id for a single-file test target — shared by the

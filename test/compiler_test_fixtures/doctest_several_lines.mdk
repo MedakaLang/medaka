@@ -1,0 +1,17 @@
+-- Examples over several input lines: the later lines are indented under the
+-- first and read as they would in code.
+
+-- > match half 4
+-- >   2 => "two"
+-- >   _ => "other"
+-- "two"
+--
+-- > [1, 2, 3]
+-- >   |> map half
+-- >   |> sum
+-- 2
+--
+-- > half 10
+-- 5
+half : Int -> Int
+half n = n / 2

@@ -64,9 +64,10 @@ it ([below](#a-test-file-beside-a-module)):
 - **Doctests.** A comment of the form `-- > expr` followed by `-- expected`, above a
   definition. `medaka test` evaluates the expression, renders the result with
   `debug`, and compares. The expression is a single one (`let x = 1 in x + 1`,
-  not two lines), and it sees the names its module sees: an example that needs
-  another import belongs in a test file. `medaka check` does not read doctests;
-  `medaka test` does.
+  not two statements). It may run over several `-- >` lines when the later ones
+  are indented under the first, as the arms of a `match` are in code. It sees
+  the names its module sees: an example that needs another import belongs in a
+  test file. `medaka check` does not read doctests; `medaka test` does.
 - **Properties.** `prop "name" (x : T) … = expr` states something that should hold
   for all inputs. It is checked against 100 generated inputs by default. `--cases`
   changes the count and `--seed` replays a particular run.

@@ -1327,6 +1327,19 @@ test "a property parameter typed with an alias is generated" =
       ))
       ["native", "vm", "eval"])
 
+test "an example over several input lines runs as one expression" =
+  expectEach
+    (map
+      (engine => (
+        engine,
+        evalWorkerRun
+          "several-line example [\{engine}]"
+          0
+          ["--engines", engine, fixture "doctest_several_lines.mdk"]
+          [": match half 4 ...", ": [1, 2, 3] ...", "3/3 passed"],
+      ))
+      ["native", "vm", "eval"])
+
 -- A test file of a stdlib module is built with the module it tests among the
 -- probe's own modules; the probe must still read every other stdlib module's
 -- recorded interface.
