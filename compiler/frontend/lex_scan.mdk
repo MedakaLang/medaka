@@ -11,6 +11,8 @@ import support.char.{
 }
 import support.util.{compareDecMag, listLen, anyList}
 
+-- A `HoleFrame` holds the flavor of the literal the hole is in, the offset of
+-- that literal's opening quote, and the depth of braces open inside the hole.
 data LexFrame = CodeFrame | HoleFrame LiteralFlavor Int Int
 
 at : Array Char -> Int -> Char
@@ -714,7 +716,7 @@ scanLiteral ctx src p quote depth frame flavor part =
             RTripleInterpOpen s quote next
           else
             RTok (TInterpOpen s) quote next
-        emitOne ctx token next depth (HoleFrame flavor start 1)
+        emitOne ctx token next depth (HoleFrame flavor quote 1)
 
 singleDedent : String -> String
 -- Dedents one lexed segment; unrelated to string.dedent, which works on whole text.
@@ -1052,7 +1054,7 @@ closeBrace ctx src _len pos depth (HoleFrame flavor opener braces)
         ctx
         src
         (pos + 1)
-        pos
+        opener
         depth
         CodeFrame
         PlainLiteral
@@ -1062,7 +1064,7 @@ closeBrace ctx src _len pos depth (HoleFrame flavor opener braces)
         ctx
         src
         (pos + 1)
-        pos
+        opener
         depth
         CodeFrame
         TripleLiteral

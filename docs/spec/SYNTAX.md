@@ -192,8 +192,10 @@ so they never reject one. It is never silently decoded to the bare letter.
 
 Every plain or triple-quoted string, including the final text segment after an
 interpolation, requires its matching closing quote delimiter. EOF before that
-delimiter is `L-UNTERMINATED-STRING`; it does not supply an implicit closing
-string or interpolation-end token.
+delimiter is `L-UNTERMINATED-STRING`, located at the opening quote of the string
+(for a string with interpolations, the quote that opens the whole string), as a raw
+literal's is at its `r`; it does not supply an implicit closing string or
+interpolation-end token.
 
 A `"` directly after the closing `"""` of a triple-quoted string, plain or raw, is
 `L-QUOTE-AFTER-BLOCK`, located at that quote. The string has already ended at its first

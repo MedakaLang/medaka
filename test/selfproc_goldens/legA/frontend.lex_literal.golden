@@ -22,6 +22,7 @@ dropCharsToStr : Array Char -> Int -> Int -> String
 endsWithNl : String -> Bool
 finish : List String -> String
 firstFragNl : Bool -> List String -> Bool
+fromOpening : Int -> Int -> Result LexError LiteralRead -> Result LexError LiteralRead
 hasTripleInterpOpen : List RawTok -> Bool
 hexByteEscape : Array Char -> Int -> Int -> Int -> Result LexError (Int, Int)
 indentOf : String -> Int

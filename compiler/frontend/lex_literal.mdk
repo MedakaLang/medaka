@@ -366,8 +366,21 @@ parseHex src p0 end acc0 = go p0 acc0
 
 export
 readLiteral : Array Char -> LiteralCursor -> Result LexError LiteralRead
-readLiteral src (LiteralCursor p _quote flavor part leading inside) =
-  literalGo src (arrayLength src) p flavor part leading inside []
+readLiteral src (LiteralCursor p quote flavor part leading inside) =
+  let len = arrayLength src
+  fromOpening quote len (literalGo src len p flavor part leading inside [])
+
+-- A literal that runs to the end of the source is reported from its opening
+-- quote, as a raw literal is from its `r`.  The end of the source is where the
+-- search for the closing quote stopped; the quote that was left open is where
+-- the reader has to look.
+fromOpening : Int ->
+  Int ->
+  Result LexError LiteralRead ->
+  Result LexError LiteralRead
+fromOpening quote len (Err (LexError UnterminatedString _ _)) =
+  lexFailure quote len UnterminatedString
+fromOpening _ _ read = read
 
 literalGo : Array Char ->
   Int ->

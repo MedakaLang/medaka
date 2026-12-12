@@ -90,15 +90,20 @@ offsetToLineCol s off = posLineColFrom (stringToChars s) off 0 1 0
 -- Convert a list of char offsets (in non-decreasing-ish source order — the
 -- synthetic tail tokens all share the EOF offset, which is monotone) to 1-based
 -- source lines in a single left-to-right walk over the source, mirroring
--- `posLineColFrom`'s amortized-linear strategy for comments.
+-- `posLineColFrom`'s amortized-linear strategy for comments.  One offset may
+-- step back: a terminal lexer error names the opening quote of its literal,
+-- which lies before the tokens of that literal's holes.  It is counted from the
+-- start and the walk resumes where it was.
 export
 offsetsToLines : Array Char -> List Int -> List Int
 offsetsToLines src offs = offsetsToLinesGo src offs 0 1
 
 offsetsToLinesGo : Array Char -> List Int -> Int -> Int -> List Int
 offsetsToLinesGo _src [] _p _line = []
-offsetsToLinesGo src (off :: rest) p line = match advanceLine src off p line
-  (line2, p2) => line2 :: offsetsToLinesGo src rest p2 line2
+offsetsToLinesGo src (off :: rest) p line
+  | off < p = fst (advanceLine src off 0 1) :: offsetsToLinesGo src rest p line
+  | otherwise = match advanceLine src off p line
+    (line2, p2) => line2 :: offsetsToLinesGo src rest p2 line2
 
 isLineBreakAt : Array Char -> Int -> Bool
 isLineBreakAt src p =

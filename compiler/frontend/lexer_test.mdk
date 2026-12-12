@@ -1,6 +1,6 @@
 import frontend.lexer.{
-  Token(..), tokenToString, describeToken, tokenize, tokenizeWithOffsets,
-  tokenizeWithOffsetPairs
+  Token(..), tokenToString, describeToken, tokenize, tokenizeWithLines,
+  tokenizeWithOffsets, tokenizeWithOffsetPairs
 }
 import test.{Expectation, expectEqual, expectAll, expectEach}
 import list.{zip, filterMap, take, drop}
@@ -252,7 +252,7 @@ test "unterminated string continuations produce terminal errors" =
             (zip tokens spans)
         (
           label,
-          expectEqual [(stringLength source, stringLength source)] errors,
+          expectEqual [(0, stringLength source)] errors,
         ))
       [
         ("plain", "\"oops"),
@@ -298,7 +298,7 @@ test "scanner invocations and EOF tails remain independent" =
     expectEqual (blankExpected 7) (shape comment),
     expectEqual (shape first) (shape second),
     expectEqual
-      [(11, 11)]
+      [(0, 11)]
       (filterMap
         ((t, span) => match t
           TLexError UnterminatedString => Some span
@@ -447,6 +447,26 @@ test "raw prefix needs a token start and an adjacent quote" = expectAll [
   expectEqual ["x"] (rawBodies "bar\"x\""),
   expectEqual ["x"] (rawBodies "r \"x\""),
 ]
+
+test "an unterminated string spans its opening quote to EOF" = expectAll [
+  expectEqual (Some (4, 8)) (unterminatedAt "x = \"abc"),
+  expectEqual (Some (4, 14)) (unterminatedAt "x = \"ab\ny = 1\n"),
+  expectEqual (Some (4, 10)) (unterminatedAt "x = \"\"\"abc"),
+  expectEqual (Some (13, 19)) (unterminatedAt "a = \"ok\"\nb = \"oops\n"),
+  expectEqual (Some (4, 14)) (unterminatedAt "x = \"a\\{1}tail"),
+  expectEqual (Some (4, 22)) (unterminatedAt "x = \"\"\"a\\{1}b\\{2}\ntail"),
+  expectEqual (Some (4, 8)) (unterminatedAt "x = \"ab\\"),
+]
+
+test "a line-paired token stream gives the error the line of its opening quote" =
+  let (tokens, lines) = tokenizeWithLines "a = 1\nb = \"x\\{a}\ny\\{a}\nz"
+  expectEqual
+    [2]
+    (filterMap
+      ((token, line) => match token
+        TLexError UnterminatedString => Some line
+        _ => None)
+      (zip tokens lines))
 
 test "unterminated raw literals are located at the r" = expectAll [
   expectEqual (Some (4, 11)) (unterminatedAt "x = r\"\"\"abc"),
