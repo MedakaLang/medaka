@@ -4222,6 +4222,40 @@ static int mdk_path_has_nul(long long path) {
     if (refused_) return mdk_err_token("ENOTCAPABLE", refused_); \
   } while (0)
 
+/* Every byte of f up to end of file, in a pointer-free cell that holds `head`
+ * bytes before them and one byte after.  The size a file reports is a first
+ * guess and nothing more: a procfs or sysfs file reports 0, a pipe or a
+ * terminal has no size, and a regular file can grow while it is read.  A file
+ * that is as long as it says is read in one call into a cell of exactly that
+ * size.  Returns NULL with errno set when a read fails. */
+static char *mdk_read_to_end(FILE *f, size_t head, size_t *got_out) {
+  long hint = 0;
+  if (fseek(f, 0, SEEK_END) == 0) {
+    hint = ftell(f);
+    if (hint < 0 || fseek(f, 0, SEEK_SET) != 0) hint = 0;
+  }
+  clearerr(f);
+  size_t cap = (size_t)hint + 1, got = 0;
+  char *cell = (char *)mdk_alloc_atomic(head + cap + 1);
+  int grown = 0;
+  for (;;) {
+    got += fread(cell + head + got, 1, cap - got, f);
+    if (got < cap) break;   /* a short read is end of file or an error */
+    size_t wider = cap < 2048 ? 4096 : cap * 2;
+    char *next = (char *)mdk_alloc_atomic(head + wider + 1);
+    memcpy(next + head, cell + head, got);
+    cell = next; cap = wider; grown = 1;
+  }
+  if (ferror(f)) { if (errno == 0) errno = EIO; return NULL; }
+  if (grown) {
+    char *exact = (char *)mdk_alloc_atomic(head + got + 1);
+    memcpy(exact + head, cell + head, got);
+    cell = exact;
+  }
+  *got_out = got;
+  return cell;
+}
+
 /* readFile : String -> Result String String — Ok content / Err msg.
  * fopen(2) happily opens a directory for reading, but SEEK_END+ftell then
  * reports an absurd size (LONG_MAX on ext4), which overflows mdk_alloc and
@@ -4243,10 +4277,12 @@ long long mdk_read_file(long long path, long long grant) {
     return mdk_err_token("EISDIR", mdk_str_cstr("Is a directory"));
   FILE *f = fopen(p, "rb");
   if (!f) return mdk_err_errno(errno);
-  fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-  if (n < 0) n = 0;
-  char *cell = (char *)mdk_alloc_atomic(24 + n + 1);
-  size_t got = fread(cell + 24, 1, (size_t)n, f); fclose(f);
+  size_t got = 0;
+  errno = 0;
+  char *cell = mdk_read_to_end(f, 24, &got);
+  int read_errno = errno;
+  fclose(f);
+  if (!cell) return mdk_err_errno(read_errno);
   long long cps = mdk_utf8_valid_count(cell + 24, got);
   if (cps < 0) {
     static const char msg[] =
@@ -4355,9 +4391,12 @@ long long mdk_read_file_bytes(long long path, long long grant) {
     return mdk_err_token("EISDIR", mdk_str_cstr("Is a directory"));
   FILE *f = fopen(p, "rb");
   if (!f) return mdk_err_errno(errno);
-  fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-  unsigned char *buf = (unsigned char *)mdk_alloc(n + 1);
-  size_t got = fread(buf, 1, (size_t)n, f); fclose(f);
+  size_t got = 0;
+  errno = 0;
+  unsigned char *buf = (unsigned char *)mdk_read_to_end(f, 0, &got);
+  int read_errno = errno;
+  fclose(f);
+  if (!buf) return mdk_err_errno(read_errno);
   long long *cell = (long long *)mdk_alloc(8 * ((long long)got + 1));
   cell[0] = (long long)got;
   for (size_t i = 0; i < got; i++) cell[i + 1] = (((long long)buf[i]) << 1) | 1;

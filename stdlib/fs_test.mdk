@@ -1183,6 +1183,32 @@ test "entryKind of a named pipe is SpecialFile" = withScratchDir (dir =>
     Ok (0, _, _) => expectEqual (Ok SpecialFile) (entryKind pipe)
     other => fail "mkfifo failed: \{debug other}")
 
+-- A pipe reports no size, so a read sized by one would come back empty.
+pipedText : String -> String -> <Exec "sh"> Result String String
+pipedText pipe text =
+  match runVerb "sh" ["-c", "printf '%s' \"$2\" > \"$1\" &", "sh", pipe, text]
+    Ok (0, _, _) => Ok text
+    other => Err "the writer did not start: \{debug other}"
+
+test "readFile and readFileBytes of a named pipe read what was written to it" = withScratchDir
+  (dir =>
+    let pipe = joinPath dir "pipe"
+    let long = stringConcat (map (n => "line \{n}\n") [1..=3000])
+    match runVerb "mkfifo" [pipe]
+      Ok (0, _, _) => expectAll [
+        expectEqual
+          (Ok "three words here")
+          (andThen (pipedText pipe "three words here") (_ => readFile pipe)),
+        expectEqual
+          (Ok long)
+          (andThen (pipedText pipe long) (_ => readFile pipe)),
+        expectEqual
+          (Ok [|0x61, 0x62, 0x63|])
+          (andThen (pipedText pipe "abc") (_ => readFileBytes pipe)),
+        expectEqual (Ok "") (andThen (pipedText pipe "") (_ => readFile pipe)),
+      ]
+      other => fail "mkfifo failed: \{debug other}")
+
 -- Here and not with the other `file.sameContent` tests, which start no
 -- subprocess and so also run where one is refused.
 test "sameContent of a named pipe is a WrongKind Err and does not block" = withScratchDir
