@@ -508,8 +508,25 @@ test "parse skips 300000 spaces on both sides of an element" =
     (Ok (jArray [JInt 1]))
     (parse (stringConcat ["[", repeat 300000 " ", "1", repeat 300000 " ", "]"]))
 
+outOfRange : Result String Json
+outOfRange =
+  Err
+    "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903"
+
+test "an integer is read exactly up to the ends of Int, and refused past them" = expectAll
+  [
+    expectEqual (Ok (JInt intMaxBound)) (parse "4611686018427387903"),
+    expectEqual (Ok (JInt intMinBound)) (parse "-4611686018427387904"),
+    expectEqual outOfRange (parse "4611686018427387904"),
+    expectEqual outOfRange (parse "-4611686018427387905"),
+    expectEqual outOfRange (parse "{\"id\": [18446744073709551615]}"),
+    expectEqual
+      (Ok (JFloat 4.611686018427388e+18))
+      (parse "4611686018427387904.0"),
+  ]
+
 test "parse reads a number of 100000 digits" = expectAll [
-  expectEqual (Err "invalid number") (parse (repeat 100000 "7")),
+  expectEqual outOfRange (parse (repeat 100000 "7")),
   expectEqual
     (Ok (jArray [JFloat 0.0, JInt 2]))
     (parse (stringConcat ["[0.", repeat 100000 "0", "5,2]"])),

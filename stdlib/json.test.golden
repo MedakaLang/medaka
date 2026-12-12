@@ -9,51 +9,51 @@ running doctests in stdlib/json.mdk
   ok   stdlib/json.mdk:331: stringify (jObject [("a", jArray [JInt 1, jObject []]), ("b", JNull)])
   ok   stdlib/json.mdk:337: stringify JNull
   ok   stdlib/json.mdk:339: stringify (JArray (arrayFromList [JInt 1, JBool True]))
-  ok   stdlib/json.mdk:918: parse "[1, 2, 3]"
-  ok   stdlib/json.mdk:920: parse "nope"
-  ok   stdlib/json.mdk:926: parse "null"
-  ok   stdlib/json.mdk:928: parse "  {\"k\": true}  "
-  ok   stdlib/json.mdk:930: parse "\"a\\u0041b\""
-  ok   stdlib/json.mdk:932: parse "\"\\uD834\\uDD1E\""
-  ok   stdlib/json.mdk:934: parse "\"\\uD834\""
-  ok   stdlib/json.mdk:936: parse "\"\\uDC00\""
-  ok   stdlib/json.mdk:938: parse "1e+5"
-  ok   stdlib/json.mdk:940: parse "6.022e+23"
-  ok   stdlib/json.mdk:942: parse (stringify (JFloat 1000000000000.0))
-  ok   stdlib/json.mdk:944: parse "1e+"
-  ok   stdlib/json.mdk:946: parse "1e"
-  ok   stdlib/json.mdk:966: get "b" (jObject [("a", JInt 1), ("b", JInt 2)])
-  ok   stdlib/json.mdk:968: get "z" (jObject [("a", JInt 1)])
-  ok   stdlib/json.mdk:989: at 1 (jArray [JInt 10, JInt 20, JInt 30])
-  ok   stdlib/json.mdk:991: at 5 (jArray [JInt 10])
-  ok   stdlib/json.mdk:1000: at 0 (JInt 1)
-  ok   stdlib/json.mdk:1005: asString (JString "hi")
-  ok   stdlib/json.mdk:1007: asString (JInt 1)
-  ok   stdlib/json.mdk:1016: asInt (JInt 7)
-  ok   stdlib/json.mdk:1018: asInt JNull
-  ok   stdlib/json.mdk:1027: asFloat (JFloat 1.5)
-  ok   stdlib/json.mdk:1029: asFloat (JInt 1)
-  ok   stdlib/json.mdk:1038: asBool (JBool True)
-  ok   stdlib/json.mdk:1040: asBool JNull
-  ok   stdlib/json.mdk:1049: map arrayLength (asArray (jArray [JInt 1, JInt 2]))
-  ok   stdlib/json.mdk:1051: asArray (JInt 1)
-  ok   stdlib/json.mdk:1058: map JArray (asArray (jArray [JInt 1, JInt 2])) == Some (jArray [JInt 1, JInt 2])
-  ok   stdlib/json.mdk:1064: map arrayLength (asObject (jObject [("a", JInt 1)]))
-  ok   stdlib/json.mdk:1066: asObject (JInt 1)
-  ok   stdlib/json.mdk:1073: map JObject (asObject (jObject [("a", JInt 1)])) == Some (jObject [("a", JInt 1)])
-  ok   stdlib/json.mdk:1082: asNumber (JInt 3)
-  ok   stdlib/json.mdk:1084: asNumber (JFloat 1.5)
-  ok   stdlib/json.mdk:1086: asNumber (JString "3")
-  ok   stdlib/json.mdk:1177: atPath ["a", "items", "1"] (jObject [("a", jObject [("items", jArray [JInt 7, JInt 8])])])
-  ok   stdlib/json.mdk:1179: atPath ["a", "items", "5"] (jObject [("a", jObject [("items", jArray [JInt 7])])])
-  ok   stdlib/json.mdk:1181: atPath ["a", "b"] (jObject [("a", jObject [])])
-  ok   stdlib/json.mdk:1183: atPath ["a", "b"] (jObject [("a", JString "x")])
-  ok   stdlib/json.mdk:1185: atPath ["a.b", "c"] (jObject [("a.b", jObject [])])
-  ok   stdlib/json.mdk:1187: atPath ["", "c"] (jObject [("", jObject [])])
-  ok   stdlib/json.mdk:1326: pretty 2 (jObject [("a", jArray [JInt 1, JInt 2]), ("b", jObject [])])
-  ok   stdlib/json.mdk:1392: parseLines "{\"a\": 1}\n\n[2,\n"
-  ok   stdlib/json.mdk:1404: stringifyLines [JInt 1, jArray [JNull]]
-  ok   stdlib/json.mdk:1514: eq (parse "[1, 2]") (Ok (jArray [JInt 1, JInt 2]))
+  ok   stdlib/json.mdk:925: parse "[1, 2, 3]"
+  ok   stdlib/json.mdk:927: parse "nope"
+  ok   stdlib/json.mdk:933: parse "null"
+  ok   stdlib/json.mdk:935: parse "  {\"k\": true}  "
+  ok   stdlib/json.mdk:937: parse "\"a\\u0041b\""
+  ok   stdlib/json.mdk:939: parse "\"\\uD834\\uDD1E\""
+  ok   stdlib/json.mdk:941: parse "\"\\uD834\""
+  ok   stdlib/json.mdk:943: parse "\"\\uDC00\""
+  ok   stdlib/json.mdk:945: parse "1e+5"
+  ok   stdlib/json.mdk:947: parse "6.022e+23"
+  ok   stdlib/json.mdk:949: parse (stringify (JFloat 1000000000000.0))
+  ok   stdlib/json.mdk:951: parse "1e+"
+  ok   stdlib/json.mdk:953: parse "1e"
+  ok   stdlib/json.mdk:973: get "b" (jObject [("a", JInt 1), ("b", JInt 2)])
+  ok   stdlib/json.mdk:975: get "z" (jObject [("a", JInt 1)])
+  ok   stdlib/json.mdk:996: at 1 (jArray [JInt 10, JInt 20, JInt 30])
+  ok   stdlib/json.mdk:998: at 5 (jArray [JInt 10])
+  ok   stdlib/json.mdk:1007: at 0 (JInt 1)
+  ok   stdlib/json.mdk:1012: asString (JString "hi")
+  ok   stdlib/json.mdk:1014: asString (JInt 1)
+  ok   stdlib/json.mdk:1023: asInt (JInt 7)
+  ok   stdlib/json.mdk:1025: asInt JNull
+  ok   stdlib/json.mdk:1034: asFloat (JFloat 1.5)
+  ok   stdlib/json.mdk:1036: asFloat (JInt 1)
+  ok   stdlib/json.mdk:1045: asBool (JBool True)
+  ok   stdlib/json.mdk:1047: asBool JNull
+  ok   stdlib/json.mdk:1056: map arrayLength (asArray (jArray [JInt 1, JInt 2]))
+  ok   stdlib/json.mdk:1058: asArray (JInt 1)
+  ok   stdlib/json.mdk:1065: map JArray (asArray (jArray [JInt 1, JInt 2])) == Some (jArray [JInt 1, JInt 2])
+  ok   stdlib/json.mdk:1071: map arrayLength (asObject (jObject [("a", JInt 1)]))
+  ok   stdlib/json.mdk:1073: asObject (JInt 1)
+  ok   stdlib/json.mdk:1080: map JObject (asObject (jObject [("a", JInt 1)])) == Some (jObject [("a", JInt 1)])
+  ok   stdlib/json.mdk:1089: asNumber (JInt 3)
+  ok   stdlib/json.mdk:1091: asNumber (JFloat 1.5)
+  ok   stdlib/json.mdk:1093: asNumber (JString "3")
+  ok   stdlib/json.mdk:1184: atPath ["a", "items", "1"] (jObject [("a", jObject [("items", jArray [JInt 7, JInt 8])])])
+  ok   stdlib/json.mdk:1186: atPath ["a", "items", "5"] (jObject [("a", jObject [("items", jArray [JInt 7])])])
+  ok   stdlib/json.mdk:1188: atPath ["a", "b"] (jObject [("a", jObject [])])
+  ok   stdlib/json.mdk:1190: atPath ["a", "b"] (jObject [("a", JString "x")])
+  ok   stdlib/json.mdk:1192: atPath ["a.b", "c"] (jObject [("a.b", jObject [])])
+  ok   stdlib/json.mdk:1194: atPath ["", "c"] (jObject [("", jObject [])])
+  ok   stdlib/json.mdk:1333: pretty 2 (jObject [("a", jArray [JInt 1, JInt 2]), ("b", jObject [])])
+  ok   stdlib/json.mdk:1399: parseLines "{\"a\": 1}\n\n[2,\n"
+  ok   stdlib/json.mdk:1411: stringifyLines [JInt 1, jArray [JNull]]
+  ok   stdlib/json.mdk:1521: eq (parse "[1, 2]") (Ok (jArray [JInt 1, JInt 2]))
 
 stdlib/json.mdk: 55/55 passed
 Testing "parse-then-stringify round-trips a JInt" [eval] ... OK (100 tests passed)

@@ -661,7 +661,12 @@ hasDot arr i = i < arrayLength arr && arrayGetUnsafe i arr == '.'
 finishInt : String -> Int -> Result String (Json, Int)
 finishInt tok end = match toInt tok
   Some n => Ok (JInt n, end)
-  None => Err "invalid number"
+  None => Err intOutOfRange
+
+-- An integer is read exactly or not at all: no float stands in for it.
+intOutOfRange : String
+intOutOfRange =
+  "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903"
 
 finishFloat : String -> Int -> Result String (Json, Int)
 finishFloat tok end = match stringToFloat tok
@@ -914,6 +919,8 @@ upperHexDigit d = stringSlice d (d + 1) "0123456789ABCDEF"
    surrogate is an error. A number with a leading zero and a string holding
    an unescaped control character (below U+0020) are errors, as in ECMA-404.
    A value nested more than 2048 levels deep in `[` and `{` is an error.
+   An integer that does not fit in a `JInt` is an error; it is never rounded
+   to a float.
 
    > parse "[1, 2, 3]"
    Ok [1,2,3]
