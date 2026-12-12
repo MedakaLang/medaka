@@ -489,6 +489,13 @@ jobs:
           [ "${{ steps.classify.outputs.docs_only }}" != "true" ] || full "docs-only change — every heavy step is skipped anyway."
           [ -s "$RUNNER_TEMP/changed.txt" ] || full "no changed files resolved (conservative default)."
 
+          # The derivation below walks the changed paths one at a time. Past
+          # about a thousand of them it does not finish inside this job's
+          # 10-minute limit, the job is cancelled, and every job that needs its
+          # outputs is skipped or fails. A diff that large takes the whole suite.
+          changed_count="$(grep -c . "$RUNNER_TEMP/changed.txt")"
+          [ "$changed_count" -le 1000 ] || full "$changed_count changed files: more than a derivation finishes on inside this job's time limit."
+
           if ! PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$RUNNER_TEMP/changed.txt" \
                  sh test/preflight.sh > "$RUNNER_TEMP/pf.txt" 2>&1; then
             cat "$RUNNER_TEMP/pf.txt"
