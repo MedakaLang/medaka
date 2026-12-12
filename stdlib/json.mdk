@@ -668,10 +668,18 @@ intOutOfRange : String
 intOutOfRange =
   "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903"
 
+-- A number with a fraction or an exponent is read as a float or not at all: one
+-- too large for a float would read as an infinity, which `stringify` writes as
+-- `null`. `f - f` is zero only for a finite `f`. One too small to tell from
+-- zero reads as zero.
 finishFloat : String -> Int -> Result String (Json, Int)
 finishFloat tok end = match stringToFloat tok
-  Some f => Ok (JFloat f, end)
+  Some f => if f - f == 0.0 then Ok (JFloat f, end) else Err floatOutOfRange
   None => Err "invalid number"
+
+floatOutOfRange : String
+floatOutOfRange =
+  "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size"
 
 -- Keyword literals (true/false/null).
 matchLit : Array Char -> Int -> Array Char -> Int -> Int -> Bool
@@ -920,7 +928,9 @@ upperHexDigit d = stringSlice d (d + 1) "0123456789ABCDEF"
    an unescaped control character (below U+0020) are errors, as in ECMA-404.
    A value nested more than 2048 levels deep in `[` and `{` is an error.
    An integer that does not fit in a `JInt` is an error; it is never rounded
-   to a float.
+   to a float. A number with a fraction or an exponent that is too large for
+   a `Float`, such as `1e400`, is an error too; one too small to tell from
+   zero is zero.
 
    > parse "[1, 2, 3]"
    Ok [1,2,3]

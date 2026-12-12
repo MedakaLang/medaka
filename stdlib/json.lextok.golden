@@ -3937,6 +3937,13 @@ INDENT
 UPPER "Some"
 IDENT "f"
 FAT_ARROW
+IF
+IDENT "f"
+MINUS
+IDENT "f"
+EQ_EQ
+FLOAT 0.0
+THEN
 UPPER "Ok"
 LPAREN
 UPPER "JFloat"
@@ -3944,11 +3951,25 @@ IDENT "f"
 COMMA
 IDENT "end"
 RPAREN
+ELSE
+UPPER "Err"
+IDENT "floatOutOfRange"
 NEWLINE
 UPPER "None"
 FAT_ARROW
 UPPER "Err"
 STRING "invalid number"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "floatOutOfRange"
+COLON
+UPPER "String"
+NEWLINE
+IDENT "floatOutOfRange"
+EQUAL
+INDENT
+STRING "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size"
 NEWLINE
 DEDENT
 NEWLINE

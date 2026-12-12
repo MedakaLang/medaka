@@ -109,7 +109,9 @@ surrogate is an error. A number with a leading zero and a string holding
 an unescaped control character (below U+0020) are errors, as in ECMA-404.
 A value nested more than 2048 levels deep in `[` and `{` is an error.
 An integer that does not fit in a `JInt` is an error; it is never rounded
-to a float.
+to a float. A number with a fraction or an exponent that is too large for
+a `Float`, such as `1e400`, is an error too; one too small to tell from
+zero is zero.
 
 ```medaka
 > parse "[1, 2, 3]"

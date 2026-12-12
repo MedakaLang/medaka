@@ -1,5 +1,5 @@
 # META
-source_lines=1595
+source_lines=1605
 stages=DESUGAR,MARK
 # SOURCE
 {- | A JSON value type with a parser and a serializer.
@@ -672,10 +672,18 @@ intOutOfRange : String
 intOutOfRange =
   "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903"
 
+-- A number with a fraction or an exponent is read as a float or not at all: one
+-- too large for a float would read as an infinity, which `stringify` writes as
+-- `null`. `f - f` is zero only for a finite `f`. One too small to tell from
+-- zero reads as zero.
 finishFloat : String -> Int -> Result String (Json, Int)
 finishFloat tok end = match stringToFloat tok
-  Some f => Ok (JFloat f, end)
+  Some f => if f - f == 0.0 then Ok (JFloat f, end) else Err floatOutOfRange
   None => Err "invalid number"
+
+floatOutOfRange : String
+floatOutOfRange =
+  "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size"
 
 -- Keyword literals (true/false/null).
 matchLit : Array Char -> Int -> Array Char -> Int -> Int -> Bool
@@ -924,7 +932,9 @@ upperHexDigit d = stringSlice d (d + 1) "0123456789ABCDEF"
    an unescaped control character (below U+0020) are errors, as in ECMA-404.
    A value nested more than 2048 levels deep in `[` and `{` is an error.
    An integer that does not fit in a `JInt` is an error; it is never rounded
-   to a float.
+   to a float. A number with a fraction or an exponent that is too large for
+   a `Float`, such as `1e400`, is an error too; one too small to tell from
+   zero is zero.
 
    > parse "[1, 2, 3]"
    Ok [1,2,3]
@@ -1784,7 +1794,9 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DTypeSig false "intOutOfRange" (TyCon "String"))
 (DFunDef false "intOutOfRange" () (ELit (LString "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903")))
 (DTypeSig false "finishFloat" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int"))))))
-(DFunDef false "finishFloat" ((PVar "tok") (PVar "end")) (EMatch (EApp (EVar "stringToFloat") (EVar "tok")) (arm (PCon "Some" (PVar "f")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JFloat") (EVar "f")) (EVar "end")))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "invalid number"))))))
+(DFunDef false "finishFloat" ((PVar "tok") (PVar "end")) (EMatch (EApp (EVar "stringToFloat") (EVar "tok")) (arm (PCon "Some" (PVar "f")) () (EIf (EBinOp "==" (EBinOp "-" (EVar "f") (EVar "f")) (ELit (LFloat 0.0))) (EApp (EVar "Ok") (ETuple (EApp (EVar "JFloat") (EVar "f")) (EVar "end"))) (EApp (EVar "Err") (EVar "floatOutOfRange")))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "invalid number"))))))
+(DTypeSig false "floatOutOfRange" (TyCon "String"))
+(DFunDef false "floatOutOfRange" () (ELit (LString "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size")))
 (DTypeSig false "matchLit" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))))
 (DFunDef false "matchLit" ((PVar "arr") (PVar "j") (PVar "litArr") (PVar "k0") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp ">=" (EVar "k") (EVar "m")) (EVar "True") (EIf (EBinOp ">=" (EBinOp "+" (EVar "j") (EVar "k")) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "False") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "j") (EVar "k"))) (EVar "arr")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "litArr"))) (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EVar "go") (EVar "k0"))))
 (DTypeSig false "parseLit" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int"))))))))
@@ -2171,7 +2183,9 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DTypeSig false "intOutOfRange" (TyCon "String"))
 (DFunDef false "intOutOfRange" () (ELit (LString "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903")))
 (DTypeSig false "finishFloat" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int"))))))
-(DFunDef false "finishFloat" ((PVar "tok") (PVar "end")) (EMatch (EApp (EVar "stringToFloat") (EVar "tok")) (arm (PCon "Some" (PVar "f")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JFloat") (EVar "f")) (EVar "end")))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "invalid number"))))))
+(DFunDef false "finishFloat" ((PVar "tok") (PVar "end")) (EMatch (EApp (EVar "stringToFloat") (EVar "tok")) (arm (PCon "Some" (PVar "f")) () (EIf (EBinOp "==" (EBinOp "-" (EVar "f") (EVar "f")) (ELit (LFloat 0.0))) (EApp (EVar "Ok") (ETuple (EApp (EVar "JFloat") (EVar "f")) (EVar "end"))) (EApp (EVar "Err") (EVar "floatOutOfRange")))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "invalid number"))))))
+(DTypeSig false "floatOutOfRange" (TyCon "String"))
+(DFunDef false "floatOutOfRange" () (ELit (LString "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size")))
 (DTypeSig false "matchLit" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))))
 (DFunDef false "matchLit" ((PVar "arr") (PVar "j") (PVar "litArr") (PVar "k0") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp ">=" (EVar "k") (EVar "m")) (EVar "True") (EIf (EBinOp ">=" (EBinOp "+" (EVar "j") (EVar "k")) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "False") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "j") (EVar "k"))) (EVar "arr")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "litArr"))) (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EVar "go") (EVar "k0"))))
 (DTypeSig false "parseLit" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int"))))))))

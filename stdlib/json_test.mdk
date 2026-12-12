@@ -508,6 +508,22 @@ test "parse skips 300000 spaces on both sides of an element" =
     (Ok (jArray [JInt 1]))
     (parse (stringConcat ["[", repeat 300000 " ", "1", repeat 300000 " ", "]"]))
 
+floatOutOfRange : Result String Json
+floatOutOfRange =
+  Err
+    "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size"
+
+test "a number too large for a float is refused, and one too small is zero" = expectAll
+  [
+    expectEqual floatOutOfRange (parse "1e400"),
+    expectEqual floatOutOfRange (parse "-1e400"),
+    expectEqual floatOutOfRange (parse "{\"big\": [123456789.0e301]}"),
+    expectEqual
+      (Ok (JFloat 1.7976931348623157e+308))
+      (parse "1.7976931348623157e308"),
+    expectEqual (Ok (JFloat 0.0)) (parse "1e-400"),
+  ]
+
 outOfRange : Result String Json
 outOfRange =
   Err

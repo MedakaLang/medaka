@@ -1041,7 +1041,8 @@ A `String` is always valid UTF-8, so `readAll` puts U+FFFD in place of each inpu
 byte that is not. Python's `sys.stdin.read()` raises on such input instead. Where a
 script and its Python original must agree on JSON, two more differences matter:
 `json.get` returns the first member with a given key where a Python `dict` keeps the
-last, and `json.parse` refuses `NaN` and `Infinity`, which `json.loads` reads.
+last, and `json.parse` refuses `NaN`, `Infinity` and a number too large for a float
+(`1e400`), which `json.loads` reads.
 
 A file saved with a byte order mark keeps it in the text `readFile` returns, as it
 does in Python's `open(p).read()`, and the first heading or the first column name of

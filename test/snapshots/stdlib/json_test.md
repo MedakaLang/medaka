@@ -1,5 +1,5 @@
 # META
-source_lines=943
+source_lines=959
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the path, pretty-printing and line readers in `stdlib/json.mdk`,
@@ -511,6 +511,22 @@ test "parse skips 300000 spaces on both sides of an element" =
   expectEqual
     (Ok (jArray [JInt 1]))
     (parse (stringConcat ["[", repeat 300000 " ", "1", repeat 300000 " ", "]"]))
+
+floatOutOfRange : Result String Json
+floatOutOfRange =
+  Err
+    "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size"
+
+test "a number too large for a float is refused, and one too small is zero" = expectAll
+  [
+    expectEqual floatOutOfRange (parse "1e400"),
+    expectEqual floatOutOfRange (parse "-1e400"),
+    expectEqual floatOutOfRange (parse "{\"big\": [123456789.0e301]}"),
+    expectEqual
+      (Ok (JFloat 1.7976931348623157e+308))
+      (parse "1.7976931348623157e308"),
+    expectEqual (Ok (JFloat 0.0)) (parse "1e-400"),
+  ]
 
 outOfRange : Result String Json
 outOfRange =
@@ -1043,6 +1059,9 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "parse names what cuts a string short after an escape" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated string"))) (EApp (EVar "parse") (ELit (LString "\"a\\nb")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated escape"))) (EApp (EVar "parse") (ELit (LString "\"a\\")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "control character"))) (EApp (EVar "parse") (ELit (LString "\"a\\nb\tc\"")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid escape"))) (EApp (EVar "parse") (ELit (LString "\"ab\\qc\"")))))))
 (DTest false "parse skips 600000 spaces before a value" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 600000))) (ELit (LString " "))) (ELit (LString "1")))))))
 (DTest false "parse skips 300000 spaces on both sides of an element" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "]")))))))
+(DTypeSig false "floatOutOfRange" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))
+(DFunDef false "floatOutOfRange" () (EApp (EVar "Err") (ELit (LString "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size"))))
+(DTest false "a number too large for a float is refused, and one too small is zero" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "floatOutOfRange")) (EApp (EVar "parse") (ELit (LString "1e400")))) (EApp (EApp (EVar "expectEqual") (EVar "floatOutOfRange")) (EApp (EVar "parse") (ELit (LString "-1e400")))) (EApp (EApp (EVar "expectEqual") (EVar "floatOutOfRange")) (EApp (EVar "parse") (ELit (LString "{\"big\": [123456789.0e301]}")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 1.7976931348623157e+308))))) (EApp (EVar "parse") (ELit (LString "1.7976931348623157e308")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 0.0))))) (EApp (EVar "parse") (ELit (LString "1e-400")))))))
 (DTypeSig false "outOfRange" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))
 (DFunDef false "outOfRange" () (EApp (EVar "Err") (ELit (LString "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903"))))
 (DTest false "an integer is read exactly up to the ends of Int, and refused past them" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (EVar "intMaxBound")))) (EApp (EVar "parse") (ELit (LString "4611686018427387903")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (EVar "intMinBound")))) (EApp (EVar "parse") (ELit (LString "-4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (ELit (LString "4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (ELit (LString "-4611686018427387905")))) (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (ELit (LString "{\"id\": [18446744073709551615]}")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 4.611686018427388e+18))))) (EApp (EVar "parse") (ELit (LString "4611686018427387904.0")))))))
@@ -1247,6 +1266,9 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "parse names what cuts a string short after an escape" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated string"))) (EApp (EVar "parse") (ELit (LString "\"a\\nb")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated escape"))) (EApp (EVar "parse") (ELit (LString "\"a\\")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "control character"))) (EApp (EVar "parse") (ELit (LString "\"a\\nb\tc\"")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid escape"))) (EApp (EVar "parse") (ELit (LString "\"ab\\qc\"")))))))
 (DTest false "parse skips 600000 spaces before a value" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 600000))) (ELit (LString " "))) (ELit (LString "1")))))))
 (DTest false "parse skips 300000 spaces on both sides of an element" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "]")))))))
+(DTypeSig false "floatOutOfRange" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))
+(DFunDef false "floatOutOfRange" () (EApp (EVar "Err") (ELit (LString "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size"))))
+(DTest false "a number too large for a float is refused, and one too small is zero" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "floatOutOfRange")) (EApp (EVar "parse") (ELit (LString "1e400")))) (EApp (EApp (EVar "expectEqual") (EVar "floatOutOfRange")) (EApp (EVar "parse") (ELit (LString "-1e400")))) (EApp (EApp (EVar "expectEqual") (EVar "floatOutOfRange")) (EApp (EVar "parse") (ELit (LString "{\"big\": [123456789.0e301]}")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 1.7976931348623157e+308))))) (EApp (EVar "parse") (ELit (LString "1.7976931348623157e308")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 0.0))))) (EApp (EVar "parse") (ELit (LString "1e-400")))))))
 (DTypeSig false "outOfRange" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))
 (DFunDef false "outOfRange" () (EApp (EVar "Err") (ELit (LString "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903"))))
 (DTest false "an integer is read exactly up to the ends of Int, and refused past them" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (EVar "intMaxBound")))) (EApp (EVar "parse") (ELit (LString "4611686018427387903")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (EVar "intMinBound")))) (EApp (EVar "parse") (ELit (LString "-4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (ELit (LString "4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (ELit (LString "-4611686018427387905")))) (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (ELit (LString "{\"id\": [18446744073709551615]}")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 4.611686018427388e+18))))) (EApp (EVar "parse") (ELit (LString "4611686018427387904.0")))))))
