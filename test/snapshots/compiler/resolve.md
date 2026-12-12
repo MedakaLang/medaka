@@ -1,5 +1,5 @@
 # META
-source_lines=6438
+source_lines=6470
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -1649,11 +1649,43 @@ suggestExportName exp n =
 
 suggestAmong : List String -> String -> Option String
 suggestAmong names n =
-  match (lookupAssoc
-    n
-    (haskellValueAliases ++ haskellCtorAliases ++ haskellTypeAliases))
-    Some sug if contains sug names => Some sug
-    _ => if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
+  let aliases =
+    haskellValueAliases
+      ++ haskellCtorAliases
+      ++ haskellTypeAliases
+      ++ memberAliases
+  let answers alias = fst alias == n && contains (snd alias) names
+  match find answers aliases
+    Some alias => Some (snd alias)
+    None =>
+      if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
+
+-- What other languages call a container's operations, beside what this
+-- library calls them.  A row answers only for a module that exports its
+-- right-hand name, so one foreign name can have a row per spelling the
+-- library uses: `add` is `insert` where a module has `insert`, and `set`
+-- where it has that.
+memberAliases : List (String, String)
+memberAliases = [
+  ("insert", "set"),
+  ("put", "set"),
+  ("add", "insert"),
+  ("add", "set"),
+  ("lookup", "get"),
+  ("find", "get"),
+  ("findWithDefault", "getOr"),
+  ("member", "has"),
+  ("contains", "has"),
+  ("containsKey", "has"),
+  ("remove", "delete"),
+  ("erase", "delete"),
+  ("toList", "entries"),
+  ("items", "entries"),
+  ("assocs", "entries"),
+  ("elems", "values"),
+  ("length", "size"),
+  ("len", "size"),
+]
 
 -- "did you mean" for an unknown TYPE name: an exact curated Haskell-alias
 -- match takes priority; otherwise same policy as `suggestName` (nearest by
@@ -6770,7 +6802,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "suggestExportName" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestExportName" ((PVar "exp") (PVar "n")) (EApp (EApp (EVar "suggestAmong") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (EVar "n")))
 (DTypeSig false "suggestAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "suggestAmong" ((PVar "names") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases")) (EVar "haskellTypeAliases"))) (arm (PCon "Some" (PVar "sug")) ((GBool (EApp (EApp (EVar "contains") (EVar "sug")) (EVar "names")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))))
+(DFunDef false "suggestAmong" ((PVar "names") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases")) (EVar "haskellTypeAliases")) (EVar "memberAliases"))) (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "n")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EMatch (EApp (EApp (EVar "find") (EVar "answers")) (EVar "aliases")) (arm (PCon "Some" (PVar "alias")) () (EApp (EVar "Some") (EApp (EVar "snd") (EVar "alias")))) (arm (PCon "None") () (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))))))
+(DTypeSig false "memberAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
+(DFunDef false "memberAliases" () (EListLit (ETuple (ELit (LString "insert")) (ELit (LString "set"))) (ETuple (ELit (LString "put")) (ELit (LString "set"))) (ETuple (ELit (LString "add")) (ELit (LString "insert"))) (ETuple (ELit (LString "add")) (ELit (LString "set"))) (ETuple (ELit (LString "lookup")) (ELit (LString "get"))) (ETuple (ELit (LString "find")) (ELit (LString "get"))) (ETuple (ELit (LString "findWithDefault")) (ELit (LString "getOr"))) (ETuple (ELit (LString "member")) (ELit (LString "has"))) (ETuple (ELit (LString "contains")) (ELit (LString "has"))) (ETuple (ELit (LString "containsKey")) (ELit (LString "has"))) (ETuple (ELit (LString "remove")) (ELit (LString "delete"))) (ETuple (ELit (LString "erase")) (ELit (LString "delete"))) (ETuple (ELit (LString "toList")) (ELit (LString "entries"))) (ETuple (ELit (LString "items")) (ELit (LString "entries"))) (ETuple (ELit (LString "assocs")) (ELit (LString "entries"))) (ETuple (ELit (LString "elems")) (ELit (LString "values"))) (ETuple (ELit (LString "length")) (ELit (LString "size"))) (ETuple (ELit (LString "len")) (ELit (LString "size")))))
 (DTypeSig false "unknownTypeErrors" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "unknownTypeErrors" ((PVar "env") (PVar "n") (PVar "loc")) (EMatch (EApp (EVar "dedup") (EApp (EApp (EVar "modulesExportingType") (EVar "env")) (EVar "n"))) (arm (PList) () (EListLit (EApp (EApp (EApp (EVar "UnknownType") (EVar "n")) (EVar "loc")) (EApp (EApp (EVar "suggestType") (EVar "env")) (EVar "n"))))) (arm (PVar "mods") () (EListLit (EApp (EApp (EApp (EVar "UnknownTypeExported") (EVar "n")) (EVar "mods")) (EVar "loc"))))))
 (DTypeSig false "modulesExportingType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
@@ -8314,7 +8348,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "suggestExportName" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestExportName" ((PVar "exp") (PVar "n")) (EApp (EApp (EVar "suggestAmong") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (EVar "n")))
 (DTypeSig false "suggestAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "suggestAmong" ((PVar "names") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases")) (EVar "haskellTypeAliases"))) (arm (PCon "Some" (PVar "sug")) ((GBool (EApp (EApp (EVar "contains") (EVar "sug")) (EVar "names")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))))
+(DFunDef false "suggestAmong" ((PVar "names") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases")) (EVar "haskellTypeAliases")) (EVar "memberAliases"))) (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "n")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (EVar "answers")) (EVar "aliases")) (arm (PCon "Some" (PVar "alias")) () (EApp (EVar "Some") (EApp (EVar "snd") (EVar "alias")))) (arm (PCon "None") () (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))))))
+(DTypeSig false "memberAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
+(DFunDef false "memberAliases" () (EListLit (ETuple (ELit (LString "insert")) (ELit (LString "set"))) (ETuple (ELit (LString "put")) (ELit (LString "set"))) (ETuple (ELit (LString "add")) (ELit (LString "insert"))) (ETuple (ELit (LString "add")) (ELit (LString "set"))) (ETuple (ELit (LString "lookup")) (ELit (LString "get"))) (ETuple (ELit (LString "find")) (ELit (LString "get"))) (ETuple (ELit (LString "findWithDefault")) (ELit (LString "getOr"))) (ETuple (ELit (LString "member")) (ELit (LString "has"))) (ETuple (ELit (LString "contains")) (ELit (LString "has"))) (ETuple (ELit (LString "containsKey")) (ELit (LString "has"))) (ETuple (ELit (LString "remove")) (ELit (LString "delete"))) (ETuple (ELit (LString "erase")) (ELit (LString "delete"))) (ETuple (ELit (LString "toList")) (ELit (LString "entries"))) (ETuple (ELit (LString "items")) (ELit (LString "entries"))) (ETuple (ELit (LString "assocs")) (ELit (LString "entries"))) (ETuple (ELit (LString "elems")) (ELit (LString "values"))) (ETuple (ELit (LString "length")) (ELit (LString "size"))) (ETuple (ELit (LString "len")) (ELit (LString "size")))))
 (DTypeSig false "unknownTypeErrors" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "unknownTypeErrors" ((PVar "env") (PVar "n") (PVar "loc")) (EMatch (EApp (EVar "dedup") (EApp (EApp (EVar "modulesExportingType") (EVar "env")) (EVar "n"))) (arm (PList) () (EListLit (EApp (EApp (EApp (EVar "UnknownType") (EVar "n")) (EVar "loc")) (EApp (EApp (EVar "suggestType") (EVar "env")) (EVar "n"))))) (arm (PVar "mods") () (EListLit (EApp (EApp (EApp (EVar "UnknownTypeExported") (EVar "n")) (EVar "mods")) (EVar "loc"))))))
 (DTypeSig false "modulesExportingType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))

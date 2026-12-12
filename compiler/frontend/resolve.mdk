@@ -1645,11 +1645,43 @@ suggestExportName exp n =
 
 suggestAmong : List String -> String -> Option String
 suggestAmong names n =
-  match (lookupAssoc
-    n
-    (haskellValueAliases ++ haskellCtorAliases ++ haskellTypeAliases))
-    Some sug if contains sug names => Some sug
-    _ => if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
+  let aliases =
+    haskellValueAliases
+      ++ haskellCtorAliases
+      ++ haskellTypeAliases
+      ++ memberAliases
+  let answers alias = fst alias == n && contains (snd alias) names
+  match find answers aliases
+    Some alias => Some (snd alias)
+    None =>
+      if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
+
+-- What other languages call a container's operations, beside what this
+-- library calls them.  A row answers only for a module that exports its
+-- right-hand name, so one foreign name can have a row per spelling the
+-- library uses: `add` is `insert` where a module has `insert`, and `set`
+-- where it has that.
+memberAliases : List (String, String)
+memberAliases = [
+  ("insert", "set"),
+  ("put", "set"),
+  ("add", "insert"),
+  ("add", "set"),
+  ("lookup", "get"),
+  ("find", "get"),
+  ("findWithDefault", "getOr"),
+  ("member", "has"),
+  ("contains", "has"),
+  ("containsKey", "has"),
+  ("remove", "delete"),
+  ("erase", "delete"),
+  ("toList", "entries"),
+  ("items", "entries"),
+  ("assocs", "entries"),
+  ("elems", "values"),
+  ("length", "size"),
+  ("len", "size"),
+]
 
 -- "did you mean" for an unknown TYPE name: an exact curated Haskell-alias
 -- match takes priority; otherwise same policy as `suggestName` (nearest by

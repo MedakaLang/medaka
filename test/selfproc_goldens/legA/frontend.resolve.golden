@@ -221,6 +221,7 @@ mapOriginsInTy : (Ty -> (Ty, Bool)) -> (String -> String -> TyConOrigin -> TyCon
 mapRequireOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Require -> Require
 mapSuperOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Super -> Super
 matchesExport : String -> (String, List String) -> List String
+memberAliases : List (String, String)
 mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
 methodSpan : Option Loc -> IfaceMethod -> (String, Option Loc)
 methodValueCollisions : NameScope -> List Decl -> List ResError
