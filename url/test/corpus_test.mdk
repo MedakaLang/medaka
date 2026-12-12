@@ -1,0 +1,778 @@
+{- | The WHATWG corpus (`urltestdata.json`) and RFC 3986 Appendix B against
+   `lib.url.parse`.
+
+   Four claims:
+
+   - Appendix B: for every case with no base or whose input has a scheme, and
+     every expected `href` that `parse` accepts, the split into scheme,
+     authority, path, query and fragment is the split of the regular
+     expression of RFC 3986 Appendix B, the scheme and the host compared
+     without case.
+   - Resolution: the 42 examples of RFC 3986 § 5.4 resolve to their targets,
+     but for `http:g`, which rule N1 refuses.
+   - Classes (design § 4.5): each of the 904 cases is A (WHATWG fails, ours
+     refuses), B (both accept and agree on scheme, host, port and the
+     normalized URL), S (WHATWG parses, ours refuses), L (WHATWG fails, ours
+     accepts) or D (both accept and differ, or ours accepts an input whose own
+     `href` it refuses). Ours refuses the schemes `ftp` and `file` (U1) and an
+     empty userinfo or password (U2). Ours is `parse input`, or for a
+     base-relative case (a base, and an input with no scheme) `join` of the
+     parse of the base. S and L are claimed by the numbered predicates below,
+     which read the input text and the base and never call the parser. An S or
+     L case no predicate claims is a failure, so is any L case of a network
+     scheme, and so is any D case.
+   - Query pairs (design § 4.3): of the cases that carry `searchParams`, those
+     ours accepts serialize their pairs with `encodePairs` as the key does. -}
+
+import lib.url.{
+  Component(..),
+  HostKind(..),
+  Url,
+  UrlError(..),
+  fragment,
+  host,
+  hostKind,
+  hostText,
+  normalize,
+  parse,
+  path,
+  port,
+  query,
+  scheme,
+  toString,
+  userinfo,
+}
+import lib.url as U
+import lib.query.{encodePairs, pairs}
+import list as L
+import list.{head, last, zip}
+import regex.{Group, Regex, fullMatch, mustCompile}
+import string.{
+  chars, contains, drop, fromChars, fromDigit, indexOf, isAlphaAscii, isDigit,
+  join, lastIndexOf, split, startsWith, take, toLower
+}
+import test.{Expectation(..), expectAll, expectEqual, expectOkThen}
+import testkit.corpus.{
+  Case(..), Expected(..), loadCases, loadResolutionExamples
+}
+
+-- # What a case is
+
+data Class =
+  | ClassA
+  | ClassB
+  | ClassD String
+  | ClassS String
+  | ClassL String
+  | Unclaimed String
+  deriving (Eq, Debug)
+
+-- | The first scheme of the input, lowercased, after leading controls and
+-- spaces, or `None`.
+schemeOf : String -> Option String
+schemeOf input = do
+  let body = fromChars (dropLeadingBlanks input)
+  i <- indexOf ":" body
+  let name = take i body
+  if name /= "" && isSchemeText name then Some (toLower name) else None
+
+dropLeadingBlanks : String -> List Char
+dropLeadingBlanks input = L.dropWhile (c => charCode c <= 32) (chars input)
+
+isSchemeText : String -> Bool
+isSchemeText name = match chars name
+  [] => False
+  c :: rest =>
+    isAlphaAscii c
+      && all (x => isAlphaAscii x || isDigit x || elem x ['+', '-', '.']) rest
+
+inScope : Case -> Bool
+inScope c = c.base == None || isSome (schemeOf c.input)
+
+networkSchemes : List String
+networkSchemes = ["http", "https", "ws", "wss"]
+
+isNetwork : String -> Bool
+isNetwork input = match schemeOf input
+  Some s => elem s networkSchemes
+  None => False
+
+-- # The predicates (design § 4.2), each on the input text
+
+-- The text after the scheme's colon.
+afterScheme : String -> String
+afterScheme input = match indexOf ":" input
+  Some i => drop (i + 1) input
+  None => input
+
+-- The authority of the input, as text: after `//`, up to the first `/`, `?` or `#`.
+authorityOf : String -> Option String
+authorityOf input =
+  let rest = afterScheme input
+  if startsWith "//" rest then
+    Some
+      (fromChars
+        (L.takeWhile (c => not (elem c ['/', '?', '#'])) (chars (drop 2 rest))))
+  else
+    None
+
+-- The authority without its userinfo and its port, and the port text.
+hostPartOf : String -> Option (String, Option String)
+hostPartOf input = do
+  auth <- authorityOf input
+  let afterUser = match lastIndexOf "@" auth
+    Some i => drop (i + 1) auth
+    None => auth
+  if startsWith "[" afterUser then match indexOf "]" afterUser
+    Some i =>
+      Some (take (i + 1) afterUser, portAfterHost (drop (i + 1) afterUser))
+    None => Some (afterUser, None)
+  else match indexOf ":" afterUser
+    Some i => Some (take i afterUser, Some (drop (i + 1) afterUser))
+    None => Some (afterUser, None)
+
+portAfterHost : String -> Option String
+portAfterHost rest = if startsWith ":" rest then Some (drop 1 rest) else None
+
+-- G1: a byte outside 0x21 to 0x7E.
+g1 : String -> Bool
+g1 input = any (c => charCode c < 33 || charCode c > 126) (chars input)
+
+forbiddenAnywhere : List Char
+forbiddenAnywhere = ['"', '<', '>', '\\', '^', '`', '{', '|', '}']
+
+countOf : Char -> String -> Int
+countOf ch input = count (== ch) (chars input)
+
+-- G2: a character no production of the grammar admits; a second `#`;
+-- a bracket that is not the one pair around the host; more than one `@` in
+-- the authority.
+g2 : String -> Bool
+g2 input =
+  any (c => elem c forbiddenAnywhere) (chars input)
+    || countOf '#' input > 1
+    || strayBracket input
+    || (match authorityOf input
+      Some auth => countOf '@' auth > 1
+      None => False)
+
+strayBracket : String -> Bool
+strayBracket input =
+  let brackets = countOf '[' input + countOf ']' input
+  brackets > 0
+    && not
+      (bracketedHost input && countOf '[' input == 1 && countOf ']' input == 1)
+
+bracketedHost : String -> Bool
+bracketedHost input = match hostPartOf input
+  Some (h, _) => startsWith "[" h && contains "]" h
+  None => False
+
+-- G3: a `%` not followed by two hex digits.
+g3 : String -> Bool
+g3 input = badEscape (chars input)
+
+badEscape : List Char -> Bool
+badEscape [] = False
+badEscape ('%' :: a :: b :: rest) =
+  not (isHexChar a && isHexChar b) || badEscape rest
+badEscape ('%' :: _) = True
+badEscape (_ :: rest) = badEscape rest
+
+isHexChar : Char -> Bool
+isHexChar c = isSome (fromDigit c)
+
+-- N1: a network scheme with no authority, or an empty host.
+n1 : String -> Bool
+n1 input =
+  isNetwork input
+    && (match hostPartOf input
+      None => True
+      Some (h, _) => h == "")
+
+-- The dotted-decimal address of four octets, no leading zero, none over 255.
+isDottedQuad : String -> Bool
+isDottedQuad h =
+  let parts = split "." h
+  length parts == 4 && all octet parts
+
+octet : String -> Bool
+octet p =
+  let cs = chars p
+  not (isEmpty cs)
+    && length cs <= 3
+    && all isDigit cs
+    && (length cs == 1 || head cs /= Some '0')
+    && optionOr 0 (stringToInt p) <= 255
+
+-- N2: a network host that is neither an address nor a DNS name of
+-- letters, digits, hyphen and underscore in non-empty labels of at most 63 bytes
+-- and 253 in all.
+n2 : String -> Bool
+n2 input =
+  isNetwork input
+    && (match hostPartOf input
+      Some (h, _) =>
+        h /= ""
+          && not (startsWith "[" h)
+          && not (isDottedQuad h)
+          && (stringByteLength h > 253 || any badLabel (split "." h))
+      None => False)
+
+badLabel : String -> Bool
+badLabel l =
+  l == ""
+    || stringByteLength l > 63
+    || any
+      (c => not (isAlphaAscii c || isDigit c || elem c ['-', '_']))
+      (chars l)
+
+-- N3: a network host whose last label is a number, decimal or `0x` hex.
+n3 : String -> Bool
+n3 input =
+  isNetwork input
+    && (match hostPartOf input
+      Some (h, _) =>
+        h /= ""
+          && not (startsWith "[" h)
+          && not (isDottedQuad h)
+          && numericLabel (lastOf (split "." h))
+      None => False)
+
+lastOf : List String -> String
+lastOf xs = optionOr "" (last xs)
+
+numericLabel : String -> Bool
+numericLabel l =
+  let cs = chars l
+  not (isEmpty cs) && all isDigit cs
+    || startsWith "0x" (toLower l) && all isHexChar (chars (drop 2 l))
+
+-- N4: a port over 65535, however many zeros it starts with.
+n4 : String -> Bool
+n4 input = match hostPartOf input
+  Some (_, Some digits) =>
+    digits /= ""
+      && all isDigit (chars digits)
+      && stripZeros digits /= ""
+      && (stringByteLength (stripZeros digits) > 5
+        || optionOr 0 (stringToInt (stripZeros digits)) > 65535)
+  _ => False
+
+stripZeros : String -> String
+stripZeros digits = fromChars (L.dropWhile (== '0') (chars digits))
+
+-- L1: a non-network authority with an empty host and a userinfo or a port.
+l1 : String -> Bool
+l1 input = match authorityOf input
+  Some auth => match hostPartOf input
+    Some (h, _) => h == "" && (contains "@" auth || contains ":" auth)
+    None => False
+  None => False
+
+-- U1: the scheme is `ftp` or `file`, whose semantics `parse` does not implement.
+u1 : String -> Bool
+u1 input = schemeOf input == Some "ftp" || schemeOf input == Some "file"
+
+-- U2: the authority has an empty userinfo (`@h`), or a userinfo whose first
+-- `:` is its last character (`u:@h`, `:@h`).
+u2 : String -> Bool
+u2 input = match authorityOf input
+  Some auth => match indexOf "@" auth
+    Some at => emptyUserinfo (take at auth)
+    None => False
+  None => False
+
+emptyUserinfo : String -> Bool
+emptyUserinfo user = match indexOf ":" user
+  Some i => i + 1 == stringByteLength user
+  None => user == ""
+
+-- # Base-relative cases
+
+-- A case with a base whose input has no scheme is a reference, and is
+-- resolved by `join`; every other case is a URL, read by `parse`.
+isRelative : Case -> Bool
+isRelative c = not (inScope c)
+
+-- The scheme of the base, which a reference takes.
+baseSchemeOf : Case -> String
+baseSchemeOf c = option "" (b => optionOr "" (schemeOf b)) c.base
+
+{- | The text the predicates read: the input of a URL, and for a reference the
+   input after the base's scheme, since the scheme is all of the base that
+   the reference keeps. -}
+viewOf : Case -> String
+viewOf c = if isRelative c then "\{baseSchemeOf c}:\{c.input}" else c.input
+
+-- N1 reads a reference only when it brings an authority of its own; without
+-- one, the host is the base's, and the `base:` claims judge it.
+ownsAuthority : Case -> Bool
+ownsAuthority c = not (isRelative c) || startsWith "//" c.input
+
+-- Ours: the parse of the input, or the resolution of a reference against the
+-- parse of its base.
+ours : Case -> Result UrlError Url
+ours c = match c.base
+  Some b if isRelative c => do
+    baseUrl <- parse b
+    U.join baseUrl c.input
+  _ => parse c.input
+
+textPredicates : List (String, String -> Bool)
+textPredicates = [
+  ("U2", u2),
+  ("G1", g1),
+  ("G2", g2),
+  ("G3", g3),
+  ("N1", n1),
+  ("N2", n2),
+  ("N3", n3),
+  ("N4", n4),
+]
+
+onReference : String -> (String -> Bool) -> Case -> Bool
+onReference name p c = (name /= "N1" || ownsAuthority c) && p (viewOf c)
+
+onBase : (String -> Bool) -> Case -> Bool
+onBase p c = isRelative c && option False p c.base
+
+-- R1 (RFC 3986 § 4.2, `path-noscheme`): the first segment of a reference
+-- without a scheme holds a `:`.
+r1 : Case -> Bool
+r1 c =
+  isRelative c
+    && contains
+      ":"
+      (fromChars
+        (L.takeWhile (x => not (elem x ['/', '?', '#'])) (chars c.input)))
+
+-- The base's text after its scheme's colon.
+afterBaseScheme : Case -> String
+afterBaseScheme c = option "" afterScheme c.base
+
+-- The S predicates in the order they claim: U1 on the input and on the base
+-- (U1 reads the input's own scheme, which a reference does not have), then the
+-- reference, then the base (named `base:<rule>`), then R1.
+sPredicates : List (String, Case -> Bool)
+sPredicates =
+  [("U1", c => u1 c.input), ("base:U1", onBase u1)]
+    ++ map (p => (fst p, onReference (fst p) (snd p))) textPredicates
+    ++ map (p => ("base:" ++ fst p, onBase (snd p))) textPredicates
+    ++ [("R1", r1)]
+
+-- L4 (RFC 3986 § 5.2, against WHATWG's opaque path): a reference with no scheme
+-- against a base whose path is rootless and has no authority, unless the
+-- reference is a fragment alone.
+l4 : Case -> Bool
+l4 c =
+  isRelative c
+    && not (startsWith "/" (afterBaseScheme c))
+    && not (startsWith "#" c.input)
+
+lPredicates : List (String, Case -> Bool)
+lPredicates = [
+  ("L1", c => l1 (viewOf c)),
+  ("L4", l4),
+]
+
+firstClaim : List (String, Case -> Bool) -> Case -> Option String
+firstClaim [] _ = None
+firstClaim ((name, p) :: rest) c = if p c then Some name else firstClaim rest c
+
+-- # Both sides accept (class B or D)
+
+-- The host a WHATWG `hostname` shows for ours: empty without an authority, an
+-- IPv6 address in brackets.
+hostnameOf : Url -> String
+hostnameOf u = match host u
+  None => ""
+  Some h => if hostKind h == Ipv6Literal then "[\{hostText h}]" else hostText h
+
+-- The key's hostname read the way `normalize` reads a host: as the host of a
+-- URL of a scheme with no rules of its own, lowercased and with its unreserved
+-- escapes decoded. A hostname the parser refuses stays as the key wrote it.
+foldedHostname : Expected -> String
+foldedHostname e = match parse ("x://" ++ e.hostname)
+  Ok u => hostnameOf (normalize u)
+  Err _ => e.hostname
+
+portAgrees : Expected -> Url -> Bool
+portAgrees e u = match port u
+  None => e.port == ""
+  Some p => e.port == intToString p
+
+-- The first of scheme, host, port and the whole normalized URL on which ours
+-- and the key differ.
+firstDisagreement : Expected -> Url -> Url -> Option String
+firstDisagreement e mine key = firstFailing [
+  ("scheme", scheme mine ++ ":" == e.protocol),
+  ("host", hostnameOf mine == foldedHostname e),
+  ("port", portAgrees e mine),
+  ("href", toString mine == toString key),
+]
+
+firstFailing : List (String, Bool) -> Option String
+firstFailing [] = None
+firstFailing ((name, ok) :: rest) = if ok then firstFailing rest else Some name
+
+-- B when ours and `parse e.href` agree under `normalize`; D otherwise, and D
+-- when ours accepts the input but refuses the key's own href.
+bothAccept : Expected -> Url -> Class
+bothAccept e u = match parse e.href
+  Err _ => ClassD "href refused"
+  Ok key => match firstDisagreement e (normalize u) (normalize key)
+    None => ClassB
+    Some cause => ClassD cause
+
+classify : Case -> Class
+classify c = match (c.expected, ours c)
+  (None, Err _) => ClassA
+  (Some e, Ok u) => bothAccept e u
+  (Some _, Err _) => match firstClaim sPredicates c
+    Some name => ClassS name
+    None => Unclaimed "S"
+  (None, Ok _) =>
+    if isNetwork (viewOf c) then
+      Unclaimed "L (network scheme)"
+    else match firstClaim lPredicates c
+      Some name => ClassL name
+      None => Unclaimed "L"
+
+-- # Counting
+
+isS : String -> Class -> Bool
+isS name (ClassS n) = n == name
+isS _ _ = False
+
+isL : String -> Class -> Bool
+isL name (ClassL n) = n == name
+isL _ _ = False
+
+isD : Class -> Bool
+isD (ClassD _) = True
+isD _ = False
+
+-- The comparison that failed first, in the order scheme, host, port, href.
+isDBy : String -> Class -> Bool
+isDBy cause (ClassD n) = n == cause
+isDBy _ _ = False
+
+dCauses : List String
+dCauses = ["scheme", "host", "port", "href"]
+
+report : List Case -> List Class -> String
+report cases cs =
+  join
+    "\n"
+    ([
+        "cases: \{intToString (length cs)}",
+        "base-relative: \{intToString (count isRelative cases)}",
+        "A: \{intToString (count (== ClassA) cs)}",
+        "B: \{intToString (count (== ClassB) cs)}",
+      ]
+      ++ map
+        (p => "S \{fst p}: \{intToString (count (isS (fst p)) cs)}")
+        sPredicates
+      ++ map
+        (p => "L \{fst p}: \{intToString (count (isL (fst p)) cs)}")
+        lPredicates
+      ++ ["D: \{intToString (count isD cs)}"]
+      ++ map (n => "D \{n}: \{intToString (count (isDBy n) cs)}") dCauses
+      ++ ["unclaimed: \{intToString (count isUnclaimed cs)}"])
+
+isUnclaimed : Class -> Bool
+isUnclaimed (Unclaimed _) = True
+isUnclaimed _ = False
+
+-- The cases of one class, as `index: input (cause)` lines for a failure message.
+describe : Case -> Class -> String
+describe c k =
+  "\{intToString c.index}: \{debug c.input} base \{debug c.base} \{debug k}"
+
+classified : List Case -> List (Case, Class)
+classified cases = zip cases (map classify cases)
+
+withCases : (List Case -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withCases k = expectOkThen k (loadCases ())
+
+test "the corpus has 904 cases, 734 read by parse and 170 base-relative" = withCases
+  (cases => expectAll [
+    expectEqual 904 (length cases),
+    expectEqual 734 (count inScope cases),
+    expectEqual 170 (count isRelative cases),
+  ])
+
+test "every case is A, B, S, L or D; none is unclaimed; L is empty for network schemes" = withCases
+  (cases =>
+    let unclaimed = filter (p => isUnclaimed (snd p)) (classified cases)
+    expectEqual [] (map (p => describe (fst p) (snd p)) unclaimed))
+
+test "class D is empty: every case both sides accept agrees on scheme, host, port and normalized URL" = withCases
+  (cases =>
+    let ds = filter (p => isD (snd p)) (classified cases)
+    expectEqual [] (map (p => describe (fst p) (snd p)) ds))
+
+test "the class and predicate counts" = withCases (cases =>
+  expectEqual expectedReport (report cases (map classify cases)))
+
+-- Read from a run of the predicates above on the pinned answer key, then
+-- pinned: a change to either moves a number here on purpose.
+expectedReport : String
+expectedReport = join "\n" [
+  "cases: 904",
+  "base-relative: 170",
+  "A: 251",
+  "B: 280",
+  "S U1: 76",
+  "S base:U1: 55",
+  "S U2: 10",
+  "S G1: 96",
+  "S G2: 42",
+  "S G3: 9",
+  "S N1: 34",
+  "S N2: 10",
+  "S N3: 10",
+  "S N4: 0",
+  "S base:U2: 0",
+  "S base:G1: 3",
+  "S base:G2: 1",
+  "S base:G3: 0",
+  "S base:N1: 0",
+  "S base:N2: 0",
+  "S base:N3: 0",
+  "S base:N4: 0",
+  "S R1: 8",
+  "L L1: 9",
+  "L L4: 10",
+  "D: 0",
+  "D scheme: 0",
+  "D host: 0",
+  "D port: 0",
+  "D href: 0",
+  "unclaimed: 0",
+]
+
+-- # Appendix B
+
+appendixB : Regex
+appendixB =
+  mustCompile "^(([^:/?#]+):)?(//([^/?#]*))?([^?#]*)(\\?([^#]*))?(#(.*))?"
+
+groupText : Option Group -> Option String
+groupText g = map (x => (x : Group).text) g
+
+-- The five components of a string by Appendix B.
+data Split = Split {
+  splitScheme : Option String,
+  splitAuthority : Option String,
+  splitPath : String,
+  splitQuery : Option String,
+  splitFragment : Option String,
+}
+
+splitB : String -> Option Split
+splitB s = do
+  m <- fullMatch appendixB s
+  match map groupText m.groups
+    [_, sch, _, auth, p, _, q, _, f] => Some Split {
+      splitScheme = sch,
+      splitAuthority = auth,
+      splitPath = optionOr "" p,
+      splitQuery = q,
+      splitFragment = f,
+    }
+    _ => None
+
+-- The findings for one string `parse` accepts; empty when the split agrees.
+splitFindings : String -> Url -> List String
+splitFindings s u = match splitB s
+  None => ["\{s}: the Appendix B expression did not match"]
+  Some sp => flat [
+    verdict s "scheme" (map toLower sp.splitScheme == Some (scheme u)),
+    verdict s "path" (sp.splitPath == path u),
+    verdict s "query" (sp.splitQuery == query u),
+    verdict s "fragment" (sp.splitFragment == fragment u),
+    verdict s "userinfo" (authorityUserinfo sp.splitAuthority == userinfo u),
+    verdict s "host" (hostAgrees sp.splitAuthority u),
+    verdict s "port" (authorityPort sp.splitAuthority == port u),
+  ]
+
+verdict : String -> String -> Bool -> List String
+verdict s name ok = if ok then [] else ["\{s}: \{name} differs"]
+
+authorityUserinfo : Option String -> Option String
+authorityUserinfo auth = do
+  a <- auth
+  i <- indexOf "@" a
+  Some (take i a)
+
+-- The authority without userinfo: the host and the `:port`.
+hostPort : String -> String
+hostPort a = match indexOf "@" a
+  Some i => drop (i + 1) a
+  None => a
+
+hostAgrees : Option String -> Url -> Bool
+hostAgrees auth u = match (auth, host u)
+  (None, None) => True
+  (Some a, Some h) =>
+    let hp = hostPort a
+    let written =
+      if startsWith "[" hp then
+        take (option 0 (+ 1) (indexOf "]" hp)) hp
+      else
+        takeBefore ":" hp
+    if hostKind h == Ipv6Literal then
+      startsWith "[" written
+    else if elem (scheme u) networkSchemes then
+      toLower written == hostText h
+    else
+      written == hostText h
+  _ => False
+
+takeBefore : String -> String -> String
+takeBefore sep s = match indexOf sep s
+  Some i => take i s
+  None => s
+
+authorityPort : Option String -> Option Int
+authorityPort auth = do
+  a <- auth
+  let hp = hostPort a
+  let afterHost =
+    if startsWith "[" hp then
+      drop (option 0 (+ 1) (indexOf "]" hp)) hp
+    else
+      drop (option (stringByteLength hp) identity (indexOf ":" hp)) hp
+  if startsWith ":" afterHost then stringToInt (drop 1 afterHost) else None
+
+appendixBFindings : List Case -> List String
+appendixBFindings cases = flatMap caseFindings (filter inScope cases)
+
+caseFindings : Case -> List String
+caseFindings c =
+  stringFindings c.input ++ option [] (e => stringFindings e.href) c.expected
+
+stringFindings : String -> List String
+stringFindings s = match parse s
+  Ok u => splitFindings s u
+  Err _ => []
+
+-- How many strings the Appendix B comparison reads: the inputs and the
+-- expected hrefs of the in-scope cases that `parse` accepts.
+splitCandidates : List Case -> List String
+splitCandidates cases =
+  filter (s => isOk (parse s)) (flatMap caseStrings (filter inScope cases))
+
+caseStrings : Case -> List String
+caseStrings c = c.input :: option [] (e => [e.href]) c.expected
+
+test "Appendix B: 569 strings reach the comparison, so the split test is not vacuous" =
+  withCases (cases => expectEqual 569 (length (splitCandidates cases)))
+
+test "Appendix B: every input and href that parse accepts splits as the RFC's expression does" =
+  withCases (cases => expectEqual [] (appendixBFindings cases))
+
+-- # RFC 3986 § 5.4: the resolution examples
+
+-- The one example whose target rule N1 refuses: `http:g` names a network
+-- scheme with no authority, which this parser does not read as `http://a/b/c/g`.
+strictException : String
+strictException = "http:g"
+
+-- An example's reference, the target the RFC states and what `join` gives,
+-- printed; a refusal is its component and offset.
+data Resolved = Resolved {
+  reference : String,
+  target : String,
+  got : String,
+} deriving (Eq, Debug)
+
+resolution : Url -> (String, String) -> Resolved
+resolution b (ref, target) = match U.join b ref
+  Ok u => Resolved { reference = ref, target = target, got = toString u }
+  Err (UrlError c o _) => Resolved {
+    reference = ref,
+    target = target,
+    got = "refused: \{debug c} at \{intToString o}",
+  }
+
+mismatch : Resolved -> Bool
+mismatch r = r.target /= r.got
+
+isException : Resolved -> Bool
+isException r = r.reference == strictException
+
+test "RFC 3986 § 5.4: 42 examples; 41 resolve to their targets and http:g is refused by N1" =
+  match loadResolutionExamples ()
+    Err e => Fail "could not load the examples: \{e}" "the examples" "an Err"
+    Ok (baseText, examples) => match parse baseText
+      Err _ => Fail "the base was refused" "an Ok" "an Err"
+      Ok b =>
+        let rows = map (resolution b) examples
+        let (excepted, regular) = L.partition isException rows
+        expectAll [
+          expectEqual 42 (length examples),
+          expectEqual 41 (length regular),
+          expectEqual [] (filter mismatch regular),
+          expectEqual
+            [
+              Resolved {
+                reference = strictException,
+                target = strictException,
+                got = "refused: HostPart at 5",
+              },
+            ]
+            excepted,
+        ]
+
+-- # Query pairs (design § 4.3)
+
+-- The key's `searchParams` of a case: `URLSearchParams(search).toString()` of
+-- the expected URL, the serialization of its parsed pairs.
+searchParamsOf : Case -> Option String
+searchParamsOf c = do
+  e <- c.expected
+  e.searchParams
+
+-- The cases that carry `searchParams`, each with the text the key expects.
+withSearchParams : List Case -> List (Case, String)
+withSearchParams cases =
+  flatMap (c => option [] (s => [(c, s)]) (searchParamsOf c)) cases
+
+-- The serialization of our pairs of the case, or `None` when `ours` refuses
+-- the case.
+serialized : Case -> Option (Result UrlError String)
+serialized c = match ours c
+  Ok u => Some (map encodePairs (pairs u))
+  Err _ => None
+
+-- A case ours accepts whose serialized pairs are not the key's.
+differs : (Case, String) -> Bool
+differs (c, expected) = match serialized c
+  Some got => got /= Ok expected
+  None => False
+
+describeSearch : Case -> String -> String
+describeSearch c expected =
+  "\{intToString c.index}: \{debug c.input} base \{debug c.base} expected \{debug expected}"
+
+isCompared : (Case, String) -> Bool
+isCompared (c, _) = isSome (serialized c)
+
+{- Of the 9 cases that carry `searchParams`, how many `ours` accepts (compared)
+   and how many it refuses. -}
+test "searchParams: the cases ours accepts serialize their pairs as the key does" = withCases
+  (cases =>
+    let carried = withSearchParams cases
+    let compared = filter isCompared carried
+    expectAll [
+      expectEqual 9 (length carried),
+      expectEqual
+        []
+        (map (p => describeSearch (fst p) (snd p)) (filter differs carried)),
+      expectEqual 3 (length compared),
+      expectEqual 6 (count (not << isCompared) carried),
+    ])

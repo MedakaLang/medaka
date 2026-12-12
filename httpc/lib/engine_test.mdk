@@ -1,0 +1,362 @@
+-- Tests for `lib/engine.mdk`. Every script is fed whole, in 1-byte pieces and
+-- in 7-byte pieces, and each split must end in the same step and body. The
+-- persistence and empty-feed tests drive one engine by hand.
+
+import bytes.{encodeUtf8}
+import lib.engine.{
+  Engine,
+  Step(..),
+  feed,
+  maxInterimResponses,
+  maxWireBytes,
+  start,
+}
+import lib.error.{Ceiling(..), HttpError(..)}
+import string.{repeat}
+import test.{Expectation, expectAll, expectEach, expectEqual, fail}
+import testkit.script.{
+  continue100,
+  describe,
+  done,
+  failed,
+  fed,
+  fedThenClosed,
+  feedAll,
+  feedAllThenClose,
+  final200,
+  inEverySplit,
+  needMore,
+  outcome,
+  pieces,
+}
+
+-- # Split invariance
+
+test "split invariance: a declared, a chunked and a bodiless response end the same in every split" = expectEach
+  [
+    (
+      "declared",
+      fed
+        "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello"
+        (done 200 "hello" 0),
+    ),
+    (
+      "declared empty",
+      fed "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n" (done 200 "" 0),
+    ),
+    (
+      "chunked with a trailer",
+      fed
+        "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\nx-t: v\r\n\r\n"
+        (done 200 "abcde" 0),
+    ),
+    (
+      "204 then three bytes",
+      fed "HTTP/1.1 204 No Content\r\n\r\nabc" (done 204 "" 3),
+    ),
+    (
+      "a head cut short",
+      fed "HTTP/1.1 200 OK\r\ncontent-le" needMore,
+    ),
+    (
+      "a declared body cut short",
+      fed "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhel" needMore,
+    ),
+    (
+      "a malformed field, at the close",
+      fedThenClosed
+        "HTTP/1.1 200 OK\r\nbad field\r\n\r\n"
+        (failed "ResponseMalformed"),
+    ),
+  ]
+
+-- # Persistence
+
+-- The engine that holds the head of a 5-byte declared body, fed byte by byte.
+awaitingBody : Step
+awaitingBody =
+  feedAll
+    (pieces 1 (encodeUtf8 "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n"))
+    (start maxWireBytes)
+
+-- `k` of the engine a `NeedMore` carries; a failure for any other step.
+withEngine : (Engine -> Expectation) -> Step -> Expectation
+withEngine k (NeedMore engine) = k engine
+withEngine _ other = fail "expected NeedMore, got \{describe other}"
+
+-- Feeds `engine` "he", then "world" to the same engine, then finishes the
+-- first continuation with "llo".
+twoContinuations : Engine -> Expectation
+twoContinuations engine =
+  let partial = feed (encodeUtf8 "he") engine
+  let other = feed (encodeUtf8 "world") engine
+  expectEach [
+    (
+      "the second continuation",
+      expectEqual (done 200 "world" 0) (outcome other),
+    ),
+    (
+      "the first continuation, finished after the second ran",
+      withEngine
+        (first =>
+          expectEqual
+            (done 200 "hello" 0)
+            (outcome (feed (encodeUtf8 "llo") first)))
+        partial,
+    ),
+    (
+      "the first engine, fed the whole body again",
+      expectEqual
+        (done 200 "hello" 0)
+        (outcome (feed (encodeUtf8 "hello") engine)),
+    ),
+  ]
+
+test "persistence: one NeedMore engine fed two different continuations gives each its own answer" =
+  withEngine twoContinuations awaitingBody
+
+-- # Interim responses
+
+test "interim: at most five interim responses" =
+  expectEqual 5 maxInterimResponses
+
+test "interim: five interim responses then a final one is Done" =
+  fed (repeat 5 continue100 ++ final200) (done 200 "hi" 0)
+
+test "interim: a sixth interim response is CeilingExceeded InterimCeiling" =
+  fed
+    (repeat 6 continue100 ++ final200)
+    (failed "CeilingExceeded InterimCeiling")
+
+test "interim: a 199 is dropped, and the 200 after it is the final response" =
+  fed
+    "HTTP/1.1 199 Misc\r\n\r\n\{final200}\{final200}"
+    (done 200 "hi" (stringLength final200))
+
+test "interim: a 101 is ResponseMalformed" =
+  fed
+    "HTTP/1.1 101 Switching Protocols\r\nupgrade: x\r\n\r\n"
+    (failed "ResponseMalformed")
+
+-- # The framing-field refusal
+
+test "framing guard: an interim response's head with content-length is refused before the next response" =
+  fed
+    "HTTP/1.1 100 Continue\r\ncontent-length: 42\r\n\r\nGOOD\{final200}EVIL"
+    (failed "ResponseMalformed")
+
+test "framing guard: a head the guard refuses is refused with only its head fed, and after an interim response" = expectEach
+  [
+    (
+      "first head",
+      fed
+        "HTTP/1.1 204 No Content\r\ntransfer-encoding: chunked\r\n\r\n"
+        (failed "ResponseMalformed"),
+    ),
+    (
+      "after an interim response",
+      fed
+        "\{continue100}HTTP/1.1 304 Not Modified\r\nContent-Length: 4\r\n\r\n"
+        (failed "ResponseMalformed"),
+    ),
+  ]
+
+test "framing guard: a 200 with content-length, and a 204 with a field that only contains the name, are not refused" = expectEach
+  [
+    ("a 200", fed final200 (done 200 "hi" 0)),
+    (
+      "a 204",
+      fed
+        "HTTP/1.1 204 No Content\r\nx-content-length-hint: 1\r\n\r\n"
+        (done 204 "" 0),
+    ),
+  ]
+
+test "framing guard: content-length 0 on a 204 is delivered, and on a 100 the final response is" = expectEach
+  [
+    (
+      "a 204",
+      fed "HTTP/1.1 204 No Content\r\ncontent-length: 0\r\n\r\n" (done 204 "" 0),
+    ),
+    (
+      "a 100",
+      fed
+        "HTTP/1.1 100 Continue\r\ncontent-length: 0\r\n\r\n\{final200}"
+        (done 200 "hi" 0),
+    ),
+  ]
+
+test "framing guard: a head the stdlib rejects for another reason is refused" =
+  fed
+    "HTTP/1.1 204\r\ncontent-length: 4\r\n\r\nEVIL"
+    (failed "ResponseMalformed")
+
+-- # Ceilings
+
+test "early ceiling: content-length 5242881 fails with only the head fed" =
+  fed
+    "HTTP/1.1 200 OK\r\ncontent-length: 5242881\r\n\r\n"
+    (failed "CeilingExceeded ParserCeiling")
+
+-- A close-delimited response of exactly 100 bytes: a head, then a body.
+untilClose100Head : String
+untilClose100Head = "HTTP/1.1 200 OK\r\n\r\n"
+
+untilClose100Body : String
+untilClose100Body = repeat (100 - stringLength untilClose100Head) "x"
+
+untilClose100 : String
+untilClose100 = untilClose100Head ++ untilClose100Body
+
+test "wire ceiling: a close-delimited body fails at the first feed past start's ceiling" = expectEach
+  [
+    (
+      "at the ceiling, still reading",
+      inEverySplit feedAll 100 untilClose100 needMore,
+    ),
+    (
+      "at the ceiling, then the close",
+      inEverySplit
+        feedAllThenClose
+        100
+        untilClose100
+        (done 200 untilClose100Body 0),
+    ),
+    (
+      "one byte past it",
+      inEverySplit
+        feedAll
+        100
+        (untilClose100 ++ "y")
+        (failed "CeilingExceeded WireCeiling"),
+    ),
+    (
+      "the first feed past it fails",
+      withEngine
+        (engine =>
+          expectEqual
+            (failed "CeilingExceeded WireCeiling")
+            (outcome (feed (encodeUtf8 "y") engine)))
+        (feedAll [encodeUtf8 untilClose100] (start 100)),
+    ),
+  ]
+
+test "wire ceiling: a response that ends within the ceiling is Done, whatever follows" =
+  inEverySplit
+    feedAll
+    40
+    "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi\{repeat 50 "z"}"
+    (done 200 "hi" 50)
+
+test "wire ceiling: start clamps a larger ceiling to maxWireBytes" = expectAll [
+  expectEqual maxWireBytes (start (maxWireBytes + 1)).room,
+  expectEqual 4096 (start 4096).room,
+]
+
+test "wire ceiling: maxWireBytes is 6,733,824" =
+  expectEqual 6733824 maxWireBytes
+
+test "wire ceiling: a response that ends past the ceiling within one feed is WireCeiling" =
+  inEverySplit
+    feedAll
+    (stringLength final200 - 1)
+    final200
+    (failed "CeilingExceeded WireCeiling")
+
+-- An interim response, then a final one.
+afterInterim : String
+afterInterim = continue100 ++ final200
+
+test "wire ceiling: an interim response's bytes count against it" = expectEach [
+  (
+    "the exchange fits",
+    inEverySplit
+      feedAll
+      (stringLength afterInterim)
+      afterInterim
+      (done 200 "hi" 0),
+  ),
+  (
+    "one byte short",
+    inEverySplit
+      feedAll
+      (stringLength afterInterim - 1)
+      afterInterim
+      (failed "CeilingExceeded WireCeiling"),
+  ),
+]
+
+test "wire ceiling: past an interim response, the diagnostic names the exchange's ceiling" =
+  let ceiling = stringLength afterInterim - 1
+  match feedAll [encodeUtf8 afterInterim] (start ceiling)
+    Failed (CeilingExceeded WireCeiling message) =>
+      expectEqual
+        "httpc: the exchange passes its \{intToString ceiling}-byte wire ceiling"
+        message
+    other => fail "expected WireCeiling, got \{describe other}"
+
+-- # The close
+
+test "close: a close-delimited response ends at peerClosed" = expectEach [
+  ("before the close", fed "HTTP/1.1 200 OK\r\n\r\nuntil close" needMore),
+  (
+    "at the close",
+    fedThenClosed
+      "HTTP/1.1 200 OK\r\n\r\nuntil close"
+      (done 200 "until close" 0),
+  ),
+]
+
+test "close: zero bytes then the close is NoResponse" =
+  fedThenClosed "" (failed "NoResponse")
+
+test "close: a declared body cut short at the close is ResponseMalformed" =
+  fedThenClosed
+    "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nhello"
+    (failed "ResponseMalformed")
+
+-- # Excess
+
+test "excess: a declared body plus 5 bytes is Done with 5" = expectEach [
+  ("none", fed final200 (done 200 "hi" 0)),
+  (
+    "five",
+    fed "\{final200}EXTRA" (done 200 "hi" 5),
+  ),
+]
+
+-- # Empty feeds
+
+test "empty feed: an empty chunk changes nothing and is not a close" = expectEach
+  [
+    (
+      "between every byte",
+      expectEqual
+        (done 200 "hi" 0)
+        (outcome
+          (feedAll
+            (flatMap (p => [empty, p]) (pieces 1 (encodeUtf8 final200)))
+            (start maxWireBytes))),
+    ),
+    (
+      "on its own, then the close",
+      expectEqual
+        (failed "NoResponse")
+        (outcome (feedAllThenClose [empty, empty] (start maxWireBytes))),
+    ),
+    (
+      "on an engine that holds a head",
+      withEngine
+        (engine => expectEqual needMore (outcome (feed empty engine)))
+        awaitingBody,
+    ),
+    (
+      "an engine fed an empty chunk reads on as before",
+      withEngine
+        (engine =>
+          expectEqual
+            (done 200 "hello" 0)
+            (outcome (feedAll [empty, encodeUtf8 "hello"] engine)))
+        awaitingBody,
+    ),
+  ]

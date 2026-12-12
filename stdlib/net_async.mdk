@@ -58,6 +58,12 @@ timedOutError = "EAGAIN: timed out"
 
 {- | Connects to `host` on `port`, parking until the connection is made.
 
+   Each address `host` resolves to is tried in turn, the next one when the
+   attempt on the one before it fails, all within the one wait
+   (`connectWithin`'s `d` bounds them together). An address that never
+   answers holds the dial, and the addresses after it are not tried. An
+   `Err` is the last address's failure.
+
    Looking up the address of `host` still blocks. Only the connection
    attempt parks, which is the part an unreachable or overloaded peer can
    hold up for a long time. When the result is an `Err`, the socket has

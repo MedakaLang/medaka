@@ -1,0 +1,882 @@
+{- | The pure rules of `boundary`, each over one synthetic input.
+
+   A parse is written as the S-expressions `medaka snapshot` renders, and a
+   file list as the canonical paths the loader opened. The rules that spawn
+   the compiler and walk a tree are graded in `xcrypto/test/boundary_test.mdk`,
+   over scratch trees. -}
+import test.{Expectation(..), expectAll, expectEqual}
+import testkit.boundary.{
+  Boundary(..),
+  DepRoot(..),
+  Dir(..),
+  Manifest(..),
+  ProjectFile(..),
+  Reach(..),
+  Report(..),
+  Resolved(..),
+  Source(..),
+  Spelled(..),
+  bindingFindings,
+  closureFindings,
+  declFindings,
+  fenceFindings,
+  implFindings,
+  importFindings,
+  instanceFindings,
+  interfaceNames,
+  manifestFindings,
+  nestedManifestFindings,
+  resolvedManifestFindings,
+  ownFileFindings,
+  registered,
+  rootFindings,
+  rowLabels,
+  shadowFindings,
+  spellingFindings,
+  targetFindings,
+  testFindings,
+  tlsBoundary,
+  x509Boundary,
+  xcryptoBoundary,
+}
+import testkit.compiler_view.{Sexp, readSexps}
+
+-- # rowLabels
+
+test "rowLabels: a label in a row" =
+  expectEqual ["Clock"] (rowLabels "f : Unit -> <Clock> Int")
+
+test "rowLabels: a label's parameter is not part of it" =
+  expectEqual
+    ["Sign"]
+    (rowLabels "signIt : Key -> <Sign {\"commit\", \"service-auth\"}> Sig")
+
+test "rowLabels: a row variable is not a label" = expectAll [
+  expectEqual [] (rowLabels "generic : (Unit -> <a> Int) -> <a> Int"),
+  expectEqual ["Clock"] (rowLabels "f : Unit -> <Clock | e> Int"),
+  expectEqual ["Clock"] (rowLabels "f : Unit -> <e | Clock> Int"),
+]
+
+test "rowLabels: every row of the line, each label once, in order" =
+  expectEqual
+    ["Stdout", "FileRead", "FileWrite"]
+    (rowLabels
+      "f : (Unit -> <Stdout> Unit) -> <FileRead d, FileWrite d, Stdout> Int")
+
+test "rowLabels: a row nested in a label's argument" =
+  expectEqual
+    ["Clock", "Mint"]
+    (rowLabels "f : <Mint (Unit -> <Clock> Int)> Int")
+
+test "rowLabels: an arrow and a constraint arrow close no row" = expectAll [
+  expectEqual [] (rowLabels "f : Eq a => a -> a -> Bool"),
+  expectEqual ["IO"] (rowLabels "f : Eq a => a -> <IO> Bool"),
+]
+
+test "rowLabels: a label with a string argument, and a string holding an angle" = expectAll
+  [
+    expectEqual ["FFI"] (rowLabels "cfoo : Int -> <FFI \"c\"> Int"),
+    expectEqual ["FFI"] (rowLabels "cfoo : Int -> <FFI \"c>d\"> Int"),
+  ]
+
+test "rowLabels: a label applied to a variable, and an empty row" = expectAll [
+  expectEqual ["FileRead"] (rowLabels "f : DataDir d -> <FileRead d> Int"),
+  expectEqual [] (rowLabels "f : Int -> <> Int"),
+]
+
+test "rowLabels: a closing angle inside a label's string closes no row" =
+  expectEqual
+    ["Env", "Clock"]
+    (rowLabels "f : Int -> <Env {\"x>\"}, Clock> Int")
+
+test "rowLabels: a label string ending in an escaped backslash closes" = expectAll
+  [
+    expectEqual
+      ["Clock", "Env"]
+      (rowLabels "f : a -> <Clock, Env {\"a\\\\\"}> Int"),
+    expectEqual
+      ["Env", "Clock"]
+      (rowLabels "f : a -> <Env {\"a\\\\\", \"b\"}, Clock> Int"),
+  ]
+
+test "rowLabels: an escaped quote inside a label's string does not close it" =
+  expectEqual
+    ["Env", "Clock"]
+    (rowLabels "f : a -> <Env {\"a\\\">\"}, Clock> Int")
+
+test "rowLabels: a row nested in an atom keeps its commas inside the atom" =
+  expectEqual ["Foo", "Clock"] (rowLabels "f : a -> <Foo <e, f>, Clock> Int")
+
+-- # bindingFindings
+
+checkOut : String
+checkOut =
+  "viaAlias : Unit -> <Clock> DateTime\ngeneric : (Unit -> <a> Int) -> <a> Int\n-- m.mdk: ok (2 declaration(s) checked, 0 errors)\n"
+
+test "bindingFindings: a host label in a binding is a finding" =
+  expectEqual
+    ["m.mdk: names Clock in viaAlias : Unit -> <Clock> DateTime"]
+    (bindingFindings [] "m.mdk" checkOut)
+
+test "bindingFindings: an allowed label is not" =
+  expectEqual [] (bindingFindings ["Clock"] "m.mdk" checkOut)
+
+test "bindingFindings: the summary line is not a binding" =
+  expectEqual
+    []
+    (bindingFindings
+      []
+      "m.mdk"
+      "-- m.mdk: ok (1 declaration(s) checked, <Clock>)")
+
+-- # Parses
+
+-- | `grade` over the declarations `text` reads as; a text that does not read fails.
+withDecls : String -> (List Sexp -> Expectation) -> Expectation
+withDecls text grade = match readSexps text
+  Err e => Fail "the synthetic parse did not read: \{e}" "a parse" "an Err"
+  Ok decls => grade decls
+
+-- | `declFindings` with no label allowed, over the parse `text`.
+declared : String -> List String -> Expectation
+declared text want =
+  withDecls text (decls => expectEqual want (declFindings [] "m.mdk" decls))
+
+-- # declFindings
+
+test "declFindings: a row in a data field" = declared
+  """(DData Abstract "Ops" () ((variant "Ops" (ConPos (TyFun (TyCon "Unit") (TyEffect ("Clock") None (TyCon "Float")))))) ())"""
+  ["m.mdk: declaration names Clock: DData Ops"]
+
+test "declFindings: a parameterised atom, a row type and a binder's domain" = expectAll
+  [
+    declared
+      r"""(DNewtype false "Ops" () "Ops" (TyEffect ((atom "Env" "a\")b") (atom "FFI" "c")) None (TyCon "Int")) ())"""
+      ["m.mdk: declaration names Env, FFI: DNewtype Ops"],
+    declared
+      """(DTypeSig false "f" (TyFun (TyNamed "h" (TyCon "Handle") "FileRead*") (TyRow ("Net") None)))"""
+      ["m.mdk: declaration names Net, FileRead: DTypeSig f"],
+  ]
+
+test "declFindings: a row variable, an allowed label and a binder with no domain" = expectAll
+  [
+    declared
+      """(DTypeAlias false "T" ("e") (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Int"))))"""
+      [],
+    declared
+      """(DTypeSig false "f" (TyFun (TyNamed "h" (TyCon "Handle")) (TyCon "Int")))"""
+      [],
+    withDecls
+      """(DTypeSig false "f" (TyEffect ((atom "Trust" "x")) None (TyCon "Int")))"""
+      (decls => expectEqual [] (declFindings ["Trust"] "m.mdk" decls)),
+  ]
+
+test "declFindings: a label in a string is not a row" =
+  declared
+    r"""(DFunDef false "msg" () (ELit (LString "(TyEffect (\"Clock\") None")))"""
+    []
+
+test "declFindings: a row in an annotation inside a body, and under an attribute" = expectAll
+  [
+    declared
+      """(DFunDef false "f" ((PVar "x")) (EDo ((DoLet (PVar "g") (EAnnot (EVar "now") (TyEffect ("Clock") None (TyCon "Float")))))))"""
+      ["m.mdk: declaration names Clock: DFunDef f"],
+    declared
+      """(DAttrib (AttrInline) (DTypeSig false "f" (TyEffect ("IO") None (TyCon "Unit"))))"""
+      ["m.mdk: declaration names IO: DTypeSig f"],
+  ]
+
+test "declFindings: a row atom of a shape the compiler does not write is a finding" = declared
+  """(DTypeSig false "f" (TyEffect ((weird "X")) None (TyCon "Int")))"""
+  ["m.mdk: declaration names (unreadable row atom): DTypeSig f"]
+
+-- # implFindings and interfaceNames
+
+test "implFindings: an impl of an interface that is not vetted" = withDecls
+  """(DImpl false "Tick" ((TyCon "Int")) () ((im "tick" ((PVar "x")) (EVar "x"))))"""
+  (decls =>
+    expectEqual
+      ["m.mdk: impl of Tick, which is not a vetted interface"]
+      (implFindings ["Eq"] "m.mdk" decls))
+
+test "implFindings: a vetted impl, with a context" = withDecls
+  """(DImpl false "Eq" ((TyApp (TyCon "Box") (TyVar "a"))) ((req "Show" ((TyVar "a")))) ())"""
+  (decls => expectEqual [] (implFindings ["Eq"] "m.mdk" decls))
+
+test "implFindings: an impl whose interface is not a string is a finding" = withDecls
+  "(DImpl false (TyCon \"Tick\") () () ())"
+  (decls =>
+    expectEqual
+      ["m.mdk: impl whose interface the reader cannot name"]
+      (implFindings ["Tick"] "m.mdk" decls))
+
+test "interfaceNames: declared interfaces, exported or not" = withDecls
+  """(DInterface true false "Tick" ("a") () ())
+(DInterface false false "Tock" ("a") ((super "Ord" ("a"))) ())"""
+  (decls => expectEqual ["Tick", "Tock"] (interfaceNames decls))
+
+-- # testFindings
+
+test "testFindings: a test and a prop, and nothing else" = expectAll [
+  withDecls
+    """(DTest false "t" (EVar "x"))
+(DProp false "p" ((pp "n" (TyCon "Int"))) (EVar "n"))"""
+    (decls =>
+      expectEqual
+        [
+          "m.mdk: test declaration \"t\" in a module that is not a *_test.mdk sibling",
+          "m.mdk: prop declaration \"p\" in a module that is not a *_test.mdk sibling",
+        ]
+        (testFindings "m.mdk" decls)),
+  withDecls
+    """(DFunDef false "test" () (ELit (LString "(DProp false \"p\")")))"""
+    (decls => expectEqual [] (testFindings "m.mdk" decls)),
+]
+
+-- # spellingFindings and shadowFindings
+
+-- | `spellingFindings` over the parse `text`, with `list` and `crypto/sha256`
+-- as the stdlib and `lib` as the one allowed directory.
+spelled : String -> List String -> Expectation
+spelled text want = withDecls text (decls =>
+  expectEqual
+    want
+    (spellingFindings ["list", "crypto/sha256"] ["lib"] [] "m.mdk" decls))
+
+-- | `spellingFindings` over the parse `text`, with `lib` allowed and the
+-- deps row `xcrypto.lib`, `x509.lib`.
+spelledWithRow : String -> List String -> Expectation
+spelledWithRow text want = withDecls text (decls =>
+  expectEqual
+    want
+    (spellingFindings
+      ["list"]
+      ["lib"]
+      [("xcrypto", "lib"), ("x509", "lib")]
+      "m.mdk"
+      decls))
+
+test "spellingFindings: a module of a directory the deps row names" =
+  spelledWithRow
+    """(DUse false (UseGroup ("xcrypto" "lib" "a") ((mem "a" false))))
+(DUse false (UseWild ("x509" "lib" "s")))
+(DUse false (UseAlias ("xcrypto" "lib" "sub" "b") "B"))
+(DUse false (UseName ("x509" "lib" "s" "s")))"""
+    []
+
+test "spellingFindings: a dependency directory the row does not name, a bare dependency directory, and an undeclared dependency" = spelledWithRow
+  """(DUse false (UseGroup ("xcrypto" "vartime" "v") ((mem "v" false))))
+(DUse false (UseGroup ("xcrypto" "lib") ((mem "a" false))))
+(DUse false (UseWild ("other" "lib" "o")))"""
+  [
+    "m.mdk: imports xcrypto.vartime.v, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
+    "m.mdk: imports xcrypto.lib, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
+    "m.mdk: imports other.lib.o, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
+  ]
+
+test "spellingFindings: a stdlib module, and a module spelled from an allowed directory" =
+  spelled
+    """(DUse false (UseGroup ("list") ((mem "sort" false))))
+(DUse false (UseName ("crypto" "sha256" "digest")))
+(DUse false (UseWild ("lib" "helper")))
+(DUse true (UseAlias ("lib" "sub" "h") "H"))"""
+    []
+
+test "spellingFindings: a bare sibling, a directory not allowed, and a bare directory" = spelled
+  """(DUse false (UseGroup ("helper") ((mem "h" false))))
+(DAttrib ((AttrDeprecated "x")) (DUse false (UseWild ("vartime" "fast"))))
+(DUse false (UseName ("lib" "helper")))"""
+  [
+    "m.mdk: imports helper, which is neither a stdlib module nor spelled from one of [lib]",
+    "m.mdk: imports vartime.fast, which is neither a stdlib module nor spelled from one of [lib]",
+    "m.mdk: imports lib, which is neither a stdlib module nor spelled from one of [lib]",
+  ]
+
+test "spellingFindings: an import of a shape the compiler does not write is a finding" = spelled
+  """(DUse false (UseOther ("lib" "helper")))"""
+  ["m.mdk: an import whose module the reader cannot name"]
+
+-- | `rootFindings` over the parse `text`, with `lib` the one allowed directory,
+-- the project at `/p/x`, and the files `lib/helper.mdk` and `lib/sub/y.mdk`
+-- in it. The loader opened `files`.
+rooted : String -> List String -> List String -> Expectation
+rooted text files want = withDecls text (decls =>
+  expectEqual
+    want
+    (rootFindings
+      ["lib"]
+      "/p/x"
+      [
+        ProjectFile {
+          relative = "lib/helper.mdk",
+          resolved = "/p/x/lib/helper.mdk",
+        },
+        ProjectFile {
+          relative = "lib/sub/y.mdk",
+          resolved = "/p/x/lib/sub/y.mdk",
+        },
+      ]
+      "m.mdk"
+      files
+      decls))
+
+test "rootFindings: an import whose project-root file the loader read is clean" =
+  rooted
+    """(DUse false (UseGroup ("lib" "helper") ((mem "h" false))))
+(DUse false (UseWild ("lib" "sub" "y")))
+(DUse false (UseName ("lib" "helper" "h")))
+(DUse false (UseGroup ("list") ((mem "sort" false))))
+(DUse false (UseGroup ("helper") ((mem "h" false))))"""
+    ["/p/x/lib/helper.mdk", "/p/x/lib/sub/y.mdk", "/r/stdlib/list.mdk"]
+    []
+
+test "rootFindings: an import whose file is absent at the project root is a finding, whatever the loader read" =
+  rooted
+    """(DUse false (UseGroup ("lib" "x") ((mem "h" false))))
+(DAttrib ((AttrDeprecated "x")) (DUse false (UseAlias ("lib" "sub" "z") "Z")))"""
+    ["/p/x/lib/lib/x.mdk", "/p/x/lib/sub/lib/z.mdk"]
+    [
+      "m.mdk: imports lib.x, but /p/x/lib/x.mdk does not exist, so an importer elsewhere in the project resolves it to another file",
+      "m.mdk: imports lib.sub.z, but /p/x/lib/sub/z.mdk does not exist, so an importer elsewhere in the project resolves it to another file",
+    ]
+
+test "rootFindings: an import whose project-root file exists but was not the one read is a finding" =
+  rooted
+    """(DUse false (UseGroup ("lib" "helper") ((mem "h" false))))"""
+    ["/p/x/lib/lib/helper.mdk"]
+    [
+      "m.mdk: imports lib.helper, but the loader did not read /p/x/lib/helper.mdk for it, which an importer elsewhere in the project reads",
+    ]
+
+test "shadowFindings: a file whose path ends with a stdlib module's path, at a segment boundary" =
+  expectEqual
+    [
+      "x/test/list.mdk: has the path of the stdlib module list, which it replaces for an importer in its directory",
+      "x/list.mdk: has the path of the stdlib module list, which it replaces for an importer in its directory",
+      "x/a/crypto/sha256.mdk: has the path of the stdlib module crypto.sha256, which it replaces for an importer in its directory",
+    ]
+    (shadowFindings
+      ["list", "crypto/sha256"]
+      "x"
+      [
+        "test/list.mdk",
+        "list.mdk",
+        "a/crypto/sha256.mdk",
+        "lib/mylist.mdk",
+        "sha256.mdk",
+        "test/list_test.mdk",
+      ])
+
+-- # importFindings and fenceFindings
+
+reach : Reach
+reach = Reach {
+  stdlib = "/r/stdlib",
+  allowed = [Dir { name = "lib", canonical = "/p/x/lib" }],
+  fenced = [Dir { name = "vartime", canonical = "/p/x/vartime" }],
+}
+
+test "importFindings: the stdlib and an allowed directory, at any depth" =
+  expectEqual
+    []
+    (importFindings reach "m.mdk" [
+      "/r/stdlib/string.mdk", "/r/stdlib/crypto/sha256.mdk",
+      "/p/x/lib/sub/a.mdk"
+    ])
+
+test "importFindings: a fenced file gets the fence's finding only" =
+  expectEqual
+    ["m.mdk: loads /p/x/vartime/fast.mdk, which is fenced off by vartime"]
+    (importFindings reach "m.mdk" ["/p/x/vartime/fast.mdk"])
+
+test "importFindings: a file outside, and one whose directory only starts the same" =
+  expectEqual
+    [
+      "m.mdk: loads /p/x/time.mdk, which is neither in the stdlib nor under one of [lib]",
+      "m.mdk: loads /p/x/library/a.mdk, which is neither in the stdlib nor under one of [lib]",
+      "m.mdk: loads /r/stdlibx/a.mdk, which is neither in the stdlib nor under one of [lib]",
+    ]
+    (importFindings reach "m.mdk" [
+      "/p/x/time.mdk", "/p/x/library/a.mdk", "/r/stdlibx/a.mdk"
+    ])
+
+test "importFindings and fenceFindings: an empty or relative directory path admits and fences nothing, and is a finding" = expectAll
+  [
+    expectEqual
+      [
+        "m.mdk: the directory stdlib has no absolute canonical path: \"\"",
+        "m.mdk: the directory lib has no absolute canonical path: \"\"",
+        "m.mdk: the directory vartime has no absolute canonical path: \"p/x/vartime\"",
+        "m.mdk: loads /p/x/lib/a.mdk, which is neither in the stdlib nor under one of [lib]",
+      ]
+      (importFindings
+        Reach {
+          stdlib = "",
+          allowed = [Dir { name = "lib", canonical = "" }],
+          fenced = [Dir { name = "vartime", canonical = "p/x/vartime" }],
+        }
+        "m.mdk"
+        ["/p/x/lib/a.mdk"]),
+    expectEqual
+      ["m.mdk: the directory vartime has no absolute canonical path: \"\""]
+      (fenceFindings
+        [Dir { name = "vartime", canonical = "" }]
+        "m.mdk"
+        ["/p/x/vartime/f.mdk"]),
+  ]
+
+test "fenceFindings: a shell module may load anything but a fenced directory" =
+  expectEqual
+    ["m.mdk: loads /p/x/vartime/f.mdk, which is fenced off by vartime"]
+    (fenceFindings reach.fenced "m.mdk" [
+      "/p/x/ext/a.mdk", "/p/x/vartime/f.mdk", "/r/stdlib/io.mdk"
+    ])
+
+-- # ownFileFindings
+
+test "ownFileFindings: a list that holds the module, among others, is clean" =
+  expectEqual
+    []
+    (ownFileFindings "m.mdk" "/p/x/lib/m.mdk" [
+      "/r/stdlib/string.mdk", "/p/x/lib/m.mdk"
+    ])
+
+test "ownFileFindings: a list without the module is a finding, empty or not" = expectAll
+  [
+    expectEqual
+      ["m.mdk: the loaded files do not list the module itself, /p/x/lib/m.mdk"]
+      (ownFileFindings "m.mdk" "/p/x/lib/m.mdk" ["/r/stdlib/string.mdk"]),
+    expectEqual
+      ["m.mdk: the loaded files do not list the module itself, /p/x/lib/m.mdk"]
+      (ownFileFindings "m.mdk" "/p/x/lib/m.mdk" []),
+    expectEqual
+      ["m.mdk: the loaded files do not list the module itself, /p/x/lib/m.mdk"]
+      (ownFileFindings "m.mdk" "/p/x/lib/m.mdk" ["/p/x/lib/other_m.mdk"]),
+  ]
+
+-- # The dependency rule
+
+test "registered: one instance per project, with the fences and deps rows the rule names" = expectAll
+  [
+    expectEqual ["xcrypto", "x509", "tls"] (map (b => b.project) registered),
+    expectEqual [] xcryptoBoundary.deps,
+    expectEqual
+      [("lib", [("xcrypto", "lib"), ("xcrypto", "vartime")])]
+      x509Boundary.deps,
+    expectEqual
+      [("lib", [("xcrypto", "lib"), ("x509", "lib")])]
+      tlsBoundary.deps,
+    expectEqual [("lib", "testkit")] x509Boundary.fences,
+    expectEqual [("lib", "testkit")] tlsBoundary.fences,
+    expectEqual xcryptoBoundary.pureIfaces tlsBoundary.pureIfaces,
+    expectEqual xcryptoBoundary.pureIfaces x509Boundary.pureIfaces,
+  ]
+
+-- | `importFindings` with `tls/lib`'s reach: its own directory and the two
+-- `xcrypto` directories it reaches.
+depReach : Reach
+depReach = Reach {
+  stdlib = "/r/stdlib",
+  allowed = [
+    Dir { name = "lib", canonical = "/r/tls/lib" },
+    Dir { name = "xcrypto/lib", canonical = "/r/xcrypto/lib" },
+    Dir { name = "xcrypto/vartime", canonical = "/r/xcrypto/vartime" },
+  ],
+  fenced = [Dir { name = "testkit", canonical = "/r/tls/testkit" }],
+}
+
+test "importFindings: a file under a dependency directory the reach holds" =
+  expectEqual
+    []
+    (importFindings depReach "m.mdk" [
+      "/r/tls/lib/u.mdk", "/r/xcrypto/vartime/v.mdk", "/r/xcrypto/lib/r.mdk"
+    ])
+
+test "importFindings: a dependency's test kit, outside the reach" =
+  expectEqual
+    [
+      "m.mdk: loads /r/xcrypto/testkit/t.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, xcrypto/vartime]",
+    ]
+    (importFindings depReach "m.mdk" ["/r/xcrypto/testkit/t.mdk"])
+
+-- | `targetFindings` over the parse `text` and the loaded `files`, with `lib`
+-- of `/r/tls` spelled as its own directory and `xcrypto.lib` as a deps-row
+-- directory. `lib/link.mdk` is a symbolic link to `/r/xcrypto/lib/r.mdk`, and
+-- `/r/xcrypto/lib/out.mdk` one to a file outside it.
+targeted : String -> List String -> List String -> Expectation
+targeted text files want = withDecls text (decls =>
+  expectEqual
+    want
+    (targetFindings
+      [
+        Spelled {
+          spelling = ["lib"],
+          spelledDir = "/r/tls/lib",
+          targets = [
+            ProjectFile { relative = "x.mdk", resolved = "/r/tls/lib/x.mdk" },
+            ProjectFile {
+              relative = "link.mdk",
+              resolved = "/r/xcrypto/lib/r.mdk",
+            },
+          ],
+        },
+      ]
+      [
+        Spelled {
+          spelling = ["xcrypto", "lib"],
+          spelledDir = "/r/xcrypto/lib",
+          targets = [
+            ProjectFile {
+              relative = "a.mdk",
+              resolved = "/r/xcrypto/lib/a.mdk",
+            },
+            ProjectFile {
+              relative = "out.mdk",
+              resolved = "/r/elsewhere/out.mdk",
+            },
+          ],
+        },
+      ]
+      "m.mdk"
+      files
+      decls))
+
+test "targetFindings: own and dependency targets that exist, lie under their directory and were loaded, and an own target R5 judges" =
+  targeted
+    """(DUse false (UseGroup ("lib" "x") ((mem "h" false))))
+(DUse false (UseName ("xcrypto" "lib" "a" "a")))
+(DUse false (UseAlias ("xcrypto" "lib" "a") "A"))
+(DUse false (UseGroup ("lib" "y") ((mem "h" false))))
+(DUse false (UseGroup ("list") ((mem "sort" false))))"""
+    ["/r/tls/lib/x.mdk", "/r/xcrypto/lib/a.mdk"]
+    []
+
+test "targetFindings: a link out of the spelled directory, a missing dependency target, and one the loader did not read" =
+  targeted
+    """(DUse false (UseGroup ("lib" "link") ((mem "r" false))))
+(DUse false (UseGroup ("xcrypto" "lib" "n") ((mem "n" false))))
+(DUse false (UseWild ("xcrypto" "lib" "a")))
+(DUse false (UseWild ("xcrypto" "lib" "out")))"""
+    [
+      "/r/xcrypto/lib/r.mdk", "/r/tls/lib/xcrypto/lib/n.mdk",
+      "/r/elsewhere/out.mdk"
+    ]
+    [
+      "m.mdk: imports lib.link, whose import target /r/xcrypto/lib/r.mdk is not under /r/tls/lib",
+      "m.mdk: imports xcrypto.lib.n, whose import target /r/xcrypto/lib/n.mdk does not exist, so the loader reads another file for it",
+      "m.mdk: imports xcrypto.lib.a, whose import target /r/xcrypto/lib/a.mdk is not among the files the loader opened for it",
+      "m.mdk: imports xcrypto.lib.out, whose import target /r/elsewhere/out.mdk is not under /r/xcrypto/lib",
+    ]
+
+-- | `xcrypto` as a check reached it: `lib/a` loads the stdlib's `list` and
+-- `lib/r`.
+xcryptoRoot : DepRoot
+xcryptoRoot = DepRoot {
+  depName = "xcrypto",
+  depDir = "/r/xcrypto",
+  depLoads = [
+    (
+      "/r/xcrypto/lib/a.mdk",
+      ["/r/stdlib/list.mdk", "/r/xcrypto/lib/r.mdk", "/r/xcrypto/lib/a.mdk"],
+    ),
+    ("/r/xcrypto/lib/r.mdk", ["/r/xcrypto/lib/r.mdk"]),
+  ],
+}
+
+test "closureFindings: every file a dependency module loads alone is loaded here" =
+  expectEqual
+    []
+    (closureFindings
+      [xcryptoRoot]
+      "m.mdk"
+      [
+        "/r/tls/lib/u.mdk", "/r/stdlib/list.mdk", "/r/xcrypto/lib/r.mdk",
+        "/r/xcrypto/lib/a.mdk", "/r/xcrypto2/lib/a.mdk"
+      ])
+
+test "closureFindings: a captured stdlib import, and a dependency file its instance never viewed" =
+  expectEqual
+    [
+      "m.mdk: captured import: /r/xcrypto/lib/a.mdk loads /r/stdlib/list.mdk when xcrypto views it, which m.mdk did not load",
+      "m.mdk: captured import not ruled out: /r/xcrypto/testkit/t.mdk is under the dependency xcrypto, whose instance views no module there",
+    ]
+    (closureFindings
+      [xcryptoRoot]
+      "m.mdk"
+      [
+        "/r/tls/lib/list.mdk", "/r/xcrypto/lib/r.mdk", "/r/xcrypto/lib/a.mdk",
+        "/r/xcrypto/testkit/t.mdk"
+      ])
+
+-- | The names `manifestFindings` is given as reserved.
+reservedForTest : List String
+reservedForTest =
+  ["list", "crypto", "lib", "vartime", "testkit", "shell", "test"]
+
+-- | An entry of `name` written as `path`, landing at `lands` where `/r/<name>`
+-- is wanted, whose manifest names `package`.
+resolvedAs : String -> String -> String -> Option String -> Resolved
+resolvedAs name path lands package = Resolved {
+  entry = name,
+  written = path,
+  lands = lands,
+  wanted = "/r/\{name}",
+  packageName = package,
+}
+
+-- | The manifest `t.toml` holding `text`, its project's deps rows naming `rows`.
+manifestText : String -> List String -> List Resolved -> Manifest
+manifestText text rows entries = Manifest {
+  manifestFile = "t.toml",
+  source = Text text,
+  rows = rows,
+  entries = entries,
+}
+
+test "manifestFindings: plain entries that land where they should, and an absent manifest no deps row needs" = expectAll
+  [
+    expectEqual
+      []
+      (manifestFindings
+        reservedForTest
+        (manifestText
+          """[package]
+name = "tls"
+
+[dependencies]
+xcrypto = "../xcrypto"
+
+x509 = "../x509"
+"""
+          ["xcrypto", "x509"]
+          [
+            resolvedAs "xcrypto" "../xcrypto" "/r/xcrypto" (Some "xcrypto"),
+            resolvedAs "x509" "../x509" "/r/x509" (Some "x509"),
+          ])),
+    expectEqual
+      []
+      (manifestFindings reservedForTest Manifest {
+        manifestFile = "t.toml",
+        source = Absent,
+        rows = [],
+        entries = [],
+      }),
+  ]
+
+test "manifestFindings: an undeclared deps-row name, a reserved name, a misdirected path and a misnamed package" = expectAll
+  [
+    expectEqual
+      [
+        "t.toml: dependency manifest: declares no dependency xcrypto, which a deps row names",
+      ]
+      (manifestFindings reservedForTest Manifest {
+        manifestFile = "t.toml",
+        source = Absent,
+        rows = ["xcrypto"],
+        entries = [],
+      }),
+    expectEqual
+      [
+        "t.toml: dependency manifest: lib is reserved: a stdlib module's first segment, a directory a registered instance names, shell or test",
+        "t.toml: dependency manifest: xcrypto = \"../xcrypto2\" is /r/xcrypto2, not /r/xcrypto",
+        "t.toml: dependency manifest: x509: /r/x509/medaka.toml names the package other, not x509",
+      ]
+      (manifestFindings
+        reservedForTest
+        (manifestText
+          """[dependencies]
+lib = "../lib"
+xcrypto = "../xcrypto2"
+x509 = "../x509"
+"""
+          ["xcrypto", "x509"]
+          [
+            resolvedAs "lib" "../lib" "/r/lib" (Some "lib"),
+            resolvedAs "xcrypto" "../xcrypto2" "/r/xcrypto2" (Some "xcrypto"),
+            resolvedAs "x509" "../x509" "/r/x509" (Some "other"),
+          ])),
+  ]
+
+test "manifestFindings: a trailing comment, a quoted key, a repeated name, a second header and a value that is not a path" =
+  expectEqual
+    [
+      "t.toml: dependency manifest: the [dependencies] header appears more than once",
+      "t.toml: dependency manifest: the line \"xcrypto = \\\"../xcrypto\\\" # note\" is not exactly name = \"path\"",
+      "t.toml: dependency manifest: the line \"\\\"x509\\\" = \\\"../x509\\\"\" is not exactly name = \"path\"",
+      "t.toml: dependency manifest: the line \"n = 1\" is not exactly name = \"path\"",
+      "t.toml: dependency manifest: \"x509\" = \"../x509\" was not resolved",
+      "t.toml: dependency manifest: n is not a path string",
+      "t.toml: dependency manifest: xcrypto is declared more than once",
+      "t.toml: dependency manifest: declares no dependency x509, which a deps row names",
+    ]
+    (manifestFindings
+      reservedForTest
+      (manifestText
+        """[dependencies]
+xcrypto = "../xcrypto" # note
+"x509" = "../x509"
+xcrypto = "../xcrypto"
+[dependencies]
+n = 1
+"""
+        ["xcrypto", "x509"]
+        [resolvedAs "xcrypto" "../xcrypto" "/r/xcrypto" (Some "xcrypto")]))
+
+test "instanceFindings: registered dependencies whose checks ran clean" =
+  expectEqual
+    []
+    (instanceFindings registered tlsBoundary [
+      ("xcrypto", Report { scanned = 3, findings = [] }),
+      ("x509", Report { scanned = 1, findings = [] }),
+    ])
+
+test "instanceFindings: an unregistered dependency, a cycle, a directory not pure there, and a dependency's findings" = expectAll
+  [
+    expectEqual
+      [
+        "dependency other: dependency instance: no registered instance names the project other",
+        "dependency x509: dependency instance: x509 is reached again while its own check runs, a cycle",
+        "dependency xcrypto: dependency instance: testkit is not a pure directory of its instance",
+        "dependency xcrypto: /r/xcrypto/lib/b.mdk: loads x",
+      ]
+      (instanceFindings
+        registered
+        { tlsBoundary |
+          deps = [
+            (
+              "lib",
+              [("xcrypto", "testkit"), ("other", "lib"), ("x509", "lib")],
+            ),
+          ],
+        }
+        [
+          (
+            "xcrypto",
+            Report { scanned = 3, findings = ["/r/xcrypto/lib/b.mdk: loads x"] },
+          ),
+        ]),
+    expectEqual
+      ["dependency x509: dependency instance: its check scanned no module"]
+      (instanceFindings registered tlsBoundary [
+        ("xcrypto", Report { scanned = 3, findings = [] }),
+        ("x509", Report { scanned = 0, findings = [] }),
+      ]),
+  ]
+
+test "nestedManifestFindings: the root manifest and a near-miss name are clean, a medaka.toml at any depth below the root is a finding" =
+  expectEqual
+    [
+      "/r/tls/lib/medaka.toml: nested manifest: the loader reads it in place of /r/tls/medaka.toml for every entry below it",
+      "/r/tls/test/deep/medaka.toml: nested manifest: the loader reads it in place of /r/tls/medaka.toml for every entry below it",
+    ]
+    (nestedManifestFindings "/r/tls" [
+      "/r/tls/medaka.toml", "/r/tls/lib", "/r/tls/lib/u.mdk",
+      "/r/tls/lib/medaka.toml", "/r/tls/lib/old-medaka.toml", "/r/tls/test",
+      "/r/tls/test/deep", "/r/tls/test/deep/medaka.toml"
+    ])
+
+nestedAt : String -> String
+nestedAt p =
+  "\{p}: nested manifest: the loader reads it in place of /r/tls/medaka.toml for every entry below it"
+
+test "nestedManifestFindings: a manifest name in any letter case below the root is a finding, the root manifest and a lookalike name are not" = expectAll
+  [
+    expectEqual
+      (map nestedAt [
+        "/r/tls/lib/Medaka.toml", "/r/tls/lib/MEDAKA.TOML",
+        "/r/tls/test/medaka.TOML", "/r/tls/test/deep/MeDaKa.ToMl"
+      ])
+      (nestedManifestFindings "/r/tls" [
+        "/r/tls/lib/Medaka.toml", "/r/tls/lib/MEDAKA.TOML",
+        "/r/tls/test/medaka.TOML", "/r/tls/test/deep/MeDaKa.ToMl"
+      ]),
+    expectEqual
+      []
+      (nestedManifestFindings "/r/tls" [
+        "/r/tls/medaka.toml", "/r/tls/lib/medaka.toml.bak",
+        "/r/tls/lib/medaka.toml~", "/r/tls/lib/notmedaka.toml",
+        "/r/tls/lib/Medaka.toml.bak", "/r/tls/lib/NOTMEDAKA.TOML",
+        "/r/tls/lib/medaka_toml"
+      ]),
+    expectEqual
+      [nestedAt "/r/tls/lib/Medaka.toml"]
+      (nestedManifestFindings "/r/tls" [
+        "/r/tls/medaka.toml", "/r/tls/lib/Medaka.toml"
+      ]),
+    expectEqual
+      (map nestedAt ["/r/tls/Medaka.toml", "/r/tls/MEDAKA.TOML"])
+      (nestedManifestFindings "/r/tls" [
+        "/r/tls/medaka.toml", "/r/tls/Medaka.toml", "/r/tls/MEDAKA.TOML"
+      ]),
+    expectEqual
+      [nestedAt "/r/tls/lib/medaKa.toml"]
+      (nestedManifestFindings "/r/tls" [
+        "/r/tls/lib/medaKa.toml", "/r/tls/lib/medaKa.toml.bak"
+      ]),
+    expectEqual
+      (map nestedAt [
+        "/r/tls/lib/medaka.toml", "/r/tls/.hidden/medaka.toml",
+        "/r/tls/.hidden/Medaka.toml"
+      ])
+      (nestedManifestFindings "/r/tls" [
+        "/r/tls/lib/medaka.toml", "/r/tls/.hidden/medaka.toml",
+        "/r/tls/.hidden/Medaka.toml"
+      ]),
+  ]
+
+resolvedAt : String -> String
+resolvedAt d =
+  "\{d}/medaka.toml: nested manifest: the filesystem resolves it, so the loader reads it in place of /r/tls/medaka.toml for every entry below it"
+
+test "resolvedManifestFindings: a directory whose probe finds a manifest is a finding, the project root and a directory the probe does not find are not" = expectAll
+  [
+    expectEqual
+      (map resolvedAt ["/r/tls/lib", "/r/tls/test/deep"])
+      (resolvedManifestFindings
+        "/r/tls"
+        ["/r/tls/lib", "/r/tls/lib/u.mdk", "/r/tls/test", "/r/tls/test/deep"]
+        [
+          ("/r/tls/lib", True),
+          ("/r/tls/lib/u.mdk", False),
+          ("/r/tls/test", False),
+          ("/r/tls/test/deep", True),
+        ]),
+    expectEqual
+      []
+      (resolvedManifestFindings
+        "/r/tls"
+        ["/r/tls/lib", "/r/tls/lib/u.mdk"]
+        [("/r/tls/lib", False), ("/r/tls/lib/u.mdk", False)]),
+    expectEqual
+      []
+      (resolvedManifestFindings "/r/tls" ["/r/tls/lib"] [("/r/tls", True)]),
+    expectEqual [] (resolvedManifestFindings "/r/tls" [] []),
+  ]
+
+test "resolvedManifestFindings: a directory the name form already refuses is not refused twice, one the name form does not see is" = expectAll
+  [
+    expectEqual
+      []
+      (resolvedManifestFindings
+        "/r/tls"
+        ["/r/tls/lib", "/r/tls/lib/Medaka.toml"]
+        [("/r/tls/lib", True)]),
+    expectEqual
+      []
+      (resolvedManifestFindings
+        "/r/tls"
+        ["/r/tls/lib", "/r/tls/lib/medaka.toml"]
+        [("/r/tls/lib", True)]),
+    expectEqual
+      [resolvedAt "/r/tls/lib"]
+      (resolvedManifestFindings
+        "/r/tls"
+        ["/r/tls/lib", "/r/tls/lib/meda​ka.toml"]
+        [("/r/tls/lib", True)]),
+    expectEqual
+      [resolvedAt "/r/tls/lib"]
+      (resolvedManifestFindings
+        "/r/tls"
+        ["/r/tls/lib", "/r/tls/lib/old/Medaka.toml"]
+        [("/r/tls/lib", True)]),
+  ]

@@ -1,0 +1,829 @@
+{- | The dependency rule of `testkit.boundary`, graded over a generated
+   matrix of scratch trees.
+
+   Every tree holds three tiny projects: `xcrypto` (`lib/a` importing
+   `lib.r`, `lib/r`, `vartime/v` importing `lib.r`, `testkit/t`), `x509`
+   (`lib/s` importing `xcrypto.vartime.v`) and `tls`, each with a manifest
+   declaring its dependencies. A cell group adds the files of one target and
+   one consumer module per spelling form it varies: a group import, a wild
+   import, an alias import used as `M.f`, and a member import. The REAL
+   registered instances check the tree, `tlsBoundary` or `x509Boundary`, so
+   each dependency's own instance runs too.
+
+   Each group's expected verdict is written beside it, from the rule: the
+   exact set of classes the findings for the cell's module and for the tree
+   carry, each class read from its phrase in the finding (`classOf`), or
+   `accepted`, no finding at all. `R6` is a module that does not typecheck
+   and `shadow` a project file with a stdlib module's path; both are rules
+   older than the dependency rule. Findings that name another cell's module
+   do not count for this cell.
+
+   Every accepted cell is also compared with the compiler's own view through
+   the consumer: the files `medaka check --json` lists for an entry at the
+   consumer's root that imports the cell's module, the entry left out, equal
+   the files it lists for the module alone. A difference is a capture the
+   rule missed.
+
+   An impl names an interface imported through an alias as `M.Pick`, which
+   the vetted-interface rule reads as a name no directory declares, so the
+   interface groups vary the group, wild and member forms only.
+
+   Runs natively: the checker spawns `medaka`, and the interpreter binds no
+   subprocess extern. -}
+import list.{nub, sort}
+import string.{contains, join, startsWith, unlines}
+import test.{Expectation(..), expectEqual, expectErrContains}
+import test_process.{boundedVerb, medakaBin, medakaRoot}
+import testkit.boundary.{
+  Boundary(..),
+  Report(..),
+  checkTreeIn,
+  manifestProbes,
+  registered,
+  tlsBoundary,
+  x509Boundary,
+  xcryptoBoundary,
+}
+import testkit.compiler_view.{loadedFiles}
+import testkit.scratch.{manifestWith, withTree}
+import testkit.wycheproof.{expectRows}
+
+-- # The trees
+
+-- | A module of one binding, `name x = body` of type `Int -> Int`, opening
+-- with the lines `imports`, which are set off by a blank line.
+intModule : List String -> String -> String -> String
+intModule imports name body =
+  let opening = if isEmpty imports then "" else unlines (imports ++ [""])
+  """\{opening}export
+\{name} : Int -> Int
+\{name} x = \{body}
+"""
+
+-- | The `tls` manifest declaring both its dependencies at their own paths.
+tlsDeps : List String
+tlsDeps = ["xcrypto = \"../xcrypto\"", "x509 = \"../x509\""]
+
+aModule : String
+aModule = intModule ["import lib.r.{r}"] "a" "r x + 1"
+
+rModule : String
+rModule = intModule [] "r" "x * 2"
+
+-- | The three projects every cell starts from.
+baseTree : List (String, String)
+baseTree = [
+  ("xcrypto/medaka.toml", manifestWith "xcrypto" []),
+  ("xcrypto/lib/a.mdk", aModule),
+  ("xcrypto/lib/r.mdk", rModule),
+  ("xcrypto/vartime/v.mdk", intModule ["import lib.r.{r}"] "v" "r x + 3"),
+  ("xcrypto/testkit/t.mdk", intModule [] "t" "x"),
+  ("x509/medaka.toml", manifestWith "x509" ["xcrypto = \"../xcrypto\""]),
+  ("x509/lib/s.mdk", intModule ["import xcrypto.vartime.v.{v}"] "s" "v x"),
+  ("tls/medaka.toml", manifestWith "tls" tlsDeps),
+]
+
+-- | A copy of `xcrypto`'s `lib` at the root directory `dir`, whose manifest
+-- names the package `name`.
+libCopy : String -> String -> List (String, String)
+libCopy dir name = [
+  ("\{dir}/medaka.toml", manifestWith name []),
+  ("\{dir}/lib/a.mdk", aModule),
+  ("\{dir}/lib/r.mdk", rModule),
+]
+
+-- # Cells
+
+-- | How a consumer module imports its target.
+data Form = GroupForm | WildForm | AliasForm | MemberForm
+
+formName : Form -> String
+formName GroupForm = "group"
+formName WildForm = "wild"
+formName AliasForm = "alias"
+formName MemberForm = "member"
+
+allForms : List Form
+allForms = [GroupForm, WildForm, AliasForm, MemberForm]
+
+-- | What the consumer module does with its target: call a function of type
+-- `Int -> Int`, or implement an interface for `Int` with its one method.
+data Reference = Calls String | Implements String String
+
+-- | The verdict of a cell the rule accepts: no class refuses it.
+accepted : List String
+accepted = []
+
+{- | One cell group: one target, one tree, a module per form. `files` are
+   added to the base tree, replacing any file of the same path, and `links`
+   are symbolic links `(path, target as written)`. `verdict` is the classes
+   that refuse each cell, from the rule. -}
+data Cells = Cells {
+  label : String,
+  consumer : Boundary,
+  registry : List Boundary,
+  files : List (String, String),
+  links : List (String, String),
+  target : List String,
+  reference : Reference,
+  forms : List Form,
+  verdict : List String,
+}
+
+-- | A group of `tls` cells over every form, with the real registry and the base tree.
+tlsCells : String -> List String -> Reference -> List String -> Cells
+tlsCells label target reference verdict = Cells {
+  label = label,
+  consumer = tlsBoundary,
+  registry = registered,
+  files = [],
+  links = [],
+  target = target,
+  reference = reference,
+  forms = allForms,
+  verdict = verdict,
+}
+
+-- | One `tls` module importing `xcrypto.lib.a`, in a tree whose files differ
+-- from the base by `files`: a target only a manifest or a directory varies.
+manifestCells : String -> List (String, String) -> List String -> Cells
+manifestCells label files verdict =
+  withForms
+    [GroupForm]
+    (withFiles
+      files
+      (tlsCells label ["xcrypto", "lib", "a"] (Calls "a") verdict))
+
+-- | `c` with `x509` as the consumer.
+asX509 : Cells -> Cells
+asX509 c = { c | consumer = x509Boundary }
+
+withForms : List Form -> Cells -> Cells
+withForms forms c = { c | forms = forms }
+
+-- | `c` with `files` added to the base tree.
+withFiles : List (String, String) -> Cells -> Cells
+withFiles files c = { c | files = files }
+
+withLinks : List (String, String) -> Cells -> Cells
+withLinks links c = { c | links = links }
+
+importLine : Form -> String -> String -> String
+importLine GroupForm m name = "import \{m}.{\{name}}"
+importLine WildForm m _ = "import \{m}.*"
+importLine AliasForm m _ = "import \{m} as M"
+importLine MemberForm m name = "import \{m}.\{name}"
+
+qualified : Form -> String -> String
+qualified AliasForm name = "M.\{name}"
+qualified _ name = name
+
+moduleText : Form -> List String -> Reference -> String
+moduleText form target (Calls f) =
+  """\{importLine form (join "." target) f}
+
+export
+u : Int
+u = \{qualified form f} 1
+"""
+moduleText form target (Implements i method) =
+  """\{importLine form (join "." target) i}
+
+impl \{qualified form i} Int where
+  \{method} x = x
+
+export
+u : Int
+u = 1
+"""
+
+modulePath : Cells -> Form -> String
+modulePath c form = "\{c.consumer.project}/lib/u_\{formName form}.mdk"
+
+entryPath : Cells -> Form -> String
+entryPath c form = "\{c.consumer.project}/main_\{formName form}.mdk"
+
+-- | The consumer module of `form`, and an entry at the consumer's root that
+-- imports it.
+formFiles : Cells -> Form -> List (String, String)
+formFiles c form = [
+  (modulePath c form, moduleText form c.target c.reference),
+  (
+    entryPath c form,
+    """import lib.u_\{formName form}.{u}
+
+main = println (intToString u)
+""",
+  ),
+]
+
+-- # Grading
+
+{- | The class a finding carries, read from its phrase: `C6` for a
+   dependency's finding or a rule (iv) one, both prefixed `dependency `. -}
+classOf : String -> String
+classOf f =
+  if startsWith "dependency " f then
+    "C6"
+  else if contains "nor spelled from one of" f then
+    "C1"
+  else if contains "import target" f then
+    "C2"
+  else if contains "nor under one of" f || contains "fenced off by" f then
+    "C3"
+  else if contains "captured import" f then
+    "C4"
+  else if contains "dependency manifest" f then
+    "C5"
+  else if contains "not a vetted interface" f then
+    "C7"
+  else if contains "nested manifest" f then
+    "C8"
+  else if contains "does not typecheck" f then
+    "R6"
+  else if contains "has the path of the stdlib module" f then
+    "shadow"
+  else
+    "other"
+
+mentions : Form -> String -> Bool
+mentions form f = contains "/lib/u_\{formName form}.mdk: " f
+
+-- | The findings that count for the cell of `form`: its module's, and those
+-- naming no cell module.
+cellFindings : Form -> List String -> List String
+cellFindings form findings =
+  filter
+    (f => mentions form f || not (any (g => mentions g f) allForms))
+    findings
+
+gradeVerdict : List String -> List String -> Expectation
+gradeVerdict verdict found =
+  let want = sort verdict
+  let got = sort (nub (map classOf found))
+  if got == want then
+    expectEqual want got
+  else
+    Fail "the findings were: \{join " | " found}" (debug want) (debug got)
+
+-- | The canonical files `medaka check --json` lists for `path`, which must
+-- check clean.
+listed : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List String)
+listed path = match boundedVerb (medakaBin ()) ["check", "--json", path]
+  Err e => Err "could not run check --json \{path}: \{e}"
+  Ok (0, out, _) =>
+    map
+      (fs => sort (nub (map canonicalOrSelf fs)))
+      (loadedFiles (medakaRoot ()) out)
+  Ok (code, _, err) =>
+    Err "check --json \{path} exited \{intToString code}: \{err}"
+
+-- | The files the entry of `form` lists, the entry left out, equal those its
+-- module lists alone.
+throughEntry : String ->
+  Cells ->
+  Form ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+throughEntry dir c form =
+  let entry = "\{dir}/\{entryPath c form}"
+  match (listed "\{dir}/\{modulePath c form}", listed entry)
+    (Ok alone, Ok viaEntry) =>
+      expectEqual alone (filter (/= canonicalOrSelf entry) viaEntry)
+    (Err e, _) => Fail e "the module's files" "an Err"
+    (_, Err e) => Fail e "the entry's files" "an Err"
+
+formRows : String ->
+  Cells ->
+  Report ->
+  Form ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> List (String, Expectation)
+formRows dir c report form =
+  let cell = "\{c.label} [\{formName form}]"
+  let graded =
+    (cell, gradeVerdict c.verdict (cellFindings form report.findings))
+  if isEmpty c.verdict then
+    [graded, ("\{cell} through the consumer entry", throughEntry dir c form)]
+  else
+    [graded]
+
+linkIn : String -> (String, String) -> <Exec> Result String Unit
+linkIn dir (path, target) =
+  match boundedVerb "ln" ["-s", target, "\{dir}/\{path}"]
+    Ok (0, _, _) => Ok ()
+    Ok (code, _, err) =>
+      Err "ln -s \{target} \{path} exited \{intToString code}: \{err}"
+    Err e => Err "could not run ln: \{e}"
+
+-- | The rows of every cell of `c`, over one scratch tree.
+runCells : Cells ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+runCells c =
+  let files = baseTree ++ c.files ++ flatMap (formFiles c) c.forms
+  withTree files (dir => gradeTree dir c)
+
+gradeTree : String ->
+  Cells ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+gradeTree dir c = match forEach (linkIn dir) c.links
+  Err e => Fail "could not link the tree: \{e}" "links" "none"
+  Ok _ => match checkTreeIn (medakaBin ()) dir c.registry c.consumer
+    Err e => Fail "the check could not run: \{e}" "a report" "an Err"
+    Ok report => expectRows (flatMap (formRows dir c report) c.forms)
+
+-- | Every group of `groups`, one row each.
+runGroups : List Cells ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+runGroups groups = expectRows (map (c => (c.label, runCells c)) groups)
+
+-- # The matrix
+
+test "matrix: the allowed dependency directories, and vartime through x509" = runGroups
+  [
+    tlsCells "tls -> xcrypto/lib" ["xcrypto", "lib", "a"] (Calls "a") accepted,
+    tlsCells
+      "tls -> x509/lib, which loads xcrypto/vartime"
+      ["x509", "lib", "s"]
+      (Calls "s")
+      accepted,
+    asX509
+      (tlsCells
+        "x509 -> xcrypto/lib"
+        ["xcrypto", "lib", "a"]
+        (Calls "a")
+        accepted),
+    asX509
+      (tlsCells
+        "x509 -> xcrypto/vartime"
+        ["xcrypto", "vartime", "v"]
+        (Calls "v")
+        accepted),
+  ]
+
+test "matrix: spellings outside the deps row" = runGroups [
+  tlsCells
+    "tls -> xcrypto/vartime"
+    ["xcrypto", "vartime", "v"]
+    (Calls "v")
+    ["C1"],
+  tlsCells
+    "tls -> xcrypto/testkit"
+    ["xcrypto", "testkit", "t"]
+    (Calls "t")
+    ["C1", "C3", "C4"],
+  asX509
+    (tlsCells
+      "x509 -> xcrypto/testkit"
+      ["xcrypto", "testkit", "t"]
+      (Calls "t")
+      ["C1", "C3", "C4"]),
+  withFiles
+    [("tls/medaka.toml", manifestWith "tls" ["x509 = \"../x509\""])]
+    (tlsCells
+      "tls declaring only x509 -> xcrypto/lib"
+      ["xcrypto", "lib", "a"]
+      (Calls "a")
+      ["C2", "C5", "R6"]),
+]
+
+-- | A module of one binding, `n`, with no imports.
+nModule : String
+nModule = intModule [] "n" "x"
+
+test "matrix: an own file at a dependency's path, and symbolic links" = runGroups
+  [
+    withFiles
+      [("tls/lib/xcrypto/lib/n.mdk", nModule)]
+      (tlsCells
+        "tls -> xcrypto.lib.n, missing, with tls/lib/xcrypto/lib/n.mdk"
+        ["xcrypto", "lib", "n"]
+        (Calls "n")
+        ["C2"]),
+    withFiles
+      [("tls/xcrypto/lib/n.mdk", nModule)]
+      (tlsCells
+        "tls -> xcrypto.lib.n, missing, with tls/xcrypto/lib/n.mdk"
+        ["xcrypto", "lib", "n"]
+        (Calls "n")
+        ["C2", "C3"]),
+    withFiles
+      [("tls/lib/xcrypto/lib/a.mdk", intModule [] "a" "x")]
+      (tlsCells
+        "tls -> xcrypto.lib.a, present, with tls/lib/xcrypto/lib/a.mdk"
+        ["xcrypto", "lib", "a"]
+        (Calls "a")
+        accepted),
+    withLinks
+      [("tls/lib/link.mdk", "../../xcrypto/lib/r.mdk")]
+      (tlsCells
+        "tls -> lib.link, a link to xcrypto/lib/r.mdk"
+        ["lib", "link"]
+        (Calls "r")
+        ["C2"]),
+    withLinks
+      [("tls/lib/tk.mdk", "../../xcrypto/testkit/t.mdk")]
+      (tlsCells
+        "tls -> lib.tk, a link to xcrypto/testkit/t.mdk"
+        ["lib", "tk"]
+        (Calls "t")
+        ["C2", "C3", "C4"]),
+  ]
+
+-- | `registered` with `xcrypto` depending on `tls`, which depends on it.
+cyclic : List Boundary
+cyclic = [
+  { xcryptoBoundary | deps = [("lib", [("tls", "lib")])] },
+  x509Boundary,
+  tlsBoundary,
+]
+
+-- | The one cell whose registry has a cycle.
+cycleCells : Cells
+cycleCells =
+  let cells = manifestCells
+    "a registry where xcrypto and tls depend on each other"
+    []
+    ["C6"]
+  { cells | registry = cyclic }
+
+test "matrix: a captured import, a failing dependency, and a cycle" = runGroups
+  [
+    withFiles
+      [
+        (
+          "xcrypto/lib/a.mdk",
+          intModule
+            ["import list.{sort}", "import lib.r.{r}"]
+            "a"
+            "r x + length (sort [x])",
+        ),
+        (
+          "tls/lib/list.mdk",
+          """export
+sort : List Int -> List Int
+sort xs = xs
+""",
+        ),
+      ]
+      (tlsCells
+        "tls/lib/list.mdk captures xcrypto/lib/a's import of list"
+        ["xcrypto", "lib", "a"]
+        (Calls "a")
+        ["C4", "shadow"]),
+    withFiles
+      [("xcrypto/lib/b.mdk", intModule ["import testkit.t.{t}"] "b" "t x")]
+      (tlsCells
+        "tls -> xcrypto/lib/b, which imports the test kit"
+        ["xcrypto", "lib", "b"]
+        (Calls "b")
+        ["C3", "C4", "C6"]),
+    cycleCells,
+  ]
+
+pickInterface : (String, String)
+pickInterface = (
+  "xcrypto/lib/i.mdk",
+  """export interface Pick a where
+  pick : a -> Int
+""",
+)
+
+peekInterface : (String, String)
+peekInterface = (
+  "xcrypto/testkit/k.mdk",
+  """export interface Peek a where
+  peek : a -> Int
+""",
+)
+
+-- | The forms an impl can name an interface by: not the alias form.
+implForms : List Form
+implForms = [GroupForm, WildForm, MemberForm]
+
+test "matrix: impls of a dependency's interface and of its test kit's" = runGroups
+  [
+    withForms
+      implForms
+      (withFiles
+        [pickInterface]
+        (tlsCells
+          "tls impl of xcrypto/lib's Pick"
+          ["xcrypto", "lib", "i"]
+          (Implements "Pick" "pick")
+          accepted)),
+    withForms
+      implForms
+      (withFiles
+        [peekInterface]
+        (tlsCells
+          "tls impl of xcrypto/testkit's Peek"
+          ["xcrypto", "testkit", "k"]
+          (Implements "Peek" "peek")
+          ["C1", "C3", "C4", "C7"])),
+  ]
+
+-- | `tls`'s manifest with `xcrypto` declared by `line`, `x509` as usual.
+tlsWith : String -> (String, String)
+tlsWith line =
+  ("tls/medaka.toml", manifestWith "tls" [line, "x509 = \"../x509\""])
+
+-- | `tls` loading `x509.lib.s` while it and `x509` declare different
+-- `xcrypto`s, the copy's `vartime/v` differing.
+disagreeCells : Cells
+disagreeCells =
+  let files =
+    tlsWith "xcrypto = \"../xcrypto2\""
+      :: ("xcrypto2/vartime/v.mdk", intModule [] "v" "x - 100")
+      :: libCopy "xcrypto2" "xcrypto"
+  withForms
+    [GroupForm]
+    (withFiles
+      files
+      (tlsCells
+        "tls says xcrypto is ../xcrypto2 and x509 says ../xcrypto"
+        ["x509", "lib", "s"]
+        (Calls "s")
+        ["C3", "C4", "C5"]))
+
+test "matrix: manifest paths and package names" = runGroups [
+  withLinks
+    [("xc", "xcrypto")]
+    (manifestCells
+      "xcrypto declared as ../xc, a link to xcrypto"
+      [tlsWith "xcrypto = \"../xc\""]
+      accepted),
+  manifestCells
+    "xcrypto declared through .. to itself"
+    [tlsWith "xcrypto = \"../x509/../xcrypto\""]
+    accepted,
+  manifestCells "xcrypto declared through .. to a copy" (tlsWith
+      "xcrypto = \"../tls/../xcrypto2\""
+    :: libCopy "xcrypto2" "xcrypto") [
+    "C2", "C3", "C5"
+  ],
+  disagreeCells,
+  manifestCells
+    "xcrypto declared as ../other, whose manifest names other"
+    (tlsWith "xcrypto = \"../other\"" :: libCopy "other" "other")
+    ["C2", "C3", "C5"],
+]
+
+test "matrix: manifest lines the loader and toml read differently" = runGroups [
+  manifestCells
+    "a trailing comment"
+    [tlsWith "xcrypto = \"../xcrypto\" # note"]
+    ["C2", "C5", "R6"],
+  manifestCells
+    "a repeated name, ../nowhere first"
+    [
+      (
+        "tls/medaka.toml",
+        manifestWith "tls" [
+          "xcrypto = \"../nowhere\"", "xcrypto = \"../xcrypto\"",
+          "x509 = \"../x509\""
+        ],
+      ),
+    ]
+    ["C2", "C5", "R6"],
+  manifestCells
+    "a quoted key"
+    [tlsWith "\"xcrypto\" = \"../xcrypto\""]
+    ["C2", "C5", "R6"],
+]
+
+-- | A `tls` cell whose manifest also declares the dependency `name`, a
+-- project of that name at its own path.
+reservedCells : String -> Cells
+reservedCells name =
+  manifestCells
+    "a dependency named \{name}"
+    [
+      (
+        "tls/medaka.toml",
+        manifestWith "tls" (tlsDeps ++ ["\{name} = \"../\{name}\""]),
+      ),
+      ("\{name}/medaka.toml", manifestWith name []),
+    ]
+    ["C5"]
+
+test "matrix: dependencies named like a stdlib module or directory, or a spelling directory" =
+  runGroups
+    (map reservedCells [
+      "list", "crypto", "lib", "vartime", "testkit", "shell", "test"
+    ])
+
+-- | An `x509/lib` manifest declaring `xcrypto` where it is, so that it
+-- changes no import the cells write.
+x509LibManifest : (String, String)
+x509LibManifest =
+  ("x509/lib/medaka.toml", manifestWith "x509" ["xcrypto = \"../../xcrypto\""])
+
+test "matrix: a medaka.toml below a project's root" = runGroups [
+  manifestCells
+    "a manifest in tls/lib, the pure directory, declaring both dependencies where they are"
+    [
+      (
+        "tls/lib/medaka.toml",
+        manifestWith "tls" [
+          "xcrypto = \"../../xcrypto\"", "x509 = \"../../x509\""
+        ],
+      ),
+    ]
+    ["C8"],
+  manifestCells
+    "a manifest in tls/lib binding lib to xcrypto/vartime, which captures xcrypto/lib/a's lib.r"
+    [
+      (
+        "tls/lib/medaka.toml",
+        manifestWith "tls" [
+          "xcrypto = \"../../xcrypto\"", "x509 = \"../../x509\"",
+          "lib = \"../../xcrypto/vartime\""
+        ],
+      ),
+      ("xcrypto/vartime/r.mdk", intModule [] "r" "x * 99"),
+    ]
+    ["C4", "C8"],
+  manifestCells
+    "a manifest in tls/lib/sub, below the pure directory"
+    [("tls/lib/sub/medaka.toml", manifestWith "tls" [])]
+    ["C8"],
+  manifestCells
+    "a manifest in tls/test, outside every pure directory"
+    [("tls/test/medaka.toml", manifestWith "tls" [])]
+    ["C8"],
+  manifestCells
+    "a manifest in tls/testkit, outside every pure directory"
+    [("tls/testkit/medaka.toml", manifestWith "tls" [])]
+    ["C8"],
+  manifestCells
+    "a manifest in x509/lib, a dependency's pure directory"
+    [x509LibManifest]
+    ["C6"],
+  asX509
+    (manifestCells
+      "x509 with a manifest in x509/lib, its pure directory"
+      [x509LibManifest]
+      ["C8"]),
+  manifestCells
+    "a manifest at the project root only, beside tls/lib/old-medaka.toml"
+    [("tls/lib/old-medaka.toml", manifestWith "tls" [])]
+    accepted,
+]
+
+-- | The root manifest's text. A copy below the root, whose relative paths no
+-- longer reach the dependencies, is refused whatever it says.
+nestedText : String
+nestedText = manifestWith "tls" tlsDeps
+
+-- | The `tls` manifest as a file in `tls/lib` would declare the same
+-- dependencies, paths relative to `tls/lib`.
+nestedLibText : String
+nestedLibText =
+  manifestWith "tls" ["xcrypto = \"../../xcrypto\"", "x509 = \"../../x509\""]
+
+-- | A `tls` cell whose tree also holds `files` and the symbolic links
+-- `links`, each of which is, or is spelled like, a nested manifest.
+nestedCells : String ->
+  List (String, String) ->
+  List (String, String) ->
+  List String ->
+  Cells
+nestedCells label files links verdict =
+  withLinks links (manifestCells label files verdict)
+
+test "matrix: a nested manifest in another letter case, in a hidden directory, or as a link or directory" = runGroups
+  [
+    nestedCells
+      "tls/lib/Medaka.toml, a capital first letter"
+      [("tls/lib/Medaka.toml", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/test/MEDAKA.TOML, every letter a capital"
+      [("tls/test/MEDAKA.TOML", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/lib/medaka.TOML, a capital extension"
+      [("tls/lib/medaka.TOML", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/Medaka.toml beside the root manifest"
+      [("tls/Medaka.toml", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/lib/medaKa.toml with the Kelvin sign for the k, which a case-insensitive filesystem folds to k"
+      [("tls/lib/medaKa.toml", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/.hidden/medaka.toml, in a dot-directory"
+      [("tls/.hidden/medaka.toml", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/.hidden/Medaka.toml, capitalised in a dot-directory"
+      [("tls/.hidden/Medaka.toml", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/lib/medaka.toml, a link to a file declaring both dependencies where they are"
+      [("tls/lib.toml", nestedLibText)]
+      [("tls/lib/medaka.toml", "../lib.toml")]
+      ["C8"],
+    nestedCells
+      "tls/lib/medaka.toml, a link to the directory tls/test, which the loader cannot read as a manifest"
+      [("tls/test/keep.txt", "")]
+      [("tls/lib/medaka.toml", "../test")]
+      ["C8", "R6", "other"],
+    nestedCells
+      "tls/lib/medaka.toml, a directory, which the loader cannot read as a manifest"
+      [("tls/lib/medaka.toml/keep.txt", "")]
+      []
+      ["C8", "R6", "other"],
+    nestedCells
+      "tls/lib/medaka.toml.bak, a lookalike beside the root manifest"
+      [("tls/lib/medaka.toml.bak", nestedText)]
+      []
+      accepted,
+    nestedCells
+      "tls/lib/medaka.toml~, a lookalike beside the root manifest"
+      [("tls/lib/medaka.toml~", nestedText)]
+      []
+      accepted,
+    nestedCells
+      "tls/lib/notmedaka.toml, a lookalike beside the root manifest"
+      [("tls/lib/notmedaka.toml", nestedText)]
+      []
+      accepted,
+  ]
+
+test "matrix: a dangling link named medaka.toml leaves the check unable to run" = withTree
+  (baseTree
+    ++ formFiles
+      (tlsCells "dangling" ["xcrypto", "lib", "a"] (Calls "a") [])
+      GroupForm)
+  (dir => match linkIn dir ("tls/lib/medaka.toml", "nowhere.toml")
+    Err e => Fail e "a link" "an Err"
+    Ok _ =>
+      expectErrContains
+        "could not walk"
+        (checkTreeIn (medakaBin ()) dir registered tlsBoundary))
+
+-- | `tlsBoundary` with `xcrypto/extra` in its deps row.
+extraTls : Boundary
+extraTls = { tlsBoundary |
+  deps = [("lib", [("xcrypto", "lib"), ("x509", "lib"), ("xcrypto", "extra")])],
+}
+
+-- | `registered` with `extra` a pure directory of `xcrypto`, and `extraTls`.
+extraRegistry : List Boundary
+extraRegistry = [
+  { xcryptoBoundary | pureDirs = ["lib", "vartime", "extra"] },
+  x509Boundary,
+  extraTls,
+]
+
+-- | A `tls` cell whose deps row names `xcrypto/extra`, the tree adding `files`.
+extraCells : String -> List (String, String) -> Cells
+extraCells label files =
+  let cells = manifestCells label files ["C6"]
+  { cells | consumer = extraTls, registry = extraRegistry }
+
+test "matrix: a deps-row directory that holds no module" = runGroups [
+  extraCells "xcrypto/extra absent" [],
+  extraCells "xcrypto/extra holding only a test sibling" [
+    ("xcrypto/extra/x_test.mdk", ""),
+  ],
+]
+
+test "manifestProbes: a directory holding a medaka.toml, a link to one and a directory named medaka.toml are found, a directory without one, a file and an absent path are not" =
+  withTree
+    [
+      ("a/medaka.toml", manifestWith "a" []),
+      ("b/other.txt", ""),
+      ("c/medaka.toml/keep.txt", ""),
+      ("file.txt", ""),
+    ]
+    (dir => match linkIn dir ("l", "a")
+      Err e => Fail e "a link" "an Err"
+      Ok _ =>
+        expectEqual
+          [
+            ("\{dir}/a", True),
+            ("\{dir}/b", False),
+            ("\{dir}/c", True),
+            ("\{dir}/l", True),
+            ("\{dir}/file.txt", False),
+            ("\{dir}/absent", False),
+          ]
+          (manifestProbes
+            (map
+              (n => "\{dir}/\{n}")
+              ["a", "b", "c", "l", "file.txt", "absent"])))
+
+-- | `path` with `.`, `..` and links resolved, or `path` itself when it cannot be resolved.
+canonicalOrSelf : String -> <FileRead> String
+canonicalOrSelf path = resultOr path (canonicalizePath path)

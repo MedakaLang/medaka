@@ -1,0 +1,1194 @@
+-- Tests for `lib/url.mdk`: each rule of design § 4.2 once accepted and once
+-- refused, the accessors, the printed form, and the IPv6 text.
+
+import lib.url.{
+  Component(..),
+  HostKind(..),
+  UrlError(..),
+  effectivePort,
+  fragment,
+  host,
+  hostKind,
+  hostText,
+  join,
+  normalize,
+  parse,
+  path,
+  port,
+  query,
+  removeDotSegments,
+  scheme,
+  toString,
+  userinfo,
+  withQuery,
+}
+import list.{drop, range, take}
+import string.{concat, fromChar, repeat, split, toChars, toLower}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectAtLeast,
+  expectEach,
+  expectEqual,
+  expectTrue,
+}
+
+-- The error's component and byte offset; the text is never matched.
+refusedAt : Component -> Int -> String -> Expectation
+refusedAt part off input = match parse input
+  Err (UrlError c o _) => expectAll [expectEqual part c, expectEqual off o]
+  Ok u => Fail "accepted \{input}" "an Err" (toString u)
+
+accepted : String -> String -> Expectation
+accepted printed input = match parse input
+  Ok u => expectEqual printed (toString u)
+  Err (UrlError c o why) =>
+    Fail "refused \{input}: \{why}" printed "\{debug c} at \{intToString o}"
+
+dial : String -> Option String
+dial input = match parse input
+  Ok u => map hostText (host u)
+  Err _ => None
+
+kindOf : String -> Option HostKind
+kindOf input = match parse input
+  Ok u => map hostKind (host u)
+  Err _ => None
+
+-- # The shape
+
+test "the five components and the accessors" =
+  match parse "https://user:pw@Example.COM:8443/a/b%2Fc?x=1&y#frag"
+    Err _ => Fail "refused" "an Ok" "an Err"
+    Ok u => expectAll [
+      expectEqual "https" (scheme u),
+      expectEqual (Some "user:pw") (userinfo u),
+      expectEqual (Some "example.com") (map hostText (host u)),
+      expectEqual (Some 8443) (port u),
+      expectEqual (Some 8443) (effectivePort u),
+      expectEqual "/a/b%2Fc" (path u),
+      expectEqual (Some "x=1&y") (query u),
+      expectEqual (Some "frag") (fragment u),
+    ]
+
+test "absent and empty parts are told apart" = expectEach [
+  (
+    "no authority has no host",
+    expectEqual
+      (Some None)
+      (map (u => map hostText (host u)) (fromResult (parse "mailto:a@b.c"))),
+  ),
+  (
+    "userinfo",
+    expectEqual
+      (Some (Some "u"))
+      (map userinfo (fromResult (parse "http://u@h/"))),
+  ),
+  (
+    "no query",
+    expectEqual (Some None) (map query (fromResult (parse "http://h/"))),
+  ),
+  (
+    "empty query",
+    expectEqual (Some (Some "")) (map query (fromResult (parse "http://h/?"))),
+  ),
+  (
+    "empty fragment",
+    expectEqual
+      (Some (Some ""))
+      (map fragment (fromResult (parse "http://h/#"))),
+  ),
+  (
+    "empty port is no port",
+    expectEqual (Some None) (map port (fromResult (parse "http://h:/"))),
+  ),
+  (
+    "an empty path",
+    expectEqual (Some "") (map path (fromResult (parse "http://h"))),
+  ),
+]
+
+test "default ports belong to the four network schemes only" = expectEach [
+  (
+    "http",
+    expectEqual
+      (Some (Some 80))
+      (map effectivePort (fromResult (parse "http://h/"))),
+  ),
+  (
+    "ws",
+    expectEqual
+      (Some (Some 80))
+      (map effectivePort (fromResult (parse "ws://h/"))),
+  ),
+  (
+    "https",
+    expectEqual
+      (Some (Some 443))
+      (map effectivePort (fromResult (parse "https://h/"))),
+  ),
+  (
+    "wss",
+    expectEqual
+      (Some (Some 443))
+      (map effectivePort (fromResult (parse "wss://h/"))),
+  ),
+  (
+    "another scheme has none",
+    expectEqual (Some None) (map effectivePort (fromResult (parse "foo://h/"))),
+  ),
+  (
+    "a written port wins",
+    expectEqual
+      (Some (Some 81))
+      (map effectivePort (fromResult (parse "http://h:81/"))),
+  ),
+]
+
+-- # The printed form
+
+test "toString is the input apart from the case of scheme and, for a network scheme, host" = expectEach
+  [
+    (
+      "scheme and host",
+      accepted "http://example.com/A%2fb?Q#F" "HTTP://Example.COM/A%2fb?Q#F",
+    ),
+    ("escapes keep their case", accepted "http://h/%2f%2F" "http://h/%2f%2F"),
+    ("userinfo keeps its case", accepted "http://UsEr@h/" "http://UsEr@h/"),
+    ("a non-network host is kept", accepted "foo://Bar%2F/x" "foo://Bar%2F/x"),
+    ("empty port", accepted "http://h:/" "http://h:/"),
+    ("leading zeros in a port", accepted "http://h:0080/" "http://h:0080/"),
+    ("an empty query and fragment", accepted "http://h/?#" "http://h/?#"),
+    (
+      "IPv6 is kept as written, lowercased",
+      accepted "http://[2001:db8:0:0:0:0:0:1]/" "http://[2001:DB8:0:0:0:0:0:1]/",
+    ),
+    (
+      "an empty host",
+      accepted "foo:///etc/passwd" "foo:///etc/passwd",
+    ),
+    ("opaque path", accepted "mailto:a@b.c" "mailto:a@b.c"),
+  ]
+
+-- # G1: bytes outside 0x21 to 0x7E
+
+test "G1: a byte outside 0x21 to 0x7E is refused" = expectEach [
+  ("accepts the printable ASCII range", accepted "http://h/!~" "http://h/!~"),
+  ("a space", refusedAt PathPart 10 "http://h/a b"),
+  ("a tab", refusedAt PathPart 10 "http://h/a\tb"),
+  ("a leading space", refusedAt SchemePart 0 " http://h/"),
+  ("a trailing newline", refusedAt FragmentPart 11 "http://h/#a\n"),
+  ("a non-ASCII byte", refusedAt PathPart 9 "http://h/é"),
+  ("DEL", refusedAt QueryPart 10 "http://h/?"),
+  ("a space in the host", refusedAt HostPart 8 "http://a b/"),
+]
+
+-- # G2: characters the grammar forbids where they stand
+
+test "G2: each component holds only its own characters" = expectEach [
+  (
+    "a backslash is not a separator",
+    refusedAt HostPart 10 "http://exa\\mple.com/",
+  ),
+  ("a backslash in a path", refusedAt PathPart 10 "http://h/a\\b"),
+  ("angle brackets", refusedAt PathPart 9 "http://h/<"),
+  ("braces and a pipe", refusedAt QueryPart 10 "http://h/?{"),
+  ("a second #", refusedAt FragmentPart 11 "http://h/#a#b"),
+  ("two @ in an authority", refusedAt HostPart 14 "https://u@test@test:80/"),
+  ("a [ outside the host", refusedAt PathPart 9 "http://h/["),
+  ("a : and @ are pchars", accepted "foo:a:b@c" "foo:a:b@c"),
+  (
+    "a path may hold / and a query / and ?",
+    accepted "http://h/a/b?c/d?e" "http://h/a/b?c/d?e",
+  ),
+  ("a letter in a port", refusedAt PortPart 10 "http://h:8a/"),
+  ("a scheme must start with a letter", refusedAt SchemePart 0 "1http://h/"),
+  ("a scheme is ended by a colon", refusedAt SchemePart 1 "x"),
+  ("no scheme at all", refusedAt SchemePart 0 "//h/"),
+]
+
+-- # G3: a malformed escape
+
+test "G3: a % is followed by two hex digits" = expectEach [
+  ("in a path", refusedAt PathPart 10 "http://h/a%zz"),
+  ("in a query", refusedAt QueryPart 12 "http://h/?a=%4"),
+  ("in a fragment", refusedAt FragmentPart 10 "http://h/#%"),
+  ("in userinfo", refusedAt UserinfoPart 7 "http://%g@h/"),
+  ("a bad second digit", refusedAt PathPart 9 "http://h/%1g"),
+  (
+    "well formed escapes pass",
+    accepted "http://h/%00%ff%AB" "http://h/%00%ff%AB",
+  ),
+]
+
+-- # N1: a network scheme has an authority and a host
+
+test "N1: a network scheme needs an authority and a non-empty host" = expectEach
+  [
+    ("http with no authority", refusedAt HostPart 5 "http:foo"),
+    ("https with a rooted path only", refusedAt HostPart 6 "https:/foo"),
+    ("an empty host", refusedAt HostPart 7 "http:///x"),
+    ("an empty host with a port", refusedAt HostPart 7 "http://:80/"),
+    ("ws is a network scheme", refusedAt HostPart 3 "ws:x"),
+    ("another scheme may have an empty host", accepted "foo:///x" "foo:///x"),
+  ]
+
+-- # N2: the host is an address or a DNS name
+
+test "N2: a network host is an address or a DNS name" = expectEach [
+  ("a name", expectEqual (Some DnsName) (kindOf "http://example.com/")),
+  (
+    "underscore and hyphen",
+    accepted "http://a_b-c.example/" "http://a_b-c.example/",
+  ),
+  ("a sub-delim", refusedAt HostPart 8 "http://a!b/"),
+  ("a tilde", refusedAt HostPart 8 "http://a~b/"),
+  ("an escape in the name", refusedAt HostPart 8 "http://a%41b/"),
+  ("an empty label", refusedAt HostPart 9 "http://a..b/"),
+  (
+    "a trailing dot is an empty label",
+    refusedAt HostPart 19 "http://example.com./",
+  ),
+  (
+    "a label of 63 bytes",
+    accepted
+      ("http://" ++ repeat 63 "a" ++ ".example/")
+      ("http://" ++ repeat 63 "a" ++ ".example/"),
+  ),
+  (
+    "a label of 64 bytes",
+    refusedAt HostPart 70 ("http://" ++ repeat 64 "a" ++ ".example/"),
+  ),
+  ("a name of 253 bytes", accepted (longName 253) (longName 253)),
+  ("a name of 254 bytes", refusedAt HostPart 260 (longName 254)),
+  (
+    "a non-network scheme keeps a reg-name",
+    expectEqual (Some RegisteredName) (kindOf "foo://a!b~c/"),
+  ),
+]
+
+-- A name of exactly `n` bytes built of 63-byte labels, as a `http` URL.
+longName : Int -> String
+longName n = "http://" ++ nameOf n ++ "/"
+
+nameOf : Int -> String
+nameOf n =
+  if n <= 63 then repeat n "a" else "\{repeat 63 "a"}.\{nameOf (n - 64)}"
+
+-- # N3: a numeric last label
+
+test "N3: a DNS name whose last label is a number is refused" = expectEach [
+  ("a decimal last label", refusedAt HostPart 13 "http://a.b.c.1/"),
+  ("only a number", refusedAt HostPart 7 "http://1234/"),
+  ("0x hex", refusedAt HostPart 12 "http://0x7f.1/"),
+  ("0x alone", refusedAt HostPart 9 "http://a.0x/"),
+  ("0X uppercase", refusedAt HostPart 9 "http://a.0XFF/"),
+  ("three octets", refusedAt HostPart 11 "http://1.2.3/"),
+  (
+    "a leading zero is no dotted quad",
+    refusedAt HostPart 14 "http://01.2.3.4/",
+  ),
+  ("an octet over 255", refusedAt HostPart 15 "http://256.1.1.1/"),
+  ("five parts", refusedAt HostPart 15 "http://1.2.3.4.5/"),
+  (
+    "a numeric label that is not last",
+    accepted "http://1.example/" "http://1.example/",
+  ),
+  (
+    "a last label with a letter",
+    accepted "http://example.c0m/" "http://example.c0m/",
+  ),
+  (
+    "0x with a non-hex digit is a name",
+    accepted "http://a.0xg/" "http://a.0xg/",
+  ),
+  (
+    "a dotted quad is an address",
+    expectEqual (Some Ipv4Literal) (kindOf "http://1.2.3.4/"),
+  ),
+  (
+    "255.255.255.255",
+    expectEqual (Some "255.255.255.255") (dial "http://255.255.255.255/"),
+  ),
+  ("0.0.0.0", expectEqual (Some "0.0.0.0") (dial "http://0.0.0.0/")),
+]
+
+-- # N4: a port over 65535
+
+test "N4: a port is at most 65535, however many zeros it has" = expectEach [
+  (
+    "65535",
+    expectEqual
+      (Some (Some 65535))
+      (map port (fromResult (parse "http://h:65535/"))),
+  ),
+  ("65536", refusedAt PortPart 9 "http://h:65536/"),
+  ("a 20-digit port", refusedAt PortPart 9 "http://h:18446744073709551697/"),
+  (
+    "many zeros then 80",
+    expectEqual
+      (Some (Some 80))
+      (map port (fromResult (parse "http://h:00000000000000000000080/"))),
+  ),
+  (
+    "zero",
+    expectEqual (Some (Some 0)) (map port (fromResult (parse "http://h:0/"))),
+  ),
+  ("every scheme", refusedAt PortPart 8 "foo://h:65536/"),
+]
+
+-- # IPv6
+
+test "an IPv6 literal is read by the grammar and printed in RFC 5952 form" = expectEach
+  [
+    ("loopback", expectEqual (Some "::1") (dial "http://[::1]/")),
+    ("unspecified", expectEqual (Some "::") (dial "http://[0:0:0:0:0:0:0:0]/")),
+    (
+      "leading zeros dropped, longest run compressed",
+      expectEqual
+        (Some "2001:db8::1")
+        (dial "http://[2001:0DB8:0000:0000:0000:0000:0000:0001]/"),
+    ),
+    (
+      "the first of two equal runs",
+      expectEqual (Some "1::2:0:0:3:3") (dial "http://[1:0:0:2:0:0:3:3]/"),
+    ),
+    (
+      "a single zero group is not compressed",
+      expectEqual (Some "1:0:2:3:4:5:6:7") (dial "http://[1:0:2:3:4:5:6:7]/"),
+    ),
+    ("a written ::", expectEqual (Some "1::8") (dial "http://[1::8]/")),
+    (
+      "an IPv4 tail",
+      expectEqual (Some "::ffff:102:304") (dial "http://[::ffff:1.2.3.4]/"),
+    ),
+    (
+      "an IPv4 tail with no ::",
+      expectEqual (Some "::d01:4403") (dial "http://[0:0:0:0:0:0:13.1.68.3]/"),
+    ),
+    (
+      "an IPv4 tail after six groups",
+      expectEqual
+        (Some "1:2:3:4:5:6:102:304")
+        (dial "http://[1:2:3:4:5:6:1.2.3.4]/"),
+    ),
+    ("kind", expectEqual (Some Ipv6Literal) (kindOf "http://[::1]/")),
+    (
+      "with a port",
+      expectEqual
+        (Some (Some 8080))
+        (map port (fromResult (parse "http://[::1]:8080/"))),
+    ),
+    ("two ::", refusedAt HostPart 12 "http://[1::2::3]/"),
+    ("nine groups", refusedAt HostPart 8 "http://[1:2:3:4:5:6:7:8:9]/"),
+    ("seven groups and no ::", refusedAt HostPart 8 "http://[1:2:3:4:5:6:7]/"),
+    ("eight groups and ::", refusedAt HostPart 8 "http://[1:2:3:4::5:6:7:8]/"),
+    ("a five-digit group", refusedAt HostPart 8 "http://[12345::]/"),
+    ("a zone identifier", refusedAt HostPart 14 "http://[fe80::1%25eth0]/"),
+    ("IPvFuture", refusedAt HostPart 8 "http://[v1.x]/"),
+    ("no closing bracket", refusedAt HostPart 7 "http://[::1/"),
+    ("junk after the bracket", refusedAt HostPart 12 "http://[::1]x/"),
+    (
+      "an IPv4 tail that is not last",
+      refusedAt HostPart 8 "http://[1.2.3.4::]/",
+    ),
+    (
+      "an IPv4 address in brackets alone",
+      refusedAt HostPart 8 "http://[1.2.3.4]/",
+    ),
+    ("an empty literal", refusedAt HostPart 8 "http://[]/"),
+  ]
+
+-- # The properties
+
+-- A URL built from generated characters, so that most are refused and a share
+-- is accepted; the sweep says how many of each. The first number sizes the
+-- userinfo, the host and the port, the next ones are their characters, and the
+-- rest is the path.
+pool : String
+pool = "abcxyz019-._~!$&'()*+,;=:@/?#%[]\\ {}<>^|\"éHT"
+
+userPool : String
+userPool = "aB1-._~!$&'()*+,;=:"
+
+hostPool : String
+hostPool = "abHT19.-[]:"
+
+portPool : String
+portPool = "0189a"
+
+pickFrom : String -> Int -> String
+pickFrom chars n =
+  let cs = toChars chars
+  fromChar cs[(n % length cs + length cs) % length cs]
+
+spell : String -> List Int -> String
+spell chars ns = concat (map (pickFrom chars) ns)
+
+-- The candidate for `ns`, with `onHost` applied to its host.
+render : (String -> String) -> List Int -> String
+render _ [] = "http://h/"
+render onHost (k :: ns) =
+  let size = (k % 100 + 100) % 100
+  let nu = size % 4
+  let nh = 1 + size / 4 % 5
+  let np = size / 20 % 4
+  let user = spell userPool (take nu ns)
+  let host = spell hostPool (take nh (drop nu ns))
+  let port = spell portPool (take np (drop (nu + nh) ns))
+  let rest = spell pool (drop (nu + nh + np) ns)
+  concat [
+    "http://",
+    if user == "" then "" else user ++ "@",
+    onHost host,
+    if port == "" then "" else ":" ++ port,
+    "/",
+    rest,
+  ]
+
+candidate : List Int -> String
+candidate = render (h => h)
+
+hostLowered : List Int -> String
+hostLowered = render toLower
+
+prop "a printed URL parses back to itself" (ns : List Int) =
+  match parse (candidate ns)
+    Err _ => True
+    Ok u => parse (toString u) == Ok u
+
+prop "a printed URL is the input, with the host lowercased" (ns : List Int) =
+  match parse (candidate ns)
+    Err _ => True
+    Ok u => toString u == hostLowered ns
+
+sweepInputs : List (List Int)
+sweepInputs =
+  map (i => map (j => i * 7 + j * 13) (range 0 (i % 24))) (range 0 3000)
+
+test "the sweep accepts and refuses a share of the generated inputs" =
+  let accepted = filter (ns => isOk (parse (candidate ns))) sweepInputs
+  let printed =
+    filter
+      (ns => map toString (parse (candidate ns)) == Ok (hostLowered ns))
+      accepted
+  let folded = filter (ns => candidate ns /= hostLowered ns) accepted
+  let withUser =
+    filter
+      (ns => map userinfo (fromResult (parse (candidate ns))) /= Some None)
+      accepted
+  expectAll [
+    expectAtLeast 250 (length accepted),
+    expectTrue (length accepted < length sweepInputs),
+    expectEqual (length accepted) (length printed),
+    expectAtLeast 80 (length folded),
+    expectAtLeast 100 (length withUser),
+  ]
+
+test "a 1 MB path parses" =
+  let big = "http://h/" ++ repeat 1000000 "a"
+  match parse big
+    Ok u => expectEqual 1000001 (stringByteLength (path u))
+    Err _ => Fail "refused a long path" "an Ok" "an Err"
+
+-- # join: RFC 3986 § 5.2
+
+-- `ref` resolved against `baseText`, printed; a refusal is printed with its
+-- component and offset.
+joined : String -> String -> String
+joined baseText ref = match parse baseText
+  Err e => "the base was refused: \{debug e}"
+  Ok b => match join b ref
+    Ok u => toString u
+    Err (UrlError c o _) => "refused: \{debug c} at \{intToString o}"
+
+rfcBase : String
+rfcBase = "http://a/b/c/d;p?q"
+
+test "join: the five branches of § 5.2.2, one reference each" = expectEach [
+  (
+    "R.scheme defined: the reference is the target",
+    expectEqual "g:h" (joined rfcBase "g:h"),
+  ),
+  (
+    "R.authority defined: its authority, a cleaned path, its query",
+    expectEqual "http://g/x?y" (joined rfcBase "//g/./x?y"),
+  ),
+  (
+    "an empty path keeps the base path and query",
+    expectEqual "http://a/b/c/d;p?q" (joined rfcBase ""),
+  ),
+  (
+    "an empty path with a query replaces the query",
+    expectEqual "http://a/b/c/d;p?y" (joined rfcBase "?y"),
+  ),
+  (
+    "the fragment is the reference's alone",
+    expectEqual "http://a/b/c/d;p?q#s" (joined rfcBase "#s"),
+  ),
+  (
+    "a base fragment is dropped",
+    expectEqual "http://a/g" (joined "http://a/b#frag" "/g"),
+  ),
+  (
+    "a rooted path replaces the base path",
+    expectEqual "http://a/g" (joined rfcBase "/g"),
+  ),
+  (
+    "any other path is merged after the base path's last slash",
+    expectEqual "http://a/b/c/g" (joined rfcBase "g"),
+  ),
+  (
+    "a base with an authority and an empty path merges as /",
+    expectEqual "http://a/g" (joined "http://a" "g"),
+  ),
+  (
+    "a base path with no slash is replaced",
+    expectEqual "foo:y" (joined "foo:x" "y"),
+  ),
+  (
+    "an empty authority is the reference's authority, so a network host is refused",
+    expectEqual "refused: HostPart at 7" (joined rfcBase "//"),
+  ),
+]
+
+test "join: dot segments" = expectEach [
+  (
+    "§ 5.2.4: /a/b/c/./../../g",
+    expectEqual "http://a/a/g" (joined rfcBase "/a/b/c/./../../g"),
+  ),
+  (
+    "§ 5.2.4: mid/content=5/../6 merged after the base path",
+    expectEqual "http://a/b/c/mid/6" (joined rfcBase "mid/content=5/../6"),
+  ),
+  (
+    "a trailing dot keeps the slash",
+    expectEqual "http://a/b/c/" (joined rfcBase "."),
+  ),
+  (
+    "a trailing double dot keeps the slash",
+    expectEqual "http://a/b/" (joined rfcBase ".."),
+  ),
+  (
+    "double dots above the root stop at the root",
+    expectEqual "http://a/g" (joined rfcBase "../../../../g"),
+  ),
+  (
+    "double dots above the root in a rooted path",
+    expectEqual "http://a/g" (joined rfcBase "/../../g"),
+  ),
+  (
+    "a dot in a longer segment is not a dot segment",
+    expectEqual "http://a/b/c/g." (joined rfcBase "g."),
+  ),
+  (
+    "three dots are a segment",
+    expectEqual "http://a/b/c/..." (joined rfcBase "..."),
+  ),
+]
+
+-- `join` and `normalize` of its result name one dot-free path.
+agreesOnDots : String -> String -> Expectation
+agreesOnDots baseText ref =
+  expectEqual (joined baseText ref) (printedNormal (joined baseText ref))
+
+test "join: the base path is cleaned of dot segments before the reference is merged" = expectEach
+  [
+    (
+      "a trailing ..",
+      expectEqual "https://h/g" (joined "https://h/a/.." "g"),
+    ),
+    (
+      "a trailing %2e%2e",
+      expectEqual "https://h/g" (joined "https://h/a/%2e%2e" "g"),
+    ),
+    (
+      "a trailing .. and a dotted reference",
+      expectEqual "http://h/a/x" (joined "http://h/a/b/.." "./x"),
+    ),
+    (
+      "an empty reference keeps the cleaned base path",
+      expectEqual "http://h/" (joined "http://h/a/.." ""),
+    ),
+    (
+      "a query-only reference keeps the cleaned base path",
+      expectEqual "http://h/?q" (joined "http://h/a/.." "?q"),
+    ),
+    (
+      "a fragment-only reference keeps the cleaned base path",
+      expectEqual "http://h/#f" (joined "http://h/a/.." "#f"),
+    ),
+    (
+      "dots inside the base path",
+      expectEqual "http://h/a/c/g" (joined "http://h/a/./b/../c/d" "g"),
+    ),
+    (
+      "the result agrees with the normalized base",
+      expectEqual (joined "http://h/a/" "g") (joined "http://h/a/b/.." "g"),
+    ),
+    (
+      "a rootless base path with no authority is merged as written",
+      expectEqual "foo:a/b/g" (joined "foo:a/b/.." "g"),
+    ),
+    ("agree: ..", agreesOnDots "https://h/a/.." "g"),
+    ("agree: %2e%2e", agreesOnDots "https://h/a/%2e%2e" "g"),
+  ]
+
+test "join: a segment that decodes to . or .. is a dot segment" = expectEach [
+  (
+    "%2e%2e then ..",
+    expectEqual "http://h/" (joined "http://h/" "a/%2e%2e/.."),
+  ),
+  (
+    "%2E then ..",
+    expectEqual "http://h/x/y/" (joined "http://h/x/y/" "z/%2E/.."),
+  ),
+  (
+    "a leading %2e%2e then ..",
+    expectEqual "http://h/" (joined "http://h/b/" "%2e%2e/.."),
+  ),
+  (
+    ".%2E and %2e. are double dots",
+    expectEqual "http://h/z" (joined "http://h/a/b/c" ".%2E/%2e./z"),
+  ),
+  (
+    "a trailing %2E keeps the slash",
+    expectEqual "http://h/a/b/" (joined "http://h/a/b/c" "%2E"),
+  ),
+  (
+    "%2e2e is not a dot segment",
+    expectEqual "http://h/a/%2e2e/x" (joined "http://h/a/" "%2e2e/x"),
+  ),
+  ("agree: %2e%2e then ..", agreesOnDots "http://h/" "a/%2e%2e/.."),
+  ("agree: %2E then ..", agreesOnDots "http://h/x/y/" "z/%2E/.."),
+  ("agree: .%2E", agreesOnDots "http://h/a/b/c" ".%2E/%2e./z"),
+]
+
+test "removeDotSegments: the two examples of § 5.2.4, and the edges" = expectEach
+  [
+    (
+      "/a/b/c/./../../g",
+      expectEqual "/a/g" (removeDotSegments "/a/b/c/./../../g"),
+    ),
+    (
+      "mid/content=5/../6",
+      expectEqual "mid/6" (removeDotSegments "mid/content=5/../6"),
+    ),
+    ("empty", expectEqual "" (removeDotSegments "")),
+    ("a leading ../", expectEqual "a" (removeDotSegments "../a")),
+    ("a leading ./", expectEqual "a" (removeDotSegments "./a")),
+    ("a lone dot", expectEqual "" (removeDotSegments ".")),
+    ("a lone double dot", expectEqual "" (removeDotSegments "..")),
+    (
+      "an escaped dot, in any case",
+      expectEqual "/b" (removeDotSegments "/a/%2e%2E/b"),
+    ),
+    (
+      "an escaped dot is a dot segment at the start",
+      expectEqual "a" (removeDotSegments "%2E/%2e%2E/a"),
+    ),
+    ("a lone escaped dot", expectEqual "" (removeDotSegments "%2e")),
+    ("empty segments stay", expectEqual "/a//b/" (removeDotSegments "/a//b/")),
+  ]
+
+test "join: an absolute reference is cleaned of dot segments, and keeps its own parts" = expectEach
+  [
+    (
+      "dots in an absolute reference",
+      expectEqual "http://h/a/c" (joined rfcBase "HTTP://h/a/./b/../c"),
+    ),
+    (
+      "its query and fragment",
+      expectEqual "http://h/a/?x#y" (joined rfcBase "http://h/a/b/..?x#y"),
+    ),
+    (
+      "a rootless path in a URI",
+      expectEqual "mailto:a/c" (joined rfcBase "mailto:a/b/../c"),
+    ),
+  ]
+
+test "join: a path that would print as an authority gets a /. prefix" = expectEach
+  [
+    ("a merged path", expectEqual "foo:/.//x" (joined "foo:/a" "..//x")),
+    (
+      "an absolute reference",
+      expectEqual "foo:/.//x" (joined rfcBase "foo:/..//x"),
+    ),
+    ("a rooted reference", expectEqual "foo:/.//x" (joined "foo:/a" "/.//x")),
+    (
+      "a path with dot segments in the middle",
+      expectEqual "non-spec:/.//b" (joined "non-spec:/p" "/a/..//b"),
+    ),
+    (
+      "with an authority the same path is fine",
+      expectEqual "http://h//x" (joined rfcBase "http://h/..//x"),
+    ),
+  ]
+
+test "join: the target is parsed, so the rules apply to it, at offsets of the printed string" = expectEach
+  [
+    (
+      "N1, a network scheme and no host",
+      expectEqual "refused: HostPart at 7" (joined rfcBase "http://"),
+    ),
+    (
+      "N4, a port over 65535 from the reference",
+      expectEqual "refused: PortPart at 9" (joined rfcBase "//h:70000/"),
+    ),
+    (
+      "G1, a space in the merged path",
+      expectEqual "refused: PathPart at 14" (joined rfcBase "a b"),
+    ),
+    (
+      "G2, a backslash is not a separator",
+      expectEqual "refused: PathPart at 14" (joined rfcBase "a\\b"),
+    ),
+  ]
+
+-- Whether any segment of the path is `.` or `..`.
+hasDotSegment : String -> Bool
+hasDotSegment p = any (s => s == "." || s == "..") (split "/" p)
+
+prop "join base (toString u) is u, for an absolute u whose path has no dot segment" (ns : List Int) =
+  match parse (candidate ns)
+    Err _ => True
+    Ok u =>
+      hasDotSegment (path u)
+        || (match parse rfcBase
+          Ok b => join b (toString u) == Ok u
+          Err _ => False)
+
+-- # normalize: RFC 3986 § 6.2.2 and § 6.2.3
+
+printedNormal : String -> String
+printedNormal input = match parse input
+  Err (UrlError c o _) => "refused: \{debug c} at \{intToString o}"
+  Ok u => toString (normalize u)
+
+test "normalize, § 6.2.2.1: the hex digits of an escape are uppercase; scheme and host lowercase" = expectEach
+  [
+    (
+      "the hex digits",
+      expectEqual
+        "http://h/%3A%2F%FF?%3A=%7C#%C3"
+        (printedNormal "http://h/%3a%2f%ff?%3A=%7c#%c3"),
+    ),
+    ("scheme and host", expectEqual "http://h/P" (printedNormal "HTTP://H/P")),
+    (
+      "a non-network host",
+      expectEqual "foo://host/X" (printedNormal "foo://HoSt/X"),
+    ),
+    (
+      "an escape in a non-network host keeps its hex digits uppercase",
+      expectEqual "foo://h%2Fst" (printedNormal "foo://H%2fST"),
+    ),
+  ]
+
+test "normalize, § 6.2.2.2: an escape of an unreserved byte is decoded" = expectEach
+  [
+    (
+      "a tilde, a letter, a hyphen, a dot and an underscore",
+      expectEqual
+        "http://h/~userA-._"
+        (printedNormal "http://h/%7euser%41%2d%2E%5f"),
+    ),
+    ("digits", expectEqual "http://h/09" (printedNormal "http://h/%30%39")),
+    (
+      "a reserved byte stays escaped",
+      expectEqual
+        "http://h/%2F%3F%23%25"
+        (printedNormal "http://h/%2f%3f%23%25"),
+    ),
+    (
+      "in userinfo, query and fragment",
+      expectEqual
+        "http://U~@h/?a=b-#c"
+        (printedNormal "http://U%7e@h/?a=b%2D#c"),
+    ),
+    (
+      "in a non-network host, then lowercased",
+      expectEqual "foo://ab" (printedNormal "foo://%41%62"),
+    ),
+  ]
+
+test "normalize, § 6.2.2.3: dot segments are removed after the escapes are decoded" = expectEach
+  [
+    (
+      "plain",
+      expectEqual "http://h/a/c" (printedNormal "http://h/a/./b/../c"),
+    ),
+    (
+      "F13: %2e is a dot",
+      expectEqual "http://h/foo/" (printedNormal "http://h/foo/%2e"),
+    ),
+    (
+      "F13: %2E%2e is a double dot",
+      expectEqual "http://h/b" (printedNormal "http://h/a/%2E%2e/b"),
+    ),
+    (
+      "above the root",
+      expectEqual "http://h/b" (printedNormal "http://h/../../b"),
+    ),
+    (
+      "a query is not a path",
+      expectEqual "http://h/?/../x" (printedNormal "http://h/?/../x"),
+    ),
+    (
+      "no authority: a rootless path",
+      expectEqual "foo:/b" (printedNormal "foo:a/../b"),
+    ),
+    (
+      "no authority: a result that would print as an authority gets a /. prefix",
+      expectEqual "foo:/.//x" (printedNormal "foo:/..//x"),
+    ),
+  ]
+
+test "normalize, § 6.2.3: a default or empty port is dropped and an empty path is /, for network schemes only" = expectEach
+  [
+    ("http", expectEqual "http://h/" (printedNormal "http://h:80/")),
+    ("https", expectEqual "https://h/" (printedNormal "https://h:443")),
+    ("ws", expectEqual "ws://h/" (printedNormal "ws://h:80/")),
+    ("wss", expectEqual "wss://h/x" (printedNormal "wss://h:443/x")),
+    ("an empty port", expectEqual "http://h/" (printedNormal "http://h:/")),
+    (
+      "a default port with zeros",
+      expectEqual "http://h/" (printedNormal "http://h:0080/"),
+    ),
+    (
+      "another port stays",
+      expectEqual "http://h:8080/" (printedNormal "http://h:8080"),
+    ),
+    (
+      "the other scheme's default stays",
+      expectEqual "https://h:80/" (printedNormal "https://h:80/"),
+    ),
+    (
+      "an empty path before a query",
+      expectEqual "http://h/?q" (printedNormal "http://h?q"),
+    ),
+    (
+      "another scheme keeps a port that is a network default",
+      expectEqual "foo://h:80/" (printedNormal "foo://h:80/"),
+    ),
+    (
+      "another scheme keeps an empty path",
+      expectEqual "foo://h" (printedNormal "foo://h"),
+    ),
+    (
+      "a non-network empty port stays",
+      expectEqual "foo://h:" (printedNormal "foo://h:"),
+    ),
+  ]
+
+test "normalize: an IPv6 host is bracketed in its RFC 5952 form, for every scheme" = expectEach
+  [
+    (
+      "network",
+      expectEqual
+        "http://[::1]:81/"
+        (printedNormal "http://[0:0:0:0:0:0:0:1]:81/"),
+    ),
+    (
+      "network, uppercase and the longest run",
+      expectEqual
+        "http://[2001:db8::1:0:0:1]/"
+        (printedNormal "http://[2001:DB8:0:0:1:0:0:1]/"),
+    ),
+    (
+      "not a network scheme",
+      expectEqual "foo://[::1]/" (printedNormal "foo://[0::0:1]/"),
+    ),
+    (
+      "the host text stays unbracketed",
+      expectEqual (Some (Some "::1")) (normalizedHostText "foo://[0:0::1]/"),
+    ),
+  ]
+
+normalizedHostText : String -> Option (Option String)
+normalizedHostText input =
+  map (u => map hostText (host (normalize u))) (fromResult (parse input))
+
+test "normalize leaves userinfo, query and fragment otherwise unchanged and is total" = expectEach
+  [
+    (
+      "case and structure kept",
+      expectEqual
+        "http://User:Pw@h/P?Q=1&r#F"
+        (printedNormal "HTTP://User:Pw@H:80/P?Q=1&r#F"),
+    ),
+    (
+      "an opaque URI",
+      expectEqual "mailto:A@B.c" (printedNormal "mailto:A@B.c"),
+    ),
+    ("no host", expectEqual "foo:///etc/x" (printedNormal "foo:///etc/./x")),
+  ]
+
+-- # The refusals U1 and U2, and the three normalize additions
+
+test "U1: the schemes ftp and file are refused, every other scheme is read by the grammar" = expectEach
+  [
+    ("file", refusedAt SchemePart 0 "file:///x"),
+    ("ftp in capitals", refusedAt SchemePart 0 "FTP://h/"),
+    ("file in capitals, no authority", refusedAt SchemePart 0 "FILE:x"),
+    ("a scheme that only starts with ftp", accepted "ftps://h/" "ftps://h/"),
+    ("an empty opaque path", accepted "foo:" "foo:"),
+    (
+      "a reference with the scheme",
+      expectEqual "refused: SchemePart at 0" (joined rfcBase "file:///x"),
+    ),
+    ("a network scheme", accepted "http://h/" "HTTP://h/"),
+  ]
+
+test "U2: an empty userinfo or an empty password is refused, for every scheme" = expectEach
+  [
+    ("empty userinfo", refusedAt UserinfoPart 7 "http://@h/"),
+    ("empty password", refusedAt UserinfoPart 8 "http://u:@h/"),
+    ("empty user and password", refusedAt UserinfoPart 7 "http://:@h/"),
+    ("empty userinfo, another scheme", refusedAt UserinfoPart 6 "foo://@h/"),
+    ("a user and a password", accepted "http://u:p@h/" "http://u:p@h/"),
+    ("an empty user and a password", accepted "http://:p@h/" "http://:p@h/"),
+    ("a user alone", accepted "http://u@h/" "http://u@h/"),
+    ("a colon inside the password", accepted "http://u:p:@h/" "http://u:p:@h/"),
+    (
+      "a reference with an empty userinfo",
+      expectEqual "refused: UserinfoPart at 7" (joined rfcBase "//@h/"),
+    ),
+  ]
+
+test "normalize: a path with no authority that would begin with // is printed with a /. prefix" = expectEach
+  [
+    (
+      "normalize",
+      expectEqual "non-spec:/.//b" (printedNormal "non-spec:/a/..//b"),
+    ),
+    (
+      "normalize is its own fixpoint",
+      expectEqual "non-spec:/.//b" (printedNormal "non-spec:/.//b"),
+    ),
+    (
+      "parse accepts the printed form",
+      accepted "non-spec:/.//b" "non-spec:/.//b",
+    ),
+    ("join", expectEqual "non-spec:/.//path" (joined "non-spec:/p" "/.//path")),
+    (
+      "with an authority the path is plain",
+      expectEqual "foo://h//b" (printedNormal "foo://h/a/..//b"),
+    ),
+  ]
+
+test "normalize: a port is written as its integer, for every scheme" = expectEach
+  [
+    (
+      "a default port with zeros, dropped",
+      expectEqual "http://h/" (printedNormal "http://h:0080/"),
+    ),
+    (
+      "another port with zeros",
+      expectEqual "http://h:8080/" (printedNormal "http://h:008080/"),
+    ),
+    (
+      "zero with zeros",
+      expectEqual "http://h:0/" (printedNormal "http://h:00000000000000/"),
+    ),
+    (
+      "another scheme",
+      expectEqual "foo://h:80/" (printedNormal "foo://h:0080/"),
+    ),
+    (
+      "an empty port, network",
+      expectEqual "http://h/" (printedNormal "http://h:/"),
+    ),
+    (
+      "an empty port, another scheme",
+      expectEqual "foo://h:" (printedNormal "foo://h:"),
+    ),
+  ]
+
+test "normalize: ' is written %27 in the query of a network scheme only" = expectEach
+  [
+    (
+      "http",
+      expectEqual "http://h/?a=%27b%27" (printedNormal "http://h/?a='b'"),
+    ),
+    ("wss", expectEqual "wss://h/?%27" (printedNormal "wss://h/?'")),
+    (
+      "an escape already there",
+      expectEqual "http://h/?%27" (printedNormal "http://h/?%27"),
+    ),
+    ("another scheme", expectEqual "foo://h/?'" (printedNormal "foo://h/?'")),
+    (
+      "the fragment of a network scheme",
+      expectEqual "http://h/#'" (printedNormal "http://h/#'"),
+    ),
+    (
+      "the path of a network scheme",
+      expectEqual "http://h/'" (printedNormal "http://h/'"),
+    ),
+  ]
+
+test "normalize: ; = and every : after the first in the userinfo of a network scheme are written %3B %3D %3A" = expectEach
+  [
+    (
+      "semicolon and equals",
+      expectEqual "http://a%3Bb%3Dc@h/" (printedNormal "http://a;b=c@h/"),
+    ),
+    (
+      "the first colon stays, the others are escaped",
+      expectEqual
+        "http://a%3Bb%3Dc:d%3Ae@h/"
+        (printedNormal "http://a;b=c:d:e@h/"),
+    ),
+    (
+      "in a password",
+      expectEqual "http://u:%3B%3D%3A@h/" (printedNormal "http://u:;=:@h/"),
+    ),
+    (
+      "an escape already there is not escaped twice",
+      expectEqual "http://a%3B:%3A@h/" (printedNormal "http://a%3b:%3a@h/"),
+    ),
+    (
+      "another scheme keeps its userinfo",
+      expectEqual "foo://a;b=c:d:e@h/" (printedNormal "foo://a;b=c:d:e@h/"),
+    ),
+    (
+      "idempotent",
+      expectEqual
+        (printedNormal "wss://a;b=c:d:e@h/")
+        (printedNormal (printedNormal "wss://a;b=c:d:e@h/")),
+    ),
+    (
+      "the printed form parses back to itself",
+      expectEqual
+        (Some "http://a%3Bb%3Dc:d%3Ae@h/")
+        (map
+          (u => toString (normalize u))
+          (fromResult (parse (printedNormal "http://a;b=c:d:e@h/")))),
+    ),
+  ]
+
+-- Generated URLs for the normalize properties: a prefix picked by the first
+-- number, then characters that make escapes, dots and slashes likely.
+prefixes : List String
+prefixes = [
+  "http://H:80",
+  "https://h:443",
+  "http://[0:0::1]:",
+  "foo://U@HoSt",
+  "http://U;x=:p:q@H",
+  "foo:",
+  "foo:/x",
+]
+
+normPool : String
+normPool = "aAeEfF2147.%/?#:@-~"
+
+candidateN : List Int -> String
+candidateN [] = "http://h/"
+candidateN (n :: ns) =
+  let p = prefixes[(n % length prefixes + length prefixes) % length prefixes]
+  "\{p}/\{spell normPool ns}"
+
+prop "normalize twice is normalize once" (ns : List Int) =
+  match parse (candidateN ns)
+    Err _ => True
+    Ok u => normalize (normalize u) == normalize u
+
+prop "a normalized URL parses back to itself" (ns : List Int) =
+  match parse (candidateN ns)
+    Err _ => True
+    Ok u => parse (toString (normalize u)) == Ok (normalize u)
+
+test "the normalize properties see accepted URLs with escapes and dot segments" =
+  let inputs =
+    map
+      (i => candidateN (map (j => i * 7 + j * 13) (range 0 (i % 12))))
+      (range 0 600)
+  let ok = filter (s => isOk (parse s)) inputs
+  let moved =
+    filter (s => map (u => toString (normalize u)) (parse s) /= Ok s) ok
+  expectAll [
+    expectTrue (length ok > 100),
+    expectTrue (length moved > 20),
+  ]
+
+-- # withQuery
+
+-- The URL `input` with its query replaced, printed, or the error's component
+-- and byte offset in the new query.
+replaced : Option String -> String -> Result (Component, Int) String
+replaced q input = match parse input
+  Err _ => Err (SchemePart, -1)
+  Ok u => match withQuery q u
+    Ok v => Ok (toString v)
+    Err (UrlError c o _) => Err (c, o)
+
+test "withQuery refuses what the query production refuses, at the offset in the new query" = expectEach
+  [
+    (
+      "a space (G1)",
+      expectEqual (Err (QueryPart, 1)) (replaced (Some "a b") "http://h/p"),
+    ),
+    (
+      "a hash (G2)",
+      expectEqual (Err (QueryPart, 0)) (replaced (Some "#") "http://h/p"),
+    ),
+    (
+      "a late hash",
+      expectEqual (Err (QueryPart, 2)) (replaced (Some "ab#c") "http://h/p"),
+    ),
+    (
+      "a bad escape (G3)",
+      expectEqual (Err (QueryPart, 0)) (replaced (Some "%zz") "http://h/p"),
+    ),
+    (
+      "a truncated escape",
+      expectEqual (Err (QueryPart, 1)) (replaced (Some "a%4") "http://h/p"),
+    ),
+    (
+      "a non-ASCII byte",
+      expectEqual (Err (QueryPart, 1)) (replaced (Some "aé") "http://h/p"),
+    ),
+  ]
+
+test "withQuery sets the text as written, removes it, or sets an empty one" = expectEach
+  [
+    (
+      "sets",
+      expectEqual (Ok "http://h/p?a=1") (replaced (Some "a=1") "http://h/p"),
+    ),
+    (
+      "replaces",
+      expectEqual (Ok "http://h/p?b") (replaced (Some "b") "http://h/p?a=1"),
+    ),
+    (
+      "none removes",
+      expectEqual (Ok "http://h/p") (replaced None "http://h/p?a=1"),
+    ),
+    (
+      "none on none",
+      expectEqual (Ok "http://h/p") (replaced None "http://h/p"),
+    ),
+    (
+      "empty is set",
+      expectEqual (Ok "http://h/?") (replaced (Some "") "http://h/"),
+    ),
+    (
+      "pchar, slash and question mark are kept",
+      expectEqual
+        (Ok "http://h/?a:b@c/d?e=%41&f+g")
+        (replaced (Some "a:b@c/d?e=%41&f+g") "http://h/"),
+    ),
+  ]
+
+test "withQuery touches only the query" = expectEach [
+  (
+    "scheme, authority, path, fragment",
+    expectEqual
+      (Ok "https://u:p@example.com:8443/a/b%2Fc?new#frag")
+      (replaced (Some "new") "HTTPS://u:p@Example.com:8443/a/b%2Fc?old=1#frag"),
+  ),
+  (
+    "a non-network URL",
+    expectEqual (Ok "foo:x?q#f") (replaced (Some "q") "foo:x?z#f"),
+  ),
+]

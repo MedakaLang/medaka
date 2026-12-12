@@ -1,0 +1,84 @@
+-- Tests for `lib/percent.mdk`: the unreserved set, the escapes, and the two
+-- refusals of the decoder.
+
+import bytes as B
+import lib.percent.{
+  Component(..),
+  UrlError(..),
+  decodeBytes,
+  decodeComponent,
+  encodeComponent,
+  isUnreserved,
+}
+import list.{range}
+import string.{concat, fromChar}
+import test.{expectEach, expectEqual}
+
+test "encode keeps exactly the unreserved bytes" = expectEach [
+  (
+    "letters digits and - . _ ~",
+    expectEqual "AZaz09-._~" (encodeComponent "AZaz09-._~"),
+  ),
+  ("space", expectEqual "a%20b" (encodeComponent "a b")),
+  ("delimiters", expectEqual "%2F%3F%23%5B%5D%40" (encodeComponent "/?#[]@")),
+  (
+    "sub-delims",
+    expectEqual
+      "%21%24%26%27%28%29%2A%2B%2C%3B%3D"
+      (encodeComponent "!$&'()*+,;="),
+  ),
+  ("percent itself", expectEqual "100%25" (encodeComponent "100%")),
+  (
+    "UTF-8 bytes, uppercase hex",
+    expectEqual "%C3%A9%E2%82%AC" (encodeComponent "é€"),
+  ),
+  ("empty", expectEqual "" (encodeComponent "")),
+]
+
+test "decode reads escapes in either case" = expectEach [
+  ("lowercase", expectEqual (Ok "a/b") (decodeComponent "a%2fb")),
+  ("uppercase", expectEqual (Ok "a/b") (decodeComponent "a%2Fb")),
+  ("UTF-8", expectEqual (Ok "é€") (decodeComponent "%C3%A9%E2%82%AC")),
+  ("a plus is a plus", expectEqual (Ok "a+b") (decodeComponent "a+b")),
+  ("bytes", expectEqual (Ok [|0, 255|]) (map B.toArray (decodeBytes "%00%FF"))),
+]
+
+test "decode refuses a bad escape, at its offset" = expectEach [
+  (
+    "not hex",
+    expectEqual
+      (Err (UrlError PathPart 1 "a `%` must be followed by two hex digits"))
+      (decodeComponent "a%zz"),
+  ),
+  (
+    "one digit",
+    expectEqual
+      (Err (UrlError PathPart 0 "a `%` must be followed by two hex digits"))
+      (decodeComponent "%4"),
+  ),
+  (
+    "at the end",
+    expectEqual
+      (Err (UrlError PathPart 2 "a `%` must be followed by two hex digits"))
+      (decodeComponent "ab%"),
+  ),
+]
+
+test "decodeComponent refuses bytes that are not UTF-8; decodeBytes reads them" = expectEach
+  [
+    (
+      "component",
+      expectEqual
+        (Err (UrlError PathPart 0 "the decoded bytes are not UTF-8"))
+        (decodeComponent "%FF"),
+    ),
+    ("bytes", expectEqual (Ok [|255|]) (map B.toArray (decodeBytes "%FF"))),
+  ]
+
+test "isUnreserved is the RFC 3986 set over every byte" =
+  expectEqual 66 (count isUnreserved (range 0 256))
+
+prop "decode undoes encode for any string" (cs : List Int) =
+  let s =
+    concat (map (c => option "" fromChar (charFromCode (c % 3000 + 32))) cs)
+  decodeComponent (encodeComponent s) == Ok s

@@ -1,0 +1,56 @@
+{- | The vendored CA bundle and the recorded chains of `signatures.json`, read
+   through `lib`: the path of the bundle, the DER of each of its
+   certificates, and a recorded chain with its anchor, leaf, time and name.
+
+   The tests of the x509 project and of the projects that depend on it read
+   them from here, so each is spelled once. -}
+import bytes.{Bytes}
+import json.{Json}
+import test_process.{underRoot}
+import time.{DateTime, parseIso}
+import lib.certificate.{Certificate, certificateFromDer}
+import lib.names.{ServerIdentity, serverIdentity}
+import lib.pem.{certificatesFromPem}
+import testkit.shared.{recordedRead, stringAt}
+
+-- | The vendored bundle, relative to the tree root.
+export
+bundlePath : String
+bundlePath = "x509/test/vectors/ca-certificates.crt"
+
+-- | The DER of each certificate of the PEM file at `path`.
+export
+dersAt : String -> <FileRead> Result String (List Bytes)
+dersAt path = do
+  text <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
+  mapErr (e => "\{path}: \{display e}") (certificatesFromPem text)
+
+-- | The DER of each certificate of the vendored bundle.
+export
+bundleDers : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Bytes)
+bundleDers () = dersAt (underRoot bundlePath)
+
+-- | An anchor, a leaf, the time and the name of a recorded chain.
+public export data RecordedChain = RecordedChain {
+  chainRoot : Certificate,
+  chainLeaf : Certificate,
+  chainTime : DateTime,
+  chainIdentity : ServerIdentity,
+}
+
+-- | The chain a row of `signatures.json` holds.
+export
+recordedChain : Json -> Result String RecordedChain
+recordedChain row = do
+  root <- recordedRead certificateFromDer "anchor" row
+  leaf <- recordedRead certificateFromDer "leaf" row
+  timeText <- stringAt ["time"] row
+  t <- toResult "the time \{timeText} does not read" (parseIso timeText)
+  name <- stringAt ["reference"] row
+  who <- mapErr display (serverIdentity name)
+  Ok RecordedChain {
+    chainRoot = root,
+    chainLeaf = leaf,
+    chainTime = t,
+    chainIdentity = who,
+  }

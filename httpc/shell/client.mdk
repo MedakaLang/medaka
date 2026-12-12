@@ -1,0 +1,41 @@
+{- | The calls, blocking.
+
+   Each is `runAsync` of its namesake in `shell.client_async`, so the two
+   share every line of the redirect loop and of the exchange. A blocking call
+   runs a scheduler of its own: made from async code it holds that code's
+   scheduler until it returns, and it cannot serve a peer in its own process.
+   Pinned and unpinned calls differ as they do there: `send` and `get` carry
+   the origin's host in their row, `sendUrl` and `getUrl` carry `Net`. -}
+
+import async.{runAsync}
+import lib.client.{Client}
+import lib.error.{HttpError}
+import lib.origin.{Origin}
+import lib.request.{Request}
+import lib.response.{Response}
+import shell.client_async as Async
+import url.lib.url.{Url}
+
+-- | `req` sent to `target` on `origin`, and the redirects that stay on it.
+export
+send : Client ->
+  Origin h ->
+  String ->
+  Request ->
+  <Clock, Net h> Result HttpError Response
+send client origin target req = runAsync (Async.send client origin target req)
+
+-- | A `Get` of `target` on `origin`.
+export
+get : Client -> Origin h -> String -> <Clock, Net h> Result HttpError Response
+get client origin target = runAsync (Async.get client origin target)
+
+-- | `req` sent to `url`, and every redirect it meets, to any host.
+export
+sendUrl : Client -> Url -> Request -> <Clock, Net> Result HttpError Response
+sendUrl client url req = runAsync (Async.sendUrl client url req)
+
+-- | A `Get` of `url`.
+export
+getUrl : Client -> Url -> <Clock, Net> Result HttpError Response
+getUrl client url = runAsync (Async.getUrl client url)

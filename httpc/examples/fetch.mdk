@@ -1,0 +1,53 @@
+{- | A command-line client over the blocking calls, for trying the HTTP
+   client against a server by hand.
+
+   `fetch <url>` calls `getUrl`: any host, so its row names `Net` whole.
+   `fetch --pinned <port> <target>` calls `get` on `127.0.0.1` at `port`.
+   Either prints `status <n>` and then the body, or `error <constructor>`,
+   and exits 0 whichever happened; any other arguments print a usage line.
+
+   `capabilities/fetch.toml` is `medaka manifest` of this file. -}
+
+import bytes.{decodeUtf8Lossy}
+import lib.client.{defaultClient}
+import lib.error.{HttpError(..)}
+import lib.origin.{httpAt}
+import lib.response.{Response, body, status}
+import shell.client.{get, getUrl}
+import string.{toInt, words}
+import url.lib.url.{parse}
+
+-- | `target` on `127.0.0.1` at `port`.
+fetchPinned : Int ->
+  String ->
+  <Clock, Net "127.0.0.1"> Result HttpError Response
+fetchPinned port target = get defaultClient (httpAt "127.0.0.1" port) target
+
+-- | The page at `text`, a URL on any host.
+fetchUrl : String -> <Clock, Net> Result HttpError Response
+fetchUrl text = match parse text
+  Err e => Err (RequestRefused (debug e))
+  Ok u => getUrl defaultClient u
+
+-- | The constructor of an error, without its fields.
+errorName : HttpError -> String
+errorName e = match words (debug e)
+  name :: _ => name
+  [] => "error"
+
+usage : String
+usage = "usage: fetch <url> | fetch --pinned <port> <target>"
+
+report : Result HttpError Response -> <Stdout> Unit
+report (Ok response) =
+  println "status \{status response}"
+  putStr (decodeUtf8Lossy (body response))
+report (Err e) = println "error \{errorName e}"
+
+main : <Clock, Net, Stdout> Unit
+main = match args ()
+  [url] => report (fetchUrl url)
+  ["--pinned", port, target] => match toInt port
+    Some p => report (fetchPinned p target)
+    None => println usage
+  _ => println usage

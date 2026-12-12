@@ -114,10 +114,10 @@ test_probe.typecheck.drive	2
 test_probe.typecheck.module	4
 lint_probe.exit	0
 lint_probe.exhaust.oracle	1
-lint_probe.lex.pairs	149
+lint_probe.lex.pairs	150
 lint_probe.lint.comments	1
-lint_probe.parse.positions	113
-lint_probe.parse.prescan	149
+lint_probe.parse.positions	114
+lint_probe.parse.prescan	150
 lint_probe.read.source	1
 check_bad.exit	1
 check_bad.desugar	1

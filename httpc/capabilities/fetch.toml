@@ -1,0 +1,4 @@
+[package.capabilities]
+Clock = true
+Net = true
+Stdout = true

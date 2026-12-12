@@ -183,6 +183,7 @@ suites = [
   ("async_stack_test", (4, NativeSpeed)),
   ("async_test", (41, NativeCapability)),
   ("process_async_test", (12, NativeCapability)),
+  ("net_async_test", (4, NativeCapability)),
   ("process", (1, NativeCapability)),
   ("process_test", (3, NativeCapability)),
   -- The RFC 4648 vectors and the canonical-rejection checks. Neither of the
@@ -561,6 +562,9 @@ test "stdlib/async_test.mdk executed >= 41 assertions" =
 
 test "stdlib/process_async_test.mdk executed >= 12 assertions" =
   floorExpectation "process_async_test"
+
+test "stdlib/net_async_test.mdk executed >= 4 assertions" =
+  floorExpectation "net_async_test"
 
 test "stdlib/base32.mdk executed >= 28 assertions" = floorExpectation "base32"
 

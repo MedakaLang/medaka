@@ -114,6 +114,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`EQ-DISPATCH-DESIGN.md`](design/EQ-DISPATCH-DESIGN.md) | `==`/`/=` → `Eq` Dispatch (Option A) — Design + Blast-Radius Census | OPEN |
 | [`GAP3-SLICE7-DESIGN.md`](design/GAP3-SLICE7-DESIGN.md) | Gap 3 — slice-7 arg-tag dispatch on a generic prelude free function | OPEN |
 | [`GZIP-DESIGN.md`](design/GZIP-DESIGN.md) | DEFLATE / gzip — a compression codec in pure Medaka | PARTIAL |
+| [`HTTP-CLIENT-DESIGN.md`](design/HTTP-CLIENT-DESIGN.md) | An HTTP client in pure Medaka | DESIGN |
 | [`INSTANCE-SCOPE-DESIGN.md`](design/INSTANCE-SCOPE-DESIGN.md) | Instance scope: a module means what its imports say | implemented by sprint `instance-scope` |
 | [`INTEGER-TYPES-DESIGN.md`](design/INTEGER-TYPES-DESIGN.md) | The integer stack | — |
 | [`INTERFACE-CANDIDATES.md`](design/INTERFACE-CANDIDATES.md) | INTERFACE-CANDIDATES.md — which built-in constructs could generalize behind an interface | PARTIAL |
@@ -139,6 +140,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`STYLE-RULINGS.md`](design/STYLE-RULINGS.md) | Style rulings | — |
 | [`TARGETS-DESIGN.md`](design/TARGETS-DESIGN.md) | Targets and host profiles | ratified 2026-10-01; the host-binding half |
 | [`TEST-SIBLING-ACCESS-DESIGN.md`](design/TEST-SIBLING-ACCESS-DESIGN.md) | Test siblings see their subject's private names | DECIDED 2026-10-18 |
+| [`TLS-DESIGN.md`](design/TLS-DESIGN.md) | A TLS 1.3 client in pure Medaka | — |
 | [`TYPE-AWARE-LINT-DESIGN.md`](design/TYPE-AWARE-LINT-DESIGN.md) | Type-Aware Lint Tier — Design | PARTLY SHIPPED and RE-COSTED; TIER 1 UNBLOCKED, TIER 2 STILL BLOCKED |
 | [`WASM-ASYNC-DESIGN.md`](design/WASM-ASYNC-DESIGN.md) | Async on the WasmGC target | PARTIAL |
 

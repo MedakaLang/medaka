@@ -560,7 +560,9 @@ extern netTryAccept : ListenSocket a ->
 
 {- | `netTcpConnect` that returns as soon as the handshake is under way. The
    result is a non-blocking socket that is not connected yet: wait for it
-   to become writable, then ask `netConnectCheck` whether it arrived. Name
+   to become writable, then ask `netConnectCheck` whether it arrived. The
+   socket dials the first address `host` resolves to, and the others after it
+   in turn when one fails; it keeps its descriptor number throughout. Name
    resolution still blocks. -}
 extern netConnectStart : (host : String) ->
   Int ->
@@ -568,8 +570,10 @@ extern netConnectStart : (host : String) ->
 
 {- | Whether a socket from `netConnectStart` has finished its handshake.
    `None` means not yet, so a woken task asks again rather than trusting the
-   wake. `Err` is the handshake's own failure (a refused or unreachable peer)
-   and leaves the socket for the caller to close. -}
+   wake. When the handshake with one address fails and the host has another
+   left, the check starts that one on the same socket and answers for it.
+   `Err` is the last address's failure (a refused or unreachable peer) and
+   leaves the socket for the caller to close. -}
 extern netConnectCheck : Socket h -> <Net h> Result String (Option Unit)
 
 -- | `netRecv` that returns `None` instead of blocking. `Some []` is end of

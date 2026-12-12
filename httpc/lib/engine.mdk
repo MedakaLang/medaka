@@ -1,0 +1,425 @@
+{- | One exchange's response, read from the bytes a peer sends.
+
+   An `Engine` is fed bytes as they arrive and told when the peer closed,
+   and answers each with a `Step`. It owns no socket and reads no clock.
+
+   Framing is the stdlib's. Where a response ends comes only from
+   `http.responseBoundaryWithin`, and a response is built only by
+   `http.parseResponseClassified` over exactly its bytes; the engine never
+   reads a length or a coding itself. Before the blank line that ends a
+   head, it searches for that line and does not ask the stdlib, so a head
+   costs linear time however it is split. Once the head is complete it is
+   parsed alone, once, and only a `HttpResourceExcess` is acted on: a
+   well-formed head that expects a body is `HttpMalformed` too, because the
+   stdlib cannot tell a prefix from a malformed message. After the head,
+   each feed asks the stdlib for the boundary, which rereads the head and
+   the chunk heads.
+
+   An `Engine` is a value, so feeding the same one twice gives each
+   continuation its own answer. Its bytes live in a buffer that it shares
+   with the engines fed from it, and it reads only the first `held` of
+   them, which no later feed rewrites. A feed appends in place when its
+   engine holds every byte written so far, and copies the engine's bytes
+   into a new buffer when it does not.
+
+   Cost. Holding the bytes and searching for the head's blank line cost
+   time and allocation linear in the bytes fed. The boundary call does
+   not: each feed after the head costs the head plus every chunk head
+   read so far, so a run of feeds costs the number of feeds times the head,
+   and grows with the square of the chunk count when the chunks arrive
+   over many feeds; ten times the one-byte chunks in 1 KiB pieces costs
+   up to about a hundred times the allocation (limit L2). A stdlib scan that
+   resumes where it stopped would make it linear; the engine cannot skip
+   a call, because only the stdlib knows whether the new bytes end the
+   response.
+
+   Refusals beyond the stdlib's numbered rules, each through the stdlib's
+   parser:
+   1. A status line with no space after its code (`HTTP/1.1 200` then
+      CRLF). RFC 9112 section 4: `status-line = HTTP-version SP
+      status-code SP [ reason-phrase ]`; the second space is required even
+      when the reason is empty.
+   2. A list in `transfer-encoding` (`chunked, chunked`, `gzip, chunked`,
+      `identity, chunked`). RFC 9112 section 6.1: a sender must not apply
+      chunked more than once, and any other coding in the list is one the
+      stdlib does not decode.
+   Each is `NeedMore` until the close and `ResponseMalformed` there
+   (limit L1).
+
+   Limit L4: a 1xx, 204 or 304 response is framed by its `content-length`
+   or `transfer-encoding` field, as the stdlib frames it, where RFC 9112
+   section 6.3 rule 1 ends it at its head. The engine refuses such a head
+   as `ResponseMalformed`, on the first head of the exchange and on each
+   interim response's, unless the stdlib, given exactly the head, frames
+   the response as the head alone (`content-length: 0`), which is delivered.
+   Otherwise the stdlib would read the bytes that follow as the response's
+   body and the engine cannot correct that without rewriting the peer's
+   head. It reads the head's status code and field names for this refusal,
+   never a value or a chunk size; where a response ends is still the
+   stdlib's alone. The refusal also fires on a head the stdlib rejects for
+   another reason, which the close would refuse anyway. It is deleted when
+   the stdlib frames those statuses by the status alone, and a 304 with a
+   nonzero `content-length` (RFC 9110 section 8.6) is then deliverable. -}
+
+import bytebuilder.{Builder, buildBytes, builderParts, emitBytes, newBuilder}
+import bytes as B
+import bytes.{Bytes, encodeUtf8}
+import http as H
+import http.{HttpParseFailure(..)}
+import lib.error.{Ceiling(..), HttpError(..)}
+import lib.response.{Response, fromParsed, status}
+import mut_bytes.{MutBytes}
+import u8 as U8
+
+{- | One exchange's progress: the bytes it holds and how far it has read them.
+
+   `held` counts this engine's bytes at the start of `buffer`, and `room` the
+   bytes the wire ceiling still allows from there; `ceiling` is the wire
+   ceiling of the whole exchange, interim responses included, which
+   diagnostics name. `searched` is the count of
+   bytes searched for the head's blank line, every start position that fits
+   in them tried, until it is found; then it is `None`, and the head is known
+   not to pass a stdlib ceiling. -}
+export data Engine = Engine {
+  buffer : Builder,
+  held : Int,
+  room : Int,
+  ceiling : Int,
+  interims : Int,
+  searched : Option Int,
+}
+
+-- | What the bytes so far amount to: more is needed; the response, with the
+-- count of bytes held past its end; or the reason there is none.
+public export data Step = NeedMore Engine | Done Response Int | Failed HttpError
+
+{- | The most interim responses an exchange may carry before its final one.
+
+   A 1xx response other than 101 is read and dropped; the sixth fails as
+   `CeilingExceeded InterimCeiling`. -}
+export
+maxInterimResponses : Int
+maxInterimResponses = 5
+
+{- | The most bytes one exchange may take: every head the stdlib admits, one
+   for each interim response and one for the final response, the largest
+   body, and sixteen bytes of chunk framing for each chunk it allows.
+
+   > maxWireBytes
+   6733824 -}
+export
+maxWireBytes : Int
+maxWireBytes =
+  (maxInterimResponses + 1)
+      * (H.maxHttpResponseStatusLineBytes + H.maxHttpHeaderBytes)
+    + H.maxHttpBodyBytes
+    + H.maxHttpChunks * 16
+
+-- The longest head the stdlib admits: a status line, its CRLF, and a header
+-- section with its blank line. A head with no blank line by then fails as
+-- `CeilingExceeded ParserCeiling`.
+headLimit : Int
+headLimit = H.maxHttpResponseStatusLineBytes + 2 + H.maxHttpHeaderBytes
+
+-- | An exchange that has read nothing, with its wire ceiling: `ceiling`, or
+-- `maxWireBytes` when `ceiling` is larger.
+export
+start : Int -> Engine
+start ceiling =
+  let clamped = max 0 (min ceiling maxWireBytes)
+  Engine {
+    buffer = newBuilder (),
+    held = 0,
+    room = clamped,
+    ceiling = clamped,
+    interims = 0,
+    searched = Some 0,
+  }
+
+{- | The step after `chunk` arrives.
+
+   An empty chunk changes nothing; only `peerClosed` means the peer closed.
+   Bytes past the wire ceiling fail as `CeilingExceeded WireCeiling` at the
+   feed that carries them, unless a response ends before the ceiling. -}
+export
+feed : Bytes -> Engine -> Step
+feed chunk engine =
+  if B.isEmpty chunk then NeedMore engine else advance (append chunk engine)
+
+{- | The step when the peer closes with no more bytes.
+
+   Zero bytes held is `NoResponse`. Otherwise the bytes held are parsed
+   whole: a response that runs to the close is `Done` with no excess, and a
+   truncated or malformed one fails by its class. -}
+export
+peerClosed : Engine -> Step
+peerClosed engine =
+  if engine.held == 0 then
+    Failed NoResponse
+  else match H.parseResponseClassified (prefix engine.held engine)
+    Ok parsed => Done (fromParsed parsed) 0
+    Err failure => Failed (parseFailure failure)
+
+-- # The buffer
+
+-- The first `n` bytes the engine holds, as a copy.
+prefix : Int -> Engine -> Bytes
+prefix n engine = B.take n (buildBytes engine.buffer)
+
+-- A new buffer holding `bytes`.
+bufferOf : Bytes -> Builder
+bufferOf bytes =
+  let buffer = newBuilder ()
+  emitBytes bytes buffer
+  buffer
+
+-- The engine holding `chunk` after its own bytes. The shared buffer is
+-- written in place only when nothing past this engine's bytes was written
+-- to it, so no engine sees its bytes change.
+append : Bytes -> Engine -> Engine
+append chunk engine =
+  let (_, written) = builderParts engine.buffer
+  let buffer =
+    if written == engine.held then
+      engine.buffer
+    else
+      bufferOf (prefix engine.held engine)
+  emitBytes chunk buffer
+  { engine | buffer = buffer, held = engine.held + B.length chunk }
+
+-- # Reading
+
+-- The step for the bytes held, read no further than the wire ceiling.
+advance : Engine -> Step
+advance engine =
+  let visible = min engine.held engine.room
+  match engine.searched
+    Some searched => searchHead visible searched engine
+    None => boundary visible engine
+
+-- Looks for the blank line that ends the head among the first `visible`
+-- bytes, resuming three bytes before where the last search stopped.
+searchHead : Int -> Int -> Engine -> Step
+searchHead visible searched engine =
+  let (block, _) = builderParts engine.buffer
+  let limit = min visible headLimit
+  match blankLineEnd block (max 0 (searched - 3)) limit
+    Some headEnd => checkHead headEnd visible { engine | searched = None }
+    None =>
+      if limit == headLimit then
+        headTooLong
+      else
+        beyondRoom { engine | searched = Some limit }
+
+-- The offset just past the first blank line, a CRLF directly after a CRLF,
+-- that starts at or after `from` and ends at or before `limit`.
+blankLineEnd : MutBytes -> Int -> Int -> Option Int
+blankLineEnd block from limit = go from
+  where
+    go i =
+      if i + 4 > limit then
+        None
+      else if crlfAt block i && crlfAt block (i + 2) then
+        Some (i + 4)
+      else
+        go (i + 1)
+
+-- The bytes of a line end. The head is searched in the builder's `MutBytes`,
+-- which `B.indexOfWithin` does not read.
+carriageReturn : Int
+carriageReturn = 13
+
+lineFeed : Int
+lineFeed = 10
+
+crlfAt : MutBytes -> Int -> Bool
+crlfAt block i =
+  U8.toInt block[i] == carriageReturn && U8.toInt block[i + 1] == lineFeed
+
+-- A head with no blank line within `headLimit` bytes is longer than any head
+-- the stdlib admits. It is refused here, by its size alone: the stdlib would
+-- read those bytes cut off mid-line and call them malformed.
+headTooLong : Step
+headTooLong =
+  Failed
+    (CeilingExceeded
+      ParserCeiling
+      "httpc: the head has no blank line within \{intToString headLimit} bytes")
+
+-- The head alone, parsed once: a stdlib ceiling it passes fails now, before
+-- the body arrives; so does a bodiless status that carries a framing field.
+checkHead : Int -> Int -> Engine -> Step
+checkHead headEnd visible engine =
+  match H.parseResponseClassified (prefix headEnd engine)
+    Err (HttpResourceExcess message) =>
+      Failed (CeilingExceeded ParserCeiling message)
+    _ =>
+      let (block, _) = builderParts engine.buffer
+      if framedBodiless block headEnd && not (endsAtHead block headEnd) then
+        Failed (ResponseMalformed framedBodilessMessage)
+      else
+        boundary visible engine
+
+framedBodilessMessage : String
+framedBodilessMessage =
+  "httpc: a 1xx, 204 or 304 response carries a content-length or transfer-encoding field that the stdlib does not frame as an empty body; RFC 9112 section 6.3 ends such a response at its head"
+
+-- Whether the head, which ends at `headEnd`, has a status of 1xx, 204 or 304
+-- and a field named `content-length` or `transfer-encoding`. Only the status
+-- code and the field names are read, never a value; a status line that
+-- `statusCode` does not read is left to the stdlib.
+framedBodiless : MutBytes -> Int -> Bool
+framedBodiless block headEnd = match statusCode block headEnd
+  Some code => bodilessStatus code && hasFramingField block headEnd
+  None => False
+
+-- Whether the stdlib, given exactly the head, frames the response as the head
+-- alone, as it does for `content-length: 0`.
+endsAtHead : MutBytes -> Int -> Bool
+endsAtHead block headEnd =
+  H.responseBoundaryWithin block headEnd == Some headEnd
+
+bodilessStatus : Int -> Bool
+bodilessStatus code = code >= 100 && code < 200 || code == 204 || code == 304
+
+byteAt : MutBytes -> Int -> Int
+byteAt block i = U8.toInt block[i]
+
+-- The status code of a head's first line, read without checking the line as
+-- the stdlib does: the first five bytes spell `http/` in any ASCII case, the
+-- first space after them is followed by three digits, and no CR comes
+-- between. The version digits, the byte after the code and the rest of the
+-- line are not read, so a line the stdlib rejects can still give a code.
+statusCode : MutBytes -> Int -> Option Int
+statusCode block headEnd = if notHttp then None else flatMap digits (spaceFrom 5)
+  where
+    notHttp = headEnd < 16 || not (nameSpells block 0 httpPrefix 5)
+    spaceFrom i =
+      if i + 4 > headEnd || byteAt block i == carriageReturn then
+        None
+      else if byteAt block i == 32 then
+        Some i
+      else
+        spaceFrom (i + 1)
+    digits space =
+      let at = space + 1
+      let (d1, d2, d3) =
+        (byteAt block at, byteAt block (at + 1), byteAt block (at + 2))
+      if all isDigit [d1, d2, d3] then
+        Some ((d1 - 48) * 100 + (d2 - 48) * 10 + (d3 - 48))
+      else
+        None
+    isDigit d = d >= 48 && d <= 57
+
+-- Whether some header line of the head is named `content-length` or
+-- `transfer-encoding`, in any case: the bytes before its first colon.
+hasFramingField : MutBytes -> Int -> Bool
+hasFramingField block headEnd = go (lineEnd 0 + 2)
+  where
+    go start =
+      if start + 2 > headEnd || byteAt block start == carriageReturn then
+        False
+      else
+        let end = lineEnd start
+        fieldIsFraming start end || go (end + 2)
+    lineEnd i =
+      if i + 1 >= headEnd || byteAt block i == carriageReturn then
+        i
+      else
+        lineEnd (i + 1)
+    fieldIsFraming start end = match colonFrom start end
+      Some colon =>
+        let size = colon - start
+        nameSpells block start contentLengthName size
+          || nameSpells block start transferEncodingName size
+      None => False
+    colonFrom i end =
+      if i >= end then
+        None
+      else if byteAt block i == 58 then
+        Some i
+      else
+        colonFrom (i + 1) end
+
+contentLengthName : Bytes
+contentLengthName = encodeUtf8 "content-length"
+
+transferEncodingName : Bytes
+transferEncodingName = encodeUtf8 "transfer-encoding"
+
+httpPrefix : Bytes
+httpPrefix = encodeUtf8 "http/"
+
+-- Whether the `size` bytes at `start` spell `target`, an all-lowercase name,
+-- ignoring ASCII case in the block; a different length never does.
+nameSpells : MutBytes -> Int -> Bytes -> Int -> Bool
+nameSpells block start target size = size == B.length target && go 0
+  where
+    go i =
+      if i >= size then
+        True
+      else
+        lowerAscii (byteAt block (start + i)) == U8.toInt target[i]
+          && go (i + 1)
+
+lowerAscii : Int -> Int
+lowerAscii c = if 65 <= c && c <= 90 then c + 32 else c
+
+-- Asks the stdlib where the response ends among the first `visible` bytes.
+boundary : Int -> Engine -> Step
+boundary visible engine =
+  let (block, _) = builderParts engine.buffer
+  match H.responseBoundaryWithin block visible
+    Some end => complete end engine
+    None => beyondRoom engine
+
+beyondRoom : Engine -> Step
+beyondRoom engine =
+  if engine.held > engine.room then
+    Failed
+      (CeilingExceeded
+        WireCeiling
+        "httpc: the exchange passes its \{intToString engine.ceiling}-byte wire ceiling")
+  else
+    NeedMore engine
+
+-- The response framed by the first `end` bytes.
+complete : Int -> Engine -> Step
+complete end engine = match H.parseResponseClassified (prefix end engine)
+  Err failure => Failed (parseFailure failure)
+  Ok parsed => settle (fromParsed parsed) end engine
+
+settle : Response -> Int -> Engine -> Step
+settle response end engine =
+  let code = status response
+  if code == 101 then
+    Failed
+      (ResponseMalformed
+        "httpc: a 101 switches to a protocol the request did not offer")
+  else if code >= 100 && code < 200 then
+    interim end engine
+  else
+    Done response (engine.held - end)
+
+-- Drops an interim response that ends at `end` and reads on from there.
+interim : Int -> Engine -> Step
+interim end engine =
+  if engine.interims >= maxInterimResponses then
+    Failed
+      (CeilingExceeded
+        InterimCeiling
+        "httpc: more than \{intToString maxInterimResponses} interim responses")
+  else
+    let rest = B.drop end (prefix engine.held engine)
+    advance { engine |
+      buffer = bufferOf rest,
+      held = B.length rest,
+      room = engine.room - end,
+      interims = engine.interims + 1,
+      searched = Some 0,
+    }
+
+parseFailure : HttpParseFailure -> HttpError
+parseFailure (HttpMalformed message) = ResponseMalformed message
+parseFailure (HttpResourceExcess message) =
+  CeilingExceeded ParserCeiling message

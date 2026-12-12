@@ -1,0 +1,638 @@
+-- Tests for `lib/redirect.mdk`: one `test` per rule of the redirect table, each
+-- over both pinnings where the rule gives two columns. Every response is
+-- parsed by the stdlib from the bytes a server would send, and every followed
+-- request is read back through the `lib.request` accessors, so a rule is
+-- checked on the method, the body and the fields of what would be sent next.
+
+import bytes as B
+import bytes.{Bytes, encodeUtf8}
+import http as H
+import lib.error.{RedirectRefusal(..)}
+import lib.redirect.{Decision(..), Pinning(..), decide, maxHops, sameOrigin}
+import lib.request as Q
+import lib.request.{Method(..), Request, request, withBody}
+import lib.response.{Response, fromParsed}
+import list.{last}
+import string.{join, startsWith}
+import test.{Expectation, expectEach, expectEqual, expectFalse, expectTrue}
+import testkit.script.{headerTexts, need, refusalName, setAll}
+import url.lib.url as U
+import url.lib.url.{Url}
+
+-- # Helpers
+
+urlOf : String -> Url
+urlOf input = need (U.parse input)
+
+-- A response parsed by the stdlib from the bytes as a server would send them.
+parsedFrom : Bytes -> Response
+parsedFrom raw =
+  fromParsed
+    (need (mapErr H.httpParseFailureMessage (H.parseResponseClassified raw)))
+
+responseOf : String -> Response
+responseOf raw = parsedFrom (encodeUtf8 raw)
+
+-- A bodiless redirect response carrying one `location`.
+redirectTo : Int -> String -> String
+redirectTo code location =
+  "HTTP/1.1 \{code} Moved\r\nlocation: \{location}\r\ncontent-length: 0\r\n\r\n"
+
+-- The request that goes to the hop's URL: a method, a body for the methods
+-- that carry one, and fields of every kind the redirect rules look at.
+requestFor : Method -> Request
+requestFor m =
+  let withContent =
+    if m == Get then
+      request m
+    else
+      need (withBody "text/plain" (encodeUtf8 "data") (request m))
+  need (setAll withContent extraFields)
+
+extraFields : List (String, String)
+extraFields = [
+  ("authorization", "Bearer t"),
+  ("cookie", "c=1"),
+  ("proxy-authorization", "Basic p"),
+  ("x-keep", "k"),
+  ("content-encoding", "identity"),
+  ("content-language", "en"),
+  ("content-location", "/loc"),
+]
+
+fieldsText : Request -> String
+fieldsText req =
+  join
+    ";"
+    (map (f => "\{fst f}=\{optionOr "" (snd f)}") (headerTexts (Q.fields req)))
+
+-- A request as the redirect rules see it: method, body size, fields.
+view : Request -> String
+view req =
+  "\{Q.methodToken (Q.method req)} body=\{B.length (Q.body req)} \{fieldsText req}"
+
+-- The decision as text, with the scheme of an unsupported one.
+outcome : Decision -> String
+outcome Deliver = "deliver"
+outcome (Follow u req) = "follow \{U.toString u} | \{view req}"
+outcome (Refuse (UnsupportedScheme s)) = "refuse UnsupportedScheme \{s}"
+outcome (Refuse r) = "refuse \{refusalName r}"
+
+-- What `decide` says for a response to `req`, sent to `hop` after `n` hops.
+decision : Pinning -> Int -> String -> Request -> String -> String
+decision pin n hop req raw =
+  outcome (decide pin n (urlOf hop) req (responseOf raw))
+
+-- What a followed request leaves unchanged: the request as it was.
+kept : String -> Request -> String
+kept target req = "follow \{target} | \{view req}"
+
+-- The request after a rewrite to `Get`: no body, and none of the fields that
+-- describe one.
+rewrittenFields : String
+rewrittenFields =
+  "authorization=Bearer t;cookie=c=1;proxy-authorization=Basic p;x-keep=k"
+
+rewritten : String -> String
+rewritten target = "follow \{target} | GET body=0 \{rewrittenFields}"
+
+withoutCredentials : String
+withoutCredentials =
+  "x-keep=k;content-encoding=identity;content-language=en;content-location=/loc"
+
+-- What an unpinned call follows to `target`: a `Get` with its credentials
+-- removed.
+followedBare : String -> String
+followedBare target = "follow \{target} | GET body=0 \{withoutCredentials}"
+
+-- The request most rows send, and the hop it is sent to.
+getRequest : Request
+getRequest = requestFor Get
+
+hopA : String
+hopA = "http://h/a"
+
+keptGet : String -> String
+keptGet target = kept target getRequest
+
+-- The two columns of a row of the table: what `decide` says, pinned and
+-- unpinned, to `response` for `req` sent to `hop` as the first hop.
+pinnedUnpinnedResponse : Request ->
+  String ->
+  String ->
+  Response ->
+  String ->
+  String ->
+  List (String, Expectation)
+pinnedUnpinnedResponse req label hop response pinnedWant unpinnedWant = [
+  (
+    "pinned: \{label}",
+    expectEqual pinnedWant (outcome (decide Pinned 0 (urlOf hop) req response)),
+  ),
+  (
+    "unpinned: \{label}",
+    expectEqual
+      unpinnedWant
+      (outcome (decide Unpinned 0 (urlOf hop) req response)),
+  ),
+]
+
+-- The same, for the response a server sends as the text `raw`.
+pinnedUnpinned : Request ->
+  String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  List (String, Expectation)
+pinnedUnpinned req label hop raw =
+  pinnedUnpinnedResponse req label hop (responseOf raw)
+
+-- The same, for a row whose two columns agree.
+sameOnBoth : Request ->
+  String ->
+  String ->
+  String ->
+  String ->
+  List (String, Expectation)
+sameOnBoth req label hop raw want = pinnedUnpinned req label hop raw want want
+
+-- What `decide` says to `raw` for a `Get` sent to `hop` after `n` hops.
+viaGet : Pinning -> Int -> String -> String -> String
+viaGet pin n hop raw = decision pin n hop getRequest raw
+
+-- # A status that is not followed
+
+test "a status other than 301, 302, 303, 307 and 308 is delivered, location or not" =
+  expectEach
+    (flatMap
+      (code =>
+        sameOnBoth
+          getRequest
+          "\{code}"
+          hopA
+          (redirectTo code "/next")
+          "deliver")
+      [200, 300, 304, 305, 306, 399])
+
+-- # No location
+
+test "a followed status with no location field is delivered" =
+  expectEach
+    (flatMap
+      (code =>
+        sameOnBoth
+          getRequest
+          "\{code}"
+          hopA
+          "HTTP/1.1 \{code} Moved\r\ncontent-length: 0\r\n\r\n"
+          "deliver")
+      [301, 302, 303, 307, 308])
+
+-- # A location that cannot be used
+
+twoLocations : String
+twoLocations =
+  "HTTP/1.1 302 Found\r\nlocation: /a\r\nlocation: /b\r\ncontent-length: 0\r\n\r\n"
+
+notUtf8 : Bytes
+notUtf8 = B.concat [
+  encodeUtf8 "HTTP/1.1 302 Found\r\nlocation: /",
+  B.fromArrayAssumeByteDomain [|255|],
+  encodeUtf8 "\r\ncontent-length: 0\r\n\r\n",
+]
+
+test "two location fields, a value that is not UTF-8 or one url.join refuses: delivered when pinned, BadLocation when not" =
+  expectEach
+    (flatMap
+        (row =>
+          pinnedUnpinned
+            getRequest
+            (fst row)
+            hopA
+            (snd row)
+            "deliver"
+            "refuse BadLocation")
+        [
+          ("two location fields", twoLocations),
+          ("a space", redirectTo 302 "/a b"),
+          ("a backslash", redirectTo 302 "/a\\b"),
+          ("ftp:", redirectTo 302 "ftp:"),
+        ]
+      ++ pinnedUnpinnedResponse
+        getRequest
+        "not UTF-8"
+        hopA
+        (parsedFrom notUtf8)
+        "deliver"
+        "refuse BadLocation")
+
+-- # A scheme that is not http or https
+
+test "a target that is not http or https is delivered when pinned, UnsupportedScheme when not" =
+  expectEach
+    (flatMap
+      (row =>
+        pinnedUnpinned
+          getRequest
+          (fst row)
+          hopA
+          (redirectTo 302 (snd row))
+          "deliver"
+          "refuse UnsupportedScheme \{fst row}")
+      [("ws", "ws://h/"), ("mailto", "mailto:x")])
+
+-- # Userinfo in the target
+
+test "a target with userinfo is delivered when pinned, UserinfoInLocation when not" =
+  expectEach
+    (flatMap
+      (row =>
+        pinnedUnpinned
+          getRequest
+          (fst row)
+          hopA
+          (redirectTo 302 (snd row))
+          "deliver"
+          "refuse UserinfoInLocation")
+      [
+        ("another host", "http://u:p@other/"),
+        ("the same host", "http://u@h/b"),
+      ])
+
+-- # From https to http
+
+test "a redirect from https to http is delivered when pinned, Downgrade when not" =
+  expectEach
+    (flatMap
+      (code =>
+        pinnedUnpinned
+          getRequest
+          "\{code}"
+          "https://h/a"
+          (redirectTo code "http://h/b")
+          "deliver"
+          "refuse Downgrade")
+      [301, 302, 303, 307, 308])
+
+-- # Another origin
+
+test "a target on another origin is delivered when pinned; unpinned it is followed without credentials" =
+  expectEach
+    (flatMap
+      (row =>
+        let (label, target) = row
+        pinnedUnpinned
+          getRequest
+          label
+          hopA
+          (redirectTo 307 target)
+          "deliver"
+          (followedBare target))
+      [
+        ("host", "http://other/b"),
+        ("port", "http://h:8080/b"),
+        ("scheme", "https://h/b"),
+      ])
+
+-- # The same origin
+
+test "a target on the same origin is followed with the fields kept, pinned or not" =
+  expectEach
+    (flatMap
+      (row =>
+        let (label, hop, written) = row
+        sameOnBoth
+          getRequest
+          label
+          hop
+          (redirectTo 302 written)
+          (keptGet written))
+      [
+        ("the same text", hopA, "http://h/b"),
+        ("a written default port", hopA, "http://h:80/b"),
+        ("a default port against none", "http://h:80/a", "http://h/b"),
+        ("https and its default port", "https://h/a", "https://h:443/b"),
+        (
+          "an IPv6 host written two ways",
+          "http://[::1]/a",
+          "http://[0:0:0:0:0:0:0:1]/b",
+        ),
+      ])
+
+test "sameOrigin: scheme, host and effective port decide, and a URL with no host has no origin" = expectEach
+  [
+    (
+      "default port, written or not",
+      expectTrue (sameOrigin (urlOf "http://h") (urlOf "http://h:80/")),
+    ),
+    (
+      "host case",
+      expectTrue (sameOrigin (urlOf "http://H/a") (urlOf "http://h/b")),
+    ),
+    (
+      "another port",
+      expectFalse (sameOrigin (urlOf "http://h/") (urlOf "http://h:81/")),
+    ),
+    (
+      "another scheme, same number",
+      expectFalse (sameOrigin (urlOf "http://h:443/") (urlOf "https://h:443/")),
+    ),
+    (
+      "another host",
+      expectFalse (sameOrigin (urlOf "http://h/") (urlOf "http://g/")),
+    ),
+    ("no host", expectFalse (sameOrigin (urlOf "mailto:x") (urlOf "mailto:x"))),
+  ]
+
+-- # The hop limit
+
+test "the tenth followed hop is the last: n = 10 refuses TooManyHops, pinned or not" = expectEach
+  [
+    ("the limit", expectEqual 10 maxHops),
+    (
+      "pinned: n = 9 follows",
+      expectEqual
+        (keptGet "http://h/b")
+        (viaGet Pinned 9 hopA (redirectTo 302 "/b")),
+    ),
+    (
+      "unpinned: n = 9 follows",
+      expectEqual
+        (keptGet "http://h/b")
+        (viaGet Unpinned 9 hopA (redirectTo 302 "/b")),
+    ),
+    (
+      "pinned: n = 10",
+      expectEqual
+        "refuse TooManyHops"
+        (viaGet Pinned 10 hopA (redirectTo 302 "/b")),
+    ),
+    (
+      "unpinned: n = 10",
+      expectEqual
+        "refuse TooManyHops"
+        (viaGet Unpinned 10 hopA (redirectTo 302 "/b")),
+    ),
+    (
+      "pinned: n = 11",
+      expectEqual
+        "refuse TooManyHops"
+        (viaGet Pinned 11 hopA (redirectTo 302 "/b")),
+    ),
+    (
+      "pinned: n = 10 and a response that is not followed",
+      expectEqual "deliver" (viaGet Pinned 10 hopA (redirectTo 200 "/b")),
+    ),
+    (
+      "pinned: n = 10 and a target it would deliver anyway",
+      expectEqual
+        "deliver"
+        (viaGet Pinned 10 hopA (redirectTo 302 "http://other/")),
+    ),
+  ]
+
+test "refusals come in the order BadLocation, UnsupportedScheme, UserinfoInLocation, Downgrade, TooManyHops" =
+  expectEach
+    (map
+      (row =>
+        let (label, target, want) = row
+        (
+          label,
+          expectEqual
+            want
+            (viaGet Unpinned 10 "https://h/a" (redirectTo 302 target)),
+        ))
+      [
+        ("a bad location at n = 10", "/a b", "refuse BadLocation"),
+        (
+          "an unsupported scheme with userinfo, at n = 10",
+          "ws://u@h/",
+          "refuse UnsupportedScheme ws",
+        ),
+        (
+          "userinfo on a downgrade, at n = 10",
+          "http://u@h/",
+          "refuse UserinfoInLocation",
+        ),
+        ("a downgrade at n = 10", "http://h/", "refuse Downgrade"),
+      ])
+
+-- # A 303
+
+bodied : List Method
+bodied = [Post, Put, Patch, Delete, Options]
+
+test "a 303 answering any method but Get is followed as a Get with no body" =
+  expectEach
+    (flatMap
+        (m =>
+          sameOnBoth
+            (requestFor m)
+            (Q.methodToken m)
+            hopA
+            (redirectTo 303 "/b")
+            (rewritten "http://h/b"))
+        bodied
+      ++ sameOnBoth
+        getRequest
+        "GET"
+        hopA
+        (redirectTo 303 "/b")
+        (keptGet "http://h/b"))
+
+-- The rewritten request writes no `content-length`: `encode` omits it for a
+-- `Get` with no body, and `withHeader` refuses to set one.
+test "the rewritten request is a Get on the wire with no content-length" =
+  match (decide
+    Unpinned
+    0
+    (urlOf hopA)
+    (requestFor Post)
+    (responseOf (redirectTo 303 "/b")))
+    Follow target next =>
+      expectEqual
+        (Ok
+          (Some
+            "GET /b HTTP/1.1\r\nhost: h\r\nauthorization: Bearer t\r\ncookie: c=1\r\nproxy-authorization: Basic p\r\nx-keep: k\r\nconnection: close\r\n\r\n"))
+        (map
+          B.decodeUtf8
+          (flatMap (d => Q.encode d next) (Q.destination target)))
+    other => expectEqual "follow" (outcome other)
+
+-- # A 301 or 302 answering Post
+
+test "a 301 or 302 answering Post is followed as a Get with no body" =
+  expectEach
+    (flatMap
+        (code =>
+          sameOnBoth
+            (requestFor Post)
+            "\{code}"
+            hopA
+            (redirectTo code "/b")
+            (rewritten "http://h/b"))
+        [301, 302]
+      ++ flatMap
+        (code =>
+          sameOnBoth
+            getRequest
+            "Get stays a Get after \{code}"
+            hopA
+            (redirectTo code "/b")
+            (keptGet "http://h/b"))
+        [301, 302])
+
+-- # The methods a redirect does not rewrite
+
+test "a 301 or 302 answering Put, Patch, Delete or Options, and every 307 and 308, keep method and body" =
+  expectEach
+    (flatMap
+      (row =>
+        let (code, m) = row
+        sameOnBoth
+          (requestFor m)
+          "\{code} answering \{Q.methodToken m}"
+          hopA
+          (redirectTo code "/b")
+          (kept "http://h/b" (requestFor m)))
+      (flatMap
+          (code => map (m => (code, m)) [Put, Patch, Delete, Options])
+          [301, 302]
+        ++ flatMap
+          (code =>
+            map (m => (code, m)) [Get, Post, Put, Patch, Delete, Options])
+          [307, 308]))
+
+-- # A relative location
+
+-- The hop of the relative-location rows.
+deepHop : String
+deepHop = "http://h/a/b/c?old"
+
+test "a relative location is resolved against the hop's URL" =
+  expectEach
+    (flatMap identity [
+      sameOnBoth
+        getRequest
+        "../x"
+        deepHop
+        (redirectTo 302 "../x")
+        (keptGet "http://h/a/x"),
+      sameOnBoth
+        getRequest
+        "?q"
+        deepHop
+        (redirectTo 302 "?q")
+        (keptGet "http://h/a/b/c?q"),
+      pinnedUnpinned
+        getRequest
+        "//other/p leaves the origin"
+        deepHop
+        (redirectTo 302 "//other/p")
+        "deliver"
+        (followedBare "http://other/p"),
+    ])
+
+-- # The fragment
+
+test "a target with no fragment takes the hop URL's, and one with a fragment keeps its own" =
+  expectEach
+    (flatMap identity [
+      sameOnBoth
+        getRequest
+        "inherited"
+        "http://h/a#frag"
+        (redirectTo 302 "/b")
+        (keptGet "http://h/b#frag"),
+      sameOnBoth
+        getRequest
+        "inherited past a new query"
+        "http://h/a#frag"
+        (redirectTo 302 "?q")
+        (keptGet "http://h/a?q#frag"),
+      sameOnBoth
+        getRequest
+        "its own"
+        "http://h/a#frag"
+        (redirectTo 302 "/b#own")
+        (keptGet "http://h/b#own"),
+      sameOnBoth
+        getRequest
+        "none to inherit"
+        hopA
+        (redirectTo 302 "/b")
+        (keptGet "http://h/b"),
+      pinnedUnpinned
+        getRequest
+        "inherited across origins"
+        "http://h/a#frag"
+        (redirectTo 302 "http://other/b")
+        "deliver"
+        (followedBare "http://other/b#frag"),
+    ])
+
+-- # A hop back
+
+-- The decision at each hop of a chain of 302 responses, each hop requesting
+-- the URL the one before it pointed to.
+chain : Pinning -> String -> Request -> List String -> List String
+chain pin first req0 targets = go 0 (urlOf first) req0 targets
+  where
+    go _ _ _ [] = []
+    go n hop req (target :: rest) =
+      let d = decide pin n hop req (responseOf (redirectTo 302 target))
+      match d
+        Follow next sent => outcome d :: go (n + 1) next sent rest
+        _ => [outcome d]
+
+test "a credential removed at one hop stays removed on a hop back to the first origin" = expectEach
+  [
+    (
+      "unpinned: a to b to a",
+      expectEqual
+        [
+          followedBare "http://b/x",
+          followedBare "http://a/y",
+          followedBare "http://a/z",
+        ]
+        (chain Unpinned "http://a/start" getRequest [
+          "http://b/x", "http://a/y", "http://a/z"
+        ]),
+    ),
+    (
+      "pinned: a to a to a keeps them",
+      expectEqual
+        [keptGet "http://a/x", keptGet "http://a/y"]
+        (chain Pinned "http://a/start" getRequest ["http://a/x", "http://a/y"]),
+    ),
+    (
+      "pinned: a to b ends the chain with the response delivered",
+      expectEqual
+        [keptGet "http://a/x", "deliver"]
+        (chain Pinned "http://a/start" getRequest ["http://a/x", "http://b/y"]),
+    ),
+  ]
+
+-- A chain of redirects ends at the limit: ten follows, then the refusal.
+test "a chain of redirects ends at the limit with TooManyHops, pinned or not" =
+  expectEach
+    (flatMap
+      (pin =>
+        let steps =
+          chain
+            pin
+            "http://a/start"
+            getRequest
+            (map (i => "/p\{i}") [0..=maxHops])
+        [
+          (
+            "\{debug pin}: follows before the refusal",
+            expectEqual maxHops (count (startsWith "follow ") steps),
+          ),
+          (
+            "\{debug pin}: the last step",
+            expectEqual (Some "refuse TooManyHops") (last steps),
+          ),
+        ])
+      [Pinned, Unpinned])

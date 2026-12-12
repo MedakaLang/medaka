@@ -1,0 +1,276 @@
+{- | One direction's record protection with ChaCha20-Poly1305 or AES-128-GCM
+   under TLS 1.2 (RFC 5246 § 6.2.3.3, RFC 7905 § 2, RFC 5288 § 3): the
+   additional data, the nonce and the sequence number. There is no inner
+   content type, no padding and no key update: the write key and the fixed IV
+   of the key block hold for the connection. The clauses of RFC 5246 and RFC
+   5288 cited here are cited from memory: neither document is in the
+   repository.
+
+   # The state
+
+   A `Protection12` is the write key and the fixed IV of one direction, as
+   `xcrypto.lib.prf.keyBlock` gives them, and the sequence number of the next
+   record. The `Aead` of the key says which form the record takes.
+   The key and the IV are the opaque types of `xcrypto`, so nothing here
+   holds a secret as `Bytes`. `Protection12` has no `impl` and no
+   `deriving` in `tls/lib`, and its constructor and fields are not exported,
+   so an `impl` written elsewhere cannot reach the key or the IV. The
+   sequence number is public. `protect12` and `unprotect12` return the state
+   for the next record.
+
+   A sequence number is used once under one key only if the caller keeps an
+   obligation that the type does not enforce, since a linear type is not
+   available: only the state that `protect12` or `unprotect12` returns may be
+   used again, a state value is never used twice, and each direction's
+   `Protection12` lives in exactly one mutable cell. A second `protect12` on
+   one state value seals a second record under the same nonce, so the two
+   records share a keystream. `protection12Of` and `protection12At` each make
+   a fresh state, and two states built from one key and IV repeat its nonces.
+
+   # The record
+
+   The record carries the content under its own type, `0x0303` and the AEAD
+   output (the ciphertext and the 16-byte tag). The additional data is the
+   sequence number as 8 big-endian bytes, the type, the version and the length
+   of the plaintext, 13 bytes; on receipt the version is the one the record's
+   header states, which `lib.record` reads and never judges. For
+   ChaCha20-Poly1305 the nonce is `recordNonce` of the fixed IV and the
+   sequence number: the sequence number as 8 big-endian bytes left-padded
+   with zeros to 12, xored with the IV, as RFC 7905 § 2 and RFC 8446 § 5.3
+   build it.
+
+   For AES-128-GCM the fragment is 8 explicit bytes, the ciphertext and the
+   tag (RFC 5288 § 3), and the nonce is the 4-byte salt of the key block
+   followed by those 8 bytes. What this module sends as the explicit bytes is
+   its own sequence number as 8 big-endian bytes, so `recordNonce` of the
+   fixed IV and the sequence number is the nonce. What it receives it reads
+   and does not compare with the sequence number: the nonce is the salt and
+   whatever 8 bytes the record carries (`explicitNonce`), and the tag, which
+   covers the additional data with this side's own sequence number, judges
+   the record. OpenSSL sends a counter from a random start there, so a check
+   against the sequence number would refuse it.
+
+   # What is refused
+
+   On receipt, with the alert each refusal asks for (`protectionAlert`):
+
+   - a ciphertext over 2^14 + 2048 bytes: record_overflow;
+   - a ciphertext of under 16 bytes (no room for a tag), or under 24 for
+     AES-128-GCM (no room for the explicit bytes and a tag), and a tag that
+     does not verify: bad_record_mac;
+   - a plaintext over 2^14 bytes, once opened: record_overflow;
+   - a zero-length handshake or alert plaintext, and a record of type
+     change_cipher_spec, which this client reads in the clear and never under
+     keys: unexpected_message.
+
+   In both directions a sequence number at the limit of the key's `Aead` is
+   refused (`lib.record_protection.withinLimit`). For ChaCha20-Poly1305 that
+   is `sequenceLimit`, the largest `Int`, 2^62 - 1, so the sequence number
+   stops 3 * 2^62 + 1 records short of the wrap at 2^64 that RFC 5246 § 6.1
+   forbids. For AES-128-GCM it is `gcmRecordLimit`, 2^24, the limit RFC 8446
+   § 5.5 states for TLS 1.3, which this client keeps under TLS 1.2 as its own
+   policy. On sending,
+   a plaintext over 2^14 bytes, an empty handshake or alert plaintext and a
+   content of type change_cipher_spec are refused. None of these is for the
+   peer: `protectionAlert` names internal_error for the first and last.
+   A refused call returns no state.
+
+   # Constant time
+
+   This module holds no secret byte. The lengths, the type and the sequence
+   number are public, and the plaintext checks read bytes the peer's key has
+   opened. Nothing here branches on a key or an IV. -}
+import bytes.{Bytes}
+import bytes as B
+import xcrypto.lib.aead.{Aead(..), TrafficKey, aeadOf, open, seal}
+import xcrypto.lib.chacha20_poly1305.{AeadNonce}
+import xcrypto.lib.derive.{Iv, explicitNonce, recordNonce}
+import lib.record.{
+  ContentType(..),
+  Record(..),
+  contentTypeCode,
+  legacyRecordVersion,
+  maxPlaintext,
+  mustNotBeEmpty,
+}
+import lib.record_protection.{ProtectionError(..), tagSize, withinLimit}
+import lib.wire.{bigEndianBytes}
+
+-- | One direction's write key, fixed IV and sequence number.
+export data Protection12 = Protection12 {
+  aeadKey : TrafficKey,
+  fixedIv : Iv,
+  number : Int,
+}
+
+-- | The longest ciphertext a record may carry: 2^14 + 2048 bytes
+-- (RFC 5246 § 6.2.3).
+export
+maxCiphertext12 : Int
+maxCiphertext12 = maxPlaintext + 2048
+
+-- # The state
+
+-- | The protection of `key` and `iv` at sequence number 0.
+export
+protection12Of : TrafficKey -> Iv -> Protection12
+protection12Of key iv = Protection12 { aeadKey = key, fixedIv = iv, number = 0 }
+
+-- | The protection of `key` and `iv` at sequence number `n`, which is a
+-- public start for a test to reach the limit of the key's `Aead`; a negative
+-- `n` is refused. No `n` is above `sequenceLimit`, which is the largest `Int`.
+export
+protection12At : TrafficKey -> Iv -> Int -> Result ProtectionError Protection12
+protection12At key iv n =
+  if n < 0 then
+    Err (SequenceOutOfRange n)
+  else
+    Ok Protection12 { aeadKey = key, fixedIv = iv, number = n }
+
+-- | The protection for the record after this one.
+advanced : Protection12 -> Protection12
+advanced (Protection12 { aeadKey = k, fixedIv = v, number = n }) =
+  Protection12 { aeadKey = k, fixedIv = v, number = n + 1 }
+
+-- | `Ok` while the sequence number of `state` is below the limit of its key.
+underLimit : Protection12 -> Result ProtectionError Unit
+underLimit (Protection12 { aeadKey = k, number = n }) = withinLimit k n
+
+-- | The bytes a fragment of `aead` carries before the AEAD output: none for
+-- ChaCha20-Poly1305, the 8 explicit nonce bytes for AES-128-GCM (RFC 5288
+-- § 3).
+explicitLength : Aead -> Int
+explicitLength ChaCha20Poly1305 = 0
+explicitLength Aes128Gcm = 8
+
+-- | The fewest bytes a fragment of `aead` may hold: its explicit bytes and a
+-- tag.
+leastFragment : Aead -> Int
+leastFragment aead = explicitLength aead + tagSize
+
+-- | The explicit bytes this module sends for the record numbered `n`: none
+-- for ChaCha20-Poly1305, `n` as 8 bytes for AES-128-GCM.
+sentExplicit : Aead -> Int -> Bytes
+sentExplicit ChaCha20Poly1305 _ = empty
+sentExplicit Aes128Gcm n = bigEndianBytes 8 n
+
+-- | The nonce of the record numbered `n` whose fragment starts with
+-- `explicit`: `recordNonce` for ChaCha20-Poly1305, and for AES-128-GCM the
+-- salt of `iv` and the bytes the record carries.
+nonceOf : Aead -> Iv -> Int -> Bytes -> Result ProtectionError AeadNonce
+nonceOf ChaCha20Poly1305 iv n _ = mapErr AeadRefused (recordNonce iv n)
+nonceOf Aes128Gcm iv _ explicit = mapErr AeadRefused (explicitNonce iv explicit)
+
+-- # Framing
+
+-- | The five bytes before a fragment of `len` bytes: the type, `version` and
+-- the length (RFC 5246 § 6.2.1).
+headerOf : ContentType -> Int -> Int -> Bytes
+headerOf ct version len = B.fromArrayAssumeByteDomain [|
+  contentTypeCode ct,
+  version / 256,
+  version % 256,
+  len / 256,
+  len % 256,
+|]
+
+-- | The 13 bytes the AEAD authenticates (RFC 5246 § 6.2.3.3): the sequence
+-- number as 8 big-endian bytes, then the type, `version` and the `size` of
+-- the plaintext.
+additionalData : Int -> ContentType -> Int -> Int -> Bytes
+additionalData n ct version size = B.concat [
+  bigEndianBytes 8 n,
+  headerOf ct version size,
+]
+
+-- # Protect
+
+{- | The whole record that carries `plaintext` of type `ct`, and the
+   protection for the next record. Refused: a sequence number at the limit of
+   the key's `Aead`, a plaintext of type change_cipher_spec, an empty
+   handshake or alert plaintext, and a plaintext over 2^14 bytes. -}
+export
+protect12 : Protection12 ->
+  ContentType ->
+  Bytes ->
+  Result ProtectionError (Bytes, Protection12)
+protect12 state ct plaintext =
+  let size = B.length plaintext
+  do
+    () <- underLimit state
+    if ct == ChangeCipherSpec then
+      Err ProtectedChangeCipherSpec
+    else if size == 0 && mustNotBeEmpty ct then
+      Err (EmptyContent12 ct)
+    else if size > maxPlaintext then
+      Err (PlaintextTooLong size)
+    else
+      sealed state ct plaintext
+
+-- | `protect12` of a plaintext that fits, at a sequence number below the
+-- limit.
+sealed : Protection12 ->
+  ContentType ->
+  Bytes ->
+  Result ProtectionError (Bytes, Protection12)
+sealed state ct plaintext =
+  let Protection12 { aeadKey = k, fixedIv = v, number = n } = state
+  let size = B.length plaintext
+  let aead = aeadOf k
+  let header =
+    headerOf ct legacyRecordVersion (explicitLength aead + size + tagSize)
+  do
+    nonce <- mapErr AeadRefused (recordNonce v n)
+    body <- mapErr
+      AeadRefused
+      (seal k nonce (additionalData n ct legacyRecordVersion size) plaintext)
+    Ok (B.concat [header, sentExplicit aead n, body], advanced state)
+
+-- # Unprotect
+
+{- | The type, the plaintext and the protection for the next record of a
+   received `record`. Refused: a sequence number at the limit of the key's
+   `Aead`, and every case of "What is refused" in the module comment. -}
+export
+unprotect12 : Protection12 ->
+  Record ->
+  Result ProtectionError (ContentType, Bytes, Protection12)
+unprotect12 state (Record { contentType = ct, legacyVersion = version, fragment = body }) =
+  let size = B.length body
+  do
+    () <- underLimit state
+    if ct == ChangeCipherSpec then
+      Err ChangeCipherSpecAfterKeys
+    else if size > maxCiphertext12 then
+      Err (CiphertextTooLong size)
+    else if size < leastFragment (aeadOf (keyOf state)) then
+      Err (BadTag12 size)
+    else
+      opened state ct version body
+
+-- | The key of `state`.
+keyOf : Protection12 -> TrafficKey
+keyOf (Protection12 { aeadKey = k }) = k
+
+-- | `unprotect12` of a fragment of at least `leastFragment` and at most
+-- 2^14 + 2048 bytes.
+opened : Protection12 ->
+  ContentType ->
+  Int ->
+  Bytes ->
+  Result ProtectionError (ContentType, Bytes, Protection12)
+opened state ct version body =
+  let Protection12 { aeadKey = k, fixedIv = v, number = n } = state
+  let skip = explicitLength (aeadOf k)
+  let size = B.length body - skip - tagSize
+  do
+    nonce <- nonceOf (aeadOf k) v n (B.take skip body)
+    plaintext <- toResult
+      (BadTag12 (B.length body))
+      (open k nonce (additionalData n ct version size) (B.drop skip body))
+    if size > maxPlaintext then
+      Err (OpenedTooLong size)
+    else if size == 0 && mustNotBeEmpty ct then
+      Err (EmptyContent12 ct)
+    else
+      Ok (ct, plaintext, advanced state)

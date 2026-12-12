@@ -1,0 +1,1216 @@
+{- | The rules RFC 8446 sets on each message a server sends in a handshake,
+   judged against what this client's ClientHello offered, and the alert of
+   every refusal.
+
+   # What is judged here
+
+   The codec (`lib.messages`) has read each message and judged what the
+   message alone carries. A rule here compares a message with the offer
+   (`Offer`, read back from the ClientHello that was sent) or with an earlier
+   message, and the engine calls it in the state the message arrives in:
+
+   | message | rule | refused |
+   |---|---|---|
+   | ServerHello | `helloVersion` | no supported_versions under the floor TLS 1.3 or after a HelloRetryRequest; under the floor TLS 1.2, a legacy_version other than 0x0303 or a random that ends in a downgrade sentinel |
+   | ServerHello of TLS 1.3 | `serverHelloRule` | a version, suite, group or session id echo that was not offered; a legacy_version of 0x0300; a share its group refuses; after a HelloRetryRequest, another suite, or another group than the one it asked for |
+   | HelloRetryRequest | `retryRule` | no supported_versions (missing_extension); the same version, suite and echo rules; a legacy_version other than 0x0303; a key_share that names a group already shared or not listed; neither a key_share nor a cookie, so nothing would change |
+   | EncryptedExtensions | `encryptedExtensionsRule` | the extension rules; a server_name that is not empty; an ALPN answer that is not one name offered |
+   | CertificateRequest | `certificateRequestRule` | a context that is not empty; no signature_algorithms |
+   | Certificate | `certificateRule` | a context that is not empty; no certificate; more than the bound; an entry x509 cannot read; the path `verifyServerPath` refuses |
+   | CertificateVerify | `certificateVerifyRule` | a scheme not offered, or offered for certificates only; a signature the leaf's key does not verify |
+
+   # Extensions
+
+   A message that answers the ClientHello (ServerHello, HelloRetryRequest,
+   EncryptedExtensions, a certificate entry) may hold only an extension that
+   was offered, the HelloRetryRequest's cookie excepted (§ 4.2): any other is
+   unsupported_extension. One that was offered but that RFC 8446 § 4.2 does
+   not let the message hold is illegal_parameter. A CertificateRequest asks
+   rather than answers: an extension it may not hold is illegal_parameter
+   when this client knows it (it offered it), and any other is ignored
+   (§ 4.3.2).
+
+   # The order of the ServerHello's checks
+
+   The codec reads a ServerHello without supported_versions by none of
+   TLS 1.3's own rules (`lib.messages`), and `serverHelloRule` looks for
+   supported_versions first, so such a hello is protocol_version whatever
+   else it holds, unless the codec cannot read it at all (a field cut short,
+   a length past its end: decode_error; a repeated extension:
+   illegal_parameter). A HelloRetryRequest must hold supported_versions
+   (§ 4.1.4): one without is missing_extension. A TLS 1.3 ServerHello whose
+   random ends in a downgrade sentinel is accepted: the sentinel marks a
+   hello that settles on TLS 1.2 or below (§ 4.1.3), which none of these
+   rules reads. The extension rules come next, then the suite, the echo
+   and the share. A missing key_share is missing_extension (§ 6.2, § 9.2).
+
+   `helloVersion` is the seam between the versions. A hello that holds
+   supported_versions is judged by TLS 1.3's rules. One without it is
+   TLS 1.2 only under the floor TLS 1.2 and when no HelloRetryRequest came
+   first: its legacy_version must be 0x0303 (0x0300 keeps its own refusal)
+   and its random must not end in either downgrade sentinel (§ 4.1.3); then
+   `lib.handshake_rules12` judges it. Under the floor TLS 1.3, or after a
+   HelloRetryRequest, it is protocol_version, as above.
+
+   The versions, suites and shares a hello may select are read from the
+   `Offer`, the ClientHello that was sent, and not from the constants of the
+   offer: supported_versions selects 0x0304 and no other version, the suite
+   is one of the offer that TLS 1.3 names, and the key share is of a group
+   a share was sent for, read through `lib.client_hello.groupTable`.
+
+   # The HelloRetryRequest
+
+   A HelloRetryRequest may ask for a share of a group the ClientHello listed
+   and did not share, for a cookie, or for both (§ 4.1.4, § 4.2.8). A group
+   already shared is `GroupAlreadyShared` and one not listed
+   `GroupNotOffered`, each illegal_parameter; a retry that asks for neither
+   would not change the ClientHello and is `RetryChangesNothing`
+   (illegal_parameter). The ServerHello after a retry that asked for a group
+   must select that group (§ 4.2.8), or it is `GroupChangedAfterRetry`
+   (illegal_parameter). A second HelloRetryRequest is the engine's to refuse
+   (unexpected_message).
+
+   # Alerts
+
+   `alertFor` names the alert of each `Reason`; `certificateAlert` that of a
+   path x509 refuses: certificate_expired for a validity, unknown_ca for no
+   issuer, unsupported_certificate for an algorithm, a key or a usage the
+   policy refuses, and bad_certificate for the rest. Neither has a catch-all
+   arm, so a new constructor of `Reason` or `PathRefusal` does not compile
+   until its alert is chosen. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{lookup, zip}
+import time.{DateTime}
+import u16 as U16
+import x509.lib.algorithms.{SignatureAlgorithm(..), publicKeyOf}
+import x509.lib.certificate.{Certificate(..), certificateFromDer}
+import x509.lib.chain.{Limits, PathRefusal(..), ValidPath, verifyServerPath}
+import x509.lib.names.{ServerIdentity}
+import x509.lib.parse_error.{ParseError}
+import x509.lib.signature.{
+  SignatureRefusal(..),
+  VerifyingKey,
+  verifySignature,
+  verifyingKeyOf,
+}
+import xcrypto.lib.aead.{Aead}
+import xcrypto.lib.refusal.{Refusal}
+import xcrypto.lib.key_share.{Group(..), PeerShare, peerShareOf}
+import lib.alert.{AlertDescription(..)}
+import lib.client_hello.{
+  RetryAsk(..),
+  Suite(..),
+  SuiteUse(..),
+  Version(..),
+  groupCode,
+  groupOf,
+  offeredSchemes,
+  tls12SuiteOf,
+  tls13SuiteOf,
+}
+import lib.codec_error.{CodecError(..), alertOf}
+import lib.extensions.{
+  Extension(..),
+  KeyShareEntry(..),
+  alpnExtension,
+  alpnOffered,
+  alpnSelected,
+  cookie,
+  cookieExtension,
+  ecPointFormatsExtension,
+  ecdsaSecp256r1Sha256,
+  ecdsaSecp384r1Sha384,
+  emptyBody,
+  extendedMasterSecretExtension,
+  extensionNamed,
+  keyShareExtension,
+  keyShareRetry,
+  keyShareSelected,
+  keySharesOffered,
+  namedGroups,
+  renegotiationInfoExtension,
+  rsaPssRsaeSha256,
+  rsaPssRsaeSha384,
+  rsaPssRsaeSha512,
+  serverNameExtension,
+  signatureAlgorithmsExtension,
+  signatureSchemes,
+  supportedGroupsExtension,
+  supportedVersionsExtension,
+  tls12,
+  tls13,
+  versionSelected,
+  versionsOffered,
+}
+import lib.handshake.{Frame(..), HandshakeType(..), headerSize}
+import lib.messages.{
+  CertificateEntry(..),
+  CertificateRequest(..),
+  CertificateVerify(..),
+  ClientHello(..),
+  HandshakeMessage(..),
+  ServerHello(..),
+  messageOf,
+}
+import lib.record.{ContentType}
+import lib.record_protection.{ProtectionError(..), protectionAlert}
+
+-- # What was offered
+
+{- | What a ClientHello offered that a server's answer is compared with: the
+   legacy session id and the extension types in the order sent, the protocol
+   versions, the cipher suites, the groups listed, the groups a key share was
+   sent for, and the ALPN names. A list is empty when the ClientHello holds
+   no extension of its kind. -}
+public export data Offer = Offer {
+  sessionId : Bytes,
+  extensionTypes : List Int,
+  sentVersions : List Int,
+  sentSuites : List Int,
+  sentGroups : List Int,
+  sentShares : List Int,
+  sentProtocols : List Bytes,
+} deriving (Eq, Debug)
+
+-- | The length of the hash of every cipher suite offered: all use SHA-256.
+export
+hashLength : Int
+hashLength = 32
+
+{- | The offer of the framed ClientHello `hello`, read back from its bytes so
+   the comparison is with the message sent. -}
+export
+offerOf : Bytes -> Result CodecError Offer
+offerOf hello = do
+  message <- messageOf hashLength Frame {
+    msgType = ClientHelloType,
+    body = B.drop headerSize hello,
+    encoding = hello,
+  }
+  match message
+    ClientHelloMessage sent => do
+      let exts = sent.extensions
+      versions <- listIn supportedVersionsExtension versionsOffered exts
+      groups <- listIn supportedGroupsExtension namedGroups exts
+      shares <- listIn keyShareExtension keySharesOffered exts
+      protocols <- listIn alpnExtension alpnOffered exts
+      Ok
+        Offer {
+          sessionId = sent.legacySessionId,
+          extensionTypes = map (e => e.extensionType) exts,
+          sentVersions = versions,
+          sentSuites = sent.cipherSuites,
+          sentGroups = groups,
+          -- `Selected` declares `group` too, so the lambda's record is named.
+          sentShares = map (share => (share : KeyShareEntry).group) shares,
+          sentProtocols = protocols,
+        }
+    _ =>
+      Err
+        (UnusableField 0 "msg_type" "the message offered is not a ClientHello")
+
+-- | What `read` makes of the data of the extension of type `t`: nothing when
+-- the extensions hold none.
+listIn : Int ->
+  (Bytes -> Result CodecError (List a)) ->
+  List Extension ->
+  Result CodecError (List a)
+listIn t read exts = match extensionNamed t exts
+  None => Ok []
+  Some e => read e.extensionData
+
+-- # Reasons
+
+-- | The message an extension was found in.
+public export data Holder =
+  | InServerHello
+  | InRetry
+  | InEncryptedExtensions
+  | InCertificateEntry
+  | InCertificateRequest
+  | InServerHello12
+  deriving (Eq, Debug)
+
+-- | What arrived in a state that does not allow it.
+public export data Arrival =
+  | MessageArrived HandshakeType
+  | RecordArrived ContentType
+  | SecondRetry
+  | KeyChangeUnaligned HandshakeType
+  | HandshakeInterleaved ContentType
+  | MessageArrived12 HandshakeType
+  | RecordArrived12 ContentType
+  | HandshakeInterleaved12 ContentType
+  deriving (Eq, Debug)
+
+-- | A value of the server's that the offer, or its own HelloRetryRequest,
+-- rules out.
+public export data Mismatch =
+  | VersionNotOffered Int
+  | SuiteNotOffered Int
+  | SessionIdNotEchoed
+  | GroupNotOffered Int
+  | GroupAlreadyShared Int
+  | ShareRefused Refusal
+  | RetryChangesNothing
+  | SuiteChangedAfterRetry Int Int
+  | GroupChangedAfterRetry Int Int
+  | SchemeNotOffered Int
+  | SchemeForCertificatesOnly Int
+  | Tls12SuiteNotOffered Int
+  | SessionResumed
+  | UncompressedPointMissing (List Int)
+  | ProtocolNotOffered Bytes
+  | KeyExchangeScheme Int Int
+  | ShareRefused12 Refusal
+  deriving (Eq, Debug)
+
+{- | What a TLS 1.2 ServerHello must carry and did not: extended_master_secret
+   (RFC 7627), renegotiation_info (RFC 5746), or a renegotiation_info whose
+   renegotiated_connection is not empty, with its length. -}
+public export data Requirement =
+  | NoExtendedMasterSecret
+  | NoRenegotiationInfo
+  | RenegotiatedConnection Int
+  deriving (Eq, Debug)
+
+-- | A bound of the engine's: change_cipher_spec records dropped, and
+-- post-handshake messages and user_canceled alerts since the last
+-- application record that held data.
+public export data Bound =
+  | DroppedChangeCipherSpecs
+  | PostHandshakeMessages
+  deriving (Eq, Debug)
+
+{- | Why a handshake is refused: one constructor per class of refusal, with
+   what was refused. A refusal whose text cites RFC 8446 has a TLS 1.2 form,
+   with the `12` suffix, that cites the TLS 1.2 clause (`reasonUnder`). -}
+public export data Reason =
+  | CodecRefused CodecError
+  | RecordRefused ProtectionError
+  | OutOfState Arrival
+  | VersionMissing Int
+  | LegacyVersionObsolete Int
+  | RetryLegacyVersion Int
+  | OfferMismatch Mismatch
+  | ExtensionMisplaced Holder Int
+  | ExtensionNotOffered Holder Int
+  | ExtensionMissing Holder Int
+  | ContextNotEmpty HandshakeType Int
+  | CertificateListEmpty
+  | CertificateUnreadable Int ParseError
+  | TooManyCertificates Int Int
+  | PathRefused PathRefusal
+  | SignatureRefused SignatureRefusal
+  | FinishedRefused
+  | OverBound Bound Int
+  | LegacyVersionRefused Int
+  | DowngradeMarked
+  | RequirementUnmet Requirement
+  | KeyExchangeGroupRefused Int
+  | KeyExchangeRefused SignatureRefusal
+  | CodecRefused12 CodecError
+  | CertificateListEmpty12
+  | FinishedRefused12
+  deriving (Eq, Debug)
+
+-- | A 16-bit code as `0x` and four hex digits, as RFC 8446 writes versions,
+-- suites, groups and schemes.
+codeHex : Int -> String
+codeHex n = "0x\{U16.toHex (U16.truncate n)}"
+
+-- | The key type the suite table names for the TLS 1.2 suite `code`, as the
+-- text of a refusal says it; a code the table does not name for TLS 1.2 has
+-- none.
+keyTypeText : Int -> String
+keyTypeText code = match map (s => s.suiteUse) (tls12SuiteOf code)
+  Some Tls12EcdsaSuite => "an ECDSA key"
+  Some Tls12RsaSuite => "an RSA key"
+  Some Tls13Suite => "no key type"
+  None => "no key type"
+
+-- | The message an extension was found in.
+holderText : Holder -> String
+holderText InServerHello = "the ServerHello"
+holderText InRetry = "the HelloRetryRequest"
+holderText InEncryptedExtensions = "the EncryptedExtensions"
+holderText InCertificateEntry = "a certificate entry"
+holderText InCertificateRequest = "the CertificateRequest"
+holderText InServerHello12 = "the TLS 1.2 ServerHello"
+
+-- | The version whose rules say which extensions a message may hold.
+holderVersion : Holder -> Version
+holderVersion InServerHello = Tls13
+holderVersion InRetry = Tls13
+holderVersion InEncryptedExtensions = Tls13
+holderVersion InCertificateEntry = Tls13
+holderVersion InCertificateRequest = Tls13
+holderVersion InServerHello12 = Tls12
+
+-- | What arrived out of state, and the clause that orders the handshake.
+arrivalText : Arrival -> String
+arrivalText (MessageArrived t) =
+  "a \{t} message arrived where the handshake allows none (RFC 8446 Appendix A.1)"
+arrivalText (RecordArrived ct) =
+  "a \{ct} record arrived where the connection allows none (RFC 8446 § 5)"
+arrivalText SecondRetry =
+  "the server sent a second HelloRetryRequest (RFC 8446 § 4.1.4)"
+arrivalText (KeyChangeUnaligned t) =
+  "the \{t} message, after which the keys change, did not end its record (RFC 8446 § 5.1)"
+arrivalText (HandshakeInterleaved ct) =
+  "a \{ct} record arrived between the fragments of a handshake message (RFC 8446 § 5.1)"
+arrivalText (MessageArrived12 t) =
+  "a \{t} message arrived where the TLS 1.2 handshake allows none (RFC 5246 § 7.3, § 7.4)"
+arrivalText (RecordArrived12 ct) =
+  "a \{ct} record arrived where the TLS 1.2 connection allows none (RFC 5246 § 6)"
+arrivalText (HandshakeInterleaved12 ct) =
+  "a \{ct} record arrived between the fragments of a handshake message, which RFC 5246 § 6.2.1 allows; this client does not read records of other types between the fragments of one handshake message"
+
+-- | The value the offer rules out, and the clause that rules it out.
+mismatchText : Mismatch -> String
+mismatchText (VersionNotOffered v) =
+  "the server selected version \{codeHex v} in supported_versions, which is not 0x0304, the one version a TLS 1.3 ServerHello selects there and this client offered (RFC 8446 § 4.2.1)"
+mismatchText (SuiteNotOffered s) =
+  "the server selected cipher suite \{codeHex s}, which was not offered, or is not one a TLS 1.3 ServerHello selects (RFC 8446 § 4.1.3)"
+mismatchText SessionIdNotEchoed =
+  "the server's legacy_session_id_echo is not the session id offered (RFC 8446 § 4.1.3)"
+mismatchText (GroupNotOffered g) =
+  "the server chose group \{codeHex g}, which was not offered (RFC 8446 § 4.2.8)"
+mismatchText (GroupAlreadyShared g) =
+  "the HelloRetryRequest asks for a share of group \{codeHex g}, which the ClientHello already holds (RFC 8446 § 4.2.8)"
+mismatchText (ShareRefused why) =
+  "the server's key share is refused: \{why} (RFC 8446 § 4.2.8.2)"
+mismatchText RetryChangesNothing =
+  "the HelloRetryRequest holds no cookie and no key_share, so a second ClientHello would not change (RFC 8446 § 4.1.4)"
+mismatchText (SuiteChangedAfterRetry asked chosen) =
+  "the ServerHello selected cipher suite \{codeHex chosen} after the HelloRetryRequest selected \{codeHex asked} (RFC 8446 § 4.1.4)"
+mismatchText (GroupChangedAfterRetry asked chosen) =
+  "the ServerHello selected group \{codeHex chosen} after the HelloRetryRequest asked for a share of group \{codeHex asked} (RFC 8446 § 4.2.8)"
+mismatchText (SchemeNotOffered s) =
+  "the CertificateVerify uses signature scheme \{codeHex s}, which was not offered (RFC 8446 § 4.4.3)"
+mismatchText (SchemeForCertificatesOnly s) =
+  "the CertificateVerify uses \{codeHex s}, an RSASSA-PKCS1-v1_5 scheme kept for certificates (RFC 8446 § 4.4.3)"
+mismatchText (Tls12SuiteNotOffered s) =
+  "the TLS 1.2 ServerHello selected cipher suite \{codeHex s}, which is not one of the TLS 1.2 suites offered (RFC 5246 § 7.4.1.3, RFC 8446 § 4.1.3)"
+mismatchText SessionResumed =
+  "the TLS 1.2 ServerHello echoes the session id offered, which resumes a session this client never holds (RFC 5246 § 7.4.1.3)"
+mismatchText (UncompressedPointMissing formats) =
+  "the ServerHello's ec_point_formats \{debug formats} lacks uncompressed (0), the one format offered (RFC 8422 § 5.1.2)"
+mismatchText (ProtocolNotOffered name) =
+  "the server selected the ALPN protocol \{debug (B.decodeUtf8Lossy name)}, which was not offered (RFC 7301 § 3.1)"
+mismatchText (KeyExchangeScheme scheme suite) =
+  "the ServerKeyExchange is signed with scheme \{codeHex scheme}, which was not offered for cipher suite \{codeHex suite}, whose key type is \{keyTypeText suite} (RFC 5246 § 7.4.3, RFC 8422 § 5.4)"
+mismatchText (ShareRefused12 why) =
+  "the server's ServerKeyExchange point is refused: \{why} (RFC 8422 § 5.4)"
+
+-- | What a TLS 1.2 ServerHello lacks, and the clause that requires it.
+requirementText : Requirement -> String
+requirementText NoExtendedMasterSecret =
+  "the TLS 1.2 ServerHello holds no extended_master_secret, which this client requires (RFC 7627 § 5.2)"
+requirementText NoRenegotiationInfo =
+  "the TLS 1.2 ServerHello holds no renegotiation_info, which this client requires (RFC 5746 § 3.4)"
+requirementText (RenegotiatedConnection n) =
+  "the TLS 1.2 ServerHello's renegotiation_info holds \{n} bytes of renegotiated_connection, where an initial handshake holds none (RFC 5746 § 3.4)"
+
+-- | The bound that was spent, and the field of `EngineLimits` that sets it.
+boundText : Bound -> Int -> String
+boundText DroppedChangeCipherSpecs n =
+  "the server sent more than \{n} change_cipher_spec records, the bound maxDroppedCcs of EngineLimits (RFC 8446 § 5)"
+boundText PostHandshakeMessages n =
+  "the server sent more than \{n} post-handshake messages or user_canceled alerts with no application data between, the bound maxPostHandshakeRun of EngineLimits"
+
+-- | The text of a fault of the peer's, ended with the one thing a user can
+-- do about it.
+peerFault : String -> String
+peerFault text =
+  "\{text}; nothing to change locally: report it to the server's operator"
+
+-- | Why a record was not protected or opened. A refusal on sending names a
+-- limit of this client's, never the peer's bytes.
+protectionText : ProtectionError -> String
+protectionText (BadTag n) =
+  peerFault
+    "a record of \{n} bytes of ciphertext fails its authentication tag: it was altered, or sealed under other keys (RFC 8446 § 5.2)"
+protectionText (InnerTooLong n) =
+  peerFault
+    "a record opens to \{n} bytes of inner plaintext, over 2^14 + 1 (RFC 8446 § 5.4)"
+protectionText AllZeroInner =
+  peerFault
+    "a record opens to zero bytes only, with no content type (RFC 8446 § 5.4)"
+protectionText (InnerTypeRefused code) =
+  peerFault
+    "a record's inner content type is \{code}, which a protected record may not carry (RFC 8446 § 5.4)"
+protectionText (EmptyContent ct) =
+  "a protected \{ct} record has no content (RFC 8446 § 5.1)"
+protectionText (OuterTypeRefused ct) =
+  peerFault
+    "a record of outer type \{ct} arrived after the keys were set, where only application_data may (RFC 8446 § 5.2)"
+protectionText (SequenceExhausted n) =
+  "the sequence number reached \{n}, the last this client uses under one key (RFC 8446 § 5.3): open a new connection"
+protectionText (SequenceOutOfRange n) =
+  "the sequence number \{n} is negative, which no record has"
+protectionText (ContentTooLong size padding) =
+  "\{size} bytes of content and \{padding} of padding are over 2^14 + 1 (RFC 8446 § 5.4)"
+protectionText (NegativePadding n) = "a padding of \{n} bytes is negative"
+protectionText ProtectedChangeCipherSpec =
+  "a change_cipher_spec is never protected (RFC 8446 § 5)"
+protectionText (AeadRefused why) = "the AEAD refused its input: \{why}"
+protectionText (AeadLimitReached n) =
+  "the sequence number reached \{n}, the most records this client seals or opens under one AES-128-GCM key: 2^24, below the 2^24.5 full-size records of AES-GCM that RFC 8446 § 5.5 allows under TLS 1.3; under TLS 1.2 this client keeps the same limit as its own policy, and cites no TLS 1.2 clause for it: open a new connection"
+protectionText (BadTag12 n) =
+  peerFault
+    "a record of \{n} bytes of ciphertext fails its authentication tag: it was altered, or sealed under other keys (RFC 5246 § 6.2.3.3)"
+protectionText (EmptyContent12 ct) =
+  "a protected \{ct} record has no content (RFC 5246 § 6.2.1)"
+protectionText (PlaintextTooLong n) =
+  "\{n} bytes of content are over 2^14 (RFC 5246 § 6.2.1)"
+protectionText (OpenedTooLong n) =
+  peerFault
+    "a record opens to \{n} bytes of plaintext, over 2^14 (RFC 5246 § 6.2.3)"
+protectionText (CiphertextTooLong n) =
+  peerFault
+    "a record of \{n} bytes of ciphertext is over 2^14 + 2048 (RFC 5246 § 6.2.3)"
+protectionText ChangeCipherSpecAfterKeys =
+  peerFault
+    "a protected change_cipher_spec record arrived; this client reads one change_cipher_spec, in the clear, before the server's Finished (RFC 5246 § 7.1, § 7.3)"
+
+{- | What was refused and the clause, or the bound, that refuses it: of RFC
+   8446 for a refusal under TLS 1.3 or before a version is settled, of the
+   TLS 1.2 RFCs for one under TLS 1.2. Every payload is a code, a count, a
+   type or a refusal of the codec, the AEAD, x509 or the signature check:
+   none holds a key or a secret. -}
+export impl Display Reason where
+  display (CodecRefused e) =
+    peerFault
+      "the peer sent bytes the TLS 1.3 codec cannot read: \{e} (RFC 8446 § 4, § 5)"
+  display (RecordRefused e) = protectionText e
+  display (OutOfState (arrival@(HandshakeInterleaved12 _))) =
+    arrivalText arrival
+  display (OutOfState a) = peerFault (arrivalText a)
+  display (VersionMissing v) =
+    peerFault
+      "the server hello, of legacy_version \{codeHex v}, holds no supported_versions: the server does not speak TLS 1.3, the one version this handshake reads (RFC 8446 § 4.2.1)"
+  display (LegacyVersionObsolete v) =
+    peerFault
+      "the server's legacy_version is \{codeHex v}, SSL 3.0 (RFC 8446 Appendix D.5)"
+  display (RetryLegacyVersion v) =
+    peerFault
+      "the HelloRetryRequest's legacy_version is \{codeHex v}, not 0x0303 (RFC 8446 § 4.1.4)"
+  display (OfferMismatch m) = peerFault (mismatchText m)
+  display (ExtensionMisplaced holder t) = match holderVersion holder
+    Tls13 =>
+      peerFault
+        "\{holderText holder} holds extension \{t}, which RFC 8446 § 4.2 does not allow there"
+    Tls12 =>
+      peerFault
+        "\{holderText holder} holds extension \{t}, which the ClientHello offered but which a TLS 1.2 ServerHello of this client's subset does not carry"
+  display (ExtensionNotOffered holder t) = match holderVersion holder
+    Tls13 =>
+      peerFault
+        "\{holderText holder} holds extension \{t}, which the ClientHello did not offer (RFC 8446 § 4.2)"
+    Tls12 =>
+      peerFault
+        "\{holderText holder} holds extension \{t}, which the ClientHello did not offer (RFC 5246 § 7.4.1.4)"
+  display (ExtensionMissing holder t) =
+    peerFault
+      "\{holderText holder} lacks extension \{t}, which it must hold (RFC 8446 § 4.2, § 9.2)"
+  display (ContextNotEmpty t size) =
+    peerFault
+      "the \{t} message has a certificate_request_context of \{size} bytes, which must be empty during the handshake (RFC 8446 § 4.3.2, § 4.4.2)"
+  display CertificateListEmpty =
+    peerFault
+      "the server's Certificate holds no certificate (RFC 8446 § 4.4.2.4)"
+  display (CertificateUnreadable i why) =
+    peerFault
+      "certificate \{i} of the server's Certificate cannot be read: \{why}"
+  display (TooManyCertificates bound n) =
+    "the server sent \{n} certificates, over the bound of \{bound}: raise maxCertificates of EngineLimits if the chain is genuine"
+  display (PathRefused why) = "the server's certificate path is refused: \{why}"
+  display (SignatureRefused why) =
+    peerFault
+      "the server's CertificateVerify is refused: \{why} (RFC 8446 § 4.4.3)"
+  display FinishedRefused =
+    peerFault
+      "the server's Finished does not match the transcript: the handshake was altered, or the two sides derived different keys (RFC 8446 § 4.4.4)"
+  display (OverBound b n) = boundText b n
+  display (LegacyVersionRefused v) =
+    peerFault
+      "the server hello holds no supported_versions and its legacy_version is \{codeHex v}, not 0x0303: TLS 1.2 is the lowest version this client settles on (RFC 5246 § 7.4.1.3, RFC 8446 § 4.2.1)"
+  display DowngradeMarked =
+    peerFault
+      "the TLS 1.2 ServerHello's random ends in a downgrade sentinel, which a server that speaks TLS 1.3 sets when it settles below the version this client offered (RFC 8446 § 4.1.3)"
+  display (RequirementUnmet r) = peerFault (requirementText r)
+  display (KeyExchangeGroupRefused g) =
+    peerFault
+      "the ServerKeyExchange names group \{codeHex g}, which this client did not list in its ClientHello or cannot complete (RFC 8422 § 5.4)"
+  display (KeyExchangeRefused why) =
+    peerFault
+      "the server's ServerKeyExchange is refused: \{why} (RFC 5246 § 7.4.3)"
+  display (CodecRefused12 e) =
+    peerFault
+      "the peer sent bytes the TLS 1.2 codec cannot read: \{e} (RFC 5246 § 6, § 7)"
+  display CertificateListEmpty12 =
+    peerFault "the server's Certificate holds no certificate (RFC 5246 § 7.4.2)"
+  display FinishedRefused12 =
+    peerFault
+      "the server's Finished does not match the transcript: the handshake was altered, or the two sides derived different keys (RFC 5246 § 7.4.9)"
+
+-- | The alert a refusal sends (RFC 8446 § 6.2).
+export
+alertFor : Reason -> AlertDescription
+alertFor (CodecRefused e) = alertOf e
+alertFor (RecordRefused e) = protectionAlert e
+alertFor (OutOfState _) = UnexpectedMessage
+alertFor (VersionMissing _) = ProtocolVersion
+alertFor (LegacyVersionObsolete _) = ProtocolVersion
+alertFor (RetryLegacyVersion _) = IllegalParameter
+alertFor (OfferMismatch _) = IllegalParameter
+alertFor (ExtensionMisplaced _ _) = IllegalParameter
+alertFor (ExtensionNotOffered _ _) = UnsupportedExtension
+alertFor (ExtensionMissing _ _) = MissingExtension
+alertFor (ContextNotEmpty _ _) = IllegalParameter
+alertFor CertificateListEmpty = DecodeError
+alertFor (CertificateUnreadable _ _) = DecodeError
+alertFor (TooManyCertificates _ _) = BadCertificate
+alertFor (PathRefused r) = certificateAlert r
+alertFor (SignatureRefused r) = signatureAlert r
+alertFor FinishedRefused = DecryptError
+alertFor (OverBound _ _) = UnexpectedMessage
+alertFor (LegacyVersionRefused _) = ProtocolVersion
+alertFor DowngradeMarked = IllegalParameter
+alertFor (RequirementUnmet _) = HandshakeFailure
+alertFor (KeyExchangeGroupRefused _) = HandshakeFailure
+alertFor (KeyExchangeRefused r) = signatureAlert r
+alertFor (CodecRefused12 e) = alertOf e
+alertFor CertificateListEmpty12 = DecodeError
+alertFor FinishedRefused12 = DecryptError
+
+{- | `reason` as a refusal made under `version`. Under TLS 1.2 a refusal whose
+   text cites RFC 8446 takes its TLS 1.2 form; every other refusal, and every
+   refusal under TLS 1.3, is `reason` itself. A rule shared by both versions
+   gives the TLS 1.3 form, and the engine, which knows the version of the
+   state it refuses in, gives this one. -}
+export
+reasonUnder : Version -> Reason -> Reason
+reasonUnder Tls13 reason = reason
+reasonUnder Tls12 (CodecRefused e) = CodecRefused12 e
+reasonUnder Tls12 (RecordRefused e) = RecordRefused e
+reasonUnder Tls12 (OutOfState a) = OutOfState (arrivalUnder12 a)
+reasonUnder Tls12 (VersionMissing v) = VersionMissing v
+reasonUnder Tls12 (LegacyVersionObsolete v) = LegacyVersionObsolete v
+reasonUnder Tls12 (RetryLegacyVersion v) = RetryLegacyVersion v
+reasonUnder Tls12 (OfferMismatch m) = OfferMismatch (mismatchUnder12 m)
+reasonUnder Tls12 (ExtensionMisplaced holder t) = ExtensionMisplaced holder t
+reasonUnder Tls12 (ExtensionNotOffered holder t) = ExtensionNotOffered holder t
+reasonUnder Tls12 (ExtensionMissing holder t) = ExtensionMissing holder t
+reasonUnder Tls12 (ContextNotEmpty t size) = ContextNotEmpty t size
+reasonUnder Tls12 CertificateListEmpty = CertificateListEmpty12
+reasonUnder Tls12 (CertificateUnreadable i why) = CertificateUnreadable i why
+reasonUnder Tls12 (TooManyCertificates bound n) = TooManyCertificates bound n
+reasonUnder Tls12 (PathRefused why) = PathRefused why
+reasonUnder Tls12 (SignatureRefused why) = SignatureRefused why
+reasonUnder Tls12 FinishedRefused = FinishedRefused12
+reasonUnder Tls12 (OverBound b n) = OverBound b n
+reasonUnder Tls12 (LegacyVersionRefused v) = LegacyVersionRefused v
+reasonUnder Tls12 DowngradeMarked = DowngradeMarked
+reasonUnder Tls12 (RequirementUnmet r) = RequirementUnmet r
+reasonUnder Tls12 (KeyExchangeGroupRefused g) = KeyExchangeGroupRefused g
+reasonUnder Tls12 (KeyExchangeRefused why) = KeyExchangeRefused why
+reasonUnder Tls12 (CodecRefused12 e) = CodecRefused12 e
+reasonUnder Tls12 CertificateListEmpty12 = CertificateListEmpty12
+reasonUnder Tls12 FinishedRefused12 = FinishedRefused12
+
+{- | An arrival as TLS 1.2 names it. A second HelloRetryRequest and a key
+   change that does not end its record are TLS 1.3's alone, and stay. -}
+arrivalUnder12 : Arrival -> Arrival
+arrivalUnder12 (MessageArrived t) = MessageArrived12 t
+arrivalUnder12 (RecordArrived ct) = RecordArrived12 ct
+arrivalUnder12 SecondRetry = SecondRetry
+arrivalUnder12 (KeyChangeUnaligned t) = KeyChangeUnaligned t
+arrivalUnder12 (HandshakeInterleaved ct) = HandshakeInterleaved12 ct
+arrivalUnder12 (MessageArrived12 t) = MessageArrived12 t
+arrivalUnder12 (RecordArrived12 ct) = RecordArrived12 ct
+arrivalUnder12 (HandshakeInterleaved12 ct) = HandshakeInterleaved12 ct
+
+-- | A mismatch as TLS 1.2 names it: the server's share is its
+-- ServerKeyExchange point there; every other mismatch stays.
+mismatchUnder12 : Mismatch -> Mismatch
+mismatchUnder12 (VersionNotOffered v) = VersionNotOffered v
+mismatchUnder12 (SuiteNotOffered s) = SuiteNotOffered s
+mismatchUnder12 SessionIdNotEchoed = SessionIdNotEchoed
+mismatchUnder12 (GroupNotOffered g) = GroupNotOffered g
+mismatchUnder12 (GroupAlreadyShared g) = GroupAlreadyShared g
+mismatchUnder12 (ShareRefused why) = ShareRefused12 why
+mismatchUnder12 RetryChangesNothing = RetryChangesNothing
+mismatchUnder12 (SuiteChangedAfterRetry asked chosen) =
+  SuiteChangedAfterRetry asked chosen
+mismatchUnder12 (GroupChangedAfterRetry asked chosen) =
+  GroupChangedAfterRetry asked chosen
+mismatchUnder12 (SchemeNotOffered s) = SchemeNotOffered s
+mismatchUnder12 (SchemeForCertificatesOnly s) = SchemeForCertificatesOnly s
+mismatchUnder12 (Tls12SuiteNotOffered s) = Tls12SuiteNotOffered s
+mismatchUnder12 SessionResumed = SessionResumed
+mismatchUnder12 (UncompressedPointMissing formats) =
+  UncompressedPointMissing formats
+mismatchUnder12 (ProtocolNotOffered name) = ProtocolNotOffered name
+mismatchUnder12 (KeyExchangeScheme scheme suite) =
+  KeyExchangeScheme scheme suite
+mismatchUnder12 (ShareRefused12 why) = ShareRefused12 why
+
+{- | The alert of a CertificateVerify or a ServerKeyExchange the leaf's key
+   refuses: a scheme that does not fit the key is illegal_parameter, a
+   signature that does not verify decrypt_error (§ 4.4.3), a key the policy
+   refuses unsupported_certificate. -}
+signatureAlert : SignatureRefusal -> AlertDescription
+signatureAlert (KeyRefused _) = UnsupportedCertificate
+signatureAlert (ModulusNotWholeBytes _) = UnsupportedCertificate
+signatureAlert (EcdsaSchemeOnRsaKey _) = IllegalParameter
+signatureAlert (RsaSchemeOnEcKey _ _) = IllegalParameter
+signatureAlert (HashNotOfCurve _ _) = IllegalParameter
+signatureAlert SignatureInvalid = DecryptError
+
+{- | The alert of a path x509 refuses (RFC 8446 § 6.2). The mapping is
+   rustls's except in four places:
+
+   - an issuer signature that does not verify: bad_certificate, where
+     rustls sends decrypt_error;
+   - a signature algorithm refused, or an issuer key or scheme that does
+     not fit: unsupported_certificate, where rustls sends decrypt_error;
+   - an issuer without keyCertSign: bad_certificate, where rustls sends
+     unknown_ca;
+   - a refusal of the path's shape (an issuer that is not a CA, a path
+     length or a count exceeded, a CA as the leaf, the search budget
+     spent): bad_certificate, where rustls sends certificate_unknown. -}
+export
+certificateAlert : PathRefusal -> AlertDescription
+certificateAlert (ExtensionRefused _ _) = BadCertificate
+certificateAlert (ExtensionNotWellFormed _ _ _) = BadCertificate
+certificateAlert (NoIssuer _) = UnknownCa
+certificateAlert (AlgorithmRefused _ _) = UnsupportedCertificate
+certificateAlert (KeyUnread _ _) = UnsupportedCertificate
+certificateAlert (KeyOrSignatureRefused why _) = issuerSignatureAlert why
+certificateAlert (OutsideValidity _ _ _) = CertificateExpired
+certificateAlert (IssuerNotCa _) = BadCertificate
+certificateAlert (PathLengthExceeded _ _ _) = BadCertificate
+certificateAlert (NoKeyCertSign _) = BadCertificate
+certificateAlert KeyCertSignWithoutCa = BadCertificate
+certificateAlert (CaWithEmptySubject _) = BadCertificate
+certificateAlert CaAsLeaf = BadCertificate
+certificateAlert NoDigitalSignature = UnsupportedCertificate
+certificateAlert (NoServerAuth _) = UnsupportedCertificate
+certificateAlert (UnknownCriticalExtension _ _) = BadCertificate
+certificateAlert NameConstraintsInLeaf = BadCertificate
+certificateAlert EmptySubjectWithoutCriticalSan = BadCertificate
+certificateAlert (NameRefused _ _) = BadCertificate
+certificateAlert (TooManyIntermediates _) = BadCertificate
+certificateAlert (TooManySelfIssued _) = BadCertificate
+certificateAlert (BudgetExhausted _ _) = BadCertificate
+
+-- | The alert of a certificate's key or signature that x509 refuses: a
+-- signature that does not verify is bad_certificate, the key policy
+-- unsupported_certificate.
+issuerSignatureAlert : SignatureRefusal -> AlertDescription
+issuerSignatureAlert (KeyRefused _) = UnsupportedCertificate
+issuerSignatureAlert (ModulusNotWholeBytes _) = UnsupportedCertificate
+issuerSignatureAlert (EcdsaSchemeOnRsaKey _) = UnsupportedCertificate
+issuerSignatureAlert (RsaSchemeOnEcKey _ _) = UnsupportedCertificate
+issuerSignatureAlert (HashNotOfCurve _ _) = UnsupportedCertificate
+issuerSignatureAlert SignatureInvalid = BadCertificate
+
+-- # Extensions
+
+{- | The extensions RFC 8446 § 4.2 lets each message hold, of those this
+   client offers or answers: the table's ServerHello (SH), HelloRetryRequest
+   (HRR), EncryptedExtensions (EE), certificate entry (CT) and
+   CertificateRequest (CR) columns; and those a TLS 1.2 ServerHello of this
+   client's subset may hold: server_name (empty, RFC 6066 § 3),
+   ec_point_formats (RFC 8422 § 5.2), ALPN (RFC 7301 § 3.1),
+   extended_master_secret (RFC 7627 § 5.2) and renegotiation_info (RFC 5746
+   § 3.4). An extension of no row here is not one this client offers. -}
+allowedIn : Holder -> List Int
+allowedIn InServerHello = [supportedVersionsExtension, keyShareExtension]
+allowedIn InRetry =
+  [supportedVersionsExtension, cookieExtension, keyShareExtension]
+allowedIn InEncryptedExtensions =
+  [serverNameExtension, supportedGroupsExtension, alpnExtension]
+allowedIn InCertificateEntry = []
+allowedIn InCertificateRequest = [signatureAlgorithmsExtension]
+allowedIn InServerHello12 = [
+  serverNameExtension,
+  ecPointFormatsExtension,
+  alpnExtension,
+  extendedMasterSecretExtension,
+  renegotiationInfoExtension,
+]
+
+-- | The extensions a message may hold although the ClientHello did not
+-- offer them: the HelloRetryRequest's cookie (§ 4.2).
+unsolicited : Holder -> List Int
+unsolicited InRetry = [cookieExtension]
+unsolicited _ = []
+
+-- | The refusal of one extension of a message that answers the offer.
+export
+answerFault : Holder -> Offer -> Extension -> Option Reason
+answerFault holder offer e =
+  let t = e.extensionType
+  if not (elem t (offer.extensionTypes ++ unsolicited holder)) then
+    Some (ExtensionNotOffered holder t)
+  else if not (elem t (allowedIn holder)) then
+    Some (ExtensionMisplaced holder t)
+  else
+    None
+
+-- | The refusal of one extension of a CertificateRequest: one it may not
+-- hold is refused when it is one the offer holds, and ignored otherwise.
+requestFault : Offer -> Extension -> Option Reason
+requestFault offer e =
+  let t = e.extensionType
+  if elem t offer.extensionTypes
+    && not (elem t (allowedIn InCertificateRequest)) then
+    Some (ExtensionMisplaced InCertificateRequest t)
+  else
+    None
+
+-- | The first refusal `fault` finds among `items`.
+export
+firstFault : (a -> Option Reason) -> List a -> Result Reason Unit
+firstFault fault items = match filterMap fault items
+  [] => Ok ()
+  r :: _ => Err r
+
+-- | The data of the extension of type `t`, which the message must hold.
+required : Holder -> Int -> List Extension -> Result Reason Bytes
+required holder t exts = match extensionNamed t exts
+  Some e => Ok e.extensionData
+  None => Err (ExtensionMissing holder t)
+
+-- | A codec refusal as a `Reason`.
+export
+codec : Result CodecError a -> Result Reason a
+codec r = mapErr CodecRefused r
+
+-- # The ServerHello and the HelloRetryRequest
+
+-- | What a HelloRetryRequest asked for: the suite it selected, and the group
+-- and the cookie the second ClientHello carries.
+public export data Retry = Retry {
+  retrySuite : Suite,
+  retryAsk : RetryAsk,
+} deriving (Eq, Debug)
+
+-- | What a ServerHello selected: the version, the suite with the `Aead` the
+-- table names for it, the group and the server's share of it.
+public export data Selected = Selected {
+  version : Int,
+  suite : Int,
+  aead : Aead,
+  group : Group,
+  share : PeerShare,
+}
+
+{- | The version supported_versions selects: 0x0304, which must be one the
+   offer holds, and no other, one the offer holds included (RFC 8446
+   § 4.2.1); a server hello without the extension is not TLS 1.3. -}
+selectedVersion : Offer -> ServerHello -> Result Reason Int
+selectedVersion offer hello =
+  match extensionNamed supportedVersionsExtension hello.extensions
+    None => Err (VersionMissing hello.legacyVersion)
+    Some e => do
+      v <- codec (versionSelected e.extensionData)
+      if v == tls13 && elem v offer.sentVersions then
+        Ok v
+      else
+        Err (OfferMismatch (VersionNotOffered v))
+
+-- | The legacy_version of SSL 3.0.
+ssl3Version : Int
+ssl3Version = 0x0300
+
+{- | A hello that holds supported_versions has its legacy_version ignored
+   (§ 4.2.1), except 0x0300, which aborts the handshake with
+   protocol_version (Appendix D.5). -}
+legacyVersionRule : ServerHello -> Result Reason Unit
+legacyVersionRule hello =
+  if hello.legacyVersion == ssl3Version then
+    Err (LegacyVersionObsolete hello.legacyVersion)
+  else
+    Ok ()
+
+{- | A HelloRetryRequest's legacy_version is 0x0303 (§ 4.1.3), which the
+   client checks (§ 4.1.4); 0x0300 is judged first. -}
+retryLegacyVersionRule : ServerHello -> Result Reason Unit
+retryLegacyVersionRule hello = do
+  () <- legacyVersionRule hello
+  if hello.legacyVersion == tls12 then
+    Ok ()
+  else
+    Err (RetryLegacyVersion hello.legacyVersion)
+
+{- | The table's suite for `code` when it is one the offer holds that TLS
+   1.3 names: a ServerHello that selects supported_versions 0x0304 may not
+   select a TLS 1.2 suite (RFC 8446 § 4.1.3). -}
+offeredSuite : Offer -> Int -> Result Reason Suite
+offeredSuite offer code =
+  if elem code offer.sentSuites then
+    toResult (OfferMismatch (SuiteNotOffered code)) (tls13SuiteOf code)
+  else
+    Err (OfferMismatch (SuiteNotOffered code))
+
+-- | `Ok` when the server echoed the session id of the offer (§ 4.1.3).
+echoed : Offer -> ServerHello -> Result Reason Unit
+echoed offer hello =
+  if hello.legacySessionIdEcho == offer.sessionId then
+    Ok ()
+  else
+    Err (OfferMismatch SessionIdNotEchoed)
+
+-- | The suite of a ServerHello: after a HelloRetryRequest, the one it
+-- selected (§ 4.1.4); else one offered.
+helloSuite : Offer -> Option Retry -> Int -> Result Reason Suite
+helloSuite _ (Some retry) code =
+  if code == retry.retrySuite.suiteCode then
+    Ok retry.retrySuite
+  else
+    Err (OfferMismatch (SuiteChangedAfterRetry retry.retrySuite.suiteCode code))
+helloSuite offer None code = offeredSuite offer code
+
+-- | `Ok` when a ServerHello's group `code` is the one its HelloRetryRequest
+-- asked for, if it asked for one (§ 4.2.8).
+retainedGroup : Option Retry -> Int -> Result Reason Unit
+retainedGroup retry code = match flatMap (r => r.retryAsk.askedGroup) retry
+  Some asked if groupCode asked /= code =>
+    Err (OfferMismatch (GroupChangedAfterRetry (groupCode asked) code))
+  Some _ => Ok ()
+  None => Ok ()
+
+-- | The table's group for `code` when `codes` holds it, else `refused code`.
+export
+groupAmong : (Int -> Reason) -> List Int -> Int -> Result Reason Group
+groupAmong refused codes code =
+  if elem code codes then
+    toResult (refused code) (groupOf code)
+  else
+    Err (refused code)
+
+-- | The table's group for `code` when a share of it was sent.
+sharedGroupOf : Offer -> Int -> Result Reason Group
+sharedGroupOf offer code =
+  groupAmong
+    (shared => OfferMismatch (GroupNotOffered shared))
+    offer.sentShares
+    code
+
+{- | The ServerHello's selection, judged against the offer and, after a
+   HelloRetryRequest, against what it selected. -}
+export
+serverHelloRule : Offer -> Option Retry -> ServerHello -> Result Reason Selected
+serverHelloRule offer retry hello = do
+  v <- selectedVersion offer hello
+  () <- legacyVersionRule hello
+  firstFault (answerFault InServerHello offer) hello.extensions
+  suite <- helloSuite offer retry hello.cipherSuite
+  echoed offer hello
+  shareData <- required InServerHello keyShareExtension hello.extensions
+  entry <- codec (keyShareSelected shareData)
+  () <- retainedGroup retry entry.group
+  group <- sharedGroupOf offer entry.group
+  share <- mapErr
+    (why => OfferMismatch (ShareRefused why))
+    (peerShareOf group entry.keyExchange)
+  Ok Selected {
+    version = v,
+    suite = suite.suiteCode,
+    aead = suite.suiteAead,
+    group = group,
+    share = share,
+  }
+
+-- | The last eight bytes of the random of a ServerHello of TLS 1.2 or below
+-- from a server that speaks TLS 1.3: "DOWNGRD" and 01 or 00 (§ 4.1.3).
+downgradeSentinels : List Bytes
+downgradeSentinels =
+  map
+    (last =>
+      B.concat [B.encodeUtf8 "DOWNGRD", B.fromArrayAssumeByteDomain [|last|]])
+    [1, 0]
+
+-- | Whether a random ends in a downgrade sentinel.
+downgradeMarked : Bytes -> Bool
+downgradeMarked random = any (s => B.endsWith s random) downgradeSentinels
+
+-- | Whether a ServerHello without supported_versions may be TLS 1.2: under
+-- the floor TLS 1.2, when no HelloRetryRequest came first.
+export
+mayBeTls12 : Version -> Option Retry -> Bool
+mayBeTls12 Tls12 None = True
+mayBeTls12 Tls12 (Some _) = False
+mayBeTls12 Tls13 _ = False
+
+{- | The version of a ServerHello under the floor `floor`, before any rule of
+   that version judges it: TLS 1.3 when it holds supported_versions; TLS 1.2
+   when it holds none and `mayBeTls12`, its legacy_version is 0x0303 and its
+   random holds no downgrade sentinel (§ 4.1.3). A hello without
+   supported_versions under the floor TLS 1.3, or after a
+   HelloRetryRequest, is `VersionMissing`. -}
+export
+helloVersion : Version -> Option Retry -> ServerHello -> Result Reason Version
+helloVersion floor retry hello =
+  match extensionNamed supportedVersionsExtension hello.extensions
+    Some _ => Ok Tls13
+    None =>
+      if not (mayBeTls12 floor retry) then
+        Err (VersionMissing hello.legacyVersion)
+      else do
+        () <- legacyVersionRule hello
+        if hello.legacyVersion /= tls12 then
+          Err (LegacyVersionRefused hello.legacyVersion)
+        else if downgradeMarked hello.random then
+          Err DowngradeMarked
+        else
+          Ok Tls12
+
+{- | The group a HelloRetryRequest's selected_group `code` names: one the offer
+   listed and did not share (§ 4.2.8), read through the group table. -}
+retryGroup : Offer -> Int -> Result Reason Group
+retryGroup offer code =
+  if elem code offer.sentShares then
+    Err (OfferMismatch (GroupAlreadyShared code))
+  else
+    groupAmong
+      (asked => OfferMismatch (GroupNotOffered asked))
+      offer.sentGroups
+      code
+
+-- | What `read` makes of the data of the extension of type `t` of a
+-- HelloRetryRequest, if it holds one.
+retryPart : Int ->
+  (Bytes -> Result Reason a) ->
+  List Extension ->
+  Result Reason (Option a)
+retryPart t read exts = match extensionNamed t exts
+  None => Ok None
+  Some e => map Some (read e.extensionData)
+
+{- | What a HelloRetryRequest asks for, judged against the offer (§ 4.1.4).
+   It must hold supported_versions. A key_share asks for a share of a group
+   the offer listed and did not share, a cookie asks to be sent back, and a
+   retry must ask for one of them at least. -}
+export
+retryRule : Offer -> ServerHello -> Result Reason Retry
+retryRule offer hello = do
+  _ <- required InRetry supportedVersionsExtension hello.extensions
+  _ <- selectedVersion offer hello
+  () <- retryLegacyVersionRule hello
+  firstFault (answerFault InRetry offer) hello.extensions
+  suite <- offeredSuite offer hello.cipherSuite
+  echoed offer hello
+  group <- retryPart
+    keyShareExtension
+    (body => do
+      code <- codec (keyShareRetry body)
+      retryGroup offer code)
+    hello.extensions
+  sent <- retryPart
+    cookieExtension
+    (body => codec (cookie body))
+    hello.extensions
+  if group == None && sent == None then
+    Err (OfferMismatch RetryChangesNothing)
+  else
+    Ok Retry {
+      retrySuite = suite,
+      retryAsk = RetryAsk { askedGroup = group, askedCookie = sent },
+    }
+
+-- # EncryptedExtensions and CertificateRequest
+
+{- | The ALPN protocol a ServerHello or EncryptedExtensions selects among
+   `exts`: none when they hold no ALPN extension, else its one name, which
+   must be one the offer holds (RFC 7301 § 3.1). An extension the offer did
+   not hold is refused before this, by `answerFault`. -}
+export
+selectedProtocol : Offer -> List Extension -> Result Reason (Option String)
+selectedProtocol offer exts = match extensionNamed alpnExtension exts
+  None => Ok None
+  Some e => do
+    name <- codec (alpnSelected e.extensionData)
+    if elem name offer.sentProtocols then
+      Ok (Some (B.decodeUtf8Lossy name))
+    else
+      Err (OfferMismatch (ProtocolNotOffered name))
+
+{- | The EncryptedExtensions: only extensions offered and allowed there; a
+   server_name is empty (RFC 6066 § 3), supported_groups is well formed and
+   not acted on, and the ALPN protocol, if any, is one offered. The result is
+   that protocol. -}
+export
+encryptedExtensionsRule : Offer ->
+  List Extension ->
+  Result Reason (Option String)
+encryptedExtensionsRule offer exts = do
+  firstFault (answerFault InEncryptedExtensions offer) exts
+  _ <- match extensionNamed serverNameExtension exts
+    Some e => codec (emptyBody "server_name" e.extensionData)
+    None => Ok ()
+  _ <- match extensionNamed supportedGroupsExtension exts
+    Some e => map (_ => ()) (codec (namedGroups e.extensionData))
+    None => Ok ()
+  selectedProtocol offer exts
+
+{- | A CertificateRequest during the handshake: its context is empty and it
+   holds signature_algorithms (§ 4.3.2). -}
+export
+certificateRequestRule : Offer -> CertificateRequest -> Result Reason Unit
+certificateRequestRule offer request =
+  let size = B.length request.requestContext
+  if size /= 0 then
+    Err (ContextNotEmpty CertificateRequestType size)
+  else do
+    firstFault (requestFault offer) request.extensions
+    schemes <- required
+      InCertificateRequest
+      signatureAlgorithmsExtension
+      request.extensions
+    map (_ => ()) (codec (signatureSchemes schemes))
+
+-- # Certificate and CertificateVerify
+
+{- | What a Certificate is judged against: the anchors, the bounds of the
+   path and of the list, the time, the identity the ClientHello named, and
+   the offer. -}
+public export data Validation = Validation {
+  anchors : List Certificate,
+  pathLimits : Limits,
+  maxCertificates : Int,
+  time : DateTime,
+  identity : ServerIdentity,
+  offer : Offer,
+}
+
+-- | The server's leaf and the path from it to an anchor.
+public export data Authenticated = Authenticated {
+  leaf : Certificate,
+  path : ValidPath,
+}
+
+-- | The certificate of entry `i` of a Certificate.
+readEntry : (Int, Bytes) -> Result Reason Certificate
+readEntry (i, der) = mapErr (CertificateUnreadable i) (certificateFromDer der)
+
+{- | `Ok` when a list of `count` certificates holds one at least and no more
+   than the bound, judged before any is read. -}
+export
+countedCertificates : Validation -> Int -> Result Reason Unit
+countedCertificates v count =
+  if count == 0 then
+    Err CertificateListEmpty
+  else if count > v.maxCertificates then
+    Err (TooManyCertificates v.maxCertificates count)
+  else
+    Ok ()
+
+{- | The certificates of a counted list, each as sent, read; the first the
+   leaf and the rest the presented intermediates of a path
+   `verifyServerPath` accepts. Both versions' Certificate end here. -}
+export
+certifiedPath : Validation -> List Bytes -> Result Reason Authenticated
+certifiedPath v ders = do
+  certs <- traverse readEntry (zip [0..length ders] ders)
+  match certs
+    [] => Err CertificateListEmpty
+    leaf :: presented => do
+      path <- mapErr
+        PathRefused
+        (verifyServerPath
+          v.pathLimits
+          v.time
+          v.anchors
+          presented
+          leaf
+          v.identity)
+      Ok Authenticated { leaf = leaf, path = path }
+
+{- | The server's Certificate during the handshake: an empty context, one
+   certificate at least and no more than the bound, counted before any is
+   read; extensions the offer allows; every entry read; the first the leaf
+   and the rest the presented intermediates of a path `verifyServerPath`
+   accepts (§ 4.4.2). -}
+export
+certificateRule : Validation ->
+  Bytes ->
+  List CertificateEntry ->
+  Result Reason Authenticated
+certificateRule v context entries =
+  if B.length context /= 0 then
+    Err (ContextNotEmpty CertificateType (B.length context))
+  else do
+    countedCertificates v (length entries)
+    firstFault
+      (answerFault InCertificateEntry v.offer)
+      -- Six records declare `extensions`; the lambda's record is named.
+      (flatMap (entry => (entry : CertificateEntry).extensions) entries)
+    certifiedPath v (map (entry => (entry : CertificateEntry).certData) entries)
+
+{- | The algorithm of a signature scheme a CertificateVerify may use: the
+   ones offered other than RSASSA-PKCS1-v1_5, which RFC 8446 § 4.4.3 keeps
+   for certificates. `None` for any other. -}
+export
+schemeAlgorithm : Int -> Option SignatureAlgorithm
+schemeAlgorithm scheme = lookup scheme [
+  (ecdsaSecp256r1Sha256, EcdsaSha256),
+  (ecdsaSecp384r1Sha384, EcdsaSha384),
+  (rsaPssRsaeSha256, RsaPssSha256),
+  (rsaPssRsaeSha384, RsaPssSha384),
+  (rsaPssRsaeSha512, RsaPssSha512),
+]
+
+{- | The content a server's CertificateVerify signs (RFC 8446 § 4.4.3): 64
+   spaces, the context string "TLS 1.3, server CertificateVerify", a zero
+   byte, and the transcript hash. -}
+export
+signedContent : Bytes -> Bytes
+signedContent hash = B.concat [
+  B.fromArrayAssumeByteDomain (arrayMakeWith 64 (_ => 0x20)),
+  B.encodeUtf8 "TLS 1.3, server CertificateVerify",
+  B.fromArrayAssumeByteDomain [|0|],
+  hash,
+]
+
+-- | Why a scheme with no algorithm here is refused.
+schemeRefused : Int -> Reason
+schemeRefused scheme =
+  if elem scheme offeredSchemes then
+    OfferMismatch (SchemeForCertificatesOnly scheme)
+  else
+    OfferMismatch (SchemeNotOffered scheme)
+
+{- | The scheme of a CertificateVerify whose signature the leaf's key
+   verifies over `signedContent` of `hash`, the transcript hash through the
+   Certificate (§ 4.4.3). -}
+export
+certificateVerifyRule : Certificate ->
+  Bytes ->
+  CertificateVerify ->
+  Result Reason Int
+certificateVerifyRule leaf hash verify = do
+  algorithm <- toResult
+    (schemeRefused verify.scheme)
+    (schemeAlgorithm verify.scheme)
+  verifying <- leafKey SignatureRefused leaf
+  mapErr
+    SignatureRefused
+    (verifySignature verifying algorithm (signedContent hash) verify.signature)
+  Ok verify.scheme
+
+{- | The key of the leaf a signature of the server's is checked with: a key
+   x509 cannot read is the leaf unreadable, one the key policy refuses is
+   `refused` of that refusal. -}
+export
+leafKey : (SignatureRefusal -> Reason) ->
+  Certificate ->
+  Result Reason VerifyingKey
+leafKey refused leaf = do
+  key <- mapErr (CertificateUnreadable 0) (publicKeyOf leaf.publicKeyInfo)
+  mapErr refused (verifyingKeyOf key)
