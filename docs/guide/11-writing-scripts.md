@@ -476,7 +476,10 @@ A piece is what one read returned, so a line can arrive in two pieces, and so ca
 character of several bytes: `forward` hands the bytes on as they are
 (`writeStdoutBytes`, `writeStderrBytes`) and decodes nothing. The two streams
 are separate pipes: a piece of one and a piece of the other can arrive in either order,
-whichever the child wrote first.
+whichever the child wrote first. A script that wants whole lines keeps the bytes left
+over from the piece before, puts the new piece after them and cuts at the newline with
+`bytes.split`: every piece of the answer but the last is a whole line, and the last is
+the start of the line still to come.
 
 The same module starts a child and returns a handle at once (`start`, with `tryRead`,
 `pollExit` and `signal`), for a script that talks to the child while it runs. The

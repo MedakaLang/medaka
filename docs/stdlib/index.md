@@ -228,6 +228,7 @@ An immutable string of bytes.
 - [`all`](bytes.md#all): `(U8 -> <e> Bool) -> Bytes -> <e> Bool`
 - [`map`](bytes.md#map): `(U8 -> <e> U8) -> Bytes -> <e> Bytes`
 - [`concat`](bytes.md#concat): `List Bytes -> Bytes`
+- [`split`](bytes.md#split): `Bytes -> Bytes -> List Bytes`
 - [`equalsIgnoreCaseAscii`](bytes.md#equalsignorecaseascii): `Bytes -> Bytes -> Bool`
 - [`encodeUtf8`](bytes.md#encodeutf8): `String -> Bytes`
 - [`decodeUtf8`](bytes.md#decodeutf8): `Bytes -> Option String`

@@ -7,13 +7,14 @@
 -- the grid and the property compare two independent implementations of that
 -- rule.
 
+import bytes as B
 import bytes.{
   decodeUtf8, decodeUtf8Lossy, elemIndexWithin, encodeUtf8,
   equalsIgnoreCaseAscii, fromArrayAssumeByteDomain
 }
-import list.{replicate}
+import list.{intersperse, replicate, take}
 import math.{floorMod}
-import string.{fromUtf8, repeat, split, toChars}
+import string.{fromUtf8, join, repeat, split, toChars}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
 
 -- # The reference reading
@@ -209,3 +210,37 @@ test "equalsIgnoreCaseAscii gives a byte of 0x80 or above only itself" = expectA
         (fromArrayAssumeByteDomain [|0xff|])
         (fromArrayAssumeByteDomain [|0x7f|])),
   ]
+
+-- # split
+
+newline : B.Bytes
+newline = encodeUtf8 "\n"
+
+test "split cuts at each separator and keeps the empty pieces" = expectAll [
+  expectEqual
+    [encodeUtf8 "one", encodeUtf8 "two", encodeUtf8 ""]
+    (B.split newline (encodeUtf8 "one\ntwo\n")),
+  expectEqual
+    [encodeUtf8 "", encodeUtf8 "", encodeUtf8 "x"]
+    (B.split newline (encodeUtf8 "\n\nx")),
+  expectEqual [encodeUtf8 ""] (B.split newline (encodeUtf8 "")),
+  expectEqual [encodeUtf8 "a\nb"] (B.split (encodeUtf8 "") (encodeUtf8 "a\nb")),
+  expectEqual
+    [encodeUtf8 "a", encodeUtf8 "b--"]
+    (B.split (encodeUtf8 "---") (encodeUtf8 "a---b--")),
+]
+
+test "split leaves bytes that are not UTF-8 as they are" =
+  expectEqual
+    [fromArrayAssumeByteDomain [|255, 254|], fromArrayAssumeByteDomain [|128|]]
+    (B.split newline (fromArrayAssumeByteDomain [|255, 254, 10, 128|]))
+
+test "split of 200000 lines in one byte string gives every line" =
+  let pieces = B.split newline (encodeUtf8 (repeat 200000 "ab\n"))
+  expectEqual
+    (200001, encodeUtf8 "ab")
+    (length pieces, B.concat (take 1 pieces))
+
+prop "joining the pieces with the separator gives the byte string back" (parts : List String) =
+  let text = encodeUtf8 (join "\n" parts)
+  B.concat (intersperse newline (B.split newline text)) == text

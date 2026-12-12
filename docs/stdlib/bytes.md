@@ -536,6 +536,30 @@ The byte strings joined end to end, in one new byte string.
 Some "héllo"
 ```
 
+### `split`
+
+```
+split : Bytes -> Bytes -> List Bytes
+split sep bytes
+```
+
+The pieces of `bytes` between occurrences of `sep`, with the separators
+removed.
+
+A byte string that ends with the separator has an empty last piece, so the
+pieces of a chunk of output split at the newline byte are its whole lines
+and then the start of the line still to come. An empty separator yields
+the whole byte string as the only piece. Each piece is a copy.
+
+```medaka
+> split (encodeUtf8 "\n") (encodeUtf8 "ab\ncd\ne")
+[Bytes "6162", Bytes "6364", Bytes "65"]
+> split (encodeUtf8 "\n") (encodeUtf8 "ab\n")
+[Bytes "6162", Bytes ""]
+> split (encodeUtf8 ", ") (encodeUtf8 "ab")
+[Bytes "6162"]
+```
+
 ### `equalsIgnoreCaseAscii`
 
 ```
