@@ -1031,6 +1031,30 @@ argument is then refused like an unknown flag. A script that wants to decide
 for itself calls `outcomeOf` on `args ()` and matches on `Parsed`, `HelpAsked` and
 `Refused`.
 
+### Testing a script
+
+Tests go in a file beside the script. `main_test.mdk` tests `main.mdk` and sees
+its private names, as [chapter 10](10-tooling-and-workflow.md) describes for any
+module. `medaka test main_test.mdk` runs that file, and `medaka test .` runs every
+test file of the directory.
+
+A test that needs a scratch directory hands its body to a helper as a function,
+and the function goes in parentheses:
+
+```medaka-nocheck: a test file, which needs a module to test
+import test.{expectEqual}
+import test_process.{withScratchDir}
+
+test "a note is written and read back" = withScratchDir (dir =>
+  let path = "\{dir}/note.txt"
+  match writeFile path "one\n"
+    Err e => expectEqual "" e
+    Ok _ => expectEqual (Ok "one\n") (readFile path))
+```
+
+Without the parentheses, `withScratchDir dir => ...` is a function of two
+parameters named `withScratchDir` and `dir`, and `medaka check` says so.
+
 ### Which engine
 
 Use `medaka run` to execute a script on the bytecode VM. The first run of a
