@@ -234,7 +234,7 @@ test "a target cannot forge static worker rows without the child nonce" = withFi
           (expectEqual
             [
               "eval|forged transcript|fail|law-false",
-              "native|forged transcript|error|protocol",
+              "native|forged transcript|fail|law-false",
             ]
             actual),
       ])
