@@ -1,5 +1,5 @@
 # META
-source_lines=3470
+source_lines=3489
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -2282,6 +2282,25 @@ stdlibOwnership entry roots stdlibRoot mods =
   let owned = stdlibOwnedMods entry roots stdlibRoot mods
   (contains (entryModIdOf mods) owned, owned)
 
+-- The ownership of a graph whose entry is a scratch copy standing for [real]: the
+-- copy sits outside the stdlib root, so the loader's path test calls it a user
+-- module, and it is the stdlib's exactly when the file it stands for is.
+export
+scratchOwnership : String ->
+  Option String ->
+  List (String, List Decl) ->
+  (Bool, List String) ->
+  <IO> (Bool, List String)
+scratchOwnership _ None _ ownership = ownership
+scratchOwnership stdlibRoot (Some real) loaded (flat, owned) =
+  let standsForStdlib =
+    startsWith (canonicalOrSelf stdlibRoot ++ "/") (canonicalOrSelf real)
+  -- The loader returns modules dependency-first, the entry last.
+  match last loaded
+    Some (entryId, _) =>
+      if standsForStdlib then (True, entryId :: owned) else (flat, owned)
+    None => (flat, owned)
+
 entryModIdOf : List (String, List Decl) -> String
 entryModIdOf [] = ""
 entryModIdOf [(m, _)] = m
@@ -3945,6 +3964,9 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "stdlibJudged" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "judgedModsGo") (EVar "deps")) (EVar "roots")) (EVar "stdlibRoot")) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "mods"))))
 (DTypeSig true "stdlibOwnership" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "stdlibOwnership" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EBlock (DoLet false false (PVar "owned") (EApp (EApp (EApp (EApp (EVar "stdlibOwnedMods") (EVar "entry")) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods"))) (DoExpr (ETuple (EApp (EApp (EVar "contains") (EApp (EVar "entryModIdOf") (EVar "mods"))) (EVar "owned")) (EVar "owned")))))
+(DTypeSig true "scratchOwnership" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String"))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "scratchOwnership" (PWild (PCon "None") PWild (PVar "ownership")) (EVar "ownership"))
+(DFunDef false "scratchOwnership" ((PVar "stdlibRoot") (PCon "Some" (PVar "real")) (PVar "loaded") (PTuple (PVar "flat") (PVar "owned"))) (EBlock (DoLet false false (PVar "standsForStdlib") (EApp (EApp (EVar "startsWith") (EBinOp "++" (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")) (ELit (LString "/")))) (EApp (EVar "canonicalOrSelf") (EVar "real")))) (DoExpr (EMatch (EApp (EVar "last") (EVar "loaded")) (arm (PCon "Some" (PTuple (PVar "entryId") PWild)) () (EIf (EVar "standsForStdlib") (ETuple (EVar "True") (EBinOp "::" (EVar "entryId") (EVar "owned"))) (ETuple (EVar "flat") (EVar "owned")))) (arm (PCon "None") () (ETuple (EVar "flat") (EVar "owned")))))))
 (DTypeSig false "entryModIdOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String")))
 (DFunDef false "entryModIdOf" ((PList)) (ELit (LString "")))
 (DFunDef false "entryModIdOf" ((PList (PTuple (PVar "m") PWild))) (EVar "m"))
@@ -4609,6 +4631,9 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "stdlibJudged" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "judgedModsGo") (EVar "deps")) (EVar "roots")) (EVar "stdlibRoot")) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "mods"))))
 (DTypeSig true "stdlibOwnership" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "stdlibOwnership" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EBlock (DoLet false false (PVar "owned") (EApp (EApp (EApp (EApp (EVar "stdlibOwnedMods") (EVar "entry")) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods"))) (DoExpr (ETuple (EApp (EApp (EVar "contains") (EApp (EVar "entryModIdOf") (EVar "mods"))) (EVar "owned")) (EVar "owned")))))
+(DTypeSig true "scratchOwnership" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String"))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "scratchOwnership" (PWild (PCon "None") PWild (PVar "ownership")) (EVar "ownership"))
+(DFunDef false "scratchOwnership" ((PVar "stdlibRoot") (PCon "Some" (PVar "real")) (PVar "loaded") (PTuple (PVar "flat") (PVar "owned"))) (EBlock (DoLet false false (PVar "standsForStdlib") (EApp (EApp (EVar "startsWith") (EBinOp "++" (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")) (ELit (LString "/")))) (EApp (EVar "canonicalOrSelf") (EVar "real")))) (DoExpr (EMatch (EApp (EVar "last") (EVar "loaded")) (arm (PCon "Some" (PTuple (PVar "entryId") PWild)) () (EIf (EVar "standsForStdlib") (ETuple (EVar "True") (EBinOp "::" (EVar "entryId") (EVar "owned"))) (ETuple (EDictApp "flat") (EVar "owned")))) (arm (PCon "None") () (ETuple (EDictApp "flat") (EVar "owned")))))))
 (DTypeSig false "entryModIdOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String")))
 (DFunDef false "entryModIdOf" ((PList)) (ELit (LString "")))
 (DFunDef false "entryModIdOf" ((PList (PTuple (PVar "m") PWild))) (EVar "m"))

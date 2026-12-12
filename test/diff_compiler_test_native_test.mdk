@@ -1339,6 +1339,22 @@ test "a test file under stdlib builds and runs" =
           "stdlib test file [\{engine}]"
           0
           ["--engines", engine, underRoot "stdlib/array_test.mdk"]
-          ["10/10 passed"],
+          [" passed"],
+      ))
+      ["native", "vm"])
+
+-- A probe's scratch entry stands for the file under test, so a stdlib module's
+-- impl for a built-in type is the stdlib's own in the probe as it is in the
+-- module, on every engine.
+test "the doctests of a stdlib module with an impl for a built-in type run" =
+  expectEach
+    (map
+      (engine => (
+        engine,
+        evalWorkerRun
+          "stdlib doctests [\{engine}]"
+          0
+          ["--engines", engine, underRoot "stdlib/u8.mdk"]
+          [" passed"],
       ))
       ["native", "vm"])

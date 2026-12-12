@@ -194,6 +194,7 @@ rootHome : String -> (ModuleHome, String)
 rootPackageOf : PackageNotes -> String -> String
 rootSpelling : String -> String -> <IO> List (List String)
 sameNameStep : PackageNotes -> DepLine -> OwnName -> OwnName -> String
+scratchOwnership : String -> Option String -> List (String, List Decl) -> (Bool, List String) -> <IO> (Bool, List String)
 searchRootsAt : String -> String -> List String
 segmentsBelow : List String -> String -> List String
 segmentsUnder : String -> String -> List String
