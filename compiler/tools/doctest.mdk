@@ -29,7 +29,7 @@ import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
 import regex.{Regex, mustCompile, isMatch, find}
 import string.{repeat, trimAscii}
-import list.{dropWhileEnd}
+import list.{dropWhileEnd, takeWhile}
 
 -- ── Data ──────────────────────────────────────────────────────────────────
 
@@ -85,7 +85,22 @@ printedUnder msg out err =
 printedBlock : String -> String -> List String
 printedBlock stream text = match dropWhileEnd (== "") (splitNl text)
   [] => []
-  lines => "printed on \{stream}:" :: map ("  " ++ _) lines
+  lines => printedHeading stream :: map ("  " ++ _) lines
+
+printedHeading : String -> String
+printedHeading stream = "printed on \{stream}:"
+
+-- [msg] without what `withPrinted` put under it.  A pin records a test's
+-- verdict, and what the test printed on the way is not part of it.  A message
+-- that holds a heading line of its own is cut at that line.
+export
+withoutPrinted : String -> String
+withoutPrinted msg = joinNl (takeWhile (not << isPrintedHeading) (splitNl msg))
+
+isPrintedHeading : String -> Bool
+isPrintedHeading line =
+  line == printedHeading "standard output"
+    || line == printedHeading "standard error"
 
 public export data RunResult =
   RunResult Int Int Int Int (List (Example, ExResult))

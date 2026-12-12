@@ -56,6 +56,8 @@ import driver.build_cmd.{
 }
 import driver.loader.{targetEntryRoots}
 import support.util.{joinNl, splitNl, startsWith}
+import list.{reverse}
+import string.{trimAscii}
 import tools.doctest.{ExResult(..), withPrinted}
 import tools.probe_backend.{
   ProbeBackend,
@@ -259,13 +261,13 @@ testsRendered backend nonce first tests code out errOut =
   let prefix = noncedPrefix sentinelBase nonce
   let chunks = chunksOf prefix (splitNl out)
   let errLines = splitNl errOut
-  let note = abortNote backend code (joinNl (filter (unmarked prefix) errLines))
+  let abort = abortLine (filter (unmarked prefix) errLines)
   if tagsInOrder (expectedTags first tests) chunks then
     Ok
       (renderAll
         backend
         (Streams chunks (chunksOf prefix errLines))
-        note
+        (Abort abort (abortNote backend code abort))
         first
         tests)
   else
@@ -481,8 +483,7 @@ forgedTranscript backend =
 -- A test that had STARTED when the probe died is named as the one that died in;
 -- one that never started is named as never reached.
 abortNote : ProbeBackend -> Int -> String -> String
-abortNote backend code errOut =
-  let detail = abortLine (splitNl errOut)
+abortNote backend code detail =
   let suffix = if detail == "" then "" else " — " ++ detail
   "\{probeLabel backend} test run ended (probe exit \{intToString code})\{suffix}"
 
@@ -494,31 +495,54 @@ notReachedNote note = "\{note} before this test was reported"
 
 renderAll : ProbeBackend ->
   Streams ->
-  String ->
+  Abort ->
   Int ->
   List (String, Int, Expr) ->
   List ExResult
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
 renderAll _ _ _ _ [] = []
-renderAll backend streams note i (_ :: rest) =
-  renderOne backend streams note i
-    :: renderAll backend streams note (i + 1) rest
+renderAll backend streams abort i (_ :: rest) =
+  renderOne backend streams abort i
+    :: renderAll backend streams abort (i + 1) rest
+
+-- How the probe ended: the runtime's abort line (empty when it wrote none) and
+-- the note that quotes it.
+data Abort = Abort String String
 
 -- Test [i]'s verdict, and under a verdict that is not a pass, what the test
--- wrote to each stream while it ran.
-renderOne : ProbeBackend -> Streams -> String -> Int -> ExResult
-renderOne backend (Streams chunks errChunks) note i =
+-- wrote to each stream while it ran.  The runtime writes its abort line to the
+-- stream of the test that died, after everything that test wrote; the note
+-- quotes it, so it is not shown again as the test's own.
+renderOne : ProbeBackend -> Streams -> Abort -> Int -> ExResult
+renderOne backend (Streams chunks errChunks) (Abort abort note) i =
+  let errLines = printedIn errChunks i
+  let own =
+    if isNone (completeField chunks i "act") then
+      withoutLast abort errLines
+    else
+      errLines
   withPrinted
-    (printedIn chunks i)
-    (printedIn errChunks i)
+    (joinNl (printedIn chunks i))
+    (joinNl own)
     (verdictOf backend chunks note i)
 
 -- What test [i] wrote to a stream: the lines after its start tag.
-printedIn : List Chunk -> Int -> String
+printedIn : List Chunk -> Int -> List String
 printedIn chunks i = match lookupChunk (startTag i) chunks
-  Some (Chunk _ lines _) => joinNl lines
-  None => ""
+  Some (Chunk _ lines _) => lines
+  None => []
+
+-- [lines] without the last of them that reads [line], if one does.
+withoutLast : String -> List String -> List String
+withoutLast "" lines = lines
+withoutLast line lines = reverse (withoutFirst line (reverse lines))
+
+withoutFirst : String -> List String -> List String
+withoutFirst _ [] = []
+withoutFirst line (l :: rest)
+  | trimAscii l == line = rest
+  | otherwise = l :: withoutFirst line rest
 
 verdictOf : ProbeBackend -> List Chunk -> String -> Int -> ExResult
 verdictOf backend chunks note i = match completeField chunks i "act"

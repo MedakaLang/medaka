@@ -10,6 +10,7 @@ import tools.doctest.{
   exampleInput,
   exampleExpected,
   printedUnder,
+  withoutPrinted,
   synthSrc,
   synthSrcNamed,
   withLineErrors,
@@ -130,4 +131,16 @@ test "what a failing test wrote goes under its message, each stream under its he
     expectEqual
       "boom\nprinted on standard output:\n  \n  x"
       (printedUnder "boom" "\nx\n" ""),
+  ]
+
+test "a verdict without what the test printed is the message it was given" = expectAll
+  [
+    expectEqual
+      "expected 1 but got 2"
+      (withoutPrinted (printedUnder "expected 1 but got 2" "a\nb\n" "c\n")),
+    expectEqual "boom" (withoutPrinted (printedUnder "boom" "" "c")),
+    expectEqual
+      "two\nlines"
+      (withoutPrinted (printedUnder "two\nlines" "x" "")),
+    expectEqual "boom" (withoutPrinted "boom"),
   ]
