@@ -6,7 +6,9 @@ import frontend.lex_token.{
 }
 import frontend.parse_locate.{locateTokenDiagnostic}
 import frontend.parse_diagnostic.{ParseDiagnostic, ParseDiagnosticKind(..)}
-import support.source_index.{SourceIndex, offsetToLineColFast}
+import support.source_index.{
+  SourceIndex, offsetToLineColFast, offsetToSourcePosition
+}
 
 data HintInput = {
   hintTokens : Array Token,
@@ -465,6 +467,49 @@ caseHasOfBeforeBoundary toks i depth
 hsCaseOfMsg : ParseDiagnosticKind
 hsCaseOfMsg = HsCase
 
+-- `case e` with `pattern => body` arms on the lines under it, as Scala spells a
+-- match.  `case` is not reserved and the arms' lines continue the `case` line,
+-- so the whole is read as one lambda whose first parameter is named `case`,
+-- and the error that follows is about that lambda.  The evidence is the first
+-- `=>` at bracket depth 0 of the logical line, with at least a scrutinee and a
+-- pattern before it; the result is that arrow's index, or -1.
+-- `caseArmsOnLaterLine` then holds it to an arrow on a later line than `case`,
+-- which no parameter list of a lambda is written across.
+caseArmArrow : Array Token -> Int -> Int -> Int -> Int
+caseArmArrow toks i depth between
+  | i >= arrayLength toks = 0 - 1
+  | depth == 0 && peekTok toks i == TFatArrow =
+    if between >= 2 then i else 0 - 1
+  | depth == 0 && endsCaseLine (peekTok toks i) = 0 - 1
+  | isBracketOpenTok (peekTok toks i) =
+    caseArmArrow toks (i + 1) (depth + 1) (between + 1)
+  | isBracketCloseTok (peekTok toks i) =
+    if depth == 0 then
+      0 - 1
+    else
+      caseArmArrow toks (i + 1) (depth - 1) (between + 1)
+  | otherwise = caseArmArrow toks (i + 1) depth (between + 1)
+
+-- A token that ends the logical line a `case` is on, or makes it a binding.
+endsCaseLine : Token -> Bool
+endsCaseLine t =
+  isNewlineTok t || isEofTok t || isIndentTok t || isDedentTok t || isEqualTok t
+
+caseArmsOnLaterLine : SourceIndex -> Array Token -> Array Int -> Int -> Bool
+caseArmsOnLaterLine index toks offs caseIdx =
+  let arrow = caseArmArrow toks (caseIdx + 1) 0 0
+  arrow >= 0 && lineOfToken index offs caseIdx < lineOfToken index offs arrow
+
+lineOfToken : SourceIndex -> Array Int -> Int -> Int
+lineOfToken index offs i =
+  match offsetToSourcePosition index (arrayGetUnsafe i offs)
+    Some (line, _) => line
+    None => 0 - 1
+
+caseArmsMsg : String
+caseArmsMsg =
+  "Medaka has no `case`; write `match e` with indented `pattern => body` arms"
+
 -- Backtick infix application (``x `f` y``) has been removed.  `TBacktickIdent`
 -- is a sentinel with no remaining valid use, so its presence is always the
 -- removed construct.  A pre-grammar token scan surfaces a located hint.
@@ -679,6 +724,7 @@ data PrescanHits = {
   phFunction : Int,
   phInlineLet : Int,
   phCaseOf : Int,
+  phCaseArms : Int,
   phBacktick : Int,
   phWith : Int,
   phMatchWith : Int,
@@ -708,6 +754,7 @@ prescanNoHits = PrescanHits {
   phFunction = 0 - 1,
   phInlineLet = 0 - 1,
   phCaseOf = 0 - 1,
+  phCaseArms = 0 - 1,
   phBacktick = 0 - 1,
   phWith = 0 - 1,
   phMatchWith = 0 - 1,
@@ -848,6 +895,10 @@ prescanIdentHit toks i s depth sb h0 =
       && h0.phCaseOf < 0
       && caseHasOfBeforeBoundary toks (i + 1) 0 then
       { h0 | phCaseOf = i }
+    else if s == "case"
+      && h0.phCaseArms < 0
+      && caseArmArrow toks (i + 1) 0 0 >= 0 then
+      { h0 | phCaseArms = i }
     else
       h0
   if sb && depth == 0 && h1.phHsSig < 0 && isConsTok (peekTok toks (i + 1)) then
@@ -908,6 +959,7 @@ prescanDiagnostic index toks offs ends srcLen =
   let fnIdx = hits.phFunction
   let ilIdx = hits.phInlineLet
   let coIdx = hits.phCaseOf
+  let caIdx = hits.phCaseArms
   let btIdx = hits.phBacktick
   let wiIdx = hits.phWith
   let mwIdx = hits.phMatchWith
@@ -987,6 +1039,16 @@ prescanDiagnostic index toks offs ends srcLen =
             srcLen
             hsCaseOfMsg
             coIdx)
+      else if caIdx >= 0 && caseArmsOnLaterLine (index ()) toks offs caIdx then
+        Some
+          (locateTokenDiagnostic
+            index
+            toks
+            offs
+            (ends ())
+            srcLen
+            (GenericParse caseArmsMsg)
+            caIdx)
       else if btIdx >= 0 then
         Some
           (locateTokenDiagnostic

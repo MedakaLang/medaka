@@ -1,0 +1,7 @@
+-- `case` where `match` belongs, as Scala and Rust-style languages spell it.
+f : Option Int -> Int
+f x = case x
+  Some n => n
+  _ => 0
+
+main = println (f (Some 1))

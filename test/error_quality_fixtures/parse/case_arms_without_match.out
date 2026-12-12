@@ -1,0 +1,7 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/parse/case_arms_without_match.mdk:3:6: Medaka has no `case`; write `match e` with indented `pattern => body` arms
+  |
+3 | f x = case x
+  |       ^

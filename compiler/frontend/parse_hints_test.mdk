@@ -179,3 +179,34 @@ test "spaced, plain and longer-named literals are not glued raw literals" = expe
     ("no dot", expectNone (rawAfterDot "x = r\"x\"")),
     ("range", expectNone (rawAfterDot "x = [a..r\"x\"]")),
   ]
+
+caseArmsHint : Option (String, String)
+caseArmsHint = Some (
+  "P-PARSE",
+  "Medaka has no `case`; write `match e` with indented `pattern => body` arms",
+)
+
+test "prescan names `match` for a `case` with arms on the lines under it" =
+  expectEach
+    (map
+      ((src, expected) => (src, expectEqual expected (hintSummary src)))
+      [
+        ("f x = case x\n  Some n => n\n  _ => 0\n", caseArmsHint),
+        (
+          "f x = case x\n  Some n => do\n    m <- Ok n\n    pure m\n  _ => Err \"none\"\n",
+          caseArmsHint,
+        ),
+        ("f x =\n  case g (x + 1)\n    (a, b) => a\n", caseArmsHint),
+      ])
+
+test "prescan leaves a name `case` that is not a match alone" =
+  expectEach
+    (map
+      (src => (src, expectNone (hintSummary src)))
+      [
+        "f = case x => x + 1\n",
+        "case x = x + 1\nmain = case 2\n",
+        "f xs = map (case y => y) xs\n",
+        "f case =\n  g case (y => y)\n",
+        "f = case\n  => 1\n",
+      ])
