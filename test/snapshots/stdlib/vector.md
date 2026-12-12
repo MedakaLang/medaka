@@ -1,5 +1,5 @@
 # META
-source_lines=553
+source_lines=633
 stages=DESUGAR,MARK
 # SOURCE
 {- | A growable, mutable array.
@@ -202,7 +202,7 @@ setInPlace i x (Vector backing len)
   | i >= 0 && i < !len = arraySetUnsafe i x !backing
   | otherwise = indexErrorAt i
 
-{- | `v[i] = x` replaces the element at index `i` in place, in `O(1)`.
+{- | `v[i] := x` replaces the element at index `i` in place, in `O(1)`.
 
    Panics with an index error when `i` is out of range. -}
 export impl IndexMut (Vector a) Int a where
@@ -328,7 +328,7 @@ removeAtInPlace i (Vector backing len)
 
 {- | Sorts the elements in place by `cmp`.
 
-   The sortInPlace is stable: elements that compare equal keep their original
+   The sort is stable: elements that compare equal keep their original
    order.
 
    > let v = fromList [3, 1, 4, 1, 5] in let _ = sortInPlaceBy compare v in toList v
@@ -341,7 +341,7 @@ sortInPlaceBy cmp (Vector backing len) =
 
 {- | Sorts the elements in place in ascending order.
 
-   The sortInPlace is stable.
+   The sort is stable.
 
    > let v = fromList [3, 1, 2] in let _ = sortInPlace v in toList v
    [1, 2, 3] -}
@@ -365,16 +365,28 @@ foldRightGo f z0 arr i0 = go z0 i0
       | i < 0 = z
       | otherwise = go (f (arrayGetUnsafe i arr) z) (i - 1)
 
+foldUntilGo : (b -> a -> <e> ControlFlow b) -> b -> Array a -> Int -> <e> b
+foldUntilGo f z0 arr n = go z0 0
+  where
+    go z i
+      | i >= n = z
+      | otherwise = match f z (arrayGetUnsafe i arr)
+        Continue z' => go z' (i + 1)
+        Break r => r
+
 -- ── Instances ───────────────────────────────────────────────────────────
 
 {- | The `Foldable` methods visit the elements in order, so `toList`,
-   `length`, `sum`, `elem`, and `any` work on a vector.
+   `length`, `sum`, `elem`, and `any` work on a vector. `foldRight` combines
+   from the last element back. A step that changes the vector while
+   `foldUntil` runs sees the change.
 
    > sum (fromList [1, 2, 3, 4])
    10 -}
 export impl Foldable Vector where
   fold f z (Vector backing len) = foldGo f z !backing 0 !len
   foldRight f z (Vector backing len) = foldRightGo f z !backing (!len - 1)
+  foldUntil f z (Vector backing len) = foldUntilGo f z !backing !len
   toList ma = elems ma
   isEmpty (Vector _ len) = !len == 0
   length (Vector _ len) = !len
@@ -389,6 +401,74 @@ export impl Foldable Vector where
    True -}
 export impl Eq (Vector a) requires Eq a where
   eq a b = if count a /= count b then False else eq (elems a) (elems b)
+
+{- | Vectors compare lexicographically over their elements, and a strict
+   prefix sorts first. Capacity does not matter, so this agrees with `Eq`:
+   `compare a b` is `Eq` exactly when `a == b`, for an element type whose
+   `Ord` agrees with its `Eq` (`Float` NaN does not, as for `List` and
+   `Array`).
+
+   A vector used as a Map key (or Set element) and then mutated in place
+   breaks that container's order.
+
+   > compare (fromList [1, 2]) (fromList [1, 2, 0])
+   Lt -}
+export impl Ord (Vector a) requires Ord a where
+  compare (Vector ba la) (Vector bb lb) =
+    compareFrom !ba !bb (min !la !lb) (compare !la !lb)
+
+-- Both walks below run in chunks of `chunkLen` elements: the outer loop
+-- recurses once per chunk and the inner loop once per element of a chunk, so
+-- `medaka run` (no tail-call optimisation) never recurses once per element.
+chunkLen : Int
+chunkLen = 1024
+
+-- The state after `block lo hi` has run over each chunk `[lo, hi)` of `[0, n)`
+-- in order, starting from `start` and stopping early once `finished` holds.
+chunkedWalk : Int -> s -> (Int -> Int -> s -> s) -> (s -> Bool) -> s
+chunkedWalk n start block finished = outer 0 start
+  where
+    outer lo state =
+      if lo >= n || finished state then
+        state
+      else
+        outer (lo + chunkLen) (block lo (min n (lo + chunkLen)) state)
+
+-- `tie` is the answer when the shared prefix `[0, n)` compares equal.
+compareFrom : Ord a => Array a -> Array a -> Int -> Ordering -> Ordering
+compareFrom xs ys n tie = settle (chunkedWalk n Eq (lo hi _ => inner lo hi) differs)
+  where
+    differs r = r /= Eq
+    settle Eq = tie
+    settle r = r
+    inner i hi =
+      if i >= hi then
+        Eq
+      else match compare (arrayGetUnsafe i xs) (arrayGetUnsafe i ys)
+        Eq => inner (i + 1) hi
+        r => r
+
+{- | A vector hashes as the list of its elements does: `0`, then
+   `derivedHashStep acc (hash x)` for each element in index order. A vector,
+   an array and a list of the same elements hash equally, and capacity does
+   not matter, so equal vectors hash equally.
+
+   A vector used as a HashMap key (or HashSet element) and then mutated
+   is lost in its bucket.
+
+   > hash (fromList [1, 2, 3]) == hash [1, 2, 3]
+   True -}
+export impl Hashable (Vector a) requires Hashable a where
+  hash (Vector backing len) = hashFrom !backing !len
+
+hashFrom : Hashable a => Array a -> Int -> Int
+hashFrom arr n = chunkedWalk n 0 inner (_ => False)
+  where
+    inner lo hi acc =
+      if lo >= hi then
+        acc
+      else
+        inner (lo + 1) hi (derivedHashStep acc (hash (arrayGetUnsafe lo arr)))
 
 {- | `debug` renders a vector as `fromList [x, ...]`.
 
@@ -571,31 +651,31 @@ prop "Display Vector shows only the live range and agrees with Eq" (xs : List In
 (DTypeSig true "capacity" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "capacity" ((PCon "Vector" (PVar "backing") PWild)) (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing"))))
 (DTypeSig true "get" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
-(DFunDef false "get" ((PVar "i") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EUnOp "!" (EVar "len")))) (EApp (EVar "Some") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EUnOp "!" (EVar "backing")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "get" ((PVar "i") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EUnOp "!" (EVar "len")))) (EApp (EVar "Some") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EUnOp "!" (EVar "backing")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DImpl true "Index" ((TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Int") (TyVar "a")) () ((im "index" ((PCon "Vector" (PVar "backing") (PVar "len")) (PVar "i")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EUnOp "!" (EVar "len")))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EUnOp "!" (EVar "backing"))) (EApp (EVar "indexErrorAt") (EVar "i"))))))
 (DTypeSig true "first" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
 (DFunDef false "first" ((PVar "ma")) (EApp (EApp (EVar "get") (ELit (LInt 0))) (EVar "ma")))
 (DTypeSig true "last" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
 (DFunDef false "last" ((PVar "ma")) (EApp (EApp (EVar "get") (EBinOp "-" (EApp (EVar "count") (EVar "ma")) (ELit (LInt 1)))) (EVar "ma")))
 (DTypeSig false "elemsGo" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "elemsGo" ((PVar "arr") (PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "elemsGo") (EVar "arr")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (EVar "acc"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "elemsGo" ((PVar "arr") (PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "elemsGo") (EVar "arr")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "elems" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "elems" ((PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EVar "elemsGo") (EUnOp "!" (EVar "backing"))) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))) (EListLit)))
 (DTypeSig true "toArray" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyApp (TyCon "Array") (TyVar "a"))))
 (DFunDef false "toArray" ((PCon "Vector" (PVar "backing") (PVar "len"))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "backing"))) (DoExpr (EApp (EApp (EVar "arrayMakeWith") (EUnOp "!" (EVar "len"))) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))))))
 (DTypeSig true "push" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit"))))
-(DFunDef false "push" ((PVar "x") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "<" (EUnOp "!" (EVar "len")) (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EUnOp "!" (EVar "len"))) (EVar "x")) (EUnOp "!" (EVar "backing")))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "len")) (EBinOp "+" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "oldArr") (EUnOp "!" (EVar "backing"))) (DoLet false false (PVar "oldLen") (EUnOp "!" (EVar "len"))) (DoLet false false (PVar "newCap") (EIf (EBinOp "==" (EVar "oldLen") (ELit (LInt 0))) (ELit (LInt 1)) (EBinOp "*" (EVar "oldLen") (ELit (LInt 2))))) (DoLet false false (PVar "newArr") (EApp (EApp (EVar "arrayMake") (EVar "newCap")) (EVar "x"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "oldArr")) (ELit (LInt 0))) (EVar "newArr")) (ELit (LInt 0))) (EVar "oldLen"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "backing")) (EVar "newArr"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "len")) (EBinOp "+" (EVar "oldLen") (ELit (LInt 1)))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "push" ((PVar "x") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "<" (EUnOp "!" (EVar "len")) (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EUnOp "!" (EVar "len"))) (EVar "x")) (EUnOp "!" (EVar "backing")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "len")) (EBinOp "+" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "oldArr") (EUnOp "!" (EVar "backing"))) (DoLet false false (PVar "oldLen") (EUnOp "!" (EVar "len"))) (DoLet false false (PVar "newCap") (EIf (EBinOp "==" (EVar "oldLen") (ELit (LInt 0))) (ELit (LInt 1)) (EBinOp "*" (EVar "oldLen") (ELit (LInt 2))))) (DoLet false false (PVar "newArr") (EApp (EApp (EVar "arrayMake") (EVar "newCap")) (EVar "x"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "oldArr")) (ELit (LInt 0))) (EVar "newArr")) (ELit (LInt 0))) (EVar "oldLen"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "backing")) (EVar "newArr"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "len")) (EBinOp "+" (EVar "oldLen") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "pop" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
-(DFunDef false "pop" ((PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "==" (EUnOp "!" (EVar "len")) (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "i") (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))) (DoLet false false (PVar "x") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EUnOp "!" (EVar "backing")))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "len")) (EVar "i"))) (DoExpr (EApp (EVar "Some") (EVar "x")))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "pop" ((PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "==" (EUnOp "!" (EVar "len")) (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "i") (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))) (DoLet false false (PVar "x") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EUnOp "!" (EVar "backing")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "len")) (EVar "i"))) (DoExpr (EApp (EVar "Some") (EVar "x")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "setInPlace" (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit")))))
-(DFunDef false "setInPlace" ((PVar "i") (PVar "x") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EUnOp "!" (EVar "len")))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "x")) (EUnOp "!" (EVar "backing"))) (EIf (EVar "otherwise") (EApp (EVar "indexErrorAt") (EVar "i")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "setInPlace" ((PVar "i") (PVar "x") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EUnOp "!" (EVar "len")))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "x")) (EUnOp "!" (EVar "backing"))) (EIf (EVar "otherwise") (EApp (EVar "indexErrorAt") (EVar "i")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DImpl true "IndexMut" ((TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Int") (TyVar "a")) () ((im "setIndex" ((PCon "Vector" (PVar "backing") (PVar "len")) (PVar "i") (PVar "v")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EUnOp "!" (EVar "len")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "v")) (EUnOp "!" (EVar "backing")))) (DoExpr (EApp (EApp (EVar "Vector") (EVar "backing")) (EVar "len")))) (EApp (EVar "indexErrorAt") (EVar "i"))))))
 (DTypeSig true "swap" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit")))))
 (DFunDef false "swap" ((PVar "i") (PVar "j") (PCon "Vector" (PVar "backing") PWild)) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "backing"))) (DoLet false false (PVar "xi") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (DoLet false false (PVar "xj") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "xj")) (EVar "arr"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "j")) (EVar "xi")) (EVar "arr")))))
 (DTypeSig true "clear" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit")))
-(DFunDef false "clear" ((PCon "Vector" PWild (PVar "len"))) (EApp (EApp (EVar "setRef") (EVar "len")) (ELit (LInt 0))))
+(DFunDef false "clear" ((PCon "Vector" PWild (PVar "len"))) (EApp (EApp (EVar "$setRef") (EVar "len")) (ELit (LInt 0))))
 (DTypeSig false "mapInPlaceGo" (TyFun (TyFun (TyVar "a") (TyVar "a")) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))
-(DFunDef false "mapInPlaceGo" ((PVar "f") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "mapInPlaceGo" ((PVar "f") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "mapInPlace" (TyFun (TyFun (TyVar "a") (TyVar "a")) (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit"))))
 (DFunDef false "mapInPlace" ((PVar "f") (PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EApp (EVar "mapInPlaceGo") (EVar "f")) (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EUnOp "!" (EVar "len"))))
 (DTypeSig false "shiftUpGo" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))
@@ -605,23 +685,35 @@ prop "Display Vector shows only the live range and agrees with Eq" (xs : List In
 (DTypeSig true "insertAtInPlace" (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit")))))
 (DFunDef false "insertAtInPlace" ((PVar "i") (PVar "x") (PCon "Vector" (PVar "backing") (PVar "len"))) (EBlock (DoLet false false (PVar "n") (EUnOp "!" (EVar "len"))) (DoLet false false (PVar "j") (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (ELit (LInt 0)) (EApp (EApp (EVar "min") (EVar "i")) (EVar "n")))) (DoExpr (EApp (EApp (EVar "push") (EVar "x")) (EApp (EApp (EVar "Vector") (EVar "backing")) (EVar "len")))) (DoLet false false (PVar "arr") (EUnOp "!" (EVar "backing"))) (DoExpr (EApp (EApp (EApp (EVar "shiftUpGo") (EVar "arr")) (EVar "n")) (EVar "j"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "j")) (EVar "x")) (EVar "arr")))))
 (DTypeSig true "removeAtInPlace" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit"))))
-(DFunDef false "removeAtInPlace" ((PVar "i") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EUnOp "!" (EVar "len")))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "shiftDownGo") (EUnOp "!" (EVar "backing"))) (EVar "i")) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "len")) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "removeAtInPlace" ((PVar "i") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EUnOp "!" (EVar "len")))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "shiftDownGo") (EUnOp "!" (EVar "backing"))) (EVar "i")) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "len")) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "sortInPlaceBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Ordering")))) (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Unit")))))
 (DFunDef false "sortInPlaceBy" ((PVar "cmp") (PCon "Vector" (PVar "backing") (PVar "len"))) (EBlock (DoLet false false (PVar "sorted") (EApp (EApp (EVar "A.sortBy") (EVar "cmp")) (EApp (EVar "toArray") (EApp (EApp (EVar "Vector") (EVar "backing")) (EVar "len"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "sorted")) (ELit (LInt 0))) (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EUnOp "!" (EVar "len"))))))
 (DTypeSig true "sortInPlace" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit"))))
 (DFunDef false "sortInPlace" ((PVar "ma")) (EApp (EApp (EVar "sortInPlaceBy") (EVar "compare")) (EVar "ma")))
 (DTypeSig false "foldGo" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyVar "b"))))))))
-(DFunDef false "foldGo" ((PVar "f") (PVar "z0") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "z") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "z0")) (EVar "i0"))))
+(DFunDef false "foldGo" ((PVar "f") (PVar "z0") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "z") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "z0")) (EVar "i0"))))
 (DTypeSig false "foldRightGo" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyVar "b")))))))
-(DFunDef false "foldRightGo" ((PVar "f") (PVar "z0") (PVar "arr") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "z") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EVar "z"))) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "z0")) (EVar "i0"))))
-(DImpl true "Foldable" ((TyCon "Vector")) () ((im "fold" ((PVar "f") (PVar "z") (PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EApp (EApp (EVar "foldGo") (EVar "f")) (EVar "z")) (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EUnOp "!" (EVar "len")))) (im "foldRight" ((PVar "f") (PVar "z") (PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EApp (EVar "foldRightGo") (EVar "f")) (EVar "z")) (EUnOp "!" (EVar "backing"))) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1))))) (im "toList" ((PVar "ma")) (EApp (EVar "elems") (EVar "ma"))) (im "isEmpty" ((PCon "Vector" PWild (PVar "len"))) (EBinOp "==" (EUnOp "!" (EVar "len")) (ELit (LInt 0)))) (im "length" ((PCon "Vector" PWild (PVar "len"))) (EUnOp "!" (EVar "len")))))
+(DFunDef false "foldRightGo" ((PVar "f") (PVar "z0") (PVar "arr") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "z") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EVar "z"))) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "z0")) (EVar "i0"))))
+(DTypeSig false "foldUntilGo" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "ControlFlow") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyVar "b")))))))
+(DFunDef false "foldUntilGo" ((PVar "f") (PVar "z0") (PVar "arr") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "z") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (arm (PCon "Continue" (PVar "z'")) () (EApp (EApp (EVar "go") (EVar "z'")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (arm (PCon "Break" (PVar "r")) () (EVar "r"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "z0")) (ELit (LInt 0)))))
+(DImpl true "Foldable" ((TyCon "Vector")) () ((im "fold" ((PVar "f") (PVar "z") (PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EApp (EApp (EVar "foldGo") (EVar "f")) (EVar "z")) (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EUnOp "!" (EVar "len")))) (im "foldRight" ((PVar "f") (PVar "z") (PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EApp (EVar "foldRightGo") (EVar "f")) (EVar "z")) (EUnOp "!" (EVar "backing"))) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1))))) (im "foldUntil" ((PVar "f") (PVar "z") (PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EApp (EVar "foldUntilGo") (EVar "f")) (EVar "z")) (EUnOp "!" (EVar "backing"))) (EUnOp "!" (EVar "len")))) (im "toList" ((PVar "ma")) (EApp (EVar "elems") (EVar "ma"))) (im "isEmpty" ((PCon "Vector" PWild (PVar "len"))) (EBinOp "==" (EUnOp "!" (EVar "len")) (ELit (LInt 0)))) (im "length" ((PCon "Vector" PWild (PVar "len"))) (EUnOp "!" (EVar "len")))))
 (DImpl true "Eq" ((TyApp (TyCon "Vector") (TyVar "a"))) ((req "Eq" ((TyVar "a")))) ((im "eq" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "count") (EVar "a")) (EApp (EVar "count") (EVar "b"))) (EVar "False") (EApp (EApp (EVar "eq") (EApp (EVar "elems") (EVar "a"))) (EApp (EVar "elems") (EVar "b")))))))
+(DImpl true "Ord" ((TyApp (TyCon "Vector") (TyVar "a"))) ((req "Ord" ((TyVar "a")))) ((im "compare" ((PCon "Vector" (PVar "ba") (PVar "la")) (PCon "Vector" (PVar "bb") (PVar "lb"))) (EApp (EApp (EApp (EApp (EVar "compareFrom") (EUnOp "!" (EVar "ba"))) (EUnOp "!" (EVar "bb"))) (EApp (EApp (EVar "min") (EUnOp "!" (EVar "la"))) (EUnOp "!" (EVar "lb")))) (EApp (EApp (EVar "compare") (EUnOp "!" (EVar "la"))) (EUnOp "!" (EVar "lb")))))))
+(DTypeSig false "chunkLen" (TyCon "Int"))
+(DFunDef false "chunkLen" () (ELit (LInt 1024)))
+(DTypeSig false "chunkedWalk" (TyFun (TyCon "Int") (TyFun (TyVar "s") (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyVar "s") (TyVar "s")))) (TyFun (TyFun (TyVar "s") (TyCon "Bool")) (TyVar "s"))))))
+(DFunDef false "chunkedWalk" ((PVar "n") (PVar "start") (PVar "block") (PVar "finished")) (ELetGroup ((lgb "outer" (clause ((PVar "lo") (PVar "state")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "lo") (EVar "n")) (EApp (EVar "finished") (EVar "state"))) (EVar "state") (EApp (EApp (EVar "outer") (EBinOp "+" (EVar "lo") (EVar "chunkLen"))) (EApp (EApp (EApp (EVar "block") (EVar "lo")) (EApp (EApp (EVar "min") (EVar "n")) (EBinOp "+" (EVar "lo") (EVar "chunkLen")))) (EVar "state"))))))) (EApp (EApp (EVar "outer") (ELit (LInt 0))) (EVar "start"))))
+(DTypeSig false "compareFrom" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Ordering") (TyCon "Ordering")))))))
+(DFunDef false "compareFrom" ((PVar "xs") (PVar "ys") (PVar "n") (PVar "tie")) (ELetGroup ((lgb "differs" (clause ((PVar "r")) (EBinOp "/=" (EVar "r") (EVar "Eq")))) (lgb "settle" (clause ((PCon "Eq")) (EVar "tie")) (clause ((PVar "r")) (EVar "r"))) (lgb "inner" (clause ((PVar "i") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EVar "Eq") (EMatch (EApp (EApp (EVar "compare") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "xs"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "ys"))) (arm (PCon "Eq") () (EApp (EApp (EVar "inner") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "hi"))) (arm (PVar "r") () (EVar "r"))))))) (EApp (EVar "settle") (EApp (EApp (EApp (EApp (EVar "chunkedWalk") (EVar "n")) (EVar "Eq")) (ELam ((PVar "lo") (PVar "hi") PWild) (EApp (EApp (EVar "inner") (EVar "lo")) (EVar "hi")))) (EVar "differs")))))
+(DImpl true "Hashable" ((TyApp (TyCon "Vector") (TyVar "a"))) ((req "Hashable" ((TyVar "a")))) ((im "hash" ((PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EVar "hashFrom") (EUnOp "!" (EVar "backing"))) (EUnOp "!" (EVar "len"))))))
+(DTypeSig false "hashFrom" (TyConstrained ((cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "hashFrom" ((PVar "arr") (PVar "n")) (ELetGroup ((lgb "inner" (clause ((PVar "lo") (PVar "hi") (PVar "acc")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EVar "acc") (EApp (EApp (EApp (EVar "inner") (EBinOp "+" (EVar "lo") (ELit (LInt 1)))) (EVar "hi")) (EApp (EApp (EVar "derivedHashStep") (EVar "acc")) (EApp (EVar "hash") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "lo")) (EVar "arr"))))))))) (EApp (EApp (EApp (EApp (EVar "chunkedWalk") (EVar "n")) (ELit (LInt 0))) (EVar "inner")) (ELam (PWild) (EVar "False")))))
 (DImpl true "Debug" ((TyApp (TyCon "Vector") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "ma")) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "elems") (EVar "ma"))))) (ELit (LString ""))))))
 (DImpl true "Display" ((TyApp (TyCon "Vector") (TyVar "a"))) ((req "Display" ((TyVar "a")))) ((im "display" ((PVar "ma")) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EApp (EVar "elems") (EVar "ma"))))) (ELit (LString ""))))))
 (DTypeSig false "growTo" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "growTo" ((PVar "cap") (PVar "needed")) (EIf (EBinOp ">=" (EVar "cap") (EVar "needed")) (EVar "cap") (EApp (EApp (EVar "growTo") (EIf (EBinOp "==" (EVar "cap") (ELit (LInt 0))) (ELit (LInt 1)) (EBinOp "*" (EVar "cap") (ELit (LInt 2))))) (EVar "needed"))))
 (DTypeSig true "pushArray" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit"))))
-(DFunDef false "pushArray" ((PVar "xs") (PCon "Vector" (PVar "backing") (PVar "len"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "xs"))) (DoLet false false (PVar "needed") (EBinOp "+" (EUnOp "!" (EVar "len")) (EVar "n"))) (DoLet false false (PLit LUnit) (EIf (EBinOp ">" (EVar "needed") (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EBlock (DoLet false false (PVar "newArr") (EApp (EApp (EVar "arrayMake") (EApp (EApp (EVar "growTo") (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EVar "needed"))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "xs")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EVar "newArr")) (ELit (LInt 0))) (EUnOp "!" (EVar "len")))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "backing")) (EVar "newArr")))) (ELit LUnit))) (DoLet false false (PLit LUnit) (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "xs")) (ELit (LInt 0))) (EUnOp "!" (EVar "backing"))) (EUnOp "!" (EVar "len"))) (EVar "n"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "len")) (EVar "needed")))))
+(DFunDef false "pushArray" ((PVar "xs") (PCon "Vector" (PVar "backing") (PVar "len"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "xs"))) (DoLet false false (PVar "needed") (EBinOp "+" (EUnOp "!" (EVar "len")) (EVar "n"))) (DoLet false false (PLit LUnit) (EIf (EBinOp ">" (EVar "needed") (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EBlock (DoLet false false (PVar "newArr") (EApp (EApp (EVar "arrayMake") (EApp (EApp (EVar "growTo") (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EVar "needed"))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "xs")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EVar "newArr")) (ELit (LInt 0))) (EUnOp "!" (EVar "len")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "backing")) (EVar "newArr")))) (ELit LUnit))) (DoLet false false (PLit LUnit) (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "xs")) (ELit (LInt 0))) (EUnOp "!" (EVar "backing"))) (EUnOp "!" (EVar "len"))) (EVar "n"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "len")) (EVar "needed")))))
 (DTypeSig true "rawParts" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyTuple (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Int"))))
 (DFunDef false "rawParts" ((PCon "Vector" (PVar "backing") (PVar "len"))) (ETuple (EUnOp "!" (EVar "backing")) (EUnOp "!" (EVar "len"))))
 (DTypeSig false "naiveInsert" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
@@ -631,7 +723,7 @@ prop "Display Vector shows only the live range and agrees with Eq" (xs : List In
 (DFunDef false "naiveSort" ((PList)) (EListLit))
 (DFunDef false "naiveSort" ((PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "naiveInsert") (EVar "x")) (EApp (EVar "naiveSort") (EVar "xs"))))
 (DTypeSig false "clampIdx" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "clampIdx" ((PVar "i") (PVar "n")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (ELit (LInt 0)) (EIf (EBinOp ">" (EVar "i") (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "clampIdx" ((PVar "i") (PVar "n")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (ELit (LInt 0)) (EIf (EBinOp ">" (EVar "i") (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "tagFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyVar "a"))))))
 (DFunDef false "tagFrom" (PWild (PList)) (EListLit))
 (DFunDef false "tagFrom" ((PVar "i") (PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (ETuple (EVar "i") (EVar "x")) (EApp (EApp (EVar "tagFrom") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "xs"))))
@@ -665,31 +757,31 @@ prop "Display Vector shows only the live range and agrees with Eq" (xs : List In
 (DTypeSig true "capacity" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "capacity" ((PCon "Vector" (PVar "backing") PWild)) (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing"))))
 (DTypeSig true "get" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
-(DFunDef false "get" ((PVar "i") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EUnOp "!" (EVar "len")))) (EApp (EVar "Some") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EUnOp "!" (EVar "backing")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "get" ((PVar "i") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EUnOp "!" (EVar "len")))) (EApp (EVar "Some") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EUnOp "!" (EVar "backing")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DImpl true "Index" ((TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Int") (TyVar "a")) () ((im "index" ((PCon "Vector" (PVar "backing") (PVar "len")) (PVar "i")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EUnOp "!" (EVar "len")))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EUnOp "!" (EVar "backing"))) (EApp (EVar "indexErrorAt") (EVar "i"))))))
 (DTypeSig true "first" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
 (DFunDef false "first" ((PVar "ma")) (EApp (EApp (EVar "get") (ELit (LInt 0))) (EVar "ma")))
 (DTypeSig true "last" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
 (DFunDef false "last" ((PVar "ma")) (EApp (EApp (EVar "get") (EBinOp "-" (EApp (EVar "count") (EVar "ma")) (ELit (LInt 1)))) (EVar "ma")))
 (DTypeSig false "elemsGo" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "elemsGo" ((PVar "arr") (PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "elemsGo") (EVar "arr")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (EVar "acc"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "elemsGo" ((PVar "arr") (PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "elemsGo") (EVar "arr")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "elems" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "elems" ((PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EVar "elemsGo") (EUnOp "!" (EVar "backing"))) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))) (EListLit)))
 (DTypeSig true "toArray" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyApp (TyCon "Array") (TyVar "a"))))
 (DFunDef false "toArray" ((PCon "Vector" (PVar "backing") (PVar "len"))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "backing"))) (DoExpr (EApp (EApp (EVar "arrayMakeWith") (EUnOp "!" (EVar "len"))) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))))))
 (DTypeSig true "push" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit"))))
-(DFunDef false "push" ((PVar "x") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "<" (EUnOp "!" (EVar "len")) (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EUnOp "!" (EVar "len"))) (EVar "x")) (EUnOp "!" (EVar "backing")))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "len")) (EBinOp "+" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "oldArr") (EUnOp "!" (EVar "backing"))) (DoLet false false (PVar "oldLen") (EUnOp "!" (EVar "len"))) (DoLet false false (PVar "newCap") (EIf (EBinOp "==" (EVar "oldLen") (ELit (LInt 0))) (ELit (LInt 1)) (EBinOp "*" (EVar "oldLen") (ELit (LInt 2))))) (DoLet false false (PVar "newArr") (EApp (EApp (EVar "arrayMake") (EVar "newCap")) (EVar "x"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "oldArr")) (ELit (LInt 0))) (EVar "newArr")) (ELit (LInt 0))) (EVar "oldLen"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "backing")) (EVar "newArr"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "len")) (EBinOp "+" (EVar "oldLen") (ELit (LInt 1)))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "push" ((PVar "x") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "<" (EUnOp "!" (EVar "len")) (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EUnOp "!" (EVar "len"))) (EVar "x")) (EUnOp "!" (EVar "backing")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "len")) (EBinOp "+" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "oldArr") (EUnOp "!" (EVar "backing"))) (DoLet false false (PVar "oldLen") (EUnOp "!" (EVar "len"))) (DoLet false false (PVar "newCap") (EIf (EBinOp "==" (EVar "oldLen") (ELit (LInt 0))) (ELit (LInt 1)) (EBinOp "*" (EVar "oldLen") (ELit (LInt 2))))) (DoLet false false (PVar "newArr") (EApp (EApp (EVar "arrayMake") (EVar "newCap")) (EVar "x"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "oldArr")) (ELit (LInt 0))) (EVar "newArr")) (ELit (LInt 0))) (EVar "oldLen"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "backing")) (EVar "newArr"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "len")) (EBinOp "+" (EVar "oldLen") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "pop" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
-(DFunDef false "pop" ((PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "==" (EUnOp "!" (EVar "len")) (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "i") (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))) (DoLet false false (PVar "x") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EUnOp "!" (EVar "backing")))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "len")) (EVar "i"))) (DoExpr (EApp (EVar "Some") (EVar "x")))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "pop" ((PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "==" (EUnOp "!" (EVar "len")) (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "i") (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))) (DoLet false false (PVar "x") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EUnOp "!" (EVar "backing")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "len")) (EVar "i"))) (DoExpr (EApp (EVar "Some") (EVar "x")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "setInPlace" (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit")))))
-(DFunDef false "setInPlace" ((PVar "i") (PVar "x") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EUnOp "!" (EVar "len")))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "x")) (EUnOp "!" (EVar "backing"))) (EIf (EVar "otherwise") (EApp (EVar "indexErrorAt") (EVar "i")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "setInPlace" ((PVar "i") (PVar "x") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EUnOp "!" (EVar "len")))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "x")) (EUnOp "!" (EVar "backing"))) (EIf (EVar "otherwise") (EApp (EVar "indexErrorAt") (EVar "i")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DImpl true "IndexMut" ((TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Int") (TyVar "a")) () ((im "setIndex" ((PCon "Vector" (PVar "backing") (PVar "len")) (PVar "i") (PVar "v")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EUnOp "!" (EVar "len")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "v")) (EUnOp "!" (EVar "backing")))) (DoExpr (EApp (EApp (EVar "Vector") (EVar "backing")) (EVar "len")))) (EApp (EVar "indexErrorAt") (EVar "i"))))))
 (DTypeSig true "swap" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit")))))
 (DFunDef false "swap" ((PVar "i") (PVar "j") (PCon "Vector" (PVar "backing") PWild)) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "backing"))) (DoLet false false (PVar "xi") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (DoLet false false (PVar "xj") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "xj")) (EVar "arr"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "j")) (EVar "xi")) (EVar "arr")))))
 (DTypeSig true "clear" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit")))
-(DFunDef false "clear" ((PCon "Vector" PWild (PVar "len"))) (EApp (EApp (EVar "setRef") (EVar "len")) (ELit (LInt 0))))
+(DFunDef false "clear" ((PCon "Vector" PWild (PVar "len"))) (EApp (EApp (EVar "$setRef") (EVar "len")) (ELit (LInt 0))))
 (DTypeSig false "mapInPlaceGo" (TyFun (TyFun (TyVar "a") (TyVar "a")) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))
-(DFunDef false "mapInPlaceGo" ((PVar "f") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "mapInPlaceGo" ((PVar "f") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "mapInPlace" (TyFun (TyFun (TyVar "a") (TyVar "a")) (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit"))))
 (DFunDef false "mapInPlace" ((PVar "f") (PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EApp (EVar "mapInPlaceGo") (EVar "f")) (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EUnOp "!" (EVar "len"))))
 (DTypeSig false "shiftUpGo" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))
@@ -699,23 +791,35 @@ prop "Display Vector shows only the live range and agrees with Eq" (xs : List In
 (DTypeSig true "insertAtInPlace" (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit")))))
 (DFunDef false "insertAtInPlace" ((PVar "i") (PVar "x") (PCon "Vector" (PVar "backing") (PVar "len"))) (EBlock (DoLet false false (PVar "n") (EUnOp "!" (EVar "len"))) (DoLet false false (PVar "j") (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (ELit (LInt 0)) (EApp (EApp (EMethodRef "min") (EVar "i")) (EVar "n")))) (DoExpr (EApp (EApp (EVar "push") (EVar "x")) (EApp (EApp (EVar "Vector") (EVar "backing")) (EVar "len")))) (DoLet false false (PVar "arr") (EUnOp "!" (EVar "backing"))) (DoExpr (EApp (EApp (EApp (EVar "shiftUpGo") (EVar "arr")) (EVar "n")) (EVar "j"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "j")) (EVar "x")) (EVar "arr")))))
 (DTypeSig true "removeAtInPlace" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit"))))
-(DFunDef false "removeAtInPlace" ((PVar "i") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EUnOp "!" (EVar "len")))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "shiftDownGo") (EUnOp "!" (EVar "backing"))) (EVar "i")) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "len")) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "removeAtInPlace" ((PVar "i") (PCon "Vector" (PVar "backing") (PVar "len"))) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EUnOp "!" (EVar "len")))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "shiftDownGo") (EUnOp "!" (EVar "backing"))) (EVar "i")) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "len")) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "sortInPlaceBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Ordering")))) (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Unit")))))
 (DFunDef false "sortInPlaceBy" ((PVar "cmp") (PCon "Vector" (PVar "backing") (PVar "len"))) (EBlock (DoLet false false (PVar "sorted") (EApp (EApp (EVar "A.sortBy") (EVar "cmp")) (EApp (EVar "toArray") (EApp (EApp (EVar "Vector") (EVar "backing")) (EVar "len"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "sorted")) (ELit (LInt 0))) (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EUnOp "!" (EVar "len"))))))
 (DTypeSig true "sortInPlace" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit"))))
 (DFunDef false "sortInPlace" ((PVar "ma")) (EApp (EApp (EVar "sortInPlaceBy") (EMethodRef "compare")) (EVar "ma")))
 (DTypeSig false "foldGo" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyVar "b"))))))))
-(DFunDef false "foldGo" ((PVar "f") (PVar "z0") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "z") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "z0")) (EVar "i0"))))
+(DFunDef false "foldGo" ((PVar "f") (PVar "z0") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "z") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "z0")) (EVar "i0"))))
 (DTypeSig false "foldRightGo" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyVar "b")))))))
-(DFunDef false "foldRightGo" ((PVar "f") (PVar "z0") (PVar "arr") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "z") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EVar "z"))) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "z0")) (EVar "i0"))))
-(DImpl true "Foldable" ((TyCon "Vector")) () ((im "fold" ((PVar "f") (PVar "z") (PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EApp (EApp (EVar "foldGo") (EVar "f")) (EVar "z")) (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EUnOp "!" (EVar "len")))) (im "foldRight" ((PVar "f") (PVar "z") (PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EApp (EVar "foldRightGo") (EVar "f")) (EVar "z")) (EUnOp "!" (EVar "backing"))) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1))))) (im "toList" ((PVar "ma")) (EApp (EVar "elems") (EVar "ma"))) (im "isEmpty" ((PCon "Vector" PWild (PVar "len"))) (EBinOp "==" (EUnOp "!" (EVar "len")) (ELit (LInt 0)))) (im "length" ((PCon "Vector" PWild (PVar "len"))) (EUnOp "!" (EVar "len")))))
+(DFunDef false "foldRightGo" ((PVar "f") (PVar "z0") (PVar "arr") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "z") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EVar "z"))) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "z0")) (EVar "i0"))))
+(DTypeSig false "foldUntilGo" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "ControlFlow") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyVar "b")))))))
+(DFunDef false "foldUntilGo" ((PVar "f") (PVar "z0") (PVar "arr") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "z") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (arm (PCon "Continue" (PVar "z'")) () (EApp (EApp (EVar "go") (EVar "z'")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (arm (PCon "Break" (PVar "r")) () (EVar "r"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "z0")) (ELit (LInt 0)))))
+(DImpl true "Foldable" ((TyCon "Vector")) () ((im "fold" ((PVar "f") (PVar "z") (PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EApp (EApp (EVar "foldGo") (EVar "f")) (EVar "z")) (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EUnOp "!" (EVar "len")))) (im "foldRight" ((PVar "f") (PVar "z") (PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EApp (EVar "foldRightGo") (EVar "f")) (EVar "z")) (EUnOp "!" (EVar "backing"))) (EBinOp "-" (EUnOp "!" (EVar "len")) (ELit (LInt 1))))) (im "foldUntil" ((PVar "f") (PVar "z") (PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EApp (EApp (EVar "foldUntilGo") (EVar "f")) (EVar "z")) (EUnOp "!" (EVar "backing"))) (EUnOp "!" (EVar "len")))) (im "toList" ((PVar "ma")) (EApp (EVar "elems") (EVar "ma"))) (im "isEmpty" ((PCon "Vector" PWild (PVar "len"))) (EBinOp "==" (EUnOp "!" (EVar "len")) (ELit (LInt 0)))) (im "length" ((PCon "Vector" PWild (PVar "len"))) (EUnOp "!" (EVar "len")))))
 (DImpl true "Eq" ((TyApp (TyCon "Vector") (TyVar "a"))) ((req "Eq" ((TyVar "a")))) ((im "eq" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "count") (EVar "a")) (EApp (EVar "count") (EVar "b"))) (EVar "False") (EApp (EApp (EMethodRef "eq") (EApp (EVar "elems") (EVar "a"))) (EApp (EVar "elems") (EVar "b")))))))
+(DImpl true "Ord" ((TyApp (TyCon "Vector") (TyVar "a"))) ((req "Ord" ((TyVar "a")))) ((im "compare" ((PCon "Vector" (PVar "ba") (PVar "la")) (PCon "Vector" (PVar "bb") (PVar "lb"))) (EApp (EApp (EApp (EApp (EDictApp "compareFrom") (EUnOp "!" (EVar "ba"))) (EUnOp "!" (EVar "bb"))) (EApp (EApp (EMethodRef "min") (EUnOp "!" (EVar "la"))) (EUnOp "!" (EVar "lb")))) (EApp (EApp (EMethodRef "compare") (EUnOp "!" (EVar "la"))) (EUnOp "!" (EVar "lb")))))))
+(DTypeSig false "chunkLen" (TyCon "Int"))
+(DFunDef false "chunkLen" () (ELit (LInt 1024)))
+(DTypeSig false "chunkedWalk" (TyFun (TyCon "Int") (TyFun (TyVar "s") (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyVar "s") (TyVar "s")))) (TyFun (TyFun (TyVar "s") (TyCon "Bool")) (TyVar "s"))))))
+(DFunDef false "chunkedWalk" ((PVar "n") (PVar "start") (PVar "block") (PVar "finished")) (ELetGroup ((lgb "outer" (clause ((PVar "lo") (PVar "state")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "lo") (EVar "n")) (EApp (EVar "finished") (EVar "state"))) (EVar "state") (EApp (EApp (EVar "outer") (EBinOp "+" (EVar "lo") (EVar "chunkLen"))) (EApp (EApp (EApp (EVar "block") (EVar "lo")) (EApp (EApp (EMethodRef "min") (EVar "n")) (EBinOp "+" (EVar "lo") (EVar "chunkLen")))) (EVar "state"))))))) (EApp (EApp (EVar "outer") (ELit (LInt 0))) (EVar "start"))))
+(DTypeSig false "compareFrom" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Ordering") (TyCon "Ordering")))))))
+(DFunDef false "compareFrom" ((PVar "xs") (PVar "ys") (PVar "n") (PVar "tie")) (ELetGroup ((lgb "differs" (clause ((PVar "r")) (EBinOp "/=" (EVar "r") (EVar "Eq")))) (lgb "settle" (clause ((PCon "Eq")) (EVar "tie")) (clause ((PVar "r")) (EVar "r"))) (lgb "inner" (clause ((PVar "i") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EVar "Eq") (EMatch (EApp (EApp (EMethodRef "compare") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "xs"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "ys"))) (arm (PCon "Eq") () (EApp (EApp (EVar "inner") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "hi"))) (arm (PVar "r") () (EVar "r"))))))) (EApp (EVar "settle") (EApp (EApp (EApp (EApp (EVar "chunkedWalk") (EVar "n")) (EVar "Eq")) (ELam ((PVar "lo") (PVar "hi") PWild) (EApp (EApp (EVar "inner") (EVar "lo")) (EVar "hi")))) (EVar "differs")))))
+(DImpl true "Hashable" ((TyApp (TyCon "Vector") (TyVar "a"))) ((req "Hashable" ((TyVar "a")))) ((im "hash" ((PCon "Vector" (PVar "backing") (PVar "len"))) (EApp (EApp (EDictApp "hashFrom") (EUnOp "!" (EVar "backing"))) (EUnOp "!" (EVar "len"))))))
+(DTypeSig false "hashFrom" (TyConstrained ((cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "hashFrom" ((PVar "arr") (PVar "n")) (ELetGroup ((lgb "inner" (clause ((PVar "lo") (PVar "hi") (PVar "acc")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EVar "acc") (EApp (EApp (EApp (EVar "inner") (EBinOp "+" (EVar "lo") (ELit (LInt 1)))) (EVar "hi")) (EApp (EApp (EVar "derivedHashStep") (EVar "acc")) (EApp (EMethodRef "hash") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "lo")) (EVar "arr"))))))))) (EApp (EApp (EApp (EApp (EVar "chunkedWalk") (EVar "n")) (ELit (LInt 0))) (EVar "inner")) (ELam (PWild) (EVar "False")))))
 (DImpl true "Debug" ((TyApp (TyCon "Vector") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "ma")) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EVar "elems") (EVar "ma"))))) (ELit (LString ""))))))
 (DImpl true "Display" ((TyApp (TyCon "Vector") (TyVar "a"))) ((req "Display" ((TyVar "a")))) ((im "display" ((PVar "ma")) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EApp (EVar "elems") (EVar "ma"))))) (ELit (LString ""))))))
 (DTypeSig false "growTo" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "growTo" ((PVar "cap") (PVar "needed")) (EIf (EBinOp ">=" (EVar "cap") (EVar "needed")) (EVar "cap") (EApp (EApp (EVar "growTo") (EIf (EBinOp "==" (EVar "cap") (ELit (LInt 0))) (ELit (LInt 1)) (EBinOp "*" (EVar "cap") (ELit (LInt 2))))) (EVar "needed"))))
 (DTypeSig true "pushArray" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit"))))
-(DFunDef false "pushArray" ((PVar "xs") (PCon "Vector" (PVar "backing") (PVar "len"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "xs"))) (DoLet false false (PVar "needed") (EBinOp "+" (EUnOp "!" (EVar "len")) (EVar "n"))) (DoLet false false (PLit LUnit) (EIf (EBinOp ">" (EVar "needed") (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EBlock (DoLet false false (PVar "newArr") (EApp (EApp (EVar "arrayMake") (EApp (EApp (EVar "growTo") (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EVar "needed"))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "xs")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EVar "newArr")) (ELit (LInt 0))) (EUnOp "!" (EVar "len")))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "backing")) (EVar "newArr")))) (ELit LUnit))) (DoLet false false (PLit LUnit) (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "xs")) (ELit (LInt 0))) (EUnOp "!" (EVar "backing"))) (EUnOp "!" (EVar "len"))) (EVar "n"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "len")) (EVar "needed")))))
+(DFunDef false "pushArray" ((PVar "xs") (PCon "Vector" (PVar "backing") (PVar "len"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "xs"))) (DoLet false false (PVar "needed") (EBinOp "+" (EUnOp "!" (EVar "len")) (EVar "n"))) (DoLet false false (PLit LUnit) (EIf (EBinOp ">" (EVar "needed") (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EBlock (DoLet false false (PVar "newArr") (EApp (EApp (EVar "arrayMake") (EApp (EApp (EVar "growTo") (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EVar "needed"))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "xs")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EVar "newArr")) (ELit (LInt 0))) (EUnOp "!" (EVar "len")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "backing")) (EVar "newArr")))) (ELit LUnit))) (DoLet false false (PLit LUnit) (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "xs")) (ELit (LInt 0))) (EUnOp "!" (EVar "backing"))) (EUnOp "!" (EVar "len"))) (EVar "n"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "len")) (EVar "needed")))))
 (DTypeSig true "rawParts" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyTuple (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Int"))))
 (DFunDef false "rawParts" ((PCon "Vector" (PVar "backing") (PVar "len"))) (ETuple (EUnOp "!" (EVar "backing")) (EUnOp "!" (EVar "len"))))
 (DTypeSig false "naiveInsert" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
@@ -725,7 +829,7 @@ prop "Display Vector shows only the live range and agrees with Eq" (xs : List In
 (DFunDef false "naiveSort" ((PList)) (EListLit))
 (DFunDef false "naiveSort" ((PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EDictApp "naiveInsert") (EVar "x")) (EApp (EDictApp "naiveSort") (EVar "xs"))))
 (DTypeSig false "clampIdx" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "clampIdx" ((PVar "i") (PVar "n")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (ELit (LInt 0)) (EIf (EBinOp ">" (EVar "i") (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "clampIdx" ((PVar "i") (PVar "n")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (ELit (LInt 0)) (EIf (EBinOp ">" (EVar "i") (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "tagFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyVar "a"))))))
 (DFunDef false "tagFrom" (PWild (PList)) (EListLit))
 (DFunDef false "tagFrom" ((PVar "i") (PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (ETuple (EVar "i") (EVar "x")) (EApp (EApp (EVar "tagFrom") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "xs"))))

@@ -1,0 +1,42 @@
+"""Instrument copies of the arithmetic runtime files in an empty scratch directory."""
+from pathlib import Path
+import sys
+
+source, out = (Path(arg).resolve() for arg in sys.argv[1:])
+out.mkdir()
+vm = source / "runtime/vm"
+number = (vm / "number.c").read_text()
+integer = (vm / "integer.c").read_text()
+
+def insert(text, needle, replacement):
+    assert text.count(needle) == 1, needle
+    return text.replace(needle, replacement)
+
+counters = r'''
+#include <stdio.h>
+#include <stdlib.h>
+static unsigned long long probes, hits, allocations;
+void vm_record_u64_result(void) { ++allocations; }
+__attribute__((destructor)) static void save_result_counts(void) {
+  const char *path = getenv("VM_U64_RESULT_COUNTS");
+  if (!path) return;
+  FILE *fp = fopen(path, "w");
+  if (!fp) abort();
+  fprintf(fp, "%llu\t%llu\t%llu\n", probes, hits, allocations);
+  if (fclose(fp)) abort();
+}
+'''
+if "mdk_vm_box_u64(" in number:
+    number = insert(number, "  if (recent && box) recent->boxes",
+                    "  if (box) vm_record_u64_result();\n  if (recent && box) recent->boxes")
+    needle = "  if (recent && value && recent->boxes[u64_slot(value)] == value) {"
+    number = insert(number, needle, "  ++probes;\n" + needle + "\n    ++hits;")
+else:
+    needle = "  *result = mdk_vm_number(kind, bits & mask(kind));"
+    number = insert(number, needle, needle + "\n  if (*result && kind == MDK_BC_KIND_U64) vm_record_u64_result();")
+    needle = "  cell[0] = header;"
+    integer = insert(integer, needle, "  if (header == MDK_U64_TAG) vm_record_u64_result();\n" + needle)
+    integer = "extern void vm_record_u64_result(void);\n" + integer
+
+(out / "number.c").write_text(counters + number)
+(out / "integer.c").write_text(integer)

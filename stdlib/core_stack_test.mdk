@@ -4,7 +4,7 @@
 -- no tail-call optimisation and caps call depth at 25000. The module is
 -- therefore rostered native-only in `test/stdlib_suite_test.mdk`.
 
-import test.{expectEqual}
+import test.{expectEqual, expectAll}
 
 -- # List andThen
 
@@ -13,3 +13,49 @@ test "List andThen is stack safe on a long input" =
 
 test "List andThen is stack safe on a long inner list" =
   expectEqual 1000000 (length (andThen [1] (x => [1..=1000000])))
+
+-- # Long renderings and folds
+
+-- `medaka test --engines wasm` runs this module too: one stack frame per
+-- element overflows wasm's stack near 6,000 elements.
+
+-- The reference rendering: the extern `stringJoin` over `intToString`, with
+-- none of the renderers under test.
+bracketedList : List Int -> String
+bracketedList xs = stringConcat ["[", stringJoin ", " (map intToString xs), "]"]
+
+data Box = Box (List Int) deriving (Debug)
+
+million : List Int
+million = [1..=1000000]
+
+test "debug of a million-element list matches the joined reference" =
+  expectEqual (bracketedList million) (debug million)
+
+test "display of a million-element list matches the joined reference" =
+  expectEqual (bracketedList million) (display million)
+
+test "debug of Some around a million-element list leaves the list bare" =
+  expectEqual "Some \{bracketedList million}" (debug (Some million))
+
+test "debug of a pair and of a derived constructor around a million-element list" = expectAll
+  [
+    expectEqual "(\{bracketedList million}, 1)" (debug (million, 1)),
+    expectEqual "Box \{bracketedList million}" (debug (Box million)),
+  ]
+
+test "foldRight over a million elements folds from the right" = expectAll [
+  expectEqual 500000500000 (foldRight (x acc => acc + x) 0 [1..=1000000]),
+  expectEqual 1000000 (length (foldRight (::) [] [1..=1000000])),
+]
+
+test "traverse and sequence over a million elements keep every element in order" =
+  let xs = [1..=1000000]
+  expectAll [
+    expectEqual (Some xs) (traverse Some xs),
+    expectEqual (Some xs) (sequence (map Some xs)),
+    expectEqual (Ok xs : Result String (List Int)) (traverse Ok xs),
+    expectEqual
+      (Some 1000000)
+      (map arrayLength (traverse Some (arrayFromList xs))),
+  ]

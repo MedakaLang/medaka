@@ -1,0 +1,62 @@
+from pathlib import Path
+import csv, hashlib, os, random, re, shutil, statistics, subprocess, sys, tempfile, time, zlib
+
+before, after, checkout, fixture, scratch = (Path(a).resolve() for a in sys.argv[1:6])
+work = Path(tempfile.mkdtemp(dir=scratch, prefix='vm-linked-crc-measure-'))
+print(work, flush=True)
+shutil.copytree(checkout / 'gzip', work / 'gzip', ignore=shutil.ignore_patterns('.medaka'))
+source = work / 'gzip' / 'checksum.mdk'
+shutil.copyfile(fixture, source)
+data = random.Random(23).randbytes(262144)
+sizes = (0, 8192, len(data))
+for size in sizes:
+    (work / str(size)).write_bytes(data[:size])
+roots = {'before': before, 'after': after, 'native': before}
+env = {k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_', 'GC_'))}
+env.update(MEDAKA_STRICT='1', MEDAKA_VM_LINK='require', GC_MARKERS='1',
+           MEDAKA_CODEGEN_JOBS='1', GC_INITIAL_HEAP_SIZE='268435456')
+for arm, root in roots.items():
+    print(arm, hashlib.sha256((root / 'medaka').read_bytes()).hexdigest(), flush=True)
+native = work / 'native'
+subprocess.run([before/'medaka','build',source,'-o',native], cwd=work,
+               env={**env, 'MEDAKA_ROOT':str(before)}, check=True, timeout=180)
+def run(arm, size, profile=None, prove=False):
+    root = roots[arm]
+    cmd = [native] if arm=='native' else [root/'medaka','run','--engine=vm',source]
+    run_env = {**env,'MEDAKA_ROOT':str(root)}
+    if profile:
+        cmd=['valgrind','--tool=callgrind','--vgdb=no','--collect-atstart=no',
+             '--toggle-collect=mdk_vm_run','--callgrind-out-file='+str(profile),*cmd]
+    route = work / f'{arm}-{size}.route'
+    if prove and arm!='native':
+        run_env['MEDAKA_VM_LINK_REPORT'] = str(route)
+    start=time.monotonic_ns()
+    p=subprocess.run([*cmd,work/str(size)],cwd=work,env=run_env,capture_output=True,timeout=240)
+    elapsed=(time.monotonic_ns()-start)/1e6
+    assert p.returncode==0 and (profile or not p.stderr),(arm,size,p.stderr[:800])
+    lines=p.stdout.splitlines()
+    assert len(lines)==2 and lines[0]==str(zlib.crc32(data[:size])).encode(),(arm,size,lines)
+    if prove and arm!='native':
+        assert route.read_text().startswith('path=linked ')
+    return float(lines[1])*1000,elapsed
+rng=random.Random(8781)
+with (work/'samples.tsv').open('w',buffering=1) as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n')
+    writer.writerow(['round','arm','bytes','kernel_ms','elapsed_ms'])
+    for lap in range(-1,7):
+        order=[(arm,size) for arm in roots for size in sizes];rng.shuffle(order)
+        for arm,size in order:
+            kernel,elapsed=run(arm,size,prove=lap<0)
+            if lap>=0:writer.writerow([lap,arm,size,kernel,elapsed])
+with (work/'samples.tsv').open() as stream:
+    rows=list(csv.DictReader(stream,delimiter='\t'))
+for size in sizes:
+    for arm in roots:
+        xs=[float(row['kernel_ms']) for row in rows if row['arm']==arm and int(row['bytes'])==size]
+        print(arm,size,statistics.median(xs),flush=True)
+for arm in ('before','after'):
+    for size in (0,8192):
+        cg=work/f'{arm}-{size}.cg'
+        run(arm,size,profile=cg)
+        total=re.search(r'^summary: (\d+)$',cg.read_text(),re.M)[1]
+        print('instructions',arm,size,total,flush=True)

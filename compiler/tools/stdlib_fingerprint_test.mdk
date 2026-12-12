@@ -1,0 +1,51 @@
+import tools.stdlib_fingerprint.{stdlibFingerprint}
+import driver.build_cmd.{cleanupTempDir, makeTempDir}
+import test.{expectEqual, expectNotEqual, expectOkThen}
+
+-- The fingerprint of a stdlib holding [files] (module path, text) and the
+-- given `runtime.mdk` and `core.mdk` texts.
+fingerprintOf : String ->
+  String ->
+  List (String, String) ->
+  <IO, FileRead> Result String String
+fingerprintOf rsrc csrc files = do
+  dir <- makeTempDir ()
+  let result = do
+    _ <- traverse (pair => writeFile "\{dir}/\{fst pair}" (snd pair)) files
+    stdlibFingerprint dir rsrc csrc
+  let _ = cleanupTempDir dir
+  result
+
+-- A final newline moved from one module to the start of the next, which the
+-- fingerprint a package carries must tell apart.
+test "a byte moved across a module boundary changes the fingerprint" =
+  expectOkThen
+    ((before, after) => expectNotEqual before after)
+    (do
+      before <- fingerprintOf "r" "c" [("args.mdk", "x\n"), ("array.mdk", "y")]
+      after <- fingerprintOf "r" "c" [("args.mdk", "x"), ("array.mdk", "\ny")]
+      Ok (before, after))
+
+test "the same text under another module id changes the fingerprint" =
+  expectOkThen
+    ((before, after) => expectNotEqual before after)
+    (do
+      before <- fingerprintOf "r" "c" [("a.mdk", "x"), ("b.mdk", "")]
+      after <- fingerprintOf "r" "c" [("a.mdk", ""), ("b.mdk", "x")]
+      Ok (before, after))
+
+test "a byte moved from the runtime text to the core text changes the fingerprint" =
+  expectOkThen
+    ((before, after) => expectNotEqual before after)
+    (do
+      before <- fingerprintOf "r\n" "c" [("a.mdk", "x")]
+      after <- fingerprintOf "r" "\nc" [("a.mdk", "x")]
+      Ok (before, after))
+
+test "the fingerprint of equal sources is equal" =
+  expectOkThen
+    ((first, second) => expectEqual first second)
+    (do
+      first <- fingerprintOf "r" "c" [("a.mdk", "x")]
+      second <- fingerprintOf "r" "c" [("a.mdk", "x")]
+      Ok (first, second))

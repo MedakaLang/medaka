@@ -4,7 +4,8 @@
 -- registration helpers that put constructors, records and aliases into a module record,
 -- alias head expansion, signature-to-scheme conversion with its kind and alias diagnostics,
 -- cyclic-alias rejection, the graph pre-pass that writes impl heads in alias normal form
--- (`stampGraphDecls`) and the small predicates over declarations and constraints.  The
+-- (`stampGraphDecls`), the definer table a chain of re-export hubs builds (`deDefiners`,
+-- `deAmbigValues`) and the small predicates over declarations and constraints.  The
 -- declarations are parsed from source so each row states the declaration it relies on.  The
 -- variance tables are `tc_decls_variance`'s and are not read here.  Each test mints its own
 -- graph and module records.
@@ -13,6 +14,8 @@ import list.{
   indexed,
   nub,
   sort,
+  take,
+  zipWith,
 }
 import test.{
   expectAll,
@@ -20,7 +23,6 @@ import test.{
   expectEqual,
 }
 import frontend.parser.{parse}
-import frontend.resolve.{stampGraphTyOrigins}
 import frontend.ast.{Decl(..), Ty(..), tabKeyName}
 import support.ordmap.{omEmpty, omKeys, omLookup}
 import types.repr.{ppMono, ppScheme}
@@ -31,6 +33,8 @@ import types.tc_types.{
   DeclEnvs(..),
   RecordInfo(..),
   ModuleCtx(..),
+  ModuleBindings(..),
+  ExportBinding(..),
 }
 import types.tc_env.{
   declEnvKindEntries,
@@ -41,6 +45,8 @@ import types.tc_env.{
   lookupRecordByName,
 }
 import types.tc_state.{probeGraphCtx}
+import types.typecheck.{defaultDriveInputs}
+import types.tc_mark_test.{answersOf, stampedUnits}
 import types.tc_test_support.{
   codesOf, declsOf, firstSig, fresh, sizeable, withFirstSig
 }
@@ -49,6 +55,7 @@ import types.tc_decls_types.{
 }
 import types.tc_mono.{tconBuiltin}
 import types.tc_decls.{
+  declEnvReachIndex,
   addFieldOwners,
   buildDeclEnvs,
   constraintIface,
@@ -59,6 +66,7 @@ import types.tc_decls.{
   graphAliasRow,
   isAliasDecl,
   pubTopFnNames,
+  publicModuleExports,
   registerAllData,
   rejectCyclicAliases,
   sigToScheme,
@@ -79,17 +87,20 @@ import frontend.ast.{
   DataVis(..),
   Expr(..),
   Lit(..),
+  Ns(..),
   TyConOrigin(..),
 }
-import types.tc_types.{DeclEnvSeedAcc(..), GraphCtx, Kind(..)}
+import frontend.name_scope_test.{declRef, refsOf}
+import types.tc_types.{DeclEnvSeedAcc(..), DriveInputs, GraphCtx, Kind(..)}
 import frontend.ast.{
   Field(..), Ident(..), TabKey(..), Variant(..), noBinderId, noDeclLoc,
   tyConBuiltin
 }
-import support.ordmap.{OrdMap, omFromNames}
+import support.ordmap.{OrdMap, omFromNames, omFromPairs}
 import types.tc_env.{aliasUniverseAt}
 import types.tc_state.{emptyDataEnv}
-import support.util.{listLen}
+import support.util.{joinWith, listLen, lookupAssoc, reverseL}
+import types.tc_env.{definersIn}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -97,13 +108,25 @@ import support.util.{listLen}
 rowOf : Int -> String -> String -> DeclEnvModule
 rowOf ord mid src = declEnvModule (probeGraphCtx ()) ord mid (parse src)
 
+test "visibility seeds the prelude without traversing its synthetic import edges" =
+  let rows = declEnvReachIndex [
+    rowOf 0 "core" "import hidden\n",
+    rowOf 1 "a" "import core\n",
+    rowOf 2 "b" "import a\n",
+  ]
+  let reached mid = map omKeys (omLookup mid rows)
+  expectAll [
+    expectEqual (Some ["", "core", "hidden"]) (reached "core"),
+    expectEqual (Some ["", "a", "core"]) (reached "a"),
+    expectEqual (Some ["", "a", "b", "core"]) (reached "b"),
+  ]
+
 -- The envelope of a prelude-free graph of the modules [mods] (id, source), in dependency
 -- order, after the declarations are stamped with their module's identity as a loaded graph's
 -- are.  Ordinals count from 1; the core row is empty.
 envsOf : List (String, String) -> DeclEnvs
 envsOf mods =
-  let (_, stamped) =
-    stampGraphTyOrigins [] [] (map (m => (fst m, parse (snd m))) mods)
+  let stamped = stampedUnits (map (m => (fst m, parse (snd m))) mods)
   let g = probeGraphCtx ()
   let rows =
     map
@@ -434,6 +457,33 @@ test "pubTopFnNames lists the exported functions that have a definition" =
             hidden x = x
             """)))
 
+test "a private constrained function cannot give its dictionary to an exported method of the same name" = withFirstSig
+  "example : Int -> Bool"
+  (t =>
+    let prog =
+      parse
+        """
+      export interface Selected a where
+        selected : a -> Bool
+      selected : Eq a => a -> Bool
+      selected x = x == x
+      export written : Eq a => a -> Bool
+      written x = x == x
+      """
+    let sc = sigToScheme (fresh ()) t
+    let schemes = [("selected", sc), ("written", sc)]
+    let exports = publicModuleExports (omFromNames
+      (map fst schemes)
+      omEmpty) prog ModuleBindings {
+      mbSchemes = schemes,
+      mbStandaloneSchemes = omFromPairs schemes omEmpty,
+    }
+    let flagged name = map (b => b.xbDictionary) (lookupAssoc name exports)
+    expectAll [
+      expectEqual (Some False) (flagged "selected"),
+      expectEqual (Some True) (flagged "written"),
+    ])
+
 test "tyConNamesInTy collects every constructor name of a written type, in order" = withFirstSig
   "f : Int -> List Bool\n"
   (t => expectEqual ["Int", "List", "Bool"] (tyConNamesInTy t))
@@ -475,8 +525,19 @@ headName : Ty -> Option String
 headName (TyCon { tyConName = c, ... }) = Some c
 headName _ = None
 
+-- A drive's inputs carrying what the scopes of [graph], resolved after an empty
+-- prelude, answer.
+inputsFor : List (String, List Decl) -> DriveInputs
+inputsFor graph = { defaultDriveInputs |
+  diScopeAnswers = Some (answersOf [] graph),
+}
+
+-- [graph] stamped as a drive of it stamps it.
+stampedGraph : List (String, List Decl) -> (List Decl, List (String, List Decl))
+stampedGraph graph = stampGraphDecls (inputsFor graph) [] graph
+
 test "an impl head that names an alias is rewritten to the type the alias stands for" =
-  let (_, mods) = stampGraphDecls [] [] [
+  let (_, mods) = stampedGraph [
     (
       "m",
       declsOf
@@ -492,8 +553,28 @@ impl Sz A where
   ]
   expectEqual [Some "Int"] (implHeads (flatMap snd mods))
 
+-- `main` reaches `lib`'s constructor only through the alias `L`.
+aliasCtorGraph : List (String, List Decl)
+aliasCtorGraph = [
+  ("lib", declsOf "lib" "public export data Tree = Leaf | Node Int\n"),
+  (
+    "main",
+    declsOf "main" """
+import lib as L
+
+useAlias = L.Node 5
+""",
+  ),
+]
+
+test "an alias-qualified constructor is stamped with what the drive's scope answers for its written spelling" =
+  let mainOf mods = optionOr [] (lookupAssoc "main" mods)
+  expectEqual
+    [declRef NsCtor "lib" "Node"]
+    (refsOf "Node" (mainOf (snd (stampedGraph aliasCtorGraph))))
+
 test "a graph with no alias keeps the heads it came with" =
-  let (core, mods) = stampGraphDecls [] [] [("m", declsOf "m" sizeable)]
+  let (core, mods) = stampedGraph [("m", declsOf "m" sizeable)]
   expectEqual ([], [Some "Int"]) (implHeads core, implHeads (flatMap snd mods))
 
 -- ── tests ─────────────────────────────────────────────────────────────
@@ -1182,3 +1263,72 @@ deRecordIdentTyNames : List (Ident, String, List Field) -> List String
 deRecordIdentTyNames [] = []
 deRecordIdentTyNames ((_, tyName, _) :: rest) =
   tyName :: deRecordIdentTyNames rest
+
+-- ── the definer table across re-export hops ───────────────────────────────
+
+-- [mid]'s definer rows, sorted.
+definerTableOf : DeclEnvs -> String -> List (String, (String, String))
+definerTableOf envs mid = sort (definersIn envs.deDefiners mid)
+
+-- The names [mid]'s row of the ambiguity table records.
+ambiguousIn : DeclEnvs -> String -> List String
+ambiguousIn envs mid = match omLookup mid envs.deAmbigValues
+  Some rows => sort (map fst rows)
+  None => []
+
+-- `a` declares `foo` and `bar`, `b` another `foo`; `h1` re-exports both whole, `b`
+-- first when [bFirst].  Hub `h<i>` re-exports `h<i-1>` by a member list naming both
+-- names (True) or by a wildcard (False).
+twoFooSources : Bool -> List Bool -> List (String, String)
+twoFooSources bFirst forms =
+  let both = ["export import a.*\n", "export import b.*\n"]
+  [
+      ("a", "export foo : Int\nfoo = 2\nexport bar : Int\nbar = 3\n"),
+      ("b", "export foo : Int\nfoo = 5\n"),
+      ("h1", joinWith "" (if bFirst then reverseL both else both)),
+    ]
+    ++ zipWith
+      (i named => (
+        "h\{i}",
+        "export import h\{i - 1}.\{if named then "{foo, bar}" else "*"}\n",
+      ))
+      [2..=listLen forms + 1]
+      forms
+
+prop "every hop of a hub chain carries the same declarations per name as the first" (bFirst : Bool) (more : List Bool) =
+  let forms = take 3 more
+  let envs = envsOf (twoFooSources bFirst forms)
+  let expected = [
+    ("bar", ("a", "bar")),
+    ("foo", ("a", "foo")),
+    ("foo", ("b", "foo")),
+  ]
+  all
+    (i =>
+      definerTableOf envs "h\{i}" == expected
+        && ambiguousIn envs "h\{i}" == ["foo"])
+    [1..=listLen forms + 1]
+
+test "a hub's own declaration settles a name it also carries twice" =
+  let envs = envsOf [
+    ("a", "export foo : Int\nfoo = 2\n"),
+    ("b", "export foo : Int\nfoo = 5\n"),
+    ("h1", "export import a.*\nexport import b.*\n"),
+    ("h2", "export import h1.*\n\nexport foo : Int\nfoo = 9\n"),
+    ("h3", "export import h2.*\n"),
+  ]
+  expectEqual
+    ([("foo", ("h2", "foo"))], [], [])
+    (definerTableOf envs "h3", ambiguousIn envs "h2", ambiguousIn envs "h3")
+
+test "one declaration reached by two paths is one row at every later hop" =
+  let envs = envsOf [
+    ("a", "export foo : Int\nfoo = 2\n"),
+    ("pa", "export import a.*\n"),
+    ("pb", "export import a.*\n"),
+    ("h1", "export import pa.*\nexport import pb.{foo}\n"),
+    ("h2", "export import h1.*\n"),
+  ]
+  expectEqual
+    ([("foo", ("a", "foo"))], [])
+    (definerTableOf envs "h2", ambiguousIn envs "h2")

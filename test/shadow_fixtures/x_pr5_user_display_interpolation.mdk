@@ -1,0 +1,5 @@
+-- L6: a user `display` beside an interpolation is not the interpolation's `display`, so the string is `x`
+display : String -> String
+display s = "../" ++ s
+
+main = println "\{"x"}"

@@ -273,7 +273,7 @@ over staged `.mdk` (`test/` fixtures excluded). Re-install: `cp .githooks/pre-co
   count with no row fails closed. Regenerate via `sh test/diff_compiler_lint_baseline.sh
   --write`, never by hand. Report: `make comment-census`.
 
-Bypass: `git commit --no-verify`. Unbuilt `medaka`: hook warns and allows.
+Bypass: `git commit --no-verify`. Unbuilt `medaka`: the hook refuses (exit 1, #437); `MEDAKA=<path>` points it at a binary. `scripts/sprint-resync.sh` commits before it builds, so a fresh worktree fails there (MedakaLang/medaka#5600).
 
 ## [D-TWO-ARM-STDLIB] — full rule text
 

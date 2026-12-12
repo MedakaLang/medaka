@@ -1,4 +1,4 @@
-import iface.{Tag, tagOf, Wrap}
+import iface.{Tag, tagOf}
 import nest.{nest, twice}
 import wrapimpl
 

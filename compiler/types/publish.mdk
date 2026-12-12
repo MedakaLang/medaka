@@ -16,15 +16,15 @@ import frontend.ast.{Loc, Decl, EvTable, EvId}
 import types.repr.{
   Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..), ppSchemeCon
 }
-import types.effect_rows.{EffRow(..), Effvar(..), Atom(..)}
+import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), atomsUnion}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.disposition.{DispositionTable}
 import types.runtime_types.{BinderTypeTable}
 import types.evidence_coverage.{EvidenceFault, evidenceFaults}
 import map as IdMap
 import map.{Map(..)}
-import list.{nub, reverse, mapAccumL, last}
-import support.ordmap.{OrdMap, omLookup}
+import list.{nub, reverse, mapAccumL, last, lookup}
+import support.ordmap.{OrdMap, omLookup, omEmpty, omInsert}
 import types.capability_manifest.{
   EntryKey(..),
   ManifestRequest(..),
@@ -317,6 +317,41 @@ public export data CheckedProgram = CheckedProgram {
   cpManifests : List CapabilityManifest,
 }
 
+-- Types of evaluated entries available to a later drive. An entry is recorded
+-- under the module that the checker published it for.
+export data CompletedMains = CompletedMains (OrdMap (String, PubScheme))
+
+export
+emptyCompletedMains : CompletedMains
+emptyCompletedMains = CompletedMains omEmpty
+
+export
+completedMain : String -> CompletedMains -> Option (String, PubScheme)
+completedMain owner (CompletedMains values) = omLookup owner values
+
+export
+saveMainType : String ->
+  String ->
+  CheckedProgram ->
+  CompletedMains ->
+  Result String (PubScheme, CompletedMains)
+saveMainType owner name checked (CompletedMains values) = do
+  let published = do
+    row <- lookup owner checked.cpSchemes
+    lookup "main" row
+  scheme <- match published
+    Some result => Ok result
+    None => Err "missing checked expression type"
+  let (Forall qs es auths residual _ ty) = scheme.psScheme
+  let stored =
+    { scheme | psScheme = Forall qs es auths residual (EffRow [] None) ty }
+  if not (isEmpty (liveCells "it" stored)) then
+    Err "add a type annotation before saving this expression"
+  else if not (isEmpty stored.psContext) then
+    Err "add a concrete type for this expression's constraints"
+  else
+    Ok (stored, CompletedMains (omInsert owner (name, stored) values))
+
 public export data EntryOutcome = EntryOutcome {
   eoMainIsUnit : Bool,
   eoMainIsFloat : Bool,
@@ -416,7 +451,9 @@ zonkAtom z (Atom lbl auth) =
   (z1, Atom lbl auth1)
 
 -- A row's tail cell is followed through `ELink`; an `EJoin` is rebuilt with each
--- member re-minted.
+-- member re-minted.  The atoms a link carried are unioned into the row's own,
+-- because a row's atom list holds one atom per label (`rowFlat` returns a
+-- single list as it stands).
 export
 zonkRow : ZState -> EffRow -> (ZState, EffRow)
 zonkRow z (EffRow atoms tail) =
@@ -426,7 +463,7 @@ zonkRow z (EffRow atoms tail) =
     Some cell => match !cell
       ELink id row =>
         let (z2, EffRow more rest) = linkedRow z1 id row
-        (z2, EffRow (atoms1 ++ more) rest)
+        (z2, EffRow (atomsUnion atoms1 more) rest)
       _ =>
         let (z2, c) = zonkEffCell z1 cell
         (z2, EffRow atoms1 (Some c))
@@ -607,13 +644,12 @@ graphReportWithOutcome outcome manifests manifestDiags perMod core residual evid
 -- Every live cell of every row, read at graph end.
 export
 graphCells : List (List (String, PubScheme)) -> List LiveCell
-graphCells [] = []
-graphCells (rows :: rest) = rowCells rows (graphCells rest)
+graphCells modules = reverse (fold rowCells [] modules)
 
-rowCells : List (String, PubScheme) -> List LiveCell -> List LiveCell
-rowCells [] acc = acc
-rowCells ((name, p) :: rest) acc =
-  atGraphEnd (liveCells name p) ++ rowCells rest acc
+rowCells : List LiveCell -> List (String, PubScheme) -> List LiveCell
+rowCells acc [] = acc
+rowCells acc ((name, p) :: rest) =
+  rowCells (fold (cells c => toWeak c :: cells) acc (liveCells name p)) rest
 
 modSchemes : (List (String, PubScheme), List TcDiag, List TcDiag) ->
   List (String, PubScheme)
@@ -634,7 +670,7 @@ isWeak _ = False
 data Walk = Walk (Map Int Unit) (List LiveCell)
 
 -- The cells in a frozen value that are not clean.  An unbound id outside the
--- quantifier lists is reported as `FreeMeta`; `atGraphEnd` renames those to the
+-- quantifier lists is reported as `FreeMeta`; `graphCells` renames those to the
 -- allowed `WeakVar` for a value inspected at graph end.
 export
 liveCells : String -> PubScheme -> List LiveCell
@@ -649,9 +685,6 @@ liveCells name (PubScheme { psScheme = (Forall ids effIds authIds residuals row 
 
 -- At graph end nothing in the graph can fix an unquantified cell: it is a
 -- weak variable.
-atGraphEnd : List LiveCell -> List LiveCell
-atGraphEnd = map toWeak
-
 toWeak : LiveCell -> LiveCell
 toWeak (FreeMeta n k i) = WeakVar n k i
 toWeak c = c

@@ -1,0 +1,5 @@
+-- L1/L2: a parameter spelled `__site__` is an ordinary Int binder; the trap's own source site is a different name
+f : Int -> Int
+f __site__ = if __site__ > 0 then __site__ else panic "neg"
+
+main = println (f (0 - 1))

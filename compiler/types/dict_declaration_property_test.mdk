@@ -13,7 +13,7 @@ import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import frontend.resolve.{resErrorCode, resolveProgram}
 import list.{filter, indexed, lookup, nub, reverse, sort, zip}
-import string.{isUpper, join, split, toChars}
+import string.{isUpperAscii, join, split, toChars}
 import test.{
   expectSatisfies, Expectation, expectAll, expectAtLeast, expectEqual,
   expectFalse, expectTrue
@@ -199,7 +199,7 @@ splitContext text = match split " => " text
     sort
       (filter
         (t => match toList (toChars t)
-          c :: _ => isUpper c
+          c :: _ => isUpperAscii c
           [] => False)
         (typeTokens ctx)),
     ty,

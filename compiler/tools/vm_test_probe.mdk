@@ -1,0 +1,25 @@
+import bytes as B
+import string.{toInt}
+import tools.vm_run.{PreparedVm}
+
+-- Probe files live in the test runner's private scratch directory. Publish the
+-- entry index after the object so the selector can only run a completed build.
+export
+writeVmProbe : String -> PreparedVm -> <FileWrite> Result String Unit
+writeVmProbe path prepared = do
+  _ <- writeFileBytes (path ++ ".bco") (B.toArray prepared.bytes)
+  writeFile path (intToString prepared.entry)
+
+-- A fresh process per section isolates program exits, output and globals.
+-- The object's main wrapper returns Unit and takes no program arguments.
+export
+executeVmProbe : String -> <IO> Result String Unit
+executeVmProbe path = do
+  text <- readFile path
+  entry <- match toInt text
+    Some n if n >= 0 => Ok n
+    _ => Err "invalid VM test probe entry in \{path}"
+  dataBytes <- readFileBytes (path ++ ".bco")
+  program <- vmLoadObject (byteBlockFromIntArray dataBytes) []
+  _ <- vmRunScalar program entry 11
+  Ok ()

@@ -818,11 +818,11 @@ test "range list empty" = expectEqual ([] : List Int) [5..3]
 -- Ported from: t_range_array_half_open, t_range_array_inclusive, t_array_length,
 --              t_array_length_empty, t_array_make, t_array_get_unsafe,
 --              t_array_set_unsafe, t_array_copy, t_array_from_list
--- MOVED to test_eval_internal_prims_ported.mdk.  Most of them read or write
--- through `arrayGetUnsafe`/`arraySetUnsafe` — directly, or via the `arrayToList`
--- helper that moved with them — which are internal-only primitives: `medaka check`
--- rejects those outside the stdlib unless `--allow-internal` is passed, and that
--- rejection SUPPRESSES every other diagnostic in the file.  The whole section
+-- These live in stdlib/array_test.mdk.  Most of them read or write through
+-- `arrayGetUnsafe`/`arraySetUnsafe`, directly or via a list conversion, and
+-- those are internal-only primitives: `medaka check` and `medaka test` refuse
+-- them outside the stdlib unless a project grants `allow-internal`, so the
+-- stdlib is where a test of them can live.  The whole section
 -- moved together rather than just the offending assertions, because splitting a
 -- section across two files for the sake of `array length` (which touches no
 -- unsafe primitive) would cost more than it buys.

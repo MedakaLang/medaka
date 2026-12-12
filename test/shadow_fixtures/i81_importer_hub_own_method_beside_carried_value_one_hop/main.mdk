@@ -1,0 +1,5 @@
+-- L2 rung 2, L3, L5: the i79 shape whose carried `pick` is a value; the hub's
+-- own method settles it, so `pick 5` is the method's 1005 on every verb
+import lib.hub.*
+
+main = println (pick 5)

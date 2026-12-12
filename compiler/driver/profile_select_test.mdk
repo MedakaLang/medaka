@@ -5,14 +5,23 @@
    memoized entry the language server uses: one whose manifest selects
    `wasmgc/edge`, one with no `[target]`, one whose `[target]` is unreadable.
    The same program is clean under no profile and refused under `wasmgc/edge`,
-   and the refusal is the one `medaka check` prints. -}
+   and the refusal is the one `medaka check` prints.  The unreadable `[target]`
+   selects no profile, and the analysis reports it as the manifest's fault. -}
 
 import driver.build_cmd.{makeTempDir, cleanupTempDir}
 import driver.diagnostics.{
   analyzeProject, stdlibExportsReader, Diag(..), freshLoad, openQuery
 }
-import driver.profile_select.{carryProjectProfile}
+import driver.loader.{LoadError, loadErrorMessage, deriveProject}
+import driver.profile_select.{
+  carryManifestProfileIn, carryProjectProfile, manifestProfileOf,
+  selectProjectProfile
+}
+import fs.{mkdirAll}
+import string.{contains, endsWith, replaceAll}
+import support.path.{canonicalOrSelf}
 import test.{Expectation, expectAll, expectEqual, fail}
+import types.target_profile.{lookupProfile, profileName, selectedProfile}
 
 -- Reads a file the program never reads under the profile `wasmgc/edge`.
 program : String
@@ -32,7 +41,8 @@ diagMessage : Diag -> String
 diagMessage (Diag _ _ msg _ _ _) = msg
 
 -- The messages `analyzeProject` reports for a project holding `program`, after
--- selecting that project's profile the way the language server does.
+-- selecting that project's profile the way a verb does, with the project's
+-- directory spelled `<dir>`.
 analyzedIn : String -> String -> String -> <IO> Result String (List String)
 analyzedIn rsrc csrc manifestText = do
   dir <- makeTempDir ()
@@ -40,14 +50,15 @@ analyzedIn rsrc csrc manifestText = do
   let written = andThen (writeFile (dir ++ "/medaka.toml") manifestText) (_ =>
     writeFile entry program)
   let stdlibDir = "stdlib"
-  let selected = carryProjectProfile None entry
+  let selected = carryProjectProfile None stdlibDir entry
   let results =
     analyzeProject
       (stdlibExportsReader stdlibDir)
       (openQuery (freshLoad (_ => None) entry [dir, stdlibDir] rsrc csrc))
   let msgs = flatMap (r => map diagMessage (snd r)) results
   let _ = cleanupTempDir dir
-  andThen written (_ => map (_ => msgs) selected)
+  let spelled = map (replaceAll dir "<dir>") msgs
+  andThen written (_ => map (_ => spelled) selected)
 
 edgeRefusal : String
 edgeRefusal =
@@ -67,10 +78,10 @@ check () = match readFile "stdlib/runtime.mdk"
           (analyzedIn rsrc csrc (manifest edgeTarget)),
         expectEqual (Ok []) (analyzedIn rsrc csrc (manifest "")),
         expectEqual
-          (Err "unreadable")
-          (mapErr
-            (_ => "unreadable")
-            (analyzedIn rsrc csrc (manifest badTarget))),
+          (Ok [
+            "<dir>/medaka.toml:6: `profile` is not a string; write a profile name, such as `profile = \"wasmgc/node\"`",
+          ])
+          (analyzedIn rsrc csrc (manifest badTarget)),
         expectEqual (Ok []) (analyzedIn rsrc csrc (manifest "")),
         expectEqual
           (Ok [edgeRefusal])
@@ -78,3 +89,159 @@ check () = match readFile "stdlib/runtime.mdk"
       ]
 
 test "the memoized project check follows each project's own [target]" = check ()
+
+-- What the manifest [manifestText] selects as its project's profile, by name,
+-- `none` when it selects nothing, or the text of the fault that keeps it from
+-- selecting one, with the project's directory spelled `<dir>`.
+selectionIn : String -> <IO> Result String String
+selectionIn manifestText = do
+  dir <- makeTempDir ()
+  let entry = dir ++ "/medaka.toml"
+  let written = writeFile entry manifestText
+  selectedIn dir (andThen written (_ => Ok entry))
+
+-- `selectionIn` for a project whose `medaka.toml` is a directory.
+selectionUnreadable : Unit -> <IO> Result String String
+selectionUnreadable () = do
+  dir <- makeTempDir ()
+  let made = mkdirAll (dir ++ "/medaka.toml")
+  selectedIn dir (andThen made (_ => Ok (dir ++ "/main.mdk")))
+
+-- The selection for [entry] in the scratch project [dir], which is removed.
+selectedIn : String -> Result String String -> <IO> Result String String
+selectedIn dir entry =
+  let selected =
+    andThen entry (e => mapErr loadErrorMessage (manifestProfileOf "stdlib" e))
+  bestEffort
+    "only the unreadable row's manifest is a directory; a manifest file is removed with the scratch directory"
+    (removeDir (dir ++ "/medaka.toml"))
+  cleanupTempDir dir
+  match selected
+    Ok p => Ok (optionOr "none" (map profileName p))
+    Err why => Err (replaceAll (canonicalOrSelf dir) "<dir>" why)
+
+-- The reason the profile table gives for not knowing [name].
+unknownName : String -> String
+unknownName name = match lookupProfile name
+  Ok _ => ""
+  Err why => why
+
+-- Whether [why] is the refusal of a profile holding U+000A, on one line.
+refusesNewline : String -> Bool
+refusesNewline why =
+  endsWith
+      ": `profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape"
+      why
+    && not (contains "\n" why)
+
+-- A profile is a name: one holding a control character is refused before its
+-- name is printed, and a name no profile has still says `unknown target`.
+test "a profile that holds a control character is refused by name" = expectAll [
+  expectEqual
+    (Ok "wasmgc/edge")
+    (selectionIn "[target]\nprofile = \"wasmgc/edge\"\n"),
+  expectEqual
+    (Err "<dir>/medaka.toml:2: \{unknownName "nope"}")
+    (selectionIn "[target]\nprofile = \"nope\"\n"),
+  expectEqual
+    (Err True)
+    (mapErr
+      refusesNewline
+      (selectionIn "[target]\nprofile = \"nope\\u000Aforged: line\"\n")),
+]
+
+-- A `[target]` that selects no profile is a fault of the manifest, at the
+-- `profile` line, else at the header that opens `[target]` in whatever
+-- spelling, else, for a manifest that cannot be read, at no line.
+test "a [target] that cannot be read is the manifest's fault at its line" = expectAll
+  [
+    expectEqual
+      (Err "<dir>/medaka.toml:5: \{unknownName "nope"}")
+      (selectionIn "[package]\nname = \"p\"\n\n[target]\nprofile = \"nope\"\n"),
+    expectEqual
+      (Err
+        "<dir>/medaka.toml:5: `profile` is not a string; write a profile name, such as `profile = \"wasmgc/node\"`")
+      (selectionIn "[package]\nname = \"p\"\n\n[target]\nprofile = 5\n"),
+    expectEqual
+      (Err
+        "<dir>/medaka.toml:4: it states no `profile`; write one, such as `profile = \"wasmgc/node\"`")
+      (selectionIn
+        "[package]\nname = \"p\"\n\n[target]\nprofil = \"wasmgc/node\"\n"),
+    expectEqual
+      (Err
+        "<dir>/medaka.toml:3: it states no `profile`; write one, such as `profile = \"wasmgc/node\"`")
+      (selectionIn "[package]\n\n[\"target\"]\nprofil = \"wasmgc/node\"\n"),
+    expectEqual
+      (Err
+        "<dir>/medaka.toml:3: it states no `profile`; write one, such as `profile = \"wasmgc/node\"`")
+      (selectionIn "[package]\n\n[ target ]\nprofil = \"wasmgc/node\"\n"),
+    expectEqual
+      (Err "<dir>/medaka.toml:2: \{unknownName "nope"}")
+      (selectionIn "\u{feff}[target]\nprofile = \"nope\"\n"),
+    expectEqual
+      (Err "<dir>/medaka.toml: cannot read the manifest: Is a directory")
+      (selectionUnreadable ()),
+  ]
+
+-- The result of [step] over the scratch directory holding a project whose
+-- manifest is [manifestText].
+inScratchProject : String ->
+  (String -> <IO> Result String a) ->
+  <IO> Result String a
+inScratchProject manifestText step = do
+  dir <- makeTempDir ()
+  let written = writeFile (dir ++ "/medaka.toml") manifestText
+  let result = andThen written (_ => step dir)
+  let _ = cleanupTempDir dir
+  result
+
+-- What a verb selects for a project whose manifest is [manifestText], by
+-- name, `none` when it selects nothing.
+verbSelectionIn : String -> <IO> Result String String
+verbSelectionIn manifestText =
+  map
+    (p => optionOr "none" (map profileName p))
+    (inScratchProject manifestText (dir =>
+      selectProjectProfile None "stdlib" (dir ++ "/main.mdk")))
+
+-- A verb does not stop at a `[target]` that cannot be read: it selects no
+-- profile, and its load reports the manifest with every other fault.
+test "a verb selects no profile for a [target] that cannot be read" = expectAll
+  [
+    expectEqual
+      (Ok "wasmgc/edge")
+      (verbSelectionIn "[target]\nprofile = \"wasmgc/edge\"\n"),
+    expectEqual (Ok "none") (verbSelectionIn "[target]\nprofile = \"nope\"\n"),
+    expectEqual (Ok "none") (verbSelectionIn "[target]\nprofile = 5\n"),
+  ]
+
+-- What a carry left published: a fault of the manifest, no profile, or the
+-- profile by name.
+data Published = Faulted | Unselected | Selected String deriving (Eq, Debug)
+
+-- What `carryManifestProfileIn` publishes for the project derived over a
+-- manifest of [manifestText].
+derivedSelectionIn : String -> <IO> Result String Published
+derivedSelectionIn manifestText = inScratchProject manifestText (dir =>
+  Ok
+    (publishedAfter
+      (carryManifestProfileIn (deriveProject "stdlib" (dir ++ "/main.mdk")))))
+
+-- What is published after a carry that [carried] reports.
+publishedAfter : Result LoadError Unit -> Published
+publishedAfter (Err _) = Faulted
+publishedAfter (Ok _) = match !selectedProfile
+  None => Unselected
+  Some p => Selected (profileName p)
+
+-- The profile published over a derived project is the one a verb selects.
+test "a derived project publishes the profile its manifest selects" = expectAll
+  [
+    expectEqual
+      (Ok (Selected "wasmgc/edge"))
+      (derivedSelectionIn "[target]\nprofile = \"wasmgc/edge\"\n"),
+    expectEqual
+      (Ok Unselected)
+      (derivedSelectionIn "[package]\nname = \"p\"\n"),
+    expectEqual (Ok Faulted) (derivedSelectionIn "[target]\nprofile = 5\n"),
+  ]

@@ -1,0 +1,9 @@
+export data Tag = Tag Int
+
+export
+mk : Int -> Tag
+mk n = Tag n
+
+export
+unTag : Tag -> Int
+unTag (Tag n) = n

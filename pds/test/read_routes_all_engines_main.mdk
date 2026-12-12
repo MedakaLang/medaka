@@ -51,7 +51,7 @@ import u8 as U8
 import http.{Request, parseRequest, serializeResponse}
 import io.{readLines}
 import json.{Json(..), get}
-import string.{contains, join, split, startsWith, toLower, trim}
+import string.{contains, join, split, startsWith, toLowerAscii, trim}
 import lib.handlers.{pdsServer, serverLinksEmpty}
 import lib.jwt.{
   Mint,
@@ -1042,8 +1042,8 @@ corpusMethodRows rows =
    is. -}
 protectedMethodsCell : List String -> <IO> Int
 protectedMethodsCell rows =
-  let corpus = map toLower (corpusMethodRows rows)
-  let transcribed = map toLower protectedMethods
+  let corpus = map toLowerAscii (corpusMethodRows rows)
+  let transcribed = map toLowerAscii protectedMethods
   let sameSet =
     all (nsid => elem nsid transcribed) corpus
       && all (nsid => elem nsid corpus) transcribed

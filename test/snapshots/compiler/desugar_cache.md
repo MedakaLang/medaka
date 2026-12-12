@@ -85,9 +85,9 @@ desugaredPrelude : String -> List Decl
 desugaredPrelude src = snd (desugaredPreludeEntry src)
 
 -- The generation of the tree `desugaredPrelude src` returns right now.  Hand it
--- to the typechecker's keyed entry points (`checkOneDiagsK` and siblings) as the
--- identity of that exact tree; a re-minted tree gets a new generation, so a
--- stale memo can never hit on it.
+-- to the resolve walk that produces the program (`ResolveWalk.rwPreludeKey`) as
+-- the identity of that exact tree; the key rides in the `ResolvedProgram`, so a
+-- re-minted tree gets a new generation and a stale memo can never hit on it.
 export
 desugaredPreludeKey : String -> Int
 desugaredPreludeKey src = fst (desugaredPreludeEntry src)
@@ -123,9 +123,9 @@ mintFresh src = noteDesugaredPrelude src (desugar (parsePrelude src))
 (DTypeSig false "desugarGenRef" (TyApp (TyCon "Ref") (TyCon "Int")))
 (DFunDef false "desugarGenRef" () (EApp (EVar "Ref") (ELit (LInt 0))))
 (DTypeSig false "noteDesugaredPrelude" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "noteDesugaredPrelude" ((PVar "src") (PVar "decls")) (EBlock (DoLet false false (PVar "gen") (EBinOp "+" (EUnOp "!" (EVar "desugarGenRef")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "desugarGenRef")) (EVar "gen"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "desugarCacheRef")) (EApp (EApp (EVar "takeFirstN") (EVar "desugarCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EApp (EApp (EVar "Minted") (EVar "gen")) (EVar "decls"))) (EApp (EApp (EVar "dropAssoc") (EVar "src")) (EUnOp "!" (EVar "desugarCacheRef"))))))) (DoExpr (ETuple (EVar "gen") (EVar "decls")))))
+(DFunDef false "noteDesugaredPrelude" ((PVar "src") (PVar "decls")) (EBlock (DoLet false false (PVar "gen") (EBinOp "+" (EUnOp "!" (EVar "desugarGenRef")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "desugarGenRef")) (EVar "gen"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "desugarCacheRef")) (EApp (EApp (EVar "takeFirstN") (EVar "desugarCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EApp (EApp (EVar "Minted") (EVar "gen")) (EVar "decls"))) (EApp (EApp (EVar "dropAssoc") (EVar "src")) (EUnOp "!" (EVar "desugarCacheRef"))))))) (DoExpr (ETuple (EVar "gen") (EVar "decls")))))
 (DTypeSig true "registerPreludeDecls" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "Unit"))))
-(DFunDef false "registerPreludeDecls" ((PVar "src") (PVar "decode")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "src")) (EUnOp "!" (EVar "desugarCacheRef"))) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EApp (EApp (EVar "setRef") (EVar "desugarCacheRef")) (EApp (EApp (EVar "takeFirstN") (EVar "desugarCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EApp (EVar "Pending") (EVar "decode"))) (EUnOp "!" (EVar "desugarCacheRef"))))))))
+(DFunDef false "registerPreludeDecls" ((PVar "src") (PVar "decode")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "src")) (EUnOp "!" (EVar "desugarCacheRef"))) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "desugarCacheRef")) (EApp (EApp (EVar "takeFirstN") (EVar "desugarCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EApp (EVar "Pending") (EVar "decode"))) (EUnOp "!" (EVar "desugarCacheRef"))))))))
 (DTypeSig true "desugaredPrelude" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "desugaredPrelude" ((PVar "src")) (EApp (EVar "snd") (EApp (EVar "desugaredPreludeEntry") (EVar "src"))))
 (DTypeSig true "desugaredPreludeKey" (TyFun (TyCon "String") (TyCon "Int")))
@@ -149,9 +149,9 @@ mintFresh src = noteDesugaredPrelude src (desugar (parsePrelude src))
 (DTypeSig false "desugarGenRef" (TyApp (TyCon "Ref") (TyCon "Int")))
 (DFunDef false "desugarGenRef" () (EApp (EVar "Ref") (ELit (LInt 0))))
 (DTypeSig false "noteDesugaredPrelude" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "noteDesugaredPrelude" ((PVar "src") (PVar "decls")) (EBlock (DoLet false false (PVar "gen") (EBinOp "+" (EUnOp "!" (EVar "desugarGenRef")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "desugarGenRef")) (EVar "gen"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "desugarCacheRef")) (EApp (EApp (EVar "takeFirstN") (EVar "desugarCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EApp (EApp (EVar "Minted") (EVar "gen")) (EVar "decls"))) (EApp (EApp (EVar "dropAssoc") (EVar "src")) (EUnOp "!" (EVar "desugarCacheRef"))))))) (DoExpr (ETuple (EVar "gen") (EVar "decls")))))
+(DFunDef false "noteDesugaredPrelude" ((PVar "src") (PVar "decls")) (EBlock (DoLet false false (PVar "gen") (EBinOp "+" (EUnOp "!" (EVar "desugarGenRef")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "desugarGenRef")) (EVar "gen"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "desugarCacheRef")) (EApp (EApp (EVar "takeFirstN") (EVar "desugarCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EApp (EApp (EVar "Minted") (EVar "gen")) (EVar "decls"))) (EApp (EApp (EVar "dropAssoc") (EVar "src")) (EUnOp "!" (EVar "desugarCacheRef"))))))) (DoExpr (ETuple (EVar "gen") (EVar "decls")))))
 (DTypeSig true "registerPreludeDecls" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "Unit"))))
-(DFunDef false "registerPreludeDecls" ((PVar "src") (PVar "decode")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "src")) (EUnOp "!" (EVar "desugarCacheRef"))) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EApp (EApp (EVar "setRef") (EVar "desugarCacheRef")) (EApp (EApp (EVar "takeFirstN") (EVar "desugarCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EApp (EVar "Pending") (EVar "decode"))) (EUnOp "!" (EVar "desugarCacheRef"))))))))
+(DFunDef false "registerPreludeDecls" ((PVar "src") (PVar "decode")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "src")) (EUnOp "!" (EVar "desugarCacheRef"))) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "desugarCacheRef")) (EApp (EApp (EVar "takeFirstN") (EVar "desugarCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EApp (EVar "Pending") (EVar "decode"))) (EUnOp "!" (EVar "desugarCacheRef"))))))))
 (DTypeSig true "desugaredPrelude" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "desugaredPrelude" ((PVar "src")) (EApp (EVar "snd") (EApp (EVar "desugaredPreludeEntry") (EVar "src"))))
 (DTypeSig true "desugaredPreludeKey" (TyFun (TyCon "String") (TyCon "Int")))

@@ -1,0 +1,24 @@
+# heading_levels
+
+A page with an entry above its first section.
+
+## `early`
+
+```
+early : Int -> Int
+early x
+```
+
+Comes before any section heading.
+
+## Later
+
+### `late`
+
+```
+late : Int -> Int
+late x
+```
+
+Comes after a section heading.
+

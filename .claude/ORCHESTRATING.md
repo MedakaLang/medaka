@@ -864,7 +864,7 @@ shown ¬Z; if none exists, say "not established" instead.** Generalizable trap: 
 
 ### ⚠️ Split a PRE-EXISTING defect out of the PR that merely REPLICATES it
 
-A review of #1244 found that `resolve.mdk`'s `typeOriginExports` and `tyOriginScope` disagree
+A review of #1244 found that `resolve.mdk`'s two origin producers (since deleted) disagreed
 on re-export precedence: a module that both declares and re-exports the same name attributes it
 to the re-exported source instead of the declarer. The mechanism was **pre-existing** — the
 identical probe reproduces on the `data`/type side, which #1244 never touched — and the PR only

@@ -22,7 +22,7 @@ import types.tc_types.{
   AssumptionTraceEntry(..), BuiltinClasses(..), CheckRunSeed(..), ClassEnv(..),
   CrossRun(..), DataEnv(..), DeclEnvs(..), DeclEnvSeedAcc(..), DriveInputs(..),
   DynCtx(..), EvidenceObservationEntry(..), GrantState(..), GraphCtx(..),
-  GraphRun(..), ImplEnv(..), ImplUniverse(..), Interners(..),
+  GraphRun(..), ImplEnv(..), ImplScope(..), ImplUniverse(..), Interners(..),
   InvocationView(..), Lineage(..), LocalAbsState(..), MethodEnv(..),
   ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
   NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
@@ -117,10 +117,10 @@ enterStampCtx saved ctx =
 --   * interface-method names: not an accumulator; `methodCandsAt` reads
 --     `deMethods` at the reader's ordinal.
 --     (Do not add an impl KEY-BUCKET accumulator beside this list: all three
---     boolean existence reads read the graph-global `bodyImplEnvRef` instead
+--     boolean existence reads read the module-scoped `bodyImplEnvRef` instead
 --     (`ieImplExistsForHead`), and a cumulative topological PREFIX is the wrong
 --     universe for that test -- see `docs/spec/SHADOW-SEMANTICS.md`'s
---     graph-global-vs-prefix distinction.)
+--     closure-vs-prefix distinction.)
 --   * interface name -> REQUIRED-method names, read via checkImplCompletenessMap's
 --     ceRequiredAt lookup on CE (typecheck.mdk:23989/6924). Interface names are
 --     NOT globally unique across modules (only within one) -- the correction,
@@ -229,6 +229,7 @@ plainModuleSeed schemes = ModuleSeed {
   msImportedValues = omEmpty,
   msImportedNames = omEmpty,
   msImportedExterns = omEmpty,
+  msImportedDictNames = [],
 }
 
 -- ── A-3.2a (#1112): the `DataEnv` slice ─────────────────────────────────────
@@ -278,7 +279,7 @@ emptyImplEnv = ImplEnv {
   ieConcrete = mregEmpty,
   ieHeadless = mregEmpty,
   ieByHead = mregEmpty,
-  ieUnivSnaps = [],
+  ieScope = ScopeAll,
 }
 
 export
@@ -300,6 +301,8 @@ emptyMethodEnv = MethodEnv {
   meExports = omEmpty,
   meIfaceExports = omEmpty,
   meCoreIfaceSet = omEmpty,
+  meSubjectExports = omEmpty,
+  meSubjectIfaceExports = omEmpty,
 }
 
 -- The configuration before any drive has built one: no IO join, no profile, nothing
@@ -310,6 +313,8 @@ emptyTcConfig = TcConfig {
   tcIoJoinProfile = "",
   tcStdlibOwned = omEmpty,
   tcFlatEntryIsStdlib = False,
+  tcOwnershipKnown = False,
+  tcIncrements = omEmpty,
   tcKey = "\n\n",
   tcSibling = [],
 }
@@ -327,6 +332,7 @@ initialGraphCtx ctors run = GraphCtx {
   effectDomains = Ref [],
   config = Ref emptyTcConfig,
   trace = None,
+  graphRejected = [],
   graphAdmittedMethodsRef = Ref omEmpty,
   declEnvsRef = Ref emptyDeclEnvs,
   abstractRecordTypesRef = Ref omEmpty,
@@ -334,7 +340,7 @@ initialGraphCtx ctors run = GraphCtx {
   dictEligibleRef = Ref [],
   dictEligibleSetRef = Ref omEmpty,
   builtinExternNamesRef = Ref omEmpty,
-  promotionHarvestRef = Ref [],
+  promotionHarvestRef = Ref omEmpty,
   mainSchemeRef = Ref None,
   markSetsRef = Ref None,
   typeErrorsSticky = Ref False,
@@ -387,6 +393,36 @@ raiseToHighWater gctx =
   let r = gctx.graphRun
   r.tyvarCounter := max r.tyvarCounter.value lineage.lnTyvarHigh.value
   r.effvarCounter := max r.effvarCounter.value lineage.lnEffvarHigh.value
+
+-- A tree file carries authority cells in addition to schemes and existential
+-- ids. A reader must start above the variable ids allocated by this drive.
+-- Reserve before mintGraphCtx so the served evidence lies below the new
+-- drive's cell arrays and above any held prelude segment.
+export
+reserveModuleEvidence : Int -> Int -> Int
+reserveModuleEvidence floor count =
+  let counter = interners.value.lineage.lnEvCounter
+  let first = max floor counter.value
+  counter := first + count
+  first
+
+export
+interfaceHighWater : Unit -> Int
+interfaceHighWater _ =
+  let lineage = interners.value.lineage
+  max lineage.lnTyvarHigh.value lineage.lnEffvarHigh.value
+
+-- Interfaces read from files hold existential and pattern-authority ids no drive of
+-- this process minted; those ids come from the effect-variable counter, and a file's
+-- [high] is the largest of them.  Raising the high-water to [high] starts every later
+-- serving drive above them.  One bound covers both counters.  A quantified id is not
+-- counted: `tc_unify.mdk:instantiate` replaces it by a fresh variable.
+export
+raiseHighWaterTo : Int -> Unit
+raiseHighWaterTo high =
+  let lineage = interners.value.lineage
+  lineage.lnTyvarHigh := max lineage.lnTyvarHigh.value high
+  lineage.lnEffvarHigh := max lineage.lnEffvarHigh.value high
 
 export
 noteHighWater : GraphCtx -> Unit
@@ -608,7 +644,6 @@ freshCrossRun ctors = CrossRun {
   coreSchemeObligationsRef = Ref omEmpty,
   crossModuleSchemeOblsQualRef = Ref [],
   initOrdersRef = Ref [],
-  initReachRef = Ref [],
 }
 
 -- Source-location attribution: the span of the innermost construct around a check
@@ -728,16 +763,18 @@ currentScopeStore gctx _ = gctx.graphRun.scopeStore
 -- through the facts the drive returned, so a caller that runs a second elaboration
 -- before it reads the first's trees keeps the first's facts.
 --
--- The binder-name and grant state are the lineage's own objects, cleared in place
--- below.
+-- The binder-name state and the name-keyed grant tables belong to the lineage.
 export
 graphLineageRun : Lineage -> GraphRun
 graphLineageRun lineage =
   let n = lineage.lnEvCounter.value
   let base = n
   let localAbs = lineage.lnLocalAbs
-  let grants = lineage.lnGrants
   let fresh = freshGraphRun ()
+  let grants = { lineage.lnGrants |
+    gsOccs = fresh.grants.gsOccs,
+    gsGrantOnly = fresh.grants.gsGrantOnly,
+  }
   fresh.evCounter := n
   -- The cells below the base belong to an earlier drive, which judged them or never
   -- solved them; this drive judges only the cells of its own lineage.
@@ -745,8 +782,8 @@ graphLineageRun lineage =
   -- The binder names survive; the quantified ids do not: they are type-variable
   -- ids, and the fresh run restarts the counter that minted them.
   localAbs.lasQuantified := omEmpty
-  -- Grant-marked occurrences survive.  The sourceless variables do not: the
-  -- inference that follows registers them under ids the restarted counter mints
+  -- A saved module brings its own grant occurrences. The sourceless variables
+  -- also start afresh: inference registers them under ids the restarted counter mints
   -- again.  Nor do the method-body binders, keyed by the ordinals of a scope store
   -- this run starts afresh.  Nor do the file bounds, keyed by site: a check of the
   -- module adds its own, whose variables are this drive's, and a bound an earlier
@@ -796,7 +833,8 @@ freshModuleCells seed mid = ModuleCells {
   effectSummaries = EffectSolver.newSolver (),
   pendingJoinsRef = Ref [],
   fileValueFlows = wNew (),
-  fileValueScopes = Ref [],
+  openEffectScopes = Ref [],
+  fileBoundCandidates = Ref [],
   rigidEffvarsRef = Ref Tip,
   rigidAuthvarsRef = Ref Tip,
   effectSitesRef = Ref omEmpty,
@@ -838,6 +876,7 @@ freshModuleCells seed mid = ModuleCells {
   patLitPending = Ref [],
   patLitDeferred = Ref [],
   matchChecksDeferred = Ref [],
+  fieldReadsHeld = Ref [],
   numlitUntainted = Ref [],
   numlitOpLocs = Ref [],
   numlitCtxTags = Ref [],
@@ -1021,7 +1060,7 @@ defaultReceiverOrdinal = -1
 
 export
 emptyImplUniverse : ImplUniverse
-emptyImplUniverse = ImplUniverse mregEmpty mregEmpty
+emptyImplUniverse = ImplUniverse ScopeAll mregEmpty mregEmpty
 
 -- builtin constructors available without the prelude (mirrors initial_env)
 export
@@ -1049,6 +1088,7 @@ mintGraphCtx inputs admitted =
   let base = initialGraphCtx builtinCtors (graphLineageRun carried.lineage)
   let gctx = GraphCtx { base |
     trace = inputs.diTrace,
+    graphRejected = inputs.diRejected,
     graphAdmittedMethodsRef = Ref admitted,
     builtinExternNamesRef = carried.externCatalog,
   }

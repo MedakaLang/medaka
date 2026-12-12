@@ -1,0 +1,18 @@
+-- `pathEntryExists` asks about the entry and not what it names, so a link in
+-- the granted directory is present whatever it points at, a dangling one
+-- included. It reads, so an enclosing write bound does not confine it. A
+-- refused path panics, as for `fileExists`. run.sh builds the tree.
+peek : String -> <FileRead "cfg/*"> Bool
+peek name = pathEntryExists ("cfg/" ++ name)
+
+underWrite : String -> <FileWrite "cfg/*", FileRead> Bool
+underWrite p = pathEntryExists p
+
+main =
+  println (peek "a.txt")
+  println (peek "dangling")
+  println (peek "out")
+  println (peek "absent")
+  println (underWrite "secret.txt")
+  println (peek "../secret.txt")
+  println "unreachable"

@@ -7,12 +7,13 @@ deletion cost `O(log n)`, and `size` is `O(1)`. Every operation returns a
 new set and leaves the original unchanged; the two share whatever
 structure they have in common.
 
-`toList` and the `Foldable` methods visit elements in ascending order.
+`toList` and the `Foldable` methods visit elements in ascending order,
+except `foldRight`, which combines from the largest down.
 The `Set { x, ... }` literal builds a set; the empty set is `empty`. For
 elements that are `Hashable` but not `Ord`, or when order does not
 matter, see `hash_set`.
 
-### `Set`
+## `Set`
 
 ```
 data Set a
@@ -218,6 +219,57 @@ Unchanged when the set is empty.
 [1, 2]
 ```
 
+### `toSeq`
+
+```
+toSeq : Set a -> Seq a
+toSeq s
+```
+
+The elements in ascending order, produced on demand.
+
+```medaka
+> toList (toSeq (fromList [3, 1, 2]))
+[1, 2, 3]
+```
+
+### `toSeqFrom`
+
+```
+toSeqFrom : Ord a => a -> Set a -> Seq a
+toSeqFrom from s
+```
+
+The elements that are at least `from`, in ascending order.
+
+```medaka
+> toList (toSeqFrom 2 (fromList [3, 1, 2]))
+[2, 3]
+```
+
+## Filtering
+
+### `filter`
+
+```
+filter : (a -> <e> Bool) -> Set a -> <e> Set a
+filter _p _
+```
+
+The elements that satisfy the predicate. The predicate is called once per
+element, in ascending order.
+
+`Set` has no `Filterable` instance, so the prelude `filter` does not take a
+set.
+
+This `filter` shadows the prelude's `filter` under `import set.*` and
+`import set.{filter}`.
+
+```medaka
+> toList (filter (n => n % 2 == 0) (fromList [1, 2, 3, 4]))
+[2, 4]
+```
+
 ## Set algebra
 
 ### `union`
@@ -309,6 +361,7 @@ impl Foldable Set
 
 The `Foldable` methods visit elements in ascending order, so `toList`,
 `length`, `elem`, `sum`, `maximum`, `any`, and `all` work on a set.
+`foldRight` combines from the largest down.
 
 ```medaka
 > toList (fromList [3, 1, 2, 1])

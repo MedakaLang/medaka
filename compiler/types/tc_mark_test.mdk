@@ -3,26 +3,62 @@
 -- marks with (`constrainedSigNames`, `markDictNames`), the write-back of marked clauses
 -- (`rebuildGroupDecls`), the graph-wide standalone names behind the mark sets
 -- (`buildStandaloneShadowsGraph`), and the mark sets a module may name (`methodMarkCtx`) and
--- those it marks with (`moduleMarkCtx`). The fixtures that build a module marking and read the
+-- those it marks with (`moduleMarkCtx`), what a module's resolve scope binds an alias key and
+-- a bare name to (`scopeAnswersOf`), and the gap the mark sets name for a drive with no scope
+-- answers (`scopeAnswersIn`). The fixtures that build a module marking and read the
 -- marked clauses live in `tc_occurrence_test`, whose own tests read the cells the pass mints;
 -- the shadow fixtures live in `tc_shadow_test`.
 
 import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectFalse,
+  expectNone,
   expectEqual,
+  expectTextContainsAll,
+  expectTrue,
+  fail,
+  labelFail,
 }
 import frontend.ast.{
   Decl(..),
+  DoStmt(..),
   EvId(..),
   Expr(..),
+  Ident(..),
+  NameRef(..),
+  Ns(..),
+  BinderId,
+  Pat(..),
   Route(..),
+  TyConOrigin(..),
+  identOriginBuiltin,
+  mkIdent,
+  noBinderId,
+  noDeclLoc,
 }
+import frontend.ast_walk.{
+  childExprs,
+}
+import frontend.name_scope_test.{declId, declRef}
 import frontend.desugar.{
   desugar,
 }
 import frontend.parser.{
   parse,
+  parseLocated,
+}
+import frontend.resolve.{
+  openWalk,
+  resolveFile,
+  resolveGraph,
+  stampDeclWith,
+  stampGraphTyOrigins,
+  userModuleId,
 }
 import support.ordmap.{
+  OrdMap,
   omEmpty,
   omInsert,
   omKeys,
@@ -36,11 +72,13 @@ import types.tc_mark.{
   markDictNames,
   finishModuleMarking,
   markGroupClauses,
+  markSetsOf,
   markTailDecls,
   rebuildGroupDecls,
   buildStandaloneShadowsGraph,
   methodMarkCtx,
   moduleMarkCtx,
+  scopeAnswersOf,
 }
 import types.tc_occurrence.{
   siteHeadCell,
@@ -53,7 +91,10 @@ import types.tc_state.{
   probeGraphCtx,
 }
 import types.tc_test_support.{
+  noPreludeFacts,
+  placeholderMarkSets,
   scoped,
+  stampedUnder,
 }
 import types.tc_types.{
   ModuleCtx(..),
@@ -61,11 +102,16 @@ import types.tc_types.{
   GraphCtx(..),
   MarkCtx(..),
   MarkSets(..),
+  ModuleMarking(..),
   ScopeClass(..),
+  ScopeAnswers(..),
+  AliasKeyBinding(..),
+  scopeAnswersIn,
 }
 import types.tc_grants.{clausesOf}
 import support.util.{
   joinNl,
+  lookupAssoc,
 }
 import types.tc_occurrence_test.{
   ordinalOf,
@@ -75,9 +121,11 @@ import types.tc_occurrence_test.{
   nodesOf,
   routeWord,
   groupedOf,
+  groupedOfDecls,
 }
 import list.{
   sort,
+  take,
 }
 import types.tc_shadow_test.{
   interfaces,
@@ -158,6 +206,200 @@ test "a name in the return-position set becomes a method occurrence with a fresh
       Ok c => expectEqual ("", None) (c.ecIface.value, c.ecArity.value)
       Err message => expectEqual "a minted cell" message
     _ => expectEqual "one method occurrence" "other"
+
+-- ── a stamped occurrence is marked as its spelling is ────────────────────
+
+-- [src]'s clauses with every occurrence of a binder stamped (`ERef`), as the
+-- module driver stamps a module before it marks it.
+stampedAs : ModuleCtx ->
+  ModuleMarking ->
+  List String ->
+  String ->
+  OrdMap (List (List Pat, Expr))
+stampedAs m mm members src =
+  let decls = desugar (parse src)
+  markGroupClauses
+    mm
+    (envFor m)
+    members
+    (groupedOfDecls (stampedUnder (_ => None) "m" decls))
+
+-- The same clauses, left spelled with `EVar`.
+spelledAs : ModuleCtx ->
+  ModuleMarking ->
+  List String ->
+  String ->
+  OrdMap (List (List Pat, Expr))
+spelledAs m mm members src =
+  markGroupClauses mm (envFor m) members (groupedOfDecls (desugar (parse src)))
+
+-- The `ERef` occurrences [e] still holds, by the binder each names.
+refsIn : Expr -> List String
+refsIn (ERef _ (Local _)) = ["local"]
+refsIn (ERef _ (Global _)) = ["global"]
+refsIn e = flatMap refsIn (childExprs e)
+
+test "a stamped occurrence of a method name is marked, and an EVar spelling of it is left as written" =
+  let src = """
+make y = y
+f x = make x"""
+  let spelled = spelledAs (scoped ()) (marking ["make"] [] []) ["f"] src
+  let stamped = stampedAs (scoped ()) (marking ["make"] [] []) ["f"] src
+  expectAll [
+    labelFail
+      "a method occurrence"
+      (expectEqual
+        ["method"]
+        (kindsOf (flatMap nodesOf (bodiesOf "f" stamped)))),
+    labelFail
+      "no marked node for the unresolved spelling"
+      (expectEqual [] (kindsOf (flatMap nodesOf (bodiesOf "f" spelled)))),
+  ]
+
+test "a stamped occurrence of a local that shadows a method stays a variable" =
+  let src = "g make = make"
+  let marks = marking ["make"] [] ["make"]
+  let spelled = spelledAs (scoped ()) marks ["g"] src
+  let stamped = stampedAs (scoped ()) marks ["g"] src
+  expectAll [
+    labelFail
+      "no marked node, as for the EVar spelling"
+      (expectEqual
+        (kindsOf (flatMap nodesOf (bodiesOf "g" spelled)))
+        (kindsOf (flatMap nodesOf (bodiesOf "g" stamped)))),
+    labelFail
+      "and the stamp is kept on the occurrence"
+      (expectEqual [["local"]] (map refsIn (bodiesOf "g" stamped))),
+  ]
+
+-- The names the dictionary applications [e] holds carry.
+dictsIn : Expr -> List String
+dictsIn (EDictAt n _ _) = [n]
+dictsIn e = flatMap dictsIn (childExprs e)
+
+-- For each dictionary application in [f]'s clauses, whether its name is not the
+-- source's `g`.
+renamedIn : OrdMap (List (List Pat, Expr)) -> List Bool
+renamedIn clauses = bodiesOf "f" clauses |> flatMap dictsIn |> map (/= "g")
+
+test "a stamped occurrence of a dictionary-renamed local is a dictionary application, and an EVar spelling of it is left as written" =
+  let src = """
+f y =
+  let g = y
+  g"""
+  let spelled = spelledAs (scoped ()) (marking [] [] []) ["f"] src
+  let stamped = stampedAs (scoped ()) (marking [] [] []) ["f"] src
+  expectAll [
+    labelFail
+      "no dictionary occurrence for the unresolved spelling"
+      (expectEqual [] (renamedIn spelled)),
+    labelFail
+      "one dictionary occurrence, of a name the source does not spell"
+      (expectEqual [True] (renamedIn stamped)),
+  ]
+
+-- ── a marked node keeps the reference of the occurrence it marks ─────────
+
+-- Each spelling a scope answers a method by, with the function of the fixture below that uses it
+-- and the identity the stamp gives it: an explicit import, a wildcard import, the prelude, an
+-- alias-qualified spelling and the module's own method.
+methodSpellings : List (String, (String, NameRef))
+methodSpellings = [
+  ("make", ("f1", declRef NsMethod "ma" "make")),
+  ("wild", ("f2", declRef NsMethod "mb" "wild")),
+  ("pmeth", ("f3", declRef NsMethod "core" "pmeth")),
+  ("A.amth", ("f4", declRef NsMethod "mc" "amth")),
+  ("own", ("f5", declRef NsMethod "m" "own")),
+]
+
+-- [src]'s clauses and the function `f4`, which applies the alias-qualified spelling `A.amth` as
+-- resolve spells it, with each spelling of `methodSpellings` stamped as its row says, then marked.
+stampedWithRefs : ModuleCtx ->
+  ModuleMarking ->
+  List String ->
+  String ->
+  OrdMap (List (List Pat, Expr))
+stampedWithRefs m mm members src =
+  let reference = n => map snd (lookupAssoc n methodSpellings)
+  let qualified =
+    DFunDef
+      False
+      "f4"
+      [PVar "x" noDeclLoc noBinderId]
+      (EApp (EVar "A.amth") (EVar "x"))
+      noDeclLoc
+      noBinderId
+  markGroupClauses
+    mm
+    (envFor m)
+    members
+    (groupedOfDecls
+      (map
+        (stampDeclWith reference reference omEmpty)
+        (desugar (parse src) ++ [qualified])))
+
+-- The references the method occurrences [e] holds carry.
+methodRefsOf : Expr -> List NameRef
+methodRefsOf (EMethodAt _ r _) = [r]
+methodRefsOf e = flatMap methodRefsOf (childExprs e)
+
+test "a marked method occurrence carries the reference the stamp gave it, whichever scope answered the spelling" =
+  let src = """
+f1 x = make x
+f2 x = wild x
+f3 x = pmeth x
+f5 x = own x"""
+  let marked =
+    stampedWithRefs
+      (scoped ())
+      (marking (map fst methodSpellings) [] [])
+      ["f1", "f2", "f3", "f4", "f5"]
+      src
+  expectEach
+    (map
+      (row => (
+        fst row,
+        expectEqual
+          [snd (snd row)]
+          (flatMap methodRefsOf (bodiesOf (fst (snd row)) marked)),
+      ))
+      methodSpellings)
+
+-- The binders the `let`s of [e] introduce, in reading order.
+letBinders : Expr -> List BinderId
+letBinders (EBlock stmts) = flatMap stmtBinders stmts
+letBinders e = flatMap letBinders (childExprs e)
+
+stmtBinders : DoStmt -> List BinderId
+stmtBinders (DoLet _ _ (PVar _ _ b) _ _) = [b]
+stmtBinders _ = []
+
+-- The references the dictionary applications [e] holds carry.
+dictRefsOf : Expr -> List NameRef
+dictRefsOf (EDictAt _ r _) = [r]
+dictRefsOf e = flatMap dictRefsOf (childExprs e)
+
+test "a dictionary application of a renamed local keeps the reference to the local's binder" =
+  let src = """
+f y =
+  let g = y
+  g"""
+  let marked = stampedAs (scoped ()) (marking [] [] []) ["f"] src
+  expectEqual
+    (map Local (flatMap letBinders (bodiesOf "f" marked)))
+    (flatMap dictRefsOf (bodiesOf "f" marked))
+
+test "an unresolved spelling of a method name stays a variable through the mark pass" =
+  let src = """
+make y = y
+f x = make x"""
+  let marked = spelledAs (scoped ()) (marking ["make"] [] []) ["f"] src
+  expectEqual [["make", "x"]] (map varsIn (bodiesOf "f" marked))
+
+-- The names of the plain variables [e] holds.
+varsIn : Expr -> List String
+varsIn (EVar n) = [n]
+varsIn e = flatMap varsIn (childExprs e)
 
 test "a name in the dictionary set becomes a dictionary application unless a parameter binds it" =
   let m = scoped ()
@@ -246,7 +488,7 @@ g n = c
 
 varName : Expr -> String
 varName (EVar x) = x
-varName (EVarId x _) = x
+varName (ERef x _) = x
 varName (ELoc _ e) = varName e
 varName _ = panic "varName: not a variable"
 
@@ -266,11 +508,13 @@ g n = b
       map (c => varName (snd c)) (clausesOf "g" marked),
     )
 
-test "the dict-name set keeps the bare names once and adds the local name an alias import binds" =
-  let gctx = probeGraphCtx ()
+test "definition dictionaries come from the module's own signatures and promotions" =
+  let g = probeGraphCtx ()
+  g.promotionHarvestRef :=
+    omInsert "m" ["inferred"] (omInsert "other" ["foreign"] omEmpty)
   expectEqual
-    ["f", "g"]
-    (markDictNames gctx ["f", "f"] [] [("m", parse "import lib.{f as g}")])
+    ["signed", "inferred"]
+    (markDictNames g "m" (parse "signed : Eq a => a -> Bool"))
 
 -- ── the write-back of marked clauses ──────────────────────────────────────
 
@@ -364,14 +608,10 @@ prop "the shadows of a program do not depend on the order its standalones are de
 -- Mark sets over the return-position method names [rp], the constrained names [shared] and the
 -- argument names [args].
 marksOf : List String -> List String -> List String -> MarkSets
-marksOf rp shared args = MarkSets {
+marksOf rp shared args = { placeholderMarkSets |
   msMarkRpNames = rp,
   msMarkSharedNames = shared,
-  msGraphShadowNames = [],
   msArgNames = args,
-  msBareDictNames = [],
-  msUnits = [],
-  msScopeClass = _ _ => ScopeOther,
 }
 
 -- A graph whose interface index lists the interface `Sizeable` and its method `size` under core.
@@ -483,3 +723,496 @@ test "finishing a module's marking writes the marked group clauses back and mark
   expectEqual
     [["op", "lit"], ["op", "lit", "lit"]]
     (declNodes (finishModuleMarking mm (envFor m) marked (parse tailSource)))
+
+-- ── alias keys ────────────────────────────────────────────────────────────
+
+-- `ma` declares the method `mth`; `h` carries it and settles the name with its own value.
+-- The importer is parsed with real locations: an import that shares an alias import's
+-- module path and location is one the typechecker synthesized (`writtenImportsOf`).
+aliasUnits : List (String, List Decl)
+aliasUnits = [
+  ("ma", parse """
+export interface IA a where
+  mth : a -> Int
+"""),
+  ("h", parse """
+export import ma.*
+
+export
+mth : Int -> Int
+mth n = n
+"""),
+  (
+    "user",
+    parseLocated
+      """
+import ma as A
+import h as H
+import h.{mth as loc}
+import ma.{mth as m2}
+""",
+  ),
+]
+
+-- What the scopes resolve builds for the graph [units], against [prelude], answer:
+-- the scope answers a drive of [units] fills its inputs with.
+export
+answersOf : List Decl -> List (String, List Decl) -> ScopeAnswers
+answersOf = answersWithRuntime []
+
+-- `answersOf` with the runtime catalog [runtime] behind the prelude.
+answersWithRuntime : List Decl ->
+  List Decl ->
+  List (String, List Decl) ->
+  ScopeAnswers
+answersWithRuntime runtime prelude units =
+  scopeAnswersOf (resolveGraph (openWalk runtime prelude) units)
+
+-- The graph [units] with type, interface and label identity stamped as a drive of
+-- them stamps it, over no prelude: each module from what its scope answers.
+export
+stampedUnits : List (String, List Decl) -> List (String, List Decl)
+stampedUnits units =
+  let answers = answersOf [] units
+  snd (stampGraphTyOrigins answers.saNamespace [] units)
+
+-- The mark sets a drive's preamble publishes to [g] for the graph [units], over no
+-- prelude: the sets `markSetsOf` computes from `units` and what their scopes answer.
+export
+installMarkSets : GraphCtx -> List (String, List Decl) -> Unit
+installMarkSets g units =
+  let _ =
+    markSetsOf
+      g
+      noPreludeFacts
+      []
+      units
+      (flatMap snd units)
+      (Some (answersOf [] units))
+  ()
+
+test "L10: an alias key is bound to the declaration its surfaces bind, a method by its identity" =
+  let key = (answersOf [] aliasUnits).saAliasKey "user"
+  let method = match mkIdent NsMethod (OriginModule "ma") "mth"
+    Some i => AliasKeyMethod i
+    None => AliasKeyUnknown
+  expectEqual
+    [method, AliasKeyValue, AliasKeyValue, method, AliasKeyUnknown]
+    (map key ["A.mth", "H.mth", "loc", "m2", "A.other"])
+
+test "L10(a), L3: an alias key whose surfaces bind a method and a value is ambiguous over the bound declarations only" =
+  let units =
+    take 2 aliasUnits
+      ++ [("user", parseLocated """
+import ma as A
+import h as A
+""")]
+  let methods = match mkIdent NsMethod (OriginModule "ma") "mth"
+    Some i => [i]
+    None => []
+  expectEqual
+    (AliasKeyAmbiguous methods ["h"])
+    ((answersOf [] units).saAliasKey "user" "A.mth")
+
+test "L2: an alias key the module declares as an interface method is that method's identity" =
+  let units = [("own", parse """
+interface Loc a where
+  loc : a -> String
+""")]
+  let method =
+    optionOrPanic
+      "empty module key"
+      (mkIdent NsMethod (OriginModule "own") "loc")
+  expectEqual
+    (AliasKeyMethod method)
+    ((answersOf [] units).saAliasKey "own" "loc")
+
+-- ── what a spelling names ─────────────────────────────────────────────────
+
+-- `lib` exports a value; `bit_test` imports it and declares an interface method; `core` is
+-- resolved like any module, core's text under test, and its scope answers core's two ids.
+referenceUnits : List (String, List Decl)
+referenceUnits = [
+  (
+    "lib",
+    parse """
+export
+libV : Int
+libV = 1
+""",
+  ),
+  (
+    "bit_test",
+    parse """
+import lib.{libV}
+
+interface Shape a where
+  area : a -> Int
+""",
+  ),
+  (
+    "core",
+    parse """
+export
+coreV : Int
+coreV = 2
+""",
+  ),
+]
+
+test "a spelling names the declaration the scope of the module id asked binds it to, and a module the scopes do not hold names nothing" =
+  let reference = (answersOf [] referenceUnits).saReference
+  expectEach [
+    (
+      "an import, under the importing module's id",
+      expectEqual
+        (Some (declRef NsValue "lib" "libV"))
+        (reference "bit_test" "libV"),
+    ),
+    (
+      "an own interface method",
+      expectEqual
+        (Some (declRef NsMethod "bit_test" "area"))
+        (reference "bit_test" "area"),
+    ),
+    (
+      "the import's name under the declaring module's id is the own declaration",
+      expectEqual (Some (declRef NsValue "lib" "libV")) (reference "lib" "libV"),
+    ),
+    (
+      "a name the scope does not bind",
+      expectNone (reference "bit_test" "nothing"),
+    ),
+    (
+      "a module id the scopes do not hold",
+      expectNone (reference "nowhere" "libV"),
+    ),
+    (
+      "core, by the program's own core module",
+      expectEqual
+        (Some (declRef NsValue "core" "coreV"))
+        (reference "core" "coreV"),
+    ),
+    (
+      "the prelude pass's id, as core",
+      expectEqual (reference "core" "coreV") (reference "" "coreV"),
+    ),
+    ("a name core's scope does not bind", expectNone (reference "" "libV")),
+  ]
+
+-- `ext` exports `map`, which `m` imports; the prelude declares `map` and `Option` too.
+coreKeyUnits : List (String, List Decl)
+coreKeyUnits = [
+  (
+    "ext",
+    parse """
+export
+map : Int -> Int
+map x = x
+""",
+  ),
+  (
+    "m",
+    parse """
+import ext.{map}
+use = map 1
+""",
+  ),
+]
+
+coreKeyPrelude : List Decl
+coreKeyPrelude =
+  parse
+    """
+map : Int -> Int
+map x = x
+public export data Option a = Some a | None
+"""
+
+test "core's scope answers the prelude pass's id and core's alike, and a module under its own id keeps its own answer" =
+  let reference = (answersOf coreKeyPrelude coreKeyUnits).saReference
+  expectEach [
+    (
+      "a module under its own id",
+      expectEqual (Some (declRef NsValue "ext" "map")) (reference "m" "map"),
+    ),
+    (
+      "the prelude pass's id",
+      expectEqual (Some (declRef NsValue "core" "map")) (reference "" "map"),
+    ),
+    ("core's id", expectEqual (reference "" "map") (reference "core" "map")),
+    (
+      "a constructor under both ids",
+      expectEqual
+        [
+          Some (declRef NsCtor "core" "Some"),
+          Some (declRef NsCtor "core" "Some"),
+        ]
+        [reference "" "Some", reference "core" "Some"],
+    ),
+  ]
+
+-- Core's text as a single file: resolve scopes it as `__user__` against the prelude it
+-- is, and a drive checks it as `core`.
+test "core's text checked as a single file is answered from the prelude's scope, never the file's" =
+  let rp = resolveFile (openWalk [] coreKeyPrelude) userModuleId coreKeyPrelude
+  let reference = (scopeAnswersOf rp).saReference
+  expectEach [
+    (
+      "a constructor",
+      expectEqual
+        (Some (declRef NsCtor "core" "Some"))
+        (reference "core" "Some"),
+    ),
+    (
+      "a value",
+      expectEqual (Some (declRef NsValue "core" "map")) (reference "core" "map"),
+    ),
+    (
+      "the file's own id keeps its own scope",
+      expectEqual
+        (Some (declRef NsCtor userModuleId "Some"))
+        (reference userModuleId "Some"),
+    ),
+  ]
+
+-- `lib` exports a value and a constructor spelled alike but for case; `user` imports all
+-- of `lib`, and `lib` again under the alias `L`, against a prelude declaring `Option`.
+spellingUnits : List (String, List Decl)
+spellingUnits = [
+  (
+    "lib",
+    parse """
+export
+node : Int
+node = 1
+
+public export data Tree = Node Int
+""",
+  ),
+  (
+    "user",
+    parse """
+import lib.*
+import lib as L
+""",
+  ),
+]
+
+test "a spelling names a declaration of the namespace its case says, bare, alias-qualified or from the prelude" =
+  let reference =
+    (answersOf
+      (parse "public export data Option a = Some a | None\n")
+      spellingUnits).saReference
+  expectEach [
+    (
+      "a value",
+      expectEqual
+        (Some (declRef NsValue "lib" "node"))
+        (reference "user" "node"),
+    ),
+    (
+      "a constructor",
+      expectEqual (Some (declRef NsCtor "lib" "Node")) (reference "user" "Node"),
+    ),
+    (
+      "an alias-qualified value",
+      expectEqual
+        (Some (declRef NsValue "lib" "node"))
+        (reference "user" "L.node"),
+    ),
+    (
+      "an alias-qualified constructor",
+      expectEqual
+        (Some (declRef NsCtor "lib" "Node"))
+        (reference "user" "L.Node"),
+    ),
+    (
+      "a prelude constructor",
+      expectEqual
+        (Some (declRef NsCtor "core" "None"))
+        (reference "user" "None"),
+    ),
+  ]
+
+-- ── bare names ────────────────────────────────────────────────────────────
+
+-- The prelude declares the method `display`; `lib` exports a value of that spelling, and a
+-- module resolved under the id `core` declares one.
+displayPrelude : List Decl
+displayPrelude =
+  parse """
+export interface Display a where
+  display : a -> String
+"""
+
+test "L2: a value an importer binds over a prelude method's spelling is a value, the prelude's method elsewhere, and core answers nothing" =
+  let units = [
+    ("core", parse """
+display : Int -> String
+display _ = "core"
+"""),
+    ("lib", parse """
+export
+display : Int -> String
+display _ = "lib"
+"""),
+    ("user", parse """
+import lib.{display}
+shown = display 1
+"""),
+    ("other", parse """
+shown = display 1
+"""),
+  ]
+  let scopeClass = (answersOf displayPrelude units).saScopeClass
+  expectEqual
+    [ScopeValue, ScopeMethod, ScopeOther]
+    [
+      scopeClass "user" "display",
+      scopeClass "other" "display",
+      scopeClass "core" "display",
+    ]
+
+test "the mark sets name the gap when a drive's inputs carry no scope answers" =
+  match scopeAnswersIn None
+    Ok _ => fail "a drive with no scope answers was answered"
+    Err gap => expectTextContainsAll ["no scope answers", "withRejected"] gap
+
+-- ── what the graph declares ───────────────────────────────────────────────
+
+-- `lib` writes a private value, a public constructor and an interface method; the
+-- clause-3 predicate answers each only for its declaring module and namespace.
+declaredUnits : List (String, List Decl)
+declaredUnits = [
+  (
+    "lib",
+    parse
+      """
+hidden : Int
+hidden = 1
+
+interface Shape a where
+  area : a -> Int
+
+public export data Tree = Node Int
+""",
+  ),
+  ("user", parse "import lib.*\n"),
+]
+
+-- [expected] against whether [ms] declares the identity of [n] in module [m] and namespace
+-- [ns]; a failure prints the identity.
+expectDeclared : MarkSets -> Bool -> Ns -> String -> String -> Expectation
+expectDeclared ms expected ns m n =
+  let i = declId ns m n
+  expectEqual (i, expected) (i, ms.msDeclared i)
+
+-- The graph's mark sets over the runtime catalog [runtime].
+declaredSets : List Decl -> MarkSets
+declaredSets runtime =
+  markSetsOf
+    (probeGraphCtx ())
+    noPreludeFacts
+    []
+    declaredUnits
+    (flatMap snd declaredUnits)
+    (Some (answersWithRuntime runtime [] declaredUnits))
+
+test "the clause-3 predicate declares a catalog extern under runtime and a builtin constructor, and refuses a misspelled extern" =
+  let ms =
+    declaredSets
+      (parse """
+extern intToString : Int -> String
+extern Ref : a -> Ref a
+""")
+  let declares = expectDeclared ms
+  let builtin = Ident NsCtor identOriginBuiltin
+  expectEach [
+    ("a catalog extern", declares True NsValue "runtime" "intToString"),
+    ("a constructor-spelled extern", declares True NsValue "runtime" "Ref"),
+    ("a misspelled extern", declares False NsValue "runtime" "intToStrin"),
+    (
+      "a catalog extern asked under core",
+      declares False NsValue "core" "intToString",
+    ),
+    (
+      "a catalog extern asked as a constructor",
+      declares False NsCtor "runtime" "intToString",
+    ),
+    ("True", expectTrue (ms.msDeclared (builtin "True"))),
+    ("False", expectTrue (ms.msDeclared (builtin "False"))),
+    (
+      "a constructor no language provides",
+      expectFalse (ms.msDeclared (builtin "Node")),
+    ),
+    (
+      "a builtin value",
+      expectFalse (ms.msDeclared (Ident NsValue identOriginBuiltin "True")),
+    ),
+  ]
+
+test "two units under one module id declare the names of both" =
+  let ms =
+    markSetsOf
+      (probeGraphCtx ())
+      noPreludeFacts
+      (parse """
+interface Display a where
+  display : a -> String
+""")
+      [("core", parse """
+main : Int
+main = 1
+""")]
+      (parse """
+main : Int
+main = 1
+""")
+      (Some (answersOf [] declaredUnits))
+  let declares = expectDeclared ms
+  expectEach [
+    ("the prelude's method", declares True NsMethod "core" "display"),
+    ("the program's value", declares True NsValue "core" "main"),
+    ("a name neither declares", declares False NsValue "core" "absent"),
+  ]
+
+test "with no catalog the predicate declares no extern" =
+  let declares = expectDeclared (declaredSets [])
+  declares False NsValue "runtime" "intToString"
+
+test "the graph's declarations answer each identity for its module and namespace, private declarations included" =
+  let ms =
+    markSetsOf
+      (probeGraphCtx ())
+      noPreludeFacts
+      []
+      declaredUnits
+      (flatMap snd declaredUnits)
+      (Some (answersOf [] declaredUnits))
+  let declares = expectDeclared ms
+  expectEach [
+    ("a private value", declares True NsValue "lib" "hidden"),
+    ("a method", declares True NsMethod "lib" "area"),
+    ("a constructor", declares True NsCtor "lib" "Node"),
+    (
+      "a value the module does not write",
+      declares False NsValue "lib" "absent",
+    ),
+    (
+      "a value asked as a method",
+      declares False NsMethod "lib" "hidden",
+    ),
+    (
+      "a method asked as a value",
+      declares False NsValue "lib" "area",
+    ),
+    (
+      "a constructor of another module",
+      declares False NsCtor "user" "Node",
+    ),
+    (
+      "a module the graph does not hold",
+      declares False NsValue "nowhere" "hidden",
+    ),
+  ]

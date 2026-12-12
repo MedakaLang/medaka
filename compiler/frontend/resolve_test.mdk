@@ -21,32 +21,98 @@
 -- engine and succeeds under `medaka test --native`.
 
 import support.diag_codes.{codeText}
-import test.{expectAll, expectEach, expectEqual, expectNone, expectTrue}
+import test.{
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectNone,
+  expectTrue, fail
+}
+import list.{last, replicate, sort}
+import frontend.name_scope_test.{
+  bareVarsOf,
+  declId,
+  declRef,
+  exprsOf,
+  refsOf,
+  varsNamed,
+}
+import types.tc_mark.{scopeAnswersOf}
+import types.tc_test_support.{stampedUnder}
+import types.tc_types.{ScopeAnswers(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
+import frontend.name_scope.{
+  NameBinding(..),
+  NameRung(..),
+  bareBinding,
+}
 import frontend.resolve.{
-  ResError,
+  ResError(..),
+  ResolvedProgram,
+  ResolveWalk(..),
+  aliasCtx,
   aliasShadowedCtors,
+  bestOfNames,
+  contiguityErrors,
+  dbName,
   filterNsInSetFor,
   findExports,
+  firstExprLoc,
+  mapOriginsInDecl,
   importNamesIn,
+  ownModuleOrigin,
   importedNamesMM,
   usePathsOf,
   ppResError,
   resErrorCode,
   resErrorDidYouMean,
   resErrorLoc,
+  resErrorSexp,
+  resolveFile,
+  resolvedScopes,
+  resolveGraph,
+  resolveGraphWithCheckedLibraries,
+  resolveLastAgain,
+  resolveModule,
+  resolveModulesToLines,
   resolveProgram,
+  resolvedErrors,
+  resolvedErrorsByModule,
+  resolvedExportTable,
+  resolvedModules,
+  resolvedRejectedModules,
+  restrictResolved,
+  openWalk,
+  sugQueryOf,
+  stampGraphTyOrigins,
+  stampTopScope,
+  unqualIfExported,
 }
 import frontend.ast.{
+  Arm(..),
+  BinderId,
   ConPayload(..),
+  DoStmt(..),
+  Expr(..),
+  Guard(..),
+  GuardArm(..),
+  NameRef(..),
+  Ns(..),
+  PropParam(..),
+  SiblingPair(..),
+  KindAnn(..),
+  Ty(..),
+  EffAtomTy(..),
+  TyConOrigin(..),
+  patBinders,
+  injectIntoLast,
   Decl(..),
   Field(..),
   FunClause(..),
+  Ident(..),
   LetBind(..),
   Loc(..),
   UsePath(..),
   Variant(..),
+  identOriginBuiltin,
 }
 import frontend.visibility.{
   ExpNs,
@@ -54,15 +120,16 @@ import frontend.visibility.{
   buildExportsWith,
   coreExports,
   exportsIn,
-  nsCtors,
   nsInterfaces,
   nsTypes,
   useModId,
 }
-import ir.sexp.{exprSexp}
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert}
-import support.util.{contains, filterList}
-import string.{indexOf, stripPrefix}
+import ir.sexp.{exprSexp, programToSexp}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omLookup}
+import support.util.{contains, dedup, filterList, lookupAssoc}
+import string.{endsWith, indexOf, lines, stripPrefix, trim, words}
+import path.{basename, dirname, stem}
+import fs.{fixtureDirs, fixtureFilesIn}
 
 visibilitySourcePath : String
 visibilitySourcePath = "compiler/frontend/visibility.mdk"
@@ -170,6 +237,42 @@ test "a signature with no binding is an orphan, bare, under an attribute, or exp
     ),
   ]
 
+test "an unknown type that an imported module exports is answered with the import" =
+  expectEqual
+    "unknown type `Date`; add `import model.{Date}`"
+    (ppResError (UnknownTypeExported "Date" ["model"] None))
+
+test "an import of a name its module declares and does not export says so" =
+  expectEqual
+    "module `secret` has no export `hidden`: `hidden` is declared there without `export`; add `export` to its declaration to import it"
+    (ppResError (UnexportedName "hidden" "secret" None))
+
+-- `tools` exports `step` alone.  The importer names a value core declares, a
+-- runtime primitive, a prelude type, and a name nobody has.
+preludeImportGraph : List (String, List Decl)
+preludeImportGraph = [
+  ("tools", desugar (parse "export\nstep : Int\nstep = 1\n")),
+  (
+    "entry",
+    desugar
+      (parse
+        "import tools.{step, optionOr, intToString, Option, stepp}\nmain = step\n"),
+  ),
+]
+
+test "an import of a prelude name says the name needs no import" =
+  expectEqual
+    [
+      "module `tools` has no export `Option`: `Option` is in the prelude, so every module has it without an import; delete it from this import",
+      "module `tools` has no export `intToString`: `intToString` is in the prelude, so every module has it without an import; delete it from this import",
+      "module `tools` has no export `optionOr`: `optionOr` is in the prelude, so every module has it without an import; delete it from this import",
+      "module `tools` has no export `stepp`; did you mean `step`?",
+    ]
+    (resolvedErrors
+        (resolveGraph (openWalk catalogDecls scopeCore) preludeImportGraph)
+      |> map ppResError
+      |> sort)
+
 test "a misspelled binding is named in the orphan signature's message" =
   expectEqual
     [
@@ -264,6 +367,121 @@ test "a second signature for one name is located at its name" =
       "R-DUPLICATE-SIGNATURE"
       "f : a -> a\nf x = x\nf : b -> b\nmain = 1\n")
 
+test "only names absent from the previous group reopen a clause run" =
+  match (parse
+    "let rec a x = x\nlet rec b x = x\nlet rec c x = x\na : Int -> Int\ndata Gap = Gap\n")
+    [DLetGroup pub [a], DLetGroup _ [b], DLetGroup _ [c], sig, gap] =>
+      expectEqual
+        ["a", "b", "a"]
+        (map
+          dbName
+          (contiguityErrors [
+            DLetGroup pub [a, b],
+            sig,
+            DLetGroup pub [b, c],
+            DLetGroup pub [a, b],
+            gap,
+            DLetGroup pub [b, a],
+          ]))
+    _ =>
+      fail "expected three singleton groups, a signature and a data declaration"
+
+test "an unbound `_` says where the placeholder may stand" = expectEach [
+  (
+    "left operand",
+    expectEqual
+      [
+        "unbound variable `_`: `_` stands only for the missing right operand of an operator section, as in `(2 * _)`; for a missing left operand put the operator first, as in `(* 2)`, and anywhere else write a lambda, `x => ...`",
+      ]
+      (splitGroupMessages "f g xs = g (_ == 2) xs\n"),
+  ),
+  (
+    "right operand",
+    expectEqual [] (splitGroupMessages "f g xs = g (2 == _) xs\n"),
+  ),
+  (
+    "operator first",
+    expectEqual [] (splitGroupMessages "f g xs = g (== 2) xs\n"),
+  ),
+]
+
+splitGroupMessages : String -> List String
+splitGroupMessages src =
+  map ppResError (resolveProgram [] [] (desugar (parse src)))
+
+test "a where group whose function clauses are split by another binding is a duplicate" = expectEach
+  [
+    (
+      "where",
+      expectEqual
+        [
+          "clauses of `go` must be contiguous; group its clauses and signature together",
+        ]
+        (splitGroupMessages
+          """
+h = go 0 5
+  where
+    go 0 y = y
+    k = 3
+    go x y = 99
+"""),
+    ),
+    (
+      "split values",
+      expectEqual
+        [
+          "clauses of `x` must be contiguous; group its clauses and signature together",
+        ]
+        (splitGroupMessages
+          """
+f = x + k
+  where
+    x = 1
+    k = 3
+    x = 2
+"""),
+    ),
+    (
+      "a function and a value of one name",
+      expectEqual
+        [
+          "clauses of `x` must be contiguous; group its clauses and signature together",
+        ]
+        (splitGroupMessages
+          """
+f = x 1 + k
+  where
+    x n = n
+    k = 3
+    x = 2
+"""),
+    ),
+    (
+      "adjacent values are reported once",
+      expectEqual
+        1
+        (length (splitGroupMessages """
+f = x
+  where
+    x = 1
+    x = 2
+""")),
+    ),
+    (
+      "contiguous",
+      expectEqual
+        []
+        (splitGroupMessages
+          """
+h = go 0 5
+  where
+    go 0 y = y
+    go x y = 99
+    k = 3
+"""),
+    ),
+  ]
+
 -- ── or-patterns ──────────────────────────────────────────────────────────
 
 orPatternMessages : String -> List String
@@ -335,6 +553,46 @@ desugaredCodes src =
     (e => codeText (resErrorCode e))
     (resolveProgram [] [] (desugar (parseLocated src)))
 
+-- The unbound-variable messages for [src] after desugar, with the runtime's
+-- `extern __fallthrough__` declared so the generated `$fallthrough` is a
+-- top-level name resolve can see.
+unboundMessages : String -> List String
+unboundMessages src =
+  map
+    ppResError
+    (filterList
+      (e => codeText (resErrorCode e) == "R-UNBOUND")
+      (resolveProgram
+        []
+        []
+        (desugar
+          (parseLocated ("extern __fallthrough__ : Unit -> a\n" ++ src)))))
+
+test "a generated name is never offered as a did-you-mean, for every near spelling" = expectEach
+  [
+    (
+      "the bare name",
+      expectEqual
+        ["unbound variable `fallthrough`"]
+        (unboundMessages "main = fallthrough ()\n"),
+    ),
+    (
+      "one letter short",
+      expectEqual
+        ["unbound variable `fallthroug`"]
+        (unboundMessages "main = fallthroug ()\n"),
+    ),
+    (
+      "a leading underscore pair",
+      expectEqual
+        ["unbound variable `__fallthrough`"]
+        (unboundMessages "main = __fallthrough ()\n"),
+    ),
+  ]
+
+test "a generated local binder is not a candidate in the scope arm either" =
+  expectNone (bestOfNames (sugQueryOf "sec") ["$sec"])
+
 test "a lambda parameter annotation is resolved as a written type" = expectEach
   [
     (
@@ -375,6 +633,54 @@ test "a lambda parameter annotation is resolved as a written type" = expectEach
             data Result a b = Ok a | Err b
             f = (Ok ((a, b) : NoSuchType) | Err (a, b)) => b
             """),
+    ),
+  ]
+
+-- The R-UNKNOWN-INTERFACE messages of [src].
+interfaceMessages : String -> List String
+interfaceMessages src =
+  map
+    ppResError
+    (filterList
+      (e => codeText (resErrorCode e) == "R-UNKNOWN-INTERFACE")
+      (resolveProgram [] [] (desugar (parseLocated src))))
+
+typeAsInterfaceMessage : String -> String
+typeAsInterfaceMessage n =
+  "`\{n}` is a type, not an interface: in a type, `=>` follows a constraint. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+
+test "a type where a constraint's interface goes is named as a type" = expectEach
+  [
+    (
+      "an annotated lambda parameter without parentheses",
+      expectEqual
+        [typeAsInterfaceMessage "Int"]
+        (interfaceMessages "f = (x : Int => x)\n"),
+    ),
+    (
+      "a type applied to arguments",
+      expectEqual
+        [typeAsInterfaceMessage "List"]
+        (interfaceMessages "f = (xs : List Int => xs)\n"),
+    ),
+    (
+      "a declared type, in a signature",
+      expectEqual
+        [typeAsInterfaceMessage "Box"]
+        (interfaceMessages "data Box = Box Int\nf : Box => a -> a\nf x = x\n"),
+    ),
+    (
+      "a name that is neither stays an unknown interface",
+      expectEqual
+        ["unknown interface `NoSuch`"]
+        (interfaceMessages "f : NoSuch a => a -> a\nf x = x\n"),
+    ),
+    (
+      "a declared interface is accepted",
+      expectEqual
+        []
+        (interfaceMessages
+          "interface Named a where\n  name : a -> Int\nf : Named a => a -> Int\nf x = name x\n"),
     ),
   ]
 
@@ -443,8 +749,11 @@ importNamesFromScratch ns path =
   else match findExports (useModId path) importKnown
     None => []
     Some exp =>
-      let (names, _) = importedNamesMM path exp
-      filterNsInSetFor path (omFromNames (exportsIn ns exp) omEmpty) names
+      let (bound, _) = importedNamesMM (_ => None) path exp
+      filterNsInSetFor
+        path
+        (omFromNames (exportsIn ns exp) omEmpty)
+        (map (sp => sp.spName) bound)
 
 importPathsOf : String -> List UsePath
 importPathsOf src = usePathsOf (parse src)
@@ -461,40 +770,42 @@ importSources = [
   "import nowhere.*\n",
 ]
 
-test "importNamesIn answers what the per-call set did, in every namespace" =
+test "importNamesIn answers what the per-call set did, for types and interfaces" =
   expectAll
     (map
       (src =>
         expectEqual
-          (flatMap (importNamesFromScratch nsCtors) (importPathsOf src)
-            ++ flatMap (importNamesFromScratch nsTypes) (importPathsOf src)
+          (flatMap (importNamesFromScratch nsTypes) (importPathsOf src)
             ++ flatMap
               (importNamesFromScratch nsInterfaces)
               (importPathsOf src))
-          (flatMap
-              (importNamesIn (e => e.ctorSet) importKnown)
-              (importPathsOf src)
-            ++ flatMap
-              (importNamesIn (e => e.typeSet) importKnown)
-              (importPathsOf src)
-            ++ flatMap
-              (importNamesIn (e => e.ifaceSet) importKnown)
-              (importPathsOf src)))
+          (flatMap (importNamesIn NsType importKnown) (importPathsOf src)
+            ++ flatMap (importNamesIn NsIface importKnown) (importPathsOf src)))
       importSources)
 
-test "importNamesIn finds a re-exported constructor and none through core" = expectAll
+-- docs/spec/SYNTAX.md's import table: a constructor is bound by `T(..)`, a
+-- wildcard or an alias, never by a plain member naming its type.
+test "importNamesIn binds a constructor by (..), a wildcard or an alias, and none by a plain member or through core" = expectEach
   [
-    expectEqual
-      ["Circle", "Square"]
-      (flatMap
-        (importNamesIn (e => e.ctorSet) importKnown)
-        (importPathsOf "import mre.*\n")),
-    expectEqual
-      []
-      (flatMap
-        (importNamesIn (e => e.ctorSet) importKnown)
-        (importPathsOf "import core.*\n")),
+    (
+      "a re-exporting hub's wildcard",
+      ctorsBoundBy "import mre.*\n" ["Circle", "Square"],
+    ),
+    ("core", ctorsBoundBy "import core.*\n" []),
+    (
+      "a (..) member",
+      ctorsBoundBy "import ma.{Shape(..)}\n" ["Circle", "Square"],
+    ),
+    ("a plain member", ctorsBoundBy "import ma.{Shape}\n" []),
+    ("a dotted name", ctorsBoundBy "import ma.Shape\n" []),
+    ("an alias", ctorsBoundBy "import ma as A\n" ["A.Circle", "A.Square"]),
   ]
+
+ctorsBoundBy : String -> List String -> Expectation
+ctorsBoundBy src expected =
+  expectEqual
+    expected
+    (flatMap (importNamesIn NsCtor importKnown) (importPathsOf src))
 
 test "a module declaring a constructor an alias import also exports still shadows it" = expectAll
   [
@@ -634,3 +945,1766 @@ test "equal arities, an eta-reduced single clause and a nullary value are accept
           "interface P a where\n  pick : a -> Int -> Int\nimpl P Int where\n  pick 0 y = y\n  pick x y = x\nmain = 1\n"),
     ),
   ]
+
+-- ── stamped references (stampExpr) ───────────────────────────────────────
+
+-- [src] desugared and stamped as typecheck's module driver does, under module [mid].
+stampedWith : String -> String -> List Decl
+stampedWith mid src = stampedUnder (_ => None) mid (desugar (parseLocated src))
+
+-- Every local binder a declaration introduces, with the BinderId it carries.
+declBinders : Decl -> List (String, BinderId)
+declBinders (DFunDef _ _ pats body _ _) =
+  flatMap patBinders pats ++ flatMap exprBinders (exprsOf body)
+declBinders (DProp _ _ params body) =
+  map ((PropParam x _ b _) => (x, b)) params
+    ++ flatMap exprBinders (exprsOf body)
+declBinders (DAttrib _ d) = declBinders d
+declBinders _ = []
+
+exprBinders : Expr -> List (String, BinderId)
+exprBinders (ELam pats _) = flatMap patBinders pats
+exprBinders (ELet _ _ pat _ _) = patBinders pat
+exprBinders (ELetGroup binds _) = flatMap bindBinders binds
+exprBinders (EMatch _ arms) = flatMap armBinders arms
+exprBinders (EGuards arms) =
+  flatMap ((GuardArm gs _) => flatMap guardBinders gs) arms
+exprBinders (EBlock stmts) = flatMap stmtBinders stmts
+exprBinders (EDo _ stmts) = flatMap stmtBinders stmts
+exprBinders _ = []
+
+bindBinders : LetBind -> List (String, BinderId)
+bindBinders (LetBind n clauses _ b) =
+  (n, b) :: flatMap ((FunClause pats _) => flatMap patBinders pats) clauses
+
+armBinders : Arm -> List (String, BinderId)
+armBinders (Arm pat gs _) = patBinders pat ++ flatMap guardBinders gs
+
+guardBinders : Guard -> List (String, BinderId)
+guardBinders (GBool _) = []
+guardBinders (GBind p _) = patBinders p
+
+stmtBinders : DoStmt -> List (String, BinderId)
+stmtBinders (DoBind p _) = patBinders p
+stmtBinders (DoLet _ _ p _ _) = patBinders p
+stmtBinders _ = []
+
+-- Whether a reference holds a local binder.
+isLocalRef : NameRef -> Bool
+isLocalRef (Local _) = True
+isLocalRef (Global _) = False
+
+bindersNamed : String -> List Decl -> List BinderId
+bindersNamed n decls =
+  map snd (filterList (p => fst p == n) (flatMap declBinders decls))
+
+-- [src] binds [name] once, and each of its [reads] reads that binder.
+expectBoundOnce : String -> Int -> String -> Expectation
+expectBoundOnce name reads src =
+  let decls = stampedWith "m" src
+  match bindersNamed name decls
+    [b] => expectEqual (replicate reads (Local b)) (refsOf name decls)
+    ids => fail "expected one binder of \{name}, found \{length ids}"
+
+test "a read holds the BinderId of the binder the source names, for every binder form" = expectEach
+  [
+    ("lambda parameter", expectBoundOnce "x" 1 "f = x => x + 1\n"),
+    ("function parameter", expectBoundOnce "x" 1 "f x = x + 1\n"),
+    ("let", expectBoundOnce "x" 1 """
+f =
+  let x = 1
+  x + 1
+"""),
+    (
+      "let rec",
+      expectBoundOnce "x" 2 """
+f =
+  let rec x = n => x n
+  x 1
+""",
+    ),
+    (
+      "where group",
+      expectBoundOnce "go" 1 """
+f y = go y
+  where
+    go z = z + 1
+""",
+    ),
+    (
+      "match arm",
+      expectBoundOnce "x" 1 """
+f o = match o
+  Some x => x
+  None => 0
+""",
+    ),
+    (
+      "guard bind",
+      expectBoundOnce "x" 1 """
+f o
+  | Some x <- o = x
+  | otherwise = 0
+""",
+    ),
+    (
+      "or-pattern",
+      expectBoundOnce
+        "x"
+        1
+        """
+data T = A Int | B Int
+f t = match t
+  A x | B x => x
+""",
+    ),
+    (
+      "as-pattern",
+      expectBoundOnce "xs" 1 """
+f o = match o
+  xs@(_ :: _) => xs
+  [] => []
+""",
+    ),
+    (
+      "record pun",
+      expectBoundOnce
+        "x"
+        1
+        """
+data P = P { x : Int }
+f p = match p
+  P { x } => x
+""",
+    ),
+    (
+      "do-bind",
+      expectBoundOnce "x" 1 """
+f = do
+  x <- Some 1
+  pure x
+""",
+    ),
+    (
+      "property parameter",
+      expectBoundOnce "x" 2 "prop \"p\" (x : Int) = x == x\n",
+    ),
+  ]
+
+test "an inner binder of the same name wins over the outer one" =
+  let nested = stampedWith "m" "f x = (x => x) x\n"
+  let shadowed = stampedWith "m" """
+f x =
+  let x = 1
+  x
+"""
+  expectAll [
+    match bindersNamed "x" nested
+      [outer, inner] =>
+        expectEqual [Local inner, Local outer] (refsOf "x" nested)
+      ids => fail "nested: \{length ids} binders",
+    match bindersNamed "x" shadowed
+      [_, inner] => expectEqual [Local inner] (refsOf "x" shadowed)
+      ids => fail "shadowed: \{length ids} binders",
+  ]
+
+test "a top-level reference holds the module's own identity, and a local binder shadows it" = expectAll
+  [
+    expectEqual
+      [declRef NsValue "m" "g"]
+      (refsOf "g" (stampedWith "m" "g = 1\nf = g + 1\n")),
+    expectEqual
+      [declRef NsValue "core" "g"]
+      (refsOf "g" (stampedWith "" "g = 1\nf = g + 1\n")),
+    expectEqual
+      [True]
+      (map isLocalRef (refsOf "g" (stampedWith "m" "g = 1\nf g = g\n"))),
+  ]
+
+ownModuleName : TyConOrigin -> Option String
+ownModuleName (OriginModule m) = Some m
+ownModuleName _ = None
+
+test "the empty module id is minted as core, any other id as itself" = expectAll
+  [
+    expectEqual (Some "core") (ownModuleName (ownModuleOrigin "")),
+    expectEqual (Some "m") (ownModuleName (ownModuleOrigin "m")),
+  ]
+
+test "an imported or prelude name stays a bare EVar" =
+  let decls = stampedWith "m" "f = id 1\n"
+  expectAll [
+    expectEqual [] (refsOf "id" decls),
+    expectEqual 1 (bareVarsOf "id" decls),
+  ]
+
+-- ── stamped references: what the module's scope answers ──────────────────
+
+-- The prelude of the scope cells: a value `optionOr`, the `display` that a string
+-- interpolation is spelled `$core.display` for, and the constructors of `Option`.
+scopeCore : List Decl
+scopeCore =
+  desugar
+    (parse
+      """
+public export data Option a = Some a | None
+
+optionOr : a -> Option a -> a
+optionOr d _ = d
+
+display : a -> String
+display _ = ""
+""")
+
+-- `lib` and `other` each export `shared`.  `main` imports `lib`'s `explicitV` and
+-- `third`'s `Third(..)` by name, all of `lib` and all of `other` by wildcard, and
+-- `lib` under the alias `L`, and declares a constructor of its own.
+scopeGraph : List (String, List Decl)
+scopeGraph = [
+  (
+    "lib",
+    desugar
+      (parse
+        """
+export
+explicitV : Int
+explicitV = 1
+
+export
+wildV : Int
+wildV = 2
+
+export
+shared : Int
+shared = 3
+"""),
+  ),
+  (
+    "other",
+    desugar
+      (parse
+        """
+export
+shared : Int
+shared = 4
+
+public export data Other = Wild Int
+"""),
+  ),
+  ("third", desugar (parse "public export data Third = Exp Int\n")),
+  (
+    "main",
+    desugar
+      (parse
+        ("""
+import lib.{explicitV}
+import third.{Third(..)}
+import lib.*
+import other.*
+import lib as L
+
+data Mine = Own Int
+
+useExplicit = explicitV
+useWild = wildV
+usePrelude = optionOr 0 None
+useQualified = L.wildV
+useAmbiguous = shared
+useShadowed = explicitV => explicitV
+useUnbound = nowhere
+useOwn = useExplicit
+
+interface Shape a where
+  area : a -> Int
+
+useMethod = area
+
+useOwnCtor = Own 1
+useExplicitCtor = Exp 2
+useWildCtor = Wild 3
+useUnboundCtor = Nowhere
+"""
+          ++ "useCore = \"\\{1}\"\n")),
+  ),
+]
+
+-- What the scopes resolve builds for [graph], against `scopeCore`, answer.
+answersOfGraph : List (String, List Decl) -> ScopeAnswers
+answersOfGraph graph =
+  scopeAnswersOf (resolveGraph (openWalk [] scopeCore) graph)
+
+-- The declarations of `main` in [graph] after the origin stamp, with [namespace]
+-- answering every spelling and every head.
+stampedMain : (String -> Ns -> String -> Option NameRef) ->
+  List (String, List Decl) ->
+  List Decl
+stampedMain namespace graph =
+  optionOr
+    []
+    (lookupAssoc "main" (snd (stampGraphTyOrigins namespace scopeCore graph)))
+
+-- The runtime catalog the spelling cells run against: two externs.
+catalogDecls : List Decl
+catalogDecls =
+  desugar
+    (parse """
+extern intToString : Int -> String
+extern Ref : a -> Ref a
+""")
+
+-- A module that exports the catalog's spelling as a value of its own.
+catalogShadow : String -> List Decl
+catalogShadow body =
+  desugar
+    (parse
+      ("""
+export
+intToString : Int -> String
+intToString _ = "m"
+""" ++ body))
+
+-- `main` over each rung that can answer the catalog spelling `intToString`: the
+-- prelude alone (`bare`), an own declaration (`own`), an explicit import
+-- (`expl`) and a wildcard import (`wild`).
+catalogGraph : List (String, List Decl)
+catalogGraph = [
+  ("m", catalogShadow ""),
+  (
+    "bare",
+    desugar (parse """
+f = intToString 1
+g = True
+h = Ref 1
+"""),
+  ),
+  (
+    "own",
+    desugar (parse """
+intToString _ = "own"
+f = intToString 1
+"""),
+  ),
+  (
+    "expl",
+    desugar (parse """
+import m.{intToString}
+f = intToString 1
+"""),
+  ),
+  (
+    "wild",
+    desugar (parse """
+import m.*
+f = intToString 1
+"""),
+  ),
+]
+
+-- [mid] of [catalogGraph] stamped as typecheck's module driver stamps it.
+stampedCatalog : String -> List Decl
+stampedCatalog mid =
+  let answers =
+    scopeAnswersOf (resolveGraph (openWalk catalogDecls scopeCore) catalogGraph)
+  stampedUnder
+    (answers.saReference mid)
+    mid
+    (optionOr [] (lookupAssoc mid catalogGraph))
+
+test "a bare runtime catalog extern holds its runtime identity unless an own, explicit or wildcard rung answers it" = expectEach
+  [
+    (
+      "prelude rung",
+      expectEqual
+        [declRef NsValue "runtime" "intToString"]
+        (refsOf "intToString" (stampedCatalog "bare")),
+    ),
+    (
+      "own",
+      expectEqual
+        [declRef NsValue "own" "intToString"]
+        (refsOf "intToString" (stampedCatalog "own")),
+    ),
+    (
+      "explicit",
+      expectEqual
+        [declRef NsValue "m" "intToString"]
+        (refsOf "intToString" (stampedCatalog "expl")),
+    ),
+    (
+      "wildcard",
+      expectEqual
+        [declRef NsValue "m" "intToString"]
+        (refsOf "intToString" (stampedCatalog "wild")),
+    ),
+    (
+      "no EVar left",
+      expectEqual
+        [0, 0, 0, 0]
+        (map
+          (mid => bareVarsOf "intToString" (stampedCatalog mid))
+          ["bare", "own", "expl", "wild"]),
+    ),
+  ]
+
+test "True holds the builtin constructor identity, and the catalog's Ref the runtime value it is" = expectEach
+  [
+    (
+      "True",
+      expectEqual
+        [Global (Ident NsCtor identOriginBuiltin "True")]
+        (refsOf "True" (stampedCatalog "bare")),
+    ),
+    (
+      "Ref",
+      expectEqual
+        [declRef NsValue "runtime" "Ref"]
+        (refsOf "Ref" (stampedCatalog "bare")),
+    ),
+  ]
+
+-- A prelude that uses its own interface method, its own constructor, a catalog extern and
+-- `True` in its own bodies.
+stampCore : List Decl
+stampCore =
+  desugar
+    (parse
+      """
+interface Same a where
+  same : a -> a -> Bool
+
+public export data Option a = Some a | None
+
+label : Int -> Option String
+label x = if same x 1 then Some (intToString x) else None
+
+flag = True
+""")
+
+-- [stampCore] stamped as a drive stamps core's text checked under [mid]: the prelude
+-- pass checks it as `""`, core's text as the program's module as `core`.
+stampedCore : String -> List Decl
+stampedCore mid =
+  let answers =
+    scopeAnswersOf (resolveGraph (openWalk catalogDecls stampCore) [])
+  stampedUnder (answers.saReference mid) mid stampCore
+
+-- The `EVar`s left in the bodies of [decls].
+varsLeft : List Decl -> Int
+varsLeft = varsNamed (_ => True)
+
+test "core's own method, constructor, catalog extern and True hold the identity core's scope binds, under the prelude pass's id and core's alike" = expectEach
+  [
+    (
+      "method",
+      expectEqual
+        [declRef NsMethod "core" "same"]
+        (refsOf "same" (stampedCore "")),
+    ),
+    (
+      "constructor",
+      expectEqual
+        [declRef NsCtor "core" "Some", declRef NsCtor "core" "None"]
+        (refsOf "Some" (stampedCore "") ++ refsOf "None" (stampedCore "")),
+    ),
+    (
+      "catalog extern",
+      expectEqual
+        [declRef NsValue "runtime" "intToString"]
+        (refsOf "intToString" (stampedCore "")),
+    ),
+    (
+      "True",
+      expectEqual
+        [Global (Ident NsCtor identOriginBuiltin "True")]
+        (refsOf "True" (stampedCore "")),
+    ),
+    (
+      "core's id answers as the prelude pass's",
+      expectEqual
+        (map (n => refsOf n (stampedCore "")) stampCoreNames)
+        (map (n => refsOf n (stampedCore "core")) stampCoreNames),
+    ),
+    (
+      "no EVar left",
+      expectEqual [0, 0] (map (mid => varsLeft (stampedCore mid)) ["", "core"]),
+    ),
+  ]
+
+stampCoreNames : List String
+stampCoreNames = ["same", "Some", "None", "intToString", "True", "x"]
+
+-- A single file whose imports name core under `C` and, once a string interpolates,
+-- under the generated `$core`.
+aliasFile : List Decl
+aliasFile =
+  desugar (parse """
+import core as C
+f = C.optionOr 0 None
+g = "\\{1}"
+""")
+
+-- The file stamped as a drive of a single file stamps it.
+stampedFile : List Decl
+stampedFile =
+  let rp = resolveFile (openWalk [] scopeCore) "main" aliasFile
+  let answers = scopeAnswersOf rp
+  stampedUnder (answers.saReference "main") "main" aliasFile
+
+test "in a single file an alias-qualified core spelling, the generated one included, holds core's declaration" = expectEach
+  [
+    (
+      "C.n",
+      expectEqual
+        [declRef NsValue "core" "optionOr"]
+        (refsOf "C.optionOr" stampedFile),
+    ),
+    (
+      "$core.n",
+      expectEqual
+        [declRef NsValue "core" "display"]
+        (refsOf "$core.display" stampedFile),
+    ),
+    (
+      "no EVar left",
+      expectEqual
+        [0, 0]
+        [
+          bareVarsOf "C.optionOr" stampedFile,
+          bareVarsOf "$core.display" stampedFile,
+        ],
+    ),
+  ]
+
+-- Module [mid] of [scopeGraph] stamped as typecheck's module driver stamps it, with
+-- the scope answers the drive hands it.
+stampedOver : String -> List Decl
+stampedOver mid =
+  let answers = answersOfGraph scopeGraph
+  stampedUnder
+    (answers.saReference mid)
+    mid
+    (optionOr [] (lookupAssoc mid scopeGraph))
+
+test "an imported, wildcard-imported, prelude, generated and qualified occurrence holds the identity the module's scope binds, its spelling unchanged" =
+  let decls = stampedOver "main"
+  expectEach [
+    (
+      "explicit",
+      expectEqual
+        [declRef NsValue "lib" "explicitV"]
+        (refsOf "explicitV" (filterList (d => declNamed "useExplicit" d) decls)),
+    ),
+    (
+      "wildcard",
+      expectEqual
+        [declRef NsValue "lib" "wildV"]
+        (refsOf "wildV" (filterList (d => declNamed "useWild" d) decls)),
+    ),
+    (
+      "prelude",
+      expectEqual [declRef NsValue "core" "optionOr"] (refsOf "optionOr" decls),
+    ),
+    (
+      "generated $core.n",
+      expectEqual
+        [declRef NsValue "core" "display"]
+        (refsOf "$core.display" decls),
+    ),
+    (
+      "qualified A.n",
+      expectEqual [declRef NsValue "lib" "wildV"] (refsOf "L.wildV" decls),
+    ),
+    (
+      "own interface method",
+      expectEqual [declRef NsMethod "main" "area"] (refsOf "area" decls),
+    ),
+  ]
+
+test "an own top-level value keeps the identity the stamp mints, which the scope's own rung answers alike" =
+  let answers = answersOfGraph scopeGraph
+  let (top, _) =
+    stampTopScope "main" (optionOr [] (lookupAssoc "main" scopeGraph))
+  expectEach [
+    (
+      "useExplicit",
+      expectEqual
+        (omLookup "useExplicit" top)
+        (answers.saReference "main" "useExplicit"),
+    ),
+    (
+      "useOwn",
+      expectEqual (omLookup "useOwn" top) (answers.saReference "main" "useOwn"),
+    ),
+    (
+      "a minted identity",
+      expectEqual
+        (Some (declRef NsValue "main" "useOwn"))
+        (omLookup "useOwn" top),
+    ),
+  ]
+
+test "a local binder shadowing an imported name stays Local, and an ambiguous or unbound spelling stays EVar" =
+  let decls = stampedOver "main"
+  let shadowed = filterList (d => declNamed "useShadowed" d) decls
+  expectEach [
+    (
+      "local",
+      expectEqual [True] (map isLocalRef (refsOf "explicitV" shadowed)),
+    ),
+    ("ambiguous: no reference", expectEqual [] (refsOf "shared" decls)),
+    ("ambiguous: still EVar", expectEqual 1 (bareVarsOf "shared" decls)),
+    ("unbound: no reference", expectEqual [] (refsOf "nowhere" decls)),
+    ("unbound: still EVar", expectEqual 1 (bareVarsOf "nowhere" decls)),
+    (
+      "unbound constructor: no reference",
+      expectEqual [] (refsOf "Nowhere" decls),
+    ),
+    (
+      "unbound constructor: still EVar",
+      expectEqual 1 (bareVarsOf "Nowhere" decls),
+    ),
+  ]
+
+test "an own, explicitly imported, wildcard-imported and prelude constructor holds the identity the module's scope binds" =
+  let decls = stampedOver "main"
+  expectEach [
+    ("own", expectEqual [declRef NsCtor "main" "Own"] (refsOf "Own" decls)),
+    (
+      "explicit",
+      expectEqual [declRef NsCtor "third" "Exp"] (refsOf "Exp" decls),
+    ),
+    (
+      "wildcard",
+      expectEqual [declRef NsCtor "other" "Wild"] (refsOf "Wild" decls),
+    ),
+    (
+      "prelude",
+      expectEqual [declRef NsCtor "core" "None"] (refsOf "None" decls),
+    ),
+  ]
+
+test "only two segments owned by an alias lose their qualifier" =
+  let ctx = aliasCtx ["Δ"] (_ _ => None)
+  let shorten = unqualIfExported (n _ => n /= "Δ.Hidden") ctx
+  expectEach [
+    ("Unicode alias", expectEqual "葉" (shorten "Δ.葉")),
+    ("bare", expectEqual "葉" (shorten "葉")),
+    ("other alias", expectEqual "L.葉" (shorten "L.葉")),
+    ("unexported", expectEqual "Δ.Hidden" (shorten "Δ.Hidden")),
+    ("three segments", expectEqual "Δ.Inner.葉" (shorten "Δ.Inner.葉")),
+  ]
+
+-- `main` reaches `lib`'s constructors only through the alias `L`: nothing binds a bare
+-- `Node`.
+aliasOnlyGraph : List (String, List Decl)
+aliasOnlyGraph = [
+  (
+    "lib",
+    desugar (parse "public export data Tree = Leaf | Node Int\n"),
+  ),
+  (
+    "main",
+    desugar (parse """
+import lib as L
+
+useAlias = L.Node 5
+"""),
+  ),
+]
+
+test "an alias-qualified constructor the strip shortens holds the identity its written spelling names" =
+  let answers = answersOfGraph aliasOnlyGraph
+  let stamped = stampedMain answers.saNamespace aliasOnlyGraph
+  let unanswered =
+    stampedMain
+      (mid ns n => if ns == NsCtor then None else answers.saNamespace mid ns n)
+      aliasOnlyGraph
+  expectEach [
+    (
+      "lib's Node",
+      expectEqual [declRef NsCtor "lib" "Node"] (refsOf "Node" stamped),
+    ),
+    (
+      "no EVar left",
+      expectEqual
+        [0, 0]
+        [bareVarsOf "Node" stamped, bareVarsOf "L.Node" stamped],
+    ),
+    (
+      "no constructor answer: not shortened",
+      expectEqual
+        [0, 1]
+        [bareVarsOf "Node" unanswered, bareVarsOf "L.Node" unanswered],
+    ),
+  ]
+
+-- `lib` declares a type, an interface, a label and a value; `main` reads each
+-- through a wildcard import or the alias `L`, and the prelude's `Option` and the
+-- builtin `Int` through no import.
+originGraph : List (String, List Decl)
+originGraph = [
+  (
+    "lib",
+    desugar
+      (parse
+        """
+public export data T = T
+
+export
+interface Shape a where
+  area : a -> Int
+
+export effect Store
+
+export
+size : Int
+size = 1
+"""),
+  ),
+  (
+    "main",
+    desugar
+      (parse
+        """
+import lib.*
+import lib as L
+
+data Box a = Box a
+
+f : T -> Option Int -> Int
+f _ _ = 1
+
+g : Shape a => a -> Int
+g x = area x
+
+interface Shape2 a requires Shape a where
+  area2 : a -> Int
+
+impl Shape (Box a) requires Shape a where
+  area _ = 1
+
+h : Int -> <Store> Int
+h x = x
+
+data Dir (d : Authority Store) = Dir
+
+useCtor = L.T
+useValue = L.size
+"""),
+  ),
+]
+
+-- Every origin the stamp left on [decls] by carrier and spelling: a type head as
+-- `type T`, a label as `label L`, an interface occurrence by its carrier, and a
+-- label in a kind as `kind L`.
+originRows : List Decl -> List ((String, String), TyConOrigin)
+originRows decls =
+  let rows = Ref []
+  let noteTy t = match t
+    TyCon { tyConName = n, tyConOrigin = o, ... } =>
+      rows := (("type", n), o) :: !rows
+      (t, False)
+    TyEffect atoms _ _ =>
+      rows := map (a => (("label", a.eatLabel), a.eatOrigin)) atoms ++ !rows
+      (t, False)
+    _ => (t, False)
+  let noteIface tag n o =
+    rows := ((tag, n), o) :: !rows
+    o
+  let _ = map (mapOriginsInDecl noteTy noteIface) decls
+  !rows ++ flatMap kindRows decls
+
+kindRows : Decl -> List ((String, String), TyConOrigin)
+kindRows (DData { dataParamKinds = ks, ... }) = flatMap authorityRow ks
+kindRows _ = []
+
+authorityRow : Option KindAnn -> List ((String, String), TyConOrigin)
+authorityRow (Some (KindAuthority l o _ _)) = [(("kind", l), o)]
+authorityRow _ = []
+
+-- The origins [rows] hold for [key], one per occurrence, as `mod:<id>`,
+-- `builtin` or `unresolved`.
+originsAt : (String, String) ->
+  List ((String, String), TyConOrigin) ->
+  List String
+originsAt key rows =
+  map (r => originText (snd r)) (filterList (r => fst r == key) rows)
+
+originText : TyConOrigin -> String
+originText OriginBuiltin = "builtin"
+originText (OriginModule m) = "mod:\{m}"
+originText _ = "unresolved"
+
+test "every head, label and interface occurrence takes the declaring module of what the module's scope binds its spelling to" =
+  let answers = answersOfGraph originGraph
+  let stamped = stampedMain answers.saNamespace originGraph
+  let rows = originRows stamped
+  let lib = "mod:lib"
+  expectEach [
+    ("type head", expectEqual [lib] (originsAt ("type", "T") rows)),
+    (
+      "prelude type",
+      expectEqual ["mod:core"] (originsAt ("type", "Option") rows),
+    ),
+    (
+      "builtin type",
+      expectEqual ["builtin"] (dedup (originsAt ("type", "Int") rows)),
+    ),
+    (
+      "constraint",
+      expectEqual [lib] (originsAt ("constraintOrigin", "Shape") rows),
+    ),
+    ("super", expectEqual [lib] (originsAt ("superOrigin", "Shape") rows)),
+    ("impl", expectEqual [lib] (originsAt ("implOrigin", "Shape") rows)),
+    ("require", expectEqual [lib] (originsAt ("requireOrigin", "Shape") rows)),
+    ("label", expectEqual [lib] (originsAt ("label", "Store") rows)),
+    ("kind authority", expectEqual [lib] (originsAt ("kind", "Store") rows)),
+    ("strip yes", expectEqual [declRef NsCtor "lib" "T"] (refsOf "T" stamped)),
+    (
+      "strip no for a value",
+      expectEqual
+        [1, 0]
+        [bareVarsOf "L.size" stamped, bareVarsOf "size" stamped],
+    ),
+  ]
+
+-- `a` and `b` each export a type `T`, and `main` imports both by wildcard.
+ambiguousTypeGraph : List (String, List Decl)
+ambiguousTypeGraph = [
+  ("a", desugar (parse "public export data T = A\n")),
+  ("b", desugar (parse "public export data T = B\n")),
+  (
+    "main",
+    desugar (parse """
+import a.*
+import b.*
+
+f : T -> Int
+f _ = 1
+"""),
+  ),
+]
+
+test "a head the module's scope binds to two declarations is left unresolved" =
+  let answers = answersOfGraph ambiguousTypeGraph
+  let stamped = stampedMain answers.saNamespace ambiguousTypeGraph
+  expectEqual ["unresolved"] (originsAt ("type", "T") (originRows stamped))
+
+test "a test driver whose module has no scope gets no answer and every imported name stays EVar" =
+  let decls = stampedWith "m" "f = optionOr 0 None\n"
+  expectEach [
+    ("no reference", expectEqual [] (refsOf "optionOr" decls)),
+    ("still EVar", expectEqual 1 (bareVarsOf "optionOr" decls)),
+  ]
+
+declNamed : String -> Decl -> Bool
+declNamed n (DFunDef _ m _ _ _ _) = n == m
+declNamed n (DAttrib _ d) = declNamed n d
+declNamed _ _ = False
+
+-- ── located errors: a qualified occurrence, a duplicate interface method ──
+
+-- `d` and `f` each declare a value `pick`, `c` an interface method `pick`, and
+-- `hub` re-exports `d`'s and `c`'s.  `own` re-exports `c`'s and declares a method
+-- `pick` of its own, which survives beside it (L10(a)).  `r1` and `r2` each
+-- re-export `d`'s.
+qualifiedKnown : OrdMap ModuleExports
+qualifiedKnown =
+  let core = coreExports []
+  let d =
+    buildExportsWith
+      core
+      omEmpty
+      "d"
+      (exportedDecls """
+export
+pick : Int -> Int
+pick n = n
+""")
+      []
+  let c = buildExportsWith core omEmpty "c" (exportedDecls
+    """
+export interface Pick a where
+  pick : a -> Int
+""") [
+    "pick",
+  ]
+  let f =
+    buildExportsWith
+      core
+      omEmpty
+      "f"
+      (exportedDecls """
+export
+pick : Int -> Int
+pick n = n
+""")
+      []
+  let known = omInsert "f" f (omInsert "c" c (omInsert "d" d omEmpty))
+  let reexport mid src = buildExportsWith core known mid (exportedDecls src) []
+  let own = buildExportsWith core known "own" (exportedDecls
+    """
+export import c.*
+
+export interface Pick2 a where
+  pick : a -> Int
+""") [
+    "pick",
+  ]
+  fold
+    (m (mid, exp) => omInsert mid exp m)
+    known
+    [
+      ("hub", reexport "hub" """
+export import d.*
+export import c.*
+"""),
+      ("r1", reexport "r1" "export import d.{pick}\n"),
+      ("r2", reexport "r2" "export import d.*\n"),
+      ("own", own),
+    ]
+
+-- Each error of resolving [src] against `qualifiedKnown`: its code, span and
+-- message.
+qualifiedErrors : String -> List (String, List (Int, Int, Int), String)
+qualifiedErrors src =
+  map
+    (e => (codeText (resErrorCode e), errorSpan e, ppResError e))
+    (snd
+      (resolveModule [] [] qualifiedKnown "main" (desugar (parseLocated src))))
+
+test "L10: an alias carrying two declarations of a name is ambiguous at the qualified occurrence" = expectEach
+  [
+    (
+      "a value and a method through one hub",
+      expectEqual
+        [
+          (
+            "R-AMBIGUOUS-OCCURRENCE",
+            [(3, 7, 13)],
+            "ambiguous occurrence: `H.pick` is bound through the alias `H` (importing `hub`) to 2 declarations, in both `d` and `c`; an alias does not separate the declarations it carries, so import it under a member alias from the module that declares the one you mean: `import d.{pick as <name>}` or `import c.{pick as <name>}`",
+          ),
+        ]
+        (qualifiedErrors """
+import hub as H
+
+main = H.pick 5
+"""),
+    ),
+    (
+      "two imports under one alias",
+      expectEqual
+        [
+          (
+            "R-AMBIGUOUS-OCCURRENCE",
+            [(4, 7, 13)],
+            "ambiguous occurrence: `A.pick` is bound through the alias `A` (importing `c`, `d`) to 2 declarations, in both `c` and `d`; an alias does not separate the declarations it carries, so import it under a member alias from the module that declares the one you mean: `import c.{pick as <name>}` or `import d.{pick as <name>}`",
+          ),
+        ]
+        (qualifiedErrors """
+import c as A
+import d as A
+
+main = A.pick 5
+"""),
+    ),
+    (
+      "one declaration under the alias",
+      expectEqual [] (qualifiedErrors """
+import d as D
+
+main = D.pick 5
+"""),
+    ),
+  ]
+
+-- The message of each error of resolving [src] against `qualifiedKnown`.
+qualifiedMessages : String -> List String
+qualifiedMessages src = map errorMessage (qualifiedErrors src)
+
+errorMessage : (String, List (Int, Int, Int), String) -> String
+errorMessage (_, _, msg) = msg
+
+test "L10(a): the remedy names each declaring module, and says when that module's own surface cannot separate its declaration" = expectEach
+  [
+    (
+      "the alias names a module whose own method survives beside the one it re-exports",
+      expectEqual
+        [
+          "ambiguous occurrence: `O.pick` is bound through the alias `O` (importing `own`) to 2 declarations, in both `own` and `c`; an alias does not separate the declarations it carries, so import it under a member alias from the module that declares the one you mean: `import c.{pick as <name>}`; `own` declares a `pick` and also re-exports another, which no import of `own` separates",
+        ]
+        (qualifiedMessages """
+import own as O
+
+main = O.pick 5
+"""),
+    ),
+    (
+      "a member alias of that module",
+      expectEqual
+        [
+          "ambiguous occurrence: `p` is bound to 2 declarations imported from `own`, which exports both; an alias of that import binds both, so import it from the module that declares the one you mean instead: `import c.{pick as p}`; `own` declares a `pick` and also re-exports another, which no import of `own` separates",
+        ]
+        (qualifiedMessages """
+import own.{pick as p}
+
+main = p 5
+"""),
+    ),
+  ]
+
+test "L10(b): the importer list names every import under the alias that binds the name" =
+  expectEqual
+    [
+      "ambiguous occurrence: `A.pick` is bound through the alias `A` (importing `r1`, `r2`, `f`) to 2 declarations, in both `d` and `f`; an alias does not separate the declarations it carries, so import it under a member alias from the module that declares the one you mean: `import d.{pick as <name>}` or `import f.{pick as <name>}`",
+    ]
+    (qualifiedMessages
+      """
+import r1 as A
+import r2 as A
+import f as A
+
+main = A.pick 5
+""")
+
+test "a duplicate interface method is located at its later declaration" =
+  expectEqual
+    [(4, 2, 3)]
+    (sigErrorSpans
+      "R-DUPLICATE-IFACE-METHOD"
+      """
+interface A a where
+  m : a -> Int
+interface B a where
+  m : a -> Int
+main = 1
+""")
+
+-- ── the resolved program ────────────────────────────────────────────────────
+
+-- The runtime and prelude the resolve fixtures are graded against, as
+-- `entries/resolve_main.mdk` reads them: the runtime desugared, the prelude's
+-- names from its parse.
+fixturePrelude : Unit -> <FileRead> Result String (List Decl, List Decl)
+fixturePrelude _ = do
+  rsrc <- readFile "stdlib/runtime.mdk"
+  csrc <- readFile "stdlib/core.mdk"
+  Ok (desugar (parse rsrc), parse csrc)
+
+nonBlankSorted : List String -> List String
+nonBlankSorted xs = sort (filterList (x => trim x /= "") xs)
+
+-- A fixture's errors as the producer under test reports them (`frProduced`), as
+-- the old entry point reports them (`frOld`) and as its expected file states
+-- them (`frWant`), each sorted.
+data FixtureRow = FixtureRow {
+  frName : String,
+  frProduced : List String,
+  frOld : List String,
+  frWant : List String,
+}
+
+-- One single-file fixture as `resolveFile` reports it, as `resolveProgram`
+-- reports it, and as its `.expected` lines state it, each sorted.
+fileFixtureRow : List Decl ->
+  List Decl ->
+  String ->
+  <FileRead> Result String FixtureRow
+fileFixtureRow rt core path = do
+  src <- readFile path
+  want <- readFile "\{dirname path}/\{stem path}.expected"
+  let prog = desugar (parse src)
+  Ok FixtureRow {
+    frName = stem path,
+    frProduced =
+      resolvedErrors (resolveFile (openWalk rt core) "main" prog)
+        |> map ppResError
+        |> sort,
+    frOld = sort (map ppResError (resolveProgram rt core prog)),
+    frWant = nonBlankSorted (lines want),
+  }
+
+-- One graph fixture (its `order` names its modules dependency-first) as
+-- `resolveGraph` reports it, as `resolveModulesToLines` reports it, and as its
+-- `expected` lines state it, each sorted.
+graphFixtureRow : List Decl ->
+  List Decl ->
+  String ->
+  <FileRead> Result String FixtureRow
+graphFixtureRow rt core dir = do
+  order <- readFile "\{dir}/order"
+  want <- readFile "\{dir}/expected"
+  mods <- fixtureModules dir (words order)
+  Ok FixtureRow {
+    frName = basename dir,
+    frProduced =
+      resolvedErrors (resolveGraph (openWalk rt core) mods)
+        |> map resErrorSexp
+        |> sort,
+    frOld = nonBlankSorted (lines (resolveModulesToLines rt core mods)),
+    frWant = nonBlankSorted (lines want),
+  }
+
+fixtureModules : String ->
+  List String ->
+  <FileRead> Result String (List (String, List Decl))
+fixtureModules dir files = allRows (fixtureModule dir) files
+
+fixtureModule : String -> String -> <FileRead> Result String (String, List Decl)
+fixtureModule dir f = do
+  src <- readFile "\{dir}/\{f}"
+  Ok (stem f, desugar (parse src))
+
+-- Each row's producer errors against the old entry point's and the fixture's
+-- stated ones.
+producerAgrees : FixtureRow -> (String, Expectation)
+producerAgrees row = (
+  row.frName,
+  expectAll [
+    expectEqual row.frOld row.frProduced,
+    expectEqual row.frWant row.frProduced,
+  ],
+)
+
+allRows : (String -> <FileRead> Result String a) ->
+  List String ->
+  <FileRead> Result String (List a)
+allRows _ [] = Ok []
+allRows row (p :: rest) = do
+  here <- row p
+  others <- allRows row rest
+  Ok (here :: others)
+
+-- Every single-file resolve fixture's row.
+fileFixtureRows : Unit -> <FileRead> Result String (List FixtureRow)
+fileFixtureRows _ = do
+  prelude <- fixturePrelude ()
+  files <- fixtureFilesIn "test/resolve_fixtures"
+  allRows
+    (fileFixtureRow (fst prelude) (snd prelude))
+    (filterList (endsWith ".mdk") files)
+
+-- Every multi-module resolve fixture's row.
+graphFixtureRows : Unit -> <FileRead> Result String (List FixtureRow)
+graphFixtureRows _ = do
+  prelude <- fixturePrelude ()
+  dirs <- fixtureDirs "test/resolve_module_fixtures"
+  allRows (graphFixtureRow (fst prelude) (snd prelude)) (sort dirs)
+
+test "the single-file producer reports what resolveProgram and each resolve fixture's .expected state" =
+  match fileFixtureRows ()
+    Err e => fail e
+    Ok rows => expectAll [
+      expectAtLeast 22 (length rows),
+      expectEach (map producerAgrees rows),
+    ]
+
+test "the graph producer reports what resolveModulesToLines and each module fixture's expected state" =
+  match graphFixtureRows ()
+    Err e => fail e
+    Ok rows => expectAll
+      [
+        expectAtLeast 20 (length rows),
+        -- half of them state at least one error, so agreement is not
+        -- agreement on nothing
+        expectAtLeast
+          10
+          (length (filterList (row => not (isEmpty row.frWant)) rows)),
+        expectEach (map producerAgrees rows),
+      ]
+
+-- The errors a graph of (id, source) modules resolves to, as s-expressions.
+graphSexps : List (String, String) -> List String
+graphSexps mods =
+  resolvedErrors
+      (resolveGraph
+        (openWalk [] [])
+        (map ((mid, src) => (mid, desugar (parse src))) mods))
+    |> map resErrorSexp
+
+-- One spelling of each of the four scope-answered namespaces beside values,
+-- declared differently by `a` and by `b`: the modules `name_scope_test.mdk`'s
+-- `spacesA` and `spacesB` declare, kept equal by hand because a test module
+-- imported by another loses its sibling view, so neither can import the other.
+spaceModules : List (String, String)
+spaceModules = [
+  (
+    "a",
+    """public export data T = Node Int
+export interface I x where
+  im : x -> Int
+export effect E
+""",
+  ),
+  (
+    "b",
+    """public export data T = Node String
+export interface I x where
+  jm : x -> Int
+export effect E
+""",
+  ),
+]
+
+-- Expected verdicts are the namespace ladder (SHADOW-SEMANTICS NS1-NS5): an
+-- explicit import answers over a wildcard one but for constructors, which take
+-- one import rung; a bare import installs labels; an own declaration answers
+-- over a wildcard import silently and an explicit import of it is an error;
+-- a label is reported by its declaring module.
+test "a constructor, type, interface or label occurrence is decided by its namespace's ladder" =
+  let main src = graphSexps (spaceModules ++ [("main", src)])
+  expectEach [
+    (
+      "constructor and its type, explicit beside wildcard: the type answers",
+      expectEqual
+        ["(AmbiguousConstructor \"Node\" \"a\" \"b\")"]
+        (main """import a.{T(..)}
+import b.*
+
+f : T -> Int
+f (Node n) = n
+"""),
+    ),
+    (
+      "type, explicit over wildcard",
+      expectEqual
+        []
+        (main """import a.{T}
+import b.*
+
+g : T -> Int
+g _ = 0
+"""),
+    ),
+    (
+      "interface, explicit over wildcard",
+      expectEqual
+        []
+        (main """import a.{I}
+import b.*
+
+h : I x => x -> Int
+h _ = 0
+"""),
+    ),
+    (
+      "label, explicit over wildcard",
+      expectEqual
+        []
+        (main """import a.{E}
+import b.*
+
+k : Int -> <E> Int
+k x = x
+"""),
+    ),
+    (
+      "label, two bare imports",
+      expectEqual
+        ["(AmbiguousEffect \"E\" \"a\" \"b\")"]
+        (main """import a
+import b
+
+k : Int -> <E> Int
+k x = x
+"""),
+    ),
+    (
+      "own constructor and type over two wildcard imports",
+      expectEqual
+        []
+        (main
+          """import a.*
+import b.*
+
+data T = Node Int
+
+f : T -> Int
+f (Node n) = n
+"""),
+    ),
+    (
+      "own label over two wildcard imports",
+      expectEqual
+        []
+        (main
+          """import a.*
+import b.*
+
+effect E
+
+k : Int -> <E> Int
+k x = x
+"""),
+    ),
+    (
+      "an explicit import of an own constructor, type and label",
+      expectEqual
+        [
+          "(ImportOwnName \"T\")",
+          "(ImportOwnName \"Node\")",
+          "(ImportOwnName \"E\")",
+        ]
+        (main
+          """import a.{T(..), E}
+
+data T = Node Int
+
+effect E
+
+f : T -> Int
+f (Node n) = n
+"""),
+    ),
+    (
+      "a label declared twice by the module",
+      expectEqual
+        []
+        (main """effect E
+effect E
+
+k : Int -> <E> Int
+k x = x
+"""),
+    ),
+    (
+      "a label through a hub is reported by its declaring module",
+      expectEqual
+        ["(AmbiguousEffect \"E\" \"a\" \"b\")"]
+        (graphSexps
+          (spaceModules
+            ++ [
+              ("hub", "export import a.*\n"),
+              (
+                "main",
+                """import hub.*
+import b.*
+
+k : Int -> <E> Int
+k x = x
+""",
+              ),
+            ])),
+    ),
+  ]
+
+-- Three modules: `b` imports `a` and names an unbound value; `c` stands alone.
+restrictionGraph : List (String, List Decl)
+restrictionGraph = [
+  (
+    "a",
+    desugar (parse """export
+av : Int
+av = 1
+"""),
+  ),
+  (
+    "b",
+    desugar (parse """import a.{av}
+
+bv = missing av
+"""),
+  ),
+  ("c", desugar (parse "cv = 3\n")),
+]
+
+test "a restriction keeps exactly the modules it names, in dependency order" =
+  let resolved = resolveGraph (openWalk [] []) restrictionGraph
+  let kept = restrictResolved ["c", "a"] resolved
+  expectEach [
+    (
+      "the graph resolves every module",
+      expectEqual ["a", "b", "c"] (map fst (resolvedModules resolved)),
+    ),
+    (
+      "the unbound name is b's alone",
+      expectEqual
+        [("a", []), ("b", ["unbound variable `missing`"]), ("c", [])]
+        (map
+          ((m, es) => (m, map ppResError es))
+          (resolvedErrorsByModule resolved)),
+    ),
+    (
+      "the restriction keeps a and c",
+      expectEqual ["a", "c"] (map fst (resolvedModules kept)),
+    ),
+    (
+      "and their errors alone",
+      expectEqual
+        [("a", []), ("c", [])]
+        (resolvedErrorsByModule kept |> map ((m, es) => (m, map ppResError es))),
+    ),
+  ]
+
+-- `a` has the one resolve error, `b` imports `a`, `c` imports only `b`, and `d`
+-- imports nothing: the rule rejects `a`, and every module that imports a
+-- rejected one directly (`b`) or through others (`c`), and nothing else.
+rejectionGraph : List (String, List Decl)
+rejectionGraph = [
+  (
+    "a",
+    desugar (parse """export
+av : Int
+av = missing
+"""),
+  ),
+  (
+    "b",
+    desugar (parse """import a.{av}
+
+export
+bv : Int
+bv = av
+"""),
+  ),
+  (
+    "c",
+    desugar (parse """import b.{bv}
+
+cv : Int
+cv = bv
+"""),
+  ),
+  ("d", desugar (parse "dv : Int\ndv = 3\n")),
+]
+
+test "the rejected set is each module with an error and each importer of one, transitively" =
+  let resolved = resolveGraph (openWalk [] []) rejectionGraph
+  expectEach [
+    (
+      "only a carries a resolve error",
+      expectEqual
+        [("a", 1), ("b", 0), ("c", 0), ("d", 0)]
+        (map ((m, es) => (m, length es)) (resolvedErrorsByModule resolved)),
+    ),
+    (
+      "a, b and c are rejected and d is not",
+      expectEqual ["a", "b", "c"] (sort (resolvedRejectedModules resolved)),
+    ),
+  ]
+
+-- ── the entry resolved again (`resolveLastAgain`) ──────────────────────────
+
+-- A program as the comparison reads it: each module's id and decls (rendered),
+-- and each module's errors (`Decl` has no `Eq`).
+programView : ResolvedProgram ->
+  (List (String, String), List (String, List String))
+programView r = (
+  map ((mid, decls) => (mid, programToSexp decls)) (resolvedModules r),
+  map ((mid, es) => (mid, map ppResError es)) (resolvedErrorsByModule r),
+)
+
+test "reusing a library check preserves project and entry body diagnostics" =
+  let graph = restrictionGraph ++ [("entry", desugar (parse "main = absent\n"))]
+  let walk =
+    { openWalk [] [] | rwAllowInternal = False, rwTrusted = ["a", "entry"] }
+  let checked = resolveGraphWithCheckedLibraries ["a", "b", "entry"] walk graph
+  expectEqual
+    [
+      ("a", []),
+      ("b", ["unbound variable `missing`"]),
+      ("c", []),
+      ("entry", ["unbound variable `absent`"]),
+    ]
+    (snd (programView checked))
+
+test "a checked library keeps its import errors and its public method exports" =
+  let base = desugar (parse "export shared = 1\nsecret = 2\n")
+  let lib =
+    desugar
+      (parse
+        """import base.{shared, secret}
+shared = 3
+export interface Voice a where
+  speak : a -> Int
+interface Hidden a where
+  whisper : a -> Int
+""")
+  let entry = desugar (parse "import lib.{speak}\nmain = speak\n")
+  let graph = [("base", base), ("lib", lib), ("entry", entry)]
+  let view result =
+    let errors =
+      map
+        ((mid, es) => (mid, map (e => codeText (resErrorCode e)) es))
+        (resolvedErrorsByModule result)
+    let values =
+      map
+        ((e : ModuleExports) => e.expValues)
+        (omLookup "lib" (resolvedExportTable result))
+    (errors, values)
+  let want = (
+    [
+      ("base", []),
+      ("lib", ["R-PRIVATE-NAME", "R-IMPORT-OWN-NAME"]),
+      ("entry", []),
+    ],
+    Some ["speak"],
+  )
+  let walk = openWalk [] []
+  expectEach [
+    ("ordinary resolution", expectEqual want (view (resolveGraph walk graph))),
+    (
+      "reused body check",
+      expectEqual
+        want
+        (view (resolveGraphWithCheckedLibraries ["lib"] walk graph)),
+    ),
+  ]
+
+-- The graph [mods] with [extra] appended to its entry, as `resolveLastAgain`
+-- derives it from the written graph's value, beside a whole resolve of the
+-- appended graph.
+againBesideWhole : ResolveWalk ->
+  List (String, List Decl) ->
+  List Decl ->
+  ((List (String, String), List (String, List String)), (List (String, String), List (String, List String)))
+againBesideWhole walk mods extra =
+  let appended = injectIntoLast extra mods
+  let entryDecls = option [] snd (last appended)
+  (
+    programView (resolveLastAgain walk (resolveGraph walk mods) entryDecls),
+    programView (resolveGraph walk appended),
+  )
+
+-- `a` exports a value, `b` imports it and exports one of its own, and the entry
+-- imports both.
+plainGraph : List (String, List Decl)
+plainGraph = [
+  (
+    "a",
+    desugar (parse """export
+av : Int
+av = 1
+"""),
+  ),
+  (
+    "b",
+    desugar (parse """import a.{av}
+
+export
+bv : Int
+bv = av
+"""),
+  ),
+  (
+    "e",
+    desugar (parse """import a.{av}
+import b.{bv}
+
+both x y = x
+"""),
+  ),
+]
+
+-- `bit` keeps `secret` private; its test sibling `bit_test` imports it.
+siblingGraph : List (String, List Decl)
+siblingGraph = [
+  (
+    "bit",
+    desugar
+      (parse """secret : Int
+secret = 1
+
+export
+shown : Int
+shown = 2
+"""),
+  ),
+  (
+    "bit_test",
+    desugar (parse """import bit.{secret}
+
+kept = secret
+"""),
+  ),
+]
+
+bitSibling : List SiblingPair
+bitSibling = [SiblingPair { spSibling = "bit_test", spSubject = "bit" }]
+
+test "library check reuse still reports orphan signatures in projects, test siblings and the entry" =
+  let orphan = desugar (parse "orphan : Int\n")
+  let graph = [
+    ("bit", []),
+    ("bit_test", orphan),
+    ("project", orphan),
+    ("entry", orphan),
+  ]
+  let walk = { openWalk [] [] |
+    rwAllowInternal = False,
+    rwTrusted = ["bit", "bit_test", "entry"],
+    rwSibling = bitSibling,
+  }
+  let resolved = resolveGraphWithCheckedLibraries (map fst graph) walk graph
+  let errors = [orphanMessage "orphan"]
+  expectEqual
+    [("bit", []), ("bit_test", errors), ("project", errors), ("entry", errors)]
+    (snd (programView resolved))
+
+test "the entry resolved again is the appended graph resolved whole" =
+  let walk = openWalk [] []
+  let siblingWalk = { walk | rwSibling = bitSibling }
+  let (plainAgain, plainWhole) =
+    againBesideWhole walk plainGraph (desugar (parse "dt0 = both av bv\n"))
+  let (siblingAgain, siblingWhole) =
+    againBesideWhole siblingWalk siblingGraph (desugar (parse "dt0 = secret\n"))
+  let (errAgain, errWhole) =
+    againBesideWhole walk plainGraph (desugar (parse "dt0 = both av nowhere\n"))
+  expectEach [
+    ("a plain graph", expectEqual plainWhole plainAgain),
+    (
+      "a plain graph's appended binding resolves",
+      expectEqual [("a", []), ("b", []), ("e", [])] (snd plainAgain),
+    ),
+    ("an entry that is a test sibling", expectEqual siblingWhole siblingAgain),
+    (
+      "the sibling reads its subject's private name in the appended binding",
+      expectEqual [("bit", []), ("bit_test", [])] (snd siblingAgain),
+    ),
+    ("an appended binding with a resolve error", expectEqual errWhole errAgain),
+    (
+      "the error is the entry's alone",
+      expectEqual
+        [("a", []), ("b", []), ("e", ["unbound variable `nowhere`"])]
+        (snd errAgain),
+    ),
+  ]
+
+-- A single file's scope (SHADOW-SEMANTICS L2), as the resolved program keeps it: its
+-- own declaration answers at the own rung under the key its door scoped it by, a
+-- prelude name at the prelude rung.
+test "a single file's scope answers its own value at the own rung under its key and a prelude value at the prelude rung" =
+  let core = desugar (parse """
+optionOr : a -> Option a -> a
+optionOr d _ = d
+""")
+  let prog = desugar (parse """
+baz = 0
+main = baz
+""")
+  match (omLookup
+    "main"
+    (resolvedScopes (resolveFile (openWalk [] core) "main" prog)))
+    None => fail "a single file's resolve scope is not kept under its key"
+    Some scope => expectEach [
+      (
+        "own",
+        expectEqual
+          (Some (Bound RungOwn (declId NsValue "main" "baz")))
+          (bareBinding scope "baz"),
+      ),
+      (
+        "prelude",
+        expectEqual
+          (Some (Bound RungPrelude (declId NsValue "core" "optionOr")))
+          (bareBinding scope "optionOr"),
+      ),
+      ("unbound", expectNone (bareBinding scope "nothing")),
+    ]
+
+test "resolveProgram reports no error for a file's own value and the unbound error for a name it does not declare" = expectEach
+  [
+    ("clean", expectEqual [] (splitGroupMessages """
+baz = 0
+main = baz
+""")),
+    (
+      "unbound",
+      expectEqual
+        ["unbound variable `nothing`"]
+        (splitGroupMessages """
+baz = 0
+main = nothing
+"""),
+    ),
+  ]
+
+test "a diagnostic finds the first located expression in source order" =
+  let a = Loc "spans.mdk" 3 2 3 5
+  let b = Loc "spans.mdk" 8 2 8 5
+  let plain = EVar "x"
+  let left = ELoc a plain
+  let right = ELoc b plain
+  let firstLine expr = map ((Loc _ line _ _ _) => line) (firstExprLoc expr)
+  expectAll [
+    expectEqual (Some 3) (firstLine (EApp left right)),
+    expectEqual (Some 8) (firstLine (EIf plain plain right)),
+    expectEqual
+      (Some 3)
+      (firstLine (EBlock [DoExpr plain, DoExpr left, DoExpr right])),
+    expectNone (firstLine (EListLit [plain, plain])),
+  ]
+
+-- `C { e | f = v }` updates fields of the constructor `C`. Each source is
+-- resolved on its own, with no runtime or prelude decls, so only this rule's
+-- messages are kept.
+fieldMessages : String -> List String
+fieldMessages src =
+  let errs = resolveProgram [] [] (parse src)
+  map
+    ppResError
+    (filterList
+      (e => codeText (resErrorCode e) == "R-FIELD-NOT-IN-RECORD")
+      errs)
+
+test "an update of a constructor with positional arguments is one report that names the parentheses" =
+  expectEqual
+    [
+      "`Running` has no named fields, so `Running { … | … }` has nothing to update; to apply `Running` to an updated record, put the update in parentheses: `Running ({ … | … })`",
+    ]
+    (fieldMessages
+      """
+data Job = Job { label : Int, ticks : Int }
+data Slot = Idle | Running Job
+bump r = Running { r | label = 1, ticks = 2 }
+""")
+
+test "an update of a constructor with named fields reports each field that is not its own" =
+  expectEqual
+    ["no field `ticks` in `Running`"]
+    (fieldMessages
+      """
+data Job = Job { ticks : Int }
+data Slot = Idle | Running { label : Int }
+bump r = Running { r | label = 1, ticks = 2 }
+""")
+
+test "a Haskell function the prelude names otherwise is answered with its name" =
+  expectEqual
+    [
+      "unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka)",
+      "unbound variable `mapM_`; did you mean `each`? (Haskell's `mapM_` is `each` in Medaka)",
+      "unbound variable `fromMaybe`; did you mean `optionOr`? (Haskell's `fromMaybe` is `optionOr` in Medaka)",
+      "unbound variable `isJust`; did you mean `isSome`? (Haskell's `isJust` is `isSome` in Medaka)",
+    ]
+    (map
+      ppResError
+      (resolveProgram
+        []
+        []
+        (parse
+          """
+a xs = concatMap (x => [x]) xs
+b xs = mapM_ (x => x) xs
+c o = fromMaybe 0 o
+d o = isJust o
+""")))
+
+test "an ordering constructor in Haskell's spelling is answered with Medaka's" =
+  expectEqual
+    [
+      "unbound variable `LT`; did you mean `Lt`? (Haskell's `LT` is `Lt` in Medaka)",
+      "unknown constructor `GT`; did you mean `Gt`? (Haskell's `GT` is `Gt` in Medaka)",
+    ]
+    (map
+      ppResError
+      (resolveProgram
+        []
+        []
+        (parse
+          """
+data Ordering = Lt | Eq | Gt
+flip Lt = LT
+flip GT = Lt
+flip o = o
+""")))

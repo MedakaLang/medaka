@@ -41,12 +41,15 @@ import types.tc_types.{
   PredicateSlot(..),
   SigVars(..),
   DeclEnvModule,
+  DriveInputs(..),
   ExportBinding(..),
   GraphCtx,
   ModuleBindings(..),
   ModuleCtx,
-  RecordInfo,
+  RecordInfo(..),
+  ScopeAnswers(..),
   TcEnv,
+  driveScopeAnswers,
 }
 import types.tc_mono.{
   applyParams,
@@ -66,6 +69,8 @@ import types.tc_mono.{
 import types.tc_state.{
   carryModuleCtx,
   emptyBuiltinClasses,
+  envAt,
+  envAtIfSome,
   freshSubRecordsOf,
   mctxAtIfSome,
 }
@@ -81,7 +86,7 @@ import types.tc_env.{
   constraintSlotDispatchVar,
   declEnvDeclsOf,
   declEnvModule,
-  declEnvReachFrom,
+  declEnvImportClosure,
   declEnvRowVisible,
   declEnvSiblingSees,
   declEnvVisibleTo,
@@ -127,7 +132,7 @@ import types.tc_unify.{
 import types.invocation_basis.{setPolarityTable}
 import types.tc_decls_variance.{
   declEnvPolarityChain,
-  inferParamPolarities,
+  dataParamPolarities,
   payloadAstTypes,
   recordParamPolarities,
   seedParamPolarityFixpointScoped,
@@ -151,6 +156,7 @@ import types.tc_decls_types.{
   reportUnboundAuthorityNames,
   reportUnboundAuthorityNamesIn,
   rowArgNames,
+  signatureSpine,
   rowArgNamesIn,
   sigVarsWithAuths,
   substAliasArgs,
@@ -252,10 +258,9 @@ declEnvAccOf : GraphCtx -> List DeclEnvModule -> DeclEnvAcc -> DeclEnvAcc
 declEnvAccOf _gctx [] a = a
 declEnvAccOf gctx (m :: rest) a =
   -- #1675: BOTH definer projections come out of ONE fold.  They are derived from
-  -- the same uncollapsed row list -- `deDefiners` keeps the first row per name,
-  -- `deAmbigValues` records the names where keeping the first was a CHOICE between
-  -- two definitions -- so computing them apart would walk `modulePubDefiners` twice
-  -- and let the two disagree.
+  -- the same row list -- `deDefiners` keeps every distinct declaration per name,
+  -- `deAmbigValues` records the names that carry two of them -- so computing them
+  -- apart would walk `modulePubDefiners` twice and let the two disagree.
   let definers = declEnvDefinerIndex a.daDefiners a.daAmbig [m]
   declEnvAccOf gctx rest DeclEnvAcc {
     daOrdIndex = declEnvOrdIndex a.daOrdIndex [m],
@@ -275,7 +280,7 @@ declEnvAccOf gctx (m :: rest) a =
 -- Must run AFTER the driver's `stampGraphTyOrigins`, for the same reason
 -- `meExports` must: identity lives on the decls, so an envelope built
 -- from the unstamped tree would carry a different one.  Both current call sites
--- (`checkModulesPreambleK`, `elaborateModules`) sit after their driver's stamp.
+-- (`graphPreamble`, `elaborateModules`) sit after their driver's stamp.
 --
 -- `coreRow` is the CALLER'S row even when `acc` is a resumed prefix: it is what
 -- `deModules`/`deAllDecls` publish, and those must name the decls this analyze
@@ -569,7 +574,7 @@ declEnvVariantOwnerModules mid (_ :: rest) acc =
 -- this comment did, and it contradicted this same PR's own analysis two functions
 -- up:
 --   * OWNERS — fail-CLOSED, loud.  Zero owners makes `resolveFieldByOwners` take its
---     `[]` arm, `pushUnknownField`, exit 1.  A reader with an unknown id LOSES
+--     `[]` arm, `undeclaredFieldMsg`, exit 1.  A reader with an unknown id LOSES
 --     cross-module owners and REJECTS; it cannot silently accept.
 --   * KINDS — fail-SILENT.  A missing param-kind entry makes `fromAstTypeApp` fall
 --     to `appFallback` instead of `foldAppKinds`, so a written row in a `KRow` slot
@@ -1130,6 +1135,31 @@ sigToSchemeTvsIn outer scope ty = atSignature
       tvs,
     ))
 
+-- An impl head elaborated as the declaration it is (EFFECTS-SEMANTICS §6):
+-- every name it writes is a variable of the instance, a type variable in the
+-- map and a row variable or an authority binder in the table.  A row name is a
+-- variable wherever it is written, on an arrow or in an `Effect` slot, so the
+-- head never reads it as the empty row.  Returned are the type-variable map,
+-- the table, and the head's types under both.
+export
+implHeadScope : ModuleCtx ->
+  List Ty ->
+  (List (String, Mono), SigVars, List Mono)
+implHeadScope mctx tys =
+  let auths = dedupBinders (flatMap (authArgBindersIn mctx) tys) []
+  let pats = flatMap (patternSlotNamesIn mctx) tys
+  let rows = dedup (flatMap (ty => effTailNames ty ++ rowArgNames mctx ty) tys)
+  let tvMap =
+    freshTvMap
+      mctx
+      (removeAllS (map fst auths ++ rows) (dedup (flatMap tyVarNames tys)))
+  let etbl = SigVars {
+    svRows = freshEffMap mctx rows,
+    svAuths =
+      map (b => freshAuthBinderRanged mctx (contains (fst b) pats) b) auths,
+  }
+  (tvMap, etbl, map (fromAstTypeE mctx etbl tvMap) tys)
+
 export
 sigVarsFor : ModuleCtx -> Ty -> List String -> SigVars
 sigVarsFor mctx ty rowNames =
@@ -1145,15 +1175,20 @@ sigVarsForWith : ModuleCtx ->
   List (String, Param) ->
   SigVars
 sigVarsForWith mctx ty rowNames auths =
-  let named = namedArgTypes ty
+  -- Binders are read off the signature's arrow spine, through any alias that
+  -- stands on it (`signatureSpine`).
+  let spine = signatureSpine mctx ty
+  let named = namedArgTypes spine
   let authNames = map fst auths
   let uses =
-    binderDomainsIn mctx.mcGraph ty ++ namedAtomBinders mctx.mcGraph ty ++ auths
+    binderDomainsIn mctx.mcGraph spine
+      ++ namedAtomBinders mctx.mcGraph spine
+      ++ auths
   reportBinderDomains mctx ty uses
   let ranged =
     binderIsPattern
       mctx.mcGraph
-      (namedArgDomains ty)
+      (namedArgDomains spine)
       (patternSlotNamesIn mctx ty)
   let sv = SigVars {
     svRows = freshEffMap mctx rowNames,
@@ -1248,7 +1283,7 @@ rowArgAtomsIn mctx scope x0 = go x0
     go (TyConstrained _ t) = go t
     go (TyNamed _ t _) = go t
     go (TyQual t _ _) = go t
-    go (TyCon {  } | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+    go (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 rowArgAtomsApp : ModuleCtx ->
   List (String, List Kind) ->
@@ -1378,8 +1413,10 @@ registerData : TcEnv -> Decl -> TcEnv
 -- it locally and kept it opaque cross-module, which is the mirror of the widening
 -- that guard was added to prevent.
 registerData env (DAttrib _ d) = registerData env d
-registerData env (DData { dataName = name, dataParams = params, dataParamKinds = anns, dataCtors = variants, dataCtorBinders = binders, dataOrigin = o }) =
-  registerVariants o env name params anns variants binders
+registerData env (DData { dataName = name, dataParams = params, dataParamKinds = anns, dataCtors = variants, dataCtorBinders = binders, dataOrigin = o, dataExtern = ext, dataNameLoc = nloc }) = registeringAt
+  nloc
+  env
+  (at => registerVariants o at ext name params anns variants binders)
 -- DECLARATION MINT: `tyAliasOrigin` is the alias's own
 -- identity, stamped by `stampDeclOrigins` at the module that declared it — the
 -- same source `registerVariants` takes `dataOrigin`/`newtypeOrigin` from, and
@@ -1395,8 +1432,19 @@ registerData env (DTypeAlias { tyAliasName = name, tyAliasParams = params, tyAli
     (tyTabKey o name, (params, rhs))
       :: env.teDyn.dcModule.mcCells.aliasTableRef.value
   env
-registerData env (DNewtype { newtypeName = name, newtypeParams = params, newtypeParamKinds = anns, newtypeCtor = con, newtypeCtorBinders = binders, newtypeFieldTy = fty, newtypeOrigin = o }) =
-  registerVariants o env name params anns [Variant con (ConPos [fty])] [binders]
+registerData env (DNewtype { newtypeName = name, newtypeParams = params, newtypeParamKinds = anns, newtypeCtor = con, newtypeCtorBinders = binders, newtypeFieldTy = fty, newtypeOrigin = o, newtypeNameLoc = nloc }) = registeringAt
+  nloc
+  env
+  (at =>
+    registerVariants
+      o
+      at
+      False
+      name
+      params
+      anns
+      [Variant con (ConPos [fty])]
+      [binders])
 -- THE `DInterface` arm is gone, and its absence is the point.
 -- #822 registered each interface type-parameter's slot kinds here, into
 -- a ref table, *"because every consumer must see the table BEFORE the first
@@ -1407,6 +1455,13 @@ registerData env (DNewtype { newtypeName = name, newtypeParams = params, newtype
 -- walks.  An interface therefore contributes nothing to `registerData` and falls
 -- through to the catch-all below.
 registerData env _ = env
+
+-- A declaration's field types are read outside every construct, so a report
+-- raised while reading them is placed at the declaration's name. The
+-- environment handed back is at the caller's position again.
+registeringAt : Option Loc -> TcEnv -> (TcEnv -> TcEnv) -> TcEnv
+registeringAt loc env register =
+  envAt env.teDyn.dcModule.mcLoc (register (envAtIfSome loc env))
 
 -- ── record metadata registration & instantiation ──────────────────────────
 -- `registerRecordInfoKeyed` is the sole registration writer of `recordByNameRef` and
@@ -1476,13 +1531,14 @@ addFieldOwners key (fn :: rest) m =
 -- was blocked until the decl-layer carriers landed (#1225).
 registerVariants : TyConOrigin ->
   TcEnv ->
+  Bool ->
   String ->
   List String ->
   List (Option KindAnn) ->
   List Variant ->
   List (List (String, KindAnn)) ->
   TcEnv
-registerVariants o env name params anns variants binders =
+registerVariants o env isExtern name params anns variants binders =
   -- the head's kinds were recorded ahead of every declaration (`recordDeclKinds`)
   let kinds = declParamKinds env.teDyn.dcModule.mcGraph params anns
   -- The VARIANCE twin, registered in the same breath and from the
@@ -1506,8 +1562,9 @@ registerVariants o env name params anns variants binders =
         env.teDyn.dcModule
         o
         name
-        (inferParamPolarities
+        (dataParamPolarities
           env.teDyn.dcModule.mcCells.dataParamPolarityRef.value
+          isExtern
           params
           anns
           variants)
@@ -1950,7 +2007,7 @@ directInterfaceDecls : List Decl -> List Decl
 directInterfaceDecls decls = filterList isDirectInterfaceDecl decls
 
 isDirectInterfaceDecl : Decl -> Bool
-isDirectInterfaceDecl (DInterface {  }) = True
+isDirectInterfaceDecl (DInterface {}) = True
 isDirectInterfaceDecl _ = False
 
 directIfaceSchemeRows : ModuleCtx -> Decl -> List MethodSchemeRow
@@ -2448,7 +2505,7 @@ implHeadNormalDecl aliases (DAttrib a d) =
   DAttrib a (implHeadNormalDecl aliases d)
 implHeadNormalDecl aliases (d@(DImpl { tys = tys })) =
   DImpl { d | tys = map (tyAliasNormalForm aliases []) tys }
-implHeadNormalDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DInterface {  } | DTypeAlias {  } | DNewtype {  } | DLetGroup _ _)) =
+implHeadNormalDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DInterface {} | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
 -- The graph every Module-mode driver typechecks: type-constructor identity
@@ -2458,14 +2515,21 @@ implHeadNormalDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DD
 -- coherence, the super-context checks and both engines read the same head, and
 -- none of them expands an alias on it.  The alias table is the whole graph's,
 -- keyed by declaration identity, so a head expands with the aliases of the
--- module that wrote it.
+-- module that wrote it.  [inputs] gives what each module's scope answers: the
+-- declaration a spelling names in a namespace (`saNamespace`), which every head,
+-- label and interface occurrence is stamped from and the strip reads, and which
+-- an alias-qualified constructor or head the strip shortens is stamped with, from
+-- the same answer at `NsCtor`.  A drive whose inputs carry no answers is refused
+-- (`driveScopeAnswers`).
 export
-stampGraphDecls : List SiblingPair ->
+stampGraphDecls : DriveInputs ->
   List Decl ->
   List (String, List Decl) ->
   (List Decl, List (String, List Decl))
-stampGraphDecls sibling coreDecls0 modules0 =
-  let (coreDecls, modules) = stampGraphTyOrigins sibling coreDecls0 modules0
+stampGraphDecls inputs coreDecls0 modules0 =
+  let answers = driveScopeAnswers inputs.diScopeAnswers
+  let (coreDecls, modules) =
+    stampGraphTyOrigins answers.saNamespace coreDecls0 modules0
   let aliases = flatMap graphAliasRow (coreDecls ++ flatMap snd modules)
   if isEmptyL aliases then
     (coreDecls, modules)
@@ -2512,18 +2576,8 @@ declEnvOrdIndex acc [] = acc
 declEnvOrdIndex acc (m :: rest) =
   declEnvOrdIndex (omInsert m.demId m.demOrd acc) rest
 
--- Module id → every module id it can reach through `DUse` edges.  Built once per
--- graph, walked with an explicit seen-set so an import CYCLE terminates rather than
--- relying on the loader's topological order (the loader rejects cycles, but this
--- function must not be the thing that discovers that).
---
--- THE DIRECT-import edges are indexed first, and that is not A TIDY-UP.  This
--- walk visits O(modules) rows per module, so a direct-import lookup that SCANS the
--- module list makes the whole index CUBIC in the module count on an import chain —
--- measured at N=400 as 0.84s of the `modules` perf shape's typecheck stage, which is
--- what reddened `diff_compiler_perf_scaling`'s TIME arm when #1597 landed.  Indexing
--- the edges once keeps the walk quadratic-with-log (the index's own SIZE is already
--- quadratic on a chain — each of N modules reaches ~N — so no build can be cheaper).
+-- The visibility rows share a dependency’s transitive import set wherever
+-- possible. Each row also includes its reader and the implicit prelude.
 declEnvReachIndex : List DeclEnvModule -> OrdMap (OrdMap Unit)
 declEnvReachIndex mods =
   declEnvReachGo (declEnvImportIndex mods omEmpty) mods omEmpty
@@ -2594,7 +2648,7 @@ declEnvReachGo edges (m :: rest) acc =
     rest
     (omInsert
       m.demId
-      (declEnvReachFrom edges [m.demId] (declEnvReachSeed m.demId))
+      (declEnvImportClosure edges acc m.demId (declEnvReachSeed m.demId))
       acc)
 
 -- The reader's OWN module is reachable from itself, and so is the PRELUDE under both
@@ -2640,15 +2694,40 @@ declEnvDefinerIndex : OrdMap (List (String, (String, String))) ->
 declEnvDefinerIndex acc amb [] = (acc, amb)
 declEnvDefinerIndex acc amb (m :: rest) =
   let rows = modulePubDefiners acc m.demId m.demDecls
+  let grouped = groupDefinerPairs omEmpty rows
   declEnvDefinerIndex
-    (omInsert m.demId (firstRowPerName omEmpty rows) acc)
-    (omInsert m.demId (ambiguousExportRows m.demId rows) amb)
+    (omInsert m.demId (settledDefinerRows m.demId grouped rows) acc)
+    (omInsert m.demId (ambiguousExportRows m.demId grouped) amb)
     rest
 
+-- A module's table: every DISTINCT declaration each name carries, names in
+-- first-occurrence order, each name's declarations in first-occurrence order.  So the
+-- first row per name is the one a first-match reader always read, and a name with two
+-- declarations keeps both, which the next hop's `ambiguousExportRows` has to see: a
+-- wildcard hop copies this table, and a table holding one row per name made two
+-- declarations one at the second hop.  Duplicates go, which keeps a branching
+-- wildcard DAG from making the table Fibonacci-sized: each module re-exporting its two
+-- predecessors would otherwise carry |rows(k-1)| + |rows(k-2)| rows, while the distinct
+-- declarations are only the handful the graph declares.
+settledDefinerRows : String ->
+  OrdMap (List (String, String)) ->
+  List (String, (String, String)) ->
+  List (String, (String, String))
+settledDefinerRows mid grouped rows =
+  flatMap
+    (r =>
+      map (p => (fst r, p)) (settledPairs mid (definerPairsOf (fst r) grouped)))
+    (firstRowPerName omEmpty rows)
+
+-- A module's own declaration settles its name (see `ambiguousExportRows`), so what it
+-- carries under that name is not part of its surface.
+settledPairs : String -> List (String, String) -> List (String, String)
+settledPairs mid pairs = match filterList (p => fst p == mid) pairs
+  [] => pairs
+  own => own
+
 -- ── #1675: which of a module's exported VALUE names have more than one denotation ──
--- `firstRowPerName` above keeps the first row per name, and for a module's OWN
--- declarations plus a single re-export that is a projection, not a choice.  For a
--- re-export HUB — `export import lib.pa.{g}` and `export import lib.pb.{g}` in one
+-- For a re-export HUB — `export import lib.pa.{g}` and `export import lib.pb.{g}` in one
 -- module — the two rows name two DIFFERENT definitions, and keeping the first is a
 -- silent verdict decided by the order of two `export import` lines.  This records
 -- exactly those names so an IMPORTER of the hub can reject them (`reportAmbiguousImport`);
@@ -2667,16 +2746,14 @@ declEnvDefinerIndex acc amb (m :: rest) =
 -- value shadow) already decide it that way, and a hub that both declares `g` and
 -- re-exports someone else's `g` must keep meaning its own.
 --
--- Grouped through an `OrdMap` rather than a per-name rescan: `rows` is the UNCOLLAPSED
--- list, which for a wildcard re-export is the whole of its dependency's export table,
--- and RUN-XMOD-066 records what a quadratic over that costs on
+-- Grouped through an `OrdMap` rather than a per-name rescan: the grouped rows are the
+-- UNCOLLAPSED list, which for a wildcard re-export is the whole of its dependency's
+-- export table, and RUN-XMOD-066 records what a quadratic over that costs on
 -- `diff_compiler_perf_scaling.sh`'s 400-module `modules` chain.
 ambiguousExportRows : String ->
-  List (String, (String, String)) ->
+  OrdMap (List (String, String)) ->
   List (String, List String)
-ambiguousExportRows mid rows =
-  let grouped = groupDefinerPairs omEmpty rows
-  ambigRowsOf mid grouped (omKeys grouped)
+ambiguousExportRows mid grouped = ambigRowsOf mid grouped (omKeys grouped)
 
 groupDefinerPairs : OrdMap (List (String, String)) ->
   List (String, (String, String)) ->
@@ -2711,17 +2788,12 @@ definerPairsOf n grouped = match omLookup n grouped
   Some ps => ps
   None => []
 
--- keep the FIRST row per local spelling and drop the rest.  This is not a shortcut, it is
--- what every reader of these rows already does: `resolveMemberRows` takes `lookupAssoc`'s
--- first hit, `importDefinersOf` drops a wildcard row whose name is already spoken for, and
--- the three refs the rows land in are read first-match.  So collapsing here is
--- observationally identical AND it is what keeps the TABLE from being exponential: a
--- wildcard re-export takes its dependency's rows WHOLESALE (`importFormRows`' `None` arm),
--- so a module re-exporting two predecessors carries |rows(k-1)| + |rows(k-2)| — Fibonacci
--- in chain depth — even though the DISTINCT names are only ever the handful the graph
--- actually declares.  Measured on the round-3 breaker's own branching corpus (F4, K=26,
--- `check`, min of 3 interleaved rounds): 8.23 s without this line, 6.56 s with it, against
--- a 6.49 s base.
+-- The FIRST row per local spelling, in first-occurrence order: the row a first-match
+-- reader takes (`resolveMemberRows` takes `lookupAssoc`'s first hit, `importDefinersOf`
+-- drops a wildcard row whose name is already spoken for, and the three refs the rows
+-- land in are read first-match).  It orders the names of a table; it never stands for
+-- the table, which keeps every distinct declaration a name carries
+-- (`settledDefinerRows`).
 firstRowPerName : OrdMap Unit ->
   List (String, (String, String)) ->
   List (String, (String, String))
@@ -2782,8 +2854,17 @@ importerDefiners gctx importer depId =
 reexportDefinersOf : OrdMap (List (String, (String, String))) ->
   UsePath ->
   List (String, (String, String))
+-- The rows [path] re-exports.  A member list selects by name, so the source's rows are
+-- grouped per name first: naming `foo` carries every declaration `foo` has there, not
+-- its first.
 reexportDefinersOf before path =
-  importFormRows path (definersIn before (useModId path))
+  let rows = definersIn before (useModId path)
+  let grouped = groupDefinerPairs omEmpty rows
+  let byName =
+    map
+      (r => (fst r, definerPairsOf (fst r) grouped))
+      (firstRowPerName omEmpty rows)
+  flatMap (g => map (p => (fst g, p)) (snd g)) (importFormRows path byName)
 
 -- `declTopFnNames` restricted to the EXPORTED bindings — what a wildcard import can
 -- actually bind.  A private binding must not enter the definer map: it is unreachable
@@ -2804,10 +2885,11 @@ topFnNamesUnder view decls =
 -- The ordinary winner and standalone alternative travel together through
 -- import selection, aliases, re-exports, and graph memoization.
 export
-tagModuleExports : OrdMap Scheme ->
+tagModuleExports : OrdMap Unit ->
+  OrdMap Scheme ->
   List (String, Scheme) ->
   List (String, ExportBinding)
-tagModuleExports standalones schemes =
+tagModuleExports dictionaries standalones schemes =
   map
     ((name, scheme) => (
       name,
@@ -2815,29 +2897,42 @@ tagModuleExports standalones schemes =
         xbScheme = scheme,
         xbStandalone = omLookup name standalones,
         xbExtern = False,
+        xbDictionary = omHasKey name standalones && omHasKey name dictionaries,
       },
     ))
     schemes
 
 -- [prog]'s own export bindings, out of the bindings its check produced.
 export
-publicModuleExports : List Decl ->
+publicModuleExports : OrdMap Unit ->
+  List Decl ->
   ModuleBindings ->
   List (String, ExportBinding)
-publicModuleExports prog bindings =
-  moduleBindingsUnder ExportedView (pubTopFnNames prog) prog bindings
+publicModuleExports dictionaries prog bindings =
+  moduleBindingsUnder
+    dictionaries
+    ExportedView
+    (pubTopFnNames prog)
+    prog
+    bindings
 
 -- The bindings of [prog]'s full view that its exports [own] leave out.
 export
-privateModuleExports : List Decl ->
+privateModuleExports : OrdMap Unit ->
+  List Decl ->
   ModuleBindings ->
   List (String, ExportBinding) ->
   List (String, ExportBinding)
-privateModuleExports prog bindings own =
+privateModuleExports dictionaries prog bindings own =
   let exported = omFromNames (map fst own) omEmpty
   filterList
     (b => not (omHasKey (fst b) exported))
-    (moduleBindingsUnder FullView (declTopFnNames prog) prog bindings)
+    (moduleBindingsUnder
+      dictionaries
+      FullView
+      (declTopFnNames prog)
+      prog
+      bindings)
 
 -- [envs]' export bindings, with the private bindings of [mid]'s test subject
 -- beside its exports when [mid] is a test sibling.
@@ -2858,12 +2953,13 @@ siblingDepEnv prev mid (depEnv, privEnv) =
 
 -- [prog]'s value bindings under [view], [fns] the functions among them whose
 -- standalone alternative travels with them.
-moduleBindingsUnder : ExportView ->
+moduleBindingsUnder : OrdMap Unit ->
+  ExportView ->
   List String ->
   List Decl ->
   ModuleBindings ->
   List (String, ExportBinding)
-moduleBindingsUnder view fns prog bindings =
+moduleBindingsUnder dictionaries view fns prog bindings =
   let standalones = omRestrict fns bindings.mbStandaloneSchemes
   let externs = omFromNames (map (e => e.edName) (externDecls prog)) omEmpty
   map
@@ -2872,6 +2968,7 @@ moduleBindingsUnder view fns prog bindings =
       ExportBinding { binding | xbExtern = omHasKey name externs },
     ))
     (tagModuleExports
+      dictionaries
       standalones
       (restrictedPairs
         (valueNamesUnder view prog)

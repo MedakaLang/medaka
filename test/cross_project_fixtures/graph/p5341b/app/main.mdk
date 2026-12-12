@@ -1,0 +1,7 @@
+import lib.one as One
+import lib.two as Two
+
+main : <IO> Unit
+main =
+  println One.who
+  println Two.who

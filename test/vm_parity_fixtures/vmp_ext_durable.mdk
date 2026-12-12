@@ -1,0 +1,8 @@
+import fs.{replaceDurably}
+import io.{getEnvOr}
+
+main = do
+  let dir = getEnvOr "VMP_SCRATCH" "/vmp-scratch-unset"
+  match replaceDurably "\{dir}/durable.tmp" "\{dir}/durable" "v1"
+    Ok () => println (readFile "\{dir}/durable")
+    Err e => println "err \{e}"

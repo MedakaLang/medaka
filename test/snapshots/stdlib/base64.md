@@ -1,5 +1,5 @@
 # META
-source_lines=290
+source_lines=358
 stages=DESUGAR,MARK
 # SOURCE
 {- | Base64 encoding and decoding, per RFC 4648.
@@ -7,10 +7,13 @@ stages=DESUGAR,MARK
    `encode` and `decode` use the standard alphabet with `=` padding;
    `encodeUrlSafe` and `decodeUrlSafe` use the URL and filename safe
    alphabet, with `-` and `_` in place of `+` and `/`, still padded.
+   `encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded` use that alphabet with
+   the trailing `=` left off, as JWS and JWT write it.
 
    Decoding is strict: the length must be a multiple of four, only the
    alphabet and trailing padding are accepted, and whitespace is not
-   skipped. -}
+   skipped. The unpadded decoder instead refuses any `=` and any length that
+   no byte string encodes to. -}
 
 -- base64/hex codec wrappers over a module-local decode share identical wrapper bodies by design.
 -- lint-disable-file rule-duplicate-body
@@ -26,6 +29,8 @@ import bytes.{
   Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array, toArray
 }
 import list.{reverse}
+import math.{floorMod}
+import string as S
 import string.{fromUtf8, toChars}
 import u8 as U8
 
@@ -79,28 +84,50 @@ b64Val c urlSafe =
 
 -- # Encoding
 
--- Characters are consed on and reversed once at the end: appending each
--- quad to the accumulator instead would be linear in the characters already
--- emitted, making the whole encode quadratic in the input's length.
-encodeGo : Bytes -> Int -> Int -> Bool -> List Char -> List Char
-encodeGo bs i0 n urlSafe acc0 = go i0 acc0
-  where
-    go i acc
-      | i >= n = reverse acc
-      | otherwise =
-        let remain = n - i
-        let b0 = byteAt i bs
-        let b1 = if remain > 1 then byteAt (i + 1) bs else 0
-        let b2 = if remain > 2 then byteAt (i + 2) bs else 0
-        let c0 = shiftRight b0 2
-        let c1 = bitOr (shiftLeft (bitAnd b0 3) 4) (shiftRight b1 4)
-        let c2 = bitOr (shiftLeft (bitAnd b1 15) 2) (shiftRight b2 6)
-        let c3 = bitAnd b2 63
-        let ch0 = b64Char c0 urlSafe
-        let ch1 = b64Char c1 urlSafe
-        let ch2 = if remain > 1 then b64Char c2 urlSafe else '='
-        let ch3 = if remain > 2 then b64Char c3 urlSafe else '='
-        go (i + 3) (ch3 :: ch2 :: ch1 :: ch0 :: acc)
+-- The byte at `i` of an `n`-byte input, or `0` past its end: a short last
+-- group encodes its missing bytes as zero bits.
+byteOrZero : Int -> Int -> Bytes -> Int
+byteOrZero i n bs = if i < n then byteAt i bs else 0
+
+-- Output character `j` of an `n`-byte input: slot `j % 4` of the group that
+-- starts at byte `3 * (j / 4)`. `arrayMakeWith` calls it once per character,
+-- so an encode builds no list and its recursion depth does not grow with the
+-- input, which keeps it inside `medaka run`'s call-depth limit.
+encodedChar : Bytes -> Int -> Bool -> Int -> Char
+encodedChar bs n urlSafe j =
+  let i = 3 * (j / 4)
+  let remain = n - i
+  match j % 4
+    0 => b64Char (shiftRight (byteOrZero i n bs) 2) urlSafe
+    1 =>
+      b64Char
+        (bitOr
+          (shiftLeft (bitAnd (byteOrZero i n bs) 3) 4)
+          (shiftRight (byteOrZero (i + 1) n bs) 4))
+        urlSafe
+    2 =>
+      if remain > 1 then
+        b64Char
+          (bitOr
+            (shiftLeft (bitAnd (byteOrZero (i + 1) n bs) 15) 2)
+            (shiftRight (byteOrZero (i + 2) n bs) 6))
+          urlSafe
+      else
+        '='
+    _ =>
+      if remain > 2 then
+        b64Char (bitAnd (byteOrZero (i + 2) n bs) 63) urlSafe
+      else
+        '='
+
+-- The first `count` characters of the padded encoding.
+encodePrefix : Bytes -> Bool -> Int -> String
+encodePrefix bs urlSafe count =
+  stringFromChars (arrayMakeWith count (encodedChar bs (B.length bs) urlSafe))
+
+-- The padded encoding is four characters per started group of three bytes.
+paddedLength : Bytes -> Int
+paddedLength bs = 4 * ((B.length bs + 2) / 3)
 
 {- | The bytes as standard base64, padded with `=`.
 
@@ -110,8 +137,7 @@ encodeGo bs i0 n urlSafe acc0 = go i0 acc0
    "Zm8=" -}
 export
 encode : Bytes -> String
-encode bs =
-  stringFromChars (arrayFromList (encodeGo bs 0 (B.length bs) False []))
+encode bs = encodePrefix bs False (paddedLength bs)
 
 -- RFC 4648 test vectors.
 -- > encode (encodeUtf8 "")
@@ -131,8 +157,22 @@ encode bs =
    "_--_" -}
 export
 encodeUrlSafe : Bytes -> String
-encodeUrlSafe bs =
-  stringFromChars (arrayFromList (encodeGo bs 0 (B.length bs) True []))
+encodeUrlSafe bs = encodePrefix bs True (paddedLength bs)
+
+{- | The bytes as URL and filename safe base64, with no `=` padding.
+
+   This is `encodeUrlSafe` with its trailing `=` removed; `decodeUrlSafeUnpadded`
+   is its inverse.
+
+   > encodeUrlSafeUnpadded (fromU8Array [|255, 239|])
+   "_-8"
+   > encodeUrlSafeUnpadded (fromU8Array [|255|])
+   "_w" -}
+export
+encodeUrlSafeUnpadded : Bytes -> String
+encodeUrlSafeUnpadded bs =
+  let n = B.length bs
+  encodePrefix bs True (paddedLength bs - (3 - n % 3) % 3)
 
 {- | The UTF-8 bytes of a string as standard base64.
 
@@ -266,6 +306,35 @@ export
 decodeUrlSafe : String -> Result String Bytes
 decodeUrlSafe s = decodeWith s True
 
+{- | The bytes written in URL and filename safe base64 with no padding, as a
+   `Bytes`.
+
+   Accepts what `decodeUrlSafe` accepts once the padding is restored, so
+   non-zero bits left over in the last character are ignored as they are
+   there. `Err` when the string contains `=` (padding is not part of this
+   form), or when its length is one more than a multiple of four, which no
+   byte string encodes to, or when a character is outside the alphabet. The
+   checks run in that order.
+
+   > map toArray (decodeUrlSafeUnpadded "_-8")
+   Ok [|255, 239|]
+   > decodeUrlSafeUnpadded "_w=="
+   Err "base64.decode: padding not allowed in unpadded input"
+   > decodeUrlSafeUnpadded "Zm9vY"
+   Err "base64.decode: impossible unpadded length"
+   > decodeUrlSafeUnpadded "Z@"
+   Err "base64.decode: invalid character or padding" -}
+export
+decodeUrlSafeUnpadded : String -> Result String Bytes
+decodeUrlSafeUnpadded s =
+  let n = stringLength s
+  if S.contains "=" s then
+    Err "base64.decode: padding not allowed in unpadded input"
+  else if n % 4 == 1 then
+    Err "base64.decode: impossible unpadded length"
+  else
+    decodeWith (s ++ S.repeat ((4 - n % 4) % 4) "=") True
+
 {- | The string whose UTF-8 bytes are written in standard base64.
 
    > decodeString "Zm9v"
@@ -278,8 +347,7 @@ decodeString s = map (bs => fromUtf8 (toArray bs)) (decode s)
 
 toBytes : List Int -> Bytes
 toBytes xs =
-  fromArrayAssumeByteDomain
-    (arrayFromList (map (b => (b % 256 + 256) % 256) xs))
+  fromArrayAssumeByteDomain (arrayFromList (map (b => floorMod b 256) xs))
 
 prop "base64 round-trip: decode (encode b) == Ok b" (xs : List Int) =
   let b = toBytes xs
@@ -297,6 +365,8 @@ prop "base64 encoded length is a multiple of 4" (xs : List Int) =
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "toChars" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "byteAt" (TyFun (TyCon "Int") (TyFun (TyCon "Bytes") (TyCon "Int"))))
@@ -304,18 +374,26 @@ prop "base64 encoded length is a multiple of 4" (xs : List Int) =
 (DTypeSig false "charAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Char"))))
 (DFunDef false "charAt" ((PVar "i") (PVar "arr")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "base64: index out of bounds"))) (EApp (EApp (EVar "get") (EVar "i")) (EVar "arr"))))
 (DTypeSig false "b64Char" (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyCon "Char"))))
-(DFunDef false "b64Char" ((PVar "n") (PVar "urlSafe")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 26))) (EApp (EVar "charOrFallback") (EApp (EVar "charFromCode") (EBinOp "+" (EVar "n") (ELit (LInt 65))))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 52))) (EApp (EVar "charOrFallback") (EApp (EVar "charFromCode") (EBinOp "-" (EBinOp "+" (EVar "n") (ELit (LInt 97))) (ELit (LInt 26))))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 62))) (EApp (EVar "charOrFallback") (EApp (EVar "charFromCode") (EBinOp "-" (EBinOp "+" (EVar "n") (ELit (LInt 48))) (ELit (LInt 52))))) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 62))) (EIf (EVar "urlSafe") (ELit (LChar "-")) (ELit (LChar "+"))) (EIf (EVar "otherwise") (EIf (EVar "urlSafe") (ELit (LChar "_")) (ELit (LChar "/"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))))
+(DFunDef false "b64Char" ((PVar "n") (PVar "urlSafe")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 26))) (EApp (EVar "charOrFallback") (EApp (EVar "charFromCode") (EBinOp "+" (EVar "n") (ELit (LInt 65))))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 52))) (EApp (EVar "charOrFallback") (EApp (EVar "charFromCode") (EBinOp "-" (EBinOp "+" (EVar "n") (ELit (LInt 97))) (ELit (LInt 26))))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 62))) (EApp (EVar "charOrFallback") (EApp (EVar "charFromCode") (EBinOp "-" (EBinOp "+" (EVar "n") (ELit (LInt 48))) (ELit (LInt 52))))) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 62))) (EIf (EVar "urlSafe") (ELit (LChar "-")) (ELit (LChar "+"))) (EIf (EVar "otherwise") (EIf (EVar "urlSafe") (ELit (LChar "_")) (ELit (LChar "/"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
 (DTypeSig false "charOrFallback" (TyFun (TyApp (TyCon "Option") (TyCon "Char")) (TyCon "Char")))
 (DFunDef false "charOrFallback" ((PCon "Some" (PVar "c"))) (EVar "c"))
 (DFunDef false "charOrFallback" ((PCon "None")) (ELit (LChar "?")))
 (DTypeSig false "b64Val" (TyFun (TyCon "Char") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "b64Val" ((PVar "c") (PVar "urlSafe")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65))) (EBinOp "<=" (EVar "n") (ELit (LInt 90)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 65)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 97))) (EBinOp "<=" (EVar "n") (ELit (LInt 122)))) (EApp (EVar "Some") (EBinOp "+" (EBinOp "-" (EVar "n") (ELit (LInt 97))) (ELit (LInt 26)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 48))) (EBinOp "<=" (EVar "n") (ELit (LInt 57)))) (EApp (EVar "Some") (EBinOp "+" (EBinOp "-" (EVar "n") (ELit (LInt 48))) (ELit (LInt 52)))) (EIf (EBinOp "&&" (EVar "urlSafe") (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EApp (EVar "Some") (ELit (LInt 62))) (EIf (EBinOp "&&" (EVar "urlSafe") (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EApp (EVar "Some") (ELit (LInt 63))) (EIf (EBinOp "&&" (EApp (EVar "not") (EVar "urlSafe")) (EBinOp "==" (EVar "c") (ELit (LChar "+")))) (EApp (EVar "Some") (ELit (LInt 62))) (EIf (EBinOp "&&" (EApp (EVar "not") (EVar "urlSafe")) (EBinOp "==" (EVar "c") (ELit (LChar "/")))) (EApp (EVar "Some") (ELit (LInt 63))) (EVar "None")))))))))))
-(DTypeSig false "encodeGo" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "Char"))))))))
-(DFunDef false "encodeGo" ((PVar "bs") (PVar "i0") (PVar "n") (PVar "urlSafe") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "reverse") (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "remain") (EBinOp "-" (EVar "n") (EVar "i"))) (DoLet false false (PVar "b0") (EApp (EApp (EVar "byteAt") (EVar "i")) (EVar "bs"))) (DoLet false false (PVar "b1") (EIf (EBinOp ">" (EVar "remain") (ELit (LInt 1))) (EApp (EApp (EVar "byteAt") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "bs")) (ELit (LInt 0)))) (DoLet false false (PVar "b2") (EIf (EBinOp ">" (EVar "remain") (ELit (LInt 2))) (EApp (EApp (EVar "byteAt") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "bs")) (ELit (LInt 0)))) (DoLet false false (PVar "c0") (EApp (EApp (EVar "shiftRight") (EVar "b0")) (ELit (LInt 2)))) (DoLet false false (PVar "c1") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EVar "b0")) (ELit (LInt 3)))) (ELit (LInt 4)))) (EApp (EApp (EVar "shiftRight") (EVar "b1")) (ELit (LInt 4))))) (DoLet false false (PVar "c2") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EVar "b1")) (ELit (LInt 15)))) (ELit (LInt 2)))) (EApp (EApp (EVar "shiftRight") (EVar "b2")) (ELit (LInt 6))))) (DoLet false false (PVar "c3") (EApp (EApp (EVar "bitAnd") (EVar "b2")) (ELit (LInt 63)))) (DoLet false false (PVar "ch0") (EApp (EApp (EVar "b64Char") (EVar "c0")) (EVar "urlSafe"))) (DoLet false false (PVar "ch1") (EApp (EApp (EVar "b64Char") (EVar "c1")) (EVar "urlSafe"))) (DoLet false false (PVar "ch2") (EIf (EBinOp ">" (EVar "remain") (ELit (LInt 1))) (EApp (EApp (EVar "b64Char") (EVar "c2")) (EVar "urlSafe")) (ELit (LChar "=")))) (DoLet false false (PVar "ch3") (EIf (EBinOp ">" (EVar "remain") (ELit (LInt 2))) (EApp (EApp (EVar "b64Char") (EVar "c3")) (EVar "urlSafe")) (ELit (LChar "=")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EBinOp "::" (EVar "ch3") (EBinOp "::" (EVar "ch2") (EBinOp "::" (EVar "ch1") (EBinOp "::" (EVar "ch0") (EVar "acc")))))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
+(DTypeSig false "byteOrZero" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bytes") (TyCon "Int")))))
+(DFunDef false "byteOrZero" ((PVar "i") (PVar "n") (PVar "bs")) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EApp (EApp (EVar "byteAt") (EVar "i")) (EVar "bs")) (ELit (LInt 0))))
+(DTypeSig false "encodedChar" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyCon "Char"))))))
+(DFunDef false "encodedChar" ((PVar "bs") (PVar "n") (PVar "urlSafe") (PVar "j")) (EBlock (DoLet false false (PVar "i") (EBinOp "*" (ELit (LInt 3)) (EBinOp "/" (EVar "j") (ELit (LInt 4))))) (DoLet false false (PVar "remain") (EBinOp "-" (EVar "n") (EVar "i"))) (DoExpr (EMatch (EBinOp "%" (EVar "j") (ELit (LInt 4))) (arm (PLit (LInt 0)) () (EApp (EApp (EVar "b64Char") (EApp (EApp (EVar "shiftRight") (EApp (EApp (EApp (EVar "byteOrZero") (EVar "i")) (EVar "n")) (EVar "bs"))) (ELit (LInt 2)))) (EVar "urlSafe"))) (arm (PLit (LInt 1)) () (EApp (EApp (EVar "b64Char") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EApp (EVar "byteOrZero") (EVar "i")) (EVar "n")) (EVar "bs"))) (ELit (LInt 3)))) (ELit (LInt 4)))) (EApp (EApp (EVar "shiftRight") (EApp (EApp (EApp (EVar "byteOrZero") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "bs"))) (ELit (LInt 4))))) (EVar "urlSafe"))) (arm (PLit (LInt 2)) () (EIf (EBinOp ">" (EVar "remain") (ELit (LInt 1))) (EApp (EApp (EVar "b64Char") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EApp (EVar "byteOrZero") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "bs"))) (ELit (LInt 15)))) (ELit (LInt 2)))) (EApp (EApp (EVar "shiftRight") (EApp (EApp (EApp (EVar "byteOrZero") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "n")) (EVar "bs"))) (ELit (LInt 6))))) (EVar "urlSafe")) (ELit (LChar "=")))) (arm PWild () (EIf (EBinOp ">" (EVar "remain") (ELit (LInt 2))) (EApp (EApp (EVar "b64Char") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EApp (EVar "byteOrZero") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "n")) (EVar "bs"))) (ELit (LInt 63)))) (EVar "urlSafe")) (ELit (LChar "="))))))))
+(DTypeSig false "encodePrefix" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "encodePrefix" ((PVar "bs") (PVar "urlSafe") (PVar "count")) (EApp (EVar "stringFromChars") (EApp (EApp (EVar "arrayMakeWith") (EVar "count")) (EApp (EApp (EApp (EVar "encodedChar") (EVar "bs")) (EApp (EVar "B.length") (EVar "bs"))) (EVar "urlSafe")))))
+(DTypeSig false "paddedLength" (TyFun (TyCon "Bytes") (TyCon "Int")))
+(DFunDef false "paddedLength" ((PVar "bs")) (EBinOp "*" (ELit (LInt 4)) (EBinOp "/" (EBinOp "+" (EApp (EVar "B.length") (EVar "bs")) (ELit (LInt 2))) (ELit (LInt 3)))))
 (DTypeSig true "encode" (TyFun (TyCon "Bytes") (TyCon "String")))
-(DFunDef false "encode" ((PVar "bs")) (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EApp (EApp (EVar "encodeGo") (EVar "bs")) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bs"))) (EVar "False")) (EListLit)))))
+(DFunDef false "encode" ((PVar "bs")) (EApp (EApp (EApp (EVar "encodePrefix") (EVar "bs")) (EVar "False")) (EApp (EVar "paddedLength") (EVar "bs"))))
 (DTypeSig true "encodeUrlSafe" (TyFun (TyCon "Bytes") (TyCon "String")))
-(DFunDef false "encodeUrlSafe" ((PVar "bs")) (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EApp (EApp (EVar "encodeGo") (EVar "bs")) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bs"))) (EVar "True")) (EListLit)))))
+(DFunDef false "encodeUrlSafe" ((PVar "bs")) (EApp (EApp (EApp (EVar "encodePrefix") (EVar "bs")) (EVar "True")) (EApp (EVar "paddedLength") (EVar "bs"))))
+(DTypeSig true "encodeUrlSafeUnpadded" (TyFun (TyCon "Bytes") (TyCon "String")))
+(DFunDef false "encodeUrlSafeUnpadded" ((PVar "bs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "B.length") (EVar "bs"))) (DoExpr (EApp (EApp (EApp (EVar "encodePrefix") (EVar "bs")) (EVar "True")) (EBinOp "-" (EApp (EVar "paddedLength") (EVar "bs")) (EBinOp "%" (EBinOp "-" (ELit (LInt 3)) (EBinOp "%" (EVar "n") (ELit (LInt 3)))) (ELit (LInt 3))))))))
 (DTypeSig true "encodeString" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "encodeString" ((PVar "s")) (EApp (EVar "encode") (EApp (EVar "encodeUtf8") (EVar "s"))))
 (DData Private "Tok" () ((variant "TokVal" (ConPos (TyCon "Int"))) (variant "TokPad" (ConPos)) (variant "TokBad" (ConPos))) ())
@@ -324,17 +402,19 @@ prop "base64 encoded length is a multiple of 4" (xs : List Int) =
 (DTypeSig false "decodeQuad" (TyFun (TyCon "Char") (TyFun (TyCon "Char") (TyFun (TyCon "Char") (TyFun (TyCon "Char") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int"))))))))))
 (DFunDef false "decodeQuad" ((PVar "c0") (PVar "c1") (PVar "c2") (PVar "c3") (PVar "urlSafe") (PVar "isLast")) (EMatch (ETuple (EApp (EApp (EVar "b64Val") (EVar "c0")) (EVar "urlSafe")) (EApp (EApp (EVar "b64Val") (EVar "c1")) (EVar "urlSafe")) (EApp (EApp (EVar "tok") (EVar "c2")) (EVar "urlSafe")) (EApp (EApp (EVar "tok") (EVar "c3")) (EVar "urlSafe"))) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b")) (PCon "TokVal" (PVar "c")) (PCon "TokVal" (PVar "d"))) () (EApp (EVar "Ok") (EListLit (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EVar "a")) (ELit (LInt 2)))) (EApp (EApp (EVar "shiftRight") (EVar "b")) (ELit (LInt 4)))) (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 15)))) (ELit (LInt 4)))) (EApp (EApp (EVar "shiftRight") (EVar "c")) (ELit (LInt 2)))) (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EVar "c")) (ELit (LInt 3)))) (ELit (LInt 6)))) (EVar "d"))))) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b")) (PCon "TokVal" (PVar "c")) (PCon "TokPad")) () (EIf (EVar "isLast") (EApp (EVar "Ok") (EListLit (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EVar "a")) (ELit (LInt 2)))) (EApp (EApp (EVar "shiftRight") (EVar "b")) (ELit (LInt 4)))) (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 15)))) (ELit (LInt 4)))) (EApp (EApp (EVar "shiftRight") (EVar "c")) (ELit (LInt 2)))))) (EApp (EVar "Err") (ELit (LString "base64.decode: misplaced padding"))))) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b")) (PCon "TokPad") (PCon "TokPad")) () (EIf (EVar "isLast") (EApp (EVar "Ok") (EListLit (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EVar "a")) (ELit (LInt 2)))) (EApp (EApp (EVar "shiftRight") (EVar "b")) (ELit (LInt 4)))))) (EApp (EVar "Err") (ELit (LString "base64.decode: misplaced padding"))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "base64.decode: invalid character or padding"))))))
 (DTypeSig false "decodeGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))))))))
-(DFunDef false "decodeGo" ((PVar "chars") (PVar "i0") (PVar "n") (PVar "urlSafe") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "isLast") (EBinOp "==" (EBinOp "+" (EVar "i") (ELit (LInt 4))) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "decodeQuad") (EApp (EApp (EVar "charAt") (EVar "i")) (EVar "chars"))) (EApp (EApp (EVar "charAt") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "chars"))) (EApp (EApp (EVar "charAt") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "chars"))) (EApp (EApp (EVar "charAt") (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EVar "chars"))) (EVar "urlSafe")) (EVar "isLast")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "bytes")) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 4)))) (EBinOp "++" (EApp (EVar "reverse") (EVar "bytes")) (EVar "acc"))))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
+(DFunDef false "decodeGo" ((PVar "chars") (PVar "i0") (PVar "n") (PVar "urlSafe") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "isLast") (EBinOp "==" (EBinOp "+" (EVar "i") (ELit (LInt 4))) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "decodeQuad") (EApp (EApp (EVar "charAt") (EVar "i")) (EVar "chars"))) (EApp (EApp (EVar "charAt") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "chars"))) (EApp (EApp (EVar "charAt") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "chars"))) (EApp (EApp (EVar "charAt") (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EVar "chars"))) (EVar "urlSafe")) (EVar "isLast")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "bytes")) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 4)))) (EBinOp "++" (EApp (EVar "reverse") (EVar "bytes")) (EVar "acc"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
 (DTypeSig false "decodeWith" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes")))))
 (DFunDef false "decodeWith" ((PVar "s") (PVar "urlSafe")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "toChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "chars"))) (DoExpr (EIf (EBinOp "/=" (EBinOp "%" (EVar "n") (ELit (LInt 4))) (ELit (LInt 0))) (EApp (EVar "Err") (ELit (LString "base64.decode: length not a multiple of 4"))) (EApp (EApp (EVar "map") (ELam ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "xs"))))) (EApp (EApp (EApp (EApp (EApp (EVar "decodeGo") (EVar "chars")) (ELit (LInt 0))) (EVar "n")) (EVar "urlSafe")) (EListLit)))))))
 (DTypeSig true "decode" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
 (DFunDef false "decode" ((PVar "s")) (EApp (EApp (EVar "decodeWith") (EVar "s")) (EVar "False")))
 (DTypeSig true "decodeUrlSafe" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
 (DFunDef false "decodeUrlSafe" ((PVar "s")) (EApp (EApp (EVar "decodeWith") (EVar "s")) (EVar "True")))
+(DTypeSig true "decodeUrlSafeUnpadded" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
+(DFunDef false "decodeUrlSafeUnpadded" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EApp (EApp (EVar "S.contains") (ELit (LString "="))) (EVar "s")) (EApp (EVar "Err") (ELit (LString "base64.decode: padding not allowed in unpadded input"))) (EIf (EBinOp "==" (EBinOp "%" (EVar "n") (ELit (LInt 4))) (ELit (LInt 1))) (EApp (EVar "Err") (ELit (LString "base64.decode: impossible unpadded length"))) (EApp (EApp (EVar "decodeWith") (EBinOp "++" (EVar "s") (EApp (EApp (EVar "S.repeat") (EBinOp "%" (EBinOp "-" (ELit (LInt 4)) (EBinOp "%" (EVar "n") (ELit (LInt 4)))) (ELit (LInt 4)))) (ELit (LString "="))))) (EVar "True")))))))
 (DTypeSig true "decodeString" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "decodeString" ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "bs")) (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "bs"))))) (EApp (EVar "decode") (EVar "s"))))
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
-(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "b") (ELit (LInt 256))) (ELit (LInt 256))) (ELit (LInt 256))))) (EVar "xs")))))
+(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EVar "floorMod") (EVar "b")) (ELit (LInt 256))))) (EVar "xs")))))
 (DProp false "base64 round-trip: decode (encode b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "decode") (EApp (EVar "encode") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))
 (DProp false "base64 url-safe round-trip: decodeUrlSafe (encodeUrlSafe b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "decodeUrlSafe") (EApp (EVar "encodeUrlSafe") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))
 (DProp false "base64 encoded length is a multiple of 4" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EBinOp "%" (EApp (EVar "stringLength") (EApp (EVar "encode") (EVar "b"))) (ELit (LInt 4))) (ELit (LInt 0))))))
@@ -343,6 +423,8 @@ prop "base64 encoded length is a multiple of 4" (xs : List Int) =
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "toChars" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "byteAt" (TyFun (TyCon "Int") (TyFun (TyCon "Bytes") (TyCon "Int"))))
@@ -350,18 +432,26 @@ prop "base64 encoded length is a multiple of 4" (xs : List Int) =
 (DTypeSig false "charAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Char"))))
 (DFunDef false "charAt" ((PVar "i") (PVar "arr")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "base64: index out of bounds"))) (EApp (EApp (EVar "get") (EVar "i")) (EVar "arr"))))
 (DTypeSig false "b64Char" (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyCon "Char"))))
-(DFunDef false "b64Char" ((PVar "n") (PVar "urlSafe")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 26))) (EApp (EVar "charOrFallback") (EApp (EVar "charFromCode") (EBinOp "+" (EVar "n") (ELit (LInt 65))))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 52))) (EApp (EVar "charOrFallback") (EApp (EVar "charFromCode") (EBinOp "-" (EBinOp "+" (EVar "n") (ELit (LInt 97))) (ELit (LInt 26))))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 62))) (EApp (EVar "charOrFallback") (EApp (EVar "charFromCode") (EBinOp "-" (EBinOp "+" (EVar "n") (ELit (LInt 48))) (ELit (LInt 52))))) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 62))) (EIf (EVar "urlSafe") (ELit (LChar "-")) (ELit (LChar "+"))) (EIf (EVar "otherwise") (EIf (EVar "urlSafe") (ELit (LChar "_")) (ELit (LChar "/"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))))
+(DFunDef false "b64Char" ((PVar "n") (PVar "urlSafe")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 26))) (EApp (EVar "charOrFallback") (EApp (EVar "charFromCode") (EBinOp "+" (EVar "n") (ELit (LInt 65))))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 52))) (EApp (EVar "charOrFallback") (EApp (EVar "charFromCode") (EBinOp "-" (EBinOp "+" (EVar "n") (ELit (LInt 97))) (ELit (LInt 26))))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 62))) (EApp (EVar "charOrFallback") (EApp (EVar "charFromCode") (EBinOp "-" (EBinOp "+" (EVar "n") (ELit (LInt 48))) (ELit (LInt 52))))) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 62))) (EIf (EVar "urlSafe") (ELit (LChar "-")) (ELit (LChar "+"))) (EIf (EVar "otherwise") (EIf (EVar "urlSafe") (ELit (LChar "_")) (ELit (LChar "/"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
 (DTypeSig false "charOrFallback" (TyFun (TyApp (TyCon "Option") (TyCon "Char")) (TyCon "Char")))
 (DFunDef false "charOrFallback" ((PCon "Some" (PVar "c"))) (EVar "c"))
 (DFunDef false "charOrFallback" ((PCon "None")) (ELit (LChar "?")))
 (DTypeSig false "b64Val" (TyFun (TyCon "Char") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "b64Val" ((PVar "c") (PVar "urlSafe")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65))) (EBinOp "<=" (EVar "n") (ELit (LInt 90)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 65)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 97))) (EBinOp "<=" (EVar "n") (ELit (LInt 122)))) (EApp (EVar "Some") (EBinOp "+" (EBinOp "-" (EVar "n") (ELit (LInt 97))) (ELit (LInt 26)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 48))) (EBinOp "<=" (EVar "n") (ELit (LInt 57)))) (EApp (EVar "Some") (EBinOp "+" (EBinOp "-" (EVar "n") (ELit (LInt 48))) (ELit (LInt 52)))) (EIf (EBinOp "&&" (EVar "urlSafe") (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EApp (EVar "Some") (ELit (LInt 62))) (EIf (EBinOp "&&" (EVar "urlSafe") (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EApp (EVar "Some") (ELit (LInt 63))) (EIf (EBinOp "&&" (EApp (EVar "not") (EVar "urlSafe")) (EBinOp "==" (EVar "c") (ELit (LChar "+")))) (EApp (EVar "Some") (ELit (LInt 62))) (EIf (EBinOp "&&" (EApp (EVar "not") (EVar "urlSafe")) (EBinOp "==" (EVar "c") (ELit (LChar "/")))) (EApp (EVar "Some") (ELit (LInt 63))) (EVar "None")))))))))))
-(DTypeSig false "encodeGo" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "Char"))))))))
-(DFunDef false "encodeGo" ((PVar "bs") (PVar "i0") (PVar "n") (PVar "urlSafe") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "reverse") (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "remain") (EBinOp "-" (EVar "n") (EVar "i"))) (DoLet false false (PVar "b0") (EApp (EApp (EVar "byteAt") (EVar "i")) (EVar "bs"))) (DoLet false false (PVar "b1") (EIf (EBinOp ">" (EVar "remain") (ELit (LInt 1))) (EApp (EApp (EVar "byteAt") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "bs")) (ELit (LInt 0)))) (DoLet false false (PVar "b2") (EIf (EBinOp ">" (EVar "remain") (ELit (LInt 2))) (EApp (EApp (EVar "byteAt") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "bs")) (ELit (LInt 0)))) (DoLet false false (PVar "c0") (EApp (EApp (EVar "shiftRight") (EVar "b0")) (ELit (LInt 2)))) (DoLet false false (PVar "c1") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EVar "b0")) (ELit (LInt 3)))) (ELit (LInt 4)))) (EApp (EApp (EVar "shiftRight") (EVar "b1")) (ELit (LInt 4))))) (DoLet false false (PVar "c2") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EVar "b1")) (ELit (LInt 15)))) (ELit (LInt 2)))) (EApp (EApp (EVar "shiftRight") (EVar "b2")) (ELit (LInt 6))))) (DoLet false false (PVar "c3") (EApp (EApp (EVar "bitAnd") (EVar "b2")) (ELit (LInt 63)))) (DoLet false false (PVar "ch0") (EApp (EApp (EVar "b64Char") (EVar "c0")) (EVar "urlSafe"))) (DoLet false false (PVar "ch1") (EApp (EApp (EVar "b64Char") (EVar "c1")) (EVar "urlSafe"))) (DoLet false false (PVar "ch2") (EIf (EBinOp ">" (EVar "remain") (ELit (LInt 1))) (EApp (EApp (EVar "b64Char") (EVar "c2")) (EVar "urlSafe")) (ELit (LChar "=")))) (DoLet false false (PVar "ch3") (EIf (EBinOp ">" (EVar "remain") (ELit (LInt 2))) (EApp (EApp (EVar "b64Char") (EVar "c3")) (EVar "urlSafe")) (ELit (LChar "=")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EBinOp "::" (EVar "ch3") (EBinOp "::" (EVar "ch2") (EBinOp "::" (EVar "ch1") (EBinOp "::" (EVar "ch0") (EVar "acc")))))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
+(DTypeSig false "byteOrZero" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bytes") (TyCon "Int")))))
+(DFunDef false "byteOrZero" ((PVar "i") (PVar "n") (PVar "bs")) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EApp (EApp (EVar "byteAt") (EVar "i")) (EVar "bs")) (ELit (LInt 0))))
+(DTypeSig false "encodedChar" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyCon "Char"))))))
+(DFunDef false "encodedChar" ((PVar "bs") (PVar "n") (PVar "urlSafe") (PVar "j")) (EBlock (DoLet false false (PVar "i") (EBinOp "*" (ELit (LInt 3)) (EBinOp "/" (EVar "j") (ELit (LInt 4))))) (DoLet false false (PVar "remain") (EBinOp "-" (EVar "n") (EVar "i"))) (DoExpr (EMatch (EBinOp "%" (EVar "j") (ELit (LInt 4))) (arm (PLit (LInt 0)) () (EApp (EApp (EVar "b64Char") (EApp (EApp (EVar "shiftRight") (EApp (EApp (EApp (EVar "byteOrZero") (EVar "i")) (EVar "n")) (EVar "bs"))) (ELit (LInt 2)))) (EVar "urlSafe"))) (arm (PLit (LInt 1)) () (EApp (EApp (EVar "b64Char") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EApp (EVar "byteOrZero") (EVar "i")) (EVar "n")) (EVar "bs"))) (ELit (LInt 3)))) (ELit (LInt 4)))) (EApp (EApp (EVar "shiftRight") (EApp (EApp (EApp (EVar "byteOrZero") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "bs"))) (ELit (LInt 4))))) (EVar "urlSafe"))) (arm (PLit (LInt 2)) () (EIf (EBinOp ">" (EVar "remain") (ELit (LInt 1))) (EApp (EApp (EVar "b64Char") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EApp (EVar "byteOrZero") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "bs"))) (ELit (LInt 15)))) (ELit (LInt 2)))) (EApp (EApp (EVar "shiftRight") (EApp (EApp (EApp (EVar "byteOrZero") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "n")) (EVar "bs"))) (ELit (LInt 6))))) (EVar "urlSafe")) (ELit (LChar "=")))) (arm PWild () (EIf (EBinOp ">" (EVar "remain") (ELit (LInt 2))) (EApp (EApp (EVar "b64Char") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EApp (EVar "byteOrZero") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "n")) (EVar "bs"))) (ELit (LInt 63)))) (EVar "urlSafe")) (ELit (LChar "="))))))))
+(DTypeSig false "encodePrefix" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "encodePrefix" ((PVar "bs") (PVar "urlSafe") (PVar "count")) (EApp (EVar "stringFromChars") (EApp (EApp (EVar "arrayMakeWith") (EDictApp "count")) (EApp (EApp (EApp (EVar "encodedChar") (EVar "bs")) (EApp (EVar "B.length") (EVar "bs"))) (EVar "urlSafe")))))
+(DTypeSig false "paddedLength" (TyFun (TyCon "Bytes") (TyCon "Int")))
+(DFunDef false "paddedLength" ((PVar "bs")) (EBinOp "*" (ELit (LInt 4)) (EBinOp "/" (EBinOp "+" (EApp (EVar "B.length") (EVar "bs")) (ELit (LInt 2))) (ELit (LInt 3)))))
 (DTypeSig true "encode" (TyFun (TyCon "Bytes") (TyCon "String")))
-(DFunDef false "encode" ((PVar "bs")) (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EApp (EApp (EVar "encodeGo") (EVar "bs")) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bs"))) (EVar "False")) (EListLit)))))
+(DFunDef false "encode" ((PVar "bs")) (EApp (EApp (EApp (EVar "encodePrefix") (EVar "bs")) (EVar "False")) (EApp (EVar "paddedLength") (EVar "bs"))))
 (DTypeSig true "encodeUrlSafe" (TyFun (TyCon "Bytes") (TyCon "String")))
-(DFunDef false "encodeUrlSafe" ((PVar "bs")) (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EApp (EApp (EVar "encodeGo") (EVar "bs")) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bs"))) (EVar "True")) (EListLit)))))
+(DFunDef false "encodeUrlSafe" ((PVar "bs")) (EApp (EApp (EApp (EVar "encodePrefix") (EVar "bs")) (EVar "True")) (EApp (EVar "paddedLength") (EVar "bs"))))
+(DTypeSig true "encodeUrlSafeUnpadded" (TyFun (TyCon "Bytes") (TyCon "String")))
+(DFunDef false "encodeUrlSafeUnpadded" ((PVar "bs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "B.length") (EVar "bs"))) (DoExpr (EApp (EApp (EApp (EVar "encodePrefix") (EVar "bs")) (EVar "True")) (EBinOp "-" (EApp (EVar "paddedLength") (EVar "bs")) (EBinOp "%" (EBinOp "-" (ELit (LInt 3)) (EBinOp "%" (EVar "n") (ELit (LInt 3)))) (ELit (LInt 3))))))))
 (DTypeSig true "encodeString" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "encodeString" ((PVar "s")) (EApp (EVar "encode") (EApp (EVar "encodeUtf8") (EVar "s"))))
 (DData Private "Tok" () ((variant "TokVal" (ConPos (TyCon "Int"))) (variant "TokPad" (ConPos)) (variant "TokBad" (ConPos))) ())
@@ -370,17 +460,19 @@ prop "base64 encoded length is a multiple of 4" (xs : List Int) =
 (DTypeSig false "decodeQuad" (TyFun (TyCon "Char") (TyFun (TyCon "Char") (TyFun (TyCon "Char") (TyFun (TyCon "Char") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int"))))))))))
 (DFunDef false "decodeQuad" ((PVar "c0") (PVar "c1") (PVar "c2") (PVar "c3") (PVar "urlSafe") (PVar "isLast")) (EMatch (ETuple (EApp (EApp (EVar "b64Val") (EVar "c0")) (EVar "urlSafe")) (EApp (EApp (EVar "b64Val") (EVar "c1")) (EVar "urlSafe")) (EApp (EApp (EVar "tok") (EVar "c2")) (EVar "urlSafe")) (EApp (EApp (EVar "tok") (EVar "c3")) (EVar "urlSafe"))) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b")) (PCon "TokVal" (PVar "c")) (PCon "TokVal" (PVar "d"))) () (EApp (EVar "Ok") (EListLit (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EVar "a")) (ELit (LInt 2)))) (EApp (EApp (EVar "shiftRight") (EVar "b")) (ELit (LInt 4)))) (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 15)))) (ELit (LInt 4)))) (EApp (EApp (EVar "shiftRight") (EVar "c")) (ELit (LInt 2)))) (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EVar "c")) (ELit (LInt 3)))) (ELit (LInt 6)))) (EVar "d"))))) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b")) (PCon "TokVal" (PVar "c")) (PCon "TokPad")) () (EIf (EVar "isLast") (EApp (EVar "Ok") (EListLit (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EVar "a")) (ELit (LInt 2)))) (EApp (EApp (EVar "shiftRight") (EVar "b")) (ELit (LInt 4)))) (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 15)))) (ELit (LInt 4)))) (EApp (EApp (EVar "shiftRight") (EVar "c")) (ELit (LInt 2)))))) (EApp (EVar "Err") (ELit (LString "base64.decode: misplaced padding"))))) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b")) (PCon "TokPad") (PCon "TokPad")) () (EIf (EVar "isLast") (EApp (EVar "Ok") (EListLit (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "shiftLeft") (EVar "a")) (ELit (LInt 2)))) (EApp (EApp (EVar "shiftRight") (EVar "b")) (ELit (LInt 4)))))) (EApp (EVar "Err") (ELit (LString "base64.decode: misplaced padding"))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "base64.decode: invalid character or padding"))))))
 (DTypeSig false "decodeGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))))))))
-(DFunDef false "decodeGo" ((PVar "chars") (PVar "i0") (PVar "n") (PVar "urlSafe") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "isLast") (EBinOp "==" (EBinOp "+" (EVar "i") (ELit (LInt 4))) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "decodeQuad") (EApp (EApp (EVar "charAt") (EVar "i")) (EVar "chars"))) (EApp (EApp (EVar "charAt") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "chars"))) (EApp (EApp (EVar "charAt") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "chars"))) (EApp (EApp (EVar "charAt") (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EVar "chars"))) (EVar "urlSafe")) (EVar "isLast")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "bytes")) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 4)))) (EBinOp "++" (EApp (EVar "reverse") (EVar "bytes")) (EVar "acc"))))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
+(DFunDef false "decodeGo" ((PVar "chars") (PVar "i0") (PVar "n") (PVar "urlSafe") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "isLast") (EBinOp "==" (EBinOp "+" (EVar "i") (ELit (LInt 4))) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "decodeQuad") (EApp (EApp (EVar "charAt") (EVar "i")) (EVar "chars"))) (EApp (EApp (EVar "charAt") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "chars"))) (EApp (EApp (EVar "charAt") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "chars"))) (EApp (EApp (EVar "charAt") (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EVar "chars"))) (EVar "urlSafe")) (EVar "isLast")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "bytes")) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 4)))) (EBinOp "++" (EApp (EVar "reverse") (EVar "bytes")) (EVar "acc"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
 (DTypeSig false "decodeWith" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes")))))
 (DFunDef false "decodeWith" ((PVar "s") (PVar "urlSafe")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "toChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "chars"))) (DoExpr (EIf (EBinOp "/=" (EBinOp "%" (EVar "n") (ELit (LInt 4))) (ELit (LInt 0))) (EApp (EVar "Err") (ELit (LString "base64.decode: length not a multiple of 4"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "xs"))))) (EApp (EApp (EApp (EApp (EApp (EVar "decodeGo") (EVar "chars")) (ELit (LInt 0))) (EVar "n")) (EVar "urlSafe")) (EListLit)))))))
 (DTypeSig true "decode" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
 (DFunDef false "decode" ((PVar "s")) (EApp (EApp (EVar "decodeWith") (EVar "s")) (EVar "False")))
 (DTypeSig true "decodeUrlSafe" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
 (DFunDef false "decodeUrlSafe" ((PVar "s")) (EApp (EApp (EVar "decodeWith") (EVar "s")) (EVar "True")))
+(DTypeSig true "decodeUrlSafeUnpadded" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
+(DFunDef false "decodeUrlSafeUnpadded" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EApp (EApp (EVar "S.contains") (ELit (LString "="))) (EVar "s")) (EApp (EVar "Err") (ELit (LString "base64.decode: padding not allowed in unpadded input"))) (EIf (EBinOp "==" (EBinOp "%" (EVar "n") (ELit (LInt 4))) (ELit (LInt 1))) (EApp (EVar "Err") (ELit (LString "base64.decode: impossible unpadded length"))) (EApp (EApp (EVar "decodeWith") (EBinOp "++" (EVar "s") (EApp (EApp (EVar "S.repeat") (EBinOp "%" (EBinOp "-" (ELit (LInt 4)) (EBinOp "%" (EVar "n") (ELit (LInt 4)))) (ELit (LInt 4)))) (ELit (LString "="))))) (EVar "True")))))))
 (DTypeSig true "decodeString" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "decodeString" ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "bs")) (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "bs"))))) (EApp (EVar "decode") (EVar "s"))))
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
-(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "b") (ELit (LInt 256))) (ELit (LInt 256))) (ELit (LInt 256))))) (EVar "xs")))))
+(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EApp (EVar "floorMod") (EVar "b")) (ELit (LInt 256))))) (EVar "xs")))))
 (DProp false "base64 round-trip: decode (encode b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "decode") (EApp (EVar "encode") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))
 (DProp false "base64 url-safe round-trip: decodeUrlSafe (encodeUrlSafe b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "decodeUrlSafe") (EApp (EVar "encodeUrlSafe") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))
 (DProp false "base64 encoded length is a multiple of 4" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EBinOp "%" (EApp (EVar "stringLength") (EApp (EVar "encode") (EVar "b"))) (ELit (LInt 4))) (ELit (LInt 0))))))

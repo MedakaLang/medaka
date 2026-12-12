@@ -1,0 +1,72 @@
+"""Repeat hardware counters for installed VM builds on the same source fixtures."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import random
+import subprocess
+import zlib
+
+parser = argparse.ArgumentParser(description=__doc__)
+for name in ("source", "fixtures", "output"):
+    parser.add_argument(name, type=Path)
+parser.add_argument("--arm", action="append", nargs=2, metavar=("NAME", "INSTALL"), required=True)
+parser.add_argument("--cpus", nargs="+", type=int, required=True)
+parser.add_argument("--rounds", default=9, type=int)
+opt = parser.parse_args()
+source, fixtures, output = (getattr(opt, name).resolve() for name in ("source","fixtures","output"))
+output.mkdir(parents=True, exist_ok=False)
+arms = {name:Path(root).resolve() for name,root in opt.arm}
+events = ("cycles:u","instructions:u","branch-misses:u","cache-misses:u","minor-faults")
+env = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_","VM_IMAGE"))}
+env.update(MEDAKA_VM_LINK="require", MEDAKA_STRICT="1", GC_MARKERS="1", VM_FIB_N="25")
+cases = {
+    "generic": ([fixtures/"generic.mdk"], b"75025\n"),
+    "typed": ([fixtures/"fib.mdk","25"], b"75025\n"),
+    "startup": ([source/"test/stage_count_fixtures/startup4.mdk"], b"hi\n"),
+    "gzip6": ([source/"gzip/inflate_demo.mdk"], b""),
+    "sql": ([source/"sqlite/sql_probe.mdk"], b"round-trip (parseSelect . renderSelect == id): 87/87 PASS\n"
+        b"rejection  (unsupported SQL is a clean Err):   38/38 PASS\n"
+        b"shape      (exact canonical rendering):        12/12 PASS\nTOTAL: PASS\n"),
+}
+packed = fixtures/"65536-L6.gz"
+expected_bytes = zlib.decompress(packed.read_bytes(),31)
+rng = random.Random(48059)
+with (output/"events.tsv").open("w",buffering=1) as stream:
+    writer = csv.writer(stream,delimiter="\t",lineterminator="\n")
+    writer.writerow(["cpu","round","case","arm",*events])
+    for cpu in opt.cpus:
+        os.sched_setaffinity(0,{cpu})
+        for i in range(-1,opt.rounds):
+            order=list(cases)
+            rng.shuffle(order)
+            for name in order:
+                args, want = cases[name]
+                pair = list(arms)
+                rng.shuffle(pair)
+                for arm in pair:
+                    root = arms[arm]
+                    decoded = output/(arm+".out")
+                    cmd = [root/"medaka","run","--engine=vm",*args]
+                    runenv = dict(env, MEDAKA_ROOT=str(root))
+                    if name == "gzip6":
+                        decoded.unlink(missing_ok=True)
+                        cmd.extend([packed,decoded])
+                    if i < 0:
+                        route = output/(arm+"-"+name+".route")
+                        runenv["MEDAKA_VM_LINK_REPORT"] = str(route)
+                    else:
+                        stat = output/"perf"
+                        cmd = ["perf","stat","-x","\t","-e",",".join(events),"-o",stat,"--",*cmd]
+                    p = subprocess.run(cmd,cwd=output,env=runenv,capture_output=True,check=True,timeout=240)
+                    assert (p.stdout,p.stderr)==(want,b""),(arm,name,p.stdout,p.stderr)
+                    if name == "gzip6":
+                        assert decoded.read_bytes()==expected_bytes,(arm,name)
+                    if i < 0:
+                        line = route.read_text()
+                        assert line.startswith("path=linked ") and "libraryFrames=0" in line and "lowered=user" in line
+                    else:
+                        fields = [line.split("\t") for line in stat.read_text().splitlines() if "\t" in line]
+                        counters = {field[2]:int(field[0]) for field in fields}
+                        writer.writerow([cpu,i,name,arm,*(counters[e] for e in events)])
+        print(cpu,"complete",flush=True)

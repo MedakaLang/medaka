@@ -1,0 +1,19 @@
+from pathlib import Path
+import hashlib,os,subprocess,sys
+source,first,last,fixtures,out=map(Path,sys.argv[1:]);out.mkdir()
+root=out/'root'
+cases={'full':source/'pds/test/repo_vectors_main.mdk','sql':source/'sqlite/sql_probe.mdk',
+       'four':source/'test/stage_count_fixtures/startup4.mdk','fib':fixtures/'fib.mdk','gzip':source/'gzip/inflate_demo.mdk'}
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_'))}
+env.update(MEDAKA_ROOT=str(root),MEDAKA_STRICT='1',MEDAKA_VM_LINK='require')
+for arm,install in [('measured',first),('final',last)]:
+    if root.is_symlink():root.unlink()
+    root.symlink_to(install,target_is_directory=True)
+    for name,file in cases.items():
+        dest=out/(arm+'-'+name)
+        p=subprocess.run([root/'medaka','test','--vm-probe','build',file,dest,file],cwd=out,env=env,capture_output=True,timeout=240)
+        assert not p.returncode and not p.stderr,(arm,name,p.returncode,p.stderr)
+        index=dest.read_text();obj=dest.with_suffix('.bco').read_bytes()
+        if arm=='final':
+            assert (out/('measured-'+name)).read_text()==index and (out/('measured-'+name+'.bco')).read_bytes()==obj,name
+        print(arm,name,index.strip(),len(obj),hashlib.sha256(obj).hexdigest(),flush=True)

@@ -3,7 +3,8 @@ import support.source_index.{
   utf16PositionToOffset, clampSourcePositionToOffset
 }
 import frontend.ast.{Loc(..)}
-import json.{Json(..), jObject, get, asInt}
+import json.{Json(..), jObject}
+import json_decode as Decode
 
 position : (Int, Int) -> Json
 position (line, col) = jObject [("line", JInt line), ("character", JInt col)]
@@ -23,11 +24,15 @@ jRangeOfLoc index loc = optionOr JNull (locToLspRange index loc)
 
 export
 lspPositionToOffset : SourceIndex -> Json -> Option Int
-lspPositionToOffset index pos = match (get "line" pos, get "character" pos)
-  (Some l, Some c) => match (asInt l, asInt c)
-    (Some line, Some col) => utf16PositionToOffset index line col
-    _ => None
-  _ => None
+lspPositionToOffset index pos = match Decode.decode positionDecoder pos
+  Ok (line, col) => utf16PositionToOffset index line col
+  Err _ => None
+
+positionDecoder : Decode.Decoder (Int, Int)
+positionDecoder =
+  deferAp
+    (deferMap (line col => (line, col)) (Decode.field "line" Decode.int))
+    (Decode.field "character" Decode.int)
 
 export
 clampedLocToLspRange : SourceIndex -> Loc -> Option Json

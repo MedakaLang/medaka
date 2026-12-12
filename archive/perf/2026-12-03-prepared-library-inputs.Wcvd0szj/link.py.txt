@@ -1,0 +1,12 @@
+from pathlib import Path
+import re, subprocess as sp,sys
+w,installation,producer=map(Path,sys.argv[1:4])
+variant=sys.argv[4] if len(sys.argv)>4 else "worker"
+assert variant in ("worker","subset")
+rt=installation/'runtime'
+stamp=(producer/'.medaka.srcstamp').read_text().strip()
+assert re.fullmatch('[0-9a-f]{64}',stamp),stamp
+prov=w/'observed-provenance.c'
+prov.write_text('const char mdk_build_fingerprint_str[] = "'+stamp+'";\n')
+sp.run(['clang-21','-O1','-c',w/(variant+'-unlinked.ll'),'-o',w/(variant+'.o')],check=True,timeout=240)
+sp.run(['clang-21','-O2','-std=c11','-pthread','-I'+str(rt),w/(variant+'.o'),w/'checked-package.o',prov,rt/'medaka_rt.c',rt/'medaka_process.c',rt/'medaka_stdio.c',*sorted((rt/'vm').glob('*.c')),'-Wl,-u,mdk_pkg','-lgc','-lm','-ldl','-o',w/('observed-'+variant)],check=True,timeout=240)

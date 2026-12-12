@@ -1,0 +1,23 @@
+"""Measure peak RSS, user CPU and wall time of two installed source commands."""
+from pathlib import Path
+import csv,os,random,subprocess,sys
+source,fixtures,before,after,out=map(Path,sys.argv[1:])
+out.mkdir()
+pds=source/'pds/test'
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_'))}
+cases={'full':([pds/'repo_vectors_main.mdk',pds/'vectors/repo_reference_corpus.txt'],(fixtures/'full-native.out').read_bytes()),'representative':([pds/'repo_vectors_main.mdk','--representative',pds/'vectors/repo_reference_corpus.txt'],(fixtures/'representative-native.out').read_bytes()),'four':([source/'test/stage_count_fixtures/startup4.mdk'],b'hi\n')}
+rng=random.Random(58204)
+with (out/'results.tsv').open('w',buffering=1) as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n'); writer.writerow(['round','case','arm','peak_rss_KiB','user_s','system_s','wall_s'])
+    for i in range(5):
+        names=list(cases);rng.shuffle(names)
+        for name in names:
+            args,want=cases[name]
+            arms=[('before',before),('after',after)];rng.shuffle(arms)
+            for arm,root in arms:
+                path=out/'usage'
+                route=out/(name+'-'+arm+'.route')
+                p=subprocess.run(['/usr/bin/time','-f','%M %U %S %e','-o',path,root/'medaka','run','--engine=vm',*args],cwd=out,env=dict(env,MEDAKA_ROOT=str(root),MEDAKA_STRICT='1',MEDAKA_VM_LINK='require',MEDAKA_VM_LINK_REPORT=str(route)),capture_output=True,timeout=240)
+                assert (p.returncode,p.stdout,p.stderr)==(0,want,b'') and 'libraryFrames=0' in route.read_text()
+                writer.writerow([i,name,arm,*path.read_text().split()])
+        print(i,flush=True)

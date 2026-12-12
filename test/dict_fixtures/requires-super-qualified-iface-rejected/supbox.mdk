@@ -1,5 +1,7 @@
 import core2.*
 import xs.*
 
+public export data Box a = Box a
+
 export impl Sup (Box a) requires Show2 a where
   sup (Box x) = "sup" ++ show2 x

@@ -6,35 +6,45 @@
 import support.diag_codes.{DiagCode(..)}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
-  expectSatisfies, expectTrue, fail, labelFail
+  expectNone, expectNotEqual, expectSatisfies, expectTrue, fail, labelFail
 }
 import frontend.ast.{Loc(..)}
 import frontend.ast.{BinderId(..)}
-import frontend.ast_codec.{evEntriesSExp}
-import list.{drop, take}
+import list.{zip}
 import string as S
-import support.sexp_value.{SExp(..), parseSExp, renderSExp}
-import support.util.{joinNl}
+import support.sexp_value.{SExp(..), SexpError(..), parseSExp, renderSExp}
+import support.util.{joinNl, initList, lookupAssoc}
 import types.framed_test_support.{withDigestOf}
-import types.interface_frame.{InterfaceFault(..)}
+import types.interface_frame.{InterfaceFault(..), sha256Hex}
 import types.module_interface_test.{
-  freshGraph, interfaceOf, renderBinding, renderFrozenBinding, ownerDrive,
-  ownerSelectors, ownerAtoms
+  freshGraph, interfaceOf, renderBinding, renderFrozenBinding
 }
 import types.module_interface_test_support.{
   bareDrive, chainDrive, entrySrc, leafSrc, render, renderRow
 }
 import types.module_interface.{
-  ModuleInterface(..), FrozenExport(..), ModuleKey(..), applyModuleInterface,
+  FileKey(..), FrozenExport(..), ModuleInterface(..), ModuleKey(..),
+  applyModuleInterface, fileKeyText, freshModuleSerial, moduleInterfaceIdentity,
   moduleKeyText, seedModuleInterfaces
 }
+import fs.{walkFiles}
+import test_process.{underRoot}
 import types.module_interface_sexp.{
-  decodeModuleInterface, decodeModuleInterfaceFor, encodeModuleInterface,
-  readModuleKey
+  ModuleSection(..), SectionReader, decodeModuleFileGated,
+  decodeModuleFileGatedWith, decodeModuleSectionGated,
+  decodeModuleSectionGatedWith, decodeModuleSectionCarriedWith,
+  encodeModuleFile, encodeModuleFileCarrying, factsFileCodec,
+  factsFileCodecReading, factsSectionReader, fullSectionReader, keyDifference,
+  moduleFormatVersion, readModuleFileKey, sectionLine, diagNode
 }
-import types.publish.{PubScheme(..), TcDiag(..), TcReport(..)}
+import types.effect_domain.{Param(..)}
+import types.effect_rows.{Atom, atomWith, builtinLabel}
+import types.prelude_interface.{joinKey}
+import types.module_tree_sexp.{decodeTreePayload}
+import types.interface_sexp_test.{withBadTyvarId}
+import types.publish.{PubScheme, TcDiag(..), ppPubScheme}
 import types.runtime_types.{BinderRow(..), RuntimeType}
-import types.tc_types.{DriveOutputs(..), GraphCtx(..), MethodGrant(..)}
+import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
 
 -- ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -92,25 +102,97 @@ verdict (Err (WrongFormat v)) = "format \{v}"
 verdict (Err (StaleKey component)) = "stale \{component}"
 verdict (Err (Malformed e)) = "malformed \{e.sePath}: \{e.seWhat}"
 
+-- The opening of a file's header line as the writer writes it.
+tagAndVersion : String
+tagAndVersion = "(medaka-module \{intToString moduleFormatVersion}"
+
+-- The variable high-water the writer in these tests claims.
+writerHigh : Int
+writerHigh = 9137
+
+-- The file key of module [mid]: digests where a real key holds them.
+fileKeyOf : String -> FileKey
+fileKeyOf mid = FileKey {
+  fkModule = mid,
+  fkSource = "source-digest",
+  fkImports = [("dep", "dep-digest")],
+  fkPrelude = ["runtime-digest", "core-digest"],
+  fkCompiler = "compiler-id",
+  fkFormat = moduleFormatVersion,
+}
+
+-- The file of [mi] alone, under its module's file key.
+fileOf : ModuleInterface -> String
+fileOf mi = encodeModuleFile (fileKeyOf mi.miKey.mkModule) writerHigh [
+  ModuleSection { msJoins = [], msInterface = mi },
+]
+
+-- The writer's high-water and the interface of a one-section file, read by a
+-- receiver whose key is [receiver] under the gate [gate].
+readOne : (FileKey -> Option String) ->
+  ModuleKey ->
+  String ->
+  Result InterfaceFault (Int, ModuleInterface)
+readOne gate receiver text = do
+  (high, sections) <- decodeModuleFileGated gate receiver text
+  match sections
+    [s] => Ok (high, s.msInterface)
+    _ =>
+      Err
+        (Malformed SexpError {
+          seOffset = 0,
+          sePath = "header/sections.1",
+          seWhat = "expected one section, the file holds \{length sections}",
+        })
+
+-- A reader that checks nothing about the key.
+readAny : ModuleKey -> String -> Result InterfaceFault (Int, ModuleInterface)
+readAny = readOne (_ => None)
+
+-- A reader whose gate expects the key [mi]'s module is written under.
+readFor : ModuleInterface ->
+  String ->
+  Result InterfaceFault (Int, ModuleInterface)
+readFor mi = readOne (keyDifference (fileKeyOf mi.miKey.mkModule)) mi.miKey
+
+emptyView : PublishedInvocationView
+emptyView = PublishedInvocationView [] [] []
+
+-- How many constructors, variance rows and kind rows a view holds.
+viewShape : PublishedInvocationView -> (Int, Int, Int)
+viewShape (PublishedInvocationView cs ps ks) = (length cs, length ps, length ks)
+
 -- ── round trips ─────────────────────────────────────────────────────────────
 
--- [mi] written, read back, written again and replayed into a fresh record.
+-- [mi] written, read back, written again and replayed into a fresh record.  The
+-- read value is [mi] with exactly its key and key text (the receiver's), its
+-- serial (minted afresh), `miPrivate`, `miEvTable` (both empty) and
+-- `miInvocationView` (empty) replaced.
 roundTripRows : ModuleInterface -> Int -> List Expectation
-roundTripRows mi seed = match decodeModuleInterface (encodeModuleInterface mi)
+roundTripRows mi seed = match readAny mi.miKey (fileOf mi)
   Err fault => [fail "decode: \{verdict (Err fault)}"]
-  Ok back =>
+  Ok (high, back) =>
     let g1 = freshGraph "rtfresh\{intToString seed}a" seed
     let g2 = freshGraph "rtfresh\{intToString seed}b" (seed + 1)
     let (row1, exports1) = applyModuleInterface g1 mi
     let (row2, exports2) = applyModuleInterface g2 back
     [
+      labelFail "the high-water" (expectEqual writerHigh high),
       labelFail
-        "the key"
+        "the key is the receiver's"
         (expectEqual (moduleKeyText mi.miKey) (moduleKeyText back.miKey)),
       labelFail
+        "the key text is the receiver's"
+        (expectEqual (moduleKeyText mi.miKey) back.miKeyText),
+      labelFail
+        "the serial is none the writer's"
+        (expectNotEqual mi.miSerial back.miSerial),
+      labelFail
+        "the serial was minted before the next fresh one"
+        (expectGreaterThan back.miSerial (freshModuleSerial ())),
+      labelFail
         "writing the read value gives the same text"
-        (expectEqual (encodeModuleInterface mi) (encodeModuleInterface back)),
-      labelFail "the serial" (expectEqual mi.miSerial back.miSerial),
+        (expectEqual (fileOf mi) (fileOf back)),
       labelFail
         "the row prints alike"
         (expectEqual (renderRow row1) (renderRow row2)),
@@ -118,25 +200,30 @@ roundTripRows mi seed = match decodeModuleInterface (encodeModuleInterface mi)
         "the bindings print alike"
         (expectEqual (map renderBinding exports1) (map renderBinding exports2)),
       labelFail
+        "the same exported bindings take dictionaries"
+        (expectEqual
+          (map ((n, b) => (n, b.xbDictionary)) exports1)
+          (map ((n, b) => (n, b.xbDictionary)) exports2)),
+      labelFail
         "the frozen exports print alike"
         (expectEqual
           (map renderFrozenBinding mi.miExports)
           (map renderFrozenBinding back.miExports)),
-      labelFail
-        "the frozen private bindings print alike"
-        (expectEqual
-          (map renderFrozenBinding mi.miPrivate)
-          (map renderFrozenBinding back.miPrivate)),
       labelFail
         "the binder rows"
         (expectEqual
           (map binderFacts mi.miBinders)
           (map binderFacts back.miBinders)),
       labelFail
-        "the evidence rows"
-        (expectEqual
-          (renderSExp (evEntriesSExp mi.miEvTable))
-          (renderSExp (evEntriesSExp back.miEvTable))),
+        "no private binding is read"
+        (expectEqual [] (map renderFrozenBinding back.miPrivate)),
+      labelFail
+        "no evidence row is read"
+        (expectEqual 0 (length back.miEvTable)),
+      labelFail
+        "the invocation view reads back empty"
+        (expectEqual (0, 0, 0) (viewShape back.miInvocationView)),
+      labelFail "no trees" (expectNone (map (_ => ()) back.miTrees)),
     ]
 
 -- Everything a binder row holds, as a comparable tuple.
@@ -168,6 +255,15 @@ withExtras mi = { mi |
   miSerial = 41,
 }
 
+-- [mi] with ids a small drive never mints: existential constructors and a pattern
+-- authority far above any this process has counted.
+withHighIds : ModuleInterface -> ModuleInterface
+withHighIds mi = { mi |
+  miExistentials = [5000, 5001],
+  miPatternAuth = [5002],
+  miAnyExistentials = True,
+}
+
 test "interfaces recorded from a three-module chain round-trip" =
   let _ = chainDriveOf "mc" 7701 "mc-k"
   match (interfaceOf "mc_leaf", interfaceOf "mc_mid")
@@ -195,244 +291,645 @@ test "an interface with constructors, a record, an interface and an impl round-t
         (expectGreaterThan 0 (length lib.miDispatchIdx)),
       labelFail "exports" (expectGreaterThan 2 (length lib.miExports)),
       labelFail
+        "the constrained export takes a dictionary"
+        (expectEqual
+          (Some True)
+          (map (e => e.feDictionary) (lookupAssoc "total" lib.miExports))),
+      labelFail
+        "the plain export takes none"
+        (expectEqual
+          (Some False)
+          (map (e => e.feDictionary) (lookupAssoc "birthday" lib.miExports))),
+      labelFail
         "existentials"
         (expectGreaterThan 0 (length lib.miExistentials)),
       labelFail
         "fields the drive leaves empty"
         (expectAll (roundTripRows (withExtras lib) 7740)),
       labelFail "binders" (expectGreaterThan 0 (length lib.miBinders)),
-      labelFail "evidence" (expectGreaterThan 0 (length lib.miEvTable)),
+      labelFail
+        "evidence is recorded and not written"
+        (expectGreaterThan 0 (length lib.miEvTable)),
+      labelFail
+        "private bindings are recorded and not written"
+        (expectAll (roundTripRows { lib | miPrivate = lib.miExports } 7742)),
     ]
 
+-- [lib] holding the one export [name] with the standalone alternative [alt].
+withStandalone : ModuleInterface ->
+  String ->
+  FrozenExport ->
+  Option PubScheme ->
+  ModuleInterface
+withStandalone lib name fe alt =
+  { lib | miExports = [(name, { fe | feStandalone = alt })] }
+
+-- The standalone alternatives of [mi]'s exports, rendered.
+standalonesOf : ModuleInterface -> List (Option String)
+standalonesOf mi = map ((_, fe) => map ppPubScheme fe.feStandalone) mi.miExports
+
+-- The section line of [mi] alone.
+lineOf : ModuleInterface -> String
+lineOf mi = sectionLine ModuleSection { msJoins = [], msInterface = mi }
+
+test "a standalone alternative that renders as the scheme is written as same and read back equal" =
+  let _ = richDrive "sa" 7801 "sa-k"
+  match interfaceOf "sa_lib"
+    None => fail "the library recorded no interface"
+    Some lib =>
+      let found = (
+        lookupAssoc "total" lib.miExports,
+        lookupAssoc "birthday" lib.miExports,
+      )
+      match found
+        (Some total, Some birthday) =>
+          let equalAlt = withStandalone lib "total" total (Some total.feScheme)
+          let otherAlt =
+            withStandalone lib "total" total (Some birthday.feScheme)
+          let noAlt = withStandalone lib "total" total None
+          let read = (
+            readAny lib.miKey (fileOf equalAlt),
+            readAny lib.miKey (fileOf otherAlt),
+            readAny lib.miKey (fileOf noAlt),
+          )
+          match read
+            (Ok (_, sameBack), Ok (_, otherBack), Ok (_, noneBack)) => expectEach
+              [
+                (
+                  "an equal alternative is the atom same",
+                  expectEqual 1 (S.countOccurrences " same " (lineOf equalAlt)),
+                ),
+                (
+                  "an equal alternative is read back equal",
+                  expectEqual
+                    [Some (ppPubScheme total.feScheme)]
+                    (standalonesOf sameBack),
+                ),
+                (
+                  "writing the read value gives the same text",
+                  expectEqual (fileOf equalAlt) (fileOf sameBack),
+                ),
+                (
+                  "a differing alternative is not the atom same",
+                  expectEqual 0 (S.countOccurrences " same " (lineOf otherAlt)),
+                ),
+                (
+                  "a differing alternative is read back equal",
+                  expectEqual
+                    [Some (ppPubScheme birthday.feScheme)]
+                    (standalonesOf otherBack),
+                ),
+                (
+                  "no alternative is read back as none",
+                  expectEqual [None] (standalonesOf noneBack),
+                ),
+              ]
+            _ => fail "a file refused"
+        _ => fail "the library lacks total or birthday"
+
+test "a standalone alternative with an unknown head is refused with the heads that position admits" =
+  let _ = richDrive "sb" 7803 "sb-k"
+  match interfaceOf "sb_lib"
+    None => fail "the library recorded no interface"
+    Some lib => match lookupAssoc "total" lib.miExports
+      None => fail "the library lacks total"
+      Some total =>
+        let good =
+          fileOf (withStandalone lib "total" total (Some total.feScheme))
+        let sane =
+          withSectionText good (S.replace " same " " sane " (sectionsText good))
+        expectEqual
+          "malformed file/0/section.2/module-interface.2/0/1/export.2: sane: unknown head; expected one of none, same, some"
+          (verdict (readAny lib.miKey sane))
+
+test "the writer's high-water and ids above any a drive mints come back" =
+  let _ = richDrive "mh" 7745 "mh-k"
+  match interfaceOf "mh_lib"
+    None => fail "the library recorded no interface"
+    Some lib => match readAny lib.miKey (fileOf (withHighIds lib))
+      Err e => fail "decode: \{verdict (Err e)}"
+      Ok (high, back) => expectEach [
+        ("the high-water", expectEqual writerHigh high),
+        ("the existentials", expectEqual [5000, 5001] back.miExistentials),
+        ("the pattern authorities", expectEqual [5002] back.miPatternAuth),
+        ("the existential flag", expectTrue back.miAnyExistentials),
+      ]
+
+-- The file does not hold the three fields it leaves out: its size is the same
+-- whatever they hold.
+test "a file's size does not depend on the fields it does not write" =
+  let _ = richDrive "ms" 7747 "ms-k"
+  match interfaceOf "ms_lib"
+    None => fail "the library recorded no interface"
+    Some lib =>
+      let sizeOf mi = S.length (fileOf mi)
+      expectEach [
+        (
+          "private bindings add no byte",
+          expectEqual (sizeOf lib) (sizeOf { lib | miPrivate = lib.miExports }),
+        ),
+        (
+          "no evidence or view byte either",
+          expectEqual
+            (sizeOf lib)
+            (sizeOf { lib | miEvTable = [], miInvocationView = emptyView }),
+        ),
+        ("the file is not empty", expectGreaterThan 0 (sizeOf lib)),
+      ]
+
 -- A drive whose interfaces were all read back from their files prints what
--- the drive that recorded them printed, and serves the same modules.
+-- the drive that recorded them printed, and serves the same modules.  A module's
+-- key names its import by the serial of the interface it was recorded with, so
+-- the importer is read under the key that names the serial minted for the import.
 test "a drive over decoded interfaces prints what the recording drive printed" =
   let (cold, coldServed) = chainDriveOf "md" 7741 "md-k"
   match (interfaceOf "md_leaf", interfaceOf "md_mid")
-    (Some leaf, Some mid) => match (
-      decodeModuleInterface (encodeModuleInterface leaf),
-      decodeModuleInterface (encodeModuleInterface mid),
-    )
-      (Ok l, Ok m) =>
-        seedModuleInterfaces [l, m]
-        let (warm, warmServed) = chainDriveOf "md" 7741 "md-k"
-        expectEach [
-          ("the recording drive serves nothing", expectEqual 0 coldServed),
-          ("the decoded drive serves both", expectEqual 2 warmServed),
-          ("both print the same", expectEqual cold warm),
-          (
-            "the report is not empty",
-            expectSatisfies "lists schemes" (r => length r > 3) cold,
-          ),
-        ]
-      _ => fail "an interface did not read back"
+    (Some leaf, Some mid) => match readAny leaf.miKey (fileOf leaf)
+      Ok (_, l) =>
+        let midKey = { mid.miKey |
+          mkImports = [("md_leaf", moduleInterfaceIdentity l)],
+        }
+        match readAny midKey (fileOf mid)
+          Ok (_, m) =>
+            seedModuleInterfaces [l, m]
+            let (warm, warmServed) = chainDriveOf "md" 7741 "md-k"
+            expectEach [
+              ("the recording drive serves nothing", expectEqual 0 coldServed),
+              ("the decoded drive serves both", expectEqual 2 warmServed),
+              ("both print the same", expectEqual cold warm),
+              (
+                "the report is not empty",
+                expectSatisfies "lists schemes" (r => length r > 3) cold,
+              ),
+            ]
+          Err e =>
+            fail "the mid interface did not read back: \{verdict (Err e)}"
+      Err e => fail "the leaf interface did not read back: \{verdict (Err e)}"
     _ => fail "the chain recorded no interface"
 
-otherGraph : ModuleKey -> ModuleKey
-otherGraph k = { k | mkGraph = k.mkGraph ++ "x" }
+-- ── one section of a file ───────────────────────────────────────────────────
+
+-- An IO join of the one label [label].
+joinOf : String -> List Atom
+joinOf label = [atomWith (builtinLabel label) PUnit]
+
+-- A reader of the one section whose joins hold [join].
+holding : List Atom -> List (List Atom) -> Bool
+holding join joins = any (j => joinKey j == joinKey join) joins
+
+-- What a one-section read gave: the module whose row the chosen interface
+-- holds, `none` for no section, else the refusal.
+picked : Result InterfaceFault (Int, Option ModuleInterface) -> String
+picked (Ok (_, Some mi)) = fst mi.miRow
+picked (Ok (_, None)) = "none"
+picked (Err e) = verdict (Err e)
+
+-- A file of two sections, the second valid under two joins.  The reader decodes
+-- the section whose joins hold the drive's, a file with no such section is a
+-- miss, and a stale key is refused before any section is looked at.
+test "the section whose joins hold the drive's join is the one read, and a file with none is a miss" =
+  let _ = chainDriveOf "mj" 7761 "mj-k"
+  match (interfaceOf "mj_leaf", interfaceOf "mj_mid")
+    (Some leaf, Some mid) =>
+      let text = encodeModuleFile (fileKeyOf "mj_mid") writerHigh [
+        ModuleSection { msJoins = [joinOf "Clock"], msInterface = leaf },
+        ModuleSection {
+          msJoins = [joinOf "Rand", joinOf "Env"],
+          msInterface = mid,
+        },
+      ]
+      let read gate join =
+        decodeModuleSectionGated gate (holding join) mid.miKey text
+      expectEach [
+        (
+          "the first join",
+          expectEqual "mj_leaf" (picked (read noGate (joinOf "Clock"))),
+        ),
+        (
+          "the second section's first join",
+          expectEqual "mj_mid" (picked (read noGate (joinOf "Rand"))),
+        ),
+        (
+          "its second join",
+          expectEqual "mj_mid" (picked (read noGate (joinOf "Env"))),
+        ),
+        (
+          "no section holds the join",
+          expectEqual "none" (picked (read noGate (joinOf "Exec"))),
+        ),
+        (
+          "a stale key",
+          expectEqual
+            "stale module"
+            (picked (read (_ => Some "module") (joinOf "Clock"))),
+        ),
+        (
+          "a lying digest",
+          expectEqual
+            "malformed header/digest: the body does not match the digest"
+            (picked
+              (decodeModuleSectionGated
+                noGate
+                (holding (joinOf "Clock"))
+                mid.miKey
+                (lyingDigest text))),
+        ),
+        (
+          "the chosen section reads as the whole file's does",
+          expectEqual
+            (match decodeModuleFileGated noGate mid.miKey text
+              Ok (_, [_, s]) => renderRow s.msInterface.miRow
+              _ => [])
+            (match read noGate (joinOf "Env")
+              Ok (_, Some mi) => renderRow mi.miRow
+              _ => ["no section"]),
+        ),
+        (
+          "the high-water",
+          expectEqual (Some writerHigh) (highOf (read noGate (joinOf "Exec"))),
+        ),
+      ]
+    _ => fail "the chain recorded no interface"
+
+noGate : FileKey -> Option String
+noGate _ = None
+
+highOf : Result InterfaceFault (Int, Option ModuleInterface) -> Option Int
+highOf (Ok (high, _)) = Some high
+highOf (Err _) = None
 
 -- ── forged files ────────────────────────────────────────────────────────────
 
 recorded : Unit -> Option (ModuleInterface, String)
 recorded _ =
   let _ = chainDriveOf "mf" 7751 "mf-k"
-  map (mi => (mi, encodeModuleInterface mi)) (interfaceOf "mf_mid")
+  map (mi => (mi, fileOf mi)) (interfaceOf "mf_mid")
 
--- [text] with the field [old] of its header replaced.
-header : String -> String -> String -> String
-header old new text = S.replace old new text
+-- The text after a file's header line: the index, then the sections.
+bodyText : String -> String
+bodyText good = S.drop (optionOr 0 (S.indexOf "\n" good) + 1) good
 
--- The sections of [good] with the last field of the interface dropped, the
--- digest recomputed over what remains.
-truncatedList : String -> String
-truncatedList good =
-  match (parseSExp
-    ("(" ++ S.drop (optionOr 0 (S.indexOf "\n" good) + 1) good ++ ")"))
-    Ok (SList [SList [s, js, SList fields]]) =>
-      let cut = SList [s, js, SList (take (length fields - 1) fields)]
-      withDigestOf good "\{renderSExp cut}\n"
-    _ => good
+-- The index line of a file, its newline included.
+indexText : String -> String
+indexText good =
+  let body = bodyText good
+  S.take (optionOr 0 (S.indexOf "\n" body) + 1) body
+
+-- The sections of a file, after the index.
+sectionsText : String -> String
+sectionsText good = S.drop (S.length (indexText good)) (bodyText good)
+
+-- [good] with its index replaced by [index] and the header's digest recomputed
+-- over it: the sections after it are unchanged.
+withIndexText : String -> String -> String
+withIndexText good index = withDigestOf good index ++ sectionsText good
+
+-- [good], a file of one section, with that section's text replaced by [text], the
+-- index entry following it and the header's digest following the index: only
+-- the section is wrong.
+withSectionText : String -> String -> String
+withSectionText good text = match parseSExp (indexText good)
+  Ok (SList [i, n, h, c, SList [e, js, _, _]]) =>
+    withDigestOf
+        good
+        "\{renderSExp (SList [i, n, h, c, SList [e, js, SAtom (intToString (S.byteLength text)), SAtom (sha256Hex text)]])}\n"
+      ++ text
+  _ => good
+
+-- The sections of [good] with the interface's fields rewritten by [f], the index
+-- and the header's digest recomputed over what remains.
+withFields : (List SExp -> List SExp) -> String -> String
+withFields f good = match parseSExp ("(" ++ sectionsText good ++ ")")
+  Ok (SList [SList [s, js, SList fields]]) =>
+    withSectionText good "\{renderSExp (SList [s, js, SList (f fields)])}\n"
+  _ => good
+
+-- The file's text with the digest changed to one that is a lie.
+lyingDigest : String -> String
+lyingDigest good = S.replace "(digest " "(digest 0" good
 
 test "a reader refuses every file that is not whole and true" =
   match recorded ()
     None => fail "no interface recorded"
-    Some (mi, good) =>
-      let key = mi.miKey
-      let flipped = S.replace "(digest " "(digest 0" good
-      expectEach [
-        (
-          "the file as written",
-          expectEqual "ok" (verdict (decodeModuleInterfaceFor key good)),
-        ),
-        (
-          "a lying key",
-          expectEqual
-            "stale module"
-            (verdict
-              (decodeModuleInterfaceFor
-                key
-                (header "(module mf_mid)" "(module mf_other)" good))),
-        ),
-        (
-          "a lying source",
-          expectEqual
-            "stale source"
-            (verdict
-              (decodeModuleInterfaceFor
-                { key | mkSource = key.mkSource ++ " " }
-                good)),
-        ),
-        (
-          "a lying digest",
-          expectEqual
-            "malformed header/digest: the body does not match the digest"
-            (verdict (decodeModuleInterface flipped)),
-        ),
-        (
-          "a torn file",
-          expectEqual
-            "malformed header/digest: the body does not match the digest"
-            (verdict (decodeModuleInterface (S.take (S.length good - 20) good))),
-        ),
-        (
-          "a wrong format version",
-          expectEqual
-            "format 2"
-            (verdict
-              (decodeModuleInterface
-                (S.replace "(medaka-module 6" "(medaka-module 2" good))),
-        ),
-        (
-          "the previous format version",
-          expectEqual
-            "format 5"
-            (verdict
-              (decodeModuleInterface
-                (S.replace "(medaka-module 6" "(medaka-module 5" good))),
-        ),
-        (
-          "an unknown section tag",
-          expectEqual
-            "malformed file/0: sectionx: unknown head; expected one of section"
-            (verdict
-              (decodeModuleInterface
-                (withDigestOf
-                  good
-                  (S.replace
-                    "(section "
-                    "(sectionx "
-                    (S.drop (optionOr 0 (S.indexOf "\n" good) + 1) good))))),
-        ),
-        (
-          "an unknown interface tag",
-          expectEqual
-            "malformed file/0/section.2: module-interfacx: unknown head; expected one of module-interface"
-            (verdict
-              (decodeModuleInterface
-                (withDigestOf
-                  good
-                  (S.replace
-                    "(module-interface "
-                    "(module-interfacx "
-                    (S.drop (optionOr 0 (S.indexOf "\n" good) + 1) good))))),
-        ),
-        (
-          "a truncated list",
-          expectEqual
-            "malformed file/0/section.2: module-interface: expected 25 field(s)"
-            (verdict (decodeModuleInterface (truncatedList good))),
-        ),
-        (
-          "a section count that is not the sections present",
-          expectEqual
-            "malformed header/sections.1: header counts 2 section(s), the file holds 1"
-            (verdict
-              (decodeModuleInterface
-                (S.replace "(sections 1)" "(sections 2)" good))),
-        ),
-      ]
-
--- The header's key is read before the digest and before any section: a file
--- whose key is stale and whose body is garbage names the key.
-test "a stale key is named before the body is read" = match recorded ()
-  None => fail "no interface recorded"
-  Some (mi, good) =>
-    let headerLine = S.take (optionOr 0 (S.indexOf "\n" good)) good
-    let garbage = "\{headerLine}\n))) not a section ((\n"
-    expectEach [
+    Some (mi, good) => expectEach [
+      ("the file as written", expectEqual "ok" (verdict (readFor mi good))),
       (
-        "garbage under a matching key reaches the digest",
+        "a lying digest",
         expectEqual
           "malformed header/digest: the body does not match the digest"
-          (verdict (decodeModuleInterfaceFor mi.miKey garbage)),
+          (verdict (readFor mi (lyingDigest good))),
       ),
       (
-        "garbage under another key is stale, not malformed",
+        "a foreign format version",
         expectEqual
-          "stale graph"
-          (verdict (decodeModuleInterfaceFor (otherGraph mi.miKey) garbage)),
+          "format 7"
+          (verdict
+            (readFor mi (S.replace tagAndVersion "(medaka-module 7" good))),
       ),
       (
-        "the header-only reader names the key and reads no body",
+        "another foreign format version",
         expectEqual
-          (Some (moduleKeyText mi.miKey))
-          (map moduleKeyText (fromResult (readModuleKey garbage))),
+          "format 2"
+          (verdict
+            (readFor mi (S.replace tagAndVersion "(medaka-module 2" good))),
+      ),
+      (
+        "an unknown section tag",
+        expectEqual
+          "malformed file/0: sectionx: unknown head; expected one of section"
+          (verdict
+            (readFor
+              mi
+              (withSectionText
+                good
+                (S.replace "(section " "(sectionx " (sectionsText good))))),
+      ),
+      (
+        "an unknown interface tag",
+        expectEqual
+          "malformed file/0/section.2: module-interfacx: unknown head; expected one of module-interface"
+          (verdict
+            (readFor
+              mi
+              (withSectionText
+                good
+                (S.replace
+                  "(module-interface "
+                  "(module-interfacx "
+                  (sectionsText good))))),
+      ),
+      (
+        "a truncated list",
+        expectEqual
+          "malformed file/0/section.2: module-interface: expected 20 field(s)"
+          (verdict (readFor mi (withFields initList good))),
+      ),
+      (
+        "a list with a field more than the format holds",
+        expectEqual
+          "malformed file/0/section.2: module-interface: expected 20 field(s)"
+          (verdict (readFor mi (withFields (++ [SList []]) good))),
+      ),
+      (
+        "a section count that is not the sections present",
+        expectEqual
+          "malformed header/sections.1: header counts 2 section(s), the index lists 1"
+          (verdict (readFor mi (S.replace "(sections 1)" "(sections 2)" good))),
+      ),
+      (
+        "a header missing the high-water",
+        expectEqual
+          "malformed header: expected a medaka-module header of 11 fields"
+          (verdict
+            (readFor
+              mi
+              (S.replace "(high \{intToString writerHigh}) " "" good))),
       ),
     ]
 
-test "decoded module owner basis answers a new request without a dependency worker" =
-  let (_, cold) = ownerDrive []
-  match interfaceOf "basis_dep"
-    None => fail "owner interface missing"
-    Some mi => match decodeModuleInterface (encodeModuleInterface mi)
-      Err e => fail "decode: \{verdict (Err e)}"
-      Ok decoded =>
-        let _ = freshGraph "decoded-unrelated" 4684
-        seedModuleInterfaces [decoded]
-        let (report, warm) = ownerDrive ownerSelectors
-        expectEach [
-          ("cold count", expectEqual 0 cold.doServedModules),
-          ("decoded count", expectEqual 1 warm.doServedModules),
-          (
-            "checked",
-            expectTrue (isSome report.trChecked),
-          ),
-          (
-            "exact owner and importer",
-            expectEqual
-              [("basis_dep", ["Clock"]), ("basis_entry", [])]
-              (ownerAtoms warm),
-          ),
-        ]
+-- [good], a file of one section, with its index entry's length replaced by [len]
+-- and the header's digest recomputed over the index.
+withEntryLength : String -> String -> String
+withEntryLength good len = match parseSExp (indexText good)
+  Ok (SList [i, n, h, c, SList [e, js, _, d]]) =>
+    withIndexText
+      good
+      "\{renderSExp (SList [i, n, h, c, SList [e, js, SAtom len, d]])}\n"
+  _ => good
 
-test "a module basis is mandatory and uses the shared view grammar" =
+test "an index entry that is wrong is refused at its path" = match recorded ()
+  None => fail "no interface recorded"
+  Some (mi, good) => expectEach [
+    (
+      "a negative length",
+      expectEqual
+        "malformed index/0/entry.2: -1: a negative length"
+        (verdict (readFor mi (withEntryLength good "-1"))),
+    ),
+    (
+      "a length that is not a number",
+      expectEqual
+        "malformed index/0/entry.2: expected an integer"
+        (verdict (readFor mi (withEntryLength good "x"))),
+    ),
+  ]
+
+-- The header's high-water edited to [other], the rest of the file as written.
+withHeaderHigh : Int -> String -> String
+withHeaderHigh other good =
+  S.replace
+    "(high \{intToString writerHigh})"
+    "(high \{intToString other})"
+    good
+
+-- The index's high-water edited to [other] and the header's digest recomputed
+-- over the index, the rest of the file as written.
+withIndexHigh : Int -> String -> String
+withIndexHigh other good =
+  withIndexText
+    good
+    (S.replace
+      " \{intToString writerHigh} "
+      " \{intToString other} "
+      (indexText good))
+
+test "a high-water the digest does not cover is refused before any section is decoded" =
   match recorded ()
     None => fail "no interface recorded"
-    Some (_, good) =>
-      let alter basis = match parseSExp ("(" ++ good ++ ")")
-        Ok (SList [header, SList [section, joins, SList (tag :: fields)]]) =>
-          withDigestOf
-            good
-            (renderSExp
-                (SList [
-                  section,
-                  joins,
-                  SList (tag :: take 22 fields ++ basis ++ drop 23 fields),
-                ])
-              ++ "\n")
-        _ => good
+    Some (mi, good) =>
+      let mismatch =
+        "malformed header/high.1: header high-water \{intToString (writerHigh + 1)}, the index (which the digest covers) says \{intToString writerHigh}"
+      let served =
+        text =>
+          verdict (decodeModuleSectionGated noGate (_ => True) mi.miKey text)
       expectEach [
         (
-          "missing basis",
+          "the header's high-water edited",
           expectEqual
-            "malformed file/0/section.2: module-interface: expected 25 field(s)"
-            (verdict (decodeModuleInterface (alter []))),
+            mismatch
+            (verdict (readFor mi (withHeaderHigh (writerHigh + 1) good))),
         ),
         (
-          "malformed basis",
+          "the header's high-water edited, on the served reader",
+          expectEqual mismatch (served (withHeaderHigh (writerHigh + 1) good)),
+        ),
+        (
+          "the header's high-water edited and a section torn: the index is read first",
           expectEqual
-            "malformed file/0/section.2/module-interface.23/invocation-view: invocation-view: expected 3 field(s)"
-            (verdict (decodeModuleInterface (alter [SAtom "invocation-view"]))),
+            mismatch
+            (served
+              (withHeaderHigh (writerHigh + 1) (withLastByteChanged good))),
+        ),
+        (
+          "the index's high-water edited with the digest recomputed",
+          expectEqual
+            "malformed header/high.1: header high-water \{intToString writerHigh}, the index (which the digest covers) says \{intToString (writerHigh + 1)}"
+            (verdict (readFor mi (withIndexHigh (writerHigh + 1) good))),
+        ),
+        (
+          "the index's high-water edited with the digest left",
+          expectEqual
+            "malformed header/digest: the body does not match the digest"
+            (verdict
+              (readFor
+                mi
+                (S.replace
+                  " \{intToString writerHigh} "
+                  " \{intToString (writerHigh + 1)} "
+                  good))),
+        ),
+        (
+          "the file as written reads its high-water",
+          expectEqual (Some writerHigh) (map fst (fromResult (readFor mi good))),
+        ),
+      ]
+
+-- Why a reader refuses [good] cut to its first [cut] bytes, or lengthened to
+-- that many: the header line comes first, then the index line, then the sections
+-- the index sizes, whatever count of their bytes the file holds.
+tornFault : String -> Int -> String
+tornFault good cut =
+  let headerEnd = optionOr 0 (S.indexOf "\n" good) + 1
+  let indexEnd = headerEnd + S.length (indexText good)
+  if cut < headerEnd then
+    "malformed file: no header line"
+  else if cut < indexEnd then
+    "malformed file: no index line"
+  else
+    "malformed file: the index lists \{S.length (sectionsText good)} byte(s) of sections, the file holds \{cut - indexEnd}"
+
+-- A file cut at any byte is refused, never read as a shorter file.
+test "a torn file is refused at every cut" = match recorded ()
+  None => fail "no interface recorded"
+  Some (mi, good) =>
+    let n = S.length good
+    let headerLen = optionOr 0 (S.indexOf "\n" good)
+    let cuts = [
+      0,
+      1,
+      headerLen - 1,
+      headerLen,
+      headerLen + 1,
+      headerLen + 2,
+      n / 4,
+      n / 2,
+      n - 100,
+      n - 20,
+      n - 2,
+      n - 1,
+    ]
+    expectEach
+      (map
+        (cut => (
+          "cut at byte \{intToString cut} of \{intToString n}",
+          expectEqual
+            (tornFault good cut)
+            (verdict (readFor mi (S.take cut good))),
+        ))
+        cuts)
+
+-- Each component of the key a file was written under is named when the reader's
+-- gate expects another.
+test "a stale key names the component that differs" = match recorded ()
+  None => fail "no interface recorded"
+  Some (mi, good) =>
+    let expected = fileKeyOf "mf_mid"
+    let readUnder k = verdict (readOne (keyDifference k) mi.miKey good)
+    expectEach [
+      ("the same key", expectEqual "ok" (readUnder expected)),
+      (
+        "another module",
+        expectEqual
+          "stale module"
+          (readUnder { expected | fkModule = "mf_other" }),
+      ),
+      (
+        "another source",
+        expectEqual
+          "stale source"
+          (readUnder { expected | fkSource = "other-digest" }),
+      ),
+      (
+        "another import digest",
+        expectEqual
+          "stale imports"
+          (readUnder { expected | fkImports = [("dep", "edited-digest")] }),
+      ),
+      (
+        "another prelude text",
+        expectEqual
+          "stale prelude"
+          (readUnder { expected | fkPrelude = ["runtime-digest", "edited"] }),
+      ),
+      (
+        "another compiler",
+        expectEqual
+          "stale compiler"
+          (readUnder { expected | fkCompiler = "other-compiler" }),
+      ),
+      (
+        "another format",
+        expectEqual "stale format" (readUnder { expected | fkFormat = 99 }),
+      ),
+    ]
+
+-- A compiler identity that is empty on either side is never fresh, so two
+-- unstamped compilers do not read each other's files.
+test "an empty compiler identity is stale on either side" =
+  let expected = fileKeyOf "mf_mid"
+  let unstamped = { expected | fkCompiler = "" }
+  expectEach [
+    (
+      "the stored identity is empty",
+      expectEqual (Some "compiler") (keyDifference expected unstamped),
+    ),
+    (
+      "the expected identity is empty",
+      expectEqual (Some "compiler") (keyDifference unstamped expected),
+    ),
+    (
+      "both are empty",
+      expectEqual (Some "compiler") (keyDifference unstamped unstamped),
+    ),
+    (
+      "both are stamped alike",
+      expectEqual None (keyDifference expected expected),
+    ),
+  ]
+
+-- The header's key is read before the digest and before any section: a file
+-- whose key is stale and whose body is garbage names the key, and so does one
+-- whose digest also lies.
+test "a stale key is named before the digest and the body are read" =
+  match recorded ()
+    None => fail "no interface recorded"
+    Some (mi, good) =>
+      let headerLine = S.take (optionOr 0 (S.indexOf "\n" good)) good
+      let garbage = "\{headerLine}\n))) not a section ((\n"
+      let gate =
+        keyDifference { fileKeyOf "mf_mid" | fkSource = "other-digest" }
+      expectEach [
+        (
+          "garbage under a matching key reaches the digest",
+          expectEqual
+            "malformed header/digest: the body does not match the digest"
+            (verdict (readFor mi garbage)),
+        ),
+        (
+          "garbage under another key is stale, not malformed",
+          expectEqual "stale source" (verdict (readOne gate mi.miKey garbage)),
+        ),
+        (
+          "a stale key whose digest also lies is stale, not a lying digest",
+          expectEqual
+            "stale source"
+            (verdict (readOne gate mi.miKey (lyingDigest good))),
+        ),
+        (
+          "the header-only reader names the key and reads no body",
+          expectEqual
+            (Some (fileKeyText (fileKeyOf "mf_mid")))
+            (map fileKeyText (fromResult (readModuleFileKey garbage))),
         ),
       ]
 
@@ -440,40 +937,636 @@ test "a module basis is mandatory and uses the shared view grammar" =
 -- the digest recomputed, so only the code is wrong.
 withCodeText : ModuleInterface -> String -> String
 withCodeText mi text =
-  let good = encodeModuleInterface (withExtras mi)
-  withDigestOf
-    good
-    (S.replace
-      "T-TYPE-MISMATCH"
-      text
-      (S.drop (optionOr 0 (S.indexOf "\n" good) + 1) good))
+  let good = fileOf (withExtras mi)
+  withSectionText good (S.replace "T-TYPE-MISMATCH" text (sectionsText good))
 
--- The class of a reader's answer: accepted, or refused as a malformed file.
-verdictClass : Result InterfaceFault a -> String
-verdictClass (Ok _) = "ok"
-verdictClass (Err (Malformed _)) = "malformed"
-verdictClass (Err _) = "other"
+-- What a reader says of a diagnostic whose code text is [code].
+notLive : String -> String
+notLive code =
+  "malformed file/0/section.2/module-interface.20/0/1/tcdiag.1: \{code}: not a live diagnostic code"
 
 test "a reader accepts a live diagnostic code and refuses any other text" =
   match recorded ()
     None => fail "no interface recorded"
     Some (mi, _) =>
-      let classOf text =
-        verdictClass (decodeModuleInterface (withCodeText mi text))
+      let read text = verdict (readAny mi.miKey (withCodeText mi text))
       expectEach [
-        ("a live code", expectEqual "ok" (classOf "T-TYPE-MISMATCH")),
-        ("an unknown code", expectEqual "malformed" (classOf "T-NO-SUCH-CODE")),
-        ("a retired code", expectEqual "malformed" (classOf "T-UNSUPPORTED")),
+        ("a live code", expectEqual "ok" (read "T-TYPE-MISMATCH")),
+        (
+          "an unknown code",
+          expectEqual (notLive "T-NO-SUCH-CODE") (read "T-NO-SUCH-CODE"),
+        ),
+        (
+          "a retired code",
+          expectEqual (notLive "T-UNSUPPORTED") (read "T-UNSUPPORTED"),
+        ),
         (
           "a runtime code",
-          expectEqual "malformed" (classOf "E-DISPATCH-NO-IMPL"),
+          expectEqual (notLive "E-DISPATCH-NO-IMPL") (read "E-DISPATCH-NO-IMPL"),
         ),
         (
           "a lint rule id",
-          expectEqual "malformed" (classOf "rule-unused-import"),
+          expectEqual (notLive "rule-unused-import") (read "rule-unused-import"),
         ),
         (
           "a wrong-case code",
-          expectEqual "malformed" (classOf "t-type-mismatch"),
+          expectEqual (notLive "t-type-mismatch") (read "t-type-mismatch"),
+        ),
+      ]
+
+-- ── the index and the digests of a file ────────────────────────────────────
+
+-- A file of two sections: the leaf under `Clock`, the mid under `Rand`.
+twoSections : Unit -> Option (ModuleInterface, String)
+twoSections _ =
+  let _ = chainDriveOf "mq" 7771 "mq-k"
+  match (interfaceOf "mq_leaf", interfaceOf "mq_mid")
+    (Some leaf, Some mid) => Some (
+      mid,
+      encodeModuleFile (fileKeyOf "mq_mid") writerHigh [
+        ModuleSection { msJoins = [joinOf "Clock"], msInterface = leaf },
+        ModuleSection { msJoins = [joinOf "Rand"], msInterface = mid },
+      ],
+    )
+    _ => None
+
+-- The served reader on [text], choosing the section valid under the join [label],
+-- as `picked` renders its answer.
+servedAs : String -> ModuleInterface -> String -> String
+servedAs label mi text =
+  picked
+    (decodeModuleSectionGated noGate (holding (joinOf label)) mi.miKey text)
+
+-- The full reader on [text], as the verdict it gives.
+fullVerdict : ModuleInterface -> String -> String
+fullVerdict mi text = verdict (decodeModuleFileGated noGate mi.miKey text)
+
+-- [good] with its index's entries rewritten by [f] and the header's digest
+-- recomputed over the index: only the entries are wrong.
+withEntries : (List SExp -> List SExp) -> String -> String
+withEntries f good = match parseSExp (indexText good)
+  Ok (SList (i :: n :: h :: c :: entries)) =>
+    withIndexText good "\{renderSExp (SList (i :: n :: h :: c :: f entries))}\n"
+  _ => good
+
+-- The entries with the digest of the [k]th one changed to another.
+lyingEntry : Int -> List SExp -> List SExp
+lyingEntry k entries =
+  map
+    (p => if fst p == k then lie (snd p) else snd p)
+    (zip [0..=length entries - 1] entries)
+
+lie : SExp -> SExp
+lie (SList [e, js, len, SAtom d]) =
+  SList [e, js, len, SAtom ("0" ++ S.drop 1 d)]
+lie node = node
+
+-- [good] with one byte of its last section changed to another of the same width,
+-- the index untouched.
+withLastByteChanged : String -> String
+withLastByteChanged good =
+  let n = S.length good
+  "\{S.take (n - 2) good}(\{S.drop (n - 1) good}"
+
+-- The sections of a file are the text a format-8 file's digest covered, section
+-- line by section line; a section's bytes are covered by its entry's digest.
+test "a file's sections are the lines the writer renders, each under its entry's digest" =
+  match twoSections ()
+    None => fail "the chain recorded no interface"
+    Some (mid, good) => match recorded ()
+      None => fail "no interface recorded"
+      Some (one, oneFile) => expectEach [
+        (
+          "the sections follow the index as sectionLine renders them",
+          expectEqual
+            (sectionLine ModuleSection { msJoins = [], msInterface = one })
+            (sectionsText oneFile),
+        ),
+        (
+          "the index is one line",
+          expectEqual 1 (S.countOccurrences "\n" (indexText good)),
+        ),
+        (
+          "a changed section byte with the entry kept is refused by the entry",
+          expectEqual
+            "malformed file/1: the section does not match its digest"
+            (fullVerdict mid (withLastByteChanged good)),
+        ),
+      ]
+
+test "a lying index is refused by the header's digest before any section is read" =
+  match twoSections ()
+    None => fail "the chain recorded no interface"
+    Some (mid, good) =>
+      let lying = S.replace "(index 2" "(index 3" good
+      let withGarbage =
+        S.take (S.length good - S.length (sectionsText good)) lying
+          ++ "))) not a section ((\n"
+      expectEach [
+        (
+          "served",
+          expectEqual
+            "malformed header/digest: the body does not match the digest"
+            (servedAs "Rand" mid lying),
+        ),
+        (
+          "full",
+          expectEqual
+            "malformed header/digest: the body does not match the digest"
+            (fullVerdict mid lying),
+        ),
+        (
+          "garbage sections under a lying index are never reached",
+          expectEqual
+            "malformed header/digest: the body does not match the digest"
+            (servedAs "Rand" mid withGarbage),
+        ),
+        ("the untouched file", expectEqual "mq_mid" (servedAs "Rand" mid good)),
+      ]
+
+test "a chosen section whose digest lies is refused, one that is not chosen is not read" =
+  match twoSections ()
+    None => fail "the chain recorded no interface"
+    Some (mid, good) =>
+      let lyingEntryFile = withEntries (lyingEntry 1) good
+      let lyingBytes = withLastByteChanged good
+      expectEach [
+        (
+          "the chosen section's digest",
+          expectEqual
+            "malformed file/1: the section does not match its digest"
+            (servedAs "Rand" mid lyingEntryFile),
+        ),
+        (
+          "the full reader sees the same lie",
+          expectEqual
+            "malformed file/1: the section does not match its digest"
+            (fullVerdict mid lyingEntryFile),
+        ),
+        (
+          "another section's digest is never looked at",
+          expectEqual "mq_leaf" (servedAs "Clock" mid lyingEntryFile),
+        ),
+        (
+          "nor are another section's bytes",
+          expectEqual "mq_leaf" (servedAs "Clock" mid lyingBytes),
+        ),
+        (
+          "the full reader refuses those bytes",
+          expectEqual
+            "malformed file/1: the section does not match its digest"
+            (fullVerdict mid lyingBytes),
+        ),
+        (
+          "the chosen section whose bytes lie",
+          expectEqual
+            "malformed file/1: the section does not match its digest"
+            (servedAs "Rand" mid lyingBytes),
+        ),
+      ]
+
+-- The length of the sections is under the index's digest, so a file cut short or
+-- longer than the index says is refused before any section is hashed, by the
+-- reader of one section as by the reader of all.
+test "a torn or extended file is refused by its length at every cut" =
+  match twoSections ()
+    None => fail "the chain recorded no interface"
+    Some (mid, good) =>
+      let n = S.length good
+      let headerLen = optionOr 0 (S.indexOf "\n" good)
+      let indexEnd = headerLen + 1 + S.length (indexText good)
+      let firstEnd =
+        indexEnd + optionOr 0 (S.indexOf "\n" (sectionsText good)) + 1
+      let cuts = [
+        0,
+        1,
+        headerLen,
+        headerLen + 1,
+        indexEnd - 1,
+        indexEnd,
+        indexEnd + 1,
+        firstEnd - 1,
+        firstEnd,
+        n / 2,
+        n - 100,
+        n - 2,
+        n - 1,
+      ]
+      expectEach
+        (flatMap
+            (cut =>
+              let torn = S.take cut good
+              [
+                (
+                  "served, cut at \{intToString cut} of \{intToString n}",
+                  expectEqual (tornFault good cut) (servedAs "Clock" mid torn),
+                ),
+                (
+                  "full, cut at \{intToString cut} of \{intToString n}",
+                  expectEqual (tornFault good cut) (fullVerdict mid torn),
+                ),
+              ])
+            cuts
+          ++ [
+            (
+              "served, a byte more",
+              expectEqual
+                (tornFault good (S.length good + 1))
+                (servedAs "Clock" mid (good ++ "x")),
+            ),
+            (
+              "served, a line more",
+              expectEqual
+                (tornFault good (S.length good + 10))
+                (servedAs "Clock" mid (good ++ "(section)\n")),
+            ),
+            (
+              "full, a line more",
+              expectEqual
+                (tornFault good (S.length good + 10))
+                (fullVerdict mid (good ++ "(section)\n")),
+            ),
+          ])
+
+test "a foreign version, an unknown tag and joins the index misstates are refused" =
+  match twoSections ()
+    None => fail "the chain recorded no interface"
+    Some (mid, good) =>
+      let version8 = S.replace tagAndVersion "(medaka-module 8" good
+      let wrongTag =
+        S.replace
+          tagAndVersion
+          "(medaka-modulx \{intToString moduleFormatVersion}"
+          good
+      let wrongJoins =
+        withIndexText good (S.replace "Clock" "Env" (indexText good))
+      expectEach [
+        (
+          "version 8, served",
+          expectEqual "format 8" (servedAs "Rand" mid version8),
+        ),
+        ("version 8, full", expectEqual "format 8" (fullVerdict mid version8)),
+        (
+          "an unknown tag, served",
+          expectEqual
+            "malformed header: expected a medaka-module header of 11 fields"
+            (servedAs "Rand" mid wrongTag),
+        ),
+        (
+          "an unknown tag, full",
+          expectEqual
+            "malformed header: expected a medaka-module header of 11 fields"
+            (fullVerdict mid wrongTag),
+        ),
+        (
+          "joins in the index that the section does not hold",
+          expectEqual
+            "malformed file/0: the section's joins are not the index's"
+            (servedAs "Env" mid wrongJoins),
+        ),
+      ]
+
+test "the served reader names a stale key before it hashes anything" =
+  match twoSections ()
+    None => fail "the chain recorded no interface"
+    Some (mid, good) =>
+      let read text =
+        verdict
+          (decodeModuleSectionGated
+            (_ => Some "source")
+            (holding (joinOf "Rand"))
+            mid.miKey
+            text)
+      expectEach [
+        ("the file", expectEqual "stale source" (read good)),
+        (
+          "a lying frame digest",
+          expectEqual
+            "stale source"
+            (read (S.replace "(digest " "(digest 0" good)),
+        ),
+        (
+          "garbage after the header",
+          expectEqual
+            "stale source"
+            (read
+              (S.take (optionOr 0 (S.indexOf "\n" good)) good
+                ++ "\n))) not an index ((\n")),
+        ),
+      ]
+
+-- ── the carried block ───────────────────────────────────────────────────────
+
+carriedRows : List TcDiag
+carriedRows = [
+  TcDiag
+    WGuardInexhaustive
+    2
+    (Some (Loc "m.mdk" 6 12 6 17))
+    "guards may not be exhaustive"
+    None
+    None,
+  TcDiag
+    WNonexhaustiveClauses
+    2
+    (Some (Loc "m.mdk" 11 19 11 20))
+    "non-exhaustive clauses of `f`: missing `[]`"
+    (Some "add a `[]` clause")
+    (Some (Loc "m.mdk" 11 1 11 2, "g")),
+  TcDiag RCannotDerive 1 None "unknown deriving `Frob`" None None,
+]
+
+rowTexts : List TcDiag -> List String
+rowTexts = map (d => renderSExp (diagNode d))
+
+-- The file of [mi] holding the carried rows [rows].
+carryingFile : ModuleInterface -> List TcDiag -> String
+carryingFile mi rows = encodeModuleFileCarrying factsFileCodec (fileKeyOf
+  mi.miKey.mkModule) writerHigh rows [
+  ModuleSection { msJoins = [], msInterface = mi },
+]
+
+-- The carried rows the served reader hands back with the interface of [text].
+carriedOfFile : ModuleInterface -> String -> Result InterfaceFault (List TcDiag)
+carriedOfFile mi text = do
+  (_, found) <- decodeModuleSectionCarriedWith
+    factsFileCodec
+    noGate
+    (_ => True)
+    mi.miKey
+    text
+  match found
+    Some (_, rows) => Ok rows
+    None =>
+      Err
+        (Malformed SexpError {
+          seOffset = 0,
+          sePath = "",
+          seWhat = "no section",
+        })
+
+-- The carried block of a file written with rows, its newline included: the line
+-- after the index.
+carriedBlockOf : String -> String
+carriedBlockOf text =
+  let after = sectionsText text
+  S.take (optionOr 0 (S.indexOf "\n" after) + 1) after
+
+test "a carried block is read back as written, with the section it is stored beside" =
+  match recorded ()
+    None => fail "no interface recorded"
+    Some (mi, plain) =>
+      let text = carryingFile mi carriedRows
+      expectAll [
+        expectEqual
+          (Some (rowTexts carriedRows))
+          (map rowTexts (fromResult (carriedOfFile mi text))),
+        expectEqual
+          (Some [])
+          (map rowTexts (fromResult (carriedOfFile mi plain))),
+        expectEqual plain (carryingFile mi []),
+        expectEqual "ok" (fullVerdict mi text),
+      ]
+
+test "a carried block that does not match its index is refused" =
+  match recorded ()
+    None => fail "no interface recorded"
+    Some (mi, _) =>
+      let text = carryingFile mi carriedRows
+      let block = carriedBlockOf text
+      let held =
+        S.byteLength block
+          + S.byteLength (S.drop (S.length block) (sectionsText text))
+      let lying =
+        withIndexText
+          text
+          (S.replace
+            "(carried \{S.byteLength block}"
+            "(carried 1\{S.byteLength block}"
+            (indexText text))
+      expectEach [
+        (
+          "a changed byte",
+          expectEqual
+            "malformed file/carried: the carried block does not match its digest"
+            (verdict
+              (carriedOfFile mi (S.replace "guards may" "guards MAY" text))),
+        ),
+        (
+          "a changed byte, whole-file reader",
+          expectEqual
+            "malformed file/carried: the carried block does not match its digest"
+            (verdict
+              (decodeModuleFileGated
+                noGate
+                mi.miKey
+                (S.replace "guards may" "guards MAY" text))),
+        ),
+        (
+          "a length the file does not have",
+          expectEqual
+            "malformed file: the index lists \{1000 + held} byte(s) of sections, the file holds \{held}"
+            (verdict (carriedOfFile mi lying)),
+        ),
+      ]
+
+-- ── refusals carry the path of the node they name ───────────────────────────
+
+-- [text] read by the full reader's section door over [mi]'s key.
+fullPicked : ModuleInterface -> String -> String
+fullPicked mi text =
+  picked (decodeModuleSectionGated noGate (_ => True) mi.miKey text)
+
+test "a node deep in a section is refused at its path by the whole-file and the full reader" =
+  match recorded ()
+    None => fail "no interface recorded"
+    Some (mi, good) =>
+      let bad = withSectionText good (withBadTyvarId (sectionsText good))
+      let deepRefusal =
+        "malformed file/0/section.2/module-interface.1/moddiags.2/0/binding/binding.2/pub.1/forall.6/fun.1/tv.1: expected an integer"
+      expectEach [
+        ("the file as written", expectEqual "ok" (verdict (readFor mi good))),
+        (
+          "a bad integer in a scheme, whole-file reader",
+          expectEqual deepRefusal (verdict (readFor mi bad)),
+        ),
+        (
+          "a bad integer in a scheme, full reader",
+          expectEqual deepRefusal (fullPicked mi bad),
+        ),
+      ]
+
+-- [text] with the severity of the first carried row replaced by a letter, the
+-- carried entry's digest and the header's digest recomputed over the changes:
+-- only the row is wrong.
+withBadCarriedRow : String -> String
+withBadCarriedRow text =
+  let block = carriedBlockOf text
+  let at = optionOr 0 (S.indexOf " 2 " block)
+  let bad = "\{S.take (at + 1) block}x\{S.drop (at + 2) block}"
+  let changed = S.replace block bad text
+  match parseSExp (indexText changed)
+    Ok (SList (i :: n :: h :: (SList [c, len, _]) :: entries)) =>
+      withIndexText
+        changed
+        "\{renderSExp (SList (i :: n :: h :: SList [c, len, SAtom (sha256Hex bad)] :: entries))}\n"
+    _ => text
+
+test "a carried row whose node is wrong is refused at its path" =
+  match recorded ()
+    None => fail "no interface recorded"
+    Some (mi, _) =>
+      let text = carryingFile mi carriedRows
+      let bad = withBadCarriedRow text
+      let badSeverity = "malformed carried/0/tcdiag.2: expected an integer"
+      expectEach [
+        ("the file as written", expectEqual "ok" (fullVerdict mi text)),
+        (
+          "a bad severity, served reader",
+          expectEqual badSeverity (verdict (carriedOfFile mi bad)),
+        ),
+        (
+          "a bad severity, whole-file reader",
+          expectEqual badSeverity (fullVerdict mi bad),
+        ),
+      ]
+
+-- The refusal of a tree payload as its path and text, or "ok".
+treePayloadVerdict : String -> String
+treePayloadVerdict text = match decodeTreePayload text
+  Err e => "\{e.sePath}: \{e.seWhat}"
+  Ok _ => "ok"
+
+test "a torn tree payload is refused at its path" =
+  let node = "(trees ((a (x))) () () () () () () () () () () () () ())"
+  expectEach [
+    (
+      "a pair deep in the first field",
+      expectEqual
+        "file/trees.1/0/1/0: expected an integer"
+        (treePayloadVerdict "()\n()\n()\n\{node}"),
+    ),
+    (
+      "a record of the wrong width",
+      expectEqual
+        "file: trees: expected 14 field(s)"
+        (treePayloadVerdict "()\n()\n()\n(trees)"),
+    ),
+  ]
+
+-- ── the facts doors' reader ─────────────────────────────────────────────────
+
+-- [mi] with the two fields `factsSectionReader` steps over read back empty.
+withSkippedEmptied : ModuleInterface -> ModuleInterface
+withSkippedEmptied mi = match mi.miRow
+  (mid, (_, errs, warns)) =>
+    { mi | miRow = (mid, ([], errs, warns)), miBinders = [] }
+
+-- The sections of the file [text], read by [reader] under the key the file
+-- claims, each interface passed through [f].
+sectionsReadBy : SectionReader ->
+  (ModuleInterface -> ModuleInterface) ->
+  String ->
+  Result InterfaceFault (List ModuleSection)
+sectionsReadBy reader f text = do
+  key <- readModuleFileKey text
+  let receiver = ModuleKey {
+    mkModule = key.fkModule,
+    mkSource = "",
+    mkImports = [],
+    mkGraph = "",
+  }
+  (_, sections) <- decodeModuleFileGatedWith
+    (factsFileCodecReading reader)
+    noGate
+    receiver
+    text
+  Ok (map (s => { s | msInterface = f s.msInterface }) sections)
+
+-- The section lines of [read], or its refusal.
+sectionLinesOf : Result InterfaceFault (List ModuleSection) -> List String
+sectionLinesOf (Ok sections) = map sectionLine sections
+sectionLinesOf (Err fault) = [verdict (Err fault)]
+
+-- The number of binder rows the full reader finds in the file [text].
+binderCountIn : String -> Int
+binderCountIn text = match sectionsReadBy fullSectionReader (mi => mi) text
+  Ok sections => sum (map (s => length s.msInterface.miBinders) sections)
+  Err _ => 0
+
+-- Every module file under the built stdlib, with its text.
+stdlibModuleFiles : Unit -> <IO, FileRead> Result String (List (String, String))
+stdlibModuleFiles () = do
+  paths <- walkFiles (underRoot "stdlib")
+  traverse
+    (p => map (text => (p, text)) (readFile p))
+    (filter (S.endsWith ".mdki") paths)
+
+test "the facts doors' reader of every stdlib file is the full reader's less the two fields it steps over" =
+  match stdlibModuleFiles ()
+    Err e => fail e
+    Ok files => expectAll [
+      labelFail "module files" (expectGreaterThan 0 (length files)),
+      labelFail
+        "binder rows the full reader finds"
+        (expectGreaterThan
+          0
+          (sum (map ((_, text) => binderCountIn text) files))),
+      expectEach
+        (map
+          ((path, text) => (
+            path,
+            expectEqual
+              (sectionLinesOf
+                (sectionsReadBy fullSectionReader withSkippedEmptied text))
+              (sectionLinesOf
+                (sectionsReadBy factsSectionReader (mi => mi) text)),
+          ))
+          files),
+    ]
+
+-- The interface's fields with one field too many in the diagnostics row.
+withLongRow : List SExp -> List SExp
+withLongRow (tag :: (SList row) :: rest) =
+  tag :: SList (row ++ [SList []]) :: rest
+withLongRow fields = fields
+
+test "a section the facts doors' reader refuses is refused as the full reader refuses it" =
+  match recorded ()
+    None => fail "no interface recorded"
+    Some (mi, good) =>
+      let facts =
+        text =>
+          picked
+            (decodeModuleSectionGatedWith
+              (factsFileCodecReading factsSectionReader)
+              noGate
+              (_ => True)
+              mi.miKey
+              text)
+      let full = fullPicked mi
+      let longRow = withFields withLongRow good
+      let wide = withFields (++ [SList []]) good
+      expectEach [
+        ("the file as written", expectEqual (full good) (facts good)),
+        (
+          "a diagnostics row of five fields, facts reader",
+          expectEqual
+            "malformed file/0/section.2/module-interface.1: moddiags: expected 4 field(s)"
+            (facts longRow),
+        ),
+        (
+          "a diagnostics row of five fields, full reader",
+          expectEqual (full longRow) (facts longRow),
+        ),
+        (
+          "an interface of 21 fields, facts reader",
+          expectEqual
+            "malformed file/0/section.2: module-interface: expected 20 field(s)"
+            (facts wide),
+        ),
+        (
+          "an interface of 21 fields, full reader",
+          expectEqual (full wide) (facts wide),
         ),
       ]

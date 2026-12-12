@@ -99,7 +99,7 @@ import array as A
 import async.{Async, liftIO, runAsyncMain, sleep, spawn}
 import bytes as B
 import bytes.{Bytes, fromArray}
-import fs.{isDir}
+import fs.{errCode, isDir}
 import hex.{decode, encode}
 import io.{isPrivateMode, writeFilePrivate}
 import lib.blob.{validMimeShape}
@@ -193,18 +193,17 @@ import shell.server.{
   servingStopping,
 }
 import string.{
-  contains,
   drop,
+  equalsIgnoreCaseAscii,
   indexOf,
   lines,
   startsWith,
   stripSuffix,
   take,
   toInt,
-  toLower,
   trim,
 }
-import time.{Duration, millis, now}
+import time.{Duration, millis, now, nowEpochSeconds}
 import u8 as U8
 
 serveSpec : ArgSpec
@@ -328,7 +327,7 @@ requireDidHostnameCase did hostname =
   let ownDid = "did:web:\{hostname}"
   if not (startsWith "did:web:" did) || did == ownDid then
     Ok ()
-  else if toLower did == toLower ownDid then
+  else if equalsIgnoreCaseAscii did ownDid then
     Err
       "refusing to start: --did \{did} and --hostname \{hostname} name the same did:web host in different case; the well-known document is served by an exact match, so this configuration would silently keep serving the server document instead of this account's — match the case exactly (e.g. --did \{ownDid})"
   else
@@ -757,12 +756,12 @@ runKeygenChosen parsed = match (
     keygenSigningKeyAndTokenSecret ()
 
 -- The root is spelled with its trailing separator (`shell.datadir`), so a
--- plain file there fails the stat itself with "Not a directory" rather than
+-- plain file there fails the stat itself with `ENOTDIR` rather than
 -- answering `Ok False`; both are the same refusal.
 requireDir : DataDir d -> <FileRead d> Result String Unit
 requireDir (DataDir root) = match isDir root
   Err message =>
-    if contains "Not a directory" message then
+    if errCode message == "ENOTDIR" then
       Err "data directory \{root} is not a directory"
     else
       Err "data directory \{root}: \{message}"
@@ -955,7 +954,7 @@ configure parsed = do
   -- to pass `--init` is the run that creates the repository, so a quartet
   -- interrupted partway through would have no later start able to finish it
   -- (#3006).
-  let nowSeconds = floatToInt (now ())
+  let nowSeconds = nowEpochSeconds ()
   -- Readmit the sessions the previous process had open, minus whatever
   -- expired while nothing was running: a restart is not a logout. Pruning
   -- here rather than trusting the file is what keeps a stale row from

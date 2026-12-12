@@ -200,6 +200,12 @@ export MEDAKA_ROOT="${MEDAKA_ROOT:-$ROOT}"
 export MEDAKA="${MEDAKA:-$ROOT/medaka}"
 export MEDAKA_EMITTER="${MEDAKA_EMITTER:-$ROOT/medaka_emitter}"
 
+# A gate grades what `medaka run` does with a program, so it must not be handed an
+# object an earlier run kept in the user's cache directory, nor fill that directory
+# with fixtures. The run cache has its own test (compiler/tools/run_cache_test.mdk),
+# which clears this for the runs it spawns. An explicit value still wins.
+export MEDAKA_NO_RUN_CACHE="${MEDAKA_NO_RUN_CACHE-1}"
+
 # ── Worker mode: run one gate, record its status ──────────────────────────────
 if [ "${1:-}" = "--run-one" ]; then
   g="$2"
@@ -403,7 +409,7 @@ done
 # Also skipped by NO_STALE_CHECK=1 (build_oracles.sh's own internal invocations).
 if [ -z "${NO_STALE_CHECK:-}" ] && [ -z "${CI:-}" ] && [ -d "$ROOT/test/bin" ]; then
   newest_src=0
-  for f in $(find "$ROOT/compiler" "$ROOT/stdlib" -name '*.mdk' -not -name '*_test.mdk'; \
+  for f in $(find -H "$ROOT/compiler" "$ROOT/stdlib" -name '*.mdk' -not -name '*_test.mdk'; \
              find "$ROOT/runtime" -name '*.c' -o -name '*.h'); do
     m=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)
     [ "$m" -gt "$newest_src" ] && newest_src=$m

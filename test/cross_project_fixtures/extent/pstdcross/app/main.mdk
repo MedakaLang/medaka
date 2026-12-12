@@ -1,0 +1,4 @@
+import std.list.{sort}
+
+main : <IO> Unit
+main = println (sort [3, 1, 2])

@@ -1,0 +1,44 @@
+from pathlib import Path
+import collections,csv,os,random,statistics,subprocess as sp,sys,tempfile,time
+w,installation,old,new,scratch=map(Path,sys.argv[1:])
+d=Path(tempfile.mkdtemp(dir=scratch,prefix="vm-input-validation-"));print(d,flush=True)
+rows=d/"rows";rows.mkdir();lib=installation/"stdlib";cli=installation/"medaka"
+env={k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_","VM_TEST_"))}
+env.update(MEDAKA_ROOT=str(installation),MEDAKA_STRICT="1",MEDAKA_VM_LINK="require",GC_MARKERS="1",GC_INITIAL_HEAP_SIZE="268435456")
+def run(cmd,env=env):
+    p=sp.run(cmd,cwd=d,env=env,stdout=sp.PIPE,stderr=sp.PIPE,timeout=60)
+    assert (p.returncode,p.stderr)==(0,b""),(cmd,p.returncode,p.stderr[:1000])
+    return p.stdout
+cases={}
+for k,entry in [("startup4",w/"test/stage_count_fixtures/startup4.mdk"),("sql",w/"sqlite/sql_probe.mdk")]:
+    for tag,exe in [('sources',old),('inputs',new)]:
+        cmd=[exe,"warm",rows,entry,lib]
+        expected=run([exe,"record",*cmd[2:]])
+        assert run(cmd)==expected
+        cases[k,tag]=[(cmd,expected)]
+        if tag=="inputs":
+            (d/(k+".expected")).write_bytes(expected)
+            assert b"package-sources" in expected
+            print(k,"side hashes",sum(l.startswith(b"(side, ") for l in expected.splitlines()),flush=True)
+            assert run(cmd,{**env,'VM_TEST_TARGET':'native'})!=expected
+            assert run(cmd,{**env,'VM_TEST_ALLOW_INTERNAL':'1'})!=expected
+    obj=d/(k+".index")
+    assert run([cli,"test","--vm-probe","build",entry,obj,entry])==b""
+    replay=[cli,"test","--vm-probe","run",obj]
+    direct=[cli,'run',entry]
+    out=run(direct)
+    assert run(replay)==out and (out==b"hi\n" if k=="startup4" else b"TOTAL: PASS" in out)
+    cases[k,"replay"]=[(replay,out)]
+    cases[k,"from-source"]=[(direct,out)]
+    cases[k,"inputs+replay"]=cases[k,"inputs"]+[(replay,out)]
+rng=random.Random(4792);vals=collections.defaultdict(list)
+with (d/"samples.tsv").open("w",buffering=1) as stream:
+    writer=csv.writer(stream,delimiter="\t",lineterminator="\n");writer.writerow(["lap","case","arm","ms"])
+    for lap in range(-1,11):
+        order=list(cases);rng.shuffle(order)
+        for k in order:
+            start=time.monotonic_ns()
+            for cmd,expected in cases[k]:assert run(cmd)==expected
+            ms=(time.monotonic_ns()-start)/1e6
+            if lap>=0:writer.writerow([lap,*k,ms]);vals[k].append(ms)
+for k,values in sorted(vals.items()):print(*k,round(statistics.median(values),3),flush=True)

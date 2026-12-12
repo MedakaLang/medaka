@@ -1,0 +1,3 @@
+import leaky.core as J
+
+main = println J.hello

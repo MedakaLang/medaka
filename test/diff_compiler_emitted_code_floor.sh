@@ -75,7 +75,17 @@ export MEDAKA_ROOT="$ROOT" MEDAKA_EMITTER="$EMITTER"
 # CEILINGS — see the derivation table above. Do NOT quietly bump one if it
 # starts failing — re-measure, understand what regrew (or confirm it is
 # cross-toolchain drift), and only then adjust WITH a comment.
-CEIL_fib_bytes="${FIB_BYTES_CEIL:-23000}"
+# Both byte ceilings raised again, fib 23,000 -> 27,000 and bintrees 26,000 -> 30,000.
+# The runtime now notes a failed write to standard output and reports it when the
+# program exits (`mdk_stdout_report_at_exit`, registered by a constructor), which
+# every binary carries. On this box, against a shared libgc and with one compiler,
+# the runtime before that change gives fib 22,448 / bintrees 25,096 bytes and the
+# runtime with it 23,616 / 26,448. `size` attributes it to text +0.8 KB each
+# (mdk_stdout_report_at_exit 154 B, the checked mdk_fwrite_str +102 B, atexit and
+# the constructor 26 B, the rest inlined into the writers) and data +32 B; the rest
+# of the file growth is symbol and string tables. Each ceiling is 1.2 x the
+# measurement before the change, rounded to 1K, as the raise below derived its own.
+CEIL_fib_bytes="${FIB_BYTES_CEIL:-27000}"
 # bintrees raised 23,000 -> 26,000. The binary links the runtime statically, and the
 # size/kind allocator work (inline free lists for both cell kinds, the pointer-free
 # list roots callback, the stress knob) grew it: on this box, against a shared libgc,
@@ -84,8 +94,8 @@ CEIL_fib_bytes="${FIB_BYTES_CEIL:-23000}"
 # mdk_alloc_atomic 64 B, mdk_alloc_atomic_refill 352 B, mdk_push_atomic_lists 125 B,
 # mdk_gc_init +117 B, an outlined mdk_fwrite_str 520 B) and data +0.1 KB; the rest of
 # the file growth is symbol and string tables. 26,000 is 1.2 x the merge-base 21,504,
-# rounded to 1K. fib stays at 23,000 (22,216 is under it).
-CEIL_bintrees_bytes="${BINTREES_BYTES_CEIL:-26000}"
+# rounded to 1K. fib stayed at 23,000 then (22,216 was under it).
+CEIL_bintrees_bytes="${BINTREES_BYTES_CEIL:-30000}"
 CEIL_fib_ir="${FIB_IR_CEIL:-3500000000}"
 CEIL_bintrees_ir="${BINTREES_IR_CEIL:-2880000000}"
 

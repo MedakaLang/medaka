@@ -33,6 +33,7 @@ desugared and resolved AST that `types/` infers over. Syntactic only: no type in
 | `visibility.mdk` | A module's export surface, built from its declarations and the surfaces of the modules it re-exports; imports no resolver state | `ModuleExports`, `buildExportsWith`, `coreExports` |
 | `marker.mdk` | Rewrites interface-method and constrained-function occurrences to marked nodes; not on `check`/`run`/`build` (typecheck marks per binding group) | `markWithPrelude` |
 | `exhaust.mdk` | Guard-fall-through check on the raw pre-desugar AST via the pattern-matrix `useful` recursion; match exhaustiveness is in `types/` | `checkGuardExhaustiveness` |
+| `decl_heads.mdk` | A module's declarations as an importer sees them: every function clause, impl method, `test`, `prop` and top-level `let rec` clause keeps its name, patterns, signature and location and loses its body, which becomes a head body `isHeadBody` recognises; a top-level function the `kept` predicate names and an interface's default methods stay whole; imports `frontend.ast` only | `declHeads`, `hasHeadBody`, `isHeadBody` |
 
 Match-arm commitment belongs to the parser. Optional continuation advice belongs
 to `parse_hints`: `matchContinuationHint` receives tokens, offset pairs, line
@@ -82,18 +83,17 @@ and diagnostic/recovery callers retain their lazy index provider.
   string is read synchronously in a hole; an actual nested interpolation opener
   is a terminal local error at its two-character span. Sequential outer holes
   remain supported. Triple interpolation opener metadata survives dedent.
-  One invocation-owned ScanCursor holds four refs for position, delimiter depth,
-  frame and readiness, plus immutable source length. A single-match `scan` loop
-  owns the output spine and receives one token from `scanOne`; helpers update the
-  cursor and never call `scan`. Stage-1 tail-modulo-cons makes this loop bounded
-  in native and Wasm. The ready flag controls EOF; an ignored placeholder is not
-  a token sentinel. The cursor never escapes into tokens or retained context.
+  Each scan owns a cursor with the source length and three refs for position,
+  delimiter depth and frame. The `scan` loop takes one raw token from `scanOne`
+  per iteration. Tail-modulo-cons bounds its stack use in native and Wasm.
+  The terminal `REnd` carries the source length in characters, including trailing
+  whitespace and comments.
 - **lex_layout** owns extern-clause breaks, layout and the final filter. Its
   exports are `applyLayoutTokens : List RawTok -> List Token`,
   `applyLayoutStarts : List RawTok -> List (Token, Int)`, and
   `applyLayoutRanges : List RawTok -> List (Token, Int, Int)`. One private
   engine emits only the requested projection, without allocating unused
-  coordinates. It preserves existing synthetic offsets and layout decisions.
+  coordinates. Layout closes each remaining block at the offset carried by `REnd`.
 
 The facade retains these current public functions:
 
@@ -131,7 +131,7 @@ UTF-16 projection stays with SourceIndex.
 - **A2** — `ast.mdk` carries no mutable field in the destination; today the typechecker writes dispatch routes into `Ref` cells that `ast.mdk` declares, which Phase 1 of the playbook removes.
 - **A9** — the import closure of `frontend/ast.mdk` is a committed golden; adding an import to it fails the check.
 - **A8** — a new frontend subsystem is a new module, as `parse_cache` and `desugar_cache` were.
-- **A11** — frontend mints every identity. Desugar mints a `BinderId` for each local binder; resolve mints the `Ident` of each declaration and is the one stage that turns a spelling into an identity, through `name_scope` (the ladder) over `visibility` (export surfaces). Today resolve returns errors only, `name_scope` answers values and methods for callers that ask, and the stamps that do exist (`stampTopScope`, `stampGraphTyOrigins`) are called from `types/`.
+- **A11** — frontend mints every identity. Desugar mints a `BinderId` for each local binder; resolve mints the `Ident` of each declaration and is the one stage that turns a spelling into an identity, through `name_scope` (the ladder) over `visibility` (export surfaces). Resolve returns errors and, in the `ResolvedProgram`, each module's scope; `name_scope` answers values, methods, constructors, types, interfaces and effect labels, as `Ident`s under the module's own key, for callers that ask, and the stamps that do exist (`stampTopScope`, `stampGraphTyOrigins`) are called from `types/`. The binding-reference stamp answers a spelling its locals and its top table miss from the module's scope (the reference answer `ScopeAnswers.saReference`, filled by `tc_mark.referenceFrom`), so an imported, prelude, `$core.n`, alias-qualified or constructor occurrence outside core becomes `ERef n (Global i)` with its spelling unchanged. The origin stamp (`stampGraphTyOrigins`) reads the same scope for types, interfaces and effect labels (`ScopeAnswers.saNamespace`; the prelude rung answers the runtime catalog's signatures through `saPrelude`), and resolve's check of a constructor-spelled occurrence asks it too, so one producer answers each name. Core's scope is built by `resolvedCoreScope` and answered under `""` and `core` alike. The runtime catalog answers at the prelude rung (rung 5) as `Ident NsValue runtime n`. Validator clause 1's term half runs on every accepted module (`resolved_check.UnresolvedName`, `clauseOneIn`). `EMethodAt` and `EDictAt` carry the `NameRef` of the occurrence they mark: the `ERef`'s the mark pass read, or the builtin class's for an operator or literal; an `EVar` is left unmarked. Clause 1's origin half runs with the term half, in the same body walk, and resolve fills every constructor and record head's `TyConOrigin` from the scope's answer (the constructor first, the type namespace for a record head): an alias-bearing module's heads in the alias strip, from the spelling written, and every other head in the term stamp, which runs after the strip.
 
 ## Boundaries and checks
 - `parse_locate` is the single owner of token offset and EOF location rules. The

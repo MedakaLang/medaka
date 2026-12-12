@@ -25,6 +25,7 @@ import types.typecheck.{checkedFfiExternTypeNamesModules}
 import backend.extern_catalog.{RuntimeExternDomain(..), runtimeDomain}
 import backend.emit_target.{Backend(..)}
 import frontend.ast.{externDecls, Decl, Lit(..), BinderId(..), noDeclLoc}
+import frontend.resolve.{userModuleId, openWalk, resolveFile}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.typecheck.{
@@ -110,6 +111,7 @@ emitGapIsolation () =
         factSupers = [],
         factEntryOutcome = None,
         factExterns = noDeclFacts.factExterns,
+        factLinked = noDeclFacts.factLinked,
         factManifests = [],
         factBinders = [
           BinderRow {
@@ -153,13 +155,12 @@ runEmit : PassConfig ->
   Result (List SymbolDefect) String
 runEmit config runtimeDecls preludeDecls userDecls =
   let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
-  let (elab, _, outputs) = elaborateModulesWithReport
-    defaultDriveInputs
-    False
-    None
-    runtimeDecls
-    livePrelude
-    [("__user__", userDecls)]
+  let (elab, _, outputs) =
+    elaborateModulesWithReport
+      defaultDriveInputs
+      False
+      None
+      (resolveFile (openWalk runtimeDecls livePrelude) userModuleId userDecls)
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let evTable = elab.erEvidence

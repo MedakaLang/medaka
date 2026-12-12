@@ -206,6 +206,37 @@ test "a name the right side writes is guarded like the names it reads" = expectE
     ),
   ]
 
+messageOf : String -> Option String
+messageOf src = match findingsOf FuseListPipeline.rule src
+  [f] => Some f.message
+  _ => None
+
+test "a rewrite that writes a name the file binds says whose name is meant" = expectEach
+  [
+    (
+      "unbound",
+      expectEqual
+        (Some
+          "`length` over `filter` builds an intermediate list. Rewrite as 'count p xs'")
+        (messageOf "hits p xs = length (filter p xs)\n"),
+    ),
+    (
+      "bound by a local",
+      expectEqual
+        (Some
+          "`length` over `filter` builds an intermediate list. Rewrite as 'count (x => x > count) xs', meaning the prelude's `count`; this file binds or may import another `count`, so no fix is offered")
+        (messageOf
+          "over xs =\n  let count = 3\n  length (filter (x => x > count) xs)\n"),
+    ),
+    (
+      "bound in the definition being rewritten",
+      expectEqual
+        (Some
+          "emptiness by counting the whole list. Rewrite as 'isEmpty xs', meaning the prelude's `isEmpty`; this file binds or may import another `isEmpty`, so no fix is offered")
+        (messageOf "isEmpty xs = length xs == 0\n"),
+    ),
+  ]
+
 test "the empty list is a template" = expectEach [
   ("equal", expectEqual (Some True) (fixOf "nil xs = xs == []\n")),
   ("not equal", expectEqual (Some True) (fixOf "full xs = [] /= xs\n")),

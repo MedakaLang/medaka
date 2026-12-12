@@ -1,0 +1,29 @@
+-- A field two records declare, read through a receiver whose type the read
+-- itself does not show: the parameter of a lambda, of a local helper, of a
+-- fold.  The record read is the one the receiver turns out to be.  `day` sits
+-- at a different position in each record, so a read resolved to the other one
+-- prints another field's value.
+-- Read with no engine in the loop: the shifts' days are 2 and 5; the note's
+-- day is "mon"; 2 + 5 = 7; the one shift after day 2 has day 5 and crew 8,
+-- and 5 + 8 = 13.
+
+data Shift = Shift { crew : Int, day : Int }
+
+data Note = Note { day : String, pages : Int }
+
+shifts : List Shift
+shifts = [Shift { crew = 7, day = 2 }, Shift { crew = 8, day = 5 }]
+
+notes : List Note
+notes = [Note { day = "mon", pages = 9 }]
+
+total : List Shift -> Int
+total xs =
+  let dayOf s = s.day
+  fold (acc s => acc + dayOf s) 0 xs
+
+main =
+  println (debug (map (s => s.day) shifts))
+  println (debug (map (n => n.day) notes))
+  println (total shifts)
+  println (debug (map (s => s.day + s.crew) (filter (s => s.day > 2) shifts)))

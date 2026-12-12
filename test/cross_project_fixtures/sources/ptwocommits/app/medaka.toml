@@ -1,0 +1,6 @@
+[package]
+name = "app"
+
+[dependencies]
+alpha = "../alpha"
+beta = "../beta"

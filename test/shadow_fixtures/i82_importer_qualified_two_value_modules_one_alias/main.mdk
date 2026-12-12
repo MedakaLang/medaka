@@ -1,0 +1,7 @@
+-- L10(b), L3: two imports under the alias `A` name two modules that each
+-- declare a value `pick`; the alias carries both declarations, so `A.pick` is a
+-- located ambiguity at the occurrence on every verb
+import lib.d as A
+import lib.f as A
+
+main = println (A.pick 5)

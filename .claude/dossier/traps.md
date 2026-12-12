@@ -263,7 +263,7 @@ mawk-as-awk boxes and macOS's non-gawk `awk`, so the portable form is the defaul
 - Import selectively (`import mod.{names}`). Never `.*`-import two modules that export
   colliding names into one scope: `list.*` with `string.*` both export `startsWith` and give
   `Ambiguous occurrence`; `support.util`/`support.char` collide with `list`/`string` on
-  `contains`, `startsWith`, `isUpper`. `make medaka` does not gate on that error
+  `contains` and `startsWith`. `make medaka` does not gate on that error
   ([W-SOUNDNESS]); the `compiler-soundness` CI job does.
 - Migrating `support/` to the stdlib: a polymorphic empty must be a **nullary constructor**;
   harnesses need `$STDLIB` too.

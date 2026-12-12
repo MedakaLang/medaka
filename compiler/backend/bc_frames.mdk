@@ -3,9 +3,9 @@ import ir.core_ir.{
   CStmt(..), givenNames
 }
 import ir.core_walk.{patBinderIds}
-import frontend.ast.{Pat, BinderId(..)}
+import frontend.ast.{Pat(..), BinderId(..), Loc(..), noDeclLoc}
 import map as M
-import list.{reverse}
+import list.{mapWithIndex, reverse}
 
 -- Addresses on optimized Core are not lexical answers. This VM-owned value
 -- resolves the final tree without changing it; emission consumes these facts.
@@ -81,6 +81,7 @@ public export data FunctionFrame = FunctionFrame {
   slotCount : Int,
   captures : List Capture,
   clauses : List FramedClause,
+  site : Loc,
 }
 public export data FrameDefect =
   | EmptyFunction Int
@@ -172,13 +173,21 @@ allocate : FrameState -> Bool -> (String, Option (String, Int)) -> SlotBinding
 allocate state cell (name, binder) =
   let slot = !state.nextSlot
   state.nextSlot := slot + 1
-  SlotBinding {
-    name = name,
-    owner = state.identity,
-    slot = slot,
-    cell = cell,
-    binder = binder,
-  }
+  slotBinding state cell slot name binder
+
+slotBinding : FrameState ->
+  Bool ->
+  Int ->
+  String ->
+  Option (String, Int) ->
+  SlotBinding
+slotBinding state cell slot name binder = SlotBinding {
+  name = name,
+  owner = state.identity,
+  slot = slot,
+  cell = cell,
+  binder = binder,
+}
 
 binderId : BinderId -> Option (String, Int)
 binderId (BinderId moduleName ordinal) =
@@ -218,8 +227,13 @@ arityOf : List CClause -> Int
 arityOf [] = 0
 arityOf ((CClause pats _) :: _) = length pats
 
-frame : Planning -> Option FrameState -> Scope -> List CClause -> FunctionFrame
-frame planning parent scope clauses =
+frame : Planning ->
+  Option FrameState ->
+  Scope ->
+  Loc ->
+  List CClause ->
+  FunctionFrame
+frame planning parent scope site clauses =
   let arity = arityOf clauses
   let state = freshState planning parent arity
   if isEmpty clauses then defect state (EmptyFunction state.identity)
@@ -230,23 +244,45 @@ frame planning parent scope clauses =
     slotCount = !state.nextSlot,
     captures = reverse !state.captures,
     clauses = framed,
+    site = site,
   }
+
+-- A frame with no slots, captures or clauses, placed nowhere: the base the
+-- emitter's tests and the module initializer adjust or use as is.
+export
+emptyFrame : FunctionFrame
+emptyFrame = FunctionFrame {
+  identity = 0,
+  argumentCount = 0,
+  slotCount = 0,
+  captures = [],
+  clauses = [],
+  site = noDeclLoc,
+}
 
 planClause : FrameState -> Scope -> Int -> CClause -> FramedClause
 planClause state scope arity (clause@(CClause pats body)) =
   if length pats /= arity then
     defect state (ClauseArity state.identity arity (length pats))
-  let parameters =
-    map (pat => map (allocate state False) (patternNames pat)) pats
+  let parameters = mapWithIndex (parameterBindings state) pats
   let inner = fold extend scope parameters
   let body2 = planNode state inner body
   FramedClause { source = clause, parameters = parameters, body = body2 }
 
+-- Clause selection leaves the incoming words intact. A closure captures a
+-- parameter's value before a tail call can reuse its frame.
+parameterBindings : FrameState -> Int -> Pat -> List SlotBinding
+parameterBindings state slot = go
+  where
+    go (PVar name _ id) = [slotBinding state False slot name (binderId id)]
+    go (PAnn pat _) = go pat
+    go pat = map (allocate state False) (patternNames pat)
+
 export
-layoutFunction : List CClause -> Result (List FrameDefect) FunctionFrame
-layoutFunction clauses =
+layoutFunction : Loc -> List CClause -> Result (List FrameDefect) FunctionFrame
+layoutFunction site clauses =
   let planning = Planning { nextFunction = Ref 0, defects = Ref [] }
-  let result = frame planning None empty clauses
+  let result = frame planning None empty site clauses
   if isEmpty !planning.defects then
     Ok result
   else
@@ -299,7 +335,8 @@ planNode state scope (source@(CApp head arguments _)) =
     ((AppHead, hd) :: planMany state scope AppArgument arguments)
     []
 planNode state scope (source@(CLam pats body)) =
-  let child = frame state.planning (Some state) scope [CClause pats body]
+  let child =
+    frame state.planning (Some state) scope noDeclLoc [CClause pats body]
   node source [] [] [] [(0, child)]
 planNode state scope (source@(CLet recursive pat rhs body)) =
   let (inner, bindings) = bindNames state scope recursive (patternNames pat)
@@ -404,11 +441,13 @@ planMembers : FrameState ->
 planMembers state scope start binds = go start binds
   where
     go _ [] = ([], [])
-    go i ((CBind _ clauses _ _) :: rest) =
+    go i ((CBind _ clauses loc _) :: rest) =
       let (values, functions) = match clauses
         [CClause [] body] =>
           ([(GroupInitializer i, planNode state scope body)], [])
-        _ => ([], [(i, frame state.planning (Some state) scope clauses)])
+        _ =>
+          let f = frame state.planning (Some state) scope loc clauses
+          ([], [(i, f)])
       let (moreValues, moreFunctions) = go (i + 1) rest
       (values ++ moreValues, functions ++ moreFunctions)
 

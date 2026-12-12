@@ -1,0 +1,4 @@
+"allow-internal" = true
+
+[package]
+name = "app"

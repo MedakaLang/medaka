@@ -55,4 +55,5 @@ describes is unchanged, so the row stays.
 Was ledgered in test/IMPORT-ORDER-LEDGER.txt against #733. The check-side divergence
 drained once a module resolve rejected stopped reporting typecheck diagnostics (that
 file's 2026-10-01 drain note); the case is now graded invariant. The emitter-verdict
-divergence is unchanged and stays pinned in test/EMITTER-VERDICT-LEDGER.txt.
+cell agrees too: the ungated child refuses the resolve reject in every ordering
+(`refuseResolved`), so test/EMITTER-VERDICT-LEDGER.txt holds no row for it.

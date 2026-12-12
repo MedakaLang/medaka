@@ -1,4 +1,5 @@
 import support.diag_codes.{DiagCode(..)}
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import types.module_interface_test.{ownerAtoms}
 import list.{take, drop}
@@ -24,7 +25,7 @@ import types.effect_rows.{EffRow(..), Effvar(..), effvarId, pureRow}
 import types.effect_authority.{Authority(..), Authvar(..), authvarId}
 import types.publish.{
   PubScheme(..), VarKind(..), LiveCell(..), emptyZonk, zonkScheme, freezePub,
-  liveCells, atGraphEnd, graphReport, ppPubScheme, TcReport(..),
+  liveCells, graphCells, graphReport, ppPubScheme, TcReport(..),
   CheckedProgram(..), EntryOutcome(..), PartialAnalysis(..), ModDiags,
   TcDiag(..), noEntryTables, noEntryOutcome
 }
@@ -42,6 +43,7 @@ import types.typecheck.{
 import types.tc_solve_test_support.{
   drive, rendered, linkCount, numericPreludeSource, accRenderChecked
 }
+import frontend.resolve.{keyedWalk, openWalk, resolveFile, resolveGraph}
 import types.tc_test_support.{intM}
 import driver.diagnostics.{
   analyzeProjectReport, noStdlibExports, freshLoad, openQuery
@@ -107,13 +109,14 @@ requestInputs = { defaultDriveInputs |
 }
 
 test "one checked result publishes two upfront requests and serves A B A locally" =
-  let (_, report, outputs) = elaborateModulesWithReport
-    requestInputs
-    False
-    None
-    []
-    []
-    [("entry", desugar (parseLocated requestSource))]
+  let (_, report, outputs) =
+    elaborateModulesWithReport
+      requestInputs
+      False
+      None
+      (resolveGraph (openWalk [] []) [
+        ("entry", desugar (parseLocated requestSource)),
+      ])
   let a = manifestRequest "entry" "a" HostInvocation
   let b = manifestRequest "entry" "b" HostInvocation
   let before = lookupManifestView a outputs
@@ -144,25 +147,27 @@ test "requested pure and missing differ and missing withholds checked publicatio
   let run name =
     checkModulesChainReportFor
       { defaultDriveInputs |
-        diManifestRequests =
-          [ExactEntry EntryKey { moduleId = "", binding = name } HostInvocation],
+        diManifestRequests = [
+          ExactEntry
+            EntryKey { moduleId = "main", binding = name }
+            HostInvocation,
+        ],
       }
       False
-      None
       ""
-      []
-      []
-      []
-      [("", desugar (parseLocated "main = ()"))]
+      (Recording [])
+      (resolveGraph (openWalk [] []) [
+        ("main", desugar (parseLocated "main = ()")),
+      ])
   let (pureReport, pureOutputs) = run "main"
   let (missingReport, missingOutputs) = run "nosuch"
   expectEach [
     (
       "pure",
       expectEqual
-        ("", [])
+        ("main", [])
         (lookupManifestView
-          (manifestRequest "" "main" HostInvocation)
+          (manifestRequest "main" "main" HostInvocation)
           pureOutputs),
     ),
     ("pure checked", expectTrue (isSome pureReport.trChecked)),
@@ -171,7 +176,7 @@ test "requested pure and missing differ and missing withholds checked publicatio
       expectEqual
         ("missing", [])
         (lookupManifestView
-          (manifestRequest "" "nosuch" HostInvocation)
+          (manifestRequest "main" "nosuch" HostInvocation)
           missingOutputs),
     ),
     ("missing unchecked", expectFalse (isSome missingReport.trChecked)),
@@ -191,34 +196,35 @@ test "entry-over-prelude and exact module identities use checked own rows" =
     ExactEntry EntryKey { moduleId = "core", binding = "pick" } HostInvocation,
   ]
   let inputs = { defaultDriveInputs | diManifestRequests = selectors }
-  let (_, report, outputs) = elaborateModulesWithReport
-    inputs
-    False
-    None
-    []
-    (desugar
-      (parseLocated
-        """
+  let (_, report, outputs) =
+    elaborateModulesWithReport
+      inputs
+      False
+      None
+      (resolveGraph (openWalk
+        []
+        (desugar
+          (parseLocated
+            """
 pick : Unit -> <Clock> Unit
 pick _ = ()
 onlyCore : Unit -> <Clock> Unit
 onlyCore _ = ()
-"""))
-    [
-      (
-        "dep",
-        desugar
-          (parseLocated
-            """
+"""))) [
+        (
+          "dep",
+          desugar
+            (parseLocated
+              """
 export pick : Unit -> <Net "dep/*"> Unit
 pick _ = ()
 """),
-      ),
-      ("entry", desugar (parseLocated """
+        ),
+        ("entry", desugar (parseLocated """
 pick _ = ()
 main = ()
 """)),
-    ]
+      ])
   expectEach [
     ("checked", expectTrue (isSome report.trChecked)),
     (
@@ -264,12 +270,9 @@ test "changed requests publish after warm prefix replay and profile changes" =
     checkModulesChainReportFor
       inputs
       False
-      (Some (9910, 9911))
       "manifest-publication"
-      [Some "dep", None]
-      []
-      []
-      modules
+      (Recording [Some "dep", None])
+      (resolveGraph (keyedWalk [] [] (9910, 9911)) modules)
   let (_, cold) = run requestInputs
   let (_, warm) = run { requestInputs |
     diManifestRequests = [
@@ -453,29 +456,21 @@ main = Done ()
       inputs
       True
       (Some "runAsyncMain")
-      []
-      entryOutcomePrelude
-      modules
+      (resolveGraph (openWalk [] entryOutcomePrelude) modules)
   let (keyedReport, keyed) =
     checkModulesChainReportFor
       inputs
       True
-      (Some (9920, 9921))
       "async-manifest"
-      [Some "async-driver", None]
-      []
-      entryOutcomePrelude
-      modules
+      (Recording [Some "async-driver", None])
+      (resolveGraph (keyedWalk [] entryOutcomePrelude (9920, 9921)) modules)
   let (missingReport, _) =
     checkModulesChainReportFor
       { inputs | diExecutedMainDriver = None }
       True
-      (Some (9920, 9921))
       "async-manifest"
-      [Some "async-driver", None]
-      []
-      entryOutcomePrelude
-      modules
+      (Recording [Some "async-driver", None])
+      (resolveGraph (keyedWalk [] entryOutcomePrelude (9920, 9921)) modules)
   let host = manifestRequest "entry" "main" HostInvocation
   let executed = manifestRequest "entry" "main" ExecutedMain
   expectEach [
@@ -534,19 +529,23 @@ println x = let _ = display x in ()
         EntryOverPrelude "println" HostInvocation,
     ],
   }
-  let (elab, report, outputs) = elaborateModulesWithReport inputs True (Some
-    "runMain") [] core [
-    (
-      mid,
-      desugar
-        (parseLocated
-          ("""
+  let (elab, report, outputs) =
+    elaborateModulesWithReport
+      inputs
+      True
+      (Some "runMain")
+      (resolveGraph (openWalk [] core) [
+        (
+          mid,
+          desugar
+            (parseLocated
+              ("""
 main : Float
 main = 6.0
 """
-            ++ (if shadow then "println _ = ()\n" else ""))),
-    ),
-  ]
+                ++ (if shadow then "println _ = ()\n" else ""))),
+        ),
+      ])
   let facts = elab.erFacts
   expectEach [
     ("checked", expectTrue (isSome report.trChecked)),
@@ -630,6 +629,18 @@ joinMembers (EffRow _ (Some cell)) = match !cell
   _ => []
 joinMembers _ = []
 
+rowAtoms : EffRow -> List Atom
+rowAtoms (EffRow atoms _) = atoms
+
+atomIds : Atom -> List Int
+atomIds (Atom _ auth) = sort (authIds auth)
+
+authIds : Authority -> List Int
+authIds (AVar c) = [authvarId c]
+authIds (AJoin ms) = flatMap authIds ms
+authIds (AConst _) = []
+authIds (AProduct axes) = flatMap (axis => authIds (snd axis)) axes
+
 tailId : EffRow -> Option Int
 tailId (EffRow _ (Some cell)) = Some (effvarId cell)
 tailId _ = None
@@ -657,6 +668,7 @@ test "a free Unbound is re-minted with its id and reported as FreeMeta" =
     TFun (TVar c) _ _ => c
     _ => src
   let found = liveCells "f" p
+  let graph = graphCells [[("f", p)]]
   reminted := Link intM
   expectEach [
     (
@@ -666,9 +678,24 @@ test "a free Unbound is re-minted with its id and reported as FreeMeta" =
     ("reported", expectEqual [FreeMeta "f" TyVarK 7] found),
     (
       "weak at graph end",
-      expectEqual [WeakVar "f" TyVarK 7] (atGraphEnd found),
+      expectEqual [WeakVar "f" TyVarK 7] graph,
     ),
   ]
+
+test "graph cells follow module, binding and within-scheme order" =
+  let pair = pub (plainScheme (TFun (tvar 4) pureRow (tvar 3)))
+  let clean = pub (plainScheme intM)
+  let linked = pub (plainScheme (TVar (Ref (Link intM))))
+  let rows = [[("a", pair), ("clean", clean), ("b", linked)], [], [("a", pair)]]
+  expectEqual
+    [
+      WeakVar "a" TyVarK 4,
+      WeakVar "a" TyVarK 3,
+      LinkCell "b" TyVarK None,
+      WeakVar "a" TyVarK 4,
+      WeakVar "a" TyVarK 3,
+    ]
+    (graphCells rows)
 
 test "a quantified id is not a live cell" =
   let p =
@@ -685,6 +712,15 @@ test "an ELink tail is followed to the unbound cell" =
     ("tail is the leaf id", expectEqual (Some 4) (tailId (arrowRow t))),
     ("no live cell", expectEqual [] (liveCells "f" p)),
   ]
+
+test "the atoms a linked tail carried are unioned into the row's own" =
+  let a = Ref (AUnbound 6 1 PUnit False None)
+  let b = Ref (AUnbound 7 1 PUnit False None)
+  let label = EffLabel "FileRead" OriginBuiltin
+  let link = Ref (ELink 3 (EffRow [Atom label (AJoin [AVar a, AVar b])] None))
+  let body = TFun intM (EffRow [Atom label (AVar a)] (Some link)) intM
+  let (_, Forall _ _ _ _ _ t) = zonkScheme emptyZonk (plainScheme body)
+  expectEqual [[6, 7]] (map atomIds (rowAtoms (arrowRow t)))
 
 test "an unlinked ELink in tail position is a LinkCell" =
   let link = Ref (ELink 3 (EffRow [] None))
@@ -815,11 +851,13 @@ shadowedPrelude = joinNl [
 ]
 
 test "#2054: a shadowing buffer binding carries its own context, not the prelude's" =
-  let (core, own) = checkOneSchemeFullK defaultDriveInputs None [] (desugar
-    (parse shadowedPrelude)) (
-    "buffer",
-    desugar (parseLocated "isEven x = \"s\""),
-  )
+  let (core, own) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse shadowedPrelude)))
+        "buffer"
+        (desugar (parseLocated "isEven x = \"s\"")))
   let named = ss => rendered (filter (e => fst e == "isEven") ss)
   expectEqual
     (["isEven : a -> String"], ["isEven : Speak a => a -> String"])
@@ -847,15 +885,12 @@ weakChainSteps held =
       checkModulesChainReportFor
         defaultDriveInputs
         False
-        (Some (4053, 4056))
         "acc-weak-\{held}"
-        [Some src, None]
-        []
-        []
-        [
+        (Recording [Some src, None])
+        (resolveGraph (keyedWalk [] [] (4053, 4056)) [
           ("weak_a", desugar (parseLocated src)),
           ("weak_main", desugar (parseLocated mainSrc)),
-        ]
+        ])
   let _ = drive ()
   (snd (drive ())).doServedModules
 
@@ -900,22 +935,19 @@ instErrorsSalted salt key withImpl =
   let mods =
     checkModulesDiagsChain
       defaultDriveInputs
-      (Some (4266, 4267))
       key
-      [
+      (Recording [
         Some (salt ++ instIface),
         Some (salt ++ instUse),
         Some (salt ++ bSrc),
         None,
-      ]
-      []
-      (desugar (parse ""))
-      [
+      ])
+      (resolveGraph (keyedWalk [] (desugar (parse "")) (4266, 4267)) [
         ("i", desugar (parseLocated instIface)),
         ("a", desugar (parseLocated instUse)),
         ("b", desugar (parseLocated bSrc)),
         ("e", desugar (parseLocated instEntry)),
-      ]
+      ])
   flatMap
     (m => match m
       (mid, (_, errs, _)) => map (d => "\{mid}: \{tcMsg d}") errs)
@@ -970,22 +1002,19 @@ markDriveSalted salt key constrained =
     checkModulesChainReportFor
       defaultDriveInputs
       False
-      (Some (4266, 4267))
       key
-      [
+      (Recording [
         Some (salt ++ instIface),
         Some (salt ++ markA),
         Some (salt ++ bSrc),
         None,
-      ]
-      []
-      (desugar (parse ""))
-      [
+      ])
+      (resolveGraph (keyedWalk [] (desugar (parse "")) (4266, 4267)) [
         ("i", desugar (parseLocated instIface)),
         ("a", desugar (parseLocated markA)),
         ("b", desugar (parseLocated bSrc)),
         ("e", desugar (parseLocated markEntry)),
-      ]
+      ])
   accRenderChecked report.trChecked
 
 test "a later module's constrained signature name: warm evidence equals cold" =
@@ -1010,17 +1039,14 @@ replayDrive key entrySrc =
     checkModulesChainReportFor
       defaultDriveInputs
       False
-      (Some (4266, 4267))
       key
-      [Some instIface, Some instUse, Some bSrc, None]
-      []
-      (desugar (parse ""))
-      [
+      (Recording [Some instIface, Some instUse, Some bSrc, None])
+      (resolveGraph (keyedWalk [] (desugar (parse "")) (4266, 4267)) [
         ("i", desugar (parseLocated instIface)),
         ("a", desugar (parseLocated instUse)),
         ("b", desugar (parseLocated bSrc)),
         ("e", desugar (parseLocated entrySrc)),
-      ]
+      ])
   outputs.doServedModules
 
 test "the keyed drive serves the prefix after a body edit and not after an orphan impl" =
@@ -1093,7 +1119,9 @@ isLinkCell _ = False
 
 test "checkModules publishes no live Link" =
   let mods =
-    checkModules defaultDriveInputs [] [] [("p", desugar (parseLocated pSrc))]
+    checkModules
+      defaultDriveInputs
+      (resolveGraph (openWalk [] []) [("p", desugar (parseLocated pSrc))])
   let found =
     flatMap (m => flatMap (e => liveCells (fst e) (snd e)) (snd m)) mods
   expectEqual [] (filter isLinkCell found)
@@ -1101,10 +1129,12 @@ test "checkModules publishes no live Link" =
 test "checkModulesAllLines shows useSpeak's context under its module" =
   let ls =
     lines
-      (checkModulesAllLines defaultDriveInputs [] [] [
-        ("p", desugar (parseLocated pSrc)),
-        ("q", desugar (parseLocated "other = 1")),
-      ])
+      (checkModulesAllLines
+        defaultDriveInputs
+        (resolveGraph (openWalk [] []) [
+          ("p", desugar (parseLocated pSrc)),
+          ("q", desugar (parseLocated "other = 1")),
+        ]))
   let inP = takeWhile (/= "## MODULE q") (dropWhile (/= "## MODULE p") ls)
   expectEqual
     ["useSpeak : Speak a => a -> String"]
@@ -1127,10 +1157,12 @@ talkBuffer : String
 talkBuffer = "own x = talk x\nuse = talk 1\nn = 1 + 2\n"
 
 talkReport : Unit -> TcReport
-talkReport _ = elaborateModulesReport defaultDriveInputs [] (desugar
-  (parse talkPrelude)) [
-  ("b", desugar (parseLocated talkBuffer)),
-]
+talkReport _ =
+  elaborateModulesReport
+    defaultDriveInputs
+    (resolveGraph (openWalk [] (desugar (parse talkPrelude))) [
+      ("b", desugar (parseLocated talkBuffer)),
+    ])
 
 -- Which of [shapes] some entry of [table] has.
 shapesPresent : List EvShape -> List EvEntry -> List Bool
@@ -1187,9 +1219,11 @@ outputsSrc = joinNl [
 
 outputsOf : String -> String -> DriveOutputs
 outputsOf mid src =
-  match (elaborateModulesWithReport defaultDriveInputs False None [] [] [
-    (mid, desugar (parseLocated src)),
-  ])
+  match (elaborateModulesWithReport
+    defaultDriveInputs
+    False
+    None
+    (resolveGraph (openWalk [] []) [(mid, desugar (parseLocated src))]))
     (_, _, outputs) => outputs
 
 viewSchemes : InvocationView -> List Scheme
@@ -1259,13 +1293,14 @@ entryOutcomePrelude =
 
 publishedEntryOutcome : String -> Option String -> EntryOutcome
 publishedEntryOutcome src executes =
-  let (_, report, _) = elaborateModulesWithReport
-    defaultDriveInputs
-    True
-    executes
-    []
-    entryOutcomePrelude
-    [("entry", desugar (parseLocated src))]
+  let (_, report, _) =
+    elaborateModulesWithReport
+      defaultDriveInputs
+      True
+      executes
+      (resolveGraph (openWalk [] entryOutcomePrelude) [
+        ("entry", desugar (parseLocated src)),
+      ])
   match report.trChecked
     Some checked => checked.cpEntryOutcome
     None => noEntryOutcome
@@ -1365,13 +1400,20 @@ talkCore : List Decl
 talkCore = desugar (parse talkPrelude)
 
 test "diags arm: the captured locals and seed render as the hover renderers did" =
-  let one = checkOneReportK defaultDriveInputs False None [] talkCore (
-    "b",
-    desugar (parseLocated localBuffer),
-  )
-  let project = checkModulesPartialK defaultDriveInputs None [] talkCore [
-    ("b", desugar (parseLocated localBuffer)),
-  ]
+  let one =
+    checkOneReportK
+      defaultDriveInputs
+      False
+      (resolveFile
+        (openWalk [] talkCore)
+        "b"
+        (desugar (parseLocated localBuffer)))
+  let project =
+    checkModulesPartialK
+      defaultDriveInputs
+      (resolveGraph (openWalk [] talkCore) [
+        ("b", desugar (parseLocated localBuffer)),
+      ])
   expectEach [
     (
       "single file",
@@ -1472,15 +1514,21 @@ hoverAnswers rsrc csrc dir =
     (Ok _, Ok _) => expectEach [
       (
         "level6",
-        expectEqual (Some "level6 : Int") (typeAtPoint rsrc csrc entry src 4 2),
+        expectEqual
+          (Some "level6 : Int")
+          (typeAtPoint rsrc csrc "stdlib" entry src 4 2),
       ),
       (
         "base, imported",
-        expectEqual (Some "base : Int") (typeAtPoint rsrc csrc entry src 4 11),
+        expectEqual
+          (Some "base : Int")
+          (typeAtPoint rsrc csrc "stdlib" entry src 4 11),
       ),
       (
         "w, a local",
-        expectEqual (Some "w : a") (typeAtPoint rsrc csrc entry src 8 21),
+        expectEqual
+          (Some "w : a")
+          (typeAtPoint rsrc csrc "stdlib" entry src 8 21),
       ),
     ]
     _ => fail "could not write the modules"
@@ -1503,7 +1551,7 @@ typeErrorBuffer =
 test "hover answers on a single-file buffer with a resolve or type error" =
   match (readFile "stdlib/runtime.mdk", readFile "stdlib/core.mdk")
     (Ok rsrc, Ok csrc) =>
-      let at = src l c => typeAtPoint rsrc csrc "buf.mdk" src l c
+      let at = src l c => typeAtPoint rsrc csrc "stdlib" "buf.mdk" src l c
       expectEach [
         (
           "resolve error, local y",
@@ -1548,18 +1596,19 @@ ownDrive owned =
     checkModulesChainReportFor
       (driveInputsFor None False owned)
       False
-      (Some (4337, 4338))
       "own-chain"
-      [Some "m-step", None]
-      (desugar (parse ownRuntime))
-      (desugar (parse numericPreludeSource))
-      [
+      (Recording [Some "m-step", None])
+      (resolveGraph (keyedWalk (desugar (parse ownRuntime)) (desugar
+        (parse numericPreludeSource)) (
+        4337,
+        4338,
+      )) [
         ("m", desugar (parseLocated ownMod)),
         (
           "e",
           desugar (parseLocated "import m.{useX}\nentry = useX 1\n"),
         ),
-      ]
+      ])
   flatMap
     (md => map (d => codeText (tcCode d)) (ownErrs md))
     report.trDiagnostics
@@ -1611,11 +1660,20 @@ test "exact owner retains private callback fields across both graph selections" 
     let inputs = { defaultDriveInputs | diManifestRequests = selectors }
     if trees then
       let (_, report, outputs) =
-        elaborateModulesWithReport inputs False None [] [] mods
+        elaborateModulesWithReport
+          inputs
+          False
+          None
+          (resolveGraph (openWalk [] []) mods)
       (isSome report.trChecked, ownerAtoms outputs)
     else
       let (report, outputs) =
-        checkModulesChainReportFor inputs False None "" [] [] [] mods
+        checkModulesChainReportFor
+          inputs
+          False
+          ""
+          (Recording [])
+          (resolveGraph (openWalk [] []) mods)
       (isSome report.trChecked, ownerAtoms outputs)
   let abstract = [("dep", boxOwner "export" "Clock"), ("entry", boxImporter)]
   let publicMods =
@@ -1660,17 +1718,16 @@ test "same-spelled constructors use their exact module views" =
       ExactEntry EntryKey { moduleId = "b", binding = "make" } HostInvocation,
     ],
   }
-  let (_, report, outputs) = elaborateModulesWithReport
-    inputs
-    False
-    None
-    []
-    []
-    [
-      ("a", boxOwner "export" "Clock"),
-      ("b", boxOwner "export" "Net \"b/*\""),
-      ("entry", desugar (parseLocated "main = ()")),
-    ]
+  let (_, report, outputs) =
+    elaborateModulesWithReport
+      inputs
+      False
+      None
+      (resolveGraph (openWalk [] []) [
+        ("a", boxOwner "export" "Clock"),
+        ("b", boxOwner "export" "Net \"b/*\""),
+        ("entry", desugar (parseLocated "main = ()")),
+      ])
   expectEach [
     ("checked", expectTrue (isSome report.trChecked)),
     (
@@ -1685,12 +1742,12 @@ test "request-independent prefix views replay A B A and invalidate by source and
       checkModulesChainReportFor
         { inputs | diManifestRequests = selectors }
         False
-        (Some (9950, 9951))
         "owner-cache"
-        [Some key, None]
-        []
-        []
-        [("dep", boxOwner visibility "Clock"), ("entry", suffix)]
+        (Recording [Some key, None])
+        (resolveGraph (keyedWalk [] [] (9950, 9951)) [
+          ("dep", boxOwner visibility "Clock"),
+          ("entry", suffix),
+        ])
     (isSome report.trChecked, ownerAtoms outputs, outputs.doServedModules)
   let a = drop 1 ownerSelectors
   let b = ownerSelectors
@@ -1746,17 +1803,18 @@ test "core declaration basis preserves its abstract constructor ownership on col
     ],
   }
   let (_, treeReport, trees) =
-    elaborateModulesWithReport inputs False None [] core [("entry", importer)]
+    elaborateModulesWithReport
+      inputs
+      False
+      None
+      (resolveGraph (openWalk [] core) [("entry", importer)])
   let run _ =
     checkModulesChainReportFor
       inputs
       False
-      (Some (9952, 9953))
       "core-owner"
-      [None]
-      []
-      core
-      [("entry", importer)]
+      (Recording [None])
+      (resolveGraph (keyedWalk [] core (9952, 9953)) [("entry", importer)])
   let (coldReport, cold) = run ()
   let (warmReport, warm) = run ()
   expectEach [

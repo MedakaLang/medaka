@@ -1,0 +1,5 @@
+import apponly as G
+
+export
+describe : String
+describe = stringConcat ["alpha over ", G.version]

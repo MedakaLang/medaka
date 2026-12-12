@@ -31,6 +31,8 @@ public export data StaticMethod = StaticMethod {
   target : Int,
   contexts : Int,
   requirements : Int,
+  -- every parameter of the implementing function, its dictionaries included
+  parameters : Int,
 }
 public export data EmitState = EmitState {
   binderTypes : Ref BinderTypeTable,
@@ -40,6 +42,7 @@ public export data EmitState = EmitState {
   globalValues : Ref (M.Map String Int),
   globalBinders : Ref (M.Map String BinderId),
   runtimeConstants : Ref (M.Map String (Int, List Int)),
+  integerOpcodes : Ref (M.Map Int Int),
   runtimeResults : Ref (M.Map String (Int, String)),
   nextFunction : Ref Int,
   constants : Ref (List Constant),
@@ -56,6 +59,7 @@ public export data EmitState = EmitState {
   methods : Ref (M.Map (String, String) MethodLayout),
   staticMethods : Ref (M.Map (String, String) StaticMethod),
   receivers : Ref (M.Map String (String, Int, Int)),
+  nativeSites : Ref (M.Map String (Loc -> Int)),
 }
 public export data FunctionEmit = FunctionEmit {
   unit : FunctionUnit,
@@ -79,6 +83,7 @@ newState () =
     (Ref empty)
     (Ref empty)
     (Ref empty)
+    (Ref empty)
     (Ref 0)
     (Ref [])
     (Ref empty)
@@ -89,6 +94,7 @@ newState () =
     (Ref 1)
     (Ref [])
     (Ref 0)
+    (Ref empty)
     (Ref empty)
     (Ref empty)
     (Ref empty)

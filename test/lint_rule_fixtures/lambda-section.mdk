@@ -1,8 +1,8 @@
 -- Fixture for rule-lambda-section.  The line below each `expect-next-line`
--- marker is the line the rule reports.  The rule reports the line of the
--- declaration that holds the lambda, so each positive is a one-line
--- declaration; a finding inside an interface default is reported at the
--- interface header.
+-- marker is the line the rule reports: the lambda itself, at its opening
+-- bracket, or at its first parameter when it has none.  A finding inside an
+-- interface default or a `let` is on the line of the lambda, not of the
+-- declaration, so its marker sits above that line.
 
 -- expect-next-line rule-lambda-section
 addOne xs = map (x => x + 1) xs
@@ -22,9 +22,9 @@ prop "lambda in a prop body" (xs : List Int) = map (x => x + 0) xs == xs
 -- expect-next-line rule-lambda-section
 let rec loop xs = filter (x => x > 0) xs
 
--- expect-next-line rule-lambda-section
 interface Scaled a where
   scaled : List a -> List a
+  -- expect-next-line rule-lambda-section
   scaled xs = map (x => x * 2) xs
 
 nearMisses xs =
@@ -81,8 +81,8 @@ bareLt = (a b => a < b)
 -- expect-next-line rule-lambda-section
 nestedInApp = filterOut (n => n > 0) items
 
--- expect-next-line rule-lambda-section
 nestedInLet =
+  -- expect-next-line rule-lambda-section
   let g = (v => v && flag)
   g True
 
@@ -117,7 +117,7 @@ unbracketedPair = a b => a * b
 -- expect-next-line rule-lambda-section unfixed
 commentInside = (x => {- kept -} x + 1)
 
--- expect-next-line rule-lambda-section
 commentOutside =
   -- explains the choice
+  -- expect-next-line rule-lambda-section
   (x => x + 1)

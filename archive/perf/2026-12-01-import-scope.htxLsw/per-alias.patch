@@ -1,0 +1,58 @@
+diff --git a/compiler/frontend/name_scope.mdk b/compiler/frontend/name_scope.mdk
+index 0261b1e1d..9dcbfd670 100644
+--- a/compiler/frontend/name_scope.mdk
++++ b/compiler/frontend/name_scope.mdk
+@@ -160,7 +160,7 @@ export data NameScope = NameScope {
+ -- with the module it names.
+ data AliasSurface = AliasSurface {
+   asModule : String,
+-  asDecls : OrdMap (List ValueDecl),
++  asDecls : Unit -> OrdMap (List ValueDecl),
+ }
+ 
+ -- One name an import binds, with the declarations it denotes there.
+@@ -343,7 +343,7 @@ qualifiedImporters scope q = match splitOnChar '.' q
+       (map
+         (s => s.asModule)
+         (filter
+-          (s => omHasKey n s.asDecls)
++          (s => omHasKey n (s.asDecls ()))
+           (optionOr [] (omLookup a scope.scAliases))))
+   _ => []
+ 
+@@ -475,6 +475,7 @@ surfaceBinds : ImportedSurface -> List ImportBind
+ surfaceBinds (ImportedSurface (DAttrib _ d) exp) =
+   surfaceBinds (ImportedSurface d exp)
+ surfaceBinds (ImportedSurface (DUse _ (UseAlias _ _) _) _) = []
++surfaceBinds (ImportedSurface (DUse _ (UseName [_]) _) _) = []
+ surfaceBinds (ImportedSurface (DUse _ path useLoc) exp) =
+   let decls = valueDeclsByName exp
+   let mid = useModId path
+@@ -884,10 +885,14 @@ insertAlias : OrdMap (List AliasSurface) ->
+ insertAlias m (ImportedSurface (DAttrib _ d) exp) =
+   insertAlias m (ImportedSurface d exp)
+ insertAlias m (ImportedSurface (DUse _ (path@(UseAlias _ a)) _) exp) =
+-  let surface = AliasSurface {
+-    asModule = useModId path,
+-    asDecls = valueDeclsByName exp,
+-  }
++  let index = Ref None
++  let decls () = match !index
++    Some rows => rows
++    None =>
++      let rows = valueDeclsByName exp
++      index := Some rows
++      rows
++  let surface = AliasSurface { asModule = useModId path, asDecls = decls }
+   omInsert a (optionOr [] (omLookup a m) ++ [surface]) m
+ insertAlias m _ = m
+ 
+@@ -902,7 +907,7 @@ qualifiedBrought scope q = match splitOnChar '.' q
+         bringNew
+           known
+           s.asModule
+-          (filterMap classify (optionOr [] (omLookup n s.asDecls))))
++          (filterMap classify (optionOr [] (omLookup n (s.asDecls ())))))
+       []
+       (optionOr [] (omLookup a scope.scAliases))
+   _ => []

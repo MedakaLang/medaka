@@ -1,5 +1,5 @@
 # META
-source_lines=612
+source_lines=638
 stages=DESUGAR,MARK
 # SOURCE
 -- BACKEND-NEUTRAL EMIT SUPPORT — helpers shared verbatim by BOTH the LLVM
@@ -25,9 +25,10 @@ import ir.core_ir.{
   CImplBody(..),
   MethodEvidence(..),
   entryParts,
+  siteSentinelName,
 }
-import frontend.ast.{Lit(..), Loc(..), Pat, Route(..)}
-import backend.trmc_analysis.{bindNames, bindName}
+import frontend.ast.{Lit(..), Loc(..), noDeclLoc, Pat, Route(..)}
+import backend.trmc_analysis.{bindNames, bindName, flattenApp}
 import ir.core_walk.{patBinders}
 import support.util.{
   startsWith,
@@ -478,7 +479,7 @@ nthArm [] _ = None
 
 -- ── clause fall-through labelling (shared by BOTH backends) ──────────────────
 -- `desugar.mdk` lowers a clause's guard chain to a nested `CIf`/`CDecision`
--- terminated by the sentinel call `__fallthrough__ ()` — "no guard arm matched,
+-- terminated by the fall-through sentinel (`fallthroughName`) call — "no guard arm matched,
 -- try the NEXT clause of this function" (the interpreter's `VFallthrough` →
 -- `fallthroughToNone` → `None`).  A backend must therefore lower that sentinel to
 -- a jump to the enclosing clause chain's next-clause block.
@@ -489,27 +490,33 @@ nthArm [] _ = None
 -- was a SILENT MISCOMPILE: `emitDecision` saves+NULLS the label so a body-level
 -- `match`'s own non-exhaustive CTFail is a genuine abort rather than a jump to the
 -- next clause — but a REFUTABLE pattern-guard (`f a | Yes x <- a = x`) desugars to
--- exactly such a body-level `CDecision`, whose wildcard arm IS the `__fallthrough__`.
+-- exactly such a body-level `CDecision`, whose wildcard arm IS the sentinel call.
 -- Nulling the label turned that arm's "try the next clause" into `@mdk_oob`, so a
 -- built binary aborted with `E-INDEX-OOB` on a program `medaka run` evaluated
 -- correctly (2026-07-13; fixtures `test/llvm_fixtures/guard_refut_clause*.mdk`).
 --
--- So the target is encoded IN THE NODE instead: rewrite every `__fallthrough__`
--- occurrence in a clause body to `__ft__<label>` BEFORE emitting it, and each
+-- So the target is encoded in the node instead: rewrite every sentinel occurrence
+-- in a clause body to the labelled sentinel (`ftPrefix` + label) BEFORE emitting it, and each
 -- backend lowers the sentinel to a branch as a PURE function of the var name.
 -- Timing-independent, and immune to any save/restore discipline elsewhere.
 --
 -- The walk descends only what a guard chain can produce (CApp / CIf / CLet /
 -- CLetGroup / CBlock / CDecision arms+guards) and deliberately does NOT enter a
--- `CLam`: a closure owns its own clause scope, so a `__fallthrough__` under a
+-- `CLam`: a closure owns its own clause scope, so a sentinel under a
 -- lambda is not this clause's — it stays BARE and each backend lowers a bare
--- sentinel to its non-exhaustive abort.
+-- sentinel to its non-exhaustive abort.  The `$` makes the prefix unspellable.
 export
 ftPrefix : String
-ftPrefix = "__ft__"
+ftPrefix = "$ft."
 
--- `Some lbl` when `x` is a labelled fall-through sentinel (`__ft__<lbl>`); `None`
--- for anything else — including a BARE `__fallthrough__`, which means "no enclosing
+-- Is this CVar name the fall-through sentinel: BARE (`fallthroughName`, no
+-- enclosing clause chain) or LABELLED by `labelFallthrough` (`ftPrefix` + label)?
+export
+isFallthroughSentinel : String -> Bool
+isFallthroughSentinel x = x == fallthroughName || startsWith ftPrefix x
+
+-- `Some lbl` when `x` is a labelled fall-through sentinel (`ftPrefix` + lbl); `None`
+-- for anything else — including the BARE sentinel (`fallthroughName`), which means "no enclosing
 -- clause to fall through to" → the backend's non-exhaustive abort.
 export
 ftLabelOf : String -> Option String
@@ -586,9 +593,28 @@ rngBound _ = 0
 -- head applied to nothing.
 export
 appParts : CExpr -> (CExpr, List CExpr, CallMode)
-appParts (CApp hd args (CallSite mode _)) = (hd, args, mode)
+appParts (CApp hd args (CallSite mode _ _)) = (hd, args, mode)
 appParts (CStatic e) = appParts e
 appParts other = (other, [], CallDynamic)
+
+-- the site a trap-site literal names, if [x] is one.
+export
+siteLiteralLoc : CExpr -> Option Loc
+siteLiteralLoc x = match flattenApp x []
+  (CVar v _, args) =>
+    if v == siteSentinelName then siteLiteralLocOf args else None
+  _ => None
+
+export
+siteLiteralLocOf : List CExpr -> Option Loc
+siteLiteralLocOf [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] =
+  Some (Loc f line col endLine endCol)
+siteLiteralLocOf _ = None
+
+export
+appSourceLoc : CExpr -> Loc
+appSourceLoc (CApp _ _ (CallSite _ _ loc)) = loc
+appSourceLoc _ = noDeclLoc
 
 export
 isExactCall : CallMode -> Bool
@@ -599,7 +625,7 @@ isExactCall _ = False
 -- lowering flagged from its position (`core_ir_lower.markTailSites`).
 export
 isTailCall : CExpr -> Bool
-isTailCall (CApp _ _ (CallSite _ flag)) = flag
+isTailCall (CApp _ _ (CallSite _ flag _)) = flag
 isTailCall (CStatic e) = isTailCall e
 isTailCall _ = False
 
@@ -615,9 +641,9 @@ bindingOrigin : String -> Loc -> SymbolOrigin
 bindingOrigin name (Loc f 1 0 1 0) = SymbolOrigin name f 0 0
 bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 # DESUGAR
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true) (mem "entryParts" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" false) (mem "Route" true))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true) (mem "entryParts" false) (mem "siteSentinelName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" false) (mem "Route" true))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false) (mem "flattenApp" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false))))
@@ -778,7 +804,9 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "nthArm" ((PCons PWild (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "nthArm") (EVar "rest")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))
 (DFunDef false "nthArm" ((PList) PWild) (EVar "None"))
 (DTypeSig true "ftPrefix" (TyCon "String"))
-(DFunDef false "ftPrefix" () (ELit (LString "__ft__")))
+(DFunDef false "ftPrefix" () (ELit (LString "$ft.")))
+(DTypeSig true "isFallthroughSentinel" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isFallthroughSentinel" ((PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "fallthroughName")) (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x"))))
 (DTypeSig true "ftLabelOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "ftLabelOf" ((PVar "x")) (EIf (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "ftPrefix"))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x"))) (EVar "None")))
 (DTypeSig true "labelFallthrough" (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyCon "CExpr"))))
@@ -805,14 +833,22 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "rngBound" ((PCon "LChar" (PVar "c"))) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EVar "c")))))
 (DFunDef false "rngBound" (PWild) (ELit (LInt 0)))
 (DTypeSig true "appParts" (TyFun (TyCon "CExpr") (TyTuple (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CallMode"))))
-(DFunDef false "appParts" ((PCon "CApp" (PVar "hd") (PVar "args") (PCon "CallSite" (PVar "mode") PWild))) (ETuple (EVar "hd") (EVar "args") (EVar "mode")))
+(DFunDef false "appParts" ((PCon "CApp" (PVar "hd") (PVar "args") (PCon "CallSite" (PVar "mode") PWild PWild))) (ETuple (EVar "hd") (EVar "args") (EVar "mode")))
 (DFunDef false "appParts" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "appParts") (EVar "e")))
 (DFunDef false "appParts" ((PVar "other")) (ETuple (EVar "other") (EListLit) (EVar "CallDynamic")))
+(DTypeSig true "siteLiteralLoc" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "siteLiteralLoc" ((PVar "x")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "x")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "v") PWild) (PVar "args")) () (EIf (EBinOp "==" (EVar "v") (EVar "siteSentinelName")) (EApp (EVar "siteLiteralLocOf") (EVar "args")) (EVar "None"))) (arm PWild () (EVar "None"))))
+(DTypeSig true "siteLiteralLocOf" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "siteLiteralLocOf" ((PList (PCon "CLit" (PCon "LString" (PVar "f"))) (PCon "CLit" (PCon "LInt" (PVar "line"))) (PCon "CLit" (PCon "LInt" (PVar "col"))) (PCon "CLit" (PCon "LInt" (PVar "endLine"))) (PCon "CLit" (PCon "LInt" (PVar "endCol"))))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "line")) (EVar "col")) (EVar "endLine")) (EVar "endCol"))))
+(DFunDef false "siteLiteralLocOf" (PWild) (EVar "None"))
+(DTypeSig true "appSourceLoc" (TyFun (TyCon "CExpr") (TyCon "Loc")))
+(DFunDef false "appSourceLoc" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild PWild (PVar "loc")))) (EVar "loc"))
+(DFunDef false "appSourceLoc" (PWild) (EVar "noDeclLoc"))
 (DTypeSig true "isExactCall" (TyFun (TyCon "CallMode") (TyCon "Bool")))
 (DFunDef false "isExactCall" ((PCon "CallExact")) (EVar "True"))
 (DFunDef false "isExactCall" (PWild) (EVar "False"))
 (DTypeSig true "isTailCall" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "isTailCall" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild (PVar "flag")))) (EVar "flag"))
+(DFunDef false "isTailCall" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild (PVar "flag") PWild))) (EVar "flag"))
 (DFunDef false "isTailCall" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "isTailCall") (EVar "e")))
 (DFunDef false "isTailCall" (PWild) (EVar "False"))
 (DTypeSig true "implEntryDeclaredArity" (TyFun (TyCon "CImplEntry") (TyCon "Int")))
@@ -821,9 +857,9 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "bindingOrigin" ((PVar "name") (PCon "Loc" (PVar "f") (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0)))) (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (EVar "name")) (EVar "f")) (ELit (LInt 0))) (ELit (LInt 0))))
 (DFunDef false "bindingOrigin" ((PVar "name") (PCon "Loc" (PVar "f") (PVar "line") (PVar "col") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (EVar "name")) (EVar "f")) (EVar "line")) (EVar "col")))
 # MARK
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true) (mem "entryParts" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" false) (mem "Route" true))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true) (mem "entryParts" false) (mem "siteSentinelName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" false) (mem "Route" true))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false) (mem "flattenApp" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false))))
@@ -984,7 +1020,9 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "nthArm" ((PCons PWild (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "nthArm") (EVar "rest")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))
 (DFunDef false "nthArm" ((PList) PWild) (EVar "None"))
 (DTypeSig true "ftPrefix" (TyCon "String"))
-(DFunDef false "ftPrefix" () (ELit (LString "__ft__")))
+(DFunDef false "ftPrefix" () (ELit (LString "$ft.")))
+(DTypeSig true "isFallthroughSentinel" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isFallthroughSentinel" ((PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "fallthroughName")) (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x"))))
 (DTypeSig true "ftLabelOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "ftLabelOf" ((PVar "x")) (EIf (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "ftPrefix"))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x"))) (EVar "None")))
 (DTypeSig true "labelFallthrough" (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyCon "CExpr"))))
@@ -1011,14 +1049,22 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "rngBound" ((PCon "LChar" (PVar "c"))) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EVar "c")))))
 (DFunDef false "rngBound" (PWild) (ELit (LInt 0)))
 (DTypeSig true "appParts" (TyFun (TyCon "CExpr") (TyTuple (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CallMode"))))
-(DFunDef false "appParts" ((PCon "CApp" (PVar "hd") (PVar "args") (PCon "CallSite" (PVar "mode") PWild))) (ETuple (EVar "hd") (EVar "args") (EVar "mode")))
+(DFunDef false "appParts" ((PCon "CApp" (PVar "hd") (PVar "args") (PCon "CallSite" (PVar "mode") PWild PWild))) (ETuple (EVar "hd") (EVar "args") (EVar "mode")))
 (DFunDef false "appParts" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "appParts") (EVar "e")))
 (DFunDef false "appParts" ((PVar "other")) (ETuple (EVar "other") (EListLit) (EVar "CallDynamic")))
+(DTypeSig true "siteLiteralLoc" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "siteLiteralLoc" ((PVar "x")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "x")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "v") PWild) (PVar "args")) () (EIf (EBinOp "==" (EVar "v") (EVar "siteSentinelName")) (EApp (EVar "siteLiteralLocOf") (EVar "args")) (EVar "None"))) (arm PWild () (EVar "None"))))
+(DTypeSig true "siteLiteralLocOf" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "siteLiteralLocOf" ((PList (PCon "CLit" (PCon "LString" (PVar "f"))) (PCon "CLit" (PCon "LInt" (PVar "line"))) (PCon "CLit" (PCon "LInt" (PVar "col"))) (PCon "CLit" (PCon "LInt" (PVar "endLine"))) (PCon "CLit" (PCon "LInt" (PVar "endCol"))))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "line")) (EVar "col")) (EVar "endLine")) (EVar "endCol"))))
+(DFunDef false "siteLiteralLocOf" (PWild) (EVar "None"))
+(DTypeSig true "appSourceLoc" (TyFun (TyCon "CExpr") (TyCon "Loc")))
+(DFunDef false "appSourceLoc" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild PWild (PVar "loc")))) (EVar "loc"))
+(DFunDef false "appSourceLoc" (PWild) (EVar "noDeclLoc"))
 (DTypeSig true "isExactCall" (TyFun (TyCon "CallMode") (TyCon "Bool")))
 (DFunDef false "isExactCall" ((PCon "CallExact")) (EVar "True"))
 (DFunDef false "isExactCall" (PWild) (EVar "False"))
 (DTypeSig true "isTailCall" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "isTailCall" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild (PVar "flag")))) (EVar "flag"))
+(DFunDef false "isTailCall" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild (PVar "flag") PWild))) (EVar "flag"))
 (DFunDef false "isTailCall" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "isTailCall") (EVar "e")))
 (DFunDef false "isTailCall" (PWild) (EVar "False"))
 (DTypeSig true "implEntryDeclaredArity" (TyFun (TyCon "CImplEntry") (TyCon "Int")))

@@ -1,3 +1,4 @@
+import support.path.{hostText}
 import tools.source_snapshot.{
   SourceRevision(..), SourceSnapshot(..), SnapshotId(..)
 }
@@ -61,9 +62,10 @@ import support.source_index.{
   clampSourcePositionToOffset, sourceEndUtf16Position
 }
 import driver.diagnostics.{
-  stdlibExportsReader,
-  checkJsonSingle,
+  checkJsonText,
   checkJsonFile,
+  CheckFiles(..),
+  ppCheckJson,
   cjAllToJson,
   cjFileEntry,
   parseErrDiag,
@@ -79,6 +81,7 @@ import tools.lsp.{
   referencesResult,
   emptyDocs,
   docsPut,
+  mcpDocumentKey,
   uriOfPath,
   responseMsg,
   errorMsg,
@@ -121,14 +124,17 @@ import tools.lint.{
   StdlibIndex,
 }
 import tools.test_cmd.{runTestGradedReportParts, TestReportError(..)}
-import driver.build_cmd.{lastPreludeStaleLine}
-import driver.profile_select.{carryProjectProfile}
+import driver.interface_files.{
+  lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
+  shippedInputs, stdlibModuleParser
+}
+import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
 import tools.doctest.{
   Example,
   ExResult(..),
   exResultJsonFields,
-  RunResult,
+  RunResult(..),
   Engine(..),
   engineName,
   exampleInput,
@@ -158,8 +164,8 @@ import tools.test_pins_report.{
   gradedPropPinDetail,
   knownRedCountProps,
 }
-import support.util.{joinWith}
-import list.{zipWith, take, lookup}
+import support.util.{joinWith, envOr}
+import list.{zipWith, take, lookup, reverse}
 import regex.{Regex, Match, mustCompile, findAll}
 
 -- ── protocol / server identity ──────────────────────────────────────────────
@@ -258,7 +264,7 @@ logMcpCall method name args = match getEnv "MEDAKA_MCP_LOG"
     ]
     match appendFile path line
       Ok _ => unit
-      Err e => logMcp (stringConcat ["log write failed: ", e])
+      Err e => logMcp (stringConcat ["log write failed: ", hostText e])
 
 -- ── staleness signal (#846) ──────────────────────────────────────────────────
 --
@@ -315,18 +321,8 @@ attachStaleness stalenessCheck result =
 -- JObject — but this stays a total function rather than assuming it).
 jsonObjectAppend : String -> Json -> Json -> Json
 jsonObjectAppend key value (JObject pairs) =
-  JObject (arrayFromList (jsonPairsToList pairs ++ [(key, value)]))
+  JObject (arrayFromList (toList pairs ++ [(key, value)]))
 jsonObjectAppend _ _ other = other
-
-jsonPairsToList : Array (String, Json) -> List (String, Json)
-jsonPairsToList arr = jsonPairsToListGo arr 0 (arrayLength arr)
-
-jsonPairsToListGo : Array (String, Json) -> Int -> Int -> List (String, Json)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-jsonPairsToListGo arr i n
-  | i >= n = []
-  | otherwise = arrayGetUnsafe i arr :: jsonPairsToListGo arr (i + 1) n
 
 -- ── handshake result values ──────────────────────────────────────────────────
 
@@ -515,11 +511,6 @@ medakaCheckSchema = jObject [
   ),
 ]
 
--- Stable synthetic filename for inline `source` checks — never a temp path, so a
--- transcript golden over a `source` call is path-free and portable.
-syntheticSourceName : String
-syntheticSourceName = "<source>"
-
 -- Wrap a text payload as an MCP tool result: { content:[{type:text,text}], isError }.
 toolTextResult : String -> Bool -> Json
 toolTextResult text isErr = jObject (toolTextFields text isErr)
@@ -538,11 +529,18 @@ toolTextFields text isErr = [
 toolArgError : String -> Json
 toolArgError msg = toolTextResult msg True
 
+-- The isError:true result for a tool whose `file` argument could not be read.
+cannotReadFile : String -> String -> String -> Json
+cannotReadFile tool path e =
+  toolArgError
+    (stringConcat [tool, ": cannot read file '", path, "': ", hostText e])
+
 -- medaka_check handler: run the check pipeline over `file` XOR `source` and return
 -- the {"files":[...]} JSON in a text content block.  isError=true iff any
 -- diagnostic is a hard error.  Inline `source` is checked WITHOUT touching disk
--- (checkJsonSingle), its diagnostics carrying the stable synthetic filename
--- "<source>".  `file` is readFile'd FIRST (#333 — mirrors medaka_symbols/
+-- (checkJsonText), its diagnostics carrying the stable synthetic filename
+-- "<source>" and its imports resolving over the stdlib alone.  `file` is
+-- readFile'd FIRST (#333 — mirrors medaka_symbols/
 -- medaka_type_at/medaka_definition) so a nonexistent/unreadable path returns a
 -- clean "cannot read file" toolArgError instead of falling into checkJsonFile's
 -- import loader, which otherwise misreports it as an unknown-module R-MODULE-LOAD
@@ -562,28 +560,42 @@ runCheckTool runtimeSrc coreSrc stdlibDir args = match (
     toolArgError
       "medaka_check: missing argument — provide exactly one of 'file' or 'source'"
   (Some path, None) => match readFile path
-    Err e =>
-      toolArgError
-        (stringConcat ["medaka_check: cannot read file '", path, "': ", e])
-    Ok _ => match carryProjectProfile None path
-      Err m => toolArgError ("medaka_check: error: " ++ m)
-      Ok _ =>
-        let (json, hasErr) =
-          checkJsonFile False runtimeSrc coreSrc path stdlibDir
-        toolTextResult json hasErr
+    Err e => cannotReadFile "medaka_check" path e
+    Ok _ =>
+      bestEffort
+        "an unreadable [target] leaves no profile selected, and the load reports the manifest"
+        (carryManifestProfile stdlibDir path)
+      let notices = Ref []
+      let note = msg => notices := msg :: !notices
+      let prelude = shippedInputs stdlibDir runtimeSrc coreSrc
+      let files = CheckFiles {
+        cfParse = stdlibModuleParser True note prelude,
+        cfSeed =
+          owned loaded =>
+            let (served, notice) = seedCheckedNotice prelude owned loaded
+            option () note notice
+            served,
+        cfHeads = servedHeadsUnlessProfile,
+      }
+      let (json, hasErr) =
+        checkJsonFile files False runtimeSrc coreSrc path stdlibDir
+      match !notices
+        [] => toolTextResult json hasErr
+        messages =>
+          let reason = joinWith "\n" (reverse messages)
+          if envOr "MEDAKA_STRICT" "" /= "" then
+            toolArgError reason
+          else
+            jsonObjectAppend
+              "staleStdlibInterfaces"
+              (JString reason)
+              (toolTextResult json hasErr)
   (None, Some src) =>
     -- Inline source belongs to no project, and this server has analyzed other
     -- projects' files before it.
     selectedProfile := None
-    let (json, hasErr) =
-      checkJsonSingle
-        (stdlibExportsReader stdlibDir)
-        ""
-        False
-        runtimeSrc
-        coreSrc
-        syntheticSourceName
-        src
+    let (cj, hasErr) = checkJsonText stdlibDir runtimeSrc coreSrc src
+    let json = ppCheckJson cj
     toolTextResult json hasErr
 
 -- ── symbol-name addressing (#849) ───────────────────────────────────────────
@@ -750,14 +762,12 @@ medakaTypeAtSchema = jObject [
 -- arguments ⇒ an isError result (the arguments were malformed, not the
 -- call).
 runTypeAtTool : String -> String -> String -> Json -> <IO> Json
-runTypeAtTool runtimeSrc coreSrc _stdlibDir args = match (
+runTypeAtTool runtimeSrc coreSrc stdlibDir args = match (
   fieldStr "file" args,
   fieldInt "line" args,
 )
   (Some path, Some line) => match readFile path
-    Err e =>
-      toolArgError
-        (stringConcat ["medaka_type_at: cannot read file '", path, "': ", e])
+    Err e => cannotReadFile "medaka_type_at" path e
     Ok src => match (fieldInt "col" args, fieldSymbol args)
       (Some _, Some _) =>
         toolArgError
@@ -765,7 +775,8 @@ runTypeAtTool runtimeSrc coreSrc _stdlibDir args = match (
       (None, None) =>
         toolArgError
           "medaka_type_at: missing argument — provide 'col' (integer) or 'symbol' (string)"
-      (Some col, None) => typeAtOneCol runtimeSrc coreSrc path src line col
+      (Some col, None) =>
+        typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col
       (None, Some symbol) =>
         let index = indexSource src
         match lineTextAtIndexed index src line
@@ -793,9 +804,18 @@ runTypeAtTool runtimeSrc coreSrc _stdlibDir args = match (
                   describeIdentifiers (identifiersInLine lineText),
                 ])
                 False
-            [col] => typeAtOneCol runtimeSrc coreSrc path src line col
+            [col] => typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col
             cols =>
-              typeAtManyCols index runtimeSrc coreSrc path src line symbol cols
+              typeAtManyCols
+                index
+                runtimeSrc
+                coreSrc
+                stdlibDir
+                path
+                src
+                line
+                symbol
+                cols
   _ =>
     toolArgError
       "medaka_type_at: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"
@@ -804,9 +824,16 @@ runTypeAtTool runtimeSrc coreSrc _stdlibDir args = match (
 -- (tools.lsp.typeAtPoint).  A miss is enriched with the identifiers actually
 -- on that line (#849) — applies to BOTH addressing modes, since a col-mode
 -- miss is exactly the ambiguity #849 reports.
-typeAtOneCol : String -> String -> String -> String -> Int -> Int -> <IO> Json
-typeAtOneCol runtimeSrc coreSrc path src line col =
-  match typeAtPoint runtimeSrc coreSrc path src line col
+typeAtOneCol : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  Int ->
+  <IO> Json
+typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col =
+  match typeAtPoint runtimeSrc coreSrc stdlibDir path src line col
     Some ty => toolTextResult ty False
     None => toolTextResult (typeAtMissNote src line col) False
 
@@ -835,11 +862,12 @@ typeAtManyCols : SourceIndex ->
   String ->
   String ->
   String ->
+  String ->
   Int ->
   String ->
   List Int ->
   <IO> Json
-typeAtManyCols index runtimeSrc coreSrc path src line symbol cols =
+typeAtManyCols index runtimeSrc coreSrc stdlibDir path src line symbol cols =
   let header = stringConcat
     [
       "'",
@@ -852,7 +880,7 @@ typeAtManyCols index runtimeSrc coreSrc path src line symbol cols =
     ]
   -- Every match is answered from one analysis of the file.
   let answers =
-    typeAtPointsWithIndex index runtimeSrc coreSrc path src line cols
+    typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir path src line cols
   let bodies = zipWith typeAtColLine cols answers
   toolTextResult (joinWith "\n" (header :: bodies)) False
 
@@ -967,9 +995,7 @@ runSymbolsCached state args = match fieldStr "file" args
     toolArgError
       "medaka_symbols: missing or invalid argument — require 'file' (string)"
   Some path => match readFile path
-    Err e =>
-      toolArgError
-        (stringConcat ["medaka_symbols: cannot read file '", path, "': ", e])
+    Err e => cannotReadFile "medaka_symbols" path e
     Ok src =>
       let (revision, prepared) = mcpPrepared state path src
       symbolsResult path src revision prepared
@@ -1089,9 +1115,7 @@ runDefinitionCached state args = match (
   fieldInt "line" args,
 )
   (Some path, Some line) => match readFile path
-    Err e =>
-      toolArgError
-        (stringConcat ["medaka_definition: cannot read file '", path, "': ", e])
+    Err e => cannotReadFile "medaka_definition" path e
     Ok src =>
       let (_, prepared) = mcpPrepared state path src
       let parsed = match snapshotSyntaxSource prepared
@@ -1233,33 +1257,33 @@ referencesParams line col includeDecl = jObject [
 -- at (line, col) to every use across the WHOLE PROJECT (cross-file, unlike
 -- medaka_definition — see #254), via the stateless harness
 -- `tools.lsp.referencesResult`. The buffer is seeded into a single-entry
--- `Docs` table under its own uri (mirrors `typeAtPoint`'s own construction)
--- so the exact requested content is used for THIS file; every other project
--- file is read from disk through the loader's own read-then-disk fallback.
+-- `Docs` table under `mcpDocumentKey path` (the key `typeAtPoint` gives the
+-- same path), which is also the uri the results are named by, so the exact
+-- requested content is used for THIS file; every other project file is read
+-- from disk through the loader's own read-then-disk fallback.
 -- Read-only, intra-project (F1): a stdlib/prelude symbol's uses within the
 -- project are returned, but the index never walks into stdlib bodies, and it
 -- never writes anything. Off any identifier, or a click that resolves to
 -- nothing indexed, returns an empty `[]` result — never a crash, never a
 -- wrong hit.
 runReferencesTool : String -> String -> String -> Json -> <IO> Json
-runReferencesTool runtimeSrc coreSrc _stdlibDir args = match (
+runReferencesTool runtimeSrc coreSrc stdlibDir args = match (
   fieldStr "file" args,
   fieldInt "line" args,
   fieldInt "col" args,
 )
   (Some path, Some line, Some col) => match readFile path
-    Err e =>
-      toolArgError
-        (stringConcat ["medaka_references: cannot read file '", path, "': ", e])
+    Err e => cannotReadFile "medaka_references" path e
     Ok src =>
       let includeDecl = fieldBoolOr "includeDeclaration" True args
-      let uri = uriOfPath path
-      let docs = docsPut uri src emptyDocs
+      let key = mcpDocumentKey path
+      let docs = docsPut key src emptyDocs
       let result =
         referencesResult
           runtimeSrc
           coreSrc
-          uri
+          stdlibDir
+          key
           src
           (referencesParams line col includeDecl)
           docs
@@ -1387,9 +1411,7 @@ runFmtTool _runtimeSrc _coreSrc _stdlibDir args =
       toolArgError
         "medaka_fmt: missing argument — provide exactly one of 'file' or 'source'"
     (Some path, None) => match readFile path
-      Err e =>
-        toolArgError
-          (stringConcat ["medaka_fmt: cannot read file '", path, "': ", e])
+      Err e => cannotReadFile "medaka_fmt" path e
       Ok src => fmtFileResult check path src
     (None, Some src) => fmtResult check src
 
@@ -1452,20 +1474,6 @@ medakaLintSchema = jObject [
   ("required", jArray [JString "paths"]),
 ]
 
--- Convert a JArray's backing Array into a List. arrayLength/arrayGetUnsafe are
--- core builtins (no stdlib import needed) — mirrors eval.mdk's arrayToListG,
--- duplicated here rather than pulling in the `array` stdlib module (a new
--- import surface) for this one conversion.
-jsonArrToList : Array Json -> List Json
-jsonArrToList arr = jsonArrToListGo arr 0 (arrayLength arr)
-
-jsonArrToListGo : Array Json -> Int -> Int -> List Json
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-jsonArrToListGo arr i n
-  | i >= n = []
-  | otherwise = arrayGetUnsafe i arr :: jsonArrToListGo arr (i + 1) n
-
 -- `paths` -> `List String`, or `None` if missing, not a JSON array, or
 -- containing any non-string element — a malformed `paths` is reported as an
 -- argument error, never silently dropped/skipped element-by-element.
@@ -1474,7 +1482,7 @@ pathsArg args = do
   v <- get "paths" args
   do
     arr <- asArray v
-    allJsonStrings (jsonArrToList arr)
+    allJsonStrings (toList arr)
 
 allJsonStrings : List Json -> Option (List String)
 allJsonStrings [] = Some []
@@ -1585,8 +1593,14 @@ runLintTool _runtimeSrc _coreSrc _stdlibDir args = match pathsArg args
     -- `indexForRun`).
     let indexResult = indexForRun False only disable paths
     match indexResult
-      Err (StdlibIndexError { path, source, diagnostic }) =>
-        toolTextResult (cjAllToJson [(path, source, [diagnostic])]) True
+      Err faults =>
+        toolTextResult
+          (cjAllToJson
+            (map
+              ((StdlibIndexError { path, source, diagnostic }) =>
+                (path, source, [diagnostic]))
+              faults))
+          True
       Ok idx =>
         let quads = lintPathsToDiagQuads idx disable only deny paths
         let triples = map dropQuadParse quads
@@ -1676,17 +1690,18 @@ medakaTestSchema = jObject [
 ]
 
 exampleJson : (Example, ExResult) -> Json
--- Structurally identical to medaka_cli.mdk's `cliExampleJson` now that both
--- render an `ExResult` through the shared `exResultJsonFields`; the part worth
--- sharing already lives in tools/doctest.mdk, and each module owns its own
--- `--json` envelope (mcp.mdk is a CLI-independent server surface).
--- lint-disable-next-line rule-duplicate-body
+-- The CLI's `cliExampleJson` (test_cmd.mdk) renders the same fields through
+-- the shared `exResultJsonFields`; it keeps the unadjusted `line` and adds an
+-- `engine` per row, which this one-engine call omits.
 exampleJson (ex, res) =
   jObject
     ([("line", JInt (exampleLine ex - 1)), ("input", JString (exampleInput ex))]
       ++ exResultJsonFields res)
 
 doctestsJson : RunResult -> Json
+-- test_cmd.mdk's `cliDoctestsJson` builds the same four counts from the merged
+-- per-engine runs; sharing them would add an export to tools/doctest.mdk for
+-- two four-line bodies.
 doctestsJson run = jObject [
   ("total", JInt (runPassed run + runFailed run + runErrors run)),
   ("passed", JInt (runPassed run)),
@@ -1696,10 +1711,9 @@ doctestsJson run = jObject [
 ]
 
 propJson : GradedProp -> Json
--- Structurally identical to medaka_cli.mdk's `cliTestReportJson`-side
--- `cliPropJson` (#2295's `medaka test --json`, slice 4) — both render the
--- same `PropResult` shape for their own independent JSON envelope; neither
--- module imports the other, so not worth a shared module for one 5-line fn.
+-- Same fields as test_cmd.mdk's private `cliGradedPropJson`; each module owns
+-- its own `--json` envelope, and exporting the CLI's row builder for one
+-- ten-line function is not worth the widened surface.
 -- lint-disable-next-line rule-duplicate-body
 propJson row =
   let p = gradedPropRaw row
@@ -1895,9 +1909,7 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
   Some path => match mcpTestEnginesArg args
     Err msg => toolArgError msg
     Ok engines => match readFile path
-      Err e =>
-        toolArgError
-          (stringConcat ["medaka_test: cannot read file '", path, "': ", e])
+      Err e => cannotReadFile "medaka_test" path e
       Ok tsrc => match parseResult tsrc
         -- #2295 (d): `runTestReport` also returns the `test "…"` phase's
         -- structured results (a 4th tuple element, for `medaka test --json`'s
@@ -1962,7 +1974,7 @@ handleToolsCall trace requestId state runtimeSrc coreSrc stdlibDir idJson params
       let token = beginCall trace requestId safeName
       let args = fieldOr "arguments" params
       logMcpCall "tools/call" name (stringify args)
-      selectToolProfile args
+      selectToolProfile stdlibDir args
       match callTool state runtimeSrc coreSrc stdlibDir name args
         None =>
           let response =
@@ -2006,12 +2018,12 @@ checkHasDiagnostics result = match get "content" result
 -- The profile of the project holding the call's `file`, chosen afresh per call
 -- (this server analyzes many projects).  An unreadable `[target]` leaves no
 -- profile selected; `medaka_check` reports it.
-selectToolProfile : Json -> <IO> Unit
-selectToolProfile args = match fieldStr "file" args
+selectToolProfile : String -> Json -> <IO> Unit
+selectToolProfile stdlibDir args = match fieldStr "file" args
   Some path =>
     bestEffort
       "an unreadable [target] leaves no profile selected, and medaka_check reports it"
-      (carryProjectProfile None path)
+      (carryManifestProfile stdlibDir path)
   None => selectedProfile := None
 
 -- ── request dispatch ─────────────────────────────────────────────────────────

@@ -1,0 +1,6 @@
+-- L10(b), L1, L3: the i82 shape with the two imports swapped; their order takes
+-- no part, so `A.pick` is a located ambiguity at the occurrence on every verb
+import lib.f as A
+import lib.d as A
+
+main = println (A.pick 5)

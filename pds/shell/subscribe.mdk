@@ -26,6 +26,7 @@
 import async.{Async, liftIO}
 import bytes as B
 import bytes.{Bytes}
+import fs.{errCode}
 import hex as Hex
 import lib.event_log_record.{EventLogEntry(..)}
 import lib.sync_event.{syncErrorFrame, syncInfoFrame}
@@ -94,17 +95,6 @@ maxClientMessageBytes = 8 * maxClientFrameBytes
 -- so this is a ceiling that is never reached, not a buffer that is filled.
 clientReadChunkBytes : Int
 clientReadChunkBytes = 4096
-
-{- | `recvWithin`'s answer when the budget passed with no bytes, which is a
-   poll tick and not a failure.
-
-   It is discriminated by this exact string because that is what
-   `stdlib/net_async.mdk` produces (`net_async.recvUntilStep`), and a genuine socket
-   error arrives as an `Err` too. A loop treating every `Err` as "carry on"
-   would never notice a peer that died, and would hold a subscription slot
-   against a socket nothing is reading. -}
-pollTimedOut : String
-pollTimedOut = "timed out"
 
 -- RFC 6455 §7.4.1: a normal close, and the code for a peer that broke the
 -- protocol. The reason is a fixed string, never text derived from what the
@@ -365,8 +355,14 @@ tailStep dir budget conn lastSeq pending buffered =
             deferPure (Ok ())
           else
             tailFrom dir budget conn lastSeq next (rest ++ bytes)
+        -- `EAGAIN` is `recvWithin`'s answer when the budget passed with no
+        -- bytes: a poll tick, not a failure. A host would-block never reaches
+        -- here as an `Err` (the try-externs turn it into `Ok None`), while a
+        -- loop that carried on after every `Err` would never notice a dead
+        -- peer and would hold a subscription slot against a socket nothing
+        -- reads.
         Err message =>
-          if message == pollTimedOut then
+          if errCode message == "EAGAIN" then
             pollLog dir budget conn lastSeq next rest
           else
             deferPure (Err message)

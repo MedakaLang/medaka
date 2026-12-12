@@ -20,16 +20,20 @@ running doctests in stdlib/vector.mdk
   ok   stdlib/vector.mdk:322: let v = fromList [1, 2] in let _ = removeAtInPlace 7 v in toList v
   ok   stdlib/vector.mdk:330: let v = fromList [3, 1, 4, 1, 5] in let _ = sortInPlaceBy compare v in toList v
   ok   stdlib/vector.mdk:342: let v = fromList [3, 1, 2] in let _ = sortInPlace v in toList v
-  ok   stdlib/vector.mdk:369: sum (fromList [1, 2, 3, 4])
-  ok   stdlib/vector.mdk:378: length (fromList [9, 8, 7])
-  ok   stdlib/vector.mdk:384: eq (fromList [1, 2, 3]) (fromList [1, 2, 3])
-  ok   stdlib/vector.mdk:391: debug (fromList [1, 2, 3])
-  ok   stdlib/vector.mdk:399: display (fromList ["a", "b"])
+  ok   stdlib/vector.mdk:380: sum (fromList [1, 2, 3, 4])
+  ok   stdlib/vector.mdk:390: length (fromList [9, 8, 7])
+  ok   stdlib/vector.mdk:396: eq (fromList [1, 2, 3]) (fromList [1, 2, 3])
+  ok   stdlib/vector.mdk:410: compare (fromList [1, 2]) (fromList [1, 2, 0])
+  ok   stdlib/vector.mdk:455: hash (fromList [1, 2, 3]) == hash [1, 2, 3]
+  ok   stdlib/vector.mdk:471: debug (fromList [1, 2, 3])
+  ok   stdlib/vector.mdk:479: display (fromList ["a", "b"])
 
-stdlib/vector.mdk: 26/26 passed
+stdlib/vector.mdk: 28/28 passed
 Testing "sortInPlace agrees with an independent insertion sortInPlace" [eval] ... OK (100 tests passed)
 Testing "sortInPlace is idempotent" [eval] ... OK (100 tests passed)
 Testing "sortInPlaceBy is stable on ties" [eval] ... OK (100 tests passed)
 Testing "insertAtInPlace lands at the clamped index and removeAtInPlace undoes it" [eval] ... OK (100 tests passed)
 Testing "removeAtInPlace out of range is a no-op" [eval] ... OK (100 tests passed)
 Testing "Display Vector shows only the live range and agrees with Eq" [eval] ... OK (100 tests passed)
+
+stdlib/vector.mdk: total 34/34 passed

@@ -1,0 +1,7 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/resolve/placeholder_left.mdk:1:24: unbound variable `_`: `_` stands only for the missing right operand of an operator section, as in `(2 * _)`; for a missing left operand put the operator first, as in `(* 2)`, and anywhere else write a lambda, `x => ...`
+  |
+1 | main = println (filter (_ > 1) [1, 2, 3])
+  |                         ^

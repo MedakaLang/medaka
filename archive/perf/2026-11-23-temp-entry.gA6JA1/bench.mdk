@@ -1,0 +1,37 @@
+import io.{runCommandOk}
+import path.{joinPath}
+import string.{trim}
+import temp.{createFileIn}
+
+legacy : String -> <Exec> Result String String
+legacy parent =
+  map
+    (v => trim (fst v))
+    (runCommandOk "mktemp" [joinPath parent "medaka-XXXXXX"])
+
+exercise : (String -> <e> Result String String) ->
+  String ->
+  Int ->
+  <FileWrite | e> Result String Unit
+exercise create parent n = go n
+  where
+    go 0 = Ok ()
+    go remaining = do
+      path <- create parent
+      () <- removeFile path
+      go (remaining - 1)
+
+main = match args ()
+  [mode, parent, n] =>
+    let count = optionOrPanic "count" (stringToInt n)
+    let result =
+      if mode == "shell" then
+        exercise legacy parent count
+      else
+        exercise createFileIn parent count
+    match result
+      Ok () => println count
+      Err e =>
+        ePutStrLn e
+        exit 1
+  _ => exit 2

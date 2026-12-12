@@ -1,0 +1,2 @@
+-- Performs nothing but printing.
+main = putStrLn "pure"

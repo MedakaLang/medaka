@@ -2,6 +2,7 @@
 -- Every scope id is projected while its request graph is still live.  Tests
 -- compare immutable module/owner labels across requests, never raw ordinals.
 
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{
   Expectation,
@@ -46,7 +47,7 @@ import types.evidence.{
   EvidenceBinderId(..),
   PrerequisiteEvidence(..),
   RequestInstanceId(..),
-  ScopeId,
+  ScopeId(..),
   SolverEvidence(..),
 }
 import types.disposition.{
@@ -102,9 +103,11 @@ import types.tc_solve_test_support.{
   routeWordsOf,
   routeWordsOver,
 }
+import frontend.resolve.{
+  ResolveWalk(..), keyedWalk, openWalk, resolveFile, resolveGraph
+}
 import types.typecheck.{
   TcDiag(..),
-  chainArgs,
   checkModulesChainReportFor,
   checkModulesChainReportForGraph,
   checkModulesDiagsChain,
@@ -262,10 +265,15 @@ numericCheckObserved source =
   let sink = beginNumericPredicateTrace ()
   let ((errors, _), gctx) =
     checkOneDiagsGraph
-      (driveArgs (traced sink) False None [] (desugar
-        (parse numericPreludeSource)) [
-        ("numeric_predicate", desugar (parseLocated source)),
-      ])
+      (driveArgs
+        (traced sink)
+        False
+        None
+        None
+        None
+        (resolveGraph (openWalk [] (desugar (parse numericPreludeSource))) [
+          ("numeric_predicate", desugar (parseLocated source)),
+        ]))
   let trace = numericTraceNow gctx sink
   (map tcMsg errors, trace)
 
@@ -301,11 +309,13 @@ numericNestedBodySource = joinNl [
 -- each attributed program reports exactly what the bare one does.
 attributedSigErrors : String -> String -> List String
 attributedSigErrors attrs sigAndDef =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] (desugar
-    (parse numericPreludeSource)) (
-    "attributed_sig",
-    desugar (parseLocated (attrs ++ sigAndDef)),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        "attributed_sig"
+        (desugar (parseLocated (attrs ++ sigAndDef))))
   map tcMsg errors
 
 attributeSpellings : List String
@@ -495,10 +505,15 @@ numericSchemeObserved key source =
   let sink = beginNumericPredicateTrace ()
   let ((_, schemes), gctx) =
     checkOneSchemeFullKGraph
-      (driveArgs (traced sink) False key [] (desugar
-        (parse numericPreludeSource)) [
-        ("numeric_scheme", desugar (parseLocated source)),
-      ])
+      (driveArgs
+        (traced sink)
+        False
+        None
+        key
+        None
+        (resolveGraph (openWalk [] (desugar (parse numericPreludeSource))) [
+          ("numeric_scheme", desugar (parseLocated source)),
+        ]))
   let values =
     map
       (entry => ppScheme (snd entry).psScheme)
@@ -508,11 +523,10 @@ numericSchemeObserved key source =
 
 numericImportedObserved : Bool -> (Int, List NumericTraceView)
 numericImportedObserved reverseOrder =
-  let shape = ("numeric_shape", "public export data N = N Int")
   let numeric = (
     "numeric_impl",
     joinNl [
-      "import numeric_shape.{N(..)}",
+      "public export data N = N Int",
       "impl Num N where",
       "  fromInt n = N n",
     ],
@@ -520,7 +534,7 @@ numericImportedObserved reverseOrder =
   let forge = (
     "numeric_forge",
     joinNl [
-      "import numeric_shape.{N(..)}",
+      "import numeric_impl.{N(..)}",
       "export interface Forge a where",
       "  fromInt : Int -> a",
       "impl Forge N where",
@@ -529,19 +543,14 @@ numericImportedObserved reverseOrder =
   )
   let imports =
     if reverseOrder then
-      ["import numeric_forge.{Forge, fromInt}", "import numeric_impl"]
+      ["import numeric_forge.{Forge, fromInt}", "import numeric_impl.{N}"]
     else
-      ["import numeric_impl", "import numeric_forge.{Forge, fromInt}"]
+      ["import numeric_impl.{N}", "import numeric_forge.{Forge, fromInt}"]
   let entry = (
     "numeric_entry",
-    joinNl
-      (["import numeric_shape.{N}"] ++ imports ++ ["value : N", "value = 1"]),
+    joinNl (imports ++ ["value : N", "value = 1"]),
   )
-  let sources =
-    if reverseOrder then
-      [shape, forge, numeric, entry]
-    else
-      [shape, numeric, forge, entry]
+  let sources = [numeric, forge, entry]
   let sink = beginNumericPredicateTrace ()
   let (results, gctx) =
     chainDiagsGraph
@@ -565,7 +574,7 @@ test "numeric predicates survive module and import order permutations" =
       [NPTProduced, NPTChecked, NPTReturn]
       (numericStages (snd forward)),
     expectEqual
-      [("core::Num", "Num", "core::Num|numeric_shape.N|[]")]
+      [("core::Num", "Num", "core::Num|numeric_impl.N|[]")]
       (map
         (view => (view.ntvInterface, view.ntvSelected, view.ntvRoute))
         (filter (view => view.ntvStage == NPTReturn) (snd forward))),
@@ -763,10 +772,15 @@ arithmeticSchemeObserved key source =
   let sink = beginAssumptionTrace ()
   let ((_, schemes), gctx) =
     checkOneSchemeFullKGraph
-      (driveArgs (traced sink) False key [] (desugar
-        (parse arithmeticPreludeSource)) [
-        ("arithmetic_scheme", desugar (parseLocated source)),
-      ])
+      (driveArgs
+        (traced sink)
+        False
+        None
+        key
+        None
+        (resolveGraph (openWalk [] (desugar (parse arithmeticPreludeSource))) [
+          ("arithmetic_scheme", desugar (parseLocated source)),
+        ]))
   let values =
     map
       (entry => (
@@ -780,11 +794,13 @@ arithmeticSchemeObserved key source =
 
 arithmeticErrorCodes : String -> List String
 arithmeticErrorCodes source =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] (desugar
-    (parse arithmeticPreludeSource)) (
-    "arithmetic_errors",
-    desugar (parseLocated source),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse arithmeticPreludeSource)))
+        "arithmetic_errors"
+        (desugar (parseLocated source)))
   map (d => codeText (tcCode d)) errors
 
 test "declared and inferred arithmetic retain one Num slot at finalized queries" =
@@ -846,10 +862,15 @@ arithmeticTraceObserved source =
   let sink = { beginNumericPredicateTrace () | tsAssumptionEnabled = True }
   let ((errors, _), gctx) =
     checkOneDiagsGraph
-      (driveArgs (traced sink) False None [] (desugar
-        (parse arithmeticPreludeSource)) [
-        ("arithmetic_trace", desugar (parseLocated source)),
-      ])
+      (driveArgs
+        (traced sink)
+        False
+        None
+        None
+        None
+        (resolveGraph (openWalk [] (desugar (parse arithmeticPreludeSource))) [
+          ("arithmetic_trace", desugar (parseLocated source)),
+        ]))
   let trace = numericTraceNow gctx sink
   let assumptions = assumptionContextsNow gctx sink
   (map tcMsg errors, trace, assumptions)
@@ -925,11 +946,10 @@ test "generic remainder uses the same scoped Num evidence route" =
 
 arithmeticImportedObserved : Bool -> (Int, List NumericTraceView)
 arithmeticImportedObserved reverseOrder =
-  let shape = ("arithmetic_shape", "public export data Box a = Box a")
   let numeric = (
     "arithmetic_numeric",
     joinNl [
-      "import arithmetic_shape.{Box(..)}",
+      "public export data Box a = Box a",
       "impl Num (Box a) requires Num a where",
       "  add x _ = x",
       "  sub x _ = x",
@@ -945,7 +965,7 @@ arithmeticImportedObserved reverseOrder =
   let forge = (
     "arithmetic_forge",
     joinNl [
-      "import arithmetic_shape.{Box}",
+      "import arithmetic_numeric.{Box}",
       "export interface Forge a where",
       "  add : a -> a -> a",
       "  rem : a -> a -> a",
@@ -958,18 +978,17 @@ arithmeticImportedObserved reverseOrder =
     if reverseOrder then
       [
         "import arithmetic_forge.{Forge, add, rem}",
-        "import arithmetic_numeric",
+        "import arithmetic_numeric.{Box(..)}",
       ]
     else
       [
-        "import arithmetic_numeric",
+        "import arithmetic_numeric.{Box(..)}",
         "import arithmetic_forge.{Forge, add, rem}",
       ]
   let entry = (
     "arithmetic_entry",
     joinNl
-      (["import arithmetic_shape.{Box(..)}"]
-        ++ imports
+      (imports
         ++ [
           "left : Box Int",
           "left = Box 12",
@@ -987,11 +1006,7 @@ arithmeticImportedObserved reverseOrder =
           "remValue = left % right",
         ]),
   )
-  let sources =
-    if reverseOrder then
-      [shape, forge, numeric, entry]
-    else
-      [shape, numeric, forge, entry]
+  let sources = [numeric, forge, entry]
   let sink = beginNumericPredicateTrace ()
   let (results, gctx) =
     chainDiagsGraph
@@ -1029,35 +1044,35 @@ test "arithmetic collision imports select the exact Num row and prerequisites" =
           "binding:remValue",
           "core::Num",
           "core::Num",
-          "core::Num|(arithmetic_shape.Box a)|[]",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
           ["core::Num|Int|[]"],
         ),
         (
           "binding:divValue",
           "core::Num",
           "core::Num",
-          "core::Num|(arithmetic_shape.Box a)|[]",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
           ["core::Num|Int|[]"],
         ),
         (
           "binding:mulValue",
           "core::Num",
           "core::Num",
-          "core::Num|(arithmetic_shape.Box a)|[]",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
           ["core::Num|Int|[]"],
         ),
         (
           "binding:subValue",
           "core::Num",
           "core::Num",
-          "core::Num|(arithmetic_shape.Box a)|[]",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
           ["core::Num|Int|[]"],
         ),
         (
           "binding:addValue",
           "core::Num",
           "core::Num",
-          "core::Num|(arithmetic_shape.Box a)|[]",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
           ["core::Num|Int|[]"],
         ),
       ]
@@ -1131,10 +1146,15 @@ declaredNumMemberSchemeObserved key member source =
   let sink = beginAssumptionTrace ()
   let ((_, schemes), gctx) =
     checkOneSchemeFullKGraph
-      (driveArgs (traced sink) False key [] (desugar
-        (parse numericPreludeSource)) [
-        ("declared_numeric_scheme", desugar (parseLocated source)),
-      ])
+      (driveArgs
+        (traced sink)
+        False
+        None
+        key
+        None
+        (resolveGraph (openWalk [] (desugar (parse numericPreludeSource))) [
+          ("declared_numeric_scheme", desugar (parseLocated source)),
+        ]))
   let values =
     map
       (entry => (
@@ -1147,11 +1167,13 @@ declaredNumMemberSchemeObserved key member source =
 
 declaredNumErrorCodes : String -> List String
 declaredNumErrorCodes source =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] (desugar
-    (parse numericPreludeSource)) (
-    "declared_numeric_errors",
-    desugar (parseLocated source),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        "declared_numeric_errors"
+        (desugar (parseLocated source)))
   map (d => codeText (tcCode d)) errors
 
 test "declared numeric result retains its quantifier and given at finalized queries" =
@@ -1224,8 +1246,9 @@ test "an unsigned recursive sibling cannot default a declared numeric root" =
 test "an erased sibling defaults its own contract copy; an expansive sibling fixes the universal" =
   let floatInstance =
     joinNl [
-        "impl Num Float where",
-        "  fromInt _ = 0.0",
+        "data Fl = Fl Int",
+        "impl Num Fl where",
+        "  fromInt n = Fl n",
       ]
       ++ "\n"
   let erased =
@@ -1236,7 +1259,7 @@ test "an erased sibling defaults its own contract copy; an expansive sibling fix
         "signed : Num a => Int -> a",
         "signed n = if ping n == 0 then fromInt n else fromInt n",
         "ping n = if n == 0 then 1 else consume (signed (n - 1))",
-        "floating : Float",
+        "floating : Fl",
         "floating = signed 2",
       ]
   let expansive =
@@ -1245,7 +1268,7 @@ test "an erased sibling defaults its own contract copy; an expansive sibling fix
         "signed : Num a => Int -> a",
         "signed n = if n == 0 then ping else fromInt n",
         "ping = signed 1",
-        "floating : Float",
+        "floating : Fl",
         "floating = signed 0",
       ]
   expectAll
@@ -1257,7 +1280,7 @@ test "an erased sibling defaults its own contract copy; an expansive sibling fix
             ++ joinNl [
               "signed : Num a => Int -> a",
               "signed n = fromInt n",
-              "floating : Float",
+              "floating : Fl",
               "floating = signed 2",
             ])),
       expectEqual [] (declaredNumErrorCodes erased),
@@ -1390,7 +1413,9 @@ blockRecEvalValue =
   let core = desugar (parse arithmeticPreludeSource)
   let program = desugar (parseLocated source)
   let (elaborated, facts) =
-    elaborateOneFacts defaultDriveInputs [] core ("block_rec_eval", program)
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "block_rec_eval" program)
   let bindings = evalOneFacts facts [] ("block_rec_eval", elaborated)
   match lookupAssoc "main" bindings
     Some value => match force value
@@ -1465,7 +1490,9 @@ wrappedReturnRoutes source =
   let core = desugar (parse numericPreludeSource)
   let program = desugar (parseLocated source)
   let (elaborated, elabFacts) =
-    elaborateOneFacts defaultDriveInputs [] core ("wrapped_return", program)
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "wrapped_return" program)
   let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
   returnBindRoutes binds
 
@@ -1473,7 +1500,9 @@ wrappedReturnFlatRoutes : String -> Option (List String)
 wrappedReturnFlatRoutes source =
   let program = desugar (parseLocated "\{numericPreludeSource}\n\{source}")
   let (elaborated, elabFacts) =
-    elaborateOneFacts defaultDriveInputs [] [] ("wrapped_return_flat", program)
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk [] []) "wrapped_return_flat" program)
   let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
   returnBindRoutes binds
 
@@ -1497,9 +1526,13 @@ test "wrapped return checking rejects an instance for only the result wrapper" =
   let core = desugar (parse numericPreludeSource)
   let program = desugar (parseLocated source)
   let (moduleErrors, _) =
-    checkOneDiags defaultDriveInputs [] core ("wrapped_return", program)
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "wrapped_return" program)
   let (flatErrors, _) =
-    checkOneDiags defaultDriveInputs [] core ("__user__", program)
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "__user__" program)
   expectAll [
     expectTrue (contains "no impl of Seed for Int" (map tcMsg moduleErrors)),
     expectTrue (contains "no impl of Seed for Int" (map tcMsg flatErrors)),
@@ -1518,10 +1551,13 @@ test "wrapped return routes use the specific instance's empty context" =
 test "wrapped return routes survive an intervening failed request" =
   let before = wrappedReturnRoutes (wrappedReturnSource True True)
   let core = desugar (parse numericPreludeSource)
-  let (errors, _) = checkOneDiags defaultDriveInputs [] core (
-    "wrapped_return_failure",
-    desugar (parseLocated (wrappedReturnSource False True)),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] core)
+        "wrapped_return_failure"
+        (desugar (parseLocated (wrappedReturnSource False True))))
   let after = wrappedReturnRoutes (wrappedReturnSource True True)
   expectAll [
     expectTrue (listLen errors > 0),
@@ -1531,11 +1567,13 @@ test "wrapped return routes survive an intervening failed request" =
 
 absentReturnCodes : Bool -> List String
 absentReturnCodes reverseImpls =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] (desugar
-    (parse numericPreludeSource)) (
-    "absent_return_ambiguity",
-    desugar (parseLocated (absentReturnSource reverseImpls False)),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        "absent_return_ambiguity"
+        (desugar (parseLocated (absentReturnSource reverseImpls False))))
   map (d => codeText (tcCode d)) errors
 
 test "absent return formal never fabricates a fresh instance parameter" = expectAll
@@ -1586,10 +1624,10 @@ methodBodyAmbiguitySource genericDefault =
 
 methodBodyCheck : String -> String -> List (String, Bool)
 methodBodyCheck name source =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] [] (
-    name,
-    desugar (parseLocated source),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] []) name (desugar (parseLocated source)))
   map (diag => (codeText (tcCode diag), methodBodyDiagLocated diag)) errors
 
 methodBodyDiagLocated : TcDiag -> Bool
@@ -1703,7 +1741,9 @@ loweredMethodArity source bindName method =
   let core = desugar (parse numericPreludeSource)
   let program = desugar (parseLocated source)
   let (elaborated, elabFacts) =
-    elaborateOneFacts defaultDriveInputs [] core ("method_arity", program)
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "method_arity" program)
   let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
   bindMethodArity bindName method binds
 
@@ -1713,7 +1753,9 @@ loweredBindText source name =
   let core = desugar (parse numericPreludeSource)
   let program = desugar (parseLocated source)
   let (elaborated, elabFacts) =
-    elaborateOneFacts defaultDriveInputs [] core ("grant_join", program)
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "grant_join" program)
   let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
   joinNl
     (map
@@ -1844,7 +1886,9 @@ blockRecCoreFacts =
   let core = desugar (parse arithmeticPreludeSource)
   let program = desugar (parseLocated source)
   let (elaborated, elabFacts) =
-    elaborateOneFacts defaultDriveInputs [] core ("block_rec_core", program)
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "block_rec_core" program)
   let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
   fold
     (facts bind => mergeLocalCoreFacts facts (blockRecValueFacts bind))
@@ -1885,10 +1929,10 @@ lamThenGroupCoreFacts : LocalCoreFacts
 lamThenGroupCoreFacts =
   let core = desugar (parse arithmeticPreludeSource)
   let program = desugar (parseLocated lamThenGroupSource)
-  let (elaborated, elabFacts) = elaborateOneFacts defaultDriveInputs [] core (
-    "lam_then_group_core",
-    program,
-  )
+  let (elaborated, elabFacts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "lam_then_group_core" program)
   let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
   fold
     (facts bind => mergeLocalCoreFacts facts (lamThenGroupBindFacts bind))
@@ -1928,11 +1972,13 @@ localNumOwnSource = joinNl [
 ]
 
 test "each local boundary defaults its own numeric root to Int" =
-  let (_, schemes) = checkOneSchemeFullK defaultDriveInputs None [] (desugar
-    (parse numericPreludeSource)) (
-    "local_numeric_own",
-    desugar (parseLocated localNumOwnSource),
-  )
+  let (_, schemes) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        "local_numeric_own"
+        (desugar (parseLocated localNumOwnSource)))
   let observed =
     map (entry => (fst entry, ppScheme (snd entry).psScheme)) schemes
   expectEqual
@@ -2057,9 +2103,13 @@ runObserved moduleId source =
   let sink = beginAssumptionTrace ()
   let ((errors, _), gctx) =
     checkOneDiagsGraph
-      (driveArgs (traced sink) False None [] [] [
-        (moduleId, desugar (parse source)),
-      ])
+      (driveArgs
+        (traced sink)
+        False
+        None
+        None
+        None
+        (resolveGraph (openWalk [] []) [(moduleId, desugar (parse source))]))
   requestViewNow gctx sink (listLen errors)
 
 -- `checkModulesChainReportForGraph`'s per-module rows beside the graph record its
@@ -2075,14 +2125,12 @@ chainDiagsGraph : DriveInputs ->
 chainDiagsGraph inputs preludeKey chainKey stepKeys runtimeDecls coreDecls modules =
   let ((report, _), gctx) =
     checkModulesChainReportForGraph
-      (chainArgs
-        inputs
-        noValueMain
-        preludeKey
-        chainKey
-        stepKeys
-        runtimeDecls
-        coreDecls
+      inputs
+      noValueMain
+      chainKey
+      (Recording stepKeys)
+      (resolveGraph
+        { openWalk runtimeDecls coreDecls | rwPreludeKey = preludeKey }
         modules)
   (report.trDiagnostics, gctx)
 
@@ -2317,7 +2365,9 @@ mixedDirectFirstSource = joinNl [
 flatMessages : String -> List String
 flatMessages source =
   let (errors, _) =
-    checkOneDiags defaultDriveInputs [] [] ("__user__", desugar (parse source))
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] []) "__user__" (desugar (parse source)))
   map tcMsg errors
 
 test "attributed-direct Num declarations reject mismatches without cross-pairing rows" =
@@ -2541,10 +2591,13 @@ test "an inherited default is inferred once, as the default body" =
 localUseSiteObserved : String -> (List String, List EvidenceObservationEntry)
 localUseSiteObserved source =
   let sink = beginEvidenceObservation ()
-  let (errors, _) = checkOneDiags (traced sink) [] [] (
-    "local_use_site",
-    desugar (parseLocated source),
-  )
+  let (errors, _) =
+    checkOneDiags
+      (traced sink)
+      (resolveFile
+        (openWalk [] [])
+        "local_use_site"
+        (desugar (parseLocated source)))
   let entries = finishEvidenceObservation sink
   (map (d => codeText (tcCode d)) errors, entries)
 
@@ -2591,9 +2644,11 @@ dispositionsAfter sources =
   let ElabResult { erDispositions = dispositions, ... } =
     elaborateModules
       defaultDriveInputs
-      []
-      (desugar (parse numericPreludeSource))
-      (map (entry => (fst entry, desugar (parseLocated (snd entry)))) sources)
+      (resolveGraph
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        (map
+          (entry => (fst entry, desugar (parseLocated (snd entry))))
+          sources))
   dispositions
 
 sameIfaceSpelling : IfaceRef -> String -> Bool
@@ -2778,14 +2833,18 @@ placedNumCodes inherited =
   let core = desugar (parse numericPreludeSource)
   let program = desugar (parseLocated (placedNumSource inherited))
   let (errors, _) =
-    checkOneDiags defaultDriveInputs [] core ("placed_num", program)
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "placed_num" program)
   map (d => codeText (tcCode d)) errors
 
 placedNumElaborated : Bool -> (List Decl, ProgramFacts)
 placedNumElaborated inherited =
   let core = desugar (parse numericPreludeSource)
   let program = desugar (parseLocated (placedNumSource inherited))
-  elaborateOneFacts defaultDriveInputs [] core ("placed_num", program)
+  elaborateOneFacts
+    defaultDriveInputs
+    (resolveFile (openWalk [] core) "placed_num" program)
 
 placedNumSuppliedValue : Int
 placedNumSuppliedValue = placedNumValue False
@@ -2836,11 +2895,13 @@ binderShadowObserved name body =
   let core = desugar (parse arithmeticPreludeSource)
   let program = desugar (parseLocated (binderShadowSource body))
   let (errors, _) =
-    checkOneDiags defaultDriveInputs [] core ("binder_shadow", program)
-  let (_, schemes) = checkOneSchemeFullK defaultDriveInputs None [] core (
-    "binder_shadow",
-    program,
-  )
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "binder_shadow" program)
+  let (_, schemes) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "binder_shadow" program)
   (map tcMsg errors, map (p => ppScheme p.psScheme) (lookupAssoc name schemes))
 
 test "a let binder shadowing a top-level name keeps the enclosing scheme its own" =
@@ -2979,9 +3040,12 @@ drainCheck : DriveInputs -> List String -> DriveOutputs
 drainCheck inputs body =
   let core = desugar (parse "\{arithmeticPreludeSource}\n\{drainPreludeSource}")
   snd
-    (checkModulesEntryFullReportK inputs False None [] core [
-      ("drain_quiescence", desugar (parseLocated (joinNl body))),
-    ])
+    (checkModulesEntryFullReportK
+      inputs
+      False
+      (resolveGraph (openWalk [] core) [
+        ("drain_quiescence", desugar (parseLocated (joinNl body))),
+      ]))
 
 drainStickyObserved : List String -> List String
 drainStickyObserved body =
@@ -3176,7 +3240,9 @@ scalingCheckAlloc body =
   let decls = desugar (parseLocated (joinNl body))
   let before = allocBytes ()
   let (errors, _) =
-    checkOneDiags defaultDriveInputs [] core ("requires_scaling", decls)
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "requires_scaling" decls)
   (allocBytes () - before, map tcMsg errors)
 
 -- Checks one family at three evenly spaced sizes and returns the two allocation
@@ -3274,10 +3340,15 @@ cellInnerSource = joinNl [
 test "every goal that writes a method cell notes into that cell's summary" =
   let (_, gctx) =
     elaborateModulesGraph
-      (driveArgs defaultDriveInputs False None [] (desugar
-        (parse numericPreludeSource)) [
-        ("cell_inner", desugar (parseLocated cellInnerSource)),
-      ])
+      (driveArgs
+        defaultDriveInputs
+        False
+        None
+        None
+        None
+        (resolveGraph (openWalk [] (desugar (parse numericPreludeSource))) [
+          ("cell_inner", desugar (parseLocated cellInnerSource)),
+        ]))
   let observed = cellGoalInnerAliasing gctx
   expectAll [
     expectEqual [] (filter (o => not (snd o)) observed),
@@ -3320,12 +3391,11 @@ ioJoinCheck name sources =
   ioJoinErrors
     (checkModulesDiagsChain
       (inputsUnder name)
-      None
       ""
-      []
-      []
-      (desugar (parseLocated ioJoinPrelude))
-      (map (s => (fst s, desugar (parseLocated (snd s)))) sources))
+      (Recording [])
+      (resolveGraph
+        (openWalk [] (desugar (parseLocated ioJoinPrelude)))
+        (map (s => (fst s, desugar (parseLocated (snd s)))) sources)))
 
 -- A constrained function of one module that shares its name with an interface method, used at a
 -- type with no impl by a second module that imports it: the rejection names the missing impl at
@@ -3365,10 +3435,50 @@ main = add "a" NoDisp
       ),
     ]
     (ioJoinErrors
-      (checkModulesDiagsChain defaultDriveInputs None "" [] [] core [
-        ("lib", desugar (parseLocated lib)),
-        ("entry", desugar (parseLocated entry)),
-      ]))
+      (checkModulesDiagsChain
+        defaultDriveInputs
+        ""
+        (Recording [])
+        (resolveGraph (openWalk [] core) [
+          ("lib", desugar (parseLocated lib)),
+          ("entry", desugar (parseLocated entry)),
+        ])))
+
+-- A prelude that declares an interface and a type, a library module that
+-- declares a type, and an entry: the no-impl messages of the entry, for the
+-- pairs of owners a missing impl can have.
+ownerPrelude : String
+ownerPrelude = """
+interface Addable a where
+  add : a -> a -> a
+"""
+
+noImplMessages : DriveInputs -> String -> List String
+noImplMessages inputs entry =
+  map
+    ((_, _, _, msg) => msg)
+    (ioJoinErrors
+      (checkModulesDiagsChain
+        inputs
+        ""
+        (Recording [])
+        (resolveGraph (openWalk [] (desugar (parseLocated ownerPrelude))) [
+          ("lib", desugar (parseLocated "public export data LibT = LibT\n")),
+          ("entry", desugar (parseLocated entry)),
+        ])))
+
+libEntry : String
+libEntry = "import lib.{LibT(..)}\n\nmain = add LibT LibT\n"
+
+test "a missing impl of the prelude's interface for a stdlib module's type offers nothing to write" =
+  expectEqual
+    ["no impl of Addable for LibT"]
+    (noImplMessages (driveInputsFor None False ["lib"]) libEntry)
+
+test "a missing impl for a type of a module the stdlib does not own offers the impl" =
+  expectEqual
+    ["no impl of Addable for LibT; write `impl Addable LibT`"]
+    (noImplMessages (driveInputsFor None False []) libEntry)
 
 nodeJoinClause : String
 nodeJoinClause =
@@ -3538,15 +3648,15 @@ ioJoinKeyedCheck name =
   ioJoinErrors
     (checkModulesDiagsChain
       (inputsUnder name)
-      (Some (4032, 4033))
       "io-join-profile-key"
-      [Some "lib-v1", None]
-      []
-      (desugar (parseLocated ioJoinPrelude))
-      [
+      (Recording [Some "lib-v1", None])
+      (resolveGraph (keyedWalk [] (desugar (parseLocated ioJoinPrelude)) (
+        4032,
+        4033,
+      )) [
         ("lib", desugar (parseLocated lib)),
         ("entry", desugar (parseLocated entry)),
-      ])
+      ]))
 
 test "the memoized drive gives each profile its own result in one process" =
   let first = ioJoinKeyedCheck None
@@ -3595,9 +3705,16 @@ preludeOutcome prelude sources =
     flatMap
       (row => match row
         (_, (_, errors, _)) => map (d => codeText (tcCode d)) errors)
-      (checkModulesDiagsChain defaultDriveInputs None "" [] [] core modules)
+      (checkModulesDiagsChain
+        defaultDriveInputs
+        ""
+        (Recording [])
+        (resolveGraph (openWalk [] core) modules))
   if isEmptyL codes then
-    let elab = elaborateModules defaultDriveInputs [] core modules
+    let elab =
+      elaborateModules
+        defaultDriveInputs
+        (resolveGraph (openWalk [] core) modules)
     let coreD = elab.erCore
     let elaborated = elab.erModules
     let rootId = optionOr "" (map fst (last sources))
@@ -3623,10 +3740,11 @@ test "an impl over an alias head is selected for the alias's expansion" = expect
         ([], "LB")
         (aliasHeadOutcome
           (aliasHeadModule [
-            "type LB = List Bool",
+            "data Color = Red",
+            "type LB = List Color",
             "impl Shw LB where",
             "  shw _ = \"LB\"",
-            "main = shw [True]",
+            "main = shw [Red]",
           ])),
     ),
     (
@@ -3688,30 +3806,21 @@ aliasHeadSelection aliased =
           "main = sup [True]",
         ]))
 
--- The alias is private to `lib`, so only an expansion made with `lib`'s own
--- aliases sees that `lib`'s impl and `entry`'s overlap.
+-- Both impls sit in the one module that may declare them; the alias spelling
+-- and the expansion are the same head, so they conflict under either spelling.
 aliasHeadCoherence : Bool -> (List String, String)
-aliasHeadCoherence aliased = aliasHeadOutcome [
-  (
-    "lib",
-    joinNl [
+aliasHeadCoherence aliased =
+  aliasHeadOutcome
+    (aliasHeadModule [
       "type LB = List Bool",
-      "export interface Nm a where",
+      "interface Nm a where",
       "  nm : a -> String",
       "impl Nm \{aliasHeadSpelling aliased} where",
-      "  nm _ = \"lib\"",
-    ],
-  ),
-  (
-    "entry",
-    joinNl [
-      "import lib.{Nm, nm}",
+      "  nm _ = \"first\"",
       "impl Nm (List Bool) where",
-      "  nm _ = \"entry\"",
+      "  nm _ = \"second\"",
       "main = nm [True]",
-    ],
-  ),
-]
+    ])
 
 -- The alias heads the super's impl, so the check that `impl Sub (List Bool)` has
 -- its super finds that impl through the alias.
@@ -3950,15 +4059,19 @@ collisionSuperConstruction collides =
   ]
 
 -- `lib`'s impl is the more specific of the three heads when only spellings are
--- compared, so the ranking must see the entry module's own two impls alone.
+-- compared, so the ranking must rank the entry module's own `List (ty a)` above
+-- `lib`'s general impl and ignore `lib`'s same-spelled one.
 collisionMinOrder : Bool -> (List String, String)
 collisionMinOrder collides =
   let ty = collisionSpelling collides
   aliasHeadOutcome [
-    collisionLib ["impl Sup (List (Box Bool)) where", "  sup _ = \"lib\""],
-    collisionEntry ty [
+    collisionLib [
       "impl Sup (List a) where",
       "  sup _ = \"general\"",
+      "impl Sup (List (Box Bool)) where",
+      "  sup _ = \"lib\"",
+    ],
+    collisionEntry ty [
       "impl Sup (List (\{ty} a)) where",
       "  sup _ = \"entry\"",
       "main = sup [\{ty} True]",
@@ -4071,52 +4184,43 @@ arrowHeadGeneral arrow = if arrow then "(a -> b)" else "(Box b)"
 arrowHeadValue : Bool -> String
 arrowHeadValue arrow = if arrow then "isPos" else "(Box True)"
 
-arrowHeadLib : (String, String)
-arrowHeadLib = (
-  "lib",
-  joinNl [
-    "export interface Show2 a where",
-    "  show2 : a -> String",
-    "impl Show2 Int where",
-    "  show2 _ = \"i\"",
-    "public export data Box a = Box a",
-    "export interface Sel a where",
-    "  sel : a -> String",
-    "impl Sel a where",
-    "  sel _ = \"GEN\"",
-    "export interface Sup a where",
-    "  sup : a -> String",
-    "export interface Sub a requires Sup a where",
-    "  sub : a -> String",
-    "impl Sup a where",
-    "  sup _ = \"GEN\"",
-    "export interface Lone a where",
-    "  lone : a -> String",
-    "export interface LoneSub a requires Lone a where",
-    "  loneSub : a -> String",
-    "export interface R a where",
-    "  r : a -> String",
-    "impl R a where",
-    "  r _ = \"GEN\"",
-    "export interface Mo a where",
-    "  mo : a -> String",
-  ],
-)
-
-arrowHeadEntry : List String -> (List String, String)
-arrowHeadEntry lines = aliasHeadOutcome [
-  arrowHeadLib,
-  (
-    "entry",
-    joinNl
-      ([
-          "import lib.*",
-          "isPos : Int -> Bool",
-          "isPos _ = True",
-        ]
-        ++ lines),
-  ),
+arrowHeadLib : List String
+arrowHeadLib = [
+  "export interface Show2 a where",
+  "  show2 : a -> String",
+  "impl Show2 Int where",
+  "  show2 _ = \"i\"",
+  "public export data Box a = Box a",
+  "export interface Sel a where",
+  "  sel : a -> String",
+  "impl Sel a where",
+  "  sel _ = \"GEN\"",
+  "export interface Sup a where",
+  "  sup : a -> String",
+  "export interface Sub a requires Sup a where",
+  "  sub : a -> String",
+  "impl Sup a where",
+  "  sup _ = \"GEN\"",
+  "export interface Lone a where",
+  "  lone : a -> String",
+  "export interface LoneSub a requires Lone a where",
+  "  loneSub : a -> String",
+  "export interface R a where",
+  "  r : a -> String",
+  "impl R a where",
+  "  r _ = \"GEN\"",
+  "export interface Mo a where",
+  "  mo : a -> String",
 ]
+
+-- One module holds the interfaces, their general fallback impls and the entry's
+-- impls: an arrow head has no declaring module, so only the interface's module
+-- may write an impl over it.
+arrowHeadEntry : List String -> (List String, String)
+arrowHeadEntry lines =
+  aliasHeadOutcome
+    (aliasHeadModule
+      (arrowHeadLib ++ ["isPos : Int -> Bool", "isPos _ = True"] ++ lines))
 
 arrowHeadSelection : Bool -> (List String, String)
 arrowHeadSelection arrow = arrowHeadEntry [
@@ -4346,8 +4450,8 @@ test "a mixed goal in an impl body is declared or rejected there" = expectEach [
   ),
 ]
 
--- A declared `Num` impl over an arrow answers a literal at that arrow, as one over a
--- `Box` does; a literal applied as a function is rejected where it is used.
+-- A declared `Num` impl over a local `Box` answers a literal at that type; over an
+-- arrow, which has no declaring module, the impl is an orphan of the prelude's `Num`.
 arrowNumOutcome : List String -> (List String, String)
 arrowNumOutcome lines =
   preludeOutcome numericPreludeSource (aliasHeadModule lines)
@@ -4374,8 +4478,14 @@ arrowNumImpl arrow =
       "main = unbox v 0",
     ]
 
-test "a Num impl over an arrow is selected like one over a Box" =
-  aliasHeadVerdicts ([], "FN") arrowNumImpl
+test "a Num impl over a local Box is selected; one over an arrow is an orphan" = expectEach
+  [
+    ("local Box", expectEqual ([], "FN") (arrowNumImpl False)),
+    (
+      "arrow",
+      expectEqual (["T-ORPHAN-IMPL"], "") (arrowNumImpl True),
+    ),
+  ]
 
 test "a literal applied as a function is rejected at its use" = expectEach [
   (
@@ -4688,9 +4798,12 @@ test "a stable super selection builds each use's super" =
 -- instance).
 closedGoalOutcome : String -> List String -> ((String, Int, Int), Bool)
 closedGoalOutcome prelude lines =
-  let elab = elaborateModules defaultDriveInputs [] (desugar (parse prelude)) [
-    ("closed_goal", desugar (parseLocated (joinNl lines))),
-  ]
+  let elab =
+    elaborateModules
+      defaultDriveInputs
+      (resolveGraph (openWalk [] (desugar (parse prelude))) [
+        ("closed_goal", desugar (parseLocated (joinNl lines))),
+      ])
   let coreD = elab.erCore
   let modules = elab.erModules
   let residual = elab.erResidual
@@ -4827,10 +4940,15 @@ elaborateSpansGraph : Unit -> ((Int, Int), GraphCtx)
 elaborateSpansGraph _ =
   let (ElabResult { erEvidence = table, ... }, gctx) =
     elaborateModulesGraph
-      (driveArgs defaultDriveInputs False None [] (desugar
-        (parse numericPreludeSource)) [
-        spanProgramModule,
-      ])
+      (driveArgs
+        defaultDriveInputs
+        False
+        None
+        None
+        None
+        (resolveGraph (openWalk [] (desugar (parse numericPreludeSource))) [
+          spanProgramModule,
+        ]))
   ((evCellsSpanProbe gctx, evIndexSlotCount (evIndexOf table)), gctx)
 
 -- The method-cell index's length after one unkeyed `checkOneDiags` drive.
@@ -4838,10 +4956,15 @@ diagsSpan : Unit -> Int
 diagsSpan _ =
   let (_, gctx) =
     checkOneDiagsGraph
-      (driveArgs defaultDriveInputs False None [] (desugar
-        (parse numericPreludeSource)) [
-        spanProgramModule,
-      ])
+      (driveArgs
+        defaultDriveInputs
+        False
+        None
+        None
+        None
+        (resolveGraph (openWalk [] (desugar (parse numericPreludeSource))) [
+          spanProgramModule,
+        ]))
   evCellsSpanProbe gctx
 
 -- [drive]'s reading after the first and after the [n]th of [n] drives.
@@ -4876,7 +4999,7 @@ seedCoreDecls _ =
         "area s = match s", "  Circle => 1", "  Square => 2"
       ]))
 
--- The record `checkModulesK`'s fold hands its first user module, whose oracle and
+-- The record `checkModules`'s fold hands its first user module, whose oracle and
 -- warnings `cmCheckWorker` seeds that module with (`checkRunResidue`).  With no
 -- user module, `checkModulesPartialLast` (the same preamble and fold) returns it.
 firstModuleSeed : Unit -> (List String, Bool)
@@ -4884,10 +5007,7 @@ firstModuleSeed _ =
   let (_, ctx) =
     checkModulesPartialLast
       defaultDriveInputs
-      (Some (4366, 4367))
-      []
-      (seedCoreDecls ())
-      []
+      (resolveGraph (keyedWalk [] (seedCoreDecls ()) (4366, 4367)) [])
   (omKeys ctx.mcCells.matchOracle.value.ctorArity, matchWarningsNow ctx)
 
 -- The record this drive hands its first module holds an empty oracle and no
@@ -5263,11 +5383,13 @@ test "two instances that fit one goal and neither is more specific are an ambigu
 
 test "an unconstrained literal defaults to Int and is accepted" =
   let source = joinNl ["y = 1", "z = (1, 2)"]
-  let (_, own) = checkOneSchemeFullK defaultDriveInputs None [] (desugar
-    (parse numericPreludeSource)) (
-    "probe",
-    desugar (parseLocated source),
-  )
+  let (_, own) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        "probe"
+        (desugar (parseLocated source)))
   expectAll [
     expectEqual [] (map fst (checkDiagsOver numericPreludeSource source)),
     expectEqual ["y : Int", "z : (Int, Int)"] (rendered own),
@@ -5306,7 +5428,9 @@ elaborateOneEvidence : DriveInputs ->
   (List Decl, EvTable)
 elaborateOneEvidence inputs runtimeDecls coreDecls prog =
   let ElabResult { erCore = coreE, erModules = modulesE, erEvidence = evidence, ... } =
-    elaborateModules inputs runtimeDecls coreDecls [prog]
+    elaborateModules
+      inputs
+      (resolveGraph (openWalk runtimeDecls coreDecls) [prog])
   (coreE ++ flatMap snd modulesE, evidence)
 
 -- The evidence table a check drive's report carries; an ill-typed drive's report
@@ -5403,14 +5527,14 @@ wantedArgumentStrings : Wanted -> List String
 wantedArgumentStrings wanted = map ppMono wanted.predicate.predicateArguments
 
 methodEvInExpr : String -> Expr -> Option EvId
-methodEvInExpr target (EMethodAt name ev)
+methodEvInExpr target (EMethodAt name _ ev)
   | target == name = Some ev
   | otherwise = None
 methodEvInExpr target (ELoc _ expr) = methodEvInExpr target expr
 methodEvInExpr target (EApp fn arg) = match methodEvInExpr target fn
   Some ev => Some ev
   None => methodEvInExpr target arg
-methodEvInExpr _ (ELit _ | EVar _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EDictAt _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+methodEvInExpr _ (ELit _ | EVar _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 methodEvInDecls : String -> List Decl -> Option EvId
@@ -5760,12 +5884,11 @@ importedReturnObserved reverseOrder =
     checkModulesChainReportFor
       (traced sink)
       False
-      None
       ""
-      []
-      []
-      (desugar (parse numericPreludeSource))
-      (map (item => (fst item, desugar (parseLocated (snd item)))) sources)
+      (Recording [])
+      (resolveGraph
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        (map (item => (fst item, desugar (parseLocated (snd item)))) sources))
   let results = report.trDiagnostics
   let trace =
     map
@@ -5837,15 +5960,15 @@ cachedMethodReturnObserved entrySource =
     checkModulesChainReportFor
       (traced sink)
       False
-      (Some (991, 997))
       "method-return-identity-cache"
-      [Some "stable-method-return-prefix-v1", None]
-      []
-      (desugar (parse numericPreludeSource))
-      [
+      (Recording [Some "stable-method-return-prefix-v1", None])
+      (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
+        991,
+        997,
+      )) [
         ("return_cache_prefix", desugar (parseLocated prefix)),
         ("return_cache_entry", desugar (parseLocated entrySource)),
-      ]
+      ])
   let stages =
     map
       (entry => entry.mrtStage)
@@ -5856,10 +5979,13 @@ cachedMethodReturnObserved entrySource =
 
 test "ordinary return traces are fresh while cache hits replay no events" =
   let first = freshMethodReturnStages "return_fresh"
-  let (failedErrors, _) = checkOneDiags defaultDriveInputs [] [] (
-    "return_failed",
-    desugar (parseLocated "value : Int\nvalue = \"wrong\"\n"),
-  )
+  let (failedErrors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "return_failed"
+        (desugar (parseLocated "value : Int\nvalue = \"wrong\"\n")))
   let afterFailure = freshMethodReturnStages "return_fresh"
   let success = "import return_cache_prefix.{cached}\nentry = cached\n"
   let cold = cachedMethodReturnObserved success
@@ -5955,18 +6081,17 @@ returnMemoObservedGraph : String ->
 returnMemoObservedGraph prefixSource entrySource stepKey =
   let ((report, outputs), gctx) =
     checkModulesChainReportForGraph
-      (chainArgs
-        defaultDriveInputs
-        noValueMain
-        (Some (1091, 1093))
-        "method-return-request-fence"
-        [Some stepKey, None]
-        []
-        (desugar (parse numericPreludeSource))
-        [
-          ("return_memo_prefix", desugar (parseLocated prefixSource)),
-          ("return_memo_entry", desugar (parseLocated entrySource)),
-        ])
+      defaultDriveInputs
+      noValueMain
+      "method-return-request-fence"
+      (Recording [Some stepKey, None])
+      (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
+        1091,
+        1093,
+      )) [
+        ("return_memo_prefix", desugar (parseLocated prefixSource)),
+        ("return_memo_entry", desugar (parseLocated entrySource)),
+      ])
   (
     ReturnMemoRequestView {
       rmrvModules = map returnMemoModuleView report.trDiagnostics,
@@ -6121,10 +6246,13 @@ test "a served prefix reports as the checked one across requests" =
 evidenceObservationTrace : String -> List EvidenceObservationEntry
 evidenceObservationTrace source =
   let sink = beginEvidenceObservation ()
-  let _ = elaborateOne (traced sink) [] (desugar (parse numericPreludeSource)) (
-    "evidence_observation",
-    desugar (parseLocated source),
-  )
+  let _ =
+    elaborateOne
+      (traced sink)
+      (resolveFile
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        "evidence_observation"
+        (desugar (parseLocated source)))
   finishEvidenceObservation sink
 
 evidenceEntriesWithPredicate : String ->
@@ -6364,18 +6492,17 @@ accDriveServed : String ->
 accDriveServed chainKey prefixSource entrySource stepKey =
   let ((report, outputs), gctx) =
     checkModulesChainReportForGraph
-      (chainArgs
-        defaultDriveInputs
-        False
-        (Some (4053, 4055))
-        chainKey
-        [Some stepKey, None]
-        []
-        (desugar (parse numericPreludeSource))
-        [
-          ("acc_prefix", desugar (parseLocated prefixSource)),
-          ("acc_entry", desugar (parseLocated entrySource)),
-        ])
+      defaultDriveInputs
+      False
+      chainKey
+      (Recording [Some stepKey, None])
+      (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
+        4053,
+        4055,
+      )) [
+        ("acc_prefix", desugar (parseLocated prefixSource)),
+        ("acc_entry", desugar (parseLocated entrySource)),
+      ])
   (report, methodReturnMemoCurrentViews gctx, outputs.doServedModules)
 
 -- Schemes WITH their context, diagnostics, the memo views, and the checked
@@ -6644,7 +6771,10 @@ checkModulesEntryReport : DriveInputs ->
   List (String, List Decl) ->
   String
 checkModulesEntryReport inputs runtimeDecls coreDecls modules =
-  fst (checkModulesEntryReportOut inputs runtimeDecls coreDecls modules)
+  fst
+    (checkModulesEntryReportOut
+      inputs
+      (resolveGraph (openWalk runtimeDecls coreDecls) modules))
 
 -- #2544 (M4): every diagnostic that armed the sticky gate in the drive, each tagged
 -- with the module it was recorded in, in push order, deduplicated PER GOAL —
@@ -6689,11 +6819,15 @@ g v = v.x
 
 main = g mkW
 """
-  let diags = checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-    (parseLocated "")) [
-    ("m", desugar (parseLocated providerSource)),
-    ("main", desugar (parseLocated importerSource)),
-  ]
+  let diags =
+    checkModulesDiagsChain
+      defaultDriveInputs
+      ""
+      (Recording [])
+      (resolveGraph (openWalk [] (desugar (parseLocated ""))) [
+        ("m", desugar (parseLocated providerSource)),
+        ("main", desugar (parseLocated importerSource)),
+      ])
   expectEqual
     ["main"]
     (flatMap

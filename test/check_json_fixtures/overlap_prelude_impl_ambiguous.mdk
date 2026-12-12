@@ -1,6 +1,8 @@
-impl Index (List Int) k Int where
-  index _ _ = 42
+data Tok = Tok
+
+impl Index (List Tok) k Tok where
+  index _ _ = Tok
 
 main =
-  let a : Int = index [1, 2, 3] 0
-  println a
+  let a : Tok = index [Tok, Tok] 0
+  println "done"

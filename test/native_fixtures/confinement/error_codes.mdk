@@ -1,0 +1,25 @@
+-- The token a host Err opens with, read by `fs.errCode`, is the same on every
+-- engine.  A directory, a refused path, a file that is not UTF-8 and an existing
+-- directory are each a distinct failure.  run.sh builds the tree.
+import fs.{errCode}
+
+codeOf : Result String a -> String
+codeOf (Ok _) = "Ok"
+codeOf (Err e) = errCode e
+
+readCfg : String -> <FileRead "cfg/*"> Result String String
+readCfg name = readFile ("cfg/" ++ name)
+
+makeCfg : String -> <FileWrite "cfg/*"> Result String Unit
+makeCfg name = makeDir ("cfg/" ++ name)
+
+writeBad : String -> <FileWrite "cfg/*"> Result String Unit
+writeBad name = writeFileBytes ("cfg/" ++ name) [|0x61, 0xc0, 0xae|]
+
+main =
+  println "missing: \{codeOf (readCfg "absent.txt")}"
+  println "directory: \{codeOf (readCfg "sub")}"
+  println "make existing: \{codeOf (makeCfg "sub")}"
+  println "refused: \{codeOf (readCfg "../secret.txt")}"
+  println "wrote: \{codeOf (writeBad "bad.bin")}"
+  println "not utf-8: \{codeOf (readCfg "bad.bin")}"

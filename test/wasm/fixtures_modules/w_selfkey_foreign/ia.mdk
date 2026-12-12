@@ -1,2 +1,7 @@
+import common.{T}
+
 export interface IA a where
   walk : a -> Int -> Int -> Int
+
+export impl IA T where
+  walk receiver n acc = if n <= 0 then acc else walk receiver (n - 1) (acc + 1)

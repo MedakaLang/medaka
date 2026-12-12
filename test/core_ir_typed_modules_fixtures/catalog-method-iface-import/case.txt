@@ -1,0 +1,16 @@
+CASE: a user interface method spelled like a runtime-catalog extern (`intToString`),
+      imported by interface name only (`import conv.{Conv}`). The import binds no
+      bare method name, so the bare spelling answers at rung 5 as the catalog extern
+      even though an impl of a same-spelled method is in scope.
+OWNS: the typed Core-IR evaluator (`cevalModules`) reading a catalog reference by
+      its identity, in lockstep with `evalModulesWith` (names-nm11, MedakaLang/medaka#5262).
+
+── HOW THE EXPECTED VALUE WAS ESTABLISHED ────────────────────────────────────
+
+Derived from docs/spec/SHADOW-SEMANTICS.md L2 before any arm was run: rung 3 (explicit
+imports) binds `Conv` only, because `import m.{I}` binds no bare method name (L2); rungs
+4 and 2 bind nothing; rung 5 (the prelude, whose catalog answers values) binds
+`intToString`. So `intToString 5` is the extern at `Int -> String` and prints `5`.
+
+The untyped drivers (`eval_modules_main`, `core_ir_modules_main`) resolve by spelling,
+by construction, and print `conv-int`: pinned in main_iface.untyped.txt.

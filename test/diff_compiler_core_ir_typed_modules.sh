@@ -26,7 +26,7 @@
 # ── WHAT IT GRADES: five arms x two permutations x N cases ────────────────────
 #
 #   TIER 1 — VALUE, on the TYPED/shipping arms. Each of
-#       eval-typed   `medaka run <entry>`                      (the shipping interpreter)
+#       eval-typed   `medaka run --engine eval <entry>`         (the typed tree evaluator)
 #       native       `medaka build <entry>` + exec              (the shipping binary)
 #       ceval-typed  test/bin/core_ir_typed_modules_main        (THE ARM THIS GATE ADDS)
 #     must print the case's own expected.txt EXACTLY, at exit 0, in BOTH orderings.
@@ -194,7 +194,7 @@ for dir in "$FIXDIR"/*/; do
     for arm in eval-typed native ceval-typed; do
       case "$arm" in
         eval-typed)
-          out="$("$MEDAKA" run "$entry" 2>/dev/null)"; rc=$? ;;
+          out="$("$MEDAKA" run --engine eval "$entry" 2>/dev/null)"; rc=$? ;;
         native)
           "$MEDAKA" build "$entry" -o "$WORK/bin" > "$WORK/build.log" 2>&1
           # NB: no pipe here on purpose — `medaka build`'s exit code does not

@@ -91,6 +91,24 @@ main =
   trap: 'main =\n  let _ = putStr "out-partial"\n  let _ = ePutStr "err-partial"\n'
     + '  let z = length [1] - 1\n  println (10 / z)\n',
   hello: 'main = putStrLn "hello"\n',
+  temporary: String.raw`import temp as T
+
+exercise () = do
+  file <- T.createFileIn "."
+  filePermissions <- fileMode file
+  () <- writeFile file "sample"
+  content <- readFile file
+  () <- removeFile file
+  directory <- T.createDirIn "."
+  dirPermissions <- fileMode directory
+  scoped <- T.withFileIn directory (path => do
+    () <- writeFile path "scoped"
+    readFile path)
+  () <- removeDir directory
+  Ok (filePermissions, dirPermissions, content, scoped)
+
+main = println (exercise ())
+`,
   vfs: String.raw`okErr : Result String a -> String
 okErr r = match r
   Ok _ => "Ok"
@@ -149,7 +167,7 @@ main =
   println "stat: \{okErr (statFile "")}"
   println "read: \{okErr (readFile "")}"
   println "exists: \{debug (fileExists "")}"
-  println "canon: [\{canonicalizePath ""}]"
+  println "canon: \{okErr (canonicalizePath "")}"
   println "write: \{okErr (writeFile "" "x")}"
   println "mkdir: \{okErr (makeDir "")}"
 `,
@@ -195,6 +213,9 @@ main =
 main =
   let _ = println (show (fetchText "https://stub.test/ok"))
   let _ = println (show (fetchText "https://stub.test/missing"))
+  let _ = println (show (fetchText "https://stub.test/argtype"))
+  let _ = println (show (fetchText "https://stub.test/dns"))
+  let _ = println (show (fetchText "https://stub.test/odd"))
   println (show (fetchText "https://stub.test/down"))
 `,
   fetchschemes: String.raw`show r = match r
@@ -546,6 +567,15 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
   const grant = (g) => { env.mdk_grant_reset(); for (const e of g) { for (const b of bytes(e)) env.mdk_grant_push(b); env.mdk_grant_push(-1); } };
   const read = (p) => { env.mdk_path_reset(); for (const b of bytes(p)) env.mdk_path_push(b); return env.mdk_read_file(); };
   const text = () => new TextDecoder().decode(host.resultBuf);
+  const entry = (p) => {
+    grant(cfg);
+    env.mdk_path_reset();
+    for (const b of bytes(p)) env.mdk_path_push(b);
+    return env.mdk_path_entry_exists();
+  };
+  check('(k) host: entry lookup sees a dangling link and a missing name',
+    entry(`${t}/cfg/dangling`) === 1 && entry(`${t}/cfg/missing`) === 0,
+    'expected presence only for the existing entry');
   grant([]);
   const first = read(`${t}/secret.txt`);
   const stale = read(`${t}/secret.txt`);
@@ -678,6 +708,48 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
   check('(m) MemoryVfs: stored modes (default 0o644), rename, readdir, stat, append, unlink, mkdir, rmdir, fsync, fileMode', bad.length === 0, bad.join('; '));
 }
 
+// Private creation checks the whole entry at once and leaves existing bytes alone.
+{
+  const v = new MemoryVfs([['parent/existing', new Uint8Array([17, 34])]]);
+  const host = createHost('wasmgc/node', { vfs: v });
+  const env = host.imports.env;
+  const bytes = (s) => new TextEncoder().encode(s);
+  const create = (path, directory, grants = ['parent/*']) => {
+    env.mdk_grant_reset();
+    for (const grant of grants) {
+      for (const b of bytes(grant)) env.mdk_grant_push(b);
+      env.mdk_grant_push(-1);
+    }
+    env.mdk_path_reset();
+    for (const b of bytes(path)) env.mdk_path_push(b);
+    return env.mdk_create_private_entry(directory ? 1 : 0);
+  };
+  const checks = [
+    create('parent/new-file', false) === 1,
+    v.stat('parent/new-file').mode === 0o600,
+    create('parent/new-file', false) === 2,
+    create('parent/existing', false) === 2,
+    [...v.readFile('parent/existing')].join(',') === '17,34',
+    create('parent/new-dir', true) === 1,
+    v.stat('parent/new-dir').mode === 0o700,
+    create('parent/new-dir', false) === 2,
+    create('missing/item', false, ['*']) === 0,
+    create('parent/outside', false, ['parent/elsewhere']) === 0,
+    create('parent/bad\0name', false) === 0,
+  ];
+  check('host: exclusive private entries preserve contents and check grants',
+    checks.every(Boolean), JSON.stringify(checks));
+}
+
+// Exercise the public temporary-entry API through the browser worker.
+{
+  const messages = await runInWorker(build('temporary', 'wasmgc/browser-worker'));
+  check('worker: temporary files and directories have private modes and clean up',
+    last(messages).type === 'done'
+      && streamText(messages, 'stdout') === 'Ok (384, 448, sample, scoped)\n',
+    JSON.stringify(messages));
+}
+
 // (n) rename takes two grants on one channel (-2 ends the first) and confines the source
 // under the first and the destination under the second, in entry mode, source first; a
 // missing second grant refuses.
@@ -695,7 +767,7 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
     const st = env.mdk_rename(bytes(src).length);
     return st === 1 ? 'Ok' : new TextDecoder().decode(host.resultBuf);
   };
-  const out = (p, g) => `${p} is outside the granted authority [${g.map((x) => `"${x}"`).join(', ')}]`;
+  const out = (p, g) => `ENOTCAPABLE: ${p} is outside the granted authority [${g.map((x) => `"${x}"`).join(', ')}]`;
   const got = [
     move('a/x.txt', 'b/z.txt', ['a/*'], ['b/*']),
     move('b/z.txt', 'a/w.txt', ['a/*'], ['b/*']),
@@ -708,7 +780,7 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
     out('b/z.txt', ['a/*']),
     'Ok',
     out('a/w2.txt', ['b/*']),
-    'a/w.txt is outside the granted authority: no grant was given',
+    'ENOTCAPABLE: a/w.txt is outside the granted authority: no grant was given',
   ];
   const bad = got.map((g, i) => (g === want[i] ? null : `${i}: ${g} != ${want[i]}`)).filter(Boolean);
   check('(n) host: rename confines each path under its own grant, source first', bad.length === 0, bad.join('; '));
@@ -734,7 +806,7 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
 // root is the working directory, so a relative path and its absolute spelling alias.
 {
   const msgs = await runInWorker(build('empty', 'wasmgc/browser-worker'));
-  const native = 'list: Err\nstat: Err\nread: Err\nexists: False\ncanon: []\nwrite: Err\nmkdir: Err\n';
+  const native = 'list: Err\nstat: Err\nread: Err\nexists: False\ncanon: Err\nwrite: Err\nmkdir: Err\n';
   check('(p) worker: the empty path names no entry',
     last(msgs).type === 'done' && streamText(msgs, 'stdout') === native,
     JSON.stringify(msgs));
@@ -763,7 +835,7 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
   env.mdk_grant_reset(); path('a.txt');
   const after = env.mdk_read_file();
   check('(q) host: a bound with no grant refuses its mode until exit',
-    entered === 1 && read === 0 && readText === 'a.txt is outside the granted authority: no grant was given'
+    entered === 1 && read === 0 && readText === 'ENOTCAPABLE: a.txt is outside the granted authority: no grant was given'
       && write === 1 && after === 1,
     JSON.stringify({ entered, read, readText, write, after }));
 }
@@ -921,6 +993,10 @@ const { readFileSync } = await import('node:fs');
 const fetch = async (url) => {
   if (url.endsWith('/ok')) return { ok: true, status: 200, statusText: 'OK', arrayBuffer: async () => new TextEncoder().encode('hello').buffer };
   if (url.endsWith('/missing')) return { ok: false, status: 404, statusText: 'Not Found' };
+  const thrown = (message, code, cause) => Object.assign(new TypeError(message), { code }, cause ? { cause } : {});
+  if (url.endsWith('/argtype')) throw thrown('bad', 'ERR_INVALID_ARG_TYPE');
+  if (url.endsWith('/dns')) throw thrown('fetch failed', undefined, { code: 'ENOTFOUND' });
+  if (url.endsWith('/odd')) throw thrown('odd', 'ERR_SOMETHING_ELSE');
   throw new TypeError('fetch failed');
 };
 const host = createHost('wasmgc/edge', { fetch });
@@ -938,9 +1014,9 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), kind: r.kind, out: host.sink
     try { return JSON.parse(r.stdout); } catch (e) { return { raw: r.stdout + r.stderr, status: r.status }; }
   };
   const jspi = runChild(['--experimental-wasm-jspi']);
-  check('(u1) JSPI: fetchText answers Ok body for a 200, Err "404 Not Found" for a 404 and Err message for a rejection',
+  check('(u1) JSPI: fetchText answers Ok body for a 200, Err "404 Not Found" for a 404 and a token-first Err for a rejection (ERR_INVALID_ARG_* is EINVAL, ENOTFOUND is EAI_NONAME, any other code EUNKNOWN)',
     jspi.jspi === true && jspi.kind === 'done'
-      && jspi.out === 'ok: hello\nerr: 404 Not Found\nerr: fetch failed\n',
+      && jspi.out === 'ok: hello\nerr: 404 Not Found\nerr: EINVAL: bad\nerr: EAI_NONAME: fetch failed\nerr: EUNKNOWN: odd\nerr: EUNKNOWN: fetch failed\n',
     JSON.stringify(jspi));
   const plain = runChild(NO_JSPI);
   check('(u2) no JSPI: fetchText is a CapabilityError naming JSPI',
@@ -972,7 +1048,7 @@ console.log(JSON.stringify({ kind: r.kind, out: host.sink.text('stdout'), calls 
   });
   let got;
   try { got = JSON.parse(r.stdout); } catch (e) { got = { raw: r.stdout + r.stderr }; }
-  const refused = (u, why) => `${u} -> err: fetchText: unsupported URL ${why}\n`;
+  const refused = (u, why) => `${u} -> err: EINVAL: fetchText: unsupported URL ${why}\n`;
   const want = refused('file:///etc/hostname', 'scheme "file:" (only http and https)')
     + refused('data:text/plain,hi', 'scheme "data:" (only http and https)')
     + refused('ftp://stub.test/x', 'scheme "ftp:" (only http and https)')

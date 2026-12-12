@@ -1,9 +1,0 @@
--- A catalog extern redeclared through a type alias. The alias drops the named
--- binder `path`, so the redeclaration's row is the bare label and no grant
--- argument is elaborated; check accepts and every engine then panics.
-type Reader = (path : String) -> <FileRead path> Result String String
-
-extern readFile : Reader
-
-main : <FileRead, Stdout> Unit
-main = println (debug (readFile "cfg/a.txt"))

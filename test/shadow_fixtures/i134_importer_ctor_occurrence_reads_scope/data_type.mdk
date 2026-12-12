@@ -1,0 +1,4 @@
+-- A `data` type named without `(..)` binds none of its constructors.
+import b.{T, unT}
+
+main = println (unT (MkT 3))

@@ -1,0 +1,26 @@
+-- Names, through its subject, the interface methods the subject imports: core's
+-- `empty` through the alias, `append` through a member alias, and `weigh`'s
+-- `weight` through the alias.  A bare `empty` at `List` is still `[]`, and the
+-- subject's own `length` is still its value.  Accepted.
+import test.{expectEqual}
+import pcarry as A
+import pcarry.{append as glue}
+
+test "A.empty is the subject's Monoid impl" = expectEqual 7 (A.unbag A.empty)
+
+test "a member alias of a carried method" =
+  expectEqual 5 (A.unbag (glue (A.Bag 2) (A.Bag 3)))
+
+test "a carried method of a non-core interface" =
+  expectEqual 40 (A.weight (A.Bag 4))
+
+test "a bare empty at List" = expectEqual ([] : List Int) empty
+
+test "the subject's own length" = expectEqual 3 A.length
+
+main =
+  println (A.unbag A.empty)
+  println (A.unbag (glue (A.Bag 2) (A.Bag 3)))
+  println (A.weight (A.Bag 4))
+  println (debug (empty : List Int))
+  println A.length

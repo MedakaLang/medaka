@@ -1,0 +1,475 @@
+-- A package's facts as one value with one digest that survives the process
+-- that built it: its identity, its modules in initialisation order, the export
+-- plan, and the unfolding of each trivial definition its lowering holds. The
+-- identity travels through its own codec as one quoted atom, so its integrity
+-- check and ABI gate stay where they are.
+
+import backend.package_identity.{PackageIdentity(..), packageFileMark}
+import backend.package_identity_sexp.{
+  encodePackageIdentity, decodeEmbeddedIdentity, renderPackageIdentityError,
+  hash
+}
+import backend.package_plan.{
+  PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
+  PackageInstance(..), PackageMethod(..)
+}
+import ir.core_ir.{
+  LinkedRows, LinkedBinding(..), LinkedInstance(..), LinkedMethod(..),
+  LinkedUnfolding(..), MethodEvidence(..), UnfoldHead(..), UnfoldTarget(..),
+  Unfolding(..), linkedRowsOf
+}
+import frontend.ast.{Addr(..), Lit(..), Route(..), Loc(..), noDeclLoc}
+import support.sexp_value.{
+  SExp(..), SexpError, parseSExp, renderSExp, expectAtom, atomInt
+}
+import map as M
+import list.{reverse}
+import string.{stripPrefix}
+
+public export data PackageInterface = PackageInterface {
+  identity : PackageIdentity,
+  modules : List String,
+  plan : PackagePlan,
+  sourceDigests : List (String, String),
+  unfoldings : List LinkedUnfolding,
+  nativeRanges : Bool,
+}
+
+formatVersion : String
+formatVersion = "6"
+
+atoms : List String -> SExp
+atoms xs = SList (map SAtom xs)
+
+int : Int -> SExp
+int n = SAtom (intToString n)
+
+bindingRow : PackageBinding -> SExp
+bindingRow b = SList [
+  SAtom b.owner,
+  SAtom b.name,
+  SAtom b.coreName,
+  kindNode b.kind,
+  int b.dicts,
+]
+
+kindNode : PackageBindingKind -> SExp
+kindNode (PackageFunction n) = SList [SAtom "fn", int n]
+kindNode PackageGlobal = SAtom "global"
+
+methodRow : PackageMethod -> SExp
+methodRow m = SList [SAtom m.pmMethod, SAtom m.pmKey, int m.pmArity]
+
+instanceRow : PackageInstance -> SExp
+instanceRow i = SList [
+  SAtom i.owner,
+  SAtom i.key,
+  SAtom i.iface,
+  int i.supers,
+  int i.requirements,
+  int i.slots,
+]
+
+body : PackageInterface -> SExp
+body p = SList [
+  SAtom "package-interface",
+  SAtom (if p.nativeRanges then formatVersion else "5"),
+  SAtom (encodePackageIdentity p.identity),
+  atoms p.modules,
+  SList (map bindingRow p.plan.bindings),
+  SList (map methodRow p.plan.methods),
+  atoms p.plan.initializers,
+  SList (map instanceRow p.plan.instances),
+  SList
+    (map ((mid, digest) => SList [SAtom mid, SAtom digest]) p.sourceDigests),
+  SList (map unfoldingRow p.unfoldings),
+]
+
+-- An unfolding row: `(g name shape)` for a top-level binding, `(e method word
+-- shape)` for an impl entry.
+unfoldingRow : LinkedUnfolding -> SExp
+unfoldingRow row = match row.luTarget
+  TopLevel name => SList [SAtom "g", SAtom name, shapeNode row.luUnfolding]
+  ImplEntry method word =>
+    SList [SAtom "e", SAtom method, SAtom word, shapeNode row.luUnfolding]
+
+shapeNode : Unfolding -> SExp
+shapeNode (Literal l) = SList [SAtom "lit", litNode l]
+shapeNode Identity = SAtom "id"
+shapeNode (ForwardWithLiteral lit n head loc) =
+  SList [SAtom "with-literal", litNode lit, shapeNode (Forward n head loc)]
+shapeNode (ForwardAtLeast slot lower n head loc) =
+  SList [SAtom "at-least", int slot, int lower, shapeNode (Forward n head loc)]
+shapeNode (Forward n head (Loc "" _ _ _ _)) =
+  SList [SAtom "fwd", int n, headNode head]
+shapeNode (Forward n head (Loc file sl sc el ec)) = SList [
+  SAtom "fwd",
+  int n,
+  headNode head,
+  SList [SAtom file, int sl, int sc, int el, int ec],
+]
+
+-- A Float is written as `floatToString` prints it, the shortest text that reads
+-- back to the same bits.
+litNode : Lit -> SExp
+litNode (LInt n) = SList [SAtom "int", int n]
+litNode (LFloat f) = SList [SAtom "float", SAtom (floatToString f)]
+litNode (LU64 hi lo) = SList [SAtom "u64", int hi, int lo]
+litNode (LI64 hi lo) = SList [SAtom "i64", int hi, int lo]
+litNode (LString t) = SList [SAtom "string", SAtom t]
+litNode (LChar t) = SList [SAtom "char", SAtom t]
+litNode (LByte n) = SList [SAtom "byte", int n]
+litNode (LBool b) = SList [SAtom "bool", SAtom (if b then "true" else "false")]
+litNode LUnit = SAtom "unit"
+
+headNode : UnfoldHead -> SExp
+headNode (HeadVar name addr) = SList [SAtom "var", SAtom name, addrNode addr]
+headNode (HeadMethod name ev) = SList [
+  SAtom "method",
+  SAtom name,
+  SAtom ev.meIface,
+  int ev.meArity,
+  routeNode ev.meDispatch,
+  SList (map routeNode ev.mePrereqs),
+  SList (map routeNode ev.meContext),
+]
+headNode (HeadDict name routes) =
+  SList [SAtom "dict", SAtom name, SList (map routeNode routes)]
+
+addrNode : Addr -> SExp
+addrNode AGlobal = SAtom "global"
+addrNode (ALocal frame slot) = SList [SAtom "local", int frame, int slot]
+
+routeNode : Route -> SExp
+routeNode RNone = SAtom "none"
+routeNode (RKey word reqs sups) = SList [
+  SAtom "key",
+  SAtom word,
+  SList (map routeNode reqs),
+  SList (map routeNode sups),
+]
+routeNode (RDict d) = SList [SAtom "given", SAtom d]
+routeNode (RDictFwd d) = SList [SAtom "forward", SAtom d]
+routeNode (RScalar t) = SList [SAtom "scalar", SAtom t]
+routeNode (RProj r path) =
+  SList [SAtom "proj", routeNode r, SList (map int path)]
+
+-- The hash of the rendered body: equal digests mean equal interfaces,
+-- whichever process rendered them.
+export
+interfaceDigest : PackageInterface -> String
+interfaceDigest p = hash (renderSExp (body p))
+
+export
+encodeInterface : PackageInterface -> String
+encodeInterface p =
+  let encoded = renderSExp (body p)
+  "(medaka-package-interface \{hash encoded} \{encoded})"
+
+shapeErr : String -> Result String a
+shapeErr what = Err "interface: \{what}"
+
+sexpErr : Result SexpError a -> Result String a
+sexpErr r = mapErr (e => "interface: \{e.seWhat}") r
+
+readAtoms : String -> SExp -> Result String (List String)
+readAtoms what (SList xs) = traverse (x => sexpErr (expectAtom what x)) xs
+readAtoms what _ = shapeErr "expected a list of \{what}"
+
+readKind : SExp -> Result String PackageBindingKind
+readKind (SAtom "global") = Ok PackageGlobal
+readKind (SList [SAtom "fn", n]) =
+  map PackageFunction (sexpErr (atomInt "arity" n))
+readKind _ = shapeErr "invalid binding kind"
+
+readBinding : SExp -> Result String PackageBinding
+readBinding (SList [SAtom owner, SAtom name, SAtom coreName, kind, dicts]) = do
+  k <- readKind kind
+  d <- sexpErr (atomInt "dicts" dicts)
+  Ok (PackageBinding owner name coreName k d)
+readBinding _ = shapeErr "invalid binding row"
+
+readMethod : SExp -> Result String PackageMethod
+readMethod (SList [SAtom method, SAtom key, arity]) = do
+  n <- sexpErr (atomInt "arity" arity)
+  Ok (PackageMethod method key n)
+readMethod _ = shapeErr "invalid method row"
+
+readInstance : SExp -> Result String PackageInstance
+readInstance (SList [SAtom owner, SAtom key, SAtom iface, supers, requirements, slots]) =
+  do
+    s <- sexpErr (atomInt "supers" supers)
+    r <- sexpErr (atomInt "requirements" requirements)
+    n <- sexpErr (atomInt "slots" slots)
+    Ok (PackageInstance owner key iface s r n)
+readInstance _ = shapeErr "invalid instance row"
+
+readUnfolding : SExp -> Result String LinkedUnfolding
+readUnfolding (SList [SAtom "g", SAtom name, shape]) =
+  map (u => LinkedUnfolding (TopLevel name) u) (readShape shape)
+readUnfolding (SList [SAtom "e", SAtom method, SAtom word, shape]) =
+  map (u => LinkedUnfolding (ImplEntry method word) u) (readShape shape)
+readUnfolding _ = shapeErr "invalid unfolding row"
+
+readShape : SExp -> Result String Unfolding
+readShape (SList [SAtom "lit", l]) = map Literal (readLit l)
+readShape (SAtom "id") = Ok Identity
+readShape (SList [SAtom "with-literal", literal, fwd]) = do
+  lit <- readLit literal
+  target <- readForwardShape fwd
+  match target
+    Forward n head loc if n > 0 => Ok (ForwardWithLiteral lit n head loc)
+    _ => shapeErr "invalid literal forwarding arity"
+readShape (SList [SAtom "at-least", index, bound, fwd]) = do
+  slot <- sexpErr (atomInt "guard parameter" index)
+  lower <- sexpErr (atomInt "guard lower bound" bound)
+  target <- readForwardShape fwd
+  match target
+    Forward n head loc if slot >= 0 && slot < n =>
+      Ok (ForwardAtLeast slot lower n head loc)
+    _ => shapeErr "invalid unfolding guard parameter"
+readShape shape = readForwardShape shape
+
+readForwardShape : SExp -> Result String Unfolding
+readForwardShape (SList [SAtom "fwd", n, head]) = readForward n head noDeclLoc
+readForwardShape (SList [SAtom "fwd", n, head, SList [SAtom file, a, b, c, d]]) =
+  do
+    sl <- sexpErr (atomInt "start line" a)
+    sc <- sexpErr (atomInt "start column" b)
+    el <- sexpErr (atomInt "end line" c)
+    ec <- sexpErr (atomInt "end column" d)
+    if file == ""
+      || sl <= 0
+      || sc < 0
+      || ec < 0
+      || el < sl
+      || el == sl && ec < sc
+      || el > 4294967295
+      || sc > 4294967295
+      || ec > 4294967295 then
+      shapeErr "invalid unfolding source range"
+    else
+      readForward n head (Loc file sl sc el ec)
+readForwardShape _ = shapeErr "invalid unfolding row"
+
+readForward : SExp -> SExp -> Loc -> Result String Unfolding
+readForward n head loc = do
+  arity <- sexpErr (atomInt "arity" n)
+  h <- readHead head
+  Ok (Forward arity h loc)
+
+readLit : SExp -> Result String Lit
+readLit (SList [SAtom "int", n]) = map LInt (sexpErr (atomInt "int" n))
+readLit (SList [SAtom "float", SAtom f]) = match stringToFloat f
+  Some x => Ok (LFloat x)
+  None => shapeErr "invalid unfolding row"
+readLit (SList [SAtom "u64", hi, lo]) = do
+  h <- sexpErr (atomInt "u64" hi)
+  l <- sexpErr (atomInt "u64" lo)
+  Ok (LU64 h l)
+readLit (SList [SAtom "i64", hi, lo]) = do
+  h <- sexpErr (atomInt "i64" hi)
+  l <- sexpErr (atomInt "i64" lo)
+  Ok (LI64 h l)
+readLit (SList [SAtom "string", SAtom t]) = Ok (LString t)
+readLit (SList [SAtom "char", SAtom t]) = Ok (LChar t)
+readLit (SList [SAtom "byte", n]) = map LByte (sexpErr (atomInt "byte" n))
+readLit (SList [SAtom "bool", SAtom "true"]) = Ok (LBool True)
+readLit (SList [SAtom "bool", SAtom "false"]) = Ok (LBool False)
+readLit (SAtom "unit") = Ok LUnit
+readLit _ = shapeErr "invalid unfolding row"
+
+readHead : SExp -> Result String UnfoldHead
+readHead (SList [SAtom "var", SAtom name, addr]) =
+  map (a => HeadVar name a) (readAddr addr)
+readHead (SList [SAtom "method", SAtom name, SAtom iface, arity, dispatch, prereqs, context]) =
+  do
+    n <- sexpErr (atomInt "arity" arity)
+    d <- readRoute dispatch
+    ps <- readList readRoute prereqs
+    cs <- readList readRoute context
+    Ok
+      (HeadMethod name MethodEvidence {
+        meIface = iface,
+        meArity = n,
+        meDispatch = d,
+        mePrereqs = ps,
+        meContext = cs,
+      })
+readHead (SList [SAtom "dict", SAtom name, routes]) =
+  map (rs => HeadDict name rs) (readList readRoute routes)
+readHead _ = shapeErr "invalid unfolding row"
+
+readAddr : SExp -> Result String Addr
+readAddr (SAtom "global") = Ok AGlobal
+readAddr (SList [SAtom "local", frame, slot]) = do
+  f <- sexpErr (atomInt "frame" frame)
+  s <- sexpErr (atomInt "slot" slot)
+  Ok (ALocal f s)
+readAddr _ = shapeErr "invalid unfolding row"
+
+readRoute : SExp -> Result String Route
+readRoute (SAtom "none") = Ok RNone
+readRoute (SList [SAtom "key", SAtom word, reqs, sups]) = do
+  rs <- readList readRoute reqs
+  ss <- readList readRoute sups
+  Ok (RKey word rs ss)
+readRoute (SList [SAtom "given", SAtom d]) = Ok (RDict d)
+readRoute (SList [SAtom "forward", SAtom d]) = Ok (RDictFwd d)
+readRoute (SList [SAtom "scalar", SAtom t]) = Ok (RScalar t)
+readRoute (SList [SAtom "proj", r, path]) = do
+  root <- readRoute r
+  steps <- readList (n => sexpErr (atomInt "projection" n)) path
+  Ok (RProj root steps)
+readRoute _ = shapeErr "invalid unfolding row"
+
+readList : (SExp -> Result String a) -> SExp -> Result String (List a)
+readList f (SList xs) = traverse f xs
+readList _ _ = shapeErr "expected a list of rows"
+
+readBody : SExp -> Result String PackageInterface
+readBody (SList ((SAtom "package-interface") :: (SAtom version) :: fields)) =
+  if version /= formatVersion && version /= "5" then
+    shapeErr "incompatible format"
+  else
+    readFields (version == formatVersion) fields
+readBody _ = shapeErr "malformed body"
+
+readFields : Bool -> List SExp -> Result String PackageInterface
+readFields nativeRanges [SAtom identityText, mods, bindings, methods, inits, instances, sources, unfolds] =
+  do
+    identity <- mapErr
+      renderPackageIdentityError
+      (decodeEmbeddedIdentity identityText)
+    modules <- readAtoms "modules" mods
+    bs <- readList readBinding bindings
+    ms <- readList readMethod methods
+    is <- readAtoms "initializers" inits
+    insts <- readList readInstance instances
+    digests <- readList readSourceDigest sources
+    us <- readList readUnfolding unfolds
+    Ok
+      (PackageInterface
+        identity
+        modules
+        (PackagePlan bs ms is insts)
+        digests
+        us
+        nativeRanges)
+readFields _ _ = shapeErr "malformed body"
+
+readSourceDigest : SExp -> Result String (String, String)
+readSourceDigest (SList [SAtom mid, SAtom digest]) = Ok (mid, digest)
+readSourceDigest _ = shapeErr "invalid source digest row"
+
+export
+decodeInterfaceWithDigest : String -> Result String (String, PackageInterface)
+decodeInterfaceWithDigest text = do
+  node <- sexpErr (parseSExp text)
+  match node
+    SList [SAtom "medaka-package-interface", SAtom digest, b] =>
+      if digest /= hash (renderSExp b) then
+        shapeErr "integrity failure"
+      else do
+        decoded <- readBody b
+        Ok (digest, decoded)
+    _ => shapeErr "malformed envelope"
+
+export
+decodeInterface : String -> Result String PackageInterface
+decodeInterface text = map snd (decodeInterfaceWithDigest text)
+
+-- The rows a program that links [p] instead of lowering its modules reads: each
+-- binding's Core name, owner, physical arity and leading dictionaries, each
+-- instance's counts with the value arity of every method row of its key, and
+-- each trivial definition's unfolding.
+export
+linkedRowsOfPackage : String -> PackageInterface -> LinkedRows
+linkedRowsOfPackage stdlibRoot p =
+  linkedRowsOf
+    (map
+      ((b : PackageBinding) => LinkedBinding {
+        lbName = b.coreName,
+        lbOwner = b.owner,
+        lbArity = match b.kind
+          PackageFunction n => n
+          PackageGlobal => 0,
+        lbDicts = b.dicts,
+      })
+      p.plan.bindings)
+    (linkedInstancesOf p.plan.instances p.plan.methods)
+    (map (relocateUnfolding stdlibRoot) p.unfoldings)
+
+-- Each of [instances] as the row a program links it by, holding the entries
+-- [methods] lists under its key.
+export
+linkedInstancesOf : List PackageInstance ->
+  List PackageMethod ->
+  List LinkedInstance
+linkedInstancesOf instances methods =
+  let byKey =
+    fold
+      (acc (m : PackageMethod) =>
+        M.set
+          m.pmKey
+          (LinkedMethod { lmMethod = m.pmMethod, lmArity = m.pmArity }
+            :: optionOr [] (M.get m.pmKey acc))
+          acc)
+      M.Tip
+      methods
+  map
+    ((i : PackageInstance) => LinkedInstance {
+      liKey = i.key,
+      liIface = i.iface,
+      liSupers = i.supers,
+      liRequires = i.requirements,
+      liSlots = i.slots,
+      liMethods = reverse (optionOr [] (M.get i.key byKey)),
+    })
+    instances
+
+relocateUnfolding : String -> LinkedUnfolding -> LinkedUnfolding
+relocateUnfolding stdlibRoot row =
+  let moved rebuild (Loc file sl sc el ec) =
+    match stripPrefix packageFileMark file
+      Some path => { row |
+        luUnfolding = rebuild (Loc "\{stdlibRoot}/\{path}" sl sc el ec),
+      }
+      None => row
+  match row.luUnfolding
+    Forward n head loc => moved (Forward n head) loc
+    ForwardWithLiteral lit n head loc =>
+      moved (ForwardWithLiteral lit n head) loc
+    ForwardAtLeast slot lower n head loc =>
+      moved (ForwardAtLeast slot lower n head) loc
+    _ => row
+
+-- One message per wanted row (owner, name, physical arity, 0 for a value)
+-- the interface does not export as asked.
+export
+missingExports : PackageInterface -> List (String, String, Int) -> List String
+missingExports p wanted =
+  let have =
+    M.fromList
+      (map
+        ((b : PackageBinding) => ((b.owner, b.name), b.kind))
+        p.plan.bindings)
+  flatMap (w => wantedDefect have w) wanted
+
+wantedDefect : M.Map (String, String) PackageBindingKind ->
+  (String, String, Int) ->
+  List String
+wantedDefect have (owner, name, arity) =
+  let label = "\{owner}.\{name}"
+  let asked = if arity == 0 then PackageGlobal else PackageFunction arity
+  match M.get (owner, name) have
+    None => ["\{label}: not exported"]
+    Some kind =>
+      if kind == asked then
+        []
+      else
+        ["\{label}: exported as \{describe kind}, wanted \{describe asked}"]
+
+describe : PackageBindingKind -> String
+describe PackageGlobal = "a value"
+describe (PackageFunction n) = "a function of arity \{intToString n}"

@@ -1,0 +1,7 @@
+-- The head is the own positional constructor `R`, which names no field; the
+-- imported record type `R` does not answer for it: one unknown field
+import a.{R}
+
+data S = R Int
+
+main = println (debug ((R { v = 1 }).v))

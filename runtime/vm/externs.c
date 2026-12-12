@@ -4,6 +4,7 @@
 #include "opcodes.h"
 #include "../medaka_abi.h"
 #include "../medaka_runtime.h"
+#include "../medaka_process.h"
 #include <string.h>
 
 static int mdk_vm_native_float(mdk_vm_word value, double *result) {
@@ -45,8 +46,22 @@ static int mdk_vm_native_word(mdk_vm_word value, const char *head) {
   if (!strcmp(head, "Array")) { size_t length; return mdk_vm_array(value, &length); }
   if (!strcmp(head, "ByteBlock")) { size_t length; return mdk_vm_byteblock(value, &length); }
   if (!strcmp(head, "List")) return mdk_vm_native_list(value, 0);
+  if (!strcmp(head, "Process") || !strcmp(head, "LaunchTicket")) return mdk_process_owner(value);
   /* Polymorphic array elements are opaque words, never native callbacks. */
   return !strcmp(head, "a");
+}
+
+/* A child's environment: a list of (String, String). */
+static int mdk_vm_native_pairs(mdk_vm_word value) {
+  if (!mdk_vm_list(value)) return 0;
+  while (value != MDK_TAG_NIL * 2 + 1) {
+    const mdk_vm_word *cell = (const mdk_vm_word *)(uintptr_t)value;
+    if (!mdk_vm_tuple(cell[1], 2)) return 0;
+    const mdk_vm_word *pair = (const mdk_vm_word *)(uintptr_t)cell[1];
+    if (!mdk_vm_string(pair[1]) || !mdk_vm_string(pair[2])) return 0;
+    value = cell[2];
+  }
+  return 1;
 }
 
 static int mdk_vm_native_slice(const mdk_vm_word *args) {

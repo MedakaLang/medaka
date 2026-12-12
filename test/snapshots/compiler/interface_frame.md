@@ -1,5 +1,5 @@
 # META
-source_lines=234
+source_lines=273
 stages=DESUGAR,MARK
 # SOURCE
 -- The framing every on-disk interface file shares: one header line, then the
@@ -12,11 +12,11 @@ stages=DESUGAR,MARK
 -- header line.  The header's own fields are not under it, so a reader decides
 -- freshness from the key first (`checkedFramed`'s gate) and only then hashes the
 -- covered bytes and decodes them: a file written for other sources never has
--- its body looked at.
-import crypto.sha256_fast.{sha256Fast}
-import hex as Hex
+-- its body looked at.  A kind whose body is several independently read parts
+-- frames it with `framedFilePrefix`: the digest covers the body's first line
+-- only, and that line carries a digest per part.
+export import support.content_digest.{sha256Hex}
 import list.{take, drop}
-import bytes.{encodeUtf8}
 import string as S
 import support.sexp_value.{
   SExp(..), SexpError(..), atomInt, expectAtom, parseSExp, renderSExp
@@ -39,11 +39,6 @@ export type KeyGate = InterfaceKey -> Option String
 export
 noGate : KeyGate
 noGate _ = None
-
--- The SHA-256 of a text, in lower-case hex.
-export
-sha256Hex : String -> String
-sha256Hex text = Hex.encode (sha256Fast (encodeUtf8 text))
 
 -- What the digest covers: the file's text after its first line.
 export
@@ -140,6 +135,14 @@ framedFile : String -> Int -> List SExp -> String -> String
 framedFile tag version fields covered =
   "\{renderSExp (framedHeader tag version fields (sha256Hex covered))}\n\{covered}"
 
+-- The whole file of a kind whose digest covers only [prefix], the first line of
+-- its body: the header over [prefix], then [prefix] (which ends in its newline),
+-- then [rest], which no digest of the frame covers.
+export
+framedFilePrefix : String -> Int -> List SExp -> String -> String -> String
+framedFilePrefix tag version fields prefix rest =
+  "\{renderSExp (framedHeader tag version fields (sha256Hex prefix))}\n\{prefix}\{rest}"
+
 -- The version the header declares, when it declares one.
 export
 declaredVersion : String -> SExp -> Option Int
@@ -207,11 +210,47 @@ openFramed : String ->
   Result InterfaceFault (List SExp, String, String)
 openFramed tag version count text = do
   (node, covered) <- firstLine "file" "no header line" text
-  match declaredVersion tag node
-    Some v if v /= version => Err (WrongFormat v)
-    _ => do
-      (fields, digest) <- mapErr Malformed (headerOf tag version count node)
-      Ok (fields, digest, covered)
+  (fields, digest) <- headerFields tag version count node
+  Ok (fields, digest, covered)
+
+-- The [count] fields and the digest of the header [node]: a version other than
+-- [version] is `WrongFormat`, before the header's shape is checked.
+headerFields : String ->
+  Int ->
+  Int ->
+  SExp ->
+  Result InterfaceFault (List SExp, String)
+headerFields tag version count node = match declaredVersion tag node
+  Some v if v /= version => Err (WrongFormat v)
+  _ => mapErr Malformed (headerOf tag version count node)
+
+-- The text through the first newline, and the bytes after it: cut by byte
+-- offset, so the cost does not grow with the length of the rest.
+export
+splitAfterLine : String -> Option (String, String)
+splitAfterLine text = do
+  i <- S.indexOf "\n" text
+  let line = S.take (i + 1) text
+  Some (line, stringSliceBytes (S.byteLength line) (S.byteLength text) text)
+
+-- [openFramed] for a file framed by `framedFilePrefix`: the header's [count]
+-- fields and its digest, the prefix the digest covers (the body's first line,
+-- newline included) and the rest after it.  The version and the header's shape
+-- are checked, nothing else.
+export
+openFramedPrefix : String ->
+  Int ->
+  Int ->
+  String ->
+  Result InterfaceFault (List SExp, String, String, String)
+openFramedPrefix tag version count text = match splitAfterLine text
+  None => refuse "file" "no header line"
+  Some (headerText, body) => do
+    node <- mapErr Malformed (parseSExp headerText)
+    (fields, digest) <- headerFields tag version count node
+    match splitAfterLine body
+      None => refuse "file" "no index line"
+      Some (prefix, rest) => Ok (fields, digest, prefix, rest)
 
 -- The key a file framed under [tag] at [version] claims and the bytes its
 -- digest covers.  The version is checked first, then the header, then [gate]
@@ -238,10 +277,8 @@ gated gate key = match gate key
   None => Ok ()
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
-(DUse false (UseAlias ("hex") "Hex"))
+(DUse true (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false))))
-(DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" true) (mem "atomInt" false) (mem "expectAtom" false) (mem "parseSExp" false) (mem "renderSExp" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true))))
@@ -249,8 +286,6 @@ gated gate key = match gate key
 (DTypeAlias true "KeyGate" () (TyFun (TyCon "InterfaceKey") (TyApp (TyCon "Option") (TyCon "String"))))
 (DTypeSig true "noGate" (TyCon "KeyGate"))
 (DFunDef false "noGate" (PWild) (EVar "None"))
-(DTypeSig true "sha256Hex" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "sha256Hex" ((PVar "text")) (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EVar "text")))))
 (DTypeSig true "bodyOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "bodyOf" ((PVar "text")) (EMatch (EApp (EApp (EVar "S.indexOf") (ELit (LString "\n"))) (EVar "text")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "S.drop") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "text"))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig true "refuse" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyVar "a")))))
@@ -277,8 +312,10 @@ gated gate key = match gate key
 (DFunDef false "framedHeader" ((PVar "tag") (PVar "version") (PVar "fields") (PVar "digest")) (EApp (EVar "SList") (EBinOp "++" (EBinOp "++" (EListLit (EApp (EVar "SAtom") (EVar "tag")) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "version")))) (EVar "fields")) (EListLit (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "digest"))) (EApp (EVar "SAtom") (EVar "digest"))))))))
 (DTypeSig true "framedFile" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyCon "String") (TyCon "String"))))))
 (DFunDef false "framedFile" ((PVar "tag") (PVar "version") (PVar "fields") (PVar "covered")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EApp (EApp (EApp (EApp (EVar "framedHeader") (EVar "tag")) (EVar "version")) (EVar "fields")) (EApp (EVar "sha256Hex") (EVar "covered")))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "covered"))) (ELit (LString ""))))
+(DTypeSig true "framedFilePrefix" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))))
+(DFunDef false "framedFilePrefix" ((PVar "tag") (PVar "version") (PVar "fields") (PVar "prefix") (PVar "rest")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EApp (EApp (EApp (EApp (EVar "framedHeader") (EVar "tag")) (EVar "version")) (EVar "fields")) (EApp (EVar "sha256Hex") (EVar "prefix")))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString ""))))
 (DTypeSig true "declaredVersion" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "declaredVersion" ((PVar "tag") (PCon "SList" (PCons (PCon "SAtom" (PVar "t")) (PCons (PVar "v") PWild)))) (EIf (EBinOp "==" (EVar "t") (EVar "tag")) (EMatch (EApp (EApp (EVar "atomInt") (ELit (LString ""))) (EVar "v")) (arm (PCon "Ok" (PVar "n")) () (EApp (EVar "Some") (EVar "n"))) (arm (PCon "Err" PWild) () (EVar "None"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
+(DFunDef false "declaredVersion" ((PVar "tag") (PCon "SList" (PCons (PCon "SAtom" (PVar "t")) (PCons (PVar "v") PWild)))) (EIf (EBinOp "==" (EVar "t") (EVar "tag")) (EMatch (EApp (EApp (EVar "atomInt") (ELit (LString ""))) (EVar "v")) (arm (PCon "Ok" (PVar "n")) () (EApp (EVar "Some") (EVar "n"))) (arm (PCon "Err" PWild) () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "declaredVersion" (PWild PWild) (EVar "None"))
 (DTypeSig false "fieldCountWord" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "fieldCountWord" ((PLit (LInt 5))) (ELit (LString "five")))
@@ -286,24 +323,28 @@ gated gate key = match gate key
 (DFunDef false "fieldCountWord" ((PLit (LInt 7))) (ELit (LString "seven")))
 (DFunDef false "fieldCountWord" ((PVar "n")) (EApp (EVar "intToString") (EVar "n")))
 (DTypeSig true "headerOf" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String"))))))))
-(DFunDef false "headerOf" ((PVar "tag") (PVar "version") (PVar "count") (PCon "SList" (PCons (PCon "SAtom" (PVar "t")) (PCons (PVar "v") (PVar "rest"))))) (EIf (EBinOp "==" (EVar "t") (EVar "tag")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EBinOp "++" (EBinOp "++" (ELit (LString "header/")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ".1")))) (EVar "v"))) (ELam ((PVar "declared")) (EIf (EBinOp "/=" (EVar "declared") (EVar "version")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (EBinOp "++" (EBinOp "++" (ELit (LString "header/")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ".1")))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "declared"))) (ELit (LString ": format version "))) (EApp (EVar "$core.display") (EVar "declared"))) (ELit (LString ", this compiler reads "))) (EApp (EVar "$core.display") (EVar "version"))) (ELit (LString ""))))))) (EIf (EBinOp "/=" (EApp (EVar "length") (EVar "rest")) (EBinOp "+" (EVar "count") (ELit (LInt 1)))) (EApp (EApp (EVar "shapeError") (EVar "tag")) (EBinOp "+" (EVar "count") (ELit (LInt 3)))) (EMatch (EApp (EApp (EVar "drop") (EVar "count")) (EVar "rest")) (arm (PList (PCon "SList" (PList (PCon "SAtom" (PLit (LString "digest"))) (PVar "d")))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (ELit (LString "header/digest"))) (EVar "d"))) (ELam ((PVar "digest")) (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "take") (EVar "count")) (EVar "rest")) (EVar "digest")))))) (arm PWild () (EApp (EApp (EVar "shapeError") (EVar "tag")) (EBinOp "+" (EVar "count") (ELit (LInt 3)))))))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
+(DFunDef false "headerOf" ((PVar "tag") (PVar "version") (PVar "count") (PCon "SList" (PCons (PCon "SAtom" (PVar "t")) (PCons (PVar "v") (PVar "rest"))))) (EIf (EBinOp "==" (EVar "t") (EVar "tag")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EBinOp "++" (EBinOp "++" (ELit (LString "header/")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ".1")))) (EVar "v"))) (ELam ((PVar "declared")) (EIf (EBinOp "/=" (EVar "declared") (EVar "version")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (EBinOp "++" (EBinOp "++" (ELit (LString "header/")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ".1")))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "declared"))) (ELit (LString ": format version "))) (EApp (EVar "$core.display") (EVar "declared"))) (ELit (LString ", this compiler reads "))) (EApp (EVar "$core.display") (EVar "version"))) (ELit (LString ""))))))) (EIf (EBinOp "/=" (EApp (EVar "length") (EVar "rest")) (EBinOp "+" (EVar "count") (ELit (LInt 1)))) (EApp (EApp (EVar "shapeError") (EVar "tag")) (EBinOp "+" (EVar "count") (ELit (LInt 3)))) (EMatch (EApp (EApp (EVar "drop") (EVar "count")) (EVar "rest")) (arm (PList (PCon "SList" (PList (PCon "SAtom" (PLit (LString "digest"))) (PVar "d")))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (ELit (LString "header/digest"))) (EVar "d"))) (ELam ((PVar "digest")) (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "take") (EVar "count")) (EVar "rest")) (EVar "digest")))))) (arm PWild () (EApp (EApp (EVar "shapeError") (EVar "tag")) (EBinOp "+" (EVar "count") (ELit (LInt 3)))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "headerOf" ((PVar "tag") PWild (PVar "count") PWild) (EApp (EApp (EVar "shapeError") (EVar "tag")) (EBinOp "+" (EVar "count") (ELit (LInt 3)))))
 (DTypeSig false "shapeError" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))
 (DFunDef false "shapeError" ((PVar "tag") (PVar "n")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected a ")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString " header of "))) (EApp (EVar "$core.display") (EApp (EVar "fieldCountWord") (EVar "n")))) (ELit (LString " fields"))))))))
 (DTypeSig true "verifyDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "Unit")))))
 (DFunDef false "verifyDigest" ((PVar "claimed") (PVar "covered")) (EIf (EBinOp "/=" (EApp (EVar "sha256Hex") (EVar "covered")) (EVar "claimed")) (EApp (EApp (EVar "refuse") (ELit (LString "header/digest"))) (ELit (LString "the body does not match the digest"))) (EApp (EVar "Ok") (ELit LUnit))))
 (DTypeSig true "openFramed" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String") (TyCon "String"))))))))
-(DFunDef false "openFramed" ((PVar "tag") (PVar "version") (PVar "count") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "firstLine") (ELit (LString "file"))) (ELit (LString "no header line"))) (EVar "text"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "node") (PVar "covered")) () (EMatch (EApp (EApp (EVar "declaredVersion") (EVar "tag")) (EVar "node")) (arm (PCon "Some" (PVar "v")) ((GBool (EBinOp "/=" (EVar "v") (EVar "version")))) (EApp (EVar "Err") (EApp (EVar "WrongFormat") (EVar "v")))) (arm PWild () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EApp (EVar "headerOf") (EVar "tag")) (EVar "version")) (EVar "count")) (EVar "node")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "fields") (PVar "digest")) () (EApp (EVar "Ok") (ETuple (EVar "fields") (EVar "digest") (EVar "covered"))))))))))))))
+(DFunDef false "openFramed" ((PVar "tag") (PVar "version") (PVar "count") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "firstLine") (ELit (LString "file"))) (ELit (LString "no header line"))) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "node") (PVar "covered")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "headerFields") (EVar "tag")) (EVar "version")) (EVar "count")) (EVar "node"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest")) () (EApp (EVar "Ok") (ETuple (EVar "fields") (EVar "digest") (EVar "covered"))))))))))))
+(DTypeSig false "headerFields" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String"))))))))
+(DFunDef false "headerFields" ((PVar "tag") (PVar "version") (PVar "count") (PVar "node")) (EMatch (EApp (EApp (EVar "declaredVersion") (EVar "tag")) (EVar "node")) (arm (PCon "Some" (PVar "v")) ((GBool (EBinOp "/=" (EVar "v") (EVar "version")))) (EApp (EVar "Err") (EApp (EVar "WrongFormat") (EVar "v")))) (arm PWild () (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EApp (EVar "headerOf") (EVar "tag")) (EVar "version")) (EVar "count")) (EVar "node"))))))
+(DTypeSig true "splitAfterLine" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "splitAfterLine" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.indexOf") (ELit (LString "\n"))) (EVar "text"))) (ELam ((PVar "i")) (ELet false (PVar "line") (EApp (EApp (EVar "S.take") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "text")) (EApp (EVar "Some") (ETuple (EVar "line") (EApp (EApp (EApp (EVar "stringSliceBytes") (EApp (EVar "S.byteLength") (EVar "line"))) (EApp (EVar "S.byteLength") (EVar "text"))) (EVar "text"))))))))
+(DTypeSig true "openFramedPrefix" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String") (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "openFramedPrefix" ((PVar "tag") (PVar "version") (PVar "count") (PVar "text")) (EMatch (EApp (EVar "splitAfterLine") (EVar "text")) (arm (PCon "None") () (EApp (EApp (EVar "refuse") (ELit (LString "file"))) (ELit (LString "no header line")))) (arm (PCon "Some" (PTuple (PVar "headerText") (PVar "body"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "parseSExp") (EVar "headerText")))) (ELam ((PVar "node")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "headerFields") (EVar "tag")) (EVar "version")) (EVar "count")) (EVar "node"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest")) () (EMatch (EApp (EVar "splitAfterLine") (EVar "body")) (arm (PCon "None") () (EApp (EApp (EVar "refuse") (ELit (LString "file"))) (ELit (LString "no index line")))) (arm (PCon "Some" (PTuple (PVar "prefix") (PVar "rest"))) () (EApp (EVar "Ok") (ETuple (EVar "fields") (EVar "digest") (EVar "prefix") (EVar "rest"))))))))))))))
 (DTypeSig true "checkedFramed" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyCon "String"))))))))
-(DFunDef false "checkedFramed" ((PVar "tag") (PVar "version") (PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramed") (EVar "tag")) (EVar "version")) (ELit (LInt 2))) (EVar "text"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "fields") (PVar "digest") (PVar "covered")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "readKeyFields") (EVar "version")) (EVar "fields")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "key") PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gated") (EVar "gate")) (EVar "key"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "verifyDigest") (EVar "digest")) (EVar "covered"))) (ELam (PWild) (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "covered"))))))))))))))))
+(DFunDef false "checkedFramed" ((PVar "tag") (PVar "version") (PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramed") (EVar "tag")) (EVar "version")) (ELit (LInt 2))) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest") (PVar "covered")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "readKeyFields") (EVar "version")) (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gated") (EVar "gate")) (EVar "key"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "verifyDigest") (EVar "digest")) (EVar "covered"))) (ELam (PWild) (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "covered"))))))))))))))))
 (DTypeSig true "gated" (TyFun (TyCon "KeyGate") (TyFun (TyCon "InterfaceKey") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "Unit")))))
 (DFunDef false "gated" ((PVar "gate") (PVar "key")) (EMatch (EApp (EVar "gate") (EVar "key")) (arm (PCon "Some" (PVar "component")) () (EApp (EVar "Err") (EApp (EVar "StaleKey") (EVar "component")))) (arm (PCon "None") () (EApp (EVar "Ok") (ELit LUnit)))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
-(DUse false (UseAlias ("hex") "Hex"))
+(DUse true (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false))))
-(DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" true) (mem "atomInt" false) (mem "expectAtom" false) (mem "parseSExp" false) (mem "renderSExp" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true))))
@@ -311,8 +352,6 @@ gated gate key = match gate key
 (DTypeAlias true "KeyGate" () (TyFun (TyCon "InterfaceKey") (TyApp (TyCon "Option") (TyCon "String"))))
 (DTypeSig true "noGate" (TyCon "KeyGate"))
 (DFunDef false "noGate" (PWild) (EVar "None"))
-(DTypeSig true "sha256Hex" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "sha256Hex" ((PVar "text")) (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EVar "text")))))
 (DTypeSig true "bodyOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "bodyOf" ((PVar "text")) (EMatch (EApp (EApp (EVar "S.indexOf") (ELit (LString "\n"))) (EVar "text")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "S.drop") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "text"))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig true "refuse" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyVar "a")))))
@@ -339,8 +378,10 @@ gated gate key = match gate key
 (DFunDef false "framedHeader" ((PVar "tag") (PVar "version") (PVar "fields") (PVar "digest")) (EApp (EVar "SList") (EBinOp "++" (EBinOp "++" (EListLit (EApp (EVar "SAtom") (EVar "tag")) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "version")))) (EVar "fields")) (EListLit (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "digest"))) (EApp (EVar "SAtom") (EVar "digest"))))))))
 (DTypeSig true "framedFile" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyCon "String") (TyCon "String"))))))
 (DFunDef false "framedFile" ((PVar "tag") (PVar "version") (PVar "fields") (PVar "covered")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EApp (EApp (EApp (EApp (EVar "framedHeader") (EVar "tag")) (EVar "version")) (EVar "fields")) (EApp (EVar "sha256Hex") (EVar "covered")))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "covered"))) (ELit (LString ""))))
+(DTypeSig true "framedFilePrefix" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))))
+(DFunDef false "framedFilePrefix" ((PVar "tag") (PVar "version") (PVar "fields") (PVar "prefix") (PVar "rest")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EApp (EApp (EApp (EApp (EVar "framedHeader") (EVar "tag")) (EVar "version")) (EVar "fields")) (EApp (EVar "sha256Hex") (EVar "prefix")))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString ""))))
 (DTypeSig true "declaredVersion" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "declaredVersion" ((PVar "tag") (PCon "SList" (PCons (PCon "SAtom" (PVar "t")) (PCons (PVar "v") PWild)))) (EIf (EBinOp "==" (EVar "t") (EVar "tag")) (EMatch (EApp (EApp (EVar "atomInt") (ELit (LString ""))) (EVar "v")) (arm (PCon "Ok" (PVar "n")) () (EApp (EVar "Some") (EVar "n"))) (arm (PCon "Err" PWild) () (EVar "None"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
+(DFunDef false "declaredVersion" ((PVar "tag") (PCon "SList" (PCons (PCon "SAtom" (PVar "t")) (PCons (PVar "v") PWild)))) (EIf (EBinOp "==" (EVar "t") (EVar "tag")) (EMatch (EApp (EApp (EVar "atomInt") (ELit (LString ""))) (EVar "v")) (arm (PCon "Ok" (PVar "n")) () (EApp (EVar "Some") (EVar "n"))) (arm (PCon "Err" PWild) () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "declaredVersion" (PWild PWild) (EVar "None"))
 (DTypeSig false "fieldCountWord" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "fieldCountWord" ((PLit (LInt 5))) (ELit (LString "five")))
@@ -348,15 +389,21 @@ gated gate key = match gate key
 (DFunDef false "fieldCountWord" ((PLit (LInt 7))) (ELit (LString "seven")))
 (DFunDef false "fieldCountWord" ((PVar "n")) (EApp (EVar "intToString") (EVar "n")))
 (DTypeSig true "headerOf" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String"))))))))
-(DFunDef false "headerOf" ((PVar "tag") (PVar "version") (PVar "count") (PCon "SList" (PCons (PCon "SAtom" (PVar "t")) (PCons (PVar "v") (PVar "rest"))))) (EIf (EBinOp "==" (EVar "t") (EVar "tag")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EBinOp "++" (EBinOp "++" (ELit (LString "header/")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ".1")))) (EVar "v"))) (ELam ((PVar "declared")) (EIf (EBinOp "/=" (EVar "declared") (EVar "version")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (EBinOp "++" (EBinOp "++" (ELit (LString "header/")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ".1")))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "declared"))) (ELit (LString ": format version "))) (EApp (EVar "$core.display") (EVar "declared"))) (ELit (LString ", this compiler reads "))) (EApp (EVar "$core.display") (EVar "version"))) (ELit (LString ""))))))) (EIf (EBinOp "/=" (EApp (EMethodRef "length") (EVar "rest")) (EBinOp "+" (EDictApp "count") (ELit (LInt 1)))) (EApp (EApp (EVar "shapeError") (EVar "tag")) (EBinOp "+" (EDictApp "count") (ELit (LInt 3)))) (EMatch (EApp (EApp (EVar "drop") (EDictApp "count")) (EVar "rest")) (arm (PList (PCon "SList" (PList (PCon "SAtom" (PLit (LString "digest"))) (PVar "d")))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (ELit (LString "header/digest"))) (EVar "d"))) (ELam ((PVar "digest")) (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "take") (EDictApp "count")) (EVar "rest")) (EVar "digest")))))) (arm PWild () (EApp (EApp (EVar "shapeError") (EVar "tag")) (EBinOp "+" (EDictApp "count") (ELit (LInt 3)))))))))) (EApp (EVar "__fallthrough__") (ELit LUnit))))
+(DFunDef false "headerOf" ((PVar "tag") (PVar "version") (PVar "count") (PCon "SList" (PCons (PCon "SAtom" (PVar "t")) (PCons (PVar "v") (PVar "rest"))))) (EIf (EBinOp "==" (EVar "t") (EVar "tag")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EBinOp "++" (EBinOp "++" (ELit (LString "header/")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ".1")))) (EVar "v"))) (ELam ((PVar "declared")) (EIf (EBinOp "/=" (EVar "declared") (EVar "version")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (EBinOp "++" (EBinOp "++" (ELit (LString "header/")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ".1")))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "declared"))) (ELit (LString ": format version "))) (EApp (EVar "$core.display") (EVar "declared"))) (ELit (LString ", this compiler reads "))) (EApp (EVar "$core.display") (EVar "version"))) (ELit (LString ""))))))) (EIf (EBinOp "/=" (EApp (EMethodRef "length") (EVar "rest")) (EBinOp "+" (EDictApp "count") (ELit (LInt 1)))) (EApp (EApp (EVar "shapeError") (EVar "tag")) (EBinOp "+" (EDictApp "count") (ELit (LInt 3)))) (EMatch (EApp (EApp (EVar "drop") (EDictApp "count")) (EVar "rest")) (arm (PList (PCon "SList" (PList (PCon "SAtom" (PLit (LString "digest"))) (PVar "d")))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (ELit (LString "header/digest"))) (EVar "d"))) (ELam ((PVar "digest")) (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "take") (EDictApp "count")) (EVar "rest")) (EVar "digest")))))) (arm PWild () (EApp (EApp (EVar "shapeError") (EVar "tag")) (EBinOp "+" (EDictApp "count") (ELit (LInt 3)))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "headerOf" ((PVar "tag") PWild (PVar "count") PWild) (EApp (EApp (EVar "shapeError") (EVar "tag")) (EBinOp "+" (EDictApp "count") (ELit (LInt 3)))))
 (DTypeSig false "shapeError" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))
 (DFunDef false "shapeError" ((PVar "tag") (PVar "n")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected a ")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString " header of "))) (EApp (EVar "$core.display") (EApp (EVar "fieldCountWord") (EVar "n")))) (ELit (LString " fields"))))))))
 (DTypeSig true "verifyDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "Unit")))))
 (DFunDef false "verifyDigest" ((PVar "claimed") (PVar "covered")) (EIf (EBinOp "/=" (EApp (EVar "sha256Hex") (EVar "covered")) (EVar "claimed")) (EApp (EApp (EVar "refuse") (ELit (LString "header/digest"))) (ELit (LString "the body does not match the digest"))) (EApp (EVar "Ok") (ELit LUnit))))
 (DTypeSig true "openFramed" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String") (TyCon "String"))))))))
-(DFunDef false "openFramed" ((PVar "tag") (PVar "version") (PVar "count") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "firstLine") (ELit (LString "file"))) (ELit (LString "no header line"))) (EVar "text"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "node") (PVar "covered")) () (EMatch (EApp (EApp (EVar "declaredVersion") (EVar "tag")) (EVar "node")) (arm (PCon "Some" (PVar "v")) ((GBool (EBinOp "/=" (EVar "v") (EVar "version")))) (EApp (EVar "Err") (EApp (EVar "WrongFormat") (EVar "v")))) (arm PWild () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EApp (EVar "headerOf") (EVar "tag")) (EVar "version")) (EDictApp "count")) (EVar "node")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "fields") (PVar "digest")) () (EApp (EVar "Ok") (ETuple (EVar "fields") (EVar "digest") (EVar "covered"))))))))))))))
+(DFunDef false "openFramed" ((PVar "tag") (PVar "version") (PVar "count") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "firstLine") (ELit (LString "file"))) (ELit (LString "no header line"))) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "node") (PVar "covered")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "headerFields") (EVar "tag")) (EVar "version")) (EDictApp "count")) (EVar "node"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest")) () (EApp (EVar "Ok") (ETuple (EVar "fields") (EVar "digest") (EVar "covered"))))))))))))
+(DTypeSig false "headerFields" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String"))))))))
+(DFunDef false "headerFields" ((PVar "tag") (PVar "version") (PVar "count") (PVar "node")) (EMatch (EApp (EApp (EVar "declaredVersion") (EVar "tag")) (EVar "node")) (arm (PCon "Some" (PVar "v")) ((GBool (EBinOp "/=" (EVar "v") (EVar "version")))) (EApp (EVar "Err") (EApp (EVar "WrongFormat") (EVar "v")))) (arm PWild () (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EApp (EVar "headerOf") (EVar "tag")) (EVar "version")) (EDictApp "count")) (EVar "node"))))))
+(DTypeSig true "splitAfterLine" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "splitAfterLine" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.indexOf") (ELit (LString "\n"))) (EVar "text"))) (ELam ((PVar "i")) (ELet false (PVar "line") (EApp (EApp (EVar "S.take") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "text")) (EApp (EVar "Some") (ETuple (EVar "line") (EApp (EApp (EApp (EVar "stringSliceBytes") (EApp (EVar "S.byteLength") (EVar "line"))) (EApp (EVar "S.byteLength") (EVar "text"))) (EVar "text"))))))))
+(DTypeSig true "openFramedPrefix" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String") (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "openFramedPrefix" ((PVar "tag") (PVar "version") (PVar "count") (PVar "text")) (EMatch (EApp (EVar "splitAfterLine") (EVar "text")) (arm (PCon "None") () (EApp (EApp (EVar "refuse") (ELit (LString "file"))) (ELit (LString "no header line")))) (arm (PCon "Some" (PTuple (PVar "headerText") (PVar "body"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "parseSExp") (EVar "headerText")))) (ELam ((PVar "node")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "headerFields") (EVar "tag")) (EVar "version")) (EDictApp "count")) (EVar "node"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest")) () (EMatch (EApp (EVar "splitAfterLine") (EVar "body")) (arm (PCon "None") () (EApp (EApp (EVar "refuse") (ELit (LString "file"))) (ELit (LString "no index line")))) (arm (PCon "Some" (PTuple (PVar "prefix") (PVar "rest"))) () (EApp (EVar "Ok") (ETuple (EVar "fields") (EVar "digest") (EVar "prefix") (EVar "rest"))))))))))))))
 (DTypeSig true "checkedFramed" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyCon "String"))))))))
-(DFunDef false "checkedFramed" ((PVar "tag") (PVar "version") (PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramed") (EVar "tag")) (EVar "version")) (ELit (LInt 2))) (EVar "text"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "fields") (PVar "digest") (PVar "covered")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "readKeyFields") (EVar "version")) (EVar "fields")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "key") PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gated") (EVar "gate")) (EVar "key"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "verifyDigest") (EVar "digest")) (EVar "covered"))) (ELam (PWild) (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "covered"))))))))))))))))
+(DFunDef false "checkedFramed" ((PVar "tag") (PVar "version") (PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramed") (EVar "tag")) (EVar "version")) (ELit (LInt 2))) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest") (PVar "covered")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "readKeyFields") (EVar "version")) (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gated") (EVar "gate")) (EVar "key"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "verifyDigest") (EVar "digest")) (EVar "covered"))) (ELam (PWild) (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "covered"))))))))))))))))
 (DTypeSig true "gated" (TyFun (TyCon "KeyGate") (TyFun (TyCon "InterfaceKey") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "Unit")))))
 (DFunDef false "gated" ((PVar "gate") (PVar "key")) (EMatch (EApp (EVar "gate") (EVar "key")) (arm (PCon "Some" (PVar "component")) () (EApp (EVar "Err") (EApp (EVar "StaleKey") (EVar "component")))) (arm (PCon "None") () (EApp (EVar "Ok") (ELit LUnit)))))

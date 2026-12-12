@@ -1,6 +1,7 @@
 import backend.wasm_fn_values.{fnValueUses}
 import frontend.ast.{
-  Pat(..), RecPatField(..), Addr(..), Route(..), Lit(..), noBinderId, noDeclLoc
+  TyConOrigin(..), Pat(..), RecPatField(..), Addr(..), Route(..), Lit(..),
+  noBinderId, noDeclLoc
 }
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CArm(..), CGuard(..),
@@ -10,6 +11,8 @@ import ir.core_ir.{
 }
 import support.ordmap.{omEmpty, omFromNames, omKeys}
 import support.symbol_encoding.{encodePair}
+import backend.emit_support.{ftPrefix}
+import support.util.{fallthroughName}
 import test.{Expectation, expectEqual, expectEach}
 
 var : String -> CExpr
@@ -28,7 +31,7 @@ f : CBind
 f = fun "f" [pat "x"] (var "x")
 
 call : CallMode -> Bool -> String -> List CExpr -> CExpr
-call mode tail name args = CApp (var name) args (CallSite mode tail)
+call mode tail name args = CApp (var name) args (CallSite mode tail noDeclLoc)
 
 program : List CBind -> List CImplEntry -> CProgram
 program binds impls = CProgram binds [] [] impls [] noDeclFacts
@@ -73,9 +76,9 @@ test "ordinary call modes" =
       "nested flattened control"
       ["f"]
       (CApp
-        (CApp (var "f") [unit] (CallSite CallExact False))
+        (CApp (var "f") [unit] (CallSite CallExact False noDeclLoc))
         [unit]
-        (CallSite (CallOver 1) True)),
+        (CallSite (CallOver 1) True noDeclLoc)),
     example "assignment" ["f"] (CBlock [CSAssign "x" (var "f"), CSExpr unit]),
     example "record field" ["f"] (CRecord "R" [CField "x" 0 (var "f")]),
     example
@@ -99,13 +102,13 @@ test "ordinary call modes" =
     example
       "nonvariable head"
       ["f"]
-      (CApp (CTuple [var "f"]) [unit] (CallSite CallDynamic False)),
+      (CApp (CTuple [var "f"]) [unit] (CallSite CallDynamic False noDeclLoc)),
   ]
 
 test "sequential lexical scopes" =
   let nested = PTuple [
     PAs "a" noDeclLoc noBinderId (PList [pat "f"]),
-    PRec "R" [RecPatField "z" noDeclLoc noBinderId None] False,
+    PRec "R" OriginUnresolved [RecPatField "z" noDeclLoc noBinderId None] False,
   ]
   let taggedImpl pats body =
     CImplEntry "m" 0 1 (CImplTagged "T" "K" "I" noImplSym [] pats body)
@@ -284,13 +287,16 @@ test "selected control skips operands" =
             "raw",
             expectEqual
               []
-              (uses [] [] (call CallDynamic tail "__fallthrough__" [operand])),
+              (uses [] [] (call CallDynamic tail fallthroughName [operand])),
           ),
           (
             "labeled raw",
             expectEqual
               []
-              (uses [] [] (call CallDynamic tail "__ft__clause" [operand])),
+              (uses
+                []
+                []
+                (call CallDynamic tail (ftPrefix ++ "clause") [operand])),
           ),
           (
             "raw local",
@@ -300,8 +306,8 @@ test "selected control skips operands" =
                 []
                 []
                 (CLam
-                  [pat "__fallthrough__"]
-                  (call CallDynamic tail "__fallthrough__" [operand]))),
+                  [pat fallthroughName]
+                  (call CallDynamic tail fallthroughName [operand]))),
           ),
           (
             "flattened selected",
@@ -310,7 +316,7 @@ test "selected control skips operands" =
               (uses
                 ["ctrl"]
                 [ctrl]
-                (CApp app [var "f"] (CallSite (CallOver 1) tail))),
+                (CApp app [var "f"] (CallSite (CallOver 1) tail noDeclLoc))),
           ),
           (
             "outer f retained",
@@ -320,23 +326,20 @@ test "selected control skips operands" =
       [False, True])
 
 test "bare sentinel precedence" =
-  let sentinel = fun "__fallthrough__" [pat "x"] unit
-  let labeled = fun "__ft__clause" [pat "x"] unit
+  let sentinel = fun fallthroughName [pat "x"] unit
+  let labeled = fun (ftPrefix ++ "clause") [pat "x"] unit
   let ctrl = fun "ctrl" [pat "x"] unit
   expectEach [
-    ("raw top", expectEqual [] (uses [] [sentinel] (var "__fallthrough__"))),
+    ("raw top", expectEqual [] (uses [] [sentinel] (var fallthroughName))),
     (
       "labeled raw top",
-      expectEqual [] (uses [] [labeled] (var "__ft__clause")),
+      expectEqual [] (uses [] [labeled] (var (ftPrefix ++ "clause"))),
     ),
     (
       "raw local preserves #4697 trap",
       expectEqual
         []
-        (uses
-          []
-          [sentinel]
-          (CLam [pat "__fallthrough__"] (var "__fallthrough__"))),
+        (uses [] [sentinel] (CLam [pat fallthroughName] (var fallthroughName))),
     ),
     (
       "bare selected family",
@@ -354,7 +357,7 @@ test "bare sentinel precedence" =
       "bare raw with outer f",
       expectEqual
         ["f"]
-        (uses [] [sentinel] (CTuple [var "__fallthrough__", var "f"])),
+        (uses [] [sentinel] (CTuple [var fallthroughName, var "f"])),
     ),
     (
       "bare selected with outer f",
@@ -396,7 +399,7 @@ test "slot-routed methods name no function value" =
       CApp
         (CMethod "f" (MethodEvidence "I" 1 route [] []))
         [unit]
-        (CallSite CallDynamic False)
+        (CallSite CallDynamic False noDeclLoc)
   expectEach [
     ("dictionary parameter", expectEqual [] (uses [] [] (slotted (RDict "d")))),
     (

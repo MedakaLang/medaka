@@ -1,5 +1,5 @@
 # META
-source_lines=425
+source_lines=493
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_test_support: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
@@ -8,10 +8,13 @@ stages=DESUGAR,MARK
 -- a source's declarations register, the interface reference and the monos of the probe module
 -- (`ifaceOf`, `intM`, `boolM`, `varM`), a hand-built pattern (`at`, `pvar`), the literal and
 -- type name of a generated kind (`kindLit`, `kindName`, `genKinds`, `nthInt`, `unitKind`), the
--- triple projections (`fst3`, `snd3`), the reader of a module that declares an interface with
+-- triple projections (`fst3`, `snd3`), the origin of an unstamped head (`noCtorOrigin`), the
+-- mark sets that name nothing (`noPreludeFacts`,
+-- `placeholderMarkSets`), the reader of a module that declares an interface with
 -- a live impl (`readerOfLib`), and the environment over the data and
 -- record types a source declares (`scopedWith`, `envWithData`, `declareData`,
--- `recordShapes`), and a source with an interface and its impl at `Int` (`sizeable`).  Test
+-- `recordShapes`), a source with an interface and its impl at `Int` (`sizeable`), and
+-- declarations stamped as the module driver stamps them (`stamped`, `stampedUnder`).  Test
 -- siblings import it and no production module does.
 -- It imports no module above `tc_decls`, so a sibling of a lower module cannot reach a higher
 -- one through it; the fixtures that run a source through the mark pass and `infer`
@@ -21,6 +24,7 @@ stages=DESUGAR,MARK
 -- import those, and its fixtures need the same tables.  `recordKindsOf` reads `tc_decls`'
 -- own `kindIsDeclared`, so the registration test it serves cannot disagree with it.
 
+import support.ordmap.{omEmpty}
 import support.diag_codes.{codeText}
 import list.{drop, range, reverse, zip}
 import test.{Expectation, expectEqual}
@@ -32,13 +36,17 @@ import frontend.ast.{
   EvId(..),
   Expr(..),
   Loc(..),
+  NameRef(..),
+  Ns(..),
   Pat(..),
   Route(..),
   TabKey,
   Ty(..),
   TyConOrigin(..),
+  mkIdent,
   noBinderId,
 }
+import frontend.resolve.{stampDeclWith, stampTopScope}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin}
 import types.publish.{tcCode, tcMsg}
@@ -73,13 +81,16 @@ import types.tc_types.{
   Kind(..),
   MarkCtx(..),
   ModuleCtx(..),
+  AliasKeyBinding(..),
   ClassEnv,
   ImplEnv,
+  MarkSets(..),
   ModuleMarking(..),
   OblProjection(..),
   Predicate(..),
   PreludeMarkFacts(..),
   Provenance(..),
+  ScopeClass(..),
   TcEnv,
   UObligation(..),
   ValueScheme(..),
@@ -94,6 +105,23 @@ noPreludeFacts = PreludeMarkFacts {
   pmfArgDispatch = [],
   pmfArgDispatchById = [],
   pmfConstrainedNames = [],
+}
+
+-- Mark sets that name nothing and answer no scope question: a test record-updates the
+-- fields it reads.
+export
+placeholderMarkSets : MarkSets
+placeholderMarkSets = MarkSets {
+  msMarkRpNames = [],
+  msMarkSharedNames = [],
+  msGraphShadowNames = [],
+  msArgNames = [],
+  msPreludeDictNames = omEmpty,
+  msScopeClass = _ _ => ScopeOther,
+  msAliasKey = _ _ => AliasKeyUnknown,
+  msReference = _ _ => None,
+  msNamespace = _ _ _ => None,
+  msDeclared = _ => True,
 }
 
 -- The tag a route carries, as text: a route has no `Show`, and the tests compare these.
@@ -350,6 +378,12 @@ genKinds n
   | n <= 0 = []
   | otherwise = randomInt 0 unitKind :: genKinds (n - 1)
 
+-- The origin of a hand-built constructor, record or type head no resolve stamp
+-- has written.
+export
+noCtorOrigin : TyConOrigin
+noCtorOrigin = OriginUnresolved
+
 -- The generated kind whose literal is `()` and whose type is Unit.
 export
 unitKind : Int
@@ -427,15 +461,51 @@ oblOver iface args = UObligation {
   uoScope = ScopeId 0,
   oblProj = OpProjected,
 }
+
+-- [decls] as the module driver hands them to the mark pass: a name a local binder holds is
+-- `Local`, one the declarations bind at top level is that top-level binder, and any other name
+-- is stamped as a value of module `lib`; a spelling the mark pass reads only as a stamped
+-- occurrence is marked in a fixture only when it is stamped.  A constructor or record head is
+-- stamped as a constructor of module `m`, which declares the data fixtures (`envWithData`):
+-- the typechecker reads the record a head names by that origin.
+export
+stamped : List Decl -> List Decl
+stamped = stampedBy libValue mCtor "m"
+
+-- [decls] stamped as the module driver stamps module [mid]: [reference] answers a name
+-- the declarations leave to the module's scope.
+export
+stampedUnder : (String -> Option NameRef) -> String -> List Decl -> List Decl
+stampedUnder reference = stampedBy reference reference
+
+-- [decls] stamped as module [mid]: [valueRef] answers a value name and [ctorRef] a constructor
+-- or record head that the declarations leave to the module's scope.
+export
+stampedBy : (String -> Option NameRef) ->
+  (String -> Option NameRef) ->
+  String ->
+  List Decl ->
+  List Decl
+stampedBy valueRef ctorRef mid decls =
+  let (top, _) = stampTopScope mid decls
+  map (stampDeclWith valueRef ctorRef top) decls
+
+libValue : String -> Option NameRef
+libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
+
+mCtor : String -> Option NameRef
+mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEqual" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "buildOracle" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "noBinderId" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "mkIdent" false) (mem "noBinderId" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "tcMsg" false))))
@@ -445,9 +515,11 @@ oblOver iface args = UObligation {
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true) (mem "freshScope" false) (mem "openScopeCursor" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "currentScopeStore" false) (mem "emptyClassEnv" false) (mem "freshModuleCtx" false) (mem "probeGraphCtx" false) (mem "wAll" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CheckRunSeed" true) (mem "EvCell" true) (mem "Kind" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ClassEnv" false) (mem "ImplEnv" false) (mem "ModuleMarking" true) (mem "OblProjection" true) (mem "Predicate" true) (mem "PreludeMarkFacts" true) (mem "Provenance" true) (mem "TcEnv" false) (mem "UObligation" true) (mem "ValueScheme" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "CheckRunSeed" true) (mem "EvCell" true) (mem "Kind" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "AliasKeyBinding" true) (mem "ClassEnv" false) (mem "ImplEnv" false) (mem "MarkSets" true) (mem "ModuleMarking" true) (mem "OblProjection" true) (mem "Predicate" true) (mem "PreludeMarkFacts" true) (mem "Provenance" true) (mem "ScopeClass" true) (mem "TcEnv" false) (mem "UObligation" true) (mem "ValueScheme" true))))
 (DTypeSig true "noPreludeFacts" (TyCon "PreludeMarkFacts"))
 (DFunDef false "noPreludeFacts" () (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EListLit)) (fa "pmfMethodConstraints" (EListLit)) (fa "pmfArgDispatch" (EListLit)) (fa "pmfArgDispatchById" (EListLit)) (fa "pmfConstrainedNames" (EListLit)))))
+(DTypeSig true "placeholderMarkSets" (TyCon "MarkSets"))
+(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EListLit)) (fa "msMarkSharedNames" (EListLit)) (fa "msGraphShadowNames" (EListLit)) (fa "msArgNames" (EListLit)) (fa "msPreludeDictNames" (EVar "omEmpty")) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msNamespace" (ELam (PWild PWild PWild) (EVar "None"))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
 (DTypeSig true "routeTag" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "routeTag" ((PCon "RScalar" (PVar "tag"))) (EBinOp "++" (EBinOp "++" (ELit (LString "scalar:")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ""))))
 (DFunDef false "routeTag" ((PCon "RNone")) (ELit (LString "none")))
@@ -463,7 +535,7 @@ oblOver iface args = UObligation {
 (DTypeSig true "scoped" (TyFun (TyCon "Unit") (TyCon "ModuleCtx")))
 (DFunDef false "scoped" (PWild) (EApp (EVar "inRootScope") (EApp (EVar "fresh") (ELit LUnit))))
 (DTypeSig true "inRootScope" (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx")))
-(DFunDef false "inRootScope" ((PVar "m")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EApp (EApp (EApp (EVar "freshScope") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "m") "mcGraph")) (ELit LUnit))) (EVar "None")) (ELit (LInt 0))) (ELit (LString "probe"))) (EVar "ModuleOwner"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "currentScope")) (EApp (EVar "openScopeCursor") (EVar "root")))) (DoExpr (EVar "m"))))
+(DFunDef false "inRootScope" ((PVar "m")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EApp (EApp (EApp (EVar "freshScope") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "m") "mcGraph")) (ELit LUnit))) (EVar "None")) (ELit (LInt 0))) (ELit (LString "probe"))) (EVar "ModuleOwner"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "currentScope")) (EApp (EVar "openScopeCursor") (EVar "root")))) (DoExpr (EVar "m"))))
 (DTypeSig true "codesOf" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "codesOf" ((PVar "m")) (EApp (EVar "reverse") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EApp (EVar "codeText") (EApp (EVar "tcCode") (EVar "d"))))) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "typeErrors")))))
 (DTypeSig true "messagesOf" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "String"))))
@@ -501,7 +573,7 @@ oblOver iface args = UObligation {
 (DFunDef false "recordKindsOf" ((PVar "m") (PCons (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "anns")) (rf "tyAliasOrigin" (PVar "o"))) false) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "recordKinds") (EVar "m")) (EVar "o")) (EVar "n")) (EApp (EApp (EApp (EVar "declParamKinds") (EFieldAccess (EVar "m") "mcGraph")) (EVar "ps")) (EVar "anns")))) (DoExpr (EApp (EApp (EVar "recordKindsOf") (EVar "m")) (EVar "rest")))))
 (DFunDef false "recordKindsOf" ((PVar "m") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "recordKindsOf") (EVar "m")) (EVar "rest")))
 (DTypeSig false "recordKinds" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyCon "Unit"))))))
-(DFunDef false "recordKinds" ((PVar "m") (PVar "o") (PVar "n") (PVar "kinds")) (EIf (EApp (EApp (EVar "any") (EVar "kindIsDeclared")) (EVar "kinds")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamKindsRef")) (EBinOp "::" (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EVar "kinds")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamKindsRef") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamNameIndexRef")) (EApp (EApp (EVar "tabNameIndexOnto") (EListLit (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EVar "kinds")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamNameIndexRef") "value"))))) (EIf (EVar "otherwise") (ELit LUnit) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "recordKinds" ((PVar "m") (PVar "o") (PVar "n") (PVar "kinds")) (EIf (EApp (EApp (EVar "any") (EVar "kindIsDeclared")) (EVar "kinds")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamKindsRef")) (EBinOp "::" (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EVar "kinds")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamKindsRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamNameIndexRef")) (EApp (EApp (EVar "tabNameIndexOnto") (EListLit (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EVar "kinds")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamNameIndexRef") "value"))))) (EIf (EVar "otherwise") (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "libSource" (TyCon "String"))
 (DFunDef false "libSource" () (ELit (LString "interface Sizeable a where\n  size : a -> Int\nimpl Sizeable Int where\n  size n = n\n")))
 (DTypeSig true "declaredIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
@@ -511,13 +583,13 @@ oblOver iface args = UObligation {
 (DFunDef false "declaredAs" ((PVar "mid") (PAs "d" (PRec "DImpl" ((rf "implOrigin" PWild)) false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "implOrigin" (EApp (EVar "OriginModule") (EVar "mid"))))))
 (DFunDef false "declaredAs" (PWild (PVar "d")) (EVar "d"))
 (DTypeSig true "readerOfLib" (TyFun (TyCon "Unit") (TyCon "ModuleCtx")))
-(DFunDef false "readerOfLib" (PWild) (EBlock (DoLet false false (PVar "g") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoLet false false (PVar "lib") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 1))) (ELit (LString "lib"))) (EApp (EApp (EVar "declaredIn") (ELit (LString "lib"))) (EApp (EVar "parse") (EVar "libSource"))))) (DoLet false false (PVar "user") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 2))) (ELit (LString "user"))) (EListLit))) (DoLet false false (PVar "empty") (EFieldAccess (EFieldAccess (EVar "g") "declEnvsRef") "value")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "declEnvsRef")) (ERecordUpdate (EVar "empty") ((fa "deMethods" (EApp (EApp (EApp (EVar "methodEnvGo") (EVar "g")) (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EVar "empty") "deMethods"))))))) (DoLet false false (PVar "m") (EApp (EApp (EVar "blankModuleCtx") (EVar "g")) (ELit (LString "user")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "methodScopeCtxRef")) (EApp (EVar "Some") (ETuple (EListLit) (ELit (LInt 2)))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "bodyImplEnvRef")) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls"))))) (DoExpr (EVar "m"))))
+(DFunDef false "readerOfLib" (PWild) (EBlock (DoLet false false (PVar "g") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoLet false false (PVar "lib") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 1))) (ELit (LString "lib"))) (EApp (EApp (EVar "declaredIn") (ELit (LString "lib"))) (EApp (EVar "parse") (EVar "libSource"))))) (DoLet false false (PVar "user") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 2))) (ELit (LString "user"))) (EListLit))) (DoLet false false (PVar "empty") (EFieldAccess (EFieldAccess (EVar "g") "declEnvsRef") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "declEnvsRef")) (ERecordUpdate (EVar "empty") ((fa "deMethods" (EApp (EApp (EApp (EVar "methodEnvGo") (EVar "g")) (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EVar "empty") "deMethods"))))))) (DoLet false false (PVar "m") (EApp (EApp (EVar "blankModuleCtx") (EVar "g")) (ELit (LString "user")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "methodScopeCtxRef")) (EApp (EVar "Some") (ETuple (EListLit) (ELit (LInt 2)))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "bodyImplEnvRef")) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls"))))) (DoExpr (EVar "m"))))
 (DTypeSig true "scopedWith" (TyFun (TyCon "String") (TyCon "ModuleCtx")))
 (DFunDef false "scopedWith" ((PVar "src")) (EBlock (DoLet false false (PVar "seed") (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "buildOracle") (EApp (EApp (EVar "map") (EApp (EVar "declaredAsData") (ELit (LString "m")))) (EApp (EVar "parse") (EVar "src"))))) (fa "crsWarnings" (EListLit))))) (DoExpr (EApp (EVar "inRootScope") (EApp (EApp (EApp (EVar "freshModuleCtx") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (EVar "seed")) (ELit (LString "probe")))))))
 (DTypeSig true "envWithData" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "TcEnv"))))
 (DFunDef false "envWithData" ((PVar "m") (PVar "src")) (EApp (EApp (EApp (EApp (EVar "declareData") (ELit (LString "m"))) (EVar "m")) (EApp (EVar "envFor") (EVar "m"))) (EVar "src")))
 (DTypeSig true "declareData" (TyFun (TyCon "String") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "TcEnv"))))))
-(DFunDef false "declareData" ((PVar "mid") (PVar "m") (PVar "env") (PVar "src")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EVar "map") (EApp (EVar "declaredAsData") (EVar "mid"))) (EApp (EVar "parse") (EVar "src")))) (DoLet false false (PVar "registered") (EApp (EApp (EApp (EVar "fold") (EVar "registerData")) (EVar "env")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop")) (EApp (EApp (EApp (EVar "insertRecordPop") (EVar "m")) (EVar "ds")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop") "value")))) (DoExpr (EVar "registered"))))
+(DFunDef false "declareData" ((PVar "mid") (PVar "m") (PVar "env") (PVar "src")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EVar "map") (EApp (EVar "declaredAsData") (EVar "mid"))) (EApp (EVar "parse") (EVar "src")))) (DoLet false false (PVar "registered") (EApp (EApp (EApp (EVar "fold") (EVar "registerData")) (EVar "env")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop")) (EApp (EApp (EApp (EVar "insertRecordPop") (EVar "m")) (EVar "ds")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop") "value")))) (DoExpr (EVar "registered"))))
 (DTypeSig false "declaredAsData" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "declaredAsData" ((PVar "mid") (PAs "d" (PRec "DData" ((rf "dataOrigin" PWild)) false))) (EVariantUpdate "DData" (EVar "d") ((fa "dataOrigin" (EApp (EVar "OriginModule") (EVar "mid"))))))
 (DFunDef false "declaredAsData" (PWild (PVar "d")) (EVar "d"))
@@ -534,7 +606,9 @@ oblOver iface args = UObligation {
 (DFunDef false "kindLit" ((PLit (LInt 2))) (ELit (LString "\"s\"")))
 (DFunDef false "kindLit" (PWild) (ELit (LString "()")))
 (DTypeSig true "genKinds" (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "genKinds" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (EVar "unitKind")) (EApp (EVar "genKinds") (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "genKinds" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (EVar "unitKind")) (EApp (EVar "genKinds") (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "noCtorOrigin" (TyCon "TyConOrigin"))
+(DFunDef false "noCtorOrigin" () (EVar "OriginUnresolved"))
 (DTypeSig true "unitKind" (TyCon "Int"))
 (DFunDef false "unitKind" () (ELit (LInt 3)))
 (DTypeSig true "nthInt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int"))))
@@ -553,15 +627,27 @@ oblOver iface args = UObligation {
 (DFunDef false "envsOfModules" ((PVar "m") (PVar "modules")) (EBlock (DoLet false false (PVar "dms") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EFieldAccess (EVar "m") "mcGraph")) (EBinOp "+" (EVar "moduleOrdinal") (EApp (EVar "fst") (EVar "p")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "p")))) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "p")))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EVar "length") (EVar "modules")))) (EVar "modules")))) (DoExpr (ETuple (EApp (EVar "classEnvFinish") (EApp (EApp (EApp (EApp (EVar "buildClassEnvGo") (EFieldAccess (EVar "m") "mcGraph")) (EListLit)) (EVar "dms")) (EVar "emptyClassEnv"))) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EVar "dms")) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls")))))))
 (DTypeSig true "oblOver" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "UObligation"))))
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
+(DTypeSig true "stamped" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "stamped" () (EApp (EApp (EApp (EVar "stampedBy") (EVar "libValue")) (EVar "mCtor")) (ELit (LString "m"))))
+(DTypeSig true "stampedUnder" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "stampedUnder" ((PVar "reference")) (EApp (EApp (EVar "stampedBy") (EVar "reference")) (EVar "reference")))
+(DTypeSig true "stampedBy" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "stampedBy" ((PVar "valueRef") (PVar "ctorRef") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (EVar "mid")) (EVar "decls"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "stampDeclWith") (EVar "valueRef")) (EVar "ctorRef")) (EVar "top"))) (EVar "decls")))))
+(DTypeSig false "libValue" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
+(DFunDef false "libValue" ((PVar "n")) (EApp (EApp (EVar "map") (EVar "Global")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (ELit (LString "lib")))) (EVar "n"))))
+(DTypeSig false "mCtor" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
+(DFunDef false "mCtor" ((PVar "n")) (EApp (EApp (EVar "map") (EVar "Global")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EApp (EVar "OriginModule") (ELit (LString "m")))) (EVar "n"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEqual" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "buildOracle" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "noBinderId" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "mkIdent" false) (mem "noBinderId" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "tcMsg" false))))
@@ -571,9 +657,11 @@ oblOver iface args = UObligation {
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true) (mem "freshScope" false) (mem "openScopeCursor" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "currentScopeStore" false) (mem "emptyClassEnv" false) (mem "freshModuleCtx" false) (mem "probeGraphCtx" false) (mem "wAll" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CheckRunSeed" true) (mem "EvCell" true) (mem "Kind" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ClassEnv" false) (mem "ImplEnv" false) (mem "ModuleMarking" true) (mem "OblProjection" true) (mem "Predicate" true) (mem "PreludeMarkFacts" true) (mem "Provenance" true) (mem "TcEnv" false) (mem "UObligation" true) (mem "ValueScheme" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "CheckRunSeed" true) (mem "EvCell" true) (mem "Kind" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "AliasKeyBinding" true) (mem "ClassEnv" false) (mem "ImplEnv" false) (mem "MarkSets" true) (mem "ModuleMarking" true) (mem "OblProjection" true) (mem "Predicate" true) (mem "PreludeMarkFacts" true) (mem "Provenance" true) (mem "ScopeClass" true) (mem "TcEnv" false) (mem "UObligation" true) (mem "ValueScheme" true))))
 (DTypeSig true "noPreludeFacts" (TyCon "PreludeMarkFacts"))
 (DFunDef false "noPreludeFacts" () (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EListLit)) (fa "pmfMethodConstraints" (EListLit)) (fa "pmfArgDispatch" (EListLit)) (fa "pmfArgDispatchById" (EListLit)) (fa "pmfConstrainedNames" (EListLit)))))
+(DTypeSig true "placeholderMarkSets" (TyCon "MarkSets"))
+(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EListLit)) (fa "msMarkSharedNames" (EListLit)) (fa "msGraphShadowNames" (EListLit)) (fa "msArgNames" (EListLit)) (fa "msPreludeDictNames" (EVar "omEmpty")) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msNamespace" (ELam (PWild PWild PWild) (EVar "None"))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
 (DTypeSig true "routeTag" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "routeTag" ((PCon "RScalar" (PVar "tag"))) (EBinOp "++" (EBinOp "++" (ELit (LString "scalar:")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ""))))
 (DFunDef false "routeTag" ((PCon "RNone")) (ELit (LString "none")))
@@ -589,7 +677,7 @@ oblOver iface args = UObligation {
 (DTypeSig true "scoped" (TyFun (TyCon "Unit") (TyCon "ModuleCtx")))
 (DFunDef false "scoped" (PWild) (EApp (EVar "inRootScope") (EApp (EVar "fresh") (ELit LUnit))))
 (DTypeSig true "inRootScope" (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx")))
-(DFunDef false "inRootScope" ((PVar "m")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EApp (EApp (EApp (EVar "freshScope") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "m") "mcGraph")) (ELit LUnit))) (EVar "None")) (ELit (LInt 0))) (ELit (LString "probe"))) (EVar "ModuleOwner"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "currentScope")) (EApp (EVar "openScopeCursor") (EVar "root")))) (DoExpr (EVar "m"))))
+(DFunDef false "inRootScope" ((PVar "m")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EApp (EApp (EApp (EVar "freshScope") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "m") "mcGraph")) (ELit LUnit))) (EVar "None")) (ELit (LInt 0))) (ELit (LString "probe"))) (EVar "ModuleOwner"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "currentScope")) (EApp (EVar "openScopeCursor") (EVar "root")))) (DoExpr (EVar "m"))))
 (DTypeSig true "codesOf" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "codesOf" ((PVar "m")) (EApp (EVar "reverse") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EApp (EVar "codeText") (EApp (EVar "tcCode") (EVar "d"))))) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "typeErrors")))))
 (DTypeSig true "messagesOf" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "String"))))
@@ -627,7 +715,7 @@ oblOver iface args = UObligation {
 (DFunDef false "recordKindsOf" ((PVar "m") (PCons (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "anns")) (rf "tyAliasOrigin" (PVar "o"))) false) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "recordKinds") (EVar "m")) (EVar "o")) (EVar "n")) (EApp (EApp (EApp (EVar "declParamKinds") (EFieldAccess (EVar "m") "mcGraph")) (EVar "ps")) (EVar "anns")))) (DoExpr (EApp (EApp (EVar "recordKindsOf") (EVar "m")) (EVar "rest")))))
 (DFunDef false "recordKindsOf" ((PVar "m") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "recordKindsOf") (EVar "m")) (EVar "rest")))
 (DTypeSig false "recordKinds" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyCon "Unit"))))))
-(DFunDef false "recordKinds" ((PVar "m") (PVar "o") (PVar "n") (PVar "kinds")) (EIf (EApp (EApp (EDictApp "any") (EVar "kindIsDeclared")) (EVar "kinds")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamKindsRef")) (EBinOp "::" (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EVar "kinds")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamKindsRef") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamNameIndexRef")) (EApp (EApp (EVar "tabNameIndexOnto") (EListLit (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EVar "kinds")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamNameIndexRef") "value"))))) (EIf (EVar "otherwise") (ELit LUnit) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "recordKinds" ((PVar "m") (PVar "o") (PVar "n") (PVar "kinds")) (EIf (EApp (EApp (EDictApp "any") (EVar "kindIsDeclared")) (EVar "kinds")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamKindsRef")) (EBinOp "::" (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EVar "kinds")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamKindsRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamNameIndexRef")) (EApp (EApp (EVar "tabNameIndexOnto") (EListLit (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EVar "kinds")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "dataParamNameIndexRef") "value"))))) (EIf (EVar "otherwise") (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "libSource" (TyCon "String"))
 (DFunDef false "libSource" () (ELit (LString "interface Sizeable a where\n  size : a -> Int\nimpl Sizeable Int where\n  size n = n\n")))
 (DTypeSig true "declaredIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
@@ -637,13 +725,13 @@ oblOver iface args = UObligation {
 (DFunDef false "declaredAs" ((PVar "mid") (PAs "d" (PRec "DImpl" ((rf "implOrigin" PWild)) false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "implOrigin" (EApp (EVar "OriginModule") (EVar "mid"))))))
 (DFunDef false "declaredAs" (PWild (PVar "d")) (EVar "d"))
 (DTypeSig true "readerOfLib" (TyFun (TyCon "Unit") (TyCon "ModuleCtx")))
-(DFunDef false "readerOfLib" (PWild) (EBlock (DoLet false false (PVar "g") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoLet false false (PVar "lib") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 1))) (ELit (LString "lib"))) (EApp (EApp (EVar "declaredIn") (ELit (LString "lib"))) (EApp (EVar "parse") (EVar "libSource"))))) (DoLet false false (PVar "user") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 2))) (ELit (LString "user"))) (EListLit))) (DoLet false false (PVar "empty") (EFieldAccess (EFieldAccess (EVar "g") "declEnvsRef") "value")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "g") "declEnvsRef")) (ERecordUpdate (EMethodRef "empty") ((fa "deMethods" (EApp (EApp (EApp (EVar "methodEnvGo") (EVar "g")) (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EMethodRef "empty") "deMethods"))))))) (DoLet false false (PVar "m") (EApp (EApp (EVar "blankModuleCtx") (EVar "g")) (ELit (LString "user")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "methodScopeCtxRef")) (EApp (EVar "Some") (ETuple (EListLit) (ELit (LInt 2)))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "bodyImplEnvRef")) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls"))))) (DoExpr (EVar "m"))))
+(DFunDef false "readerOfLib" (PWild) (EBlock (DoLet false false (PVar "g") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoLet false false (PVar "lib") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 1))) (ELit (LString "lib"))) (EApp (EApp (EVar "declaredIn") (ELit (LString "lib"))) (EApp (EVar "parse") (EVar "libSource"))))) (DoLet false false (PVar "user") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 2))) (ELit (LString "user"))) (EListLit))) (DoLet false false (PVar "empty") (EFieldAccess (EFieldAccess (EVar "g") "declEnvsRef") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "declEnvsRef")) (ERecordUpdate (EMethodRef "empty") ((fa "deMethods" (EApp (EApp (EApp (EVar "methodEnvGo") (EVar "g")) (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EMethodRef "empty") "deMethods"))))))) (DoLet false false (PVar "m") (EApp (EApp (EVar "blankModuleCtx") (EVar "g")) (ELit (LString "user")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "methodScopeCtxRef")) (EApp (EVar "Some") (ETuple (EListLit) (ELit (LInt 2)))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "bodyImplEnvRef")) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls"))))) (DoExpr (EVar "m"))))
 (DTypeSig true "scopedWith" (TyFun (TyCon "String") (TyCon "ModuleCtx")))
 (DFunDef false "scopedWith" ((PVar "src")) (EBlock (DoLet false false (PVar "seed") (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "buildOracle") (EApp (EApp (EMethodRef "map") (EApp (EVar "declaredAsData") (ELit (LString "m")))) (EApp (EVar "parse") (EVar "src"))))) (fa "crsWarnings" (EListLit))))) (DoExpr (EApp (EVar "inRootScope") (EApp (EApp (EApp (EVar "freshModuleCtx") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (EVar "seed")) (ELit (LString "probe")))))))
 (DTypeSig true "envWithData" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "TcEnv"))))
 (DFunDef false "envWithData" ((PVar "m") (PVar "src")) (EApp (EApp (EApp (EApp (EVar "declareData") (ELit (LString "m"))) (EVar "m")) (EApp (EVar "envFor") (EVar "m"))) (EVar "src")))
 (DTypeSig true "declareData" (TyFun (TyCon "String") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "TcEnv"))))))
-(DFunDef false "declareData" ((PVar "mid") (PVar "m") (PVar "env") (PVar "src")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EMethodRef "map") (EApp (EVar "declaredAsData") (EVar "mid"))) (EApp (EVar "parse") (EVar "src")))) (DoLet false false (PVar "registered") (EApp (EApp (EApp (EMethodRef "fold") (EVar "registerData")) (EVar "env")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop")) (EApp (EApp (EApp (EVar "insertRecordPop") (EVar "m")) (EVar "ds")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop") "value")))) (DoExpr (EVar "registered"))))
+(DFunDef false "declareData" ((PVar "mid") (PVar "m") (PVar "env") (PVar "src")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EMethodRef "map") (EApp (EVar "declaredAsData") (EVar "mid"))) (EApp (EVar "parse") (EVar "src")))) (DoLet false false (PVar "registered") (EApp (EApp (EApp (EMethodRef "fold") (EVar "registerData")) (EVar "env")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop")) (EApp (EApp (EApp (EVar "insertRecordPop") (EVar "m")) (EVar "ds")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop") "value")))) (DoExpr (EVar "registered"))))
 (DTypeSig false "declaredAsData" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "declaredAsData" ((PVar "mid") (PAs "d" (PRec "DData" ((rf "dataOrigin" PWild)) false))) (EVariantUpdate "DData" (EVar "d") ((fa "dataOrigin" (EApp (EVar "OriginModule") (EVar "mid"))))))
 (DFunDef false "declaredAsData" (PWild (PVar "d")) (EVar "d"))
@@ -660,7 +748,9 @@ oblOver iface args = UObligation {
 (DFunDef false "kindLit" ((PLit (LInt 2))) (ELit (LString "\"s\"")))
 (DFunDef false "kindLit" (PWild) (ELit (LString "()")))
 (DTypeSig true "genKinds" (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "genKinds" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (EVar "unitKind")) (EApp (EVar "genKinds") (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "genKinds" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (EVar "unitKind")) (EApp (EVar "genKinds") (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "noCtorOrigin" (TyCon "TyConOrigin"))
+(DFunDef false "noCtorOrigin" () (EVar "OriginUnresolved"))
 (DTypeSig true "unitKind" (TyCon "Int"))
 (DFunDef false "unitKind" () (ELit (LInt 3)))
 (DTypeSig true "nthInt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int"))))
@@ -679,3 +769,13 @@ oblOver iface args = UObligation {
 (DFunDef false "envsOfModules" ((PVar "m") (PVar "modules")) (EBlock (DoLet false false (PVar "dms") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EFieldAccess (EVar "m") "mcGraph")) (EBinOp "+" (EVar "moduleOrdinal") (EApp (EVar "fst") (EVar "p")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "p")))) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "p")))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EMethodRef "length") (EVar "modules")))) (EVar "modules")))) (DoExpr (ETuple (EApp (EVar "classEnvFinish") (EApp (EApp (EApp (EApp (EVar "buildClassEnvGo") (EFieldAccess (EVar "m") "mcGraph")) (EListLit)) (EVar "dms")) (EVar "emptyClassEnv"))) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EVar "dms")) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls")))))))
 (DTypeSig true "oblOver" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "UObligation"))))
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
+(DTypeSig true "stamped" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "stamped" () (EApp (EApp (EApp (EVar "stampedBy") (EVar "libValue")) (EVar "mCtor")) (ELit (LString "m"))))
+(DTypeSig true "stampedUnder" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "stampedUnder" ((PVar "reference")) (EApp (EApp (EVar "stampedBy") (EVar "reference")) (EVar "reference")))
+(DTypeSig true "stampedBy" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "stampedBy" ((PVar "valueRef") (PVar "ctorRef") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (EVar "mid")) (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "stampDeclWith") (EVar "valueRef")) (EVar "ctorRef")) (EVar "top"))) (EVar "decls")))))
+(DTypeSig false "libValue" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
+(DFunDef false "libValue" ((PVar "n")) (EApp (EApp (EMethodRef "map") (EVar "Global")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (ELit (LString "lib")))) (EVar "n"))))
+(DTypeSig false "mCtor" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
+(DFunDef false "mCtor" ((PVar "n")) (EApp (EApp (EMethodRef "map") (EVar "Global")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EApp (EVar "OriginModule") (ELit (LString "m")))) (EVar "n"))))

@@ -1,0 +1,1461 @@
+import frontend.ast as Lib2
+import map as Lib9
+import types.effect_authority as Lib3
+import types.effect_domain as Lib4
+import types.effect_rows as Lib1
+import types.module_interface as Lib5
+import types.module_interface_sexp as Lib0
+import types.publish as Lib6
+import types.registry as Lib8
+import types.repr as Lib7
+import types.runtime_types as Lib11
+import types.tc_types as Lib10
+import list.{reverse}
+import map as Table
+
+data Ids a = Ids (Ref (Table.Map Int (List (Ref a, Int)))) (Ref Int)
+
+data Output = Output {
+  ok : Ref Bool,
+  bytes : Ref (List Int),
+  pool : Ref (List String),
+  strings : Ref (Table.Map String Int),
+  stringCount : Ref Int,
+  typesCells : Ids Lib7.Tyvar,
+  effectsCells : Ids Lib1.Effvar,
+  authoritiesCells : Ids Lib3.Authvar,
+}
+
+identify : Ids a -> Int -> (Ref a -> Ref a -> Bool) -> Ref a -> (Bool, Int)
+identify (Ids buckets count) key same x =
+  let bucket = optionOr [] (Table.get key (!buckets))
+  match find (pair => same x (fst pair)) bucket
+    Some (_, i) => (True, i)
+    None =>
+      let ix = !count
+      count := ix + 1
+      buckets := Table.set key ((x, ix) :: bucket) (!buckets)
+      (False, ix)
+
+ids () = Ids (Ref Table.Tip) (Ref 0)
+total (Ids _ count) = !count
+
+number : Output -> Int -> Unit
+number c n =
+  c.bytes := (if n < 32 then 48 + n else 80 + n % 32) :: c.bytes.value
+  if n >= 32 then number c (n / 32) else ()
+
+signedNumber : Output -> Int -> Unit
+signedNumber c n =
+  let magnitude = if n < 0 then (-1) - n else n
+  let digit = 2 * (magnitude % 16) + (if n < 0 then 1 else 0)
+  c.bytes := ((if magnitude < 16 then 48 else 80) + digit) :: c.bytes.value
+  if magnitude >= 16 then number c (magnitude / 16) else ()
+
+intern : Output -> String -> Unit
+intern c text = match Table.get text c.strings.value
+  Some i => number c i
+  None =>
+    let i = c.stringCount.value
+    c.stringCount := i + 1
+    c.strings := Table.set text i c.strings.value
+    c.pool := text :: c.pool.value
+    number c i
+
+keytypes : Lib7.Tyvar -> Int
+keytypes (Lib7.Unbound n _) = n
+keytypes _ = 0
+
+sametypes : Ref Lib7.Tyvar -> Ref Lib7.Tyvar -> Bool
+sametypes a b =
+  let before = !a
+  let chosen = if keytypes (!b) == 1 then 2 else 1
+  a := (if chosen == 1 then Lib7.Unbound 1 0 else Lib7.Unbound 2 0)
+  let identical = keytypes (!b) == chosen
+  a := before
+  identical
+
+keyeffects : Lib1.Effvar -> Int
+keyeffects (Lib1.EUnbound n _) = n
+keyeffects _ = 0
+
+sameeffects : Ref Lib1.Effvar -> Ref Lib1.Effvar -> Bool
+sameeffects a b =
+  let before = !a
+  let chosen = if keyeffects (!b) == 1 then 2 else 1
+  a := (if chosen == 1 then Lib1.EUnbound 1 0 else Lib1.EUnbound 2 0)
+  let identical = keyeffects (!b) == chosen
+  a := before
+  identical
+
+keyauthorities : Lib3.Authvar -> Int
+keyauthorities (Lib3.AUnbound n _ _ _ _) = n
+keyauthorities _ = 0
+
+sameauthorities : Ref Lib3.Authvar -> Ref Lib3.Authvar -> Bool
+sameauthorities a b =
+  let before = !a
+  let chosen = if keyauthorities (!b) == 1 then 2 else 1
+  a := (if chosen == 1 then Lib3.AUnbound 1 0 Lib4.PUnit False None else Lib3.AUnbound 2 0 Lib4.PUnit False None)
+  let identical = keyauthorities (!b) == chosen
+  a := before
+  identical
+emit0 : Output -> Lib0.ModuleSection -> Unit
+emit0 c x =
+  match x
+    Lib0.ModuleSection x0 x1 =>
+      emit1 c x0
+      emit17 c x1
+
+emit1 c x =
+  if length x == 1 then () else c.ok := False
+  each (emit2 c) x
+
+emit2 c x =
+  number c (length x)
+  each (emit3 c) x
+
+emit3 c x =
+  emit4 c x
+
+emit4 : Output -> Lib1.Atom -> Unit
+emit4 c x =
+  match x
+    Lib1.Atom x0 x1 =>
+      emit5 c x0
+      emit10 c x1
+
+emit5 c x =
+  emit6 c x
+
+emit6 : Output -> Lib1.EffLabel -> Unit
+emit6 c x =
+  match x
+    Lib1.EffLabel x0 x1 =>
+      emit7 c x0
+      emit8 c x1
+
+emit7 c x =
+  intern c x
+
+emit8 c x =
+  emit9 c x
+
+emit9 : Output -> Lib2.TyConOrigin -> Unit
+emit9 c x =
+  match x
+    Lib2.OriginBuiltin =>
+      number c 0
+    Lib2.OriginModule x0 =>
+      number c 1
+      emit54 c x0
+    _ => c.ok := False
+
+emit10 c x =
+  emit11 c x
+
+emit11 : Output -> Lib3.Authority -> Unit
+emit11 c x =
+  match x
+    Lib3.AConst x0 =>
+      number c 0
+      emit12 c x0
+    Lib3.AJoin x0 =>
+      number c 1
+      emit274 c x0
+    Lib3.AVar x0 =>
+      number c 2
+      emit255 c x0
+    _ => c.ok := False
+
+emit12 c x =
+  emit13 c x
+
+emit13 : Output -> Lib4.Param -> Unit
+emit13 c x =
+  match x
+    Lib4.PPath x0 =>
+      number c 0
+      emit15 c x0
+    Lib4.PPrefix x0 =>
+      number c 1
+      emit16 c x0
+    Lib4.PSet x0 =>
+      number c 2
+      emit14 c x0
+    Lib4.PUnit =>
+      number c 3
+    _ => c.ok := False
+
+emit14 c x =
+  match x
+    None =>
+      number c 0
+    Some x0 =>
+      number c 1
+      emit276 c x0
+
+emit15 c x =
+  match x
+    None =>
+      number c 0
+    Some x0 =>
+      number c 1
+      emit278 c x0
+
+emit16 c x =
+  match x
+    None =>
+      ()
+    _ => c.ok := False
+
+emit17 c x =
+  emit18 c x
+
+emit18 : Output -> Lib5.ModuleInterface -> Unit
+emit18 c x =
+  match x
+    Lib5.ModuleInterface x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 =>
+      emit19 c x0
+      emit25 c x1
+      emit26 c x2
+      emit27 c x3
+      emit58 c x4
+      emit68 c x5
+      emit69 c x6
+      emit70 c x7
+      emit108 c x8
+      emit122 c x9
+      emit148 c x10
+      emit162 c x11
+      emit163 c x12
+      emit169 c x13
+      emit170 c x14
+      emit185 c x15
+      emit186 c x16
+      emit187 c x17
+      emit188 c x18
+      emit189 c x19
+      emit190 c x20
+      emit191 c x21
+      emit204 c x22
+      emit205 c x23
+      emit206 c x24
+      emit207 c x25
+      emit212 c x26
+
+emit19 c x =
+  emit20 c x
+
+emit20 : Output -> Lib5.ModuleKey -> Unit
+emit20 c x =
+  match x
+    Lib5.ModuleKey x0 x1 x2 x3 =>
+      emit21 c x0
+      emit22 c x1
+      emit23 c x2
+      emit24 c x3
+
+emit21 c x =
+  intern c x
+
+emit22 c x =
+  intern c x
+
+emit23 c x =
+  if isEmpty x then () else c.ok := False
+
+emit24 c x =
+  intern c x
+
+emit25 c x =
+  intern c x
+
+emit26 c x =
+  signedNumber c x
+
+emit27 c x =
+  match x
+    (x0, x1) =>
+      emit28 c x0
+      emit29 c x1
+
+emit28 c x =
+  intern c x
+
+emit29 c x =
+  match x
+    (x0, x1, x2) =>
+      emit30 c x0
+      emit56 c x1
+      emit57 c x2
+
+emit30 c x =
+  number c (length x)
+  each (emit31 c) x
+
+emit31 c x =
+  match x
+    (x0, x1) =>
+      emit32 c x0
+      emit33 c x1
+
+emit32 c x =
+  intern c x
+
+emit33 c x =
+  emit34 c x
+
+emit34 : Output -> Lib6.PubScheme -> Unit
+emit34 c x =
+  match x
+    Lib6.PubScheme x0 x1 =>
+      emit35 c x0
+      emit55 c x1
+
+emit35 c x =
+  emit36 c x
+
+emit36 : Output -> Lib7.Scheme -> Unit
+emit36 c x =
+  match x
+    Lib7.Forall x0 x1 x2 x3 x4 x5 =>
+      emit37 c x0
+      emit38 c x1
+      emit39 c x2
+      emit40 c x3
+      emit41 c x4
+      emit45 c x5
+
+emit37 c x =
+  number c (length x)
+  each (emit213 c) x
+
+emit38 c x =
+  number c (length x)
+  each (emit214 c) x
+
+emit39 c x =
+  number c (length x)
+  each (emit252 c) x
+
+emit40 c x =
+  if isEmpty x then () else c.ok := False
+
+emit41 c x =
+  emit42 c x
+
+emit42 : Output -> Lib1.EffRow -> Unit
+emit42 c x =
+  match x
+    Lib1.EffRow x0 x1 =>
+      emit43 c x0
+      emit44 c x1
+
+emit43 c x =
+  number c (length x)
+  each (emit243 c) x
+
+emit44 c x =
+  match x
+    None =>
+      number c 0
+    Some x0 =>
+      number c 1
+      emit215 c x0
+
+emit45 c x =
+  emit46 c x
+
+emit46 : Output -> Lib7.Mono -> Unit
+emit46 c x =
+  match x
+    Lib7.TApp x0 x1 =>
+      number c 0
+      emit48 c x0
+      emit51 c x1
+    Lib7.TAuth x0 =>
+      number c 1
+      emit263 c x0
+    Lib7.TCon x0 x1 =>
+      number c 2
+      emit49 c x0
+      emit50 c x1
+    Lib7.TEff x0 =>
+      number c 3
+      emit242 c x0
+    Lib7.TFun x0 x1 x2 =>
+      number c 4
+      emit47 c x0
+      emit52 c x1
+      emit53 c x2
+    Lib7.TQual x0 x1 =>
+      number c 5
+      emit253 c x0
+      emit254 c x1
+    Lib7.TVar x0 =>
+      number c 6
+      emit179 c x0
+    _ => c.ok := False
+
+emit47 c x =
+  emit46 c x
+
+emit48 c x =
+  emit46 c x
+
+emit49 c x =
+  intern c x
+
+emit50 c x =
+  emit9 c x
+
+emit51 c x =
+  emit46 c x
+
+emit52 c x =
+  emit42 c x
+
+emit53 c x =
+  emit46 c x
+
+emit54 c x =
+  intern c x
+
+emit55 c x =
+  number c (length x)
+  each (emit219 c) x
+
+emit56 c x =
+  if isEmpty x then () else c.ok := False
+
+emit57 c x =
+  if isEmpty x then () else c.ok := False
+
+emit58 c x =
+  number c (length x)
+  each (emit59 c) x
+
+emit59 c x =
+  match x
+    (x0, x1) =>
+      emit60 c x0
+      emit61 c x1
+
+emit60 c x =
+  intern c x
+
+emit61 c x =
+  emit62 c x
+
+emit62 : Output -> Lib5.FrozenExport -> Unit
+emit62 c x =
+  match x
+    Lib5.FrozenExport x0 x1 x2 x3 =>
+      emit63 c x0
+      emit64 c x1
+      emit66 c x2
+      emit67 c x3
+
+emit63 c x =
+  emit34 c x
+
+emit64 c x =
+  match x
+    None =>
+      number c 0
+    Some x0 =>
+      number c 1
+      emit65 c x0
+
+emit65 c x =
+  emit34 c x
+
+emit66 c x =
+  number c (if x then 1 else 0)
+
+emit67 c x =
+  number c (if x then 1 else 0)
+
+emit68 c x =
+  if isEmpty x then () else c.ok := False
+
+emit69 c x =
+  if isEmpty x then () else c.ok := False
+
+emit70 c x =
+  number c (length x)
+  each (emit71 c) x
+
+emit71 c x =
+  match x
+    (x0, x1) =>
+      emit72 c x0
+      emit82 c x1
+
+emit72 c x =
+  emit73 c x
+
+emit73 : Output -> Lib2.TabKey -> Unit
+emit73 c x =
+  match x
+    Lib2.TkIdent x0 =>
+      emit74 c x0
+    _ => c.ok := False
+
+emit74 c x =
+  emit75 c x
+
+emit75 : Output -> Lib2.Ident -> Unit
+emit75 c x =
+  match x
+    Lib2.Ident x0 x1 x2 =>
+      emit76 c x0
+      emit78 c x1
+      emit81 c x2
+
+emit76 c x =
+  emit77 c x
+
+emit77 : Output -> Lib2.Ns -> Unit
+emit77 c x =
+  match x
+    Lib2.NsCtor =>
+      number c 0
+    Lib2.NsType =>
+      number c 1
+    _ => c.ok := False
+
+emit78 c x =
+  emit79 c x
+
+emit79 : Output -> Lib2.IdentOrigin -> Unit
+emit79 c x =
+  match Lib2.identOriginFold None (s => Some s) x
+    None =>
+      c.ok := False
+    Some name =>
+      emit80 c name
+
+emit80 c x =
+  intern c x
+
+emit81 c x =
+  intern c x
+
+emit82 c x =
+  match x
+    (x0, x1, x2) =>
+      emit83 c x0
+      emit85 c x1
+      emit86 c x2
+
+emit83 c x =
+  emit84 c x
+
+emit84 : Output -> Lib2.DataVis -> Unit
+emit84 c x =
+  match x
+    Lib2.VisAbstract =>
+      number c 0
+    Lib2.VisPrivate =>
+      number c 1
+    Lib2.VisPublic =>
+      number c 2
+
+emit85 c x =
+  number c (length x)
+  each (emit244 c) x
+
+emit86 c x =
+  number c (length x)
+  each (emit87 c) x
+
+emit87 c x =
+  emit88 c x
+
+emit88 : Output -> Lib2.Variant -> Unit
+emit88 c x =
+  match x
+    Lib2.Variant x0 x1 =>
+      emit89 c x0
+      emit90 c x1
+
+emit89 c x =
+  intern c x
+
+emit90 c x =
+  emit91 c x
+
+emit91 : Output -> Lib2.ConPayload -> Unit
+emit91 c x =
+  match x
+    Lib2.ConNamed x0 x1 =>
+      number c 0
+      emit92 c x0
+      emit105 c x1
+    Lib2.ConPos x0 =>
+      number c 1
+      emit106 c x0
+
+emit92 c x =
+  number c (length x)
+  each (emit93 c) x
+
+emit93 c x =
+  emit94 c x
+
+emit94 : Output -> Lib2.Field -> Unit
+emit94 c x =
+  match x
+    Lib2.Field x0 x1 =>
+      emit95 c x0
+      emit96 c x1
+
+emit95 c x =
+  intern c x
+
+emit96 c x =
+  emit97 c x
+
+emit97 : Output -> Lib2.Ty -> Unit
+emit97 c x =
+  match x
+    Lib2.TyApp x0 x1 =>
+      number c 0
+      emit98 c x0
+      emit102 c x1
+    Lib2.TyCon x0 x1 x2 =>
+      number c 1
+      emit99 c x0
+      emit100 c x1
+      emit101 c x2
+    Lib2.TyEffect x0 x1 x2 =>
+      number c 2
+      emit248 c x0
+      emit249 c x1
+      emit251 c x2
+    Lib2.TyFun x0 x1 =>
+      number c 3
+      emit246 c x0
+      emit247 c x1
+    Lib2.TyQual x0 x1 x2 =>
+      number c 4
+      emit264 c x0
+      emit265 c x1
+      emit269 c x2
+    Lib2.TyTuple x0 =>
+      number c 5
+      emit103 c x0
+    Lib2.TyVar x0 =>
+      number c 6
+      emit245 c x0
+    _ => c.ok := False
+
+emit98 c x =
+  emit97 c x
+
+emit99 c x =
+  intern c x
+
+emit100 c x =
+  match x
+    None =>
+      ()
+    _ => c.ok := False
+
+emit101 c x =
+  emit9 c x
+
+emit102 c x =
+  emit97 c x
+
+emit103 c x =
+  number c (length x)
+  each (emit104 c) x
+
+emit104 c x =
+  emit97 c x
+
+emit105 c x =
+  number c (if x then 1 else 0)
+
+emit106 c x =
+  number c (length x)
+  each (emit107 c) x
+
+emit107 c x =
+  emit97 c x
+
+emit108 c x =
+  emit109 c (Lib8.spRows x)
+  emit117 c (Lib8.spFloor x)
+  emit121 c (Lib8.spCollided x)
+
+emit109 c x =
+  match x
+    Lib9.Bin x0 x1 x2 x3 x4 =>
+      number c 0
+      emit110 c x0
+      emit111 c x1
+      emit112 c x2
+      emit109 c x3
+      emit109 c x4
+    Lib9.Tip =>
+      number c 1
+
+emit110 c x =
+  signedNumber c x
+
+emit111 c x =
+  intern c x
+
+emit112 c x =
+  if length x == 1 then () else c.ok := False
+  each (emit113 c) x
+
+emit113 c x =
+  match x
+    (x0, x1, x2) =>
+      emit114 c x0
+      emit115 c x1
+      emit116 c x2
+
+emit114 c x =
+  emit75 c x
+
+emit115 c x =
+  intern c x
+
+emit116 c x =
+  emit34 c x
+
+emit117 c x =
+  match x
+    Lib9.Bin x0 x1 x2 x3 x4 =>
+      number c 0
+      emit118 c x0
+      emit119 c x1
+      emit120 c x2
+      emit117 c x3
+      emit117 c x4
+    Lib9.Tip =>
+      number c 1
+
+emit118 c x =
+  signedNumber c x
+
+emit119 c x =
+  intern c x
+
+emit120 c x =
+  emit34 c x
+
+emit121 c x =
+  if isEmpty x then () else c.ok := False
+
+emit122 c x =
+  emit123 c (Lib8.spRows x)
+  emit143 c (Lib8.spFloor x)
+  emit147 c (Lib8.spCollided x)
+
+emit123 c x =
+  match x
+    Lib9.Bin x0 x1 x2 x3 x4 =>
+      number c 0
+      emit124 c x0
+      emit125 c x1
+      emit126 c x2
+      emit123 c x3
+      emit123 c x4
+    Lib9.Tip =>
+      number c 1
+
+emit124 c x =
+  signedNumber c x
+
+emit125 c x =
+  intern c x
+
+emit126 c x =
+  if length x == 1 then () else c.ok := False
+  each (emit127 c) x
+
+emit127 c x =
+  match x
+    (x0, x1, x2) =>
+      emit128 c x0
+      emit129 c x1
+      emit130 c x2
+
+emit128 c x =
+  emit75 c x
+
+emit129 c x =
+  intern c x
+
+emit130 c x =
+  emit131 c x
+
+emit131 : Output -> Lib10.RecordInfo -> Unit
+emit131 c x =
+  match x
+    Lib10.RecordInfo x0 x1 x2 x3 x4 =>
+      emit132 c x0
+      emit133 c x1
+      emit134 c x2
+      emit135 c x3
+      emit139 c x4
+
+emit132 c x =
+  if isEmpty x then () else c.ok := False
+
+emit133 c x =
+  if isEmpty x then () else c.ok := False
+
+emit134 c x =
+  emit46 c x
+
+emit135 c x =
+  number c (length x)
+  each (emit136 c) x
+
+emit136 c x =
+  match x
+    (x0, x1) =>
+      emit137 c x0
+      emit138 c x1
+
+emit137 c x =
+  intern c x
+
+emit138 c x =
+  emit46 c x
+
+emit139 c x =
+  match x
+    Lib9.Bin x0 x1 x2 x3 x4 =>
+      number c 0
+      emit140 c x0
+      emit141 c x1
+      emit142 c x2
+      emit139 c x3
+      emit139 c x4
+    Lib9.Tip =>
+      number c 1
+
+emit140 c x =
+  signedNumber c x
+
+emit141 c x =
+  intern c x
+
+emit142 c x =
+  emit46 c x
+
+emit143 c x =
+  match x
+    Lib9.Bin x0 x1 x2 x3 x4 =>
+      number c 0
+      emit144 c x0
+      emit145 c x1
+      emit146 c x2
+      emit143 c x3
+      emit143 c x4
+    Lib9.Tip =>
+      number c 1
+
+emit144 c x =
+  signedNumber c x
+
+emit145 c x =
+  intern c x
+
+emit146 c x =
+  emit131 c x
+
+emit147 c x =
+  if isEmpty x then () else c.ok := False
+
+emit148 c x =
+  number c (length x)
+  each (emit149 c) x
+
+emit149 c x =
+  match x
+    (x0, x1) =>
+      emit150 c x0
+      emit151 c x1
+
+emit150 c x =
+  intern c x
+
+emit151 c x =
+  number c (length x)
+  each (emit152 c) x
+
+emit152 c x =
+  emit153 c x
+
+emit153 : Output -> Lib10.PredicateSlot -> Unit
+emit153 c x =
+  match x
+    Lib10.PredicateSlot x0 x1 x2 =>
+      emit154 c x0
+      emit158 c x1
+      emit160 c x2
+
+emit154 c x =
+  emit155 c x
+
+emit155 : Output -> Lib7.IfaceRef -> Unit
+emit155 c x =
+  match x
+    Lib7.IfaceRef x0 x1 =>
+      emit156 c x0
+      emit157 c x1
+
+emit156 c x =
+  intern c x
+
+emit157 c x =
+  emit9 c x
+
+emit158 c x =
+  emit159 c x
+
+emit159 : Output -> Lib10.PredicateSlotArgs -> Unit
+emit159 c x =
+  match x
+    Lib10.PSArgsKnown x0 =>
+      number c 0
+      emit177 c x0
+    Lib10.PSArgsUnknown =>
+      number c 1
+
+emit160 c x =
+  if length x == 1 then () else c.ok := False
+  each (emit161 c) x
+
+emit161 c x =
+  signedNumber c x
+
+emit162 c x =
+  number c (length x)
+  each (emit225 c) x
+
+emit163 c x =
+  number c (length x)
+  each (emit164 c) x
+
+emit164 c x =
+  match x
+    (x0, x1) =>
+      emit165 c x0
+      emit166 c x1
+
+emit165 c x =
+  intern c x
+
+emit166 c x =
+  emit167 c x
+
+emit167 : Output -> Lib10.CDeclaredPrefix -> Unit
+emit167 c x =
+  match x
+    Lib10.CDPLen x0 =>
+      emit168 c x0
+    _ => c.ok := False
+
+emit168 c x =
+  signedNumber c x
+
+emit169 c x =
+  number c (length x)
+  each (emit231 c) x
+
+emit170 c x =
+  if length x == 3 then () else c.ok := False
+  each (emit171 c) x
+
+emit171 c x =
+  match x
+    (x0, x1) =>
+      emit172 c x0
+      emit173 c x1
+
+emit172 c x =
+  intern c x
+
+emit173 c x =
+  if length x == 1 then () else c.ok := False
+  each (emit174 c) x
+
+emit174 c x =
+  emit175 c x
+
+emit175 : Output -> Lib10.MethodPredicateSlot -> Unit
+emit175 c x =
+  match x
+    Lib10.MethodPredicateSlot x0 x1 =>
+      emit176 c x0
+      emit183 c x1
+
+emit176 c x =
+  emit153 c x
+
+emit177 c x =
+  if length x == 1 then () else c.ok := False
+  each (emit178 c) x
+
+emit178 c x =
+  emit46 c x
+
+emit179 c x =
+  let (known, ix) = identify c.typesCells (keytypes (!x)) sametypes x
+  if known then
+    number c 1
+    number c ix
+  else
+    number c 0
+    number c ix
+    emit180 c (!x)
+
+emit180 : Output -> Lib7.Tyvar -> Unit
+emit180 c x =
+  match x
+    Lib7.Unbound x0 x1 =>
+      emit181 c x0
+      emit182 c x1
+    _ => c.ok := False
+
+emit181 c x =
+  signedNumber c x
+
+emit182 c x =
+  signedNumber c x
+
+emit183 c x =
+  if length x == 1 then () else c.ok := False
+  each (emit184 c) x
+
+emit184 c x =
+  signedNumber c x
+
+emit185 c x =
+  if isEmpty x then () else c.ok := False
+
+emit186 c x =
+  number c (length x)
+  each (emit236 c) x
+
+emit187 c x =
+  if isEmpty x then () else c.ok := False
+
+emit188 c x =
+  if isEmpty x then () else c.ok := False
+
+emit189 c x =
+  number c (if x then 1 else 0)
+
+emit190 c x =
+  if isEmpty x then () else c.ok := False
+
+emit191 c x =
+  number c (length x)
+  each (emit192 c) x
+
+emit192 c x =
+  emit193 c x
+
+emit193 : Output -> Lib11.BinderRow -> Unit
+emit193 c x =
+  match x
+    Lib11.BinderRow x0 x1 x2 x3 x4 =>
+      emit194 c x0
+      emit198 c x1
+      emit199 c x2
+      emit201 c x3
+      emit202 c x4
+
+emit194 c x =
+  emit195 c x
+
+emit195 : Output -> Lib2.BinderId -> Unit
+emit195 c x =
+  match x
+    Lib2.BinderId x0 x1 =>
+      emit196 c x0
+      emit197 c x1
+
+emit196 c x =
+  intern c x
+
+emit197 c x =
+  signedNumber c x
+
+emit198 c x =
+  intern c x
+
+emit199 c x =
+  emit200 c x
+
+emit200 : Output -> Lib11.RuntimeType -> Unit
+emit200 c x =
+  match x
+    Lib11.RTBool =>
+      number c 0
+    Lib11.RTChar =>
+      number c 1
+    Lib11.RTCon =>
+      number c 2
+    Lib11.RTFloat =>
+      number c 3
+    Lib11.RTI32 =>
+      number c 4
+    Lib11.RTI64 =>
+      number c 5
+    Lib11.RTInt =>
+      number c 6
+    Lib11.RTString =>
+      number c 7
+    Lib11.RTU16 =>
+      number c 8
+    Lib11.RTU32 =>
+      number c 9
+    Lib11.RTU64 =>
+      number c 10
+    Lib11.RTU8 =>
+      number c 11
+    Lib11.RTUnit =>
+      number c 12
+    Lib11.RTValue =>
+      number c 13
+
+emit201 c x =
+  match x
+    None =>
+      number c 0
+    Some x0 =>
+      number c 1
+      emit203 c x0
+
+emit202 c x =
+  number c (if x then 1 else 0)
+
+emit203 c x =
+  emit200 c x
+
+emit204 c x =
+  number c (length x)
+  each (emit270 c) x
+
+emit205 c x =
+  if isEmpty x then () else c.ok := False
+
+emit206 c x =
+  if isEmpty x then () else c.ok := False
+
+emit207 c x =
+  emit208 c x
+
+emit208 : Output -> Lib10.PublishedInvocationView -> Unit
+emit208 c x =
+  match x
+    Lib10.PublishedInvocationView x0 x1 x2 =>
+      emit209 c x0
+      emit210 c x1
+      emit211 c x2
+
+emit209 c x =
+  if isEmpty x then () else c.ok := False
+
+emit210 c x =
+  if isEmpty x then () else c.ok := False
+
+emit211 c x =
+  if isEmpty x then () else c.ok := False
+
+emit212 c x =
+  match x
+    None =>
+      ()
+    _ => c.ok := False
+
+emit213 c x =
+  signedNumber c x
+
+emit214 c x =
+  signedNumber c x
+
+emit215 c x =
+  let (known, ix) = identify c.effectsCells (keyeffects (!x)) sameeffects x
+  if known then
+    number c 1
+    number c ix
+  else
+    number c 0
+    number c ix
+    emit216 c (!x)
+
+emit216 : Output -> Lib1.Effvar -> Unit
+emit216 c x =
+  match x
+    Lib1.EUnbound x0 x1 =>
+      emit217 c x0
+      emit218 c x1
+    _ => c.ok := False
+
+emit217 c x =
+  signedNumber c x
+
+emit218 c x =
+  signedNumber c x
+
+emit219 c x =
+  emit220 c x
+
+emit220 : Output -> Lib7.VecObl -> Unit
+emit220 c x =
+  match x
+    Lib7.VecObl x0 x1 x2 =>
+      emit221 c x0
+      emit222 c x1
+      emit224 c x2
+
+emit221 c x =
+  emit155 c x
+
+emit222 c x =
+  if length x == 1 then () else c.ok := False
+  each (emit223 c) x
+
+emit223 c x =
+  signedNumber c x
+
+emit224 c x =
+  if isEmpty x then () else c.ok := False
+
+emit225 c x =
+  match x
+    (x0, x1) =>
+      emit226 c x0
+      emit229 c x1
+
+emit226 c x =
+  match x
+    (x0, x1) =>
+      emit227 c x0
+      emit228 c x1
+
+emit227 c x =
+  intern c x
+
+emit228 c x =
+  intern c x
+
+emit229 c x =
+  number c (length x)
+  each (emit230 c) x
+
+emit230 c x =
+  emit153 c x
+
+emit231 c x =
+  match x
+    (x0, x1) =>
+      emit232 c x0
+      emit235 c x1
+
+emit232 c x =
+  match x
+    (x0, x1) =>
+      emit233 c x0
+      emit234 c x1
+
+emit233 c x =
+  intern c x
+
+emit234 c x =
+  intern c x
+
+emit235 c x =
+  emit167 c x
+
+emit236 c x =
+  match x
+    (x0, x1) =>
+      emit237 c x0
+      emit240 c x1
+
+emit237 c x =
+  match x
+    (x0, x1) =>
+      emit238 c x0
+      emit239 c x1
+
+emit238 c x =
+  intern c x
+
+emit239 c x =
+  intern c x
+
+emit240 c x =
+  number c (length x)
+  each (emit241 c) x
+
+emit241 c x =
+  emit220 c x
+
+emit242 c x =
+  emit42 c x
+
+emit243 c x =
+  emit4 c x
+
+emit244 c x =
+  intern c x
+
+emit245 c x =
+  intern c x
+
+emit246 c x =
+  emit97 c x
+
+emit247 c x =
+  emit97 c x
+
+emit248 c x =
+  if isEmpty x then () else c.ok := False
+
+emit249 c x =
+  if length x == 1 then () else c.ok := False
+  each (emit250 c) x
+
+emit250 c x =
+  intern c x
+
+emit251 c x =
+  emit97 c x
+
+emit252 c x =
+  signedNumber c x
+
+emit253 c x =
+  emit46 c x
+
+emit254 c x =
+  emit11 c x
+
+emit255 c x =
+  let (known, ix) = identify c.authoritiesCells (keyauthorities (!x)) sameauthorities x
+  if known then
+    number c 1
+    number c ix
+  else
+    number c 0
+    number c ix
+    emit256 c (!x)
+
+emit256 : Output -> Lib3.Authvar -> Unit
+emit256 c x =
+  match x
+    Lib3.AUnbound x0 x1 x2 x3 x4 =>
+      emit257 c x0
+      emit258 c x1
+      emit259 c x2
+      emit260 c x3
+      emit261 c x4
+    _ => c.ok := False
+
+emit257 c x =
+  signedNumber c x
+
+emit258 c x =
+  signedNumber c x
+
+emit259 c x =
+  emit13 c x
+
+emit260 c x =
+  number c (if x then 1 else 0)
+
+emit261 c x =
+  match x
+    Some x0 =>
+      emit262 c x0
+    _ => c.ok := False
+
+emit262 c x =
+  intern c x
+
+emit263 c x =
+  emit11 c x
+
+emit264 c x =
+  emit97 c x
+
+emit265 c x =
+  if length x == 1 then () else c.ok := False
+  each (emit266 c) x
+
+emit266 c x =
+  emit267 c x
+
+emit267 : Output -> Lib2.EffParamTy -> Unit
+emit267 c x =
+  match x
+    Lib2.EPName x0 =>
+      emit268 c x0
+    _ => c.ok := False
+
+emit268 c x =
+  intern c x
+
+emit269 c x =
+  match x
+    None =>
+      ()
+    _ => c.ok := False
+
+emit270 c x =
+  match x
+    (x0, x1) =>
+      emit271 c x0
+      emit272 c x1
+
+emit271 c x =
+  intern c x
+
+emit272 c x =
+  number c (length x)
+  each (emit273 c) x
+
+emit273 c x =
+  signedNumber c x
+
+emit274 c x =
+  if length x == 2 then () else c.ok := False
+  each (emit275 c) x
+
+emit275 c x =
+  emit11 c x
+
+emit276 c x =
+  number c (length x)
+  each (emit277 c) x
+
+emit277 c x =
+  intern c x
+
+emit278 c x =
+  intern c x
+
+export
+serialize x =
+  let c = Output (Ref True) (Ref []) (Ref []) (Ref Table.Tip) (Ref 0) (ids ()) (ids ()) (ids ())
+  emit0 c x
+  if c.ok.value then
+    Some (stringFromUtf8Bytes (arrayFromList (reverse c.bytes.value)), reverse c.pool.value, total c.typesCells, total c.effectsCells, total c.authoritiesCells)
+  else
+    None

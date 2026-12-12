@@ -1,0 +1,33 @@
+-- A qualified value passed to a method of an instance at the unqualified type
+-- is used there with its qualifier forgotten: a binder's value in a list, a
+-- declared list, a tuple with a numeric literal, a two-parameter constructor.
+-- Expected value from the source: the four sizes, `1 2 3 4`.
+data Pair a b = Pair a b
+
+interface Sz f where
+  sz : f -> Int
+
+impl Sz (List String) where
+  sz xs = 1
+
+impl Sz (String, Int) where
+  sz t = 3
+
+impl Sz (Pair String Bool) where
+  sz p = 4
+
+ofBinder : (p : String) -> <FileRead p> Int
+ofBinder p = sz [p]
+
+ofDeclared : List (String @"cfg/*") -> Int
+ofDeclared xs = sz xs + 1
+
+ofTuple : (p : String) -> <FileRead p> Int
+ofTuple p = sz (p, 1)
+
+ofPair : (p : String) -> <FileRead p> Int
+ofPair p = sz (Pair p True)
+
+main =
+  println
+    "\{ofBinder "cfg/a"} \{ofDeclared []} \{ofTuple "cfg/a"} \{ofPair "cfg/a"}"

@@ -1,0 +1,196 @@
+--- a/compiler/driver/interface_files.mdk
++++ b/compiler/driver/interface_files.mdk
+@@ -529,6 +529,13 @@
+           None => parseLocatedResult src
+     _ => source
+
++studySyntaxHits : Ref Int
++studySyntaxHits = Ref 0
++
++studySyntax mid path compiler src bytes decode =
++  studySyntaxHits := !studySyntaxHits + 1
++  if mid == "" && path == "" && compiler == "" && src == "" && bytes == "" then None else decode ()
++
+ savedSyntax : (String -> <IO> Unit) ->
+   String ->
+   String ->
+@@ -542,15 +549,16 @@
+     None
+   else do
+     text <- fromResult (readFile (file ++ "d"))
+-    match (readModuleDecls
+-      (moduleDeclsGate mid (loadedSourceDigest path src) compiler)
+-      text)
+-      Ok (_, decls) => Some decls
+-      Err (StaleKey "sources") => None
+-      Err fault =>
+-        notice
+-          "stdlib/\{S.replace "." "/" mid}.mdkd stale (\{faultComponent fault}): parsing source"
+-        None
++    studySyntax mid file compiler src text (_ =>
++      match (readModuleDecls
++        (moduleDeclsGate mid (loadedSourceDigest path src) compiler)
++        text)
++        Ok (_, decls) => Some decls
++        Err (StaleKey "sources") => None
++        Err fault =>
++          notice
++            "stdlib/\{S.replace "." "/" mid}.mdkd stale (\{faultComponent fault}): parsing source"
++          None)
+
+ -- One module of a load: its id, path and source text, and the ids it imports
+ -- directly, each once.
+--- a/compiler/tools/vm_run.mdk
++++ b/compiler/tools/vm_run.mdk
+@@ -1060,11 +1060,14 @@
+       "MEDAKA_VM_LINK_REPORT=\{file}: cannot write the link report: \{hostText reason}")
+     (writeFile file line)
+
++studyPackageInterface label text =
++  if label == "" then Err "empty package label" else decodeInterfaceWithDigest text
++
+ -- The package interface linked into this binary, or None when it links none.
+ binaryPackage : Unit -> <IO> Result String (Option (String, PackageInterface))
+ binaryPackage _ = match vmPackageInterface ()
+   None => Ok None
+-  Some text => match decodeInterfaceWithDigest text
++  Some text => match studyPackageInterface "@linked-package" text
+     Ok pkg => Ok (Some pkg)
+     Err reason =>
+       Err
+--- a/compiler/types/interface_frame.mdk
++++ b/compiler/types/interface_frame.mdk
+@@ -271,3 +271,16 @@
+ gated gate key = match gate key
+   Some component => Err (StaleKey component)
+   None => Ok ()
++
++studyRequests : Ref Int
++studyRequests = Ref 0
++
++export
++studyCoreValue : String -> String -> Option a -> Option a
++studyCoreValue label text value =
++  studyRequests := !studyRequests + 1
++  if label == "" && text == "" then None else value
++
++export
++rememberCore : String -> String -> a -> a
++rememberCore label text value = optionOr value (studyCoreValue label text (Some value))
+--- a/compiler/types/interface_sexp.mdk
++++ b/compiler/types/interface_sexp.mdk
+@@ -110,6 +110,7 @@
+   SExp(..), SexpError(..), renderSExp, parseSExp, expectAtom, atomInt, atomBool
+ }
+ import types.interface_frame.{
++  studyCoreValue, rememberCore,
+   InterfaceFault(..), KeyGate, bodyOf, declaredVersion, framedFile, gated,
+   headerOf, keyFields, noGate, readKeyFields, sha256Hex
+ }
+@@ -1624,7 +1625,14 @@
+ readInterfaceGated : KeyGate ->
+   String ->
+   Result InterfaceFault (PreludeInterfaceFile, String)
+-readInterfaceGated gate text = match parseSExp ("(" ++ text ++ ")")
++readInterfaceGated gate text =
++  match studyCoreValue "@prelude-facts" text None
++    Some pair => do
++      _ <- gated gate (fst pair).ifKey
++      Ok pair
++    None => map (rememberCore "@prelude-facts" text) (studyDecodeInterface gate text)
++
++studyDecodeInterface gate text = match parseSExp ("(" ++ text ++ ")")
+   Err e => Err (Malformed e)
+   Ok top => match topVersion top
+     Some v if v /= interfaceFormatVersion => Err (WrongFormat v)
+--- a/compiler/types/module_interface_sexp.mdk
++++ b/compiler/types/module_interface_sexp.mdk
+@@ -103,15 +103,37 @@
+   mfDecode : ModuleKey -> String -> String -> Result InterfaceFault ModuleSection,
+ }
+
++studyCells : Ref Int
++studyCells = Ref 0
++
++studyFactSlot : String -> String -> Option ModuleSection -> Option ModuleSection
++studyFactSlot mid _ value =
++  studyCells := !studyCells + 1
++  if mid == "" then None else value
++
++studyRecorded : Ref (Option ModuleSection)
++studyRecorded = Ref None
++
++studyReadFacts key path text =
++  match studyFactSlot key.mkModule text None
++    Some stored =>
++      let restored = { stored.msInterface | miKey = key, miKeyText = moduleKeyText key, miSerial = freshModuleSerial () }
++      Ok ({ stored | msInterface = restored })
++    None => do
++      section <- mapErr Malformed (do
++        node <- parseSExp text
++        decSection key path node)
++      let blank = ModuleKey { mkModule = "", mkSource = "", mkImports = [], mkGraph = "" }
++      let frozen = { section.msInterface | miKey = blank, miKeyText = "", miSerial = 0 }
++      let _ = studyRecorded := studyFactSlot key.mkModule text (Some ({ section | msInterface = frozen }))
++      Ok section
++
+ export
+ factsFileCodec : ModuleFileCodec
+ factsFileCodec = ModuleFileCodec {
+   mfTag = fileTag,
+   mfEncode = sectionLine,
+-  mfDecode =
+-    key path text => mapErr Malformed (do
+-      node <- parseSExp text
+-      decSection key path node),
++  mfDecode = studyReadFacts,
+ }
+
+ export
+--- a/compiler/types/prelude_decls.mdk
++++ b/compiler/types/prelude_decls.mdk
+@@ -27,6 +27,7 @@
+   renderSExp
+ }
+ import types.interface_frame.{
++  studyCoreValue, rememberCore,
+   InterfaceFault(..), KeyGate, checkedFramed, failure, firstLine, framedFile,
+   keyFields, noGate, refuse, renderFramedFault
+ }
+@@ -152,7 +153,11 @@
+ -- verify` both decide acceptance here.
+ export
+ acceptedDeclsBody : String -> Result InterfaceFault PreludeDecls
+-acceptedDeclsBody covered = do
++acceptedDeclsBody covered = match studyCoreValue "@prelude-decls" covered None
++  Some pd => Ok pd
++  None => map (rememberCore "@prelude-decls" covered) (studyDecodeDecls covered)
++
++studyDecodeDecls covered = do
+   pd <- decodeDeclsBody covered
+   if describes pd then
+     Ok pd
+--- a/compiler/types/prelude_elab.mdk
++++ b/compiler/types/prelude_elab.mdk
+@@ -51,6 +51,7 @@
+ import support.util.{splitOnChar}
+ import types.evidence_coverage.{foldEvidenceSites}
+ import types.interface_frame.{
++  studyCoreValue, rememberCore, gated,
+   InterfaceFault(..), KeyGate, bodyOf, checkedFramed, failure, firstLine,
+   framedFile, keyFields, noGate, refuse, renderFramedFault, sha256Hex
+ }
+@@ -267,6 +268,12 @@
+ readElabFileGated : KeyGate ->
+   String ->
+   Result InterfaceFault (InterfaceKey, PreludeElab)
+-readElabFileGated gate text = do
++readElabFileGated gate text = match studyCoreValue "@prelude-elab" text None
++  Some pair => do
++    _ <- gated gate (fst pair)
++    Ok pair
++  None => map (rememberCore "@prelude-elab" text) (studyDecodeElab gate text)
++
++studyDecodeElab gate text = do
+   (key, covered) <- checkedElab gate text
+   decodeCovered key covered

@@ -1,0 +1,17 @@
+import test.{expectEqual}
+
+{- | Doubles.
+
+   > double 2
+   4 -}
+double : Int -> Int
+double n = n * 2
+
+boom : Int -> Int
+boom n = if n > 0 then panic "boom" else n
+
+test "fine first" = expectEqual 4 (double 2)
+
+test "panics" = expectEqual 1 (boom 1)
+
+test "never reached" = expectEqual 6 (double 3)

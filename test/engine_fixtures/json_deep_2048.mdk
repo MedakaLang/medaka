@@ -1,0 +1,64 @@
+-- Every exported json function at the deepest accepted nesting (2048), for
+-- arrays, objects and a mix of the two. Each must stay under the node default
+-- stack on Wasm and under the 25000-frame limit on eval. A digest of lengths
+-- and equalities is printed, not the megabyte-sized text itself.
+import json.{
+  Json(..), parse, parseLines, stringify, stringifyLines, pretty, get, atPath
+}
+import list.{replicate}
+import string.{repeat}
+
+depth : Int
+depth = 2048
+
+arrayText : String
+arrayText = stringConcat [repeat depth "[", "1", repeat depth "]"]
+
+objectText : String
+objectText = stringConcat [repeat depth "{\"a\":", "1", repeat depth "}"]
+
+openMixed : Int -> String
+openMixed i = if isEven i then "[" else "{\"a\":"
+
+closeMixed : Int -> String
+closeMixed i = if isEven i then "]" else "}"
+
+mixedText : String
+mixedText = stringConcat [
+  stringConcat (map openMixed [0..=depth - 1]),
+  "1",
+  stringConcat (map (i => closeMixed (depth - 1 - i)) [0..=depth - 1]),
+]
+
+mixedSteps : List String
+mixedSteps = map (i => if isEven i then "0" else "a") [0..=depth - 2]
+
+digest : String -> List String -> String -> String
+digest label steps text = match (parse text, parse text)
+  (Ok j, Ok k) => stringConcat [
+    label,
+    " stringify=",
+    intToString (stringLength (stringify j)),
+    " pretty2=",
+    intToString (stringLength (pretty 2 j)),
+    " pretty0=",
+    intToString (stringLength (pretty 0 j)),
+    " eq=",
+    debug (j == k),
+    " ne=",
+    debug (j == JNull),
+    " get=",
+    debug (map (_ => ()) (get "a" j)),
+    " atPath=",
+    debug (map (_ => ()) (fromResult (atPath steps j))),
+    " lines=",
+    intToString (length (parseLines (stringConcat [text, "\n", text]))),
+    " out=",
+    intToString (stringLength (stringifyLines [j, k])),
+  ]
+  _ => stringConcat [label, " parse failed"]
+
+main =
+  println (digest "array" (replicate (depth - 1) "0") arrayText)
+  println (digest "object" (replicate (depth - 1) "a") objectText)
+  println (digest "mixed" mixedSteps mixedText)

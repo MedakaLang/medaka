@@ -1,0 +1,17 @@
+True
+True
+True
+(True, False, True)
+(2, 1, "aa")
+(Cell { row = 7, col = 2, tag = "z" }, 7, 5)
+(1, 1, 7)
+Cell { row = 1, col = 2, tag = "a" }
+Cell { row = 1, col = 2, tag = "a" }
+(True, False, True)
+(12, 12, 12)
+(3, 3, 0)
+(Rect { width = 9, height = 4 }, Rect { width = 3, height = 1 })
+[Rect { width = 3, height = 4 }, Rect { width = 3, height = 4 }, Circle { radius = 2 }, Circle { radius = 2 }]
+(True, False)
+(4, 5)
+(True, False)

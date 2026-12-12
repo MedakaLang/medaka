@@ -1,0 +1,45 @@
+-- split / replaceAll / lines over byte-offset search (stringFindBytesFrom): a
+-- one-byte, a two-byte and a three-byte separator, separators at the ends and
+-- side by side, no occurrence, and needles that begin like the separator but
+-- are not it. Each piece prints in <...> so an empty piece shows.
+import string.{join, lines, replaceAll, split}
+
+angle : String -> String
+angle s = "<" ++ s ++ ">"
+
+pieces : List String -> String
+pieces xs = "[" ++ join "," (map angle xs) ++ "]"
+
+main =
+  println
+    (join "\n" [
+      pieces (split "," "a,b,c"),
+      pieces (split ", " "x, y, z"),
+      pieces (split "→" "é→日本→ü"),
+      pieces (split "→" "a←b→c"),
+      pieces (split "," ",a,b,"),
+      pieces (split "," "a,,b"),
+      pieces (split "ab" "xababy"),
+      pieces (split "," "abc"),
+      pieces (split "," ""),
+      pieces (split "ab" "aab"),
+      pieces (split "aa" "aaa"),
+      pieces (split "" "abc"),
+      pieces (split "abc" "abc"),
+      angle (replaceAll "," ";" "a,b,c"),
+      angle (replaceAll ", " "+" "x, y, z"),
+      angle (replaceAll "→" "->" "é→日本→ü"),
+      angle (replaceAll "→" "->" "a←b"),
+      angle (replaceAll "," "" ",a,b,"),
+      angle (replaceAll "," "_" "a,,b"),
+      angle (replaceAll "ab" "X" "aab"),
+      angle (replaceAll "aa" "X" "aaa"),
+      angle (replaceAll "z" "Q" "abc"),
+      angle (replaceAll "" "Q" "abc"),
+      pieces (lines "a\nb\nc"),
+      pieces (lines "a\r\nb\r\n"),
+      pieces (lines "\n\nx"),
+      pieces (lines "é\n日本\nü"),
+      pieces (lines ""),
+      pieces (lines "abc"),
+    ])

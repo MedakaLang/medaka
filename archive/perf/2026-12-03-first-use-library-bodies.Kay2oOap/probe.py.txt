@@ -1,0 +1,39 @@
+from pathlib import Path
+import sys
+w=Path(sys.argv[1])/'compiler'
+p=w/'tools/run_cmd.mdk';t=p.read_text()
+t=t.replace('import frontend.ast.{Decl(..)}','import frontend.ast.{Decl(..), ImplMethod(..), Expr(..), Lit(..)}\nimport driver.main_autoprint.{autoPrintPinName, asyncMainPinName}\nimport support.ordmap.{omFromNames, omEmpty, omHasKey}')
+a=t.index('data RunInvocation')
+t=t[:a]+'''outline (DAttrib attrs inner) = DAttrib attrs (outline inner)
+outline (d@(DFunDef pub name pats _ loc binder)) =
+  if elem name [autoPrintPinName, asyncMainPinName] then d else DFunDef pub name pats (ELit (LInt 0)) loc binder
+outline (d@(DImpl { methods })) =
+  DImpl { d | methods = map ((ImplMethod name pats _) => ImplMethod name pats (ELit (LInt 0))) methods }
+outline (DTest pub name _) = DTest pub name (ELit (LInt 0))
+outline (DProp pub name params _) = DProp pub name params (ELit (LInt 0))
+outline d = d
+
+studyModules mode seeded mods =
+  let known = omFromNames seeded omEmpty
+  let one (mid, decls) =
+    if omHasKey mid known && mode == Some "before" then
+      (mid, desugarIn mid (map outline decls))
+    else
+      let fresh = desugarIn mid decls
+      (mid, if omHasKey mid known && mode == Some "after" then map outline fresh else fresh)
+  map one mods
+
+'''+t[a:]
+t=t.replace('let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods','let fullModules _ = map ((mid, ds) => (mid, desugarIn mid ds)) mods')
+t=t.replace('let seeded = seedRun runAbort drive prelude ownedStdlib modsWithPath modsD','''let (seeded, modsD) = match drive
+        ServeStdlib =>
+          let keys = seedRun runAbort drive prelude ownedStdlib modsWithPath []
+          (keys, studyModules (getEnv "VM_STUDY_LIB_BODIES") keys mods)
+        _ =>
+          let full = fullModules ()
+          (seedRun runAbort drive prelude ownedStdlib modsWithPath full, full)''')
+t=t.replace('let program = match modsWithPath','let program pairs = match modsWithPath').replace('FrontGraph modsWithPath modsD','FrontGraph modsWithPath pairs').replace('let frontOf drove =','let frontOf pairs drove =').replace('fiProgram = program,','fiProgram = program pairs,').replace('let front = frontOf drive','let front = frontOf modsD drive')
+t=t.replace('let programFrom = checkedRunProgram','let programFrom pairs = checkedRunProgram').replace('(coreD, modsD)','(coreD, pairs)').replace('programFrom (frontOf CheckAll)','let full = fullModules ()\n          programFrom full (frontOf full CheckAll)').replace('match programFrom front','match programFrom modsD front')
+t=t.replace('import driver.main_autoprint.{autoPrintPinName, asyncMainPinName}','import driver.main_autoprint.{autoPrintPinName, asyncMainPinName}')
+p.write_text(t)
+(w/'entries/first_source_run.mdk').write_text('import tools.run_cmd.{runRunCmd}\nmain = runRunCmd False (args ())\n')

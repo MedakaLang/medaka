@@ -1,6 +1,6 @@
-import support.ordmap.{omEmpty}
+import support.ordmap.{omEmpty, omInsert}
 import driver.build_cmd.{makeTempDir, cleanupTempDir}
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+import test.{Expectation, expectAll, expectEqual, expectNone, expectTrue, fail}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.ast.{Decl(..), Ty(..), TyConOrigin(..), mapTyInDecl}
@@ -8,16 +8,20 @@ import string.{contains, countOccurrences}
 import support.util.{splitNl, filterList, listLen}
 import tools.native_props.{
   runNativePlannedPropRequests, classifyNativeFields, desugarProps,
-  duplicateSelectedPropName, indexNativeChunks, plannedOutcomes,
-  plannedProbeSource, plannedRoot, plannedRunnable, propProbePrefixes,
-  requestIndex
+  duplicateSelectedPropName, indexNativeChunks, nativePropsSettled,
+  plannedOutcomes, plannedProbeSource, plannedRequests, plannedRoot,
+  plannedRunnable, propProbePrefixes, propSection, requestIndex, NativePropPlan
 }
 import tools.prop_plan.{PlanModule(..), buildPlanEnvModules, planErrorText}
-import tools.probe_transcript.{freshProbeNonce, Chunk(..)}
+import tools.probe_backend.{ProbeBackend(..)}
+import tools.probe_transcript.{
+  freshProbeNonce, probeNameNonce, Chunk(..), Section(..)
+}
 import tools.prop_runner.{
   PropRequest(..), propResultName, propResultSeed, propResultCases,
-  propResultDetail, propResultPassed, propResultStatus, propResultFailureKind,
-  PropResult, PropStatus(..), PropFailureKind(..), filterProps
+  propResultDetail, propResultEngine, propResultPassed, propResultStatus,
+  propResultFailureKind, PropResult, PropStatus(..), PropFailureKind(..),
+  filterProps
 }
 
 test "probe namespaces avoid occupied bindings and aliases without rewriting source" = expectAll
@@ -65,18 +69,22 @@ withTarget inspect = match makeTempDir ()
 rows : String -> <Exec, IO> List (String, Int, Int, Bool, String)
 rows target =
   map
-    (r => (
-      propResultName r,
-      propResultSeed r,
-      propResultCases r,
-      propResultPassed r,
-      propResultDetail r,
-    ))
-    (runNativePlannedPropRequests target source (nativeModules source) [
+    rowOf
+    (runNativePlannedPropRequests NativeProbe target source (nativeModules
+      source) [
       PropRequest "first" 1 3,
       PropRequest "second" 2 7,
       PropRequest "observer" 99 1,
     ])
+
+rowOf : PropResult -> (String, Int, Int, Bool, String)
+rowOf r = (
+  propResultName r,
+  propResultSeed r,
+  propResultCases r,
+  propResultPassed r,
+  propResultDetail r,
+)
 
 test "native requests isolate per-law seeds and budgets in one probe" = withTarget
   (target =>
@@ -90,7 +98,8 @@ test "native requests isolate per-law seeds and budgets in one probe" = withTarg
 
 nonPositiveBudget : String -> <Exec, IO> Expectation
 nonPositiveBudget target =
-  match (runNativePlannedPropRequests target source (nativeModules source) [
+  match (runNativePlannedPropRequests NativeProbe target source (nativeModules
+    source) [
     PropRequest "first" 5 0,
   ])
     [r] =>
@@ -174,6 +183,23 @@ test "completed malformed transcript fields are protocol errors before truncatio
       (map replayMetadata (protocolRows ++ [malformedDetail, incomplete])),
   ]
 
+test "a row names the backend that built the probe" =
+  let request = PropRequest "shape" 1 1
+  let badSeed = [Chunk "0.seed" ["unterminated"] True]
+  let rowOn = backend => classifyOn backend goodTranscript "unused" request 0
+  let badOn = backend => classifyOn backend badSeed "unused" request 0
+  expectAll [
+    expectEqual
+      ["native", "wasm"]
+      (map (b => propResultEngine (rowOn b)) [NativeProbe, WasmProbe]),
+    expectEqual
+      "native property runner: malformed replay seed in native transcript"
+      (propResultDetail (badOn NativeProbe)),
+    expectEqual
+      "wasm property runner: malformed replay seed in wasm transcript"
+      (propResultDetail (badOn WasmProbe)),
+  ]
+
 test "native transcripts distinguish successful laws and false laws at wide seeds" =
   let seed = 1152921504606846975
   let request = PropRequest "wide law" seed 31
@@ -207,9 +233,12 @@ test "native compiler failures retain their build classification and replay meta
     match writeFile target text
       Err message => fail message
       Ok _ =>
-        match (runNativePlannedPropRequests target text (nativeModules text) [
-          PropRequest "unresolved body" (-91) 23,
-        ])
+        match (runNativePlannedPropRequests
+          NativeProbe
+          target
+          text
+          (nativeModules text)
+          [PropRequest "unresolved body" (-91) 23])
           [row] => expectAll [
             expectEqual "build" (failureCategory row),
             expectEqual ("unresolved body", -91, 23) (replayMetadata row),
@@ -222,9 +251,12 @@ test "native runtime failures retain the requested replay seed and budget" = wit
     match writeFile target text
       Err message => fail message
       Ok _ =>
-        match (runNativePlannedPropRequests target text (nativeModules text) [
-          PropRequest "trapped" (0 - 20261005) 7,
-        ])
+        match (runNativePlannedPropRequests
+          NativeProbe
+          target
+          text
+          (nativeModules text)
+          [PropRequest "trapped" (0 - 20261005) 7])
           [result] => expectAll [
             expectEqual
               ("trapped", 0 - 20261005, 7)
@@ -247,6 +279,26 @@ test "native runtime failures retain the requested replay seed and budget" = wit
           ]
           _ => fail "expected one native runtime failure")
 
+-- The probe splices this target, so the probe declares the prelude's shape too.
+coreShapedSource : String
+coreShapedSource =
+  "data Ordering = LT | EQ | GT\n\ninterface Foldable f where\n  foldr : (a -> b -> b) -> b -> f a -> b\n\nid2 : a -> a\nid2 x = x\n\nprop \"id\" (xs : List Int) (a : Array Int) = id2 xs == xs && arrayLength a >= 0\n"
+
+test "a target declaring the prelude's shape runs its laws natively" = withTarget
+  (target => match writeFile target coreShapedSource
+    Err message => fail message
+    Ok _ =>
+      expectEqual
+        [("id", 3, 20, True, "")]
+        (map
+          rowOf
+          (runNativePlannedPropRequests
+            NativeProbe
+            target
+            coreShapedSource
+            (nativeModules coreShapedSource)
+            [PropRequest "id" 3 20])))
+
 rendered : String -> Result String String
 rendered text = renderedFor ["shape"] text
 
@@ -259,11 +311,16 @@ renderedFor names text =
     (map (name => PropRequest name 1 1) names)
 
 nativeModules : String -> List PlanModule
-nativeModules text =
+nativeModules text = [stampedModule "main" [] text]
+
+-- The module `owner` with source `text`, its own types and the `imported`
+-- (name, owner) pairs stamped with their owners.
+stampedModule : String -> List (String, String) -> String -> PlanModule
+stampedModule owner imported text =
   let parsed = parse text
-  let names = localNominalNames parsed
-  let raw = map (stampDecl names) parsed
-  [PlanModule "main" raw (desugar raw)]
+  let names = map (name => (name, owner)) (localNominalNames parsed) ++ imported
+  let raw = map (stampDecl owner names) parsed
+  PlanModule owner raw (desugar raw)
 
 localNominalNames : List Decl -> List String
 localNominalNames [] = []
@@ -274,8 +331,16 @@ localNominalNames ((DNewtype { newtypeName }) :: rest) =
 localNominalNames ((DAttrib _ decl) :: rest) = localNominalNames (decl :: rest)
 localNominalNames (_ :: rest) = localNominalNames rest
 
-stampDecl : List String -> Decl -> Decl
-stampDecl names decl = fst (mapTyInDecl (stampTy names) (stampDeclOwner decl))
+stampDecl : String -> List (String, String) -> Decl -> Decl
+stampDecl owner names decl =
+  fst (mapTyInDecl (stampTy names) (rehome owner (stampDeclOwner decl)))
+
+-- A data declaration `stampDeclOwner` gave to `main`, given to `owner`.  The
+-- modules these tests build declare no newtype.
+rehome : String -> Decl -> Decl
+rehome owner (decl@(DData { dataOrigin = (OriginModule "main") })) =
+  DData { decl | dataOrigin = OriginModule owner }
+rehome _ decl = decl
 
 stampDeclOwner : Decl -> Decl
 stampDeclOwner (decl@(DData { dataOrigin = OriginUnresolved })) =
@@ -283,17 +348,16 @@ stampDeclOwner (decl@(DData { dataOrigin = OriginUnresolved })) =
 stampDeclOwner (decl@(DNewtype { newtypeOrigin = OriginUnresolved })) =
   DNewtype { decl | newtypeOrigin = OriginModule "main" }
 stampDeclOwner (DAttrib attrs decl) = DAttrib attrs (stampDeclOwner decl)
-stampDeclOwner (decl@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DInterface {  } | DImpl {  } | DTypeAlias {  } | DLetGroup _ _ | DData {  } | DNewtype {  })) =
+stampDeclOwner (decl@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DInterface {} | DImpl {} | DTypeAlias {} | DLetGroup _ _ | DData {} | DNewtype {})) =
   decl
 
-stampTy : List String -> Ty -> (Ty, Bool)
+stampTy : List (String, String) -> Ty -> (Ty, Bool)
 stampTy names (ty@(TyCon { tyConName, tyConOrigin = OriginUnresolved })) =
   if builtinName tyConName then
     (TyCon { ty | tyConOrigin = OriginBuiltin }, True)
-  else if hasName tyConName names then
-    (TyCon { ty | tyConOrigin = OriginModule "main" }, True)
-  else
-    (ty, False)
+  else match ownerOf tyConName names
+    Some owner => (TyCon { ty | tyConOrigin = OriginModule owner }, True)
+    None => (ty, False)
 stampTy _ ty = (ty, False)
 
 builtinName : String -> Bool
@@ -309,9 +373,54 @@ builtinName name =
     || name == "Option"
     || name == "Result"
 
-hasName : String -> List String -> Bool
-hasName _ [] = False
-hasName name (current :: rest) = name == current || hasName name rest
+ownerOf : String -> List (String, String) -> Option String
+ownerOf _ [] = None
+ownerOf name ((current, owner) :: rest) =
+  if name == current then Some owner else ownerOf name rest
+
+-- A user `list.mdk` is keyed by its file's path, because the stdlib has a
+-- `list`; the type the law generates is declared there.
+pathKeyed : String
+pathKeyed = "/x/list.mdk"
+
+pathKeyedSource : String
+pathKeyedSource = "prop \"shape\" (c : Color) = c == c\n"
+
+pathKeyedModules : List PlanModule
+pathKeyedModules = [
+  stampedModule pathKeyed [] "public export data Color = Red | Green\n",
+  stampedModule "main" [("Color", pathKeyed)] pathKeyedSource,
+]
+
+pathKeyedPlan : Result String String -> NativePropPlan
+pathKeyedPlan spelling =
+  let spellings = omInsert pathKeyed spelling omEmpty
+  let requests = [PropRequest "shape" 1 1]
+  plannedRequests
+    NativeProbe
+    spellings
+    pathKeyedSource
+    pathKeyedModules
+    requests
+
+test "a module keyed by its path is imported by the spelling that reaches it" =
+  let plan = pathKeyedPlan (Ok "list")
+  expectAll [
+    expectNone (nativePropsSettled plan |> map (map propResultDetail)),
+    expectEqual
+      ["import list as NpModule_\{probeNameNonce "n"}_0"]
+      (filterList
+        (contains "NpModule_")
+        (propSection "n" pathKeyedModules plan).secImports),
+  ]
+
+test "a module no spelling reaches makes its law a capability result that says why" =
+  expectEqual
+    (Some [
+      "the native probe cannot import `/x/list.mdk`, which declares a type this property generates: no search root holds it",
+    ])
+    (nativePropsSettled (pathKeyedPlan (Err "no search root holds it"))
+      |> map (map propResultDetail))
 
 test "native source closes every recursive plan behind shared helpers" =
   let text =
@@ -365,6 +474,84 @@ test "native source passes depth at runtime instead of unrolling levels" =
   match rendered text
     Err message => fail message
     Ok probe => expectEqual 0 (countOccurrences "depth <=" probe)
+
+-- The probe rendered for [text] parses; [check] reads its text.
+expectProbeRelexes : String -> String -> (String -> Expectation) -> Expectation
+expectProbeRelexes label text check = match rendered text
+  Err message => fail message
+  Ok probe => match parse probe
+    [] => fail "rendered probe with \{label} did not parse"
+    _ => check probe
+
+test "native source spells a section's generated binder so the probe re-lexes" = expectProbeRelexes
+  "a section"
+  "prop \"shape\" (xs : List Int) = map (+ 1) xs == map (x => x + 1) xs\n"
+  (probe => expectEqual 0 (countOccurrences "$" probe))
+
+test "native source spells an annotated pattern's generated binder" = expectProbeRelexes
+  "an annotated parameter"
+  "prop \"shape\" (n : Int) = ((x : Int) => x + 1) n == n + 1\n"
+  (probe => expectEqual 0 (countOccurrences "$" probe))
+
+test "native source keeps a dollar inside a string literal and avoids a user's spelling" = expectProbeRelexes
+  "a user-spelled name"
+  "prop \"shape\" (__pt0 : List Int) = map (+ 1) __pt0 == map (+ 1) __pt0 && \"\\{map (+ 1) __pt0} $sec$s\" == \"\\{map (+ 1) __pt0} $sec$s\"\n"
+  (probe =>
+    expectTrue
+      (contains "++ \" $sec$s\"" probe
+        && contains "(__ptx0 => __ptx0 + 1)" probe))
+
+test "native source keeps a dollar char literal and a byte literal beside a section" = expectProbeRelexes
+  "char and byte literals"
+  "prop \"shape\" (n : Int) = ('$', b'x', (+ 1) n) == ('$', b'x', n + 1)\n"
+  (probe =>
+    expectTrue
+      (contains
+        "prop_0 n = ('$', b'x', (__pt0 => __pt0 + 1) n) == ('$', b'x', n + 1)"
+        probe))
+
+test "native source reads a b-prime binder as a name, not a byte literal" = expectProbeRelexes
+  "a b-prime lambda"
+  "prop \"shape\" (n : Int) = (b' => \"x'\" ++ \"$q\") n == \"x'\" ++ \"$\" ++ \"q\"\n"
+  (probe =>
+    expectTrue
+      (contains
+        "prop_0 n = (b' => \"x'\" ++ \"$q\") n == \"x'\" ++ \"$\" ++ \"q\""
+        probe))
+
+test "native source does not mistake a spelled-out fresh name for a renamed dollar" = expectProbeRelexes
+  "a spelled-out fresh name"
+  "prop \"shape\" (n : Int) = (b' => \"x'\" ++ \"$q\") n == \"x'\" ++ \"__p\" ++ \"t0\"\n"
+  (probe =>
+    expectTrue
+      (contains
+        "prop_0 n = (b' => \"x'\" ++ \"$q\") n == \"x'\" ++ \"__p\" ++ \"t0\""
+        probe))
+
+test "native source prints a reference write as `:=`, which no program binds" = expectProbeRelexes
+  "a reference write"
+  """prop "shape" (n : Int) =
+  let r = Ref 0
+  let _ = (r := n)
+  !r == n
+"""
+  (probe => expectAll [
+    expectEqual 0 (countOccurrences "$" probe),
+    expectTrue (contains "r := n" probe),
+  ])
+
+test "native source spells a section after a b-prime binder" = expectProbeRelexes
+  "a b-prime binder beside a section"
+  "prop \"shape\" (n : Int) =\n  let b' = n\n  (+ 1) b' == b' + 1\n"
+  (probe => expectAll [
+    expectEqual 0 (countOccurrences "$" probe),
+    expectTrue (contains "(__pt0 => __pt0 + 1) b'" probe),
+  ])
+
+test "native source prints a do block's origin marker" = expectProbeRelexes
+  "a do block with a refutable pattern"
+  "prop \"shape\" (n : Int) =\n  let r = do\n    Some x <- Some (Some n)\n    Some (x + 1)\n  r == Some (n + 1)\n"
+  (probe => expectEqual 0 (countOccurrences "$" probe))
 
 -- Draw-order pin: the generator section of a rendered probe fixes which RNG
 -- calls happen and in what sequence. Carriers that already terminate must keep
@@ -425,7 +612,16 @@ classifyNativeTranscript : List Chunk ->
   Int ->
   PropResult
 classifyNativeTranscript chunks note request i =
-  classifyNativeFields (indexNativeChunks chunks omEmpty) note request i
+  classifyOn NativeProbe chunks note request i
+
+classifyOn : ProbeBackend ->
+  List Chunk ->
+  String ->
+  PropRequest ->
+  Int ->
+  PropResult
+classifyOn backend chunks note request i =
+  classifyNativeFields backend (indexNativeChunks chunks omEmpty) note request i
 
 -- Expose the rendered probe without compiling it so the registry shape can be
 -- checked directly.  The execution path above and this renderer share the
@@ -445,9 +641,10 @@ renderNativePlannedProbe target tsrc modules requests =
       None => match buildPlanEnvModules (plannedRoot modules) modules
         Err e => Err (planErrorText e)
         Ok env =>
-          let jobs = plannedRunnable (plannedOutcomes env modules props index)
+          let jobs =
+            plannedRunnable (plannedOutcomes env omEmpty modules props index)
           if listLen jobs == 0 then
             Err "native property runner: no selected property could be rendered"
           else
             let nonce = freshProbeNonce "source_check" propProbePrefixes tsrc
-            Ok (plannedProbeSource nonce target tsrc modules env jobs)
+            Ok (plannedProbeSource nonce target tsrc omEmpty modules env jobs)

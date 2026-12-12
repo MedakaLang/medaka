@@ -5,13 +5,19 @@
 -- `g` gets `sumTwo`'s scheme, `(Index a Int b, Num b) => a -> b`.
 -- Hand-derived: 3.75, then 7.  Base grounded `e` to `Int` at the `let` and
 -- rejected the first call with `no impl of Index for (Array Float) Int Int`.
-impl Index (Array a) Float a where
-  index xs _ = xs[1]
+-- The Int and Float keys are on the local `Vec` wrapper, so both impls are in this module.
+data Vec a = Vec (Array a)
+
+impl Index (Vec a) Int a where
+  index (Vec xs) i = xs[i]
+
+impl Index (Vec a) Float a where
+  index (Vec xs) _ = xs[1]
 
 g v =
   let s = v[0] + v[1]
   s
 
 main =
-  println (debug (g [|1.5, 2.25|]))
-  println (debug (g [|3, 4|]))
+  println (debug (g (Vec [|1.5, 2.25|])))
+  println (debug (g (Vec [|3, 4|])))

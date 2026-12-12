@@ -1,0 +1,37 @@
+case	engine	code	stdout_bytes	stderr_bytes	route
+help	vm	0	1957	0	""
+misplaced-help	vm	1	0	104	""
+missing-file	vm	1	0	38	""
+unknown-flag	vm	1	0	105	""
+missing-program	vm	1	0	123	""
+clean	vm	0	3	0	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+clean-json	vm	0	3	0	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+stdin	vm	0	4	0	path=linked linked=1 instances=0 libraryFrames=0 lowered=user
+arguments	vm	0	12	0	path=linked linked=1 instances=0 libraryFrames=0 lowered=user
+type-error-json	vm	1	0	327	""
+parse-error	vm	1	0	183	""
+panic	vm	1	0	160	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+panic-json	vm	1	0	321	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+target-denial	vm	1	0	260	""
+deep	vm	0	13	0	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+warn-human	vm	0	3	598	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+warn-json	vm	0	3	709	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+warn-panic-json	vm	1	0	1019	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+help	eval	0	1957	0	""
+misplaced-help	eval	1	0	104	""
+missing-file	eval	1	0	38	""
+unknown-flag	eval	1	0	105	""
+missing-program	eval	1	0	123	""
+clean	eval	0	3	0	""
+clean-json	eval	0	3	0	""
+stdin	eval	0	4	0	""
+arguments	eval	0	12	0	""
+type-error-json	eval	1	0	327	""
+parse-error	eval	1	0	183	""
+panic	eval	1	0	160	""
+panic-json	eval	1	0	321	""
+target-denial	eval	1	0	260	""
+deep	eval	1	0	307	""
+warn-human	eval	0	3	598	""
+warn-json	eval	0	3	709	""
+warn-panic-json	eval	1	0	1019	""

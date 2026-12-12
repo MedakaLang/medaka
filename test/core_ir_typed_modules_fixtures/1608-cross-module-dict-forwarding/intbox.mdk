@@ -1,4 +1,6 @@
 import boxes.{Box(..), Tagged, tag}
 
-export impl Tagged (Box Int) where
+public export data IntTag = IntTag
+
+export impl Tagged (Box IntTag) where
   tag (Box _) = "boxint"

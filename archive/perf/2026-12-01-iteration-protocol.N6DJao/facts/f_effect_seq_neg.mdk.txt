@@ -1,0 +1,28 @@
+-- Negative control for f_effect_seq.mdk: a consumer of the stdin source
+-- declared pure must be rejected.
+
+data ESeq (e : Effect) a = ESeq (Unit -> <e> Option (a, ESeq e a))
+
+next : ESeq e a -> <e> Option (a, ESeq e a)
+next (ESeq step) = step ()
+
+unfold : (s -> <e> Option (a, s)) -> s -> ESeq e a
+unfold step s =
+  ESeq (_ => match step s
+    None => None
+    Some (x, s1) => Some (x, unfold step s1))
+
+fold : (b -> a -> <e> b) -> b -> ESeq e a -> <e> b
+fold f acc source = match next source
+  None => acc
+  Some (x, rest) => fold f (f acc x) rest
+
+stdinLines : ESeq <Stdin | e> String
+stdinLines = unfold (_ => match readLineOpt ()
+  None => None
+  Some line => Some (line, ())) ()
+
+countLinesPure : Unit -> Int
+countLinesPure _ = fold (acc _ => acc + 1) 0 stdinLines
+
+main = println (debug (countLinesPure ()))

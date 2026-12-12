@@ -198,7 +198,7 @@ setInPlace i x (Vector backing len)
   | i >= 0 && i < !len = arraySetUnsafe i x !backing
   | otherwise = indexErrorAt i
 
-{- | `v[i] = x` replaces the element at index `i` in place, in `O(1)`.
+{- | `v[i] := x` replaces the element at index `i` in place, in `O(1)`.
 
    Panics with an index error when `i` is out of range. -}
 export impl IndexMut (Vector a) Int a where
@@ -324,7 +324,7 @@ removeAtInPlace i (Vector backing len)
 
 {- | Sorts the elements in place by `cmp`.
 
-   The sortInPlace is stable: elements that compare equal keep their original
+   The sort is stable: elements that compare equal keep their original
    order.
 
    > let v = fromList [3, 1, 4, 1, 5] in let _ = sortInPlaceBy compare v in toList v
@@ -337,7 +337,7 @@ sortInPlaceBy cmp (Vector backing len) =
 
 {- | Sorts the elements in place in ascending order.
 
-   The sortInPlace is stable.
+   The sort is stable.
 
    > let v = fromList [3, 1, 2] in let _ = sortInPlace v in toList v
    [1, 2, 3] -}
@@ -361,16 +361,28 @@ foldRightGo f z0 arr i0 = go z0 i0
       | i < 0 = z
       | otherwise = go (f (arrayGetUnsafe i arr) z) (i - 1)
 
+foldUntilGo : (b -> a -> <e> ControlFlow b) -> b -> Array a -> Int -> <e> b
+foldUntilGo f z0 arr n = go z0 0
+  where
+    go z i
+      | i >= n = z
+      | otherwise = match f z (arrayGetUnsafe i arr)
+        Continue z' => go z' (i + 1)
+        Break r => r
+
 -- ── Instances ───────────────────────────────────────────────────────────
 
 {- | The `Foldable` methods visit the elements in order, so `toList`,
-   `length`, `sum`, `elem`, and `any` work on a vector.
+   `length`, `sum`, `elem`, and `any` work on a vector. `foldRight` combines
+   from the last element back. A step that changes the vector while
+   `foldUntil` runs sees the change.
 
    > sum (fromList [1, 2, 3, 4])
    10 -}
 export impl Foldable Vector where
   fold f z (Vector backing len) = foldGo f z !backing 0 !len
   foldRight f z (Vector backing len) = foldRightGo f z !backing (!len - 1)
+  foldUntil f z (Vector backing len) = foldUntilGo f z !backing !len
   toList ma = elems ma
   isEmpty (Vector _ len) = !len == 0
   length (Vector _ len) = !len
@@ -385,6 +397,74 @@ export impl Foldable Vector where
    True -}
 export impl Eq (Vector a) requires Eq a where
   eq a b = if count a /= count b then False else eq (elems a) (elems b)
+
+{- | Vectors compare lexicographically over their elements, and a strict
+   prefix sorts first. Capacity does not matter, so this agrees with `Eq`:
+   `compare a b` is `Eq` exactly when `a == b`, for an element type whose
+   `Ord` agrees with its `Eq` (`Float` NaN does not, as for `List` and
+   `Array`).
+
+   A vector used as a Map key (or Set element) and then mutated in place
+   breaks that container's order.
+
+   > compare (fromList [1, 2]) (fromList [1, 2, 0])
+   Lt -}
+export impl Ord (Vector a) requires Ord a where
+  compare (Vector ba la) (Vector bb lb) =
+    compareFrom !ba !bb (min !la !lb) (compare !la !lb)
+
+-- Both walks below run in chunks of `chunkLen` elements: the outer loop
+-- recurses once per chunk and the inner loop once per element of a chunk, so
+-- `medaka run` (no tail-call optimisation) never recurses once per element.
+chunkLen : Int
+chunkLen = 1024
+
+-- The state after `block lo hi` has run over each chunk `[lo, hi)` of `[0, n)`
+-- in order, starting from `start` and stopping early once `finished` holds.
+chunkedWalk : Int -> s -> (Int -> Int -> s -> s) -> (s -> Bool) -> s
+chunkedWalk n start block finished = outer 0 start
+  where
+    outer lo state =
+      if lo >= n || finished state then
+        state
+      else
+        outer (lo + chunkLen) (block lo (min n (lo + chunkLen)) state)
+
+-- `tie` is the answer when the shared prefix `[0, n)` compares equal.
+compareFrom : Ord a => Array a -> Array a -> Int -> Ordering -> Ordering
+compareFrom xs ys n tie = settle (chunkedWalk n Eq (lo hi _ => inner lo hi) differs)
+  where
+    differs r = r /= Eq
+    settle Eq = tie
+    settle r = r
+    inner i hi =
+      if i >= hi then
+        Eq
+      else match compare (arrayGetUnsafe i xs) (arrayGetUnsafe i ys)
+        Eq => inner (i + 1) hi
+        r => r
+
+{- | A vector hashes as the list of its elements does: `0`, then
+   `derivedHashStep acc (hash x)` for each element in index order. A vector,
+   an array and a list of the same elements hash equally, and capacity does
+   not matter, so equal vectors hash equally.
+
+   A vector used as a HashMap key (or HashSet element) and then mutated
+   is lost in its bucket.
+
+   > hash (fromList [1, 2, 3]) == hash [1, 2, 3]
+   True -}
+export impl Hashable (Vector a) requires Hashable a where
+  hash (Vector backing len) = hashFrom !backing !len
+
+hashFrom : Hashable a => Array a -> Int -> Int
+hashFrom arr n = chunkedWalk n 0 inner (_ => False)
+  where
+    inner lo hi acc =
+      if lo >= hi then
+        acc
+      else
+        inner (lo + 1) hi (derivedHashStep acc (hash (arrayGetUnsafe lo arr)))
 
 {- | `debug` renders a vector as `fromList [x, ...]`.
 

@@ -59,7 +59,6 @@ leftmostPart	Expr	1/43
 methodConstraintNamesOfDecl	Decl	2/14
 negatedI32Lit	Expr	3/43
 overlayCachedRows	Decl	1/14
-overlayScanOne	Decl	1/14
 overlayUnattributed	Decl	1/14
 plainAppHead	Expr	4/43
 polarityDeclInfo	Decl	1/14
@@ -69,8 +68,8 @@ returnPosOfDecl	Decl	1/14
 rewriteBinopExpr	Expr	4/43
 rewriteLocalDictExpr	Expr	4/43
 sourceBindingArity	Expr	6/43
-stampTailDecl	Decl	1/14
 stmtCalleeName	Expr	10/43
+tailDeclFaults	Decl	3/14
 tupleArgElems	Expr	2/43
 useModuleId	Decl	1/14
 valueSpanLoc	Expr	4/43

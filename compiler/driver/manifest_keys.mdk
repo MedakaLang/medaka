@@ -1,0 +1,217 @@
+-- compiler/driver/manifest_keys.mdk — the value of each key the compiler reads
+-- from a `medaka.toml`, judged as its reader reads it.
+--
+-- One reader per key, over the lines `support/manifest.mdk` reads a manifest
+-- into: `[package] name`, `site-root`, `[target] profile`, the
+-- `[foreign-libraries]` lines, `allow-internal` and `[lint] internal`.  Each
+-- returns the key's value or the fault of its line.  The first occurrence of a
+-- key decides, and a line the reader refused is no value of its key: the
+-- package graph faults that line itself.  A boolean key takes `true` or
+-- `false` and nothing else; a string key holding a value of another type, or a
+-- path or name holding a control character, is a fault.
+--
+-- The package graph judges the entry project's manifest with `rootKeyFaults`
+-- and every other package's with `packageKeyFaults`, so the fault of a key is
+-- reported on every verb that loads the project.  `site-root`, `[target]`,
+-- `allow-internal` and `[lint] internal` are read from the entry project's
+-- manifest only.
+
+import list.{errs, sortOn}
+import support.manifest.{
+  ManifestLine(..),
+  codePointText,
+  controlCharText,
+  controlIn,
+  controlNameText,
+  holdsNames,
+  keyValueLine,
+  linesOfKey,
+  notAString,
+  targetLine,
+  targetProfile,
+}
+import toml.{TomlValue(..)}
+import types.target_profile.{TargetProfile, selectProfile}
+
+-- The fault of a key: the line it is at, none when the fault has no line, and
+-- the reason.
+public export data KeyFault = KeyFault {
+  kfLine : Option Int,
+  kfReason : String,
+} deriving (Eq, Debug)
+
+-- One `[foreign-libraries]` line: the library, its value and its number.
+public export data Declared = Declared {
+  dcName : String,
+  dcValue : String,
+  dcLine : Int,
+} deriving (Eq, Debug)
+
+-- [fault] as a message about the manifest [manifest], at its line when it has
+-- one.
+export
+keyFaultText : String -> KeyFault -> String
+keyFaultText manifest fault = match fault.kfLine
+  Some n => "\{manifest}:\{intToString n}: \{fault.kfReason}"
+  None => "\{manifest}: \{fault.kfReason}"
+
+-- ── the judges ──────────────────────────────────────────────────────────────
+
+-- The faults of the keys the compiler reads in the entry project's manifest
+-- [ls], in line order.
+export
+rootKeyFaults : List ManifestLine -> List KeyFault
+rootKeyFaults ls =
+  inLineOrder
+    (packageKeyFaults ls
+      ++ faultOf (siteRootOf ls)
+      ++ faultOf (targetOf ls)
+      ++ faultOf (allowsInternalOf ls)
+      ++ faultOf (lintInternalOf ls))
+
+-- The faults of the keys the compiler reads in every package's manifest [ls],
+-- in line order.
+export
+packageKeyFaults : List ManifestLine -> List KeyFault
+packageKeyFaults ls =
+  inLineOrder (faultOf (packageNameOf ls) ++ errs (librariesDeclared ls))
+
+faultOf : Result KeyFault a -> List KeyFault
+faultOf (Err fault) = [fault]
+faultOf (Ok _) = []
+
+-- [faults] by line, a fault with no line first; one line's in the order given.
+inLineOrder : List KeyFault -> List KeyFault
+inLineOrder faults = sortOn (f => optionOr 0 f.kfLine) faults
+
+-- ── the readers ─────────────────────────────────────────────────────────────
+
+-- The line number and value of the first line of [key] in a section
+-- [inSection] holds; none when there is none or the reader refused it.
+firstValue : (String -> Bool) ->
+  String ->
+  List ManifestLine ->
+  Option (Int, TomlValue)
+firstValue inSection key ls = match linesOfKey inSection key ls
+  (KeyLine n _ _ v _) :: _ => Some (n, v)
+  _ => None
+
+faultAt : Int -> String -> KeyFault
+faultAt n why = KeyFault { kfLine = Some n, kfReason = why }
+
+-- The string [value] of the key [key] at line [n], or the fault of a control
+-- character in it.
+pathValue : Int -> String -> String -> Result KeyFault String
+pathValue n key value = match controlIn value
+  Some code => Err (faultAt n (controlCharText key code))
+  None => Ok value
+
+-- Every section whose keys are settings: not `[dependencies]` or
+-- `[foreign-libraries]`, whose keys are names (`holdsNames`).
+outsideNames : String -> Bool
+outsideNames section = not (holdsNames section)
+
+-- The `name` of the `[package]` section, if it states one.
+export
+packageNameOf : List ManifestLine -> Result KeyFault (Option String)
+packageNameOf ls = match firstValue (== "package") "name" ls
+  Some (_, TString name) => Ok (Some name)
+  Some (n, _) =>
+    Err
+      (faultAt
+        n
+        (notAString "name" "the package's name, such as `name = \"app\"`"))
+  None => Ok None
+
+-- The directory `site-root` names, if the manifest names one, read in every
+-- section but those whose keys are names.  A value that is not a string, or holds a
+-- control character (`controlIn`), is a fault.
+export
+siteRootOf : List ManifestLine -> Result KeyFault (Option String)
+siteRootOf ls = match firstValue outsideNames "site-root" ls
+  Some (n, TString dir) => map Some (pathValue n "site-root" dir)
+  Some (n, _) =>
+    Err
+      (faultAt
+        n
+        (notAString "site-root" "a directory, such as `site-root = \"..\"`"))
+  None => Ok None
+
+-- The profile `[target]` selects, none when the manifest states no `[target]`
+-- key.  A `[target]` that names no profile the table knows is a fault at its
+-- line (`targetLine`).
+export
+targetOf : List ManifestLine -> Result KeyFault (Option TargetProfile)
+targetOf ls =
+  let read = do
+    profile <- targetProfile ls
+    named <- nameWithoutControl profile
+    selectProfile None named
+  mapErr (why => KeyFault { kfLine = targetLine ls, kfReason = why }) read
+
+-- A profile is a name, and `unknown target` would print one holding a newline
+-- as a line of its own.
+nameWithoutControl : Option String -> Result String (Option String)
+nameWithoutControl None = Ok None
+nameWithoutControl (Some name) = match controlIn name
+  Some code =>
+    Err
+      "`profile` holds a control character (\{codePointText code}), which a name cannot hold; write the profile name without the escape"
+  None => Ok (Some name)
+
+-- Whether the manifest grants `allow-internal`, read in every section but
+-- those whose keys are names.  Only the boolean `true` grants it, `false` declines, and
+-- any other value is a fault.
+export
+allowsInternalOf : List ManifestLine -> Result KeyFault Bool
+allowsInternalOf ls =
+  booleanKey "allow-internal" (firstValue outsideNames "allow-internal" ls)
+
+-- Whether the manifest switches on the linter's internal-scope rules, read as
+-- `allow-internal` is but in `[lint]` only: `internal` is too common a word to
+-- claim in every section.
+export
+lintInternalOf : List ManifestLine -> Result KeyFault Bool
+lintInternalOf ls = booleanKey "internal" (firstValue (== "lint") "internal" ls)
+
+-- A boolean key's value, false when it is not stated.
+booleanKey : String -> Option (Int, TomlValue) -> Result KeyFault Bool
+booleanKey _ None = Ok False
+booleanKey _ (Some (_, TBool b)) = Ok b
+booleanKey key (Some (n, _)) =
+  Err
+    (faultAt
+      n
+      "`\{key}` is not a boolean; write `true` or `false`, such as `\{key} = true`")
+
+-- The `[foreign-libraries]` lines of a manifest, or the fault of the first
+-- that cannot be read: a name or a value that holds a control character, or a
+-- value that is not a string.  The name is an argument of the linker and the
+-- value names a directory, and nothing else can stand for either.
+export
+foreignLibrariesOf : List ManifestLine -> Result KeyFault (List Declared)
+foreignLibrariesOf ls = sequence (librariesDeclared ls)
+
+-- Each `[foreign-libraries]` line of [ls], read or faulted, in order.
+librariesDeclared : List ManifestLine -> List (Result KeyFault Declared)
+librariesDeclared [] = []
+librariesDeclared ((KeyLine n "foreign-libraries" k v _) :: rest) =
+  declaredAs n k v :: librariesDeclared rest
+librariesDeclared (_ :: rest) = librariesDeclared rest
+
+-- The library line [n] declares: the name is judged before the value, since
+-- the value's fault prints the name.
+declaredAs : Int -> String -> TomlValue -> Result KeyFault Declared
+declaredAs n k v = match (controlIn k, v)
+  (Some code, _) => Err (faultAt n (controlNameText k code))
+  (None, TString dir) =>
+    map
+      (path => Declared { dcName = k, dcValue = path, dcLine = n })
+      (pathValue n k dir)
+  (None, _) =>
+    Err
+      (faultAt
+        n
+        (notAString
+          k
+          "a search directory, such as `\{keyValueLine k "vendor/lib"}`, or `\"\"` for none"))

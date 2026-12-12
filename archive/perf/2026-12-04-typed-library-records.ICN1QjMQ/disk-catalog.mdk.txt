@@ -1,0 +1,57 @@
+import driver.prepared_decode as Prepared
+import types.module_interface.{ModuleKey, freshModuleSerial, moduleKeyText}
+import types.module_interface_sexp.{ModuleSection, ModuleFileCodec(..), factsFileCodec}
+import types.interface_frame.{InterfaceFault, sha256Hex}
+
+data Catalog = Catalog String String String Int
+
+catalog : String -> Option Catalog
+catalog mid = match mid
+__CATALOG_ENTRIES__
+  _ => None
+
+frameEnd text offset len =
+  let digit = stringCodepointAtByte text offset / 8
+  if digit == 58 then (offset + 1, len) else frameEnd text (offset + 1) (len * 10 + digit - 48)
+
+readFrame text offset =
+  let (start, size) = frameEnd text offset 0
+  let end = start + size
+  (stringSliceBytes start end text, end)
+
+readStrings text end offset =
+  if offset == end then [] else
+    let (value, next) = readFrame text offset
+    value :: readStrings text end next
+
+decodeRange text start end =
+  let (payload, a) = readFrame text start
+  let (types, b) = readFrame text a
+  let (effects, c) = readFrame text b
+  let (authorities, d) = readFrame text c
+  let count = s => optionOrPanic "invalid prepared cell count" (stringToInt s)
+  Prepared.decode payload (readStrings text end d) (count types) (count effects) (count authorities)
+
+export
+preparedHits : Ref Int
+preparedHits = Ref 0
+
+readSection text (Catalog _ first second cut) key path digest ordinary =
+  let section = if digest == first then Some (decodeRange text 0 cut)
+    else if digest == second then Some (decodeRange text cut (stringByteLength text))
+    else None
+  match section
+    None => factsFileCodec.mfDecode key path digest ordinary
+    Some found =>
+      preparedHits := !preparedHits + 1
+      let mi = { found.msInterface | miKey = key, miKeyText = moduleKeyText key, miSerial = freshModuleSerial () }
+      Ok ({ found | msInterface = mi })
+
+export
+codecFor : String -> String -> <IO> ModuleFileCodec
+codecFor path mid = match catalog mid
+  None => factsFileCodec
+  Some item => match item
+    Catalog expected _ _ _ => match readFile (path ++ "ip")
+      Ok text if sha256Hex text == expected => { factsFileCodec | mfDecode = readSection text item }
+      _ => factsFileCodec

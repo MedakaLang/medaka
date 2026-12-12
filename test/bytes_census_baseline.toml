@@ -41,7 +41,7 @@ file = "pds/lib/resource_limits.mdk"
 count = 0
 
 [[entry]]
-file = "pds/lib/sha1.mdk"
+file = "stdlib/crypto/sha1.mdk"
 count = 0
 
 [[entry]]

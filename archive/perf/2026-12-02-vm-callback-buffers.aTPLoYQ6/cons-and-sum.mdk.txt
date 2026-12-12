@@ -1,0 +1,17 @@
+makeList : Int -> List Int -> List Int
+makeList 0 xs = xs
+makeList n xs = makeList (n - 1) (n :: xs)
+
+total : Int -> List Int -> Int
+total a [] = a
+total a (x :: xs) = total (a + x) xs
+
+main = match args ()
+  [n, v] =>
+    let arg = optionOr 0 (stringToInt n)
+    let start = wallTimeSec ()
+    let answer = total 0 (makeList arg [])
+    let end = wallTimeSec ()
+    println answer
+    println (floatToString (end - start))
+  _ => panic "expected length and offset"

@@ -1,0 +1,124 @@
+import driver.loader.{
+  loadProgramFilesLocatedCachedSourcesJudgedE, targetEntryRoots, loadErrorMessage,
+  loadedSourceOf, loadedSourceDigest, dropPathTriple, projectTrust, stdlibOwnership
+}
+import driver.package_graph.{GraphReading(..)}
+import driver.profile_select.{selectProjectProfile}
+import driver.diagnostics.{siblingPairsOf}
+import driver.interface_files.{moduleIdUnder}
+import frontend.resolve.{TrustClass(..), moduleClass}
+import types.target_profile.{profileName}
+import tools.stdlib_fingerprint.{stdlibFingerprint}
+import frontend.parser.{parseLocatedResult}
+import frontend.ast.{Decl(..)}
+import support.ordmap.{omEmpty}
+import support.content_digest.{sha256Hex}
+import support.path.{canonicalOrSelf}
+import tools.printer.{programToString}
+import bytes as B
+import crypto.sha256_fast.{sha256Fast}
+import hex as Hex
+import string as S
+import list.{reverse}
+
+imports ds = filter (d => match d
+  DUse _ _ _ => True
+  _ => False) ds
+
+must (Ok result) = result
+must (Err msg) = panic (display msg)
+
+parser seal dir path src =
+  let row = dir ++ "/rows/" ++ loadedSourceDigest path src
+  if seal then match parseLocatedResult src
+    Err fault => Err fault
+    Ok ds =>
+      let _ = must (writeFile row (programToString (imports ds)))
+      Ok ds
+  else
+    parseLocatedResult (must (readFile row))
+
+frame text = intToString (S.byteLength text) ++ ":" ++ text
+
+recorded : Ref (List String)
+recorded = Ref []
+
+row kind fields =
+  recorded := frame (S.join "" (map frame (kind :: fields))) :: !recorded
+
+fileRow role path =
+  let src = must (readFile path)
+  row role [path, canonicalOrSelf path, sha256Hex src]
+
+sideRow path = match readFile path
+  Err _ => row "absent" [path]
+  Ok bytes => row "side" [path, sha256Hex bytes]
+
+trustName TrustOwnProject = "project"
+trustName TrustNoProject = "no-project"
+trustName TrustDependency = "dependency"
+
+moduleRow (key, path, ds) =
+  match loadedSourceOf path
+    None => panic "missing loaded source"
+    Some src => row "module" [key, path, canonicalOrSelf path,
+      loadedSourceDigest path src, programToString (imports ds)]
+
+graph seal dir entry lib =
+  let roots = targetEntryRoots lib entry ++ [lib]
+  let load = loadProgramFilesLocatedCachedSourcesJudgedE
+    (parser seal dir) (Ref omEmpty) (_ => None) entry roots
+  match load.jlResult
+    Err e =>
+      ePutStrLn (loadErrorMessage e)
+      exit 2
+    Ok (mods, notes) =>
+      let pairs = map dropPathTriple mods
+      let (trusted, classes) = projectTrust entry roots lib pairs
+      let (flat, owned) = stdlibOwnership entry roots lib pairs
+      row "version" ["checked-image-probe-v1", "8e48b698bf42c2629655f1c2db8c6db169cd9957be8a5e558c2ca808332cc88f"]
+      row "execution" [entry, lib, canonicalOrSelf "."]
+      row "roots" roots
+      row "owned" (display flat :: owned)
+      row "trusted" trusted
+      let _ = map ((mid, _, _) => row "class" [mid, trustName (moduleClass classes mid)]) mods
+      let _ = map (n => row "override" [n.onFile, intToString n.onLine, n.onText]) notes
+      let _ = map (p => row "sibling" [p.spSibling, p.spSubject]) (siblingPairsOf roots mods)
+      let profile = must (selectProjectProfile (getEnv "VM_TEST_TARGET") lib entry)
+      row "profile" (toList (map profileName profile))
+      let _ = map (name => row "env" (name :: toList (getEnv name)))
+        ["VM_TEST_ALLOW_INTERNAL", "MEDAKA_STRICT", "MEDAKA_VM_LINK", "MEDAKA_NO_INTERFACE"]
+      let _ = map (fileRow "manifest") load.jlJudged.gjReading.grManifests
+      let _ = map moduleRow mods
+      let rsrc = must (readFile (lib ++ "/runtime.mdk"))
+      let csrc = must (readFile (lib ++ "/core.mdk"))
+      row "package" [must (stdlibFingerprint lib rsrc csrc), sha256Hex (optionOrPanic "worker has no native package" (vmPackageInterface ()))]
+      let _ = map (suf => sideRow (lib ++ "/core.mdk" ++ suf)) ["i", "d", "e"]
+      let _ = map ((_, path, _) => match moduleIdUnder lib (canonicalOrSelf path)
+        Some mid if mid /= "core" => map (suf => sideRow (path ++ suf)) ["i", "d"]
+        _ => []) mods
+      ()
+
+run mode dir entry lib arguments =
+  let seal = mode == "seal"
+  graph seal dir entry lib
+  let bytes = B.fromArrayAssumeByteDomain (must (readFileBytes (dir ++ "/entry.bco")))
+  let entryText = must (readFile (dir ++ "/entry"))
+  let index = optionOrPanic "invalid entry" (S.toInt entryText)
+  let warnings = must (readFile (dir ++ "/warnings"))
+  row "program" [Hex.encode (sha256Fast bytes), entryText, warnings]
+  let fingerprint = sha256Hex (S.join "" (reverse !recorded))
+  if seal then
+    must (writeFile (dir ++ "/receipt") fingerprint)
+  else if must (readFile (dir ++ "/receipt")) /= fingerprint then
+    ePutStrLn "inputs changed"
+    exit 2
+  else
+    let program = must (vmLoadObject (B.lendByteBlockUnsafe bytes) arguments)
+    ePutStr warnings
+    let _ = must (vmRunScalar program index 11)
+    ()
+
+main = match args ()
+  (mode :: dir :: entry :: lib :: arguments) => run mode dir entry lib arguments
+  _ => panic "seal or run, image, entry, stdlib, program arguments"

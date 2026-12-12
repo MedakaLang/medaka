@@ -7,6 +7,8 @@ import support.util.{
   joinNl,
   parseDecChecked,
   compareDecMag,
+  generatedExternSpelling,
+  sentinelExternName,
 }
 import list.{take}
 import array
@@ -47,12 +49,9 @@ scriptDistance (x :: xs) (y :: ys) =
   let insert = 1 + scriptDistance (x :: xs) ys
   min replace (min delete insert)
 
-shortChars : String -> List Char
-shortChars text = take 4 (toList (stringToChars text))
-
 prop "edit distance equals the minimum cost of independent edit scripts" (a : String) (b : String) =
-  let xs = shortChars a
-  let ys = shortChars b
+  let xs = take 4 (toList (stringToChars a))
+  let ys = take 4 (toList (stringToChars b))
   editDistance
       (stringFromChars (arrayFromList xs))
       (stringFromChars (arrayFromList ys))
@@ -96,4 +95,17 @@ test "decimal parsing checks the tagged-Int boundary before accumulation" = expe
     expectEqual None (parseDecChecked "4611686018427387904"),
     expectEqual None (parseDecChecked "9999999999999999999999999999999999999"),
     expectEqual (Some 7) (parseDecChecked "000_000_7"),
+  ]
+
+test "a generated extern name maps back to the spelling runtime.mdk declares it with" = expectAll
+  [
+    expectEqual (Some "__setRef__") (generatedExternSpelling "$setRef"),
+    expectEqual
+      (Some "__fallthrough__")
+      (generatedExternSpelling "$fallthrough"),
+    expectEqual None (generatedExternSpelling "setRef"),
+    expectEqual None (generatedExternSpelling "__setRef__"),
+    expectEqual
+      (Some "__setRef__")
+      (generatedExternSpelling (sentinelExternName "__setRef__")),
   ]

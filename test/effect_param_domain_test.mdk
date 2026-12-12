@@ -46,6 +46,13 @@ test "Exec rejects a concrete path outside the declared Prefix bound" = expectCh
   (fixture "exec_hole_reject.mdk")
   ["performs <Exec \"/usr/bin/ls\">"]
 
+test "An unannotated data parameter in an authority slot is reported at the declaration" = expectCheckReject
+  (fixture "data_param_unannotated_reject.mdk")
+  [
+    "data_param_unannotated_reject.mdk:5:5: `p` is a type variable, but this slot is `Authority Exec`",
+    "declare a parameter of the type as one in its head, `(p : Authority Exec)`",
+  ]
+
 test "A binder's written domain lets a pure helper return at its authority" =
   expectCheckAccept (fixture "binder_domain_accept.mdk")
 

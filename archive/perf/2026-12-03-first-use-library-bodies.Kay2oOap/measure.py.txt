@@ -1,0 +1,54 @@
+from pathlib import Path
+import collections,csv,os,random,subprocess as sp,statistics,sys,tempfile,time
+tree,install,worker,scratch=map(Path,sys.argv[1:5]);phase=sys.argv[5]
+d=Path(tempfile.mkdtemp(dir=scratch,prefix='vm-verified-decl-run-'));print(d,flush=True)
+base={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_STUDY'))}
+base.update(MEDAKA_ROOT=str(install),MEDAKA_STRICT='1',MEDAKA_VM_LINK='require',GC_MARKERS='1',GC_INITIAL_HEAP_SIZE='268435456')
+cases={'startup4':(tree/'test/stage_count_fixtures/startup4.mdk',d,[],b'hi\n')}
+for k in ('port_02','port_04'):
+    p=tree/'test/vm_split_fixtures'/k
+    cases[k]=(p/'entry.mdk',p,(p/'args').read_text().splitlines(),(p/'expected.out').read_bytes())
+cases['sqlite']=(tree/'sqlite/sql_probe.mdk',d,[],b'round-trip (parseSelect . renderSelect == id): 87/87 PASS\nrejection  (unsupported SQL is a clean Err):   38/38 PASS\nshape      (exact canonical rendering):        12/12 PASS\nTOTAL: PASS\n')
+fn=d/'list-user.mdk';fn.write_text('import list.{head}\nmain = println (optionOr 0 (head [3, 5]))\n');cases['list']=(fn,d,[],b'3\n')
+invalid=d/'illtyped.mdk';invalid.write_text('import list.{head}\nmain = head 1\n');cases['illtyped']=(invalid,d,[],None)
+def invoke(k,mode,measure):
+    p,cwd,args,expected=cases[k]
+    cmd=[install/'medaka','run'] if mode=='source' else [worker]
+    cmd += ['--engine=vm',p,*args]
+    env={**base,'VM_STUDY_LIB_BODIES':mode}
+    route=d/(k+'-'+mode+'.route')
+    if measure=='proof':env['MEDAKA_VM_LINK_REPORT']=str(route)
+    if measure=='instructions':cmd=['perf','stat','-x','\t','-e','instructions:u','-o',d/'stat','--',*cmd]
+    if measure=='allocation':env['MEDAKA_PERF']='1'
+    start=time.monotonic_ns();proc=sp.run(cmd,cwd=cwd,env=env,capture_output=True,timeout=90);wall=(time.monotonic_ns()-start)/1e6
+    if expected is not None:
+        assert (proc.returncode,proc.stdout)==(0,expected),(k,mode,measure,proc.stderr[:800])
+        if measure=='proof':assert route.read_text().startswith('path=linked '),route.read_text()
+    else:assert proc.returncode==1 and proc.stderr and not proc.stdout,(k,mode,proc)
+    if measure=='instructions':
+        return int(next(l.split('\t')[0] for l in (d/'stat').read_text().splitlines() if 'instructions:u' in l))
+    if measure=='allocation':
+        vals=[l.split('\t')[2][:-2] for l in proc.stderr.decode().splitlines() if l.startswith('[perf] eval\t')]
+        assert len(vals)==1,(k,mode,proc.stderr)
+        return float(vals[0])
+    if measure=='proof':return proc.returncode,proc.stdout,proc.stderr,route.read_text() if route.exists() else ''
+    assert not proc.stderr,(k,mode,proc.stderr)
+    return wall
+for k in cases:
+    want=invoke(k,'source','proof')
+    for mode in ('keep','after','before'):
+        got=invoke(k,mode,'proof')
+        assert got==want,(k,mode,got,want)
+    print(k,'matches ordinary source',flush=True)
+if phase=='controls':sys.exit(0)
+rng=random.Random(4792);obs=collections.defaultdict(list)
+with (d/'samples.tsv').open('w',buffering=1) as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(['round','program','mode','metric','value'])
+    for metric,reps in [('ms',9),('instructions',3),('allocation',3)]:
+        for i in range(reps):
+            todo=[(k,mode) for k in ('startup4','port_02','port_04','sqlite') for mode in ('keep','after','before')];rng.shuffle(todo)
+            for k,mode in todo:
+                val=invoke(k,mode,metric);obs[k,mode,metric].append(val);writer.writerow([i,k,mode,metric,val])
+for k in ('startup4','port_02','port_04','sqlite'):
+    for metric in ('ms','instructions','allocation'):
+        print(k,metric,*[round(statistics.median(obs[k,mode,metric]),3) for mode in ('keep','after','before')],flush=True)

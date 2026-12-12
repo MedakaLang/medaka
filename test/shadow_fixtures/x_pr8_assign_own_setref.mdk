@@ -1,0 +1,7 @@
+setRef : Ref Int -> Int -> Unit
+setRef _ _ = ()
+
+main =
+  let r = Ref 1
+  r := 5
+  println !r

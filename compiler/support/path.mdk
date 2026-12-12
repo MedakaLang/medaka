@@ -2,7 +2,10 @@
 -- joinPath, stripMdk and modIdOf, shared by the module-entry mains and the
 -- build/test drivers. stdlib/path.mdk is the general path library (dirname,
 -- basename, extname, normalize); these helpers cover only what the compiler
--- itself calls.
+-- itself calls, the one canonicalizing helper, and `hostText`, the host's error
+-- text without its token for a message the CLI prints.
+
+import fs.{errCode}
 
 -- dirname: the path up to (not including) the final "/"; "." if none.
 export
@@ -36,6 +39,58 @@ export
 joinPath : String -> String -> String
 joinPath a b = "\{a}/\{b}"
 
+-- The real path of `path`, or `path` itself when it has none.
+export
+canonicalOrSelf : (path : String) -> <FileRead path> String
+canonicalOrSelf path = resultOr path (canonicalizePath path)
+
+-- The host's own text of an fs or net `Err`, without its leading error token,
+-- for a message the CLI prints as its own (`medaka check x.mdk` on a missing
+-- file says `No such file or directory`).  `fs.errCode` is the one parser of
+-- the token (`TOKEN: text`); a string without a token comes back unchanged.
+-- A string a PROGRAM receives as an `Err` keeps its token, so this is for CLI
+-- rendering only.
+export
+hostText : String -> String
+hostText e = match errCode e
+  "" => e
+  code => stringSlice (stringLength code + 2) (stringLength e) e
+
+-- The CLI's one-line refusal for a path it cannot use: `label path: host text`,
+-- the host text as `hostText` gives it.
+export
+pathFailure : String -> String -> String -> String
+pathFailure label path e = "\{label} \{path}: \{hostText e}"
+
+-- The medaka cache directory, from the values of `MEDAKA_CACHE_DIR`,
+-- `XDG_CACHE_HOME` and `HOME` as `getEnv` gives them, a variable set to the
+-- empty string counting as unset: the first as given, else `medaka` under the
+-- second, else `.cache/medaka` under the third, else `None`.  The object cache
+-- and the package cache both live here.
+-- > cacheRootOf (Some "/c") (Some "/x") (Some "/h")
+-- Some "/c"
+-- > cacheRootOf (Some "") (Some "/x") (Some "/h")
+-- Some "/x/medaka"
+-- > cacheRootOf None None (Some "/h")
+-- Some "/h/.cache/medaka"
+-- > cacheRootOf None (Some "") (Some "")
+-- None
+export
+cacheRootOf : Option String -> Option String -> Option String -> Option String
+cacheRootOf explicit xdg home = match (
+  nonEmpty explicit,
+  nonEmpty xdg,
+  nonEmpty home,
+)
+  (Some dir, _, _) => Some dir
+  (_, Some base, _) => Some (joinPath base "medaka")
+  (_, _, Some user) => Some (joinPath user ".cache/medaka")
+  _ => None
+
+nonEmpty : Option String -> Option String
+nonEmpty (Some "") = None
+nonEmpty value = value
+
 -- Drop a trailing ".mdk".
 export
 stripMdk : String -> String
@@ -46,7 +101,43 @@ stripMdk s =
   else
     s
 
--- Module id from a path: basename with the ".mdk" extension stripped.
+-- A file's basename with the ".mdk" extension stripped.  Not a loader module id
+-- (no root, no collision rule): it labels the files a harness entry reads in
+-- `compiler/entries/resolve_modules_main.mdk`, which loads no graph.
 export
 modIdOf : String -> String
 modIdOf path = stripMdk (baseName path)
+
+-- The path that leads from the directory [from] to [to], both canonical
+-- absolute paths: one `..` for each directory of [from] below their common
+-- prefix, then the rest of [to]; `./` leads a path that goes only downward.
+export
+relativeBetween : String -> String -> String
+relativeBetween from to = relativeFrom (pathSegments from) (pathSegments to)
+
+relativeFrom : List String -> List String -> String
+relativeFrom (f :: fs) (t :: ts)
+  | f == t = relativeFrom fs ts
+relativeFrom [] [] = "."
+relativeFrom [] ts = "./" ++ joinSegments ts
+relativeFrom fs ts = joinSegments (map (_ => "..") fs ++ ts)
+
+joinSegments : List String -> String
+joinSegments [] = ""
+joinSegments [s] = s
+joinSegments (s :: rest) = "\{s}/\{joinSegments rest}"
+
+-- The non-empty segments of a `/`-separated path, as stdlib `path.segments`
+-- gives them.  `import path` from this module names this module, not the
+-- stdlib's, so that function cannot be imported here.
+pathSegments : String -> List String
+-- lint-disable-next-line rule-stdlib-reimpl
+pathSegments path = match stringIndexOf "/" path
+  Some i =>
+    keepSegment (stringSlice 0 i path)
+      ++ pathSegments (stringSlice (i + 1) (stringLength path) path)
+  None => keepSegment path
+
+keepSegment : String -> List String
+keepSegment "" = []
+keepSegment s = [s]

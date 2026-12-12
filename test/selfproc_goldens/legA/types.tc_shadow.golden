@@ -5,6 +5,7 @@ checkAdmittedOccObls : ModuleCtx -> Unit -> Unit
 constraintMonosOf : List Int -> List (Int, Mono) -> List Mono
 declaredConstraintFor : ModuleCtx -> String -> CDeclared
 declaredEffectsAt : GraphCtx -> MethodTrackedInstantiation -> Option CDeclared -> Option CDeclared
+declaredRowsAt : GraphCtx -> MethodTrackedInstantiation -> CDeclared -> CDeclared
 localDeclaredConstraintFor : ModuleCtx -> String -> CDeclared
 methodCellLookup : GraphCtx -> EvId -> Result String EvCell
 methodCellOf : GraphCtx -> EvId -> EvCell

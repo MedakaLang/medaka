@@ -457,6 +457,29 @@ The index of the first element satisfying `pred`, or `None`.
 Some 2
 ```
 
+### `partitionPoint`
+
+```
+partitionPoint : (a -> <e> Bool) -> Array a -> <e> Int
+partitionPoint pred arr
+```
+
+The index of the first element for which `pred` is false.
+
+When `pred` holds for a prefix of the array and fails for the rest, this is
+the length of that prefix: `length arr` when `pred` holds throughout, `0`
+for an empty array. So on a sorted array `partitionPoint (< x)` is the
+lower bound of `x` and `partitionPoint (<= x)` its upper bound. `pred` is
+called `O(log n)` times. When `pred` does not partition the array, the
+result is some index from `0` to `length arr`, and not a particular one.
+
+```medaka
+> partitionPoint (< 3) (fromList [1, 2, 3, 3, 5])
+2
+> partitionPoint (<= 3) (fromList [1, 2, 3, 3, 5])
+4
+```
+
 ## Indexed iteration
 
 ### `foldWithIndex`
@@ -503,7 +526,7 @@ Like `map`, with `f` also receiving each element's index.
 
 ## Instances
 
-- `Array`: [`Filterable`](#filterable-array), [`Debug`](#debug-array-a), `Eq`, [`Ord`](#ord-array-a), `Mappable`, `Foldable`, `Semigroup`, [`Monoid`](#monoid-array-a), [`Display`](#display-array-a), `Hashable`, [`Index`](#index-array-a-int-a), [`IndexMut`](#indexmut-array-a-int-a), [`Slice`](#slice-array-a)
+- `Array`: [`Filterable`](#filterable-array), [`Debug`](#debug-array-a), `Eq`, [`Ord`](#ord-array-a), `Mappable`, `Foldable`, `Semigroup`, [`Monoid`](#monoid-array-a), [`Display`](#display-array-a), `Hashable`, [`Index`](#index-array-a-int-a), [`IndexMut`](#indexmut-array-a-int-a), [`Slice`](#slice-array-a), [`Traversable`](#traversable-array), [`Arbitrary`](#arbitrary-array-a)
 
 ### `Filterable Array`
 
@@ -604,4 +627,21 @@ Panics with a slice error when the range runs outside the array;
 > slice [|10, 20, 30, 40, 50|] 1 3
 [|20, 30|]
 ```
+
+### `Traversable Array`
+
+```
+impl Traversable Array
+```
+
+Runs the action on each element in index order; the first failure is the
+result.
+
+### `Arbitrary (Array a)`
+
+```
+impl Arbitrary (Array a) requires Arbitrary a
+```
+
+A random array of up to ten elements drawn from the element's instance.
 

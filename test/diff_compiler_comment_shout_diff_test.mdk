@@ -40,7 +40,7 @@ import string.{
   lines, startsWith, trim, stripPrefix, stripSuffix, split, toInt, indexOf
 }
 import list.{indexed, sort}
-import map.{Map, countBy, entries, findWithDefault, groupByKey}
+import map.{Map, countBy, entries, getOr, groupByKey}
 import regex.{Regex, compile, isMatch}
 import array as Arr
 
@@ -107,7 +107,7 @@ risen : List String -> List String -> List String
 risen before after =
   let old = countBy (k => k) before
   entries (countBy (k => k) after)
-    |> filter ((k, n) => n > findWithDefault 0 k old)
+    |> filter ((k, n) => n > getOr 0 k old)
     |> map fst
 
 blobPath : String -> String -> Int -> String
@@ -145,7 +145,7 @@ pairFindings dir byPath (i, pair) =
       text
       (map
         (h => (h.hitLine, h.hitRule))
-        (findWithDefault [] (blobPath dir side i) byPath))
+        (getOr [] (blobPath dir side i) byPath))
   let beforeKeys = match pair.pairBefore
     Some b => keysAt "before" b
     None => []

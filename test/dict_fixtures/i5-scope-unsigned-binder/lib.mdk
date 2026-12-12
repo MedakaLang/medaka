@@ -1,0 +1,20 @@
+-- DICT-SEMANTICS §8 I5: the instances that answer a goal in this module are the
+-- ones its import closure declares. `main.mdk` imports this module and declares
+-- `impl Pretty (List Color)`; that impl is outside this module's closure, so it
+-- does not unify with the goal `Pretty (List a)` here and R-STABLE (§6.1.3)
+-- reduces it through `impl Pretty (List a)`, for the unsigned binder exactly as
+-- for the signed one.
+export interface Pretty a where
+  pretty : a -> String
+
+export impl Pretty Int where
+  pretty _ = "int"
+
+export impl Pretty (List a) requires Pretty a where
+  pretty _ = "list"
+
+export prettyUnsigned x = pretty [x]
+
+export
+prettySigned : Pretty a => a -> String
+prettySigned x = pretty [x]

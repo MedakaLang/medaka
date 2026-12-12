@@ -1,0 +1,10 @@
+-- A plain operand is bounded by nothing, so the appended list is unqualified.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+visitBoth : List (String @"a.com/*") -> List String -> <Web "a.com/*"> List String
+visitBoth xs ys = map visit (xs ++ ys)
+
+main = println "LEAK"

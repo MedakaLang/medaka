@@ -1,0 +1,39 @@
+"""Check the ordinary reader and all typed factories on installed VM applications."""
+from pathlib import Path
+import csv,os,random,statistics,subprocess,sys,time
+source,install,cli,fixtures,out=map(Path,sys.argv[1:]);out.mkdir()
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_FACTORY'))}
+env.update(MEDAKA_ROOT=str(install), MEDAKA_STRICT='1',MEDAKA_VM_LINK='require')
+cases={}
+for port in ('port_02','port_04'):
+    p=source/'test/vm_split_fixtures'/port
+    cases[port]=([p/'entry.mdk',*(p/'args').read_text().splitlines()],p,(p/'expected.out').read_bytes())
+cases['four']=([source/'test/stage_count_fixtures/startup4.mdk'],out,b'hi\n')
+cases['fib']=([fixtures/'fib.mdk','25'],out,b'75025\n')
+cases['sql']=([source/'sqlite/sql_probe.mdk'],out,b'round-trip (parseSelect . renderSelect == id): 87/87 PASS\nrejection  (unsupported SQL is a clean Err):   38/38 PASS\nshape      (exact canonical rendering):        12/12 PASS\nTOTAL: PASS\n')
+pds=source/'pds/test'
+for name,extra in [('full',[]),('representative',['--representative'])]:
+    cases[name]=([pds/'repo_vectors_main.mdk',*extra,pds/'vectors/repo_reference_corpus.txt'],out,(fixtures/(name+'-native.out')).read_bytes())
+rng=random.Random(4630)
+with (out/'results.tsv').open('w',buffering=1) as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(('round','case','arm','elapsed_ms','modules'))
+    for i in range(-1,5):
+        names=list(cases);rng.shuffle(names)
+        for name in names:
+            args,cwd,want=cases[name]
+            order=['on','off'];rng.shuffle(order)
+            for mode in order:
+                route=out/(name+'-'+mode+'.route')
+                child=dict(env,VM_FACTORY_MODE='trace' if mode=='on' and i<0 else mode,VM_FIB_N='25')
+                if i<0:child['MEDAKA_VM_LINK_REPORT']=str(route)
+                t=time.monotonic_ns();p=subprocess.run([cli,'run','--engine=vm',*args],cwd=cwd,env=child,capture_output=True,timeout=240)
+                ms=(time.monotonic_ns()-t)/1e6
+                diag=p.stderr.splitlines(True);hits=[line.decode().strip().split()[-1] for line in diag if line.startswith(b'prepared facts ')]
+                err=b''.join(line for line in diag if not line.startswith(b'prepared facts '))
+                assert (p.returncode,p.stdout,err)==(0,want,b''),(name,mode,p.returncode,p.stdout[-200:],err[-400:])
+                if i<0:
+                    assert 'lowered=user' in route.read_text() and 'libraryFrames=0' in route.read_text()
+                    if mode=='on' and name!='fib':assert hits,(name,mode)
+                else:assert not hits
+                writer.writerow((i,name,mode,round(ms,3),','.join(sorted(hits))))
+        print('finished',i,flush=True)

@@ -1,5 +1,5 @@
 import backend.bc_emit_state.*
-import backend.bc_frames.{FrameRead, FramedNode}
+import backend.bc_frames.{FrameAccess(..), FrameRead, FramedNode}
 import frontend.ast.{Route(..)}
 import ir.core_ir.{MethodEvidence, receiverEvidence}
 import map as M
@@ -85,6 +85,36 @@ emitRoutes state output inputs = go
       emitRoute state output inputs route
       go rest
 
+-- How a call leaves once its operands are pushed.  `dynamic count` applies the
+-- callee value lying under [count] operands.  `exact reference count`, where a
+-- call site offers it, calls the function [reference] names with exactly its
+-- [count] parameters and no callee value; the loader refuses an exact call whose
+-- count is not the function's.
+public export data Apply = Apply {
+  dynamic : Int -> Unit,
+  exact : Option (Int -> Int -> Unit),
+}
+
+-- The reference an exact call of [callee] under [count] operands names: a
+-- top-level function of exactly that many parameters, dictionaries included.
+-- A function the native half answers keeps the dynamic call, since its site
+-- arguments are packed only where `nativeSites` is consulted.
+exactTarget : EmitState -> FrameRead -> Int -> Option Int
+exactTarget state callee count = match callee.access
+  GlobalName name if not (M.has name !state.runtimeConstants)
+    && not (M.has name !state.globalValues)
+    && not (M.has name !state.nativeSites) => match M.get name !state.globals
+    Some (reference, parameters) if parameters == count && count > 0 =>
+      Some reference
+    _ => None
+  _ => None
+
+pushSlots : FunctionEmit -> List Int -> Unit
+pushSlots _ [] = ()
+pushSlots output (slot :: rest) =
+  instruction output 1 [slot]
+  pushSlots output rest
+
 export
 emitConstrained : (FrameRead -> Result EmitFault Unit) ->
   EmitState ->
@@ -92,19 +122,22 @@ emitConstrained : (FrameRead -> Result EmitFault Unit) ->
   FramedNode ->
   List Route ->
   List Int ->
-  Bool ->
+  Apply ->
   Result EmitFault Unit
-emitConstrained read state output node routes arguments tail = match node.reads
+emitConstrained read state output node routes arguments apply = match node.reads
   [] => failure output "constrained function has no framed callee"
-  callee :: rest => do
-    read callee
-    emitRoutes state output (witnesses read rest) routes
-    let _ = map (slot => instruction output 1 [slot]) arguments
-    Ok
-      (instruction
-        output
-        (if tail then 34 else 32)
-        [length routes + length arguments])
+  callee :: rest =>
+    let count = length routes + length arguments
+    match (apply.exact, exactTarget state callee count)
+      (Some call, Some reference) => do
+        emitRoutes state output (witnesses read rest) routes
+        let _ = pushSlots output arguments
+        Ok (call reference count)
+      _ => do
+        read callee
+        emitRoutes state output (witnesses read rest) routes
+        let _ = pushSlots output arguments
+        Ok (apply.dynamic count)
 
 export
 emitMethod : (FrameRead -> Result EmitFault Unit) ->
@@ -114,17 +147,25 @@ emitMethod : (FrameRead -> Result EmitFault Unit) ->
   String ->
   MethodEvidence ->
   List Int ->
-  Bool ->
+  Apply ->
   Result EmitFault Unit
-emitMethod read state output node name evidence arguments tail =
+emitMethod read state output node name evidence arguments apply =
   match evidence.meDispatch
     RKey key _ _ => match M.get (key, name) !state.staticMethods
       Some target =>
-        emitStaticMethod read state output node target evidence arguments tail
+        emitStaticMethod read state output node target evidence arguments apply
       None =>
-        emitDictionaryMethod read state output node name evidence arguments tail
+        emitDictionaryMethod
+          read
+          state
+          output
+          node
+          name
+          evidence
+          arguments
+          apply
     _ =>
-      emitDictionaryMethod read state output node name evidence arguments tail
+      emitDictionaryMethod read state output node name evidence arguments apply
 
 emitStaticMethod : (FrameRead -> Result EmitFault Unit) ->
   EmitState ->
@@ -133,9 +174,9 @@ emitStaticMethod : (FrameRead -> Result EmitFault Unit) ->
   StaticMethod ->
   MethodEvidence ->
   List Int ->
-  Bool ->
+  Apply ->
   Result EmitFault Unit
-emitStaticMethod read state output node target evidence arguments tail =
+emitStaticMethod read state output node target evidence arguments apply =
   if target.iface /= evidence.meIface
     || target.arity /= evidence.meArity
     || target.contexts /= length evidence.meContext
@@ -145,14 +186,17 @@ emitStaticMethod read state output node target evidence arguments tail =
     let inputs = witnesses read node.reads
     let routes =
       evidence.meContext ++ take target.requirements evidence.mePrereqs
-    let _ = instruction output 7 [target.target, 0]
-    emitRoutes state output inputs routes
-    let _ = map (slot => instruction output 1 [slot]) arguments
-    Ok
-      (instruction
-        output
-        (if tail then 34 else 32)
-        [length routes + length arguments])
+    let count = length routes + length arguments
+    match apply.exact
+      Some call if count == target.parameters && count > 0 => do
+        emitRoutes state output inputs routes
+        let _ = pushSlots output arguments
+        Ok (call target.target count)
+      _ => do
+        let _ = instruction output 7 [target.target, 0]
+        emitRoutes state output inputs routes
+        let _ = pushSlots output arguments
+        Ok (apply.dynamic count)
 
 -- A call the lowering resolved statically carries no super witnesses in its
 -- dispatch route. When the instance is imported, the call
@@ -173,12 +217,14 @@ emitDictionaryMethod : (FrameRead -> Result EmitFault Unit) ->
   String ->
   MethodEvidence ->
   List Int ->
-  Bool ->
+  Apply ->
   Result EmitFault Unit
-emitDictionaryMethod read state output node name evidence arguments tail =
+emitDictionaryMethod read state output node name evidence arguments apply =
   match evidence.meDispatch
     RNone | RScalar _ =>
-      failure output "method receiver dispatch is not supported yet"
+      failure
+        output
+        "method receiver dispatch is not supported yet: core_validate rejects a scalar route (routeShapeFaults) and an interface-bearing RNone (methodNoRouteFault) before emission"
     _ => match M.get (evidence.meIface, name) !state.methods
       None => failure output "method has no canonical dictionary slot"
       Some layout =>
@@ -197,9 +243,5 @@ emitDictionaryMethod read state output node name evidence arguments tail =
           let _ = instruction output 99 [layout.field]
           let _ = instruction output 1 [slot]
           emitRoutes state output inputs evidence.meContext
-          let _ = map (slot => instruction output 1 [slot]) arguments
-          Ok
-            (instruction
-              output
-              (if tail then 34 else 32)
-              [1 + layout.contexts + length arguments])
+          let _ = pushSlots output arguments
+          Ok (apply.dynamic (1 + layout.contexts + length arguments))

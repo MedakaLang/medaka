@@ -1,0 +1,53 @@
+"""Compare results and diagnostics of installed CLIs across both sides of VM preparation."""
+import csv,json,os,subprocess,sys
+from pathlib import Path
+src, before, after, out=map(Path,sys.argv[1:]);out.mkdir()
+def fixture(name,text):
+    file=out/(name+'.mdk');file.write_text(text);return file
+arg=fixture('argument','main = each putStrLn (args ())\n')
+panic=fixture('panic','main = println (panic "boundary sentinel" : Int)\n')
+bad=fixture('bad','main = 1 + "wrong"\n')
+parse=fixture('parse','main = (\n')
+clean=src/'test/stage_count_fixtures/startup4.mdk'
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_'))}
+cases=[
+    ('help',['--help'],None,0,None,None),
+    ('misplaced-help',['--help'],None,1,b'',b'unrecognized flag'),
+    ('missing-file',['missing-file.mdk'],None,1,b'',b'no such file'),
+    ('unknown-flag',['--bogus'],None,1,b'',b'--bogus'),
+    ('missing-program',[],None,1,b'',b'usage:'),
+    ('clean',[clean],None,0,b'hi\n',b''),
+    ('clean-json',['--json',clean],None,0,b'hi\n',b''),
+    ('stdin',['-','abc'],b'main = each putStrLn (args ())\n',0,b'abc\n',b''),
+    ('arguments',[arg,'a','--json','--'],None,0,b'a\n--json\n--\n',b''),
+    ('type-error-json',['--json',bad],None,1,b'',None),
+    ('parse-error',[parse],None,1,b'',None),
+    ('panic',[panic],None,1,b'',b'boundary sentinel'),
+    ('panic-json',['--json',panic],None,1,b'',b'boundary sentinel'),
+    ('target-denial',['--target','wasmgc/browser-worker',src/'test/target_fixtures/env_stdout.mdk'],None,1,b'',b'does not grant Env'),
+    ('deep',[src/'test/visitor_battery/14_deep_recursion.mdk'],None,None,None,None)]
+warning = src/'test/check_json_fixtures/warning_codes_distinct.mdk'
+warn_panic = fixture('warn-and-panic', warning.read_text().replace('nonExhaustive Red + unreachableArm Blue', 'panic "boundary sentinel" : Int'))
+cases.extend([
+    ('warn-human',[warning],None,0,b'21\n',b'non-exhaustive'),
+    ('warn-json',['--json',warning],None,0,b'21\n',b'W-UNREACHABLE-ARM'),
+    ('warn-panic-json',['--json',warn_panic],None,1,b'',b'boundary sentinel')])
+matrix=[(name,cmd,stdin,code,stdout,needle,engine) for engine in ('vm','eval') for name,cmd,stdin,code,stdout,needle in cases]
+with (out/'results.tsv').open('w',buffering=1) as log:
+    wr=csv.writer(log,delimiter='\t',lineterminator='\n');wr.writerow(['case','engine','code','stdout_bytes','stderr_bytes','route'])
+    for name,args,stdin,code,stdout,needle,engine in matrix:
+        last=None
+        for arm,root in [('before',before),('after',after)]:
+            route=out/(name+'-'+engine+'-'+arm+'.route')
+            cmd=[root/'medaka','run',* ([] if name=='help' else ['--engine='+engine]),*args]
+            p=subprocess.run(cmd,cwd=out,input=stdin,env=dict(env,MEDAKA_ROOT=str(root),MEDAKA_STRICT='1',MEDAKA_VM_LINK_REPORT=str(route)),capture_output=True,timeout=60)
+            diag=p.stderr.replace(os.fsencode(root),b'<install>')
+            if name=='deep':
+                code,stdout,needle=(0,b'500000500000\n',b'') if engine=='vm' else (1,b'',b'E-STACK-OVERFLOW')
+            if name.endswith('-json') and code:json.loads(diag)
+            obs=(p.returncode,p.stdout,diag,route.read_text() if route.exists() else '')
+            assert code==p.returncode and (stdout is None or stdout==p.stdout) and (needle is None or needle in diag),(name,engine,arm,p.returncode,p.stdout[:150],diag[:500])
+            if last is not None:assert obs==last,(name,engine,last,obs)
+            last=obs
+        wr.writerow((name,engine,code,len(last[1]),len(last[2]),last[3].strip()))
+print('matched',len(matrix),'command outcomes')

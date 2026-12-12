@@ -1,0 +1,161 @@
+mode	round	configuration	arm	elapsed_ms	instructions	cycles	mark_stack_growth	collection_2_mark_ms
+time	0	large heap	packed	200.0744	NA	NA	NA	NA
+time	0	one CPU	plain	207.9729	NA	NA	NA	NA
+time	0	normal	plain	198.4905	NA	NA	NA	NA
+time	0	normal	packed	230.9116	NA	NA	NA	NA
+time	0	one marker	packed	198.7752	NA	NA	NA	NA
+time	0	four CPUs	packed	214.4252	NA	NA	NA	NA
+time	0	four CPUs	plain	206.4311	NA	NA	NA	NA
+time	0	large heap	plain	215.248	NA	NA	NA	NA
+time	0	one marker	plain	193.4535	NA	NA	NA	NA
+time	0	one CPU	packed	204.6197	NA	NA	NA	NA
+time	1	four CPUs	packed	200.0026	NA	NA	NA	NA
+time	1	one CPU	packed	208.007	NA	NA	NA	NA
+time	1	large heap	packed	183.294	NA	NA	NA	NA
+time	1	one CPU	plain	203.2665	NA	NA	NA	NA
+time	1	large heap	plain	203.4435	NA	NA	NA	NA
+time	1	four CPUs	plain	191.8906	NA	NA	NA	NA
+time	1	normal	plain	226.5811	NA	NA	NA	NA
+time	1	one marker	plain	223.4989	NA	NA	NA	NA
+time	1	one marker	packed	201.9852	NA	NA	NA	NA
+time	1	normal	packed	202.5077	NA	NA	NA	NA
+time	2	one CPU	packed	210.1893	NA	NA	NA	NA
+time	2	four CPUs	plain	228.398	NA	NA	NA	NA
+time	2	normal	plain	208.827	NA	NA	NA	NA
+time	2	large heap	plain	213.132	NA	NA	NA	NA
+time	2	large heap	packed	203.2092	NA	NA	NA	NA
+time	2	one CPU	plain	206.1128	NA	NA	NA	NA
+time	2	normal	packed	221.7803	NA	NA	NA	NA
+time	2	one marker	packed	194.3842	NA	NA	NA	NA
+time	2	four CPUs	packed	192.5963	NA	NA	NA	NA
+time	2	one marker	plain	192.7324	NA	NA	NA	NA
+time	3	large heap	packed	183.9369	NA	NA	NA	NA
+time	3	one marker	plain	188.9247	NA	NA	NA	NA
+time	3	one CPU	plain	190.8972	NA	NA	NA	NA
+time	3	four CPUs	packed	206.6073	NA	NA	NA	NA
+time	3	normal	packed	203.1736	NA	NA	NA	NA
+time	3	one marker	packed	211.8586	NA	NA	NA	NA
+time	3	large heap	plain	221.8975	NA	NA	NA	NA
+time	3	normal	plain	241.8422	NA	NA	NA	NA
+time	3	one CPU	packed	226.0521	NA	NA	NA	NA
+time	3	four CPUs	plain	241.0348	NA	NA	NA	NA
+time	4	normal	packed	261.2799	NA	NA	NA	NA
+time	4	one CPU	plain	249.1224	NA	NA	NA	NA
+time	4	one marker	plain	237.2784	NA	NA	NA	NA
+time	4	four CPUs	packed	217.482	NA	NA	NA	NA
+time	4	one marker	packed	228.6627	NA	NA	NA	NA
+time	4	large heap	plain	232.8469	NA	NA	NA	NA
+time	4	normal	plain	256.5251	NA	NA	NA	NA
+time	4	one CPU	packed	209.9763	NA	NA	NA	NA
+time	4	large heap	packed	210.5937	NA	NA	NA	NA
+time	4	four CPUs	plain	207.6609	NA	NA	NA	NA
+time	5	four CPUs	packed	235.2921	NA	NA	NA	NA
+time	5	normal	plain	222.922	NA	NA	NA	NA
+time	5	one CPU	plain	226.5178	NA	NA	NA	NA
+time	5	one marker	packed	216.4182	NA	NA	NA	NA
+time	5	one marker	plain	229.4886	NA	NA	NA	NA
+time	5	four CPUs	plain	227.465	NA	NA	NA	NA
+time	5	one CPU	packed	227.5978	NA	NA	NA	NA
+time	5	large heap	packed	217.4571	NA	NA	NA	NA
+time	5	large heap	plain	228.3659	NA	NA	NA	NA
+time	5	normal	packed	240.8958	NA	NA	NA	NA
+time	6	one marker	plain	237.3854	NA	NA	NA	NA
+time	6	four CPUs	packed	236.245	NA	NA	NA	NA
+time	6	one CPU	packed	260.4681	NA	NA	NA	NA
+time	6	large heap	plain	267.9983	NA	NA	NA	NA
+time	6	one marker	packed	217.4799	NA	NA	NA	NA
+time	6	four CPUs	plain	225.1273	NA	NA	NA	NA
+time	6	normal	plain	231.8583	NA	NA	NA	NA
+time	6	normal	packed	237.4943	NA	NA	NA	NA
+time	6	large heap	packed	239.3314	NA	NA	NA	NA
+time	6	one CPU	plain	218.0591	NA	NA	NA	NA
+time	7	four CPUs	plain	262.0916	NA	NA	NA	NA
+time	7	one marker	packed	223.0493	NA	NA	NA	NA
+time	7	one CPU	plain	224.3964	NA	NA	NA	NA
+time	7	four CPUs	packed	261.4131	NA	NA	NA	NA
+time	7	normal	plain	237.1492	NA	NA	NA	NA
+time	7	large heap	plain	267.455	NA	NA	NA	NA
+time	7	large heap	packed	215.6671	NA	NA	NA	NA
+time	7	one marker	plain	215.901	NA	NA	NA	NA
+time	7	one CPU	packed	231.8916	NA	NA	NA	NA
+time	7	normal	packed	213.1452	NA	NA	NA	NA
+time	8	large heap	plain	219.5367	NA	NA	NA	NA
+time	8	one CPU	plain	219.6261	NA	NA	NA	NA
+time	8	normal	packed	273.5097	NA	NA	NA	NA
+time	8	normal	plain	212.4445	NA	NA	NA	NA
+time	8	large heap	packed	191.3343	NA	NA	NA	NA
+time	8	one marker	plain	179.3926	NA	NA	NA	NA
+time	8	four CPUs	packed	205.7742	NA	NA	NA	NA
+time	8	one marker	packed	184.1417	NA	NA	NA	NA
+time	8	one CPU	packed	235.4506	NA	NA	NA	NA
+time	8	four CPUs	plain	203.6779	NA	NA	NA	NA
+time	9	one marker	plain	192.5569	NA	NA	NA	NA
+time	9	one marker	packed	181.551	NA	NA	NA	NA
+time	9	large heap	plain	194.8976	NA	NA	NA	NA
+time	9	normal	packed	189.7529	NA	NA	NA	NA
+time	9	normal	plain	216.6081	NA	NA	NA	NA
+time	9	four CPUs	plain	261.0611	NA	NA	NA	NA
+time	9	one CPU	plain	218.9058	NA	NA	NA	NA
+time	9	large heap	packed	214.2947	NA	NA	NA	NA
+time	9	one CPU	packed	240.5004	NA	NA	NA	NA
+time	9	four CPUs	packed	282.4323	NA	NA	NA	NA
+time	10	one marker	packed	239.9751	NA	NA	NA	NA
+time	10	four CPUs	plain	286.3161	NA	NA	NA	NA
+time	10	normal	plain	228.4255	NA	NA	NA	NA
+time	10	large heap	packed	215.0073	NA	NA	NA	NA
+time	10	one marker	plain	210.5328	NA	NA	NA	NA
+time	10	one CPU	plain	217.2382	NA	NA	NA	NA
+time	10	normal	packed	228.619	NA	NA	NA	NA
+time	10	four CPUs	packed	211.42	NA	NA	NA	NA
+time	10	large heap	plain	218.6381	NA	NA	NA	NA
+time	10	one CPU	packed	227.7718	NA	NA	NA	NA
+stats	0	one marker	packed	281.4	831969235	550374893	0	14.879224
+stats	0	one CPU	plain	271.1851	866870019	558517956	0	17.066307
+stats	0	normal	plain	250.0568	866943775	567450173	0	9.995486
+stats	0	four CPUs	plain	239.5516	866280347	548010569	0	11.043961
+stats	0	one marker	plain	247.8402	858019588	571819675	0	13.305439
+stats	0	large heap	plain	241.2953	824963168	489383294	0	0
+stats	0	large heap	packed	237.3332	788276356	465647719	0	0
+stats	0	normal	packed	245.3326	915202015	582511517	1	20.589174
+stats	0	four CPUs	packed	277.9061	840451210	583766270	0	15.91446
+stats	0	one CPU	packed	279.9577	910699366	568665218	1	34.230537
+stats	1	one marker	packed	234.0282	831939168	530897322	0	14.759748
+stats	1	four CPUs	plain	292.0007	867007521	655601106	0	8.632668
+stats	1	normal	packed	266.7942	911080119	584233007	1	24.666225
+stats	1	normal	plain	278.784	934032313	600425543	1	35.747785
+stats	1	one marker	plain	243.0351	858006046	542612713	0	13.564634
+stats	1	four CPUs	packed	242.1652	840425160	570719976	0	8.24944
+stats	1	large heap	plain	262.8554	824960077	530634771	0	0
+stats	1	large heap	packed	259.3572	788273541	518475537	0	0
+stats	1	one CPU	plain	254.476	866844837	570696507	0	17.123667
+stats	1	one CPU	packed	233.3003	839632499	517433018	0	17.682018
+stats	2	four CPUs	packed	298.3946	912566319	666130802	1	27.576677
+stats	2	one marker	plain	261.7891	858000035	586012247	0	13.766238
+stats	2	one marker	packed	230.3349	831945115	518826786	0	14.609705
+stats	2	one CPU	plain	247.5054	866848895	549532221	0	16.813743
+stats	2	large heap	packed	238.1875	788275522	467058238	0	0
+stats	2	normal	plain	250.7469	866924717	554570476	0	4.770184
+stats	2	large heap	plain	240.8325	824962288	467163289	0	0
+stats	2	four CPUs	plain	299.7044	935604326	703241958	1	25.351765
+stats	2	one CPU	packed	280.2566	911710875	631525606	1	37.489453
+stats	2	normal	packed	270.9649	913766036	561694660	1	26.064397
+stats	3	one CPU	plain	283.2015	866852409	595841140	0	16.613771
+stats	3	large heap	plain	243.3619	824969042	485197622	0	0
+stats	3	four CPUs	packed	228.8749	840414234	522324790	0	5.758746
+stats	3	one marker	plain	242.6722	857917123	549541463	0	14.048409
+stats	3	one marker	packed	276.2332	831952537	624922848	0	15.587721
+stats	3	normal	plain	259.5409	867767094	553687047	0	6.241779
+stats	3	one CPU	packed	311.554	911727889	589146365	1	33.957354
+stats	3	normal	packed	276.9889	914973612	650156558	1	23.770368
+stats	3	large heap	packed	261.0038	788277076	497579276	0	0
+stats	3	four CPUs	plain	263.4488	866944015	570409466	0	6.200355
+stats	4	large heap	plain	260.3819	824960808	522734896	0	0
+stats	4	one CPU	packed	321.354	910694930	741118505	1	39.418354
+stats	4	four CPUs	packed	284.0578	913290960	623881700	1	29.86681
+stats	4	one marker	plain	310.3063	858036056	704138430	0	17.79777
+stats	4	large heap	packed	285.1724	787561725	618575931	0	0
+stats	4	one CPU	plain	251.2504	866871159	564668249	0	17.739669
+stats	4	one marker	packed	236.7661	831964821	547367273	0	15.373128
+stats	4	normal	plain	292.0822	867050788	633269309	0	15.156769
+stats	4	four CPUs	plain	285.0942	867018730	621115178	0	8.734297
+stats	4	normal	packed	373.6027	895905019	687880074	1	27.980217

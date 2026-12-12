@@ -8,11 +8,57 @@ implements this ladder, and the older S1-S9 regime is gone. The earlier
 
 **Scope:** what one bare lowercase name `n` written in module `M` denotes, when several
 declarations carry that spelling: a local binder, a top-level function, value or extern,
-an interface method, an imported name, a prelude name. Constructor and type namespaces
-are out of scope (they have their own scoped ladder and ambiguity error,
-`R-AMBIGUOUS-CTOR`). `A.n` (dotted) is a qualified occurrence and is outside the ladder.
+an interface method, an imported name, a prelude name. `A.n` (dotted) is a qualified
+occurrence: it is outside the ladder and is answered by L10.
 
-## 1. The ladder (clauses L1-L9)
+Constructors, types, interfaces and effect labels have a ladder of their own
+(`name_scope`'s `namespaceBinding`), with their own ambiguity errors (`R-AMBIGUOUS-CTOR`
+and the ambiguous type, interface and effect-label errors). It follows Rust's import
+rule, with one exception and one deferral:
+
+- **NS1 (own over imports).** The module's own declaration of a name answers over every
+  import of that name in its namespace. An explicit import of it (a member list, a dotted
+  name, `export import m.{...}`, or a constructor a `T(..)` member brings) is a located
+  error at the import member, `R-IMPORT-OWN-NAME`, as L4 says for values. A wildcard, bare
+  or alias import loses to the own declaration silently.
+- **NS2 (explicit over wildcard).** A type, interface or effect label an explicit import
+  binds answers over one a wildcard import binds, in either order, as L3 says for values.
+  Two declarations at one rung are a located ambiguity error at the occurrence. The
+  type-origin stamp the typechecker reads is the module's scope's answer, so it follows the same rule.
+- **NS3 (constructors: one import rung, deferred).** Every unaliased import binds a
+  constructor at one rung, so an explicit `T(..)` and a wildcard that bring two
+  constructors of one spelling are ambiguous, in either order. Every engine picks a
+  constructor by its spelling, so the explicit one answers only once a constructor's
+  identity reaches them (MedakaLang/medaka#1319).
+- **NS4 (labels are installed; exception).** Every import of a module installs every
+  label it exports, a bare import and a module alias included: an import that names the
+  label (a member list or a dotted name) at the explicit rung, any other import at the
+  wildcard rung. Two installed labels of one spelling at one rung are ambiguous.
+- **NS5 (the prelude is the last rung).** An own declaration or an import of a type or
+  label spelled like a prelude one answers over the prelude's. An interface never does,
+  because a program cannot declare a prelude interface's name
+  (`docs/spec/SYNTAX.md`), and a program's constructor cannot reuse a prelude
+  constructor's name. The prelude answers
+  last in the type, interface, effect-label and constructor namespaces, takes part in no
+  ambiguity and names no importer; a language-provided head or label (`Int`, a tuple head,
+  `IO`) answers as an identity of the builtin origin.
+
+Only a `T(..)` member, a wildcard and a module alias bind a constructor. A plain member
+or a dotted name binds the type alone, a self-named one included: after `import m.{T}`
+or `import m.T`, an occurrence of `T`'s constructor `T` is unbound, and the error names
+the remedy `import m.{T(..)}` (MedakaLang/medaka#5478). A record head (`R { .. }` in a
+construction or a pattern, `R { r | .. }`) and a constructor pattern are constructor
+occurrences under the same rule: after `import m.{R}` the head `R` is unbound with the
+same remedy, a head naming a type whose constructor is spelled otherwise is an unknown
+constructor, and beside another import's constructor `R` the head is that constructor,
+whose fields it must name (MedakaLang/medaka#5546). A `newtype`'s constructor is
+bound by no import of its module and carried by no re-export, whichever spelling names
+it: `import m.{N}`, `import m.N` and `import m.*` bind the type `N` alone, and a hub's
+`export import m.{N}` or `export import m.*` carries the type alone, so an importer of
+the hub that also imports another constructor `N` means that one (MedakaLang/medaka#5443).
+An `export import m.{...}` carries constructors only through `T(..)`.
+
+## 1. The ladder (clauses L1-L10)
 
 - **L1 (one name, one declaration).** A bare lowercase name occurrence denotes exactly one
   declaration, chosen by the name and the scope it is written in. The receiver type, impls,
@@ -22,7 +68,7 @@ are out of scope (they have their own scoped ladder and ambiguity error,
   `let`, local `let rec`); (2) the module's own top-level declarations, including the
   methods of interfaces it declares; (3) explicit imports (`import m.{x}`, or
   `import m.{y as x}` binding `x`); (4) wildcard imports (`import m.*`: every exported
-  value and every method of every exported interface); (5) the prelude (its values and its
+  value and every method of every exported interface); (5) the prelude (its values, the runtime catalog's `extern` names as values (`Ident NsValue runtime n`), and its
   interface methods alike: a name only the prelude binds as a function is that function at
   rung 5, and no import of an interface name changes that). `import m.{I}` (an interface
   name) and `import m as A` bind no bare method name. Record fields are not
@@ -49,10 +95,11 @@ are out of scope (they have their own scoped ladder and ambiguity error,
   `index`, `setIndex`, `display` in interpolation, `andThen` and `pure` in `do`,
   `deferThen` and `deferPure` in `defer`, `fromEntries` in map and set literals, `hash`,
   `eq`, `compare`, `debug`, `derivedHashStep`, `derivedShowWrap`, `to_rep` in
-  `deriving`) denotes the prelude declaration, whatever the module binds. `setRef` (the
-  desugaring of `r := v`) is NOT yet routed through `$core`: a user or imported `setRef`
-  with a fitting type still captures `r := v`. That is an open S0 issue, and this clause
-  does not yet hold for that one name.
+  `deriving`) denotes the prelude declaration, whatever the module binds. The desugaring
+  of `r := v` is the runtime's `setRef` extern under the generated name `$setRef`
+  (`setRefName`), declared in `runtime.mdk` as `__setRef__` and renamed by desugar like
+  the guard sentinel `$fallthrough`; no program can bind it, so a user, imported, parameter
+  or local `setRef` leaves `r := v` alone.
 - **L7 (operators).** An operator denotes its prelude method; no bare binding changes it.
 - **L8 (reaching a hidden method).** A method hidden by rungs 1-4 is reached through a
   module alias (`import core as C`, then `C.m`) or a member alias
@@ -62,6 +109,20 @@ are out of scope (they have their own scoped ladder and ambiguity error,
   program. Agreement alone is not evidence: two engines can be wrong the same way for
   months, and a silent wrong value (S0 silent wrongness) exits 0 on every verb. Each
   fixture pins the expected value, derived from the clause, not captured from a binary.
+- **L10 (qualified occurrences and export surfaces).** (a) A module's export surface binds
+  each name it exports. A name the module exports and declares at top level (L2 rung 2) is
+  bound to its own declaration; a private top-level declaration of that spelling settles
+  nothing on the surface. A declaration the module re-exports under that spelling is not
+  carried, except that a re-exported interface method survives the module's own interface method of the same
+  spelling (two methods are two declarations, L3). Every other exported name is bound to every
+  distinct declaration its re-exports carry, at any hop count (L3: one declaration by two
+  paths is one). (b) A qualified occurrence `A.n`, where `import m as A`, denotes the
+  declarations that `m`'s export surface binds `n` to; when several imports name the alias
+  `A`, the declarations of all their surfaces. One declaration answers, and the occurrence is
+  a method occurrence exactly when it is an interface method (L5). Two or more are a located
+  ambiguity error at the occurrence. `import core as C` reads the prelude's surface (L8).
+  (c) A member alias `import m.{n as k}` binds `k` at rung 3 to the declarations that `m`'s
+  export surface binds `n` to.
 
 ## 2. Consequences of the ruling
 

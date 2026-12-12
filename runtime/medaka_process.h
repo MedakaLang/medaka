@@ -3,6 +3,8 @@
 
 typedef struct MdkProcess MdkProcess;
 void mdk_process_submission_init(void);
+/* Whether the word is a Process or LaunchTicket this runtime produced. */
+int mdk_process_owner(long long word);
 long long mdk_process_submit(long long program, long long argv, long long cwd,
                             long long env, long long in_mode, long long out_mode,
                             long long err_mode);

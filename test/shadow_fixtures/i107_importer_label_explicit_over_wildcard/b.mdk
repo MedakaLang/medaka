@@ -1,0 +1,5 @@
+export effect E
+
+export
+bact : Unit -> <E> Int
+bact () = 9

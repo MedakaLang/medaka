@@ -1,0 +1,306 @@
+-- compiler/tools/run_cache_test.mdk: sibling test for run_cache.mdk.
+--
+-- The first half grades the module's own functions over a scratch directory.
+-- The second half spawns `medaka run --engine vm` with `MEDAKA_CACHE_DIR` set
+-- to a scratch directory and grades what a second run of a program prints: the
+-- same as the first while nothing it reads has changed, and what a first run
+-- would print once something has.
+-- Runs native: `medaka test --native compiler/tools/run_cache_test.mdk`.
+
+import bytes as B
+import list.{sort}
+import string.{endsWith}
+import test.{
+  expectEqual, expectNotEqual, expectAll, expectNone, expectTextContainsAll,
+  fail
+}
+import test_process.{boundedVerb, medakaBin, withScratchDir}
+import tools.run_cache.{
+  CachedRun(..), framedFields, readCachedRun, runCacheKey, trimEntries,
+  writeCachedRun
+}
+
+-- ── the module's own functions ──────────────────────────────────────────────
+
+sample : CachedRun
+sample = CachedRun {
+  entry = 7,
+  warnings = "warning: one\nwarning: two\n",
+  object = B.encodeUtf8 "not an object, only bytes",
+}
+
+-- An entry as a test compares it: `Bytes` has no `Debug` a failure could print.
+shown : Option CachedRun -> Option (Int, String, Array Int)
+shown = map (run => (run.entry, run.warnings, B.toArray run.object))
+
+-- Every file a test writes goes into a directory that exists: its scratch
+-- directory, or the one a run or `writeCachedRun` made.
+put : String -> String -> <IO, FileWrite> Unit
+put path text = resultOrPanic "test setup: \{path}" (writeFile path text)
+
+test "a key is a function of the fields and of where each ends" = expectAll [
+  expectEqual (runCacheKey ["ab", "c"]) (runCacheKey ["ab", "c"]),
+  expectNotEqual (runCacheKey ["ab", "c"]) (runCacheKey ["a", "bc"]),
+  expectNotEqual (runCacheKey ["a", ""]) (runCacheKey ["a"]),
+  expectNotEqual (framedFields ["a", "b"]) (framedFields ["a1:b"]),
+  expectEqual 64 (stringLength (runCacheKey [])),
+]
+
+test "an entry reads back as it was written" = withScratchDir (dir =>
+  writeCachedRun "\{dir}/run" "k" sample
+  expectAll [
+    expectEqual (shown (Some sample)) (shown (readCachedRun "\{dir}/run" "k")),
+    expectNone (shown (readCachedRun "\{dir}/run" "other")),
+    expectNone (shown (readCachedRun "\{dir}/absent" "k")),
+  ])
+
+test "an entry with no warnings reads back" = withScratchDir (dir =>
+  let quiet = { sample | warnings = "" }
+  writeCachedRun dir "k" quiet
+  expectEqual (shown (Some quiet)) (shown (readCachedRun dir "k")))
+
+test "a header or object that is not whole is no entry" = withScratchDir (dir =>
+  writeCachedRun dir "cut" sample
+  writeCachedRun dir "grown" sample
+  writeCachedRun dir "object" sample
+  writeCachedRun dir "tag" sample
+  let header = resultOrPanic "read header" (readFile "\{dir}/cut.run")
+  put "\{dir}/cut.run" (stringSlice 0 (stringLength header - 5) header)
+  put "\{dir}/grown.run" "\{header}more"
+  put "\{dir}/object.bco" "other bytes"
+  put
+    "\{dir}/tag.run"
+    "medaka-run-0\{stringSlice 12 (stringLength header) header}"
+  expectAll [
+    expectNone (shown (readCachedRun dir "cut")),
+    expectNone (shown (readCachedRun dir "grown")),
+    expectNone (shown (readCachedRun dir "object")),
+    expectNone (shown (readCachedRun dir "tag")),
+  ])
+
+test "a directory past its limit is trimmed to half of it" = withScratchDir
+  (dir =>
+    let keys = ["a", "b", "c", "d", "e"]
+    let _ = map (key => writeCachedRun dir key sample) keys
+    trimEntries 4 dir
+    let left = resultOrPanic "list" (listDir dir)
+    let kept = filter (key => elem "\{key}.run" left) keys
+    expectAll [
+      expectEqual 2 (length kept),
+      expectEqual
+        (sort (flatMap (key => ["\{key}.bco", "\{key}.run"]) kept))
+        (sort left),
+    ])
+
+test "a directory within its limit is left alone" = withScratchDir (dir =>
+  let _ = map (key => writeCachedRun dir key sample) ["a", "b", "c"]
+  trimEntries 3 dir
+  expectEqual 6 (length (resultOrPanic "list" (listDir dir))))
+
+-- ── `medaka run` over a scratch cache ───────────────────────────────────────
+
+-- `medaka run --engine vm` of [arguments] with the cache under [dir]/cache and
+-- [environment] set: its exit code, stdout and stderr.
+runIn : String -> List String -> List String -> <IO, Exec> (Int, String, String)
+runIn dir environment arguments =
+  resultOrPanic
+    "spawn medaka run"
+    (boundedVerb
+      "env"
+      (["-u", "MEDAKA_NO_RUN_CACHE", "MEDAKA_CACHE_DIR=\{dir}/cache"]
+        ++ environment
+        ++ [medakaBin (), "run", "--engine", "vm"]
+        ++ arguments))
+
+-- The keys of the entries the cache under [dir]/cache holds.
+entries : String -> <IO> List String
+entries dir = match listDir "\{dir}/cache/run"
+  Err _ => []
+  Ok names =>
+    sort
+      (filterMap
+        (name =>
+          if endsWith ".run" name then
+            Some (stringSlice 0 (stringLength name - 4) name)
+          else
+            None)
+        names)
+
+copy : String -> String -> <IO, FileRead, FileWrite> Unit
+copy from to = resultOrPanic "copy \{from}" (copyFileRaw from to)
+
+test "a second run of an unchanged program runs the kept object" = withScratchDir
+  (dir =>
+    put "\{dir}/a.mdk" "main = println \"a\"\n"
+    put "\{dir}/b.mdk" "main = println \"b\"\n"
+    let first = runIn dir [] ["\{dir}/a.mdk"]
+    let keyA = entries dir
+    let _ = runIn dir [] ["\{dir}/b.mdk"]
+    match (keyA, filter (key => not (elem key keyA)) (entries dir))
+      ([a], [b]) =>
+        let again = runIn dir [] ["\{dir}/a.mdk"]
+        -- With b's entry under a's key, a run of a that takes its entry prints b.
+        let store = "\{dir}/cache/run"
+        copy "\{store}/\{b}.bco" "\{store}/\{a}.bco"
+        copy "\{store}/\{b}.run" "\{store}/\{a}.run"
+        let swapped = runIn dir [] ["\{dir}/a.mdk"]
+        expectAll [
+          expectEqual (0, "a\n", "") first,
+          expectEqual first again,
+          expectEqual (0, "b\n", "") swapped,
+        ]
+      other => fail "expected one entry per program, got \{debug other}")
+
+test "an edit to the entry or to a module it imports is seen" = withScratchDir
+  (dir =>
+    put "\{dir}/lib.mdk" "export\nword : String\nword = \"one\"\n"
+    put "\{dir}/main.mdk" "import lib.{word}\n\nmain = println word\n"
+    let first = runIn dir [] ["\{dir}/main.mdk"]
+    let second = runIn dir [] ["\{dir}/main.mdk"]
+    put "\{dir}/lib.mdk" "export\nword : String\nword = \"two\"\n"
+    let libEdited = runIn dir [] ["\{dir}/main.mdk"]
+    put
+      "\{dir}/main.mdk"
+      "import lib.{word}\n\nmain = println (word ++ \"!\")\n"
+    let entryEdited = runIn dir [] ["\{dir}/main.mdk"]
+    put "\{dir}/lib.mdk" "export\nword : String\nword = \"one\"\n"
+    put "\{dir}/main.mdk" "import lib.{word}\n\nmain = println word\n"
+    let restored = runIn dir [] ["\{dir}/main.mdk"]
+    expectAll [
+      expectEqual (0, "one\n", "") first,
+      expectEqual first second,
+      expectEqual (0, "two\n", "") libEdited,
+      expectEqual (0, "two!\n", "") entryEdited,
+      expectEqual first restored,
+      expectEqual 3 (length (entries dir)),
+    ])
+
+test "a kept run takes this run's arguments and exit code" = withScratchDir
+  (dir =>
+    put
+      "\{dir}/args.mdk"
+      "main =\n  println (debug (args ()))\n  exit (length (args ()))\n"
+    let none = runIn dir [] ["\{dir}/args.mdk"]
+    let two = runIn dir [] ["\{dir}/args.mdk", "x", "--engine"]
+    let one = runIn dir [] ["\{dir}/args.mdk", "y"]
+    expectAll [
+      expectEqual (0, "[]\n", "") none,
+      expectEqual (2, "[\"x\", \"--engine\"]\n", "") two,
+      expectEqual (1, "[\"y\"]\n", "") one,
+      expectEqual 1 (length (entries dir)),
+    ])
+
+test "a kept run prints the warnings of the run that prepared it" = withScratchDir
+  (dir =>
+    put
+      "\{dir}/warn.mdk"
+      "f : Option Int -> Int\nf x = match x\n  Some n => n\n\nmain = println (f (Some 1))\n"
+    let first = runIn dir [] ["\{dir}/warn.mdk"]
+    let second = runIn dir [] ["\{dir}/warn.mdk"]
+    let (code, out, err) = first
+    expectAll [
+      expectEqual (0, "1\n") (code, out),
+      expectNotEqual "" err,
+      expectEqual first second,
+      expectEqual 1 (length (entries dir)),
+    ])
+
+-- Loading an object evaluates the program's top-level values, so a kept run
+-- that printed its warnings after loading would lose them here.
+test "a kept run that stops in a top-level value still prints the warnings" = withScratchDir
+  (dir =>
+    put
+      "\{dir}/top.mdk"
+      "f : Option Int -> Int\nf x = match x\n  Some n => n\n\ntop : Int\ntop = f None\n\nmain = println top\n"
+    let first = runIn dir [] ["\{dir}/top.mdk"]
+    let second = runIn dir [] ["\{dir}/top.mdk"]
+    let (code, out, err) = first
+    expectAll [
+      expectEqual (1, "") (code, out),
+      expectTextContainsAll ["warning:", "runtime error"] err,
+      expectEqual first second,
+      expectEqual 1 (length (entries dir)),
+    ])
+
+test "a rejected program keeps nothing and is rejected again" = withScratchDir
+  (dir =>
+    put "\{dir}/bad.mdk" "main = println (1 + \"a\")\n"
+    let first = runIn dir [] ["\{dir}/bad.mdk"]
+    let second = runIn dir [] ["\{dir}/bad.mdk"]
+    let (code, out, _) = first
+    expectAll [
+      expectEqual (1, "") (code, out),
+      expectEqual first second,
+      expectEqual [] (entries dir),
+    ])
+
+test "a damaged entry is replaced" = withScratchDir (dir =>
+  put "\{dir}/a.mdk" "main = println \"a\"\n"
+  let first = runIn dir [] ["\{dir}/a.mdk"]
+  match entries dir
+    [key] =>
+      let object = "\{dir}/cache/run/\{key}.bco"
+      let whole = resultOrPanic "read object" (readFileBytes object)
+      put object "cut"
+      let damaged = runIn dir [] ["\{dir}/a.mdk"]
+      expectAll [
+        expectEqual (0, "a\n", "") first,
+        expectEqual first damaged,
+        expectEqual (Ok whole) (readFileBytes object),
+      ]
+    other => fail "expected one entry, got \{debug other}")
+
+test "runs that an entry would not replay keep nothing" = withScratchDir (dir =>
+  put "\{dir}/a.mdk" "main = println \"a\"\n"
+  let off = runIn dir ["MEDAKA_NO_RUN_CACHE=1"] ["\{dir}/a.mdk"]
+  let json = runIn dir [] ["--json", "\{dir}/a.mdk"]
+  let report = runIn dir ["MEDAKA_VM_LINK_REPORT=\{dir}/link"] ["\{dir}/a.mdk"]
+  let listed = runIn dir ["MEDAKA_VM_LISTING=\{dir}/listing"] ["\{dir}/a.mdk"]
+  let (stagedCode, stagedOut, _) =
+    runIn dir ["MEDAKA_STAGE_COUNTS=1"] ["\{dir}/a.mdk"]
+  expectAll [
+    expectEqual (0, "a\n", "") off,
+    expectEqual (0, "a\n", "") json,
+    expectEqual (0, "a\n", "") report,
+    expectEqual (0, "a\n", "") listed,
+    expectEqual (0, "a\n") (stagedCode, stagedOut),
+    expectEqual [] (entries dir),
+  ])
+
+test "MEDAKA_VM_LISTING writes the listing of the program that ran" = withScratchDir
+  (dir =>
+    put
+      "\{dir}/a.mdk"
+      "twice : Int -> Int\ntwice n = n + n\n\nmain = println (twice 21)\n"
+    let linked = runIn dir ["MEDAKA_VM_LISTING=\{dir}/linked"] ["\{dir}/a.mdk"]
+    let closed =
+      runIn
+        dir
+        ["MEDAKA_VM_LINK=closed", "MEDAKA_VM_LISTING=\{dir}/closed"]
+        ["\{dir}/a.mdk"]
+    let (refusedCode, _, refusedErr) =
+      runIn dir ["MEDAKA_VM_LISTING=\{dir}/no/such/dir/x"] ["\{dir}/a.mdk"]
+    expectAll [
+      expectEqual (0, "42\n", "") linked,
+      expectEqual (0, "42\n", "") closed,
+      expectTextContainsAll
+        ["function 0 ", ": arguments ", "  0: ", " RETURN"]
+        (resultOrPanic "read the linked listing" (readFile "\{dir}/linked")),
+      expectTextContainsAll
+        ["function 0 ", ": arguments ", "  0: ", " RETURN"]
+        (resultOrPanic "read the closed listing" (readFile "\{dir}/closed")),
+      expectEqual 1 refusedCode,
+      expectTextContainsAll
+        ["MEDAKA_VM_LISTING=\{dir}/no/such/dir/x: cannot write the listing"]
+        refusedErr,
+    ])
+
+test "the link policy is part of the key" = withScratchDir (dir =>
+  put "\{dir}/a.mdk" "main = println \"a\"\n"
+  let linked = runIn dir [] ["\{dir}/a.mdk"]
+  let closed = runIn dir ["MEDAKA_VM_LINK=closed"] ["\{dir}/a.mdk"]
+  expectAll [
+    expectEqual (0, "a\n", "") linked,
+    expectEqual linked closed,
+    expectEqual 2 (length (entries dir)),
+  ])

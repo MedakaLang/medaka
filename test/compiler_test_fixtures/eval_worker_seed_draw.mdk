@@ -1,0 +1,5 @@
+import test.{expectEqual}
+
+prop "p draws" (n : Int) = randomInt 0 10 >= 0
+
+test "t pinned draw" = expectEqual 422710743 (randomInt 0 1000000000)

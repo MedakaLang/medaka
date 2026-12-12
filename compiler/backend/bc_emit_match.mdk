@@ -2,7 +2,7 @@ import backend.bc_emit_state.{
   EmitState, FunctionEmit, EmitFault, failure, instruction, write, freshSlot,
   freshLabel, literal, sourceSite
 }
-import backend.bc_emit_pattern.{emitPattern}
+import backend.bc_emit_pattern.{emitParameter, emitPattern, emitProven}
 import backend.bc_emit_data.{constructorInfo}
 import backend.bc_frames.{
   FramedNode, SlotBinding, ChildRole(..), BindingSite(..)
@@ -64,8 +64,8 @@ headTest env (HCon name arity) = match constructorInfo env.state name
     (Some RuntimeCons, 2) => Ok (24, [], 2)
     _ => failure env.output "decision constructor has no supported identity"
 
-fields : MatchEmit -> Int -> Int -> List Int
-fields env input arity = go 0
+fields : MatchEmit -> Int -> Int -> Int -> List Int
+fields env input arity = go
   where
     go ordinal =
       if ordinal >= arity then
@@ -81,6 +81,18 @@ bindPattern : MatchEmit -> Int -> Int -> Pat -> Int -> Result EmitFault Unit
 bindPattern env arm guard pattern failed = match M.get (arm, guard) env.bindings
   None => failure env.output "missing match binder frame"
   Some bindings => emitPattern env.state env.output pattern bindings failed
+
+-- An arm's own pattern reads the saved subject in place.  The arm of a
+-- `CTLeaf` is one the tree has proven (`leafOrGuard` in `ir/core_ir_lower.mdk`
+-- makes every arm that can still miss a `CTGuard`), so it binds and tests nothing.
+armPattern : MatchEmit -> Int -> Pat -> Int -> Bool -> Result EmitFault Unit
+armPattern env arm pattern failed proven = match M.get (arm, -1) env.bindings
+  None => failure env.output "missing match binder frame"
+  Some bindings =>
+    if proven then
+      emitProven env.state env.output env.subject pattern bindings failed
+    else
+      emitParameter env.state env.output env.subject pattern bindings failed
 
 emitGuards : (FramedNode -> Result EmitFault Unit) ->
   MatchEmit ->
@@ -117,8 +129,7 @@ emitArm emitValue env index failed guarded = match M.get index env.arms
     else match M.get owner env.bodies
       None => failure env.output "decision arm has no body owner"
       Some (target, _) => do
-        let _ = instruction env.output 1 [env.subject]
-        bindPattern env index (-1) pattern failed
+        armPattern env index pattern failed (not guarded)
         emitGuards emitValue env index failed guards
         Ok (jump env target)
 
@@ -167,10 +178,19 @@ emitBranches emitValue env input rest = go
       let _ = instruction env.output 1 [input]
       let _ = instruction env.output opcode operands
       let _ = write env.output (Emit 20 [LabelTarget next])
-      let leading = fields env input arity
-      emitTree emitValue env (leading ++ rest) subtree
+      enterFields 0 arity subtree
       let _ = label env next
       go branches
+    -- A leaf binds from the saved subject. Only a later test needs the
+    -- columns introduced by this head.
+    enterFields ordinal arity tree
+      | ordinal >= arity = emitTree emitValue env rest tree
+    enterFields ordinal arity (CTDrop subtree) =
+      enterFields (ordinal + 1) arity subtree
+    enterFields _ _ (tree@(CTFail _ | CTLeaf _)) =
+      emitTree emitValue env [] tree
+    enterFields ordinal arity tree =
+      emitTree emitValue env (fields env input arity ordinal ++ rest) tree
 
 indexBindings : FramedNode -> M.Map (Int, Int) (List SlotBinding)
 indexBindings node = fold add empty node.bindings
@@ -230,8 +250,7 @@ emitDecisionWith : (FramedNode -> Result EmitFault Unit) ->
   CTree ->
   Result EmitFault Unit
 emitDecisionWith emitValue emitBody state output node arms tree =
-  let subject = freshSlot output
-  instruction output 2 [subject]
+  let subject = subjectSlot output
   let (guards, bodies) = indexChildren output node
   let env =
     MatchEmit
@@ -250,6 +269,21 @@ emitDecisionWith emitValue emitBody state output node arms tree =
     let _ = label env env.invalid
     let _ = instruction output 27 [0]
     Ok (label env env.done)
+
+-- The slot the decision reads its scrutinee from.  The caller has just emitted
+-- the scrutinee's value.  A local is already in a frame slot, and no
+-- instruction of the decision or of a guard writes a slot that holds a local,
+-- so its load is taken back and that slot is the subject; any other value is
+-- stored in a slot of its own.
+subjectSlot : FunctionEmit -> Int
+subjectSlot output = match !output.code
+  (Emit 1 [Immediate local]) :: before =>
+    output.code := before
+    local
+  _ =>
+    let subject = freshSlot output
+    instruction output 2 [subject]
+    subject
 
 -- Ordered Core arms share the decision emitter's bindings and body labels.
 export

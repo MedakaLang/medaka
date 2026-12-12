@@ -1,0 +1,32 @@
+diff --git a/compiler/types/interface_sexp.mdk b/compiler/types/interface_sexp.mdk
+index fd8024481..3bf77256c 100644
+--- a/compiler/types/interface_sexp.mdk
++++ b/compiler/types/interface_sexp.mdk
+@@ -129,7 +129,9 @@ import types.tc_types.{
+   MethodPredicateSlot(..), CDeclaredPrefix(..), BuiltinClasses(..),
+   PublishedInvocationView(..), Kind(..), Polarity(..)
+ }
+-import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), EffLabel(..)}
++import types.effect_rows.{
++  EffRow(..), Effvar(..), Atom(..), EffLabel(..), pureRow
++}
+ import types.effect_authority.{Authority(..), Authvar(..)}
+ import types.effect_domain.{Param(..)}
+ import frontend.ast.{
+@@ -707,6 +709,7 @@ decAtom z path (SList [SAtom "atom", l, a]) = do
+ decAtom _ path node = misfit path [("atom", 2)] node
+
+ decRow : ZState -> String -> SExp -> Dec EffRow
++decRow z _ (SList [SAtom "row", SList [], SAtom "closed"]) = Ok (z, pureRow)
+ decRow z path (SList [SAtom "row", atoms, tail]) = do
+   (z1, atoms1) <- decEach decAtom z (at path "row" 1) atoms
+   (z2, tail1) <- decTail z1 (at path "row" 2) tail
+@@ -778,6 +781,8 @@ decMono z path (node@(SList [SAtom "tv", i, l])) = do
+     None =>
+       let c = Ref (Unbound id lvl)
+       Ok ({ z | zTys = IdMap.set id c z.zTys }, TVar c)
++decMono z _ (SList [SAtom "con", SAtom name, SAtom "builtin"]) =
++  Ok (z, TCon name OriginBuiltin)
+ decMono z path (SList [SAtom "con", n, o]) = do
+   name <- expectAtom (at path "con" 1) n
+   origin <- decOrigin (at path "con" 2) o

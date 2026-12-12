@@ -40,7 +40,7 @@
         "medaka.root": {
           "type": "string",
           "default": "",
-          "description": "MEDAKA_ROOT for the language server (where stdlib/ lives). The native server reads stdlib from disk; defaults to the first workspace folder when empty."
+          "description": "MEDAKA_ROOT for the language server: the directory whose stdlib/ it reads, in place of the one beside its binary. When empty, the server reads the stdlib beside its binary."
         }
       }
     }

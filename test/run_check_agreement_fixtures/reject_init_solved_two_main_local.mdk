@@ -1,0 +1,13 @@
+-- Shows: c = same (A 1) (A 2) reaches a local impl Eq T through an imported constrained helper.
+-- Expected: rejected with the init-cycle message through c -> impl Eq T -> c.
+import lib.init_solved_two_main_local.{same}
+
+data T = A Int
+
+impl Eq T where
+  eq _ _ = c
+
+c : Bool
+c = same (A 1) (A 2)
+
+main = println (debug c)

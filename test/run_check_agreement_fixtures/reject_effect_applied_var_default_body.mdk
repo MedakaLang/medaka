@@ -1,0 +1,10 @@
+-- An interface default generic in `f` that widens its argument.
+-- Expected diagnostic: effect row mismatch inside a non-covariant type
+-- argument.
+interface Widen f where
+  widen : f (Unit -> Unit) -> f (Unit -> <Stdout> Unit)
+  widen x = x
+
+impl Widen Ref
+
+main = println "x"

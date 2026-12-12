@@ -1,0 +1,9 @@
+wall n=12000 exit=0 108018000 alloc 53000688.0 
+wall n=12500 exit=0 117206250 alloc 55202752.0 
+wall n=16000 exit=0 192024000 alloc 70658048.0 
+wall n=20000 exit=0 300030000 alloc 88323584.0 
+wall n=24000 exit=0 432036000 alloc 105985328.0 
+wall n=25000 exit=1 /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/facts/wall_25000.mdk:12:16: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; `medaka run` has no 
+wall n=26000 exit=1 /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/facts/wall_26000.mdk:12:16: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; `medaka run` has no 
+wall n=50000 exit=1 /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/facts/wall_50000.mdk:12:16: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; `medaka run` has no 
+wall n=100000 exit=1 /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/facts/wall_100000.mdk:12:16: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; `medaka run` has no

@@ -1,0 +1,83 @@
+-- Tests for `compiler/tools/native_doctest.mdk`: which examples a failed probe
+-- build is laid at.
+
+import test.{expectAll, expectEqual}
+import map as M
+import tools.native_doctest.{bindingLines, exampleBlames, probeBindingName}
+
+-- A probe of three examples as `probeSource` lays it out: the import, the
+-- target's source, one binding per example, then `main`.
+probeLines : List String
+probeLines = [
+  "import rt.runtime as R",
+  "",
+  "double x = x * 2",
+  "",
+  "\{probeBindingName "n1" 0} () = debug (double 2)",
+  "\{probeBindingName "n1" 1} () = debug (mk",
+  "  1)",
+  "\{probeBindingName "n1" 2} () = debug (double 3)",
+  "",
+  "main =",
+  "  let _ = \{probeBindingName "n1" 2} ()",
+  "",
+]
+
+owners : M.Map Int Int
+owners = bindingLines "n1" 3 probeLines
+
+test "a probe line belongs to the example whose binding it is in" =
+  expectEqual [(5, 0), (6, 1), (7, 1), (8, 2), (9, 2)] (M.entries owners)
+
+test "an error in one example's binding blames that example with its text" =
+  expectEqual
+    (Some [(1, "error: /tmp/p/dt_a.mdk:7:2: no impl of Debug for Box\n  | ^")])
+    (map
+      M.entries
+      (exampleBlames
+        owners
+        "/tmp/p/dt_a.mdk"
+        "error: /tmp/p/dt_a.mdk:7:2: no impl of Debug for Box\n  | ^"))
+
+test "two errors blame each its own example, and two in one example join" =
+  expectEqual
+    (Some [
+      (
+        0,
+        "error: /tmp/p/dt_a.mdk:5:1: first\nerror: /tmp/p/dt_a.mdk:5:9: second",
+      ),
+      (2, "error: /tmp/p/dt_a.mdk:8:1: third"),
+    ])
+    (map
+      M.entries
+      (exampleBlames
+        owners
+        "/tmp/p/dt_a.mdk"
+        "error: /tmp/p/dt_a.mdk:5:1: first\nerror: /tmp/p/dt_a.mdk:8:1: third\nerror: /tmp/p/dt_a.mdk:5:9: second"))
+
+test "an error outside every example's binding blames no example" = expectAll [
+  expectEqual
+    None
+    (map
+      M.entries
+      (exampleBlames
+        owners
+        "/tmp/p/dt_a.mdk"
+        "error: /tmp/p/dt_a.mdk:3:0: in the target\nerror: /tmp/p/dt_a.mdk:5:1: in an example")),
+  expectEqual
+    None
+    (map
+      M.entries
+      (exampleBlames
+        owners
+        "/tmp/p/dt_a.mdk"
+        "error: /tmp/p/dt_a.mdk:11:2: in main")),
+  expectEqual
+    None
+    (map
+      M.entries
+      (exampleBlames owners "/tmp/p/dt_a.mdk" "error: no position")),
+  expectEqual
+    None
+    (map M.entries (exampleBlames owners "/tmp/p/dt_a.mdk" "clang: not found")),
+]

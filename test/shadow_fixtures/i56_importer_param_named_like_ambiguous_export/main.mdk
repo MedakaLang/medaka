@@ -1,0 +1,7 @@
+-- L2 rung 1, L3 last sentence (#3793): a parameter named like an ambiguously re-exported
+-- name is a binder, not an occurrence of the import
+import lib.hub.*
+
+f g = g + 1
+
+main = println (f 1)

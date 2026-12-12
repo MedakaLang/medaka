@@ -118,16 +118,21 @@ const char *mdk_vm_constructor_registry(mdk_vm_program *program) {
   return NULL;
 }
 
-int mdk_vm_constructor_field(const mdk_vm_program *program, mdk_vm_word value,
-                              uint32_t index, mdk_vm_word *result) {
-  mdk_vm_word *cell = mdk_vm_cell(value, 1);
-  if (!cell) return 0;
+int mdk_vm_project_field(const mdk_vm_program *program, mdk_vm_word value,
+                         uint32_t index, mdk_vm_word *result) {
+  size_t words = mdk_vm_storage_words(value);
+  if ((uint64_t)index + 1 >= words) return 0;
+  const mdk_vm_word *cell = (const void *)(uintptr_t)value;
+  if (cell[0] == MDK_TUPLE_TAG || (cell[0] == MDK_TAG_CONS && index < 2)) {
+    *result = cell[(size_t)index + 1];
+    return 1;
+  }
   size_t lo = 0, hi = program->constructor_count;
   while (lo < hi) {
     size_t mid = lo + (hi - lo) / 2;
     const mdk_vm_constructor *constructor = program->constructors[mid];
     if (constructor->header == cell[0]) {
-      if (index >= constructor->arity || !mdk_vm_cell(value, (size_t)constructor->arity + 1)) return 0;
+      if (index >= constructor->arity || constructor->arity >= words) return 0;
       *result = cell[(size_t)index + 1];
       return 1;
     }

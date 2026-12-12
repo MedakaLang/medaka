@@ -1,16 +1,38 @@
--- compiler/tools/eval_props.mdk — nonce-framed property rows for the isolated
--- interpreter-property worker.
+-- compiler/tools/eval_props.mdk — nonce-framed property and test rows for the
+-- isolated interpreter worker.
 --
--- A property body, generator, or shrinker may panic. Panics are not catchable
--- in Medaka, so test_cmd runs interpreter properties in one child per target.
--- This module owns the narrow stdout protocol between that child and its
--- parent. A fresh nonce separates ordinary target output from runner rows.
+-- A property body, generator, shrinker, or `test` body may panic. Panics are not
+-- catchable in Medaka, so test_cmd runs a file's interpreter properties and
+-- `test` decls in one child process. This module owns the narrow stdout
+-- protocol between that child and its parent. A fresh nonce separates ordinary
+-- target output from runner rows. One transcript carries the rows of a mixed
+-- request list, properties first and then tests, and a row's tag is its
+-- position in that list.
+--
+-- The child prints one `prepared` marker once preparation is over and before
+-- the first body runs, then each row the moment it is known, each followed by a
+-- `row-end` sentinel, then `END`. The sentinel terminates the row: a chunk
+-- counts as complete only when another sentinel follows it, so without it the
+-- last row a child finished before an abort would read as cut off. A body's own
+-- stdout never reaches this transcript. A child
+-- that exits 0 must have printed every row and `END`; `decodeEvalPropRows`
+-- reads exactly that, so a truncated transcript is a protocol error. A child
+-- that exits nonzero was aborted by a panic, and only then does the parent read
+-- the rows that finished (`decodeEvalPropPrefix`): the first request without a
+-- row takes the abort detail, and the parent re-runs the requests after it in a
+-- fresh child. A re-run child builds a fresh root environment, so refs and
+-- memoized globals its bodies share start over; the bodies of one child still
+-- share one. Each re-run spends at least one request, so a batch spawns at most one
+-- child per request. An abort before the marker gives every request the abort
+-- detail and re-runs nothing.
 
 import json.{Json(..), jObject, parse, stringify, get, asInt, asString}
 import support.util.{splitNl, joinNl, startsWith, anyList}
+import tools.doctest.{ExResult(..), exResultJsonFields}
 import tools.probe_transcript.{
   Chunk(..),
   chunksOf,
+  endTag,
   mintNonce,
   noncedPrefix,
   sentinelLine,
@@ -24,6 +46,21 @@ import tools.prop_runner.{
   propRequestSeed,
   propRequestCases,
 }
+
+-- One request of the worker's mixed list: a property by its replay request, or
+-- a `test` by its position among the file's selected tests, its name and its
+-- source line.
+public export data EvalWorkerRequest =
+  | EvalPropRequest PropRequest
+  | EvalTestRequest Int String Int
+
+-- What the worker answered: its property rows and its `test` rows, each in
+-- request order.
+public export data EvalWorkerRows =
+  EvalWorkerRows (List PropResult) (List (String, Int, ExResult))
+
+-- One decoded row, before the two kinds are split apart.
+data WorkerRow = WorkerPropRow PropResult | WorkerTestRow String Int ExResult
 
 bootstrapBase : String
 bootstrapBase = "@@__mdk_eval_props_bootstrap__@@ "
@@ -42,17 +79,17 @@ startEvalPropWorker _ =
 export
 takeEvalPropBootstrap : String -> Result String (String, String)
 takeEvalPropBootstrap stdout = match splitNl stdout
-  [] => Err "interpreter property worker omitted its bootstrap header"
+  [] => Err "interpreter worker omitted its bootstrap header"
   header :: rest =>
     if not (startsWith bootstrapBase header) then
-      Err "interpreter property worker emitted a malformed bootstrap header"
+      Err "interpreter worker emitted a malformed bootstrap header"
     else
       let nonce =
         stringSlice (stringLength bootstrapBase) (stringLength header) header
       if nonce == "" then
-        Err "interpreter property worker emitted an empty bootstrap nonce"
+        Err "interpreter worker emitted an empty bootstrap nonce"
       else if anyList (startsWith bootstrapBase) rest then
-        Err "interpreter property worker emitted a duplicate bootstrap header"
+        Err "interpreter worker emitted a duplicate bootstrap header"
       else
         Ok (nonce, joinNl rest)
 
@@ -62,22 +99,55 @@ sentinelBase = "@@__mdk_eval_props__@@"
 rowTag : Int -> String
 rowTag i = "row-\{intToString i}"
 
-endTag : String
-endTag = "END"
+preparedTag : String
+preparedTag = "prepared"
 
+rowEndTag : String
+rowEndTag = "row-end"
+
+-- Preparation is over; no law has run.
+export
+emitEvalPropPrepared : String -> <IO> Unit
+emitEvalPropPrepared nonce = do
+  let _ = putStrLn (sentinelLine (noncedPrefix sentinelBase nonce) preparedTag)
+  flushStdout ()
+
+-- Request [i]'s row, flushed before the next law can abort the process.
+export
+emitEvalPropRow : String -> Int -> PropResult -> <IO> Unit
+emitEvalPropRow nonce i row = emitRowJson nonce i (propResultJson row)
+
+-- Request [i]'s row for a `test` named [name] at source line [line].
+export
+emitEvalTestRow : String -> Int -> String -> Int -> ExResult -> <IO> Unit
+emitEvalTestRow nonce i name line result =
+  emitRowJson nonce i (testResultJson name line result)
+
+emitRowJson : String -> Int -> Json -> <IO> Unit
+emitRowJson nonce i json = do
+  let prefix = noncedPrefix sentinelBase nonce
+  let _ = putStrLn (sentinelLine prefix (rowTag i))
+  let _ = putStrLn (stringify json)
+  let _ = putStrLn (sentinelLine prefix rowEndTag)
+  flushStdout ()
+
+export
+emitEvalPropEnd : String -> <IO> Unit
+emitEvalPropEnd nonce = do
+  let _ = putStrLn (sentinelLine (noncedPrefix sentinelBase nonce) endTag)
+  flushStdout ()
+
+-- The marker, then rows that were known without running a law.
 export
 emitEvalPropRows : String -> List PropResult -> <IO> Unit
 emitEvalPropRows nonce rows = do
-  let _ = emitRows nonce 0 rows
-  let _ = putStrLn (sentinelLine (noncedPrefix sentinelBase nonce) endTag)
-  flushStdout ()
+  let _ = emitEvalPropPrepared nonce
+  emitRows nonce 0 rows
 
 emitRows : String -> Int -> List PropResult -> <IO> Unit
 emitRows _ _ [] = ()
 emitRows nonce i (row :: rest) = do
-  let _ = putStrLn (sentinelLine (noncedPrefix sentinelBase nonce) (rowTag i))
-  let _ = putStrLn (stringify (propResultJson row))
-  let _ = flushStdout ()
+  let _ = emitEvalPropRow nonce i row
   emitRows nonce (i + 1) rest
 
 export
@@ -92,6 +162,13 @@ propResultJson (PropResult engine name status failure detail seed cases) = jObje
     ("seed", JInt seed),
     ("cases", JInt cases),
   ]
+
+export
+testResultJson : String -> Int -> ExResult -> Json
+testResultJson name line result =
+  jObject
+    ([("kind", JString "test"), ("name", JString name), ("line", JInt line)]
+      ++ exResultJsonFields result)
 
 export
 propStatusText : PropStatus -> String
@@ -114,22 +191,61 @@ propFailureKindText PropProtocolError = "protocol"
 propFailureKindText PropTypeError = "type"
 
 -- Decode only an exact complete inventory. The parent knows every requested
--- name, seed and case budget before it starts the child, so accepting a
--- prefix or an unexpected row would turn a child abort into a false pass.
+-- name, seed and case budget (and every test's name and line) before it starts
+-- the child, so accepting a prefix or an unexpected row would turn a child abort
+-- into a false pass. The marker and the row terminators carry no rows. The rows
+-- come back split by kind, each list in request order.
 export
 decodeEvalPropRows : String ->
-  List PropRequest ->
+  List EvalWorkerRequest ->
   String ->
-  Result String (List PropResult)
+  Result String EvalWorkerRows
 decodeEvalPropRows nonce requests stdout =
-  let chunks = chunksOf (noncedPrefix sentinelBase nonce) (splitNl stdout)
+  let chunks =
+    dropFraming (chunksOf (noncedPrefix sentinelBase nonce) (splitNl stdout))
   if exactTags (expectedTags 0 requests) chunks then
-    decodeRows requests chunks 0
+    map splitRows (decodeRows requests chunks 0)
   else
-    Err
-      "interpreter property worker emitted an incomplete or malformed transcript"
+    Err "interpreter worker emitted an incomplete or malformed transcript"
 
-expectedTags : Int -> List PropRequest -> List String
+-- The rows an aborted child finished, in request order, or None when it never
+-- reached the marker. Reading stops at the first row that is missing, was cut
+-- off, or disagrees with its request. Only the caller that saw a nonzero exit
+-- may use this.
+export
+decodeEvalPropPrefix : String ->
+  List EvalWorkerRequest ->
+  String ->
+  Option EvalWorkerRows
+decodeEvalPropPrefix nonce requests stdout =
+  match chunksOf (noncedPrefix sentinelBase nonce) (splitNl stdout)
+    (Chunk tag _ _) :: chunks if tag == preparedTag =>
+      Some (splitRows (prefixRows requests (dropFraming chunks) 0))
+    _ => None
+
+splitRows : List WorkerRow -> EvalWorkerRows
+splitRows [] = EvalWorkerRows [] []
+splitRows (row :: rest) = match (row, splitRows rest)
+  (WorkerPropRow result, EvalWorkerRows props tests) =>
+    EvalWorkerRows (result :: props) tests
+  (WorkerTestRow name line result, EvalWorkerRows props tests) =>
+    EvalWorkerRows props ((name, line, result) :: tests)
+
+prefixRows : List EvalWorkerRequest -> List Chunk -> Int -> List WorkerRow
+prefixRows (request :: rest) ((Chunk tag lines True) :: chunks) i
+  | tag == rowTag i = match decodeRow request lines
+    Ok row => row :: prefixRows rest chunks (i + 1)
+    Err _ => []
+prefixRows _ _ _ = []
+
+-- The marker and every row terminator: chunks that carry no row.
+dropFraming : List Chunk -> List Chunk
+dropFraming chunks = filter (chunk => not (isFraming chunk)) chunks
+
+isFraming : Chunk -> Bool
+isFraming (Chunk tag _ _) = tag == preparedTag || tag == rowEndTag
+
+expectedTags : Int -> List EvalWorkerRequest -> List String
 expectedTags _ [] = [endTag]
 expectedTags i (_ :: rest) = rowTag i :: expectedTags (i + 1) rest
 
@@ -144,26 +260,29 @@ exactTags (expected :: rest) ((Chunk actual lines terminated) :: chunks) =
     && exactTags rest chunks
 exactTags _ _ = False
 
-decodeRows : List PropRequest ->
+decodeRows : List EvalWorkerRequest ->
   List Chunk ->
   Int ->
-  Result String (List PropResult)
+  Result String (List WorkerRow)
 decodeRows [] [Chunk tag _ _] _
   | tag == endTag = Ok []
-decodeRows [] _ _ = Err "interpreter property worker omitted its terminator"
+decodeRows [] _ _ = Err "interpreter worker omitted its terminator"
 decodeRows (request :: rest) ((Chunk tag lines _) :: chunks) i
-  | tag /= rowTag i = Err "interpreter property worker row order changed"
+  | tag /= rowTag i = Err "interpreter worker row order changed"
   | otherwise = do
     row <- decodeRow request lines
     rows <- decodeRows rest chunks (i + 1)
     Ok (row :: rows)
-decodeRows _ _ _ = Err "interpreter property worker omitted a requested row"
+decodeRows _ _ _ = Err "interpreter worker omitted a requested row"
 
-decodeRow : PropRequest -> List String -> Result String PropResult
+decodeRow : EvalWorkerRequest -> List String -> Result String WorkerRow
 decodeRow request [line] = do
   json <- parse line
-  decodeResult request json
-decodeRow _ _ = Err "interpreter property worker row was not one JSON value"
+  match request
+    EvalPropRequest propRequest =>
+      map WorkerPropRow (decodeResult propRequest json)
+    EvalTestRequest _ name testLine => decodeTestRow name testLine json
+decodeRow _ _ = Err "interpreter worker row was not one JSON value"
 
 decodeResult : PropRequest -> Json -> Result String PropResult
 decodeResult request json = do
@@ -186,15 +305,41 @@ decodeResult request json = do
     checkedFailure <- validateFailure parsedStatus failure
     Ok (PropResult engine name parsedStatus checkedFailure detail seed cases)
 
+decodeTestRow : String -> Int -> Json -> Result String WorkerRow
+decodeTestRow expectedName expectedLine json = do
+  kind <- requiredString "kind" json
+  name <- requiredString "name" json
+  line <- requiredInt "line" json
+  status <- requiredString "status" json
+  detail <- optionalString "detail" json
+  expected <- optionalString "expected" json
+  actual <- optionalString "actual" json
+  if kind /= "test" then
+    Err "interpreter test worker row is not a test row"
+  else if name /= expectedName || line /= expectedLine then
+    Err "interpreter test worker changed a row name or line"
+  else match status
+    "pass" => Ok (WorkerTestRow name line (Pass expected actual))
+    "fail" => Ok (WorkerTestRow name line (Fail detail expected actual))
+    "error" => Ok (WorkerTestRow name line (Errored detail))
+    _ => Err "interpreter test worker row has an invalid status"
+
 requiredString : String -> Json -> Result String String
 requiredString name json = match flatMap asString (get name json)
   Some value => Ok value
-  None => Err "interpreter property worker row has no string \{debug name}"
+  None => Err "interpreter worker row has no string \{debug name}"
+
+-- A field `exResultJsonFields` leaves out for some outcomes reads as "".
+optionalString : String -> Json -> Result String String
+optionalString name json = match get name json
+  None => Ok ""
+  Some (JString value) => Ok value
+  Some _ => Err "interpreter worker row has a non-string \{debug name}"
 
 requiredInt : String -> Json -> Result String Int
 requiredInt name json = match flatMap asInt (get name json)
   Some value => Ok value
-  None => Err "interpreter property worker row has no integer \{debug name}"
+  None => Err "interpreter worker row has no integer \{debug name}"
 
 requiredFailure : Json -> Result String (Option PropFailureKind)
 requiredFailure json = match get "failureKind" json

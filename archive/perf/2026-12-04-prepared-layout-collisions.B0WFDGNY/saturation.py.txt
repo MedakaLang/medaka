@@ -1,0 +1,28 @@
+"""Generate distinct constrained calls and check all fields through the source CLI."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+out, root = map(lambda x: Path(x).resolve(), sys.argv[1:3])
+out.mkdir(exist_ok=True)
+binary = Path(sys.argv[3]).resolve() if len(sys.argv)>3 else root/"medaka"
+names = ["Witness" + str(i) for i in range(96)]
+program = out / "stamps.mdk"
+decls = ["interface Stamp a where\n  stamp : a -> Int",
+         "interface PairStamp a where\n  firstStamp : a -> Int\n  lastStamp : a -> Int",
+         "readStamp : Stamp a => a -> Int\nreadStamp witness = stamp witness",
+         "readPair : PairStamp a => a -> Int\nreadPair witness = lastStamp witness"]
+for i,name in enumerate(names):
+    body = (f"impl Stamp {name} where\n  stamp _ = {i+1}" if i%2==0 else
+            f"impl PairStamp {name} where\n  firstStamp _ = 0\n  lastStamp _ = {i+1}")
+    decls.extend([f"data {name} = {name}",body])
+order = [i*53%96 for i in range(96)]
+decls.append("main =\n"+"\n".join(f"  println ({'readPair' if i%2 else 'readStamp'} {names[i]})" for i in order))
+program.write_text("\n\n".join(decls)+"\n")
+expected="".join(f"{i+1}\n" for i in order).encode()
+env=dict(os.environ,MEDAKA_STRICT="1",MEDAKA_ROOT=str(root),MEDAKA_VM_LINK="require")
+cmd=[binary,"run","--engine=vm",program]
+v=subprocess.run(cmd,cwd=out,env=env,capture_output=True,timeout=240)
+assert (v.returncode,v.stdout,v.stderr)==(0,expected,b""),(v.returncode,v.stdout[-200:],v.stderr[-500:])
+print("96 distinct methods returned their expected results",flush=True)

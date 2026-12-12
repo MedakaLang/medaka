@@ -1,0 +1,32 @@
+import compiler.frontend.ast.{Decl}
+import compiler.frontend.resolve.{keyedWalk, resolveGraph}
+import compiler.frontend.parser.{parseLocated}
+import compiler.frontend.desugar.{desugarIn}
+import compiler.types.typecheck.{elaborateModulesChainReport, defaultDriveInputs, tcMsg}
+import compiler.types.tc_types.{StepKeys(..), DriveOutputs(..)}
+import compiler.types.publish.{TcReport(..)}
+import list.{reverse}
+import string.{join}
+
+walk : Int -> List (String, List Decl) -> List (Option String) -> <IO> Unit
+walk i modules keys =
+  if i > 200 then ()
+  else
+    let name = "input\{i}"
+    let source = if i == 1 then "export tick : Int\ntick = 1\n" else
+      "import input\{i - 1} as Prior\nexport tick : Int\ntick = Prior.tick + 1\n"
+    let inputs = (name, desugarIn name (parseLocated source)) :: modules
+    let steps = Some source :: keys
+    let start = monotonicSec ()
+    let initial = allocBytes ()
+    let graph = resolveGraph (keyedWalk [] [] (6131, 6132)) (reverse inputs ++ [("session_sink", [])])
+    let (_, report, outputs) = elaborateModulesChainReport defaultDriveInputs False "session-probe" (Recording (reverse steps)) graph
+    let errors = flatMap ((_, (_, es, _)) => map tcMsg es) (report : TcReport).trDiagnostics
+    let elapsed = (monotonicSec () - start) * 1000.0
+    if not (isEmpty errors) then panic (join "\n" errors)
+    else if outputs.doServedModules /= i - 1 then panic "input \{i}: served \{outputs.doServedModules}"
+    else
+      println "\{i} \{outputs.doServedModules} \{elapsed} \{allocBytes () - initial}"
+      walk (i + 1) inputs steps
+
+main = walk 1 [] []

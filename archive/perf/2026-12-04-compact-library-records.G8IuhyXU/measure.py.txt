@@ -1,0 +1,40 @@
+from pathlib import Path
+import csv,os,random,subprocess,sys,time
+source,raw,compact,release,fib,out=map(Path,sys.argv[1:7]);cpu=int(sys.argv[7])
+out.mkdir()
+os.sched_setaffinity(0,{cpu});rng=random.Random(cpu+2982)
+arms={'ordinary':release,'raw':raw,'compact':compact}
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_IMAGE'))}
+env['MEDAKA_STRICT']='1'
+entry=out/'unseen.mdk'
+# This user declaration was never present in the capture input.
+entry.write_text((source/'test/stage_count_fixtures/startup4.mdk').read_text()+'\nmarkerInUnseenProgram = 6197\n')
+cases={'four':(entry, [], b'hi\n'),'fib0':(fib/'fib.mdk',['0'],b'0\n'),'fib25':(fib/'fib.mdk',['25'],b'75025\n'),'async':(source/'test/engine_fixtures/async_main_dispatch.mdk',[],b'start\n[1, 2, 3]\n46\n')}
+with (out/'results.tsv').open('w',buffering=1) as stream:
+ writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(('round','metric','case','arm','elapsed_ms','instructions'))
+ for metric,n in [('proof',1),('wall',9),('hardware',3)]:
+  for i in range(n):
+   runs=[(case,arm) for arm in arms for case in cases];rng.shuffle(runs)
+   for c,a in runs:
+    path,args,expect=cases[c];root=arms[a]
+    cmd=[root/'medaka','run',path,*args];child=dict(env);route=out/(c+'-'+a+'.route')
+    if metric=='proof':
+     child['MEDAKA_VM_LINK_REPORT']=str(route);child['VM_IMAGE_TRACE']='1'
+    if metric=='hardware':
+     child['GC_MARKERS']='1';cmd=['perf','stat','-x','\t','-e','instructions:u','-o',out/'events','--',*cmd]
+    begin=time.monotonic_ns();proc=subprocess.run(cmd,cwd=out,env=child,capture_output=True,timeout=60);elapsed=(time.monotonic_ns()-begin)/1e6
+    assert (proc.returncode,proc.stdout)==(0,expect),(a,c,proc)
+    if metric=='proof':
+     assert 'path=linked ' in route.read_text() and 'libraryFrames=0' in route.read_text()
+     lines=proc.stderr.decode().splitlines();assert all('-image ' in line for line in lines),proc.stderr
+     assert len(lines)==0 if a=='ordinary' else 'package-image @linked-package' in lines
+     if a!='ordinary' and c=='four':
+      modules=set("fs file_mode list path string regex array bytes u8 json map".split())
+      if "--seq" in sys.argv[8:]:modules.add("seq")
+      expected={kind+"-image "+module for kind in ("syntax","facts") for module in modules}
+      expected.update("prelude-image @prelude-"+name for name in ("decls","elab","facts"))
+      expected.add("package-image @linked-package")
+      assert len(lines)==len(expected) and set(lines)==expected,(lines,expected)
+    else:assert not proc.stderr,proc.stderr
+    ins=next((l.split('\t')[0] for l in (out/'events').read_text().splitlines() if '\t' in l),'') if metric=='hardware' else ''
+    writer.writerow([i,metric,c,a,round(elapsed,3),ins])

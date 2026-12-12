@@ -1,0 +1,14 @@
+-- A given answers a goal at its own row.
+-- Expected value from the source: `ok`.
+interface Runner f where
+  runIt : f -> Unit
+
+impl Runner (Unit -> Unit) where
+  runIt f = f ()
+
+useIt : Runner (Unit -> Unit) => (Unit -> Unit) -> Unit
+useIt g = runIt g
+
+main =
+  useIt (u => ())
+  println "ok"

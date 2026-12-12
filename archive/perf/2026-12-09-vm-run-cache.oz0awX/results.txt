@@ -1,0 +1,33 @@
+== miss (MEDAKA_NO_RUN_CACHE=1)
+min     39.6  med     54.8 ms  rc=0 out=b'hi\n' err=b''  :: medaka run --engine=vm hello.mdk
+min    117.3  med    158.7 ms  rc=0 out=b'hi\n' err=b''  :: medaka run --engine=vm startup4.mdk
+min     45.7  med     62.4 ms  rc=0 out=b'75025\n' err=b''  :: medaka run --engine=vm fib.mdk 25
+== first run stores
+rc=0
+rc=0
+75025
+rc=0
+total 48
+drwxr-xr-x 2 root root 4096 Dec  9 14:39 .
+drwxr-xr-x 3 root root 4096 Dec  9 14:39 ..
+-rw-r--r-- 1 root root 5333 Dec  9 14:39 3ef4c482a3354af3dd44c4a628bb3a55b3993d28f589d246439f1b28a892adae.bco
+-rw-r--r-- 1 root root   82 Dec  9 14:39 3ef4c482a3354af3dd44c4a628bb3a55b3993d28f589d246439f1b28a892adae.run
+-rw-r--r-- 1 root root 6742 Dec  9 14:39 9f756e5b38148c27740bf42df1fbc9bec3fdb3076cec21d224c60857a097c492.bco
+-rw-r--r-- 1 root root   82 Dec  9 14:39 9f756e5b38148c27740bf42df1fbc9bec3fdb3076cec21d224c60857a097c492.run
+-rw-r--r-- 1 root root 8747 Dec  9 14:39 c945b37362073579cbaf8bc23033c0c4b3086d83e7a47f803baeaf7205eb8b5d.bco
+-rw-r--r-- 1 root root   82 Dec  9 14:39 c945b37362073579cbaf8bc23033c0c4b3086d83e7a47f803baeaf7205eb8b5d.run
+== hit
+min     11.7  med     12.9 ms  rc=0 out=b'hi\n' err=b''  :: medaka run --engine=vm hello.mdk
+min     19.4  med     25.3 ms  rc=0 out=b'hi\n' err=b''  :: medaka run --engine=vm startup4.mdk
+min     17.5  med     18.7 ms  rc=0 out=b'75025\n' err=b''  :: medaka run --engine=vm fib.mdk 25
+min    171.0  med    176.4 ms  rc=0 out=b'2178309\n' err=b''  :: medaka run --engine=vm fib.mdk 32
+min      3.2  med      3.6 ms  rc=0 out=b'75025\n' err=b''  :: fib-native 25
+min      9.9  med     10.9 ms  rc=0 out=b'medaka 0.1.0-preview (aafc0f56a, built 2026-12-09)\n' err=b''  :: medaka --version
+min     11.1  med     11.6 ms  rc=0 out=b'hi\n' err=b''  :: python3 -c print("hi")
+== outputs equal?
+same rc=0/0 /var/tmp/medaka-scratch/claude-0/s/287602116018/scratchpad/probe/hello.mdk
+same rc=0/0 test/stage_count_fixtures/startup4.mdk
+== tree evaluator
+min     36.5  med     39.0 ms  rc=0 out=b'hi\n' err=b''  :: medaka run --engine=eval hello.mdk
+min    195.7  med    207.2 ms  rc=0 out=b'hi\n' err=b''  :: medaka run --engine=eval startup4.mdk
+min    348.1  med    356.0 ms  rc=0 out=b'75025\n' err=b''  :: medaka run --engine=eval fib.mdk 25

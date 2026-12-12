@@ -1,0 +1,77 @@
+"""Generate and integrate one reader in a clean Medaka checkout from an ordinary installation."""
+import argparse
+from collections import defaultdict
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument('mode', choices=['embedded','disk'])
+p.add_argument('source', type=Path)
+p.add_argument('install', type=Path)
+p.add_argument('scratch', type=Path)
+a = p.parse_args()
+source, install, scratch = (s.resolve() for s in (a.source,a.install,a.scratch))
+report = Path(__file__).resolve().parent
+scratch.mkdir(exist_ok=False)
+library = install/'stdlib'
+modules = sorted(p.relative_to(library).as_posix().removesuffix('.mdki').replace('/','.') for p in library.rglob('*.mdki') if p.name!='core.mdki')
+assert modules
+compiler = scratch/'compiler'
+shutil.copytree(source/'compiler',compiler,ignore=shutil.ignore_patterns('seed','*_test.mdk'))
+shutil.copyfile(report/'prepared_encode.mdk.txt',compiler/'driver/prepared_encode.mdk')
+entry = compiler/'entries/pack_prepared.mdk'
+shutil.copyfile(report/'pack_prepared.mdk.txt',entry)
+packed = scratch/'packed'
+packed.mkdir()
+env = {**os.environ,'MEDAKA_ROOT':str(install)}
+sp.run([install/'medaka','interface','verify','--stdlib'],env=env,check=True)
+with (packed/'manifest.tsv').open('wb') as stdout:
+    sp.run([install/'medaka','run','--engine=vm',entry,packed,library,*modules],env=env,stdout=stdout,check=True)
+groups = defaultdict(list)
+for row in (packed/'manifest.tsv').read_text().splitlines():
+    module, digest = row.split()
+    if digest!='fallback':
+        groups[module].append(digest)
+driver = source/'compiler/driver'
+shutil.copyfile(report/'prepared_decode.mdk.txt',driver/'prepared_decode.mdk')
+catalog = (report/(a.mode+'-catalog.mdk.txt')).read_text()
+if a.mode=='embedded':
+    sp.run([sys.executable,report/'emit-packed.py.txt',packed,driver],check=True)
+    imports = []
+    entries = []
+    for i, module in enumerate(sorted(groups)):
+        imports.append(f'import driver.prepared_{module.replace(".", "_")}_facts as Prepared{i}')
+        entries.append(f'  {json.dumps(module)} => Prepared{i}.sectionFor text')
+    catalog = catalog.replace('__IMPORTS__','\n'.join(imports))
+else:
+    sp.run(['git','apply',report/'disk-reader-integers.patch.txt'],cwd=source,check=True)
+    entries = []
+    for module,digests in sorted(groups.items()):
+        if len(digests)!=2:
+            continue
+        first, second = digests
+        a_bytes, b_bytes = ((packed/(key+'.packed')).read_bytes() for key in digests)
+        data = a_bytes + b_bytes
+        target = source/'stdlib'/(module.replace('.','/')+'.mdkip')
+        target.write_bytes(data)
+        values = ' '.join(json.dumps(t) for t in (hashlib.sha256(data).hexdigest(),first,second))
+        entries.append(f'  {json.dumps(module)} => Some (Catalog {values} {len(a_bytes)})')
+(driver/'prepared_module_facts.mdk').write_text(catalog.replace('__CATALOG_ENTRIES__','\n'.join(entries)))
+sp.run(['git','apply',report/(a.mode+'-loader.patch.txt')],cwd=source,check=True)
+files = sorted(driver.glob('prepared_*.mdk'))
+if a.mode=='embedded':
+    for name in ('factory_laws','factory_roundtrip'):
+        path = source/'compiler/entries'/(name+'.mdk')
+        shutil.copyfile(report/(name+'.mdk.txt'),path)
+        files.append(path)
+files += [source/'compiler/types/module_interface_sexp.mdk',source/'compiler/types/module_tree_sexp.mdk',driver/'interface_files.mdk']
+for path in files:
+    sp.run([install/'medaka','fmt','--write',path],env=env,stdout=sp.DEVNULL,check=True)
+sp.run([install/'medaka','check',driver/'medaka_cli.mdk'],env=env,check=True)
+sp.run(['git','add','--',*files],cwd=source,check=True)
+print('Prepared',len(groups),'module entries. Build and package this checkout with make medaka and scripts/make_dist.sh.')

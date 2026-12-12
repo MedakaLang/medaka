@@ -1,1 +1,1 @@
-TYPE ERROR: no impl of Firstish for Pair Int Bool; write `impl Firstish Pair`
+TYPE ERROR: no impl of Firstish for Pair Int Bool; write `impl Firstish (Pair a b)`

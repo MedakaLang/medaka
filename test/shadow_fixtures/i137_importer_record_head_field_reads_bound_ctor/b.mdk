@@ -1,0 +1,5 @@
+public export data R = R { w : Int }
+
+export
+mkb : Int -> R
+mkb n = R { w = n }

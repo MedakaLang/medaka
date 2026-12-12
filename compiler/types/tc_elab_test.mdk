@@ -12,10 +12,21 @@
 -- committed arm of `resolveAdmittedSite` (it needs two admitted declarations of one spelling).
 -- What a whole check elaborates is observed through `types.typecheck` in `typecheck_test`.
 
-import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectTrue,
+  fail,
+  labelFail,
+}
+import frontend.ast_walk.{childExprs}
+import frontend.name_scope_test.{declRef}
 import test_process.{underRoot}
 import frontend.parser.{parse, parseLocated}
 import frontend.desugar.{desugar, desugarIn, mapProg}
+import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
 import support.util.{dedup, joinNl}
 import frontend.ast.{
@@ -31,6 +42,8 @@ import frontend.ast.{
   Expr(..),
   Lit(..),
   MethodDefault(..),
+  NameRef(..),
+  Ns(..),
   Pat(..),
   Route(..),
   Ty(..),
@@ -46,6 +59,7 @@ import types.tc_mono.{tconBuiltin}
 import types.tc_types.{
   ElabResult(..),
   LocalAbs(..),
+  BuiltinClasses(..),
   ModuleCtx,
   PendingDictApp(..),
   PendingEntry(..),
@@ -61,6 +75,7 @@ import types.scopes.{ScopeOwner(..), freshScope}
 import types.tc_state.{
   currentScopeStore,
   dictParamName,
+  emptyBuiltinClasses,
 }
 import types.tc_env.{namesToSet}
 import list.{
@@ -104,7 +119,7 @@ import types.tc_elab.{
 import types.tc_test_support.{
   at,
   boolM,
-  fresh,
+  fresh as freshBare,
   ifaceOf,
   intM,
   pvar,
@@ -296,6 +311,19 @@ test "many same-name owners use one scope fact and preserve predicate rows" =
     expectEqual [("f", 1)] (slotWidths (scopeSlotsFor plan promoted mods scope)),
   ]
 
+-- A module record over a graph that knows core's four operator classes, as a drive after
+-- the prelude does; an operator or literal denotes core's own method.
+fresh : Unit -> ModuleCtx
+fresh _ =
+  let m = freshBare ()
+  m.mcGraph.crossRun.builtinClassesRef := { emptyBuiltinClasses |
+    bcNum = OriginModule "core",
+    bcEq = OriginModule "core",
+    bcOrd = OriginModule "core",
+    bcSemigroup = OriginModule "core",
+  }
+  m
+
 -- [mods] dict-passed, [names] the dict-passed set, over a graph whose evidence table holds
 -- [rows] and whose inference recorded one constraint for each (module, name) of [promoted].
 passedModules : List EvEntry ->
@@ -308,7 +336,7 @@ passedModules rows promoted names mods =
   m.mcGraph.graphRun.evTable := rows
   m.mcGraph.crossRun.crossModuleFunPredicateSlotsQualRef :=
     map (p => (p, [slotOf])) promoted
-  snd (dictPassModulesIfEnabled m names True [] mods)
+  snd (dictPassModulesIfEnabled m (_ _ => names) True [] mods)
 
 -- The declarations of the one module "m" among [prog], dict-passed as in `passedModules`;
 -- `None` when the pass does not hand back exactly that module.
@@ -348,14 +376,15 @@ litBodyAt (f, route) body = bodyOver [EvEntry site0 (EvLit f route)] body
 
 -- A method occurrence of [name] as the pass mints it, its cell erased.
 methodAt : String -> Expr
-methodAt name = EMethodAt name (EvId "" 0)
+methodAt name = EMethodAt name (Local noBinderId) (EvId "" 0)
 
 -- [e] as text, a method occurrence by its method name alone, so a minted cell compares by
 -- what the pass rewrote the node to.
 shape : Expr -> String
 shape (EApp f x) = "(\{shape f} \{shape x})"
-shape (EMethodAt n _) = "method \{n}"
-shape (EDictAt n _) = "dict \{n}"
+shape (EMethodAt n _ _) = "method \{n}"
+shape (EDictAt n _ _) = "dict \{n}"
+shape (EIf c t e) = "(if \{shape c} \{shape t} \{shape e})"
 shape (ELoc _ e) = shape e
 shape e = exprSexp e
 
@@ -421,7 +450,8 @@ test "every clause of a constrained let-group member takes the dictionary parame
 
 test "a prelude tree handed over already passed is returned as it came, an unpassed one is passed from its signatures" =
   let core = [constrainedSig "g", defOf "g" [pvar "x"] (EVar "x")]
-  let run corePassed = dictPassModulesIfEnabled (fresh ()) [] corePassed core []
+  let run corePassed =
+    dictPassModulesIfEnabled (fresh ()) (_ _ => []) corePassed core []
   expectAll [
     expectEqual (programToSexp core) (programToSexp (fst (run True))),
     expectEqual
@@ -490,9 +520,10 @@ test "an inequality routed to an instance is the negation of its equality method
   expectEqual
     (Some
       (shape
-        (EApp
-          (EVar "not")
-          (EApp (EApp (methodAt "eq") (EVar "a")) (EVar "b")))))
+        (EIf
+          (EApp (EApp (methodAt "eq") (EVar "a")) (EVar "b"))
+          (ELit (LBool False))
+          (ELit (LBool True)))))
     (map
       shape
       (bodyAt (RKey "Eq|Foo|" [] []) (EBinOp "/=" (EVar "a") (EVar "b") site0)))
@@ -534,6 +565,51 @@ test "a literal routed to a fixed-width head is the integer when in range and th
         (litBodyAt (None, RKey "Num|I32|" [] []) (ENumLit 3000000000 site0 ""))),
   ]
 
+-- The method occurrences [e] holds, each with the reference it carries.
+methodRefsIn : Expr -> List (String, NameRef)
+methodRefsIn (EMethodAt n r _) = [(n, r)]
+methodRefsIn e = flatMap methodRefsIn (childExprs e)
+
+-- The identity of core's method [n], as an operator's class declares it.
+coreMethod : String -> NameRef
+coreMethod = declRef NsMethod "core"
+
+test "a method application an operator or literal becomes carries core's method identity" = expectAll
+  [
+    labelFail
+      "negation"
+      (expectEqual
+        (Some [("negate", coreMethod "negate")])
+        (map
+          methodRefsIn
+          (bodyAt (RKey "Num|Foo|" [] []) (EUnOp "-" (EVar "a") site0)))),
+    labelFail
+      "addition"
+      (expectEqual
+        (Some [("add", coreMethod "add")])
+        (map
+          methodRefsIn
+          (bodyAt
+            (RKey "Num|Foo|" [] [])
+            (EBinOp "+" (litInt 1) (litInt 2) site0)))),
+    labelFail
+      "equality"
+      (expectEqual
+        (Some [("eq", coreMethod "eq")])
+        (map
+          methodRefsIn
+          (bodyAt
+            (RKey "Eq|Foo|" [] [])
+            (EBinOp "==" (EVar "a") (EVar "b") site0)))),
+    labelFail
+      "a literal"
+      (expectEqual
+        (Some [("fromInt", coreMethod "fromInt")])
+        (map
+          methodRefsIn
+          (litBodyAt (None, RKey "Num|Foo|" [] []) (ENumLit 7 site0 "")))),
+  ]
+
 test "a literal routed to an unknown instance is the fromInt method applied to the integer" =
   expectEqual
     (Some (shape (EApp (methodAt "fromInt") (litInt 7))))
@@ -556,7 +632,12 @@ abstractsOver m x params =
 -- The body of `g = body` as the module "m" dict-passed in the graph of [m].
 bodyIn : ModuleCtx -> Expr -> Option String
 bodyIn m body =
-  match dictPassModulesIfEnabled m [] True [] [("m", [defOf "g" [] body])]
+  match (dictPassModulesIfEnabled
+    m
+    (_ _ => [])
+    True
+    []
+    [("m", [defOf "g" [] body])])
     (_, [("m", [DFunDef _ _ _ out _ _])]) => Some (shape out)
     _ => None
 
@@ -583,15 +664,15 @@ test "a dictionary use of a local name that abstracted nothing is the plain vari
   let local = "f$m$0$lb"
   expectEqual
     (Some (shape (EVar local)))
-    (bodyIn (fresh ()) (EDictAt local site0))
+    (bodyIn (fresh ()) (EDictAt local (Local noBinderId) site0))
 
 test "a dictionary use of a local name that abstracted over something stays a dictionary use" =
   let local = "f$m$0$lb"
   let m = fresh ()
   abstractsOver m local ["$dict_f_0"]
   expectEqual
-    (Some (shape (EDictAt local site0)))
-    (bodyIn m (EDictAt local site0))
+    (Some (shape (EDictAt local (Local noBinderId) site0)))
+    (bodyIn m (EDictAt local (Local noBinderId) site0))
 
 -- ── selfDeclArities ───────────────────────────────────────────────────────
 
@@ -999,7 +1080,8 @@ impl Sizeable (Box a) requires Sizeable a where
 
 -- The method clause `size b` whose body is the method occurrence of cell `m#0`.
 sizeUsingCell : ImplMethod
-sizeUsingCell = ImplMethod "size" [pvar "b"] (EMethodAt "size" site0)
+sizeUsingCell =
+  ImplMethod "size" [pvar "b"] (EMethodAt "size" (Local noBinderId) site0)
 
 -- The parameters of the impl's `size` once the pass has run, the cell `m#0` having been routed
 -- to [route] with the element-dictionary routes [impls].
@@ -1282,7 +1364,10 @@ opModel (OpCase op route) =
     RScalar tag => exprSexp (EAnnot plain (tyConBuiltin tag None))
     _ =>
       let call = EApp (EApp (methodAt method) (EVar "a")) (EVar "b")
-      shape (if name == "/=" then EApp (EVar "not") call else call)
+      shape (if name == "/=" then
+        EIf call (ELit (LBool False)) (ELit (LBool True))
+      else
+        call)
 
 -- Law: what the pass makes of a binary operator depends on its route alone.
 prop "a binary operator is rewritten by its route alone" (c : OpCase) =
@@ -1323,8 +1408,8 @@ evModulesOf decls =
         EUnOp _ _ ev => note ev
         EFieldAccess _ _ ev => note ev
         ERecordUpdate _ _ ev => note ev
-        EMethodAt _ ev => note ev
-        EDictAt _ ev => note ev
+        EMethodAt _ _ ev => note ev
+        EDictAt _ _ ev => note ev
         ENumLit _ ev _ => note ev
         EWideLit _ _ ev _ => note ev
         _ => ()
@@ -1342,10 +1427,13 @@ evModulesFor mid = do
     "double x = x + x",
     "main = double 2 + 1",
   ]
-  let elab = elaborateModules defaultDriveInputs (desugar (parse rsrc)) (desugar
-    (parse csrc)) [
-    (mid, desugarIn mid (parseLocated src)),
-  ]
+  let elab =
+    elaborateModules
+      defaultDriveInputs
+      (resolveFile
+        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        mid
+        (desugarIn mid (parseLocated src)))
   Ok (evModulesOf elab.erCore, evModulesOf (flatMap snd elab.erModules))
 
 test "core's dict-passed evidence is minted under core whatever program is entered, and a user module's under its own id" =
@@ -1399,9 +1487,9 @@ boundOwnersOf parser sources = do
   let elab =
     elaborateModules
       defaultDriveInputs
-      (desugar (parse rsrc))
-      (desugar (parse csrc))
-      modules
+      (resolveGraph
+        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        modules)
   Ok (flatMap (m => fileBoundOwners (snd m)) elab.erModules)
 
 pathReader : String -> List String

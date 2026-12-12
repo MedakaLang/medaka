@@ -1,0 +1,3 @@
+export interface Ord2 a requires Eq a where
+  cmp2 : a -> a -> Bool
+  cmp2 x y = x == y

@@ -1,5 +1,5 @@
 # META
-source_lines=174
+source_lines=143
 stages=DESUGAR,MARK
 # SOURCE
 {- | Output to standard error, debug printing, and helpers for files and
@@ -12,11 +12,16 @@ stages=DESUGAR,MARK
    This module adds the convenience layer on top of them.
 
    File operations return `Result String a`, with the host's error message
-   in `Err`. There is no IO monad: an action runs when it is evaluated, so
-   `match readFile path` works directly. -}
+   in `Err`. An action runs where it is written, so `match readFile path`
+   works directly. -}
 
 import core.{Debug, Display, Result, optionOr}
-import string.{stripCR}
+import string.{lines}
+
+-- # File permissions
+
+-- | See [file modes and private writes](file_mode.md).
+export import file_mode.{ownerOnlyMode, isPrivateMode, writeFilePrivate}
 
 -- # Standard error
 
@@ -55,19 +60,19 @@ inspect x = putStrLn (debug x)
 
 -- # Files
 
--- Line splitting is done here over the global `string*` kernel externs (in
--- runtime.mdk) rather than `import string.{lines}`, because `string.lines`
--- deliberately keeps the final empty line a trailing newline produces,
--- whereas readLines drops it.  Splits on `\n`, dropping a trailing `\r` (so
--- CRLF files work) and the final empty line a trailing newline would
--- otherwise produce.  `stripCR` is `string.stripCR`, imported.
+-- `string.lines` keeps the empty line a final newline produces and reads an
+-- empty text as one empty line; `readLines` gives neither, so one final `\n`
+-- is removed before the split.
 splitLines : String -> List String
 -- lint-disable-next-line rule-stdlib-reimpl
-splitLines s = match stringIndexOf "\n" s
-  None => if s == "" then [] else [stripCR s]
-  Some i =>
-    stripCR (stringSlice 0 i s)
-      :: splitLines (stringSlice (i + 1) (stringLength s) s)
+splitLines s =
+  let n = stringByteLength s
+  if n == 0 then
+    []
+  else if stringEndsWith "\n" s then
+    lines (stringSliceBytes 0 (n - 1) s)
+  else
+    lines s
 
 {- | The lines of a file, or `Err` with the host's message when the file
    cannot be read.
@@ -77,42 +82,6 @@ splitLines s = match stringIndexOf "\n" s
 export
 readLines : (path : String) -> <FileRead path> Result String (List String)
 readLines path = map splitLines (readFile path)
-
-{- | The permission bits of a file only its owner may read or write:
-   `rw-------`, `0600` as the chmod command spells it.
-
-   `writeFilePrivate` writes at this mode, and `isPrivateMode` accepts it. -}
-export
-ownerOnlyMode : Int
-ownerOnlyMode = 384
-
-{- | Whether permission bits keep a file to its owner, with no group or
-   other bit set.
-
-   A secret at any wider mode is readable by another account on the same
-   host, so a program that reads one should refuse it. `fileMode` reads a
-   path's bits.
-
-   > isPrivateMode ownerOnlyMode
-   True
-   > isPrivateMode 420
-   False
-   > isPrivateMode 448
-   True -}
-export
-isPrivateMode : Int -> Bool
-isPrivateMode mode = bitAnd mode 63 == 0
-
-{- | Writes a string to a file that only its owner may read or write, at
-   `ownerOnlyMode`.
-
-   The contents never exist at a wider mode: an existing file at a wider one
-   is narrowed before they are written. Use it for a secret. -}
-export
-writeFilePrivate : (path : String) ->
-  String ->
-  <FileWrite path> Result String Unit
-writeFilePrivate path content = writeFileMode path ownerOnlyMode content
 
 -- # Commands
 
@@ -179,7 +148,8 @@ getEnvOr name fallback = optionOr fallback (getEnv name)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Debug" false) (mem "Display" false) (mem "Result" false) (mem "optionOr" false))))
-(DUse false (UseGroup ("string") ((mem "stripCR" false))))
+(DUse false (UseGroup ("string") ((mem "lines" false))))
+(DUse true (UseGroup ("file_mode") ((mem "ownerOnlyMode" false) (mem "isPrivateMode" false) (mem "writeFilePrivate" false))))
 (DTypeSig true "eprint" (TyConstrained ((cstr "Display" (TyVar "a"))) (TyFun (TyVar "a") (TyEffect ("Stderr") None (TyCon "Unit")))))
 (DFunDef false "eprint" ((PVar "x")) (EApp (EVar "ePutStr") (EApp (EVar "display") (EVar "x"))))
 (DTypeSig true "eprintln" (TyConstrained ((cstr "Display" (TyVar "a"))) (TyFun (TyVar "a") (TyEffect ("Stderr") None (TyCon "Unit")))))
@@ -187,15 +157,9 @@ getEnvOr name fallback = optionOr fallback (getEnv name)
 (DTypeSig true "inspect" (TyConstrained ((cstr "Debug" (TyVar "a"))) (TyFun (TyVar "a") (TyEffect ("Stdout") None (TyCon "Unit")))))
 (DFunDef false "inspect" ((PVar "x")) (EApp (EVar "putStrLn") (EApp (EVar "debug") (EVar "x"))))
 (DTypeSig false "splitLines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "splitLines" ((PVar "s")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "s")) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (EListLit) (EListLit (EApp (EVar "stripCR") (EVar "s"))))) (arm (PCon "Some" (PVar "i")) () (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "s"))) (EApp (EVar "splitLines") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))))
+(DFunDef false "splitLines" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EApp (EApp (EVar "stringEndsWith") (ELit (LString "\n"))) (EVar "s")) (EApp (EVar "lines") (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s"))) (EApp (EVar "lines") (EVar "s")))))))
 (DTypeSig true "readLines" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "readLines" ((PVar "path")) (EApp (EApp (EVar "map") (EVar "splitLines")) (EApp (EVar "readFile") (EVar "path"))))
-(DTypeSig true "ownerOnlyMode" (TyCon "Int"))
-(DFunDef false "ownerOnlyMode" () (ELit (LInt 384)))
-(DTypeSig true "isPrivateMode" (TyFun (TyCon "Int") (TyCon "Bool")))
-(DFunDef false "isPrivateMode" ((PVar "mode")) (EBinOp "==" (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 63))) (ELit (LInt 0))))
-(DTypeSig true "writeFilePrivate" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "writeFilePrivate" ((PVar "path") (PVar "content")) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "path")) (EVar "ownerOnlyMode")) (EVar "content")))
 (DTypeSig true "runCommandOk" (TyFun (TyNamed "cmd" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "cmd"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "runCommandOk" ((PVar "cmd") (PVar "args")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cmd")) (EVar "args")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") (PVar "err"))) () (EApp (EVar "Ok") (ETuple (EVar "out") (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "code") PWild (PVar "err"))) () (EApp (EVar "Err") (EIf (EBinOp "==" (EVar "err") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString " exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString " exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))))))
 (DTypeSig true "runVerb" (TyFun (TyNamed "cmd" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "cmd"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))
@@ -205,7 +169,8 @@ getEnvOr name fallback = optionOr fallback (getEnv name)
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Debug" false) (mem "Display" false) (mem "Result" false) (mem "optionOr" false))))
-(DUse false (UseGroup ("string") ((mem "stripCR" false))))
+(DUse false (UseGroup ("string") ((mem "lines" false))))
+(DUse true (UseGroup ("file_mode") ((mem "ownerOnlyMode" false) (mem "isPrivateMode" false) (mem "writeFilePrivate" false))))
 (DTypeSig true "eprint" (TyConstrained ((cstr "Display" (TyVar "a"))) (TyFun (TyVar "a") (TyEffect ("Stderr") None (TyCon "Unit")))))
 (DFunDef false "eprint" ((PVar "x")) (EApp (EVar "ePutStr") (EApp (EMethodRef "display") (EVar "x"))))
 (DTypeSig true "eprintln" (TyConstrained ((cstr "Display" (TyVar "a"))) (TyFun (TyVar "a") (TyEffect ("Stderr") None (TyCon "Unit")))))
@@ -213,15 +178,9 @@ getEnvOr name fallback = optionOr fallback (getEnv name)
 (DTypeSig true "inspect" (TyConstrained ((cstr "Debug" (TyVar "a"))) (TyFun (TyVar "a") (TyEffect ("Stdout") None (TyCon "Unit")))))
 (DFunDef false "inspect" ((PVar "x")) (EApp (EVar "putStrLn") (EApp (EMethodRef "debug") (EVar "x"))))
 (DTypeSig false "splitLines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "splitLines" ((PVar "s")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "s")) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (EListLit) (EListLit (EApp (EVar "stripCR") (EVar "s"))))) (arm (PCon "Some" (PVar "i")) () (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "s"))) (EApp (EVar "splitLines") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))))
+(DFunDef false "splitLines" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EApp (EApp (EVar "stringEndsWith") (ELit (LString "\n"))) (EVar "s")) (EApp (EVar "lines") (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s"))) (EApp (EVar "lines") (EVar "s")))))))
 (DTypeSig true "readLines" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "readLines" ((PVar "path")) (EApp (EApp (EMethodRef "map") (EVar "splitLines")) (EApp (EVar "readFile") (EVar "path"))))
-(DTypeSig true "ownerOnlyMode" (TyCon "Int"))
-(DFunDef false "ownerOnlyMode" () (ELit (LInt 384)))
-(DTypeSig true "isPrivateMode" (TyFun (TyCon "Int") (TyCon "Bool")))
-(DFunDef false "isPrivateMode" ((PVar "mode")) (EBinOp "==" (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 63))) (ELit (LInt 0))))
-(DTypeSig true "writeFilePrivate" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "writeFilePrivate" ((PVar "path") (PVar "content")) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "path")) (EVar "ownerOnlyMode")) (EVar "content")))
 (DTypeSig true "runCommandOk" (TyFun (TyNamed "cmd" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "cmd"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "runCommandOk" ((PVar "cmd") (PVar "args")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cmd")) (EVar "args")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") (PVar "err"))) () (EApp (EVar "Ok") (ETuple (EVar "out") (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "code") PWild (PVar "err"))) () (EApp (EVar "Err") (EIf (EBinOp "==" (EVar "err") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString " exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString " exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))))))
 (DTypeSig true "runVerb" (TyFun (TyNamed "cmd" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "cmd"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))

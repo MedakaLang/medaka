@@ -272,6 +272,24 @@ p1 = 5 : Int  -- annotation in expression position
 p2 = let y : Int = 5 in y + 1  -- annotated let
 ```
 
+A signature wraps after an arrow, with the continuation lines indented, and its
+type may begin on the line after the `:`. `medaka fmt` starts the type on the
+`:` line and wraps only a signature too long for one line.
+
+```medaka-nocheck: accepted, but not fmt's canonical rendering
+between : Int ->
+  Int ->
+  Int ->
+  Bool
+between lo hi n = lo <= n && n <= hi
+inside :
+  Int ->
+  Int ->
+  Int ->
+  Bool
+inside lo hi n = lo < n && n < hi
+```
+
 Effect rows in signatures (see Effects):
 
 ```medaka
@@ -484,6 +502,18 @@ f x = g x
     g y = y * 2
 ```
 
+When the body begins on the line after `=`, the `where` sits at the
+indentation of the body's statements and scopes over all of them:
+
+```medaka
+area w h =
+  let total = scale w * scale h
+  total + border
+  where
+    scale n = n * 2
+    border = 4
+```
+
 A `where` on its own line may also scope over *all* arms of a guarded function
 (place it at the same indentation as the guards):
 
@@ -493,6 +523,29 @@ classify x
   | otherwise = "small"
   where
     limit = 100
+```
+
+When the body is one `match`, `do` or `defer` opened on the `=` line, the
+`where` sits at the indentation of the arms or the statements, ends them, and
+scopes over the whole body. This is the form `medaka fmt` writes:
+
+```medaka
+total xs = match xs
+  [] => base
+  x :: rest => x + total rest
+  where
+    base = 0
+
+half : Int -> Option Int
+half n = if n > 1 then Some (n / 2) else None
+
+quarter : Int -> Option Int
+quarter n = do
+  h <- half n
+  q <- half h
+  Some (q + bias)
+  where
+    bias = 0
 ```
 
 A `where` block's bindings may refer to each other in any order, recursively
@@ -522,6 +575,8 @@ p7 =
     Some x => x
     None => 0
 ```
+
+A parameter is a pattern: text that is not a pattern, such as `(1 + 2) => x`, is a parse error (`expected a pattern`), never a wildcard.
 
 ## Operators
 
@@ -1025,6 +1080,22 @@ data Boxed =
   deriving (Debug)
 ```
 
+A record head names the constructor of its spelling. A construction, a pattern or an
+update (`R { v | .. }`) through a type imported without `(..)` is an unbound constructor,
+the same rule as `R 5`: `import shapes.{Rect}` and `import shapes.Rect` both reject the
+head with `R-UNKNOWN-CTOR`, whose remedy is `import shapes.{Rect(..)}`. The accepted
+spelling:
+
+```medaka-project
+-- file: shapes.mdk
+public export data Rect = { w : Int, h : Int }
+-- file: main.mdk
+import shapes.{Rect(..)}
+
+r = Rect { w = 2, h = 3 }
+main = println (intToString r.w)
+```
+
 ## Type aliases & newtypes
 
 ```medaka
@@ -1181,17 +1252,20 @@ scope (`import`) or forwards them across a re-export hop (`export import`):
 |---|---|---|---|---|---|---|
 | Values | yes | — | yes | yes, as `A.name` | yes | yes |
 | Types | yes | yes (the type itself) | yes | yes, as `A.Name` | yes | yes |
-| Constructors | no (rejected, #3314) | yes | yes | yes, as `A.Ctor` | yes | yes |
+| Constructors | no (rejected, #3314) | yes | yes | yes, as `A.Ctor` | only through `T(..)` | yes |
 | Type→ctor sets | — | yes (what `(..)` expands through) | — | — | yes | yes |
 | Field owners | travels with the owning type | travels with the owning type | travels with the owning type | travels with the owning type | yes | yes |
 | Interfaces | yes | — | yes | yes, as `A.Iface` | yes | yes |
 | Interface methods | the named method only (`import m.{I}` binds no bare method, SHADOW-SEMANTICS L2) | — | every method of every exported interface | none bare; re-keyed under `A.name` | yes | yes |
-| Effect labels | yes, ALL of `m`'s labels — any import installs the whole set, not just the named ones | — (rejected on a label, see below) | yes | yes, bare — never `A.`-qualified | no | yes |
+| Effect labels | yes, ALL of `m`'s labels — any import installs the whole set, not just the named ones | — (rejected on a label, see below) | yes | yes, bare — never `A.`-qualified | the named labels only | yes |
 | Newtype constructors | no | no | no | no | no | no |
 
-The wildcard form (`import m.*`) brings in every namespace `m` exports, on
-equal footing with a selective import naming everything by hand — see the
-table above. A selective import can likewise name an exported effect label
+The wildcard form (`import m.*`) brings in every namespace `m` exports — see
+the table above — but a name a selective import or a dotted name binds answers
+over one a wildcard binds: a value, method, type, interface or effect label
+(SHADOW-SEMANTICS L3, NS2). Constructors are the exception for now: an explicit
+`T(..)` and a wildcard that bring two constructors of one spelling are ambiguous
+(NS3). A selective import can likewise name an exported effect label
 directly (`import eff.{Logging, doLog}`) — `(..)` on a label is rejected,
 since a label has no members for `(..)` to bring in (`import
 eff.{Logging(..), doLog}` fails with a diagnostic saying so).
@@ -1284,8 +1358,11 @@ The rungs, innermost first: local binders; the module's own top-level declaratio
 position takes part, so `length xs`, `xs |> length` and `map length [xs]` all mean the
 same `length`. An explicit import of a name the module also declares at top level is an
 error at the import member; a wildcard import loses to the module's own declaration
-silently. An interface method and a top-level function of one name in one module is a
-duplicate-declaration error. Record fields are not bare bindings (`w.size` reads a field).
+silently. The same holds for a constructor, type, interface or effect label the module
+declares: `import m.{T(..)}` beside an own `T`, or beside an own constructor that `T(..)`
+brings, is an error at the member (SHADOW-SEMANTICS NS1). An interface method and a
+top-level function of one name in one module is a duplicate-declaration error. Record
+fields are not bare bindings (`w.size` reads a field).
 
 **A member RENAME of a method binds only its alias; so does a module ALIAS.**
 `import m.{size as sz}` binds the local name `sz` to `m`'s method and nothing else, so a
@@ -1490,7 +1567,9 @@ curl = ""
 ```
 
 `mylib = "vendor/lib"` becomes `-Lvendor/lib -lmylib`. Directories are resolved
-relative to the project root. Blank lines and lines whose first non-whitespace
+relative to the project root. A package the project depends on may declare libraries
+too: their names are linked and their directories are not searched
+(`docs/spec/MANIFEST.md`, `[foreign-libraries]`). Blank lines and lines whose first non-whitespace
 character is `#` are comments and declare no library. A declared library that
 does not resolve is a `B-FFI-LIB-NOT-FOUND` diagnostic naming the library, the
 manifest key, and the manifest path — not a raw linker wall. A project with no
@@ -1561,19 +1640,28 @@ with the `!` operator — the OCaml spelling:
 ```medaka
 main =
   let count = Ref 0  -- immutable BINDING of a mutable CELL
-  count := 42  -- `:=` writes the cell (sugar for `setRef count 42`)
+  count := 42  -- `:=` writes the cell (the same write as `setRef count 42`)
   count := !count + 1  -- `!` reads the cell; `:=` is right-assoc, low prec
   println !count  -- => 43
 ```
 
-`x := e` is surface sugar that desugars to `setRef x e` (type
+`x := e` is surface sugar for the runtime's ref write (type
 `Ref a -> a -> Unit`), so `x` must be a `Ref`; a non-`Ref` left side is a
-type error. `setRef` may still be called directly.
+type error. The write is named by a generated name no program can bind, so a
+binding, import, parameter or local of your own called `setRef` does not
+capture it. `setRef` may still be called directly; a written `setRef` is
+whatever the name denotes where it is written.
 
 `!x` reads the cell. It binds TIGHTER than function application, so `f !x` is
 `f (!x)` — no parentheses needed in argument position. `.value` remains a valid
 spelling of the same read (`!x` and `x.value` are the same operation), but `!`
 is the canonical one.
+
+A record may declare a field named `value`. On a value of that record type
+`r.value` is the record's field; `!r` is always the `Ref` read. The type of `r`
+may come from later in the same expression, as in `map (r => r.value) rows`.
+Where nothing gives `r` a type by the end of the declaration, or `r` is the
+parameter of a local function that is closed first, `r.value` is the `Ref` read.
 
 ⚠️ `!` is NOT boolean negation — `not` is, and it is the only spelling. Applying
 `!` to a `Bool` is a located error (`T-BANG-ON-BOOL`) naming `not`.

@@ -1,0 +1,5 @@
+-- The same imports written in the other order: the head is still a's record, 7
+import b.{R}
+import a.{R(..)}
+
+main = println (debug ((R { v = 7 }).v))

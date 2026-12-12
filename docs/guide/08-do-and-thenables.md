@@ -86,10 +86,13 @@ Same output, no staircase. The block uses three new things:
 A `do` block can also contain plain `let` bindings for values that need no context.
 
 > ⚠️ **A `do` block has to end in an expression, not a `let`.** The last statement is
-> the block's value, and a `let` is not a value. The type checker currently accepts a
-> block that ends in `let`, and the program then fails at run time with an unhelpful
-> message, so this is one to catch by eye: if the last line of a `do` block starts
-> with `let`, the `pure …` is missing.
+> the block's value, and a `let` is not a value. If the last line of a `do` block
+> starts with `let`, the `pure …` is missing, and the compiler says so:
+>
+> ```
+> error: probe.mdk:4:2: a `do` block must end in an expression, not a binding; add
+> the expression whose value the block should have
+> ```
 
 ## `Result`, and the running example
 
@@ -215,10 +218,12 @@ idea. "Stop at the first failure" is what the context happens to do for `Option`
 `Result`.
 
 In the prelude, `Option`, `Result e`, and `List` implement `Thenable`, which
-requires `Applicative`, which requires `Mappable`. Writing your own, for a parser or
-a state threader, is an ordinary `impl` in the style of chapter 5. The laws such an
-implementation should satisfy are beyond this guide. The practical rule is that `do`
-behaves the way you expect as long as your `andThen` does nothing but sequence.
+requires `Applicative`, which requires `Mappable`. Writing your own is an ordinary
+`impl` in the style of chapter 5.
+[A Thenable of Your Own](../advanced/interfaces-3-thenable.md) in Advanced Topics
+works through one and states the laws an implementation should satisfy. The
+practical rule is that `do` behaves the way you expect as long as your `andThen`
+does nothing but sequence.
 
 > **Coming from Haskell?** `andThen` is `>>=` with the arguments swapped so the value
 > comes first, `pure` is `pure`, and `Thenable` is `Monad` without the
@@ -227,5 +232,6 @@ behaves the way you expect as long as your `andThen` does nothing but sequence.
 
 ---
 
-The last two chapters cover how to organize a program across files, and the tools
-that check, format, and test what you write.
+The next two chapters cover how to organize a program across files and the tools
+that check, format, and test what you write. The last one puts all of it to work on
+short scripts.

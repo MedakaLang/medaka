@@ -1,0 +1,23 @@
+#include "medaka_runtime.h"
+#include "vm/vm.h"
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+const long long MDK_PROGRAM_ABI_SYMBOL=MDK_ABI_VERSION;
+int mdk_program_main(int argc,char **argv){
+  if(argc!=3)return 2;
+  FILE *in=fopen(argv[1],"rb");unsigned char image[1024];size_t n=fread(image,1,sizeof(image),in);fclose(in);
+  mdk_vm_fault err={0};mdk_vm_program *p=mdk_vm_load(image,n,&err);
+  if(!p||!mdk_vm_initialize(p,(mdk_vm_limits){100,8,400},&err)){fprintf(stderr,"%s\n",err.reason);return 3;}
+  int good=0;
+  for(size_t words=1;words<=14;words++)for(size_t frames=1;frames<=2;frames++)for(uint64_t steps=1;steps<=48;steps++){
+    mdk_vm_result out={0};memset(&err,0,sizeof(err));int ok=mdk_vm_run(p,0,(mdk_vm_limits){words,frames,steps},&out,&err);
+    if(ok){
+      if(out.value!=atoll(argv[2]))return 4;
+      good++;printf("ok %lld %"PRIu64" %zu %zu\n",out.value,out.steps,out.peak_words,out.peak_frames);
+      mdk_vm_result_destroy(&out);
+    }else printf("err %u %zu %d %s\n",err.function,err.offset,err.stack_limit,err.reason?err.reason:"");
+  }
+  mdk_vm_program_destroy(p);return good>0?0:5;
+}

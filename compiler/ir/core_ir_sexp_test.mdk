@@ -62,10 +62,11 @@ import driver.loader.{
   loadProgramFilesLocatedE,
   stdlibOwnership,
 }
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{elaborateModulesWithReport, driveInputsFor}
 import frontend.desugar.{desugarIn}
 import test_process.{underRoot}
-import support.util.{listLen}
+import support.util.{listLen, escStr}
 import list.{sortOn}
 import map as BM
 import string as S
@@ -176,11 +177,11 @@ roundTrip body = bodyOf (parseCProgram (cprogramToSexp (programOf body)))
 
 callOf : CallMode -> Bool -> CExpr
 callOf mode tailPos =
-  CApp (CVar "f" AGlobal) [CLit (LInt 1)] (CallSite mode tailPos)
+  CApp (CVar "f" AGlobal) [CLit (LInt 1)] (CallSite mode tailPos noDeclLoc)
 
 -- The mode and tail flag of a parsed application.
 siteOf : Option CExpr -> Option (CallMode, Bool)
-siteOf (Some (CApp _ _ (CallSite mode tailPos))) = Some (mode, tailPos)
+siteOf (Some (CApp _ _ (CallSite mode tailPos _))) = Some (mode, tailPos)
 siteOf _ = None
 
 modeName : Option (CallMode, Bool) -> String
@@ -376,6 +377,7 @@ test "two occurrences of one binder id stay one binder" =
         factSupers = [],
         factEntryOutcome = None,
         factExterns = noDeclFacts.factExterns,
+        factLinked = noDeclFacts.factLinked,
         factManifests = [],
         factBinders = [
           BinderRow {
@@ -453,6 +455,58 @@ test "an Int literal survives the round trip, the greatest and least included" =
       ))
       [greatest, least, 0, 0 - 1])
 
+-- ── String literals holding characters the printer escapes ─────────────────
+
+stringOf : Option CExpr -> Option String
+stringOf (Some (CLit (LString s))) = Some s
+stringOf _ = None
+
+test "a String literal survives the round trip, control and wide characters included" =
+  expectEach
+    (map
+      (s => (
+        escStr s,
+        expectEqual (Some s) (stringOf (roundTrip (CLit (LString s)))),
+      ))
+      [
+        "a\0b",
+        "\u{01}",
+        "\u{02}SS",
+        "\u{1f}",
+        "x\u{7f}y",
+        "line\nbreak \"q\" back\\slash\ttab\r",
+        "é世",
+        "😀x",
+        "",
+      ])
+
+-- A hand-written escape in a dump: [QQQ] in the printed program is replaced by
+-- [escaped], then the program is parsed and its string read back.
+readEscaped : String -> Option String
+readEscaped escaped =
+  let text = cprogramToSexp (programOf (CLit (LString "QQQ")))
+  stringOf (bodyOf (parseCProgram (S.replace "QQQ" escaped text)))
+
+test "a unicode escape reads in either hex case and any width" = expectAll [
+  expectEqual (Some "\u{1f}") (readEscaped "\\u{1f}"),
+  expectEqual (Some "\u{1f}") (readEscaped "\\u{1F}"),
+  expectEqual (Some "\u{02}") (readEscaped "\\u{0002}"),
+  expectEqual (Some "😀") (readEscaped "\\u{1F600}"),
+]
+
+test "a malformed unicode escape reads as plain text without a panic" = expectAll
+  [
+    expectEqual (Some "u{zz}") (readEscaped "\\u{zz}"),
+    expectEqual (Some "u{}") (readEscaped "\\u{}"),
+    expectEqual (Some "u{12") (readEscaped "\\u{12"),
+    expectEqual (Some "u12") (readEscaped "\\u12"),
+    expectEqual (Some "u{D800}") (readEscaped "\\u{D800}"),
+    expectEqual (Some "u{-1}") (readEscaped "\\u{-1}"),
+    expectEqual
+      (Some "u{FFFFFFFFFFFFFFFFFFFF}")
+      (readEscaped "\\u{FFFFFFFFFFFFFFFFFFFF}"),
+  ]
+
 -- ── the engine fixtures, lowered as a build lowers them ─────────────────────
 
 -- [entry] loaded with its imports from [roots], elaborated against the real
@@ -474,9 +528,9 @@ loweredEntry runtimeDecls coreDecls entry roots =
           (driveInputsFor None flatStdlib ownedStdlib)
           False
           None
-          runtimeDecls
-          coreDecls
-          (map (p => (fst p, desugarIn (fst p) (snd p))) pairs)
+          (resolveGraph
+            (openWalk runtimeDecls coreDecls)
+            (map (p => (fst p, desugarIn (fst p) (snd p))) pairs))
       let coreE = elab.erCore
       let modulesE = elab.erModules
       let evTable = elab.erEvidence

@@ -1,0 +1,5 @@
+data P = P { v : Int }
+
+p = P { v = 1 }
+
+main = println ((p.v => "field") 9)

@@ -113,12 +113,12 @@ import list.{
 }
 import path.{basename, dirname, stem}
 import probe_runner.{
-  Row, countFloor, diffNote, errorPathFailures, gradeProbeRows, processFailure,
-  report, scaffoldFailures, stderrTail
+  Row(..), countFloor, diffNote, errorPathFailures, gradeProbeRows,
+  processFailure, report, scaffoldFailures, stderrTail
 }
 import string.{
   contains, endsWith, join, lines, replaceAll, split, startsWith, stripPrefix,
-  toInt, toLower, trim, unlines
+  toInt, toLowerAscii, trim, unlines
 }
 import test_process.{
   boundedVerb, boundedVerbSeconds, medakaBin, medakaRoot, spawnTimeoutSeconds,
@@ -287,7 +287,7 @@ containsAll text needles = all (n => contains n text) needles
 -- word, case-insensitively.
 hasParseErr : String -> Bool
 hasParseErr text =
-  let low = toLower text
+  let low = toLowerAscii text
   contains "parse error" low
     || contains "type error" low
     || contains "unbound" low
@@ -597,7 +597,7 @@ effectHoleRejectCheck : String -> String -> String -> <Exec, IO> Option String
 effectHoleRejectCheck native name f = match boundedVerb native ["check", f]
   Err e => Some "\{name}: could not spawn native check: \{e}"
   Ok (code, out, err) =>
-    let low = toLower (out ++ err)
+    let low = toLowerAscii (out ++ err)
     if code /= 0 || contains "error" low || contains "effectful" low then
       None
     else
@@ -613,7 +613,7 @@ typecheckErrorFixturesDir = "test/typecheck_error_fixtures"
    rules out an EMPTY scan — a corpus that lost fifty fixtures still reports
    nothing. -}
 typecheckErrorFixtureCount : Int
-typecheckErrorFixtureCount = 156
+typecheckErrorFixtureCount = 163
 
 {- | Fixtures whose documented error depends on the prelude (#11: an integer
    literal desugars to `fromInt`, so the no-prelude driver structurally
@@ -711,6 +711,11 @@ typecheckPreludeDep = [
   "graded_index_eager_apply.mdk",
   "graded_index_deferred_ok.mdk",
   "graded_prelude_head_wrong_kind_flat.mdk",
+  "init_solved_foldmap_super.mdk",
+  "init_solved_literal_fromint_cycle.mdk",
+  "init_solved_list_eq_cycle.mdk",
+  "init_solved_method_local_cycle.mdk",
+  "init_solved_method_unresolved_cycle.mdk",
 ]
 
 sortedText : String -> String
@@ -1494,7 +1499,7 @@ testBatteryFailures () =
       "\{fix}/shrink_not_called.mdk"
       [fix]
       False
-      ["counterexample: w = Wrap(0)"]
+      ["counterexample: w = Wrap 0"]
       [],
     seedDirectoryReplayFailure (),
     testContentFailure
@@ -1612,7 +1617,7 @@ test "project-wide diagnostics bucket per file the way the oracle does" = report
   (match fixtureDirs (underRoot analyzeProjectFixturesDir)
     Err e => ["\{analyzeProjectFixturesDir}: \{e}"]
     Ok dirs =>
-      countFloor analyzeProjectFixturesDir 41 dirs
+      countFloor analyzeProjectFixturesDir 42 dirs
         ++ fold
           (acc d => acc ++ analyzeProjectFixtureFailures d)
           []

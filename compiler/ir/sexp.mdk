@@ -77,7 +77,7 @@ patSexp : Pat -> String
 patSexp (PVar x _ _) = node "PVar" [escStr x]
 patSexp PWild = "PWild"
 patSexp (PLit l) = node "PLit" [litSexp l]
-patSexp (PCon c ps) = node "PCon" (escStr c :: map patSexp ps)
+patSexp (PCon c _ ps) = node "PCon" (escStr c :: map patSexp ps)
 patSexp (PCons a b) = node "PCons" [patSexp a, patSexp b]
 patSexp (PTuple ps) = node "PTuple" (map patSexp ps)
 patSexp (PList ps) = node "PList" (map patSexp ps)
@@ -85,7 +85,7 @@ patSexp (PAs x _ _ q) = node "PAs" [escStr x, patSexp q]
 patSexp (PAnn q t) = node "PAnn" [patSexp q, tySexp t]
 patSexp (POr ps) = node "POr" (map patSexp ps)
 patSexp (PRng lo hi incl) = node "PRng" [litSexp lo, litSexp hi, boolStr incl]
-patSexp (PRec name fields rest) =
+patSexp (PRec name _ fields rest) =
   node "PRec" [escStr name, slist (map recPatFieldSexp fields), boolStr rest]
 
 recPatFieldSexp : RecPatField -> String
@@ -174,18 +174,18 @@ exprSexp (ELit l) = node "ELit" [litSexp l]
 exprSexp (ENumLit n _ _) = node "ELit" [node "LInt" [intToString n]]
 exprSexp (EWideLit hi lo _ _) = node "ELit" [litSexp (LU64 hi lo)]
 exprSexp (EVar x) = node "EVar" [escStr x]
--- #837: EVarId renders as a bare EVar so every sexp/snapshot dump stays byte-identical.
-exprSexp (EVarId x _) = node "EVar" [escStr x]
+-- #837: ERef renders as a bare EVar so every sexp/snapshot dump stays byte-identical.
+exprSexp (ERef x _) = node "EVar" [escStr x]
 -- EVarAt/EMethodAt are elaborated nodes introduced by annotate/typecheck
 -- (post-resolve); programToSexp only ever serializes pre-annotate (desugared)
 -- ASTs, so these arms are unreachable.
 exprSexp (EVarAt _ _) =
   panic
     "unreachable: programToSexp serializes pre-annotate ASTs; EVarAt is introduced by annotateProgram"
-exprSexp (EMethodAt _ _) =
+exprSexp (EMethodAt _ _ _) =
   panic
     "unreachable: programToSexp serializes pre-annotate ASTs; EMethodAt is introduced by typecheck elaboration"
-exprSexp (EDictAt _ _) =
+exprSexp (EDictAt _ _ _) =
   panic
     "unreachable: programToSexp serializes pre-annotate ASTs; EDictAt is introduced by typecheck elaboration"
 exprSexp (EApp f x) = node "EApp" [exprSexp f, exprSexp x]
@@ -219,11 +219,11 @@ exprSexp (EBlock stmts) = node "EBlock" (map doStmtSexp stmts)
 exprSexp (EDo d stmts) = node (deferNodeName d) (map doStmtSexp stmts)
 exprSexp (EStringInterp parts) = node "EStringInterp" (map interpPartSexp parts)
 exprSexp (EGuards arms) = node "EGuards" (map guardArmSexp arms)
-exprSexp (ERecordCreate n fs) =
+exprSexp (ERecordCreate n _ fs) =
   node "ERecordCreate" [escStr n, slist (map fieldAssignSexp fs)]
 exprSexp (ERecordUpdate e fs _) =
   node "ERecordUpdate" [exprSexp e, slist (map fieldAssignSexp fs)]
-exprSexp (EVariantUpdate c e fs) =
+exprSexp (EVariantUpdate c _ e fs) =
   node "EVariantUpdate" [escStr c, exprSexp e, slist (map fieldAssignSexp fs)]
 exprSexp (EMapLit n kvs) = node "EMapLit" [escStr n, slist (map kvSexp kvs)]
 exprSexp (ESetLit n es) = node "ESetLit" [escStr n, slist (map exprSexp es)]
@@ -370,7 +370,7 @@ attrSexp AttrMustUse = "AttrMustUse"
 attrSexp AttrNoInline = "AttrNoInline"
 
 propParamSexp : PropParam -> String
-propParamSexp (PropParam n _ t) = node "pp" [escStr n, tySexp t]
+propParamSexp (PropParam n _ _ t) = node "pp" [escStr n, tySexp t]
 
 methodDefaultSexp : Option MethodDefault -> String
 methodDefaultSexp None = "None"

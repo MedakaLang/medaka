@@ -1,0 +1,4 @@
+[package]
+name = "app"
+[foreign-libraries] # libm
+m = ""

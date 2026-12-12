@@ -1,5 +1,5 @@
 # META
-source_lines=1349
+source_lines=1434
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted exhaust stage — standalone
@@ -174,7 +174,24 @@ public export data Oracle = Oracle {
   -- oracle from `buildOracle` says so; `oracleForPats` clears it for a match
   -- whose patterns hold none, so the head scan in `expandOrHeads` is skipped.
   scanOr : Bool,
+  -- Whether the module under check binds the name `otherwise`, asked only when a
+  -- guard is spelled `otherwise`: a plain `Bool` would make every module pay
+  -- for the scope walks that answer it.  Every oracle but the guard pass's says
+  -- `otherwiseUnbound`.
+  otherwiseBound : Unit -> Bool,
+  -- Whether resolve rejected the constructor spelling: a clause group with such
+  -- a head gets no coverage claim, only resolve's error.  Every oracle but the
+  -- guard pass's knows of none.
+  rejectedCtor : String -> Bool,
 }
+
+-- The answer for a module known not to bind `otherwise`: a guard spelled
+-- `otherwise` is the prelude's `True`.  The raw guard pass has no scope, so a
+-- caller that does check supplies its own answer, because the scope walkers
+-- live in modules this one may not import.
+export
+otherwiseUnbound : Unit -> Bool
+otherwiseUnbound () = False
 
 -- The declaration-free oracle is immutable and shared across graph drives.
 -- Construct it only when a blank typechecking context first needs it.
@@ -192,8 +209,9 @@ builtinOracle () = match !builtinOracleCache
 
 export
 buildOracle : List Decl -> Oracle
-buildOracle prog =
+buildOracle decls =
   stageBump "exhaust.oracle"
+  let prog = filter hasConstructors decls
   Oracle {
     -- No `reverseL`/`oracleMap` here: `lookupTab` is FIRST-match-wins, so the
     -- natural order (user data ahead of the builtins, an earlier `data` decl
@@ -223,7 +241,14 @@ buildOracle prog =
         (flatMap (d => dataSiblings d ++ newtypeSiblings d) prog
           ++ flatMap rowSiblings builtinTypeCtors),
     scanOr = True,
+    otherwiseBound = otherwiseUnbound,
+    rejectedCtor = _ => False,
   }
+
+hasConstructors : Decl -> Bool
+hasConstructors (DData {}) = True
+hasConstructors (DNewtype {}) = True
+hasConstructors _ = False
 
 -- The oracle tables of a run of decls, kept apart from `buildOracle` so a caller that
 -- builds one oracle per module over a growing accumulated prefix grows the prefix's
@@ -302,6 +327,8 @@ buildOracleOver acc front =
         (reverseL (flatMap (d => dataSiblings d ++ newtypeSiblings d) front))
         (addAbsent acc.oaSiblings (flatMap rowSiblings builtinTypeCtors)),
     scanOr = True,
+    otherwiseBound = otherwiseUnbound,
+    rejectedCtor = _ => False,
   }
 
 -- [oracle] for a match whose patterns are [pats]: when none holds an or-pattern,
@@ -463,28 +490,30 @@ export
 desugarPat : Oracle -> Pat -> Pat
 desugarPat _ PWild = PWild
 desugarPat _ (PVar _ _ _) = PWild
-desugarPat _ (PLit (LBool True)) = PCon "True" []
-desugarPat _ (PLit (LBool False)) = PCon "False" []
-desugarPat _ (PLit LUnit) = PCon unitCtor []
+desugarPat _ (PLit (LBool True)) = PCon "True" OriginBuiltin []
+desugarPat _ (PLit (LBool False)) = PCon "False" OriginBuiltin []
+desugarPat _ (PLit LUnit) = PCon unitCtor OriginBuiltin []
 desugarPat _ (PLit l) = PLit l
 desugarPat oracle (PTuple ps) =
-  PCon (tupleCtorName (listLen ps)) (map (desugarPat oracle) ps)
-desugarPat oracle (PCon c args) =
-  PCon (oracleCtorName oracle c) (map (desugarPat oracle) args)
+  PCon (tupleCtorName (listLen ps)) OriginBuiltin (map (desugarPat oracle) ps)
+desugarPat oracle (PCon c org args) =
+  PCon (oracleCtorName oracle c) org (map (desugarPat oracle) args)
 desugarPat oracle (PCons h t) =
-  PCon listConsCtor [desugarPat oracle h, desugarPat oracle t]
-desugarPat _ (PList []) = PCon listNilCtor []
-desugarPat oracle (PList (h :: rest)) =
-  PCon listConsCtor [desugarPat oracle h, desugarPat oracle (PList rest)]
+  PCon listConsCtor OriginBuiltin [desugarPat oracle h, desugarPat oracle t]
+desugarPat _ (PList []) = PCon listNilCtor OriginBuiltin []
+desugarPat oracle (PList (h :: rest)) = PCon listConsCtor OriginBuiltin [
+  desugarPat oracle h,
+  desugarPat oracle (PList rest),
+]
 desugarPat oracle (PAs _ _ _ p) = desugarPat oracle p
 desugarPat oracle (PAnn p _) = desugarPat oracle p
-desugarPat oracle (PRec name fields _) =
-  desugarRecPat oracle (oracleCtorName oracle name) fields
+desugarPat oracle (PRec name org fields _) =
+  desugarRecPat oracle (oracleCtorName oracle name) org fields
 desugarPat _ (PRng lo hi incl) = PRng lo hi incl
 desugarPat oracle (POr alts) = POr (map (desugarPat oracle) alts)
 
-desugarRecPat : Oracle -> String -> List RecPatField -> Pat
-desugarRecPat oracle name fields = match oGetCtorFields oracle name
+desugarRecPat : Oracle -> String -> TyConOrigin -> List RecPatField -> Pat
+desugarRecPat oracle name org fields = match oGetCtorFields oracle name
   -- Lower a record pattern to a constructor-tagged row.  This arm handles the
   -- `...` (open) form too: `...` means "and I don't care about the other
   -- FIELDS", never "...the CONSTRUCTOR", and `lookupRecField` already yields
@@ -497,7 +526,8 @@ desugarRecPat oracle name fields = match oGetCtorFields oracle name
   -- constructor's field layout is unknown (e.g. builtins).
 
   None => PWild
-  Some fieldOrder => PCon name (map (lookupRecField oracle fields) fieldOrder)
+  Some fieldOrder =>
+    PCon name org (map (lookupRecField oracle fields) fieldOrder)
 
 -- `A.Leaf` written through a module alias (#1287).  The clause-coverage pass runs
 -- on the RAW pre-resolve tree, where the prefix is still attached, while every
@@ -546,16 +576,16 @@ findRecField fn ((RecPatField f _ _ mPat) :: rest)
 -- recursion makes the inner call a statically-known one: same rows, same order,
 -- no allocation per row visited.
 specializeCon : String -> Int -> List (List Pat) -> List (List Pat)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-specializeCon _ _ [] = []
-specializeCon c arity (row :: rest) = match specConRow c arity row
-  Some r => r :: specializeCon c arity rest
-  None => specializeCon c arity rest
+specializeCon c arity rows = go rows
+  where
+    go [] = []
+    go (row :: rest) = match specConRow c arity row
+      Some r => r :: go rest
+      None => go rest
 
 specConRow : String -> Int -> List Pat -> Option (List Pat)
 specConRow _ _ [] = None
-specConRow c _ ((PCon c2 args) :: rest)
+specConRow c _ ((PCon c2 _ args) :: rest)
   | c2 == c = Some (args ++ rest)
   | otherwise = None
 specConRow _ arity (PWild :: rest) = Some (replicate arity PWild ++ rest)
@@ -605,7 +635,7 @@ defRow _ = None
 
 headCtors : List (List Pat) -> List String
 headCtors [] = []
-headCtors (((PCon c _) :: _) :: rest) = c :: headCtors rest
+headCtors (((PCon c _ _) :: _) :: rest) = c :: headCtors rest
 headCtors (_ :: rest) = headCtors rest
 
 -- The constructor set of a column: the given type's, or, for an untyped
@@ -664,7 +694,7 @@ usefulHead : Oracle ->
   Pat ->
   List Pat ->
   Bool
-usefulHead oracle _ pmat (PCon c args) restQ =
+usefulHead oracle _ pmat (PCon c _ args) restQ =
   useful oracle None (specializeCon c (listLen args) pmat) (args ++ restQ)
 usefulHead oracle _ pmat (PLit l) restQ =
   useful oracle None (specializeLit l pmat) restQ
@@ -734,7 +764,7 @@ headBuckets [] acc = acc
 headBuckets (row :: rest) acc = headBuckets rest (headBucketRow row acc)
 
 headBucketRow : List Pat -> OrdMap (List (List Pat)) -> OrdMap (List (List Pat))
-headBucketRow ((PCon c args) :: tl) acc =
+headBucketRow ((PCon c _ args) :: tl) acc =
   omInsert c (args ++ tl :: optionOr [] (omLookup c acc)) acc
 headBucketRow _ acc = acc
 
@@ -791,13 +821,13 @@ patUnreachable oracle col0 precMatrix qpat =
 export
 patHasRange : Pat -> Bool
 patHasRange (PRng _ _ _) = True
-patHasRange (PCon _ args) = anyList patHasRange args
+patHasRange (PCon _ _ args) = anyList patHasRange args
 patHasRange (PCons h t) = patHasRange h || patHasRange t
 patHasRange (PTuple ps) = anyList patHasRange ps
 patHasRange (PList ps) = anyList patHasRange ps
 patHasRange (PAs _ _ _ p) = patHasRange p
 patHasRange (POr ps) = anyList patHasRange ps
-patHasRange (PRec _ fields _) = anyList recFieldHasRange fields
+patHasRange (PRec _ _ fields _) = anyList recFieldHasRange fields
 patHasRange (PAnn p _) = patHasRange p
 patHasRange (PVar _ _ _ | PWild | PLit _) = False
 
@@ -879,7 +909,7 @@ witnessBranch : Oracle -> String -> List (List Pat) -> Int -> Option (List Pat)
 witnessBranch oracle c rows ncols =
   let a = oGetArity oracle c
   map
-    (ws => PCon c (take a ws) :: drop a ws)
+    (ws => PCon c OriginUnresolved (take a ws) :: drop a ws)
     (usefulWitness oracle None rows (a + ncols - 1))
 
 witnessPrepend : Pat -> Option (List Pat) -> Option (List Pat)
@@ -892,7 +922,7 @@ witnessPrepend p (Some ws) = Some (p :: ws)
 missingCtorPat : Oracle -> List String -> OrdMap (List (List Pat)) -> Pat
 missingCtorPat oracle ctors present = match firstMissing ctors present
   None => PWild
-  Some c => PCon c (replicate (oGetArity oracle c) PWild)
+  Some c => PCon c OriginUnresolved (replicate (oGetArity oracle c) PWild)
 
 firstMissing : List String -> OrdMap (List (List Pat)) -> Option String
 firstMissing [] _ = None
@@ -909,7 +939,7 @@ renderWitness : Pat -> String
 renderWitness p = renderWit False p
 
 renderWit : Bool -> Pat -> String
-renderWit paren (PCon c args) = renderConWit paren c args
+renderWit paren (PCon c _ args) = renderConWit paren c args
 renderWit _ _ = "_"
 
 renderConWit : Bool -> String -> List Pat -> String
@@ -943,45 +973,48 @@ isIrrefutablePat PWild = True
 isIrrefutablePat (PTuple ps) = allList isIrrefutablePat ps
 isIrrefutablePat (PAs _ _ _ p) = isIrrefutablePat p
 isIrrefutablePat (POr ps) = anyList isIrrefutablePat ps
-isIrrefutablePat (PRec _ fields _) = allList recFieldIrrefutable fields
+isIrrefutablePat (PRec _ _ fields _) = allList recFieldIrrefutable fields
 isIrrefutablePat (PAnn p _) = isIrrefutablePat p
-isIrrefutablePat (PLit _ | PCon _ _ | PCons _ _ | PList _ | PRng _ _ _) = False
+isIrrefutablePat (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | PRng _ _ _) =
+  False
 
 recFieldIrrefutable : RecPatField -> Bool
 recFieldIrrefutable (RecPatField _ _ _ None) = True
 recFieldIrrefutable (RecPatField _ _ _ (Some p)) = isIrrefutablePat p
 
-boolAlwaysTrue : Expr -> Bool
+-- `bound` is `oracle.otherwiseBound`: when the module binds `otherwise`, the
+-- spelling no longer means the prelude's `True`.
+boolAlwaysTrue : (Unit -> Bool) -> Expr -> Bool
 -- strip ELoc: guard conditions arrive
 -- wrapped from the parser, so `otherwise`/`True` must be matched through it.
-boolAlwaysTrue (ELoc _ e) = boolAlwaysTrue e
-boolAlwaysTrue (EDoOrigin _ e) = boolAlwaysTrue e
-boolAlwaysTrue (EVar "otherwise") = True
-boolAlwaysTrue (EVar "True") = True
-boolAlwaysTrue (ELit (LBool True)) = True
-boolAlwaysTrue _ = False
+boolAlwaysTrue bound (ELoc _ e) = boolAlwaysTrue bound e
+boolAlwaysTrue bound (EDoOrigin _ e) = boolAlwaysTrue bound e
+boolAlwaysTrue bound (EVar "otherwise") = not (bound ())
+boolAlwaysTrue _ (EVar "True") = True
+boolAlwaysTrue _ (ELit (LBool True)) = True
+boolAlwaysTrue _ _ = False
 
-guardAlwaysFires : Guard -> Bool
-guardAlwaysFires (GBool e) = boolAlwaysTrue e
-guardAlwaysFires (GBind p _) = isIrrefutablePat p
+guardAlwaysFires : (Unit -> Bool) -> Guard -> Bool
+guardAlwaysFires bound (GBool e) = boolAlwaysTrue bound e
+guardAlwaysFires _ (GBind p _) = isIrrefutablePat p
 
-guardsDecidablyExhaustive : List Guard -> Bool
-guardsDecidablyExhaustive gs = allList guardAlwaysFires gs
+guardsDecidablyExhaustive : (Unit -> Bool) -> List Guard -> Bool
+guardsDecidablyExhaustive bound gs = allList (guardAlwaysFires bound) gs
 
-guardArmsTotal : List GuardArm -> Bool
-guardArmsTotal arms = anyList guardArmTotal arms
+guardArmsTotal : (Unit -> Bool) -> List GuardArm -> Bool
+guardArmsTotal bound arms = anyList (guardArmTotal bound) arms
 
-guardArmTotal : GuardArm -> Bool
-guardArmTotal (GuardArm gs _) = guardsDecidablyExhaustive gs
+guardArmTotal : (Unit -> Bool) -> GuardArm -> Bool
+guardArmTotal bound (GuardArm gs _) = guardsDecidablyExhaustive bound gs
 
 -- a clause is (params, body); decide guard totality / guarded-partiality
-clauseGuardsTotal : (List Pat, Expr) -> Bool
-clauseGuardsTotal (_, EGuards arms) = guardArmsTotal arms
-clauseGuardsTotal _ = True
+clauseGuardsTotal : (Unit -> Bool) -> (List Pat, Expr) -> Bool
+clauseGuardsTotal bound (_, EGuards arms) = guardArmsTotal bound arms
+clauseGuardsTotal _ _ = True
 
-clauseIsGuardedPartial : (List Pat, Expr) -> Bool
-clauseIsGuardedPartial (_, EGuards arms) = not (guardArmsTotal arms)
-clauseIsGuardedPartial _ = False
+clauseIsGuardedPartial : (Unit -> Bool) -> (List Pat, Expr) -> Bool
+clauseIsGuardedPartial bound (_, EGuards arms) = not (guardArmsTotal bound arms)
+clauseIsGuardedPartial _ _ = False
 
 clausePats : (List Pat, Expr) -> List Pat
 clausePats (pats, _) = pats
@@ -990,6 +1023,16 @@ clausePats (pats, _) = pats
 guardWarning : String
 guardWarning = "Warning: guards may not be exhaustive"
 
+-- Variables and wildcards accept every argument. A guard can still fall through.
+plainCatchAll : (List Pat, Expr) -> Bool
+plainCatchAll (_, EGuards _) = False
+plainCatchAll (pats, _) = allList plainParameter pats
+
+plainParameter : Pat -> Bool
+plainParameter (PVar _ _ _) = True
+plainParameter PWild = True
+plainParameter _ = False
+
 -- Each warning carries an optional per-group source location (recovered from the
 -- first clause body's `ELoc` wrapper), so the CLI can render `file:L:C:` like the
 -- `match`-path non-exhaustiveness warnings do.
@@ -997,14 +1040,21 @@ checkGroup : Oracle ->
   String ->
   List (List Pat, Expr) ->
   List (DiagCode, String, Option Loc)
+checkGroup _ _ [clause]
+  | plainCatchAll clause = []
 checkGroup oracle name clauses
   -- A ragged group is rejected by resolve (`ClauseArityMismatch`); its rows
   -- cannot form a matrix, so no coverage claim is made about it.
   | anyList (c => listLen (clausePats c) /= groupArity clauses) clauses = []
+  -- Nor about a group one of whose constructor heads resolve rejected: that
+  -- error is the one the group gets.
+  | anyList (c => anyList (holdsRejectedCtor oracle) (clausePats c)) clauses =
+    []
   -- A group with a *guarded partial* clause → the guard may fall through; keep
   -- the flat "guards may not be exhaustive" wording (guard gaps aren't named by a
   -- constructor witness).
-  | anyList clauseIsGuardedPartial clauses = checkGroupCovered oracle clauses
+  | anyList (clauseIsGuardedPartial oracle.otherwiseBound) clauses =
+    checkGroupCovered oracle clauses
   -- Otherwise a plain constructor-matching group: warn when its patterns don't
   -- cover every constructor, naming the missing case like the `match` path.
   | otherwise = checkGroupClauses oracle name clauses
@@ -1074,7 +1124,7 @@ nonExhaustiveClausesMsg oracle name arity rows =
 -- unwrap so the rendered case is the bare pattern.  Higher arities render as the
 -- tuple across all columns.
 renderClauseWitness : Int -> Pat -> String
-renderClauseWitness 1 (PCon _ (inner :: _)) = renderWitness inner
+renderClauseWitness 1 (PCon _ _ (inner :: _)) = renderWitness inner
 renderClauseWitness _ w = renderWitness w
 
 -- Per-group loc: the first clause body carries the parser's `ELoc` wrapper.
@@ -1112,6 +1162,25 @@ guardCondsLoc ((GBind _ e) :: rest) = match clauseBodyLoc e
   Some l => Some l
   None => guardCondsLoc rest
 
+holdsRejectedCtor : Oracle -> Pat -> Bool
+holdsRejectedCtor oracle (PCon c _ ps) =
+  oracle.rejectedCtor c || anyList (holdsRejectedCtor oracle) ps
+holdsRejectedCtor oracle (PRec c _ fields _) =
+  oracle.rejectedCtor c || anyList (recFieldHoldsRejected oracle) fields
+holdsRejectedCtor oracle (PCons h t) =
+  holdsRejectedCtor oracle h || holdsRejectedCtor oracle t
+holdsRejectedCtor oracle (PTuple ps) = anyList (holdsRejectedCtor oracle) ps
+holdsRejectedCtor oracle (PList ps) = anyList (holdsRejectedCtor oracle) ps
+holdsRejectedCtor oracle (POr ps) = anyList (holdsRejectedCtor oracle) ps
+holdsRejectedCtor oracle (PAs _ _ _ p) = holdsRejectedCtor oracle p
+holdsRejectedCtor oracle (PAnn p _) = holdsRejectedCtor oracle p
+holdsRejectedCtor _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = False
+
+recFieldHoldsRejected : Oracle -> RecPatField -> Bool
+recFieldHoldsRejected oracle (RecPatField _ _ _ (Some p)) =
+  holdsRejectedCtor oracle p
+recFieldHoldsRejected _ _ = False
+
 groupArity : List (List Pat, Expr) -> Int
 groupArity [] = 0
 groupArity (c :: _) = listLen (clausePats c)
@@ -1120,7 +1189,7 @@ groupArity (c :: _) = listLen (clausePats c)
 totalClauseRows : Oracle -> List (List Pat, Expr) -> List (List Pat)
 totalClauseRows _ [] = []
 totalClauseRows oracle (c :: rest)
-  | clauseGuardsTotal c =
+  | clauseGuardsTotal oracle.otherwiseBound c =
     [desugarPat oracle (PTuple (clausePats c))] :: totalClauseRows oracle rest
   | otherwise = totalClauseRows oracle rest
 
@@ -1179,6 +1248,7 @@ funClauseToClause (FunClause pats body) = (pats, body)
 
 -- every LetBind from every ELetGroup anywhere in the tree (recurses into
 -- clause bodies and the result expr)
+export
 collectLetBinds : Expr -> List LetBind
 collectLetBinds (ELetGroup binds body) =
   binds ++ flatMap collectLetBindInner binds ++ collectLetBinds body
@@ -1193,10 +1263,10 @@ collectLetBinds (EBinOp _ a b _) = collectLetBinds a ++ collectLetBinds b
 collectLetBinds (EUnOp _ a _) = collectLetBinds a
 collectLetBinds (EInfix _ a b) = collectLetBinds a ++ collectLetBinds b
 collectLetBinds (EFieldAccess e0 _ _) = collectLetBinds e0
-collectLetBinds (ERecordCreate _ fs) = flatMap fieldAssignBinds fs
+collectLetBinds (ERecordCreate _ _ fs) = flatMap fieldAssignBinds fs
 collectLetBinds (ERecordUpdate e0 fs _) =
   collectLetBinds e0 ++ flatMap fieldAssignBinds fs
-collectLetBinds (EVariantUpdate _ e0 fs) =
+collectLetBinds (EVariantUpdate _ _ e0 fs) =
   collectLetBinds e0 ++ flatMap fieldAssignBinds fs
 collectLetBinds (EArrayLit es) = flatMap collectLetBinds es
 collectLetBinds (EListLit es) = flatMap collectLetBinds es
@@ -1219,7 +1289,7 @@ collectLetBinds (EHeadAnnot e0 _) = collectLetBinds e0
 collectLetBinds (EMapLit _ kvs) =
   flatMap (kv => collectLetBinds (fst kv) ++ collectLetBinds (snd kv)) kvs
 collectLetBinds (ESetLit _ es) = flatMap collectLetBinds es
-collectLetBinds (ELit _ | EVar _ | EAsPat _ _ | EOrPat _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+collectLetBinds (ELit _ | EVar _ | EAsPat _ _ | EOrPat _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 collectLetBindInner : LetBind -> List LetBind
@@ -1254,9 +1324,14 @@ interpBinds (InterpStr _) = []
 interpBinds (InterpExpr e) = collectLetBinds e
 
 -- ── top-level entry ───────────────────────────────────────────────────────
--- `checkGuardExhaustivenessWith oracleDecls checkDecls` builds the constructor
+-- `checkGuardExhaustivenessWith bound oracleDecls checkDecls` builds the constructor
 -- oracle from `oracleDecls` (a SUPERSET — runtime + core + every loaded module)
 -- while only CHECKING the function groups in `checkDecls` (the target module).
+-- `bound` asks whether the checked module binds `otherwise`, so a guard spelled
+-- `otherwise` is not the prelude's `True`; the pass has no scope to decide it
+-- itself, and importing the scope walkers here would widen every typechecker
+-- module's import closure.  `rejected` asks whether resolve rejected a
+-- constructor spelling in the checked module, for the same reason.
 -- The superset lets the multi-clause path see IMPORTED ADTs
 -- (`Expr`/`Decl`/`Result`/…) and stop false-flagging exhaustive functions over
 -- them.  Each warning carries an optional per-group loc.
@@ -1273,12 +1348,17 @@ interpBinds (InterpExpr e) = collectLetBinds e
 -- against a genuinely exhaustive group.  (`buildOracle` is duplicate-tolerant, so
 -- the checkDecls⊆oracleDecls overlap is harmless.)
 export
-checkGuardExhaustivenessWith : List Decl ->
+checkGuardExhaustivenessWith : (Unit -> Bool) ->
+  (String -> Bool) ->
+  List Decl ->
   List Decl ->
   List (DiagCode, String, Option Loc)
-checkGuardExhaustivenessWith oracleDecls checkDecls =
+checkGuardExhaustivenessWith bound rejected oracleDecls checkDecls =
   stageBump "exhaust.guards"
-  let oracle = buildOracle (checkDecls ++ oracleDecls)
+  let oracle = { buildOracle (checkDecls ++ oracleDecls) |
+    otherwiseBound = bound,
+    rejectedCtor = rejected,
+  }
   flatMap (checkNamedGroup oracle) (groupByName (topFunDefClauses checkDecls))
     ++ flatMap (declBodyWarnings oracle) checkDecls
 
@@ -1292,11 +1372,14 @@ checkNamedGroup oracle (name, clauses) = checkGroup oracle name clauses
 export
 checkGuardExhaustiveness : List Decl -> List String
 checkGuardExhaustiveness prog =
-  map warningMessage (checkGuardExhaustivenessWith prog prog)
+  map
+    warningMessage
+    (checkGuardExhaustivenessWith otherwiseUnbound (_ => False) prog prog)
 
 warningMessage : (DiagCode, String, Option Loc) -> String
 warningMessage (_, msg, _) = msg
 
+export
 topFunDefClauses : List Decl -> List (String, (List Pat, Expr))
 topFunDefClauses [] = []
 topFunDefClauses ((DFunDef _ n pats body _ _) :: rest) =
@@ -1342,15 +1425,17 @@ ifaceMethodWarnings oracle (IfaceMethod _ _ (Some (MethodDefault clauses)) _) =
 
 -- one warning per line (the harness sorts); oracle built from a superset of decls
 export
-exhaustToLinesWith : List Decl -> List Decl -> String
-exhaustToLinesWith oracleDecls checkDecls =
+exhaustToLinesWith : (Unit -> Bool) -> List Decl -> List Decl -> String
+exhaustToLinesWith bound oracleDecls checkDecls =
   joinNl
-    (map warningMessage (checkGuardExhaustivenessWith oracleDecls checkDecls))
+    (map
+      warningMessage
+      (checkGuardExhaustivenessWith bound (_ => False) oracleDecls checkDecls))
 
 -- entry-only oracle (self-contained single file: no imports available)
 export
 exhaustToLines : List Decl -> String
-exhaustToLines prog = exhaustToLinesWith prog prog
+exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
@@ -1364,7 +1449,7 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "tupleArityOfName" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "tupleArityOfName" ((PVar "c")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "c"))) (DoExpr (EApp (EApp (EVar "tupleArityCheck") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))))))
 (DTypeSig false "tupleArityCheck" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "tupleArityCheck" ((PVar "cs") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 9))) (EApp (EVar "charsPrefixTuple") (EVar "cs"))) (EApp (EApp (EVar "charsSuffixUnder") (EVar "cs")) (EVar "n"))) (EApp (EApp (EApp (EVar "parseDigits") (EVar "cs")) (ELit (LInt 7))) (EBinOp "-" (EVar "n") (ELit (LInt 2)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "tupleArityCheck" ((PVar "cs") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 9))) (EApp (EVar "charsPrefixTuple") (EVar "cs"))) (EApp (EApp (EVar "charsSuffixUnder") (EVar "cs")) (EVar "n"))) (EApp (EApp (EApp (EVar "parseDigits") (EVar "cs")) (ELit (LInt 7))) (EBinOp "-" (EVar "n") (ELit (LInt 2)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "charsPrefixTuple" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Bool")))
 (DFunDef false "charsPrefixTuple" ((PVar "cs")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")) (ELit (LChar "_"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 1))) (EVar "cs")) (ELit (LChar "_")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 2))) (EVar "cs")) (ELit (LChar "t")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 3))) (EVar "cs")) (ELit (LChar "u")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 4))) (EVar "cs")) (ELit (LChar "p")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 5))) (EVar "cs")) (ELit (LChar "l")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 6))) (EVar "cs")) (ELit (LChar "e")))))
 (DTypeSig false "charsSuffixUnder" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
@@ -1372,18 +1457,24 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "parseDigits" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "parseDigits" ((PVar "cs") (PVar "start") (PVar "end")) (EApp (EApp (EApp (EApp (EApp (EVar "parseDigitsGo") (EVar "cs")) (EVar "start")) (EVar "end")) (ELit (LInt 0))) (EVar "False")))
 (DTypeSig false "parseDigitsGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Int"))))))))
-(DFunDef false "parseDigitsGo" ((PVar "cs") (PVar "i0") (PVar "end") (PVar "acc0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc") (PVar "seen")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EIf (EVar "seen") (EApp (EVar "Some") (EVar "acc")) (EVar "None")) (EIf (EApp (EVar "isDigitC") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EApp (EVar "digitVal") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))) (EVar "True")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit)))))))) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0")) (EVar "seen0"))))
+(DFunDef false "parseDigitsGo" ((PVar "cs") (PVar "i0") (PVar "end") (PVar "acc0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc") (PVar "seen")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EIf (EVar "seen") (EApp (EVar "Some") (EVar "acc")) (EVar "None")) (EIf (EApp (EVar "isDigitC") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EApp (EVar "digitVal") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))) (EVar "True")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0")) (EVar "seen0"))))
 (DTypeSig false "isDigitC" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isDigitC" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9")))))
 (DTypeSig false "digitVal" (TyFun (TyCon "Char") (TyCon "Int")))
 (DFunDef false "digitVal" ((PVar "c")) (EBinOp "-" (EApp (EVar "charCode") (EVar "c")) (EApp (EVar "charCode") (ELit (LChar "0")))))
-(DData Public "Oracle" () ((variant "Oracle" (ConNamed (field "typeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "String"))))) (field "ctorArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ctorType" (TyApp (TyCon "OrdMap") (TyCon "TabKey"))) (field "ctorFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "ctorSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "scanOr" (TyCon "Bool"))))) ())
+(DData Public "Oracle" () ((variant "Oracle" (ConNamed (field "typeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "String"))))) (field "ctorArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ctorType" (TyApp (TyCon "OrdMap") (TyCon "TabKey"))) (field "ctorFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "ctorSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "scanOr" (TyCon "Bool")) (field "otherwiseBound" (TyFun (TyCon "Unit") (TyCon "Bool"))) (field "rejectedCtor" (TyFun (TyCon "String") (TyCon "Bool")))))) ())
+(DTypeSig true "otherwiseUnbound" (TyFun (TyCon "Unit") (TyCon "Bool")))
+(DFunDef false "otherwiseUnbound" ((PLit LUnit)) (EVar "False"))
 (DTypeSig false "builtinOracleCache" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Oracle"))))
 (DFunDef false "builtinOracleCache" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "builtinOracle" (TyFun (TyCon "Unit") (TyCon "Oracle")))
-(DFunDef false "builtinOracle" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "builtinOracleCache")) (arm (PCon "Some" (PVar "oracle")) () (EVar "oracle")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "oracle") (EApp (EVar "buildOracle") (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "builtinOracleCache")) (EApp (EVar "Some") (EVar "oracle")))) (DoExpr (EVar "oracle"))))))
+(DFunDef false "builtinOracle" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "builtinOracleCache")) (arm (PCon "Some" (PVar "oracle")) () (EVar "oracle")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "oracle") (EApp (EVar "buildOracle") (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "builtinOracleCache")) (EApp (EVar "Some") (EVar "oracle")))) (DoExpr (EVar "oracle"))))))
 (DTypeSig true "buildOracle" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Oracle")))
-(DFunDef false "buildOracle" ((PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "prog")) (EVar "builtinTypeCtors"))) (fa "ctorArity" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "prog")) (EVar "builtinArity")))) (fa "ctorType" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataCtorType") (EVar "d")) (EApp (EVar "newtypeCtorType") (EVar "d"))))) (EVar "prog")) (EVar "builtinCtorType")))) (fa "ctorFields" (EApp (EVar "oracleMap") (EApp (EApp (EVar "flatMap") (EVar "dataCtorFields")) (EVar "prog")))) (fa "ctorSiblings" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")))))))
+(DFunDef false "buildOracle" ((PVar "decls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoLet false false (PVar "prog") (EApp (EApp (EVar "filter") (EVar "hasConstructors")) (EVar "decls"))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "prog")) (EVar "builtinTypeCtors"))) (fa "ctorArity" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "prog")) (EVar "builtinArity")))) (fa "ctorType" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataCtorType") (EVar "d")) (EApp (EVar "newtypeCtorType") (EVar "d"))))) (EVar "prog")) (EVar "builtinCtorType")))) (fa "ctorFields" (EApp (EVar "oracleMap") (EApp (EApp (EVar "flatMap") (EVar "dataCtorFields")) (EVar "prog")))) (fa "ctorSiblings" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")) (fa "otherwiseBound" (EVar "otherwiseUnbound")) (fa "rejectedCtor" (ELam (PWild) (EVar "False"))))))))
+(DTypeSig false "hasConstructors" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "hasConstructors" ((PRec "DData" () false)) (EVar "True"))
+(DFunDef false "hasConstructors" ((PRec "DNewtype" () false)) (EVar "True"))
+(DFunDef false "hasConstructors" (PWild) (EVar "False"))
 (DData Abstract "OracleAcc" () ((variant "OracleAcc" (ConNamed (field "oaTypeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "String"))))) (field "oaArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "oaCtorType" (TyApp (TyCon "OrdMap") (TyCon "TabKey"))) (field "oaFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "oaSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))) ())
 (DTypeSig true "oracleAccEmpty" (TyCon "OracleAcc"))
 (DFunDef false "oracleAccEmpty" () (ERecordCreate "OracleAcc" ((fa "oaTypeCtors" (EListLit)) (fa "oaArity" (EVar "omEmpty")) (fa "oaCtorType" (EVar "omEmpty")) (fa "oaFields" (EVar "omEmpty")) (fa "oaSiblings" (EVar "omEmpty")))))
@@ -1391,9 +1482,9 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "oracleAccExtend" ((PVar "acc") (PVar "ds")) (ERecordCreate "OracleAcc" ((fa "oaTypeCtors" (EBinOp "++" (EFieldAccess (EVar "acc") "oaTypeCtors") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "ds")))) (fa "oaArity" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "ds")))) (fa "oaCtorType" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaCtorType")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataCtorType") (EVar "d")) (EApp (EVar "newtypeCtorType") (EVar "d"))))) (EVar "ds")))) (fa "oaFields" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaFields")) (EApp (EApp (EVar "flatMap") (EVar "dataCtorFields")) (EVar "ds")))) (fa "oaSiblings" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "ds")))))))
 (DTypeSig false "addAbsent" (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a")))))
 (DFunDef false "addAbsent" ((PVar "m") (PList)) (EVar "m"))
-(DFunDef false "addAbsent" ((PVar "m") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "m")) (EApp (EApp (EVar "addAbsent") (EVar "m")) (EVar "rest")) (EIf (EVar "otherwise") (EApp (EApp (EVar "addAbsent") (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "v")) (EVar "m"))) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "addAbsent" ((PVar "m") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "m")) (EApp (EApp (EVar "addAbsent") (EVar "m")) (EVar "rest")) (EIf (EVar "otherwise") (EApp (EApp (EVar "addAbsent") (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "v")) (EVar "m"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "buildOracleOver" (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Oracle"))))
-(DFunDef false "buildOracleOver" ((PVar "acc") (PVar "front")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "front")) (EFieldAccess (EVar "acc") "oaTypeCtors")) (EVar "builtinTypeCtors"))) (fa "ctorArity" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EVar "builtinArity")))) (fa "ctorType" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataCtorType") (EVar "d")) (EApp (EVar "newtypeCtorType") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaCtorType")) (EVar "builtinCtorType")))) (fa "ctorFields" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (EVar "dataCtorFields")) (EVar "front")))) (EFieldAccess (EVar "acc") "oaFields"))) (fa "ctorSiblings" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EVar "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")))))))
+(DFunDef false "buildOracleOver" ((PVar "acc") (PVar "front")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "front")) (EFieldAccess (EVar "acc") "oaTypeCtors")) (EVar "builtinTypeCtors"))) (fa "ctorArity" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EVar "builtinArity")))) (fa "ctorType" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataCtorType") (EVar "d")) (EApp (EVar "newtypeCtorType") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaCtorType")) (EVar "builtinCtorType")))) (fa "ctorFields" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (EVar "dataCtorFields")) (EVar "front")))) (EFieldAccess (EVar "acc") "oaFields"))) (fa "ctorSiblings" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EVar "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")) (fa "otherwiseBound" (EVar "otherwiseUnbound")) (fa "rejectedCtor" (ELam (PWild) (EVar "False"))))))))
 (DTypeSig true "oracleForPats" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Oracle"))))
 (DFunDef false "oracleForPats" ((PVar "oracle") (PVar "pats")) (ERecordUpdate (EVar "oracle") ((fa "scanOr" (EApp (EApp (EVar "anyList") (EVar "patHasOr")) (EVar "pats"))))))
 (DTypeSig false "oracleMap" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a"))))
@@ -1447,30 +1538,30 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "oGetCtorFields" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "oGetCtorFields" ((PVar "oracle") (PVar "c")) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorFields")))
 (DTypeSig true "oGetCtors" (TyFun (TyCon "Oracle") (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "oGetCtors" ((PVar "oracle") (PVar "t")) (EMatch (EApp (EVar "tupleArityOfName") (EApp (EVar "tabKeyName") (EVar "t"))) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit (EApp (EVar "tabKeyName") (EVar "t"))))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupTab") (EVar "t")) (EFieldAccess (EVar "oracle") "typeCtors")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "oGetCtors" ((PVar "oracle") (PVar "t")) (EMatch (EApp (EVar "tupleArityOfName") (EApp (EVar "tabKeyName") (EVar "t"))) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit (EApp (EVar "tabKeyName") (EVar "t"))))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupTab") (EVar "t")) (EFieldAccess (EVar "oracle") "typeCtors")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "oGetCtorType" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "TabKey")))))
-(DFunDef false "oGetCtorType" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EVar "c")))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorType")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "oGetCtorType" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EVar "c")))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorType")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "oGetArity" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "oGetArity" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" (PVar "a")) () (EVar "a")) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorArity"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "oGetArity" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" (PVar "a")) () (EVar "a")) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorArity"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "desugarPat" (TyFun (TyCon "Oracle") (TyFun (TyCon "Pat") (TyCon "Pat"))))
 (DFunDef false "desugarPat" (PWild (PCon "PWild")) (EVar "PWild"))
 (DFunDef false "desugarPat" (PWild (PCon "PVar" PWild PWild PWild)) (EVar "PWild"))
-(DFunDef false "desugarPat" (PWild (PCon "PLit" (PCon "LBool" (PCon "True")))) (EApp (EApp (EVar "PCon") (ELit (LString "True"))) (EListLit)))
-(DFunDef false "desugarPat" (PWild (PCon "PLit" (PCon "LBool" (PCon "False")))) (EApp (EApp (EVar "PCon") (ELit (LString "False"))) (EListLit)))
-(DFunDef false "desugarPat" (PWild (PCon "PLit" (PCon "LUnit"))) (EApp (EApp (EVar "PCon") (EVar "unitCtor")) (EListLit)))
+(DFunDef false "desugarPat" (PWild (PCon "PLit" (PCon "LBool" (PCon "True")))) (EApp (EApp (EApp (EVar "PCon") (ELit (LString "True"))) (EVar "OriginBuiltin")) (EListLit)))
+(DFunDef false "desugarPat" (PWild (PCon "PLit" (PCon "LBool" (PCon "False")))) (EApp (EApp (EApp (EVar "PCon") (ELit (LString "False"))) (EVar "OriginBuiltin")) (EListLit)))
+(DFunDef false "desugarPat" (PWild (PCon "PLit" (PCon "LUnit"))) (EApp (EApp (EApp (EVar "PCon") (EVar "unitCtor")) (EVar "OriginBuiltin")) (EListLit)))
 (DFunDef false "desugarPat" (PWild (PCon "PLit" (PVar "l"))) (EApp (EVar "PLit") (EVar "l")))
-(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "PCon") (EApp (EVar "tupleCtorName") (EApp (EVar "listLen") (EVar "ps")))) (EApp (EApp (EVar "map") (EApp (EVar "desugarPat") (EVar "oracle"))) (EVar "ps"))))
-(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PCon" (PVar "c") (PVar "args"))) (EApp (EApp (EVar "PCon") (EApp (EApp (EVar "oracleCtorName") (EVar "oracle")) (EVar "c"))) (EApp (EApp (EVar "map") (EApp (EVar "desugarPat") (EVar "oracle"))) (EVar "args"))))
-(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "PCon") (EVar "listConsCtor")) (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "h")) (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "t")))))
-(DFunDef false "desugarPat" (PWild (PCon "PList" (PList))) (EApp (EApp (EVar "PCon") (EVar "listNilCtor")) (EListLit)))
-(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PList" (PCons (PVar "h") (PVar "rest")))) (EApp (EApp (EVar "PCon") (EVar "listConsCtor")) (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "h")) (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "PList") (EVar "rest"))))))
+(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PTuple" (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EApp (EVar "tupleCtorName") (EApp (EVar "listLen") (EVar "ps")))) (EVar "OriginBuiltin")) (EApp (EApp (EVar "map") (EApp (EVar "desugarPat") (EVar "oracle"))) (EVar "ps"))))
+(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PCon" (PVar "c") (PVar "org") (PVar "args"))) (EApp (EApp (EApp (EVar "PCon") (EApp (EApp (EVar "oracleCtorName") (EVar "oracle")) (EVar "c"))) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EVar "desugarPat") (EVar "oracle"))) (EVar "args"))))
+(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EApp (EVar "PCon") (EVar "listConsCtor")) (EVar "OriginBuiltin")) (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "h")) (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "t")))))
+(DFunDef false "desugarPat" (PWild (PCon "PList" (PList))) (EApp (EApp (EApp (EVar "PCon") (EVar "listNilCtor")) (EVar "OriginBuiltin")) (EListLit)))
+(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PList" (PCons (PVar "h") (PVar "rest")))) (EApp (EApp (EApp (EVar "PCon") (EVar "listConsCtor")) (EVar "OriginBuiltin")) (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "h")) (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "PList") (EVar "rest"))))))
 (DFunDef false "desugarPat" ((PVar "oracle") (PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "p")))
 (DFunDef false "desugarPat" ((PVar "oracle") (PCon "PAnn" (PVar "p") PWild)) (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "p")))
-(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PRec" (PVar "name") (PVar "fields") PWild)) (EApp (EApp (EApp (EVar "desugarRecPat") (EVar "oracle")) (EApp (EApp (EVar "oracleCtorName") (EVar "oracle")) (EVar "name"))) (EVar "fields")))
+(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PRec" (PVar "name") (PVar "org") (PVar "fields") PWild)) (EApp (EApp (EApp (EApp (EVar "desugarRecPat") (EVar "oracle")) (EApp (EApp (EVar "oracleCtorName") (EVar "oracle")) (EVar "name"))) (EVar "org")) (EVar "fields")))
 (DFunDef false "desugarPat" (PWild (PCon "PRng" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EVar "PRng") (EVar "lo")) (EVar "hi")) (EVar "incl")))
 (DFunDef false "desugarPat" ((PVar "oracle") (PCon "POr" (PVar "alts"))) (EApp (EVar "POr") (EApp (EApp (EVar "map") (EApp (EVar "desugarPat") (EVar "oracle"))) (EVar "alts"))))
-(DTypeSig false "desugarRecPat" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyCon "Pat")))))
-(DFunDef false "desugarRecPat" ((PVar "oracle") (PVar "name") (PVar "fields")) (EMatch (EApp (EApp (EVar "oGetCtorFields") (EVar "oracle")) (EVar "name")) (arm (PCon "None") () (EVar "PWild")) (arm (PCon "Some" (PVar "fieldOrder")) () (EApp (EApp (EVar "PCon") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "lookupRecField") (EVar "oracle")) (EVar "fields"))) (EVar "fieldOrder"))))))
+(DTypeSig false "desugarRecPat" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyCon "Pat"))))))
+(DFunDef false "desugarRecPat" ((PVar "oracle") (PVar "name") (PVar "org") (PVar "fields")) (EMatch (EApp (EApp (EVar "oGetCtorFields") (EVar "oracle")) (EVar "name")) (arm (PCon "None") () (EVar "PWild")) (arm (PCon "Some" (PVar "fieldOrder")) () (EApp (EApp (EApp (EVar "PCon") (EVar "name")) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "lookupRecField") (EVar "oracle")) (EVar "fields"))) (EVar "fieldOrder"))))))
 (DTypeSig false "oracleCtorName" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "oracleCtorName" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "c")) (arm (PList PWild (PVar "base")) () (EApp (EApp (EApp (EVar "oracleKnownName") (EVar "oracle")) (EVar "c")) (EVar "base"))) (arm PWild () (EVar "c"))))
 (DTypeSig false "oracleKnownName" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -1479,13 +1570,12 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "lookupRecField" ((PVar "oracle") (PVar "fields") (PVar "fn")) (EMatch (EApp (EApp (EVar "findRecField") (EVar "fn")) (EVar "fields")) (arm (PCon "None") () (EVar "PWild")) (arm (PCon "Some" (PCon "None")) () (EVar "PWild")) (arm (PCon "Some" (PCon "Some" (PVar "p"))) () (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "p")))))
 (DTypeSig false "findRecField" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Pat"))))))
 (DFunDef false "findRecField" (PWild (PList)) (EVar "None"))
-(DFunDef false "findRecField" ((PVar "fn") (PCons (PCon "RecPatField" (PVar "f") PWild PWild (PVar "mPat")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "f") (EVar "fn")) (EApp (EVar "Some") (EVar "mPat")) (EIf (EVar "otherwise") (EApp (EApp (EVar "findRecField") (EVar "fn")) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "findRecField" ((PVar "fn") (PCons (PCon "RecPatField" (PVar "f") PWild PWild (PVar "mPat")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "f") (EVar "fn")) (EApp (EVar "Some") (EVar "mPat")) (EIf (EVar "otherwise") (EApp (EApp (EVar "findRecField") (EVar "fn")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "specializeCon" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))))))
-(DFunDef false "specializeCon" (PWild PWild (PList)) (EListLit))
-(DFunDef false "specializeCon" ((PVar "c") (PVar "arity") (PCons (PVar "row") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "specConRow") (EVar "c")) (EVar "arity")) (EVar "row")) (arm (PCon "Some" (PVar "r")) () (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EVar "arity")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EVar "arity")) (EVar "rest")))))
+(DFunDef false "specializeCon" ((PVar "c") (PVar "arity") (PVar "rows")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "row") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "specConRow") (EVar "c")) (EVar "arity")) (EVar "row")) (arm (PCon "Some" (PVar "r")) () (EBinOp "::" (EVar "r") (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "rows"))))
 (DTypeSig false "specConRow" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat")))))))
 (DFunDef false "specConRow" (PWild PWild (PList)) (EVar "None"))
-(DFunDef false "specConRow" ((PVar "c") PWild (PCons (PCon "PCon" (PVar "c2") (PVar "args")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "c2") (EVar "c")) (EApp (EVar "Some") (EBinOp "++" (EVar "args") (EVar "rest"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "specConRow" ((PVar "c") PWild (PCons (PCon "PCon" (PVar "c2") PWild (PVar "args")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "c2") (EVar "c")) (EApp (EVar "Some") (EBinOp "++" (EVar "args") (EVar "rest"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "specConRow" (PWild (PVar "arity") (PCons (PCon "PWild") (PVar "rest"))) (EApp (EVar "Some") (EBinOp "++" (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PWild")) (EVar "rest"))))
 (DFunDef false "specConRow" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "specializeLit" (TyFun (TyCon "Lit") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))))))
@@ -1515,13 +1605,13 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "defRow" (PWild) (EVar "None"))
 (DTypeSig false "headCtors" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "headCtors" ((PList)) (EListLit))
-(DFunDef false "headCtors" ((PCons (PCons (PCon "PCon" (PVar "c") PWild) PWild) (PVar "rest"))) (EBinOp "::" (EVar "c") (EApp (EVar "headCtors") (EVar "rest"))))
+(DFunDef false "headCtors" ((PCons (PCons (PCon "PCon" (PVar "c") PWild PWild) PWild) (PVar "rest"))) (EBinOp "::" (EVar "c") (EApp (EVar "headCtors") (EVar "rest"))))
 (DFunDef false "headCtors" ((PCons PWild (PVar "rest"))) (EApp (EVar "headCtors") (EVar "rest")))
 (DTypeSig false "columnCtors" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "columnCtors" ((PVar "oracle") (PCon "Some" (PVar "t")) PWild) (EApp (EApp (EVar "oGetCtors") (EVar "oracle")) (EVar "t")))
 (DFunDef false "columnCtors" ((PVar "oracle") (PCon "None") (PVar "pmat")) (EApp (EApp (EVar "siblingsOfHeads") (EVar "oracle")) (EApp (EVar "headCtors") (EVar "pmat"))))
 (DTypeSig true "oGetCtorSiblings" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "oGetCtorSiblings" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit (EVar "c")))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorSiblings")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "oGetCtorSiblings" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit (EVar "c")))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorSiblings")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "siblingsOfHeads" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "siblingsOfHeads" (PWild (PList)) (EVar "None"))
 (DFunDef false "siblingsOfHeads" ((PVar "oracle") (PCons (PVar "c") (PVar "cs"))) (EMatch (EApp (EApp (EVar "oGetCtorSiblings") (EVar "oracle")) (EVar "c")) (arm (PCon "Some" (PVar "names")) () (EApp (EVar "Some") (EVar "names"))) (arm (PCon "None") () (EApp (EApp (EVar "siblingsOfHeads") (EVar "oracle")) (EVar "cs")))))
@@ -1530,16 +1620,16 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "useful" (PWild PWild (PCons PWild PWild) (PList)) (EVar "False"))
 (DFunDef false "useful" ((PVar "oracle") (PVar "col0") (PVar "pmat") (PCons (PVar "h") (PVar "restQ"))) (EApp (EApp (EApp (EApp (EApp (EVar "usefulHead") (EVar "oracle")) (EVar "col0")) (EApp (EApp (EVar "expandOrHeads") (EVar "oracle")) (EVar "pmat"))) (EVar "h")) (EVar "restQ")))
 (DTypeSig false "expandOrHeads" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))))))
-(DFunDef false "expandOrHeads" ((PVar "oracle") (PVar "pmat")) (EIf (EBinOp "&&" (EFieldAccess (EVar "oracle") "scanOr") (EApp (EApp (EVar "anyList") (EVar "isOrHead")) (EVar "pmat"))) (EApp (EVar "expandOrRows") (EVar "pmat")) (EIf (EVar "otherwise") (EVar "pmat") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "expandOrHeads" ((PVar "oracle") (PVar "pmat")) (EIf (EBinOp "&&" (EFieldAccess (EVar "oracle") "scanOr") (EApp (EApp (EVar "anyList") (EVar "isOrHead")) (EVar "pmat"))) (EApp (EVar "expandOrRows") (EVar "pmat")) (EIf (EVar "otherwise") (EVar "pmat") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "isOrHead" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))
 (DFunDef false "isOrHead" ((PCons (PCon "POr" PWild) PWild)) (EVar "True"))
 (DFunDef false "isOrHead" (PWild) (EVar "False"))
 (DTypeSig false "expandOrRows" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))))
 (DFunDef false "expandOrRows" ((PList)) (EListLit))
-(DFunDef false "expandOrRows" ((PCons (PCons (PCon "POr" (PVar "alts")) (PVar "tl")) (PVar "rows"))) (EApp (EVar "expandOrRows") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "_s")) (EBinOp "::" (EVar "_s") (EVar "tl")))) (EVar "alts")) (EVar "rows"))))
+(DFunDef false "expandOrRows" ((PCons (PCons (PCon "POr" (PVar "alts")) (PVar "tl")) (PVar "rows"))) (EApp (EVar "expandOrRows") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "$sec$s") (EVar "tl")))) (EVar "alts")) (EVar "rows"))))
 (DFunDef false "expandOrRows" ((PCons (PVar "row") (PVar "rows"))) (EBinOp "::" (EVar "row") (EApp (EVar "expandOrRows") (EVar "rows"))))
 (DTypeSig false "usefulHead" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))))))
-(DFunDef false "usefulHead" ((PVar "oracle") PWild (PVar "pmat") (PCon "PCon" (PVar "c") (PVar "args")) (PVar "restQ")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EApp (EVar "listLen") (EVar "args"))) (EVar "pmat"))) (EBinOp "++" (EVar "args") (EVar "restQ"))))
+(DFunDef false "usefulHead" ((PVar "oracle") PWild (PVar "pmat") (PCon "PCon" (PVar "c") PWild (PVar "args")) (PVar "restQ")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EApp (EVar "listLen") (EVar "args"))) (EVar "pmat"))) (EBinOp "++" (EVar "args") (EVar "restQ"))))
 (DFunDef false "usefulHead" ((PVar "oracle") PWild (PVar "pmat") (PCon "PLit" (PVar "l")) (PVar "restQ")) (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EApp (EVar "specializeLit") (EVar "l")) (EVar "pmat"))) (EVar "restQ")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EVar "restQ"))))
 (DFunDef false "usefulHead" ((PVar "oracle") (PVar "col0") (PVar "pmat") (PCon "POr" (PVar "alts")) (PVar "restQ")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "col0")) (EVar "pmat")) (EBinOp "::" (EVar "a") (EVar "restQ"))))) (EVar "alts")))
 (DFunDef false "usefulHead" ((PVar "oracle") (PVar "col0") (PVar "pmat") PWild (PVar "restQ")) (EApp (EApp (EApp (EApp (EVar "usefulWild") (EVar "oracle")) (EVar "col0")) (EVar "pmat")) (EVar "restQ")))
@@ -1551,12 +1641,12 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "usefulCovered" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool"))))))
 (DFunDef false "usefulCovered" ((PVar "oracle") (PVar "ctors") (PVar "pmat") (PVar "restQ")) (EApp (EApp (EApp (EApp (EApp (EVar "usefulBuckets") (EVar "oracle")) (EVar "ctors")) (EVar "pmat")) (EVar "restQ")) (EApp (EApp (EVar "headBuckets") (EVar "pmat")) (EVar "omEmpty"))))
 (DTypeSig false "usefulBuckets" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))) (TyCon "Bool")))))))
-(DFunDef false "usefulBuckets" ((PVar "oracle") (PVar "ctors") (PVar "pmat") (PVar "restQ") (PVar "buckets")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "allCovered") (EVar "ctors")) (EVar "buckets"))) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EVar "restQ")) (EIf (EApp (EVar "anyWildHead") (EVar "pmat")) (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "usefulBranch") (EVar "oracle")) (EVar "pmat")) (EVar "restQ"))) (EVar "ctors")) (EIf (EVar "otherwise") (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "usefulBranchIn") (EVar "oracle")) (EVar "buckets")) (EVar "restQ"))) (EVar "ctors")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "usefulBuckets" ((PVar "oracle") (PVar "ctors") (PVar "pmat") (PVar "restQ") (PVar "buckets")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "allCovered") (EVar "ctors")) (EVar "buckets"))) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EVar "restQ")) (EIf (EApp (EVar "anyWildHead") (EVar "pmat")) (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "usefulBranch") (EVar "oracle")) (EVar "pmat")) (EVar "restQ"))) (EVar "ctors")) (EIf (EVar "otherwise") (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "usefulBranchIn") (EVar "oracle")) (EVar "buckets")) (EVar "restQ"))) (EVar "ctors")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "headBuckets" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))))))
 (DFunDef false "headBuckets" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "headBuckets" ((PCons (PVar "row") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "headBuckets") (EVar "rest")) (EApp (EApp (EVar "headBucketRow") (EVar "row")) (EVar "acc"))))
 (DTypeSig false "headBucketRow" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))))))
-(DFunDef false "headBucketRow" ((PCons (PCon "PCon" (PVar "c") (PVar "args")) (PVar "tl")) (PVar "acc")) (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EBinOp "::" (EBinOp "++" (EVar "args") (EVar "tl")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EVar "acc"))))) (EVar "acc")))
+(DFunDef false "headBucketRow" ((PCons (PCon "PCon" (PVar "c") PWild (PVar "args")) (PVar "tl")) (PVar "acc")) (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EBinOp "::" (EBinOp "++" (EVar "args") (EVar "tl")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EVar "acc"))))) (EVar "acc")))
 (DFunDef false "headBucketRow" (PWild (PVar "acc")) (EVar "acc"))
 (DTypeSig false "anyWildHead" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyCon "Bool")))
 (DFunDef false "anyWildHead" ((PList)) (EVar "False"))
@@ -1572,13 +1662,13 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "patUnreachable" ((PVar "oracle") (PVar "col0") (PVar "precMatrix") (PVar "qpat")) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "col0")) (EVar "precMatrix")) (EListLit (EVar "qpat")))))
 (DTypeSig true "patHasRange" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "patHasRange" ((PCon "PRng" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "patHasRange" ((PCon "PCon" PWild (PVar "args"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "args")))
+(DFunDef false "patHasRange" ((PCon "PCon" PWild PWild (PVar "args"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "args")))
 (DFunDef false "patHasRange" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "||" (EApp (EVar "patHasRange") (EVar "h")) (EApp (EVar "patHasRange") (EVar "t"))))
 (DFunDef false "patHasRange" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "ps")))
 (DFunDef false "patHasRange" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "ps")))
 (DFunDef false "patHasRange" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patHasRange") (EVar "p")))
 (DFunDef false "patHasRange" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "ps")))
-(DFunDef false "patHasRange" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EVar "anyList") (EVar "recFieldHasRange")) (EVar "fields")))
+(DFunDef false "patHasRange" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "anyList") (EVar "recFieldHasRange")) (EVar "fields")))
 (DFunDef false "patHasRange" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patHasRange") (EVar "p")))
 (DFunDef false "patHasRange" ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild))) (EVar "False"))
 (DTypeSig false "recFieldHasRange" (TyFun (TyCon "RecPatField") (TyCon "Bool")))
@@ -1592,26 +1682,26 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "witnessWild" ((PVar "oracle") (PCon "None") (PVar "pmat") (PVar "ncols")) (EApp (EApp (EVar "witnessPrepend") (EVar "PWild")) (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EBinOp "-" (EVar "ncols") (ELit (LInt 1))))))
 (DFunDef false "witnessWild" ((PVar "oracle") (PCon "Some" (PVar "ctors")) (PVar "pmat") (PVar "ncols")) (EApp (EApp (EApp (EApp (EVar "witnessSig") (EVar "oracle")) (EVar "ctors")) (EVar "pmat")) (EVar "ncols")))
 (DTypeSig false "witnessSig" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat"))))))))
-(DFunDef false "witnessSig" ((PVar "oracle") (PVar "ctors") (PVar "pmat") (PVar "ncols")) (EBlock (DoLet false false (PVar "buckets") (EApp (EApp (EVar "headBuckets") (EVar "pmat")) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EApp (EVar "allCovered") (EVar "ctors")) (EVar "buckets")) (EBlock (DoLet false false (PVar "branchRows") (EIf (EApp (EVar "anyWildHead") (EVar "pmat")) (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EApp (EApp (EVar "oGetArity") (EVar "oracle")) (EVar "c"))) (EVar "pmat"))) (ELam ((PVar "c")) (EApp (EVar "reverseL") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EVar "buckets"))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "firstWitnessBranch") (EVar "oracle")) (EVar "ctors")) (EVar "branchRows")) (EVar "ncols")))) (EApp (EApp (EVar "map") (ELam ((PVar "_s")) (EBinOp "::" (EApp (EApp (EApp (EVar "missingCtorPat") (EVar "oracle")) (EVar "ctors")) (EVar "buckets")) (EVar "_s")))) (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EBinOp "-" (EVar "ncols") (ELit (LInt 1)))))))))
+(DFunDef false "witnessSig" ((PVar "oracle") (PVar "ctors") (PVar "pmat") (PVar "ncols")) (EBlock (DoLet false false (PVar "buckets") (EApp (EApp (EVar "headBuckets") (EVar "pmat")) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EApp (EVar "allCovered") (EVar "ctors")) (EVar "buckets")) (EBlock (DoLet false false (PVar "branchRows") (EIf (EApp (EVar "anyWildHead") (EVar "pmat")) (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EApp (EApp (EVar "oGetArity") (EVar "oracle")) (EVar "c"))) (EVar "pmat"))) (ELam ((PVar "c")) (EApp (EVar "reverseL") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EVar "buckets"))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "firstWitnessBranch") (EVar "oracle")) (EVar "ctors")) (EVar "branchRows")) (EVar "ncols")))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EApp (EApp (EVar "missingCtorPat") (EVar "oracle")) (EVar "ctors")) (EVar "buckets")) (EVar "$sec$s")))) (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EBinOp "-" (EVar "ncols") (ELit (LInt 1)))))))))
 (DTypeSig false "firstWitnessBranch" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat"))))))))
 (DFunDef false "firstWitnessBranch" ((PVar "oracle") (PVar "xs0") (PVar "branchRows") (PVar "ncols")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "c") (PVar "cs"))) (EMatch (EApp (EApp (EApp (EApp (EVar "witnessBranch") (EVar "oracle")) (EVar "c")) (EApp (EVar "branchRows") (EVar "c"))) (EVar "ncols")) (arm (PCon "Some" (PVar "w")) () (EApp (EVar "Some") (EVar "w"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "cs"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "witnessBranch" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat"))))))))
-(DFunDef false "witnessBranch" ((PVar "oracle") (PVar "c") (PVar "rows") (PVar "ncols")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "oGetArity") (EVar "oracle")) (EVar "c"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "ws")) (EBinOp "::" (EApp (EApp (EVar "PCon") (EVar "c")) (EApp (EApp (EVar "take") (EVar "a")) (EVar "ws"))) (EApp (EApp (EVar "drop") (EVar "a")) (EVar "ws"))))) (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EVar "None")) (EVar "rows")) (EBinOp "-" (EBinOp "+" (EVar "a") (EVar "ncols")) (ELit (LInt 1))))))))
+(DFunDef false "witnessBranch" ((PVar "oracle") (PVar "c") (PVar "rows") (PVar "ncols")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "oGetArity") (EVar "oracle")) (EVar "c"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "ws")) (EBinOp "::" (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved")) (EApp (EApp (EVar "take") (EVar "a")) (EVar "ws"))) (EApp (EApp (EVar "drop") (EVar "a")) (EVar "ws"))))) (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EVar "None")) (EVar "rows")) (EBinOp "-" (EBinOp "+" (EVar "a") (EVar "ncols")) (ELit (LInt 1))))))))
 (DTypeSig false "witnessPrepend" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat"))))))
 (DFunDef false "witnessPrepend" (PWild (PCon "None")) (EVar "None"))
 (DFunDef false "witnessPrepend" ((PVar "p") (PCon "Some" (PVar "ws"))) (EApp (EVar "Some") (EBinOp "::" (EVar "p") (EVar "ws"))))
 (DTypeSig false "missingCtorPat" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))) (TyCon "Pat")))))
-(DFunDef false "missingCtorPat" ((PVar "oracle") (PVar "ctors") (PVar "present")) (EMatch (EApp (EApp (EVar "firstMissing") (EVar "ctors")) (EVar "present")) (arm (PCon "None") () (EVar "PWild")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EVar "PCon") (EVar "c")) (EApp (EApp (EVar "replicate") (EApp (EApp (EVar "oGetArity") (EVar "oracle")) (EVar "c"))) (EVar "PWild"))))))
+(DFunDef false "missingCtorPat" ((PVar "oracle") (PVar "ctors") (PVar "present")) (EMatch (EApp (EApp (EVar "firstMissing") (EVar "ctors")) (EVar "present")) (arm (PCon "None") () (EVar "PWild")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved")) (EApp (EApp (EVar "replicate") (EApp (EApp (EVar "oGetArity") (EVar "oracle")) (EVar "c"))) (EVar "PWild"))))))
 (DTypeSig false "firstMissing" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "firstMissing" ((PList) PWild) (EVar "None"))
 (DFunDef false "firstMissing" ((PCons (PVar "c") (PVar "cs")) (PVar "present")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "present")) (EApp (EApp (EVar "firstMissing") (EVar "cs")) (EVar "present")) (EApp (EVar "Some") (EVar "c"))))
 (DTypeSig true "renderWitness" (TyFun (TyCon "Pat") (TyCon "String")))
 (DFunDef false "renderWitness" ((PVar "p")) (EApp (EApp (EVar "renderWit") (EVar "False")) (EVar "p")))
 (DTypeSig false "renderWit" (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyCon "String"))))
-(DFunDef false "renderWit" ((PVar "paren") (PCon "PCon" (PVar "c") (PVar "args"))) (EApp (EApp (EApp (EVar "renderConWit") (EVar "paren")) (EVar "c")) (EVar "args")))
+(DFunDef false "renderWit" ((PVar "paren") (PCon "PCon" (PVar "c") PWild (PVar "args"))) (EApp (EApp (EApp (EVar "renderConWit") (EVar "paren")) (EVar "c")) (EVar "args")))
 (DFunDef false "renderWit" (PWild PWild) (ELit (LString "_")))
 (DTypeSig false "renderConWit" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "String")))))
-(DFunDef false "renderConWit" ((PVar "paren") (PVar "c") (PVar "args")) (EIf (EBinOp "==" (EVar "c") (EVar "listNilCtor")) (ELit (LString "[]")) (EIf (EBinOp "==" (EVar "c") (EVar "listConsCtor")) (EApp (EApp (EVar "renderCons") (EVar "paren")) (EVar "args")) (EIf (EBinOp "==" (EVar "c") (EVar "unitCtor")) (ELit (LString "()")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EApp (EVar "renderWit") (EVar "False"))) (EVar "args"))))) (ELit (LString ")")))) (arm PWild () (EIf (EApp (EVar "isEmptyArgs") (EVar "args")) (EVar "c") (EIf (EVar "otherwise") (EApp (EApp (EVar "parenWrapWit") (EVar "paren")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "map") (EApp (EVar "renderWit") (EVar "True"))) (EVar "args"))))) (ELit (LString "")))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))))))
+(DFunDef false "renderConWit" ((PVar "paren") (PVar "c") (PVar "args")) (EIf (EBinOp "==" (EVar "c") (EVar "listNilCtor")) (ELit (LString "[]")) (EIf (EBinOp "==" (EVar "c") (EVar "listConsCtor")) (EApp (EApp (EVar "renderCons") (EVar "paren")) (EVar "args")) (EIf (EBinOp "==" (EVar "c") (EVar "unitCtor")) (ELit (LString "()")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EApp (EVar "renderWit") (EVar "False"))) (EVar "args"))))) (ELit (LString ")")))) (arm PWild () (EIf (EApp (EVar "isEmptyArgs") (EVar "args")) (EVar "c") (EIf (EVar "otherwise") (EApp (EApp (EVar "parenWrapWit") (EVar "paren")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "map") (EApp (EVar "renderWit") (EVar "True"))) (EVar "args"))))) (ELit (LString "")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
 (DTypeSig false "renderCons" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "String"))))
 (DFunDef false "renderCons" ((PVar "paren") (PCons (PVar "h") (PCons (PVar "t") PWild))) (EApp (EApp (EVar "parenWrapWit") (EVar "paren")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "renderWit") (EVar "True")) (EVar "h")))) (ELit (LString " :: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "renderWit") (EVar "False")) (EVar "t")))) (ELit (LString "")))))
 (DFunDef false "renderCons" (PWild PWild) (ELit (LString "_ :: _")))
@@ -1627,40 +1717,48 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "isIrrefutablePat" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "allList") (EVar "isIrrefutablePat")) (EVar "ps")))
 (DFunDef false "isIrrefutablePat" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "isIrrefutablePat") (EVar "p")))
 (DFunDef false "isIrrefutablePat" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "isIrrefutablePat")) (EVar "ps")))
-(DFunDef false "isIrrefutablePat" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EVar "allList") (EVar "recFieldIrrefutable")) (EVar "fields")))
+(DFunDef false "isIrrefutablePat" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "allList") (EVar "recFieldIrrefutable")) (EVar "fields")))
 (DFunDef false "isIrrefutablePat" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "isIrrefutablePat") (EVar "p")))
-(DFunDef false "isIrrefutablePat" ((POr (PCon "PLit" PWild) (PCon "PCon" PWild PWild) (PCon "PCons" PWild PWild) (PCon "PList" PWild) (PCon "PRng" PWild PWild PWild))) (EVar "False"))
+(DFunDef false "isIrrefutablePat" ((POr (PCon "PLit" PWild) (PCon "PCon" PWild PWild PWild) (PCon "PCons" PWild PWild) (PCon "PList" PWild) (PCon "PRng" PWild PWild PWild))) (EVar "False"))
 (DTypeSig false "recFieldIrrefutable" (TyFun (TyCon "RecPatField") (TyCon "Bool")))
 (DFunDef false "recFieldIrrefutable" ((PCon "RecPatField" PWild PWild PWild (PCon "None"))) (EVar "True"))
 (DFunDef false "recFieldIrrefutable" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "isIrrefutablePat") (EVar "p")))
-(DTypeSig false "boolAlwaysTrue" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "boolAlwaysTrue" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "boolAlwaysTrue") (EVar "e")))
-(DFunDef false "boolAlwaysTrue" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "boolAlwaysTrue") (EVar "e")))
-(DFunDef false "boolAlwaysTrue" ((PCon "EVar" (PLit (LString "otherwise")))) (EVar "True"))
-(DFunDef false "boolAlwaysTrue" ((PCon "EVar" (PLit (LString "True")))) (EVar "True"))
-(DFunDef false "boolAlwaysTrue" ((PCon "ELit" (PCon "LBool" (PCon "True")))) (EVar "True"))
-(DFunDef false "boolAlwaysTrue" (PWild) (EVar "False"))
-(DTypeSig false "guardAlwaysFires" (TyFun (TyCon "Guard") (TyCon "Bool")))
-(DFunDef false "guardAlwaysFires" ((PCon "GBool" (PVar "e"))) (EApp (EVar "boolAlwaysTrue") (EVar "e")))
-(DFunDef false "guardAlwaysFires" ((PCon "GBind" (PVar "p") PWild)) (EApp (EVar "isIrrefutablePat") (EVar "p")))
-(DTypeSig false "guardsDecidablyExhaustive" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Bool")))
-(DFunDef false "guardsDecidablyExhaustive" ((PVar "gs")) (EApp (EApp (EVar "allList") (EVar "guardAlwaysFires")) (EVar "gs")))
-(DTypeSig false "guardArmsTotal" (TyFun (TyApp (TyCon "List") (TyCon "GuardArm")) (TyCon "Bool")))
-(DFunDef false "guardArmsTotal" ((PVar "arms")) (EApp (EApp (EVar "anyList") (EVar "guardArmTotal")) (EVar "arms")))
-(DTypeSig false "guardArmTotal" (TyFun (TyCon "GuardArm") (TyCon "Bool")))
-(DFunDef false "guardArmTotal" ((PCon "GuardArm" (PVar "gs") PWild)) (EApp (EVar "guardsDecidablyExhaustive") (EVar "gs")))
-(DTypeSig false "clauseGuardsTotal" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyCon "Bool")))
-(DFunDef false "clauseGuardsTotal" ((PTuple PWild (PCon "EGuards" (PVar "arms")))) (EApp (EVar "guardArmsTotal") (EVar "arms")))
-(DFunDef false "clauseGuardsTotal" (PWild) (EVar "True"))
-(DTypeSig false "clauseIsGuardedPartial" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyCon "Bool")))
-(DFunDef false "clauseIsGuardedPartial" ((PTuple PWild (PCon "EGuards" (PVar "arms")))) (EApp (EVar "not") (EApp (EVar "guardArmsTotal") (EVar "arms"))))
-(DFunDef false "clauseIsGuardedPartial" (PWild) (EVar "False"))
+(DTypeSig false "boolAlwaysTrue" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "boolAlwaysTrue" ((PVar "bound") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "boolAlwaysTrue") (EVar "bound")) (EVar "e")))
+(DFunDef false "boolAlwaysTrue" ((PVar "bound") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "boolAlwaysTrue") (EVar "bound")) (EVar "e")))
+(DFunDef false "boolAlwaysTrue" ((PVar "bound") (PCon "EVar" (PLit (LString "otherwise")))) (EApp (EVar "not") (EApp (EVar "bound") (ELit LUnit))))
+(DFunDef false "boolAlwaysTrue" (PWild (PCon "EVar" (PLit (LString "True")))) (EVar "True"))
+(DFunDef false "boolAlwaysTrue" (PWild (PCon "ELit" (PCon "LBool" (PCon "True")))) (EVar "True"))
+(DFunDef false "boolAlwaysTrue" (PWild PWild) (EVar "False"))
+(DTypeSig false "guardAlwaysFires" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyCon "Guard") (TyCon "Bool"))))
+(DFunDef false "guardAlwaysFires" ((PVar "bound") (PCon "GBool" (PVar "e"))) (EApp (EApp (EVar "boolAlwaysTrue") (EVar "bound")) (EVar "e")))
+(DFunDef false "guardAlwaysFires" (PWild (PCon "GBind" (PVar "p") PWild)) (EApp (EVar "isIrrefutablePat") (EVar "p")))
+(DTypeSig false "guardsDecidablyExhaustive" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Bool"))))
+(DFunDef false "guardsDecidablyExhaustive" ((PVar "bound") (PVar "gs")) (EApp (EApp (EVar "allList") (EApp (EVar "guardAlwaysFires") (EVar "bound"))) (EVar "gs")))
+(DTypeSig false "guardArmsTotal" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "GuardArm")) (TyCon "Bool"))))
+(DFunDef false "guardArmsTotal" ((PVar "bound") (PVar "arms")) (EApp (EApp (EVar "anyList") (EApp (EVar "guardArmTotal") (EVar "bound"))) (EVar "arms")))
+(DTypeSig false "guardArmTotal" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyCon "GuardArm") (TyCon "Bool"))))
+(DFunDef false "guardArmTotal" ((PVar "bound") (PCon "GuardArm" (PVar "gs") PWild)) (EApp (EApp (EVar "guardsDecidablyExhaustive") (EVar "bound")) (EVar "gs")))
+(DTypeSig false "clauseGuardsTotal" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyCon "Bool"))))
+(DFunDef false "clauseGuardsTotal" ((PVar "bound") (PTuple PWild (PCon "EGuards" (PVar "arms")))) (EApp (EApp (EVar "guardArmsTotal") (EVar "bound")) (EVar "arms")))
+(DFunDef false "clauseGuardsTotal" (PWild PWild) (EVar "True"))
+(DTypeSig false "clauseIsGuardedPartial" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyCon "Bool"))))
+(DFunDef false "clauseIsGuardedPartial" ((PVar "bound") (PTuple PWild (PCon "EGuards" (PVar "arms")))) (EApp (EVar "not") (EApp (EApp (EVar "guardArmsTotal") (EVar "bound")) (EVar "arms"))))
+(DFunDef false "clauseIsGuardedPartial" (PWild PWild) (EVar "False"))
 (DTypeSig false "clausePats" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "clausePats" ((PTuple (PVar "pats") PWild)) (EVar "pats"))
 (DTypeSig false "guardWarning" (TyCon "String"))
 (DFunDef false "guardWarning" () (ELit (LString "Warning: guards may not be exhaustive")))
+(DTypeSig false "plainCatchAll" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyCon "Bool")))
+(DFunDef false "plainCatchAll" ((PTuple PWild (PCon "EGuards" PWild))) (EVar "False"))
+(DFunDef false "plainCatchAll" ((PTuple (PVar "pats") PWild)) (EApp (EApp (EVar "allList") (EVar "plainParameter")) (EVar "pats")))
+(DTypeSig false "plainParameter" (TyFun (TyCon "Pat") (TyCon "Bool")))
+(DFunDef false "plainParameter" ((PCon "PVar" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "plainParameter" ((PCon "PWild")) (EVar "True"))
+(DFunDef false "plainParameter" (PWild) (EVar "False"))
 (DTypeSig false "checkGroup" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
-(DFunDef false "checkGroup" ((PVar "oracle") (PVar "name") (PVar "clauses")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "/=" (EApp (EVar "listLen") (EApp (EVar "clausePats") (EVar "c"))) (EApp (EVar "groupArity") (EVar "clauses"))))) (EVar "clauses")) (EListLit) (EIf (EApp (EApp (EVar "anyList") (EVar "clauseIsGuardedPartial")) (EVar "clauses")) (EApp (EApp (EVar "checkGroupCovered") (EVar "oracle")) (EVar "clauses")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "checkGroupClauses") (EVar "oracle")) (EVar "name")) (EVar "clauses")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "checkGroup" (PWild PWild (PList (PVar "clause"))) (EIf (EApp (EVar "plainCatchAll") (EVar "clause")) (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "checkGroup" ((PVar "oracle") (PVar "name") (PVar "clauses")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "/=" (EApp (EVar "listLen") (EApp (EVar "clausePats") (EVar "c"))) (EApp (EVar "groupArity") (EVar "clauses"))))) (EVar "clauses")) (EListLit) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EApp (EApp (EVar "anyList") (EApp (EVar "holdsRejectedCtor") (EVar "oracle"))) (EApp (EVar "clausePats") (EVar "c"))))) (EVar "clauses")) (EListLit) (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "clauseIsGuardedPartial") (EFieldAccess (EVar "oracle") "otherwiseBound"))) (EVar "clauses")) (EApp (EApp (EVar "checkGroupCovered") (EVar "oracle")) (EVar "clauses")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "checkGroupClauses") (EVar "oracle")) (EVar "name")) (EVar "clauses")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "checkGroupCovered" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "checkGroupCovered" ((PVar "oracle") (PVar "clauses")) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "groupArity") (EVar "clauses"))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "totalClauseRows") (EVar "oracle")) (EVar "clauses"))) (DoLet false false (PVar "query") (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "PTuple") (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PWild")))))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EApp (EVar "tupleCtorName") (EVar "arity"))))) (EVar "rows")) (EVar "query")) (EListLit (ETuple (EVar "WGuardInexhaustive") (EVar "guardWarning") (EApp (EVar "groupLoc") (EVar "clauses")))) (EListLit)))))
 (DTypeSig false "checkGroupClauses" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
@@ -1668,7 +1766,7 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "nonExhaustiveClausesMsg" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyCon "String"))))))
 (DFunDef false "nonExhaustiveClausesMsg" ((PVar "oracle") (PVar "name") (PVar "arity") (PVar "rows")) (EMatch (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EApp (EVar "tupleCtorName") (EVar "arity"))))) (EVar "rows")) (ELit (LInt 1))) (arm (PCon "Some" (PCons (PVar "w") PWild)) () (EBlock (DoLet false false (PVar "witnessStr") (EApp (EApp (EVar "renderClauseWitness") (EVar "arity")) (EVar "w"))) (DoLet false false (PVar "hint") (EBinOp "++" (EBinOp "++" (ELit (LString "add a `")) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "` clause")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive clauses of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: missing `"))) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "")))))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive clauses of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: not all cases are covered"))))))
 (DTypeSig false "renderClauseWitness" (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyCon "String"))))
-(DFunDef false "renderClauseWitness" ((PLit (LInt 1)) (PCon "PCon" PWild (PCons (PVar "inner") PWild))) (EApp (EVar "renderWitness") (EVar "inner")))
+(DFunDef false "renderClauseWitness" ((PLit (LInt 1)) (PCon "PCon" PWild PWild (PCons (PVar "inner") PWild))) (EApp (EVar "renderWitness") (EVar "inner")))
 (DFunDef false "renderClauseWitness" (PWild (PVar "w")) (EApp (EVar "renderWitness") (EVar "w")))
 (DTypeSig false "groupLoc" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "groupLoc" ((PList)) (EVar "None"))
@@ -1685,12 +1783,25 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "guardCondsLoc" ((PList)) (EVar "None"))
 (DFunDef false "guardCondsLoc" ((PCons (PCon "GBool" (PVar "e")) (PVar "rest"))) (EMatch (EApp (EVar "clauseBodyLoc") (EVar "e")) (arm (PCon "Some" (PVar "l")) () (EApp (EVar "Some") (EVar "l"))) (arm (PCon "None") () (EApp (EVar "guardCondsLoc") (EVar "rest")))))
 (DFunDef false "guardCondsLoc" ((PCons (PCon "GBind" PWild (PVar "e")) (PVar "rest"))) (EMatch (EApp (EVar "clauseBodyLoc") (EVar "e")) (arm (PCon "Some" (PVar "l")) () (EApp (EVar "Some") (EVar "l"))) (arm (PCon "None") () (EApp (EVar "guardCondsLoc") (EVar "rest")))))
+(DTypeSig false "holdsRejectedCtor" (TyFun (TyCon "Oracle") (TyFun (TyCon "Pat") (TyCon "Bool"))))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EBinOp "||" (EApp (EFieldAccess (EVar "oracle") "rejectedCtor") (EVar "c")) (EApp (EApp (EVar "anyList") (EApp (EVar "holdsRejectedCtor") (EVar "oracle"))) (EVar "ps"))))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PRec" (PVar "c") PWild (PVar "fields") PWild)) (EBinOp "||" (EApp (EFieldAccess (EVar "oracle") "rejectedCtor") (EVar "c")) (EApp (EApp (EVar "anyList") (EApp (EVar "recFieldHoldsRejected") (EVar "oracle"))) (EVar "fields"))))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "||" (EApp (EApp (EVar "holdsRejectedCtor") (EVar "oracle")) (EVar "h")) (EApp (EApp (EVar "holdsRejectedCtor") (EVar "oracle")) (EVar "t"))))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EApp (EVar "holdsRejectedCtor") (EVar "oracle"))) (EVar "ps")))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EApp (EVar "holdsRejectedCtor") (EVar "oracle"))) (EVar "ps")))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EApp (EVar "holdsRejectedCtor") (EVar "oracle"))) (EVar "ps")))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EApp (EVar "holdsRejectedCtor") (EVar "oracle")) (EVar "p")))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PAnn" (PVar "p") PWild)) (EApp (EApp (EVar "holdsRejectedCtor") (EVar "oracle")) (EVar "p")))
+(DFunDef false "holdsRejectedCtor" (PWild (POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EVar "False"))
+(DTypeSig false "recFieldHoldsRejected" (TyFun (TyCon "Oracle") (TyFun (TyCon "RecPatField") (TyCon "Bool"))))
+(DFunDef false "recFieldHoldsRejected" ((PVar "oracle") (PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EApp (EVar "holdsRejectedCtor") (EVar "oracle")) (EVar "p")))
+(DFunDef false "recFieldHoldsRejected" (PWild PWild) (EVar "False"))
 (DTypeSig false "groupArity" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyCon "Int")))
 (DFunDef false "groupArity" ((PList)) (ELit (LInt 0)))
 (DFunDef false "groupArity" ((PCons (PVar "c") PWild)) (EApp (EVar "listLen") (EApp (EVar "clausePats") (EVar "c"))))
 (DTypeSig false "totalClauseRows" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))))))
 (DFunDef false "totalClauseRows" (PWild (PList)) (EListLit))
-(DFunDef false "totalClauseRows" ((PVar "oracle") (PCons (PVar "c") (PVar "rest"))) (EIf (EApp (EVar "clauseGuardsTotal") (EVar "c")) (EBinOp "::" (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "PTuple") (EApp (EVar "clausePats") (EVar "c"))))) (EApp (EApp (EVar "totalClauseRows") (EVar "oracle")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "totalClauseRows") (EVar "oracle")) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "totalClauseRows" ((PVar "oracle") (PCons (PVar "c") (PVar "rest"))) (EIf (EApp (EApp (EVar "clauseGuardsTotal") (EFieldAccess (EVar "oracle") "otherwiseBound")) (EVar "c")) (EBinOp "::" (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "PTuple") (EApp (EVar "clausePats") (EVar "c"))))) (EApp (EApp (EVar "totalClauseRows") (EVar "oracle")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "totalClauseRows") (EVar "oracle")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "groupByName" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))))
 (DFunDef false "groupByName" ((PVar "items")) (EBlock (DoLet false false (PVar "buckets") (EApp (EApp (EVar "bucketClauses") (EVar "items")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EVar "reverseL") (EApp (EApp (EVar "bucketFor") (EVar "n")) (EVar "buckets")))))) (EApp (EApp (EVar "firstSeenNames") (EVar "items")) (EVar "omEmpty"))))))
 (DTypeAlias false "ClauseBuckets" () (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))
@@ -1701,14 +1812,14 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "bucketFor" ((PVar "n") (PVar "acc")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "acc")) (arm (PCon "Some" (PVar "cs")) () (EVar "cs")) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "firstSeenNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "firstSeenNames" ((PList) PWild) (EListLit))
-(DFunDef false "firstSeenNames" ((PCons (PTuple (PVar "n") PWild) (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EApp (EApp (EVar "firstSeenNames") (EVar "rest")) (EVar "seen")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "n") (EApp (EApp (EVar "firstSeenNames") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen")))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "firstSeenNames" ((PCons (PTuple (PVar "n") PWild) (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EApp (EApp (EVar "firstSeenNames") (EVar "rest")) (EVar "seen")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "n") (EApp (EApp (EVar "firstSeenNames") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "letGroupWarnings" (TyFun (TyCon "Oracle") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "letGroupWarnings" ((PVar "oracle") (PVar "body")) (EApp (EApp (EVar "flatMap") (EApp (EVar "checkLetBind") (EVar "oracle"))) (EApp (EVar "collectLetBinds") (EVar "body"))))
 (DTypeSig false "checkLetBind" (TyFun (TyCon "Oracle") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "checkLetBind" ((PVar "oracle") (PCon "LetBind" (PVar "name") (PVar "funclauses") PWild PWild)) (EApp (EApp (EApp (EVar "checkGroup") (EVar "oracle")) (EVar "name")) (EApp (EApp (EVar "map") (EVar "funClauseToClause")) (EVar "funclauses"))))
 (DTypeSig false "funClauseToClause" (TyFun (TyCon "FunClause") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))
 (DFunDef false "funClauseToClause" ((PCon "FunClause" (PVar "pats") (PVar "body"))) (ETuple (EVar "pats") (EVar "body")))
-(DTypeSig false "collectLetBinds" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "LetBind"))))
+(DTypeSig true "collectLetBinds" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "LetBind"))))
 (DFunDef false "collectLetBinds" ((PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EBinOp "++" (EBinOp "++" (EVar "binds") (EApp (EApp (EVar "flatMap") (EVar "collectLetBindInner")) (EVar "binds"))) (EApp (EVar "collectLetBinds") (EVar "body"))))
 (DFunDef false "collectLetBinds" ((PCon "EApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "collectLetBinds") (EVar "a")) (EApp (EVar "collectLetBinds") (EVar "b"))))
 (DFunDef false "collectLetBinds" ((PCon "ELam" PWild (PVar "b"))) (EApp (EVar "collectLetBinds") (EVar "b")))
@@ -1719,9 +1830,9 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "collectLetBinds" ((PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EVar "collectLetBinds") (EVar "a")))
 (DFunDef false "collectLetBinds" ((PCon "EInfix" PWild (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "collectLetBinds") (EVar "a")) (EApp (EVar "collectLetBinds") (EVar "b"))))
 (DFunDef false "collectLetBinds" ((PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EVar "collectLetBinds") (EVar "e0")))
-(DFunDef false "collectLetBinds" ((PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignBinds")) (EVar "fs")))
+(DFunDef false "collectLetBinds" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignBinds")) (EVar "fs")))
 (DFunDef false "collectLetBinds" ((PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EBinOp "++" (EApp (EVar "collectLetBinds") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignBinds")) (EVar "fs"))))
-(DFunDef false "collectLetBinds" ((PCon "EVariantUpdate" PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "collectLetBinds") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignBinds")) (EVar "fs"))))
+(DFunDef false "collectLetBinds" ((PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "collectLetBinds") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignBinds")) (EVar "fs"))))
 (DFunDef false "collectLetBinds" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectLetBinds")) (EVar "es")))
 (DFunDef false "collectLetBinds" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectLetBinds")) (EVar "es")))
 (DFunDef false "collectLetBinds" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectLetBinds")) (EVar "es")))
@@ -1741,7 +1852,7 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "collectLetBinds" ((PCon "EHeadAnnot" (PVar "e0") PWild)) (EApp (EVar "collectLetBinds") (EVar "e0")))
 (DFunDef false "collectLetBinds" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "kv")) (EBinOp "++" (EApp (EVar "collectLetBinds") (EApp (EVar "fst") (EVar "kv"))) (EApp (EVar "collectLetBinds") (EApp (EVar "snd") (EVar "kv")))))) (EVar "kvs")))
 (DFunDef false "collectLetBinds" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectLetBinds")) (EVar "es")))
-(DFunDef false "collectLetBinds" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "ESection" (PCon "SecBare" PWild)) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EVarId" PWild PWild) (PCon "EMethodAt" PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
+(DFunDef false "collectLetBinds" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "ESection" (PCon "SecBare" PWild)) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
 (DTypeSig false "collectLetBindInner" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "LetBind"))))
 (DFunDef false "collectLetBindInner" ((PCon "LetBind" PWild (PVar "funclauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EVar "funClauseBinds")) (EVar "funclauses")))
 (DTypeSig false "funClauseBinds" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "LetBind"))))
@@ -1764,15 +1875,15 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "interpBinds" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "LetBind"))))
 (DFunDef false "interpBinds" ((PCon "InterpStr" PWild)) (EListLit))
 (DFunDef false "interpBinds" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
-(DTypeSig true "checkGuardExhaustivenessWith" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "checkGuardExhaustivenessWith" ((PVar "oracleDecls") (PVar "checkDecls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.guards")))) (DoLet false false (PVar "oracle") (EApp (EVar "buildOracle") (EBinOp "++" (EVar "checkDecls") (EVar "oracleDecls")))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "checkNamedGroup") (EVar "oracle"))) (EApp (EVar "groupByName") (EApp (EVar "topFunDefClauses") (EVar "checkDecls")))) (EApp (EApp (EVar "flatMap") (EApp (EVar "declBodyWarnings") (EVar "oracle"))) (EVar "checkDecls"))))))
+(DTypeSig true "checkGuardExhaustivenessWith" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))))
+(DFunDef false "checkGuardExhaustivenessWith" ((PVar "bound") (PVar "rejected") (PVar "oracleDecls") (PVar "checkDecls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.guards")))) (DoLet false false (PVar "oracle") (ERecordUpdate (EApp (EVar "buildOracle") (EBinOp "++" (EVar "checkDecls") (EVar "oracleDecls"))) ((fa "otherwiseBound" (EVar "bound")) (fa "rejectedCtor" (EVar "rejected"))))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "checkNamedGroup") (EVar "oracle"))) (EApp (EVar "groupByName") (EApp (EVar "topFunDefClauses") (EVar "checkDecls")))) (EApp (EApp (EVar "flatMap") (EApp (EVar "declBodyWarnings") (EVar "oracle"))) (EVar "checkDecls"))))))
 (DTypeSig false "checkNamedGroup" (TyFun (TyCon "Oracle") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "checkNamedGroup" ((PVar "oracle") (PTuple (PVar "name") (PVar "clauses"))) (EApp (EApp (EApp (EVar "checkGroup") (EVar "oracle")) (EVar "name")) (EVar "clauses")))
 (DTypeSig true "checkGuardExhaustiveness" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "checkGuardExhaustiveness" ((PVar "prog")) (EApp (EApp (EVar "map") (EVar "warningMessage")) (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EVar "prog")) (EVar "prog"))))
+(DFunDef false "checkGuardExhaustiveness" ((PVar "prog")) (EApp (EApp (EVar "map") (EVar "warningMessage")) (EApp (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EVar "otherwiseUnbound")) (ELam (PWild) (EVar "False"))) (EVar "prog")) (EVar "prog"))))
 (DTypeSig false "warningMessage" (TyFun (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "String")))
 (DFunDef false "warningMessage" ((PTuple PWild (PVar "msg") PWild)) (EVar "msg"))
-(DTypeSig false "topFunDefClauses" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
+(DTypeSig true "topFunDefClauses" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
 (DFunDef false "topFunDefClauses" ((PList)) (EListLit))
 (DFunDef false "topFunDefClauses" ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "pats") (PVar "body") PWild PWild) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "n") (ETuple (EVar "pats") (EVar "body"))) (EApp (EVar "topFunDefClauses") (EVar "rest"))))
 (DFunDef false "topFunDefClauses" ((PCons PWild (PVar "rest"))) (EApp (EVar "topFunDefClauses") (EVar "rest")))
@@ -1795,10 +1906,10 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "ifaceMethodWarnings" (TyFun (TyCon "Oracle") (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "ifaceMethodWarnings" (PWild (PCon "IfaceMethod" PWild PWild (PCon "None") PWild)) (EListLit))
 (DFunDef false "ifaceMethodWarnings" ((PVar "oracle") (PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "letGroupWarnings") (EVar "oracle")) (EApp (EVar "snd") (EApp (EVar "funClauseToClause") (EVar "c")))))) (EVar "clauses")))
-(DTypeSig true "exhaustToLinesWith" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
-(DFunDef false "exhaustToLinesWith" ((PVar "oracleDecls") (PVar "checkDecls")) (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "warningMessage")) (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EVar "oracleDecls")) (EVar "checkDecls")))))
+(DTypeSig true "exhaustToLinesWith" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
+(DFunDef false "exhaustToLinesWith" ((PVar "bound") (PVar "oracleDecls") (PVar "checkDecls")) (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "warningMessage")) (EApp (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EVar "bound")) (ELam (PWild) (EVar "False"))) (EVar "oracleDecls")) (EVar "checkDecls")))))
 (DTypeSig true "exhaustToLines" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
-(DFunDef false "exhaustToLines" ((PVar "prog")) (EApp (EApp (EVar "exhaustToLinesWith") (EVar "prog")) (EVar "prog")))
+(DFunDef false "exhaustToLines" ((PVar "prog")) (EApp (EApp (EApp (EVar "exhaustToLinesWith") (EVar "otherwiseUnbound")) (EVar "prog")) (EVar "prog")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
@@ -1812,7 +1923,7 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "tupleArityOfName" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "tupleArityOfName" ((PVar "c")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "c"))) (DoExpr (EApp (EApp (EVar "tupleArityCheck") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))))))
 (DTypeSig false "tupleArityCheck" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "tupleArityCheck" ((PVar "cs") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 9))) (EApp (EVar "charsPrefixTuple") (EVar "cs"))) (EApp (EApp (EVar "charsSuffixUnder") (EVar "cs")) (EVar "n"))) (EApp (EApp (EApp (EVar "parseDigits") (EVar "cs")) (ELit (LInt 7))) (EBinOp "-" (EVar "n") (ELit (LInt 2)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "tupleArityCheck" ((PVar "cs") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 9))) (EApp (EVar "charsPrefixTuple") (EVar "cs"))) (EApp (EApp (EVar "charsSuffixUnder") (EVar "cs")) (EVar "n"))) (EApp (EApp (EApp (EVar "parseDigits") (EVar "cs")) (ELit (LInt 7))) (EBinOp "-" (EVar "n") (ELit (LInt 2)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "charsPrefixTuple" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Bool")))
 (DFunDef false "charsPrefixTuple" ((PVar "cs")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")) (ELit (LChar "_"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 1))) (EVar "cs")) (ELit (LChar "_")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 2))) (EVar "cs")) (ELit (LChar "t")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 3))) (EVar "cs")) (ELit (LChar "u")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 4))) (EVar "cs")) (ELit (LChar "p")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 5))) (EVar "cs")) (ELit (LChar "l")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 6))) (EVar "cs")) (ELit (LChar "e")))))
 (DTypeSig false "charsSuffixUnder" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
@@ -1820,18 +1931,24 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "parseDigits" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "parseDigits" ((PVar "cs") (PVar "start") (PVar "end")) (EApp (EApp (EApp (EApp (EApp (EVar "parseDigitsGo") (EVar "cs")) (EVar "start")) (EVar "end")) (ELit (LInt 0))) (EVar "False")))
 (DTypeSig false "parseDigitsGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Int"))))))))
-(DFunDef false "parseDigitsGo" ((PVar "cs") (PVar "i0") (PVar "end") (PVar "acc0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc") (PVar "seen")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EIf (EVar "seen") (EApp (EVar "Some") (EVar "acc")) (EVar "None")) (EIf (EApp (EVar "isDigitC") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EApp (EVar "digitVal") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))) (EVar "True")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit)))))))) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0")) (EVar "seen0"))))
+(DFunDef false "parseDigitsGo" ((PVar "cs") (PVar "i0") (PVar "end") (PVar "acc0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc") (PVar "seen")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EIf (EVar "seen") (EApp (EVar "Some") (EVar "acc")) (EVar "None")) (EIf (EApp (EVar "isDigitC") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EApp (EVar "digitVal") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))) (EVar "True")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0")) (EVar "seen0"))))
 (DTypeSig false "isDigitC" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isDigitC" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9")))))
 (DTypeSig false "digitVal" (TyFun (TyCon "Char") (TyCon "Int")))
 (DFunDef false "digitVal" ((PVar "c")) (EBinOp "-" (EApp (EVar "charCode") (EVar "c")) (EApp (EVar "charCode") (ELit (LChar "0")))))
-(DData Public "Oracle" () ((variant "Oracle" (ConNamed (field "typeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "String"))))) (field "ctorArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ctorType" (TyApp (TyCon "OrdMap") (TyCon "TabKey"))) (field "ctorFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "ctorSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "scanOr" (TyCon "Bool"))))) ())
+(DData Public "Oracle" () ((variant "Oracle" (ConNamed (field "typeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "String"))))) (field "ctorArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ctorType" (TyApp (TyCon "OrdMap") (TyCon "TabKey"))) (field "ctorFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "ctorSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "scanOr" (TyCon "Bool")) (field "otherwiseBound" (TyFun (TyCon "Unit") (TyCon "Bool"))) (field "rejectedCtor" (TyFun (TyCon "String") (TyCon "Bool")))))) ())
+(DTypeSig true "otherwiseUnbound" (TyFun (TyCon "Unit") (TyCon "Bool")))
+(DFunDef false "otherwiseUnbound" ((PLit LUnit)) (EVar "False"))
 (DTypeSig false "builtinOracleCache" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Oracle"))))
 (DFunDef false "builtinOracleCache" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "builtinOracle" (TyFun (TyCon "Unit") (TyCon "Oracle")))
-(DFunDef false "builtinOracle" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "builtinOracleCache")) (arm (PCon "Some" (PVar "oracle")) () (EVar "oracle")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "oracle") (EApp (EVar "buildOracle") (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "builtinOracleCache")) (EApp (EVar "Some") (EVar "oracle")))) (DoExpr (EVar "oracle"))))))
+(DFunDef false "builtinOracle" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "builtinOracleCache")) (arm (PCon "Some" (PVar "oracle")) () (EVar "oracle")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "oracle") (EApp (EVar "buildOracle") (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "builtinOracleCache")) (EApp (EVar "Some") (EVar "oracle")))) (DoExpr (EVar "oracle"))))))
 (DTypeSig true "buildOracle" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Oracle")))
-(DFunDef false "buildOracle" ((PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "prog")) (EVar "builtinTypeCtors"))) (fa "ctorArity" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "prog")) (EVar "builtinArity")))) (fa "ctorType" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataCtorType") (EVar "d")) (EApp (EVar "newtypeCtorType") (EVar "d"))))) (EVar "prog")) (EVar "builtinCtorType")))) (fa "ctorFields" (EApp (EVar "oracleMap") (EApp (EApp (EDictApp "flatMap") (EVar "dataCtorFields")) (EVar "prog")))) (fa "ctorSiblings" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")))))))
+(DFunDef false "buildOracle" ((PVar "decls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoLet false false (PVar "prog") (EApp (EApp (EMethodRef "filter") (EVar "hasConstructors")) (EVar "decls"))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "prog")) (EVar "builtinTypeCtors"))) (fa "ctorArity" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "prog")) (EVar "builtinArity")))) (fa "ctorType" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataCtorType") (EVar "d")) (EApp (EVar "newtypeCtorType") (EVar "d"))))) (EVar "prog")) (EVar "builtinCtorType")))) (fa "ctorFields" (EApp (EVar "oracleMap") (EApp (EApp (EDictApp "flatMap") (EVar "dataCtorFields")) (EVar "prog")))) (fa "ctorSiblings" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")) (fa "otherwiseBound" (EVar "otherwiseUnbound")) (fa "rejectedCtor" (ELam (PWild) (EVar "False"))))))))
+(DTypeSig false "hasConstructors" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "hasConstructors" ((PRec "DData" () false)) (EVar "True"))
+(DFunDef false "hasConstructors" ((PRec "DNewtype" () false)) (EVar "True"))
+(DFunDef false "hasConstructors" (PWild) (EVar "False"))
 (DData Abstract "OracleAcc" () ((variant "OracleAcc" (ConNamed (field "oaTypeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "String"))))) (field "oaArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "oaCtorType" (TyApp (TyCon "OrdMap") (TyCon "TabKey"))) (field "oaFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "oaSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))) ())
 (DTypeSig true "oracleAccEmpty" (TyCon "OracleAcc"))
 (DFunDef false "oracleAccEmpty" () (ERecordCreate "OracleAcc" ((fa "oaTypeCtors" (EListLit)) (fa "oaArity" (EVar "omEmpty")) (fa "oaCtorType" (EVar "omEmpty")) (fa "oaFields" (EVar "omEmpty")) (fa "oaSiblings" (EVar "omEmpty")))))
@@ -1839,9 +1956,9 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "oracleAccExtend" ((PVar "acc") (PVar "ds")) (ERecordCreate "OracleAcc" ((fa "oaTypeCtors" (EBinOp "++" (EFieldAccess (EVar "acc") "oaTypeCtors") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "ds")))) (fa "oaArity" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "ds")))) (fa "oaCtorType" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaCtorType")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataCtorType") (EVar "d")) (EApp (EVar "newtypeCtorType") (EVar "d"))))) (EVar "ds")))) (fa "oaFields" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaFields")) (EApp (EApp (EDictApp "flatMap") (EVar "dataCtorFields")) (EVar "ds")))) (fa "oaSiblings" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "ds")))))))
 (DTypeSig false "addAbsent" (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a")))))
 (DFunDef false "addAbsent" ((PVar "m") (PList)) (EVar "m"))
-(DFunDef false "addAbsent" ((PVar "m") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "m")) (EApp (EApp (EVar "addAbsent") (EVar "m")) (EVar "rest")) (EIf (EVar "otherwise") (EApp (EApp (EVar "addAbsent") (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "v")) (EVar "m"))) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "addAbsent" ((PVar "m") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "m")) (EApp (EApp (EVar "addAbsent") (EVar "m")) (EVar "rest")) (EIf (EVar "otherwise") (EApp (EApp (EVar "addAbsent") (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "v")) (EVar "m"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "buildOracleOver" (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Oracle"))))
-(DFunDef false "buildOracleOver" ((PVar "acc") (PVar "front")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "front")) (EFieldAccess (EVar "acc") "oaTypeCtors")) (EVar "builtinTypeCtors"))) (fa "ctorArity" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EVar "builtinArity")))) (fa "ctorType" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataCtorType") (EVar "d")) (EApp (EVar "newtypeCtorType") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaCtorType")) (EVar "builtinCtorType")))) (fa "ctorFields" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (EVar "dataCtorFields")) (EVar "front")))) (EFieldAccess (EVar "acc") "oaFields"))) (fa "ctorSiblings" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EDictApp "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")))))))
+(DFunDef false "buildOracleOver" ((PVar "acc") (PVar "front")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "front")) (EFieldAccess (EVar "acc") "oaTypeCtors")) (EVar "builtinTypeCtors"))) (fa "ctorArity" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EVar "builtinArity")))) (fa "ctorType" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataCtorType") (EVar "d")) (EApp (EVar "newtypeCtorType") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaCtorType")) (EVar "builtinCtorType")))) (fa "ctorFields" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (EVar "dataCtorFields")) (EVar "front")))) (EFieldAccess (EVar "acc") "oaFields"))) (fa "ctorSiblings" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EDictApp "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")) (fa "otherwiseBound" (EVar "otherwiseUnbound")) (fa "rejectedCtor" (ELam (PWild) (EVar "False"))))))))
 (DTypeSig true "oracleForPats" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Oracle"))))
 (DFunDef false "oracleForPats" ((PVar "oracle") (PVar "pats")) (ERecordUpdate (EVar "oracle") ((fa "scanOr" (EApp (EApp (EVar "anyList") (EVar "patHasOr")) (EVar "pats"))))))
 (DTypeSig false "oracleMap" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a"))))
@@ -1895,30 +2012,30 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "oGetCtorFields" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "oGetCtorFields" ((PVar "oracle") (PVar "c")) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorFields")))
 (DTypeSig true "oGetCtors" (TyFun (TyCon "Oracle") (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "oGetCtors" ((PVar "oracle") (PVar "t")) (EMatch (EApp (EVar "tupleArityOfName") (EApp (EVar "tabKeyName") (EVar "t"))) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit (EApp (EVar "tabKeyName") (EVar "t"))))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupTab") (EVar "t")) (EFieldAccess (EVar "oracle") "typeCtors")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "oGetCtors" ((PVar "oracle") (PVar "t")) (EMatch (EApp (EVar "tupleArityOfName") (EApp (EVar "tabKeyName") (EVar "t"))) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit (EApp (EVar "tabKeyName") (EVar "t"))))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupTab") (EVar "t")) (EFieldAccess (EVar "oracle") "typeCtors")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "oGetCtorType" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "TabKey")))))
-(DFunDef false "oGetCtorType" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EVar "c")))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorType")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "oGetCtorType" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EVar "c")))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorType")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "oGetArity" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "oGetArity" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" (PVar "a")) () (EVar "a")) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorArity"))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "oGetArity" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" (PVar "a")) () (EVar "a")) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorArity"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "desugarPat" (TyFun (TyCon "Oracle") (TyFun (TyCon "Pat") (TyCon "Pat"))))
 (DFunDef false "desugarPat" (PWild (PCon "PWild")) (EVar "PWild"))
 (DFunDef false "desugarPat" (PWild (PCon "PVar" PWild PWild PWild)) (EVar "PWild"))
-(DFunDef false "desugarPat" (PWild (PCon "PLit" (PCon "LBool" (PCon "True")))) (EApp (EApp (EVar "PCon") (ELit (LString "True"))) (EListLit)))
-(DFunDef false "desugarPat" (PWild (PCon "PLit" (PCon "LBool" (PCon "False")))) (EApp (EApp (EVar "PCon") (ELit (LString "False"))) (EListLit)))
-(DFunDef false "desugarPat" (PWild (PCon "PLit" (PCon "LUnit"))) (EApp (EApp (EVar "PCon") (EVar "unitCtor")) (EListLit)))
+(DFunDef false "desugarPat" (PWild (PCon "PLit" (PCon "LBool" (PCon "True")))) (EApp (EApp (EApp (EVar "PCon") (ELit (LString "True"))) (EVar "OriginBuiltin")) (EListLit)))
+(DFunDef false "desugarPat" (PWild (PCon "PLit" (PCon "LBool" (PCon "False")))) (EApp (EApp (EApp (EVar "PCon") (ELit (LString "False"))) (EVar "OriginBuiltin")) (EListLit)))
+(DFunDef false "desugarPat" (PWild (PCon "PLit" (PCon "LUnit"))) (EApp (EApp (EApp (EVar "PCon") (EVar "unitCtor")) (EVar "OriginBuiltin")) (EListLit)))
 (DFunDef false "desugarPat" (PWild (PCon "PLit" (PVar "l"))) (EApp (EVar "PLit") (EVar "l")))
-(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "PCon") (EApp (EVar "tupleCtorName") (EApp (EVar "listLen") (EVar "ps")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "desugarPat") (EVar "oracle"))) (EVar "ps"))))
-(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PCon" (PVar "c") (PVar "args"))) (EApp (EApp (EVar "PCon") (EApp (EApp (EVar "oracleCtorName") (EVar "oracle")) (EVar "c"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "desugarPat") (EVar "oracle"))) (EVar "args"))))
-(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "PCon") (EVar "listConsCtor")) (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "h")) (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "t")))))
-(DFunDef false "desugarPat" (PWild (PCon "PList" (PList))) (EApp (EApp (EVar "PCon") (EVar "listNilCtor")) (EListLit)))
-(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PList" (PCons (PVar "h") (PVar "rest")))) (EApp (EApp (EVar "PCon") (EVar "listConsCtor")) (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "h")) (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "PList") (EVar "rest"))))))
+(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PTuple" (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EApp (EVar "tupleCtorName") (EApp (EVar "listLen") (EVar "ps")))) (EVar "OriginBuiltin")) (EApp (EApp (EMethodRef "map") (EApp (EVar "desugarPat") (EVar "oracle"))) (EVar "ps"))))
+(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PCon" (PVar "c") (PVar "org") (PVar "args"))) (EApp (EApp (EApp (EVar "PCon") (EApp (EApp (EVar "oracleCtorName") (EVar "oracle")) (EVar "c"))) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EVar "desugarPat") (EVar "oracle"))) (EVar "args"))))
+(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EApp (EVar "PCon") (EVar "listConsCtor")) (EVar "OriginBuiltin")) (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "h")) (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "t")))))
+(DFunDef false "desugarPat" (PWild (PCon "PList" (PList))) (EApp (EApp (EApp (EVar "PCon") (EVar "listNilCtor")) (EVar "OriginBuiltin")) (EListLit)))
+(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PList" (PCons (PVar "h") (PVar "rest")))) (EApp (EApp (EApp (EVar "PCon") (EVar "listConsCtor")) (EVar "OriginBuiltin")) (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "h")) (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "PList") (EVar "rest"))))))
 (DFunDef false "desugarPat" ((PVar "oracle") (PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "p")))
 (DFunDef false "desugarPat" ((PVar "oracle") (PCon "PAnn" (PVar "p") PWild)) (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "p")))
-(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PRec" (PVar "name") (PVar "fields") PWild)) (EApp (EApp (EApp (EVar "desugarRecPat") (EVar "oracle")) (EApp (EApp (EVar "oracleCtorName") (EVar "oracle")) (EVar "name"))) (EVar "fields")))
+(DFunDef false "desugarPat" ((PVar "oracle") (PCon "PRec" (PVar "name") (PVar "org") (PVar "fields") PWild)) (EApp (EApp (EApp (EApp (EVar "desugarRecPat") (EVar "oracle")) (EApp (EApp (EVar "oracleCtorName") (EVar "oracle")) (EVar "name"))) (EVar "org")) (EVar "fields")))
 (DFunDef false "desugarPat" (PWild (PCon "PRng" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EVar "PRng") (EVar "lo")) (EVar "hi")) (EVar "incl")))
 (DFunDef false "desugarPat" ((PVar "oracle") (PCon "POr" (PVar "alts"))) (EApp (EVar "POr") (EApp (EApp (EMethodRef "map") (EApp (EVar "desugarPat") (EVar "oracle"))) (EVar "alts"))))
-(DTypeSig false "desugarRecPat" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyCon "Pat")))))
-(DFunDef false "desugarRecPat" ((PVar "oracle") (PVar "name") (PVar "fields")) (EMatch (EApp (EApp (EVar "oGetCtorFields") (EVar "oracle")) (EVar "name")) (arm (PCon "None") () (EVar "PWild")) (arm (PCon "Some" (PVar "fieldOrder")) () (EApp (EApp (EVar "PCon") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "lookupRecField") (EVar "oracle")) (EVar "fields"))) (EVar "fieldOrder"))))))
+(DTypeSig false "desugarRecPat" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyCon "Pat"))))))
+(DFunDef false "desugarRecPat" ((PVar "oracle") (PVar "name") (PVar "org") (PVar "fields")) (EMatch (EApp (EApp (EVar "oGetCtorFields") (EVar "oracle")) (EVar "name")) (arm (PCon "None") () (EVar "PWild")) (arm (PCon "Some" (PVar "fieldOrder")) () (EApp (EApp (EApp (EVar "PCon") (EVar "name")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "lookupRecField") (EVar "oracle")) (EVar "fields"))) (EVar "fieldOrder"))))))
 (DTypeSig false "oracleCtorName" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "oracleCtorName" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "c")) (arm (PList PWild (PVar "base")) () (EApp (EApp (EApp (EVar "oracleKnownName") (EVar "oracle")) (EVar "c")) (EVar "base"))) (arm PWild () (EVar "c"))))
 (DTypeSig false "oracleKnownName" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -1927,13 +2044,12 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "lookupRecField" ((PVar "oracle") (PVar "fields") (PVar "fn")) (EMatch (EApp (EApp (EVar "findRecField") (EVar "fn")) (EVar "fields")) (arm (PCon "None") () (EVar "PWild")) (arm (PCon "Some" (PCon "None")) () (EVar "PWild")) (arm (PCon "Some" (PCon "Some" (PVar "p"))) () (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EVar "p")))))
 (DTypeSig false "findRecField" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Pat"))))))
 (DFunDef false "findRecField" (PWild (PList)) (EVar "None"))
-(DFunDef false "findRecField" ((PVar "fn") (PCons (PCon "RecPatField" (PVar "f") PWild PWild (PVar "mPat")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "f") (EVar "fn")) (EApp (EVar "Some") (EVar "mPat")) (EIf (EVar "otherwise") (EApp (EApp (EVar "findRecField") (EVar "fn")) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "findRecField" ((PVar "fn") (PCons (PCon "RecPatField" (PVar "f") PWild PWild (PVar "mPat")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "f") (EVar "fn")) (EApp (EVar "Some") (EVar "mPat")) (EIf (EVar "otherwise") (EApp (EApp (EVar "findRecField") (EVar "fn")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "specializeCon" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))))))
-(DFunDef false "specializeCon" (PWild PWild (PList)) (EListLit))
-(DFunDef false "specializeCon" ((PVar "c") (PVar "arity") (PCons (PVar "row") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "specConRow") (EVar "c")) (EVar "arity")) (EVar "row")) (arm (PCon "Some" (PVar "r")) () (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EVar "arity")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EVar "arity")) (EVar "rest")))))
+(DFunDef false "specializeCon" ((PVar "c") (PVar "arity") (PVar "rows")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "row") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "specConRow") (EVar "c")) (EVar "arity")) (EVar "row")) (arm (PCon "Some" (PVar "r")) () (EBinOp "::" (EVar "r") (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "rows"))))
 (DTypeSig false "specConRow" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat")))))))
 (DFunDef false "specConRow" (PWild PWild (PList)) (EVar "None"))
-(DFunDef false "specConRow" ((PVar "c") PWild (PCons (PCon "PCon" (PVar "c2") (PVar "args")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "c2") (EVar "c")) (EApp (EVar "Some") (EBinOp "++" (EVar "args") (EVar "rest"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "specConRow" ((PVar "c") PWild (PCons (PCon "PCon" (PVar "c2") PWild (PVar "args")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "c2") (EVar "c")) (EApp (EVar "Some") (EBinOp "++" (EVar "args") (EVar "rest"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "specConRow" (PWild (PVar "arity") (PCons (PCon "PWild") (PVar "rest"))) (EApp (EVar "Some") (EBinOp "++" (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PWild")) (EVar "rest"))))
 (DFunDef false "specConRow" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "specializeLit" (TyFun (TyCon "Lit") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))))))
@@ -1963,13 +2079,13 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "defRow" (PWild) (EVar "None"))
 (DTypeSig false "headCtors" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "headCtors" ((PList)) (EListLit))
-(DFunDef false "headCtors" ((PCons (PCons (PCon "PCon" (PVar "c") PWild) PWild) (PVar "rest"))) (EBinOp "::" (EVar "c") (EApp (EVar "headCtors") (EVar "rest"))))
+(DFunDef false "headCtors" ((PCons (PCons (PCon "PCon" (PVar "c") PWild PWild) PWild) (PVar "rest"))) (EBinOp "::" (EVar "c") (EApp (EVar "headCtors") (EVar "rest"))))
 (DFunDef false "headCtors" ((PCons PWild (PVar "rest"))) (EApp (EVar "headCtors") (EVar "rest")))
 (DTypeSig false "columnCtors" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "columnCtors" ((PVar "oracle") (PCon "Some" (PVar "t")) PWild) (EApp (EApp (EVar "oGetCtors") (EVar "oracle")) (EVar "t")))
 (DFunDef false "columnCtors" ((PVar "oracle") (PCon "None") (PVar "pmat")) (EApp (EApp (EVar "siblingsOfHeads") (EVar "oracle")) (EApp (EVar "headCtors") (EVar "pmat"))))
 (DTypeSig true "oGetCtorSiblings" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "oGetCtorSiblings" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit (EVar "c")))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorSiblings")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "oGetCtorSiblings" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit (EVar "c")))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorSiblings")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "siblingsOfHeads" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "siblingsOfHeads" (PWild (PList)) (EVar "None"))
 (DFunDef false "siblingsOfHeads" ((PVar "oracle") (PCons (PVar "c") (PVar "cs"))) (EMatch (EApp (EApp (EVar "oGetCtorSiblings") (EVar "oracle")) (EVar "c")) (arm (PCon "Some" (PVar "names")) () (EApp (EVar "Some") (EVar "names"))) (arm (PCon "None") () (EApp (EApp (EVar "siblingsOfHeads") (EVar "oracle")) (EVar "cs")))))
@@ -1978,16 +2094,16 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "useful" (PWild PWild (PCons PWild PWild) (PList)) (EVar "False"))
 (DFunDef false "useful" ((PVar "oracle") (PVar "col0") (PVar "pmat") (PCons (PVar "h") (PVar "restQ"))) (EApp (EApp (EApp (EApp (EApp (EVar "usefulHead") (EVar "oracle")) (EVar "col0")) (EApp (EApp (EVar "expandOrHeads") (EVar "oracle")) (EVar "pmat"))) (EVar "h")) (EVar "restQ")))
 (DTypeSig false "expandOrHeads" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))))))
-(DFunDef false "expandOrHeads" ((PVar "oracle") (PVar "pmat")) (EIf (EBinOp "&&" (EFieldAccess (EVar "oracle") "scanOr") (EApp (EApp (EVar "anyList") (EVar "isOrHead")) (EVar "pmat"))) (EApp (EVar "expandOrRows") (EVar "pmat")) (EIf (EVar "otherwise") (EVar "pmat") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "expandOrHeads" ((PVar "oracle") (PVar "pmat")) (EIf (EBinOp "&&" (EFieldAccess (EVar "oracle") "scanOr") (EApp (EApp (EVar "anyList") (EVar "isOrHead")) (EVar "pmat"))) (EApp (EVar "expandOrRows") (EVar "pmat")) (EIf (EVar "otherwise") (EVar "pmat") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "isOrHead" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))
 (DFunDef false "isOrHead" ((PCons (PCon "POr" PWild) PWild)) (EVar "True"))
 (DFunDef false "isOrHead" (PWild) (EVar "False"))
 (DTypeSig false "expandOrRows" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))))
 (DFunDef false "expandOrRows" ((PList)) (EListLit))
-(DFunDef false "expandOrRows" ((PCons (PCons (PCon "POr" (PVar "alts")) (PVar "tl")) (PVar "rows"))) (EApp (EVar "expandOrRows") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "_s")) (EBinOp "::" (EVar "_s") (EVar "tl")))) (EVar "alts")) (EVar "rows"))))
+(DFunDef false "expandOrRows" ((PCons (PCons (PCon "POr" (PVar "alts")) (PVar "tl")) (PVar "rows"))) (EApp (EVar "expandOrRows") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "$sec$s") (EVar "tl")))) (EVar "alts")) (EVar "rows"))))
 (DFunDef false "expandOrRows" ((PCons (PVar "row") (PVar "rows"))) (EBinOp "::" (EVar "row") (EApp (EVar "expandOrRows") (EVar "rows"))))
 (DTypeSig false "usefulHead" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))))))
-(DFunDef false "usefulHead" ((PVar "oracle") PWild (PVar "pmat") (PCon "PCon" (PVar "c") (PVar "args")) (PVar "restQ")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EApp (EVar "listLen") (EVar "args"))) (EVar "pmat"))) (EBinOp "++" (EVar "args") (EVar "restQ"))))
+(DFunDef false "usefulHead" ((PVar "oracle") PWild (PVar "pmat") (PCon "PCon" (PVar "c") PWild (PVar "args")) (PVar "restQ")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EApp (EVar "listLen") (EVar "args"))) (EVar "pmat"))) (EBinOp "++" (EVar "args") (EVar "restQ"))))
 (DFunDef false "usefulHead" ((PVar "oracle") PWild (PVar "pmat") (PCon "PLit" (PVar "l")) (PVar "restQ")) (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EApp (EVar "specializeLit") (EVar "l")) (EVar "pmat"))) (EVar "restQ")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EVar "restQ"))))
 (DFunDef false "usefulHead" ((PVar "oracle") (PVar "col0") (PVar "pmat") (PCon "POr" (PVar "alts")) (PVar "restQ")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "col0")) (EVar "pmat")) (EBinOp "::" (EVar "a") (EVar "restQ"))))) (EVar "alts")))
 (DFunDef false "usefulHead" ((PVar "oracle") (PVar "col0") (PVar "pmat") PWild (PVar "restQ")) (EApp (EApp (EApp (EApp (EVar "usefulWild") (EVar "oracle")) (EVar "col0")) (EVar "pmat")) (EVar "restQ")))
@@ -1999,12 +2115,12 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "usefulCovered" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool"))))))
 (DFunDef false "usefulCovered" ((PVar "oracle") (PVar "ctors") (PVar "pmat") (PVar "restQ")) (EApp (EApp (EApp (EApp (EApp (EVar "usefulBuckets") (EVar "oracle")) (EVar "ctors")) (EVar "pmat")) (EVar "restQ")) (EApp (EApp (EVar "headBuckets") (EVar "pmat")) (EVar "omEmpty"))))
 (DTypeSig false "usefulBuckets" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))) (TyCon "Bool")))))))
-(DFunDef false "usefulBuckets" ((PVar "oracle") (PVar "ctors") (PVar "pmat") (PVar "restQ") (PVar "buckets")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "allCovered") (EVar "ctors")) (EVar "buckets"))) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EVar "restQ")) (EIf (EApp (EVar "anyWildHead") (EVar "pmat")) (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "usefulBranch") (EVar "oracle")) (EVar "pmat")) (EVar "restQ"))) (EVar "ctors")) (EIf (EVar "otherwise") (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "usefulBranchIn") (EVar "oracle")) (EVar "buckets")) (EVar "restQ"))) (EVar "ctors")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "usefulBuckets" ((PVar "oracle") (PVar "ctors") (PVar "pmat") (PVar "restQ") (PVar "buckets")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "allCovered") (EVar "ctors")) (EVar "buckets"))) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EVar "restQ")) (EIf (EApp (EVar "anyWildHead") (EVar "pmat")) (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "usefulBranch") (EVar "oracle")) (EVar "pmat")) (EVar "restQ"))) (EVar "ctors")) (EIf (EVar "otherwise") (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "usefulBranchIn") (EVar "oracle")) (EVar "buckets")) (EVar "restQ"))) (EVar "ctors")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "headBuckets" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))))))
 (DFunDef false "headBuckets" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "headBuckets" ((PCons (PVar "row") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "headBuckets") (EVar "rest")) (EApp (EApp (EVar "headBucketRow") (EVar "row")) (EVar "acc"))))
 (DTypeSig false "headBucketRow" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))))))
-(DFunDef false "headBucketRow" ((PCons (PCon "PCon" (PVar "c") (PVar "args")) (PVar "tl")) (PVar "acc")) (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EBinOp "::" (EBinOp "++" (EVar "args") (EVar "tl")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EVar "acc"))))) (EVar "acc")))
+(DFunDef false "headBucketRow" ((PCons (PCon "PCon" (PVar "c") PWild (PVar "args")) (PVar "tl")) (PVar "acc")) (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EBinOp "::" (EBinOp "++" (EVar "args") (EVar "tl")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EVar "acc"))))) (EVar "acc")))
 (DFunDef false "headBucketRow" (PWild (PVar "acc")) (EVar "acc"))
 (DTypeSig false "anyWildHead" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyCon "Bool")))
 (DFunDef false "anyWildHead" ((PList)) (EVar "False"))
@@ -2020,13 +2136,13 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "patUnreachable" ((PVar "oracle") (PVar "col0") (PVar "precMatrix") (PVar "qpat")) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "col0")) (EVar "precMatrix")) (EListLit (EVar "qpat")))))
 (DTypeSig true "patHasRange" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "patHasRange" ((PCon "PRng" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "patHasRange" ((PCon "PCon" PWild (PVar "args"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "args")))
+(DFunDef false "patHasRange" ((PCon "PCon" PWild PWild (PVar "args"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "args")))
 (DFunDef false "patHasRange" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "||" (EApp (EVar "patHasRange") (EVar "h")) (EApp (EVar "patHasRange") (EVar "t"))))
 (DFunDef false "patHasRange" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "ps")))
 (DFunDef false "patHasRange" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "ps")))
 (DFunDef false "patHasRange" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patHasRange") (EVar "p")))
 (DFunDef false "patHasRange" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "ps")))
-(DFunDef false "patHasRange" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EVar "anyList") (EVar "recFieldHasRange")) (EVar "fields")))
+(DFunDef false "patHasRange" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "anyList") (EVar "recFieldHasRange")) (EVar "fields")))
 (DFunDef false "patHasRange" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patHasRange") (EVar "p")))
 (DFunDef false "patHasRange" ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild))) (EVar "False"))
 (DTypeSig false "recFieldHasRange" (TyFun (TyCon "RecPatField") (TyCon "Bool")))
@@ -2040,26 +2156,26 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "witnessWild" ((PVar "oracle") (PCon "None") (PVar "pmat") (PVar "ncols")) (EApp (EApp (EVar "witnessPrepend") (EVar "PWild")) (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EBinOp "-" (EVar "ncols") (ELit (LInt 1))))))
 (DFunDef false "witnessWild" ((PVar "oracle") (PCon "Some" (PVar "ctors")) (PVar "pmat") (PVar "ncols")) (EApp (EApp (EApp (EApp (EVar "witnessSig") (EVar "oracle")) (EVar "ctors")) (EVar "pmat")) (EVar "ncols")))
 (DTypeSig false "witnessSig" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat"))))))))
-(DFunDef false "witnessSig" ((PVar "oracle") (PVar "ctors") (PVar "pmat") (PVar "ncols")) (EBlock (DoLet false false (PVar "buckets") (EApp (EApp (EVar "headBuckets") (EVar "pmat")) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EApp (EVar "allCovered") (EVar "ctors")) (EVar "buckets")) (EBlock (DoLet false false (PVar "branchRows") (EIf (EApp (EVar "anyWildHead") (EVar "pmat")) (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EApp (EApp (EVar "oGetArity") (EVar "oracle")) (EVar "c"))) (EVar "pmat"))) (ELam ((PVar "c")) (EApp (EVar "reverseL") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EVar "buckets"))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "firstWitnessBranch") (EVar "oracle")) (EVar "ctors")) (EVar "branchRows")) (EVar "ncols")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "_s")) (EBinOp "::" (EApp (EApp (EApp (EVar "missingCtorPat") (EVar "oracle")) (EVar "ctors")) (EVar "buckets")) (EVar "_s")))) (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EBinOp "-" (EVar "ncols") (ELit (LInt 1)))))))))
+(DFunDef false "witnessSig" ((PVar "oracle") (PVar "ctors") (PVar "pmat") (PVar "ncols")) (EBlock (DoLet false false (PVar "buckets") (EApp (EApp (EVar "headBuckets") (EVar "pmat")) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EApp (EVar "allCovered") (EVar "ctors")) (EVar "buckets")) (EBlock (DoLet false false (PVar "branchRows") (EIf (EApp (EVar "anyWildHead") (EVar "pmat")) (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EApp (EApp (EVar "oGetArity") (EVar "oracle")) (EVar "c"))) (EVar "pmat"))) (ELam ((PVar "c")) (EApp (EVar "reverseL") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EVar "buckets"))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "firstWitnessBranch") (EVar "oracle")) (EVar "ctors")) (EVar "branchRows")) (EVar "ncols")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EApp (EApp (EVar "missingCtorPat") (EVar "oracle")) (EVar "ctors")) (EVar "buckets")) (EVar "$sec$s")))) (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EBinOp "-" (EVar "ncols") (ELit (LInt 1)))))))))
 (DTypeSig false "firstWitnessBranch" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat"))))))))
 (DFunDef false "firstWitnessBranch" ((PVar "oracle") (PVar "xs0") (PVar "branchRows") (PVar "ncols")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "c") (PVar "cs"))) (EMatch (EApp (EApp (EApp (EApp (EVar "witnessBranch") (EVar "oracle")) (EVar "c")) (EApp (EVar "branchRows") (EVar "c"))) (EVar "ncols")) (arm (PCon "Some" (PVar "w")) () (EApp (EVar "Some") (EVar "w"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "cs"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "witnessBranch" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat"))))))))
-(DFunDef false "witnessBranch" ((PVar "oracle") (PVar "c") (PVar "rows") (PVar "ncols")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "oGetArity") (EVar "oracle")) (EVar "c"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "ws")) (EBinOp "::" (EApp (EApp (EVar "PCon") (EVar "c")) (EApp (EApp (EVar "take") (EVar "a")) (EVar "ws"))) (EApp (EApp (EVar "drop") (EVar "a")) (EVar "ws"))))) (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EVar "None")) (EVar "rows")) (EBinOp "-" (EBinOp "+" (EVar "a") (EVar "ncols")) (ELit (LInt 1))))))))
+(DFunDef false "witnessBranch" ((PVar "oracle") (PVar "c") (PVar "rows") (PVar "ncols")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "oGetArity") (EVar "oracle")) (EVar "c"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "ws")) (EBinOp "::" (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved")) (EApp (EApp (EVar "take") (EVar "a")) (EVar "ws"))) (EApp (EApp (EVar "drop") (EVar "a")) (EVar "ws"))))) (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EVar "None")) (EVar "rows")) (EBinOp "-" (EBinOp "+" (EVar "a") (EVar "ncols")) (ELit (LInt 1))))))))
 (DTypeSig false "witnessPrepend" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat"))))))
 (DFunDef false "witnessPrepend" (PWild (PCon "None")) (EVar "None"))
 (DFunDef false "witnessPrepend" ((PVar "p") (PCon "Some" (PVar "ws"))) (EApp (EVar "Some") (EBinOp "::" (EVar "p") (EVar "ws"))))
 (DTypeSig false "missingCtorPat" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))) (TyCon "Pat")))))
-(DFunDef false "missingCtorPat" ((PVar "oracle") (PVar "ctors") (PVar "present")) (EMatch (EApp (EApp (EVar "firstMissing") (EVar "ctors")) (EVar "present")) (arm (PCon "None") () (EVar "PWild")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EVar "PCon") (EVar "c")) (EApp (EApp (EVar "replicate") (EApp (EApp (EVar "oGetArity") (EVar "oracle")) (EVar "c"))) (EVar "PWild"))))))
+(DFunDef false "missingCtorPat" ((PVar "oracle") (PVar "ctors") (PVar "present")) (EMatch (EApp (EApp (EVar "firstMissing") (EVar "ctors")) (EVar "present")) (arm (PCon "None") () (EVar "PWild")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved")) (EApp (EApp (EVar "replicate") (EApp (EApp (EVar "oGetArity") (EVar "oracle")) (EVar "c"))) (EVar "PWild"))))))
 (DTypeSig false "firstMissing" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "firstMissing" ((PList) PWild) (EVar "None"))
 (DFunDef false "firstMissing" ((PCons (PVar "c") (PVar "cs")) (PVar "present")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "present")) (EApp (EApp (EVar "firstMissing") (EVar "cs")) (EVar "present")) (EApp (EVar "Some") (EVar "c"))))
 (DTypeSig true "renderWitness" (TyFun (TyCon "Pat") (TyCon "String")))
 (DFunDef false "renderWitness" ((PVar "p")) (EApp (EApp (EVar "renderWit") (EVar "False")) (EVar "p")))
 (DTypeSig false "renderWit" (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyCon "String"))))
-(DFunDef false "renderWit" ((PVar "paren") (PCon "PCon" (PVar "c") (PVar "args"))) (EApp (EApp (EApp (EVar "renderConWit") (EVar "paren")) (EVar "c")) (EVar "args")))
+(DFunDef false "renderWit" ((PVar "paren") (PCon "PCon" (PVar "c") PWild (PVar "args"))) (EApp (EApp (EApp (EVar "renderConWit") (EVar "paren")) (EVar "c")) (EVar "args")))
 (DFunDef false "renderWit" (PWild PWild) (ELit (LString "_")))
 (DTypeSig false "renderConWit" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "String")))))
-(DFunDef false "renderConWit" ((PVar "paren") (PVar "c") (PVar "args")) (EIf (EBinOp "==" (EVar "c") (EVar "listNilCtor")) (ELit (LString "[]")) (EIf (EBinOp "==" (EVar "c") (EVar "listConsCtor")) (EApp (EApp (EVar "renderCons") (EVar "paren")) (EVar "args")) (EIf (EBinOp "==" (EVar "c") (EVar "unitCtor")) (ELit (LString "()")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderWit") (EVar "False"))) (EVar "args"))))) (ELit (LString ")")))) (arm PWild () (EIf (EApp (EVar "isEmptyArgs") (EVar "args")) (EVar "c") (EIf (EVar "otherwise") (EApp (EApp (EVar "parenWrapWit") (EVar "paren")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderWit") (EVar "True"))) (EVar "args"))))) (ELit (LString "")))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))))))
+(DFunDef false "renderConWit" ((PVar "paren") (PVar "c") (PVar "args")) (EIf (EBinOp "==" (EVar "c") (EVar "listNilCtor")) (ELit (LString "[]")) (EIf (EBinOp "==" (EVar "c") (EVar "listConsCtor")) (EApp (EApp (EVar "renderCons") (EVar "paren")) (EVar "args")) (EIf (EBinOp "==" (EVar "c") (EVar "unitCtor")) (ELit (LString "()")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderWit") (EVar "False"))) (EVar "args"))))) (ELit (LString ")")))) (arm PWild () (EIf (EApp (EVar "isEmptyArgs") (EVar "args")) (EVar "c") (EIf (EVar "otherwise") (EApp (EApp (EVar "parenWrapWit") (EVar "paren")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderWit") (EVar "True"))) (EVar "args"))))) (ELit (LString "")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
 (DTypeSig false "renderCons" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "String"))))
 (DFunDef false "renderCons" ((PVar "paren") (PCons (PVar "h") (PCons (PVar "t") PWild))) (EApp (EApp (EVar "parenWrapWit") (EVar "paren")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "renderWit") (EVar "True")) (EVar "h")))) (ELit (LString " :: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "renderWit") (EVar "False")) (EVar "t")))) (ELit (LString "")))))
 (DFunDef false "renderCons" (PWild PWild) (ELit (LString "_ :: _")))
@@ -2075,40 +2191,48 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "isIrrefutablePat" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "allList") (EVar "isIrrefutablePat")) (EVar "ps")))
 (DFunDef false "isIrrefutablePat" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "isIrrefutablePat") (EVar "p")))
 (DFunDef false "isIrrefutablePat" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "isIrrefutablePat")) (EVar "ps")))
-(DFunDef false "isIrrefutablePat" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EVar "allList") (EVar "recFieldIrrefutable")) (EVar "fields")))
+(DFunDef false "isIrrefutablePat" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "allList") (EVar "recFieldIrrefutable")) (EVar "fields")))
 (DFunDef false "isIrrefutablePat" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "isIrrefutablePat") (EVar "p")))
-(DFunDef false "isIrrefutablePat" ((POr (PCon "PLit" PWild) (PCon "PCon" PWild PWild) (PCon "PCons" PWild PWild) (PCon "PList" PWild) (PCon "PRng" PWild PWild PWild))) (EVar "False"))
+(DFunDef false "isIrrefutablePat" ((POr (PCon "PLit" PWild) (PCon "PCon" PWild PWild PWild) (PCon "PCons" PWild PWild) (PCon "PList" PWild) (PCon "PRng" PWild PWild PWild))) (EVar "False"))
 (DTypeSig false "recFieldIrrefutable" (TyFun (TyCon "RecPatField") (TyCon "Bool")))
 (DFunDef false "recFieldIrrefutable" ((PCon "RecPatField" PWild PWild PWild (PCon "None"))) (EVar "True"))
 (DFunDef false "recFieldIrrefutable" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "isIrrefutablePat") (EVar "p")))
-(DTypeSig false "boolAlwaysTrue" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "boolAlwaysTrue" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "boolAlwaysTrue") (EVar "e")))
-(DFunDef false "boolAlwaysTrue" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "boolAlwaysTrue") (EVar "e")))
-(DFunDef false "boolAlwaysTrue" ((PCon "EVar" (PLit (LString "otherwise")))) (EVar "True"))
-(DFunDef false "boolAlwaysTrue" ((PCon "EVar" (PLit (LString "True")))) (EVar "True"))
-(DFunDef false "boolAlwaysTrue" ((PCon "ELit" (PCon "LBool" (PCon "True")))) (EVar "True"))
-(DFunDef false "boolAlwaysTrue" (PWild) (EVar "False"))
-(DTypeSig false "guardAlwaysFires" (TyFun (TyCon "Guard") (TyCon "Bool")))
-(DFunDef false "guardAlwaysFires" ((PCon "GBool" (PVar "e"))) (EApp (EVar "boolAlwaysTrue") (EVar "e")))
-(DFunDef false "guardAlwaysFires" ((PCon "GBind" (PVar "p") PWild)) (EApp (EVar "isIrrefutablePat") (EVar "p")))
-(DTypeSig false "guardsDecidablyExhaustive" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Bool")))
-(DFunDef false "guardsDecidablyExhaustive" ((PVar "gs")) (EApp (EApp (EVar "allList") (EVar "guardAlwaysFires")) (EVar "gs")))
-(DTypeSig false "guardArmsTotal" (TyFun (TyApp (TyCon "List") (TyCon "GuardArm")) (TyCon "Bool")))
-(DFunDef false "guardArmsTotal" ((PVar "arms")) (EApp (EApp (EVar "anyList") (EVar "guardArmTotal")) (EVar "arms")))
-(DTypeSig false "guardArmTotal" (TyFun (TyCon "GuardArm") (TyCon "Bool")))
-(DFunDef false "guardArmTotal" ((PCon "GuardArm" (PVar "gs") PWild)) (EApp (EVar "guardsDecidablyExhaustive") (EVar "gs")))
-(DTypeSig false "clauseGuardsTotal" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyCon "Bool")))
-(DFunDef false "clauseGuardsTotal" ((PTuple PWild (PCon "EGuards" (PVar "arms")))) (EApp (EVar "guardArmsTotal") (EVar "arms")))
-(DFunDef false "clauseGuardsTotal" (PWild) (EVar "True"))
-(DTypeSig false "clauseIsGuardedPartial" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyCon "Bool")))
-(DFunDef false "clauseIsGuardedPartial" ((PTuple PWild (PCon "EGuards" (PVar "arms")))) (EApp (EVar "not") (EApp (EVar "guardArmsTotal") (EVar "arms"))))
-(DFunDef false "clauseIsGuardedPartial" (PWild) (EVar "False"))
+(DTypeSig false "boolAlwaysTrue" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "boolAlwaysTrue" ((PVar "bound") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "boolAlwaysTrue") (EVar "bound")) (EVar "e")))
+(DFunDef false "boolAlwaysTrue" ((PVar "bound") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "boolAlwaysTrue") (EVar "bound")) (EVar "e")))
+(DFunDef false "boolAlwaysTrue" ((PVar "bound") (PCon "EVar" (PLit (LString "otherwise")))) (EApp (EVar "not") (EApp (EVar "bound") (ELit LUnit))))
+(DFunDef false "boolAlwaysTrue" (PWild (PCon "EVar" (PLit (LString "True")))) (EVar "True"))
+(DFunDef false "boolAlwaysTrue" (PWild (PCon "ELit" (PCon "LBool" (PCon "True")))) (EVar "True"))
+(DFunDef false "boolAlwaysTrue" (PWild PWild) (EVar "False"))
+(DTypeSig false "guardAlwaysFires" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyCon "Guard") (TyCon "Bool"))))
+(DFunDef false "guardAlwaysFires" ((PVar "bound") (PCon "GBool" (PVar "e"))) (EApp (EApp (EVar "boolAlwaysTrue") (EVar "bound")) (EVar "e")))
+(DFunDef false "guardAlwaysFires" (PWild (PCon "GBind" (PVar "p") PWild)) (EApp (EVar "isIrrefutablePat") (EVar "p")))
+(DTypeSig false "guardsDecidablyExhaustive" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Bool"))))
+(DFunDef false "guardsDecidablyExhaustive" ((PVar "bound") (PVar "gs")) (EApp (EApp (EVar "allList") (EApp (EVar "guardAlwaysFires") (EVar "bound"))) (EVar "gs")))
+(DTypeSig false "guardArmsTotal" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "GuardArm")) (TyCon "Bool"))))
+(DFunDef false "guardArmsTotal" ((PVar "bound") (PVar "arms")) (EApp (EApp (EVar "anyList") (EApp (EVar "guardArmTotal") (EVar "bound"))) (EVar "arms")))
+(DTypeSig false "guardArmTotal" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyCon "GuardArm") (TyCon "Bool"))))
+(DFunDef false "guardArmTotal" ((PVar "bound") (PCon "GuardArm" (PVar "gs") PWild)) (EApp (EApp (EVar "guardsDecidablyExhaustive") (EVar "bound")) (EVar "gs")))
+(DTypeSig false "clauseGuardsTotal" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyCon "Bool"))))
+(DFunDef false "clauseGuardsTotal" ((PVar "bound") (PTuple PWild (PCon "EGuards" (PVar "arms")))) (EApp (EApp (EVar "guardArmsTotal") (EVar "bound")) (EVar "arms")))
+(DFunDef false "clauseGuardsTotal" (PWild PWild) (EVar "True"))
+(DTypeSig false "clauseIsGuardedPartial" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyCon "Bool"))))
+(DFunDef false "clauseIsGuardedPartial" ((PVar "bound") (PTuple PWild (PCon "EGuards" (PVar "arms")))) (EApp (EVar "not") (EApp (EApp (EVar "guardArmsTotal") (EVar "bound")) (EVar "arms"))))
+(DFunDef false "clauseIsGuardedPartial" (PWild PWild) (EVar "False"))
 (DTypeSig false "clausePats" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "clausePats" ((PTuple (PVar "pats") PWild)) (EVar "pats"))
 (DTypeSig false "guardWarning" (TyCon "String"))
 (DFunDef false "guardWarning" () (ELit (LString "Warning: guards may not be exhaustive")))
+(DTypeSig false "plainCatchAll" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyCon "Bool")))
+(DFunDef false "plainCatchAll" ((PTuple PWild (PCon "EGuards" PWild))) (EVar "False"))
+(DFunDef false "plainCatchAll" ((PTuple (PVar "pats") PWild)) (EApp (EApp (EVar "allList") (EVar "plainParameter")) (EVar "pats")))
+(DTypeSig false "plainParameter" (TyFun (TyCon "Pat") (TyCon "Bool")))
+(DFunDef false "plainParameter" ((PCon "PVar" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "plainParameter" ((PCon "PWild")) (EVar "True"))
+(DFunDef false "plainParameter" (PWild) (EVar "False"))
 (DTypeSig false "checkGroup" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
-(DFunDef false "checkGroup" ((PVar "oracle") (PVar "name") (PVar "clauses")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "/=" (EApp (EVar "listLen") (EApp (EVar "clausePats") (EVar "c"))) (EApp (EVar "groupArity") (EVar "clauses"))))) (EVar "clauses")) (EListLit) (EIf (EApp (EApp (EVar "anyList") (EVar "clauseIsGuardedPartial")) (EVar "clauses")) (EApp (EApp (EVar "checkGroupCovered") (EVar "oracle")) (EVar "clauses")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "checkGroupClauses") (EVar "oracle")) (EVar "name")) (EVar "clauses")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "checkGroup" (PWild PWild (PList (PVar "clause"))) (EIf (EApp (EVar "plainCatchAll") (EVar "clause")) (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "checkGroup" ((PVar "oracle") (PVar "name") (PVar "clauses")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "/=" (EApp (EVar "listLen") (EApp (EVar "clausePats") (EVar "c"))) (EApp (EVar "groupArity") (EVar "clauses"))))) (EVar "clauses")) (EListLit) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EApp (EApp (EVar "anyList") (EApp (EVar "holdsRejectedCtor") (EVar "oracle"))) (EApp (EVar "clausePats") (EVar "c"))))) (EVar "clauses")) (EListLit) (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "clauseIsGuardedPartial") (EFieldAccess (EVar "oracle") "otherwiseBound"))) (EVar "clauses")) (EApp (EApp (EVar "checkGroupCovered") (EVar "oracle")) (EVar "clauses")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "checkGroupClauses") (EVar "oracle")) (EVar "name")) (EVar "clauses")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "checkGroupCovered" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "checkGroupCovered" ((PVar "oracle") (PVar "clauses")) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "groupArity") (EVar "clauses"))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "totalClauseRows") (EVar "oracle")) (EVar "clauses"))) (DoLet false false (PVar "query") (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "PTuple") (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PWild")))))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EApp (EVar "tupleCtorName") (EVar "arity"))))) (EVar "rows")) (EVar "query")) (EListLit (ETuple (EVar "WGuardInexhaustive") (EVar "guardWarning") (EApp (EVar "groupLoc") (EVar "clauses")))) (EListLit)))))
 (DTypeSig false "checkGroupClauses" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
@@ -2116,7 +2240,7 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "nonExhaustiveClausesMsg" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyCon "String"))))))
 (DFunDef false "nonExhaustiveClausesMsg" ((PVar "oracle") (PVar "name") (PVar "arity") (PVar "rows")) (EMatch (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EApp (EVar "tupleCtorName") (EVar "arity"))))) (EVar "rows")) (ELit (LInt 1))) (arm (PCon "Some" (PCons (PVar "w") PWild)) () (EBlock (DoLet false false (PVar "witnessStr") (EApp (EApp (EVar "renderClauseWitness") (EVar "arity")) (EVar "w"))) (DoLet false false (PVar "hint") (EBinOp "++" (EBinOp "++" (ELit (LString "add a `")) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "` clause")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive clauses of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: missing `"))) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "")))))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive clauses of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: not all cases are covered"))))))
 (DTypeSig false "renderClauseWitness" (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyCon "String"))))
-(DFunDef false "renderClauseWitness" ((PLit (LInt 1)) (PCon "PCon" PWild (PCons (PVar "inner") PWild))) (EApp (EVar "renderWitness") (EVar "inner")))
+(DFunDef false "renderClauseWitness" ((PLit (LInt 1)) (PCon "PCon" PWild PWild (PCons (PVar "inner") PWild))) (EApp (EVar "renderWitness") (EVar "inner")))
 (DFunDef false "renderClauseWitness" (PWild (PVar "w")) (EApp (EVar "renderWitness") (EVar "w")))
 (DTypeSig false "groupLoc" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "groupLoc" ((PList)) (EVar "None"))
@@ -2133,12 +2257,25 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "guardCondsLoc" ((PList)) (EVar "None"))
 (DFunDef false "guardCondsLoc" ((PCons (PCon "GBool" (PVar "e")) (PVar "rest"))) (EMatch (EApp (EVar "clauseBodyLoc") (EVar "e")) (arm (PCon "Some" (PVar "l")) () (EApp (EVar "Some") (EVar "l"))) (arm (PCon "None") () (EApp (EVar "guardCondsLoc") (EVar "rest")))))
 (DFunDef false "guardCondsLoc" ((PCons (PCon "GBind" PWild (PVar "e")) (PVar "rest"))) (EMatch (EApp (EVar "clauseBodyLoc") (EVar "e")) (arm (PCon "Some" (PVar "l")) () (EApp (EVar "Some") (EVar "l"))) (arm (PCon "None") () (EApp (EVar "guardCondsLoc") (EVar "rest")))))
+(DTypeSig false "holdsRejectedCtor" (TyFun (TyCon "Oracle") (TyFun (TyCon "Pat") (TyCon "Bool"))))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EBinOp "||" (EApp (EFieldAccess (EVar "oracle") "rejectedCtor") (EVar "c")) (EApp (EApp (EVar "anyList") (EApp (EVar "holdsRejectedCtor") (EVar "oracle"))) (EVar "ps"))))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PRec" (PVar "c") PWild (PVar "fields") PWild)) (EBinOp "||" (EApp (EFieldAccess (EVar "oracle") "rejectedCtor") (EVar "c")) (EApp (EApp (EVar "anyList") (EApp (EVar "recFieldHoldsRejected") (EVar "oracle"))) (EVar "fields"))))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "||" (EApp (EApp (EVar "holdsRejectedCtor") (EVar "oracle")) (EVar "h")) (EApp (EApp (EVar "holdsRejectedCtor") (EVar "oracle")) (EVar "t"))))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EApp (EVar "holdsRejectedCtor") (EVar "oracle"))) (EVar "ps")))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EApp (EVar "holdsRejectedCtor") (EVar "oracle"))) (EVar "ps")))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EApp (EVar "holdsRejectedCtor") (EVar "oracle"))) (EVar "ps")))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EApp (EVar "holdsRejectedCtor") (EVar "oracle")) (EVar "p")))
+(DFunDef false "holdsRejectedCtor" ((PVar "oracle") (PCon "PAnn" (PVar "p") PWild)) (EApp (EApp (EVar "holdsRejectedCtor") (EVar "oracle")) (EVar "p")))
+(DFunDef false "holdsRejectedCtor" (PWild (POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EVar "False"))
+(DTypeSig false "recFieldHoldsRejected" (TyFun (TyCon "Oracle") (TyFun (TyCon "RecPatField") (TyCon "Bool"))))
+(DFunDef false "recFieldHoldsRejected" ((PVar "oracle") (PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EApp (EVar "holdsRejectedCtor") (EVar "oracle")) (EVar "p")))
+(DFunDef false "recFieldHoldsRejected" (PWild PWild) (EVar "False"))
 (DTypeSig false "groupArity" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyCon "Int")))
 (DFunDef false "groupArity" ((PList)) (ELit (LInt 0)))
 (DFunDef false "groupArity" ((PCons (PVar "c") PWild)) (EApp (EVar "listLen") (EApp (EVar "clausePats") (EVar "c"))))
 (DTypeSig false "totalClauseRows" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))))))
 (DFunDef false "totalClauseRows" (PWild (PList)) (EListLit))
-(DFunDef false "totalClauseRows" ((PVar "oracle") (PCons (PVar "c") (PVar "rest"))) (EIf (EApp (EVar "clauseGuardsTotal") (EVar "c")) (EBinOp "::" (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "PTuple") (EApp (EVar "clausePats") (EVar "c"))))) (EApp (EApp (EVar "totalClauseRows") (EVar "oracle")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "totalClauseRows") (EVar "oracle")) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "totalClauseRows" ((PVar "oracle") (PCons (PVar "c") (PVar "rest"))) (EIf (EApp (EApp (EVar "clauseGuardsTotal") (EFieldAccess (EVar "oracle") "otherwiseBound")) (EVar "c")) (EBinOp "::" (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "PTuple") (EApp (EVar "clausePats") (EVar "c"))))) (EApp (EApp (EVar "totalClauseRows") (EVar "oracle")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "totalClauseRows") (EVar "oracle")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "groupByName" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))))
 (DFunDef false "groupByName" ((PVar "items")) (EBlock (DoLet false false (PVar "buckets") (EApp (EApp (EVar "bucketClauses") (EVar "items")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EVar "reverseL") (EApp (EApp (EVar "bucketFor") (EVar "n")) (EVar "buckets")))))) (EApp (EApp (EVar "firstSeenNames") (EVar "items")) (EVar "omEmpty"))))))
 (DTypeAlias false "ClauseBuckets" () (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))
@@ -2149,14 +2286,14 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "bucketFor" ((PVar "n") (PVar "acc")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "acc")) (arm (PCon "Some" (PVar "cs")) () (EVar "cs")) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "firstSeenNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "firstSeenNames" ((PList) PWild) (EListLit))
-(DFunDef false "firstSeenNames" ((PCons (PTuple (PVar "n") PWild) (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EApp (EApp (EVar "firstSeenNames") (EVar "rest")) (EVar "seen")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "n") (EApp (EApp (EVar "firstSeenNames") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen")))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "firstSeenNames" ((PCons (PTuple (PVar "n") PWild) (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EApp (EApp (EVar "firstSeenNames") (EVar "rest")) (EVar "seen")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "n") (EApp (EApp (EVar "firstSeenNames") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "letGroupWarnings" (TyFun (TyCon "Oracle") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "letGroupWarnings" ((PVar "oracle") (PVar "body")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkLetBind") (EVar "oracle"))) (EApp (EVar "collectLetBinds") (EVar "body"))))
 (DTypeSig false "checkLetBind" (TyFun (TyCon "Oracle") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "checkLetBind" ((PVar "oracle") (PCon "LetBind" (PVar "name") (PVar "funclauses") PWild PWild)) (EApp (EApp (EApp (EVar "checkGroup") (EVar "oracle")) (EVar "name")) (EApp (EApp (EMethodRef "map") (EVar "funClauseToClause")) (EVar "funclauses"))))
 (DTypeSig false "funClauseToClause" (TyFun (TyCon "FunClause") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))
 (DFunDef false "funClauseToClause" ((PCon "FunClause" (PVar "pats") (PVar "body"))) (ETuple (EVar "pats") (EVar "body")))
-(DTypeSig false "collectLetBinds" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "LetBind"))))
+(DTypeSig true "collectLetBinds" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "LetBind"))))
 (DFunDef false "collectLetBinds" ((PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EBinOp "++" (EBinOp "++" (EVar "binds") (EApp (EApp (EDictApp "flatMap") (EVar "collectLetBindInner")) (EVar "binds"))) (EApp (EVar "collectLetBinds") (EVar "body"))))
 (DFunDef false "collectLetBinds" ((PCon "EApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "collectLetBinds") (EVar "a")) (EApp (EVar "collectLetBinds") (EVar "b"))))
 (DFunDef false "collectLetBinds" ((PCon "ELam" PWild (PVar "b"))) (EApp (EVar "collectLetBinds") (EVar "b")))
@@ -2167,9 +2304,9 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "collectLetBinds" ((PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EVar "collectLetBinds") (EVar "a")))
 (DFunDef false "collectLetBinds" ((PCon "EInfix" PWild (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "collectLetBinds") (EVar "a")) (EApp (EVar "collectLetBinds") (EVar "b"))))
 (DFunDef false "collectLetBinds" ((PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EVar "collectLetBinds") (EVar "e0")))
-(DFunDef false "collectLetBinds" ((PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignBinds")) (EVar "fs")))
+(DFunDef false "collectLetBinds" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignBinds")) (EVar "fs")))
 (DFunDef false "collectLetBinds" ((PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EBinOp "++" (EApp (EVar "collectLetBinds") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignBinds")) (EVar "fs"))))
-(DFunDef false "collectLetBinds" ((PCon "EVariantUpdate" PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "collectLetBinds") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignBinds")) (EVar "fs"))))
+(DFunDef false "collectLetBinds" ((PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "collectLetBinds") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignBinds")) (EVar "fs"))))
 (DFunDef false "collectLetBinds" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectLetBinds")) (EVar "es")))
 (DFunDef false "collectLetBinds" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectLetBinds")) (EVar "es")))
 (DFunDef false "collectLetBinds" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectLetBinds")) (EVar "es")))
@@ -2189,7 +2326,7 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DFunDef false "collectLetBinds" ((PCon "EHeadAnnot" (PVar "e0") PWild)) (EApp (EVar "collectLetBinds") (EVar "e0")))
 (DFunDef false "collectLetBinds" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "kv")) (EBinOp "++" (EApp (EVar "collectLetBinds") (EApp (EVar "fst") (EVar "kv"))) (EApp (EVar "collectLetBinds") (EApp (EVar "snd") (EVar "kv")))))) (EVar "kvs")))
 (DFunDef false "collectLetBinds" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectLetBinds")) (EVar "es")))
-(DFunDef false "collectLetBinds" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "ESection" (PCon "SecBare" PWild)) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EVarId" PWild PWild) (PCon "EMethodAt" PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
+(DFunDef false "collectLetBinds" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "ESection" (PCon "SecBare" PWild)) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
 (DTypeSig false "collectLetBindInner" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "LetBind"))))
 (DFunDef false "collectLetBindInner" ((PCon "LetBind" PWild (PVar "funclauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "funClauseBinds")) (EVar "funclauses")))
 (DTypeSig false "funClauseBinds" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "LetBind"))))
@@ -2212,15 +2349,15 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "interpBinds" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "LetBind"))))
 (DFunDef false "interpBinds" ((PCon "InterpStr" PWild)) (EListLit))
 (DFunDef false "interpBinds" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
-(DTypeSig true "checkGuardExhaustivenessWith" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "checkGuardExhaustivenessWith" ((PVar "oracleDecls") (PVar "checkDecls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.guards")))) (DoLet false false (PVar "oracle") (EApp (EVar "buildOracle") (EBinOp "++" (EVar "checkDecls") (EVar "oracleDecls")))) (DoExpr (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkNamedGroup") (EVar "oracle"))) (EApp (EVar "groupByName") (EApp (EVar "topFunDefClauses") (EVar "checkDecls")))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "declBodyWarnings") (EVar "oracle"))) (EVar "checkDecls"))))))
+(DTypeSig true "checkGuardExhaustivenessWith" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))))
+(DFunDef false "checkGuardExhaustivenessWith" ((PVar "bound") (PVar "rejected") (PVar "oracleDecls") (PVar "checkDecls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.guards")))) (DoLet false false (PVar "oracle") (ERecordUpdate (EApp (EVar "buildOracle") (EBinOp "++" (EVar "checkDecls") (EVar "oracleDecls"))) ((fa "otherwiseBound" (EVar "bound")) (fa "rejectedCtor" (EVar "rejected"))))) (DoExpr (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkNamedGroup") (EVar "oracle"))) (EApp (EVar "groupByName") (EApp (EVar "topFunDefClauses") (EVar "checkDecls")))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "declBodyWarnings") (EVar "oracle"))) (EVar "checkDecls"))))))
 (DTypeSig false "checkNamedGroup" (TyFun (TyCon "Oracle") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "checkNamedGroup" ((PVar "oracle") (PTuple (PVar "name") (PVar "clauses"))) (EApp (EApp (EApp (EVar "checkGroup") (EVar "oracle")) (EVar "name")) (EVar "clauses")))
 (DTypeSig true "checkGuardExhaustiveness" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "checkGuardExhaustiveness" ((PVar "prog")) (EApp (EApp (EMethodRef "map") (EVar "warningMessage")) (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EVar "prog")) (EVar "prog"))))
+(DFunDef false "checkGuardExhaustiveness" ((PVar "prog")) (EApp (EApp (EMethodRef "map") (EVar "warningMessage")) (EApp (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EVar "otherwiseUnbound")) (ELam (PWild) (EVar "False"))) (EVar "prog")) (EVar "prog"))))
 (DTypeSig false "warningMessage" (TyFun (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "String")))
 (DFunDef false "warningMessage" ((PTuple PWild (PVar "msg") PWild)) (EVar "msg"))
-(DTypeSig false "topFunDefClauses" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
+(DTypeSig true "topFunDefClauses" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
 (DFunDef false "topFunDefClauses" ((PList)) (EListLit))
 (DFunDef false "topFunDefClauses" ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "pats") (PVar "body") PWild PWild) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "n") (ETuple (EVar "pats") (EVar "body"))) (EApp (EVar "topFunDefClauses") (EVar "rest"))))
 (DFunDef false "topFunDefClauses" ((PCons PWild (PVar "rest"))) (EApp (EVar "topFunDefClauses") (EVar "rest")))
@@ -2243,7 +2380,7 @@ exhaustToLines prog = exhaustToLinesWith prog prog
 (DTypeSig false "ifaceMethodWarnings" (TyFun (TyCon "Oracle") (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "ifaceMethodWarnings" (PWild (PCon "IfaceMethod" PWild PWild (PCon "None") PWild)) (EListLit))
 (DFunDef false "ifaceMethodWarnings" ((PVar "oracle") (PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "letGroupWarnings") (EVar "oracle")) (EApp (EVar "snd") (EApp (EVar "funClauseToClause") (EVar "c")))))) (EVar "clauses")))
-(DTypeSig true "exhaustToLinesWith" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
-(DFunDef false "exhaustToLinesWith" ((PVar "oracleDecls") (PVar "checkDecls")) (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "warningMessage")) (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EVar "oracleDecls")) (EVar "checkDecls")))))
+(DTypeSig true "exhaustToLinesWith" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
+(DFunDef false "exhaustToLinesWith" ((PVar "bound") (PVar "oracleDecls") (PVar "checkDecls")) (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "warningMessage")) (EApp (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EVar "bound")) (ELam (PWild) (EVar "False"))) (EVar "oracleDecls")) (EVar "checkDecls")))))
 (DTypeSig true "exhaustToLines" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
-(DFunDef false "exhaustToLines" ((PVar "prog")) (EApp (EApp (EVar "exhaustToLinesWith") (EVar "prog")) (EVar "prog")))
+(DFunDef false "exhaustToLines" ((PVar "prog")) (EApp (EApp (EApp (EVar "exhaustToLinesWith") (EVar "otherwiseUnbound")) (EVar "prog")) (EVar "prog")))

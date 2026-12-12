@@ -1,0 +1,16 @@
+-- The arrow instance is reached through a superinterface default.
+-- Expected diagnostic: the instance and the goal differ in a row.
+interface Base f where
+  baseRun : f -> Unit
+
+interface Derived f requires Base f where
+  derivedRun : f -> Unit
+  derivedRun x = baseRun x
+
+impl Base (Unit -> Unit) where
+  baseRun f = f ()
+
+impl Derived (Unit -> Unit)
+
+main : <> Unit
+main = derivedRun (u => putStr "LEAK\n")

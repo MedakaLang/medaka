@@ -27,3 +27,18 @@ partialMk x = forgeMk x
 export
 overTo : Forge a => a -> (a -> a) -> a
 overTo x h = forgeTo x h x
+
+export
+counter : Ref Int
+counter = Ref 0
+
+export impl Forge Int where
+  forgeOp x =
+    counter := counter.value + 1
+    y => x + y
+  forgeMk x y =
+    counter := counter.value + 1
+    x + y
+  forgeTo _ =
+    counter := counter.value + 1
+    v => v

@@ -1,0 +1,388 @@
+{- Which URI names a file, and what each URI shows.
+
+   A file is named by its real path as a percent-encoded `file:` URI, except an
+   open document, which keeps the URI the client opened it under. An open
+   document shows its own analysis's diagnostics. Any other file shows, for each
+   question asked of it, what the most recent judgement that stated it says: a
+   module's diagnostics, its project's package graph and the keys only a
+   project's own manifest is judged for are questions shown together. What a
+   project's package graph says of a manifest because of the project's root is
+   a question each project answers for itself: a file shows every project's
+   latest answer at once, so one project's clean reading clears none of
+   another's. A judgement states every file it read, a clean one as `[]`. An
+   owner that stops reading a file, or a document that is closed, takes its
+   statement back, and the file shows what the owners that still read it
+   state. A URI is published when what it shows changes, `[]` once it is
+   empty or no longer names its file, and whenever a document restates its
+   file or another owner restates it with something to show. Real paths are
+   the caller's: nothing here reads the file system. -}
+
+import driver.diagnostic_value.{Diag}
+import map as M
+import set as S
+import list.{lookup, maximumBy, nub, sortOn}
+import percent.{decodeString, encodeString}
+import string.{
+  join, split, stripPrefix, startsWith, equalsIgnoreCaseAscii, isAlphaAscii,
+  isAlphaNumAscii, toChars, startCursor, nextChar
+}
+import support.util.{dedupBy}
+
+-- An open document by the URI the client opened it under; and, by a project's
+-- real root directory, its package graph's judgement of what any reader of a
+-- manifest finds, of what depends on the project's root (the faults
+-- `driver.package_graph.rootDependent` picks, and the requirements the root
+-- replaced), and of the keys only its own manifest is judged for. A graph
+-- that reads a manifest as a dependency's never asks about that manifest's
+-- root-only keys.
+public export data Owner =
+  | OwnerDoc String
+  | OwnerProject String
+  | OwnerRootGraph String
+  | OwnerRootKeys String
+  deriving (Eq, Ord, Debug)
+
+-- The owners that judge for the project whose real root directory is [dir].
+export
+projectOwners : String -> List Owner
+projectOwners dir = [OwnerProject dir, OwnerRootGraph dir, OwnerRootKeys dir]
+
+-- The question an owner's judgement of a file answers. A file that is not open
+-- shows, for each question in this order, the most recent statement of it,
+-- whichever owner made that one; of `OfRootGraph`, every owner's own.
+data Question =
+  | OfModule
+  | OfGraph
+  | OfRootGraph
+  | OfRootKeys
+  deriving (Eq, Ord, Debug)
+
+questionOf : Owner -> Question
+questionOf (OwnerDoc _) = OfModule
+questionOf (OwnerProject _) = OfGraph
+questionOf (OwnerRootGraph _) = OfRootGraph
+questionOf (OwnerRootKeys _) = OfRootKeys
+
+-- Every owner's latest judgement by real path, stamped with the turn that
+-- stated it; each file's standing statements by the owner that made each, with
+-- its turn; each file's URIs that hold a non-empty publication of it, with
+-- what each holds; and the project directory each document, open or closed,
+-- last stated.
+export data Ledger = Ledger {
+  lgTurn : Int,
+  lgOwners : M.Map Owner (Int, List (String, List Diag)),
+  lgStated : M.Map String (M.Map Owner (Int, List Diag)),
+  lgShown : M.Map String (List (String, List Diag)),
+  lgHomes : M.Map String String,
+}
+
+export
+emptyLedger : Ledger
+emptyLedger = Ledger {
+  lgTurn = 0,
+  lgOwners = M.fromList [],
+  lgStated = M.fromList [],
+  lgShown = M.fromList [],
+  lgHomes = M.fromList [],
+}
+
+-- [ledger] with the document open under [uri] now in the project whose real
+-- directory is [dir], and the directory of the project it was in when that
+-- differs. The caller decides whether the project it left still exists.
+export
+homing : String -> String -> Ledger -> (Option String, Ledger)
+homing uri dir ledger =
+  let left = do
+    home <- M.get uri ledger.lgHomes
+    if home == dir then None else Some home
+  (left, { ledger | lgHomes = M.set uri dir ledger.lgHomes })
+
+-- [owner]'s new diagnostics by real path, replacing everything it stated
+-- before. A file it stated before and leaves is taken back.
+export
+withOwned : Owner -> List (String, List Diag) -> Ledger -> Ledger
+withOwned owner files ledger =
+  let turn = ledger.lgTurn + 1
+  let stated = mergePaths files
+  let statedPaths = S.fromList (map fst stated)
+  let left =
+    ownedFiles owner ledger
+      |> map fst
+      |> filter (path => not (S.has path statedPaths))
+  let restated =
+    fold
+      (acc (path, ds) => stating owner turn path ds acc)
+      ledger.lgStated
+      stated
+  { ledger |
+    lgTurn = turn,
+    lgOwners = M.set owner (turn, stated) ledger.lgOwners,
+    lgStated = fold (acc path => retracting owner path acc) restated left,
+  }
+
+-- [ledger] with the document open under [uri] closed, and the URIs to publish
+-- with [opens] the documents still open: each file it stated shows what the
+-- remaining statements say. Nothing is published under [uri], which keeps
+-- what it holds. The project the document was in stays its home: it is asked
+-- about again when the document is reopened.
+export
+closing : String ->
+  List (String, String) ->
+  Ledger ->
+  (List (String, List Diag), Ledger)
+closing uri opens ledger =
+  let owner = OwnerDoc uri
+  let files = map fst (ownedFiles owner ledger)
+  let after = { ledger |
+    lgOwners = M.delete owner ledger.lgOwners,
+    lgStated =
+      fold (acc path => retracting owner path acc) ledger.lgStated files,
+  }
+  let open = M.groupByKey fst opens
+  let looked =
+    map
+      (path =>
+        let (out, holding) = publishedAt open after False path
+        let kept = filter ((u, _) => u == uri) (M.getOr [] path ledger.lgShown)
+        (path, (notUnder uri out, notUnder uri holding ++ kept)))
+      files
+  recorded looked after
+
+-- Of the documents open under [open], in their order, those other than [uri]
+-- whose last analysis stated the file at the real path [path].
+export
+readersOf : String -> String -> List String -> Ledger -> List String
+readersOf uri path open ledger =
+  let statements = M.getOr (M.fromList []) path ledger.lgStated
+  filter (u => u /= uri && M.has (OwnerDoc u) statements) open
+
+-- [xs] without the entries under [uri].
+notUnder : String -> List (String, List Diag) -> List (String, List Diag)
+notUnder uri xs = filter ((u, _) => u /= uri) xs
+
+ownedFiles : Owner -> Ledger -> List (String, List Diag)
+ownedFiles owner ledger = snd (M.getOr (0, []) owner ledger.lgOwners)
+
+stating : Owner ->
+  Int ->
+  String ->
+  List Diag ->
+  M.Map String (M.Map Owner (Int, List Diag)) ->
+  M.Map String (M.Map Owner (Int, List Diag))
+stating owner turn path ds stated =
+  let statements = M.getOr (M.fromList []) path stated
+  M.set path (M.set owner (turn, ds) statements) stated
+
+retracting : Owner ->
+  String ->
+  M.Map String (M.Map Owner (Int, List Diag)) ->
+  M.Map String (M.Map Owner (Int, List Diag))
+retracting owner path stated =
+  let statements = M.delete owner (M.getOr (M.fromList []) path stated)
+  if M.isEmpty statements then
+    M.delete path stated
+  else
+    M.set path statements stated
+
+-- One entry per path, in first-seen order, holding every diagnostic stated for it.
+mergePaths : List (String, List Diag) -> List (String, List Diag)
+mergePaths files =
+  let byPath = M.groupByKey fst files
+  map
+    (path => (path, flatMap snd (M.getOr [] path byPath)))
+    (dedupBy (s => s) (map fst files))
+
+-- The URIs to publish, and what each shows, going from [before] to [after]
+-- with [opens] the open documents as (real path, client URI); and [after]
+-- recording what each URI then holds. The files looked at are those an owner
+-- judged since [before] states or left. First come the files a document
+-- restated or another owner restated with something to show, in the order
+-- their owners stated them, each published; then the files only stated clean
+-- by a project's judgements, and the files left, each published when what it
+-- shows changed.
+export
+publications : Ledger ->
+  Ledger ->
+  List (String, String) ->
+  (List (String, List Diag), Ledger)
+publications before after opens =
+  let open = M.groupByKey fst opens
+  let judged =
+    M.entries after.lgOwners
+      |> filter (entry => fst (snd entry) > before.lgTurn)
+      |> sortOn (entry => fst (snd entry))
+  let statements =
+    flatMap (entry => map (file => (fst entry, file)) (snd (snd entry))) judged
+  let loud =
+    statements
+      |> filter ((owner, (_, ds)) =>
+        questionOf owner == OfModule || not (isEmpty ds))
+      |> map (b => fst (snd b))
+      |> dedupBy (s => s)
+  let loudSet = S.fromList loud
+  let quiet =
+    map (b => fst (snd b)) statements
+        ++ flatMap (entry => map fst (ownedFiles (fst entry) before)) judged
+      |> filter (path => not (S.has path loudSet))
+      |> dedupBy (s => s)
+  let looked =
+    map (path => (path, publishedAt open after True path)) loud
+      ++ map (path => (path, publishedAt open after False path)) quiet
+  recorded looked after
+
+-- What each looked-at file publishes, and [ledger] recording what its URIs
+-- then hold.
+recorded : List (String, (List (String, List Diag), List (String, List Diag))) ->
+  Ledger ->
+  (List (String, List Diag), Ledger)
+recorded looked ledger =
+  let shown =
+    fold
+      (acc (path, (_, holding)) =>
+        if isEmpty holding then M.delete path acc else M.set path holding acc)
+      ledger.lgShown
+      looked
+  (flatMap (b => fst (snd b)) looked, { ledger | lgShown = shown })
+
+-- What [path] publishes, and what each URI that names it then holds: a URI that
+-- names it, when what it shows changed or [restated]; `[]` on a URI that held
+-- it and no longer names it.
+publishedAt : M.Map String (List (String, String)) ->
+  Ledger ->
+  Bool ->
+  String ->
+  (List (String, List Diag), List (String, List Diag))
+publishedAt open ledger restated path =
+  let uris = match M.get path open
+    Some docs => map snd docs
+    None => [fileUri path]
+  let held = M.getOr [] path ledger.lgShown
+  let showing = map (uri => (uri, shownAt open ledger path uri)) uris
+  let changed =
+    filter
+      ((uri, ds) => restated || optionOr [] (lookup uri held) /= ds)
+      showing
+  let gone =
+    held
+      |> filter ((uri, _) => not (elem uri uris))
+      |> map ((uri, _) => (uri, []))
+  (changed ++ gone, filter ((_, ds) => not (isEmpty ds)) showing)
+
+shownAt : M.Map String (List (String, String)) ->
+  Ledger ->
+  String ->
+  String ->
+  List Diag
+shownAt open ledger path uri = match M.get path open
+  Some _ => optionOr [] (lookup path (ownedFiles (OwnerDoc uri) ledger))
+  None =>
+    M.getOr (M.fromList []) path ledger.lgStated
+      |> M.entries
+      |> M.groupByKey (statement => questionOf (fst statement))
+      |> M.entries
+      |> flatMap ((question, statements) => answerOf question statements)
+
+-- What a file shows of one question's statements: of what depends on the root
+-- that judged a graph, every owner's, each diagnostic once; of any other
+-- question, the most recent.
+answerOf : Question -> List (Owner, (Int, List Diag)) -> List Diag
+answerOf OfRootGraph statements = nub (flatMap (b => snd (snd b)) statements)
+answerOf OfModule statements = latestOf statements
+answerOf OfGraph statements = latestOf statements
+answerOf OfRootKeys statements = latestOf statements
+
+-- The diagnostics of the most recent of one question's statements.
+latestOf : List (Owner, (Int, List Diag)) -> List Diag
+latestOf statements =
+  match maximumBy (a b => compare (fst (snd a)) (fst (snd b))) statements
+    Some (_, (_, ds)) => ds
+    None => []
+
+-- [path] as a `file:` URI: each segment percent-encoded (RFC 3986), every byte
+-- but an unreserved one escaped, as editors spell the URIs they send.
+export
+fileUri : String -> String
+fileUri path = "file://" ++ join "/" (map encodeString (split "/" path))
+
+-- The path on this machine [uri] names, its escapes decoded, or `None` when it
+-- names no local file. A URI whose escapes are malformed is a client's raw
+-- spelling and keeps its text.
+export
+uriLocalPath : String -> Option String
+uriLocalPath uri = map decodedOf (spelledPath uri)
+
+-- The paths a client's URI can name on this machine: its decoded path, then
+-- its text as spelled when that differs; none when it names no local file. A
+-- raw `%` in a client's spelling is ambiguous, so the caller that can read the
+-- file system picks the one that exists.
+export
+uriSpellings : String -> List String
+uriSpellings uri = match spelledPath uri
+  None => []
+  Some spelled => dedupBy (s => s) [decodedOf spelled, spellingText spelled]
+
+-- A local path's spelling: `Plain` text is the path as written, `Percent` text
+-- is the path of a `file:` URI, whose escapes are still to be decoded. The two
+-- are two spellings of one path, not failure and success.
+-- lint-disable-next-line rule-clone-type
+data PathSpelling = Plain String | Percent String
+
+-- The text that spells the local path [uri] names, and which spelling it is.
+-- A `file:` URI names the path after an empty or `localhost` authority (RFC
+-- 8089 §2), or after the scheme when it has no authority; a URI of another
+-- scheme, or of another host, names none. A string with no scheme is already a
+-- path, as written.
+spelledPath : String -> Option PathSpelling
+spelledPath uri = match schemeOf uri
+  None => Some (Plain uri)
+  Some (scheme, rest) =>
+    if equalsIgnoreCaseAscii scheme "file" then
+      map Percent (localPart rest)
+    else
+      None
+
+decodedOf : PathSpelling -> String
+decodedOf (Plain text) = text
+decodedOf (Percent text) = resultOr text (decodeString text)
+
+spellingText : PathSpelling -> String
+spellingText (Plain text) = text
+spellingText (Percent text) = text
+
+-- The path of a `file:` URI whose text after the scheme is [whole]: the text
+-- between its authority and its first `?` or `#`, which open the query and the
+-- fragment (RFC 3986 §3); an escaped `%3F` or `%23` is part of the path.
+localPart : String -> Option String
+localPart whole = pathAfterAuthority (beforeFirst "#" (beforeFirst "?" whole))
+
+pathAfterAuthority : String -> Option String
+pathAfterAuthority rest = match stripPrefix "//" rest
+  None => if startsWith "/" rest then Some rest else None
+  Some authorityAndPath => match split "/" authorityAndPath
+    host :: segment :: more if host == ""
+      || equalsIgnoreCaseAscii host "localhost" =>
+      Some ("/" ++ join "/" (segment :: more))
+    _ => None
+
+-- The text of [s] before the first occurrence of [mark].
+beforeFirst : String -> String -> String
+beforeFirst mark s = match split mark s
+  before :: _ => before
+  [] => s
+
+-- [uri]'s scheme and the text after its first `:`. A scheme is a letter, then
+-- letters, digits, `+`, `-` or `.` (RFC 3986 §3.1), so a path that is not a
+-- URI has none.
+schemeOf : String -> Option (String, String)
+schemeOf uri = match split ":" uri
+  scheme :: next :: more if isScheme scheme =>
+    Some (scheme, join ":" (next :: more))
+  _ => None
+
+isScheme : String -> Bool
+isScheme s = match nextChar (startCursor s)
+  Some (first, _) => isAlphaAscii first && all isSchemeChar (toChars s)
+  None => False
+
+isSchemeChar : Char -> Bool
+isSchemeChar c = isAlphaNumAscii c || c == '+' || c == '-' || c == '.'

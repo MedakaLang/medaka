@@ -1,0 +1,61 @@
+from pathlib import Path
+import tempfile,sys,os,subprocess,shutil,hashlib
+repo,install,worker,s=map(Path,sys.argv[1:])
+d=Path(tempfile.mkdtemp(dir=s,prefix='installed-controls-'))
+lib=d/'stdlib';shutil.copytree(install/'stdlib',lib)
+home=d/'source';home.mkdir()
+base={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_'))}
+base.update(MEDAKA_ROOT=str(d),GC_MARKERS='1',MEDAKA_VM_LINK='require')
+startup=repo/'test/stage_count_fixtures/startup4.mdk'
+def check(label,entry=startup,expected=0,want=b'hi\n',*,flags=(),extra=None,change=None,hit=None):
+    if change:
+        path,contents=change
+        stale=path.read_bytes()
+        if contents is None:path.unlink()
+        else:path.write_bytes(contents)
+    try:
+        ref=None
+        for arm,exe in [('release',install/'medaka'),('plain',worker),('prepared',worker)]:
+            route=d/(label+'-'+arm+'.report')
+            env={**base,**(extra or {}),'MEDAKA_VM_LINK_REPORT':str(route)}
+            if arm=='plain':env['VM_PLAIN_FACT_SYNTAX']='1'
+            if arm=='prepared':env.update(VM_TRACE_FACT_SYNTAX='1',VM_VERIFY_FACT_SYNTAX='1')
+            proc=subprocess.run([exe,'run',*flags,entry],cwd=home,env=env,capture_output=True,timeout=90)
+            lines=proc.stderr.splitlines(keepends=True)
+            usage=[x.strip() for x in lines if x.startswith(b'compiled fact syntax ')]
+            err=b''.join(x for x in lines if not x.startswith(b'compiled fact syntax '))
+            obs=(proc.returncode,proc.stdout,err,route.read_bytes() if route.exists() else None)
+            if ref is None:ref=obs
+            else:assert ref==obs,(label,arm,ref,obs)
+            if arm=='prepared' and hit is not None:assert (b'compiled fact syntax string' in usage)==hit,(label,usage)
+        assert ref[0]==expected and (want is None or ref[1]==want),(label,ref)
+        print(label,ref[0],len(usage),flush=True)
+    finally:
+        if change:path.write_bytes(stale)
+file=lib/'string.mdki'
+check('relocation',hit=True)
+check('async',repo/'test/engine_fixtures/async_main_dispatch.mdk',want=b'start\n[1, 2, 3]\n46\n')
+entry=lib/'list_test.mdk';entry.write_text('import list.{head}\nmain = head [4]\n')
+check('sibling',entry,want=b'Some 4\n')
+entry=home/'poly.mdk';entry.write_text('import list.{head}\nmain = (head [1], head ["s"], head [False])\n')
+check('polymorphic',entry,want=b'(Some 1, Some s, Some False)\n')
+entry=home/'policy.mdk';entry.write_text('import io.{runCommandOk}\nmain = println (runCommandOk "true" [])\n')
+check('denied-library-operation',entry,expected=1,want=None)
+for name,value in [('missing',None),('damaged',b'torn\n'),('other-module',(lib/'list.mdki').read_bytes())]:
+    check(name,change=(file,value),hit=False)
+check('damaged-strict',expected=1,want=None,change=(file,b'torn\n'),extra={'MEDAKA_STRICT':'1'},hit=False)
+check('source-changed',expected=1,want=None,change=(lib/'string.mdk',(lib/'string.mdk').read_bytes()+b'\n'),hit=False)
+check('disabled',extra={'MEDAKA_NO_INTERFACE':'1'},hit=False)
+check('closed',extra={'MEDAKA_VM_LINK':'closed'},hit=False)
+check('json',flags=['--json'],want=None)
+helper=repo/'archive/perf/2026-12-01-shared-interface-types.mv3CDe/pack.py.txt'
+grammar={};exec(helper.read_text().split('args = argparse.ArgumentParser')[0],grammar)
+parse,emit,digest=[grammar[k] for k in ('parse','emit','digest')]
+h,idx,*parts=file.read_bytes().splitlines(keepends=True)
+head,index=parse(h),parse(idx)
+parts=[part.replace(b'(section ',b'(section  ',1) for part in parts]
+for row,part in zip(index[3:],parts,strict=True):row[2:]=[str(len(part)).encode(),digest(part)]
+rebuilt=emit(index)+b'\n';head[-1][1]=digest(rebuilt)
+alternate=emit(head)+b'\n'+rebuilt+b''.join(parts)
+check('fresh-noncanonical-spelling',extra={'MEDAKA_STRICT':'1'},change=(file,alternate),hit=False)
+check('restored',hit=True)

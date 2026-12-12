@@ -13,7 +13,7 @@ import set as S
 import fs.{walkDir}
 import string.{
   take, drop, split, lines, join, replaceAll, startsWith, endsWith, stripSuffix,
-  words, toUpper
+  words, toUpperAscii
 }
 import test_process.{
   medakaBin, medakaRoot, underRoot, boundedVerbSeconds, withScratchDir
@@ -94,7 +94,7 @@ identParts [] = True
 identParts (p :: ps) = isIdent p && identParts ps
 
 hasLower : String -> Bool
-hasLower s = toUpper s /= s
+hasLower s = toUpperAscii s /= s
 
 hashCount : String -> Int
 hashCount s = if startsWith "#" s then 1 + hashCount (drop 1 s) else 0
@@ -443,28 +443,49 @@ shellArgs scratch rels =
     ]
     ++ map stdlibArg rels
 
-generated : String -> List String -> <Exec, IO, FileRead> Expectation
-generated scratch rels =
+-- Runs the generator into scratch; Err says why the check cannot run.
+generate : String -> List String -> <Exec, IO, FileRead> Result String Unit
+generate scratch rels =
   match boundedVerbSeconds 600 "sh" (shellArgs scratch rels)
-    Err e => fail "could not run the generator: \{e}"
+    Err e => Err "could not run the generator: \{e}"
     Ok (code, _, _) =>
       if code /= 0 then
-        fail
+        Err
           "generator exited \{intToString code}, refusing to check a partial/crashed run"
       else
-        expectEach (generatedEntries scratch (map moduleIdOf rels))
+        Ok ()
 
-generatedEntries : String ->
+-- The checked stdlib paths, or the failure that stops the check.
+checkedRels : Unit -> <IO, FileRead> Result String (List String)
+checkedRels () = match stdlibRels ()
+  Err e => Err "could not list stdlib/: \{e}"
+  Ok [] => Err "no stdlib modules found, refusing to pass on 0 checked"
+  Ok rels => Ok rels
+
+-- Generates into scratch, then checks the entries `entriesOf` derives from the
+-- checked module paths.  Each test block runs the generator itself, so
+-- `--filter` can run either alone.
+generatedRows : (String -> List String -> <FileRead, IO> List (String, Expectation)) ->
+  String ->
+  <Exec, IO, FileRead> Expectation
+generatedRows entriesOf scratch = match checkedRels ()
+  Err e => fail e
+  Ok rels => match generate scratch rels
+    Err e => fail e
+    Ok _ => expectEach (entriesOf scratch rels)
+
+test "regenerated stdlib pages match docs/stdlib" =
+  withScratchDir (generatedRows driftEntries)
+
+test "every prose name on a regenerated stdlib page is visible" =
+  withScratchDir (generatedRows proseEntries)
+
+driftEntries : String ->
   List String ->
   <FileRead, IO> List (String, Expectation)
-generatedEntries scratch ids =
-  fileEntries scratch (namesOf ids) ++ visibilityEntries scratch ids
+driftEntries scratch rels = fileEntries scratch (namesOf (map moduleIdOf rels))
 
-docReference : String -> <Exec, IO, FileRead> Expectation
-docReference scratch = match stdlibRels ()
-  Err e => fail "could not list stdlib/: \{e}"
-  Ok [] => fail "no stdlib modules found, refusing to pass on 0 checked"
-  Ok rels => generated scratch rels
-
-test "diff_compiler_doc_stdlib_reference: regenerated stdlib pages match docs/stdlib and every prose name is visible" =
-  withScratchDir docReference
+proseEntries : String ->
+  List String ->
+  <FileRead, IO> List (String, Expectation)
+proseEntries scratch rels = visibilityEntries scratch (map moduleIdOf rels)

@@ -10,8 +10,8 @@ import test.{expectAll, expectEqual, expectTrue, fail}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import ir.core_ir_lower.{
-  noInlineFnNames, methodResultFacts, lowerProgramEmitWith,
-  methodLevelConstraintIfaces
+  noInlineFnNames, methodResultFacts, lower, lowerProgramEmitWith, treeFailSite,
+  methodLevelConstraintIfaces, programArities, ArityEnv(..)
 }
 import ir.core_ir.{
   ifaceMethodArityKey,
@@ -20,13 +20,27 @@ import ir.core_ir.{
   CBind(..),
   CClause(..),
   CExpr(..),
+  CallSite(..),
+  CallMode(..),
+  FailSite(..),
   CGuard,
   CProgram(..),
   EntryFact(..),
   MethodResultFact(..),
+  LinkedBinding(..),
+  LinkedInstance(..),
+  LinkedMethod(..),
+  entryArityKey,
+  linkedRowsOf,
+  noDeclFacts,
+  withLinkedRows,
 }
+import support.ordmap.{omLookup}
 import frontend.ast.{
+  Arm(..),
   Decl(..),
+  Expr(..),
+  Loc(..),
   IfaceMethod(..),
   Lit(..),
   Pat(..),
@@ -55,9 +69,34 @@ import types.route_key.{ifaceWordOf}
 import ir.core_ir_sexp.{cprogramToSexp}
 import ir.core_ir_sexp_parse.{parseCProgram}
 import ir.core_walk.{clauseBody}
+import string.{contains}
 import ir.dce.{dceFilter}
 import backend.wasm_names.{uniqueBinders}
 import backend.wasm_reach.{wasmReachFilter}
+
+test "a located application spine keeps its call range and argument order" =
+  let loc = Loc "entry.mdk" 3 4 3 5
+  let arg n = ELit (LInt n)
+  let app = EApp (ELoc loc (EApp (EVar "f") (arg 1))) (arg 2)
+  match lower emptyFacts app
+    CApp (CVar "f" _) [CLit (LInt 1), CLit (LInt 2)] (CallSite CallDynamic False (Loc file line col endLine endCol)) =>
+      expectEqual
+        ("entry.mdk", [3, 4, 3, 5])
+        (file, [line, col, endLine, endCol])
+    _ => fail "expected one dynamic call to f with arguments 1 and 2"
+
+test "a match in the function position keeps its own trap site" =
+  let loc = Loc "entry.mdk" 6 3 6 8
+  let arms = [Arm (PLit (LInt 1)) [] (EVar "f")]
+  let head = ELoc loc (EMatch (EVar "n") arms)
+  match lower emptyFacts (EApp head (ELit (LInt 2)))
+    CApp (CDecision _ _ tree) _ _ => match treeFailSite tree
+      NoArm (Loc file line col endLine endCol) =>
+        expectEqual
+          ("entry.mdk", [6, 3, 6, 8])
+          (file, [line, col, endLine, endCol])
+      _ => fail "expected a non-exhaustive match trap"
+    _ => fail "expected the match as the callee"
 
 clockManifest : CapabilityManifest
 clockManifest = CapabilityManifest {
@@ -308,8 +347,10 @@ data C = A | B | D
 
 test "orCandidates expands alternatives left to right, the leftmost slowest" =
   let x = PVar "x" noDeclLoc noBinderId
-  let pat =
-    PTuple [POr [PCon "A" [x], PCon "B" [x]], POr [PLit (LInt 1), PWild]]
+  let pat = PTuple [
+    POr [PCon "A" OriginUnresolved [x], PCon "B" OriginUnresolved [x]],
+    POr [PLit (LInt 1), PWild],
+  ]
   expectAll [
     expectEqual
       [
@@ -324,7 +365,10 @@ test "orCandidates expands alternatives left to right, the leftmost slowest" =
       [["(PCon \"A\")", "PWild"], ["(PCon \"B\")", "PWild"]]
       (map
         (ps => map patSexp ps)
-        (paramCandidates [POr [PCon "A" [], PCon "B" []], PWild])),
+        (paramCandidates [
+          POr [PCon "A" OriginUnresolved [], PCon "B" OriginUnresolved []],
+          PWild,
+        ])),
   ]
 
 test "an or-pattern arm lowers to candidates sharing the first one's body" =
@@ -506,3 +550,65 @@ methodConstraintIfaceEntry ifaceWord (IfaceMethod mname mty _ _) =
       (mname, ifaces),
       qualified,
     ]
+
+-- ── record patterns ──────────────────────────────────────────────────────────
+-- A record pattern of a declared type reaches no engine: lowering rewrites it to
+-- a positional constructor pattern, so the bytecode emitter refuses `PRec`.
+
+recordShapes : String
+recordShapes =
+  """
+data P = P { px : Int, py : Int }
+f P { px = a } = a
+g r = match r
+  P { py = b, ... } => b
+"""
+
+test "lowering rewrites a record pattern of a declared type to a positional constructor pattern" =
+  let program = orLowered recordShapes
+  let params = flatMap clauseParams (orClauses "f" program)
+  let arms =
+    map
+      armPatText
+      (flatMap (b => decisionArms (clauseBody b)) (orClauses "g" program))
+  expectAll [
+    expectEqual 1 (length params),
+    expectTrue (all (t => not (contains "PRec" t)) (params ++ arms)),
+    expectTrue (all (t => contains "(PCon \"P\"" t) (params ++ arms)),
+  ]
+
+-- Two linked instances share the method `m` at different value arities, and the
+-- program binds `shared` itself.
+test "a program's arities read the linked rows' tables, its own binding winning" =
+  let rows =
+    linkedRowsOf
+      [
+        LinkedBinding "lib.f" "lib" 3 1,
+        LinkedBinding "lib.v" "lib" 0 0,
+        LinkedBinding "shared" "lib" 4 0,
+      ]
+      [
+        LinkedInstance "I@A" "I" 0 0 1 [LinkedMethod "m" 2],
+        LinkedInstance "I@B" "I" 0 0 1 [LinkedMethod "m" 1],
+      ]
+      []
+  let own =
+    CBind
+      "shared"
+      [CClause [PVar "x" noDeclLoc noBinderId] (CLit (LInt 0))]
+      noDeclLoc
+      noBinderId
+  let (ArityEnv top _ entries least) =
+    programArities
+      (CProgram [own] [] [] [] [] (withLinkedRows rows noDeclFacts))
+  expectAll [
+    expectEqual
+      [Some 3, Some 0, Some 1, None]
+      (map (n => omLookup n top) ["lib.f", "lib.v", "shared", "lib.none"]),
+    expectEqual
+      [Some 2, Some 1]
+      (map
+        (k => omLookup k entries)
+        [entryArityKey "m" "I@A", entryArityKey "m" "I@B"]),
+    expectEqual (Some 1) (omLookup "m" least),
+  ]

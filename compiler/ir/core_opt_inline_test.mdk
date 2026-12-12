@@ -1,7 +1,8 @@
+import support.util.{fallthroughName}
 import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue}
 import string.{contains}
 import frontend.ast.{
-  Addr(..), BinderId(..), Lit(..), Pat(..), noBinderId, noDeclLoc
+  Addr(..), BinderId(..), Lit(..), Loc(..), Pat(..), noBinderId, noDeclLoc
 }
 import types.runtime_types.{
   BinderRow(..),
@@ -12,15 +13,20 @@ import types.runtime_types.{
 }
 import ir.constructor_facts.{planConstructors}
 import ir.core_ir.{
-  CArm(..), CExpr(..), CProgram(..), CTree(..), mkApp, noDeclFacts
+  CArm(..), CBind(..), CClause(..), CExpr(..), CProgram(..), CTree(..),
+  CallMode(..), CallSite(..), mkApp, noDeclFacts
 }
+import ir.core_walk.{foldExpr}
 import ir.core_ir_lower.{noInlineFnNames}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_inline.{
   Callee(..),
+  InlineReach(..),
   coreOtherwise,
   coreSize,
+  inheritCalls,
   fallsThrough,
+  inlineCallsFor,
   inlineSmallCalls,
   readsFallthrough,
   settledByLiterals,
@@ -201,6 +207,63 @@ f a b =
 main = f 1 2
 """)
 
+smallSource : String
+smallSource =
+  """
+isThird : Int -> Bool
+isThird i = i - 3 == 0
+count : Int -> Int
+count n = if isThird n then 1 else 0
+main = count 3
+"""
+
+test "P6: a small function's call is inlined for an interpreted program, and only for one" =
+  let (before, paying, _, outPaying) =
+    passCase inlineSmallCalls "count" smallSource
+  let (_, every, _, outEvery) =
+    passCase (inlineCallsFor EverySmallCall) "count" smallSource
+  expectAll [
+    expectTrue (contains "(CVar \"isThird\" AGlobal)" before),
+    expectEqual before paying,
+    expectFalse (contains "isThird" every),
+    expectEqual "1" outPaying,
+    expectEqual "1" outEvery,
+  ]
+
+wideSource : String
+wideSource =
+  """
+wide : Int -> Int
+wide x = x + x + x + x + x + x + x + x + x + x
+user : Int -> Int
+user n = wide n - 1
+main = user 2
+"""
+
+test "P6: a body over the small-body budget keeps its call" =
+  let (before, every, _, out) =
+    passCase (inlineCallsFor EverySmallCall) "user" wideSource
+  expectAll [
+    expectTrue (contains "(CVar \"wide\" AGlobal)" before),
+    expectEqual before every,
+    expectEqual "19" out,
+  ]
+
+test "P6: a @noinline function keeps its call in an interpreted program" =
+  let (before, every, _, out) =
+    passCase
+      (inlineCallsFor EverySmallCall)
+      "count"
+      """
+@noinline
+isThird : Int -> Bool
+isThird i = i - 3 == 0
+count : Int -> Int
+count n = if isThird n then 1 else 0
+main = count 3
+"""
+  expectAll [expectEqual before every, expectEqual "1" out]
+
 test "a @noinline function keeps its call" =
   expectKept
     "(CBlock (CSLet false (PTuple (PVar \"p\") (PVar \"q\")) (CApp (CVar \"pair\" AGlobal) ((CVar \"n\" AGlobal) (CVar \"n\" AGlobal)) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"p\" AGlobal) (CVar \"q\" AGlobal) \"Int\") (CLit (LInt 1)) \"Int\")))"
@@ -290,7 +353,7 @@ shiftBody =
     (CIf
       (CVar coreOtherwise AGlobal)
       (mkApp (CVar "kern" AGlobal) [CVar "x" AGlobal, CVar "k" AGlobal])
-      (mkApp (CVar "__fallthrough__" AGlobal) [CLit LUnit]))
+      (mkApp (CVar fallthroughName AGlobal) [CLit LUnit]))
 
 -- The callee with its body as given; the table holds it with the otherwise arm
 -- decided.
@@ -301,7 +364,8 @@ shiftWith body = Callee {
     PVar "k" noDeclLoc (BinderId "t" 900002),
   ],
   ceBody = body,
-  ceFree = ["kern", "panic", coreOtherwise, "__fallthrough__"],
+  ceSize = coreSize body,
+  ceFree = ["kern", "panic", coreOtherwise, fallthroughName],
   ceSigned = None,
   ceBranches = True,
   ceFallsThrough = readsFallthrough body,
@@ -787,3 +851,24 @@ test "S0: a lambda, a decision and a list count their nodes" = expectAll [
         (CTLeaf 0))),
   expectEqual 3 (coreSize (CList [CVar "x" AGlobal, CVar "y" AGlobal])),
 ]
+
+test "inlining inherits missing calls only in the current activation" =
+  let outer = Loc "user.mdk" 4 2 4 12
+  let inner = Loc "lib.mdk" 7 3 7 9
+  let call loc =
+    CApp (CVar "f" AGlobal) [CLit (LInt 1)] (CallSite CallExact False loc)
+  let group =
+    CLetGroup
+      [
+        CBind "strict" [CClause [] (call noDeclLoc)] noDeclLoc noBinderId,
+        CBind "later" [CClause [PWild] (call noDeclLoc)] noDeclLoc noBinderId,
+      ]
+      (call noDeclLoc)
+  let body =
+    CTuple [call noDeclLoc, call inner, CLam [PWild] (call noDeclLoc), group]
+  let collect sites expr = match expr
+    CApp _ _ (CallSite _ _ (Loc file _ _ _ _)) => file :: sites
+    _ => sites
+  expectEqual
+    ["user.mdk", "", "user.mdk", "", "lib.mdk", "user.mdk"]
+    (foldExpr collect [] (inheritCalls outer body))

@@ -26,6 +26,7 @@
 -- matching and the run fails closed with the key it looked for — the loud half
 -- of the invariant above, not a wrong answer.
 
+import support.path.{hostText}
 import driver.diagnostics.{Diag(..), diagIdText, Severity(..)}
 import tools.lint.{Finding(..), applyFindingDeny}
 import support.util.{
@@ -41,7 +42,7 @@ import support.util.{
 }
 import list.{sortOn}
 import string.{trim}
-import hash_map.{HashMap, new, setInPlace, findWithDefault}
+import hash_map.{HashMap, new, setInPlace, getOr}
 import toml.{Toml, parse, getArray, getString, getInt, tableEntries}
 
 -- ── the data ────────────────────────────────────────────────────────────────
@@ -64,7 +65,7 @@ public export data LintBaseline = LintBaseline (List BaselineRow)
 export
 readLintBaseline : String -> <IO> Result String LintBaseline
 readLintBaseline path = match readFile path
-  Err msg => Err (missingBaselineErr path msg)
+  Err msg => Err (missingBaselineErr path (hostText msg))
   Ok src => parseLintBaseline path src
 
 -- The message for an unreadable baseline file, pulled out of `readLintBaseline`
@@ -96,7 +97,7 @@ baselineRowsGo origin i0 entries0 seen acc0 = go i0 entries0 acc0
     go i (e :: rest) acc = match baselineRowAt origin i e
       Err msg => Err msg
       Ok r =>
-        let rules = findWithDefault [] r.file seen
+        let rules = getOr [] r.file seen
         if contains r.rule rules then
           Err "\{origin}: duplicate row for '\{r.file}' / \{r.rule}"
         else
@@ -333,7 +334,7 @@ readLintExempt : List String ->
   String ->
   <IO> Result String LintExempt
 readLintExempt known cwd path = match readFile path
-  Err msg => Err "cannot read lint exemption table '\{path}': \{msg}"
+  Err msg => Err "cannot read lint exemption table '\{path}': \{hostText msg}"
   Ok src => do
     rows <- parseLintExempt known path src
     match filter (r => not (fileExists "\{cwd}/\{r.exemptFile}")) rows

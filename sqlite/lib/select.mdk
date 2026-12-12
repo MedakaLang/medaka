@@ -36,7 +36,9 @@ import lib.btree.{Row}
 import lib.indexlookup.{seekByIndex}
 import lib.rowtype.{RowType, rtDecode}
 import list.{reverse, take, drop, sortBy, nub}
-import string.{join, fromChars, fromUtf8, replaceAll, toInt, toFloat}
+import string.{
+  asciiLowerCode, join, fromChars, fromUtf8, replaceAll, toInt, toFloat
+}
 
 -- ---------------------------------------------------------------------------
 -- Untyped core
@@ -1510,12 +1512,10 @@ likeMatchStar tc tn ti0 pc pn pi = go ti0
 
 -- ---------------------------------------------------------------------------
 -- ASCII-only case fold.  SQLite's built-in `LIKE`/`UPPER`/`LOWER` fold ONLY
--- `a`-`z`/`A`-`Z` — unlike `string.toUpper`/`toLower` (full Unicode, so
--- `upper('café')` stays `'café'` in real sqlite but `string.toUpper "café"`
--- would produce `"CAFÉ"`).  Verified against `sqlite3`; see findings — this is
--- exactly the kind of stdlib/domain-semantics mismatch worth flagging rather
--- than silently reusing the Unicode-correct function and getting a wrong
--- answer on non-ASCII input.
+-- `a`-`z`/`A`-`Z`, so `upper('café')` stays `'café'` in real sqlite.  The
+-- stdlib's `string.toUpperAscii`/`toLowerAscii` are ASCII-only too, but they are `String`
+-- functions; this fold is per `Char` and shares `asciiLowerCode` with the other
+-- ASCII-only folds.  Verified against `sqlite3`; see findings.
 -- ---------------------------------------------------------------------------
 
 -- Exported (not just used locally) so `lib.sqlparse` can lowercase an `EFn`
@@ -1530,9 +1530,7 @@ asciiUpperChar c =
 
 export
 asciiLowerChar : Char -> Char
-asciiLowerChar c =
-  let n = charCode c
-  if n >= 65 && n <= 90 then charFromCodeOr c (n + 32) else c
+asciiLowerChar c = charFromCodeOr c (asciiLowerCode (charCode c))
 
 charFromCodeOr : Char -> Int -> Char
 charFromCodeOr fallback n = optionOr fallback (charFromCode n)

@@ -1,0 +1,5 @@
+export data Point = MkP { x : Int }
+
+export
+mkp : Int -> Point
+mkp n = MkP { x = n }

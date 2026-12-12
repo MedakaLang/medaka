@@ -1,0 +1,80 @@
+from pathlib import Path
+import csv
+import hashlib
+import os
+import random
+import shutil
+import sqlite3
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+
+before, after, checkout, fixture, scratch = (Path(arg).resolve() for arg in sys.argv[1:6])
+run = Path(tempfile.mkdtemp(dir=scratch, prefix='vm-native-frame-execution-'))
+print(run, flush=True)
+for module in ('sqlite', 'parsec'):
+    shutil.copytree(checkout / module, run / module, ignore=shutil.ignore_patterns('.medaka'))
+program = run / 'sqlite' / 'cost.mdk'
+shutil.copyfile(fixture, program)
+database = run / 'input.db'
+with sqlite3.connect(database) as db:
+    db.execute('CREATE TABLE items(id INTEGER PRIMARY KEY, category TEXT, points INTEGER)')
+    db.executemany('INSERT INTO items VALUES(?,?,?)', [
+        (i, chr(97 + i % 3), None if i % 7 == 0 else i % 19) for i in range(1, 151)
+    ])
+    counts = [
+        db.execute('SELECT count(*) FROM items WHERE ' + condition).fetchone()[0]
+        for condition in ('points IS NULL', "category = 'a'")
+    ]
+
+roots = {'before': before, 'after': after}
+print({arm: hashlib.sha256((root / 'medaka').read_bytes()).hexdigest()
+       for arm, root in roots.items()}, flush=True)
+env = {k: v for k, v in os.environ.items() if not k.startswith(('MEDAKA_', 'GC_'))}
+env.update(MEDAKA_STRICT='1', MEDAKA_VM_LINK='require', GC_MARKERS='1',
+           GC_INITIAL_HEAP_SIZE='268435456')
+native = run / 'native'
+subprocess.run([before / 'medaka', 'build', program, '-o', native], cwd=run,
+               env={**env, 'MEDAKA_ROOT': str(before)}, check=True, timeout=180)
+
+rng = random.Random(8781)
+n = 128
+modes = ('parse', 'scan', 'full')
+arms = ('before', 'after', 'native')
+with (run / 'samples.tsv').open('w', buffering=1) as stream:
+    writer = csv.writer(stream, delimiter='\t', lineterminator='\n')
+    writer.writerow(['mode', 'arm', 'round', 'repetitions', 'answer', 'kernel_ms', 'elapsed_ms'])
+    for lap in range(-1, 7):
+        order = [(mode, arm) for mode in modes for arm in arms]
+        rng.shuffle(order)
+        for mode, arm in order:
+            root = roots.get(arm, before)
+            run_env = {**env, 'MEDAKA_ROOT': str(root)}
+            cmd = [native] if arm == 'native' else [root / 'medaka', 'run', '--engine=vm', program]
+            route = run / f'{arm}-{mode}.route'
+            if lap < 0 and arm != 'native':
+                run_env['MEDAKA_VM_LINK_REPORT'] = str(route)
+            started = time.monotonic_ns()
+            p = subprocess.run([*cmd, database, mode, str(n)], cwd=run, env=run_env,
+                               capture_output=True, timeout=120)
+            elapsed = (time.monotonic_ns() - started) / 1e6
+            answer = n if mode == 'parse' else sum(counts) * (n // 2)
+            lines = p.stdout.splitlines()
+            assert p.returncode == 0 and not p.stderr and len(lines) == 2, (mode, arm, p)
+            assert lines[0] == str(answer).encode(), (mode, arm, lines)
+            if lap < 0:
+                if arm != 'native':
+                    assert route.read_text().startswith('path=linked ')
+                continue
+            writer.writerow([mode, arm, lap, n, answer, round(float(lines[1]) * 1000, 3),
+                             round(elapsed, 3)])
+
+with (run / 'samples.tsv').open() as stream:
+    rows = list(csv.DictReader(stream, delimiter='\t'))
+for mode in modes:
+    for arm in arms:
+        times = [float(r['kernel_ms']) for r in rows if r['mode'] == mode and r['arm'] == arm]
+        print(mode, arm, statistics.median(times))

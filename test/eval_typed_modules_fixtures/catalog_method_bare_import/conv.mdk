@@ -1,0 +1,8 @@
+export
+interface Conv a where
+  intToString : a -> String
+
+public export data W = W
+
+impl Conv W where
+  intToString _ = "conv-W"

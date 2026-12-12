@@ -1,0 +1,6 @@
+import io.{runCommandOk}
+
+main : <IO> Unit
+main = match runCommandOk "true" []
+  Ok _ => println "ran"
+  Err e => println e

@@ -31,6 +31,10 @@ import frontend.ast.{
   FunClause(..),
   LetBind(..),
   Expr(..),
+  NameRef(..),
+  Ident(..),
+  Ns(..),
+  identModule,
   Route(..),
   ConPayload(..),
   Field(..),
@@ -86,6 +90,7 @@ import support.util.{
   lookupAssoc,
   joinWith,
   fallthroughName,
+  setRefName,
   noneHeadTag,
   isEmptyL,
   isNonEmptyL,
@@ -115,7 +120,7 @@ import frontend.visibility.{
   isSubjectIn,
   explicitOverWild,
 }
-import list.{drop, findMap}
+import list.{drop, findMap, last}
 import eval.u64_halves as H
 import u64 as U64
 import support.opcount.{opBump}
@@ -192,7 +197,7 @@ public export data Value (e : Effect) =
   -- the content of a top-level value's cell between installation and its
   -- initialiser; a read of it is an internal error naming the value
   | VUninit
-  -- sentinel for `__fallthrough__ ()`: a guard chain fell through, so the
+  -- sentinel for the fall-through call (`fallthroughName`): a guard chain fell through, so the
   -- enclosing clause "did not match" and dispatch should try the next one
   -- (stands in for the reference's Impl_no_match exception)
   | VFallthrough
@@ -244,50 +249,64 @@ envFrameCells (EvalEnv _ frames) = map frameCells frames
 -- ── value rendering ──────────────────────────────────────────────────────
 export
 ppValue : Value e -> String
-ppValue (VInt n) = intToString n
-ppValue (VFloat f) = floatToString f
-ppValue (VString s) = s
-ppValue (VChar c) = c
-ppValue (VBool True) = "true"
-ppValue (VBool False) = "false"
-ppValue VUnit = "()"
-ppValue (VTuple vs) = "(" ++ joinWith ", " (map ppValue vs) ++ ")"
-ppValue (VList vs) = "[" ++ joinWith ", " (map ppValue vs) ++ "]"
-ppValue (VArray vs) =
-  "[|" ++ joinWith ", " (map ppValue (arrayToListG vs)) ++ "|]"
+ppValue value = renderValue (b => if b then "true" else "false") value
+
+-- The evaluator's oracle output and source-facing sessions spell Bool differently.
+export
+renderValue : (Bool -> String) -> Value e -> String
+renderValue _ (VInt n) = intToString n
+renderValue _ (VFloat f) = floatToString f
+renderValue _ (VString s) = s
+renderValue _ (VChar c) = c
+renderValue boolText (VBool b) = boolText b
+renderValue _ VUnit = "()"
+renderValue boolText (VTuple vs) =
+  "(" ++ joinWith ", " (map (renderValue boolText) vs) ++ ")"
+renderValue boolText (VList vs) =
+  "[" ++ joinWith ", " (map (renderValue boolText) vs) ++ "]"
+renderValue boolText (VArray vs) =
+  "[|" ++ joinWith ", " (map (renderValue boolText) (arrayToListG vs)) ++ "|]"
 -- Opaque: a byte block is a kernel with no rendering surface of its own, and the
 -- native backend cannot print a cell at all (emitPrint panics on LTCon).  A
 -- caller that wants bytes rendered goes through byteBlockToIntArray.
-ppValue (VByteBlock b) = "<byteblock:\{intToString (arrayLength b)}>"
-ppValue (VU64 hi lo) = H.toDecimal (hi, lo)
-ppValue (VI64 hi lo) = H.toDecimalI64 (hi, lo)
-ppValue (VCon name []) = displayCtorName name
-ppValue (VCon name vs) =
-  "\{displayCtorName name} \{joinSp (map ppValueAtom vs)}"
-ppValue (VRecord name fields) =
-  "\{displayCtorName name} { \{joinWith ", " (map ppField fields)} }"
-ppValue (VRef cell) = "Ref(" ++ ppValue !cell ++ ")"
-ppValue (VClosure _ _ _ _) = "<closure>"
-ppValue (VClosureF _ _ _) = "<closure>"
-ppValue (VPrim _) = "<prim>"
-ppValue (VMulti vs) = "<dispatch/" ++ intToString (listLen vs) ++ ">"
-ppValue (VTypedImpl t _ _ _ inner) = "<impl@\{t}:\{ppValue inner}>"
-ppValue (VThunk _) = "<thunk>"
-ppValue VUninit = "<uninitialised>"
-ppValue (VDict key _ _) = "<dict:" ++ key ++ ">"
-ppValue VFallthrough = "<fallthrough>"
+renderValue _ (VByteBlock b) = "<byteblock:\{intToString (arrayLength b)}>"
+renderValue _ (VU64 hi lo) = H.toDecimal (hi, lo)
+renderValue _ (VI64 hi lo) = H.toDecimalI64 (hi, lo)
+renderValue _ (VCon name []) = displayCtorName name
+renderValue boolText (VCon name vs) = match namedCtorFields name vs
+  Some fields => ppRecord boolText name fields
+  None => "\{displayCtorName name} \{joinSp (map (ppValueAtom boolText) vs)}"
+renderValue boolText (VRecord name fields) = ppRecord boolText name fields
+renderValue boolText (VRef cell) = "Ref(" ++ renderValue boolText !cell ++ ")"
+renderValue _ (VClosure _ _ _ _) = "<closure>"
+renderValue _ (VClosureF _ _ _) = "<closure>"
+renderValue _ (VPrim _) = "<prim>"
+renderValue _ (VMulti vs) = "<dispatch/" ++ intToString (listLen vs) ++ ">"
+renderValue boolText (VTypedImpl t _ _ _ inner) =
+  "<impl@\{t}:\{renderValue boolText inner}>"
+renderValue _ (VThunk _) = "<thunk>"
+renderValue _ VUninit = "<uninitialised>"
+renderValue _ (VDict key _ _) = "<dict:" ++ key ++ ">"
+renderValue _ VFallthrough = "<fallthrough>"
 
-ppField : (String, Value e) -> String
-ppField (k, v) = "\{k} = \{ppValue v}"
+ppRecord : (Bool -> String) -> String -> List (String, Value e) -> String
+ppRecord boolText name fields =
+  "\{displayCtorName name} { \{joinWith ", " (map (ppField boolText) fields)} }"
 
--- Parenthesize a nested constructor argument the way the stdlib's `Debug`/
--- `Display` do (`derivedShowWrap`): constructor applications, records, and
--- negative numbers get parens; bracketed renderings (tuples, lists) do not.
-ppValueAtom : Value e -> String
-ppValueAtom (VCon name (x :: xs)) = "(" ++ ppValue (VCon name (x :: xs)) ++ ")"
-ppValueAtom (VRecord name fields) = "(" ++ ppValue (VRecord name fields) ++ ")"
-ppValueAtom v =
-  let s = ppValue v
+ppField : (Bool -> String) -> (String, Value e) -> String
+ppField boolText (k, v) = "\{k} = \{renderValue boolText v}"
+
+-- Parenthesize a nested constructor argument the way the stdlib's `Display`
+-- (`derivedShowWrap`) and `Debug` (`derivedDebugWrap`) do: constructor
+-- applications, records, and negative numbers get parens; bracketed renderings
+-- (tuples, lists) do not.
+ppValueAtom : (Bool -> String) -> Value e -> String
+ppValueAtom boolText (VCon name (x :: xs)) =
+  "(" ++ renderValue boolText (VCon name (x :: xs)) ++ ")"
+ppValueAtom boolText (VRecord name fields) =
+  "(" ++ renderValue boolText (VRecord name fields) ++ ")"
+ppValueAtom boolText v =
+  let s = renderValue boolText v
   match v
     VInt _ if startsWith "-" s => "(" ++ s ++ ")"
     VFloat _ if startsWith "-" s => "(" ++ s ++ ")"
@@ -302,11 +321,11 @@ arrayToListG : Array a -> List a
 arrayToListG arr = arrayToListGo arr 0 (arrayLength arr)
 
 arrayToListGo : Array a -> Int -> Int -> List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-arrayToListGo arr i n
-  | i >= n = []
-  | otherwise = arrayGetUnsafe i arr :: arrayToListGo arr (i + 1) n
+arrayToListGo arr i0 n = go i0
+  where
+    go i
+      | i >= n = []
+      | otherwise = arrayGetUnsafe i arr :: go (i + 1)
 
 intSeq : Int -> Int -> List Int
 intSeq lo end
@@ -860,9 +879,9 @@ matchPat (PLit (LChar c)) (VChar d) = if c == d then Some [] else None
 matchPat (PLit (LByte n)) (VInt m) = if n == m then Some [] else None
 matchPat (PLit (LBool b)) (VBool c) = if boolEq b c then Some [] else None
 matchPat (PLit LUnit) VUnit = Some []
-matchPat (PCon "True" []) (VBool True) = Some []
-matchPat (PCon "False" []) (VBool False) = Some []
-matchPat (PCon name pats) (VCon name2 vals)
+matchPat (PCon "True" _ []) (VBool True) = Some []
+matchPat (PCon "False" _ []) (VBool False) = Some []
+matchPat (PCon name _ pats) (VCon name2 vals)
   | name == name2 = matchPats pats vals
   | otherwise = None
 matchPat (PCons h t) (VList (x :: xs)) = matchCons h t x xs
@@ -876,13 +895,13 @@ matchPat (PAs x _ _ p) v = matchAs x p v
 -- by label set second.  Binding the ctor to `_` here made an arm naming only
 -- labels a sibling constructor also declares fire on that sibling, diverging
 -- from the native binary (which compares the tag).
-matchPat (PRec ctor fields _) (VRecord ctor2 recFields)
+matchPat (PRec ctor _ fields _) (VRecord ctor2 recFields)
   | ctor == ctor2 = matchRecFields fields recFields
   | otherwise = None
-matchPat (PRec ctor fields _) (VCon ctor2 vals)
+matchPat (PRec ctor _ fields _) (VCon ctor2 vals)
   | ctor == ctor2 = do
-    order <- lookupAssoc ctor !ctorFieldOrdersRef
-    matchRecFields fields (zipFieldOrder order vals)
+    recFields <- namedCtorFields ctor vals
+    matchRecFields fields recFields
   | otherwise = None
 matchPat (PRng (LInt lo) (LInt hi) incl) (VInt v)
   | inIntRange v lo hi incl = Some []
@@ -927,6 +946,12 @@ matchRecFields [] _ = Some []
 matchRecFields ((RecPatField f _ _ mp) :: rest) fs = match lookupAssoc f fs
   None => None
   Some v => matchRecField f mp v rest fs
+
+-- The fields of a positional VCon built by a named-field constructor, by name in
+-- declaration order; `None` for a constructor `ctorFieldOrdersRef` does not hold.
+namedCtorFields : String -> List (Value e) -> Option (List (String, Value e))
+namedCtorFields ctor vals =
+  map (order => zipFieldOrder order vals) (lookupAssoc ctor !ctorFieldOrdersRef)
 
 -- Zip a registered ctor's field order with its positional VCon vals into a
 -- name->value assoc, so a record pattern can match a named-field data variant
@@ -1011,7 +1036,7 @@ apply f x =
     if d > evalDepthLimit then
       runtimePanic
         EStackOverflow
-        "recursion too deep: evaluator call depth exceeded \{intToString evalDepthLimit}; `medaka run` has no tail-call optimisation, so build a native binary with `medaka build`"
+        "recursion too deep: evaluator call depth exceeded \{intToString evalDepthLimit}; try `medaka run --engine=vm` or build a native binary with `medaka build`"
   let r = applyDispatch f x
   evalDepthRef := d - 1
   r
@@ -1047,7 +1072,12 @@ noCandidateMatched vs
 
 isClauseGroup : List (Value e) -> Bool
 isClauseGroup [] = False
-isClauseGroup vs = allList hasFunSite vs
+isClauseGroup vs = allList isClosureClause vs
+
+isClosureClause : Value e -> Bool
+isClosureClause (VClosure _ _ _ _) = True
+isClosureClause (VClosureF _ _ _) = True
+isClosureClause _ = False
 
 hasFunSite : Value e -> Bool
 hasFunSite (VClosure _ _ _ site) = not (isNoLoc site)
@@ -1057,9 +1087,8 @@ hasFunSite _ = False
 -- refused an argument, in the file the function was defined in (a cross-module
 -- callee's body has already restored the caller's file).
 markFunSite : Value e -> <e> Unit
-markFunSite (VClosure env _ _ site)
-  | isNoLoc site = ()
-  | otherwise =
+markFunSite (v@(VClosure env _ _ site))
+  | hasFunSite v =
     stampDefiningFile env
     currentEvalLoc := site
 markFunSite (VMulti (v :: _)) = markFunSite v
@@ -1243,7 +1272,20 @@ narrowMethod _ _ v _ = v
 pickByKey : List (Value e) -> String -> <e> Value e
 pickByKey vs key = match filterList (hasKey key) vs
   [] => VMulti vs
+  (VTypedImpl tag word positions seen body) :: rest@(_ :: _) =>
+    VTypedImpl
+      tag
+      word
+      positions
+      seen
+      (VMulti (body :: map selectedImplBody rest))
   matched => oneOrMultiV matched vs
+
+-- A selected instance owns the dispatch key across partial applications. Its
+-- clauses need only match their parameters after that choice.
+selectedImplBody : Value e -> Value e
+selectedImplBody (VTypedImpl _ _ _ _ body) = body
+selectedImplBody other = other
 
 -- Once a route has pinned a single impl, strip the dispatch wrapper iff its body
 -- is a terminal value (a nullary return-position method like `empty`/`minBound`
@@ -1256,9 +1298,16 @@ stripResolved (VTypedImpl t k p s inner) =
 stripResolved v = v
 
 stripBody : Value e -> Value e -> <e> Value e
-stripBody wrapper (VThunk f) = stripBody wrapper (f ())
+stripBody _ (VThunk f) = forceThunks (f ())
 stripBody wrapper (VTypedImpl _ _ _ _ inner) = stripBody wrapper inner
 stripBody wrapper v = if awaitsArgs v then wrapper else v
+
+-- A nullary body is evaluated once per occurrence and the occurrence is the
+-- value, even when that value is a function: keeping the wrapper around the
+-- thunk would hand a later application a suspended body.
+forceThunks : Value e -> <e> Value e
+forceThunks (VThunk f) = forceThunks (f ())
+forceThunks v = v
 
 awaitsArgs : Value e -> Bool
 awaitsArgs (VClosure _ _ _ _) = True
@@ -1412,27 +1461,18 @@ matchesTag : String -> Value e -> Bool
 matchesTag tag (VTypedImpl t k _ _ _) = t == tag || k == tag
 matchesTag _ _ = True
 
--- #1542: stamp `currentEvalFile` from the CALLEE closure's own module for the
--- duration of running its body, restoring the caller's file on ordinary
--- return — the missing push/pop that let a cross-module call inherit
--- whichever file happened to be executing before it.  `env` is the closure's
--- OWN captured env (tagged at buildModInfos with `evalFileTagName`), never
--- the caller's, so this always names the module the body actually LIVES in.
--- A miss (no tag — e.g. a prelude/builtin closure, whose env was never
--- tagged) leaves currentEvalFile untouched, matching today's behavior. Body
--- evaluation is passed as a thunk so the stamp is in effect BEFORE it runs;
--- on a panic (noreturn) the restore below never executes, which is exactly
--- right — the raising file must still be `!currentEvalFile` when
--- `runtimePanic` reads it.
+-- An unlocated library call inherits the caller's site. Returning from a
+-- callback must restore its coordinates along with its file, so a later
+-- pattern failure cannot inherit the previous callback's last expression.
 withCallFile : EvalEnv (Value e) -> (Unit -> <e> Value e) -> <e> Value e
-withCallFile env thunk = match lookupEnvOpt env evalFileTagName
-  Some (VString f) =>
-    let saved = !currentEvalFile
-    currentEvalFile := f
-    let r = thunk ()
-    currentEvalFile := saved
-    r
-  _ => thunk ()
+withCallFile env thunk =
+  let file = !currentEvalFile
+  let loc = !currentEvalLoc
+  stampDefiningFile env
+  let value = thunk ()
+  currentEvalFile := file
+  currentEvalLoc := loc
+  value
 
 applyClosure : EvalEnv (Value e) ->
   List Pat ->
@@ -1515,8 +1555,20 @@ eval _ (ELit (LByte n)) = VInt n
 eval _ (ELit (LBool b)) = VBool b
 eval _ (ELit LUnit) = VUnit
 eval env (EVar x) = if startsWithAt x then VUnit else lookupEnv env x
--- #837: EVarId is a resolve-only transparent tag; eval by name exactly as EVar.
-eval env (EVarId x _) = if startsWithAt x then VUnit else lookupEnv env x
+-- A runtime-catalog reference (`Ident NsValue runtime n`) reads the extern `n`
+-- from the runtime frame, the final frame of every module environment, even
+-- where a method dispatcher shares its spelling (SHADOW-SEMANTICS L2 rung 5) or
+-- a member alias spells it otherwise (rung 3). Where the final frame does not
+-- bind `n` (a flattened test environment), and for every other reference, the
+-- name is read as written.
+eval env (ERef x (Global (i@(Ident NsValue _ n))))
+  | identModule i == "runtime" = match env
+    EvalEnv _ frames => match last frames
+      Some frame => match lookupFrameCell frame n
+        Some cell => readCell cell n
+        None => lookupEnv env x
+      None => lookupEnv env x
+eval env (ERef x _) = if startsWithAt x then VUnit else lookupEnv env x
 -- DORMANT consume arm for the §2.0 lexical-addressing EMIT half: handles an
 -- `EVarAt` node (produced by annotate.mdk's annotateProgram) by slot-indexing
 -- the frame the address names.  It is NOT wired into the eval pipeline — the
@@ -1532,10 +1584,10 @@ eval env (EVarAt x addr) =
 -- #2705: the occurrence's answer comes from the evidence of the program facts
 -- the environment carries, not from cells on the node — the same seam
 -- `EDictAt` crosses below.
-eval (env@(EvalEnv facts _)) (EMethodAt name ev) =
+eval (env@(EvalEnv facts _)) (EMethodAt name _ ev) =
   evalMethodAtEv env name (evMethodRoutesIn facts.pfEvidence ev)
 
-eval (env@(EvalEnv facts _)) (EDictAt name ev) =
+eval (env@(EvalEnv facts _)) (EDictAt name _ ev) =
   applyDicts env (lookupEnv env name) (evDictRoutesIn facts.pfEvidence ev)
 eval env (app@(EApp _ _)) = evalApp env app
 eval env (ELam pats body) = VClosure env pats body noTrapLoc
@@ -1551,14 +1603,11 @@ eval env (EUnOp op e _) = evalUnop op (eval env e)
 eval env (ETuple es) = VTuple (map (eval env) es)
 eval env (EListLit es) = VList (map (eval env) es)
 eval env (EArrayLit es) = VArray (arrayFromList (map (eval env) es))
-eval env (ERecordCreate name fields) =
-  let assigns = map (evalFieldAssign env) fields
-  match lookupAssoc name !ctorFieldOrdersRef
-    Some order => VCon name (recordCreateVals name order assigns)
-    None => VRecord name assigns
+eval env (ERecordCreate name _ fields) =
+  recordCreateValue name (map (evalFieldAssign env) fields)
 eval env (ERecordUpdate base fields _) =
   evalRecordUpdate (eval env base) (map (evalFieldAssign env) fields)
-eval env (EVariantUpdate con base fields) =
+eval env (EVariantUpdate con _ base fields) =
   let receiver = variantReceiver (exprStartLoc base) con (eval env base)
   evalVariantUpdate con receiver (map (evalFieldAssign env) fields)
 eval env (EFieldAccess e "value" _) = evalValueField (eval env e)
@@ -1804,25 +1853,35 @@ rangeArrayMk ns = VArray (arrayFromList (map VInt ns))
 evalFieldAssign : EvalEnv (Value e) -> FieldAssign -> <e> (String, Value e)
 evalFieldAssign env (FieldAssign k e) = (k, eval env e)
 
--- A named-field DATA constructor (registered in ctorFieldOrdersRef) builds a
--- positional VCon, reordering the field assignments into declaration order
--- (via the ctor_field_order path). Plain record
--- declarations are not registered and fall through to VRecord.
+-- A named-field constructor (registered in ctorFieldOrdersRef) builds the same
+-- positional VCon its positional application builds, the field assignments
+-- reordered into declaration order, so every reader sees one shape however the
+-- value was built.  A constructor the table does not hold builds a VRecord.
+export
+recordCreateValue : String -> List (String, Value e) -> Value e
+recordCreateValue name assigns = match lookupAssoc name !ctorFieldOrdersRef
+  Some order => VCon name (recordCreateVals name order assigns)
+  None => VRecord name assigns
+
 recordCreateVals : String ->
   List String ->
   List (String, Value e) ->
   List (Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-recordCreateVals _ [] _ = []
-recordCreateVals con (f :: fs) assigns = match lookupAssoc f assigns
-  Some v => v :: recordCreateVals con fs assigns
-  None => panic ("missing field: " ++ f)
+recordCreateVals _ fields assigns = go fields
+  where
+    go [] = []
+    go (f :: fs) = match lookupAssoc f assigns
+      Some v => v :: go fs
+      None => panic ("missing field: " ++ f)
 
 export
 evalRecordUpdate : Value e -> List (String, Value e) -> Value e
 evalRecordUpdate (VRecord name existing) updates =
   VRecord name (map (mergeField updates) existing)
+evalRecordUpdate (VCon name vals) updates =
+  match lookupAssoc name !ctorFieldOrdersRef
+    Some order => VCon name (applyVariantUpdates updates order vals)
+    None => panic "record update on non-record"
 evalRecordUpdate _ _ = panic "record update on non-record"
 
 mergeField : List (String, Value e) -> (String, Value e) -> (String, Value e)
@@ -1855,10 +1914,8 @@ export
 evalVariantUpdate : String -> Value e -> List (String, Value e) -> Value e
 evalVariantUpdate con (VCon _ vals) updates =
   VCon con (applyVariantUpdates updates (ctorFieldOrderFor con) vals)
--- The tree-walking `run` path (compiler/eval/eval.mdk's own `ERecordCreate` arm)
--- never populates `ctorFieldOrdersRef` (only the Core-IR lowering/eval drivers
--- do), so a named-field constructor value on this path is a `VRecord`, never a
--- `VCon`. Mirror `evalRecordUpdate`'s merge, keeping the constructor tag.
+-- A constructor `ctorFieldOrdersRef` does not hold builds a `VRecord`
+-- (`recordCreateValue`); mirror `evalRecordUpdate`'s merge, keeping the tag.
 evalVariantUpdate _ (VRecord con' fields) updates =
   VRecord con' (map (mergeField updates) fields)
 evalVariantUpdate con v _ =
@@ -1886,11 +1943,18 @@ evalValueField : Value e -> Value e
 evalValueField (VRef cell) = !cell
 evalValueField (VRecord _ fields) =
   optionOrPanic "record has no field 'value'" (lookupAssoc "value" fields)
+evalValueField (VCon name vals) = match namedCtorFields name vals
+  Some fields =>
+    optionOrPanic "record has no field 'value'" (lookupAssoc "value" fields)
+  None => panic "field access on non-record/ref"
 evalValueField _ = panic "field access on non-record/ref"
 
 export
 evalField : Value e -> String -> Value e
 evalField (VRecord _ fields) field = fieldOr fields field
+evalField (VCon name vals) field = match namedCtorFields name vals
+  Some fields => fieldOr fields field
+  None => panic "field access on non-record"
 evalField _ _ = panic "field access on non-record"
 
 fieldOr : List (String, Value e) -> String -> Value e
@@ -2094,19 +2158,19 @@ isNullary _ = False
 -- arms' patterns and guards move the evaluator's location, so a fall-through
 -- re-points it before raising.
 evalMatch : Loc -> EvalEnv (Value e) -> Value e -> List Arm -> <e> Value e
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-evalMatch site _ _ [] =
-  updateEvalLoc site
-  runtimePanic ENonexhaustiveMatch "non-exhaustive match"
-evalMatch site env sv ((Arm pat guards body) :: rest)
-  | isNonEmptyL guards && armHasOr pat guards =
-    evalOrArm site env sv (armCandidates pat guards) body rest
-evalMatch site env sv ((Arm pat guards body) :: rest) = match matchPat pat sv
-  None => evalMatch site env sv rest
-  Some binds => match runGuards (extendEnv env binds) guards
-    Some env2 => eval env2 body
-    None => evalMatch site env sv rest
+evalMatch site env sv arms0 = go arms0
+  where
+    go [] =
+      updateEvalLoc site
+      runtimePanic ENonexhaustiveMatch "non-exhaustive match"
+    go ((Arm pat guards body) :: rest)
+      | isNonEmptyL guards && armHasOr pat guards =
+        evalOrArm site env sv (armCandidates pat guards) body rest
+    go ((Arm pat guards body) :: rest) = match matchPat pat sv
+      None => go rest
+      Some binds => match runGuards (extendEnv env binds) guards
+        Some env2 => eval env2 body
+        None => go rest
 
 -- A guarded or-pattern arm, one candidate at a time: a guard that fails under
 -- one alternative re-tries the next with its own bindings, and only after the
@@ -2468,9 +2532,9 @@ clausesForName name ((n, c) :: rest)
 --
 --  2. SPELLING, plain `==` on the bare names.  Identity SUPPLY is partial: the
 --     flat/loader-less drivers (`medaka check` on a no-import file, `lsp`, `repl`,
---     `doc`, the playground) stamp nothing (`stampFlatTyOrigins`), so on those
---     paths every row and every query carries `""` and tier 1 answers None for
---     ALL of them.  Without this tier they would fall through to the miss default
+--     `doc`, the playground) stamp nothing (only `stampGraphTyOrigins` stamps
+--     user declarations), so on those paths every row and every query carries
+--     `""` and tier 1 answers None for ALL of them.  Without this tier they would fall through to the miss default
 --     and dispatch would change on the single-file path — the failure mode is
 --     "quietly plausible", not a crash.  Tier 2 reproduces today's answer exactly,
 --     so a program whose interfaces do not collide by spelling is byte-identical.
@@ -2802,16 +2866,42 @@ granted3 f = VPrim
 -- `rename` names two paths, so it takes two grants, and each path is refused
 -- against its own.
 grantedPair : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
-grantedPair f = VPrim
-  (a => VPrim
-    (b => VPrim
-      (ga => VPrim
-        (gb => confined True Entry ga a (_ => confined True Entry gb b (_ =>
-          f a b))))))
+grantedPair f = VPrim (a => VPrim (b => VPrim (ga => VPrim (gb =>
+  if holdsNul b then
+    nulRefused Entry
+  else
+    confined True Entry ga a (_ => confined True Entry gb b (_ => f a b))))))
+
+grantedCopy : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedCopy f = VPrim
+  (src => VPrim (dst => VPrim (srcGrant => VPrim (dstGrant =>
+    if holdsNul dst then
+      nulRefused Follow
+    else
+      confined False Follow srcGrant src (_ => match dstGrant
+        VList grants =>
+          match (confineFileBounds
+            True
+            False
+            (map unString grants)
+            (unString dst))
+            None => f src dst
+            Some msg => refusedCopy src msg
+        _ => panic "file extern: the granted authority is not a List")))))
+
+-- An `Err` whose text begins with its token, as the native runtime builds it.
+tokenErr : String -> String -> Value e
+tokenErr token msg = VCon "Err" [VString "\{token}: \{msg}"]
+
+refusedCopy : Value <IO> -> String -> <IO> Value <IO>
+refusedCopy (VString src) msg = match hashFile src
+  Err err => VCon "Err" [VString err]
+  Ok _ => tokenErr "ENOTCAPABLE" msg
+refusedCopy _ _ = panic "copyFileRaw: expected String String"
 
 -- How a file extern resolves its path and reports a refusal: through the last
 -- component or at the entry itself, as an `Err` or as a panic.
-data Confine = Follow | Entry | FollowPanic
+data Confine = Follow | Entry | Presence Bool
 
 fileBounds : Ref (List (Bool, List String))
 fileBounds = Ref []
@@ -2834,15 +2924,45 @@ confined : Bool ->
   (Unit -> <IO> Value <IO>) ->
   <IO> Value <IO>
 confined write mode (VList elems) path k =
+  if holdsNul path then nulRefused mode else confinedBy write mode elems path k
+confined _ _ _ _ _ = panic "file extern: the granted authority is not a List"
+
+-- A path holding a NUL names one file to the grant check and another to the
+-- file system call, which stops at the NUL, so every path entry refuses it
+-- before judging the grant, as `MDK_CONFINE` does; `fileExists` answers False.
+holdsNul : Value e -> Bool
+holdsNul (VString s) = isSome (stringIndexOf "\0" s)
+holdsNul _ = False
+
+nulMessage : String
+nulMessage = "Invalid argument"
+
+nulRefused : Confine -> Value e
+nulRefused (Presence _) = VBool False
+nulRefused _ = tokenErr "EINVAL" nulMessage
+
+-- The stream answer to a NUL path: kind 4 is `mdk_file_error_kind(EINVAL)`.
+nulStreamErr : Value e
+nulStreamErr = VCon "Err" [VTuple [VInt 4, VString nulMessage]]
+
+confinedBy : Bool ->
+  Confine ->
+  List (Value <IO>) ->
+  Value <IO> ->
+  (Unit -> <IO> Value <IO>) ->
+  <IO> Value <IO>
+confinedBy write mode elems path k =
   let entry = match mode
     Entry => True
+    Presence True =>
+      let name = unString path
+      name /= "." && not (endsWith "/" name || endsWith "/." name)
     _ => False
   match confineFileBounds write entry (map unString elems) (unString path)
     None => k ()
     Some msg => match mode
-      FollowPanic => runtimePanic EPanic msg
-      _ => VCon "Err" [VString msg]
-confined _ _ _ _ _ = panic "file extern: the granted authority is not a List"
+      Presence _ => runtimePanic EPanic msg
+      _ => tokenErr "ENOTCAPABLE" msg
 
 confineFileBounds : Bool ->
   Bool ->
@@ -2880,7 +3000,7 @@ confineEnclosing write entry path modes0 = go modes0
 confinePath : Bool -> List String -> String -> <FileRead | e> Option String
 confinePath entry elems path =
   let admitted = match canonPath entry path
-    Some canon => anyAdmits canon elems
+    Some canon => anyAdmits entry canon elems
     None => False
   if admitted then
     None
@@ -2888,13 +3008,16 @@ confinePath entry elems path =
     let quoted = map (s => "\"\{s}\"") elems
     Some "\{path} is outside the granted authority [\{joinWith ", " quoted}]"
 
-anyAdmits : String -> List String -> <FileRead | e> Bool
-anyAdmits _ [] = False
-anyAdmits canon (el :: rest) =
-  if elementAdmits canon el then True else anyAdmits canon rest
+anyAdmits : Bool -> String -> List String -> <FileRead | e> Bool
+anyAdmits entry canon elems = go elems
+  where
+    go [] = False
+    go (el :: rest) = elementAdmits entry canon el || go rest
 
-elementAdmits : String -> String -> <FileRead | e> Bool
-elementAdmits canon el =
+-- With `entry`, `canon` was taken as an entry's, and an exact element also
+-- admits the entry it names.
+elementAdmits : Bool -> String -> String -> <FileRead | e> Bool
+elementAdmits entry canon el =
   if endsWith "*" el then
     let concrete = stringSlice 0 (stringLength el - 1) el
     match reverseL (splitOnChar '/' concrete)
@@ -2912,9 +3035,8 @@ elementAdmits canon el =
               || startsWith (appendComponent dir stem) canon
           None => False
       [] => True
-  else match canonPath False el
-    Some c => c == canon
-    None => False
+  else
+    canonPath False el == Some canon || entry && canonPath True el == Some canon
 
 -- Components of a path split on `/`, with the empty and `.` ones dropped.
 pathComponents : String -> List String
@@ -2931,23 +3053,25 @@ joinComponents absolute cs =
 appendComponent : String -> String -> String
 appendComponent dir name = if dir == "/" then "/" ++ name else "\{dir}/\{name}"
 
--- realpath(3) of a path, or None when realpath fails, which is when
--- `mdk_canon_path` (runtime/medaka_rt.c) finds no canonical form.
--- `canonicalizePath` returns its input unchanged on failure, so the input is
--- given a form no resolved path has: a relative path is not absolute, and an
--- absolute one is prefixed with `/.`, which realpath removes.
+-- realpath(3) of an existing path, or None when the path does not exist or
+-- realpath fails, which is when `mdk_canon_path` (runtime/medaka_rt.c) finds
+-- no canonical form.
 resolvePath : String -> <FileRead | e> Option String
-resolvePath p =
-  if fileExists p then
-    let r = canonicalizePath (if startsWith "/" p then "/." ++ p else p)
-    if startsWith "/" r && not (startsWith "/./" r) then Some r else None
-  else
-    None
+resolvePath p = if fileExists p then fromResult (canonicalizePath p) else None
+
+-- The path the operating system sees: a C string ends at its first NUL, so the
+-- checker must judge that prefix, as `mdk_canon_path` does, and not the whole
+-- Medaka string.
+cPathText : String -> String
+cPathText p = match splitOnChar '\0' p
+  first :: _ => first
+  [] => p
 
 -- The canonical form of a path, or None when it has none.  In entry mode the
 -- last component is appended to its directory's canonical form unresolved.
 canonPath : Bool -> String -> <FileRead | e> Option String
-canonPath entry p =
+canonPath entry whole =
+  let p = cPathText whole
   if p == "" then
     None
   else
@@ -3025,7 +3149,7 @@ currentEvalFile : Ref String
 currentEvalFile = Ref ""
 
 -- #1542: per-module (modId -> file path) map, set once by the run driver from
--- the SAME loader-produced path map `resolveModulesErrorsByFile` already
+-- the SAME loader-produced path map `resolvedErrorsByFile` already
 -- uses for resolve-phase diagnostics (#41/#186/#1360) — reused here so a
 -- RUNTIME error gets the same per-module attribution a resolve error already
 -- gets.  Consulted only at module-env construction (buildModInfos), never on
@@ -3305,21 +3429,34 @@ rngStep ref =
 rngDraw : Unit -> U64
 rngDraw _ = rngStep rngU64Ref
 
--- randomInt lo hi (INCLUSIVE). Mirrors mdk_random_int (medaka_rt.c) EXACTLY:
--- `lo > hi` answers `lo`, and every other span, up to the full range's 2^63,
--- draws `lo + next % span`.  The span and the sum are computed in `U64`, so no
--- 63-bit Int op is ever asked to hold a value it cannot (issues #98, #3451).
+-- randomInt lo hi (INCLUSIVE). Mirrors mdk_random_int (runtime/medaka_rt.c) and
+-- $mdk_random_int (compiler/backend/wasm_preamble.mdk) EXACTLY:
+-- `lo > hi` answers `lo` without drawing, and every other span, up to the full
+-- range's 2^63, draws `lo + below span`.  `below span` is mdk_bounded_draw:
+-- mask each draw to the smallest `2^k - 1` covering `span - 1` (the top set bit
+-- smeared down) and redraw while it is `>= span`; `span` is never 0.  The span
+-- and the sum are computed in `U64`, so no 63-bit Int op is ever asked to hold
+-- a value it cannot.
 pRandomInt : (Unit -> <e> U64) -> Value e -> Value e -> <e> Value e
-pRandomInt draw (VInt lo) (VInt hi) =
-  let loU = U64.truncate lo
-  let rangeU = U64.truncate hi - loU + 1
-  if hi < lo then
-    VInt lo
-  else
-    let rem = draw () % rangeU
-    -- `lo + rem` lies in [lo, hi], so its signed 64-bit reading fits `Int` and
-    -- bits 63 and 62 agree: the low 63 bits are the number.
-    VInt (U64.toIntTruncating (loU + rem))
+pRandomInt draw (VInt lo) (VInt hi)
+  | hi < lo = VInt lo
+  -- `lo + below span` lies in [lo, hi], so its signed 64-bit reading fits `Int`
+  -- and bits 63 and 62 agree: the low 63 bits are the number.
+  | otherwise =
+    VInt (U64.toIntTruncating (loU + below (U64.truncate hi - loU + 1)))
+  where
+    loU = U64.truncate lo
+
+    below span =
+      let mask =
+        fold
+          (m s => U64.bitOr m (U64.shiftRight m s))
+          (span - 1)
+          [1, 2, 4, 8, 16, 32]
+      let go _ =
+        let v = U64.bitAnd (draw ()) mask
+        if v < span then v else go ()
+      go ()
 pRandomInt _ _ _ = panic "randomInt: expected Int Int"
 
 pRandomBool : (Unit -> <e> U64) -> Value e -> <e> Value e
@@ -3332,10 +3469,13 @@ pRandomFloat draw _ =
   let bits = U64.toIntTruncating (U64.shiftRight (draw ()) 11)
   VFloat (intToFloat bits * (1.0 / intToFloat 9007199254740992) * 2.0 - 1.0)
 
+-- randomChar is the bounded draw of `randomInt 0 94`, shifted to start at 32;
+-- it mirrors mdk_random_char (runtime/medaka_rt.c) and $mdk_random_char
+-- (compiler/backend/wasm_preamble.mdk).
 pRandomChar : (Unit -> <e> U64) -> Value e -> <e> Value e
-pRandomChar draw _ =
-  VChar
-    (charToStr (charFromCodeUnsafe (32 + U64.toIntTruncating (draw () % 95))))
+pRandomChar draw _ = match pRandomInt draw (VInt 0) (VInt 94)
+  VInt n => VChar (charToStr (charFromCodeUnsafe (32 + n)))
+  _ => panic "randomChar: expected Int"
 
 charFromCodeUnsafe : Int -> Char
 -- Intentional cross-file duplicate of the same helper in prop_runner.mdk; not consolidating (tiny helper / divergent-by-design backend pair).
@@ -3401,7 +3541,7 @@ externBindings : Unit -> List (String, Value e)
 externBindings _ = [
   (
     "appendFileExceptStdout",
-    prim3 (_ _ _ => VCon "Err" [VString "file I/O unavailable"]),
+    prim3 (_ _ _ => tokenErr "ENOSYS" "file I/O unavailable"),
   ),
   ("$withFileReadBound", scopedFileBound False),
   ("$withFileWriteBound", scopedFileBound True),
@@ -3501,6 +3641,7 @@ externBindings _ = [
   ("stringJoin", prim2 pStringJoin),
   ("stringSlice", prim3 pStringSlice),
   ("stringCodepointAtByte", prim2 pStringCodepointAtByte),
+  ("stringFindBytesFrom", prim3 pStringFindBytesFrom),
   ("stringSliceBytes", prim3 pStringSliceBytes),
   ("arrayLength", prim1 pArrayLength),
   ("arrayFromList", prim1 pArrayFromList),
@@ -3525,6 +3666,7 @@ externBindings _ = [
   ("byteBlockWriteStdout", prim1M pByteBlockWriteStdout),
   ("Ref", prim1 pRef),
   ("setRef", prim2M pSetRef),
+  (setRefName, prim2M pSetRef),
   ("putStr", prim1M pPutStr),
   ("putStrLn", prim1M pPutStrLn),
   ("ePutStr", prim1M pDiscard),
@@ -3985,6 +4127,11 @@ pStringSlice _ _ _ = panic "stringSlice: bad operands"
 pStringCodepointAtByte : Value e -> Value e -> <e> Value e
 pStringCodepointAtByte (VString s) (VInt b) = VInt (stringCodepointAtByte s b)
 pStringCodepointAtByte _ _ = panic "stringCodepointAtByte: bad operands"
+
+pStringFindBytesFrom : Value e -> Value e -> Value e -> <e> Value e
+pStringFindBytesFrom (VString n) (VString h) (VInt from) =
+  VInt (stringFindBytesFrom n h from)
+pStringFindBytesFrom _ _ _ = panic "stringFindBytesFrom: bad operands"
 
 pStringSliceBytes : Value e -> Value e -> Value e -> <e> Value e
 pStringSliceBytes (VInt lo) (VInt hi) (VString s) =
@@ -4743,6 +4890,7 @@ buildRootModuleStateWith facts extraExterns preludeDecls0 modules0 =
   let allDecls = preludeDecls ++ moduleDecls
   let dispositions = facts.pfDispositions
   ctorToTypeRef := buildCtorToType allDecls
+  ctorFieldOrdersRef := buildCtorFieldOrders allDecls
   ffiExternNamesRef := externDeclNamesOfDecls allDecls
   let disp = installDispatchTables dispositions allDecls
   let ctors = collectCtors allDecls
@@ -4928,8 +5076,11 @@ reexport coreExports exportsMap path =
 -- The origin module's cell is shared by REFERENCE, so an alias is a second name for the
 -- very same cell — never a copy.
 resolveMembers : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
-resolveMembers (UseName ns) (ModExports exports _) =
-  if listLen ns > 1 then bindNames [selfBind (lastOfList ns)] exports else []
+resolveMembers (UseName ns) (ModExports exports ctorsByType) =
+  if listLen ns > 1 then
+    plainBind ctorsByType (selfBind (lastOfList ns)) exports
+  else
+    []
 resolveMembers (UseGroup _ ms) me = flatMap (memberCells me) ms
 resolveMembers (UseWild _) (ModExports exports _) = exports
 -- `import m as A` → every export of m, under `A.name`.  This is what makes two modules
@@ -4965,7 +5116,23 @@ memberCells (ModExports exports ctorsByType) (m@(UseMember n True _ _)) =
   match lookupAssoc n ctorsByType
     Some cs => bindNames (map selfBind cs) exports
     None => bindNames [memberBind m] exports
-memberCells (ModExports exports _) m = bindNames [memberBind m] exports
+memberCells (ModExports exports ctorsByType) m =
+  plainBind ctorsByType (memberBind m) exports
+
+-- A plain member or a dotted name: the cell its ORIGIN names, unless that is a
+-- constructor of the module's index.  Such an import binds the type alone, a
+-- self-named one's included (docs/spec/SYNTAX.md's import table), so no
+-- occurrence of a constructor reads the cell of the spelling: resolve rejects a
+-- constructor spelling the scope binds to none (`ctorOccurrenceErrs`).
+plainBind : List (String, List String) ->
+  (String, String) ->
+  List (String, Ref (Value e)) ->
+  List (String, Ref (Value e))
+plainBind ctorsByType (origin, local) exports =
+  if any (t => contains origin (snd t)) ctorsByType then
+    []
+  else
+    bindNames [(origin, local)] exports
 
 qualifyCell : String -> (String, Ref (Value e)) -> (String, Ref (Value e))
 qualifyCell a (n, cell) = (qualifiedLocal a n, cell)
@@ -5088,7 +5255,7 @@ pSleepMsIO (VInt n) =
   VUnit
 pSleepMsIO _ = panic "sleepMs: expected Int"
 
--- The `exit` extern (stdlib/runtime.mdk: `exit : Int -> <Panic> Unit`) is
+-- The `exit` extern (stdlib/runtime.mdk: `exit : Int -> a`) is
 -- declared in the catalog but had NO binding anywhere in eval.mdk, so a user
 -- program's `exit 0`/`exit 1` hit "unbound identifier: exit" under `medaka
 -- run` while the native `medaka build` binary already handled it correctly
@@ -5119,12 +5286,8 @@ pSleepMsIO _ = panic "sleepMs: expected Int"
 -- runtime/medaka_rt.c — so output printed before the exit call is not lost.)
 pExit : Value e -> <Stderr | e> Value e
 pExit (VInt n) =
-  -- C4: a user program that calls `exit` mid-run is the ONE path to process
-  -- exit that reaches NEITHER envelope emitter (`flushPendingRunDiags` needs
-  -- `evalModulesOutputRunFacts` to return; `runtimePanic` needs a panic).  Flush here so
-  -- a `run --json` staleness/perf notice is RELOCATED into the envelope rather
-  -- than dropped ([W-QUIETER]).  No-op unless `--json` armed it, and no-op when
-  -- there is nothing staged, so every other caller is byte-identical.
+  -- An explicit exit bypasses the return and panic paths. Flush any
+  -- staged JSON diagnostics while the process can still write them.
   let _ = if !runJsonMode then flushRunEnvelope !pendingRunDiags
   exit n
   VUnit
@@ -5146,7 +5309,82 @@ pEPutStrLn (VString s) =
   VUnit
 pEPutStrLn _ = panic "ePutStrLn: not a String"
 
+streamResult : (a -> Value e) -> Result (Int, String) a -> Value e
+streamResult f (Ok value) = VCon "Ok" [f value]
+streamResult _ (Err (kind, message)) =
+  VCon "Err" [VTuple [VInt kind, VString message]]
+
+streamConfined : Bool ->
+  Value <IO> ->
+  Value <IO> ->
+  (Unit -> <IO> Value <IO>) ->
+  <IO> Value <IO>
+streamConfined write (VList elems) path k =
+  if holdsNul path then
+    nulStreamErr
+  else match confineFileBounds write False (map unString elems) (unString path)
+    None => k ()
+    Some message => VCon "Err" [VTuple [VInt 2, VString message]]
+streamConfined _ _ _ _ =
+  panic "file stream: the granted authority is not a List"
+
+grantedStream1 : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStream1 write f =
+  VPrim (a => VPrim (g => streamConfined write g a (_ => f a)))
+
+grantedStream3 : Bool ->
+  (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) ->
+  Value <IO>
+grantedStream3 write f = VPrim
+  (a => VPrim (b => VPrim (c => VPrim (g => streamConfined write g a (_ =>
+    f a b c)))))
+
+grantedStreamClose : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStreamClose f = VPrim (a => VPrim (b => VPrim (_ => f a b)))
+
+pFileOpenRead : Value e -> <FileRead | e> Value e
+pFileOpenRead (VString path) = streamResult VInt (fileOpenReadRaw path)
+pFileOpenRead _ = panic "fileOpenReadRaw: expected String"
+
+pFileOpenWrite : Value e -> <FileWrite | e> Value e
+pFileOpenWrite (VString path) = streamResult VInt (fileOpenWriteRaw path)
+pFileOpenWrite _ = panic "fileOpenWriteRaw: expected String"
+
+pFileRead : Value e -> Value e -> Value e -> <FileRead | e> Value e
+pFileRead (VString path) (VInt token) (VInt count) =
+  streamResult vIntArray (fileReadRaw path token count)
+pFileRead _ _ _ = panic "fileReadRaw: expected String Int Int"
+
+pFileWrite : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+pFileWrite (VString path) (VInt token) value =
+  streamResult (_ => VUnit) (fileWriteRaw path token (unIntArray value))
+pFileWrite _ _ _ = panic "fileWriteRaw: expected String Int (Array Int)"
+
+pFileSeekRead : Value e -> Value e -> Value e -> <FileRead | e> Value e
+pFileSeekRead (VString path) (VInt token) (VInt offset) =
+  streamResult (_ => VUnit) (fileSeekReadRaw path token offset)
+pFileSeekRead _ _ _ = panic "fileSeekReadRaw: expected String Int Int"
+
+pFileSeekWrite : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+pFileSeekWrite (VString path) (VInt token) (VInt offset) =
+  streamResult (_ => VUnit) (fileSeekWriteRaw path token offset)
+pFileSeekWrite _ _ _ = panic "fileSeekWriteRaw: expected String Int Int"
+
+pFileCloseRead : Value e -> Value e -> <FileRead | e> Value e
+pFileCloseRead (VString path) (VInt token) =
+  streamResult (_ => VUnit) (fileCloseReadRaw path token)
+pFileCloseRead _ _ = panic "fileCloseReadRaw: expected String Int"
+
+pFileCloseWrite : Value e -> Value e -> <FileWrite | e> Value e
+pFileCloseWrite (VString path) (VInt token) =
+  streamResult (_ => VUnit) (fileCloseWriteRaw path token)
+pFileCloseWrite _ _ = panic "fileCloseWriteRaw: expected String Int"
+
 -- ── File ──────────────────────────────────────────────────────────────────
+pCopyFile : Value e -> Value e -> <FileRead, FileWrite | e> Value e
+pCopyFile (VString src) (VString dst) = unitResultToValue (copyFileRaw src dst)
+pCopyFile _ _ = panic "copyFileRaw: expected String String"
+
 pReadFileBytes : Value e -> <FileRead | e> Value e
 pReadFileBytes (VString path) =
   resultToValue (mapResultOk vIntArray (readFileBytes path))
@@ -5156,12 +5394,45 @@ pFileExists : Value e -> <FileRead | e> Value e
 pFileExists (VString path) = VBool (fileExists path)
 pFileExists _ = panic "fileExists: not a String"
 
+pPathEntryExists : Value e -> <FileRead | e> Value e
+pPathEntryExists (VString path) = VBool (pathEntryExists path)
+pPathEntryExists _ = panic "pathEntryExists: not a String"
+
 pFileMode : Value e -> <FileRead | e> Value e
 pFileMode (VString path) = resultToValue (mapResultOk VInt (fileMode path))
 pFileMode _ = panic "fileMode: not a String"
 
+pIsSymlink : Value e -> <FileRead | e> Value e
+pIsSymlink (VString path) = resultToValue (mapResultOk VBool (isSymlink path))
+pIsSymlink _ = panic "isSymlink: not a String"
+
+pSetFileMode : Value e -> Value e -> <FileWrite | e> Value e
+pSetFileMode (VString path) (VInt mode) =
+  unitResultToValue (setFileMode path mode)
+pSetFileMode _ _ = panic "setFileMode: expected String Int"
+
+pMakeTempDir : Value e -> <FileWrite | e> Value e
+pMakeTempDir (VString prefix) =
+  resultToValue (mapResultOk VString (makeTempDir prefix))
+pMakeTempDir _ = panic "makeTempDir: not a String"
+
+pReadLink : Value e -> <FileRead | e> Value e
+pReadLink (VString path) = resultToValue (mapResultOk VString (readLink path))
+pReadLink _ = panic "readLink: not a String"
+
+pCreateSymlink : Value e -> Value e -> <FileWrite | e> Value e
+pCreateSymlink (VString target) (VString path) =
+  unitResultToValue (createSymlink target path)
+pCreateSymlink _ _ = panic "createSymlink: expected String String"
+
+pSetModifiedTime : Value e -> Value e -> <FileWrite | e> Value e
+pSetModifiedTime (VString path) (VFloat seconds) =
+  unitResultToValue (setModifiedTime path seconds)
+pSetModifiedTime _ _ = panic "setModifiedTime: expected String Float"
+
 pCanonicalizePath : Value e -> <FileRead | e> Value e
-pCanonicalizePath (VString path) = VString (canonicalizePath path)
+pCanonicalizePath (VString path) =
+  resultToValue (mapResultOk VString (canonicalizePath path))
 pCanonicalizePath _ = panic "canonicalizePath: not a String"
 
 pListDir : Value e -> <FileRead | e> Value e
@@ -5200,6 +5471,26 @@ pAppendFileExceptStdout (VString path) (VString s) =
   unitResultToValue (appendFileExceptStdout path s)
 pAppendFileExceptStdout _ _ =
   panic "appendFileExceptStdout: expected String String"
+
+pCreatePrivateEntry : Value e -> Value e -> <FileWrite | e> Value e
+pCreatePrivateEntry (VString path) (VBool directory) =
+  match createPrivateEntryRaw path directory
+    Ok created => VCon "Ok" [VBool created]
+    Err reason => VCon "Err" [VString reason]
+pCreatePrivateEntry _ _ = panic "createPrivateEntryRaw: expected String Bool"
+
+grantedEntry2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedEntry2 f = VPrim
+  (path => VPrim (kind => VPrim (grant => confined True Entry grant path (_ =>
+    f path kind))))
+
+-- `createSymlink` names its one authority second, after the target text.
+grantedLink : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedLink f = VPrim (target => VPrim (path => VPrim (grant =>
+  if holdsNul target then
+    nulRefused Entry
+  else
+    confined True Entry grant path (_ => f target path))))
 
 pMakeDir : Value e -> <FileWrite | e> Value e
 pMakeDir (VString path) = unitResultToValue (makeDir path)
@@ -5241,6 +5532,13 @@ pGetEnv _ = panic "getEnv: not a String"
 
 pExecutablePath : Value e -> <Env | e> Value e
 pExecutablePath _ = VString (executablePath ())
+
+pCurrentDir : Value e -> <Env | e> Value e
+pCurrentDir _ = resultToValue (mapResultOk VString (currentDir ()))
+
+pEnvironment : Value e -> <Env | e> Value e
+pEnvironment _ =
+  VList (map ((n, v) => VTuple [VString n, VString v]) (environment ()))
 
 pBuildFingerprint : Value e -> Value e
 pBuildFingerprint _ = VString (buildFingerprint ())
@@ -5380,12 +5678,28 @@ ioHostExterns _ = [
   ("randomState", prim1M runRandomState),
   ("restoreRandomState", prim1M (runSeeds (pRestoreRandomState runRngRef))),
   -- File
+  ("fileOpenReadRaw", grantedStream1 False pFileOpenRead),
+  ("fileOpenWriteRaw", grantedStream1 True pFileOpenWrite),
+  ("fileReadRaw", grantedStream3 False pFileRead),
+  ("fileWriteRaw", grantedStream3 True pFileWrite),
+  ("fileSeekReadRaw", grantedStream3 False pFileSeekRead),
+  ("fileSeekWriteRaw", grantedStream3 True pFileSeekWrite),
+  ("fileCloseReadRaw", grantedStreamClose pFileCloseRead),
+  ("fileCloseWriteRaw", grantedStreamClose pFileCloseWrite),
   ("readFile", granted1 False Follow pReadFile),
   ("readFileBytes", granted1 False Follow pReadFileBytes),
+  ("copyFileRaw", grantedCopy pCopyFile),
   ("hashFile", granted1 False Follow pHashFile),
-  ("fileExists", granted1 False FollowPanic pFileExists),
+  ("fileExists", granted1 False (Presence False) pFileExists),
+  ("pathEntryExists", granted1 False (Presence True) pPathEntryExists),
   ("fileMode", granted1 False Follow pFileMode),
-  ("canonicalizePath", granted1 False FollowPanic pCanonicalizePath),
+  ("isSymlink", granted1 False Entry pIsSymlink),
+  ("setFileMode", grantedEntry2 pSetFileMode),
+  ("makeTempDir", prim1 pMakeTempDir),
+  ("readLink", granted1 False Entry pReadLink),
+  ("createSymlink", grantedLink pCreateSymlink),
+  ("setModifiedTime", granted2 pSetModifiedTime),
+  ("canonicalizePath", granted1 False Follow pCanonicalizePath),
   ("listDir", granted1 False Follow pListDir),
   ("statFile", granted1 False Follow pStatFile),
   ("writeFile", granted2 pWriteFile),
@@ -5394,6 +5708,7 @@ ioHostExterns _ = [
   ("appendFile", granted2 pAppendFile),
   ("appendFileExceptStdout", granted2 pAppendFileExceptStdout),
   ("makeDir", granted1 True Entry pMakeDir),
+  ("createPrivateEntryRaw", grantedEntry2 pCreatePrivateEntry),
   ("removeFile", granted1 True Entry pRemoveFile),
   ("removeDir", granted1 True Entry pRemoveDir),
   ("rename", grantedPair pRename),
@@ -5402,6 +5717,8 @@ ioHostExterns _ = [
   ("args", prim1M pArgs),
   ("getEnv", prim1 pGetEnv),
   ("executablePath", prim1M pExecutablePath),
+  ("currentDir", prim1M pCurrentDir),
+  ("environment", prim1M pEnvironment),
   -- Stdin
   ("readLine", prim1M pReadLine),
   ("readLineOpt", prim1M pReadLineOpt),

@@ -194,7 +194,7 @@ keywordOrIdent s = TIdent s
 -- HoleFrame tracks brace depth separately from ordinary delimiter depth.
 scanOne : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
 scanOne ctx src len pos depth id
-  | pos >= len = endOne ctx
+  | pos >= len = REnd len
   | otherwise = scanAt ctx src len pos depth id (at src pos)
 
 scanAt : ScanCursor ->
@@ -711,9 +711,9 @@ scanLiteral ctx src p quote depth frame flavor part =
           if isContinued part then
             RTok (TInterpMid s) start next
           else if isTriple flavor then
-            RTripleInterpOpen s start next
+            RTripleInterpOpen s quote next
           else
-            RTok (TInterpOpen s) start next
+            RTok (TInterpOpen s) quote next
         emitOne ctx token next depth (HoleFrame flavor start 1)
 
 singleDedent : String -> String
@@ -836,7 +836,6 @@ scanRawUndedentedChars src =
     cursorPos = Ref 0,
     cursorDepth = Ref 0,
     cursorFrame = Ref CodeFrame,
-    cursorReady = Ref True,
     cursorLength = len,
   }
   scan src len cursor
@@ -973,10 +972,23 @@ singleOp ctx src _len pos depth id '@' =
   emit ctx pos depth id (atToken src pos) 1 0
 singleOp ctx _src _len pos _depth _id '\\' =
   lexErrorTok ctx pos (pos + 1) HsLambda
-singleOp ctx _src _len pos _depth _id '$' =
-  lexErrorTok ctx pos (pos + 1) HsDollar
+singleOp ctx src len pos _depth _id '$' =
+  lexErrorTok ctx pos (pos + 1) (dollarProblem src len pos)
+singleOp ctx _src _len pos _depth _id '^' =
+  lexErrorTok ctx pos (pos + 1) (HsOperator "^" "pow x y")
 singleOp ctx _src _len pos _depth _id c =
   lexErrorTok ctx pos (pos + 1) (UnexpectedCharacter (charToStr c))
+
+-- `<$>` is named whole: the advice for a lone `$` does not fit it.
+dollarProblem : Array Char -> Int -> Int -> ParseDiagnosticKind
+dollarProblem src len pos =
+  if pos > 0
+    && at src (pos - 1) == '<'
+    && pos + 1 < len
+    && at src (pos + 1) == '>' then
+    HsOperator "<$>" "map f xs"
+  else
+    HsDollar
 
 bracketTok : Array Char -> Int -> Token
 bracketTok src pos
@@ -1142,7 +1154,6 @@ data ScanCursor = ScanCursor {
   cursorPos : Ref Int,
   cursorDepth : Ref Int,
   cursorFrame : Ref LexFrame,
-  cursorReady : Ref Bool,
   cursorLength : Int,
 }
 
@@ -1157,7 +1168,8 @@ scan src len cursor =
     !cursor.cursorPos
     !cursor.cursorDepth
     !cursor.cursorFrame)
-    token => if !cursor.cursorReady then token :: scan src len cursor else []
+    end@(REnd _) => [end]
+    token => token :: scan src len cursor
 
 emitOne : ScanCursor -> RawTok -> Int -> Int -> LexFrame -> RawTok
 emitOne cursor token next depth frame =
@@ -1165,8 +1177,3 @@ emitOne cursor token next depth frame =
   cursor.cursorDepth := depth
   cursor.cursorFrame := frame
   token
-
-endOne : ScanCursor -> RawTok
-endOne cursor =
-  cursor.cursorReady := False
-  RTok TEof 0 0

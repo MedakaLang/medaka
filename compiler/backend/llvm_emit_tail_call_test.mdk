@@ -13,6 +13,8 @@
 --   MEDAKA_TEST_CLANG_OPT=-O2 medaka test --native compiler/backend/llvm_emit_tail_call_test.mdk
 
 import test.{expectAll, expectEqual}
+import i32 as I
+import u64 as U
 
 -- Deep enough that a call left as a call overflows the 256 MiB stack (a non-tail
 -- sum overflows at this depth under -O0 and -O2); no deeper, since each test pays
@@ -338,11 +340,107 @@ impl TailHop Bool where
 test "native tailcc mutual calls with differing arities" =
   expectEqual 42 (tailNarrow nativeTailDepth)
 
+floatBounce : Int -> Float -> Float
+floatBounce n x =
+  let next = if n < 0 then floatDone else floatLoop
+  next n x
+
+floatDone : Int -> Float -> Float
+floatDone _ x = x
+
+floatLoop : Int -> Float -> Float
+floatLoop n x =
+  if n == 0 then
+    x
+  else if n == 1 then
+    floatLoop 0 x
+  else
+    floatBounce (n - 1) (x + 1.0)
+
+test "a float worker returning through a selected closure stays tail recursive" =
+  expectEqual (intToFloat (nativeTailDepth - 1)) (floatLoop nativeTailDepth 0.0)
+
+rawBounce : Int -> U64 -> U64
+rawBounce n x =
+  let next = if n < 0 then rawDone else rawLoop
+  next n x
+
+rawDone : Int -> U64 -> U64
+rawDone _ x = x
+
+rawLoop : Int -> U64 -> U64
+rawLoop n x =
+  if n == 0 then
+    x
+  else if n == 1 then
+    rawLoop 0 x
+  else
+    rawBounce (n - 1) (x + 1)
+
+test "a U64 worker returning through a selected closure stays tail recursive" =
+  expectEqual
+    (nativeTailDepth - 1)
+    (U.toIntTruncating (rawLoop nativeTailDepth 0))
+
+stepI32 : I32 -> I32
+stepI32 n =
+  let i32Truncate = if n == 0 then finishI32 else repeatI32
+  i32Truncate n
+
+finishI32 : I32 -> I32
+finishI32 n = n
+
+repeatI32 : I32 -> I32
+repeatI32 n = if n == 0 then repeatI32 1 else stepI32 (n - 1)
+
+test "a local I32 callback may shadow a raw conversion" =
+  expectEqual 0 (I.toInt (stepI32 (I.truncate nativeTailDepth)))
+
 test "native tailcc wide closure and eta forwarding" =
   expectEqual 36 (tailWideStep 1 2 3 4 5 6 7 8 nativeTailDepth)
 
 test "native tailcc saturated named partial application" =
   expectEqual 99 (tailPapStep 99 1 2 3 4 5 6 7 8 nativeTailDepth)
+
+partialAt : (Int -> a) -> Int -> a
+partialAt f k = f k
+
+tailOne : (Int -> Int) -> Int -> Int
+tailOne f n = f n
+
+finishPap : Int -> Int -> Int
+finishPap k n = k + n + 1
+
+runtimePap : Int -> Int -> Int
+runtimePap k n =
+  if n == 0 then
+    k
+  else
+    tailOne (partialAt (if n == 1 then finishPap else runtimePap) k) (n - 1)
+
+test "native tail call saturates a partial application of a runtime-selected function" =
+  expectEqual 43 (runtimePap 42 1000000)
+
+wideRuntimePap : Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+wideRuntimePap bias a b c d e g h i n =
+  if n == 0 then
+    bias + a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * g + 7 * h + 8 * i
+  else
+    let target = if n > 0 then wideRuntimePap else tailPapStep
+    tailWideHop (partialAt target bias) a b c d e g h i n
+
+test "native tail call restores captured and stack-passed arguments from a partial closure" =
+  expectEqual 246 (wideRuntimePap 42 1 2 3 4 5 6 7 8 1000000)
 
 test "native tailcc wide runtime dictionary slot forwarding" =
   expectEqual 46 (applyTailHop 10 1 2 3 4 5 6 7 8 nativeTailDepth)

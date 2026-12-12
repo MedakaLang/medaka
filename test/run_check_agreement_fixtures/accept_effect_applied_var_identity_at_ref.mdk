@@ -1,0 +1,11 @@
+-- An identity over an applied variable keeps a cell's row.
+-- Expected value from the source: `hi`, then `done`.
+idF : f a -> f a
+idF x = x
+
+main =
+  let w : Ref (Unit -> <Stdout> Unit) = Ref (v => ())
+  let w2 = idF w
+  w2 := v => putStr "hi\n"
+  w.value ()
+  println "done"

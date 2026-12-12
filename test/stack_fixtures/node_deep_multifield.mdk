@@ -8,7 +8,7 @@ data T3 = Node Int Int T3 | Leaf
 
 mk n
   | n <= 0 = Leaf
-  | otherwise = Node n (n + n) (mk (n - 1))
+  | True = Node n (n + n) (mk (n - 1))
 
 sumFst acc t = match t
   Node a _ rest => sumFst (acc + a) rest

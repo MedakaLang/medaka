@@ -1,0 +1,16 @@
+import types.module_interface.{ModuleKey(..)}
+import types.module_interface_sexp.{factsFileCodec}
+import types.interface_frame.{renderFramedFault, sha256Hex}
+import string.{lines}
+
+check path =
+  let key = ModuleKey { mkModule = "", mkSource = "", mkImports = [], mkGraph = "" }
+  match readFile path
+    Err reason => panic reason
+    Ok text => match lines text
+      _ :: _ :: sections => each (section => match factsFileCodec.mfDecode key "" (section ++ "\n")
+        Err reason => panic (renderFramedFault path 11 reason)
+        Ok value => println (sha256Hex (factsFileCodec.mfEncode value))) (filter (s => s /= "") sections)
+      _ => panic "missing header or index"
+
+main = each check (args ())

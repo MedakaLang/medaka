@@ -1,0 +1,90 @@
+diff --git a/compiler/types/module_interface_sexp.mdk b/compiler/types/module_interface_sexp.mdk
+index a5826346b..9e0a55f46 100644
+--- a/compiler/types/module_interface_sexp.mdk
++++ b/compiler/types/module_interface_sexp.mdk
+@@ -84 +84 @@ import types.prelude_interface.{joinKey}
+-import types.publish.{ModDiags, TcDiag(..)}
++import types.publish.{ModDiags, TcDiag(..), PubScheme(..), freezePub}
+@@ -114 +114 @@ factsFileCodec = ModuleFileCodec {
+-      decSection key path node),
++      readSectionNode key path node),
+@@ -302,2 +302,2 @@ decDiag path node = misfit path [("tcdiag", 6)] node
+-decModDiags : Reader ModDiags
+-decModDiags path (SList [SAtom "moddiags", m, ss, es, ws]) = do
++decModDiags : Reader (String, PubScheme) -> Reader ModDiags
++decModDiags binding path (SList [SAtom "moddiags", m, ss, es, ws]) = do
+@@ -305 +305 @@ decModDiags path (SList [SAtom "moddiags", m, ss, es, ws]) = do
+-  schemes <- listOfSExp (nested bindingOfSExp) (at path "moddiags" 2) ss
++  schemes <- listOfSExp binding (at path "moddiags" 2) ss
+@@ -309 +309 @@ decModDiags path (SList [SAtom "moddiags", m, ss, es, ws]) = do
+-decModDiags path node = misfit path [("moddiags", 4)] node
++decModDiags _ path node = misfit path [("moddiags", 4)] node
+@@ -311,4 +311,4 @@ decModDiags path node = misfit path [("moddiags", 4)] node
+-decExport : Reader FrozenExport
+-decExport path (SList [SAtom "export", s, alt, ext, dict]) = do
+-  scheme <- nested pubSchemeOfSExp (at path "export" 1) s
+-  standalone <- optionOfSExp (nested pubSchemeOfSExp) (at path "export" 2) alt
++decExport : Reader PubScheme -> Reader FrozenExport
++decExport pub path (SList [SAtom "export", s, alt, ext, dict]) = do
++  scheme <- pub (at path "export" 1) s
++  standalone <- optionOfSExp pub (at path "export" 2) alt
+@@ -323 +323 @@ decExport path (SList [SAtom "export", s, alt, ext, dict]) = do
+-decExport path node = misfit path [("export", 4)] node
++decExport _ path node = misfit path [("export", 4)] node
+@@ -368,2 +368,2 @@ decBinder path node = refuse path node "expected a binder row of five fields"
+-decInterface : ModuleKey -> Reader ModuleInterface
+-decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20]) =
++decInterface : Reader (String, PubScheme) -> Reader PubScheme -> ModuleKey -> Reader ModuleInterface
++decInterface binding pub key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20]) =
+@@ -372,2 +372,2 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6,
+-    row <- decModDiags (p 1) n1
+-    exports <- listOfSExp (pairOfSExp expectAtom decExport) (p 2) n2
++    row <- decModDiags binding (p 1) n1
++    exports <- listOfSExp (pairOfSExp expectAtom (decExport pub)) (p 2) n2
+@@ -453 +453 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6,
+-decInterface _ path node = misfit path [("module-interface", 20)] node
++decInterface _ _ _ path node = misfit path [("module-interface", 20)] node
+@@ -455,2 +455,2 @@ decInterface _ path node = misfit path [("module-interface", 20)] node
+-decSection : ModuleKey -> Reader ModuleSection
+-decSection key path (SList [SAtom "section", js, i]) = do
++decSection : Reader (String, PubScheme) -> Reader PubScheme -> ModuleKey -> Reader ModuleSection
++decSection binding pub key path (SList [SAtom "section", js, i]) = do
+@@ -458 +458 @@ decSection key path (SList [SAtom "section", js, i]) = do
+-  value <- decInterface key (at path "section" 2) i
++  value <- decInterface binding pub key (at path "section" 2) i
+@@ -460 +460 @@ decSection key path (SList [SAtom "section", js, i]) = do
+-decSection _ path node = misfit path [("section", 2)] node
++decSection _ _ _ path node = misfit path [("section", 2)] node
+@@ -700,0 +701,32 @@ stale (Some component) = Err (StaleKey component)
++
++
++type SchemePool = Array (PubScheme, Ref Bool)
++
++poolScheme : SchemePool -> Reader PubScheme
++poolScheme pool path (node@(SList [SAtom "p", ix])) = do
++  i <- atomInt path ix
++  if i < 0 || i >= arrayLength pool then
++    refuse path node "scheme index out of bounds"
++  else
++    let (scheme, used) = pool[i]
++    if !used then
++      Ok (freezePub scheme.psScheme scheme.psContext)
++    else
++      used := True
++      Ok scheme
++poolScheme _ path node = nested pubSchemeOfSExp path node
++
++poolBinding : SchemePool -> Reader (String, PubScheme)
++poolBinding pool path (SList [SAtom "binding", name, scheme]) = do
++  key <- expectAtom (at path "binding" 1) name
++  value <- poolScheme pool (at path "binding" 2) scheme
++  Ok (key, value)
++poolBinding _ path node = misfit path [("binding", 2)] node
++
++readSectionNode : ModuleKey -> Reader ModuleSection
++readSectionNode key path (SList [SAtom "shared", table, section]) = do
++  entries <- listOfSExp (nested pubSchemeOfSExp) (at path "shared" 1) table
++  let pool = arrayFromList (map (p => (p, Ref False)) entries)
++  decSection (poolBinding pool) (poolScheme pool) key path section
++readSectionNode key path node =
++  decSection (nested bindingOfSExp) (nested pubSchemeOfSExp) key path node

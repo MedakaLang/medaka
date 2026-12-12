@@ -1,0 +1,6 @@
+-- L10(a,b), L5: the hub `lib.h` declares its own constrained value `pick`
+-- (`Num a =>`) and re-exports the method `pick` of `lib.c`; the own declaration
+-- settles the carried method, so `H.pick 5` is 17 on every verb
+import lib.h as H
+
+main = println (H.pick 5)

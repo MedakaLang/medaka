@@ -1,0 +1,12 @@
+-- The returned function taken at the head's own row.
+-- Expected value from the source: `hello`, then `done`.
+interface Mk f where
+  mk : Unit -> f
+
+impl Mk (Unit -> <Stdout> Unit) where
+  mk _u = v => putStr "hello\n"
+
+main =
+  let f : Unit -> <Stdout> Unit = mk ()
+  f ()
+  println "done"

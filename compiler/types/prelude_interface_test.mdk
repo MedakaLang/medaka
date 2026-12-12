@@ -1,4 +1,5 @@
 import types.invocation_basis.{publishInvocationView}
+import types.tc_types.{StepKeys(..)}
 import types.interface_sexp.{invocationViewSExp}
 import support.sexp_value.{renderSExp}
 import types.invocation_basis.{readInvocationView}
@@ -32,9 +33,8 @@ import types.tc_types.{
   PredicateSlot(..), MethodPredicateSlot(..), CDeclaredPrefix(..),
   RecordInfo(..)
 }
-import types.typecheck.{
-  defaultDriveInputs, checkModulesChainReportForGraph, chainArgs
-}
+import frontend.resolve.{ResolveWalk(..), openWalk, resolveGraph}
+import types.typecheck.{defaultDriveInputs, checkModulesChainReportForGraph}
 import types.interface_sexp.{
   PreludeInterfaceFile(..), InterfaceSection(..), encodeInterface
 }
@@ -302,9 +302,13 @@ driveWith : Option (Int, Int) -> (List Decl, List Decl) -> GraphCtx
 driveWith key (runtimeDecls, coreDecls) =
   snd
     (checkModulesChainReportForGraph
-      (chainArgs defaultDriveInputs False key "" [] runtimeDecls coreDecls [
-        ("m", desugarIn "m" (parseLocated "x = 1")),
-      ]))
+      defaultDriveInputs
+      False
+      ""
+      (Recording [])
+      (resolveGraph
+        { openWalk runtimeDecls coreDecls | rwPreludeKey = key }
+        [("m", desugarIn "m" (parseLocated "x = 1"))]))
 
 -- The cache's interfaces after a drive under a prelude key no earlier drive used,
 -- so the drive misses and freezes its own.

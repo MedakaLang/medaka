@@ -39,12 +39,17 @@ import frontend.parser.{
   ParseError,
 }
 import driver.loader.{
-  entrySearchRoots,
-  fileOfModuleId,
+  targetEntryRoots,
+  canonicalPathId,
   findProjectRootOrSelf,
-  moduleIdOfPath,
+  loadErrorMessage,
+  loadErrorSite,
+  moduleFileOf,
+  packageFaultsOf,
   readDeps,
+  targetSearchRoots,
 }
+import driver.package_graph.{entryDirOf}
 import support.cli_targets.{collectMdkFiles}
 import tools.lint_cache.{ruleSetStamp}
 import tools.lint_index.{
@@ -76,7 +81,6 @@ import support.util.{
   isNonEmptyL,
   reverseL,
   splitNl,
-  splitOnChar,
   joinWith,
   startsWith,
   endsWith,
@@ -84,11 +88,11 @@ import support.util.{
 }
 import hash_map.{HashMap, new, get, setInPlace, has}
 import hash_set as HS
-import list.{take, drop, indexed, nub}
-import string.{indexOf, lines, split as splitString}
+import list.{take, drop, indexed, nub, nubBy}
+import string.{indexOf, lines, split as splitString, stripPrefix}
 import array.{fromList}
 import tools.printer.{declToString}
-import support.path.{dirOf, stripMdk}
+import support.path.{dirOf, canonicalOrSelf}
 import frontend.marker.{declRefs}
 import frontend.exhaust.{Oracle, buildOracle}
 import support.stage_count.{stageBump}
@@ -115,7 +119,6 @@ import tools.lint_core.{
   Summary,
   StdlibIndexError(..),
   Visitor(..),
-  factComments,
   factDeclLocs,
   fixToDiagFix,
   findingFixOf,
@@ -152,6 +155,8 @@ import tools.lint_scope.{
 import tools.lint_shared.{
   codePortions,
   collectDirectives,
+  collectDirectivesIn,
+  declPosSpan,
   commentBlocks,
   declLocList,
   proseComments,
@@ -169,6 +174,10 @@ mkFileFacts : String -> List Decl -> Positions -> FileFacts
 mkFileFacts src prog pos =
   let declLocs = memoNew (_ => declLocList pos prog)
   let comments = memoNew (_ => collectComments src)
+  let directives = memoNew (_ =>
+    collectDirectivesIn
+      (map declPosSpan (positionsDecls pos))
+      (memoGet comments))
   let srcLineList = memoNew (_ => splitNl src)
   let srcLines = memoMap fromList srcLineList
   let codeLines = memoNew (_ =>
@@ -183,11 +192,13 @@ mkFileFacts src prog pos =
       memoNew (_ => proseComments (memoGet srcLines) (memoGet comments)),
     ffOracle = memoNew (_ => buildOracle prog),
     ffDeclLocs = declLocs,
+    ffDirectives = directives,
     ffDupClauses = memoNew (_ => flatMap dupClauseOfDecl (memoGet declLocs)),
     ffScopes = memoNew (_ => buildScopes prog),
     ffLines = memoNew (_ => fromList (lines src)),
     ffLocalMods = [],
     ffCanonPath = "",
+    ffStdlibRel = None,
   }
 
 -- The dotted names of the program's `import m.*` modules that resolve to a file
@@ -198,7 +209,7 @@ export
 projectWildMods : String -> List Decl -> <IO> List String
 projectWildMods path prog = match wildModsOf prog
   [] => []
-  wild => localModsIn (entrySearchRoots (dirOf path)) wild
+  wild => localModsIn (targetEntryRoots (lintStdlibDir ()) path) wild
 
 -- The dotted names of the program's `import m.*` modules, once each.
 export
@@ -211,7 +222,7 @@ export
 localModStates : String -> List String -> <IO> List (String, Bool)
 localModStates _ [] = []
 localModStates path mods =
-  let roots = entrySearchRoots (dirOf path)
+  let roots = targetEntryRoots (lintStdlibDir ()) path
   map (m => (m, hasModuleFile roots m)) mods
 
 localModsIn : List String -> List String -> <IO> List String
@@ -221,9 +232,7 @@ localModsIn roots (m :: rest) =
   if hasModuleFile roots m then m :: others else others
 
 hasModuleFile : List String -> String -> <IO> Bool
-hasModuleFile [] _ = False
-hasModuleFile (r :: rs) m =
-  fileExists (fileOfModuleId r m) || hasModuleFile rs m
+hasModuleFile roots m = isSome (moduleFileOf [] roots m)
 
 wildPathsOf : Decl -> List (List String)
 wildPathsOf (DUse _ (UseWild p) _) = [p]
@@ -239,13 +248,38 @@ export
 withCanonPath : String -> FileFacts -> FileFacts
 withCanonPath path ff = { ff | ffCanonPath = path }
 
+-- `facts` knowing where its file sits in the stdlib: the path from the canonical
+-- stdlib directory when the canonical `path` lies under it, so a link into the
+-- stdlib is its target's file and a project under some other `stdlib` directory
+-- is not.
+withStdlibRel : String -> FileFacts -> <IO> FileFacts
+withStdlibRel path ff = { ff | ffStdlibRel = stdlibRelOf path }
+
+stdlibRelOf : String -> <IO> Option String
+stdlibRelOf path =
+  stripPrefix "\{canonicalOrSelf (lintStdlibDir ())}/" (canonicalOrSelf path)
+
+-- Whether the file at `path` lies under the canonical stdlib directory: the
+-- Bool `ffStdlibRel` carries.  It follows `MEDAKA_ROOT`, the executable's
+-- directory and the link a path is, none of which the file's bytes show, so a
+-- cached finding is keyed by it (`lint_cache.shardKeyOf`).
+export
+underStdlibDir : String -> <IO> Bool
+underStdlibDir path = isSome (stdlibRelOf path)
+
+-- `facts` knowing the canonical path of the file at `path` and its place in the
+-- stdlib.
+withFilePlace : String -> FileFacts -> <IO> FileFacts
+withFilePlace path ff =
+  withStdlibRel path (withCanonPath (canonicalOrSelf path) ff)
+
 -- `mkFileFacts` for a file on disk, reading which wildcard imports are the
 -- project's own modules.
 export
 mkFileFactsAt : String -> String -> List Decl -> Positions -> <IO> FileFacts
 mkFileFactsAt path src prog pos =
-  withCanonPath
-    (canonicalizePath path)
+  withFilePlace
+    path
     (withLocalMods (projectWildMods path prog) (mkFileFacts src prog pos))
 
 -- `mkFileFactsAt` for a file whose rules are handed `idx`: the filesystem says
@@ -265,15 +299,14 @@ mkFileFactsIn idx path src prog pos =
   let local = filterList (stdlibLocalModAsked idxHere) wild
   (
     idxHere,
-    withCanonPath
-      (canonicalizePath path)
-      (withLocalMods local (mkFileFacts src prog pos)),
+    withFilePlace path (withLocalMods local (mkFileFacts src prog pos)),
   )
 
--- The file's inline-suppression directives, off the shared comment channel.
+-- The file's inline-suppression directives, off the shared comment channel,
+-- with each next-line directive standing on a declaration widened to it.
 export
 factDirectives : FileFacts -> List Directive
-factDirectives ff = collectDirectives (factComments ff)
+factDirectives ff = memoGet ff.ffDirectives
 
 -- Run the enabled rules over a program, collecting every finding.  `pos` carries
 -- per-decl source spans so each rule can stamp its finding with the decl's real
@@ -705,7 +738,7 @@ indexForRun : Bool ->
   List String ->
   List String ->
   List String ->
-  <IO> Result StdlibIndexError StdlibIndex
+  <IO> Result (List StdlibIndexError) StdlibIndex
 indexForRun keepAll only disable paths =
   indexForRoster allRules "" keepAll only disable paths
 
@@ -718,7 +751,7 @@ indexForRoster : List Rule ->
   List String ->
   List String ->
   List String ->
-  <IO> Result StdlibIndexError StdlibIndex
+  <IO> Result (List StdlibIndexError) StdlibIndex
 indexForRoster roster root keepAll only disable paths =
   indexForRosterIn
     (lintStdlibDir ())
@@ -742,7 +775,7 @@ indexForRosterIn : String ->
   List String ->
   List String ->
   List String ->
-  <IO> Result StdlibIndexError StdlibIndex
+  <IO> Result (List StdlibIndexError) StdlibIndex
 indexForRosterIn sdir shardDir roster root keepAll only disable paths =
   indexForRostersIn
     sdir
@@ -767,24 +800,29 @@ indexForRostersIn : String ->
   List String ->
   List String ->
   List String ->
-  <IO> Result StdlibIndexError StdlibIndex
+  <IO> Result (List StdlibIndexError) StdlibIndex
 indexForRostersIn sdir shardDir roster projects root keepAll only disable paths =
-  let only2 = if keepAll then [] else only
-  let disable2 = if keepAll then [] else disable
-  if anyActive needsProjectIndex roster only2 disable2
-    || anyProjectActive needsProjectIndex projects only2 disable2 then
-    buildProjectIndexResultRootsIn sdir shardDir (if root == "" then
-      projectRootsOf paths
-    else
-      [canonicalizePath root])
-  else if anyActive needsStdlibIndex roster only2 disable2
-    || anyProjectActive needsStdlibIndex projects only2 disable2
-    || (anyActive needsWildIndex roster only2 disable2
-        || anyProjectActive needsWildIndex projects only2 disable2)
-      && anyPathWild paths then
-    buildStdlibIndexResultIn sdir shardDir
-  else
-    Ok emptyStdlibIndex
+  match packageFaultsIn sdir paths
+    [] =>
+      let only2 = if keepAll then [] else only
+      let disable2 = if keepAll then [] else disable
+      let built =
+        if anyActive needsProjectIndex roster only2 disable2
+          || anyProjectActive needsProjectIndex projects only2 disable2 then
+          buildProjectIndexResultRootsIn sdir shardDir (if root == "" then
+            projectRootsOf sdir paths
+          else
+            [canonicalOrSelf root])
+        else if anyActive needsStdlibIndex roster only2 disable2
+          || anyProjectActive needsStdlibIndex projects only2 disable2
+          || (anyActive needsWildIndex roster only2 disable2
+              || anyProjectActive needsWildIndex projects only2 disable2)
+            && anyPathWild paths then
+          buildStdlibIndexResultIn sdir shardDir
+        else
+          Ok emptyStdlibIndex
+      mapErr (e => [e]) built
+    faults => Err faults
 
 -- Whether some project rule that survives `--only`/`--disable` has the need
 -- `declares` tests for.
@@ -808,11 +846,40 @@ projectActiveWith declares only disable r =
 -- `medaka.toml` above each file, or the file's own directory when none is
 -- above it, so a run never indexes the working directory it happens to start
 -- in.
-projectRootsOf : List String -> <IO> List String
-projectRootsOf paths = nub (map projectRootOfPath paths)
+projectRootsOf : String -> List String -> <IO> List String
+projectRootsOf sdir paths = nub (map (projectRootOfPath sdir) paths)
 
-projectRootOfPath : String -> <IO> String
-projectRootOfPath path = findProjectRootOrSelf (dirOf (canonicalizePath path))
+projectRootOfPath : String -> String -> <IO> String
+projectRootOfPath sdir path =
+  canonicalOrSelf (entryDirOf sdir path) |> findProjectRootOrSelf
+
+-- The package faults of the projects the linted `paths` belong to, worded as
+-- `medaka check` words them: one `packageFaultsOf` call per project root, asked
+-- of the first path under it, and one diagnostic per faulty project, attributed
+-- to the manifest its fault cites.  A project whose packages are invalid has no
+-- index to build and no file to lint, and one faulty project refuses the whole
+-- run.
+packageFaultsIn : String -> List String -> <IO> List StdlibIndexError
+packageFaultsIn sdir paths =
+  let byRoot = map (p => (projectRootOfPath sdir p, p)) paths
+  flatMap
+    (rp => packageFaultOf sdir (snd rp))
+    (nubBy (a b => fst a == fst b) byRoot)
+
+packageFaultOf : String -> String -> <IO> List StdlibIndexError
+packageFaultOf sdir path =
+  match packageFaultsOf path (targetSearchRoots sdir path)
+    None => []
+    Some fault => match loadErrorSite path fault
+      None => []
+      Some (code, _, file, _, loc) => [
+        StdlibIndexError {
+          path = file,
+          source = "",
+          diagnostic =
+            Diag SevError (Coded code) (loadErrorMessage fault) loc None None,
+        },
+      ]
 
 anyPathWild : List String -> <IO> Bool
 anyPathWild [] = False
@@ -879,7 +946,7 @@ buildProjectIndexResultIn : String ->
   String ->
   <IO> Result StdlibIndexError StdlibIndex
 buildProjectIndexResultIn sdir shardDir root =
-  buildProjectIndexResultRootsIn sdir shardDir [canonicalizePath root]
+  buildProjectIndexResultRootsIn sdir shardDir [canonicalOrSelf root]
 
 -- The stdlib's rows plus the rows of every `.mdk` file under each of `roots`
 -- (canonical paths), module ids relative to the root the file was found under,
@@ -921,7 +988,7 @@ dependencyClosure root = go (declaredDeps root)
 
 declaredDeps : String -> <IO> List (String, String)
 declaredDeps root =
-  map ((name, path) => (name, canonicalizePath path)) (readDeps root)
+  map ((name, path) => (name, canonicalOrSelf path)) (readDeps root)
 
 -- The shard stamp: the build fingerprint, or the binary's own hash for a
 -- binary that carries none (a shipped or `medaka build` binary).  Empty when
@@ -951,7 +1018,7 @@ stdlibRowsGo dir stamp sdir xs0 = go xs0
     go [] = Ok ([], [])
     go (rel :: rest) =
       let path = "\{sdir}/\{rel}"
-      let modId = joinWith "." (splitOnChar '/' (stripMdk rel))
+      let modId = canonicalPathId [] [sdir] path
       match fileRows True lintParseSource dir stamp modId path
         Err (src, e) => Err StdlibIndexError {
           path = path,
@@ -985,17 +1052,19 @@ projectFileRows dir stamp root path =
     lintParseSource
     dir
     stamp
-    (moduleIdOfPath [root] path)
+    (canonicalPathId [] [root] path)
     path)
     Err _ => ("", [])
     Ok (digest, rows) => (digest, rows)
 
--- `<MEDAKA_ROOT>/stdlib`, resolved exactly as the CLI resolves it (`envOr
+-- `<MEDAKA_ROOT>/stdlib`, resolved exactly as the CLI resolves it (`support.util.envOr
 -- "MEDAKA_ROOT" (defaultMedakaRoot ())`, `driver/build_cmd.mdk`) — an unset or empty
 -- var falls back to the running executable's own directory, so a relocated
 -- `medaka` still finds its stdlib.  Restated locally rather than imported so the
 -- lint graph — and with it `entries/lint_main.mdk`, the gate oracle — does not
 -- pull in `driver/build_cmd.mdk`.  Same reason `tools/lsp.mdk` keeps its own.
+-- Exported for `lint_cmd`, which finds a linked file's package over it.
+export
 lintStdlibDir : Unit -> <IO> String
 lintStdlibDir () = match getEnv "MEDAKA_ROOT"
   Some v => if v == "" then exeStdlibDir () else "\{v}/stdlib"
@@ -1094,17 +1163,16 @@ memberPathsGo dir prefix (n :: rest) =
 -- The (rule, line) of every finding of `rules` that no inline directive
 -- suppresses.  A decl fixer runs only where its rule has one of these on the
 -- decl's lines: a directive says the shape is deliberate.
-liveFindingLines : String ->
-  FileFacts ->
+liveFindingLines : FileFacts ->
   List Rule ->
   Positions ->
   List Decl ->
   List (String, Int)
-liveFindingLines src facts rules pos prog =
+liveFindingLines facts rules pos prog =
   flatMap
     findingRuleLine
     (applySuppressions
-      src
+      facts
       (lintProgramFacts emptyStdlibIndex rules "" facts pos prog))
 
 findingRuleLine : Finding -> List (String, Int)
@@ -1142,7 +1210,7 @@ applyFixes only disable src prog pos =
   let declPos = zipDeclPos prog (positionsDecls pos)
   let allFacts = mkFileFacts src prog pos
   let facts = if anyList ruleNeedsScopes rules then Some allFacts else None
-  let live = liveFindingLines src allFacts rules pos prog
+  let live = liveFindingLines allFacts rules pos prog
   let tagged = collectSplices facts live cmtLines orc rules declPos
   let (kept, widen) = reconcileTestImport cmts declPos tagged
   (applySplices src (withWiden widen kept), listLen kept)
@@ -1609,10 +1677,13 @@ lintToLines : StdlibIndex ->
   List Decl ->
   String
 lintToLines idx src path pos prog =
+  let facts = mkFileFacts src prog pos
   joinNl
     (map
       findingLine
-      (applySuppressions src (lintProgram idx allRules path src pos prog)))
+      (applySuppressions
+        facts
+        (lintProgramFacts idx allRules path facts pos prog)))
 
 findingLine : Finding -> String
 findingLine f = "\{ppSeverity f.severity}: [\{f.rule}] \{f.message}"
@@ -1637,17 +1708,20 @@ findingLine f = "\{ppSeverity f.severity}: [\{f.rule}] \{f.message}"
 -- FIRST by `lintProgram`, then FILTERED here using the lexer's out-of-band
 -- comment side channel (`collectComments src`).  The two lint entry points
 -- (`compiler/driver/medaka_cli.mdk` report arm + this module's `lintToLines`,
--- used by `compiler/entries/lint_main.mdk`) call `applySuppressions src findings`
--- right after `lintProgram`.  A finding's line comes from its `loc` (the decl's
--- start line, stamped by `declLocList`); a finding without a `loc` can only be
--- silenced by a whole-file directive.
+-- used by `compiler/entries/lint_main.mdk`) call `applySuppressions facts findings`
+-- right after `lintProgram`.  A finding's line comes from its `loc`; a finding
+-- without a `loc` can only be silenced by a whole-file directive.  A next-line
+-- directive standing on a declaration's first line covers every line of that
+-- declaration (`collectDirectivesIn`), so a finding located at an expression deep
+-- in a body is silenced by a directive above its declaration as well as by one on
+-- the line above the expression.
 
 -- Filter out every finding covered by an inline-suppression directive found in
--- the source's comment side channel.
+-- the file's comment side channel.
 export
-applySuppressions : String -> List Finding -> List Finding
-applySuppressions src findings =
-  applySuppressionsDirs (directivesOfSource src) findings
+applySuppressions : FileFacts -> List Finding -> List Finding
+applySuppressions facts findings =
+  applySuppressionsDirs (factDirectives facts) findings
 
 -- The same filter, but taking the file's ALREADY-PARSED directives instead of
 -- re-deriving them from source.  `--cache` (#395) stores a file's directives in
@@ -1725,6 +1799,8 @@ scopeMatches : Option Int -> DirScope -> Bool
 scopeMatches _ DScopeFile = True
 scopeMatches (Some line) (DScopeLine l) = line == l
 scopeMatches None (DScopeLine _) = False
+scopeMatches (Some line) (DScopeSpan a b) = a <= line && line <= b
+scopeMatches None (DScopeSpan _ _) = False
 
 findingLineNo : Finding -> Option Int
 findingLineNo f = map ((Loc _ l _ _ _) => l) f.loc

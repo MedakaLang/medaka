@@ -1,0 +1,13 @@
+-- Shows: the constrained call c = same 1 2 resolves to the prelude's impl Eq Int, not a local impl; the local impl Eq T reads c.
+-- Expected: accepted, prints False on run, vm, native and Wasm.
+import init_solved_two_modules.lib.{same}
+
+data T = A Int
+
+impl Eq T where
+  eq _ _ = c
+
+c : Bool
+c = same 1 2
+
+main = println (debug c)

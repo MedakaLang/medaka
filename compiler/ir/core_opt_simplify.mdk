@@ -390,9 +390,9 @@ altOwner _ = []
 
 -- [arm] returning [named] when [rebuilt] says it rebuilds its scrutinee.
 sameArm : ((Int, CArm) -> Option String) -> CExpr -> (Int, CArm) -> CArm
-sameArm rebuilt named (i, arm@(CArm (PCon c pats) _ _)) =
+sameArm rebuilt named (i, arm@(CArm (PCon c org pats) _ _)) =
   if isSome (rebuilt (i, arm)) then
-    CArm (PCon c (map (_ => PWild) pats)) [] named
+    CArm (PCon c org (map (_ => PWild) pats)) [] named
   else
     arm
 sameArm _ _ (_, arm) = arm
@@ -400,7 +400,7 @@ sameArm _ _ (_, arm) = arm
 -- The first field binder of an arm with no guard whose body applies the
 -- constructor it matched, saturated, to the arm's field binders in order.
 rebuiltField : ConstructorFacts -> CArm -> Option String
-rebuiltField ctors (CArm (PCon c (pats@((PVar x _ _) :: _))) [] (CApp (CVar c2 _) args _))
+rebuiltField ctors (CArm (PCon c _ (pats@((PVar x _ _) :: _))) [] (CApp (CVar c2 _) args _))
   | c2 == c
     && declaredCtorArity ctors c == Some (length pats)
     && length args == length pats
@@ -470,7 +470,7 @@ branchFor _ _ = None
 
 -- The block that binds the fields of [arm] to [args] in order and ends in its body.
 fieldsBlock : String -> List CExpr -> CArm -> Option CExpr
-fieldsBlock ctor args (CArm (PCon c pats) [] body)
+fieldsBlock ctor args (CArm (PCon c _ pats) [] body)
   | c == ctor = boundBlock pats args body
 fieldsBlock _ _ _ = None
 
@@ -589,7 +589,7 @@ selectThrough (Bound ctor reads) outer arms tree = do
   readArm ctor reads outer arm
 
 readArm : String -> List FieldRead -> OrdMap Unit -> CArm -> Option CExpr
-readArm ctor reads outer (CArm (PCon c pats) [] body)
+readArm ctor reads outer (CArm (PCon c _ pats) [] body)
   | c == ctor && length pats == length reads && all simpleComponent pats = do
     (lets, body2) <- readFields (bindPats pats outer) pats reads body
     Some (CBlock (lets ++ [CSExpr body2]))

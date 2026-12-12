@@ -97,7 +97,7 @@
    `Invalid <collection> record:` prefix and no more: it omits the reference's
    `(got …)` clause, and a record-key refusal is worded differently. A record
    it accepts is reported `validationStatus: "valid"`, and one it could not
-   decide in full (a grapheme bound, or a record with no `$type`, see
+   decide in full (a record with no `$type`, see
    `lib.lexicon`) `"unknown"`.
 
    Three choices were confirmed by Val (2026-09-29): validation applies when
@@ -134,7 +134,16 @@ import hex as Hex
 import json.{Json(..), jArray, jObject, get, stringify}
 import list.{last, take}
 import regex.{Regex, isMatch, mustCompile}
-import string.{endsWith, join, replaceAll, split, startsWith, toInt, toLower}
+import string.{
+  endsWith,
+  equalsIgnoreCaseAscii,
+  join,
+  replaceAll,
+  split,
+  startsWith,
+  toInt,
+  toLowerAscii,
+}
 import string.{utf8ByteLength}
 import lib.atsyntax.{validateAtIdentifier, validateDid, validateHandle}
 import lib.blob.{
@@ -501,11 +510,11 @@ requireConfiguredRepo store = match storeRepo store
    `XX.LCS.MIT.EDU` and `SRI-NIC.ARPA` as valid handles
    (`pds/test/vectors/interop_handle_valid.txt` lines 2-4), and those name the
    same account as their lowercase spellings. `validateHandle` admits only
-   ASCII, which is exactly the range `toLower` folds (issue #417), so the fold
-   is total here. DIDs are NOT folded — a DID is case-SENSITIVE (a `did:key`
-   identifier is base58, where case carries bits). -}
+   ASCII, which is exactly the range `equalsIgnoreCaseAscii` folds, so the
+   fold is total here. DIDs are NOT folded — a DID is
+   case-SENSITIVE (a `did:key` identifier is base58, where case carries bits). -}
 sameHandle : String -> String -> Bool
-sameHandle left right = toLower left == toLower right
+sameHandle left right = equalsIgnoreCaseAscii left right
 
 {- | A repository-naming request field must be an admitted at-identifier naming
    the one account this server hosts. Admission is `lib.atsyntax`'s, which is
@@ -2043,7 +2052,7 @@ applyUpdateHandle account did body = do
 -- handle syntax.
 updateHandleOutcome : Account -> String -> Result Response Response
 updateHandleOutcome account requested =
-  let normalized = toLower requested
+  let normalized = toLowerAscii requested
   if any (tld => endsWith tld normalized) disallowedHandleTlds then
     Err (invalidHandle "Handle TLD is invalid or disallowed")
   else if hasExplicitSlur normalized then

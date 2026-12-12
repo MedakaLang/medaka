@@ -1,5 +1,5 @@
 # META
-source_lines=161
+source_lines=162
 stages=DESUGAR,MARK
 # SOURCE
 import support.stage_count.{stageBump}
@@ -38,6 +38,7 @@ rawRange (RComment s e) = (s, e, CommentCoverage)
 rawRange (RNewline _ s) = (s, s, SourceGap)
 rawRange (RClauseNl _ s) = (s, s, SourceGap)
 rawRange (RClauseOpen _ s _) = (s, s, SourceGap)
+rawRange (REnd s) = (s, s, SourceGap)
 
 pieces : Int -> Int -> List RawTok -> List SourcePiece
 pieces size pos [] =
@@ -182,8 +183,8 @@ syntaxStructural (SyntaxSource _ _ _ _ _ _ _ structural _) = structural
 (DData Public "PieceKind" () ((variant "TokenCoverage" (ConPos)) (variant "CommentCoverage" (ConPos)) (variant "SourceGap" (ConPos))) ())
 (DData Abstract "SourcePiece" () ((variant "SourcePiece" (ConPos (TyCon "PieceKind") (TyCon "SourceSpan")))) ())
 (DData Public "SyntaxAdmission" () ((variant "SourceLimit" (ConPos (TyCon "Int"))) (variant "TokenLimit" (ConPos (TyCon "Int")))) ())
-(DImpl true "Debug" ((TyCon "SyntaxAdmission")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "SourceLimit" (PVar "__a0")) () (EBinOp "++" (ELit (LString "SourceLimit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0"))))) (arm (PCon "TokenLimit" (PVar "__a0")) () (EBinOp "++" (ELit (LString "TokenLimit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))))))))
-(DImpl true "Display" ((TyCon "SyntaxAdmission")) () ((im "display" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "SourceLimit" (PVar "__a0")) () (EBinOp "++" (ELit (LString "SourceLimit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "__a0"))))) (arm (PCon "TokenLimit" (PVar "__a0")) () (EBinOp "++" (ELit (LString "TokenLimit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "__a0")))))))))
+(DImpl true "Debug" ((TyCon "SyntaxAdmission")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "SourceLimit" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SourceLimit ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TokenLimit" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TokenLimit ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DImpl true "Display" ((TyCon "SyntaxAdmission")) () ((im "display" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "SourceLimit" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SourceLimit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "$der$a0"))))) (arm (PCon "TokenLimit" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TokenLimit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "$der$a0")))))))))
 (DData Abstract "SyntaxSource" () ((variant "SyntaxSource" (ConPos (TyCon "String") (TyCon "SourceIndex") (TyApp (TyCon "Array") (TyCon "Token")) (TyApp (TyCon "Array") (TyCon "SourceSpan")) (TyApp (TyCon "Array") (TyCon "Trivia")) (TyApp (TyCon "Array") (TyCon "SourcePiece")) (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource")) (TyApp (TyCon "Option") (TyCon "ParsedSource")) (TyCon "RecoveredSource")))) ())
 (DTypeSig false "rawRange" (TyFun (TyCon "RawTok") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "PieceKind"))))
 (DFunDef false "rawRange" ((PCon "RTok" PWild (PVar "s") (PVar "e"))) (ETuple (EVar "s") (EVar "e") (EVar "TokenCoverage")))
@@ -192,6 +193,7 @@ syntaxStructural (SyntaxSource _ _ _ _ _ _ _ structural _) = structural
 (DFunDef false "rawRange" ((PCon "RNewline" PWild (PVar "s"))) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
 (DFunDef false "rawRange" ((PCon "RClauseNl" PWild (PVar "s"))) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
 (DFunDef false "rawRange" ((PCon "RClauseOpen" PWild (PVar "s") PWild)) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
+(DFunDef false "rawRange" ((PCon "REnd" (PVar "s"))) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
 (DTypeSig false "pieces" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "SourcePiece"))))))
 (DFunDef false "pieces" ((PVar "size") (PVar "pos") (PList)) (EIf (EBinOp "<" (EVar "pos") (EVar "size")) (EListLit (EApp (EApp (EVar "SourcePiece") (EVar "SourceGap")) (EApp (EApp (EVar "SourceSpan") (EVar "pos")) (EVar "size")))) (EListLit)))
 (DFunDef false "pieces" ((PVar "size") (PVar "pos") (PCons (PVar "r") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "s") (PVar "end") (PVar "kind")) (EApp (EVar "rawRange") (EVar "r"))) (DoLet false false (PVar "e") (EApp (EApp (EVar "min") (EVar "size")) (EVar "end"))) (DoExpr (EIf (EBinOp "<=" (EVar "e") (EVar "pos")) (EApp (EApp (EApp (EVar "pieces") (EVar "size")) (EVar "pos")) (EVar "rest")) (EIf (EBinOp ">" (EVar "s") (EVar "pos")) (EBinOp "::" (EApp (EApp (EVar "SourcePiece") (EVar "SourceGap")) (EApp (EApp (EVar "SourceSpan") (EVar "pos")) (EApp (EApp (EVar "min") (EVar "size")) (EVar "s")))) (EApp (EApp (EApp (EVar "pieces") (EVar "size")) (EVar "s")) (EBinOp "::" (EVar "r") (EVar "rest")))) (EBinOp "::" (EApp (EApp (EVar "SourcePiece") (EVar "kind")) (EApp (EApp (EVar "SourceSpan") (EVar "pos")) (EVar "e"))) (EApp (EApp (EApp (EVar "pieces") (EVar "size")) (EVar "e")) (EVar "rest"))))))))
@@ -238,8 +240,8 @@ syntaxStructural (SyntaxSource _ _ _ _ _ _ _ structural _) = structural
 (DData Public "PieceKind" () ((variant "TokenCoverage" (ConPos)) (variant "CommentCoverage" (ConPos)) (variant "SourceGap" (ConPos))) ())
 (DData Abstract "SourcePiece" () ((variant "SourcePiece" (ConPos (TyCon "PieceKind") (TyCon "SourceSpan")))) ())
 (DData Public "SyntaxAdmission" () ((variant "SourceLimit" (ConPos (TyCon "Int"))) (variant "TokenLimit" (ConPos (TyCon "Int")))) ())
-(DImpl true "Debug" ((TyCon "SyntaxAdmission")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "SourceLimit" (PVar "__a0")) () (EBinOp "++" (ELit (LString "SourceLimit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0"))))) (arm (PCon "TokenLimit" (PVar "__a0")) () (EBinOp "++" (ELit (LString "TokenLimit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))))))))
-(DImpl true "Display" ((TyCon "SyntaxAdmission")) () ((im "display" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "SourceLimit" (PVar "__a0")) () (EBinOp "++" (ELit (LString "SourceLimit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "__a0"))))) (arm (PCon "TokenLimit" (PVar "__a0")) () (EBinOp "++" (ELit (LString "TokenLimit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "__a0")))))))))
+(DImpl true "Debug" ((TyCon "SyntaxAdmission")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "SourceLimit" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SourceLimit ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TokenLimit" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TokenLimit ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DImpl true "Display" ((TyCon "SyntaxAdmission")) () ((im "display" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "SourceLimit" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SourceLimit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "$der$a0"))))) (arm (PCon "TokenLimit" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TokenLimit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.display") (EVar "$der$a0")))))))))
 (DData Abstract "SyntaxSource" () ((variant "SyntaxSource" (ConPos (TyCon "String") (TyCon "SourceIndex") (TyApp (TyCon "Array") (TyCon "Token")) (TyApp (TyCon "Array") (TyCon "SourceSpan")) (TyApp (TyCon "Array") (TyCon "Trivia")) (TyApp (TyCon "Array") (TyCon "SourcePiece")) (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource")) (TyApp (TyCon "Option") (TyCon "ParsedSource")) (TyCon "RecoveredSource")))) ())
 (DTypeSig false "rawRange" (TyFun (TyCon "RawTok") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "PieceKind"))))
 (DFunDef false "rawRange" ((PCon "RTok" PWild (PVar "s") (PVar "e"))) (ETuple (EVar "s") (EVar "e") (EVar "TokenCoverage")))
@@ -248,6 +250,7 @@ syntaxStructural (SyntaxSource _ _ _ _ _ _ _ structural _) = structural
 (DFunDef false "rawRange" ((PCon "RNewline" PWild (PVar "s"))) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
 (DFunDef false "rawRange" ((PCon "RClauseNl" PWild (PVar "s"))) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
 (DFunDef false "rawRange" ((PCon "RClauseOpen" PWild (PVar "s") PWild)) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
+(DFunDef false "rawRange" ((PCon "REnd" (PVar "s"))) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
 (DTypeSig false "pieces" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "SourcePiece"))))))
 (DFunDef false "pieces" ((PVar "size") (PVar "pos") (PList)) (EIf (EBinOp "<" (EVar "pos") (EVar "size")) (EListLit (EApp (EApp (EVar "SourcePiece") (EVar "SourceGap")) (EApp (EApp (EVar "SourceSpan") (EVar "pos")) (EVar "size")))) (EListLit)))
 (DFunDef false "pieces" ((PVar "size") (PVar "pos") (PCons (PVar "r") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "s") (PVar "end") (PVar "kind")) (EApp (EVar "rawRange") (EVar "r"))) (DoLet false false (PVar "e") (EApp (EApp (EMethodRef "min") (EVar "size")) (EVar "end"))) (DoExpr (EIf (EBinOp "<=" (EVar "e") (EVar "pos")) (EApp (EApp (EApp (EVar "pieces") (EVar "size")) (EVar "pos")) (EVar "rest")) (EIf (EBinOp ">" (EVar "s") (EVar "pos")) (EBinOp "::" (EApp (EApp (EVar "SourcePiece") (EVar "SourceGap")) (EApp (EApp (EVar "SourceSpan") (EVar "pos")) (EApp (EApp (EMethodRef "min") (EVar "size")) (EVar "s")))) (EApp (EApp (EApp (EVar "pieces") (EVar "size")) (EVar "s")) (EBinOp "::" (EVar "r") (EVar "rest")))) (EBinOp "::" (EApp (EApp (EVar "SourcePiece") (EVar "kind")) (EApp (EApp (EVar "SourceSpan") (EVar "pos")) (EVar "e"))) (EApp (EApp (EApp (EVar "pieces") (EVar "size")) (EVar "e")) (EVar "rest"))))))))

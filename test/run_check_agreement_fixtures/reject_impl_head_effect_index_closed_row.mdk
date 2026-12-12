@@ -1,0 +1,18 @@
+-- The head writes a closed row in an `Effect` index.
+-- Expected diagnostic: the instance and the goal differ in a row.
+data Later (e : Effect) a = Later (Unit -> <e> a)
+
+interface Force f where
+  force : f -> Int
+
+impl Force (Later <> Int) where
+  force (Later t) = t ()
+
+pureCaller : Unit -> Int
+pureCaller _u =
+  force
+    (Later (v =>
+      putStr "LEAK\n"
+      1))
+
+main = println (pureCaller ())

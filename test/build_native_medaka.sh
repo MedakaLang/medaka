@@ -480,11 +480,12 @@ promote_binary() {
 # and peers) is never linked into the emitter or the CLI, so hashing one would make
 # editing a test rebuild the compiler and — because the baked FP_COMPILER is recomputed
 # at runtime — make every ./medaka invocation warn stale. medaka_cli.mdk's
-# `liveSourceFingerprint` carries the identical exclusion; the two must move together.
+# `liveSourceFingerprint` carries the identical exclusion and the same `find -H` walk (a symlinked
+# `compiler/` or `stdlib/` is followed); the exclusion, `-H` and the sort must move together.
 # FORCE_EMITTER_REBUILD=1 overrides the FP_FULL skip regardless.
 src_fingerprint_compiler() {
-  ( cd "$ROOT" && { find compiler -name '*.mdk' -not -name '*_test.mdk' -print
-      find stdlib -name '*.mdk' -not -name '*_test.mdk' -print
+  ( cd "$ROOT" && { find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print
+      find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print
     } | LC_ALL=C sort | while IFS= read -r f; do
       printf '%s\n' "$f"
       cat "$f"
@@ -505,11 +506,11 @@ fp_full_file_list() {
   fi
   if [ -z "$_closure" ]; then
     echo "note: emitter import-closure walk unavailable — hashing all of compiler/ for FP_FULL." >&2
-    _closure="$(find compiler -name '*.mdk' -not -name '*_test.mdk' -print)"
+    _closure="$(find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print)"
   fi
   { printf '%s\n' "$_closure"
-    find stdlib -name '*.mdk' -not -name '*_test.mdk' -print
-    find runtime \( -name '*.c' -o -name '*.h' \) -print
+    find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print
+    find -H runtime \( -name '*.c' -o -name '*.h' \) -print
   } | LC_ALL=C sort -u
 }
 
@@ -528,7 +529,7 @@ src_fingerprint_full() {
 # Keying the CLI on $FP_FULL instead would be correct but over-broad: the CLI cache
 # would then miss on every compiler edit outside the emitter's own closure.
 src_fingerprint_runtime() {
-  ( cd "$ROOT" && find runtime \( -name '*.c' -o -name '*.h' \) -print | LC_ALL=C sort | while IFS= read -r f; do
+  ( cd "$ROOT" && find -H runtime \( -name '*.c' -o -name '*.h' \) -print | LC_ALL=C sort | while IFS= read -r f; do
       printf '%s\n' "$f"
       cat "$f"
     done ) | hash_stream | cut -d' ' -f1
@@ -942,10 +943,16 @@ pcg_digest() {
 # Each partition's bitcode carries its input name, so both the name and the
 # complete IR belong in the key. Validate the copied object, not the shared
 # cache file: another build may replace or evict a cache entry concurrently.
+#
+# A fourth argument replaces the `-flto=thin` the partitions are compiled with, so
+# the stdlib package, which links as a native object beside the ThinLTO modules,
+# shares the cache and its validation. It is an empty word for a plain object.
+# PCG_LAST says whether the last call was served from the cache or compiled.
 pcg_cached_compile() {
-  _pcg_input="$1"; _pcg_opt="$2"; _pcg_err="$3"
+  _pcg_input="$1"; _pcg_opt="$2"; _pcg_err="$3"; _pcg_lto="${4--flto=thin}"
   _pcg_obj="$_pcg_input.o"
-  set -- -x ir "$_pcg_opt" -flto=thin -c $GC_SECTION_CFLAGS "$_pcg_input" -o "$_pcg_obj"
+  PCG_LAST=compiled
+  set -- -x ir "$_pcg_opt" $_pcg_lto -c $GC_SECTION_CFLAGS "$_pcg_input" -o "$_pcg_obj"
   _pcg_key=
   if [ -n "$PCG_OBJECT_CACHE_DIR" ] \
      && _pcg_input_digest="$(pcg_digest < "$_pcg_input")" \
@@ -960,6 +967,7 @@ pcg_cached_compile() {
        && [ "$_pcg_actual" = "$_pcg_expected" ]; then
       touch "$_pcg_cached" 2>/dev/null || true
       : > "$_pcg_err"
+      PCG_LAST=hit
       return 0
     fi
     rm -f "$_pcg_obj"
@@ -1069,6 +1077,54 @@ pcg_link() {
     "$CC" -pthread "$_popt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
           $_objs "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_pout" 2>>"$_perr"
   )
+}
+
+# ---- THE STDLIB PACKAGE: emitted once per build, compiled once per distinct text ----
+#
+# `medaka` links the package beside its own whole-program copy of the stdlib: the
+# package object defines `mdk_pkg` (the record a loader reads) and nothing else
+# global (it defines no site table: `medaka` keeps its own `mdk_site_files`, which the
+# loader joins with the file ids the package's interface names), so the two copies never collide. The emitter's package mode (MEDAKA_EMIT_HALF=package, llvm_emit_modules_main.mdk)
+# emits it from THIS tree's stdlib, so the fingerprint it carries names the sources
+# `medaka` was built from.
+#
+# It is compiled as ONE native module (`clang -O2 -c`, no LTO), not partitioned: every
+# package symbol is `internal`, and pcg_partition promotes a symbol that crosses a
+# partition boundary to `hidden`, which a static link still counts as a definition of
+# the name the CLI's own copy defines. Measured: see compiler/PERF-BASELINE.md. The
+# cost is paid once per distinct IR, because the object is served from the partition
+# cache by the IR's digest, the toolchain and the -O level, and the whole job runs
+# beside the CLI's own emit, which takes longer.
+#
+# `-u mdk_pkg` keeps the record when nothing in `medaka` names it yet: the linker
+# would otherwise drop its section, and with it the strong definition that must
+# replace runtime/vm/package.c's weak default.
+case "$(uname -s)" in
+  Darwin) PKG_LDFLAG="-Wl,-u,_mdk_pkg" ;;
+  *) PKG_LDFLAG="-Wl,-u,mdk_pkg" ;;
+esac
+
+# pkg_build <dir> <-O level>: leaves <dir>/package.o, or the reason in <dir>/error.
+pkg_build() {
+  _pk_dir="$1"; _pk_opt="$2"
+  _pk_t0="$(date +%s)"
+  if ! MEDAKA_EMIT_HALF=package "$EMITTER" "$RUNTIME" "$CORE" "$STDLIB" > "$_pk_dir/package" 2>"$_pk_dir/error"; then
+    return 1
+  fi
+  if ! abi_matches "$_pk_dir/package"; then
+    echo "package IR does not match runtime ABI $ABI_VERSION" > "$_pk_dir/error"
+    return 1
+  fi
+  _pk_t1="$(date +%s)"
+  ( cd "$_pk_dir" || exit 1
+    pcg_cached_compile package "$_pk_opt" error ""
+    _pk_rc=$?
+    printf '%s' "$PCG_LAST" > status
+    exit "$_pk_rc" ) || return 1
+  [ -s "$_pk_dir/package.o" ] || { echo "package: no object produced" > "$_pk_dir/error"; return 1; }
+  printf '%s (%s bytes of IR; emit %ss, %s %ss)\n' \
+    "$(cat "$_pk_dir/status")" "$(wc -c < "$_pk_dir/package" | tr -d ' ')" \
+    "$(( _pk_t1 - _pk_t0 ))" "$(cat "$_pk_dir/status")" "$(( $(date +%s) - _pk_t1 ))" > "$_pk_dir/summary"
 }
 
 trim_unit() {
@@ -1261,6 +1317,12 @@ elif [ "$FORCE_EMITTER_REBUILD" != "1" ] && cache_get "$CLI_KEY" "$OUT" "$CLI_TO
 else
   STAGE_B_T0="$(date +%s)"
   CLI_LL="$WORK/medaka_cli.ll"
+  CLI_OPT="${CLI_OPT:--O2}"
+  PKG_DIR="$WORK/package"
+  mkdir -p "$PKG_DIR"
+  echo "stage B: package: emitting the stdlib package beside the CLI emit ..."
+  pkg_build "$PKG_DIR" "$CLI_OPT" &
+  PKG_PID=$!
   echo "stage B: medaka_emitter -> medaka_cli.ll ..."
   if ! emit_graph "$CLI_LL" "$WORK/emit.err" "$CLI"; then
     echo "FAIL (emitter crashed compiling medaka_cli.mdk):"; cat "$WORK/emit.err"; exit 1
@@ -1329,16 +1391,22 @@ else
   fi
   # $PROV_O is pcg_link's trailing arg, which it threads to the final clang, so it
   # reaches the link identically on both paths.
+  if ! wait "$PKG_PID"; then
+    rm -f "$OUT_NEW"
+    echo "FAIL (stdlib package): $(cat "$PKG_DIR/error" 2>/dev/null)"; exit 1
+  fi
+  PKG_O="$PKG_DIR/package.o"
+  echo "stage B: package: $(cat "$PKG_DIR/summary")."
   LINK_B_T0="$(date +%s)"
   if [ -n "$PCG_BIN" ]; then
     echo "stage B: $PCG_MODE codegen ($MEDAKA_CODEGEN_JOBS jobs, $PCG_BIN) -> $OUT ..."
-    if ! pcg_link "$CLI_LL" "$OUT_NEW" "$CLI_OPT" "$WORK/cc.err" "$PROV_O"; then
+    if ! pcg_link "$CLI_LL" "$OUT_NEW" "$CLI_OPT" "$WORK/cc.err" "$PROV_O" "$PKG_O" "$PKG_LDFLAG"; then
       rm -f "$OUT_NEW"
       echo "FAIL ($PCG_MODE codegen, medaka): $(cat "$WORK/cc.err")"; exit 1
     fi
   else
     echo "stage B: plain clang(medaka_cli.ll, $CLI_OPT) link (parallel codegen disabled or its LLVM tools not found) -> $OUT ..."
-    if ! "$CC" -pthread "$CLI_OPT" "$PROV_O" $GC_SECTION_CFLAGS $GC_CFLAGS "$CLI_LL" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$OUT_NEW" 2>"$WORK/cc.err"; then
+    if ! "$CC" -pthread "$CLI_OPT" "$PROV_O" "$PKG_O" "$PKG_LDFLAG" $GC_SECTION_CFLAGS $GC_CFLAGS "$CLI_LL" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$OUT_NEW" 2>"$WORK/cc.err"; then
       rm -f "$OUT_NEW"
       echo "FAIL (clang medaka): $(cat "$WORK/cc.err")"; exit 1
     fi
@@ -1357,14 +1425,17 @@ else
   [ -n "$CLI_KEY" ] && cache_put "$CLI_KEY" "$OUT"
 fi
 
-# Re-derive stdlib/core.mdki, core.mdke and core.mdkd on every stage-B path (skip, cache
-# hit, real link): all are functions of the prelude source, so a stale file must not
-# survive a build. Runs before the stamps so a failed write leaves no stamp vouching
-# for the build. Only the binary at $ROOT/medaka resolves $ROOT/stdlib as its root;
-# no file matches a *.mdk glob, so the source fingerprints are unaffected.
+# Re-derive the .mdki, .mdke and .mdkd files of every
+# stdlib module, on every stage-B path (skip, cache hit, real link): all are functions of
+# their sources, so a stale file must not survive a build. Runs before the stamps so a
+# failed write leaves no stamp vouching for the build. Only the binary at $ROOT/medaka
+# resolves $ROOT/stdlib as its root; no file matches a *.mdk glob, so the source
+# fingerprints are unaffected. `--stdlib` is the one list of the modules (core first, in
+# one call so the others share their checking); a module that fails leaves no file and
+# fails the build, its diagnostic naming it.
 if [ "$CLI_STAMP_APPLIES" = "1" ]; then
-  if ! "$OUT" interface write "$ROOT/stdlib/core.mdk" >"$WORK/iface.out" 2>&1; then
-    echo "FAIL: '$OUT interface write stdlib/core.mdk' failed, so stdlib/core.mdki, core.mdke and core.mdkd are not fresh:"
+  if ! MEDAKA_ROOT="$ROOT" "$OUT" interface write --stdlib >"$WORK/iface.out" 2>&1; then
+    echo "FAIL: '$OUT interface write --stdlib' failed, so some stdlib interface files (.mdki, .mdke, .mdkd) are not fresh:"
     cat "$WORK/iface.out"; exit 1
   fi
 fi

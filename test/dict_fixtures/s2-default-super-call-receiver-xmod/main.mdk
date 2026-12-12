@@ -7,24 +7,25 @@
 import fmtlib.{Named(..), Fmt(..), nm, fmt, loud}
 
 data Cat = Cat
+data Dog = Dog
 data Box a = Box a
 
 impl Named Cat where
   nm _ = "cat"
 
-impl Named Int where
-  nm _ = "int"
+impl Named Dog where
+  nm _ = "dog"
 
 impl Fmt Cat where
   fmt _ = "b"
 
-impl Fmt Int where
+impl Fmt Dog where
   fmt _ = "b"
 
 impl Named (Box a) requires Named a where
   nm (Box v) = "gen(" ++ nm v ++ ")"
 
-impl Named (Box Int) where
+impl Named (Box Dog) where
   nm (Box v) = "spec"
 
 impl Fmt (Box a) requires Fmt a where
@@ -33,4 +34,4 @@ impl Fmt (Box a) requires Fmt a where
 shout : Fmt a => a -> String
 shout x = loud x
 
-main = println (shout (Box (1 : Int)) ++ "|" ++ shout (Box Cat))
+main = println (shout (Box Dog) ++ "|" ++ shout (Box Cat))

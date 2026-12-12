@@ -1,6 +1,5 @@
-import core2.*
-import supbox
-import subbox
+import supbox.*
+import subbox.*
 
 f x = useSup (Box x)
 

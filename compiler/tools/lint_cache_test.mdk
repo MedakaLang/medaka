@@ -578,10 +578,10 @@ damagedCase damage dir =
             ]
 
 test "a corrupt row shard is a miss" =
-  withScratchDir (damagedCase (_ => "(3 \"x\""))
+  withScratchDir (damagedCase (_ => "(4 \"x\""))
 
 test "a shard of another format version is a miss" =
-  withScratchDir (damagedCase (replace "(3 " "(2 "))
+  withScratchDir (damagedCase (replace "(4 " "(3 "))
 
 test "a shard under a forged stamp is a miss" =
   withScratchDir (damagedCase (replace stampOf "forged-stamp"))
@@ -1254,6 +1254,11 @@ manifestOf declared =
   else
     "[package]\nname = \"proj\"\n"
 
+-- The other project's manifest, which names it by the key A declares it under.
+putOtherManifest : Env -> <IO, FileRead, FileWrite, Exec> Unit
+putOtherManifest e =
+  put "\{otherDir e}/medaka.toml" "[package]\nname = \"dep\"\n"
+
 -- The index of a run linting A's project alone.
 ownProjectIndexOf : List Rule ->
   Env ->
@@ -1279,6 +1284,7 @@ depCase indexer questions declared oStart edits dir =
   setup e
   runMkdirs [otherDir e]
   put (manifestPath e) (manifestOf declared)
+  if declared then putOtherManifest e
   put (oPath e) oStart
   do
     _ <- runAskOver indexer recorded rule e
@@ -1384,6 +1390,7 @@ depFingerprintCase dir =
   setup e
   runMkdirs [otherDir e]
   put (manifestPath e) (manifestOf True)
+  putOtherManifest e
   put (oPath e) (bWithField "delta")
   match twoProjectIndexOf [rule] e
     None => fail "the index did not build"
@@ -1408,6 +1415,7 @@ staleRuleCase dir =
   setup e
   runMkdirs [otherDir e, dirname (strangerPath e)]
   put (manifestPath e) (manifestOf True)
+  putOtherManifest e
   put (oPath e) "export\ndepOnlyValue : Int\ndepOnlyValue = 1\n"
   put (strangerPath e) "export\nstrangerValue : Int\nstrangerValue = 1\n"
   put (aPath e) "-- uses `depOnlyValue` and `strangerValue`.\ng : Int\ng = 1\n"

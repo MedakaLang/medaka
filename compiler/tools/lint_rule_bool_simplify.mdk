@@ -28,6 +28,7 @@ import tools.lint_shared.{
   isBoolLit,
   isFalseLit,
   isTrueLit,
+  nodeLoc,
   notArgOf,
   replaceNodeFix,
   ruleNameBoolSimplify,
@@ -106,7 +107,7 @@ boolSimplifyAt : StdlibIndex -> FileFacts -> Ctx -> Expr -> List Finding
 boolSimplifyAt idx facts ctx e = match boolSimplifyOf e
   Some rewritten => [
     boolSimplifyFinding
-      ctx.ctxSpan
+      (nodeLoc ctx e)
       rewritten
       (fixLater (_ => boolSimplifyFix idx facts ctx e rewritten)),
   ]

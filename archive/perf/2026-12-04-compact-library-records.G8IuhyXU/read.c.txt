@@ -1,0 +1,175 @@
+#include <assert.h>
+#include <gc.h>
+#include <inttypes.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "medaka_runtime.h"
+#include "medaka_abi.h"
+
+typedef int64_t word;
+typedef struct { uint32_t keys[4], start, bytes, nodes; } Record;
+typedef struct { word tag; uint64_t fields, refs; } Shape;
+extern const unsigned char lib_pool[], lib_graphs[];
+extern const uint32_t lib_offsets[], lib_counts[];
+extern const Record lib_entries[];
+extern const Shape lib_shapes[];
+extern void *mdk_alloc(long long);
+extern void *mdk_alloc_atomic(long long);
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static word *loaded;
+
+static uint64_t number(const unsigned char **cursor, const unsigned char *end) {
+  uint64_t value = 0;
+  for (unsigned shift = 0; shift < 64; shift += 7) {
+    if (*cursor == end) abort();
+    unsigned byte = *(*cursor)++;
+    if (shift == 63 && byte > 1) abort();
+    value |= (uint64_t)(byte & 127) << shift;
+    if (!(byte & 128)) return value;
+  }
+  abort();
+}
+
+static word decode(const Record *e) {
+  const unsigned char *p = lib_graphs + e->start, *end = p + e->bytes;
+  word **nodes = mdk_alloc((long long)e->nodes * sizeof(*nodes));
+  uint32_t *shapes = mdk_alloc_atomic((long long)e->nodes * sizeof(*shapes));
+  if (!nodes || !shapes) return 0;
+  for (unsigned i = 0; i < e->nodes; ++i) {
+    uint64_t code = number(&p, end);
+    uint64_t id = code >> 1;
+    if (code & 1) {
+      if (id >= lib_counts[2]) abort();
+      size_t len = lib_offsets[id + 1] - lib_offsets[id];
+      size_t padded = (len + 7) & ~(size_t)7;
+      word *v = mdk_alloc_atomic(padded);
+      if (!v) return 0;
+      memcpy(v, lib_pool + lib_offsets[id], len);
+      memset((unsigned char *)v + len, 0, padded - len);
+      nodes[i] = v;
+      shapes[i] = UINT32_MAX;
+    } else {
+      if (id >= lib_counts[1]) abort();
+      const Shape *shape = &lib_shapes[id];
+      word *v = mdk_alloc((shape->fields + 1) * sizeof(*v));
+      if (!v) return 0;
+      nodes[i] = v;
+      shapes[i] = id;
+      v[0] = shape->tag;
+      for (unsigned j = 0; j < shape->fields; ++j) {
+        uint64_t x = number(&p, end);
+        if ((shape->refs >> j) & 1) {
+          if (x >= e->nodes) abort();
+          v[j+1] = (word)((x << 1) | 1);
+        } else {
+          uint64_t raw = (x >> 1) ^ -(x & 1);
+          v[j+1] = (word)((raw << 1) | 1);
+        }
+      }
+    }
+  }
+  if (p != end) abort();
+  for (unsigned i = 0; i < e->nodes; ++i) {
+    if (shapes[i] == UINT32_MAX) continue;
+    uint64_t refs = lib_shapes[shapes[i]].refs;
+    while (refs) {
+      unsigned j = (unsigned)__builtin_ctzll(refs);
+      word *slot = &nodes[i][j+1];
+      *slot = (word)(uintptr_t)nodes[(uint64_t)*slot >> 1];
+      refs &= refs - 1;
+    }
+  }
+  return (word)(uintptr_t)nodes[0];
+}
+
+/* A back-reference is equal exactly when the corresponding input slices are
+   equal. Even if they overlap, their first unequal byte breaks the match. */
+static size_t run_length(unsigned nibble, const unsigned char **p, const unsigned char *end) {
+  size_t n = nibble;
+  if (n == 15) {
+    unsigned extra;
+    do {
+      if (*p == end) abort();
+      extra = *(*p)++;
+      n += extra;
+    } while (extra == 255);
+  }
+  return n;
+}
+static int same_block(const unsigned char *p, const unsigned char *end,
+                      const unsigned char *input, size_t size) {
+  size_t seen = 0;
+  while (p < end) {
+    unsigned code = *p++;
+    size_t literal = run_length(code >> 4, &p, end);
+    if (literal > size - seen || literal > (size_t)(end-p)) abort();
+    if (memcmp(input+seen, p, literal)) return 0;
+    seen += literal;
+    p += literal;
+    if (p == end) return seen == size;
+    if (end-p < 2) abort();
+    size_t distance = p[0] | ((unsigned)p[1] << 8);
+    p += 2;
+    size_t copied = 4 + run_length(code & 15, &p, end);
+    if (!distance || distance > seen || copied > size - seen) abort();
+    if (memcmp(input+seen,input+seen-distance,copied)) return 0;
+    seen += copied;
+  }
+  return seen == size;
+}
+
+static int matches(word value, unsigned id) {
+  if (id >= lib_counts[2]) abort();
+  const word *a = (const word *)(uintptr_t)value;
+  const unsigned char *b = lib_pool + lib_offsets[id];
+  word n;
+  memcpy(&n, b + MDK_STRING_BYTE_LENGTH_SLOT * sizeof(word), sizeof(n));
+  word tag;
+  memcpy(&tag,b,sizeof(tag));
+  if (tag == -1) return n >= 0 && a[1] == n && same_block(b+16,
+      lib_pool+lib_offsets[id+1],(const unsigned char *)a+MDK_STRING_BYTES_OFFSET,(size_t)n);
+  return n >= 0 && a[1] == n && !memcmp((const unsigned char *)a + MDK_STRING_BYTES_OFFSET,
+                                        b + MDK_STRING_BYTES_OFFSET, (size_t)n);
+}
+
+word prepared_syntax(word mid, word compiler, word src, word bytes) {
+  const char *name = (const char *)(uintptr_t)mid + MDK_STRING_BYTES_OFFSET;
+  int pre = !strncmp(name,"@prelude-",9), pkg = !strcmp(name,"@linked-package");
+  int facts = mid == compiler, mutable = facts || !strcmp(name,"@prelude-facts");
+  if (getenv("VM_IMAGE_OFF") || (pre && getenv("VM_IMAGE_SKIP_PRELUDE")) ||
+      (pkg && getenv("VM_IMAGE_SKIP_PACKAGE")) ||
+      (!pre && !pkg && getenv(facts ? "VM_IMAGE_SKIP_FACTS" : "VM_IMAGE_SKIP_SYNTAX"))) return 0;
+  for (unsigned i = 0; i < lib_counts[0]; ++i) {
+    const Record *e = &lib_entries[i];
+    if (!matches(mid,e->keys[0]) || ((compiler!=mid || e->keys[1]!=e->keys[0]) && !matches(compiler,e->keys[1])) ||
+        ((src!=compiler || e->keys[2]!=e->keys[1]) && !matches(src,e->keys[2])) ||
+        ((bytes!=src || e->keys[3]!=e->keys[2]) && !matches(bytes,e->keys[3]))) continue;
+    word result;
+    if (mutable) result = decode(e);
+    else {
+      pthread_mutex_lock(&lock);
+      if (!loaded) loaded = mdk_alloc((long long)lib_counts[0] * sizeof(*loaded));
+      if (loaded && !loaded[i]) loaded[i] = decode(e);
+      result = loaded ? loaded[i] : 0;
+      pthread_mutex_unlock(&lock);
+    }
+    if (result && getenv("VM_IMAGE_TRACE"))
+      fprintf(stderr,"%s-image %s\n",pre ? "prelude" : pkg ? "package" : facts ? "facts" : "syntax", name);
+    return result;
+  }
+  return 0;
+}
+
+void capture_tree(word mid,word compiler,word src,word bytes,word result) {}
+word study_facts_slot(word mid,word text,word value) {
+  if (value & 1) { word hit = prepared_syntax(mid, mid, text, text); if (hit) return hit; }
+  return value;
+}
+word study_core_value(word label,word text,word value) {
+  if (value & 1) { word hit = prepared_syntax(label, text, text, text); if (hit) return hit; }
+  return value;
+}

@@ -79,7 +79,12 @@ evidenceFaults trees table =
   let dups = fillIndex index own []
   let sites = match trees
     None => []
-    Some (core, mods) => modsFaults index mods (declsFaults index core [])
+    Some (core, mods) =>
+      let visit = site index
+      fold
+        (acc m => foldEvidenceSites visit (snd m) acc)
+        (foldEvidenceSites visit core [])
+        mods
   reverseL dups ++ reverseL sites
 
 fillIndex : EvIndex -> EvTable -> List EvidenceFault -> List EvidenceFault
@@ -100,181 +105,177 @@ site idx (ev@(EvId m i)) want acc
       let got = evShapeOf v
       if got == want then acc else WrongShape m i want got :: acc
 
-modsFaults : EvIndex ->
-  List (String, List Decl) ->
-  List EvidenceFault ->
-  List EvidenceFault
-modsFaults _ [] acc = acc
-modsFaults idx ((_, ds) :: rest) acc =
-  modsFaults idx rest (declsFaults idx ds acc)
+type VisitSite a = EvId -> EvShape -> String -> a -> a
 
-declsFaults : EvIndex -> List Decl -> List EvidenceFault -> List EvidenceFault
-declsFaults _ [] acc = acc
-declsFaults idx (d :: rest) acc = declsFaults idx rest (declFaults idx d acc)
+-- Every evidence-bearing expression in tree order, including unminted sites.
+export
+foldEvidenceSites : (EvId -> EvShape -> a -> a) -> List Decl -> a -> a
+foldEvidenceSites visit =
+  foldNamedEvidenceSites (ev shape _ acc => visit ev shape acc)
+
+-- Before elaboration a marked dictionary use can still become a plain
+-- variable. Its spelling distinguishes a local with no abstraction.
+export
+foldNamedEvidenceSites : (EvId -> EvShape -> String -> a -> a) ->
+  List Decl ->
+  a ->
+  a
+foldNamedEvidenceSites _ [] acc = acc
+foldNamedEvidenceSites visit (d :: rest) acc =
+  foldNamedEvidenceSites visit rest (foldDeclSites visit d acc)
 
 -- Every `Decl` that holds an expression.
-declFaults : EvIndex -> Decl -> List EvidenceFault -> List EvidenceFault
-declFaults idx x0 acc = go x0
+foldDeclSites : VisitSite a -> Decl -> a -> a
+foldDeclSites visit x0 acc = go x0
   where
-    go (DFunDef _ _ _ e _ _) = exprFaults idx e acc
-    go (DInterface { methods = ms }) = ifaceMethodsFaults idx ms acc
-    go (DImpl { methods = ms }) = implMethodsFaults idx ms acc
-    go (DProp _ _ _ e) = exprFaults idx e acc
-    go (DTest _ _ e) = exprFaults idx e acc
-    go (DLetGroup _ bs) = letBindsFaults idx bs acc
+    go (DFunDef _ _ _ e _ _) = foldExprSites visit e acc
+    go (DInterface { methods = ms }) = foldIfaceMethodsSites visit ms acc
+    go (DImpl { methods = ms }) = foldImplMethodsSites visit ms acc
+    go (DProp _ _ _ e) = foldExprSites visit e acc
+    go (DTest _ _ e) = foldExprSites visit e acc
+    go (DLetGroup _ bs) = foldLetBindsSites visit bs acc
     go (DAttrib _ d) = go d
     go _ = acc
 
-ifaceMethodsFaults : EvIndex ->
-  List IfaceMethod ->
-  List EvidenceFault ->
-  List EvidenceFault
-ifaceMethodsFaults _ [] acc = acc
-ifaceMethodsFaults idx ((IfaceMethod _ _ (Some (MethodDefault clauses)) _) :: rest) acc =
-  ifaceMethodsFaults idx rest (clausesFaults idx clauses acc)
-ifaceMethodsFaults idx ((IfaceMethod _ _ None _) :: rest) acc =
-  ifaceMethodsFaults idx rest acc
+foldIfaceMethodsSites : VisitSite a -> List IfaceMethod -> a -> a
+foldIfaceMethodsSites _ [] acc = acc
+foldIfaceMethodsSites visit ((IfaceMethod _ _ (Some (MethodDefault clauses)) _) :: rest) acc =
+  foldIfaceMethodsSites visit rest (foldClausesSites visit clauses acc)
+foldIfaceMethodsSites visit ((IfaceMethod _ _ None _) :: rest) acc =
+  foldIfaceMethodsSites visit rest acc
 
-implMethodsFaults : EvIndex ->
-  List ImplMethod ->
-  List EvidenceFault ->
-  List EvidenceFault
-implMethodsFaults _ [] acc = acc
-implMethodsFaults idx ((ImplMethod _ _ e) :: rest) acc =
-  implMethodsFaults idx rest (exprFaults idx e acc)
+foldImplMethodsSites : VisitSite a -> List ImplMethod -> a -> a
+foldImplMethodsSites _ [] acc = acc
+foldImplMethodsSites visit ((ImplMethod _ _ e) :: rest) acc =
+  foldImplMethodsSites visit rest (foldExprSites visit e acc)
 
-letBindsFaults : EvIndex ->
-  List LetBind ->
-  List EvidenceFault ->
-  List EvidenceFault
-letBindsFaults _ [] acc = acc
-letBindsFaults idx ((LetBind _ clauses _ _) :: rest) acc =
-  letBindsFaults idx rest (clausesFaults idx clauses acc)
+foldLetBindsSites : VisitSite a -> List LetBind -> a -> a
+foldLetBindsSites _ [] acc = acc
+foldLetBindsSites visit ((LetBind _ clauses _ _) :: rest) acc =
+  foldLetBindsSites visit rest (foldClausesSites visit clauses acc)
 
-clausesFaults : EvIndex ->
-  List FunClause ->
-  List EvidenceFault ->
-  List EvidenceFault
-clausesFaults _ [] acc = acc
-clausesFaults idx ((FunClause _ e) :: rest) acc =
-  clausesFaults idx rest (exprFaults idx e acc)
+foldClausesSites : VisitSite a -> List FunClause -> a -> a
+foldClausesSites _ [] acc = acc
+foldClausesSites visit ((FunClause _ e) :: rest) acc =
+  foldClausesSites visit rest (foldExprSites visit e acc)
 
-exprsFaults : EvIndex -> List Expr -> List EvidenceFault -> List EvidenceFault
-exprsFaults _ [] acc = acc
-exprsFaults idx (e :: rest) acc = exprsFaults idx rest (exprFaults idx e acc)
+foldExprsSites : VisitSite a -> List Expr -> a -> a
+foldExprsSites _ [] acc = acc
+foldExprsSites visit (e :: rest) acc =
+  foldExprsSites visit rest (foldExprSites visit e acc)
 
 -- Every constructor is listed, leaves included, so a new `Expr` node makes this
 -- match non-exhaustive rather than silently unwalked.
-exprFaults : EvIndex -> Expr -> List EvidenceFault -> List EvidenceFault
-exprFaults _ (ELit _) acc = acc
-exprFaults _ (EVar _) acc = acc
-exprFaults idx (EApp a b) acc = exprFaults idx b (exprFaults idx a acc)
-exprFaults idx (ELam _ b) acc = exprFaults idx b acc
-exprFaults idx (ELet _ _ _ e1 e2) acc =
-  exprFaults idx e2 (exprFaults idx e1 acc)
-exprFaults idx (EMatch e0 arms) acc =
-  armsFaults idx arms (exprFaults idx e0 acc)
-exprFaults idx (EIf c t el) acc =
-  exprFaults idx el (exprFaults idx t (exprFaults idx c acc))
-exprFaults idx (EBinOp _ a b ev) acc =
-  site idx ev ShapeOne (exprFaults idx b (exprFaults idx a acc))
-exprFaults idx (EUnOp _ a ev) acc = site idx ev ShapeOne (exprFaults idx a acc)
-exprFaults idx (EInfix _ a b) acc = exprFaults idx b (exprFaults idx a acc)
-exprFaults idx (EFieldAccess e0 _ ev) acc =
-  site idx ev ShapeHead (exprFaults idx e0 acc)
-exprFaults idx (ETuple es) acc = exprsFaults idx es acc
-exprFaults idx (EListLit es) acc = exprsFaults idx es acc
-exprFaults idx (EArrayLit es) acc = exprsFaults idx es acc
-exprFaults idx (ERangeList lo hi _) acc =
-  exprFaults idx hi (exprFaults idx lo acc)
-exprFaults idx (ERangeArray lo hi _) acc =
-  exprFaults idx hi (exprFaults idx lo acc)
-exprFaults idx (ESlice e0 lo hi _) acc =
-  exprFaults idx hi (exprFaults idx lo (exprFaults idx e0 acc))
-exprFaults idx (ELetGroup bs e2) acc =
-  exprFaults idx e2 (letBindsFaults idx bs acc)
-exprFaults _ (ESection (SecBare _)) acc = acc
-exprFaults idx (ESection (SecRight _ e0)) acc = exprFaults idx e0 acc
-exprFaults idx (ESection (SecLeft e0 _)) acc = exprFaults idx e0 acc
-exprFaults idx (EIndex e0 i) acc = exprFaults idx i (exprFaults idx e0 acc)
-exprFaults idx (EAnnot e0 _) acc = exprFaults idx e0 acc
-exprFaults idx (EHeadAnnot e0 _) acc = exprFaults idx e0 acc
-exprFaults idx (EBlock stmts) acc = stmtsFaults idx stmts acc
-exprFaults idx (EDo _ stmts) acc = stmtsFaults idx stmts acc
-exprFaults idx (EStringInterp parts) acc = interpFaults idx parts acc
-exprFaults idx (EGuards arms) acc = guardArmsFaults idx arms acc
-exprFaults idx (ERecordCreate _ fs) acc = fieldsFaults idx fs acc
-exprFaults idx (ERecordUpdate e0 fs ev) acc =
-  site idx ev ShapeHead (fieldsFaults idx fs (exprFaults idx e0 acc))
-exprFaults idx (EVariantUpdate _ e0 fs) acc =
-  fieldsFaults idx fs (exprFaults idx e0 acc)
-exprFaults idx (EMapLit _ kvs) acc = kvsFaults idx kvs acc
-exprFaults idx (ESetLit _ es) acc = exprsFaults idx es acc
-exprFaults idx (EAsPat _ e0) acc = exprFaults idx e0 acc
-exprFaults idx (EOrPat es) acc = exprsFaults idx es acc
-exprFaults _ (EMethodRef _) acc = acc
-exprFaults _ (EDictApp _) acc = acc
-exprFaults _ (EVarAt _ _) acc = acc
-exprFaults _ (EVarId _ _) acc = acc
-exprFaults idx (EMethodAt _ ev) acc = site idx ev ShapeMethod acc
-exprFaults idx (EDictAt _ ev) acc = site idx ev ShapeMany acc
-exprFaults idx (ELoc _ e0) acc = exprFaults idx e0 acc
-exprFaults idx (EDoOrigin _ e0) acc = exprFaults idx e0 acc
-exprFaults idx (ENumLit _ ev _) acc = site idx ev ShapeLit acc
-exprFaults idx (EWideLit _ _ ev _) acc = site idx ev ShapeOne acc
+foldExprSites : VisitSite a -> Expr -> a -> a
+foldExprSites _ (ELit _) acc = acc
+foldExprSites _ (EVar _) acc = acc
+foldExprSites visit (EApp a b) acc =
+  foldExprSites visit b (foldExprSites visit a acc)
+foldExprSites visit (ELam _ b) acc = foldExprSites visit b acc
+foldExprSites visit (ELet _ _ _ e1 e2) acc =
+  foldExprSites visit e2 (foldExprSites visit e1 acc)
+foldExprSites visit (EMatch e0 arms) acc =
+  foldArmsSites visit arms (foldExprSites visit e0 acc)
+foldExprSites visit (EIf c t el) acc =
+  foldExprSites visit el (foldExprSites visit t (foldExprSites visit c acc))
+foldExprSites visit (EBinOp _ a b ev) acc =
+  visit ev ShapeOne "" (foldExprSites visit b (foldExprSites visit a acc))
+foldExprSites visit (EUnOp _ a ev) acc =
+  visit ev ShapeOne "" (foldExprSites visit a acc)
+foldExprSites visit (EInfix _ a b) acc =
+  foldExprSites visit b (foldExprSites visit a acc)
+foldExprSites visit (EFieldAccess e0 _ ev) acc =
+  visit ev ShapeHead "" (foldExprSites visit e0 acc)
+foldExprSites visit (ETuple es) acc = foldExprsSites visit es acc
+foldExprSites visit (EListLit es) acc = foldExprsSites visit es acc
+foldExprSites visit (EArrayLit es) acc = foldExprsSites visit es acc
+foldExprSites visit (ERangeList lo hi _) acc =
+  foldExprSites visit hi (foldExprSites visit lo acc)
+foldExprSites visit (ERangeArray lo hi _) acc =
+  foldExprSites visit hi (foldExprSites visit lo acc)
+foldExprSites visit (ESlice e0 lo hi _) acc =
+  foldExprSites visit hi (foldExprSites visit lo (foldExprSites visit e0 acc))
+foldExprSites visit (ELetGroup bs e2) acc =
+  foldExprSites visit e2 (foldLetBindsSites visit bs acc)
+foldExprSites _ (ESection (SecBare _)) acc = acc
+foldExprSites visit (ESection (SecRight _ e0)) acc = foldExprSites visit e0 acc
+foldExprSites visit (ESection (SecLeft e0 _)) acc = foldExprSites visit e0 acc
+foldExprSites visit (EIndex e0 i) acc =
+  foldExprSites visit i (foldExprSites visit e0 acc)
+foldExprSites visit (EAnnot e0 _) acc = foldExprSites visit e0 acc
+foldExprSites visit (EHeadAnnot e0 _) acc = foldExprSites visit e0 acc
+foldExprSites visit (EBlock stmts) acc = foldStmtsSites visit stmts acc
+foldExprSites visit (EDo _ stmts) acc = foldStmtsSites visit stmts acc
+foldExprSites visit (EStringInterp parts) acc = foldInterpSites visit parts acc
+foldExprSites visit (EGuards arms) acc = foldGuardArmsSites visit arms acc
+foldExprSites visit (ERecordCreate _ _ fs) acc = foldFieldsSites visit fs acc
+foldExprSites visit (ERecordUpdate e0 fs ev) acc =
+  visit ev ShapeHead "" (foldFieldsSites visit fs (foldExprSites visit e0 acc))
+foldExprSites visit (EVariantUpdate _ _ e0 fs) acc =
+  foldFieldsSites visit fs (foldExprSites visit e0 acc)
+foldExprSites visit (EMapLit _ kvs) acc = foldKvsSites visit kvs acc
+foldExprSites visit (ESetLit _ es) acc = foldExprsSites visit es acc
+foldExprSites visit (EAsPat _ e0) acc = foldExprSites visit e0 acc
+foldExprSites visit (EOrPat es) acc = foldExprsSites visit es acc
+foldExprSites _ (EMethodRef _) acc = acc
+foldExprSites _ (EDictApp _) acc = acc
+foldExprSites _ (EVarAt _ _) acc = acc
+foldExprSites _ (ERef _ _) acc = acc
+foldExprSites visit (EMethodAt _ _ ev) acc = visit ev ShapeMethod "" acc
+foldExprSites visit (EDictAt name _ ev) acc = visit ev ShapeMany name acc
+foldExprSites visit (ELoc _ e0) acc = foldExprSites visit e0 acc
+foldExprSites visit (EDoOrigin _ e0) acc = foldExprSites visit e0 acc
+foldExprSites visit (ENumLit _ ev _) acc = visit ev ShapeLit "" acc
+foldExprSites visit (EWideLit _ _ ev _) acc = visit ev ShapeOne "" acc
 
-armsFaults : EvIndex -> List Arm -> List EvidenceFault -> List EvidenceFault
-armsFaults _ [] acc = acc
-armsFaults idx ((Arm _ gs body) :: rest) acc =
-  armsFaults idx rest (exprFaults idx body (guardsFaults idx gs acc))
+foldArmsSites : VisitSite a -> List Arm -> a -> a
+foldArmsSites _ [] acc = acc
+foldArmsSites visit ((Arm _ gs body) :: rest) acc =
+  foldArmsSites
+    visit
+    rest
+    (foldExprSites visit body (foldGuardsSites visit gs acc))
 
-guardsFaults : EvIndex -> List Guard -> List EvidenceFault -> List EvidenceFault
-guardsFaults _ [] acc = acc
-guardsFaults idx ((GBool e) :: rest) acc =
-  guardsFaults idx rest (exprFaults idx e acc)
-guardsFaults idx ((GBind _ e) :: rest) acc =
-  guardsFaults idx rest (exprFaults idx e acc)
+foldGuardsSites : VisitSite a -> List Guard -> a -> a
+foldGuardsSites _ [] acc = acc
+foldGuardsSites visit ((GBool e) :: rest) acc =
+  foldGuardsSites visit rest (foldExprSites visit e acc)
+foldGuardsSites visit ((GBind _ e) :: rest) acc =
+  foldGuardsSites visit rest (foldExprSites visit e acc)
 
-guardArmsFaults : EvIndex ->
-  List GuardArm ->
-  List EvidenceFault ->
-  List EvidenceFault
-guardArmsFaults _ [] acc = acc
-guardArmsFaults idx ((GuardArm gs body) :: rest) acc =
-  guardArmsFaults idx rest (exprFaults idx body (guardsFaults idx gs acc))
+foldGuardArmsSites : VisitSite a -> List GuardArm -> a -> a
+foldGuardArmsSites _ [] acc = acc
+foldGuardArmsSites visit ((GuardArm gs body) :: rest) acc =
+  foldGuardArmsSites
+    visit
+    rest
+    (foldExprSites visit body (foldGuardsSites visit gs acc))
 
-stmtsFaults : EvIndex -> List DoStmt -> List EvidenceFault -> List EvidenceFault
-stmtsFaults _ [] acc = acc
-stmtsFaults idx (s :: rest) acc = stmtsFaults idx rest (stmtFaults idx s acc)
+foldStmtsSites : VisitSite a -> List DoStmt -> a -> a
+foldStmtsSites _ [] acc = acc
+foldStmtsSites visit (s :: rest) acc =
+  foldStmtsSites visit rest (foldStmtSites visit s acc)
 
-stmtFaults : EvIndex -> DoStmt -> List EvidenceFault -> List EvidenceFault
-stmtFaults idx (DoExpr e) acc = exprFaults idx e acc
-stmtFaults idx (DoBind _ e) acc = exprFaults idx e acc
-stmtFaults idx (DoLet _ _ _ e _) acc = exprFaults idx e acc
-stmtFaults idx (DoAssign _ e) acc = exprFaults idx e acc
-stmtFaults idx (DoFieldAssign _ _ e) acc = exprFaults idx e acc
+foldStmtSites : VisitSite a -> DoStmt -> a -> a
+foldStmtSites visit (DoExpr e) acc = foldExprSites visit e acc
+foldStmtSites visit (DoBind _ e) acc = foldExprSites visit e acc
+foldStmtSites visit (DoLet _ _ _ e _) acc = foldExprSites visit e acc
+foldStmtSites visit (DoAssign _ e) acc = foldExprSites visit e acc
+foldStmtSites visit (DoFieldAssign _ _ e) acc = foldExprSites visit e acc
 
-interpFaults : EvIndex ->
-  List InterpPart ->
-  List EvidenceFault ->
-  List EvidenceFault
-interpFaults _ [] acc = acc
-interpFaults idx ((InterpStr _) :: rest) acc = interpFaults idx rest acc
-interpFaults idx ((InterpExpr e) :: rest) acc =
-  interpFaults idx rest (exprFaults idx e acc)
+foldInterpSites : VisitSite a -> List InterpPart -> a -> a
+foldInterpSites _ [] acc = acc
+foldInterpSites visit ((InterpStr _) :: rest) acc =
+  foldInterpSites visit rest acc
+foldInterpSites visit ((InterpExpr e) :: rest) acc =
+  foldInterpSites visit rest (foldExprSites visit e acc)
 
-fieldsFaults : EvIndex ->
-  List FieldAssign ->
-  List EvidenceFault ->
-  List EvidenceFault
-fieldsFaults _ [] acc = acc
-fieldsFaults idx ((FieldAssign _ e) :: rest) acc =
-  fieldsFaults idx rest (exprFaults idx e acc)
+foldFieldsSites : VisitSite a -> List FieldAssign -> a -> a
+foldFieldsSites _ [] acc = acc
+foldFieldsSites visit ((FieldAssign _ e) :: rest) acc =
+  foldFieldsSites visit rest (foldExprSites visit e acc)
 
-kvsFaults : EvIndex ->
-  List (Expr, Expr) ->
-  List EvidenceFault ->
-  List EvidenceFault
-kvsFaults _ [] acc = acc
-kvsFaults idx ((k, v) :: rest) acc =
-  kvsFaults idx rest (exprFaults idx v (exprFaults idx k acc))
+foldKvsSites : VisitSite a -> List (Expr, Expr) -> a -> a
+foldKvsSites _ [] acc = acc
+foldKvsSites visit ((k, v) :: rest) acc =
+  foldKvsSites visit rest (foldExprSites visit v (foldExprSites visit k acc))

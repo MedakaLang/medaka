@@ -53,6 +53,13 @@ stageExit code =
   stageDump ()
   exit code
 
+-- Report an error and flush this process's counters before exiting.
+export
+failWith : String -> <IO> Unit
+failWith msg =
+  ePutStrLn msg
+  stageExit 1
+
 stagePrefix : String
 stagePrefix = "[stage]\t"
 

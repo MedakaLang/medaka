@@ -3,7 +3,7 @@
    these tests assert round-trips, determinism, isolation, and rejection. -}
 
 import bytes.{fromU8Array}
-import string.{contains, toLower}
+import string.{contains, toLowerAscii}
 import test.{
   Expectation, expectEach, expectEqual, expectErr, expectFalse, expectOkThen,
   expectTrue, fail, pass
@@ -51,7 +51,7 @@ test "base32 round-trips empty and partial groups" =
 test "base32 encoder is lowercase and unpadded" =
   let encoded = base32Encode (fromU8Array [|255, 238, 221, 204, 187, 170|])
   expectEach [
-    ("the encoding is lowercase", expectEqual (toLower encoded) encoded),
+    ("the encoding is lowercase", expectEqual (toLowerAscii encoded) encoded),
     ("the encoding carries no padding", expectFalse (contains "=" encoded)),
   ]
 

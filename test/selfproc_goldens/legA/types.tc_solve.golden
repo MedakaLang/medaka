@@ -20,7 +20,6 @@ determineSweeps : ModuleCtx -> Map String Unit -> GoalWindow -> Int -> Unit
 dictAppEntry : Obligation -> List PendingDictApp
 dictAppsIn : List Obligation -> List PendingDictApp
 dictAppsSince : GraphCtx -> Int -> List PendingDictApp
-dropGoalsSince : GraphCtx -> Int -> List GoalKind -> Unit
 enclosingVarIds : Option Int -> List Mono -> List Int
 evCell : EvDest -> Ref Route
 exactReturnBlockers : List Mono -> List SolverBlocker

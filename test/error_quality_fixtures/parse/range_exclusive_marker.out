@@ -1,0 +1,7 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/parse/range_exclusive_marker.mdk:1:26: `..` already stops before its upper bound: write `lo..hi`, or `lo..=hi` to include it
+  |
+1 | main = println (debug [0..<3])
+  |                           ^

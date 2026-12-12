@@ -1,0 +1,381 @@
+import tools.package_build.{
+  PackageArtifact(..), buildPackage, buildPackageAt, buildPackageWith,
+  packageEntrySource, packageStrays
+}
+import tools.stdlib_fingerprint.{packageModules, stdlibFingerprint}
+import driver.build_cmd.{cleanupTempDir, makeTempDir}
+import backend.package_identity.{packageFileBase, packageFileMark}
+import backend.package_identity_sexp.{hash}
+import support.ordmap.{omKeys}
+import map.{values}
+import backend.package_interface.{
+  PackageInterface(..), interfaceDigest, decodeInterface, encodeInterface
+}
+import backend.package_plan.{
+  PackagePlan(..), PackageBinding(..), PackageBindingKind(..)
+}
+import backend.llvm_symbol_names as LN
+import ir.core_ir_lower.{wholeProgramConfig}
+import frontend.ast.{Decl}
+import types.program_facts.{ProgramFacts}
+import tools.package_fixture.{libraryModules, elaborateLibraries}
+import test_process.{underRoot}
+import string.{contains, startsWith, lines}
+import bytes as B
+import list.{sort, last}
+import support.sexp_value.{SExp(..), parseSExp, renderSExp}
+import test.{
+  expectAll, expectEqual, expectFalse, expectTrue, expectOkThen,
+  expectTextContainsAll, expectErrContains, fail, Expectation
+}
+
+-- The library, elaborated prelude-free, as `package_main` hands a package its
+-- modules (without an entry module).
+elaborated : Unit ->
+  <IO, FileRead> Result String (List Decl, ProgramFacts, List (String, List Decl))
+elaborated () = elaborateLibraries libraryModules
+
+built : Unit -> <IO, FileRead> Result String PackageArtifact
+built () = do
+  (runtime, facts, modules) <- elaborated ()
+  buildPackage "test" runtime facts [] modules
+
+isFunction : PackageBinding -> Bool
+isFunction row = match row.kind
+  PackageFunction _ => True
+  PackageGlobal => False
+
+defined : String -> String -> Bool
+defined coreName text =
+  let needle = "@\{LN.llvmName (LN.LUserFunction coreName)}("
+  any (line => startsWith "define " line && contains needle line) (lines text)
+
+rowNamed : String -> String -> PackagePlan -> List PackageBinding
+rowNamed owner name plan =
+  filter
+    ((row : PackageBinding) => row.owner == owner && row.name == name)
+    plan.bindings
+
+test "a binding nothing references is a plan row and a defined symbol" =
+  expectOkThen
+    (artifact => match rowNamed "a" "unused" artifact.packageInterface.plan
+      [row] =>
+        expectTextContainsAll
+          ["@\{LN.llvmName (LN.LUserFunction row.coreName)}("]
+          artifact.nativeText
+      rows =>
+        fail "expected one row for a.unused, got \{display (length rows)}")
+    (built ())
+
+test "every function row of the table has a define in the text" =
+  expectOkThen
+    (artifact =>
+      expectEqual
+        []
+        (map
+          ((row : PackageBinding) => row.coreName)
+          (filter
+            ((row : PackageBinding) =>
+              not (defined row.coreName artifact.nativeText) && isFunction row)
+            artifact.packageInterface.plan.bindings)))
+    (built ())
+
+test "a package has no program main" =
+  expectOkThen
+    (artifact => expectFalse (contains "program_main" artifact.nativeText))
+    (built ())
+
+test "the mdk_pkg record names the modules in order, core first" =
+  expectOkThen
+    (artifact => expectAll [
+      expectEqual ["core", "a", "b"] artifact.packageInterface.modules,
+      expectTextContainsAll
+        [
+          "@mdk_pkg_module_0 = private unnamed_addr constant [5 x i8] c\"core\\00\"",
+          "@mdk_pkg_module_1 = private unnamed_addr constant [2 x i8] c\"a\\00\"",
+          "@mdk_pkg_module_2 = private unnamed_addr constant [2 x i8] c\"b\\00\"",
+          "@mdk_pkg_modules = private constant [3 x { ptr, ptr }] [{ ptr, ptr } { ptr @mdk_pkg_module_0, ptr null }, { ptr, ptr } { ptr @mdk_pkg_module_1, ptr null }, { ptr, ptr } { ptr @mdk_pkg_module_2, ptr @mdk_pkg_init_2 }]",
+        ]
+        artifact.nativeText,
+    ])
+    (built ())
+
+test "the digest in the record is the digest of the interface" =
+  expectOkThen
+    (artifact =>
+      expectTextContainsAll
+        [
+          "@mdk_pkg_digest = private unnamed_addr constant [65 x i8] c\"\{interfaceDigest artifact.packageInterface}\\00\"",
+          "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64, ptr, i64 } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table,",
+        ]
+        artifact.nativeText)
+    (built ())
+
+test "the record carries the interface text and no site-file table" =
+  expectOkThen
+    (artifact =>
+      let text = encodeInterface artifact.packageInterface
+      let size = B.length (B.encodeUtf8 text)
+      expectAll [
+        expectTextContainsAll
+          [
+            "@mdk_pkg_interface = private unnamed_addr constant [\{display (size + 1)} x i8] c\"",
+            "ptr @mdk_pkg_interface, i64 \{display size} }",
+          ]
+          artifact.nativeText,
+        expectFalse (contains "site_files" artifact.nativeText),
+      ])
+    (built ())
+
+-- A package links into a binary that holds its own copy of the stdlib, so its
+-- definitions are all local but the record.
+isGlobalDefinition : String -> Bool
+isGlobalDefinition line =
+  startsWith "define " line && not (startsWith "define internal " line)
+    || startsWith "@" line
+      && contains " = " line
+      && not (contains " = external " line)
+      && not (contains " = internal " line)
+      && not (contains " = private " line)
+      && not (startsWith "@llvm." line)
+
+test "a package defines no global but its record" =
+  expectOkThen
+    (artifact =>
+      expectEqual
+        []
+        (filter
+          (line => not (startsWith "@mdk_pkg = " line))
+          (filter isGlobalDefinition (lines artifact.nativeText))))
+    (built ())
+
+test "a package defines no program ABI symbol and reads the runtime's" =
+  expectOkThen
+    (artifact => expectAll [
+      expectFalse (contains "@mdk_program_abi_" artifact.nativeText),
+      expectTextContainsAll
+        [
+          "@\{LN.llvmName LN.LRuntimeAbi} = external constant i64",
+          "load volatile i64, ptr @\{LN.llvmName LN.LRuntimeAbi}",
+        ]
+        artifact.nativeText,
+    ])
+    (built ())
+
+test "the interface survives the codec that carries it to the host" =
+  expectOkThen
+    (artifact =>
+      expectOkThen
+        (decoded =>
+          expectEqual
+            (interfaceDigest artifact.packageInterface)
+            (interfaceDigest decoded))
+        (decodeInterface (encodeInterface artifact.packageInterface)))
+    (built ())
+
+test "a package lowered with the whole-program passes is refused" =
+  expectOkThen
+    ((runtime, facts, modules) =>
+      expectErrContains
+        "whole-program"
+        (map
+          (_ => ())
+          (buildPackageWith
+            wholeProgramConfig
+            "test"
+            runtime
+            facts
+            []
+            modules)))
+    (elaborated ())
+
+test "the entry source imports every module but core, each under an alias" =
+  expectEqual
+    "import a as P0\nimport crypto.hmac as P1\n"
+    (packageEntrySource ["a", "core", "crypto.hmac"])
+
+test "the stdlib's package modules are its non-test modules but runtime" =
+  expectOkThen
+    (ids =>
+      expectAll
+        (map
+            (mid => expectTrue (elem mid ids))
+            [
+              "core",
+              "list",
+              "crypto.sha256",
+              "string",
+            ]
+          ++ [
+            expectFalse (elem "runtime" ids),
+            expectFalse (elem "list_test" ids),
+            expectEqual (sort ids) ids,
+          ]))
+    (packageModules (underRoot "stdlib"))
+
+-- The stdlib root [dir] holds the fixture library's modules, so the package is
+-- built from files the way `package_main` builds the real one.
+withLibraryRoot : (String -> <IO, FileRead> Expectation) ->
+  <IO, FileRead> Expectation
+withLibraryRoot inspect = match makeTempDir ()
+  Err message => fail message
+  Ok dir =>
+    let written =
+      traverse
+        (pair => writeFile "\{dir}/\{fst pair}.mdk" (snd pair))
+        libraryModules
+    let result = match written
+      Err message => fail message
+      Ok _ => inspect dir
+    cleanupTempDir dir
+    result
+
+test "a module read from outside the stdlib root is a stray, the virtual entry is not" =
+  expectEqual
+    ["hex from hex.mdk", "args from /the/stdliber/args.mdk"]
+    (packageStrays "/the/stdlib" [
+      ("list", "/the/stdlib/list.mdk"),
+      ("hex", "hex.mdk"),
+      ("crypto.sha256", "/the/stdlib/crypto/sha256.mdk"),
+      ("args", "/the/stdliber/args.mdk"),
+      ("<stdin>", "<stdin>"),
+    ])
+
+test "a package built from a stdlib root carries that root's fingerprint" = withLibraryRoot
+  (dir =>
+    let runtimeP = underRoot "stdlib/runtime.mdk"
+    let coreP = underRoot "stdlib/core.mdk"
+    expectOkThen
+      ((artifact, fingerprint, sources) => expectAll [
+        expectEqual fingerprint artifact.packageInterface.identity.fingerprint,
+        expectEqual ["core", "a", "b"] artifact.packageInterface.modules,
+        expectEqual
+          (map ((mid, text) => (mid, hash text)) sources)
+          artifact.packageInterface.sourceDigests,
+      ])
+      (do
+        artifact <- buildPackageAt runtimeP coreP dir
+        rsrc <- readFile runtimeP
+        csrc <- readFile coreP
+        fingerprint <- stdlibFingerprint dir rsrc csrc
+        Ok (
+          artifact,
+          fingerprint,
+          ("runtime", rsrc) :: ("core", csrc) :: libraryModules,
+        )))
+
+test "a package names its files by their path below the root under the package prefix, numbered above the file base" = withLibraryRoot
+  (dir =>
+    expectOkThen
+      (artifact =>
+        let files = artifact.packageInterface.identity.files
+        expectAll [
+          expectEqual
+            ["\{packageFileMark}a.mdk", "\{packageFileMark}b.mdk"]
+            (omKeys files),
+          expectTrue (all (> packageFileBase) (values files)),
+          expectTrue artifact.packageInterface.nativeRanges,
+          expectTextContainsAll
+            ["call void @mdk_register_package_sites(ptr @mdk_vm_export_table,"]
+            artifact.nativeText,
+          expectEqual
+            (packageFileBase + 2)
+            artifact.packageInterface.identity.fileHigh,
+        ])
+      (buildPackageAt
+        (underRoot "stdlib/runtime.mdk")
+        (underRoot "stdlib/core.mdk")
+        dir))
+
+-- A library whose every trivial definition kind occurs once: a literal value,
+-- an identity, a forward to it, an impl entry every call of which the
+-- package's own lowering unfolds, and a function that is not trivial.
+unfoldingLibrary : List (String, String)
+unfoldingLibrary = [
+  (
+    "u",
+    """
+  export
+  interface Conv t where
+    conv : t -> Int
+
+  export
+  impl Conv Int where
+    conv x = x
+
+  export
+  viaConv : Int -> Int
+  viaConv y = conv y
+
+  export
+  seven : Int
+  seven = 7
+
+  export
+  same : Int -> Int
+  same x = x
+
+  export
+  forward : Int -> Int
+  forward x = same x
+
+  export
+  bump : Int -> Int
+  bump x = x + 1
+
+  always = True
+  never = False
+
+  @noinline
+  consume : Int -> Int -> Int
+  consume a b = a + b
+
+  export
+  withSeven : Int -> Int
+  withSeven x = consume x 7
+
+  export
+  checked : Int -> Int -> Int
+  checked a b
+    | b < 2 = 7
+    | always = consume a b
+    | True = 11
+
+  export
+  untaken : Int -> Int -> Int
+  untaken a b = if b < 2 then 7 else if never then consume a b else 9
+  """,
+  ),
+]
+
+-- The unfolding rows of [p] as its interface text renders them.
+renderedUnfoldings : PackageInterface -> List String
+renderedUnfoldings p = match parseSExp (encodeInterface p)
+  Ok (SList [_, _, SList fields]) => match last fields
+    Some (SList rows) => map renderSExp rows
+    _ => ["no unfolding rows"]
+  _ => ["an unexpected interface shape"]
+
+-- The entry `conv` at Int has no call left once `viaConv`'s is unfolded, so a
+-- table read after a reach step would hold no row for it.
+test "a package carries the unfolding of each trivial definition its lowering holds, an entry with no call left among them" =
+  expectOkThen
+    (artifact =>
+      let p = artifact.packageInterface
+      let core name = match rowNamed "u" name p.plan
+        [row] => row.coreName
+        _ => "no row for u.\{name}"
+      expectEqual
+        [
+          "(g \{core "viaConv"} id)",
+          "(g \{core "seven"} (lit (int 7)))",
+          "(g \{core "same"} id)",
+          "(g \{core "forward"} id)",
+          "(g \{core "withSeven"} (with-literal (int 7) (fwd 1 (var \{core "consume"} global))))",
+          "(g \{core "checked"} (at-least 1 2 (fwd 2 (var \{core "consume"} global))))",
+          "(e conv u::Conv|Int| id)",
+        ]
+        (renderedUnfoldings p))
+    (do
+      (runtime, facts, modules) <- elaborateLibraries unfoldingLibrary
+      buildPackage "test" runtime facts [] modules)

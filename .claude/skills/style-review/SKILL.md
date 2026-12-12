@@ -67,8 +67,8 @@ Source: **`[T-COMMENT-REGISTER]`** in `AGENTS.md` (the norms) and
 **`make comment-census`** (the `rule-comment-*` lint rules, #2281, #4504) for
 the current derived per-class counts; the rubric's "Comments and documentation"
 table for the classes. An issue number is fine only when it points at a live
-constraint or an open issue (`until #1115 lands`); a provenance tag recording
-which work item introduced the code is a finding (R4).
+constraint or an open issue; a provenance tag recording which work item
+introduced the code is a finding (R4).
 
 ⚠️ The census reports **line classifications, not disjoint defects** — do not
 add its class counts together, and do not quote a count into your report as a
@@ -147,7 +147,7 @@ settled; do not reopen it inside a sprint.
 | **"Remove this suppression"** where the reason is one of the four valid kinds: a semantic difference, an independence requirement, a measured cost, a verified language limitation | That suppression is the correct outcome. Any other reason (a norm cited without evidence, deferred work, bare "intentional") is the finding (`suppress.invalid-reason`, R19). |
 | **"Add a lint rule for this"** | Not this reviewer's to implement — see the shrink rule below. It lands through its own filed issue and PR, gated either by the max ratchet (`GATED_LINT_RULES`, a rule the tree is already clean of) or, when it is not, by the per-(file, rule) count baseline (`BASELINED_LINT_RULES` + `test/lint_baseline.toml`, #2619 (lint count baseline)). |
 | **Reopening a standing architecture decision** | The `architecture` skill's DECLINED register — hard size ratchets, the `typecheck.mdk` split's sequencing (#2586 (typecheck refactor), which superseded the closed #2284), `driver`/`tools` placement debt (owned by the architecture epic #4206 since #2282 closed), skill-tree mirroring (#2313). |
-| **"Move X beside Y" placement demands the contract did not state** | This pass never builds, so it cannot see the import cycle or the loader refusal a move runs into; two of six such refactors in Phase 1 sprint 7 were dropped for exactly that. Placement is settled by the contract's Surface row and the `architecture` skill. A finding here is the mismatch between the diff and the contract, never a move of your own. Restrict findings to what a `grep` can reproduce: copies, twins, comment register, unnamed tuples, hand-rolled stdlib. |
+| **"Move X beside Y" placement demands the contract did not state** | This pass never builds, so it cannot see the import cycle or the loader refusal a move runs into. Placement is settled by the contract's Surface row and the `architecture` skill. A finding here is the mismatch between the diff and the contract, never a move of your own. Restrict findings to what a `grep` can reproduce: copies, twins, comment register, unnamed tuples, hand-rolled stdlib. |
 | **A comment-length or comment-count ratchet** | Declined on record (#2281): a length ratchet teaches agents to write short bad comments. |
 
 ## The shrink rule — this checklist must get SHORTER

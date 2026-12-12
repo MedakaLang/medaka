@@ -1,0 +1,18 @@
+-- Option A, fused by hand into one Foldable.fold over the materialised range.
+-- This is what a user writes today to avoid the intermediate lists.
+
+n : Int
+n = @N@
+
+main =
+  let before = allocBytes ()
+  let r =
+    fold
+      (acc x =>
+        let y = x * 3
+        if y % 2 == 0 then acc + y else acc)
+      0
+      [1..=n]
+  let after = allocBytes ()
+  println (debug r)
+  println "alloc \{floatToString (after - before)}"

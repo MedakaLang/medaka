@@ -1,0 +1,5 @@
+extern twice : Int -> <FFI "c"> Int
+
+export
+dbl : Int -> <FFI "c"> Int
+dbl x = twice x

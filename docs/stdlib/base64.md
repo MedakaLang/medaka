@@ -5,10 +5,13 @@ Base64 encoding and decoding, per RFC 4648.
 `encode` and `decode` use the standard alphabet with `=` padding;
 `encodeUrlSafe` and `decodeUrlSafe` use the URL and filename safe
 alphabet, with `-` and `_` in place of `+` and `/`, still padded.
+`encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded` use that alphabet with
+the trailing `=` left off, as JWS and JWT write it.
 
 Decoding is strict: the length must be a multiple of four, only the
 alphabet and trailing padding are accepted, and whitespace is not
-skipped.
+skipped. The unpadded decoder instead refuses any `=` and any length that
+no byte string encodes to.
 
 ## Encoding
 
@@ -40,6 +43,25 @@ The bytes as URL and filename safe base64, padded with `=`.
 ```medaka
 > encodeUrlSafe (fromU8Array [|255, 239, 191|])
 "_--_"
+```
+
+### `encodeUrlSafeUnpadded`
+
+```
+encodeUrlSafeUnpadded : Bytes -> String
+encodeUrlSafeUnpadded bs
+```
+
+The bytes as URL and filename safe base64, with no `=` padding.
+
+This is `encodeUrlSafe` with its trailing `=` removed; `decodeUrlSafeUnpadded`
+is its inverse.
+
+```medaka
+> encodeUrlSafeUnpadded (fromU8Array [|255, 239|])
+"_-8"
+> encodeUrlSafeUnpadded (fromU8Array [|255|])
+"_w"
 ```
 
 ### `encodeString`
@@ -89,6 +111,34 @@ The bytes written in URL and filename safe base64, as a `Bytes`.
 ```medaka
 > map toArray (decodeUrlSafe "_--_")
 Ok [|255, 239, 191|]
+```
+
+### `decodeUrlSafeUnpadded`
+
+```
+decodeUrlSafeUnpadded : String -> Result String Bytes
+decodeUrlSafeUnpadded s
+```
+
+The bytes written in URL and filename safe base64 with no padding, as a
+`Bytes`.
+
+Accepts what `decodeUrlSafe` accepts once the padding is restored, so
+non-zero bits left over in the last character are ignored as they are
+there. `Err` when the string contains `=` (padding is not part of this
+form), or when its length is one more than a multiple of four, which no
+byte string encodes to, or when a character is outside the alphabet. The
+checks run in that order.
+
+```medaka
+> map toArray (decodeUrlSafeUnpadded "_-8")
+Ok [|255, 239|]
+> decodeUrlSafeUnpadded "_w=="
+Err "base64.decode: padding not allowed in unpadded input"
+> decodeUrlSafeUnpadded "Zm9vY"
+Err "base64.decode: impossible unpadded length"
+> decodeUrlSafeUnpadded "Z@"
+Err "base64.decode: invalid character or padding"
 ```
 
 ### `decodeString`

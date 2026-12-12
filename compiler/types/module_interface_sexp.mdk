@@ -1,63 +1,102 @@
 -- A module's interface as a file: `ModuleInterface` written as an `SExp` per
 -- section and read back, framed by `types.interface_frame`.
 --
--- The header carries the whole `ModuleKey`, field by field, so a reader knows
--- what the file was written for before it looks at a section:
---   (medaka-module <version> (module <id>) (source <text>)
---     (imports ((<module> <identity>) ...)) (graph <text>) (sections <n>)
+-- The header carries the module's `FileKey`, field by field, and the writer's
+-- high-water (the largest existential or pattern-authority id its sections hold),
+-- so a reader knows what the file was written for before it
+-- looks at a section:
+--   (medaka-module <version> (module <id>) (source <digest>)
+--     (imports ((<module> <digest>) ...)) (prelude (<digest> ...))
+--     (compiler <identity>) (format <n>) (high <n>) (sections <n>)
 --     (digest <hex>))
--- The key is opaque here: it is written as it is given and read back as it was
--- written.  A section is one interface valid under the joins it lists (the
--- join is a section tag, not a key field), one line per section:
+-- The key is a function of the module's import closure, never of a process: it
+-- holds digests, no serial and no path.  A section is one interface valid under
+-- the joins it lists (the join is a section tag, not a key field), one line per
+-- section:
 --   (section (joins (<join> ...)) <interface>)   a join is a list of `atom`
---   (module-interface <field> x26)               `ModuleInterface`, field
---                                                order, less its key and
---                                                its trees, which no file holds
--- Every number in an interface is a plain integer: binder and evidence
--- ordinals and the serial are process-global values this codec neither
--- relocates nor interprets.  The scheme-level nodes are `types.interface_sexp`'s;
--- the others are written here:
+--   (module-interface <field> x20)               `ModuleInterface`, field
+--                                                order, less what is below
+-- The header's digest covers the line after it, the index, and nothing else:
+--   (index <n> <high> (carried <length> <sha256>) (entry <joins> <length> <sha256>) ...)
+-- followed by the carried block and then the `n` section lines.  The index repeats
+-- the header's high-water so that the digest covers it: a reader refuses a header
+-- whose `(high n)` is not the index's.  An entry's joins are the section's, its
+-- length is the section line's byte length and its digest that line's SHA-256.
+-- The carried block is the raw-tree diagnostics of the module's own body (guard and
+-- clause exhaustiveness, `deriving`, prelude-method shadows), a function of the
+-- module's source and import closure, so one per file and not one per join:
+--   (carried (<tcdiag> ...))                    empty, with length 0, when there are none
+-- A reader that wants one section checks the header, the index and that section,
+-- and hashes nothing else; one that wants the block checks the same and the block.
+-- Not written, and read back as the receiver's or as empty: the key and its text
+-- (the receiver's own `ModuleKey`), the serial (a process-global count, minted
+-- afresh on read), `miPrivate` (read only for the subject of a test sibling),
+-- `miEvTable` (a graph-dependent table no diagnostics reader reads),
+-- `miInvocationView` (read only for a module in the capture set, which is never
+-- served from a file) and `miTrees` (no file holds trees).
+-- Every number in an interface is a plain integer: binder and evidence ordinals
+-- are process-global values this codec neither relocates nor interprets, and the
+-- header's high-water is returned for the caller to raise its counters with.  A
+-- quantified id is not counted: it is replaced by a fresh variable when a scheme is
+-- instantiated (`tc_unify.mdk:instantiate`).
+-- The scheme-level nodes are `types.interface_sexp`'s; the others are written here:
 --   (moddiags <id> (<binding> ...) (<tcdiag> ...) (<tcdiag> ...))
 --   (tcdiag <code> <severity> <loc-opt> <message> <opt> <fix-opt>)
 --   (loc <file> <int> <int> <int> <int>)      a fix is a `(<loc> <text>)` pair
---   (export <pub> <pub-opt> <bool>)           `FrozenExport`
+--   (export <pub> <alt> <extern> <dictionary>)   `FrozenExport`
+--   none | (some <pub>) | same                the <alt>: `same` is the standalone
+--                                             alternative that renders as <pub>
 --   (grant <arity> (<name> ...))              `MethodGrant`
---   (<evidence row> ...)                      `EvTable`, `frontend.ast_codec`
 --   (<id> <name> <type> (<type>?) <bool>)     `BinderRow`; an id of module
 --                                             `""` is its bare ordinal
 -- A file whose key the reader's gate calls stale is refused before its digest
--- is checked and before any section is decoded.  A reader returns `Err`, never
--- a partial value, for a stale key, a lying digest, a torn text, a version
--- other than `moduleFormatVersion`, an unknown tag or a truncated list.
-import frontend.ast.{BinderId(..), EvTable, Loc(..)}
-import frontend.ast_codec.{decodeEvEntries, evEntriesSExp, sexpBinderId}
+-- is checked and before any section is decoded.  A reader returns `Err`, never a
+-- partial value, for a stale key, a lying digest, a torn or extended text, a
+-- version other than `moduleFormatVersion`, an unknown tag or a truncated list;
+-- the facts doors' reader (`factsSectionReader`) is the exception inside the two
+-- fields it steps over: there a malformed node is not seen, and it returns `Ok`
+-- with both fields empty.
+-- What a section reader (`decodeModuleSectionGated`, over the full reader; the
+-- facts doors serve through `factsSectionReader`) guarantees: the header, the
+-- index, the file's length and the chosen section are intact.  It never hashes
+-- the other sections, so one whose bytes lie is not noticed there;
+-- `decodeModuleFileGated` verifies every section and refuses such a file.
+import frontend.ast.{BinderId(..), Loc(..)}
+import frontend.ast_codec.{sexpBinderId}
+import list.{mapAccumL, zipWith}
+import string as S
 import support.diag_codes.{codeOfText, codeText}
 import support.sexp_value.{
-  SExp(..), SexpError(..), atomBool, atomInt, expectAtom, parseSExp, renderSExp
+  SExp(..), SexpCursor, SexpError(..), atomBool, atomInt, cursorAtEnd,
+  cursorAtom, cursorClose, cursorOf, cursorOffset, cursorOpen, cursorPeek,
+  cursorSkip, cursorSkipText, expectAtom, isCloseByte, parseSExp, renderSExp
 }
 import types.effect_rows.{Atom}
+import types.interface_frame as F
 import types.interface_frame.{
-  InterfaceFault(..), framedFile, openFramed, verifyDigest
+  InterfaceFault(..), framedFilePrefix, openFramed, openFramedPrefix, sha256Hex,
+  verifyDigest
 }
 import types.interface_sexp.{
-  Reader, at, atomSExp, decJoins, decPairAtoms, pairAtoms, boolNode,
-  bindingOfSExp, bindingSExp, cDeclaredPrefixOfSExp, cDeclaredPrefixSExp,
-  dataVisOfSExp, dataVisSExp, ifaceRefOfSExp, ifaceRefSExp, intNode, listOfSExp,
-  listSExp, methodPredicateSlotOfSExp, methodPredicateSlotSExp, misfit, nested,
-  optionOfSExp, optionSExp, pairOfSExp, pairSExp, predicateSlotOfSExp,
-  predicateSlotSExp, pubSchemeOfSExp, pubSchemeSExp, recordInfoOfSExp,
-  recordInfoSExp, refuse, spellingPopOfSExp, spellingPopSExp, tabKeyOfSExp,
-  tabKeySExp, tagged, tripleOfSExp, tripleSExp, variantOfSExp, variantSExp,
-  vecOblOfSExp, vecOblSExp, invocationViewSExp, invocationViewOfSExp
+  Reader, at, atomSExp, decCtorPop, decDataCtors, decDeclared, decDeclaredQual,
+  decDispatch, decFunSlots, decFunSlotsQual, decJoins, decMethodSlots,
+  decMethodSlotsQual, decPairAtoms, decRecordPop, pairAtoms, boolNode,
+  bindingUnder, bindingSExp, cDeclaredPrefixSExp, dataVisSExp, ifaceRefSExp,
+  intNode, listOfSExp, listSExp, methodPredicateSlotSExp, misfit, optionOfSExp,
+  optionSExp, pairOfSExp, pairSExp, predicateSlotSExp, pubSchemeUnder,
+  pubSchemeSExp, recordInfoSExp, refuse, spellingPopSExp, tabKeySExp, tagged,
+  tripleSExp, variantSExp, vecOblUnder, vecOblSExp, withoutPaths
 }
 import types.module_interface.{
-  FrozenExport(..), ModuleInterface(..), ModuleKey(..), moduleKeyText
+  FileKey(..), FrozenExport(..), ModuleInterface(..), ModuleKey(..),
+  freshModuleSerial, moduleKeyText
 }
-import types.publish.{ModDiags, TcDiag(..)}
+import types.prelude_interface.{joinKey}
+import types.publish.{ModDiags, PubScheme, TcDiag(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
-import types.tc_types.{ForeignImpl(..), MethodGrant(..)}
+import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
 
 -- ── the value ───────────────────────────────────────────────────────────────
 
@@ -67,21 +106,56 @@ public export data ModuleSection = ModuleSection {
   msInterface : ModuleInterface,
 }
 
+-- Facts-only and tree files share a keyed, indexed container. The section
+-- reader owns the bytes checked by each index entry's digest.
+public export data ModuleFileCodec = ModuleFileCodec {
+  mfTag : String,
+  mfEncode : ModuleSection -> String,
+  mfDecode : SectionReader,
+}
+
+-- A reader of one section line [text] of a facts file, over the receiver's
+-- [key], whose refusals are named under [path].
+export type SectionReader = ModuleKey -> String -> String -> Result InterfaceFault ModuleSection
+
+-- The facts file's codec as the writer uses it.  A decoder names the section
+-- reader it reads with through `factsFileCodecReading`.
+export
+factsFileCodec : ModuleFileCodec
+factsFileCodec = factsFileCodecReading fullSectionReader
+
+-- The facts file's codec reading its sections with [reader].
+export
+factsFileCodecReading : SectionReader -> ModuleFileCodec
+factsFileCodecReading reader = ModuleFileCodec {
+  mfTag = fileTag,
+  mfEncode = sectionLine,
+  mfDecode = reader,
+}
+
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 6
+moduleFormatVersion = 13
 
 fileTag : String
 fileTag = "medaka-module"
 
+-- Whether [text] opens as a module interface file, whatever its format version.
+export
+isModuleFile : String -> Bool
+isModuleFile text = S.startsWith "(\{fileTag} " text
+
 -- ── writing ─────────────────────────────────────────────────────────────────
 
-moduleHeaderFields : ModuleKey -> List SExp
-moduleHeaderFields k = [
-  tagged "module" [SAtom k.mkModule],
-  tagged "source" [SAtom k.mkSource],
-  tagged "imports" [listSExp (pairSExp SAtom SAtom) k.mkImports],
-  tagged "graph" [SAtom k.mkGraph],
+moduleHeaderFields : FileKey -> Int -> List SExp
+moduleHeaderFields k high = [
+  tagged "module" [SAtom k.fkModule],
+  tagged "source" [SAtom k.fkSource],
+  tagged "imports" [listSExp (pairSExp SAtom SAtom) k.fkImports],
+  tagged "prelude" [listSExp SAtom k.fkPrelude],
+  tagged "compiler" [SAtom k.fkCompiler],
+  tagged "format" [intNode k.fkFormat],
+  tagged "high" [intNode high],
 ]
 
 locNode : Loc -> SExp
@@ -98,6 +172,12 @@ diagNode (TcDiag code severity loc message help fix) = tagged "tcdiag" [
   optionSExp (pairSExp locNode SAtom) fix,
 ]
 
+-- The carried block's line: none for no diagnostics.
+carriedText : List TcDiag -> String
+carriedText [] = ""
+carriedText diags =
+  renderSExp (tagged "carried" [listSExp diagNode diags]) ++ "\n"
+
 modDiagsNode : ModDiags -> SExp
 modDiagsNode (mid, (schemes, errs, warns)) = tagged "moddiags" [
   SAtom mid,
@@ -107,12 +187,24 @@ modDiagsNode (mid, (schemes, errs, warns)) = tagged "moddiags" [
 ]
 
 exportNode : FrozenExport -> SExp
-exportNode fe = tagged "export" [
-  pubSchemeSExp fe.feScheme,
-  optionSExp pubSchemeSExp fe.feStandalone,
-  boolNode fe.feExtern,
-]
+exportNode fe =
+  let scheme = pubSchemeSExp fe.feScheme
+  tagged "export" [
+    scheme,
+    standaloneNode scheme fe.feStandalone,
+    boolNode fe.feExtern,
+    boolNode fe.feDictionary,
+  ]
 
+-- An export's standalone alternative beside its scheme's node [scheme]: the atom
+-- `same` when it renders as the scheme does, `none` or `(some <pub>)` otherwise.
+standaloneNode : SExp -> Option PubScheme -> SExp
+standaloneNode scheme (Some alt) =
+  let node = pubSchemeSExp alt
+  if node == scheme then SAtom "same" else tagged "some" [node]
+standaloneNode _ None = SAtom "none"
+
+export
 grantNode : MethodGrant -> SExp
 grantNode g = tagged "grant" [intNode g.mgArity, listSExp SAtom g.mgNames]
 
@@ -132,14 +224,12 @@ optionList None = SList []
 optionList (Some x) = SList [x]
 
 -- A constructor pattern over every field, so a field added to the record is a
--- build error here until it has an arm.  The key and its text are not encoded (the
--- file's header carries the identity) and neither is `miTrees`: an interface file
--- carries no trees.
+-- build error here until it has an arm.  The fields the module header notes as
+-- not written are bound to `_`.
 interfaceNode : ModuleInterface -> SExp
-interfaceNode (ModuleInterface _key _keyText serial row exports private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx evTable binders topIds grants sticky view initReach _trees) = tagged
+interfaceNode (ModuleInterface _key _keyText _serial row exports _private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx _evTable binders topIds grants sticky _view _trees) = tagged
   "module-interface"
   [
-    intNode serial,
     modDiagsNode row,
     listSExp (pairSExp SAtom exportNode) exports,
     listSExp (pairSExp (pairSExp ifaceRefSExp SAtom) intNode) dispatchIdx,
@@ -162,29 +252,11 @@ interfaceNode (ModuleInterface _key _keyText serial row exports private dispatch
     listSExp intNode existentials,
     listSExp intNode patternAuth,
     boolNode anyEx,
-    evEntriesSExp evTable,
     listSExp binderNode binders,
     listSExp (pairSExp SAtom (listSExp intNode)) topIds,
     listSExp (pairSExp SAtom grantNode) grants,
     listSExp (pairSExp SAtom diagNode) sticky,
-    invocationViewSExp view,
-    listSExp (pairSExp SAtom exportNode) private,
-    optionList
-      (map
-        (rows => listSExp (pairSExp SAtom (listSExp foreignImplNode)) rows)
-        initReach),
   ]
-
-foreignImplNode : ForeignImpl -> SExp
-foreignImplNode fi = SList [SAtom fi.fiLabel, SAtom fi.fiModule]
-
-decForeignImpl : Reader ForeignImpl
-decForeignImpl path (SList [l, m]) = do
-  label <- expectAtom (at path "impl" 1) l
-  owner <- expectAtom (at path "impl" 2) m
-  Ok ForeignImpl { fiLabel = label, fiModule = owner }
-decForeignImpl path node =
-  refuse path node "expected an impl label and its module"
 
 sectionLine : ModuleSection -> String
 sectionLine s =
@@ -195,27 +267,61 @@ sectionLine s =
       ])
     ++ "\n"
 
--- The file for [sections] under [key].  Panics when a section's interface was
--- recorded under another key: the header is the only place the key is written.
-export
-encodeModuleSections : ModuleKey -> List ModuleSection -> String
-encodeModuleSections key sections
-  | any (s => s.msInterface.miKeyText /= moduleKeyText key) sections =
-    panic "module_interface_sexp: a section was recorded under another key"
-  | otherwise =
-    framedFile
-      fileTag
-      moduleFormatVersion
-      (moduleHeaderFields key
-        ++ [tagged "sections" [intNode (length sections)]])
-      (stringJoin "" (map sectionLine sections))
+-- The index line of [sections], whose texts are [texts], under the writer's
+-- high-water [high], with the carried block [carried] (its text).
+indexLine : Int -> String -> List ModuleSection -> List String -> String
+indexLine high carried sections texts =
+  renderSExp
+      (tagged
+        "index"
+        (intNode (length sections)
+          :: intNode high
+          :: tagged "carried" [
+            intNode (S.byteLength carried),
+            SAtom (sha256Hex carried),
+          ]
+          :: zipWith
+            (s t => tagged "entry" [
+              tagged "joins" [listSExp (listSExp atomSExp) s.msJoins],
+              intNode (S.byteLength t),
+              SAtom (sha256Hex t),
+            ])
+            sections
+            texts))
+    ++ "\n"
 
--- The file for one interface valid under every join.
+-- The file for [sections] under [key], whose existential and pattern-authority ids
+-- are all at most [high].
 export
-encodeModuleInterface : ModuleInterface -> String
-encodeModuleInterface mi = encodeModuleSections mi.miKey [
-  ModuleSection { msJoins = [], msInterface = mi },
-]
+encodeModuleFile : FileKey -> Int -> List ModuleSection -> String
+encodeModuleFile = encodeModuleFileWith factsFileCodec
+
+export
+encodeModuleFileWith : ModuleFileCodec ->
+  FileKey ->
+  Int ->
+  List ModuleSection ->
+  String
+encodeModuleFileWith codec key high = encodeModuleFileCarrying codec key high []
+
+-- `encodeModuleFileWith` with the carried block [carried] in the file.
+export
+encodeModuleFileCarrying : ModuleFileCodec ->
+  FileKey ->
+  Int ->
+  List TcDiag ->
+  List ModuleSection ->
+  String
+encodeModuleFileCarrying codec key high carried sections =
+  let texts = map codec.mfEncode sections
+  let block = carriedText carried
+  framedFilePrefix
+    codec.mfTag
+    moduleFormatVersion
+    (moduleHeaderFields key high
+      ++ [tagged "sections" [intNode (length sections)]])
+    (indexLine high block sections texts)
+    (block ++ stringJoin "" texts)
 
 -- ── reading ─────────────────────────────────────────────────────────────────
 
@@ -246,24 +352,36 @@ decDiag path node = misfit path [("tcdiag", 6)] node
 decModDiags : Reader ModDiags
 decModDiags path (SList [SAtom "moddiags", m, ss, es, ws]) = do
   mid <- expectAtom (at path "moddiags" 1) m
-  schemes <- listOfSExp (nested bindingOfSExp) (at path "moddiags" 2) ss
+  schemes <- listOfSExp bindingUnder (at path "moddiags" 2) ss
   errs <- listOfSExp decDiag (at path "moddiags" 3) es
   warns <- listOfSExp decDiag (at path "moddiags" 4) ws
   Ok (mid, (schemes, errs, warns))
 decModDiags path node = misfit path [("moddiags", 4)] node
 
+-- A standalone alternative: `none`, `(some <pub>)`, or `same` for [scheme] itself.
+decStandalone : PubScheme -> Reader (Option PubScheme)
+decStandalone scheme _ (SAtom "same") = Ok (Some scheme)
+decStandalone _ _ (SAtom "none") = Ok None
+decStandalone _ path (SList [SAtom "some", x]) =
+  map Some (pubSchemeUnder (at path "some" 1) x)
+decStandalone _ path node =
+  misfit path [("none", 0), ("same", 0), ("some", 1)] node
+
 decExport : Reader FrozenExport
-decExport path (SList [SAtom "export", s, alt, ext]) = do
-  scheme <- nested pubSchemeOfSExp (at path "export" 1) s
-  standalone <- optionOfSExp (nested pubSchemeOfSExp) (at path "export" 2) alt
+decExport path (SList [SAtom "export", s, alt, ext, dict]) = do
+  scheme <- pubSchemeUnder (at path "export" 1) s
+  standalone <- decStandalone scheme (at path "export" 2) alt
   isExtern <- atomBool (at path "export" 3) ext
+  dictionary <- atomBool (at path "export" 4) dict
   Ok FrozenExport {
     feScheme = scheme,
     feStandalone = standalone,
     feExtern = isExtern,
+    feDictionary = dictionary,
   }
-decExport path node = misfit path [("export", 3)] node
+decExport path node = misfit path [("export", 4)] node
 
+export
 decGrant : Reader MethodGrant
 decGrant path (SList [SAtom "grant", a, ns]) = do
   arity <- atomInt (at path "grant" 1) a
@@ -303,87 +421,43 @@ decBinder path (SList [i, n, t, r, s]) = do
   }
 decBinder path node = refuse path node "expected a binder row of five fields"
 
-decEvTable : Reader EvTable
-decEvTable path node =
-  mapErr
-    (e => { e | sePath = "\{path}/\{e.sePath}" })
-    (decodeEvEntries (renderSExp node))
-
+-- The interface of a section, over the receiver's own key and a serial minted for
+-- it: the serial is the receiver's identity for this interface, never the
+-- writer's.  The three fields a file does not hold are read back empty.
 decInterface : ModuleKey -> Reader ModuleInterface
-decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21, n22, n23, n24, n25]) =
+decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20]) =
   do
     let p = at path "module-interface"
-    serial <- atomInt (p 1) n1
-    row <- decModDiags (p 2) n2
-    exports <- listOfSExp (pairOfSExp expectAtom decExport) (p 3) n3
-    dispatchIdx <- listOfSExp
-      (pairOfSExp (pairOfSExp (nested ifaceRefOfSExp) expectAtom) atomInt)
-      (p 4)
-      n4
-    dataCtors <- listOfSExp
-      (pairOfSExp
-        (nested tabKeyOfSExp)
-        (tripleOfSExp
-          (nested dataVisOfSExp)
-          (listOfSExp expectAtom)
-          (listOfSExp (nested variantOfSExp))))
-      (p 5)
-      n5
-    ctorPop <- spellingPopOfSExp (nested pubSchemeOfSExp) (p 6) n6
-    recordPop <- spellingPopOfSExp (nested recordInfoOfSExp) (p 7) n7
-    funSlots <- listOfSExp
-      (pairOfSExp expectAtom (listOfSExp (nested predicateSlotOfSExp)))
-      (p 8)
-      n8
-    funSlotsQual <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp (nested predicateSlotOfSExp)))
-      (p 9)
-      n9
-    declared <- listOfSExp
-      (pairOfSExp expectAtom (nested cDeclaredPrefixOfSExp))
-      (p 10)
-      n10
-    declaredQual <- listOfSExp
-      (pairOfSExp decPairAtoms (nested cDeclaredPrefixOfSExp))
-      (p 11)
-      n11
-    methodSlots <- listOfSExp
-      (pairOfSExp expectAtom (listOfSExp (nested methodPredicateSlotOfSExp)))
-      (p 12)
-      n12
-    methodSlotsQual <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp (nested methodPredicateSlotOfSExp)))
+    row <- decModDiags (p 1) n1
+    exports <- listOfSExp (pairOfSExp expectAtom decExport) (p 2) n2
+    dispatchIdx <- decDispatch (p 3) n3
+    dataCtors <- decDataCtors (p 4) n4
+    ctorPop <- decCtorPop (p 5) n5
+    recordPop <- decRecordPop (p 6) n6
+    funSlots <- decFunSlots (p 7) n7
+    funSlotsQual <- decFunSlotsQual (p 8) n8
+    declared <- decDeclared (p 9) n9
+    declaredQual <- decDeclaredQual (p 10) n10
+    methodSlots <- decMethodSlots (p 11) n11
+    methodSlotsQual <- decMethodSlotsQual (p 12) n12
+    schemeObls <- listOfSExp
+      (pairOfSExp decPairAtoms (listOfSExp vecOblUnder))
       (p 13)
       n13
-    schemeObls <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp (nested vecOblOfSExp)))
-      (p 14)
-      n14
-    existentials <- listOfSExp atomInt (p 15) n15
-    patternAuth <- listOfSExp atomInt (p 16) n16
-    anyEx <- atomBool (p 17) n17
-    evTable <- decEvTable (p 18) n18
-    binders <- listOfSExp decBinder (p 19) n19
-    topIds <- listOfSExp (pairOfSExp expectAtom (listOfSExp atomInt)) (p 20) n20
-    grants <- listOfSExp (pairOfSExp expectAtom decGrant) (p 21) n21
-    sticky <- listOfSExp (pairOfSExp expectAtom decDiag) (p 22) n22
-    view <- nested invocationViewOfSExp (p 23) n23
-    private <- listOfSExp (pairOfSExp expectAtom decExport) (p 24) n24
-    reachRows <- listOfSExp
-      (listOfSExp (pairOfSExp expectAtom (listOfSExp decForeignImpl)))
-      (p 25)
-      n25
-    initReach <- match reachRows
-      [] => Ok None
-      [x] => Ok (Some x)
-      _ => refuse (p 25) n25 "expected at most one initialisation reach row"
+    existentials <- listOfSExp atomInt (p 14) n14
+    patternAuth <- listOfSExp atomInt (p 15) n15
+    anyEx <- atomBool (p 16) n16
+    binders <- listOfSExp decBinder (p binderField) n17
+    topIds <- listOfSExp (pairOfSExp expectAtom (listOfSExp atomInt)) (p 18) n18
+    grants <- listOfSExp (pairOfSExp expectAtom decGrant) (p 19) n19
+    sticky <- listOfSExp (pairOfSExp expectAtom decDiag) (p 20) n20
     Ok ModuleInterface {
       miKey = key,
       miKeyText = moduleKeyText key,
-      miSerial = serial,
+      miSerial = freshModuleSerial (),
       miRow = row,
       miExports = exports,
-      miPrivate = private,
+      miPrivate = [],
       miDispatchIdx = dispatchIdx,
       miDataCtors = dataCtors,
       miCtorPop = ctorPop,
@@ -398,16 +472,15 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
       miExistentials = existentials,
       miPatternAuth = patternAuth,
       miAnyExistentials = anyEx,
-      miEvTable = evTable,
+      miEvTable = [],
       miBinders = binders,
       miTopIds = topIds,
       miMethodGrants = grants,
       miSticky = sticky,
-      miInvocationView = view,
-      miInitReach = initReach,
+      miInvocationView = PublishedInvocationView [] [] [],
       miTrees = None,
     }
-decInterface _ path node = misfit path [("module-interface", 25)] node
+decInterface _ path node = misfit path [("module-interface", 20)] node
 
 decSection : ModuleKey -> Reader ModuleSection
 decSection key path (SList [SAtom "section", js, i]) = do
@@ -416,107 +489,397 @@ decSection key path (SList [SAtom "section", js, i]) = do
   Ok ModuleSection { msJoins = joins, msInterface = value }
 decSection _ path node = misfit path [("section", 2)] node
 
--- The key of the header's fields, and the section count after it.
-readHeaderFields : List SExp -> Result SexpError (ModuleKey, Int)
-readHeaderFields [SList [SAtom "module", m], SList [SAtom "source", s], SList [SAtom "imports", imps], SList [SAtom "graph", g], SList [SAtom "sections", n]] =
+-- Every field of the section, decoded: the reader of every door but the facts
+-- doors.
+export
+fullSectionReader : SectionReader
+fullSectionReader key path text = mapErr Malformed (do
+  node <- parseSExp text
+  decSection key path node)
+
+-- The facts doors' reader (`check`, `check --json`, the MCP check tool and
+-- `run --engine vm`, through `interface_files.readSeedSection`).  It steps over
+-- two fields without building them and gives each the empty value
+-- `decInterface` gives a field no file holds:
+--   the diagnostics row's scheme list, read back as `[]`: its only readers are
+--   keyed by the entry module (`typecheck.setMainSchemeIfEntry`,
+--   `diagnostics.publishedEntrySchemes`), which is never served from a file,
+--   and `publish.graphCells` finds no live cell in a scheme decoded from one;
+--   the binder rows (`miBinders`), read back as `[]`: their only reader is
+--   `cpBinders` (the tree drives and `interface write`), and the VM's policy
+--   empties them before replay (`serve_policy.fileServed`).
+-- A section it refuses is read again by `fullSectionReader`, whose refusal it
+-- returns; a malformed node inside a field it steps over is not seen.
+export
+factsSectionReader : SectionReader
+factsSectionReader key path text = match skimSection key path text
+  Ok section => Ok section
+  Err _ => fullSectionReader key path text
+
+-- The interface field that holds the binder rows, and the first field after the
+-- diagnostics row: the positions `decInterface` reads and `skimSection` steps
+-- over.
+binderField : Int
+binderField = 17
+
+firstSkimmedField : Int
+firstSkimmedField = 2
+
+-- The section of [text] with the diagnostics row's schemes and the binder rows
+-- stepped over: every other node is parsed from its own slice of the text.
+skimSection : ModuleKey -> String -> String -> Result SexpError ModuleSection
+skimSection key path text =
+  let cur = cursorOf text
+  cursorOpen cur
+  let sectionTag = cursorAtom cur
+  let joins = cursorSkipText cur
+  cursorOpen cur
+  let interfaceTag = cursorAtom cur
+  cursorOpen cur
+  let rowTag = cursorAtom cur
+  let rowId = cursorAtom cur
+  cursorSkip cur
+  let errs = cursorSkipText cur
+  let warns = cursorSkipText cur
+  cursorClose cur
+  let fields = skimFields cur firstSkimmedField
+  cursorClose cur
+  cursorClose cur
+  if not (cursorAtEnd cur) then
+    Err SexpError {
+      seOffset = cursorOffset cur,
+      sePath = path,
+      seWhat = "not a section the facts reader can step through",
+    }
+  else do
+    joinsNode <- parseSExp joins
+    errsNode <- parseSExp errs
+    warnsNode <- parseSExp warns
+    rest <- fields
+    let row = SList [SAtom rowTag, SAtom rowId, SList [], errsNode, warnsNode]
+    decSection
+      key
+      path
+      (SList [
+        SAtom sectionTag,
+        joinsNode,
+        SList (SAtom interfaceTag :: row :: rest),
+      ])
+
+-- The interface's fields from field [i] to its close, each parsed from its own
+-- slice of the text, the binder rows stepped over and read as `()`.
+skimFields : SexpCursor -> Int -> Result SexpError (List SExp)
+skimFields cur i =
+  let c = cursorPeek cur
+  if c < 0 || isCloseByte c then
+    Ok []
+  else if i == binderField then
+    cursorSkip cur
+    map (SList [] :: _) (skimFields cur (i + 1))
+  else do
+    node <- parseSExp (cursorSkipText cur)
+    rest <- skimFields cur (i + 1)
+    Ok (node :: rest)
+
+-- The file key of the header's fields, the writer's high-water and the section
+-- count after it.
+readHeaderFields : List SExp -> Result SexpError (FileKey, Int, Int)
+readHeaderFields [SList [SAtom "module", m], SList [SAtom "source", s], SList [SAtom "imports", imps], SList [SAtom "prelude", pre], SList [SAtom "compiler", c], SList [SAtom "format", f], SList [SAtom "high", h], SList [SAtom "sections", n]] =
   do
     modId <- expectAtom "header/module" m
     source <- expectAtom "header/source" s
     imports <- listOfSExp decPairAtoms "header/imports" imps
-    graph <- expectAtom "header/graph" g
+    prelude <- listOfSExp expectAtom "header/prelude" pre
+    compiler <- expectAtom "header/compiler" c
+    format <- atomInt "header/format" f
+    high <- atomInt "header/high" h
     count <- atomInt "header/sections" n
     Ok (
-      ModuleKey {
-        mkModule = modId,
-        mkSource = source,
-        mkImports = imports,
-        mkGraph = graph,
+      FileKey {
+        fkModule = modId,
+        fkSource = source,
+        fkImports = imports,
+        fkPrelude = prelude,
+        fkCompiler = compiler,
+        fkFormat = format,
       },
+      high,
       count,
     )
 readHeaderFields _ = Err SexpError {
   seOffset = 0,
   sePath = "header",
-  seWhat = "expected the module, source, imports, graph and sections fields",
+  seWhat =
+    "expected the module, source, imports, prelude, compiler, format, high and sections fields",
 }
 
--- The component a key differs from [expected] in, if it does.
+-- The component a key differs from [expected] in, if it does.  A compiler
+-- identity missing on either side is never fresh: two unstamped compilers would
+-- otherwise read each other's files as their own.
 export
-keyDifference : ModuleKey -> ModuleKey -> Option String
+keyDifference : FileKey -> FileKey -> Option String
 keyDifference expected k
-  | k.mkModule /= expected.mkModule = Some "module"
-  | k.mkSource /= expected.mkSource = Some "source"
-  | k.mkImports /= expected.mkImports = Some "imports"
-  | k.mkGraph /= expected.mkGraph = Some "graph"
+  | k.fkModule /= expected.fkModule = Some "module"
+  | k.fkSource /= expected.fkSource = Some "source"
+  | k.fkImports /= expected.fkImports = Some "imports"
+  | k.fkPrelude /= expected.fkPrelude = Some "prelude"
+  | k.fkCompiler == "" || expected.fkCompiler == "" = Some "compiler"
+  | k.fkCompiler /= expected.fkCompiler = Some "compiler"
+  | k.fkFormat /= expected.fkFormat = Some "format"
   | otherwise = None
+
+-- The fields between the version and the digest of a header.
+headerFieldCount : Int
+headerFieldCount = 8
 
 -- The key a file's header claims, read off that line alone: the version and the
 -- header's shape are checked, the digest and the sections are not.
 export
-readModuleKey : String -> Result InterfaceFault ModuleKey
-readModuleKey text = do
-  (fields, _, _) <- openFramed fileTag moduleFormatVersion 5 text
-  (key, _) <- mapErr Malformed (readHeaderFields fields)
+readModuleFileKey : String -> Result InterfaceFault FileKey
+readModuleFileKey = readModuleFileKeyWith factsFileCodec
+
+export
+readModuleFileKeyWith : ModuleFileCodec ->
+  String ->
+  Result InterfaceFault FileKey
+readModuleFileKeyWith codec text = do
+  (fields, _, _) <- openFramed
+    codec.mfTag
+    moduleFormatVersion
+    headerFieldCount
+    text
+  (key, _, _) <- mapErr Malformed (readHeaderFields fields)
   Ok key
 
--- The file's key and sections, once [gate] has found the header's key fresh.
--- The order is the version, the header, the gate, the digest, then the
--- sections, so a stale key never has its body decoded.
-export
-decodeModuleSections : (ModuleKey -> Option String) ->
-  String ->
-  Result InterfaceFault (ModuleKey, List ModuleSection)
-decodeModuleSections gate text = do
-  (fields, digest, covered) <- openFramed fileTag moduleFormatVersion 5 text
-  (key, count) <- mapErr Malformed (readHeaderFields fields)
-  _ <- stale (gate key)
-  _ <- verifyDigest digest covered
-  top <- mapErr Malformed (parseSExp ("(" ++ covered ++ ")"))
-  sections <- mapErr Malformed (listOfSExp (decSection key) "file" top)
-  if length sections /= count then
-    Err
-      (Malformed SexpError {
-        seOffset = 0,
-        sePath = "header/sections.1",
-        seWhat =
-          "header counts \{count} section(s), the file holds \{length sections}",
-      })
-  else
-    Ok (key, sections)
+-- One index entry: the joins of a section, the byte length of its line and the
+-- digest of that line, then where the section sits: its ordinal and its byte
+-- offset from the end of the index.
+data IndexEntry = IndexEntry {
+  ieJoins : List (List Atom),
+  ieLength : Int,
+  ieDigest : String,
+  ieOrdinal : Int,
+  ieOffset : Int,
+}
 
--- `interface_frame.gated` over a `ModuleKey`: that gate is typed on `InterfaceKey`,
+-- The byte length and digest of a section line, the nodes [n] and [d] at slots
+-- [i] and [i + 1] of the entry [head], whose length may not be negative.
+decLengthDigest : String ->
+  String ->
+  Int ->
+  SExp ->
+  SExp ->
+  Result SexpError (Int, String)
+decLengthDigest path head i n d = do
+  len <- atomInt (at path head i) n
+  digest <- expectAtom (at path head (i + 1)) d
+  if len < 0 then
+    refuse (at path head i) n "a negative length"
+  else
+    Ok (len, digest)
+
+decEntry : Reader IndexEntry
+decEntry path (SList [SAtom "entry", js, n, d]) = do
+  joins <- decJoins (at path "entry" 1) js
+  (len, digest) <- decLengthDigest path "entry" 2 n d
+  Ok IndexEntry {
+    ieJoins = joins,
+    ieLength = len,
+    ieDigest = digest,
+    ieOrdinal = 0,
+    ieOffset = 0,
+  }
+decEntry path node = misfit path [("entry", 3)] node
+
+-- The carried block's byte length and digest, as the index lists them.
+data CarriedEntry = CarriedEntry { ceLength : Int, ceDigest : String }
+
+decCarried : Reader CarriedEntry
+decCarried path (SList [SAtom "carried", n, d]) = do
+  (len, digest) <- decLengthDigest path "carried" 1 n d
+  Ok CarriedEntry { ceLength = len, ceDigest = digest }
+decCarried path node = misfit path [("carried", 2)] node
+
+-- The carried entry and the entries of the index line [prefix], whose count and
+-- high-water the header says are [count] and [high].
+readIndex : Int ->
+  Int ->
+  String ->
+  Result SexpError (CarriedEntry, List IndexEntry)
+readIndex high count prefix = do
+  node <- parseSExp prefix
+  match node
+    SList ((SAtom "index") :: n :: h :: c :: entries) => do
+      declared <- atomInt "index/index.1" n
+      indexHigh <- atomInt "index/index.2" h
+      carried <- withoutPaths (p => decCarried p c) "index/index.3"
+      rows <- withoutPaths (p => listOfSExp decEntry p (SList entries)) "index"
+      if declared /= count || length rows /= count then
+        Err SexpError {
+          seOffset = 0,
+          sePath = "header/sections.1",
+          seWhat =
+            "header counts \{count} section(s), the index lists \{length rows}",
+        }
+      else if indexHigh /= high then
+        Err SexpError {
+          seOffset = 0,
+          sePath = "header/high.1",
+          seWhat =
+            "header high-water \{high}, the index (which the digest covers) says \{indexHigh}",
+        }
+      else
+        Ok (carried, snd (mapAccumL placeEntry (0, carried.ceLength) rows))
+    _ => misfit "index" [("index", 3)] node
+
+-- [e] placed after the sections before it: [state] is their count and length.
+placeEntry : (Int, Int) -> IndexEntry -> ((Int, Int), IndexEntry)
+placeEntry (n, offset) e =
+  ((n + 1, offset + e.ieLength), { e | ieOrdinal = n, ieOffset = offset })
+
+-- The file's text after the index must be as long as the entries say, which
+-- refuses a torn or extended file before any section is hashed.
+checkLength : CarriedEntry ->
+  List IndexEntry ->
+  String ->
+  Result InterfaceFault Unit
+checkLength carried entries rest =
+  let want = carried.ceLength + sum (map (e => e.ieLength) entries)
+  let have = S.byteLength rest
+  if want /= have then
+    F.refuse
+      "file"
+      "the index lists \{want} byte(s) of sections, the file holds \{have}"
+  else
+    Ok ()
+
+-- The section [e] of [rest], read once its text matches its digest and its joins
+-- the index's.
+readSection : ModuleFileCodec ->
+  ModuleKey ->
+  String ->
+  IndexEntry ->
+  Result InterfaceFault ModuleSection
+readSection codec receiver rest e =
+  let path = "file/\{e.ieOrdinal}"
+  let text = stringSliceBytes e.ieOffset (e.ieOffset + e.ieLength) rest
+  if sha256Hex text /= e.ieDigest then
+    F.refuse path "the section does not match its digest"
+  else do
+    section <- withoutPaths (p => codec.mfDecode receiver p text) path
+    if map joinKey section.msJoins /= map joinKey e.ieJoins then
+      F.refuse path "the section's joins are not the index's"
+    else
+      Ok section
+
+-- The carried block of [rest] (the text after the index), once its digest matches
+-- the index's.
+readCarried : CarriedEntry -> String -> Result InterfaceFault (List TcDiag)
+readCarried carried rest
+  | carried.ceLength == 0 = Ok []
+  | otherwise =
+    let text = stringSliceBytes 0 carried.ceLength rest
+    if sha256Hex text /= carried.ceDigest then
+      F.refuse "file/carried" "the carried block does not match its digest"
+    else
+      mapErr Malformed (do
+        node <- parseSExp text
+        match node
+          SList [SAtom "carried", ds] =>
+            withoutPaths (p => listOfSExp decDiag p ds) "carried"
+          _ => misfit "carried" [("carried", 1)] node)
+
+-- The writer's high-water, the index's carried entry and entries and the text
+-- after the index, once [gate] has found the header's key fresh and the index
+-- matches its digest.
+openGated : ModuleFileCodec ->
+  (FileKey -> Option String) ->
+  String ->
+  Result InterfaceFault (Int, CarriedEntry, List IndexEntry, String)
+openGated codec gate text = do
+  (fields, digest, prefix, rest) <- openFramedPrefix
+    codec.mfTag
+    moduleFormatVersion
+    headerFieldCount
+    text
+  (key, high, count) <- mapErr Malformed (readHeaderFields fields)
+  _ <- stale (gate key)
+  _ <- verifyDigest digest prefix
+  (carried, entries) <- mapErr Malformed (readIndex high count prefix)
+  Ok (high, carried, entries, rest)
+
+-- The writer's high-water and the file's sections, read over the receiver's
+-- in-process [receiver] key, once [gate] has found the header's key fresh.  The
+-- order is the version, the header, the gate, the index's digest, the file's
+-- length, then each section's digest and its decode, so a stale key never has
+-- its body decoded and no section is read unhashed.
+export
+decodeModuleFileGated : (FileKey -> Option String) ->
+  ModuleKey ->
+  String ->
+  Result InterfaceFault (Int, List ModuleSection)
+decodeModuleFileGated =
+  decodeModuleFileGatedWith (factsFileCodecReading fullSectionReader)
+
+export
+decodeModuleFileGatedWith : ModuleFileCodec ->
+  (FileKey -> Option String) ->
+  ModuleKey ->
+  String ->
+  Result InterfaceFault (Int, List ModuleSection)
+decodeModuleFileGatedWith codec gate receiver text = do
+  (high, carried, entries, rest) <- openGated codec gate text
+  _ <- checkLength carried entries rest
+  _ <- readCarried carried rest
+  sections <- traverse (readSection codec receiver rest) entries
+  Ok (high, sections)
+
+-- The writer's high-water and the one interface of the file valid under a join
+-- [holds] accepts, read over the receiver's in-process [receiver] key once [gate]
+-- has found the header's key fresh; `None` when no section lists such a join.  The
+-- order is `decodeModuleFileGated`'s, but the index is the one digest checked
+-- before the choice, and only the chosen section is hashed and decoded.
+export
+decodeModuleSectionGated : (FileKey -> Option String) ->
+  (List (List Atom) -> Bool) ->
+  ModuleKey ->
+  String ->
+  Result InterfaceFault (Int, Option ModuleInterface)
+decodeModuleSectionGated =
+  decodeModuleSectionGatedWith (factsFileCodecReading fullSectionReader)
+
+export
+decodeModuleSectionGatedWith : ModuleFileCodec ->
+  (FileKey -> Option String) ->
+  (List (List Atom) -> Bool) ->
+  ModuleKey ->
+  String ->
+  Result InterfaceFault (Int, Option ModuleInterface)
+decodeModuleSectionGatedWith codec gate holds receiver text = do
+  (high, found) <- decodeModuleSectionCarriedWith codec gate holds receiver text
+  Ok (high, map fst found)
+
+-- `decodeModuleSectionGatedWith` with the file's carried block beside the
+-- interface; the block is hashed and decoded only when a section is chosen.
+export
+decodeModuleSectionCarriedWith : ModuleFileCodec ->
+  (FileKey -> Option String) ->
+  (List (List Atom) -> Bool) ->
+  ModuleKey ->
+  String ->
+  Result InterfaceFault (Int, Option (ModuleInterface, List TcDiag))
+decodeModuleSectionCarriedWith codec gate holds receiver text = do
+  (high, carried, entries, rest) <- openGated codec gate text
+  match find (e => holds e.ieJoins) entries
+    None => Ok (high, None)
+    Some e => do
+      _ <- checkLength carried entries rest
+      section <- readSection codec receiver rest e
+      diags <- readCarried carried rest
+      Ok (high, Some (section.msInterface, diags))
+
+-- `interface_frame.gated` over a `FileKey`: that gate is typed on `InterfaceKey`,
 -- and this one has already run, so it takes the component it found.
 stale : Option String -> Result InterfaceFault Unit
 stale None = Ok ()
 stale (Some component) = Err (StaleKey component)
-
--- The one interface of a file, once [gate] has found its key fresh.
-export
-decodeModuleInterfaceGated : (ModuleKey -> Option String) ->
-  String ->
-  Result InterfaceFault ModuleInterface
-decodeModuleInterfaceGated gate text = do
-  (_, sections) <- decodeModuleSections gate text
-  match sections
-    [s] => Ok s.msInterface
-    _ =>
-      Err
-        (Malformed SexpError {
-          seOffset = 0,
-          sePath = "header/sections.1",
-          seWhat = "expected one section, the file holds \{length sections}",
-        })
-
--- The interface a file holds, whatever key it was written under.
-export
-decodeModuleInterface : String -> Result InterfaceFault ModuleInterface
-decodeModuleInterface = decodeModuleInterfaceGated (_ => None)
-
--- The interface a file holds for [expected]: a header key that differs is
--- `StaleKey` of the component, before the digest or any section is read.
-export
-decodeModuleInterfaceFor : ModuleKey ->
-  String ->
-  Result InterfaceFault ModuleInterface
-decodeModuleInterfaceFor expected =
-  decodeModuleInterfaceGated (keyDifference expected)

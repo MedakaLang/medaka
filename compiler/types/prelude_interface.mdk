@@ -152,7 +152,7 @@ freezeInterface cross run externs core standalone invocation = PreludeInterface 
   piInitOrder = preludeOrderOf cross,
 }
 
--- The prelude's initialisation order, which the core pass records before any freeze.
+-- The prelude's initialisation order, which core's drain records before any freeze.
 preludeOrderOf : CrossRun -> List String
 preludeOrderOf cross =
   optionOrPanic
@@ -211,7 +211,6 @@ thawInterface _ctx pi =
     coreSchemeObligationsRef = Ref (contextsOf pi.piCore),
     crossModuleSchemeOblsQualRef = Ref [],
     initOrdersRef = Ref [("core", pi.piInitOrder)],
-    initReachRef = Ref [],
   }
   let seed = GraphRunSeed {
     grsCtorExistentials = pi.piCtorExistentials,
@@ -245,6 +244,7 @@ seedPreludeInterface generation sections =
 
 -- Atoms carry no `Eq`; the identity key and the rendered authority together
 -- name an atom of a normalized join.
+export
 joinKey : List Atom -> String
 joinKey atoms = joinWith "," (map (a => "\{atomKey a} \{renderAtom a}") atoms)
 

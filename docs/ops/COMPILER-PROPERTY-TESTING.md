@@ -329,10 +329,12 @@ error pin preserves the raw error and names its issue. Assertion pins and
 False-law pins still reject every runtime error; a changed error or unexpected
 pass drains an error pin loudly.
 
-The compiler's [ledger](../../compiler/medaka-test-pins.toml) retains two native
-assertion-grading regressions for [#3857](https://github.com/MedakaLang/medaka/issues/3857).
-Both tests still assert the correct grading behavior; their pins record the
-constructor-identity abort that currently prevents native execution.
+The constructor-identity abort of [#3857](https://github.com/MedakaLang/medaka/issues/3857)
+no longer reproduces, so the compiler's [ledger](../../compiler/medaka-test-pins.toml)
+holds no pin for it. The row `an expected native abort pin preserves later ordinary
+test execution` in `compiler/tools/native_props_acceptance_test.mdk` now reaches its
+native abort through a deliberately partial function: a fixture that exercises the
+error-pin mechanism, not a live bug.
 
 Fixing a defect means removing its pin and passing the same law. Small,
 clear compiler fixes may accompany their regressions; larger or uncertain

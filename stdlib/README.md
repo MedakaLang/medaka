@@ -18,9 +18,11 @@ read.
 - **A doc comment is a `{- | ... -}` block, or a run of `-- |` lines, directly
   above a declaration.** Only marked comments render. An unmarked `--`
   comment is a note to maintainers and never reaches the reference, wherever
-  it sits. Put a note directly above the doc block, not under it: `medaka
+  it sits. Put a note above the doc block with a blank line between them,
+  never touching it: a `-- |` line starts a doc only on the first row of its
+  comment run, so a touching note drops the doc. Not under it either: `medaka
   test` reads comment lines directly under an example as its expected
-  output, and a note separated from the block by a blank line becomes the
+  output, and a note after the block, past a blank line, becomes the
   declaration's only comment, which hides the doc.
 - **A module header is a `{- | ... -}` block at the top of the file.** Its
   first sentence is the module's one-line summary in the library index.
@@ -89,7 +91,7 @@ Everything else stays out. In particular:
   `map.Map`). Every backticked name must be visible on the rendered page: a
   local, a private helper, an abstract type's constructor, or an `extern`'s
   argument is not, so the prose describes it instead of naming it
-  (`test/diff_compiler_doc_stdlib_reference.sh` checks this; a literal of
+  (`test/diff_compiler_doc_stdlib_reference_test.mdk` checks this; a literal of
   another language, such as a regex atom, goes in
   `test/STDLIB-DOC-NAME-EXCEPTIONS.txt`).
 - Prefer "when" to "if" for conditions on values: "empty when `n <= 0`".
@@ -184,13 +186,16 @@ reasoning and the counter-example each rule exists to protect: PR #2429
    `runtime.statFile`'s tuple) — the extern stays; the pair is not
    duplication, it's the primitive layer doing its job.
 5. **Hash containers carry only the order-independent operations of their
-   ordered peers.** `union`/`unionWith`/`difference`/`intersectionWith`/
-   `filterWithKey`/`adjust`/`insertWith`/`mapWithKey`/`singleton`/
-   `isSubsetOf`/`elems` are fair game to add to `hash_map`/`hash_set`
-   eventually; `minView`/`maxView`/`getMin`/`getMax`/`deleteMin`/`deleteMax`
-   and any order-promising `foldlWithKey`/`foldrWithKey` are not — they are
-   meaningless without an order. This parity gap is a deliberate, standing
-   deferral, not sprint residue.
+   ordered peers.** `hash_map` has `union`/`unionWith`/`difference`/
+   `intersectionWith`/`filterWithKey`/`mapWithKey`/`singleton`, and
+   `adjustInPlace`/`insertWithInPlace` for `adjust`/`insertWith` (a table is
+   changed in place, so the in-place forms are the ones that exist);
+   `hash_set` has `union`/`intersection`/`difference`/`singleton`/
+   `isSubsetOf`. Every operation that builds a table or set returns a fresh
+   one. `elems` is not added: `values` and `keys` already read a table.
+   `minView`/`maxView`/`getMin`/`getMax`/`deleteMin`/`deleteMax` and any
+   order-promising `foldlWithKey`/`foldrWithKey` are not added either — they
+   are meaningless without an order.
 6. **`toml` has no renderer, deferred behind #2240, on the record.** The
    asymmetry with `json` (parse + stringify) is real and acknowledged;
    `impl Display Toml` is a debug rendering, not TOML syntax, and not a

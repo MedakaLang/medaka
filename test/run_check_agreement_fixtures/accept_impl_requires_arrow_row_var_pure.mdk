@@ -1,0 +1,18 @@
+-- The same `requires` at a pure function: the body's goal is answered by the
+-- given, the use's by the pure instance.
+-- Expected value from the source: 1.
+data Box a = Box a
+
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> Int) where
+  runIt f = f ()
+
+impl Runner (Box (Unit -> <e> Int)) requires Runner (Unit -> <e> Int) where
+  runIt (Box x) = runIt x
+
+quiet : Unit -> Int
+quiet _u = 1
+
+main = println (runIt (Box quiet))

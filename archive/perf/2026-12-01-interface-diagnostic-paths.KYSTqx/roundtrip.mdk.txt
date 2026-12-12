@@ -1,0 +1,12 @@
+import types.module_interface_sexp.{ModuleFileCodec(..), factsFileCodec}
+import types.interface_frame.{renderFramedFault}
+import types.module_interface.{ModuleKey(..)}
+
+verify : String -> <IO> Unit
+verify path = match readFile path
+  Err e => panic e
+  Ok text => match factsFileCodec.mfDecode (ModuleKey "probe" "" [] "") "section" text
+    Ok section => print (factsFileCodec.mfEncode section)
+    Err e => println (renderFramedFault "facts" 11 e)
+
+main = each verify (args ())

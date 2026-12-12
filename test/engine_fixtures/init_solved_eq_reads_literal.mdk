@@ -1,0 +1,14 @@
+-- Shows: an impl method reads the literal constant c through a helper; c is solved, with no cycle.
+-- Expected: accepted, prints True on run, vm, native and Wasm.
+data T = A Int
+
+c : Int
+c = 3
+
+f : T -> Bool
+f (A x) = x < c
+
+impl Eq T where
+  eq a _ = f a
+
+main = println (debug (A 1 == A 2))

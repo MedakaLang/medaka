@@ -16,5 +16,5 @@ report tag (Err e) = println "\{tag}: Err \{e}"
 main =
   report "inside" (readG "ok.txt")
   report "escape" (readG "../w/s/secret.txt")
-  println (endsWith "/lossy/�" (canonicalizePath "g"))
+  println (endsWith "/lossy/�" (resultOr "" (canonicalizePath "g")))
   println (canonicalizePath "g" == canonicalizePath "s")

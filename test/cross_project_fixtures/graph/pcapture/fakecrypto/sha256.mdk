@@ -1,0 +1,2 @@
+-- If the stdlib's own `import crypto.sha256` reads this file in place of
+-- stdlib/crypto/sha256.mdk, the names it imports are missing and the load fails.

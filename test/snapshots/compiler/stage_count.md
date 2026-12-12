@@ -1,5 +1,5 @@
 # META
-source_lines=82
+source_lines=89
 stages=DESUGAR,MARK
 # SOURCE
 -- Deterministic per-stage CALL counter: how many times each pipeline stage ran in
@@ -57,6 +57,13 @@ stageExit code =
   stageDump ()
   exit code
 
+-- Report an error and flush this process's counters before exiting.
+export
+failWith : String -> <IO> Unit
+failWith msg =
+  ePutStrLn msg
+  stageExit 1
+
 stagePrefix : String
 stagePrefix = "[stage]\t"
 
@@ -95,15 +102,17 @@ stageDumpKeys (k :: rest) =
 (DTypeSig false "stageCounts" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Int"))))
 (DFunDef false "stageCounts" () (EApp (EVar "Ref") (EVar "omEmpty")))
 (DTypeSig true "stageBump" (TyFun (TyCon "String") (TyCon "Unit")))
-(DFunDef false "stageBump" ((PVar "key")) (EMatch (EUnOp "!" (EVar "stageCountOn")) (arm (PCon "True") () (EApp (EApp (EVar "setRef") (EVar "stageCounts")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "+" (EApp (EVar "countOf") (EVar "key")) (ELit (LInt 1)))) (EUnOp "!" (EVar "stageCounts"))))) (arm (PCon "False") () (ELit LUnit))))
+(DFunDef false "stageBump" ((PVar "key")) (EMatch (EUnOp "!" (EVar "stageCountOn")) (arm (PCon "True") () (EApp (EApp (EVar "$setRef") (EVar "stageCounts")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "+" (EApp (EVar "countOf") (EVar "key")) (ELit (LInt 1)))) (EUnOp "!" (EVar "stageCounts"))))) (arm (PCon "False") () (ELit LUnit))))
 (DTypeSig false "countOf" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "countOf" ((PVar "key")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EUnOp "!" (EVar "stageCounts")))))
 (DTypeSig true "stageCountInit" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "stageCountInit" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EVar "setRef") (EVar "stageCountOn")) (EBinOp "/=" (EVar "v") (ELit (LString ""))))) (arm (PCon "None") () (ELit LUnit))))
+(DFunDef false "stageCountInit" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EVar "$setRef") (EVar "stageCountOn")) (EBinOp "/=" (EVar "v") (ELit (LString ""))))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig true "stageDump" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "stageDump" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "stageCountOn")) (arm (PCon "True") () (EApp (EVar "stageDumpKeys") (EApp (EVar "omKeys") (EUnOp "!" (EVar "stageCounts"))))) (arm (PCon "False") () (ELit LUnit))))
 (DTypeSig true "stageExit" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "stageExit" ((PVar "code")) (EBlock (DoExpr (EApp (EVar "stageDump") (ELit LUnit))) (DoExpr (EApp (EVar "exit") (EVar "code")))))
+(DTypeSig true "failWith" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "failWith" ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "stagePrefix" (TyCon "String"))
 (DFunDef false "stagePrefix" () (ELit (LString "[stage]\t")))
 (DTypeSig true "isStageLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -124,15 +133,17 @@ stageDumpKeys (k :: rest) =
 (DTypeSig false "stageCounts" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Int"))))
 (DFunDef false "stageCounts" () (EApp (EVar "Ref") (EVar "omEmpty")))
 (DTypeSig true "stageBump" (TyFun (TyCon "String") (TyCon "Unit")))
-(DFunDef false "stageBump" ((PVar "key")) (EMatch (EUnOp "!" (EVar "stageCountOn")) (arm (PCon "True") () (EApp (EApp (EVar "setRef") (EVar "stageCounts")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "+" (EApp (EVar "countOf") (EVar "key")) (ELit (LInt 1)))) (EUnOp "!" (EVar "stageCounts"))))) (arm (PCon "False") () (ELit LUnit))))
+(DFunDef false "stageBump" ((PVar "key")) (EMatch (EUnOp "!" (EVar "stageCountOn")) (arm (PCon "True") () (EApp (EApp (EVar "$setRef") (EVar "stageCounts")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "+" (EApp (EVar "countOf") (EVar "key")) (ELit (LInt 1)))) (EUnOp "!" (EVar "stageCounts"))))) (arm (PCon "False") () (ELit LUnit))))
 (DTypeSig false "countOf" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "countOf" ((PVar "key")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EUnOp "!" (EVar "stageCounts")))))
 (DTypeSig true "stageCountInit" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "stageCountInit" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EVar "setRef") (EVar "stageCountOn")) (EBinOp "/=" (EVar "v") (ELit (LString ""))))) (arm (PCon "None") () (ELit LUnit))))
+(DFunDef false "stageCountInit" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EVar "$setRef") (EVar "stageCountOn")) (EBinOp "/=" (EVar "v") (ELit (LString ""))))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig true "stageDump" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "stageDump" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "stageCountOn")) (arm (PCon "True") () (EApp (EVar "stageDumpKeys") (EApp (EVar "omKeys") (EUnOp "!" (EVar "stageCounts"))))) (arm (PCon "False") () (ELit LUnit))))
 (DTypeSig true "stageExit" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "stageExit" ((PVar "code")) (EBlock (DoExpr (EApp (EVar "stageDump") (ELit LUnit))) (DoExpr (EApp (EVar "exit") (EVar "code")))))
+(DTypeSig true "failWith" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "failWith" ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "stagePrefix" (TyCon "String"))
 (DFunDef false "stagePrefix" () (ELit (LString "[stage]\t")))
 (DTypeSig true "isStageLine" (TyFun (TyCon "String") (TyCon "Bool")))

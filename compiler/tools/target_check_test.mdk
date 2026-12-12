@@ -11,13 +11,15 @@
 --
 -- Native-only: each pair spawns the `medaka` binary.
 
-import backend.emit_target.{Backend, profileColumn}
+import backend.emit_target.{Backend(..), profileColumn}
 import test_process.{medakaBin, boundedVerb, withScratchDir}
-import test.{Expectation, expectEach, expectEqual, expectTextContainsAll, fail}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail
+}
 
 import types.target_profile.{profileNames, lookupProfile}
 import backend.core_validate.{unprovidedOn}
-import backend.extern_catalog.{catalogRows, rowName}
+import backend.extern_catalog.{catalogRows, rowName, vmBound}
 
 -- Every profile, with the (row, reason) pairs its column leaves unprovided.
 profileGaps : List (String, List (String, String))
@@ -32,7 +34,13 @@ unprovidedRows : Backend -> List (String, String)
 unprovidedRows col =
   filterMap
     (r => map (kv => (rowName r, snd kv)) (unprovidedOn col (rowName r)))
-    catalogRows
+    (filter (r => not (startedOnVm col (rowName r))) catalogRows)
+
+-- `check --target eval/run` judges a run on its default engine, the VM, which
+-- binds what the interpreter's column leaves to it (`vmBound`).
+startedOnVm : Backend -> String -> Bool
+startedOnVm EvalBackend name = elem name vmBound
+startedOnVm _ _ = False
 
 -- One pair: the program `main = let x = <row> in ()` under `--target
 -- <profile>` must exit 1 and quote the row's reason.
@@ -69,6 +77,24 @@ test "target_check: every NotProvided row of every profile's column is refused w
   (dir =>
     expectEach
       (flatMap (pg => map (pairCase dir (fst pg)) (snd pg)) profileGaps))
+
+test "target_check: what the VM alone binds runs on it and is refused on the tree evaluator, which names the default engine" = withScratchDir
+  (dir =>
+    let poll = [("p.mdk", "main = println (debug (ioPoll [|1|] [|2|] 0))\n")]
+    expectAll [
+      programCase dir poll ["run"] "p.mdk" 0 ["Ok [|"],
+      programCase dir poll ["check", "--target", "eval/run"] "p.mdk" 0 [],
+      programCase
+        dir
+        poll
+        ["run", "--engine", "eval"]
+        "p.mdk"
+        1
+        [
+          "`ioPoll`", "the tree evaluator has no binding for it",
+          "leave `--engine eval` out"
+        ],
+    ])
 
 test "target_check: the matrix is non-empty on every column" =
   expectEqual [] (filter (pg => isEmpty (snd pg)) profileGaps |> map fst)

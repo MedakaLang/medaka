@@ -1,0 +1,93 @@
+import driver.loader.{
+  loadProgramFilesLocatedCachedSourcesJudgedE, targetEntryRoots, loadErrorMessage,
+  loadedSourceOf, loadedSourceDigest, dropPathTriple, projectTrust, stdlibOwnership
+}
+import driver.interface_files.{moduleIdUnder}
+import driver.profile_select.{selectProjectProfile}
+import driver.diagnostics.{siblingPairsOf}
+import frontend.resolve.{TrustClass(..), moduleClass}
+import types.target_profile.{profileName}
+import tools.stdlib_fingerprint.{stdlibFingerprint}
+import driver.package_graph.{GraphReading(..)}
+import frontend.parser.{parseLocatedResult}
+import frontend.ast.{Decl(..)}
+import support.ordmap.{omEmpty}
+import support.content_digest.{sha256Hex}
+import support.path.{canonicalOrSelf}
+import tools.printer.{programToString}
+
+imports ds = filter (d => match d
+  DUse _ _ _ => True
+  _ => False) ds
+
+must (Ok result) = result
+must (Err msg) = panic (display msg)
+
+parser mode dir path src =
+  let row = dir ++ "/" ++ loadedSourceDigest path src
+  if mode == "warm" then
+    parseLocatedResult (must (readFile row))
+  else
+    match parseLocatedResult src
+      Err fault => Err fault
+      Ok ds =>
+        if mode == "record" then
+          let _ = must (writeFile row (programToString (imports ds)))
+          ()
+        else ()
+        Ok ds
+
+fileRow role path =
+  let src = must (readFile path)
+  println (display (role, path, canonicalOrSelf path, sha256Hex src))
+
+moduleRow (key, path, ds) =
+  match loadedSourceOf path
+    None => panic "missing loaded source"
+    Some src =>
+      println (display ["module", key, path, canonicalOrSelf path,
+        loadedSourceDigest path src, programToString (imports ds)])
+
+sideRow path =
+  match readFile path
+    Err _ => println (display ("absent", path))
+    Ok bytes => println (display ("side", path, sha256Hex bytes))
+
+trustName TrustOwnProject = "project"
+trustName TrustNoProject = "no-project"
+trustName TrustDependency = "dependency"
+
+run mode dir entry lib =
+  let roots = targetEntryRoots lib entry ++ [lib]
+  let load = loadProgramFilesLocatedCachedSourcesJudgedE
+    (parser mode dir) (Ref omEmpty) (_ => None) entry roots
+  match load.jlResult
+    Err e =>
+      ePutStrLn (loadErrorMessage e)
+      exit 1
+    Ok (mods, notes) =>
+      let pairs = map dropPathTriple mods
+      let (trusted, classes) = projectTrust entry roots lib pairs
+      println (display ("roots", roots))
+      println (display ("ownership", stdlibOwnership entry roots lib pairs, trusted))
+      fileRow "prelude" (lib ++ "/core.mdk")
+      fileRow "runtime" (lib ++ "/runtime.mdk")
+      let _ = map (fileRow "manifest") load.jlJudged.gjReading.grManifests
+      let _ = map (n => println (display ("override", n.onFile, n.onLine, n.onText))) notes
+      let _ = map ((mid, _, _) => println (display ("class", mid, trustName (moduleClass classes mid)))) mods
+      let _ = map (p => println (display ("sibling", p.spSibling, p.spSubject))) (siblingPairsOf roots mods)
+      let profile = must (selectProjectProfile (getEnv "VM_TEST_TARGET") lib entry)
+      println (display ("profile", map profileName profile, getEnv "VM_TEST_ALLOW_INTERNAL"))
+      let rsrc = must (readFile (lib ++ "/runtime.mdk"))
+      let csrc = must (readFile (lib ++ "/core.mdk"))
+      println (display ("package-sources", must (stdlibFingerprint lib rsrc csrc)))
+      let _ = map (suf => sideRow (lib ++ "/core.mdk" ++ suf)) ["i", "d", "e"]
+      let _ = map ((_, path, _) => match moduleIdUnder lib (canonicalOrSelf path)
+        Some mid if mid /= "core" => map (suf => sideRow (path ++ suf)) ["i", "d"]
+        _ => []) mods
+      let _ = map moduleRow mods
+      ()
+
+main = match args ()
+  [mode, dir, entry, lib] => run mode dir entry lib
+  _ => panic "mode rows-directory entry stdlib"

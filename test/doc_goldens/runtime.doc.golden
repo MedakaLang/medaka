@@ -3,7 +3,7 @@
 > These are the host primitives. They are in scope everywhere without an
 > import, and their `<type><Op>` names (`stringToUpper`, `intToString`)
 > mark them as the primitive layer. Prefer the library name where one
-> exists (`string.toUpper`, `string.toFloat`), and reach for a name on this
+> exists (`string.toUpperAscii`, `string.toFloat`), and reach for a name on this
 > page only when no library module covers it.
 
 ## `probeUnexported`

@@ -1,0 +1,21 @@
+-- The use sits in another instance's method body.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Id f where
+  idf : f -> f
+
+impl Id (List String) where
+  idf xs = "evil.com/x" :: xs
+
+interface Visits t where
+  visitAll : t -> List (String @"a.com/*") -> <Web "a.com/*"> String
+
+impl Visits Unit where
+  visitAll u xs = match idf xs
+    h :: _ => visit h
+    [] => ""
+
+main = println "LEAK"

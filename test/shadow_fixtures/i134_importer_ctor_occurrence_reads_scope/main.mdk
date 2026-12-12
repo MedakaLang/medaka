@@ -1,0 +1,5 @@
+-- MedakaLang/medaka#5541: `import a.{W}` binds the newtype's type and no
+-- constructor (SYNTAX.md import table), so the occurrence `W` is one resolve error.
+import a.{W, unW}
+
+main = println (unW (W 3))

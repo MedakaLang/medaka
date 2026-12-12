@@ -33,7 +33,7 @@ shapes:
   `sqlite/lib/select.mdk` `likeMatch` are both backtracking star matchers.
   Both are exponential on patterns like `%a%a%a%a%b` against a long run of
   `a`; the SQL one runs per row inside `WHERE` evaluation.
-- **Six copies of the ASCII class predicates** (`isDigit`, `isAlpha`, byte
+- **Six copies of the ASCII class predicates** (`isDigit`, `isAlphaAscii`, byte
   twins `digitByte`, `alphaByte`, `isHexByte`, `isDigitCode`) across
   `string.mdk`, `http.mdk`, `pds/lib/atsyntax.mdk`, `pds/lib/nsid.mdk`,
   `sqlite/lib/select.mdk`, `sqlite/lib/sqlparse.mdk`, and a thirteen-predicate
@@ -125,9 +125,10 @@ Go `regexp` contract. Consequences, all deliberate:
 one codepoint (`stdlib/string.mdk` header), so the engine matches over
 codepoints. `.` matches any codepoint except `\n` (flag `s` lifts that).
 `[a-z]` and `[^…]` are codepoint ranges. `\d \w \s \b` and case folding
-under `(?i)` are ASCII only, exactly as `string.isDigit`, `isAlpha`,
-`toUpper` are today. A non-ASCII letter is not `\w`. This keeps the module
-consistent with its neighbour and avoids shipping Unicode tables.
+under `(?i)` are ASCII only, exactly as `string.isDigit`, `isAlphaAscii` and
+`toUpperAscii` are. A non-ASCII letter is not `\w`. This keeps the module
+consistent with its neighbour; `string` ships Unicode case tables, but the
+engine does not consult them.
 
 ### Syntax accepted in v1
 
@@ -302,7 +303,7 @@ of these runs once per CLI invocation.
 | `compiler/tools/doctest.mdk` `isInputLine` and siblings | four predicates plus magic slice offsets | `^--(?: (>) ?)?(.*)$` with one capture |
 | `compiler/tools/snapshot.mdk` `isHeaderLine`, `streamGo` protocol, duration normaliser | `startsWith` plus `drop N` constants kept in sync by eye | `^(BEGIN\|END\|SECD\|SEC\|D) ?(.*)$`, `^[0-9]+(\.[0-9]+)?(ms\|s)$` |
 | `compiler/tools/lsp.mdk` and `lsp_harness.mdk` `Content-Length` parsers | two hand parsers with two `parseDigits` | `Content-Length:[ ]*([0-9]+)\r\n\r\n` |
-| `compiler/driver/loader.mdk` manifest line scanner, `scanAllowInternal` | about 90 lines of index arithmetic | `^\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*(?:#.*)?$`, `^\s*\[([^\]]+)\]` |
+| `compiler/support/manifest.mdk` manifest line reader, `compiler/driver/manifest_keys.mdk` `allowsInternalOf` | about 90 lines of index arithmetic | `^\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*(?:#.*)?$`, `^\s*\[([^\]]+)\]` |
 | `compiler/driver/diagnostics.mdk` `allBacktickWords`, `wordBetweenBackticks`; `lint.mdk` `backtickedAfterReads` | double `stringIndexOf` and slice, twice | `` `([^`]*)` `` with `findAll` |
 | `compiler/driver/medaka_cli.mdk` `codemodFlagEq` | prefix and split | `^--([^=]+)=(.*)$` |
 | `compiler/tools/mcp.mdk` `identsOf` | tokeniser with offsets | `findAll` of `[A-Za-z0-9_']+`, offsets from `Match.start` |
@@ -337,7 +338,7 @@ per-byte and can move once the byte front door exists and is measured.
 
 **Do not regex, ever.** `compiler/tools/check_policy.mdk` `splitCommaGo`
 (brace depth), `compiler/ir/core_ir_sexp_parse.mdk` (an s-expression lexer),
-`compiler/tools/repl.mdk` `looksLikeDecl` (walks tokens, not text),
+`compiler/tools/repl.mdk` `dispatchInput` (parses prompt input),
 `compiler/types/repr.mdk` `commonPrefixLen`, `lsp.mdk` `identStart`/`identStop`
 (expand outward from a cursor has no regex analogue), every escaping and
 rendering function in `compiler/tools/printer.mdk`, `stdlib/toml.mdk`
@@ -352,7 +353,7 @@ site above is. Two cheap levers once the module exists: a pointer in
 `AGENTS.md` § Dogfooding ("a scan over `toChars` with a char predicate is
 usually a `regex` call") and, later, a lint heuristic that flags a function
 whose body is a recursion over `arrayGetUnsafe i chars` guarded by
-`isDigit`/`isAlpha`/`== '…'` comparisons. The second is judgment-heavy and
+`isDigit`/`isAlphaAscii`/`== '…'` comparisons. The second is judgment-heavy and
 not a v1 item.
 
 ## 8. Syntax: no regex literal, and why

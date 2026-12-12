@@ -1,7 +1,7 @@
 import backend.bc_emit_state.{EmitState, EmitFault(..), reference}
 import backend.bc_extern.{VmLowering(..), vmExtern}
 import backend.bc_isa.{
-  OpcodeRow, OperandKind(..), StackUse(..), Flow(..), opcodeAt
+  OpcodeRow, OperandKind(..), StackUse(..), Flow(..), opcodeAt, inlineOwner
 }
 import backend.bc_object.{Reference(..), FunctionCode(..)}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
@@ -9,6 +9,7 @@ import backend.extern_requirements.{
   ExternRequirements, ExternRequirement, RequirementBinding(..)
 }
 import map as M
+import support.util.{fallthroughName}
 
 export
 inlineShape : String -> Int -> Int -> Result EmitFault (OpcodeRow, List Int)
@@ -21,11 +22,11 @@ inlineShape key opcode arity = match opcodeAt opcode
       _ => None
     let compatible = match (row.consumes, row.produces, row.flow)
       (Fixed count, 1, Next) => count == arity
-      (Fixed 0, 0, Trap) => key == "__fallthrough__" && arity == 1
+      (Fixed 0, 0, Trap) => key == fallthroughName && arity == 1
       _ => False
     match operands
-      Some values if row.inlineExtern == Some key && compatible =>
-        Ok (row, values)
+      Some values if row.inlineExtern == Some (inlineOwner key)
+        && compatible => Ok (row, values)
       _ => Err (EmitFault key "runtime inline opcode disagrees with its ABI")
 
 argumentLoads : Int -> List AsmItem
@@ -68,7 +69,14 @@ makeWrapper state key arity lowering = do
         index
         (FunctionCode ("<runtime:" ++ key ++ ">") arity arity 0 assembled.code)
         !state.functions
-  Ok (reference state (BytecodeFunction index))
+  let target = reference state (BytecodeFunction index)
+  -- Fixed-width integer primitives consume only their arguments and need no
+  -- caller site. Their wrappers also serve first-class function values.
+  let _ = match lowering
+    VmOpcode opcode if opcode >= 77 && opcode <= 94 =>
+      state.integerOpcodes := M.set target opcode !state.integerOpcodes
+    _ => ()
+  Ok target
 
 reserveConstant : EmitState ->
   String ->

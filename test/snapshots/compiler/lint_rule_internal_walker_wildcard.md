@@ -12,7 +12,7 @@ import frontend.ast.{
   FunClause(..),
   LetBind(..),
   Lit(..),
-  Loc,
+  Loc(..),
   Pat(..),
   variantArity,
   ConPayload(..),
@@ -24,7 +24,7 @@ import frontend.ast.{
 import frontend.ast_walk.{ExprKind(..), childExprs}
 import hash_map.{HashMap, fromList, has}
 import frontend.parser.{Positions(..)}
-import list.{findMap, get, init, last, takeWhile, dropWhile}
+import list.{findMap, get, last, takeWhile, dropWhile, unsnoc}
 import support.util.{
   anyList, allList, filterList, initList, isEmptyL, isNonEmptyL, joinWith,
   listLen, startsWith
@@ -188,7 +188,7 @@ letClauseFindings env name site (FunClause _ body) =
   walkBody env name (Some site) body
 
 walkBody : Env -> String -> Option Loc -> Expr -> List Finding
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: the partial application `flatMap (… loc)` keeps a where-local go from being lambda-lifted, so it allocates a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 walkBody env name _ (ELoc l inner) = walkBody env name (Some l) inner
 walkBody env name loc e =
@@ -210,8 +210,8 @@ matchFindings _ _ _ _ = []
 -- constructor clauses before the last are the least a finding needs, so a
 -- shorter function is not read further.
 groupFindings : Env -> String -> List FunClause -> Option Loc -> List Finding
-groupFindings env name clauses loc = match (init clauses, last clauses)
-  (Some (initCs@(_ :: _ :: _)), Some (FunClause pats body)) =>
+groupFindings env name clauses loc = match unsnoc clauses
+  Some (initCs@(_ :: _ :: _), FunClause pats body) =>
     if allList irrefutable pats && not (mentionsVar name body) then
       firstPosition env name loc initCs pats body
     else
@@ -341,8 +341,8 @@ scrutVar e = match unwrapLoc e
 -- The constructors a pattern names at its top: through `as`, alternatives and
 -- a type ascription; a list, tuple, literal or variable pattern names none.
 ctorsOfPat : Pat -> List String
-ctorsOfPat (PCon n _) = [lastSegment n]
-ctorsOfPat (PRec n _ _) = [lastSegment n]
+ctorsOfPat (PCon n _ _) = [lastSegment n]
+ctorsOfPat (PRec n _ _ _) = [lastSegment n]
 ctorsOfPat (PAs _ _ _ p) = ctorsOfPat p
 ctorsOfPat (PAnn p _) = ctorsOfPat p
 ctorsOfPat (POr ps) = flatMap ctorsOfPat ps
@@ -470,11 +470,11 @@ siblingOf r x =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" false) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "childExprs" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "fromList" false) (mem "has" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "init" false) (mem "last" false) (mem "takeWhile" false) (mem "dropWhile" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "last" false) (mem "takeWhile" false) (mem "dropWhile" false) (mem "unsnoc" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "initList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("tools" "lint_calls") ((mem "lastSegment" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "mkVisitorRule" false) (mem "noFix" false) (mem "projectIndexOf" false) (mem "factDeclLocs" false))))
@@ -509,7 +509,7 @@ siblingOf r x =
 (DFunDef false "clauseLine" ((PAs "dl" (PTuple PWild (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild))))) (EMatch (EApp (EVar "topClause") (EVar "dl")) (arm (PCon "Some" PWild) () (EListLit (ETuple (EVar "line") (ELit LUnit)))) (arm (PCon "None") () (EListLit))))
 (DFunDef false "clauseLine" ((PTuple PWild (PCon "None"))) (EListLit))
 (DTypeSig false "bodyAt" (TyFun (TyCon "Env") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "bodyAt" ((PVar "env") (PVar "clauseLines") (PVar "ctx") (PVar "e")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "inClause") (EVar "clauseLines")) (EFieldAccess (EVar "ctx") "ctxDeclLoc"))) (EListLit) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "ctx") "ctxBinding")) (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "EMatch" (PVar "scrut") (PVar "arms")) () (EApp (EApp (EApp (EApp (EApp (EVar "matchArms") (EVar "env")) (EFieldAccess (EVar "ctx") "ctxDeclName")) (EFieldAccess (EVar "ctx") "ctxSpan")) (EVar "scrut")) (EVar "arms"))) (arm (PCon "ELetGroup" (PVar "binds") PWild) () (EApp (EApp (EVar "flatMap") (EApp (EVar "letBindFindings") (EVar "env"))) (EVar "binds"))) (arm PWild () (EListLit))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "bodyAt" ((PVar "env") (PVar "clauseLines") (PVar "ctx") (PVar "e")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "inClause") (EVar "clauseLines")) (EFieldAccess (EVar "ctx") "ctxDeclLoc"))) (EListLit) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "ctx") "ctxBinding")) (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "EMatch" (PVar "scrut") (PVar "arms")) () (EApp (EApp (EApp (EApp (EApp (EVar "matchArms") (EVar "env")) (EFieldAccess (EVar "ctx") "ctxDeclName")) (EFieldAccess (EVar "ctx") "ctxSpan")) (EVar "scrut")) (EVar "arms"))) (arm (PCon "ELetGroup" (PVar "binds") PWild) () (EApp (EApp (EVar "flatMap") (EApp (EVar "letBindFindings") (EVar "env"))) (EVar "binds"))) (arm PWild () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "inClause" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
 (DFunDef false "inClause" ((PVar "clauseLines") (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild))) (EApp (EApp (EVar "has") (EVar "line")) (EVar "clauseLines")))
 (DFunDef false "inClause" (PWild (PCon "None")) (EVar "False"))
@@ -524,7 +524,7 @@ siblingOf r x =
 (DFunDef false "matchFindings" ((PVar "env") (PVar "name") (PVar "loc") (PCon "EMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EApp (EApp (EVar "matchArms") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "scrut")) (EVar "arms")))
 (DFunDef false "matchFindings" (PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "groupFindings" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "groupFindings" ((PVar "env") (PVar "name") (PVar "clauses") (PVar "loc")) (EMatch (ETuple (EApp (EVar "init") (EVar "clauses")) (EApp (EVar "last") (EVar "clauses"))) (arm (PTuple (PCon "Some" (PAs "initCs" (PCons PWild (PCons PWild PWild)))) (PCon "Some" (PCon "FunClause" (PVar "pats") (PVar "body")))) () (EIf (EBinOp "&&" (EApp (EApp (EVar "allList") (EVar "irrefutable")) (EVar "pats")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "name")) (EVar "body")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstPosition") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "initCs")) (EVar "pats")) (EVar "body")) (EListLit))) (arm PWild () (EListLit))))
+(DFunDef false "groupFindings" ((PVar "env") (PVar "name") (PVar "clauses") (PVar "loc")) (EMatch (EApp (EVar "unsnoc") (EVar "clauses")) (arm (PCon "Some" (PTuple (PAs "initCs" (PCons PWild (PCons PWild PWild))) (PCon "FunClause" (PVar "pats") (PVar "body")))) () (EIf (EBinOp "&&" (EApp (EApp (EVar "allList") (EVar "irrefutable")) (EVar "pats")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "name")) (EVar "body")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstPosition") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "initCs")) (EVar "pats")) (EVar "body")) (EListLit))) (arm PWild () (EListLit))))
 (DTypeSig false "firstPosition" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "firstPosition" ((PVar "env") (PVar "name") (PVar "loc") (PVar "initCs") (PVar "pats") (PVar "body")) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "findMap") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "positionFinding") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "initCs")) (EVar "pats")) (EVar "body"))) (EApp (EVar "positionsOf") (EVar "pats")))) (DoExpr (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "found")))))
 (DTypeSig false "positionsOf" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Int"))))
@@ -567,8 +567,8 @@ siblingOf r x =
 (DTypeSig false "scrutVar" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "scrutVar" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "v")) () (EListLit (EVar "v"))) (arm PWild () (EListLit))))
 (DTypeSig false "ctorsOfPat" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "ctorsOfPat" ((PCon "PCon" (PVar "n") PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
-(DFunDef false "ctorsOfPat" ((PCon "PRec" (PVar "n") PWild PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
+(DFunDef false "ctorsOfPat" ((PCon "PCon" (PVar "n") PWild PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
+(DFunDef false "ctorsOfPat" ((PCon "PRec" (PVar "n") PWild PWild PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
 (DFunDef false "ctorsOfPat" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "ctorsOfPat") (EVar "p")))
 (DFunDef false "ctorsOfPat" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "ctorsOfPat") (EVar "p")))
 (DFunDef false "ctorsOfPat" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "ctorsOfPat")) (EVar "ps")))
@@ -580,11 +580,11 @@ siblingOf r x =
 (DTypeSig false "isVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "isVar" ((PVar "n") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "v")) () (EBinOp "==" (EVar "v") (EVar "n"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "constantOrInput" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "constantOrInput" ((PVar "inputs") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EWideLit" PWild PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "v")) () (EBinOp "||" (EApp (EVar "isCtorName") (EVar "v")) (EApp (EApp (EVar "anyList") (ELam ((PVar "_s")) (EBinOp "==" (EVar "_s") (EVar "v")))) (EVar "inputs")))) (arm (PCon "EListLit" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "es"))) (arm (PCon "ETuple" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EVar "inputs"))) (EVar "es"))) (arm (PCon "EUnOp" (PLit (LString "-")) (PVar "x") PWild) () (EApp (EApp (EVar "constantOrInput") (EListLit)) (EVar "x"))) (arm (PCon "EApp" PWild PWild) () (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EVar "ctorHead") (EVar "hd")) (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "args")))))) (arm PWild () (EVar "False"))))
+(DFunDef false "constantOrInput" ((PVar "inputs") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EWideLit" PWild PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "v")) () (EBinOp "||" (EApp (EVar "isCtorName") (EVar "v")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "v")))) (EVar "inputs")))) (arm (PCon "EListLit" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "es"))) (arm (PCon "ETuple" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EVar "inputs"))) (EVar "es"))) (arm (PCon "EUnOp" (PLit (LString "-")) (PVar "x") PWild) () (EApp (EApp (EVar "constantOrInput") (EListLit)) (EVar "x"))) (arm (PCon "EApp" PWild PWild) () (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EVar "ctorHead") (EVar "hd")) (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "args")))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "ctorHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "ctorHead" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "v")) () (EApp (EVar "isCtorName") (EVar "v"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "report" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "report" ((PVar "env") (PVar "name") (PVar "loc") (PVar "named")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "sumOf") (EVar "env"))) (EVar "named")) (arm (PCon "None") () (EListLit (EApp (EApp (EVar "finding") (EVar "loc")) (EApp (EVar "unknownMessage") (EVar "name"))))) (arm (PCon "Some" (PTuple (PVar "ty") (PVar "ctors"))) () (EBlock (DoLet false false (PVar "swallowed") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "_s")) (EBinOp "==" (EVar "_s") (EApp (EVar "fst") (EVar "c"))))) (EVar "named"))))) (EVar "ctors"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp ">=" (EApp (EVar "snd") (EVar "c")) (ELit (LInt 1))))) (EVar "swallowed")) (EListLit (EApp (EApp (EVar "finding") (EVar "loc")) (EApp (EApp (EApp (EVar "swallowMessage") (EVar "name")) (EVar "ty")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "swallowed"))))) (EListLit)))))))
+(DFunDef false "report" ((PVar "env") (PVar "name") (PVar "loc") (PVar "named")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "sumOf") (EVar "env"))) (EVar "named")) (arm (PCon "None") () (EListLit (EApp (EApp (EVar "finding") (EVar "loc")) (EApp (EVar "unknownMessage") (EVar "name"))))) (arm (PCon "Some" (PTuple (PVar "ty") (PVar "ctors"))) () (EBlock (DoLet false false (PVar "swallowed") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "fst") (EVar "c"))))) (EVar "named"))))) (EVar "ctors"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp ">=" (EApp (EVar "snd") (EVar "c")) (ELit (LInt 1))))) (EVar "swallowed")) (EListLit (EApp (EApp (EVar "finding") (EVar "loc")) (EApp (EApp (EApp (EVar "swallowMessage") (EVar "name")) (EVar "ty")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "swallowed"))))) (EListLit)))))))
 (DTypeSig false "finding" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Finding"))))
 (DFunDef false "finding" ((PVar "loc") (PVar "message")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameWalkerWildcard")) (fa "message" (EVar "message")) (fa "severity" (EVar "SevWarning")) (fa "loc" (EVar "loc")) (fa "fix" (EVar "noFix")))))
 (DTypeSig false "swallowMessage" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -611,11 +611,11 @@ siblingOf r x =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" false) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "childExprs" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "fromList" false) (mem "has" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "init" false) (mem "last" false) (mem "takeWhile" false) (mem "dropWhile" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "last" false) (mem "takeWhile" false) (mem "dropWhile" false) (mem "unsnoc" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "initList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("tools" "lint_calls") ((mem "lastSegment" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "mkVisitorRule" false) (mem "noFix" false) (mem "projectIndexOf" false) (mem "factDeclLocs" false))))
@@ -650,7 +650,7 @@ siblingOf r x =
 (DFunDef false "clauseLine" ((PAs "dl" (PTuple PWild (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild))))) (EMatch (EApp (EVar "topClause") (EVar "dl")) (arm (PCon "Some" PWild) () (EListLit (ETuple (EVar "line") (ELit LUnit)))) (arm (PCon "None") () (EListLit))))
 (DFunDef false "clauseLine" ((PTuple PWild (PCon "None"))) (EListLit))
 (DTypeSig false "bodyAt" (TyFun (TyCon "Env") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "bodyAt" ((PVar "env") (PVar "clauseLines") (PVar "ctx") (PVar "e")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "inClause") (EVar "clauseLines")) (EFieldAccess (EVar "ctx") "ctxDeclLoc"))) (EListLit) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "ctx") "ctxBinding")) (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "EMatch" (PVar "scrut") (PVar "arms")) () (EApp (EApp (EApp (EApp (EApp (EVar "matchArms") (EVar "env")) (EFieldAccess (EVar "ctx") "ctxDeclName")) (EFieldAccess (EVar "ctx") "ctxSpan")) (EVar "scrut")) (EVar "arms"))) (arm (PCon "ELetGroup" (PVar "binds") PWild) () (EApp (EApp (EDictApp "flatMap") (EApp (EVar "letBindFindings") (EVar "env"))) (EVar "binds"))) (arm PWild () (EListLit))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "bodyAt" ((PVar "env") (PVar "clauseLines") (PVar "ctx") (PVar "e")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "inClause") (EVar "clauseLines")) (EFieldAccess (EVar "ctx") "ctxDeclLoc"))) (EListLit) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "ctx") "ctxBinding")) (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "EMatch" (PVar "scrut") (PVar "arms")) () (EApp (EApp (EApp (EApp (EApp (EVar "matchArms") (EVar "env")) (EFieldAccess (EVar "ctx") "ctxDeclName")) (EFieldAccess (EVar "ctx") "ctxSpan")) (EVar "scrut")) (EVar "arms"))) (arm (PCon "ELetGroup" (PVar "binds") PWild) () (EApp (EApp (EDictApp "flatMap") (EApp (EVar "letBindFindings") (EVar "env"))) (EVar "binds"))) (arm PWild () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "inClause" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
 (DFunDef false "inClause" ((PVar "clauseLines") (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild))) (EApp (EApp (EVar "has") (EVar "line")) (EVar "clauseLines")))
 (DFunDef false "inClause" (PWild (PCon "None")) (EVar "False"))
@@ -665,7 +665,7 @@ siblingOf r x =
 (DFunDef false "matchFindings" ((PVar "env") (PVar "name") (PVar "loc") (PCon "EMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EApp (EApp (EVar "matchArms") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "scrut")) (EVar "arms")))
 (DFunDef false "matchFindings" (PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "groupFindings" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "groupFindings" ((PVar "env") (PVar "name") (PVar "clauses") (PVar "loc")) (EMatch (ETuple (EApp (EVar "init") (EVar "clauses")) (EApp (EVar "last") (EVar "clauses"))) (arm (PTuple (PCon "Some" (PAs "initCs" (PCons PWild (PCons PWild PWild)))) (PCon "Some" (PCon "FunClause" (PVar "pats") (PVar "body")))) () (EIf (EBinOp "&&" (EApp (EApp (EVar "allList") (EVar "irrefutable")) (EVar "pats")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "name")) (EVar "body")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstPosition") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "initCs")) (EVar "pats")) (EVar "body")) (EListLit))) (arm PWild () (EListLit))))
+(DFunDef false "groupFindings" ((PVar "env") (PVar "name") (PVar "clauses") (PVar "loc")) (EMatch (EApp (EVar "unsnoc") (EVar "clauses")) (arm (PCon "Some" (PTuple (PAs "initCs" (PCons PWild (PCons PWild PWild))) (PCon "FunClause" (PVar "pats") (PVar "body")))) () (EIf (EBinOp "&&" (EApp (EApp (EVar "allList") (EVar "irrefutable")) (EVar "pats")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "name")) (EVar "body")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstPosition") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "initCs")) (EVar "pats")) (EVar "body")) (EListLit))) (arm PWild () (EListLit))))
 (DTypeSig false "firstPosition" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "firstPosition" ((PVar "env") (PVar "name") (PVar "loc") (PVar "initCs") (PVar "pats") (PVar "body")) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "findMap") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "positionFinding") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "initCs")) (EVar "pats")) (EVar "body"))) (EApp (EVar "positionsOf") (EVar "pats")))) (DoExpr (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "found")))))
 (DTypeSig false "positionsOf" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Int"))))
@@ -708,8 +708,8 @@ siblingOf r x =
 (DTypeSig false "scrutVar" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "scrutVar" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "v")) () (EListLit (EVar "v"))) (arm PWild () (EListLit))))
 (DTypeSig false "ctorsOfPat" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "ctorsOfPat" ((PCon "PCon" (PVar "n") PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
-(DFunDef false "ctorsOfPat" ((PCon "PRec" (PVar "n") PWild PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
+(DFunDef false "ctorsOfPat" ((PCon "PCon" (PVar "n") PWild PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
+(DFunDef false "ctorsOfPat" ((PCon "PRec" (PVar "n") PWild PWild PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
 (DFunDef false "ctorsOfPat" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "ctorsOfPat") (EVar "p")))
 (DFunDef false "ctorsOfPat" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "ctorsOfPat") (EVar "p")))
 (DFunDef false "ctorsOfPat" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "ctorsOfPat")) (EVar "ps")))
@@ -721,11 +721,11 @@ siblingOf r x =
 (DTypeSig false "isVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "isVar" ((PVar "n") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "v")) () (EBinOp "==" (EVar "v") (EVar "n"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "constantOrInput" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "constantOrInput" ((PVar "inputs") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EWideLit" PWild PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "v")) () (EBinOp "||" (EApp (EVar "isCtorName") (EVar "v")) (EApp (EApp (EVar "anyList") (ELam ((PVar "_s")) (EBinOp "==" (EVar "_s") (EVar "v")))) (EVar "inputs")))) (arm (PCon "EListLit" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "es"))) (arm (PCon "ETuple" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EVar "inputs"))) (EVar "es"))) (arm (PCon "EUnOp" (PLit (LString "-")) (PVar "x") PWild) () (EApp (EApp (EVar "constantOrInput") (EListLit)) (EVar "x"))) (arm (PCon "EApp" PWild PWild) () (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EVar "ctorHead") (EVar "hd")) (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "args")))))) (arm PWild () (EVar "False"))))
+(DFunDef false "constantOrInput" ((PVar "inputs") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EWideLit" PWild PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "v")) () (EBinOp "||" (EApp (EVar "isCtorName") (EVar "v")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "v")))) (EVar "inputs")))) (arm (PCon "EListLit" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "es"))) (arm (PCon "ETuple" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EVar "inputs"))) (EVar "es"))) (arm (PCon "EUnOp" (PLit (LString "-")) (PVar "x") PWild) () (EApp (EApp (EVar "constantOrInput") (EListLit)) (EVar "x"))) (arm (PCon "EApp" PWild PWild) () (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EVar "ctorHead") (EVar "hd")) (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "args")))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "ctorHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "ctorHead" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "v")) () (EApp (EVar "isCtorName") (EVar "v"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "report" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "report" ((PVar "env") (PVar "name") (PVar "loc") (PVar "named")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "sumOf") (EVar "env"))) (EVar "named")) (arm (PCon "None") () (EListLit (EApp (EApp (EVar "finding") (EVar "loc")) (EApp (EVar "unknownMessage") (EVar "name"))))) (arm (PCon "Some" (PTuple (PVar "ty") (PVar "ctors"))) () (EBlock (DoLet false false (PVar "swallowed") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "_s")) (EBinOp "==" (EVar "_s") (EApp (EVar "fst") (EVar "c"))))) (EVar "named"))))) (EVar "ctors"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp ">=" (EApp (EVar "snd") (EVar "c")) (ELit (LInt 1))))) (EVar "swallowed")) (EListLit (EApp (EApp (EVar "finding") (EVar "loc")) (EApp (EApp (EApp (EVar "swallowMessage") (EVar "name")) (EVar "ty")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "swallowed"))))) (EListLit)))))))
+(DFunDef false "report" ((PVar "env") (PVar "name") (PVar "loc") (PVar "named")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "sumOf") (EVar "env"))) (EVar "named")) (arm (PCon "None") () (EListLit (EApp (EApp (EVar "finding") (EVar "loc")) (EApp (EVar "unknownMessage") (EVar "name"))))) (arm (PCon "Some" (PTuple (PVar "ty") (PVar "ctors"))) () (EBlock (DoLet false false (PVar "swallowed") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "fst") (EVar "c"))))) (EVar "named"))))) (EVar "ctors"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp ">=" (EApp (EVar "snd") (EVar "c")) (ELit (LInt 1))))) (EVar "swallowed")) (EListLit (EApp (EApp (EVar "finding") (EVar "loc")) (EApp (EApp (EApp (EVar "swallowMessage") (EVar "name")) (EVar "ty")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "swallowed"))))) (EListLit)))))))
 (DTypeSig false "finding" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Finding"))))
 (DFunDef false "finding" ((PVar "loc") (PVar "message")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameWalkerWildcard")) (fa "message" (EVar "message")) (fa "severity" (EVar "SevWarning")) (fa "loc" (EVar "loc")) (fa "fix" (EVar "noFix")))))
 (DTypeSig false "swallowMessage" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))

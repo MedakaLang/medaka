@@ -17,7 +17,7 @@
 -- Live differential (native oracle) gate — no golden to enshrine. Checked against
 -- the hand-derived value above, not just against each other.
 import aacfg.{aaf}
-import zzcfg.{Cfg}
+import zzcfg.{Cfg(..)}
 
 v : Cfg
 v = Cfg { fld = 7 }

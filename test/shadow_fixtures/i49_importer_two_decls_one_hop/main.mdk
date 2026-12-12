@@ -1,0 +1,5 @@
+-- L3 (#4953): the control at one hop; two declarations of `foo` through one hub are a
+-- located ambiguity on every verb
+import lib.hub1.{foo}
+
+main = println (foo 1)

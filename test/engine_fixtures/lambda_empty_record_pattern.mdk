@@ -1,0 +1,5 @@
+-- An empty record pattern `B {}` in a lambda parameter is a constructor test, not a wildcard.
+data B = B { k : Int }
+
+main : Int
+main = (B {} => 1) B { k = 7 }

@@ -1,0 +1,5 @@
+import pkg.inner.y as Y
+import link.y as Z
+
+main : <IO> Unit
+main = println "\{Y.val} \{Z.val}"

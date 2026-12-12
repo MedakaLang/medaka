@@ -1,0 +1,85 @@
+from pathlib import Path
+import sys,subprocess,re
+r,d=map(Path,sys.argv[1:]);vm=r/'runtime/vm';rt=vm.parent
+cc=['clang-21','-O2','-g','-pthread','-I'+str(vm),'-I'+str(rt)]
+header=(vm/'opcodes.h').read_text()
+names={int(n):name for name,n in re.findall(r'  MDK_BC_([A-Z_0-9]+) = (\d+),',header.split('MDK_BC_OPCODE_COUNT')[0])}
+names.update({max(names)+i:name for i,name in enumerate(('SLOT_CONST_INT','SLOT_INT_BRANCH','SLOT_INT_CALL'),1)})
+table=', '.join('"'+names[i]+'"' for i in range(len(names)))
+profile=r'''
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "object.h"
+static const char *names[] = {TABLE};
+typedef unsigned long long count;
+static count calls[256], pairs[256][256], sources[10][256], bins[10][6], reads[10], age[10][5];
+static unsigned prior=255, producer=255;
+static uintptr_t recent[8];
+#define MAX_FUN 32768
+static char labels[MAX_FUN][96];
+static count hits[MAX_FUN], boxes[MAX_FUN];
+static unsigned active=MAX_FUN;
+void number_step(unsigned op, unsigned id, const mdk_vm_function *f) {
+  ++calls[op];
+  if(prior!=255) ++pairs[prior][op];
+  prior=producer=op; active=id;
+  if(id>=MAX_FUN) abort();
+  if(!hits[id]) {
+    unsigned n=f->name_size<95?f->name_size:95;
+    memcpy(labels[id],f->name,n);
+  }
+  ++hits[id];
+}
+void number_box(unsigned kind,uint64_t bits, void *cell) {
+  ++sources[kind][producer]; if(active<MAX_FUN) ++boxes[active];
+  ++bins[kind][bits==0?0:bits==1?1:bits<256?2:bits<65536?3:bits<=UINT32_MAX?4:5];
+  memmove(recent+1,recent,sizeof(recent)-sizeof(*recent));
+  recent[0]=~(uintptr_t)cell;
+}
+void number_read(unsigned kind,uintptr_t address) {
+  ++reads[kind];unsigned i=0;
+  while(i<8 && recent[i]!=~address) ++i;
+  ++age[kind][i==0?0:i==1?1:i<4?2:i<8?3:4];
+}
+__attribute__((destructor)) static void save_data(void) {
+  const char *path=getenv("VM_NUMBER_COUNTS"); if(!path)return;
+  FILE *f=fopen(path,"w");if(!f)abort();
+  for(unsigned i=0;i<sizeof(names)/sizeof(*names);++i) {
+    if(calls[i])fprintf(f,"dispatch\t%s\t%llu\n",names[i],calls[i]);
+    for(unsigned j=0;j<sizeof(names)/sizeof(*names);++j)
+      if(pairs[i][j])fprintf(f,"transition\t%s\t%s\t%llu\n",names[i],names[j],pairs[i][j]);
+  }
+  for(unsigned k=0;k<10;++k) {
+    for(unsigned i=0;i<256;++i)if(sources[k][i])
+      fprintf(f,"box\t%u\t%s\t%llu\n",k,i<sizeof(names)/sizeof(*names)?names[i]:"setup",sources[k][i]);
+    for(unsigned i=0;i<6;++i)if(bins[k][i])fprintf(f,"bits\t%u\t%u\t%llu\n",k,i,bins[k][i]);
+    if(reads[k])fprintf(f,"read\t%u\t%llu\n",k,reads[k]);
+    for(unsigned i=0;i<5;++i)if(age[k][i])fprintf(f,"recent\t%u\t%u\t%llu\n",k,i,age[k][i]);
+  }
+  for(unsigned i=0;i<MAX_FUN;++i)if(hits[i])fprintf(f,"function\t%u\t%s\t%llu\t%llu\n",i,labels[i],hits[i],boxes[i]);
+  if(fclose(f))abort();
+}
+'''.replace('TABLE',table)
+(d/'counts.c').write_text(profile)
+prototypes='\nextern void number_step(unsigned,unsigned,const mdk_vm_function *);\nextern void number_box(unsigned,uint64_t,void *);\nextern void number_read(unsigned,uintptr_t);\n'
+objects=[]
+for name,edits in {
+'interp':[('  opcode = function->code[pc++];','\n  number_step(opcode,owner,function);')],
+'number':[('    cell[MDK_BOX_PAYLOAD_SLOT] = signed_bits(bits);','\n    number_box(kind,bits,cell);'),('    if (!cell || cell[0] != header) return 0;','\n    number_read(kind,(uintptr_t)cell);')],
+'integer':[('  if (!cell || cell[0] != header) return 0;','\n  number_read(header==MDK_U64_TAG?MDK_BC_KIND_U64:MDK_BC_KIND_I64,(uintptr_t)cell);'),('  cell[MDK_BOX_PAYLOAD_SLOT] = bits_word(bits);','\n  number_box(header==MDK_U64_TAG?MDK_BC_KIND_U64:MDK_BC_KIND_I64,bits,cell);')]
+}.items():
+    t=(vm/(name+'.c')).read_text()
+    for a,b in edits:
+        assert t.count(a)==1,(a,name)
+        t=t.replace(a,a+b)
+    src=d/(name+'.c');src.write_text('#include "object.h"\n'+prototypes+t)
+    obj=d/('count-'+name+'.o');subprocess.run(cc+['-c',src,'-o',obj],check=True)
+    objects.append(obj)
+s=(r/'.medaka.srcstamp').read_text().strip();assert re.fullmatch('[a-zA-Z0-9-]+',s),s
+(d/'stamp.c').write_text('const char mdk_build_fingerprint_str[]="'+s+'";\nconst char mdk_build_commit_str[]="bc85c2371";\nconst char mdk_build_date_str[]="2026-12-04";\nconst long long mdk_gc_initial_heap_bytes=134217728;\n')
+common=[d/'cli.o',d/'package.o',d/'stamp.c']
+allrt=sorted(d.glob('rt-*.o'));assert len(allrt)>15
+for arm,extra in [('control',allrt),('count',[*(p for p in allrt if p.stem not in ['rt-number','rt-integer','rt-interp']),*objects,d/'counts.c'])]:
+    subprocess.run(cc+common+extra+['-Wl,-u,mdk_pkg','-lgc','-lm','-ldl','-o',d/arm],check=True)

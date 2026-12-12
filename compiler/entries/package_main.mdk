@@ -1,0 +1,30 @@
+import tools.package_build.{buildPackageAt}
+import backend.package_interface.{encodeInterface}
+import entries.entry_support.{failWith}
+
+usage : String
+usage =
+  "usage: package_main <runtime.mdk> <core.mdk> <stdlib-root> <out-prefix>"
+
+-- Lowers and emits the whole stdlib as one package: `<out-prefix>.ll` is the
+-- native module and `<out-prefix>.mdkp` its interface.
+export
+oracleMain : Unit -> <IO, FileRead, FileWrite> Unit
+oracleMain () = match args ()
+  [runtimeP, coreP, stdlibRoot, out] =>
+    match build runtimeP coreP stdlibRoot out
+      Ok () => ()
+      Err reason => failWith reason
+  _ => failWith usage
+
+build : String ->
+  String ->
+  String ->
+  String ->
+  <IO, FileRead, FileWrite> Result String Unit
+build runtimeP coreP stdlibRoot out = do
+  artifact <- buildPackageAt runtimeP coreP stdlibRoot
+  _ <- writeFile "\{out}.ll" artifact.nativeText
+  writeFile "\{out}.mdkp" (encodeInterface artifact.packageInterface)
+
+main = oracleMain ()

@@ -1,0 +1,6 @@
+-- `size` reaches this module through a hub that re-exports it by name, without its
+-- interface `Sizeable` (docs/spec/SHADOW-SEMANTICS.md L5). The bare `size` is still
+-- the interface method, so every engine dispatches it at `Int`: 5 * 10 = 50.
+import method_size_through_hub.hub.{size}
+
+main = println (size 5)
