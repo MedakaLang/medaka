@@ -737,7 +737,7 @@ test "generator: run twice into a scratch directory, it writes the committed fil
 
 -- | The compiler's parse of `tls/lib/record_protection12.mdk`.
 parsedModule : Unit ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Result String (List Sexp))
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Result String (List Sexp))
 parsedModule () = moduleDecls (underRoot "tls/lib/record_protection12.mdk")
 
 -- | Whether the items of a `DData` node declare `name`.

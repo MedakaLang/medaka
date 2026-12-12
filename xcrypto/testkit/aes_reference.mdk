@@ -369,7 +369,7 @@ gcmTestCases = [
 -- | The compiler's parse of the module at `path`.
 export
 parseOf : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List Sexp)
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List Sexp)
 parseOf path = match moduleDecls path
   Err e => Err "could not run the compiler's parse of \{path}: \{e}"
   Ok parsed => mapErr (e => "could not parse \{path}: \{e}") parsed
@@ -454,7 +454,7 @@ declTableFindings decl =
    prefixed with its declaration. -}
 export
 tableFree : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List String)
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List String)
 tableFree path = map (decls => flatMap declTableFindings decls) (parseOf path)
 
 -- | The name of each `data` in `decls` that derives an interface.
@@ -477,7 +477,7 @@ dataName _ = None
    of its `data` that derive an interface. -}
 export
 dataFacts : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List String, Int, List String)
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List String, Int, List String)
 dataFacts path =
   map
     (decls => (

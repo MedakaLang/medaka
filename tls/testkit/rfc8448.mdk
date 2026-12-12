@@ -26,7 +26,7 @@ import string.{
   drop,
   endsWith,
   indexOf,
-  isAlpha,
+  isAlphaAscii,
   isDigit,
   join,
   lines,
@@ -212,7 +212,8 @@ tailOf r =
 isFieldName : String -> Bool
 isFieldName name = match toList (toChars name)
   [] => False
-  c :: cs => isAlpha c && all (x => isAlpha x || x == ' ' || x == '_') cs
+  c :: cs =>
+    isAlphaAscii c && all (x => isAlphaAscii x || x == ' ' || x == '_') cs
 
 -- | A line of hex nine spaces in, which continues the block before it.
 hexLineOf : String -> Option String

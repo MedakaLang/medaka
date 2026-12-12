@@ -934,7 +934,7 @@ withScratchTls moduleText name source grade =
   match traverse readModule copiedModules
     Err e => fail "could not read tls/lib: \{e}"
     Ok libs =>
-      let root = canonicalizePath (medakaRoot ())
+      let root = canonicalOrSelf (medakaRoot ())
       let modules =
         map
           (m => match m
@@ -1429,3 +1429,7 @@ lastAesRecord secret content before =
             (stateWith Aes128Gcm secret (gcmRecordLimit - 1))
             (recordOf whole))),
     ]
+
+-- | `path` with `.`, `..` and links resolved, or `path` itself when it cannot be resolved.
+canonicalOrSelf : String -> <FileRead> String
+canonicalOrSelf path = resultOr path (canonicalizePath path)

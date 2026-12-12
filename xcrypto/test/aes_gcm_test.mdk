@@ -589,7 +589,7 @@ test "lib/ghash.mdk and lib/aes_gcm.mdk have no impl and no deriving, for the ke
 -- | Whether the parse of the module at `path` declares each of `names`.
 declares : String ->
   List String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List Bool)
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List Bool)
 declares path names =
   map
     (decls => map (name => any (d => declLabel d == name) decls) names)

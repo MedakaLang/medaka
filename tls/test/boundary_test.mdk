@@ -356,7 +356,7 @@ fenceReport path decls =
 judgedAt : (String -> List Sexp -> (Int, List String)) ->
   String ->
   String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
 judgedAt report label path = do
   parsed <- moduleDecls path
   decls <- parsed
@@ -365,7 +365,7 @@ judgedAt report label path = do
 -- | The fence over the module at `path`, `label` naming it in a finding.
 fenceOf : String ->
   String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
 fenceOf label path = judgedAt fenceReport label path
 
 -- | `grade` of the fence over the scratch module `source`, written as a
@@ -579,7 +579,7 @@ entropyReportBy allowed path decls =
 -- finding.
 entropyOf : String ->
   String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
 entropyOf label path = judgedAt entropyReport label path
 
 -- | The module that makes the entropy, as `expectedLib` names it.
@@ -694,7 +694,7 @@ seededReport path decls =
 
 -- | `report` over every module of `tls/shell`.
 shellReports : (String -> List Sexp -> (Int, List String)) ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (Int, List String))
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (Int, List String))
 shellReports report =
   traverse (m => judgedAt report m (underRoot "tls/\{m}")) expectedShell
 

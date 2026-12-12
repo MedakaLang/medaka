@@ -131,8 +131,8 @@ import string.{
   contains,
   endsWith,
   fromChars,
-  isAlphaNum,
-  isUpper,
+  isAlphaNumAscii,
+  isUpperAscii,
   join,
   lines,
   startsWith,
@@ -266,7 +266,7 @@ charsOf s = toList (toChars s)
 
 -- | Whether `c` can be part of a label.
 isNameChar : Char -> Bool
-isNameChar c = isAlphaNum c || c == '_' || c == '.'
+isNameChar c = isAlphaNumAscii c || c == '_' || c == '.'
 
 -- | `c` added to the front of every open frame.
 pushAll : Char -> List (List Char) -> List (List Char)
@@ -362,7 +362,7 @@ atomLabels : String -> List String
 atomLabels atom =
   let name = takeWhile isNameChar (charsOf (trim atom))
   match name
-    c :: _ => if isUpper c then [fromChars name] else []
+    c :: _ => if isUpperAscii c then [fromChars name] else []
     [] => []
 
 {- | Every label named in any row of `line`, once each, in order of first
@@ -959,7 +959,7 @@ sectionLines inside (l :: rest) =
     sectionLines inside rest
 
 isKeyChar : Char -> Bool
-isKeyChar c = isAlphaNum c || c == '_' || c == '-'
+isKeyChar c = isAlphaNumAscii c || c == '_' || c == '-'
 
 -- | Whether `line` is exactly `name = "path"`, the path holding no quote or
 -- backslash.
@@ -1370,13 +1370,13 @@ scanModule ctx z v =
 ownFileOf : View -> <FileRead> List String
 ownFileOf v = match v.files
   Err _ => []
-  Ok files => ownFileFindings v.modulePath (canonicalizePath v.modulePath) files
+  Ok files => ownFileFindings v.modulePath (canonicalOrSelf v.modulePath) files
 
 -- | A module's canonical path and its loaded files, when they could be read.
 loadOf : View -> <FileRead> List (String, List String)
 loadOf v = match v.files
   Err _ => []
-  Ok files => [(canonicalizePath v.modulePath, files)]
+  Ok files => [(canonicalOrSelf v.modulePath, files)]
 
 -- | A zone and what the compiler shows of each of its modules.
 data Viewed = Viewed { zone : Zone, views : List View }
@@ -1387,7 +1387,7 @@ viewZone : String ->
   String ->
   Boundary ->
   Zone ->
-  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String Viewed
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Result String Viewed
 viewZone bin root b z = do
   paths <- modulesIn "\{root}/\{b.project}/\{z.dir}"
   let kept =
@@ -1427,7 +1427,7 @@ data Checked = Checked {
 projectFile : String -> String -> <FileRead> ProjectFile
 projectFile base f = ProjectFile {
   relative = optionOr f (stripPrefix base f),
-  resolved = canonicalizePath f,
+  resolved = canonicalOrSelf f,
 }
 
 -- | The deps-row directory `(n, e)` under `root`, as spelled.
@@ -1437,20 +1437,20 @@ spelledOf root (n, e) = do
   paths <- modulesIn dir
   Ok Spelled {
     spelling = [n, e],
-    spelledDir = canonicalizePath dir,
+    spelledDir = canonicalOrSelf dir,
     targets = map (projectFile dir) paths,
   }
 
 depDirOf : String -> (String, String) -> <FileRead> Dir
 depDirOf root p = Dir {
   name = pairName p,
-  canonical = canonicalizePath "\{root}/\{pairName p}",
+  canonical = canonicalOrSelf "\{root}/\{pairName p}",
 }
 
 depRootOf : String -> List (String, Checked) -> String -> <FileRead> DepRoot
 depRootOf root done n = DepRoot {
   depName = n,
-  depDir = canonicalizePath "\{root}/\{n}",
+  depDir = canonicalOrSelf "\{root}/\{n}",
   depLoads = lookup n done |> map (c => c.moduleLoads) |> optionOr [],
 }
 
@@ -1480,8 +1480,8 @@ resolvedIn root project text = match parseToml text
             Resolved {
               entry = n,
               written = p,
-              lands = canonicalizePath target,
-              wanted = canonicalizePath "\{root}/\{n}",
+              lands = canonicalOrSelf target,
+              wanted = canonicalOrSelf "\{root}/\{n}",
               packageName = packageOf "\{root}/\{n}/medaka.toml",
             },
           ]
@@ -1517,7 +1517,7 @@ manifestOf root project rows =
 scanProject : Call ->
   List (String, Checked) ->
   Boundary ->
-  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String Checked
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Result String Checked
 scanProject call done b = do
   let root = call.root
   let zones = zonesOf call.registry b
@@ -1545,7 +1545,7 @@ scanProject call done b = do
       map
         (n => Dir {
           name = n,
-          canonical = canonicalizePath "\{root}/\{b.project}/\{n}",
+          canonical = canonicalOrSelf "\{root}/\{b.project}/\{n}",
         })
         (namedDirs b),
     vetted =
@@ -1592,7 +1592,7 @@ checkProject : Call ->
   List String ->
   List (String, Checked) ->
   Boundary ->
-  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String (List (String, Checked))
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Result String (List (String, Checked))
 checkProject call stack done b = do
   withDeps <- checkDeps call (b.project :: stack) done (rowNames b)
   checked <- scanProject call withDeps b
@@ -1602,7 +1602,7 @@ checkDeps : Call ->
   List String ->
   List (String, Checked) ->
   List String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String (List (String, Checked))
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Result String (List (String, Checked))
 checkDeps call stack done names = go done names
   where
     go acc [] = Ok acc
@@ -1626,7 +1626,7 @@ checkDeps call stack done names = go done names
 export
 checkTree : String ->
   Boundary ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
 checkTree root b = checkTreeWith (medakaBin ()) root b
 
 -- | `checkTree`, with the compiler at `bin`.
@@ -1634,7 +1634,7 @@ export
 checkTreeWith : String ->
   String ->
   Boundary ->
-  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String Report
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Result String Report
 checkTreeWith bin given b = checkTreeIn bin given registered b
 
 {- | `checkTreeWith`, with `registry` naming the instance of each
@@ -1644,13 +1644,13 @@ checkTreeIn : String ->
   String ->
   List Boundary ->
   Boundary ->
-  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String Report
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Result String Report
 checkTreeIn bin given registry b = do
-  let stdlib = canonicalizePath (underRoot "stdlib")
+  let stdlib = canonicalOrSelf (underRoot "stdlib")
   modules <- stdlibModules stdlib
   let call = Call {
     bin = bin,
-    root = canonicalizePath given,
+    root = canonicalOrSelf given,
     registry = registry,
     callStdlib = stdlib,
     callModules = modules,
@@ -1667,7 +1667,7 @@ checkTreeIn bin given registry b = do
    otherwise read as a project whose pure directories are all absent. -}
 export
 checkBoundary : Boundary ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
 checkBoundary b =
   let root = medakaRoot ()
   let manifest = "\{root}/\{b.project}/medaka.toml"
@@ -1675,3 +1675,7 @@ checkBoundary b =
     checkTree root b
   else
     Err "the project \{b.project} has no manifest at \{manifest}"
+
+-- | `path` with `.`, `..` and links resolved, or `path` itself when it cannot be resolved.
+canonicalOrSelf : String -> <FileRead> String
+canonicalOrSelf path = resultOr path (canonicalizePath path)

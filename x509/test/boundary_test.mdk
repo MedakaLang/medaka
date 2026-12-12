@@ -231,7 +231,7 @@ systemReport path decls =
 judgedAt : (String -> List Sexp -> a) ->
   String ->
   String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String a
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String a
 judgedAt judge label path = do
   parsed <- moduleDecls path
   decls <- parsed
@@ -239,12 +239,12 @@ judgedAt judge label path = do
 
 -- | The fence over the module `m`, relative to `x509/`.
 systemOf : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
 systemOf m = judgedAt systemReport m (underRoot "x509/\{m}")
 
 -- | The names the group imports of `lib.trust` in the module `m` bring in.
 trustNames : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List String)
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List String)
 trustNames m =
   map
     (flatMap (u => optionOr [] (membersOf u.rest)))

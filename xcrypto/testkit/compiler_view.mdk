@@ -15,8 +15,8 @@ import string.{
   contains,
   fromChars,
   fromDigit,
-  isAlphaNum,
-  isUpper,
+  isAlphaNumAscii,
+  isUpperAscii,
   join,
   lines,
   split,
@@ -55,7 +55,7 @@ isBlank c = elem c [' ', '\n', '\t', '\r']
 
 -- | The characters of a bare atom: a tag, `true`, `None`, or a number.
 isAtomChar : Char -> Bool
-isAtomChar c = isAlphaNum c || elem c ['_', '.', '-', '+']
+isAtomChar c = isAlphaNumAscii c || elem c ['_', '.', '-', '+']
 
 {- | The S-expressions of `text`, in order.
 
@@ -164,7 +164,7 @@ membersOf _ = None
 isHeader : String -> Bool
 isHeader line = match stripPrefix "# " line
   Some name =>
-    name /= "" && all (c => isUpper c || c == '_') (toList (toChars name))
+    name /= "" && all (c => isUpperAscii c || c == '_') (toList (toChars name))
   None => False
 
 -- | The SOURCE line count a snapshot's META lines record.
@@ -282,7 +282,7 @@ renderedParse dir path ran =
    one, a parse that could not be rendered or read. -}
 export
 moduleDecls : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Result String (List Sexp))
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Result String (List Sexp))
 moduleDecls path = do
   dir <- scratchDir ()
   parseInto (medakaBin ()) dir path
@@ -314,12 +314,16 @@ parseInto bin dir path = do
 export
 viewModule : String ->
   String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String View
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Result String View
 viewModule bin path = do
   checked <- spawn bin ["check", path]
   listed <- spawn bin ["check", "--json", path]
   dir <- scratchDir ()
   decls <- parseInto bin dir path
   let files =
-    map (fs => map canonicalizePath fs) (loadedFiles (medakaRoot ()) listed.out)
+    map (fs => map canonicalOrSelf fs) (loadedFiles (medakaRoot ()) listed.out)
   Ok View { modulePath = path, check = checked, files = files, decls = decls }
+
+-- | `path` with `.`, `..` and links resolved, or `path` itself when it cannot be resolved.
+canonicalOrSelf : String -> <FileRead> String
+canonicalOrSelf path = resultOr path (canonicalizePath path)
