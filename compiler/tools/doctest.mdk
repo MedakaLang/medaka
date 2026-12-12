@@ -29,6 +29,7 @@ import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
 import regex.{Regex, mustCompile, isMatch, find}
 import string.{repeat, trimAscii}
+import list.{dropWhileEnd}
 
 -- ── Data ──────────────────────────────────────────────────────────────────
 
@@ -60,6 +61,31 @@ public export data ExResult =
   | Fail String String String
   -- message, expected, actual
   | Errored String  -- message
+
+-- [result] with what its test wrote to standard output ([out]) and standard
+-- error ([err]) under its message.  A pass carries neither: the report of a
+-- passing test is its one line.
+export
+withPrinted : String -> String -> ExResult -> ExResult
+withPrinted _ _ (Pass expected actual) = Pass expected actual
+withPrinted out err (Fail msg expected actual) =
+  Fail (printedUnder msg out err) expected actual
+withPrinted out err (Errored msg) = Errored (printedUnder msg out err)
+
+printedUnder : String -> String -> String -> String
+printedUnder msg out err =
+  joinNl
+    ([msg]
+      ++ printedBlock "standard output" out
+      ++ printedBlock "standard error" err)
+
+-- A stream's lines under a heading, or nothing when it holds no text.  The
+-- blank lines that end it are dropped: a probe ends each stream's part with
+-- one of its own.
+printedBlock : String -> String -> List String
+printedBlock stream text = match dropWhileEnd (== "") (splitNl text)
+  [] => []
+  lines => "printed on \{stream}:" :: map ("  " ++ _) lines
 
 public export data RunResult =
   RunResult Int Int Int Int (List (Example, ExResult))

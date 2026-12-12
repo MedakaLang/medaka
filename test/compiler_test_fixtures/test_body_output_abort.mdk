@@ -1,0 +1,7 @@
+import io.{eprintln}
+import test.{expectEqual}
+
+test "prints and panics" =
+  println "out before the panic"
+  eprintln "err before the panic"
+  if 1 + 1 == 2 then panic "boom" else expectEqual 5 5

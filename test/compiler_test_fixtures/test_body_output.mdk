@@ -1,0 +1,21 @@
+import io.{eprintln}
+import test.{expectEqual}
+
+test "prints and passes" =
+  println "out of a passing test"
+  eprintln "err of a passing test"
+  expectEqual 1 1
+
+test "prints and fails" =
+  println "out of the failing test"
+  println "a second line"
+  eprintln "err of the failing test"
+  expectEqual 1 2
+
+test "leaves a line open and passes" =
+  putStr "an open line"
+  expectEqual 2 2
+
+test "leaves a line open and fails" =
+  putStr "open at the failure"
+  expectEqual 3 4

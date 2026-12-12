@@ -9,6 +9,7 @@ import tools.doctest.{
   extractExamples,
   exampleInput,
   exampleExpected,
+  printedUnder,
   synthSrc,
   synthSrcNamed,
   withLineErrors,
@@ -119,3 +120,14 @@ test "each example's binding is under a name no module declares" =
   expectEqual
     (Ok ["$dt$0", "$dt$2"])
     (synthVerdict (Ok (buildSynthDecls synth)))
+
+test "what a failing test wrote goes under its message, each stream under its heading" = expectAll
+  [
+    expectEqual
+      "expected 1 but got 2\nprinted on standard output:\n  a\n  b\nprinted on standard error:\n  c"
+      (printedUnder "expected 1 but got 2" "a\nb\n\n" "c\n"),
+    expectEqual "boom" (printedUnder "boom" "" "\n"),
+    expectEqual
+      "boom\nprinted on standard output:\n  \n  x"
+      (printedUnder "boom" "\nx\n" ""),
+  ]

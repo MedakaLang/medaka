@@ -1,5 +1,5 @@
 # META
-source_lines=571
+source_lines=597
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -33,6 +33,7 @@ import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
 import regex.{Regex, mustCompile, isMatch, find}
 import string.{repeat, trimAscii}
+import list.{dropWhileEnd}
 
 -- ── Data ──────────────────────────────────────────────────────────────────
 
@@ -64,6 +65,31 @@ public export data ExResult =
   | Fail String String String
   -- message, expected, actual
   | Errored String  -- message
+
+-- [result] with what its test wrote to standard output ([out]) and standard
+-- error ([err]) under its message.  A pass carries neither: the report of a
+-- passing test is its one line.
+export
+withPrinted : String -> String -> ExResult -> ExResult
+withPrinted _ _ (Pass expected actual) = Pass expected actual
+withPrinted out err (Fail msg expected actual) =
+  Fail (printedUnder msg out err) expected actual
+withPrinted out err (Errored msg) = Errored (printedUnder msg out err)
+
+printedUnder : String -> String -> String -> String
+printedUnder msg out err =
+  joinNl
+    ([msg]
+      ++ printedBlock "standard output" out
+      ++ printedBlock "standard error" err)
+
+-- A stream's lines under a heading, or nothing when it holds no text.  The
+-- blank lines that end it are dropped: a probe ends each stream's part with
+-- one of its own.
+printedBlock : String -> String -> List String
+printedBlock stream text = match dropWhileEnd (== "") (splitNl text)
+  [] => []
+  lines => "printed on \{stream}:" :: map ("  " ++ _) lines
 
 public export data RunResult =
   RunResult Int Int Int Int (List (Example, ExResult))
@@ -584,6 +610,7 @@ isUse _ = False
 (DUse false (UseGroup ("json") ((mem "Json" true))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "find" false))))
 (DUse false (UseGroup ("string") ((mem "repeat" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("list") ((mem "dropWhileEnd" false))))
 (DData Public "Example" () ((variant "Example" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Int")))) ())
 (DTypeSig true "exampleInput" (TyFun (TyCon "Example") (TyCon "String")))
 (DFunDef false "exampleInput" ((PCon "Example" (PVar "i") PWild PWild)) (EVar "i"))
@@ -592,6 +619,14 @@ isUse _ = False
 (DTypeSig true "exampleLine" (TyFun (TyCon "Example") (TyCon "Int")))
 (DFunDef false "exampleLine" ((PCon "Example" PWild PWild (PVar "l"))) (EVar "l"))
 (DData Public "ExResult" () ((variant "Pass" (ConPos (TyCon "String") (TyCon "String"))) (variant "Fail" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "Errored" (ConPos (TyCon "String")))) ())
+(DTypeSig true "withPrinted" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ExResult") (TyCon "ExResult")))))
+(DFunDef false "withPrinted" (PWild PWild (PCon "Pass" (PVar "expected") (PVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")))
+(DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Fail" (PVar "msg") (PVar "expected") (PVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))) (EVar "expected")) (EVar "actual")))
+(DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Errored" (PVar "msg"))) (EApp (EVar "Errored") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))))
+(DTypeSig false "printedUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "printedUnder" ((PVar "msg") (PVar "out") (PVar "err")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (EVar "msg")) (EApp (EApp (EVar "printedBlock") (ELit (LString "standard output"))) (EVar "out"))) (EApp (EApp (EVar "printedBlock") (ELit (LString "standard error"))) (EVar "err")))))
+(DTypeSig false "printedBlock" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "printedBlock" ((PVar "stream") (PVar "text")) (EMatch (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitNl") (EVar "text"))) (arm (PList) () (EListLit)) (arm (PVar "lines") () (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "printed on ")) (EApp (EVar "$core.display") (EVar "stream"))) (ELit (LString ":"))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "  ")) (EVar "$sec$s")))) (EVar "lines"))))))
 (DData Public "RunResult" () ((variant "RunResult" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))) ())
 (DTypeSig true "runPassed" (TyFun (TyCon "RunResult") (TyCon "Int")))
 (DFunDef false "runPassed" ((PCon "RunResult" PWild (PVar "p") PWild PWild PWild)) (EVar "p"))
@@ -754,6 +789,7 @@ isUse _ = False
 (DUse false (UseGroup ("json") ((mem "Json" true))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "find" false))))
 (DUse false (UseGroup ("string") ((mem "repeat" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("list") ((mem "dropWhileEnd" false))))
 (DData Public "Example" () ((variant "Example" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Int")))) ())
 (DTypeSig true "exampleInput" (TyFun (TyCon "Example") (TyCon "String")))
 (DFunDef false "exampleInput" ((PCon "Example" (PVar "i") PWild PWild)) (EVar "i"))
@@ -762,6 +798,14 @@ isUse _ = False
 (DTypeSig true "exampleLine" (TyFun (TyCon "Example") (TyCon "Int")))
 (DFunDef false "exampleLine" ((PCon "Example" PWild PWild (PVar "l"))) (EVar "l"))
 (DData Public "ExResult" () ((variant "Pass" (ConPos (TyCon "String") (TyCon "String"))) (variant "Fail" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "Errored" (ConPos (TyCon "String")))) ())
+(DTypeSig true "withPrinted" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ExResult") (TyCon "ExResult")))))
+(DFunDef false "withPrinted" (PWild PWild (PCon "Pass" (PVar "expected") (PVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")))
+(DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Fail" (PVar "msg") (PVar "expected") (PVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))) (EVar "expected")) (EVar "actual")))
+(DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Errored" (PVar "msg"))) (EApp (EVar "Errored") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))))
+(DTypeSig false "printedUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "printedUnder" ((PVar "msg") (PVar "out") (PVar "err")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (EVar "msg")) (EApp (EApp (EVar "printedBlock") (ELit (LString "standard output"))) (EVar "out"))) (EApp (EApp (EVar "printedBlock") (ELit (LString "standard error"))) (EVar "err")))))
+(DTypeSig false "printedBlock" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "printedBlock" ((PVar "stream") (PVar "text")) (EMatch (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitNl") (EVar "text"))) (arm (PList) () (EListLit)) (arm (PVar "lines") () (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "printed on ")) (EApp (EVar "$core.display") (EVar "stream"))) (ELit (LString ":"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "  ")) (EVar "$sec$s")))) (EVar "lines"))))))
 (DData Public "RunResult" () ((variant "RunResult" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))) ())
 (DTypeSig true "runPassed" (TyFun (TyCon "RunResult") (TyCon "Int")))
 (DFunDef false "runPassed" ((PCon "RunResult" PWild (PVar "p") PWild PWild PWild)) (EVar "p"))

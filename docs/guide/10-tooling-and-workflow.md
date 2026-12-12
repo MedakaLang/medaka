@@ -141,9 +141,10 @@ file, the one `medaka run --policy` reads, and a policy that grants `Exec` lets
 those tests run. The flag is an error with any other engine, because a natively
 built test is held to nothing. The policy has to grant everything the tests
 perform, the scratch files a helper writes and the environment variables it
-reads included, and a refusal names what is missing. Writing the report and
-drawing the cases of a property are the runner's own work, so `Stdout` and
-`Rand` are granted besides what the file grants.
+reads included, and a refusal names what is missing. Writing the report,
+marking on standard error where each test starts and drawing the cases of a
+property are the runner's own work, so `Stdout`, `Stderr` and `Rand` are granted
+besides what the file grants.
 
 `--filter <substring>` narrows a run to the tests whose name, or for a doctest
 whose expression, contains the substring.

@@ -288,10 +288,11 @@ policyRefusal terms analysis = do
           (entryLoc analysis.tiEntryDecls))
 
 -- What a run is granted besides its policy.  A probe of `medaka test` writes
--- the report to standard output and draws the cases of a property, which are
--- the verb's doing and not a test's.
+-- the report to standard output, marks on standard error where each test
+-- starts, and draws the cases of a property, which are the verb's doing and
+-- not a test's.
 harnessGrants : RunAsker -> List (String, EffParamTy)
-harnessGrants TestVerb = [("Stdout", EPTop), ("Rand", EPTop)]
+harnessGrants TestVerb = [("Stdout", EPTop), ("Stderr", EPTop), ("Rand", EPTop)]
 harnessGrants RunVerb = []
 
 policyDiag : RunAsker ->

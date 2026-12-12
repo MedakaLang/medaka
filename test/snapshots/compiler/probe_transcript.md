@@ -1,5 +1,5 @@
 # META
-source_lines=502
+source_lines=524
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -71,7 +71,8 @@ import frontend.lexer.{
 }
 import support.util.{joinNl, reverseL, splitNl, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
-import string.{replaceAll, toInt, trimAscii}
+import string.{indexOf, replaceAll, toInt, trimAscii}
+import list.{last}
 
 -- One native arm's part of a merged probe (`tools/native_probe.mdk`): the
 -- sentinel prefix its transcript is read under, its import lines, its
@@ -153,6 +154,14 @@ probeNameNonce nonce = replaceAll "-" "_" nonce
 export
 runtimeAlias : String -> String
 runtimeAlias nonce = "NpRuntime_\{probeNameNonce nonce}"
+
+-- The alias a probe reaches the stdlib's `io` under (`ioShimModule`): the
+-- runtime catalog exports neither `getEnv` nor a write to standard error, and
+-- through the generated dependency a target module named `io` cannot stand in
+-- for the stdlib's.
+export
+ioAlias : String -> String
+ioAlias nonce = "NpIo_\{probeNameNonce nonce}"
 
 -- Tag of the start chunk for test index `i`.  It is printed BEFORE the body is
 -- forced, so a panicking body is named rather than blamed on its predecessor.
@@ -406,6 +415,19 @@ firstNonEmptyLine (l :: rest)
   | trimAscii l == "" = firstNonEmptyLine rest
   | otherwise = trimAscii l
 
+-- The line of an aborted child's stderr that says why it died.  When the child
+-- aborted itself, the runtime's one-line abort message ends its stderr, so the
+-- last line holding the marker is it and a body's earlier marker-shaped line is
+-- not.  A child killed from outside has no abort line to find, and the first
+-- line that is not blank stands in.
+export
+abortLine : List String -> String
+abortLine stderrLines =
+  match (last
+    (filter (line => isSome (indexOf "runtime error [E-" line)) stderrLines))
+    Some line => trimAscii line
+    None => firstNonEmptyLine stderrLines
+
 -- What a target's own top-level `main` is renamed to inside a probe.  It is
 -- a unit function, not a value: a top-level value other than `main` must have
 -- an empty effect row, and the target's `main` may perform effects.  Nothing
@@ -509,7 +531,8 @@ applyEdit (UnitArg _ col) l =
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false) (mem "lineStartsOf" false) (mem "offsetToLineColFast" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
-(DUse false (UseGroup ("string") ((mem "replaceAll" false) (mem "toInt" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "replaceAll" false) (mem "toInt" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("list") ((mem "last" false))))
 (DData Public "Section" () ((variant "Section" (ConNamed (field "secPrefix" (TyCon "String")) (field "secImports" (TyApp (TyCon "List") (TyCon "String"))) (field "secDecls" (TyApp (TyCon "List") (TyCon "String"))) (field "secEntry" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig true "testSeedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "testSeedRef" () (EApp (EVar "Ref") (EVar "None")))
@@ -533,6 +556,8 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "probeNameNonce" ((PVar "nonce")) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "-"))) (ELit (LString "_"))) (EVar "nonce")))
 (DTypeSig true "runtimeAlias" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runtimeAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpRuntime_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
+(DTypeSig true "ioAlias" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "ioAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpIo_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
 (DTypeSig true "startTag" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "startTag" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ".start"))))
 (DTypeSig true "runtimeDependencyPrefix" (TyCon "String"))
@@ -602,6 +627,8 @@ applyEdit (UnitArg _ col) l =
 (DTypeSig true "firstNonEmptyLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "firstNonEmptyLine" ((PList)) (ELit (LString "")))
 (DFunDef false "firstNonEmptyLine" ((PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "l")) (ELit (LString ""))) (EApp (EVar "firstNonEmptyLine") (EVar "rest")) (EIf (EVar "otherwise") (EApp (EVar "trimAscii") (EVar "l")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "abortLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
+(DFunDef false "abortLine" ((PVar "stderrLines")) (EMatch (EApp (EVar "last") (EApp (EApp (EVar "filter") (ELam ((PVar "line")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (ELit (LString "runtime error [E-"))) (EVar "line"))))) (EVar "stderrLines"))) (arm (PCon "Some" (PVar "line")) () (EApp (EVar "trimAscii") (EVar "line"))) (arm (PCon "None") () (EApp (EVar "firstNonEmptyLine") (EVar "stderrLines")))))
 (DTypeSig true "userMainName" (TyCon "String"))
 (DFunDef false "userMainName" () (ELit (LString "__probe_user_main__")))
 (DTypeSig true "renameUserMain" (TyFun (TyCon "String") (TyCon "String")))
@@ -639,7 +666,8 @@ applyEdit (UnitArg _ col) l =
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false) (mem "lineStartsOf" false) (mem "offsetToLineColFast" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
-(DUse false (UseGroup ("string") ((mem "replaceAll" false) (mem "toInt" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "replaceAll" false) (mem "toInt" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("list") ((mem "last" false))))
 (DData Public "Section" () ((variant "Section" (ConNamed (field "secPrefix" (TyCon "String")) (field "secImports" (TyApp (TyCon "List") (TyCon "String"))) (field "secDecls" (TyApp (TyCon "List") (TyCon "String"))) (field "secEntry" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig true "testSeedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "testSeedRef" () (EApp (EVar "Ref") (EVar "None")))
@@ -663,6 +691,8 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "probeNameNonce" ((PVar "nonce")) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "-"))) (ELit (LString "_"))) (EVar "nonce")))
 (DTypeSig true "runtimeAlias" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runtimeAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpRuntime_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
+(DTypeSig true "ioAlias" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "ioAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpIo_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
 (DTypeSig true "startTag" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "startTag" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ".start"))))
 (DTypeSig true "runtimeDependencyPrefix" (TyCon "String"))
@@ -732,6 +762,8 @@ applyEdit (UnitArg _ col) l =
 (DTypeSig true "firstNonEmptyLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "firstNonEmptyLine" ((PList)) (ELit (LString "")))
 (DFunDef false "firstNonEmptyLine" ((PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "l")) (ELit (LString ""))) (EApp (EVar "firstNonEmptyLine") (EVar "rest")) (EIf (EVar "otherwise") (EApp (EVar "trimAscii") (EVar "l")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "abortLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
+(DFunDef false "abortLine" ((PVar "stderrLines")) (EMatch (EApp (EVar "last") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "line")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (ELit (LString "runtime error [E-"))) (EVar "line"))))) (EVar "stderrLines"))) (arm (PCon "Some" (PVar "line")) () (EApp (EVar "trimAscii") (EVar "line"))) (arm (PCon "None") () (EApp (EVar "firstNonEmptyLine") (EVar "stderrLines")))))
 (DTypeSig true "userMainName" (TyCon "String"))
 (DFunDef false "userMainName" () (ELit (LString "__probe_user_main__")))
 (DTypeSig true "renameUserMain" (TyFun (TyCon "String") (TyCon "String")))

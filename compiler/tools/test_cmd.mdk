@@ -140,6 +140,8 @@ import eval.eval.{
   evalModulesRootEnvFacts,
   currentEvalFile,
   modulePathMap,
+  readOutput,
+  resetOutput,
   testCapableExterns,
   seedRunRng,
   runJsonMode,
@@ -151,6 +153,7 @@ import eval.eval.{
 import tools.doctest.{
   Example,
   ExResult(..),
+  withPrinted,
   RunResult(..),
   Engine(..),
   engineName,
@@ -229,7 +232,7 @@ import tools.eval_props.{
   takeEvalPropBootstrap,
 }
 import tools.probe_transcript.{
-  firstNonEmptyLine, testSeedRef, testPolicyRef, policyFlagArgs, seedEnvArgs,
+  abortLine, testSeedRef, testPolicyRef, policyFlagArgs, seedEnvArgs,
   runUnderSeed
 }
 import tools.run_policy.{readPolicy}
@@ -326,7 +329,7 @@ import args.{
 }
 import json.{Json(..), jObject, jArray, stringify}
 import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
-import list.{take, drop, nub, indexed, last, zipWith}
+import list.{take, drop, nub, indexed, zipWith}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -4121,22 +4124,12 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
     )
 
 -- [summary] says what aborted; the detail quotes the panic's own line from the
--- worker's stderr, and without one the first non-empty line. When the worker
--- aborted itself, the runtime's one-line abort message ends its stderr, so the
--- last line holding the marker is it and a body's earlier marker-shaped line is
--- not. A worker killed from outside has no abort line to find.
+-- worker's stderr, and without one the first non-empty line (`abortLine`).
 workerAbortDetail : String -> Int -> String -> String
 workerAbortDetail summary code stderr =
   let quoted = abortLine (splitNl stderr)
   "\{summary} (exit \{intToString code})"
     ++ (if quoted == "" then "" else " — \{quoted}")
-
-abortLine : List String -> String
-abortLine stderrLines =
-  match (last
-    (filter (line => isSome (indexOf "runtime error [E-" line)) stderrLines))
-    Some line => trimAscii line
-    None => firstNonEmptyLine stderrLines
 
 -- The target, the filter, the property count, then each request's fields: the
 -- properties as name, seed, cases and the tests as index, name, line, each a
@@ -4553,7 +4546,14 @@ runRequestedTests nonce env tests requests0 = go 0 requests0
       match drop index tests
         (selectedName, selectedLine, body) :: _ if selectedName == name
           && selectedLine == line =>
-          emitEvalTestRow nonce tag name line (runOneTestEnv env body)
+          resetOutput ()
+          let result = runOneTestEnv env body
+          emitEvalTestRow
+            nonce
+            tag
+            name
+            line
+            (withPrinted (readOutput ()) "" result)
         _ =>
           emitEvalTestRow
             nonce
@@ -5562,7 +5562,8 @@ testHelpText = stringConcat [
   "                      the VM starts a program under a policy. Without one, a\n",
   "                      test that starts a subprocess is refused on the VM;\n",
   "                      under a policy that grants `Exec` it runs. The report\n",
-  "                      is written to standard output, so `Stdout` is granted\n",
+  "                      is written to standard output and each test is marked\n",
+  "                      on standard error, so `Stdout` and `Stderr` are granted\n",
   "                      besides what the file grants\n", "\n",
   "  --eval-worker         internal evaluator worker, invoked by the test runner\n",
   "\n",

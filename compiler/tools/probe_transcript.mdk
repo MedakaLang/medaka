@@ -67,7 +67,8 @@ import frontend.lexer.{
 }
 import support.util.{joinNl, reverseL, splitNl, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
-import string.{replaceAll, toInt, trimAscii}
+import string.{indexOf, replaceAll, toInt, trimAscii}
+import list.{last}
 
 -- One native arm's part of a merged probe (`tools/native_probe.mdk`): the
 -- sentinel prefix its transcript is read under, its import lines, its
@@ -149,6 +150,14 @@ probeNameNonce nonce = replaceAll "-" "_" nonce
 export
 runtimeAlias : String -> String
 runtimeAlias nonce = "NpRuntime_\{probeNameNonce nonce}"
+
+-- The alias a probe reaches the stdlib's `io` under (`ioShimModule`): the
+-- runtime catalog exports neither `getEnv` nor a write to standard error, and
+-- through the generated dependency a target module named `io` cannot stand in
+-- for the stdlib's.
+export
+ioAlias : String -> String
+ioAlias nonce = "NpIo_\{probeNameNonce nonce}"
 
 -- Tag of the start chunk for test index `i`.  It is printed BEFORE the body is
 -- forced, so a panicking body is named rather than blamed on its predecessor.
@@ -401,6 +410,19 @@ firstNonEmptyLine [] = ""
 firstNonEmptyLine (l :: rest)
   | trimAscii l == "" = firstNonEmptyLine rest
   | otherwise = trimAscii l
+
+-- The line of an aborted child's stderr that says why it died.  When the child
+-- aborted itself, the runtime's one-line abort message ends its stderr, so the
+-- last line holding the marker is it and a body's earlier marker-shaped line is
+-- not.  A child killed from outside has no abort line to find, and the first
+-- line that is not blank stands in.
+export
+abortLine : List String -> String
+abortLine stderrLines =
+  match (last
+    (filter (line => isSome (indexOf "runtime error [E-" line)) stderrLines))
+    Some line => trimAscii line
+    None => firstNonEmptyLine stderrLines
 
 -- What a target's own top-level `main` is renamed to inside a probe.  It is
 -- a unit function, not a value: a top-level value other than `main` must have

@@ -1,5 +1,5 @@
 # META
-source_lines=450
+source_lines=445
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_probe.mdk — one native probe build for all the native
@@ -59,6 +59,7 @@ import tools.probe_transcript.{
   runtimeAlias,
   runtimeDependencyName,
   runtimeShimModule,
+  ioAlias,
   ioShimModule,
 }
 import tools.doctest.{Example, ExResult, RunResult(..), buildDetailsFrom}
@@ -313,12 +314,6 @@ dispatchLines nonce k (_ :: rest) =
   "  \"\{sectionKey k}\" => \{entryName nonce k} ()"
     :: dispatchLines nonce (k + 1) rest
 
--- The runtime catalog does not export `getEnv`; `io`'s wrapper is reached
--- through the same generated dependency, so a target module named `io` cannot
--- stand in for it.
-ioAlias : String -> String
-ioAlias nonce = "NpIo_\{probeNameNonce nonce}"
-
 entryName : String -> Int -> String
 entryName nonce k = "__nps_\{probeNameNonce nonce}_\{intToString k}__"
 
@@ -461,7 +456,7 @@ propResult _ = None
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbe" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Section" true) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "ioShimModule" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Section" true) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "ioAlias" false) (mem "ioShimModule" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testResultsFromRun" false) (mem "testSection" false))))
@@ -510,8 +505,6 @@ propResult _ = None
 (DTypeSig false "dispatchLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Section")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "dispatchLines" (PWild PWild (PList)) (EListLit))
 (DFunDef false "dispatchLines" ((PVar "nonce") (PVar "k") (PCons PWild (PVar "rest"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  \"")) (EApp (EVar "$core.display") (EApp (EVar "sectionKey") (EVar "k")))) (ELit (LString "\" => "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "entryName") (EVar "nonce")) (EVar "k")))) (ELit (LString " ()"))) (EApp (EApp (EApp (EVar "dispatchLines") (EVar "nonce")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "rest"))))
-(DTypeSig false "ioAlias" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "ioAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpIo_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
 (DTypeSig false "entryName" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "entryName" ((PVar "nonce") (PVar "k")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "__nps_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString "_"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString "__"))))
 (DTypeSig false "sectionKey" (TyFun (TyCon "Int") (TyCon "String")))
@@ -562,7 +555,7 @@ propResult _ = None
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbe" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Section" true) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "ioShimModule" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Section" true) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "ioAlias" false) (mem "ioShimModule" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testResultsFromRun" false) (mem "testSection" false))))
@@ -611,8 +604,6 @@ propResult _ = None
 (DTypeSig false "dispatchLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Section")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "dispatchLines" (PWild PWild (PList)) (EListLit))
 (DFunDef false "dispatchLines" ((PVar "nonce") (PVar "k") (PCons PWild (PVar "rest"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  \"")) (EApp (EVar "$core.display") (EApp (EVar "sectionKey") (EVar "k")))) (ELit (LString "\" => "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "entryName") (EVar "nonce")) (EVar "k")))) (ELit (LString " ()"))) (EApp (EApp (EApp (EVar "dispatchLines") (EVar "nonce")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "rest"))))
-(DTypeSig false "ioAlias" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "ioAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpIo_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
 (DTypeSig false "entryName" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "entryName" ((PVar "nonce") (PVar "k")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "__nps_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString "_"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString "__"))))
 (DTypeSig false "sectionKey" (TyFun (TyCon "Int") (TyCon "String")))
