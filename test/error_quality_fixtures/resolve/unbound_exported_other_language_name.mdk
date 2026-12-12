@@ -1,0 +1,2 @@
+-- Three modules export a `concat`, and other languages give that name to what the prelude calls `flat`.
+main = println (debug (concat [[1], [2]]))

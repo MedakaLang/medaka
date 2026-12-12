@@ -288,6 +288,7 @@ placeholderNote : String
 ppResError : ResError -> String
 preludeAlias : Env -> Scope -> String -> Option String
 preludeNameImport : PreludeNames -> ResError -> ResError
+preludeNameNote : String -> String
 preludeScopeFor : Option (Int, Int) -> List Decl -> List Decl -> PreludeScope
 preludeScopeMemoRef : Ref (Option ((Int, Int), PreludeScope))
 preludeScopeOf : List Decl -> List Decl -> PreludeScope

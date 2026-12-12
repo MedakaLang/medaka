@@ -613,9 +613,8 @@ internalExterns = [
   "vmPackageInterface", "vmRunScalar", "vmExecuteReported", "vmOpenSession",
   "vmLoadInput", "vmRunValue", "vmReadBinding", "vmValueScalar",
   "fileOpenReadRaw", "fileOpenWriteRaw", "fileOpenAppendRaw",
-  "createPrivateEntryRaw", "fileReadRaw",
-  "fileWriteRaw", "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw",
-  "fileCloseWriteRaw"
+  "createPrivateEntryRaw", "fileReadRaw", "fileWriteRaw", "fileSeekReadRaw",
+  "fileSeekWriteRaw", "fileCloseReadRaw", "fileCloseWriteRaw"
 ]
 
 -- Whether a module is exempt from the internal-extern guard: internal access is
@@ -1720,6 +1719,7 @@ haskellValueAliases = [
   ("foldr", "foldRight"),
   ("foldl", "fold"),
   ("concatMap", "flatMap"),
+  ("concat", "flat"),
   ("mapM_", "each"),
   ("forM_", "each"),
   ("traverse_", "each"),
@@ -1868,6 +1868,16 @@ haskellCtorAliases = [
   ("EQ", "Eq"),
   ("GT", "Gt"),
 ]
+
+-- Added to the import answer for a name that another language also gives to a
+-- prelude value: the modules that export the name may not hold the function
+-- the writer has in mind.
+preludeNameNote : String -> String
+preludeNameNote n =
+  match lookupAssoc n (haskellValueAliases ++ foreignValueAliases)
+    Some sug =>
+      "; or write `\{sug}`, the prelude's name for what other languages call `\{n}`"
+    None => ""
 
 -- A constructor as a language other than Haskell names it.
 foreignCtorAliases : List (String, String)
@@ -3867,7 +3877,7 @@ ppResError (UnboundVariable n _ s) = match s
     Some note => "unbound variable `\{n}`: \{note}"
     None => "unbound variable `\{n}`"
 ppResError (UnboundVariableExported n ms _) =
-  "unbound variable `\{n}`; add \{importChoices n ms}"
+  "unbound variable `\{n}`; add \{importChoices n ms}\{preludeNameNote n}"
 ppResError (UnboundVariableRenamed n sug ms _) =
   "unbound variable `\{n}`; did you mean `\{sug}`? add \{importChoices sug ms}"
 ppResError (UnboundVariableIsModule n _) =
