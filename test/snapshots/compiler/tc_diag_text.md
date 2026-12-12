@@ -1,5 +1,5 @@
 # META
-source_lines=1706
+source_lines=1714
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -87,6 +87,7 @@ import support.util.{
   joinWith,
   listLen,
   reverseL,
+  setRefName,
   sortUniqS,
   splitOnChar,
   startsWith,
@@ -906,6 +907,13 @@ overAppliedMsg : String -> Int -> Int -> String
 overAppliedMsg name takes applied =
   "`\{name}` takes \{argumentCount takes} but is applied to \{intToString applied}"
 
+-- A callee name as a message spells it: a generated name is rendered by its role
+-- (the write behind `:=` is `setRef`), since the generated name itself is
+-- unspellable in source and so names nothing a reader can look up.
+export
+calleeSpelling : String -> String
+calleeSpelling n = if n == setRefName then "setRef" else n
+
 -- The callee as a message names it: backticked when known, else a generic phrase.
 calleeLabel : Option String -> String
 calleeLabel (Some n) = "`\{n}`"
@@ -1717,7 +1725,7 @@ helpText help = Some help
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "effLabelName" false) (mem "Effvar" true) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authIsTop" false) (mem "Authority" true))))
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -1963,6 +1971,8 @@ helpText help = Some help
 (DFunDef false "notAFunctionHint" ((PCon "None")) (ELit (LString "this is a value, not a function; remove the argument")))
 (DTypeSig true "overAppliedMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "overAppliedMsg" ((PVar "name") (PVar "takes") (PVar "applied")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes "))) (EApp (EVar "$core.display") (EApp (EVar "argumentCount") (EVar "takes")))) (ELit (LString " but is applied to "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "applied")))) (ELit (LString ""))))
+(DTypeSig true "calleeSpelling" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "calleeSpelling" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "setRefName")) (ELit (LString "setRef")) (EVar "n")))
 (DTypeSig false "calleeLabel" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
 (DFunDef false "calleeLabel" ((PCon "Some" (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "calleeLabel" ((PCon "None")) (ELit (LString "this function")))
@@ -2234,7 +2244,7 @@ helpText help = Some help
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "effLabelName" false) (mem "Effvar" true) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authIsTop" false) (mem "Authority" true))))
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -2480,6 +2490,8 @@ helpText help = Some help
 (DFunDef false "notAFunctionHint" ((PCon "None")) (ELit (LString "this is a value, not a function; remove the argument")))
 (DTypeSig true "overAppliedMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "overAppliedMsg" ((PVar "name") (PVar "takes") (PVar "applied")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes "))) (EApp (EVar "$core.display") (EApp (EVar "argumentCount") (EVar "takes")))) (ELit (LString " but is applied to "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "applied")))) (ELit (LString ""))))
+(DTypeSig true "calleeSpelling" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "calleeSpelling" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "setRefName")) (ELit (LString "setRef")) (EVar "n")))
 (DTypeSig false "calleeLabel" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
 (DFunDef false "calleeLabel" ((PCon "Some" (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "calleeLabel" ((PCon "None")) (ELit (LString "this function")))

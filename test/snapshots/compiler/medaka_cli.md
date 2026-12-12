@@ -1,5 +1,5 @@
 # META
-source_lines=3805
+source_lines=3836
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
@@ -191,10 +191,11 @@ import tools.test_cmd.{
   cliSeedOnFailure,
   checkTestMdkRoster,
   testFilesGo,
-  runEvalPropsWorker,
+  runEvalWorker,
 }
 import tools.probe_transcript.{testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
+import tools.eval_props.{EvalWorkerRequest(..)}
 import tools.doctest.{Engine(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
@@ -389,6 +390,11 @@ sourceStalenessVerdict _ = match buildSources ()
 -- MEDAKA_STRICT keeps its hard stop and keeps printing prose: it exits before
 -- any envelope can exist, so prose is the only channel there is.
 checkSourceStaleness : BuildSources -> List String -> <IO> Unit
+-- The interpreter worker child (`test --eval-worker`) of the `medaka test` CLI
+-- is the binary its parent just checked, and the parent forwards the child's
+-- stderr to the user. MEDAKA_STRICT still stops it.
+checkSourceStaleness _ ("test" :: "--eval-worker" :: _)
+  | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness (StaleSources compilerDir) argv =
   let msg =
     "warning: this ./medaka was built from compiler source that differs from "
@@ -2262,9 +2268,9 @@ runTestCmd argv0 =
   -- `--filter zzz` must both parse; that normalisation and the unknown-flag
   -- check are `args.mdk`'s job.
   let a = requireArgs testArgSpec argv0
-  if flag "--props-worker" a then
+  if flag "--eval-worker" a then
     flushStaleNoticeProse ()
-    runPropsWorkerCmd a
+    runEvalWorkerCmd a
   else match parseTestEngines a
     Err msg => testDie "medaka test: \{msg}"
     Ok engines => match parseTestCasesFlag a
@@ -2319,34 +2325,59 @@ runTestTargets engines report cases filterOpt seedOpt jsonMode a =
       else
         runTestManyTargets engines report cases filterOpt seedOpt targets
 
--- The supervisor sends a target followed by JSON-string encoded exact `(name,
--- seed, cases)` triples. These are internal replay requests, so they do not share
--- normal test's target expansion or user-facing defaulting rules.
-runPropsWorkerCmd : Args -> <IO> Unit
-runPropsWorkerCmd a = match parsePropsWorkerPositionals a.positionals
-  Err message => dieMsg "medaka test --props-worker: \{message}"
-  Ok (target, requests) => runEvalPropsWorker target requests
+-- The supervisor sends the target, the `--filter` value (a JSON string, or
+-- null for none), the property count N, N JSON-string encoded exact `(name,
+-- seed, cases)` triples, then one `(index, name, line)` triple per `test`:
+-- `index` is the test's position among the file's selected tests. These are
+-- internal replay requests, so they do not share normal test's target
+-- expansion or user-facing defaulting rules.
+runEvalWorkerCmd : Args -> <IO> Unit
+runEvalWorkerCmd a = match parseEvalWorkerPositionals a.positionals
+  Err message => dieMsg "medaka test --eval-worker: \{message}"
+  Ok (target, filterOpt, requests) => runEvalWorker target filterOpt requests
 
-parsePropsWorkerPositionals : List String ->
-  Result String (String, List PropRequest)
-parsePropsWorkerPositionals [] =
-  Err "expected a target and zero or more property request triples"
-parsePropsWorkerPositionals (target :: fields) =
-  map (requests => (target, requests)) (parsePropsWorkerRequests fields)
+parseEvalWorkerPositionals : List String ->
+  Result String (String, Option String, List EvalWorkerRequest)
+parseEvalWorkerPositionals (target :: filterText :: countText :: fields) = do
+  filterOpt <- parseWorkerFilter filterText
+  count <- parseWorkerInt "property count" countText
+  requests <- parseEvalWorkerRequests count fields
+  Ok (target, filterOpt, requests)
+parseEvalWorkerPositionals _ =
+  Err "expected a target, a filter, a property count and the requests"
 
-parsePropsWorkerRequests : List String -> Result String (List PropRequest)
-parsePropsWorkerRequests [] = Ok []
-parsePropsWorkerRequests (nameText :: seedText :: casesText :: rest) = do
+parseWorkerFilter : String -> Result String (Option String)
+parseWorkerFilter text = match parseJson text
+  Ok JNull => Ok None
+  Ok (JString filter) => Ok (Some filter)
+  _ => Err "the filter is not a JSON string or null"
+
+-- [count] property triples, then the test triples.
+parseEvalWorkerRequests : Int ->
+  List String ->
+  Result String (List EvalWorkerRequest)
+parseEvalWorkerRequests 0 fields = parseEvalTestRequests fields
+parseEvalWorkerRequests count (nameText :: seedText :: casesText :: rest) = do
   name <- parseWorkerField "name" nameText
   seed <- parseWorkerInt "seed" seedText
   cases <- parseWorkerInt "cases" casesText
   if cases <= 0 then
     Err "property request \{debug name} has a non-positive case budget"
   else do
-    requests <- parsePropsWorkerRequests rest
-    Ok (PropRequest name seed cases :: requests)
-parsePropsWorkerRequests _ =
+    requests <- parseEvalWorkerRequests (count - 1) rest
+    Ok (EvalPropRequest (PropRequest name seed cases) :: requests)
+parseEvalWorkerRequests _ _ =
   Err "property requests must be name, seed, cases triples"
+
+parseEvalTestRequests : List String -> Result String (List EvalWorkerRequest)
+parseEvalTestRequests [] = Ok []
+parseEvalTestRequests (indexText :: nameText :: lineText :: rest) = do
+  index <- parseWorkerInt "test index" indexText
+  name <- parseWorkerField "name" nameText
+  line <- parseWorkerInt "test line" lineText
+  requests <- parseEvalTestRequests rest
+  Ok (EvalTestRequest index name line :: requests)
+parseEvalTestRequests _ = Err "test requests must be index, name, line triples"
 
 parseWorkerInt : String -> String -> Result String Int
 parseWorkerInt role text = do
@@ -3856,9 +3887,10 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "shouldAutoPrintMain" false) (mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "runJsonMode" false))))
-(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "filterMatchedNothing" false) (mem "filterMatchedNothingText" false) (mem "testHelpText" false) (mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "Report" true) (mem "runTestOne" false) (mem "initTestSeed" false) (mem "printTestSeedLine" false) (mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false) (mem "checkTestMdkRoster" false) (mem "testFilesGo" false) (mem "runEvalPropsWorker" false))))
+(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "filterMatchedNothing" false) (mem "filterMatchedNothingText" false) (mem "testHelpText" false) (mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "Report" true) (mem "runTestOne" false) (mem "initTestSeed" false) (mem "printTestSeedLine" false) (mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false) (mem "checkTestMdkRoster" false) (mem "testFilesGo" false) (mem "runEvalWorker" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testSeedRef" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "seedPropRng" false) (mem "PropRequest" true))))
+(DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRequest" true))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true))))
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
 (DUse false (UseGroup ("tools" "repl_vm") ((mem "openHost" false) (mem "newSession" false) (mem "sessionLoop" false))))
@@ -3887,6 +3919,7 @@ runMcpServerFromEnv _ =
 (DTypeSig false "sourceStalenessVerdict" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sourceStalenessVerdict" (PWild) (EMatch (EApp (EVar "buildSources") (ELit LUnit)) (arm (PCon "StaleSources" (PVar "dir")) () (EApp (EVar "Some") (EVar "dir"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "checkSourceStaleness" (TyFun (TyCon "BuildSources") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" ((PCon "StaleSources" (PVar "compilerDir")) (PVar "argv")) (EBlock (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (ELit (LString "warning: this ./medaka was built from compiler source that differs from ")) (EVar "compilerDir")) (ELit (LString "; rebuild with `make medaka`")))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "dieMsg") (EVar "msg")) (EIf (EApp (EVar "envelopeOnStderrInvocation") (EVar "argv")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingStaleNotice")) (EApp (EVar "Some") (EVar "msg")))) (DoExpr (EApp (EApp (EVar "registerEarlyNotice") (EVar "argv")) (EVar "msg")))) (EApp (EVar "ePutStrLn") (EVar "msg")))))))
 (DFunDef false "checkSourceStaleness" (PWild PWild) (ELit LUnit))
 (DTypeSig false "loadCheckPrelude" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4106,18 +4139,24 @@ runMcpServerFromEnv _ =
 (DFunDef false "finishBuildArgs" ((PList (PVar "input")) (PVar "out") (PVar "target")) (EApp (EVar "Ok") (ETuple (EVar "input") (EVar "out") (EVar "target"))))
 (DFunDef false "finishBuildArgs" (PWild PWild PWild) (EApp (EVar "Err") (ELit (LString "error: medaka build takes exactly one input file"))))
 (DTypeSig false "runTestCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runTestCmd" ((PVar "argv0")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "testArgSpec")) (EVar "argv0"))) (DoExpr (EIf (EApp (EApp (EVar "flag") (ELit (LString "--props-worker"))) (EVar "a")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "runPropsWorkerCmd") (EVar "a")))) (EMatch (EApp (EVar "parseTestEngines") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "engines")) () (EMatch (EApp (EVar "parseTestCasesFlag") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "casesOpt")) () (EMatch (EApp (EApp (EVar "parseTestIntFlag") (ELit (LString "--seed"))) (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "seedOpt")) () (EMatch (EApp (EVar "parseTestQuiet") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "report")) () (EBlock (DoLet false false PWild (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EApp (EVar "seedPropRng") (EVar "s"))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "cases") (EApp (EApp (EVar "optionOr") (ELit (LInt 100))) (EVar "casesOpt"))) (DoLet false false (PVar "filterOpt") (EApp (EApp (EVar "flagValue") (ELit (LString "--filter"))) (EVar "a"))) (DoLet false false (PVar "jsonMode") (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (DoExpr (EMatch (EApp (EVar "initTestSeed") (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "jsonMode")) (EVar "a"))))))))))))))))))
+(DFunDef false "runTestCmd" ((PVar "argv0")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "testArgSpec")) (EVar "argv0"))) (DoExpr (EIf (EApp (EApp (EVar "flag") (ELit (LString "--eval-worker"))) (EVar "a")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "runEvalWorkerCmd") (EVar "a")))) (EMatch (EApp (EVar "parseTestEngines") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "engines")) () (EMatch (EApp (EVar "parseTestCasesFlag") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "casesOpt")) () (EMatch (EApp (EApp (EVar "parseTestIntFlag") (ELit (LString "--seed"))) (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "seedOpt")) () (EMatch (EApp (EVar "parseTestQuiet") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "report")) () (EBlock (DoLet false false PWild (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EApp (EVar "seedPropRng") (EVar "s"))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "cases") (EApp (EApp (EVar "optionOr") (ELit (LInt 100))) (EVar "casesOpt"))) (DoLet false false (PVar "filterOpt") (EApp (EApp (EVar "flagValue") (ELit (LString "--filter"))) (EVar "a"))) (DoLet false false (PVar "jsonMode") (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (DoExpr (EMatch (EApp (EVar "initTestSeed") (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "jsonMode")) (EVar "a"))))))))))))))))))
 (DTypeSig false "runTestTargets" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))))))))
 (DFunDef false "runTestTargets" ((PVar "engines") (PVar "report") (PVar "cases") (PVar "filterOpt") (PVar "seedOpt") (PVar "jsonMode") (PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: needs a single file.mdk target; with no target, medaka test runs the whole enclosing project"))) (EApp (EApp (EApp (EApp (EApp (EVar "runTestProjectCmd") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")))) (arm (PList (PVar "target")) () (EMatch (EApp (EVar "listDir") (EVar "target")) (arm (PCon "Err" PWild) () (EIf (EVar "jsonMode") (EApp (EApp (EApp (EApp (EVar "runTestJsonCmd") (EVar "engines")) (EVar "cases")) (EVar "filterOpt")) (EVar "target")) (EApp (EApp (EApp (EApp (EApp (EVar "runTestOne") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "target")))) (arm (PCon "Ok" PWild) () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: directory targets are not supported; pass a single file.mdk target"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EListLit (EVar "target"))))))) (arm (PVar "targets") () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: exactly one file.mdk target is supported"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "targets"))))))
-(DTypeSig false "runPropsWorkerCmd" (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runPropsWorkerCmd" ((PVar "a")) (EMatch (EApp (EVar "parsePropsWorkerPositionals") (EFieldAccess (EVar "a") "positionals")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --props-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "target") (PVar "requests"))) () (EApp (EApp (EVar "runEvalPropsWorker") (EVar "target")) (EVar "requests")))))
-(DTypeSig false "parsePropsWorkerPositionals" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PropRequest"))))))
-(DFunDef false "parsePropsWorkerPositionals" ((PList)) (EApp (EVar "Err") (ELit (LString "expected a target and zero or more property request triples"))))
-(DFunDef false "parsePropsWorkerPositionals" ((PCons (PVar "target") (PVar "fields"))) (EApp (EApp (EVar "map") (ELam ((PVar "requests")) (ETuple (EVar "target") (EVar "requests")))) (EApp (EVar "parsePropsWorkerRequests") (EVar "fields"))))
-(DTypeSig false "parsePropsWorkerRequests" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PropRequest")))))
-(DFunDef false "parsePropsWorkerRequests" ((PList)) (EApp (EVar "Ok") (EListLit)))
-(DFunDef false "parsePropsWorkerRequests" ((PCons (PVar "nameText") (PCons (PVar "seedText") (PCons (PVar "casesText") (PVar "rest"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "seed"))) (EVar "seedText"))) (ELam ((PVar "seed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "cases"))) (EVar "casesText"))) (ELam ((PVar "cases")) (EIf (EBinOp "<=" (EVar "cases") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "name")))) (ELit (LString " has a non-positive case budget")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parsePropsWorkerRequests") (EVar "rest"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "requests")))))))))))))
-(DFunDef false "parsePropsWorkerRequests" (PWild) (EApp (EVar "Err") (ELit (LString "property requests must be name, seed, cases triples"))))
+(DTypeSig false "runEvalWorkerCmd" (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "runEvalWorkerCmd" ((PVar "a")) (EMatch (EApp (EVar "parseEvalWorkerPositionals") (EFieldAccess (EVar "a") "positionals")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "target") (PVar "filterOpt") (PVar "requests"))) () (EApp (EApp (EApp (EVar "runEvalWorker") (EVar "target")) (EVar "filterOpt")) (EVar "requests")))))
+(DTypeSig false "parseEvalWorkerPositionals" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))
+(DFunDef false "parseEvalWorkerPositionals" ((PCons (PVar "target") (PCons (PVar "filterText") (PCons (PVar "countText") (PVar "fields"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseWorkerFilter") (EVar "filterText"))) (ELam ((PVar "filterOpt")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "property count"))) (EVar "countText"))) (ELam ((PVar "count")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseEvalWorkerRequests") (EVar "count")) (EVar "fields"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (ETuple (EVar "target") (EVar "filterOpt") (EVar "requests"))))))))))
+(DFunDef false "parseEvalWorkerPositionals" (PWild) (EApp (EVar "Err") (ELit (LString "expected a target, a filter, a property count and the requests"))))
+(DTypeSig false "parseWorkerFilter" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "parseWorkerFilter" ((PVar "text")) (EMatch (EApp (EVar "parseJson") (EVar "text")) (arm (PCon "Ok" (PCon "JNull")) () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Ok" (PCon "JString" (PVar "filter"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "filter")))) (arm PWild () (EApp (EVar "Err") (ELit (LString "the filter is not a JSON string or null"))))))
+(DTypeSig false "parseEvalWorkerRequests" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))
+(DFunDef false "parseEvalWorkerRequests" ((PLit (LInt 0)) (PVar "fields")) (EApp (EVar "parseEvalTestRequests") (EVar "fields")))
+(DFunDef false "parseEvalWorkerRequests" ((PVar "count") (PCons (PVar "nameText") (PCons (PVar "seedText") (PCons (PVar "casesText") (PVar "rest"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "seed"))) (EVar "seedText"))) (ELam ((PVar "seed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "cases"))) (EVar "casesText"))) (ELam ((PVar "cases")) (EIf (EBinOp "<=" (EVar "cases") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "name")))) (ELit (LString " has a non-positive case budget")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseEvalWorkerRequests") (EBinOp "-" (EVar "count") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (EBinOp "::" (EApp (EVar "EvalPropRequest") (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))) (EVar "requests")))))))))))))
+(DFunDef false "parseEvalWorkerRequests" (PWild PWild) (EApp (EVar "Err") (ELit (LString "property requests must be name, seed, cases triples"))))
+(DTypeSig false "parseEvalTestRequests" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")))))
+(DFunDef false "parseEvalTestRequests" ((PList)) (EApp (EVar "Ok") (EListLit)))
+(DFunDef false "parseEvalTestRequests" ((PCons (PVar "indexText") (PCons (PVar "nameText") (PCons (PVar "lineText") (PVar "rest"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test index"))) (EVar "indexText"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test line"))) (EVar "lineText"))) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseEvalTestRequests") (EVar "rest"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "EvalTestRequest") (EVar "index")) (EVar "name")) (EVar "line")) (EVar "requests"))))))))))))
+(DFunDef false "parseEvalTestRequests" (PWild) (EApp (EVar "Err") (ELit (LString "test requests must be index, name, line triples"))))
 (DTypeSig false "parseWorkerInt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
 (DFunDef false "parseWorkerInt" ((PVar "role") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (EVar "role")) (EVar "text"))) (ELam ((PVar "field")) (EMatch (EApp (EVar "toInt") (EVar "field")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not an integer: "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "field")))) (ELit (LString "")))))))))
 (DTypeSig false "parseWorkerField" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
@@ -4340,9 +4379,10 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "shouldAutoPrintMain" false) (mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "runJsonMode" false))))
-(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "filterMatchedNothing" false) (mem "filterMatchedNothingText" false) (mem "testHelpText" false) (mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "Report" true) (mem "runTestOne" false) (mem "initTestSeed" false) (mem "printTestSeedLine" false) (mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false) (mem "checkTestMdkRoster" false) (mem "testFilesGo" false) (mem "runEvalPropsWorker" false))))
+(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "filterMatchedNothing" false) (mem "filterMatchedNothingText" false) (mem "testHelpText" false) (mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "Report" true) (mem "runTestOne" false) (mem "initTestSeed" false) (mem "printTestSeedLine" false) (mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false) (mem "checkTestMdkRoster" false) (mem "testFilesGo" false) (mem "runEvalWorker" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testSeedRef" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "seedPropRng" false) (mem "PropRequest" true))))
+(DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRequest" true))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true))))
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
 (DUse false (UseGroup ("tools" "repl_vm") ((mem "openHost" false) (mem "newSession" false) (mem "sessionLoop" false))))
@@ -4371,6 +4411,7 @@ runMcpServerFromEnv _ =
 (DTypeSig false "sourceStalenessVerdict" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sourceStalenessVerdict" (PWild) (EMatch (EApp (EVar "buildSources") (ELit LUnit)) (arm (PCon "StaleSources" (PVar "dir")) () (EApp (EVar "Some") (EVar "dir"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "checkSourceStaleness" (TyFun (TyCon "BuildSources") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" ((PCon "StaleSources" (PVar "compilerDir")) (PVar "argv")) (EBlock (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (ELit (LString "warning: this ./medaka was built from compiler source that differs from ")) (EVar "compilerDir")) (ELit (LString "; rebuild with `make medaka`")))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "dieMsg") (EVar "msg")) (EIf (EApp (EVar "envelopeOnStderrInvocation") (EVar "argv")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingStaleNotice")) (EApp (EVar "Some") (EVar "msg")))) (DoExpr (EApp (EApp (EVar "registerEarlyNotice") (EVar "argv")) (EVar "msg")))) (EApp (EVar "ePutStrLn") (EVar "msg")))))))
 (DFunDef false "checkSourceStaleness" (PWild PWild) (ELit LUnit))
 (DTypeSig false "loadCheckPrelude" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4590,18 +4631,24 @@ runMcpServerFromEnv _ =
 (DFunDef false "finishBuildArgs" ((PList (PVar "input")) (PVar "out") (PVar "target")) (EApp (EVar "Ok") (ETuple (EVar "input") (EVar "out") (EVar "target"))))
 (DFunDef false "finishBuildArgs" (PWild PWild PWild) (EApp (EVar "Err") (ELit (LString "error: medaka build takes exactly one input file"))))
 (DTypeSig false "runTestCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runTestCmd" ((PVar "argv0")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "testArgSpec")) (EVar "argv0"))) (DoExpr (EIf (EApp (EApp (EVar "flag") (ELit (LString "--props-worker"))) (EVar "a")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "runPropsWorkerCmd") (EVar "a")))) (EMatch (EApp (EVar "parseTestEngines") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "engines")) () (EMatch (EApp (EVar "parseTestCasesFlag") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "casesOpt")) () (EMatch (EApp (EApp (EVar "parseTestIntFlag") (ELit (LString "--seed"))) (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "seedOpt")) () (EMatch (EApp (EVar "parseTestQuiet") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "report")) () (EBlock (DoLet false false PWild (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EApp (EVar "seedPropRng") (EVar "s"))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "cases") (EApp (EApp (EVar "optionOr") (ELit (LInt 100))) (EVar "casesOpt"))) (DoLet false false (PVar "filterOpt") (EApp (EApp (EVar "flagValue") (ELit (LString "--filter"))) (EVar "a"))) (DoLet false false (PVar "jsonMode") (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (DoExpr (EMatch (EApp (EVar "initTestSeed") (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "jsonMode")) (EVar "a"))))))))))))))))))
+(DFunDef false "runTestCmd" ((PVar "argv0")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "testArgSpec")) (EVar "argv0"))) (DoExpr (EIf (EApp (EApp (EVar "flag") (ELit (LString "--eval-worker"))) (EVar "a")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "runEvalWorkerCmd") (EVar "a")))) (EMatch (EApp (EVar "parseTestEngines") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "engines")) () (EMatch (EApp (EVar "parseTestCasesFlag") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "casesOpt")) () (EMatch (EApp (EApp (EVar "parseTestIntFlag") (ELit (LString "--seed"))) (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "seedOpt")) () (EMatch (EApp (EVar "parseTestQuiet") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "report")) () (EBlock (DoLet false false PWild (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EApp (EVar "seedPropRng") (EVar "s"))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "cases") (EApp (EApp (EVar "optionOr") (ELit (LInt 100))) (EVar "casesOpt"))) (DoLet false false (PVar "filterOpt") (EApp (EApp (EVar "flagValue") (ELit (LString "--filter"))) (EVar "a"))) (DoLet false false (PVar "jsonMode") (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (DoExpr (EMatch (EApp (EVar "initTestSeed") (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "jsonMode")) (EVar "a"))))))))))))))))))
 (DTypeSig false "runTestTargets" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))))))))
 (DFunDef false "runTestTargets" ((PVar "engines") (PVar "report") (PVar "cases") (PVar "filterOpt") (PVar "seedOpt") (PVar "jsonMode") (PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: needs a single file.mdk target; with no target, medaka test runs the whole enclosing project"))) (EApp (EApp (EApp (EApp (EApp (EVar "runTestProjectCmd") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")))) (arm (PList (PVar "target")) () (EMatch (EApp (EVar "listDir") (EVar "target")) (arm (PCon "Err" PWild) () (EIf (EVar "jsonMode") (EApp (EApp (EApp (EApp (EVar "runTestJsonCmd") (EVar "engines")) (EVar "cases")) (EVar "filterOpt")) (EVar "target")) (EApp (EApp (EApp (EApp (EApp (EVar "runTestOne") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "target")))) (arm (PCon "Ok" PWild) () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: directory targets are not supported; pass a single file.mdk target"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EListLit (EVar "target"))))))) (arm (PVar "targets") () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: exactly one file.mdk target is supported"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "targets"))))))
-(DTypeSig false "runPropsWorkerCmd" (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runPropsWorkerCmd" ((PVar "a")) (EMatch (EApp (EVar "parsePropsWorkerPositionals") (EFieldAccess (EVar "a") "positionals")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --props-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "target") (PVar "requests"))) () (EApp (EApp (EVar "runEvalPropsWorker") (EVar "target")) (EVar "requests")))))
-(DTypeSig false "parsePropsWorkerPositionals" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PropRequest"))))))
-(DFunDef false "parsePropsWorkerPositionals" ((PList)) (EApp (EVar "Err") (ELit (LString "expected a target and zero or more property request triples"))))
-(DFunDef false "parsePropsWorkerPositionals" ((PCons (PVar "target") (PVar "fields"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "requests")) (ETuple (EVar "target") (EVar "requests")))) (EApp (EVar "parsePropsWorkerRequests") (EVar "fields"))))
-(DTypeSig false "parsePropsWorkerRequests" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PropRequest")))))
-(DFunDef false "parsePropsWorkerRequests" ((PList)) (EApp (EVar "Ok") (EListLit)))
-(DFunDef false "parsePropsWorkerRequests" ((PCons (PVar "nameText") (PCons (PVar "seedText") (PCons (PVar "casesText") (PVar "rest"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "seed"))) (EVar "seedText"))) (ELam ((PVar "seed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "cases"))) (EVar "casesText"))) (ELam ((PVar "cases")) (EIf (EBinOp "<=" (EVar "cases") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "name")))) (ELit (LString " has a non-positive case budget")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parsePropsWorkerRequests") (EVar "rest"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "requests")))))))))))))
-(DFunDef false "parsePropsWorkerRequests" (PWild) (EApp (EVar "Err") (ELit (LString "property requests must be name, seed, cases triples"))))
+(DTypeSig false "runEvalWorkerCmd" (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "runEvalWorkerCmd" ((PVar "a")) (EMatch (EApp (EVar "parseEvalWorkerPositionals") (EFieldAccess (EVar "a") "positionals")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "target") (PVar "filterOpt") (PVar "requests"))) () (EApp (EApp (EApp (EVar "runEvalWorker") (EVar "target")) (EVar "filterOpt")) (EVar "requests")))))
+(DTypeSig false "parseEvalWorkerPositionals" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))
+(DFunDef false "parseEvalWorkerPositionals" ((PCons (PVar "target") (PCons (PVar "filterText") (PCons (PVar "countText") (PVar "fields"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseWorkerFilter") (EVar "filterText"))) (ELam ((PVar "filterOpt")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "property count"))) (EVar "countText"))) (ELam ((PVar "count")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseEvalWorkerRequests") (EDictApp "count")) (EVar "fields"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (ETuple (EVar "target") (EVar "filterOpt") (EVar "requests"))))))))))
+(DFunDef false "parseEvalWorkerPositionals" (PWild) (EApp (EVar "Err") (ELit (LString "expected a target, a filter, a property count and the requests"))))
+(DTypeSig false "parseWorkerFilter" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "parseWorkerFilter" ((PVar "text")) (EMatch (EApp (EVar "parseJson") (EVar "text")) (arm (PCon "Ok" (PCon "JNull")) () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Ok" (PCon "JString" (PVar "filter"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EMethodRef "filter")))) (arm PWild () (EApp (EVar "Err") (ELit (LString "the filter is not a JSON string or null"))))))
+(DTypeSig false "parseEvalWorkerRequests" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))
+(DFunDef false "parseEvalWorkerRequests" ((PLit (LInt 0)) (PVar "fields")) (EApp (EVar "parseEvalTestRequests") (EVar "fields")))
+(DFunDef false "parseEvalWorkerRequests" ((PVar "count") (PCons (PVar "nameText") (PCons (PVar "seedText") (PCons (PVar "casesText") (PVar "rest"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "seed"))) (EVar "seedText"))) (ELam ((PVar "seed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "cases"))) (EVar "casesText"))) (ELam ((PVar "cases")) (EIf (EBinOp "<=" (EVar "cases") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "name")))) (ELit (LString " has a non-positive case budget")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseEvalWorkerRequests") (EBinOp "-" (EDictApp "count") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (EBinOp "::" (EApp (EVar "EvalPropRequest") (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))) (EVar "requests")))))))))))))
+(DFunDef false "parseEvalWorkerRequests" (PWild PWild) (EApp (EVar "Err") (ELit (LString "property requests must be name, seed, cases triples"))))
+(DTypeSig false "parseEvalTestRequests" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")))))
+(DFunDef false "parseEvalTestRequests" ((PList)) (EApp (EVar "Ok") (EListLit)))
+(DFunDef false "parseEvalTestRequests" ((PCons (PVar "indexText") (PCons (PVar "nameText") (PCons (PVar "lineText") (PVar "rest"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test index"))) (EVar "indexText"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test line"))) (EVar "lineText"))) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseEvalTestRequests") (EVar "rest"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "EvalTestRequest") (EMethodRef "index")) (EVar "name")) (EVar "line")) (EVar "requests"))))))))))))
+(DFunDef false "parseEvalTestRequests" (PWild) (EApp (EVar "Err") (ELit (LString "test requests must be index, name, line triples"))))
 (DTypeSig false "parseWorkerInt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
 (DFunDef false "parseWorkerInt" ((PVar "role") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (EVar "role")) (EVar "text"))) (ELam ((PVar "field")) (EMatch (EApp (EVar "toInt") (EVar "field")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not an integer: "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "field")))) (ELit (LString "")))))))))
 (DTypeSig false "parseWorkerField" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
