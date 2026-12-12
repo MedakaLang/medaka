@@ -48,8 +48,8 @@ import list as L
 import list.{head, last, zip}
 import regex.{Group, Regex, fullMatch, mustCompile}
 import string.{
-  contains, drop, fromChars, fromDigit, indexOf, isAlphaAscii, isDigit, join,
-  lastIndexOf, split, startsWith, take, toChars, toLower
+  chars, contains, drop, fromChars, fromDigit, indexOf, isAlphaAscii, isDigit,
+  join, lastIndexOf, split, startsWith, take, toLower
 }
 import test.{Expectation(..), expectAll, expectEqual, expectOkThen}
 import testkit.corpus.{
@@ -78,9 +78,6 @@ schemeOf input = do
 
 dropLeadingBlanks : String -> List Char
 dropLeadingBlanks input = L.dropWhile (c => charCode c <= 32) (chars input)
-
-chars : String -> List Char
-chars s = toList (toChars s)
 
 isSchemeText : String -> Bool
 isSchemeText name = match chars name

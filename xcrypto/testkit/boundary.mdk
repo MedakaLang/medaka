@@ -128,6 +128,7 @@ import fs.{fixtureFiles, walkDir}
 import list.{drop, head, init, lookup, nub, reverse, take, takeWhile, zip}
 import path.{dirname, isAbsolute, segments, stripPrefix}
 import string.{
+  chars,
   contains,
   endsWith,
   fromChars,
@@ -139,7 +140,6 @@ import string.{
   stripPrefix as afterText,
   replaceAll,
   stripSuffix,
-  toChars,
   toLower,
   trim,
 }
@@ -261,9 +261,6 @@ registered = [xcryptoBoundary, x509Boundary, tlsBoundary]
 
 -- # Rows in checked types
 
-charsOf : String -> List Char
-charsOf s = toList (toChars s)
-
 -- | Whether `c` can be part of a label.
 isNameChar : Char -> Bool
 isNameChar c = isAlphaNumAscii c || c == '_' || c == '.'
@@ -289,7 +286,7 @@ isOutside _ = False
    closes it, innermost rows included. The `>` of `->` and `=>` closes
    nothing, and nothing inside a string literal opens or closes a row. -}
 rowsIn : String -> List String
-rowsIn text = rowScan (charsOf text) ' ' Outside [] []
+rowsIn text = rowScan (chars text) ' ' Outside [] []
 
 {- | One character of `text` at a time. `prev` is the character before, which
    tells `->` and `=>` from a closing `>`; `q` is the state inside a string
@@ -325,7 +322,7 @@ rowScan (c :: rest) prev q frames acc =
    them. A comma inside braces, parentheses, brackets, a nested row or a
    string splits nothing. -}
 rowAtoms : String -> List String
-rowAtoms row = atomScan (charsOf row) ' ' Outside 0 [] []
+rowAtoms row = atomScan (chars row) ' ' Outside 0 [] []
 
 {- | One character of the row at a time. `prev` and `q` are as in `rowScan`;
    `depth` counts the brackets and rows open around the character, and an atom
@@ -360,7 +357,7 @@ atomScan (c :: rest) prev q depth cur acc =
    uppercase letter. A lowercase one is a row variable, which names no label. -}
 atomLabels : String -> List String
 atomLabels atom =
-  let name = takeWhile isNameChar (charsOf (trim atom))
+  let name = takeWhile isNameChar (chars (trim atom))
   match name
     c :: _ => if isUpperAscii c then [fromChars name] else []
     [] => []
@@ -965,9 +962,9 @@ isKeyChar c = isAlphaNumAscii c || c == '_' || c == '-'
 -- backslash.
 isPlainEntry : String -> Bool
 isPlainEntry line =
-  let key = fromChars (takeWhile isKeyChar (charsOf line))
+  let key = fromChars (takeWhile isKeyChar (chars line))
   match afterText "\{key} = \"" line |> flatMap (stripSuffix "\"")
-    Some p => key /= "" && all (c => c /= '"' && c /= '\\') (charsOf p)
+    Some p => key /= "" && all (c => c /= '"' && c /= '\\') (chars p)
     None => False
 
 {- | The findings of rule (iv) for `b`, given `checked`, the report of each
