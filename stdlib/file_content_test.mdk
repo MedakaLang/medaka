@@ -37,12 +37,12 @@ sameContentOf dir x y =
 
 -- An `Err` of `kind` whose message begins with the path it is about.
 expectErrAbout : FileErrorKind -> String -> Result FileError Bool -> Expectation
-expectErrAbout kind path result = match result
-  Ok verdict => fail "expected an Err about \{path}, got Ok \{debug verdict}"
-  Err e => expectAll [
-    expectEqual kind e.kind,
-    expectTrue (startsWith "\{path}: " e.message),
-  ]
+expectErrAbout _ path (Ok verdict) =
+  fail "expected an Err about \{path}, got Ok \{debug verdict}"
+expectErrAbout kind path (Err e) = expectAll [
+  expectEqual kind e.kind,
+  expectTrue (startsWith "\{path}: " e.message),
+]
 
 -- Larger than two of the 64 KiB blocks `sameContent` asks for.
 bigBytes : Array Int
