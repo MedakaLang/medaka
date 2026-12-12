@@ -1819,6 +1819,10 @@ haskellCtorAliases = [
   ("GT", "Gt"),
 ]
 
+-- A constructor as a language other than Haskell names it.
+foreignCtorAliases : List (String, String)
+foreignCtorAliases = [("Less", "Lt"), ("Equal", "Eq"), ("Greater", "Gt")]
+
 -- Was `sug` produced by looking `bad` up in one of the three alias tables
 -- above (as opposed to falling out of generic edit-distance search)?  Used by
 -- `ppResError` to decide whether to append the "(… is Haskell …)" note.
@@ -1854,7 +1858,11 @@ haskellNote bad sug =
 -- meant a local).
 suggestName : Env -> Scope -> String -> Option String
 suggestName env scope n =
-  let aliases = haskellValueAliases ++ foreignValueAliases ++ haskellCtorAliases
+  let aliases =
+    haskellValueAliases
+      ++ foreignValueAliases
+      ++ haskellCtorAliases
+      ++ foreignCtorAliases
   match lookupAssoc n aliases
     Some sug => Some sug
     None => match lookupAssoc n libraryRenames
@@ -1908,6 +1916,7 @@ aliasAmong mid names n =
   let aliases =
     haskellValueAliases
       ++ haskellCtorAliases
+      ++ foreignCtorAliases
       ++ haskellTypeAliases
       ++ memberAliases
       ++ renamesMeantIn mid
@@ -2041,7 +2050,7 @@ suggestTypeFuzzy env n
 -- exact curated Haskell-alias match (e.g. `Just`→`Some`) — there is no
 -- general edit-distance fallback for constructors yet.
 suggestCtor : String -> Option String
-suggestCtor n = lookupAssoc n haskellCtorAliases
+suggestCtor n = lookupAssoc n (haskellCtorAliases ++ foreignCtorAliases)
 
 -- ── the did-you-mean candidate pool (#1016) ───────────────────────────────
 -- Rebuilding `omKeys env.values ++ omKeys env.ctors ++

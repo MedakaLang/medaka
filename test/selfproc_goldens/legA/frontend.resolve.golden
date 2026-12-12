@@ -157,6 +157,7 @@ firstStmtLoc : List DoStmt -> Option Loc
 foldDeclProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
 foldMergedProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
+foreignCtorAliases : List (String, String)
 foreignKeywordNotes : List (String, String)
 foreignTypeAliases : List (String, String)
 foreignValueAliases : List (String, String)

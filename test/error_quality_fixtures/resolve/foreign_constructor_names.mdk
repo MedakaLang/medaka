@@ -1,0 +1,8 @@
+-- The constructors of `Ordering` as Rust names them.
+order : Int -> Int -> String
+order a b = match compare a b
+  Less => "less"
+  Equal => "equal"
+  Greater => "greater"
+
+main = println (order 1 2)
