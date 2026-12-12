@@ -103,7 +103,10 @@ exactly once, so a pattern that has drifted fails loudly instead of editing the
 wrong place or nothing at all. `cutBetween start end text` splits the text around
 two anchors and gives back what came before, between and after. A multi-line block
 is easiest to quote as a raw string, `r"""…"""`, in which a backslash is just a
-backslash, and `dedent` removes the indentation the quoting needed:
+backslash, and `dedent` removes the indentation the quoting needed. A raw block
+keeps every space as written, where a plain `"""…"""` block removes that
+indentation by itself. A raw block ends at the first `"""`, so its text cannot
+end in a `"`:
 
 ```medaka
 import fs.{editFile}
@@ -1025,7 +1028,11 @@ exit 2
 `--help` and `-h` print that usage text and exit with status 0. An argument the
 list refuses is reported on standard error under the script's name, with exit
 status 2. `flag`, `flagValue` and `flagValues` then ask what was given, and
-`.positionals` holds the arguments no flag claimed. A script that takes only
+`.positionals` holds the arguments no flag claimed. A `value` flag may be given
+more than once, and `flagValues` returns every value in the order given. A bare
+`--` is refused like an unknown flag unless the list is also wrapped in
+`withTrailing TrailingAfterSeparator`; everything after the `--` is then in
+`.rest`, flags included. A script that takes only
 flags wraps its list in `withNoOperands` instead of `withOperands`, and such an
 argument is then refused like an unknown flag. A script that wants to decide
 for itself calls `outcomeOf` on `args ()` and matches on `Parsed`, `HelpAsked` and
