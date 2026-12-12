@@ -1269,21 +1269,22 @@ unboundVarErrors cur env scope n = match splitOnChar '.' n
     [UnboundQualifiedElsewhere n alias bare cur]
   [alias, bare] =>
     match andThen (lookupAssoc alias env.aliasModules) env.exportsOf
-      Some exp => [missingMember exp n alias bare cur]
+      Some exp => [missingMember env scope exp n alias bare cur]
       None => unboundBareErrors cur env scope n
   _ => unboundBareErrors cur env scope n
 
 -- The error for `alias.bare`, a name the module `exp` aliased as [alias] does
--- not export: that the module declares it, when it does, and otherwise the
--- nearest value or constructor it exports.  The candidates are that module's
--- alone: a near name under another alias is another module's function.
-missingMember : ModuleExports ->
+-- not export: that the module declares it, when it does, and otherwise what to
+-- write instead (`memberSuggestion`).
+missingMember : Env ->
+  Scope ->
+  ModuleExports ->
   String ->
   String ->
   String ->
   Option Loc ->
   ResError
-missingMember exp n alias bare cur =
+missingMember env scope exp n alias bare cur =
   if contains bare (exp.unexportedNames ()) then
     UnexportedName bare exp.modId cur
   else
@@ -1292,9 +1293,36 @@ missingMember exp n alias bare cur =
       exp.modId
       bare
       cur
-      (map
-        (qualifiedLocal alias)
-        (suggestAmong (exp.expValues ++ exp.expCtors) bare))
+      (memberSuggestion env scope exp alias bare)
+
+-- What to write for `alias.bare`, a name the module `exp` does not export.  The
+-- module's own name for what another language calls [bare] comes first, under
+-- the alias.  Then the prelude's name for it, with no alias: `L.len` is
+-- `length`, which no module has to export.  Last the nearest value or
+-- constructor the module exports; the candidates are that module's alone, as a
+-- near name under another alias is another module's function.
+memberSuggestion : Env ->
+  Scope ->
+  ModuleExports ->
+  String ->
+  String ->
+  Option String
+memberSuggestion env scope exp alias bare =
+  let names = exp.expValues ++ exp.expCtors
+  match aliasAmong exp.modId names bare
+    Some sug => Some (qualifiedLocal alias sug)
+    None => match preludeAlias env scope bare
+      Some sug => Some sug
+      None => map (qualifiedLocal alias) (nearestAmong names bare)
+
+-- The prelude's name for [bare], a name another language has for one of its
+-- values, when the scope still binds that name to the prelude's value.
+preludeAlias : Env -> Scope -> String -> Option String
+preludeAlias env scope bare =
+  match lookupAssoc bare (haskellValueAliases ++ foreignValueAliases)
+    Some sug if lookupValue env scope sug && not (localBinding env scope sug) =>
+      Some sug
+    _ => None
 
 unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unboundBareErrors cur env scope n = match dedup (modulesExportingName env n)
@@ -1861,26 +1889,47 @@ foreignKeywordNotes =
 -- by edit distance), over the names that module exports.
 suggestExportName : ModuleExports -> String -> Option String
 suggestExportName exp n =
-  suggestAmong
-    (exp.expValues
+  let names =
+    exp.expValues
       ++ exp.expTypes
       ++ exp.expCtors
       ++ exp.expInterfaces
-      ++ exp.expEffects)
-    n
+      ++ exp.expEffects
+  match aliasAmong exp.modId names n
+    Some sug => Some sug
+    None => nearestAmong names n
 
-suggestAmong : List String -> String -> Option String
-suggestAmong names n =
+-- The name among [names], the exports of module [mid], that another language
+-- calls [n]: a row of the alias tables answers only when the module exports
+-- its right-hand name, and a row of `libraryRenames` only in a module it is
+-- meant in.
+aliasAmong : String -> List String -> String -> Option String
+aliasAmong mid names n =
   let aliases =
     haskellValueAliases
       ++ haskellCtorAliases
       ++ haskellTypeAliases
       ++ memberAliases
+      ++ renamesMeantIn mid
   let answers alias = fst alias == n && contains (snd alias) names
-  match find answers aliases
-    Some alias => Some (snd alias)
-    None =>
-      if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
+  map snd (find answers aliases)
+
+-- The rows of `libraryRenames` meant in module [mid], as (name written, the
+-- library's name).
+renamesMeantIn : String -> List (String, String)
+renamesMeantIn mid = flatMap (renameMeantIn mid) libraryRenames
+
+renameMeantIn : String ->
+  (String, (String, List String)) ->
+  List (String, String)
+renameMeantIn mid (written, (sug, homes)) =
+  if contains mid homes then [(written, sug)] else []
+
+-- The nearest of [names] to [n] by edit distance; a name shorter than three
+-- characters is too short to guess from.
+nearestAmong : List String -> String -> Option String
+nearestAmong names n =
+  if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
 
 -- What other languages call a container's operations, beside what this
 -- library calls them.  A row answers only for a module that exports its
@@ -1907,6 +1956,52 @@ memberAliases = [
   ("elems", "values"),
   ("length", "size"),
   ("len", "size"),
+  ("len", "length"),
+  ("size", "length"),
+  ("size", "fileSize"),
+  ("nth", "get"),
+  ("at", "get"),
+  ("elemAt", "get"),
+  ("indexOf", "elemIndex"),
+  ("merge", "union"),
+  ("getOrElse", "getOr"),
+  ("getOrDefault", "getOr"),
+  ("set", "setInPlace"),
+  ("fromString", "encodeUtf8"),
+  ("encode", "encodeUtf8"),
+  ("toString", "decodeUtf8"),
+  ("decode", "decodeUtf8"),
+  ("loads", "parse"),
+  ("fromString", "parse"),
+  ("decode", "parse"),
+  ("dumps", "stringify"),
+  ("toString", "stringify"),
+  ("encode", "stringify"),
+  ("prettyPrint", "pretty"),
+  ("field", "get"),
+  ("mkdir", "mkdirAll"),
+  ("mkdirs", "mkdirAll"),
+  ("makedirs", "mkdirAll"),
+  ("copy", "copyFile"),
+  ("cp", "copyFile"),
+  ("walk", "walkFiles"),
+  ("rmtree", "removeTree"),
+  ("tempDir", "withTempDir"),
+  ("mktemp", "withTempDir"),
+  ("exec", "run"),
+  ("system", "run"),
+  ("call", "run"),
+  ("output", "run"),
+  ("check_output", "run"),
+  ("shell", "run"),
+  ("spawn", "start"),
+  ("popen", "start"),
+  ("kill", "signal"),
+  ("join", "joinPath"),
+  ("ext", "extname"),
+  ("isabs", "isAbsolute"),
+  ("parent", "dirname"),
+  ("name", "basename"),
 ]
 
 -- "did you mean" for an unknown TYPE name: an exact curated Haskell-alias

@@ -1,5 +1,5 @@
 # META
-source_lines=6712
+source_lines=6807
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -1273,21 +1273,22 @@ unboundVarErrors cur env scope n = match splitOnChar '.' n
     [UnboundQualifiedElsewhere n alias bare cur]
   [alias, bare] =>
     match andThen (lookupAssoc alias env.aliasModules) env.exportsOf
-      Some exp => [missingMember exp n alias bare cur]
+      Some exp => [missingMember env scope exp n alias bare cur]
       None => unboundBareErrors cur env scope n
   _ => unboundBareErrors cur env scope n
 
 -- The error for `alias.bare`, a name the module `exp` aliased as [alias] does
--- not export: that the module declares it, when it does, and otherwise the
--- nearest value or constructor it exports.  The candidates are that module's
--- alone: a near name under another alias is another module's function.
-missingMember : ModuleExports ->
+-- not export: that the module declares it, when it does, and otherwise what to
+-- write instead (`memberSuggestion`).
+missingMember : Env ->
+  Scope ->
+  ModuleExports ->
   String ->
   String ->
   String ->
   Option Loc ->
   ResError
-missingMember exp n alias bare cur =
+missingMember env scope exp n alias bare cur =
   if contains bare (exp.unexportedNames ()) then
     UnexportedName bare exp.modId cur
   else
@@ -1296,9 +1297,36 @@ missingMember exp n alias bare cur =
       exp.modId
       bare
       cur
-      (map
-        (qualifiedLocal alias)
-        (suggestAmong (exp.expValues ++ exp.expCtors) bare))
+      (memberSuggestion env scope exp alias bare)
+
+-- What to write for `alias.bare`, a name the module `exp` does not export.  The
+-- module's own name for what another language calls [bare] comes first, under
+-- the alias.  Then the prelude's name for it, with no alias: `L.len` is
+-- `length`, which no module has to export.  Last the nearest value or
+-- constructor the module exports; the candidates are that module's alone, as a
+-- near name under another alias is another module's function.
+memberSuggestion : Env ->
+  Scope ->
+  ModuleExports ->
+  String ->
+  String ->
+  Option String
+memberSuggestion env scope exp alias bare =
+  let names = exp.expValues ++ exp.expCtors
+  match aliasAmong exp.modId names bare
+    Some sug => Some (qualifiedLocal alias sug)
+    None => match preludeAlias env scope bare
+      Some sug => Some sug
+      None => map (qualifiedLocal alias) (nearestAmong names bare)
+
+-- The prelude's name for [bare], a name another language has for one of its
+-- values, when the scope still binds that name to the prelude's value.
+preludeAlias : Env -> Scope -> String -> Option String
+preludeAlias env scope bare =
+  match lookupAssoc bare (haskellValueAliases ++ foreignValueAliases)
+    Some sug if lookupValue env scope sug && not (localBinding env scope sug) =>
+      Some sug
+    _ => None
 
 unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unboundBareErrors cur env scope n = match dedup (modulesExportingName env n)
@@ -1865,26 +1893,47 @@ foreignKeywordNotes =
 -- by edit distance), over the names that module exports.
 suggestExportName : ModuleExports -> String -> Option String
 suggestExportName exp n =
-  suggestAmong
-    (exp.expValues
+  let names =
+    exp.expValues
       ++ exp.expTypes
       ++ exp.expCtors
       ++ exp.expInterfaces
-      ++ exp.expEffects)
-    n
+      ++ exp.expEffects
+  match aliasAmong exp.modId names n
+    Some sug => Some sug
+    None => nearestAmong names n
 
-suggestAmong : List String -> String -> Option String
-suggestAmong names n =
+-- The name among [names], the exports of module [mid], that another language
+-- calls [n]: a row of the alias tables answers only when the module exports
+-- its right-hand name, and a row of `libraryRenames` only in a module it is
+-- meant in.
+aliasAmong : String -> List String -> String -> Option String
+aliasAmong mid names n =
   let aliases =
     haskellValueAliases
       ++ haskellCtorAliases
       ++ haskellTypeAliases
       ++ memberAliases
+      ++ renamesMeantIn mid
   let answers alias = fst alias == n && contains (snd alias) names
-  match find answers aliases
-    Some alias => Some (snd alias)
-    None =>
-      if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
+  map snd (find answers aliases)
+
+-- The rows of `libraryRenames` meant in module [mid], as (name written, the
+-- library's name).
+renamesMeantIn : String -> List (String, String)
+renamesMeantIn mid = flatMap (renameMeantIn mid) libraryRenames
+
+renameMeantIn : String ->
+  (String, (String, List String)) ->
+  List (String, String)
+renameMeantIn mid (written, (sug, homes)) =
+  if contains mid homes then [(written, sug)] else []
+
+-- The nearest of [names] to [n] by edit distance; a name shorter than three
+-- characters is too short to guess from.
+nearestAmong : List String -> String -> Option String
+nearestAmong names n =
+  if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
 
 -- What other languages call a container's operations, beside what this
 -- library calls them.  A row answers only for a module that exports its
@@ -1911,6 +1960,52 @@ memberAliases = [
   ("elems", "values"),
   ("length", "size"),
   ("len", "size"),
+  ("len", "length"),
+  ("size", "length"),
+  ("size", "fileSize"),
+  ("nth", "get"),
+  ("at", "get"),
+  ("elemAt", "get"),
+  ("indexOf", "elemIndex"),
+  ("merge", "union"),
+  ("getOrElse", "getOr"),
+  ("getOrDefault", "getOr"),
+  ("set", "setInPlace"),
+  ("fromString", "encodeUtf8"),
+  ("encode", "encodeUtf8"),
+  ("toString", "decodeUtf8"),
+  ("decode", "decodeUtf8"),
+  ("loads", "parse"),
+  ("fromString", "parse"),
+  ("decode", "parse"),
+  ("dumps", "stringify"),
+  ("toString", "stringify"),
+  ("encode", "stringify"),
+  ("prettyPrint", "pretty"),
+  ("field", "get"),
+  ("mkdir", "mkdirAll"),
+  ("mkdirs", "mkdirAll"),
+  ("makedirs", "mkdirAll"),
+  ("copy", "copyFile"),
+  ("cp", "copyFile"),
+  ("walk", "walkFiles"),
+  ("rmtree", "removeTree"),
+  ("tempDir", "withTempDir"),
+  ("mktemp", "withTempDir"),
+  ("exec", "run"),
+  ("system", "run"),
+  ("call", "run"),
+  ("output", "run"),
+  ("check_output", "run"),
+  ("shell", "run"),
+  ("spawn", "start"),
+  ("popen", "start"),
+  ("kill", "signal"),
+  ("join", "joinPath"),
+  ("ext", "extname"),
+  ("isabs", "isAbsolute"),
+  ("parent", "dirname"),
+  ("name", "basename"),
 ]
 
 -- "did you mean" for an unknown TYPE name: an exact curated Haskell-alias
@@ -6969,9 +7064,13 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "checkVar" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "checkVar" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EIf (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EListLit) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "internalGuard")) (EListLit (EApp (EApp (EApp (EVar "InternalExternAccess") (EVar "n")) (EFieldAccess (EVar "env") "internalClass")) (EVar "cur"))) (EMatch (EApp (EApp (EApp (EVar "unboundCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (arm (PAs "errs" (PCons PWild PWild)) () (EVar "errs")) (arm PWild () (EIf (EApp (EVar "not") (EApp (EApp (EVar "moduleBindsValue") (EVar "env")) (EVar "n"))) (EApp (EApp (EApp (EApp (EVar "unboundVarErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")) (EMatch (EApp (EApp (EVar "ambiguousBinding") (EVar "env")) (EVar "n")) (arm (PCon "Some" (PVar "amb")) () (EApp (EApp (EApp (EApp (EVar "ambiguityErrors") (EVar "cur")) (EVar "env")) (EVar "n")) (EVar "amb"))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "n")) (EVar "cur")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "unboundVarErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "unboundVarErrors" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "alias") (PVar "bare")) ((GBool (EBinOp "&&" (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "bare")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "localBinding") (EVar "env")) (EVar "scope")) (EVar "bare")))))) (EListLit (EApp (EApp (EApp (EApp (EVar "UnboundQualifiedElsewhere") (EVar "n")) (EVar "alias")) (EVar "bare")) (EVar "cur")))) (arm (PList (PVar "alias") (PVar "bare")) () (EMatch (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "alias")) (EFieldAccess (EVar "env") "aliasModules"))) (EFieldAccess (EVar "env") "exportsOf")) (arm (PCon "Some" (PVar "exp")) () (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "missingMember") (EVar "exp")) (EVar "n")) (EVar "alias")) (EVar "bare")) (EVar "cur")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "unboundBareErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n"))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "unboundBareErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")))))
-(DTypeSig false "missingMember" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "ResError")))))))
-(DFunDef false "missingMember" ((PVar "exp") (PVar "n") (PVar "alias") (PVar "bare") (PVar "cur")) (EIf (EApp (EApp (EVar "contains") (EVar "bare")) (EApp (EFieldAccess (EVar "exp") "unexportedNames") (ELit LUnit))) (EApp (EApp (EApp (EVar "UnexportedName") (EVar "bare")) (EFieldAccess (EVar "exp") "modId")) (EVar "cur")) (EApp (EApp (EApp (EApp (EApp (EVar "UnboundQualifiedMember") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "bare")) (EVar "cur")) (EApp (EApp (EVar "map") (EApp (EVar "qualifiedLocal") (EVar "alias"))) (EApp (EApp (EVar "suggestAmong") (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expCtors"))) (EVar "bare"))))))
+(DFunDef false "unboundVarErrors" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "alias") (PVar "bare")) ((GBool (EBinOp "&&" (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "bare")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "localBinding") (EVar "env")) (EVar "scope")) (EVar "bare")))))) (EListLit (EApp (EApp (EApp (EApp (EVar "UnboundQualifiedElsewhere") (EVar "n")) (EVar "alias")) (EVar "bare")) (EVar "cur")))) (arm (PList (PVar "alias") (PVar "bare")) () (EMatch (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "alias")) (EFieldAccess (EVar "env") "aliasModules"))) (EFieldAccess (EVar "env") "exportsOf")) (arm (PCon "Some" (PVar "exp")) () (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "missingMember") (EVar "env")) (EVar "scope")) (EVar "exp")) (EVar "n")) (EVar "alias")) (EVar "bare")) (EVar "cur")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "unboundBareErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n"))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "unboundBareErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")))))
+(DTypeSig false "missingMember" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "ResError")))))))))
+(DFunDef false "missingMember" ((PVar "env") (PVar "scope") (PVar "exp") (PVar "n") (PVar "alias") (PVar "bare") (PVar "cur")) (EIf (EApp (EApp (EVar "contains") (EVar "bare")) (EApp (EFieldAccess (EVar "exp") "unexportedNames") (ELit LUnit))) (EApp (EApp (EApp (EVar "UnexportedName") (EVar "bare")) (EFieldAccess (EVar "exp") "modId")) (EVar "cur")) (EApp (EApp (EApp (EApp (EApp (EVar "UnboundQualifiedMember") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "bare")) (EVar "cur")) (EApp (EApp (EApp (EApp (EApp (EVar "memberSuggestion") (EVar "env")) (EVar "scope")) (EVar "exp")) (EVar "alias")) (EVar "bare")))))
+(DTypeSig false "memberSuggestion" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))))
+(DFunDef false "memberSuggestion" ((PVar "env") (PVar "scope") (PVar "exp") (PVar "alias") (PVar "bare")) (EBlock (DoLet false false (PVar "names") (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expCtors"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "aliasAmong") (EFieldAccess (EVar "exp") "modId")) (EVar "names")) (EVar "bare")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EApp (EApp (EVar "qualifiedLocal") (EVar "alias")) (EVar "sug")))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "preludeAlias") (EVar "env")) (EVar "scope")) (EVar "bare")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "map") (EApp (EVar "qualifiedLocal") (EVar "alias"))) (EApp (EApp (EVar "nearestAmong") (EVar "names")) (EVar "bare"))))))))))
+(DTypeSig false "preludeAlias" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "preludeAlias" ((PVar "env") (PVar "scope") (PVar "bare")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "bare")) (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases"))) (arm (PCon "Some" (PVar "sug")) ((GBool (EBinOp "&&" (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "localBinding") (EVar "env")) (EVar "scope")) (EVar "sug")))))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "unboundBareErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "unboundBareErrors" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EMatch (EApp (EVar "dedup") (EApp (EApp (EVar "modulesExportingName") (EVar "env")) (EVar "n"))) (arm (PAs "mods" (PCons PWild PWild)) () (EListLit (EApp (EApp (EApp (EVar "UnboundVariableExported") (EVar "n")) (EVar "mods")) (EVar "cur")))) (arm (PList) () (EMatch (EApp (EApp (EVar "ctorHomes") (EVar "env")) (EVar "n")) (arm (PAs "homes" (PCons PWild PWild)) () (EListLit (EApp (EApp (EApp (EVar "CtorTypeNotImported") (EVar "n")) (EVar "homes")) (EVar "cur")))) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "unexportedBareErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")))))))
 (DTypeSig false "unexportedBareErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
@@ -7075,11 +7174,17 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "foreignKeywordNotes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "foreignKeywordNotes" () (EListLit (ETuple (ELit (LString "while")) (ELit (LString "Medaka has no `while`; write a recursive function")))))
 (DTypeSig false "suggestExportName" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "suggestExportName" ((PVar "exp") (PVar "n")) (EApp (EApp (EVar "suggestAmong") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (EVar "n")))
-(DTypeSig false "suggestAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "suggestAmong" ((PVar "names") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases")) (EVar "haskellTypeAliases")) (EVar "memberAliases"))) (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "n")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EMatch (EApp (EApp (EVar "find") (EVar "answers")) (EVar "aliases")) (arm (PCon "Some" (PVar "alias")) () (EApp (EVar "Some") (EApp (EVar "snd") (EVar "alias")))) (arm (PCon "None") () (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))))))
+(DFunDef false "suggestExportName" ((PVar "exp") (PVar "n")) (EBlock (DoLet false false (PVar "names") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "aliasAmong") (EFieldAccess (EVar "exp") "modId")) (EVar "names")) (EVar "n")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "nearestAmong") (EVar "names")) (EVar "n")))))))
+(DTypeSig false "aliasAmong" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "aliasAmong" ((PVar "mid") (PVar "names") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases")) (EVar "haskellTypeAliases")) (EVar "memberAliases")) (EApp (EVar "renamesMeantIn") (EVar "mid")))) (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "n")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "find") (EVar "answers")) (EVar "aliases"))))))
+(DTypeSig false "renamesMeantIn" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "renamesMeantIn" ((PVar "mid")) (EApp (EApp (EVar "flatMap") (EApp (EVar "renameMeantIn") (EVar "mid"))) (EVar "libraryRenames")))
+(DTypeSig false "renameMeantIn" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "renameMeantIn" ((PVar "mid") (PTuple (PVar "written") (PTuple (PVar "sug") (PVar "homes")))) (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "homes")) (EListLit (ETuple (EVar "written") (EVar "sug"))) (EListLit)))
+(DTypeSig false "nearestAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "nearestAmong" ((PVar "names") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))
 (DTypeSig false "memberAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "memberAliases" () (EListLit (ETuple (ELit (LString "insert")) (ELit (LString "set"))) (ETuple (ELit (LString "put")) (ELit (LString "set"))) (ETuple (ELit (LString "add")) (ELit (LString "insert"))) (ETuple (ELit (LString "add")) (ELit (LString "set"))) (ETuple (ELit (LString "lookup")) (ELit (LString "get"))) (ETuple (ELit (LString "find")) (ELit (LString "get"))) (ETuple (ELit (LString "findWithDefault")) (ELit (LString "getOr"))) (ETuple (ELit (LString "member")) (ELit (LString "has"))) (ETuple (ELit (LString "contains")) (ELit (LString "has"))) (ETuple (ELit (LString "containsKey")) (ELit (LString "has"))) (ETuple (ELit (LString "remove")) (ELit (LString "delete"))) (ETuple (ELit (LString "erase")) (ELit (LString "delete"))) (ETuple (ELit (LString "toList")) (ELit (LString "entries"))) (ETuple (ELit (LString "items")) (ELit (LString "entries"))) (ETuple (ELit (LString "assocs")) (ELit (LString "entries"))) (ETuple (ELit (LString "elems")) (ELit (LString "values"))) (ETuple (ELit (LString "length")) (ELit (LString "size"))) (ETuple (ELit (LString "len")) (ELit (LString "size")))))
+(DFunDef false "memberAliases" () (EListLit (ETuple (ELit (LString "insert")) (ELit (LString "set"))) (ETuple (ELit (LString "put")) (ELit (LString "set"))) (ETuple (ELit (LString "add")) (ELit (LString "insert"))) (ETuple (ELit (LString "add")) (ELit (LString "set"))) (ETuple (ELit (LString "lookup")) (ELit (LString "get"))) (ETuple (ELit (LString "find")) (ELit (LString "get"))) (ETuple (ELit (LString "findWithDefault")) (ELit (LString "getOr"))) (ETuple (ELit (LString "member")) (ELit (LString "has"))) (ETuple (ELit (LString "contains")) (ELit (LString "has"))) (ETuple (ELit (LString "containsKey")) (ELit (LString "has"))) (ETuple (ELit (LString "remove")) (ELit (LString "delete"))) (ETuple (ELit (LString "erase")) (ELit (LString "delete"))) (ETuple (ELit (LString "toList")) (ELit (LString "entries"))) (ETuple (ELit (LString "items")) (ELit (LString "entries"))) (ETuple (ELit (LString "assocs")) (ELit (LString "entries"))) (ETuple (ELit (LString "elems")) (ELit (LString "values"))) (ETuple (ELit (LString "length")) (ELit (LString "size"))) (ETuple (ELit (LString "len")) (ELit (LString "size"))) (ETuple (ELit (LString "len")) (ELit (LString "length"))) (ETuple (ELit (LString "size")) (ELit (LString "length"))) (ETuple (ELit (LString "size")) (ELit (LString "fileSize"))) (ETuple (ELit (LString "nth")) (ELit (LString "get"))) (ETuple (ELit (LString "at")) (ELit (LString "get"))) (ETuple (ELit (LString "elemAt")) (ELit (LString "get"))) (ETuple (ELit (LString "indexOf")) (ELit (LString "elemIndex"))) (ETuple (ELit (LString "merge")) (ELit (LString "union"))) (ETuple (ELit (LString "getOrElse")) (ELit (LString "getOr"))) (ETuple (ELit (LString "getOrDefault")) (ELit (LString "getOr"))) (ETuple (ELit (LString "set")) (ELit (LString "setInPlace"))) (ETuple (ELit (LString "fromString")) (ELit (LString "encodeUtf8"))) (ETuple (ELit (LString "encode")) (ELit (LString "encodeUtf8"))) (ETuple (ELit (LString "toString")) (ELit (LString "decodeUtf8"))) (ETuple (ELit (LString "decode")) (ELit (LString "decodeUtf8"))) (ETuple (ELit (LString "loads")) (ELit (LString "parse"))) (ETuple (ELit (LString "fromString")) (ELit (LString "parse"))) (ETuple (ELit (LString "decode")) (ELit (LString "parse"))) (ETuple (ELit (LString "dumps")) (ELit (LString "stringify"))) (ETuple (ELit (LString "toString")) (ELit (LString "stringify"))) (ETuple (ELit (LString "encode")) (ELit (LString "stringify"))) (ETuple (ELit (LString "prettyPrint")) (ELit (LString "pretty"))) (ETuple (ELit (LString "field")) (ELit (LString "get"))) (ETuple (ELit (LString "mkdir")) (ELit (LString "mkdirAll"))) (ETuple (ELit (LString "mkdirs")) (ELit (LString "mkdirAll"))) (ETuple (ELit (LString "makedirs")) (ELit (LString "mkdirAll"))) (ETuple (ELit (LString "copy")) (ELit (LString "copyFile"))) (ETuple (ELit (LString "cp")) (ELit (LString "copyFile"))) (ETuple (ELit (LString "walk")) (ELit (LString "walkFiles"))) (ETuple (ELit (LString "rmtree")) (ELit (LString "removeTree"))) (ETuple (ELit (LString "tempDir")) (ELit (LString "withTempDir"))) (ETuple (ELit (LString "mktemp")) (ELit (LString "withTempDir"))) (ETuple (ELit (LString "exec")) (ELit (LString "run"))) (ETuple (ELit (LString "system")) (ELit (LString "run"))) (ETuple (ELit (LString "call")) (ELit (LString "run"))) (ETuple (ELit (LString "output")) (ELit (LString "run"))) (ETuple (ELit (LString "check_output")) (ELit (LString "run"))) (ETuple (ELit (LString "shell")) (ELit (LString "run"))) (ETuple (ELit (LString "spawn")) (ELit (LString "start"))) (ETuple (ELit (LString "popen")) (ELit (LString "start"))) (ETuple (ELit (LString "kill")) (ELit (LString "signal"))) (ETuple (ELit (LString "join")) (ELit (LString "joinPath"))) (ETuple (ELit (LString "ext")) (ELit (LString "extname"))) (ETuple (ELit (LString "isabs")) (ELit (LString "isAbsolute"))) (ETuple (ELit (LString "parent")) (ELit (LString "dirname"))) (ETuple (ELit (LString "name")) (ELit (LString "basename")))))
 (DTypeSig false "unknownTypeErrors" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "unknownTypeErrors" ((PVar "env") (PVar "n") (PVar "loc")) (EMatch (EApp (EVar "dedup") (EApp (EApp (EVar "modulesExportingType") (EVar "env")) (EVar "n"))) (arm (PList) () (EListLit (EApp (EApp (EApp (EVar "UnknownType") (EVar "n")) (EVar "loc")) (EApp (EApp (EVar "suggestType") (EVar "env")) (EVar "n"))))) (arm (PVar "mods") () (EListLit (EApp (EApp (EApp (EVar "UnknownTypeExported") (EVar "n")) (EVar "mods")) (EVar "loc"))))))
 (DTypeSig false "modulesExportingType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
@@ -8556,9 +8661,13 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "checkVar" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "checkVar" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EIf (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EListLit) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "internalGuard")) (EListLit (EApp (EApp (EApp (EVar "InternalExternAccess") (EVar "n")) (EFieldAccess (EVar "env") "internalClass")) (EVar "cur"))) (EMatch (EApp (EApp (EApp (EVar "unboundCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (arm (PAs "errs" (PCons PWild PWild)) () (EVar "errs")) (arm PWild () (EIf (EApp (EVar "not") (EApp (EApp (EVar "moduleBindsValue") (EVar "env")) (EVar "n"))) (EApp (EApp (EApp (EApp (EVar "unboundVarErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")) (EMatch (EApp (EApp (EVar "ambiguousBinding") (EVar "env")) (EVar "n")) (arm (PCon "Some" (PVar "amb")) () (EApp (EApp (EApp (EApp (EVar "ambiguityErrors") (EVar "cur")) (EVar "env")) (EVar "n")) (EVar "amb"))) (arm PWild () (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "n")) (EVar "cur")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "unboundVarErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "unboundVarErrors" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "alias") (PVar "bare")) ((GBool (EBinOp "&&" (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "bare")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "localBinding") (EVar "env")) (EVar "scope")) (EVar "bare")))))) (EListLit (EApp (EApp (EApp (EApp (EVar "UnboundQualifiedElsewhere") (EVar "n")) (EVar "alias")) (EVar "bare")) (EVar "cur")))) (arm (PList (PVar "alias") (PVar "bare")) () (EMatch (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "alias")) (EFieldAccess (EVar "env") "aliasModules"))) (EFieldAccess (EVar "env") "exportsOf")) (arm (PCon "Some" (PVar "exp")) () (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "missingMember") (EVar "exp")) (EVar "n")) (EVar "alias")) (EVar "bare")) (EVar "cur")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "unboundBareErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n"))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "unboundBareErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")))))
-(DTypeSig false "missingMember" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "ResError")))))))
-(DFunDef false "missingMember" ((PVar "exp") (PVar "n") (PVar "alias") (PVar "bare") (PVar "cur")) (EIf (EApp (EApp (EVar "contains") (EVar "bare")) (EApp (EFieldAccess (EVar "exp") "unexportedNames") (ELit LUnit))) (EApp (EApp (EApp (EVar "UnexportedName") (EVar "bare")) (EFieldAccess (EVar "exp") "modId")) (EVar "cur")) (EApp (EApp (EApp (EApp (EApp (EVar "UnboundQualifiedMember") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "bare")) (EVar "cur")) (EApp (EApp (EMethodRef "map") (EApp (EVar "qualifiedLocal") (EVar "alias"))) (EApp (EApp (EVar "suggestAmong") (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expCtors"))) (EVar "bare"))))))
+(DFunDef false "unboundVarErrors" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "alias") (PVar "bare")) ((GBool (EBinOp "&&" (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "bare")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "localBinding") (EVar "env")) (EVar "scope")) (EVar "bare")))))) (EListLit (EApp (EApp (EApp (EApp (EVar "UnboundQualifiedElsewhere") (EVar "n")) (EVar "alias")) (EVar "bare")) (EVar "cur")))) (arm (PList (PVar "alias") (PVar "bare")) () (EMatch (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "alias")) (EFieldAccess (EVar "env") "aliasModules"))) (EFieldAccess (EVar "env") "exportsOf")) (arm (PCon "Some" (PVar "exp")) () (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "missingMember") (EVar "env")) (EVar "scope")) (EVar "exp")) (EVar "n")) (EVar "alias")) (EVar "bare")) (EVar "cur")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "unboundBareErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n"))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "unboundBareErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")))))
+(DTypeSig false "missingMember" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "ResError")))))))))
+(DFunDef false "missingMember" ((PVar "env") (PVar "scope") (PVar "exp") (PVar "n") (PVar "alias") (PVar "bare") (PVar "cur")) (EIf (EApp (EApp (EVar "contains") (EVar "bare")) (EApp (EFieldAccess (EVar "exp") "unexportedNames") (ELit LUnit))) (EApp (EApp (EApp (EVar "UnexportedName") (EVar "bare")) (EFieldAccess (EVar "exp") "modId")) (EVar "cur")) (EApp (EApp (EApp (EApp (EApp (EVar "UnboundQualifiedMember") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "bare")) (EVar "cur")) (EApp (EApp (EApp (EApp (EApp (EVar "memberSuggestion") (EVar "env")) (EVar "scope")) (EVar "exp")) (EVar "alias")) (EVar "bare")))))
+(DTypeSig false "memberSuggestion" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))))
+(DFunDef false "memberSuggestion" ((PVar "env") (PVar "scope") (PVar "exp") (PVar "alias") (PVar "bare")) (EBlock (DoLet false false (PVar "names") (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expCtors"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "aliasAmong") (EFieldAccess (EVar "exp") "modId")) (EVar "names")) (EVar "bare")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EApp (EApp (EVar "qualifiedLocal") (EVar "alias")) (EVar "sug")))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "preludeAlias") (EVar "env")) (EVar "scope")) (EVar "bare")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (EApp (EVar "qualifiedLocal") (EVar "alias"))) (EApp (EApp (EVar "nearestAmong") (EVar "names")) (EVar "bare"))))))))))
+(DTypeSig false "preludeAlias" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "preludeAlias" ((PVar "env") (PVar "scope") (PVar "bare")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "bare")) (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases"))) (arm (PCon "Some" (PVar "sug")) ((GBool (EBinOp "&&" (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "localBinding") (EVar "env")) (EVar "scope")) (EVar "sug")))))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "unboundBareErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "unboundBareErrors" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EMatch (EApp (EVar "dedup") (EApp (EApp (EVar "modulesExportingName") (EVar "env")) (EVar "n"))) (arm (PAs "mods" (PCons PWild PWild)) () (EListLit (EApp (EApp (EApp (EVar "UnboundVariableExported") (EVar "n")) (EVar "mods")) (EVar "cur")))) (arm (PList) () (EMatch (EApp (EApp (EVar "ctorHomes") (EVar "env")) (EVar "n")) (arm (PAs "homes" (PCons PWild PWild)) () (EListLit (EApp (EApp (EApp (EVar "CtorTypeNotImported") (EVar "n")) (EVar "homes")) (EVar "cur")))) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "unexportedBareErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")))))))
 (DTypeSig false "unexportedBareErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
@@ -8662,11 +8771,17 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "foreignKeywordNotes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "foreignKeywordNotes" () (EListLit (ETuple (ELit (LString "while")) (ELit (LString "Medaka has no `while`; write a recursive function")))))
 (DTypeSig false "suggestExportName" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "suggestExportName" ((PVar "exp") (PVar "n")) (EApp (EApp (EVar "suggestAmong") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (EVar "n")))
-(DTypeSig false "suggestAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "suggestAmong" ((PVar "names") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases")) (EVar "haskellTypeAliases")) (EVar "memberAliases"))) (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "n")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (EVar "answers")) (EVar "aliases")) (arm (PCon "Some" (PVar "alias")) () (EApp (EVar "Some") (EApp (EVar "snd") (EVar "alias")))) (arm (PCon "None") () (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))))))
+(DFunDef false "suggestExportName" ((PVar "exp") (PVar "n")) (EBlock (DoLet false false (PVar "names") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "aliasAmong") (EFieldAccess (EVar "exp") "modId")) (EVar "names")) (EVar "n")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "nearestAmong") (EVar "names")) (EVar "n")))))))
+(DTypeSig false "aliasAmong" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "aliasAmong" ((PVar "mid") (PVar "names") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases")) (EVar "haskellTypeAliases")) (EVar "memberAliases")) (EApp (EVar "renamesMeantIn") (EVar "mid")))) (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "n")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EDictApp "find") (EVar "answers")) (EVar "aliases"))))))
+(DTypeSig false "renamesMeantIn" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "renamesMeantIn" ((PVar "mid")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "renameMeantIn") (EVar "mid"))) (EVar "libraryRenames")))
+(DTypeSig false "renameMeantIn" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "renameMeantIn" ((PVar "mid") (PTuple (PVar "written") (PTuple (PVar "sug") (PVar "homes")))) (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "homes")) (EListLit (ETuple (EVar "written") (EVar "sug"))) (EListLit)))
+(DTypeSig false "nearestAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "nearestAmong" ((PVar "names") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))
 (DTypeSig false "memberAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "memberAliases" () (EListLit (ETuple (ELit (LString "insert")) (ELit (LString "set"))) (ETuple (ELit (LString "put")) (ELit (LString "set"))) (ETuple (ELit (LString "add")) (ELit (LString "insert"))) (ETuple (ELit (LString "add")) (ELit (LString "set"))) (ETuple (ELit (LString "lookup")) (ELit (LString "get"))) (ETuple (ELit (LString "find")) (ELit (LString "get"))) (ETuple (ELit (LString "findWithDefault")) (ELit (LString "getOr"))) (ETuple (ELit (LString "member")) (ELit (LString "has"))) (ETuple (ELit (LString "contains")) (ELit (LString "has"))) (ETuple (ELit (LString "containsKey")) (ELit (LString "has"))) (ETuple (ELit (LString "remove")) (ELit (LString "delete"))) (ETuple (ELit (LString "erase")) (ELit (LString "delete"))) (ETuple (ELit (LString "toList")) (ELit (LString "entries"))) (ETuple (ELit (LString "items")) (ELit (LString "entries"))) (ETuple (ELit (LString "assocs")) (ELit (LString "entries"))) (ETuple (ELit (LString "elems")) (ELit (LString "values"))) (ETuple (ELit (LString "length")) (ELit (LString "size"))) (ETuple (ELit (LString "len")) (ELit (LString "size")))))
+(DFunDef false "memberAliases" () (EListLit (ETuple (ELit (LString "insert")) (ELit (LString "set"))) (ETuple (ELit (LString "put")) (ELit (LString "set"))) (ETuple (ELit (LString "add")) (ELit (LString "insert"))) (ETuple (ELit (LString "add")) (ELit (LString "set"))) (ETuple (ELit (LString "lookup")) (ELit (LString "get"))) (ETuple (ELit (LString "find")) (ELit (LString "get"))) (ETuple (ELit (LString "findWithDefault")) (ELit (LString "getOr"))) (ETuple (ELit (LString "member")) (ELit (LString "has"))) (ETuple (ELit (LString "contains")) (ELit (LString "has"))) (ETuple (ELit (LString "containsKey")) (ELit (LString "has"))) (ETuple (ELit (LString "remove")) (ELit (LString "delete"))) (ETuple (ELit (LString "erase")) (ELit (LString "delete"))) (ETuple (ELit (LString "toList")) (ELit (LString "entries"))) (ETuple (ELit (LString "items")) (ELit (LString "entries"))) (ETuple (ELit (LString "assocs")) (ELit (LString "entries"))) (ETuple (ELit (LString "elems")) (ELit (LString "values"))) (ETuple (ELit (LString "length")) (ELit (LString "size"))) (ETuple (ELit (LString "len")) (ELit (LString "size"))) (ETuple (ELit (LString "len")) (ELit (LString "length"))) (ETuple (ELit (LString "size")) (ELit (LString "length"))) (ETuple (ELit (LString "size")) (ELit (LString "fileSize"))) (ETuple (ELit (LString "nth")) (ELit (LString "get"))) (ETuple (ELit (LString "at")) (ELit (LString "get"))) (ETuple (ELit (LString "elemAt")) (ELit (LString "get"))) (ETuple (ELit (LString "indexOf")) (ELit (LString "elemIndex"))) (ETuple (ELit (LString "merge")) (ELit (LString "union"))) (ETuple (ELit (LString "getOrElse")) (ELit (LString "getOr"))) (ETuple (ELit (LString "getOrDefault")) (ELit (LString "getOr"))) (ETuple (ELit (LString "set")) (ELit (LString "setInPlace"))) (ETuple (ELit (LString "fromString")) (ELit (LString "encodeUtf8"))) (ETuple (ELit (LString "encode")) (ELit (LString "encodeUtf8"))) (ETuple (ELit (LString "toString")) (ELit (LString "decodeUtf8"))) (ETuple (ELit (LString "decode")) (ELit (LString "decodeUtf8"))) (ETuple (ELit (LString "loads")) (ELit (LString "parse"))) (ETuple (ELit (LString "fromString")) (ELit (LString "parse"))) (ETuple (ELit (LString "decode")) (ELit (LString "parse"))) (ETuple (ELit (LString "dumps")) (ELit (LString "stringify"))) (ETuple (ELit (LString "toString")) (ELit (LString "stringify"))) (ETuple (ELit (LString "encode")) (ELit (LString "stringify"))) (ETuple (ELit (LString "prettyPrint")) (ELit (LString "pretty"))) (ETuple (ELit (LString "field")) (ELit (LString "get"))) (ETuple (ELit (LString "mkdir")) (ELit (LString "mkdirAll"))) (ETuple (ELit (LString "mkdirs")) (ELit (LString "mkdirAll"))) (ETuple (ELit (LString "makedirs")) (ELit (LString "mkdirAll"))) (ETuple (ELit (LString "copy")) (ELit (LString "copyFile"))) (ETuple (ELit (LString "cp")) (ELit (LString "copyFile"))) (ETuple (ELit (LString "walk")) (ELit (LString "walkFiles"))) (ETuple (ELit (LString "rmtree")) (ELit (LString "removeTree"))) (ETuple (ELit (LString "tempDir")) (ELit (LString "withTempDir"))) (ETuple (ELit (LString "mktemp")) (ELit (LString "withTempDir"))) (ETuple (ELit (LString "exec")) (ELit (LString "run"))) (ETuple (ELit (LString "system")) (ELit (LString "run"))) (ETuple (ELit (LString "call")) (ELit (LString "run"))) (ETuple (ELit (LString "output")) (ELit (LString "run"))) (ETuple (ELit (LString "check_output")) (ELit (LString "run"))) (ETuple (ELit (LString "shell")) (ELit (LString "run"))) (ETuple (ELit (LString "spawn")) (ELit (LString "start"))) (ETuple (ELit (LString "popen")) (ELit (LString "start"))) (ETuple (ELit (LString "kill")) (ELit (LString "signal"))) (ETuple (ELit (LString "join")) (ELit (LString "joinPath"))) (ETuple (ELit (LString "ext")) (ELit (LString "extname"))) (ETuple (ELit (LString "isabs")) (ELit (LString "isAbsolute"))) (ETuple (ELit (LString "parent")) (ELit (LString "dirname"))) (ETuple (ELit (LString "name")) (ELit (LString "basename")))))
 (DTypeSig false "unknownTypeErrors" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "unknownTypeErrors" ((PVar "env") (PVar "n") (PVar "loc")) (EMatch (EApp (EVar "dedup") (EApp (EApp (EVar "modulesExportingType") (EVar "env")) (EVar "n"))) (arm (PList) () (EListLit (EApp (EApp (EApp (EVar "UnknownType") (EVar "n")) (EVar "loc")) (EApp (EApp (EVar "suggestType") (EVar "env")) (EVar "n"))))) (arm (PVar "mods") () (EListLit (EApp (EApp (EApp (EVar "UnknownTypeExported") (EVar "n")) (EVar "mods")) (EVar "loc"))))))
 (DTypeSig false "modulesExportingType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))

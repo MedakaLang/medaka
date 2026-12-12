@@ -8,6 +8,7 @@ aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
 aliasAbstractCtorMod : Env -> String -> Option String
 aliasAbstractCtors : Map String ModuleExports -> List Decl -> List (String, String)
 aliasAbstractCtorsFrom : Map String ModuleExports -> UsePath -> List (String, String)
+aliasAmong : String -> List String -> String -> Option String
 aliasCtx : List String -> (Ns -> String -> Option NameRef) -> AliasCtx
 aliasIfaceMethods : UsePath -> List (String, List String) -> List (String, List String)
 aliasModuleOf : UsePath -> List (String, String)
@@ -231,11 +232,12 @@ mapRequireOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Require -> R
 mapSuperOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Super -> Super
 matchesExport : String -> (String, List String) -> List String
 memberAliases : List (String, String)
+memberSuggestion : Env -> Scope -> ModuleExports -> String -> String -> Option String
 mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
 methodSpan : Option Loc -> IfaceMethod -> (String, Option Loc)
 methodValueCollisions : NameScope -> List Decl -> List ResError
 mintTop : TyConOrigin -> Int -> List String -> List (String, Int) -> Map String NameRef -> (List (String, Int), Map String NameRef)
-missingMember : ModuleExports -> String -> String -> String -> Option Loc -> ResError
+missingMember : Env -> Scope -> ModuleExports -> String -> String -> String -> Option Loc -> ResError
 mkScope : List String -> Scope
 moduleAliasNames : List Decl -> List String
 moduleBindsValue : Env -> String -> Bool
@@ -247,6 +249,7 @@ modulesBehind : Map String ModuleExports -> List Decl -> String -> List String
 modulesExportingName : Env -> String -> List String
 modulesExportingType : Env -> String -> List String
 namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
+nearestAmong : List String -> String -> Option String
 newtypeCtorRemedy : String
 noClasses : TrustClasses
 notExported : ModuleExports -> String -> Option Loc -> ResError
@@ -278,6 +281,7 @@ pathNameOrigins : Map String ModuleExports -> List UsePath -> List (UsePath, Lis
 patsBindings : List Pat -> List String
 placeholderNote : String
 ppResError : ResError -> String
+preludeAlias : Env -> Scope -> String -> Option String
 preludeNameImport : PreludeNames -> ResError -> ResError
 preludeScopeFor : Option (Int, Int) -> List Decl -> List Decl -> PreludeScope
 preludeScopeMemoRef : Ref (Option ((Int, Int), PreludeScope))
@@ -299,8 +303,10 @@ recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
 recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
 recUpdateField : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
 reexportLeaks : ModuleExports -> ModuleExports -> (UsePath, Loc) -> List ResError
+renameMeantIn : String -> (String, (String, List String)) -> List (String, String)
 renamedHint : List (String, List String) -> String -> Option Loc -> Option String -> ResError
 renamedIn : Env -> String -> Option (String, List String)
+renamesMeantIn : String -> List (String, String)
 renderBinderSet : List String -> String
 resErrorCode : ResError -> DiagCode
 resErrorDedupKey : ResError -> String
@@ -406,7 +412,6 @@ sugRejects : SugQuery -> String -> Int -> Int -> Int -> Int -> Bool -> Bool
 sugRejectsName : SugQuery -> String -> Int -> Bool -> Bool
 sugTypePool : Env -> List SugCand
 sugValuePool : Env -> List SugCand
-suggestAmong : List String -> String -> Option String
 suggestCtor : String -> Option String
 suggestExportName : ModuleExports -> String -> Option String
 suggestName : Env -> Scope -> String -> Option String

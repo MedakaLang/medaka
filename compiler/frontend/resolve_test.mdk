@@ -433,6 +433,71 @@ test "a type no import binds is one of the names the driver looks up" =
       UnknownInterface "Show" None,
     ])
 
+-- A `string` and a `list` with the library's names, and an importer that
+-- writes other languages' names for them under an alias.
+memberGuessGraph : String -> List (String, List Decl)
+memberGuessGraph entry = [
+  (
+    "string",
+    desugar
+      (parse
+        "export\ntrim : Int -> Int\ntrim n = n\n\nexport\ntoInt : Int -> Int\ntoInt n = n\n\nexport\nsplit : Int -> Int\nsplit n = n\n"),
+  ),
+  (
+    "u8",
+    desugar
+      (parse
+        "export\ntoInt : Int -> Int\ntoInt n = n\n\nexport\nlength : Int -> Int\nlength n = n\n"),
+  ),
+  ("entry", desugar (parse entry)),
+]
+
+memberGuessErrors : String -> List String
+memberGuessErrors entry =
+  resolvedErrors
+      (resolveGraph (openWalk catalogDecls scopeCore) (memberGuessGraph entry))
+    |> map ppResError
+
+test "a member another language names differently is answered with the module's name for it" = expectAll
+  [
+    expectEqual
+      [
+        "unbound variable `S.strip`: module `string` has no export `strip`; did you mean `S.trim`?",
+      ]
+      (memberGuessErrors "import string as S\nmain = S.strip 1\n"),
+    expectEqual
+      [
+        "unbound variable `S.parseInt`: module `string` has no export `parseInt`; did you mean `S.toInt`?",
+      ]
+      (memberGuessErrors "import string as S\nmain = S.parseInt 1\n"),
+    expectEqual
+      ["unbound variable `U.parseInt`: module `u8` has no export `parseInt`"]
+      (memberGuessErrors "import u8 as U\nmain = U.parseInt 1\n"),
+    expectEqual
+      [
+        "unbound variable `U.len`: module `u8` has no export `len`; did you mean `U.length`?",
+      ]
+      (memberGuessErrors "import u8 as U\nmain = U.len 1\n"),
+    expectEqual
+      ["module `string` has no export `strip`; did you mean `trim`?"]
+      (memberGuessErrors "import string.{strip}\nmain = 1\n"),
+  ]
+
+test "a member that is the prelude's under another name is answered without the alias" = expectAll
+  [
+    expectEqual
+      [
+        "unbound variable `S.unwrapOr`: module `string` has no export `unwrapOr`; did you mean `optionOr`?",
+      ]
+      (memberGuessErrors "import string as S\nmain = S.unwrapOr 1\n"),
+    expectEqual
+      [
+        "unbound variable `S.unwrapOr`: module `string` has no export `unwrapOr`",
+      ]
+      (memberGuessErrors
+        "import string as S\noptionOr : Int -> Int\noptionOr n = n\nmain = S.unwrapOr 1\n"),
+  ]
+
 renamedWith : List (String, List String) -> String -> List String
 renamedWith exports name =
   map ppResError (withStdlibExports exports [UnboundVariable name None None])
