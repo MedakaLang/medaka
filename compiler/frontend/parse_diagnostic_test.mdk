@@ -30,6 +30,7 @@ test "the established frontend code roster is assigned by kinds" =
         (codeText code, expectEqual code (diagnosticCode (problem kind))))
       [
         (UnterminatedString, LUnterminatedString),
+        (QuoteAfterBlock True, LQuoteAfterBlock),
         (NestedInterpolation, LNestedInterpolation),
         (UnterminatedComment, LUnterminatedComment),
         (UnterminatedChar, LBadCharLiteral),
@@ -293,3 +294,46 @@ test "a raw literal glued to a dot points at the r and edits in a space" =
           (map editText (diagnosticEdits diagnostic)),
       ]
   expectAll [check (parseResult source), check (parseLocatedResult source)]
+
+test "a quote directly after a block's close is refused at that quote" = expectEach
+  [
+    (
+      "raw block",
+      expectSource
+        "x = r\"\"\"a\"\"\"\"\ny = \"b\"\n"
+        "L-QUOTE-AFTER-BLOCK"
+        (1, 12, 1, 13)
+        [],
+    ),
+    (
+      "plain block",
+      expectSource
+        "x = \"\"\"a\"\"\"\"\ny = \"b\"\n"
+        "L-QUOTE-AFTER-BLOCK"
+        (1, 11, 1, 12)
+        [],
+    ),
+    (
+      "block that ends after a hole",
+      expectSource
+        "x = \"\"\"\\{1}a\"\"\"\"\n"
+        "L-QUOTE-AFTER-BLOCK"
+        (1, 15, 1, 16)
+        [],
+    ),
+  ]
+
+test "the help for a quote after a block says where the quote can go" =
+  let helpOf raw =
+    diagnosticHelp
+      (makeParseDiagnostic (QuoteAfterBlock raw) (Loc "" 1 12 1 13))
+  expectAll [
+    expectEqual
+      (Some
+        "to end the block's text with a quote, escape it: `\\\"` before the closing `\"\"\"`")
+      (helpOf False),
+    expectEqual
+      (Some
+        "append the quote outside the block, `r\"\"\"...\"\"\" ++ \"\\\"\"`, or use a plain `\"\"\"` block and escape it as `\\\"`")
+      (helpOf True),
+  ]

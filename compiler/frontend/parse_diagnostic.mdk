@@ -25,6 +25,7 @@ public export data UnicodeProblem =
 public export data ParseDiagnosticKind =
   | NestedInterpolation
   | UnterminatedString
+  | QuoteAfterBlock Bool
   | UnterminatedComment
   | UnterminatedChar
   | EmptyChar
@@ -78,6 +79,7 @@ diagnosticCode (ParseDiagnostic kind _ _) = problemCode kind
 problemCode : ParseDiagnosticKind -> DiagCode
 problemCode NestedInterpolation = LNestedInterpolation
 problemCode UnterminatedString = LUnterminatedString
+problemCode (QuoteAfterBlock _) = LQuoteAfterBlock
 problemCode UnterminatedComment = LUnterminatedComment
 problemCode UnterminatedChar = LBadCharLiteral
 problemCode EmptyChar = LBadCharLiteral
@@ -143,6 +145,10 @@ renderParseProblem : ParseDiagnosticKind -> String
 renderParseProblem NestedInterpolation =
   "nested string interpolation is not supported"
 renderParseProblem UnterminatedString = "unterminated string literal"
+renderParseProblem (QuoteAfterBlock False) =
+  "a `\"\"\"` block ends at its first `\"\"\"`, so this fourth `\"` would open a new string"
+renderParseProblem (QuoteAfterBlock True) =
+  "a raw `r\"\"\"` block ends at its first `\"\"\"`, so this fourth `\"` would open a new string; a raw block cannot end its text with `\"`"
 renderParseProblem UnterminatedComment = "unterminated block comment"
 renderParseProblem UnterminatedChar = "unterminated character literal"
 renderParseProblem EmptyChar =
@@ -267,6 +273,12 @@ diagnosticHelp (ParseDiagnostic kind _ _) = problemHelp kind
 problemHelp : ParseDiagnosticKind -> Option String
 problemHelp HsSignature = Some "replace `::` with `:`"
 problemHelp BadNeq = Some "replace `!=` with `/=`"
+problemHelp (QuoteAfterBlock False) =
+  Some
+    "to end the block's text with a quote, escape it: `\\\"` before the closing `\"\"\"`"
+problemHelp (QuoteAfterBlock True) =
+  Some
+    "append the quote outside the block, `r\"\"\"...\"\"\" ++ \"\\\"\"`, or use a plain `\"\"\"` block and escape it as `\\\"`"
 problemHelp RawStringAfterDot =
   Some "insert a space between the `r` and the opening quote"
 problemHelp PositiveIntOverflow =

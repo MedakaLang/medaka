@@ -456,3 +456,32 @@ test "unterminated raw literals are located at the r" = expectAll [
   expectEqual (Some (4, 8)) (unterminatedAt "x = r\"\"\""),
   expectEqual None (unterminatedAt "x = r"),
 ]
+
+quoteAfterBlockAt : String -> Option (Int, Int)
+quoteAfterBlockAt src =
+  firstSpanWhere
+    (t => match t
+      TLexError (QuoteAfterBlock _) => True
+      _ => False)
+    src
+
+test "a quote directly after a block's close is an error at that quote" = expectAll
+  [
+    expectEqual
+      (Some (12, 13))
+      (quoteAfterBlockAt "x = r\"\"\"a\"\"\"\"\ny = \"b\""),
+    expectEqual
+      (Some (11, 12))
+      (quoteAfterBlockAt "x = \"\"\"a\"\"\"\"\ny = \"b\""),
+    expectEqual (Some (10, 11)) (quoteAfterBlockAt "x = \"\"\"\"\"\"\""),
+  ]
+
+test "a block may start with a quote, be empty, or end in an escaped quote" = expectAll
+  [
+    expectEqual ["\"a"] (rawBodies "x = \"\"\"\"a\"\"\""),
+    expectEqual [""] (rawBodies "x = \"\"\"\"\"\""),
+    expectEqual ["a\""] (rawBodies "x = \"\"\"a\\\"\"\"\""),
+    expectEqual ["\"a"] (rawBodies "x = r\"\"\"\"a\"\"\""),
+    expectEqual ["a", "b"] (rawBodies "x = f \"\"\"a\"\"\" \"b\""),
+    expectEqual None (quoteAfterBlockAt "x = \"\"\"a\\\"\"\"\""),
+  ]

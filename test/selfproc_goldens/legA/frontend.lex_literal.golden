@@ -40,6 +40,7 @@ minIndentGo : List String -> Int -> Int
 normalizeMin : Int -> Int
 parseHex : Array Char -> Int -> Int -> Int -> Int
 plainRunEnd : Array Char -> Int -> Int -> Int
+quoteFollows : Array Char -> Int -> Int -> Bool
 rawLineGo : Array Char -> Int -> Int -> Int -> Result LexError (String, Int)
 rawTripleGo : Array Char -> Int -> Int -> Int -> Result LexError (String, Int)
 readByteLiteral : Array Char -> Int -> Result LexError (Int, Int)

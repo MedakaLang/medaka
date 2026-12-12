@@ -195,6 +195,14 @@ interpolation, requires its matching closing quote delimiter. EOF before that
 delimiter is `L-UNTERMINATED-STRING`; it does not supply an implicit closing
 string or interpolation-end token.
 
+A `"` directly after the closing `"""` of a triple-quoted string, plain or raw, is
+`L-QUOTE-AFTER-BLOCK`, located at that quote. The string has already ended at its first
+`"""`, so the fourth quote would open a second string that takes the following code as
+its text. To end the text with a quote, write `\"` before the closing `"""` in a plain
+triple-quoted string; a raw one cannot end its text with `"`. A string may still start
+with a quote (`""""a"""` is `"a`), and two strings with a space between them are two
+strings.
+
 **The unicode escape is *always* braced.** The fixed-width `\uXXXX` spelling other
 languages use (no braces, exactly four hex digits) is **not** Medaka syntax — only
 `\u{HEX}` is. A bare `\u` followed by a hex digit is a lex error

@@ -67,6 +67,7 @@ public export data DiagCode =
   | LMalformedFloat
   | LMalformedRadix
   | LNestedInterpolation
+  | LQuoteAfterBlock
   | LSemicolon
   | LUnterminatedComment
   | LUnterminatedString
@@ -283,6 +284,7 @@ codeText LIntOverflow = "L-INT-OVERFLOW"
 codeText LMalformedFloat = "L-MALFORMED-FLOAT"
 codeText LMalformedRadix = "L-MALFORMED-RADIX"
 codeText LNestedInterpolation = "L-NESTED-INTERPOLATION"
+codeText LQuoteAfterBlock = "L-QUOTE-AFTER-BLOCK"
 codeText LSemicolon = "L-SEMICOLON"
 codeText LUnterminatedComment = "L-UNTERMINATED-COMMENT"
 codeText LUnterminatedString = "L-UNTERMINATED-STRING"
@@ -492,18 +494,18 @@ allDiagCodes = [
   LBadByteLiteral, LBadChar, LBadCharLiteral, LBadEscape, LBadUnicodeEscape,
   LBareUnicodeEscape, LBlockcomment, LByteLiteralIdent, LByteNonAscii,
   LFloatOverflow, LHsDollar, LHsLambda, LIntOverflow, LMalformedFloat,
-  LMalformedRadix, LNestedInterpolation, LSemicolon, LUnterminatedComment,
-  LUnterminatedString, PBadNeq, PBraceBlock, PDefKeyword, PDoEndsInBinding,
-  PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase, PHsOperator, PHsSig,
-  PMissingWhere, PNoPowOperator, POcamlMatchWith, PParse, PRawStringAfterDot,
-  PReservedKeyword, PUnexpectedEof, PWhereBodySameLine, RAbstractCtorImport,
-  RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface, RAmbiguousOccurrence,
-  RAmbiguousType, RAsPatternMisplaced, RBareCtorImport, RBuildFailed,
-  RCannotDerive, RClauseArity, RDupBinder, RDupBinding, RDuplicateBinding,
-  RDuplicateDef, RDuplicateIfaceMethod, RDuplicateMethodValue,
-  RDuplicateSignature, REffectLabelNoMembers, RExternWithBody,
-  RFieldNotInRecord, RFileNotFound, RFileNotUtf8, RImmutableAssign,
-  RImportOwnName, RInternalExtern, RMethodNotInInterface,
+  LMalformedRadix, LNestedInterpolation, LQuoteAfterBlock, LSemicolon,
+  LUnterminatedComment, LUnterminatedString, PBadNeq, PBraceBlock, PDefKeyword,
+  PDoEndsInBinding, PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase,
+  PHsOperator, PHsSig, PMissingWhere, PNoPowOperator, POcamlMatchWith, PParse,
+  PRawStringAfterDot, PReservedKeyword, PUnexpectedEof, PWhereBodySameLine,
+  RAbstractCtorImport, RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface,
+  RAmbiguousOccurrence, RAmbiguousType, RAsPatternMisplaced, RBareCtorImport,
+  RBuildFailed, RCannotDerive, RClauseArity, RDupBinder, RDupBinding,
+  RDuplicateBinding, RDuplicateDef, RDuplicateIfaceMethod,
+  RDuplicateMethodValue, RDuplicateSignature, REffectLabelNoMembers,
+  RExternWithBody, RFieldNotInRecord, RFileNotFound, RFileNotUtf8,
+  RImmutableAssign, RImportOwnName, RInternalExtern, RMethodNotInInterface,
   RMisplacedAuthorityBinder, RModuleLoad, RNewtypeCtorPrivate, RNoExportedCtors,
   RNonrecValueLet, ROrPatternBinders, ROrPatternMisplaced, ROrphanSignature,
   RPackageManifest, RPrivateName, RPrivilegedReexport, RTestModuleImport,

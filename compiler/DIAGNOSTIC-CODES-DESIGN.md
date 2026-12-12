@@ -130,6 +130,7 @@ The tables below stay as narrative.
 | `L-MALFORMED-FLOAT` | live | A `.` next to digits with no valid float on the other side |
 | `L-MALFORMED-RADIX` | live | `0x`/`0b`/`0o` immediately followed by the digit separator `_` (`0x_FF`) |
 | `L-NESTED-INTERPOLATION` | live | nested interpolation opener inside a string in an active interpolation hole |
+| `L-QUOTE-AFTER-BLOCK` | live | a `"` directly after the closing `"""` of a block, plain or raw |
 | `L-SEMICOLON` | live | trailing `;` statement terminator (suggest newline/indentation separation) |
 | `L-UNTERMINATED-COMMENT` | live | unterminated block comment |
 | `L-UNTERMINATED-STRING` | live | unterminated string literal |
@@ -520,6 +521,7 @@ kebab-case; never renumber (append only).
 | Code | Kind |
 |---|---|
 | `L-UNTERMINATED-STRING` | unterminated string literal |
+| `L-QUOTE-AFTER-BLOCK` | A `"` directly after the closing `"""` of a `"""` or `r"""` block. A block ends at its first `"""`, so the fourth quote would open a second literal and the error would land wherever that literal stopped; it is refused at the quote instead. The help says how to end a block's text with a quote (`\"` in a plain block; outside the block for a raw one) |
 | `L-NESTED-INTERPOLATION` | nested interpolation opener inside a string in an interpolation hole |
 | `L-UNTERMINATED-COMMENT` | unterminated block comment |
 | `L-BAD-ESCAPE` | invalid escape sequence |
