@@ -283,7 +283,7 @@ closedWith conn e = defer
 
 -- | What `net_async` gives when the wait it was given expires.
 waitExpired : String
-waitExpired = "timed out"
+waitExpired = "EAGAIN: timed out"
 
 {- | The error of a send or receive after the handshake that waited `wait`
    and failed with `why`: `expiry` of the wait when it expired, the
