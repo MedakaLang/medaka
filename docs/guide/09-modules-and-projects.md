@@ -119,7 +119,7 @@ not work either, because only aliases support the `Module.name` qualifier:
 
 ```
 ./main.mdk:3:15: unbound variable `greet`: `greet` is an imported module, not a value; write
-`import greet.{name}` to bind what you need
+`import greet.{name}` to bind a name of it, or `import greet as M` and `M.name`
 ```
 
 What any import does, including this one, is bring the module's `impl`s into scope

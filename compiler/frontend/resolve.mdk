@@ -430,6 +430,9 @@ public export data ResError =
   -- `--allow-internal` (see internalExterns / Env.internalGuard); the class says
   -- which remedy applies where the module stands
   | InternalExternAccess String TrustClass (Option Loc)
+  -- An internal primitive a library module wraps under its own name: the
+  -- primitive, the module id and the member (`u8ToInt`, `u8`, `toInt`).
+  | InternalExternWrapped String String String (Option Loc)
   -- beta mutability model (P0-5): a bare reassignment `x = e` of an existing
   -- binding. Bindings are immutable; `=` (without `let`) is not a declaration.
   -- Carries the reassigned name + span. Mutation lives on `Ref`/`:=`.
@@ -530,6 +533,7 @@ resErrorLoc (AmbiguousEffect _ _ l) = l
 resErrorLoc (UnboundAuthority _ l) = l
 resErrorLoc (MisplacedAuthorityBinder _ l) = l
 resErrorLoc (InternalExternAccess _ _ l) = l
+resErrorLoc (InternalExternWrapped _ _ _ l) = l
 resErrorLoc (ReassignImmutable _ l) = l
 resErrorLoc (DuplicateInterfaceMethod _ _ _ l) = l
 resErrorLoc (DuplicateMethodValue _ _ l) = l
@@ -1238,14 +1242,54 @@ checkVar cur env scope n
   | scopeMem n scope = []
   -- internal-only extern referenced (shadowed by neither a local nor an own
   -- definition, see `moduleGuard`) from an untrusted module ⇒ compile error.
-  | omHasKey n env.internalGuard =
-    [InternalExternAccess n env.internalClass cur]
+  | omHasKey n env.internalGuard = [internalAccessError env n cur]
   | errs@(_ :: _) <- unboundCtorErrs env n cur = errs
   | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
   | (Some amb) <- ambiguousBinding env n = ambiguityErrors cur env n amb
   | otherwise = ambiguousCtorErrors env n cur
+
+internalAccessError : Env -> String -> Option Loc -> ResError
+internalAccessError env n cur = match publicTwin env.importedModuleValues n
+  Some (mid, member) => InternalExternWrapped n mid member cur
+  None => InternalExternAccess n env.internalClass cur
+
+-- The module of [exports] that exports an internal primitive's operation under
+-- its own name, and that name.  A primitive is spelled `<module><Member>`
+-- (`u8ToInt`), and the module that wraps it exports `member` (`u8.toInt`); a
+-- primitive spelled otherwise, or one no module of [exports] wraps, has none.
+publicTwin : List (String, List String) -> String -> Option (String, String)
+publicTwin exports n = findMap (twinIn n) exports
+
+twinIn : String -> (String, List String) -> Option (String, String)
+twinIn n (mid, vals) = match memberAfter mid n
+  Some member if contains member vals => Some (mid, member)
+  _ => None
+
+-- `toInt` for the module `u8` and the primitive `u8ToInt`.
+memberAfter : String -> String -> Option String
+memberAfter mid n =
+  let k = stringLength mid
+  let rest = stringSlice k (stringLength n) n
+  if startsWith mid n && startsUpper rest then Some (lowerFirst rest) else None
+
+lowerFirst : String -> String
+lowerFirst s =
+  stringToLower (stringSlice 0 1 s) ++ stringSlice 1 (stringLength s) s
+
+-- Every member name a primitive's spelling could stand for: the tail from
+-- each capital on, its first letter lowered (`toInt` and `int` for `u8ToInt`).
+memberGuesses : String -> List String
+memberGuesses n = match S.chars n
+  [] => []
+  _ :: rest => tailGuesses rest
+
+tailGuesses : List Char -> List String
+tailGuesses [] = []
+tailGuesses (cs@(c :: rest))
+  | S.isUpperAscii c = lowerFirst (S.fromChars cs) :: tailGuesses rest
+  | otherwise = tailGuesses rest
 
 -- The errors for a name that failed `lookupValue`: if it's exported by an
 -- already-imported module (audit #5 — the user needs a selective import, not
@@ -1383,6 +1427,10 @@ hintFromExports exports (UnknownTypeExported n imported l) =
     n
     (imported ++ filter (m => not (contains m imported)) others)
     l
+hintFromExports exports (InternalExternAccess n cls l) =
+  match publicTwin exports n
+    Some (mid, member) => InternalExternWrapped n mid member l
+    None => InternalExternAccess n cls l
 hintFromExports _ e = e
 
 -- The hint for a name no module exports as written: the library's own spelling
@@ -1425,6 +1473,7 @@ hintableName (UnboundVariable n _ _) = match splitOnChar '.' n
 hintableName (UnboundVariableExported n _ _) = [n]
 hintableName (UnknownType n _ _) = [n]
 hintableName (UnknownTypeExported n _ _) = [n]
+hintableName (InternalExternAccess n _ _) = memberGuesses n
 hintableName _ = []
 
 -- The value names a module's own declarations export: the direct half of
@@ -3604,6 +3653,8 @@ resErrorSexp (DuplicateDefinition k n _) =
   "(DuplicateDefinition \{escStr k} \{escStr n})"
 resErrorSexp (InternalExternAccess n _ _) =
   "(InternalExternAccess " ++ escStr n ++ ")"
+resErrorSexp (InternalExternWrapped n mid member _) =
+  "(InternalExternWrapped \{escStr n} \{escStr mid} \{escStr member})"
 resErrorSexp (UnknownInterface n _) = "(UnknownInterface " ++ escStr n ++ ")"
 resErrorSexp (TypeAsInterface n _) = "(TypeAsInterface " ++ escStr n ++ ")"
 resErrorSexp (MethodNotInInterface m i _) =
@@ -3819,7 +3870,7 @@ ppResError (UnboundVariableExported n ms _) =
 ppResError (UnboundVariableRenamed n sug ms _) =
   "unbound variable `\{n}`; did you mean `\{sug}`? add \{importChoices sug ms}"
 ppResError (UnboundVariableIsModule n _) =
-  "unbound variable `\{n}`: `\{n}` is an imported module, not a value; write `import \{n}.{name}` to bind what you need"
+  "unbound variable `\{n}`: `\{n}` is an imported module, not a value; write `import \{n}.{name}` to bind a name of it, or `import \{n} as M` and `M.name`"
 ppResError (UnboundQualifiedElsewhere n a b _) =
   "unbound variable `\{n}`: the module aliased as `\{a}` does not define `\{b}`; write `\{b}` unqualified"
 ppResError (UnboundQualifiedMember n m b _ s) =
@@ -3982,6 +4033,8 @@ ppResError (AmbiguousInterface n mods _) =
   "ambiguous interface: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{n}`"
 ppResError (InternalExternAccess n cls _) =
   "`\{n}` is an internal-only primitive and cannot be used outside the standard library; \{internalRemedy cls}"
+ppResError (InternalExternWrapped n mid member _) =
+  "`\{n}` is an internal-only primitive and cannot be used outside the standard library; the library's function for it is `\{member}` of `\{mid}`: add `import \{mid}.{\{member}}`"
 -- ⚠️ THE HELP TEXT SAYS THE NARROWING OUT LOUD, DELIBERATELY. This rejects a
 -- program shape that compiled before (two interfaces sharing a method name at
 -- DISJOINT receivers ran fine), so the message must not pretend the program was
@@ -4057,6 +4110,7 @@ resErrorCode (AmbiguousEffect _ _ _) = RAmbiguousEffect
 resErrorCode (UnboundAuthority _ _) = RUnboundAuthority
 resErrorCode (MisplacedAuthorityBinder _ _) = RMisplacedAuthorityBinder
 resErrorCode (InternalExternAccess _ _ _) = RInternalExtern
+resErrorCode (InternalExternWrapped _ _ _ _) = RInternalExtern
 resErrorCode (ReassignImmutable _ _) = RImmutableAssign
 resErrorCode (DuplicateInterfaceMethod _ _ _ _) = RDuplicateIfaceMethod
 resErrorCode (DuplicateMethodValue _ _ _) = RDuplicateMethodValue

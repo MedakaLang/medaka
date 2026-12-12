@@ -201,6 +201,7 @@ indexOwners : List (String, (String, String)) -> Map String (List (String, Strin
 insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
 insertPat : Pat -> StampEnv -> StampEnv
 interfaceAliases : List (String, String)
+internalAccessError : Env -> String -> Option Loc -> ResError
 internalExterns : List String
 internalGuardFor : Bool -> TrustClass -> InternalGuard
 internalRemedy : TrustClass -> String
@@ -225,6 +226,7 @@ locKey : Option Loc -> String
 localBinding : Env -> Scope -> String -> Bool
 localMember : String -> String -> String
 lookupValue : Env -> Scope -> String -> Bool
+lowerFirst : String -> String
 mapConstraintOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Constraint -> Constraint
 mapIfaceOccDeclLocal : (String -> String -> TyConOrigin -> TyConOrigin) -> Decl -> Decl
 mapOriginsInDecl : (Ty -> (Ty, Bool)) -> (String -> String -> TyConOrigin -> TyConOrigin) -> Decl -> Decl
@@ -232,7 +234,9 @@ mapOriginsInTy : (Ty -> (Ty, Bool)) -> (String -> String -> TyConOrigin -> TyCon
 mapRequireOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Require -> Require
 mapSuperOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Super -> Super
 matchesExport : String -> (String, List String) -> List String
+memberAfter : String -> String -> Option String
 memberAliases : List (String, String)
+memberGuesses : String -> List String
 memberSuggestion : Env -> Scope -> ModuleExports -> String -> String -> Option String
 mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
 methodSpan : Option Loc -> IfaceMethod -> (String, Option Loc)
@@ -299,6 +303,7 @@ provToPairs : Map String (List String) -> List (String, List String)
 provenanceOver : (UsePath -> String -> String) -> List (UsePath, List (String, String, List String)) -> Map String (List String)
 pubErr : ModuleExports -> String -> List ResError
 pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
+publicTwin : List (String, List String) -> String -> Option (String, String)
 realImport : Map String ModuleExports -> ModuleExports -> UsePath -> Loc -> ImportAdds
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
 recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
@@ -420,12 +425,14 @@ suggestNameFuzzy : Env -> Scope -> String -> Option String
 suggestType : Env -> String -> Option String
 suggestTypeFuzzy : Env -> String -> Option String
 surfaceOfModule : PreludeScope -> Map String ModuleExports -> String -> Option ModuleExports
+tailGuesses : List Char -> List String
 topArityClauses : Decl -> List (String, (Int, Option Loc))
 topArityEntries : String -> List (Int, Option Loc) -> List (String, (Int, Option Loc)) -> List Decl -> List ResError
 topArityGo : String -> List (Int, Option Loc) -> List Decl -> List ResError
 topBinderNames : List Decl -> List String
 topClauseArityErrors : List Decl -> List ResError
 tupleCtorTyNames : List String
+twinIn : String -> (String, List String) -> Option (String, String)
 typeDeclarer : Env -> String -> String -> String
 typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
 typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError

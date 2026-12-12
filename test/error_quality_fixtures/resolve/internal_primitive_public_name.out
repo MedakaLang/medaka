@@ -1,0 +1,7 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/resolve/internal_primitive_public_name.mdk:2:23: `u8ToInt` is an internal-only primitive and cannot be used outside the standard library; the library's function for it is `toInt` of `u8`: add `import u8.{toInt}`
+  |
+2 | main = println (debug (u8ToInt (255 : U8)))
+  |                        ^
