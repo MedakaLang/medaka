@@ -18,7 +18,7 @@
 
 import list.{take}
 import map as M
-import string.{byteLength, toLower}
+import string.{byteLength, equalsIgnoreCaseAscii, toLowerAscii}
 import lib.atsyntax.{validateDid, validateHandle}
 import lib.jwt.{SessionKey}
 import lib.store.{Store, storeBlobBytes}
@@ -69,7 +69,7 @@ accountHandle (Account _ handle) = handle
 export
 identifiesAccount : Account -> String -> Bool
 identifiesAccount account identifier =
-  toLower identifier == toLower (accountHandle account)
+  equalsIgnoreCaseAscii identifier (accountHandle account)
     || identifier == accountDid account
 
 {- | Whether a hosted account answers for itself. A deleted account is not
@@ -145,7 +145,7 @@ export
 hostingAdmit : Account -> Store -> Hosting -> Result HostingRefusal Hosting
 hostingAdmit account store hosting =
   let did = accountDid account
-  let handleKey = toLower (accountHandle account)
+  let handleKey = toLowerAscii (accountHandle account)
   if M.has did hosting.byDid then
     Err (DidAlreadyHosted did)
   else if M.has handleKey hosting.byHandle then
@@ -167,7 +167,7 @@ hostingByDid did hosting = M.get did hosting.byDid
 export
 hostingByHandle : String -> Hosting -> Option (Account, Store)
 hostingByHandle handle hosting = do
-  did <- M.get (toLower handle) hosting.byHandle
+  did <- M.get (toLowerAscii handle) hosting.byHandle
   hostingByDid did hosting
 
 {- | The account `identifier` names: a DID when it is exactly a hosted DID,

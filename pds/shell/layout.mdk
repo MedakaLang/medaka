@@ -33,7 +33,7 @@
 
 import list.{sort, sortOn}
 import set as Set
-import string.{join, toLower, trim}
+import string.{join, toLowerAscii, trim}
 import bytes.{Bytes}
 import hex.{decode, encode}
 import io.{isPrivateMode}
@@ -827,7 +827,7 @@ didKey account = didCaseKey (accountDid account)
 -- their directories one: the DID lowercased.
 export
 didCaseKey : String -> String
-didCaseKey did = toLower did
+didCaseKey did = toLowerAscii did
 
 {- | The first of `dids` equal to `did` ignoring case, `did` itself
    included. The one test of a DID against the tombstones: `account add` and
@@ -840,7 +840,7 @@ sameDidIn did dids = find (other => didCaseKey other == didCaseKey did) dids
 -- ignoring case.
 export
 handleKey : Account -> String
-handleKey account = toLower (accountHandle account)
+handleKey account = toLowerAscii (accountHandle account)
 
 -- | Two accounts that cannot both be hosted.
 public export data AccountCollision =

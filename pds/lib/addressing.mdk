@@ -38,7 +38,7 @@ import string.{
   stripPrefix,
   stripSuffix,
   toInt,
-  toLower,
+  toLowerAscii,
 }
 import lib.atsyntax.{validateAtIdentifier, validateDid}
 import lib.hosting.{
@@ -246,7 +246,7 @@ hostKey text = match split ":" text
 cleanName : String -> Option String
 cleanName name =
   let bare = optionOr name (stripSuffix "." name)
-  if bare == "" then None else Some (toLower bare)
+  if bare == "" then None else Some (toLowerAscii bare)
 
 {- | `/.well-known/did.json` answers the document of the account whose DID is
    `did:web:<host>`; failing that the server's own document when `<host>` is
@@ -261,7 +261,7 @@ addressHost (Some text) pdsHost hosting call = match hostKey text
       match hostingByDid "did:web:\{name}" hosting
         Some (account, store) => ToAccount account store
         None =>
-          if name == toLower pdsHost then
+          if name == toLowerAscii pdsHost then
             ToServer
           else
             Unaddressed notServedHereResponse
@@ -300,7 +300,7 @@ unservedDidWeb did = do
     Some DidWebEncoded
   else if endsWith "." id then
     Some DidWebTrailingDot
-  else if toLower id /= id then
+  else if toLowerAscii id /= id then
     Some DidWebUpperCase
   else
     None
