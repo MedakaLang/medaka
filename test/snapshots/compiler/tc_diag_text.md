@@ -1,5 +1,5 @@
 # META
-source_lines=1722
+source_lines=1745
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -877,6 +877,29 @@ export
 contraRowMsg : List Atom -> List Atom -> List Atom -> String
 contraRowMsg le la extras =
   "a function whose parameter admits only <\{renderAtoms la}> is used where one admitting <\{renderAtoms le}> is expected, so a caller could pass an argument performing <\{renderAtoms extras}>; declare that parameter with <\{renderAtoms le}>"
+
+-- A lambda stands where the type expected is known and is no function.
+-- [names] are its parameters when each of them is a plain name.
+export
+lambdaWhereValueMsg : Option (List String) -> Int -> String -> String
+lambdaWhereValueMsg names count tyName =
+  "type mismatch: this lambda takes \{parameterCount count}\{namedParameters names}, but the type expected here is \{tyName}, which is not a function"
+
+parameterCount : Int -> String
+parameterCount 1 = "1 parameter"
+parameterCount n = "\{intToString n} parameters"
+
+namedParameters : Option (List String) -> String
+namedParameters (Some names) = " (\{joinWith ", " (map backticked names)})"
+namedParameters None = ""
+
+-- The help of `lambdaWhereValueMsg` when the lambda's first parameter is
+-- spelled as a function in scope: `f x => body` was written where the call
+-- `f (x => body)` was meant.
+export
+lambdaCallMeantHelp : String -> List String -> String
+lambdaCallMeantHelp f params =
+  "`\{f}` is a function in scope, and here it is the lambda's first parameter; to call `\{f}` with a lambda, put the lambda in parentheses: `\{f} (\{joinWith " " params} => ...)`"
 
 -- Chunk C messages (T-NOT-A-FUNCTION): a value of a ground non-function type is
 -- being applied.  Base wording names the offending type; the context-aware
@@ -1969,6 +1992,16 @@ helpText help = Some help
 (DFunDef false "bangOnBoolHelp" () (ELit (LString "use `not x`; `!x` reads a `Ref` cell, so it needs a `Ref a`, not a `Bool`")))
 (DTypeSig true "contraRowMsg" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
 (DFunDef false "contraRowMsg" ((PVar "le") (PVar "la") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a function whose parameter admits only <")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "la")))) (ELit (LString "> is used where one admitting <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "le")))) (ELit (LString "> is expected, so a caller could pass an argument performing <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString ">; declare that parameter with <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "le")))) (ELit (LString ">"))))
+(DTypeSig true "lambdaWhereValueMsg" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "lambdaWhereValueMsg" ((PVar "names") (PVar "count") (PVar "tyName")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: this lambda takes ")) (EApp (EVar "$core.display") (EApp (EVar "parameterCount") (EVar "count")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "namedParameters") (EVar "names")))) (ELit (LString ", but the type expected here is "))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString ", which is not a function"))))
+(DTypeSig false "parameterCount" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "parameterCount" ((PLit (LInt 1))) (ELit (LString "1 parameter")))
+(DFunDef false "parameterCount" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " parameters"))))
+(DTypeSig false "namedParameters" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))
+(DFunDef false "namedParameters" ((PCon "Some" (PVar "names"))) (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "names"))))) (ELit (LString ")"))))
+(DFunDef false "namedParameters" ((PCon "None")) (ELit (LString "")))
+(DTypeSig true "lambdaCallMeantHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "lambdaCallMeantHelp" ((PVar "f") (PVar "params")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` is a function in scope, and here it is the lambda's first parameter; to call `"))) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` with a lambda, put the lambda in parentheses: `"))) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "params")))) (ELit (LString " => ...)`"))))
 (DTypeSig true "notAFunctionMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "notAFunctionMsg" ((PVar "tyName")) (EApp (EApp (EVar "notAFunctionMsgFor") (EVar "None")) (EVar "tyName")))
 (DTypeSig true "notAFunctionMsgFor" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
@@ -2490,6 +2523,16 @@ helpText help = Some help
 (DFunDef false "bangOnBoolHelp" () (ELit (LString "use `not x`; `!x` reads a `Ref` cell, so it needs a `Ref a`, not a `Bool`")))
 (DTypeSig true "contraRowMsg" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
 (DFunDef false "contraRowMsg" ((PVar "le") (PVar "la") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a function whose parameter admits only <")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "la")))) (ELit (LString "> is used where one admitting <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "le")))) (ELit (LString "> is expected, so a caller could pass an argument performing <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString ">; declare that parameter with <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "le")))) (ELit (LString ">"))))
+(DTypeSig true "lambdaWhereValueMsg" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "lambdaWhereValueMsg" ((PVar "names") (PVar "count") (PVar "tyName")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: this lambda takes ")) (EApp (EVar "$core.display") (EApp (EVar "parameterCount") (EDictApp "count")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "namedParameters") (EVar "names")))) (ELit (LString ", but the type expected here is "))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString ", which is not a function"))))
+(DTypeSig false "parameterCount" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "parameterCount" ((PLit (LInt 1))) (ELit (LString "1 parameter")))
+(DFunDef false "parameterCount" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " parameters"))))
+(DTypeSig false "namedParameters" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))
+(DFunDef false "namedParameters" ((PCon "Some" (PVar "names"))) (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "names"))))) (ELit (LString ")"))))
+(DFunDef false "namedParameters" ((PCon "None")) (ELit (LString "")))
+(DTypeSig true "lambdaCallMeantHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "lambdaCallMeantHelp" ((PVar "f") (PVar "params")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` is a function in scope, and here it is the lambda's first parameter; to call `"))) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` with a lambda, put the lambda in parentheses: `"))) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "params")))) (ELit (LString " => ...)`"))))
 (DTypeSig true "notAFunctionMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "notAFunctionMsg" ((PVar "tyName")) (EApp (EApp (EVar "notAFunctionMsgFor") (EVar "None")) (EVar "tyName")))
 (DTypeSig true "notAFunctionMsgFor" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))

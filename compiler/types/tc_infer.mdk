@@ -84,6 +84,8 @@ import types.tc_diag_text.{
   i64RangeText,
   locKey,
   nonExhaustiveMatchWarning,
+  lambdaCallMeantHelp,
+  lambdaWhereValueMsg,
   notAFunctionHint,
   notAFunctionMsg,
   notAFunctionMsgFor,
@@ -1591,6 +1593,7 @@ beginsWithSpan None _ = False
 -- application spine (no lambda-argument or shadow-head special case, which
 -- keep `inferAppExpr`'s arms), and only then does the order change.  Every
 -- other program is inferred in the plain order, so no diagnostic moves.
+export
 inferExpected : TcEnv -> Expr -> Mono -> Mono
 inferExpected env (ELoc l e) expected =
   inferExpected (envAt (Some l) env) e expected
@@ -1604,7 +1607,9 @@ inferExpected env (ELam pats body) expected = match normalize expected
       (Some (normalize expected))
       pats
       body
-  _ => infer env (ELam pats body)
+  want => match headTyconNameMono want
+    Some _ => inferLamWhereValue env pats body want
+    None => infer env (ELam pats body)
 inferExpected env e expected =
   -- The order only matters when an ARROW ROW sits inside a type-constructor
   -- slot (that is the only thing the variance gate compares), so a purely
@@ -1623,6 +1628,48 @@ inferExpected env e expected =
         inferAppResultFirst env hd args expected
   else
     infer env e
+
+-- The lambda stands where the type expected has a concrete head that is no
+-- arrow, so the two cannot meet.  It is reported as what it is, a lambda where
+-- no function is expected, and not as the pair of types `unify` would print
+-- (`a -> b -> T vs U`), which does not say which side the lambda is.  This is
+-- the twin of `inferAppNotFunction`, which reports a non-function that is
+-- applied.  The lambda is still inferred, for the errors inside it, and the
+-- expected type is the result, so the pair is not reported a second time.
+inferLamWhereValue : TcEnv -> List Pat -> Expr -> Mono -> Mono
+inferLamWhereValue env pats body want =
+  let mctx = env.teDyn.dcModule
+  let msg =
+    lambdaWhereValueMsg (plainParameters pats) (listLen pats) (ppMono want)
+  match callMeantHelp env pats
+    Some help =>
+      pushTypeErrorHelpFixAt mctx TTypeMismatch mctx.mcLoc msg help None
+    None => pushTypeError mctx TTypeMismatch msg
+  let _ = inferLam env pats body
+  want
+
+-- The names of [pats] when each of them is a plain name.
+plainParameters : List Pat -> Option (List String)
+plainParameters [] = Some []
+plainParameters ((PVar x _ _) :: rest) = map (x :: _) (plainParameters rest)
+plainParameters _ = None
+
+-- A lambda whose first parameter is spelled as a function in scope, with more
+-- parameters after it, reads as a call of that function written without the
+-- parentheses its lambda argument needs.
+callMeantHelp : TcEnv -> List Pat -> Option String
+callMeantHelp env ((PVar f _ _) :: rest) = match (
+  map functionScheme (lookupVar env f),
+  plainParameters rest,
+)
+  (Some True, Some (p :: ps)) => Some (lambdaCallMeantHelp f (p :: ps))
+  _ => None
+callMeantHelp _ _ = None
+
+functionScheme : Scheme -> Bool
+functionScheme s = match normalize (schemeMono s)
+  TFun _ _ _ => True
+  _ => False
 
 -- the application spine of [e]: its head and its arguments in order, looking
 -- through the location wrappers that sit between one application node and

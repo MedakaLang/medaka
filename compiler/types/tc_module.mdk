@@ -182,7 +182,8 @@ import types.tc_decls_types.{
 }
 import types.tc_infer.{
   checkDeferredMatches, checkFixedWidthLiterals, checkWideLiterals,
-  declareRigidVars, infer, inferMemberClauses, preunifySigsEx, valueSpanLoc
+  declareRigidVars, infer, inferExpected, inferMemberClauses, preunifySigsEx,
+  valueSpanLoc
 }
 import types.tc_groups.{
   checkLetRecDecls, checkRecursiveValue, checkSigConstraintCoverage,
@@ -1225,7 +1226,7 @@ inferTestBodies outer ((DTest _ name body) :: rest) =
   -- shared carrier type cannot object to.
   unifyIn
     (dynAtIfSome (valueSpanLoc body) env.teDyn)
-    (infer env body)
+    (inferExpected env body (tconUnresolved "Expectation"))
     (tconUnresolved "Expectation")
   exitLevel env.teDyn.dcModule ()
   settleClosedBody

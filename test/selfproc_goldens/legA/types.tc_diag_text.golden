@@ -119,6 +119,8 @@ joinDomainMsg : List String -> String
 joinMismatchMsg : String -> String -> String
 kindDomainName : Kind -> String
 kindName : Kind -> String
+lambdaCallMeantHelp : String -> List String -> String
+lambdaWhereValueMsg : Option (List String) -> Int -> String -> String
 letRecNonFunctionMsg : String -> String
 locGoalKey : Option Loc -> String
 locKey : Option Loc -> String
@@ -131,6 +133,7 @@ missingFieldMsg : String -> String -> String
 missingImplMethodMsg : String -> List Ty -> String -> String
 msgAtKey : String -> Option Loc -> String
 nameNotAuthorityMsg : String -> String
+namedParameters : Option (List String) -> String
 narrowsImplHeadMsg : String -> List String -> String -> String
 noImplAdvice : String -> String -> Int -> String
 noImplFoundMsg : String -> List Mono -> String
@@ -149,6 +152,7 @@ orphanImplMsg : String -> String -> List String -> String
 overAppliedMsg : String -> Int -> Int -> String
 ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
 paramVarianceMismatchMsg : List Atom -> List Atom -> String
+parameterCount : Int -> String
 partialExistentialUpdateMsg : String -> List String -> String
 patternDomainMsg : String -> String -> String
 patternIndexMsg : Authority -> String

@@ -874,6 +874,29 @@ contraRowMsg : List Atom -> List Atom -> List Atom -> String
 contraRowMsg le la extras =
   "a function whose parameter admits only <\{renderAtoms la}> is used where one admitting <\{renderAtoms le}> is expected, so a caller could pass an argument performing <\{renderAtoms extras}>; declare that parameter with <\{renderAtoms le}>"
 
+-- A lambda stands where the type expected is known and is no function.
+-- [names] are its parameters when each of them is a plain name.
+export
+lambdaWhereValueMsg : Option (List String) -> Int -> String -> String
+lambdaWhereValueMsg names count tyName =
+  "type mismatch: this lambda takes \{parameterCount count}\{namedParameters names}, but the type expected here is \{tyName}, which is not a function"
+
+parameterCount : Int -> String
+parameterCount 1 = "1 parameter"
+parameterCount n = "\{intToString n} parameters"
+
+namedParameters : Option (List String) -> String
+namedParameters (Some names) = " (\{joinWith ", " (map backticked names)})"
+namedParameters None = ""
+
+-- The help of `lambdaWhereValueMsg` when the lambda's first parameter is
+-- spelled as a function in scope: `f x => body` was written where the call
+-- `f (x => body)` was meant.
+export
+lambdaCallMeantHelp : String -> List String -> String
+lambdaCallMeantHelp f params =
+  "`\{f}` is a function in scope, and here it is the lambda's first parameter; to call `\{f}` with a lambda, put the lambda in parentheses: `\{f} (\{joinWith " " params} => ...)`"
+
 -- Chunk C messages (T-NOT-A-FUNCTION): a value of a ground non-function type is
 -- being applied.  Base wording names the offending type; the context-aware
 -- form names the over-applied callee and its arity.

@@ -45,6 +45,7 @@ import types.publish.{TcDiag(..), tcCode, tcLoc, tcMsg}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), ppMono}
 import types.tc_env.{
   envFor,
+  extendVar,
 }
 import types.tc_infer.{
   appArgLoc,
@@ -56,6 +57,7 @@ import types.tc_infer.{
   doChainIsDeferred,
   infer,
   inferBindingChecked,
+  inferExpected,
   inferMemberClauses,
   preunifySigsEx,
   pushDiscardedValueError,
@@ -68,6 +70,7 @@ import types.tc_effects.{beginEffectSummaryScope, freshEffectSummary}
 import types.tc_grants.{clausesOf}
 import types.tc_mark.{markGroupClauses}
 import types.tc_mono.{
+  monoScheme,
   tconBuiltin,
   tconFrom,
   tconUnresolved,
@@ -2254,3 +2257,109 @@ test "a chain is deferred exactly when its callee is deferThen, unmarked or mark
         (loweredChain (EMethodAt "andThen" (Local noBinderId) ev)),
       doChainIsDeferred (loweredChain (EDictAt "andThen" (Local noBinderId) ev)),
     ]
+
+-- ── a lambda where no function is expected ────────────────────────────────
+
+charM : Mono
+charM = tconBuiltin "Char"
+
+-- The type `main` of [src] takes when it is inferred against [expected], and
+-- the message and help of each diagnostic pushed on the way.  The environment
+-- binds `twice` to a function and `letter` to a value.
+against : String -> Mono -> (String, List (String, Option String))
+against src expected =
+  let m = scopedWith shapes
+  let env =
+    extendVar
+      (extendVar
+        (envWithData m shapes)
+        "twice"
+        (monoScheme (TFun (TFun charM pureRow charM) pureRow charM)))
+      "letter"
+      (monoScheme charM)
+  match mainOf m src
+    Some e =>
+      let t = inferExpected env e expected
+      (
+        ppMono t,
+        map (d => (tcMsg d, tcHelp d)) (reverse (wAll m.mcCells.typeErrors)),
+      )
+    None => ("no main in the source", [])
+
+test "a lambda where a known type that is no function is expected is reported as a lambda" = expectEach
+  [
+    (
+      "one parameter",
+      expectEqual
+        (
+          "Char",
+          [
+            (
+              "type mismatch: this lambda takes 1 parameter (`x`), but the type expected here is Char, which is not a function",
+              None,
+            ),
+          ],
+        )
+        (against "main = x => x" charM),
+    ),
+    (
+      "a parameter that is a pattern is counted and not named",
+      expectEqual
+        [
+          "type mismatch: this lambda takes 2 parameters, but the type expected here is Char, which is not a function",
+        ]
+        (map fst (snd (against "main = (a, b) c => a" charM))),
+    ),
+    (
+      "an error inside the lambda is still reported",
+      expectEqual
+        [
+          "type mismatch: this lambda takes 1 parameter (`x`), but the type expected here is Char, which is not a function",
+          "this expression has type Char and is not a function; it cannot be applied to an argument",
+        ]
+        (map fst (snd (against "main = x => 'c' 'd'" charM))),
+    ),
+  ]
+
+test "a lambda whose first parameter is spelled as a function in scope is taken for a call" = expectEach
+  [
+    (
+      "the help writes the call",
+      expectEqual
+        (
+          "Char",
+          [
+            (
+              "type mismatch: this lambda takes 2 parameters (`twice`, `c`), but the type expected here is Char, which is not a function",
+              Some
+                "`twice` is a function in scope, and here it is the lambda's first parameter; to call `twice` with a lambda, put the lambda in parentheses: `twice (c => ...)`",
+            ),
+          ],
+        )
+        (against "main = twice c => c" charM),
+    ),
+    (
+      "a first parameter spelled as a value in scope is no call",
+      expectEqual [None] (map snd (snd (against "main = letter c => c" charM))),
+    ),
+    (
+      "a lambda of that one parameter is no call",
+      expectEqual [None] (map snd (snd (against "main = twice => 'c'" charM))),
+    ),
+  ]
+
+test "a lambda against an arrow, or against a type not yet known, is inferred as before" = expectEach
+  [
+    (
+      "an arrow",
+      expectEqual
+        ("Char -> Char", [])
+        (against "main = x => x" (TFun charM pureRow charM)),
+    ),
+    (
+      "an unsolved variable",
+      expectEqual
+        []
+        (snd (against "main = twice c => c" (freshVar (scoped ()) ()))),
+    ),
+  ]
