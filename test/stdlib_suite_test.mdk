@@ -219,11 +219,11 @@ suites = [
   ("diff_stack_test", (4, NativeSpeed)),
   ("diff_test", (18, EvalAndNative)),
   ("file_mode", (3, EvalAndNative)),
-  ("file_test", (16, NativeCapability)),
+  ("file_test", (19, NativeCapability)),
   ("fs", (30, NativeCapability)),
-  ("fs_content_test", (15, NativeCapability)),
+  ("file_content_test", (15, NativeCapability)),
   ("fs_links_test", (14, NativeCapability)),
-  ("fs_test", (115, NativeCapability)),
+  ("fs_test", (112, NativeCapability)),
   ("fs_times_test", (28, NativeCapability)),
   ("fs_tree_test", (16, NativeCapability)),
   ("grapheme", (5, EvalAndNative)),
@@ -626,18 +626,18 @@ test "stdlib/diff_test.mdk executed >= 18 assertions" =
 test "stdlib/file_mode.mdk executed >= 3 assertions" =
   floorExpectation "file_mode"
 
-test "stdlib/file_test.mdk executed >= 16 assertions" =
+test "stdlib/file_test.mdk executed >= 19 assertions" =
   floorExpectation "file_test"
 
 test "stdlib/fs.mdk executed >= 30 assertions" = floorExpectation "fs"
 
-test "stdlib/fs_content_test.mdk executed >= 15 assertions" =
-  floorExpectation "fs_content_test"
+test "stdlib/file_content_test.mdk executed >= 15 assertions" =
+  floorExpectation "file_content_test"
 
 test "stdlib/fs_links_test.mdk executed >= 14 assertions" =
   floorExpectation "fs_links_test"
 
-test "stdlib/fs_test.mdk executed >= 115 assertions" =
+test "stdlib/fs_test.mdk executed >= 112 assertions" =
   floorExpectation "fs_test"
 
 test "stdlib/fs_times_test.mdk executed >= 28 assertions" =

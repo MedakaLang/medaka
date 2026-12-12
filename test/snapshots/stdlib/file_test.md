@@ -1,10 +1,11 @@
 # META
-source_lines=460
+source_lines=517
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
 import array as A
 import file as F
+import file.{readBoth, sameBlocks}
 import list.{reverse}
 import path.{joinPath}
 import string.{repeat}
@@ -462,11 +463,68 @@ test "a UTF-8 character can straddle the buffer boundary" =
 
 test "line folds consume a long file without exhausting the stack" =
   withScratchDir manyLinesChecks
+
+-- # sameContent
+
+-- `n` bytes counting up and wrapping at 256.
+ramp : Int -> Array Int
+ramp n = A.makeWith n (i => bitAnd i 255)
+
+-- Larger than two of the 64 KiB blocks `sameContent` asks for.
+bigBytes : Array Int
+bigBytes = ramp 200000
+
+-- `sameBlocks` over two readers whose blocks differ in length: the second
+-- reader has had its first 100 bytes read away, so its first block is shorter
+-- than the first reader's.
+misalignedVerdict : String ->
+  String ->
+  <FileRead, FileWrite> Result F.FileError (Result F.FileError Bool)
+misalignedVerdict a b = F.withReader a (ra => F.withReader b (rb => do
+  _ <- F.read rb 100
+  Ok (sameBlocks a b ra rb)))
+
+test "sameBlocks compares readers that return blocks of different lengths" = withScratchDir
+  (dir =>
+    let a = joinPath dir "a.bin"
+    let b = joinPath dir "b.bin"
+    let content = ramp 30000
+    match writeFileBytes a content
+      Err e => fail "setup failed: \{e}"
+      Ok _ => match writeFileBytes b (A.concat [|A.make 100 7, content|])
+        Err e => fail "setup failed: \{e}"
+        Ok _ => expectEqual (Ok (Ok True)) (misalignedVerdict a b))
+
+test "sameBlocks finds a difference after blocks of different lengths" = withScratchDir
+  (dir =>
+    let a = joinPath dir "a.bin"
+    let b = joinPath dir "b.bin"
+    let content = ramp 30000
+    match writeFileBytes a content
+      Err e => fail "setup failed: \{e}"
+      Ok _ =>
+        match (writeFileBytes
+          b
+          (A.concat [|A.make 100 7, A.take 29999 content, [|0|]|]))
+          Err e => fail "setup failed: \{e}"
+          Ok _ => expectEqual (Ok (Ok False)) (misalignedVerdict a b))
+
+test "readBoth of a file and its own prefix is Ok False in both orders" = withScratchDir
+  (dir =>
+    let a = joinPath dir "a.bin"
+    let b = joinPath dir "b.bin"
+    match (writeFileBytes a bigBytes, writeFileBytes b (A.take 150000 bigBytes))
+      (Ok _, Ok _) => expectAll [
+        expectEqual (Ok False) (readBoth a b),
+        expectEqual (Ok False) (readBoth b a),
+      ]
+      other => fail "setup failed: \{debug other}")
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("file") "F"))
+(DUse false (UseGroup ("file") ((mem "readBoth" false) (mem "sameBlocks" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("string") ((mem "repeat" false))))
@@ -532,11 +590,21 @@ test "line folds consume a long file without exhausting the stack" =
 (DTest false "a line larger than several buffers is read in full" (EApp (EVar "withScratchDir") (EVar "longRecordChecks")))
 (DTest false "a UTF-8 character can straddle the buffer boundary" (EApp (EVar "withScratchDir") (EVar "unicodeBoundaryChecks")))
 (DTest false "line folds consume a long file without exhausting the stack" (EApp (EVar "withScratchDir") (EVar "manyLinesChecks")))
+(DTypeSig false "ramp" (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyCon "Int"))))
+(DFunDef false "ramp" ((PVar "n")) (EApp (EApp (EVar "A.makeWith") (EVar "n")) (ELam ((PVar "i")) (EApp (EApp (EVar "bitAnd") (EVar "i")) (ELit (LInt 255))))))
+(DTypeSig false "bigBytes" (TyApp (TyCon "Array") (TyCon "Int")))
+(DFunDef false "bigBytes" () (EApp (EVar "ramp") (ELit (LInt 200000))))
+(DTypeSig false "misalignedVerdict" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyCon "Bool")))))))
+(DFunDef false "misalignedVerdict" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "F.withReader") (EVar "a")) (ELam ((PVar "ra")) (EApp (EApp (EVar "F.withReader") (EVar "b")) (ELam ((PVar "rb")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "F.read") (EVar "rb")) (ELit (LInt 100)))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "sameBlocks") (EVar "a")) (EVar "b")) (EVar "ra")) (EVar "rb"))))))))))
+(DTest false "sameBlocks compares readers that return blocks of different lengths" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoLet false false (PVar "content") (EApp (EVar "ramp") (ELit (LInt 30000)))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "content")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EVar "A.concat") (EArrayLit (EApp (EApp (EVar "A.make") (ELit (LInt 100))) (ELit (LInt 7))) (EVar "content")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (EVar "True")))) (EApp (EApp (EVar "misalignedVerdict") (EVar "a")) (EVar "b"))))))))))))
+(DTest false "sameBlocks finds a difference after blocks of different lengths" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoLet false false (PVar "content") (EApp (EVar "ramp") (ELit (LInt 30000)))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "content")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EVar "A.concat") (EArrayLit (EApp (EApp (EVar "A.make") (ELit (LInt 100))) (ELit (LInt 7))) (EApp (EApp (EVar "A.take") (ELit (LInt 29999))) (EVar "content")) (EArrayLit (ELit (LInt 0)))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (EVar "False")))) (EApp (EApp (EVar "misalignedVerdict") (EVar "a")) (EVar "b"))))))))))))
+(DTest false "readBoth of a file and its own prefix is Ok False in both orders" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "bigBytes")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EApp (EVar "A.take") (ELit (LInt 150000))) (EVar "bigBytes")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "readBoth") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "readBoth") (EVar "b")) (EVar "a")))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("file") "F"))
+(DUse false (UseGroup ("file") ((mem "readBoth" false) (mem "sameBlocks" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("string") ((mem "repeat" false))))
@@ -602,3 +670,12 @@ test "line folds consume a long file without exhausting the stack" =
 (DTest false "a line larger than several buffers is read in full" (EApp (EVar "withScratchDir") (EVar "longRecordChecks")))
 (DTest false "a UTF-8 character can straddle the buffer boundary" (EApp (EVar "withScratchDir") (EVar "unicodeBoundaryChecks")))
 (DTest false "line folds consume a long file without exhausting the stack" (EApp (EVar "withScratchDir") (EVar "manyLinesChecks")))
+(DTypeSig false "ramp" (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyCon "Int"))))
+(DFunDef false "ramp" ((PVar "n")) (EApp (EApp (EVar "A.makeWith") (EVar "n")) (ELam ((PVar "i")) (EApp (EApp (EVar "bitAnd") (EVar "i")) (ELit (LInt 255))))))
+(DTypeSig false "bigBytes" (TyApp (TyCon "Array") (TyCon "Int")))
+(DFunDef false "bigBytes" () (EApp (EVar "ramp") (ELit (LInt 200000))))
+(DTypeSig false "misalignedVerdict" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyCon "Bool")))))))
+(DFunDef false "misalignedVerdict" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "F.withReader") (EVar "a")) (ELam ((PVar "ra")) (EApp (EApp (EVar "F.withReader") (EVar "b")) (ELam ((PVar "rb")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "F.read") (EVar "rb")) (ELit (LInt 100)))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "sameBlocks") (EVar "a")) (EVar "b")) (EVar "ra")) (EVar "rb"))))))))))
+(DTest false "sameBlocks compares readers that return blocks of different lengths" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoLet false false (PVar "content") (EApp (EVar "ramp") (ELit (LInt 30000)))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "content")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EVar "A.concat") (EArrayLit (EApp (EApp (EVar "A.make") (ELit (LInt 100))) (ELit (LInt 7))) (EVar "content")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (EVar "True")))) (EApp (EApp (EVar "misalignedVerdict") (EVar "a")) (EVar "b"))))))))))))
+(DTest false "sameBlocks finds a difference after blocks of different lengths" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoLet false false (PVar "content") (EApp (EVar "ramp") (ELit (LInt 30000)))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "content")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EVar "A.concat") (EArrayLit (EApp (EApp (EVar "A.make") (ELit (LInt 100))) (ELit (LInt 7))) (EApp (EApp (EVar "A.take") (ELit (LInt 29999))) (EVar "content")) (EArrayLit (ELit (LInt 0)))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (EVar "False")))) (EApp (EApp (EVar "misalignedVerdict") (EVar "a")) (EVar "b"))))))))))))
+(DTest false "readBoth of a file and its own prefix is Ok False in both orders" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "bigBytes")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EApp (EVar "A.take") (ELit (LInt 150000))) (EVar "bigBytes")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "readBoth") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "readBoth") (EVar "b")) (EVar "a")))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))

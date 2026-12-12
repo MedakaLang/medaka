@@ -1,13 +1,14 @@
--- Tests for `fs.sameContent`, which reads both files through `stdlib/file.mdk`.
+-- Tests for `file.sameContent`.
 --
 -- The tests of its private comparison, with readers that return blocks of
--- different lengths, are in `stdlib/fs_test.mdk`.
+-- different lengths, are in `stdlib/file_test.mdk`.
 
 import array as A
-import fs.{sameContent}
+import file.{FileError(..), FileErrorKind(..), sameContent}
 import list.{replicate}
 import path.{joinPath}
-import test.{expectAll, expectEqual, expectErrContains, fail, holds}
+import string.{startsWith}
+import test.{Expectation, expectAll, expectEqual, expectTrue, fail, holds}
 import test_process.{makeSymlink, withScratchDir}
 
 -- The bytes 0 to 250 over and over, `n` of them.
@@ -23,14 +24,25 @@ changedAt at arr =
 sameContentOf : String ->
   Array Int ->
   Array Int ->
-  <FileRead, FileWrite> Result String Bool
+  <FileRead, FileWrite> Result FileError Bool
 sameContentOf dir x y =
   let a = joinPath dir "a.bin"
   let b = joinPath dir "b.bin"
-  do
-    () <- writeFileBytes a x
-    () <- writeFileBytes b y
-    sameContent a b
+  match (writeFileBytes a x, writeFileBytes b y)
+    (Ok _, Ok _) => sameContent a b
+    other => Err FileError {
+      kind = Other,
+      message = "setup failed: \{debug other}",
+    }
+
+-- An `Err` of `kind` whose message begins with the path it is about.
+expectErrAbout : FileErrorKind -> String -> Result FileError Bool -> Expectation
+expectErrAbout kind path result = match result
+  Ok verdict => fail "expected an Err about \{path}, got Ok \{debug verdict}"
+  Err e => expectAll [
+    expectEqual kind e.kind,
+    expectTrue (startsWith "\{path}: " e.message),
+  ]
 
 -- Larger than two of the 64 KiB blocks `sameContent` asks for.
 bigBytes : Array Int
@@ -121,25 +133,25 @@ test "sameContent of a file against a link to it is Ok True" = withScratchDir
       ]
       other => fail "setup failed: \{debug other}")
 
-test "sameContent of a directory is an EISDIR Err naming it, on either side" = withScratchDir
+test "sameContent of a directory is a WrongKind Err naming it, on either side" = withScratchDir
   (dir =>
     let path = joinPath dir "a.bin"
     match writeFileBytes path [|1|]
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
-        expectErrContains "EISDIR: \{dir}: " (sameContent dir path),
-        expectErrContains "EISDIR: \{dir}: " (sameContent path dir),
+        expectErrAbout WrongKind dir (sameContent dir path),
+        expectErrAbout WrongKind dir (sameContent path dir),
       ])
 
-test "sameContent of a missing path is an ENOENT Err naming it, on either side" = withScratchDir
+test "sameContent of a missing path is a NotFound Err naming it, on either side" = withScratchDir
   (dir =>
     let path = joinPath dir "a.bin"
     let absent = joinPath dir "absent"
     match writeFileBytes path [|1|]
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
-        expectErrContains "ENOENT: \{absent}: " (sameContent absent path),
-        expectErrContains "ENOENT: \{absent}: " (sameContent path absent),
+        expectErrAbout NotFound absent (sameContent absent path),
+        expectErrAbout NotFound absent (sameContent path absent),
       ])
 
 -- How many descriptors this process holds, where the host lists them.

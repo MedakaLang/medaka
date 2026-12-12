@@ -1,6 +1,7 @@
 import bytes as B
 import array as A
 import file as F
+import file.{readBoth, sameBlocks}
 import list.{reverse}
 import path.{joinPath}
 import string.{repeat}
@@ -458,3 +459,59 @@ test "a UTF-8 character can straddle the buffer boundary" =
 
 test "line folds consume a long file without exhausting the stack" =
   withScratchDir manyLinesChecks
+
+-- # sameContent
+
+-- `n` bytes counting up and wrapping at 256.
+ramp : Int -> Array Int
+ramp n = A.makeWith n (i => bitAnd i 255)
+
+-- Larger than two of the 64 KiB blocks `sameContent` asks for.
+bigBytes : Array Int
+bigBytes = ramp 200000
+
+-- `sameBlocks` over two readers whose blocks differ in length: the second
+-- reader has had its first 100 bytes read away, so its first block is shorter
+-- than the first reader's.
+misalignedVerdict : String ->
+  String ->
+  <FileRead, FileWrite> Result F.FileError (Result F.FileError Bool)
+misalignedVerdict a b = F.withReader a (ra => F.withReader b (rb => do
+  _ <- F.read rb 100
+  Ok (sameBlocks a b ra rb)))
+
+test "sameBlocks compares readers that return blocks of different lengths" = withScratchDir
+  (dir =>
+    let a = joinPath dir "a.bin"
+    let b = joinPath dir "b.bin"
+    let content = ramp 30000
+    match writeFileBytes a content
+      Err e => fail "setup failed: \{e}"
+      Ok _ => match writeFileBytes b (A.concat [|A.make 100 7, content|])
+        Err e => fail "setup failed: \{e}"
+        Ok _ => expectEqual (Ok (Ok True)) (misalignedVerdict a b))
+
+test "sameBlocks finds a difference after blocks of different lengths" = withScratchDir
+  (dir =>
+    let a = joinPath dir "a.bin"
+    let b = joinPath dir "b.bin"
+    let content = ramp 30000
+    match writeFileBytes a content
+      Err e => fail "setup failed: \{e}"
+      Ok _ =>
+        match (writeFileBytes
+          b
+          (A.concat [|A.make 100 7, A.take 29999 content, [|0|]|]))
+          Err e => fail "setup failed: \{e}"
+          Ok _ => expectEqual (Ok (Ok False)) (misalignedVerdict a b))
+
+test "readBoth of a file and its own prefix is Ok False in both orders" = withScratchDir
+  (dir =>
+    let a = joinPath dir "a.bin"
+    let b = joinPath dir "b.bin"
+    match (writeFileBytes a bigBytes, writeFileBytes b (A.take 150000 bigBytes))
+      (Ok _, Ok _) => expectAll [
+        expectEqual (Ok False) (readBoth a b),
+        expectEqual (Ok False) (readBoth b a),
+      ]
+      other => fail "setup failed: \{debug other}")
