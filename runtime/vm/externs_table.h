@@ -559,6 +559,15 @@ static int call_fileMode(const mdk_vm_word *args, mdk_vm_word *result, const str
   return 1;
 }
 
+extern long long mdk_file_open_append(long long, long long);
+static int call_fileOpenAppendRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_file_open_append(args[0], args[1]);
+  return 1;
+}
+
 extern long long mdk_file_open_read(long long, long long);
 static int call_fileOpenReadRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1726,6 +1735,7 @@ static const mdk_vm_extern externs[] = {
   {"fileCloseWriteRaw", 3, call_fileCloseWriteRaw, 0},
   {"fileExists", 2, call_fileExists, 0},
   {"fileMode", 2, call_fileMode, 0},
+  {"fileOpenAppendRaw", 2, call_fileOpenAppendRaw, 0},
   {"fileOpenReadRaw", 2, call_fileOpenReadRaw, 0},
   {"fileOpenWriteRaw", 2, call_fileOpenWriteRaw, 0},
   {"fileReadRaw", 4, call_fileReadRaw, 0},

@@ -2492,6 +2492,12 @@ emitFileExtern e env "fileOpenWriteRaw" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_file_open_write" (i64Ops [a, b]))
     (r, LTCon)
   _ => panic "llvm: fileOpenWriteRaw takes 1 arguments and its grant"
+emitFileExtern e env "fileOpenAppendRaw" args = match emitArgs e env args
+  [a, b] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_file_open_append" (i64Ops [a, b]))
+    (r, LTCon)
+  _ => panic "llvm: fileOpenAppendRaw takes 1 arguments and its grant"
 emitFileExtern e env "fileReadRaw" args = match emitArgs e env args
   [a, b, c, d] =>
     let r = freshReg e

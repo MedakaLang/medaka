@@ -1,5 +1,5 @@
 # META
-source_lines=517
+source_lines=617
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
@@ -519,6 +519,106 @@ test "readBoth of a file and its own prefix is Ok False in both orders" = withSc
         expectEqual (Ok False) (readBoth b a),
       ]
       other => fail "setup failed: \{debug other}")
+
+appendBytes : (path : String) ->
+  Array Int ->
+  <FileWrite path> Result F.FileError Unit
+appendBytes path xs = F.withAppender path (appender =>
+  F.write appender (B.fromArrayAssumeByteDomain xs))
+
+readWithReader : (path : String) ->
+  <FileRead path> Result F.FileError (Array Int)
+readWithReader path =
+  F.withReader path (reader => map B.toArray (F.read reader 100))
+
+appenderCreateChecks : String -> <FileRead, FileWrite> Expectation
+appenderCreateChecks dir =
+  let path = joinPath dir "appended-new.bin"
+  let appended = appendBytes path [|1, 2|]
+  expectAll [
+    expectEqual (Ok ()) appended,
+    expectEqual (Ok [|1, 2|]) (readFileBytes path),
+  ]
+
+appenderTwiceChecks : String -> <FileRead, FileWrite> Expectation
+appenderTwiceChecks dir =
+  let path = joinPath dir "appended-twice.bin"
+  let first = appendBytes path [|1, 2|]
+  let second = appendBytes path [|3|]
+  expectAll [
+    expectEqual (Ok ()) first,
+    expectEqual (Ok ()) second,
+    expectEqual (Ok [|1, 2, 3|]) (readFileBytes path),
+  ]
+
+appenderAfterWriterChecks : String -> <FileRead, FileWrite> Expectation
+appenderAfterWriterChecks dir =
+  let path = joinPath dir "appended-after-writer.bin"
+  let written = F.withWriter path (writer =>
+    F.write writer (B.fromArrayAssumeByteDomain [|7, 8|]))
+  let appended = appendBytes path [|9|]
+  expectAll [
+    expectEqual (Ok ()) written,
+    expectEqual (Ok ()) appended,
+    expectEqual (Ok [|7, 8, 9|]) (readFileBytes path),
+  ]
+
+appenderBinaryChecks : String -> <FileRead, FileWrite> Expectation
+appenderBinaryChecks dir =
+  let path = joinPath dir "appended-binary.bin"
+  let first = appendBytes path [|255, 254, 0, 128|]
+  let second = appendBytes path [|192, 193, 0|]
+  let expected = [|255, 254, 0, 128, 192, 193, 0|]
+  expectAll [
+    expectEqual (Ok ()) first,
+    expectEqual (Ok ()) second,
+    expectEqual (Ok expected) (readFileBytes path),
+    expectEqual (Ok expected) (readWithReader path),
+  ]
+
+appenderSeekChecks : String -> <FileRead, FileWrite> Expectation
+appenderSeekChecks dir =
+  let path = joinPath dir "appended-seek.bin"
+  match writeFileBytes path [|1, 2, 3|]
+    Err e => fail e
+    Ok _ =>
+      let appended = F.withAppender path (appender => do
+        () <- F.seekWriter appender 0
+        F.write appender (B.fromArrayAssumeByteDomain [|4|]))
+      expectAll [
+        expectEqual (Ok ()) appended,
+        expectEqual (Ok [|1, 2, 3, 4|]) (readFileBytes path),
+      ]
+
+appenderLargeChecks : String -> <FileRead, FileWrite> Expectation
+appenderLargeChecks dir =
+  let path = joinPath dir "appended-large.bin"
+  let payload = A.makeWith 20000 (i => i % 256)
+  let first = appendBytes path [|1|]
+  let second = appendBytes path payload
+  expectAll [
+    expectEqual (Ok ()) first,
+    expectEqual (Ok ()) second,
+    expectEqual (Ok (A.concat [|[|1|], payload|])) (readFileBytes path),
+  ]
+
+test "appending to a missing file creates it" =
+  withScratchDir appenderCreateChecks
+
+test "appending twice keeps the first bytes and adds the second" =
+  withScratchDir appenderTwiceChecks
+
+test "appending after a writer keeps what the writer wrote" =
+  withScratchDir appenderAfterWriterChecks
+
+test "bytes that are not UTF-8 survive appending" =
+  withScratchDir appenderBinaryChecks
+
+test "a seek on an appender does not move where its writes land" =
+  withScratchDir appenderSeekChecks
+
+test "an append larger than the buffer lands after the existing bytes" =
+  withScratchDir appenderLargeChecks
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
@@ -599,6 +699,28 @@ test "readBoth of a file and its own prefix is Ok False in both orders" = withSc
 (DTest false "sameBlocks compares readers that return blocks of different lengths" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoLet false false (PVar "content") (EApp (EVar "ramp") (ELit (LInt 30000)))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "content")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EVar "A.concat") (EArrayLit (EApp (EApp (EVar "A.make") (ELit (LInt 100))) (ELit (LInt 7))) (EVar "content")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (EVar "True")))) (EApp (EApp (EVar "misalignedVerdict") (EVar "a")) (EVar "b"))))))))))))
 (DTest false "sameBlocks finds a difference after blocks of different lengths" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoLet false false (PVar "content") (EApp (EVar "ramp") (ELit (LInt 30000)))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "content")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EVar "A.concat") (EArrayLit (EApp (EApp (EVar "A.make") (ELit (LInt 100))) (ELit (LInt 7))) (EApp (EApp (EVar "A.take") (ELit (LInt 29999))) (EVar "content")) (EArrayLit (ELit (LInt 0)))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (EVar "False")))) (EApp (EApp (EVar "misalignedVerdict") (EVar "a")) (EVar "b"))))))))))))
 (DTest false "readBoth of a file and its own prefix is Ok False in both orders" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "bigBytes")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EApp (EVar "A.take") (ELit (LInt 150000))) (EVar "bigBytes")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "readBoth") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "readBoth") (EVar "b")) (EVar "a")))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTypeSig false "appendBytes" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyCon "Unit"))))))
+(DFunDef false "appendBytes" ((PVar "path") (PVar "xs")) (EApp (EApp (EVar "F.withAppender") (EVar "path")) (ELam ((PVar "appender")) (EApp (EApp (EVar "F.write") (EVar "appender")) (EApp (EVar "B.fromArrayAssumeByteDomain") (EVar "xs"))))))
+(DTypeSig false "readWithReader" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyApp (TyCon "Array") (TyCon "Int"))))))
+(DFunDef false "readWithReader" ((PVar "path")) (EApp (EApp (EVar "F.withReader") (EVar "path")) (ELam ((PVar "reader")) (EApp (EApp (EVar "map") (EVar "B.toArray")) (EApp (EApp (EVar "F.read") (EVar "reader")) (ELit (LInt 100)))))))
+(DTypeSig false "appenderCreateChecks" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "appenderCreateChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "appended-new.bin")))) (DoLet false false (PVar "appended") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "appended")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EVar "readFileBytes") (EVar "path"))))))))
+(DTypeSig false "appenderTwiceChecks" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "appenderTwiceChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "appended-twice.bin")))) (DoLet false false (PVar "first") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))))) (DoLet false false (PVar "second") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 3))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "first")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "second")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "readFileBytes") (EVar "path"))))))))
+(DTypeSig false "appenderAfterWriterChecks" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "appenderAfterWriterChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "appended-after-writer.bin")))) (DoLet false false (PVar "written") (EApp (EApp (EVar "F.withWriter") (EVar "path")) (ELam ((PVar "writer")) (EApp (EApp (EVar "F.write") (EVar "writer")) (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 7)) (ELit (LInt 8)))))))) (DoLet false false (PVar "appended") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 9))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "written")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "appended")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 7)) (ELit (LInt 8)) (ELit (LInt 9))))) (EApp (EVar "readFileBytes") (EVar "path"))))))))
+(DTypeSig false "appenderBinaryChecks" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "appenderBinaryChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "appended-binary.bin")))) (DoLet false false (PVar "first") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 255)) (ELit (LInt 254)) (ELit (LInt 0)) (ELit (LInt 128))))) (DoLet false false (PVar "second") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 192)) (ELit (LInt 193)) (ELit (LInt 0))))) (DoLet false false (PVar "expected") (EArrayLit (ELit (LInt 255)) (ELit (LInt 254)) (ELit (LInt 0)) (ELit (LInt 128)) (ELit (LInt 192)) (ELit (LInt 193)) (ELit (LInt 0)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "first")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "second")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "expected"))) (EApp (EVar "readFileBytes") (EVar "path"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "expected"))) (EApp (EVar "readWithReader") (EVar "path"))))))))
+(DTypeSig false "appenderSeekChecks" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "appenderSeekChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "appended-seek.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EVar "e"))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "appended") (EApp (EApp (EVar "F.withAppender") (EVar "path")) (ELam ((PVar "appender")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "F.seekWriter") (EVar "appender")) (ELit (LInt 0)))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "F.write") (EVar "appender")) (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 4)))))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "appended")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (EApp (EVar "readFileBytes") (EVar "path"))))))))))))
+(DTypeSig false "appenderLargeChecks" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "appenderLargeChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "appended-large.bin")))) (DoLet false false (PVar "payload") (EApp (EApp (EVar "A.makeWith") (ELit (LInt 20000))) (ELam ((PVar "i")) (EBinOp "%" (EVar "i") (ELit (LInt 256)))))) (DoLet false false (PVar "first") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 1))))) (DoLet false false (PVar "second") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EVar "payload"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "first")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "second")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "A.concat") (EArrayLit (EArrayLit (ELit (LInt 1))) (EVar "payload"))))) (EApp (EVar "readFileBytes") (EVar "path"))))))))
+(DTest false "appending to a missing file creates it" (EApp (EVar "withScratchDir") (EVar "appenderCreateChecks")))
+(DTest false "appending twice keeps the first bytes and adds the second" (EApp (EVar "withScratchDir") (EVar "appenderTwiceChecks")))
+(DTest false "appending after a writer keeps what the writer wrote" (EApp (EVar "withScratchDir") (EVar "appenderAfterWriterChecks")))
+(DTest false "bytes that are not UTF-8 survive appending" (EApp (EVar "withScratchDir") (EVar "appenderBinaryChecks")))
+(DTest false "a seek on an appender does not move where its writes land" (EApp (EVar "withScratchDir") (EVar "appenderSeekChecks")))
+(DTest false "an append larger than the buffer lands after the existing bytes" (EApp (EVar "withScratchDir") (EVar "appenderLargeChecks")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
@@ -679,3 +801,25 @@ test "readBoth of a file and its own prefix is Ok False in both orders" = withSc
 (DTest false "sameBlocks compares readers that return blocks of different lengths" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoLet false false (PVar "content") (EApp (EVar "ramp") (ELit (LInt 30000)))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "content")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EVar "A.concat") (EArrayLit (EApp (EApp (EVar "A.make") (ELit (LInt 100))) (ELit (LInt 7))) (EVar "content")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (EVar "True")))) (EApp (EApp (EVar "misalignedVerdict") (EVar "a")) (EVar "b"))))))))))))
 (DTest false "sameBlocks finds a difference after blocks of different lengths" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoLet false false (PVar "content") (EApp (EVar "ramp") (ELit (LInt 30000)))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "content")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EVar "A.concat") (EArrayLit (EApp (EApp (EVar "A.make") (ELit (LInt 100))) (ELit (LInt 7))) (EApp (EApp (EVar "A.take") (ELit (LInt 29999))) (EVar "content")) (EArrayLit (ELit (LInt 0)))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ok") (EVar "False")))) (EApp (EApp (EVar "misalignedVerdict") (EVar "a")) (EVar "b"))))))))))))
 (DTest false "readBoth of a file and its own prefix is Ok False in both orders" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "bigBytes")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EApp (EApp (EVar "A.take") (ELit (LInt 150000))) (EVar "bigBytes")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "readBoth") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "readBoth") (EVar "b")) (EVar "a")))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTypeSig false "appendBytes" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyCon "Unit"))))))
+(DFunDef false "appendBytes" ((PVar "path") (PVar "xs")) (EApp (EApp (EVar "F.withAppender") (EVar "path")) (ELam ((PVar "appender")) (EApp (EApp (EVar "F.write") (EVar "appender")) (EApp (EVar "B.fromArrayAssumeByteDomain") (EVar "xs"))))))
+(DTypeSig false "readWithReader" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyApp (TyCon "Array") (TyCon "Int"))))))
+(DFunDef false "readWithReader" ((PVar "path")) (EApp (EApp (EVar "F.withReader") (EVar "path")) (ELam ((PVar "reader")) (EApp (EApp (EMethodRef "map") (EVar "B.toArray")) (EApp (EApp (EVar "F.read") (EVar "reader")) (ELit (LInt 100)))))))
+(DTypeSig false "appenderCreateChecks" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "appenderCreateChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "appended-new.bin")))) (DoLet false false (PVar "appended") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "appended")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EVar "readFileBytes") (EVar "path"))))))))
+(DTypeSig false "appenderTwiceChecks" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "appenderTwiceChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "appended-twice.bin")))) (DoLet false false (PVar "first") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))))) (DoLet false false (PVar "second") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 3))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "first")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "second")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "readFileBytes") (EVar "path"))))))))
+(DTypeSig false "appenderAfterWriterChecks" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "appenderAfterWriterChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "appended-after-writer.bin")))) (DoLet false false (PVar "written") (EApp (EApp (EVar "F.withWriter") (EVar "path")) (ELam ((PVar "writer")) (EApp (EApp (EVar "F.write") (EVar "writer")) (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 7)) (ELit (LInt 8)))))))) (DoLet false false (PVar "appended") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 9))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "written")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "appended")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 7)) (ELit (LInt 8)) (ELit (LInt 9))))) (EApp (EVar "readFileBytes") (EVar "path"))))))))
+(DTypeSig false "appenderBinaryChecks" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "appenderBinaryChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "appended-binary.bin")))) (DoLet false false (PVar "first") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 255)) (ELit (LInt 254)) (ELit (LInt 0)) (ELit (LInt 128))))) (DoLet false false (PVar "second") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 192)) (ELit (LInt 193)) (ELit (LInt 0))))) (DoLet false false (PVar "expected") (EArrayLit (ELit (LInt 255)) (ELit (LInt 254)) (ELit (LInt 0)) (ELit (LInt 128)) (ELit (LInt 192)) (ELit (LInt 193)) (ELit (LInt 0)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "first")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "second")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "expected"))) (EApp (EVar "readFileBytes") (EVar "path"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "expected"))) (EApp (EVar "readWithReader") (EVar "path"))))))))
+(DTypeSig false "appenderSeekChecks" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "appenderSeekChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "appended-seek.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EVar "e"))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "appended") (EApp (EApp (EVar "F.withAppender") (EVar "path")) (ELam ((PVar "appender")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "F.seekWriter") (EVar "appender")) (ELit (LInt 0)))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "F.write") (EVar "appender")) (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 4)))))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "appended")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (EApp (EVar "readFileBytes") (EVar "path"))))))))))))
+(DTypeSig false "appenderLargeChecks" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "appenderLargeChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "appended-large.bin")))) (DoLet false false (PVar "payload") (EApp (EApp (EVar "A.makeWith") (ELit (LInt 20000))) (ELam ((PVar "i")) (EBinOp "%" (EVar "i") (ELit (LInt 256)))))) (DoLet false false (PVar "first") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EArrayLit (ELit (LInt 1))))) (DoLet false false (PVar "second") (EApp (EApp (EVar "appendBytes") (EVar "path")) (EVar "payload"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "first")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "second")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "A.concat") (EArrayLit (EArrayLit (ELit (LInt 1))) (EVar "payload"))))) (EApp (EVar "readFileBytes") (EVar "path"))))))))
+(DTest false "appending to a missing file creates it" (EApp (EVar "withScratchDir") (EVar "appenderCreateChecks")))
+(DTest false "appending twice keeps the first bytes and adds the second" (EApp (EVar "withScratchDir") (EVar "appenderTwiceChecks")))
+(DTest false "appending after a writer keeps what the writer wrote" (EApp (EVar "withScratchDir") (EVar "appenderAfterWriterChecks")))
+(DTest false "bytes that are not UTF-8 survive appending" (EApp (EVar "withScratchDir") (EVar "appenderBinaryChecks")))
+(DTest false "a seek on an appender does not move where its writes land" (EApp (EVar "withScratchDir") (EVar "appenderSeekChecks")))
+(DTest false "an append larger than the buffer lands after the existing bytes" (EApp (EVar "withScratchDir") (EVar "appenderLargeChecks")))

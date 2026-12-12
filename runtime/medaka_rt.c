@@ -6618,7 +6618,8 @@ static void mdk_file_stream_release(mdk_file_stream *stream) {
 static int mdk_stream_bounds_admit(const char *canonical, long long grant,
                                    int writing);
 
-static long long mdk_file_open_stream(long long path, long long grant, int writing) {
+static long long mdk_file_open_stream(long long path, long long grant, int writing,
+                                      int append) {
   if (mdk_path_has_nul(path)) return mdk_file_error(EINVAL);
   long long refused = mdk_confine_bounds(path, grant, 0, writing);
   if (refused) return mdk_file_error_message(2, refused);
@@ -6645,6 +6646,7 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
     return mdk_file_error(ENOMEM);
   }
   int flags = writing ? O_WRONLY | O_CREAT : O_RDONLY;
+  if (append) flags |= O_APPEND;
 #ifdef O_CLOEXEC
   flags |= O_CLOEXEC;
 #endif
@@ -6715,7 +6717,7 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
   }
   stream->token = mdk_next_file_stream++;
   pthread_mutex_unlock(&mdk_file_streams_lock);
-  if (writing && S_ISREG(st.st_mode) && ftruncate(fd, 0) < 0) {
+  if (writing && !append && S_ISREG(st.st_mode) && ftruncate(fd, 0) < 0) {
     int saved = errno;
     close(fd);
     pthread_mutex_destroy(&stream->lock);
@@ -6739,11 +6741,15 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
 }
 
 long long mdk_file_open_read(long long path, long long grant) {
-  return mdk_file_open_stream(path, grant, 0);
+  return mdk_file_open_stream(path, grant, 0, 0);
 }
 
 long long mdk_file_open_write(long long path, long long grant) {
-  return mdk_file_open_stream(path, grant, 1);
+  return mdk_file_open_stream(path, grant, 1, 0);
+}
+
+long long mdk_file_open_append(long long path, long long grant) {
+  return mdk_file_open_stream(path, grant, 1, 1);
 }
 
 /* Compare the captured, already-resolved name directly. Resolving that name

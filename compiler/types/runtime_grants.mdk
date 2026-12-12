@@ -9,6 +9,7 @@ runtimePathCount "copyFileRaw" = 2
 runtimePathCount "readFile" = 1
 runtimePathCount "fileOpenReadRaw" = 1
 runtimePathCount "fileOpenWriteRaw" = 1
+runtimePathCount "fileOpenAppendRaw" = 1
 runtimePathCount "fileReadRaw" = 1
 runtimePathCount "fileWriteRaw" = 1
 runtimePathCount "fileSeekReadRaw" = 1

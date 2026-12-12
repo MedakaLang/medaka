@@ -832,12 +832,13 @@ test "red: a gap row under a granted label that the target check cannot see is n
     (coherenceFindings allProfiles [("zzGrantedExtern", ["Stdout"])] [scratch])
 
 -- File streams are implemented on native and run, and require a host descriptor
--- API on wasm. Keep their separately counted sixteen profile gaps visible
+-- API on wasm. Keep their separately counted eighteen profile gaps visible
 -- while preserving the existing ceiling for every other extern.
 streamGapExterns : List String
 streamGapExterns = [
   "fileOpenReadRaw",
   "fileOpenWriteRaw",
+  "fileOpenAppendRaw",
   "fileReadRaw",
   "fileWriteRaw",
   "fileSeekReadRaw",
@@ -869,14 +870,14 @@ test "profiles: the owed ratchet rows are at most 32" = match runtimeText ()
         listing
 
 -- A new wasm host adapter drains the corresponding profile gap here.
-test "profiles: the file-stream wasm gaps are at most 16" = match runtimeText ()
+test "profiles: the file-stream wasm gaps are at most 18" = match runtimeText ()
   Err e => expectEqual "read runtime.mdk" "failed: \{e}"
   Ok src =>
     let rows = filter (r => elem (rowName r) streamGapExterns) catalogRows
     let owed = owedRatchetRows allProfiles (externLabels (parse src)) rows
     let n = length owed
     let listing = "\{n} owed (KIND name (profile): reason)\n" ++ unlines owed
-    if n <= 16 then
-      Pass "at most 16" listing
+    if n <= 18 then
+      Pass "at most 18" listing
     else
-      Fail "\{n} file-stream gaps exceed the ceiling of 16" "at most 16" listing
+      Fail "\{n} file-stream gaps exceed the ceiling of 18" "at most 18" listing

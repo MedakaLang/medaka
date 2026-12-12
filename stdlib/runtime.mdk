@@ -91,6 +91,9 @@ extern fileOpenReadRaw : (path : String) ->
 -- | Opens a binary file for writing, returning a stream token.
 extern fileOpenWriteRaw : (path : String) ->
   <FileWrite path> Result (Int, String) Int
+-- | Opens a binary file for appending, returning a stream token.
+extern fileOpenAppendRaw : (path : String) ->
+  <FileWrite path> Result (Int, String) Int
 -- | Reads a bounded block from an open stream.
 extern fileReadRaw : (path : String) ->
   Int ->

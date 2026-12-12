@@ -96,6 +96,18 @@ openWriter path
 
 Opens a file for writing, creating it if needed and truncating its contents.
 
+## `openAppender`
+
+```
+openAppender : (path : String) -> <FileWrite path> Result FileError (Writer path)
+openAppender path
+```
+
+Opens a file for appending, creating it if needed.
+
+Every write goes to the end of the file, whatever offset `seekWriter` last
+set.
+
 ## `read`
 
 ```
@@ -225,6 +237,16 @@ withWriter path body
 ```
 
 Opens a writer, runs `body`, and closes it when `body` returns.
+A callback error takes precedence over a close error.
+
+## `withAppender`
+
+```
+withAppender : (path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a
+withAppender path body
+```
+
+Opens an appender, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
 
 ## `sameContent`

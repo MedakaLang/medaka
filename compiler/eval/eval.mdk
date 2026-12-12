@@ -5364,6 +5364,10 @@ pFileOpenWrite : Value e -> <FileWrite | e> Value e
 pFileOpenWrite (VString path) = streamResult VInt (fileOpenWriteRaw path)
 pFileOpenWrite _ = panic "fileOpenWriteRaw: expected String"
 
+pFileOpenAppend : Value e -> <FileWrite | e> Value e
+pFileOpenAppend (VString path) = streamResult VInt (fileOpenAppendRaw path)
+pFileOpenAppend _ = panic "fileOpenAppendRaw: expected String"
+
 pFileRead : Value e -> Value e -> Value e -> <FileRead | e> Value e
 pFileRead (VString path) (VInt token) (VInt count) =
   streamResult vIntArray (fileReadRaw path token count)
@@ -5695,6 +5699,7 @@ ioHostExterns _ = [
   -- File
   ("fileOpenReadRaw", grantedStream1 False pFileOpenRead),
   ("fileOpenWriteRaw", grantedStream1 True pFileOpenWrite),
+  ("fileOpenAppendRaw", grantedStream1 True pFileOpenAppend),
   ("fileReadRaw", grantedStream3 False pFileRead),
   ("fileWriteRaw", grantedStream3 True pFileWrite),
   ("fileSeekReadRaw", grantedStream3 False pFileSeekRead),

@@ -373,6 +373,7 @@ pFileCloseRead : Value a -> Value a -> <FileRead | a> Value a
 pFileCloseWrite : Value a -> Value a -> <FileWrite | a> Value a
 pFileExists : Value a -> <FileRead | a> Value a
 pFileMode : Value a -> <FileRead | a> Value a
+pFileOpenAppend : Value a -> <FileWrite | a> Value a
 pFileOpenRead : Value a -> <FileRead | a> Value a
 pFileOpenWrite : Value a -> <FileWrite | a> Value a
 pFileRead : Value a -> Value a -> Value a -> <FileRead | a> Value a

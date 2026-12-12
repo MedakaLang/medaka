@@ -147,6 +147,17 @@ runtimeAbiRows = [
     },
   ),
   (
+    "fileOpenAppendRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileWrite path> Result (Int, String) Int",
+    },
+  ),
+  (
     "fileReadRaw",
     CallableShape {
       writtenValueArity = 3,

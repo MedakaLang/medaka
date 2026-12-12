@@ -612,7 +612,8 @@ internalExterns = [
   "stringFindBytesFrom", "stringSliceBytes", "vmLoadObject", "vmRunInt",
   "vmPackageInterface", "vmRunScalar", "vmExecuteReported", "vmOpenSession",
   "vmLoadInput", "vmRunValue", "vmReadBinding", "vmValueScalar",
-  "fileOpenReadRaw", "fileOpenWriteRaw", "createPrivateEntryRaw", "fileReadRaw",
+  "fileOpenReadRaw", "fileOpenWriteRaw", "fileOpenAppendRaw",
+  "createPrivateEntryRaw", "fileReadRaw",
   "fileWriteRaw", "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw",
   "fileCloseWriteRaw"
 ]

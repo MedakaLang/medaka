@@ -44,6 +44,7 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `readExactly` | refused | real | refused | real | real | real |
 | `fileOpenReadRaw` | refused | real | refused | real | refused | real |
 | `fileOpenWriteRaw` | refused | real | refused | real | refused | real |
+| `fileOpenAppendRaw` | refused | real | refused | real | refused | real |
 | `fileReadRaw` | refused | real | refused | real | refused | real |
 | `fileWriteRaw` | refused | real | refused | real | refused | real |
 | `fileSeekReadRaw` | refused | real | refused | real | refused | real |

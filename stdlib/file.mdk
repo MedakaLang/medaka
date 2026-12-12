@@ -94,6 +94,18 @@ openWriter path =
     fileError
     (map (token => Writer path token (Ref ([], 0))) (fileOpenWriteRaw path))
 
+{- | Opens a file for appending, creating it if needed.
+
+   Every write goes to the end of the file, whatever offset `seekWriter` last
+   set. -}
+export
+openAppender : (path : String) ->
+  <FileWrite path> Result FileError (Writer path)
+openAppender path =
+  mapErr
+    fileError
+    (map (token => Writer path token (Ref ([], 0))) (fileOpenAppendRaw path))
+
 {- | Reads up to `count` bytes. A read may return fewer bytes than requested.
    An empty result means end of file when `count` is positive. A zero count
    returns empty bytes, and a negative count is an error. -}
@@ -396,6 +408,19 @@ withWriter : (path : String) ->
   <FileWrite path | e> Result FileError a
 withWriter path body = do
   writer <- openWriter path
+  let result = body writer
+  let closed = closeWriter writer
+  value <- result
+  map (_ => value) closed
+
+{- | Opens an appender, runs `body`, and closes it when `body` returns.
+   A callback error takes precedence over a close error. -}
+export
+withAppender : (path : String) ->
+  (Writer path -> <FileWrite path | e> Result FileError a) ->
+  <FileWrite path | e> Result FileError a
+withAppender path body = do
+  writer <- openAppender path
   let result = body writer
   let closed = closeWriter writer
   value <- result

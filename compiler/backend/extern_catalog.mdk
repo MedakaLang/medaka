@@ -735,6 +735,11 @@ catalogRows = [
     (NotProvided GapUnported "streaming files need a host descriptor API")
     Interpreted,
   ExternRow
+    "fileOpenAppendRaw"
+    (CSymbol LlvmFile "mdk_file_open_append")
+    (NotProvided GapUnported "streaming files need a host descriptor API")
+    Interpreted,
+  ExternRow
     "fileReadRaw"
     (CSymbol LlvmFile "mdk_file_read")
     (NotProvided GapUnported "streaming files need a host descriptor API")

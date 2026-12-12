@@ -145,6 +145,7 @@ nativeCallSpecs =
       nativeSpec "listDir" [PassWord, StringList] ReturnWord,
       nativeSpec "fileOpenReadRaw" [PassWord, StringList] ReturnWord,
       nativeSpec "fileOpenWriteRaw" [PassWord, StringList] ReturnWord,
+      nativeSpec "fileOpenAppendRaw" [PassWord, StringList] ReturnWord,
       nativeSpec
         "fileReadRaw"
         [PassWord, PassWord, PassWord, StringList]

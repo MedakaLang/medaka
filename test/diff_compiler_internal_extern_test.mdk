@@ -989,6 +989,10 @@ streamGuardChecks tmp = expectEach [
     runStdoutRejected "fileOpenWriteRaw" "main = fileOpenWriteRaw \"x\"\n" tmp,
   ),
   (
+    "open append",
+    runStdoutRejected "fileOpenAppendRaw" "main = fileOpenAppendRaw \"x\"\n" tmp,
+  ),
+  (
     "read",
     runStdoutRejected "fileReadRaw" "main = fileReadRaw \"x\" 1 1\n" tmp,
   ),

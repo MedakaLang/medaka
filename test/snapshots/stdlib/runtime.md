@@ -1,5 +1,5 @@
 # META
-source_lines=1403
+source_lines=1406
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -94,6 +94,9 @@ extern fileOpenReadRaw : (path : String) ->
   <FileRead path> Result (Int, String) Int
 -- | Opens a binary file for writing, returning a stream token.
 extern fileOpenWriteRaw : (path : String) ->
+  <FileWrite path> Result (Int, String) Int
+-- | Opens a binary file for appending, returning a stream token.
+extern fileOpenAppendRaw : (path : String) ->
   <FileWrite path> Result (Int, String) Int
 -- | Reads a bounded block from an open stream.
 extern fileReadRaw : (path : String) ->
@@ -1420,6 +1423,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "$setRef" (TyFun (TyApp (TyCon "Ref") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Unit"))))
 (DExtern false "fileOpenReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
 (DExtern false "fileOpenWriteRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
+(DExtern false "fileOpenAppendRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
 (DExtern false "fileReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Array") (TyCon "Int"))))))))
 (DExtern false "fileWriteRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit")))))))
 (DExtern false "fileSeekReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit")))))))
@@ -1690,6 +1694,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "$setRef" (TyFun (TyApp (TyCon "Ref") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Unit"))))
 (DExtern false "fileOpenReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
 (DExtern false "fileOpenWriteRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
+(DExtern false "fileOpenAppendRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
 (DExtern false "fileReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Array") (TyCon "Int"))))))))
 (DExtern false "fileWriteRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit")))))))
 (DExtern false "fileSeekReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit")))))))

@@ -486,6 +486,7 @@ Scoped binary file access with explicit read and write failures.
 - [`Writer`](file.md#writer): `data Writer (path : Authority FileWrite)  -- abstract: the constructors are not exported`
 - [`openReader`](file.md#openreader): `(path : String) -> <FileRead path> Result FileError (Reader path)`
 - [`openWriter`](file.md#openwriter): `(path : String) -> <FileWrite path> Result FileError (Writer path)`
+- [`openAppender`](file.md#openappender): `(path : String) -> <FileWrite path> Result FileError (Writer path)`
 - [`read`](file.md#read): `Reader p -> Int -> <FileRead p> Result FileError Bytes`
 - [`readUntil`](file.md#readuntil): `Reader p -> U8 -> <FileRead p> Result FileError (Option Bytes)`
 - [`readLine`](file.md#readline): `Reader p -> <FileRead p> Result FileError (Option String)`
@@ -498,6 +499,7 @@ Scoped binary file access with explicit read and write failures.
 - [`closeWriter`](file.md#closewriter): `Writer p -> <FileWrite p> Result FileError Unit`
 - [`withReader`](file.md#withreader): `(path : String) -> (Reader path -> <FileRead path | e> Result FileError a) -> <FileRead path | e> Result FileError a`
 - [`withWriter`](file.md#withwriter): `(path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a`
+- [`withAppender`](file.md#withappender): `(path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a`
 - [`sameContent`](file.md#samecontent): `(a : String) -> (b : String) -> <FileRead a, FileRead b> Result FileError Bool`
 
 ## [`file_mode`](file_mode.md)

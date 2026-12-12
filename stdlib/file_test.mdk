@@ -515,3 +515,103 @@ test "readBoth of a file and its own prefix is Ok False in both orders" = withSc
         expectEqual (Ok False) (readBoth b a),
       ]
       other => fail "setup failed: \{debug other}")
+
+appendBytes : (path : String) ->
+  Array Int ->
+  <FileWrite path> Result F.FileError Unit
+appendBytes path xs = F.withAppender path (appender =>
+  F.write appender (B.fromArrayAssumeByteDomain xs))
+
+readWithReader : (path : String) ->
+  <FileRead path> Result F.FileError (Array Int)
+readWithReader path =
+  F.withReader path (reader => map B.toArray (F.read reader 100))
+
+appenderCreateChecks : String -> <FileRead, FileWrite> Expectation
+appenderCreateChecks dir =
+  let path = joinPath dir "appended-new.bin"
+  let appended = appendBytes path [|1, 2|]
+  expectAll [
+    expectEqual (Ok ()) appended,
+    expectEqual (Ok [|1, 2|]) (readFileBytes path),
+  ]
+
+appenderTwiceChecks : String -> <FileRead, FileWrite> Expectation
+appenderTwiceChecks dir =
+  let path = joinPath dir "appended-twice.bin"
+  let first = appendBytes path [|1, 2|]
+  let second = appendBytes path [|3|]
+  expectAll [
+    expectEqual (Ok ()) first,
+    expectEqual (Ok ()) second,
+    expectEqual (Ok [|1, 2, 3|]) (readFileBytes path),
+  ]
+
+appenderAfterWriterChecks : String -> <FileRead, FileWrite> Expectation
+appenderAfterWriterChecks dir =
+  let path = joinPath dir "appended-after-writer.bin"
+  let written = F.withWriter path (writer =>
+    F.write writer (B.fromArrayAssumeByteDomain [|7, 8|]))
+  let appended = appendBytes path [|9|]
+  expectAll [
+    expectEqual (Ok ()) written,
+    expectEqual (Ok ()) appended,
+    expectEqual (Ok [|7, 8, 9|]) (readFileBytes path),
+  ]
+
+appenderBinaryChecks : String -> <FileRead, FileWrite> Expectation
+appenderBinaryChecks dir =
+  let path = joinPath dir "appended-binary.bin"
+  let first = appendBytes path [|255, 254, 0, 128|]
+  let second = appendBytes path [|192, 193, 0|]
+  let expected = [|255, 254, 0, 128, 192, 193, 0|]
+  expectAll [
+    expectEqual (Ok ()) first,
+    expectEqual (Ok ()) second,
+    expectEqual (Ok expected) (readFileBytes path),
+    expectEqual (Ok expected) (readWithReader path),
+  ]
+
+appenderSeekChecks : String -> <FileRead, FileWrite> Expectation
+appenderSeekChecks dir =
+  let path = joinPath dir "appended-seek.bin"
+  match writeFileBytes path [|1, 2, 3|]
+    Err e => fail e
+    Ok _ =>
+      let appended = F.withAppender path (appender => do
+        () <- F.seekWriter appender 0
+        F.write appender (B.fromArrayAssumeByteDomain [|4|]))
+      expectAll [
+        expectEqual (Ok ()) appended,
+        expectEqual (Ok [|1, 2, 3, 4|]) (readFileBytes path),
+      ]
+
+appenderLargeChecks : String -> <FileRead, FileWrite> Expectation
+appenderLargeChecks dir =
+  let path = joinPath dir "appended-large.bin"
+  let payload = A.makeWith 20000 (i => i % 256)
+  let first = appendBytes path [|1|]
+  let second = appendBytes path payload
+  expectAll [
+    expectEqual (Ok ()) first,
+    expectEqual (Ok ()) second,
+    expectEqual (Ok (A.concat [|[|1|], payload|])) (readFileBytes path),
+  ]
+
+test "appending to a missing file creates it" =
+  withScratchDir appenderCreateChecks
+
+test "appending twice keeps the first bytes and adds the second" =
+  withScratchDir appenderTwiceChecks
+
+test "appending after a writer keeps what the writer wrote" =
+  withScratchDir appenderAfterWriterChecks
+
+test "bytes that are not UTF-8 survive appending" =
+  withScratchDir appenderBinaryChecks
+
+test "a seek on an appender does not move where its writes land" =
+  withScratchDir appenderSeekChecks
+
+test "an append larger than the buffer lands after the existing bytes" =
+  withScratchDir appenderLargeChecks
