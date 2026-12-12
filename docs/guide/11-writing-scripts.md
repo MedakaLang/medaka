@@ -493,7 +493,8 @@ with the kind `Process` takes:
 
 `json.parseLines` reads JSON Lines: one result per non-blank line, so a malformed
 line is an `Err` for that line and the rest still parse. `json.atPath` follows a
-list of keys and indexes into a value, and its `Err` says which step failed.
+list of keys and indexes into a value, each written as a string (`["rows", "0",
+"name"]`), and its `Err` says which step failed.
 `math` has `mean`, `median`, `stdev` and `percentile`, and `roundInt` rounds a float
 to an `Int`. `json.pretty n` prints a value over several lines, indented `n` spaces,
 and `csv.render` writes rows of fields as CSV, quoting where it must:
@@ -1174,10 +1175,12 @@ command: ["make", "--keep-going", "test"]
 
 ### Testing a script
 
-Tests go in a file beside the script. `main_test.mdk` tests `main.mdk` and sees
-its private names, as [chapter 10](10-tooling-and-workflow.md) describes for any
-module. `medaka test main_test.mdk` runs that file, and `medaka test .` runs every
-test file of the directory.
+Tests go in a file beside the script. `main_test.mdk` tests `main.mdk`, and it
+imports what it tests like any other module: `import main.{parse, total}`. Being
+the test file of `main`, it may import names that `main.mdk` does not export, as
+[chapter 10](10-tooling-and-workflow.md) describes for any module.
+`medaka test main_test.mdk` runs that file, and `medaka test .` runs every test
+file of the directory.
 
 A test that needs a scratch directory hands its body to a helper as a function,
 and the function goes in parentheses:
@@ -1204,8 +1207,10 @@ every `.mdk` file under the directory, a scratch program kept there included, so
 keep those elsewhere.
 
 A test can also run the script as a program and read what it printed.
-`test_process.medakaBin ()` is the `medaka` that is running the tests, and the
-test's working directory is the one `medaka test` was started in:
+`test_process.medakaBin ()` is the `medaka` that is running the tests. The
+test's working directory is the one `medaka test` was started in, so a test that
+names `main.mdk` is run from the script's directory (a wrapper script changes to
+it first):
 
 ```medaka-nocheck: a test file, which needs a script to run
 import string.{startsWith}
@@ -1217,6 +1222,20 @@ test "the script prints its usage" =
     Err e => expectEqual "" e
     Ok (status, out, _) => expectEqual (0, True) (status, startsWith "usage:" out)
 ```
+
+A script that runs under a policy is started the same way with its policy,
+`["run", "--policy", "tool.toml", "main.mdk", "--help"]`. On the VM the test file
+needs a policy of its own that lets it start a program and find the binary,
+`medaka test --engines vm --policy test.toml main_test.mdk` with:
+
+```toml
+[agent.capabilities]
+Exec = true
+Env = ["MEDAKA", "MEDAKA_ROOT"]
+```
+
+Without it every test of the file is refused, the ones that start nothing
+included, so tests that run the program are best kept in a file of their own.
 
 What a test writes with `println` or `eprintln` is kept out of the report while
 the test passes. When it fails, both are printed under its `FAIL` line, so a
