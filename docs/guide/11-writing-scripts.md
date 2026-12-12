@@ -1031,6 +1031,42 @@ argument is then refused like an unknown flag. A script that wants to decide
 for itself calls `outcomeOf` on `args ()` and matches on `Parsed`, `HelpAsked` and
 `Refused`.
 
+A flag may be given more than once: `flagValues` lists every value in the order
+given, where `flagValue` is the first. A script that wraps another command takes
+that command after a `--`, so that the command's own flags are not read as the
+script's. `withTrailing TrailingAfterSeparator` asks for that, and `.rest` holds
+everything after the `--`:
+
+```medaka
+import args.{
+  Trailing(..), flagValues, parseOrExit, script, value, withOperands,
+  withTrailing
+}
+
+flags = [value ["--env"] "NAME=VALUE" "set a variable for the command"]
+
+wrap =
+  withTrailing
+    TrailingAfterSeparator
+    (withOperands "-- <command>..." (script "wrap" flags))
+
+main =
+  let given = parseOrExit wrap
+  println "env: \{debug (flagValues "--env" given)}"
+  println "command: \{debug given.rest}"
+```
+
+```medaka-expect
+env: []
+command: []
+```
+
+```
+$ medaka run rt_wrap.mdk --env A=1 --env B=2 -- make --keep-going test
+env: ["A=1", "B=2"]
+command: ["make", "--keep-going", "test"]
+```
+
 ### Testing a script
 
 Tests go in a file beside the script. `main_test.mdk` tests `main.mdk` and sees

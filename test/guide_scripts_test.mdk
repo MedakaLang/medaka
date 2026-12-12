@@ -171,6 +171,7 @@ interpreted = [
   "rt_replace",
   "rt_discard",
   "rt_flags",
+  "rt_wrap",
   "hello_script",
   "inline_stdin",
   "tie",
@@ -219,6 +220,7 @@ shownSources = [
   "rt_checksum",
   "rt_stdin",
   "rt_flags",
+  "rt_wrap",
   "limit_csv",
   "float_exponent",
   "tie",
@@ -246,6 +248,7 @@ shownOutputs = [
   "rt_checksum",
   "rt_stdin",
   "rt_flags",
+  "rt_wrap",
   "limit_csv_ok",
   "float_exponent",
   "float_exponent.py",
@@ -423,6 +426,39 @@ test "a script's flags, its --help and its refusal are what the page shows" = wi
       (expectEqual
         flagsWant
         (map (given => spawnBody bin file (flagsBuilt given)) flagsCases)),
+  ])
+
+wrapCases : List String
+wrapCases = [
+  "--env A=1 --env B=2 -- make --keep-going test",
+  "-- --env C=3",
+  "--keep-going",
+]
+
+wrapWant : List (Result String (Int, String, String))
+wrapWant = [
+  Ok (
+    0,
+    "env: [\"A=1\", \"B=2\"]\ncommand: [\"make\", \"--keep-going\", \"test\"]\n",
+    "",
+  ),
+  Ok (0, "env: []\ncommand: [\"--env\", \"C=3\"]\n", ""),
+  Ok (2, "", "wrap: unrecognized flag '--keep-going' (known: --env)\n"),
+]
+
+test "a wrapping script reads a repeated flag and leaves the command after `--` alone" = withBinAndFile
+  "rt_wrap"
+  (bin file => expectAll [
+    labelFail
+      "run"
+      (expectEqual
+        wrapWant
+        (map (given => spawnBody bin file (flagsRun given)) wrapCases)),
+    labelFail
+      "built"
+      (expectEqual
+        wrapWant
+        (map (given => spawnBody bin file (flagsBuilt given)) wrapCases)),
   ])
 
 test "readAll puts U+FFFD in place of a byte that is not UTF-8" = withBinAndFile
