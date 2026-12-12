@@ -9,7 +9,7 @@ import fs.{
   stat, walkDir, walkFiles, walkFilesSkipping
 }
 import list.{sort}
-import string.{contains, drop, endsWith, startsWith}
+import string.{contains, drop, endsWith, repeat, startsWith}
 import path.{dirname, joinPath, matchGlob}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
@@ -1155,12 +1155,30 @@ test "findProgram answers None for a name no PATH directory holds" = expectAll [
   expectEqual None (findProgram ""),
 ]
 
-test "findProgram returns a name with a slash as given when it names a program" = expectAll
+test "findProgram returns an absolute name as given when it names a program" = expectAll
   [
     expectEqual (Some "/bin/sh") (findProgram "/bin/sh"),
     expectEqual None (findProgram "/bin/no-such-program-fs-test"),
     expectEqual None (findProgram "/bin"),
   ]
+
+-- Enough `..` to reach the root from any directory a test runs in: the root's
+-- parent is the root.
+upToRoot : String
+upToRoot = repeat 64 "../"
+
+test "findProgram takes a relative name with a slash from the current directory" =
+  match currentDir ()
+    Err e => fail "currentDir failed: \{e}"
+    Ok here => expectAll [
+      expectEqual
+        (Some (joinPath here (upToRoot ++ "bin/sh")))
+        (findProgram (upToRoot ++ "bin/sh")),
+      expectEqual
+        None
+        (findProgram (upToRoot ++ "bin/no-such-program-fs-test")),
+      expectEqual None (findProgram "./no-such-program-fs-test"),
+    ]
 
 test "findProgram needs an execute permission bit" = withScratchDir (dir =>
   let runnable = joinPath dir "runnable"

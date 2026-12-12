@@ -1,5 +1,5 @@
 # META
-source_lines=1048
+source_lines=1054
 stages=DESUGAR,MARK
 # SOURCE
 {- | Filesystem helpers built on the host file primitives.
@@ -119,13 +119,17 @@ kindOfStat _ = SpecialFile
 {- | The path of a program, found as a shell finds it, or `None` when there is
    no such program.
 
-   A name that contains a `/` is not searched for: it is returned as given when
-   it names a program, and is `None` otherwise. Any other name is looked up in
-   the directories of the `PATH` variable, in order, and the answer is the
-   first directory's entry of that name that is a program. An empty `PATH`
-   entry means the current directory, and a relative one is taken from it, so
-   an answer found that way is still an absolute path. With `PATH` unset, or
-   for the empty name, the answer is `None`.
+   The answer is always an absolute path, which is what `process.run` and
+   `process.start` take.
+
+   A name that contains a `/` is not searched for: it is the answer when it
+   names a program, and is `None` otherwise. A relative one, such as
+   `./tool.sh`, is taken from the current directory, and nothing in it is
+   simplified: `./tool.sh` in `/work` is `/work/./tool.sh`. Any other name is
+   looked up in the directories of the `PATH` variable, in order, and the
+   answer is the first directory's entry of that name that is a program. An
+   empty `PATH` entry means the current directory, and a relative one is taken
+   from it. With `PATH` unset, or for the empty name, the answer is `None`.
 
    A program here is a regular file with at least one execute permission bit
    set. The check does not ask whether the current user may run it, so a file
@@ -137,8 +141,10 @@ findProgram : String -> <Env, FileRead> Option String
 findProgram name =
   if name == "" then
     None
-  else if contains "/" name then
+  else if startsWith "/" name then
     if isProgramFile name then Some name else None
+  else if contains "/" name then
+    programIn "." name
   else do
     searchPath <- getEnv "PATH"
     firstProgram name (split ":" searchPath)
@@ -1078,7 +1084,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "kindOfStat" ((PTuple PWild PWild (PCon "True") PWild)) (EVar "RegularFile"))
 (DFunDef false "kindOfStat" (PWild) (EVar "SpecialFile"))
 (DTypeSig true "findProgram" (TyFun (TyCon "String") (TyEffect ("Env" "FileRead") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "findProgram" ((PVar "name")) (EIf (EBinOp "==" (EVar "name") (ELit (LString ""))) (EVar "None") (EIf (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "name")) (EIf (EApp (EVar "isProgramFile") (EVar "name")) (EApp (EVar "Some") (EVar "name")) (EVar "None")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "getEnv") (ELit (LString "PATH")))) (ELam ((PVar "searchPath")) (EApp (EApp (EVar "firstProgram") (EVar "name")) (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "searchPath"))))))))
+(DFunDef false "findProgram" ((PVar "name")) (EIf (EBinOp "==" (EVar "name") (ELit (LString ""))) (EVar "None") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "name")) (EIf (EApp (EVar "isProgramFile") (EVar "name")) (EApp (EVar "Some") (EVar "name")) (EVar "None")) (EIf (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "name")) (EApp (EApp (EVar "programIn") (ELit (LString "."))) (EVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "getEnv") (ELit (LString "PATH")))) (ELam ((PVar "searchPath")) (EApp (EApp (EVar "firstProgram") (EVar "name")) (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "searchPath")))))))))
 (DTypeSig false "isProgramFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "Bool"))))
 (DFunDef false "isProgramFile" ((PVar "path")) (EMatch (EApp (EVar "statFile") (EVar "path")) (arm (PCon "Ok" (PTuple PWild PWild (PCon "True") PWild)) () (EMatch (EApp (EVar "fileMode") (EVar "path")) (arm (PCon "Ok" (PVar "mode")) () (EBinOp "/=" (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 73))) (ELit (LInt 0)))) (arm (PCon "Err" PWild) () (EVar "False")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "firstProgram" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Env" "FileRead") None (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -1247,7 +1253,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "kindOfStat" ((PTuple PWild PWild (PCon "True") PWild)) (EVar "RegularFile"))
 (DFunDef false "kindOfStat" (PWild) (EVar "SpecialFile"))
 (DTypeSig true "findProgram" (TyFun (TyCon "String") (TyEffect ("Env" "FileRead") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "findProgram" ((PVar "name")) (EIf (EBinOp "==" (EVar "name") (ELit (LString ""))) (EVar "None") (EIf (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "name")) (EIf (EApp (EVar "isProgramFile") (EVar "name")) (EApp (EVar "Some") (EVar "name")) (EVar "None")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "getEnv") (ELit (LString "PATH")))) (ELam ((PVar "searchPath")) (EApp (EApp (EVar "firstProgram") (EVar "name")) (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "searchPath"))))))))
+(DFunDef false "findProgram" ((PVar "name")) (EIf (EBinOp "==" (EVar "name") (ELit (LString ""))) (EVar "None") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "name")) (EIf (EApp (EVar "isProgramFile") (EVar "name")) (EApp (EVar "Some") (EVar "name")) (EVar "None")) (EIf (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "name")) (EApp (EApp (EVar "programIn") (ELit (LString "."))) (EVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "getEnv") (ELit (LString "PATH")))) (ELam ((PVar "searchPath")) (EApp (EApp (EVar "firstProgram") (EVar "name")) (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "searchPath")))))))))
 (DTypeSig false "isProgramFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "Bool"))))
 (DFunDef false "isProgramFile" ((PVar "path")) (EMatch (EApp (EVar "statFile") (EVar "path")) (arm (PCon "Ok" (PTuple PWild PWild (PCon "True") PWild)) () (EMatch (EApp (EVar "fileMode") (EVar "path")) (arm (PCon "Ok" (PVar "mode")) () (EBinOp "/=" (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 73))) (ELit (LInt 0)))) (arm (PCon "Err" PWild) () (EVar "False")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "firstProgram" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Env" "FileRead") None (TyApp (TyCon "Option") (TyCon "String"))))))

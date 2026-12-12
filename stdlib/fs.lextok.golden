@@ -405,7 +405,7 @@ NEWLINE
 DEDENT
 ELSE
 IF
-IDENT "contains"
+IDENT "startsWith"
 STRING "/"
 IDENT "name"
 THEN
@@ -418,6 +418,18 @@ UPPER "Some"
 IDENT "name"
 ELSE
 UPPER "None"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "contains"
+STRING "/"
+IDENT "name"
+THEN
+INDENT
+IDENT "programIn"
+STRING "."
+IDENT "name"
 NEWLINE
 DEDENT
 ELSE
