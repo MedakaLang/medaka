@@ -259,6 +259,7 @@ nativeCallSpecs =
       nativeSpec "byteBlockFromString" [PassWord] ReturnWord,
       nativeSpec "byteBlockToString" [PassWord] ReturnWord,
       nativeSpec "byteBlockWriteStdout" [PassWord] ReturnUnit,
+      nativeSpec "byteBlockWriteStderr" [PassWord] ReturnUnit,
       nativeSpec "sha256Native" [PassWord] ReturnWord,
       nativeSpec "arrayMake" [PassWord, PassWord] ReturnWord,
       nativeSpec "arrayCopy" [PassWord] ReturnWord,

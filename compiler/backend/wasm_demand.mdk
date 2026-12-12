@@ -2036,7 +2036,7 @@ helperManifestWith _ _ _ "i64RuntimeLines" =
   helperFunctions [("mdk_i64_div", 2)] []
 helperManifestWith _ _ _ "stderrRuntimeLines" =
   helperFunctions
-    [("mdk_eprint_str", 1), ("mdk_eprint_strln", 1)]
+    [("mdk_eprint_str", 1), ("mdk_eprint_strln", 1), ("mdk_eprint_bytes", 1)]
     ["mdk_write_err_byte"]
 helperManifestWith _ _ _ "rngRuntimeLines" =
   helperFunctions
@@ -2405,7 +2405,7 @@ helperNamedUses _ "strConcatRuntimeLines" =
 helperNamedUses _ "appendRuntimeLines" =
   [(WasmType "C_Cons", 15), (WasmType "str", 3)]
 helperNamedUses _ "stderrRuntimeLines" =
-  [(WasmType "str", 3), (WasmType "u8arr", 2)]
+  [(WasmType "str", 3), (WasmType "u8arr", 4)]
 helperNamedUses _ "hashStringRuntimeLines" =
   [(WasmType "str", 2), (WasmType "u8arr", 2)]
 helperNamedUses _ "floatRuntimeLines" =

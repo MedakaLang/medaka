@@ -2752,6 +2752,16 @@ GT
 UPPER "Unit"
 NEWLINE
 EXTERN
+IDENT "byteBlockWriteStderr"
+COLON
+UPPER "ByteBlock"
+ARROW
+LT
+UPPER "Stderr"
+GT
+UPPER "Unit"
+NEWLINE
+EXTERN
 IDENT "stringToChars"
 COLON
 UPPER "String"

@@ -233,6 +233,7 @@ An immutable string of bytes.
 - [`decodeUtf8`](bytes.md#decodeutf8): `Bytes -> Option String`
 - [`decodeUtf8Lossy`](bytes.md#decodeutf8lossy): `Bytes -> String`
 - [`writeStdoutBytes`](bytes.md#writestdoutbytes): `Bytes -> <Stdout> Unit`
+- [`writeStderrBytes`](bytes.md#writestderrbytes): `Bytes -> <Stderr> Unit`
 - [`fromByteBlockPrefix`](bytes.md#frombyteblockprefix): `Int -> ByteBlock -> Bytes`
 - [`adoptByteBlockUnsafe`](bytes.md#adoptbyteblockunsafe): `ByteBlock -> Bytes`
 - [`lendByteBlockUnsafe`](bytes.md#lendbyteblockunsafe): `Bytes -> ByteBlock`

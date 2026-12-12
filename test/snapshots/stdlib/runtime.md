@@ -1,5 +1,5 @@
 # META
-source_lines=1385
+source_lines=1392
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -1115,6 +1115,13 @@ extern sha256Native : ByteBlock -> ByteBlock
 -- modules compiled with `--allow-internal`.
 extern byteBlockWriteStdout : ByteBlock -> <Stdout> Unit
 
+-- | Writes the block's bytes to standard error as-is, with no bounds check and
+-- no encoding assumption: unlike `ePutStr`, the bytes are not required to be
+-- valid UTF-8 and are written byte-for-byte. Text waiting in the standard
+-- output buffer is written first, as `ePutStr` does it. Restricted to the
+-- standard library and to modules compiled with `--allow-internal`.
+extern byteBlockWriteStderr : ByteBlock -> <Stderr> Unit
+
 -- # Strings
 
 -- String is a sequence of Unicode codepoints, UTF-8 backed; Char is one
@@ -1604,6 +1611,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "byteBlockToString" (TyFun (TyCon "ByteBlock") (TyCon "String")))
 (DExtern false "sha256Native" (TyFun (TyCon "ByteBlock") (TyCon "ByteBlock")))
 (DExtern false "byteBlockWriteStdout" (TyFun (TyCon "ByteBlock") (TyEffect ("Stdout") None (TyCon "Unit"))))
+(DExtern false "byteBlockWriteStderr" (TyFun (TyCon "ByteBlock") (TyEffect ("Stderr") None (TyCon "Unit"))))
 (DExtern false "stringToChars" (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "Char"))))
 (DExtern false "stringFromChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "String")))
 (DExtern false "stringToUtf8Bytes" (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "Int"))))
@@ -1872,6 +1880,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "byteBlockToString" (TyFun (TyCon "ByteBlock") (TyCon "String")))
 (DExtern false "sha256Native" (TyFun (TyCon "ByteBlock") (TyCon "ByteBlock")))
 (DExtern false "byteBlockWriteStdout" (TyFun (TyCon "ByteBlock") (TyEffect ("Stdout") None (TyCon "Unit"))))
+(DExtern false "byteBlockWriteStderr" (TyFun (TyCon "ByteBlock") (TyEffect ("Stderr") None (TyCon "Unit"))))
 (DExtern false "stringToChars" (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "Char"))))
 (DExtern false "stringFromChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "String")))
 (DExtern false "stringToUtf8Bytes" (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "Int"))))

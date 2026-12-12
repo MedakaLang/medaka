@@ -585,19 +585,20 @@ internalExterns = [
   "arrayGetUnsafe", "arraySetUnsafe", "arrayBlit", "arrayFill",
   "bytesToFloat64", "byteBlockGetUnsafe", "byteBlockSetUnsafe",
   "byteBlockCopyUnsafe", "byteBlockMake", "byteBlockFromIntArray",
-  "byteBlockBlit", "byteBlockToString", "byteBlockWriteStdout", "sha256Native",
-  "u8Truncate", "u8ToInt", "u16Truncate", "u16ToInt", "u32Truncate", "u32ToInt",
-  "intBitAnd", "intBitOr", "intBitXor", "intBitNot", "intShiftLeft",
-  "intShiftRight", "u64Truncate", "u64TruncateToInt", "u64BitAnd", "u64BitOr",
-  "u64BitXor", "u64ShiftLeft", "u64ShiftRight", "u64MulHigh", "i32Truncate",
-  "i32ToInt", "i64FromBits", "i64ToBits", "indexErrorAtSite", "panicAt",
-  "setAbortReport", "stashRunStdout", "enableRunStdoutFlush",
-  "stringCodepointAtByte", "stringFindBytesFrom", "stringSliceBytes",
-  "vmLoadObject", "vmRunInt", "vmPackageInterface", "vmRunScalar",
-  "vmExecuteReported", "vmOpenSession", "vmLoadInput", "vmRunValue",
-  "vmReadBinding", "vmValueScalar", "fileOpenReadRaw", "fileOpenWriteRaw",
-  "createPrivateEntryRaw", "fileReadRaw", "fileWriteRaw", "fileSeekReadRaw",
-  "fileSeekWriteRaw", "fileCloseReadRaw", "fileCloseWriteRaw"
+  "byteBlockBlit", "byteBlockToString", "byteBlockWriteStdout",
+  "byteBlockWriteStderr", "sha256Native", "u8Truncate", "u8ToInt",
+  "u16Truncate", "u16ToInt", "u32Truncate", "u32ToInt", "intBitAnd", "intBitOr",
+  "intBitXor", "intBitNot", "intShiftLeft", "intShiftRight", "u64Truncate",
+  "u64TruncateToInt", "u64BitAnd", "u64BitOr", "u64BitXor", "u64ShiftLeft",
+  "u64ShiftRight", "u64MulHigh", "i32Truncate", "i32ToInt", "i64FromBits",
+  "i64ToBits", "indexErrorAtSite", "panicAt", "setAbortReport",
+  "stashRunStdout", "enableRunStdoutFlush", "stringCodepointAtByte",
+  "stringFindBytesFrom", "stringSliceBytes", "vmLoadObject", "vmRunInt",
+  "vmPackageInterface", "vmRunScalar", "vmExecuteReported", "vmOpenSession",
+  "vmLoadInput", "vmRunValue", "vmReadBinding", "vmValueScalar",
+  "fileOpenReadRaw", "fileOpenWriteRaw", "createPrivateEntryRaw", "fileReadRaw",
+  "fileWriteRaw", "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw",
+  "fileCloseWriteRaw"
 ]
 
 -- Whether a module is exempt from the internal-extern guard: internal access is

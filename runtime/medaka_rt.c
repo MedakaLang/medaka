@@ -1843,6 +1843,20 @@ void mdk_byteblock_write_stdout(long long bb) {
   if (fwrite(cell + 16, 1, (size_t)n, stdout) != (size_t)n) mdk_stdout_note_error();
 }
 
+/* mdk_byteblock_write_stderr writes a ByteBlock cell's bytes to standard error
+   byte-for-byte, the twin of mdk_byteblock_write_stdout.  Standard error is not
+   buffered, so the bytes are written at once; what waits in the standard
+   output buffer is handed over first (mdk_stdout_sync), as mdk_fwrite_str does
+   for mdk_eputstr, so the two streams stay in program order.  A failed or short
+   write to standard error is not reported, as for mdk_eputstr.  An empty block
+   writes no byte. */
+void mdk_byteblock_write_stderr(long long bb) {
+  const char *cell = (const char *)bb;
+  long long n = ((const long long *)cell)[1];
+  mdk_stdout_sync();
+  if (n > 0) (void)fwrite(cell + 16, 1, (size_t)n, stderr);
+}
+
 void mdk_putstr(long long w)    { mdk_fwrite_str(w, stdout, 0); }
 void mdk_putstrln(long long w)  { mdk_fwrite_str(w, stdout, 1); }
 void mdk_eputstr(long long w)   { mdk_fwrite_str(w, stderr, 0); }

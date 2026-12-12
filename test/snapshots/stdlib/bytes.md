@@ -1,5 +1,5 @@
 # META
-source_lines=1053
+source_lines=1067
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable string of bytes.
@@ -971,6 +971,20 @@ export
 writeStdoutBytes : Bytes -> <Stdout> Unit
 writeStdoutBytes (Bytes bb) = byteBlockWriteStdout bb
 
+{- | Writes the bytes of `b` to standard error, unchanged.
+
+   The bytes need not be valid UTF-8, and nothing decodes or re-encodes them,
+   so a multi-byte character written as two calls arrives whole. Standard
+   error is not buffered: the bytes are written at once, after whatever
+   waits in the standard output buffer, so text printed before the call
+   reaches a reader of both streams first. An empty `b` writes nothing. A
+   write that fails is not reported, as for `ePutStr`. The tree evaluator
+   (`medaka run --engine eval`) holds the text a program printed until it
+   ends, so there the bytes come first, as `ePutStr`'s do. -}
+export
+writeStderrBytes : Bytes -> <Stderr> Unit
+writeStderrBytes (Bytes bb) = byteBlockWriteStderr bb
+
 -- # Runtime interop
 
 -- The only three exports in this module with a `ByteBlock` in their
@@ -1188,6 +1202,8 @@ utf8Valid bb = validate 0 n == n
 (DFunDef false "propBytes" ((PVar "x") (PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "bitXor") (EVar "n")) (EVar "x"))) (ELit (LInt 255))) (EApp (EApp (EVar "propBytes") (EVar "x")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "writeStdoutBytes" (TyFun (TyCon "Bytes") (TyEffect ("Stdout") None (TyCon "Unit"))))
 (DFunDef false "writeStdoutBytes" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStdout") (EVar "bb")))
+(DTypeSig true "writeStderrBytes" (TyFun (TyCon "Bytes") (TyEffect ("Stderr") None (TyCon "Unit"))))
+(DFunDef false "writeStderrBytes" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStderr") (EVar "bb")))
 (DTypeSig true "fromByteBlockPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyCon "Bytes"))))
 (DFunDef false "fromByteBlockPrefix" ((PVar "n") (PVar "bb")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EApp (EVar "byteBlockLength") (EVar "bb")))) (EApp (EVar "panic") (ELit (LString "Bytes.fromByteBlockPrefix: length out of range"))) (EApp (EVar "Bytes") (EApp (EApp (EVar "byteBlockCopyUnsafe") (EVar "n")) (EVar "bb")))))
 (DTypeSig true "adoptByteBlockUnsafe" (TyFun (TyCon "ByteBlock") (TyCon "Bytes")))
@@ -1331,6 +1347,8 @@ utf8Valid bb = validate 0 n == n
 (DFunDef false "propBytes" ((PVar "x") (PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "bitXor") (EVar "n")) (EVar "x"))) (ELit (LInt 255))) (EApp (EApp (EVar "propBytes") (EVar "x")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "writeStdoutBytes" (TyFun (TyCon "Bytes") (TyEffect ("Stdout") None (TyCon "Unit"))))
 (DFunDef false "writeStdoutBytes" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStdout") (EVar "bb")))
+(DTypeSig true "writeStderrBytes" (TyFun (TyCon "Bytes") (TyEffect ("Stderr") None (TyCon "Unit"))))
+(DFunDef false "writeStderrBytes" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStderr") (EVar "bb")))
 (DTypeSig true "fromByteBlockPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyCon "Bytes"))))
 (DFunDef false "fromByteBlockPrefix" ((PVar "n") (PVar "bb")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EApp (EVar "byteBlockLength") (EVar "bb")))) (EApp (EVar "panic") (ELit (LString "Bytes.fromByteBlockPrefix: length out of range"))) (EApp (EVar "Bytes") (EApp (EApp (EVar "byteBlockCopyUnsafe") (EVar "n")) (EVar "bb")))))
 (DTypeSig true "adoptByteBlockUnsafe" (TyFun (TyCon "ByteBlock") (TyCon "Bytes")))

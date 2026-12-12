@@ -203,8 +203,52 @@ static int binary_stdout(void) {
   return WIFEXITED(status) && WEXITSTATUS(status) == 0 && used == sizeof(expected) &&
     !memcmp(data, expected, sizeof(expected));
 }
+/* Text printed before the call reaches the shared pipe first; the bytes then
+   arrive unchanged, and an empty block adds none. */
+static int binary_stderr(void) {
+  int fd[2];
+  if (pipe(fd) || fflush(NULL)) return 0;
+  GC_atfork_prepare();
+  pid_t child = fork();
+  if (child == 0) {
+    GC_atfork_child();
+    if (dup2(fd[1], STDOUT_FILENO) < 0 || dup2(fd[1], STDERR_FILENO) < 0) _exit(2);
+    close(fd[0]); close(fd[1]);
+    mdk_vm_word arg[3] = {1, 1, 1}, empty, out, block;
+    if (!invoke("byteBlockMake", 1, arg, &empty)) _exit(3);
+    arg[0] = 7;
+    if (!invoke("byteBlockMake", 1, arg, &block)) _exit(3);
+    const unsigned char bytes[] = {'A', 0, 0xff};
+    for (int i = 0; i < 3; ++i) {
+      arg[0] = 2 * i + 1; arg[1] = 2 * bytes[i] + 1; arg[2] = block;
+      if (!invoke("byteBlockSetUnsafe", 3, arg, &out)) _exit(3);
+    }
+    arg[0] = mdk_str_lit("x", 1);
+    if (!invoke("putStr", 1, arg, &out)) _exit(3);
+    arg[0] = empty;
+    if (!invoke("byteBlockWriteStderr", 1, arg, &out) || out != 1) _exit(3);
+    arg[0] = block;
+    if (!invoke("byteBlockWriteStderr", 1, arg, &out) || out != 1) _exit(3);
+    _exit(0);
+  }
+  GC_atfork_parent(); close(fd[1]);
+  if (child < 0) { close(fd[0]); return 0; }
+  unsigned char data[16]; size_t used = 0;
+  while (used < sizeof(data)) {
+    ssize_t n = read(fd[0], data + used, sizeof(data) - used);
+    if (n < 0) { if (errno == EINTR) continue; close(fd[0]); return 0; }
+    if (!n) break;
+    used += (size_t)n;
+  }
+  close(fd[0]);
+  int status;
+  while (waitpid(child, &status, 0) < 0) if (errno != EINTR) return 0;
+  const unsigned char expected[] = {'x', 'A', 0, 0xff};
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0 && used == sizeof(expected) &&
+    !memcmp(data, expected, sizeof(expected));
+}
 int vm_byteblock_tests(void) {
-  if (cases() && negative_make() && binary_stdout()) return 0;
+  if (cases() && negative_make() && binary_stdout() && binary_stderr()) return 0;
   fputs("VM byte-block adapter regression failed\n", stderr);
   return 1;
 }

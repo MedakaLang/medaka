@@ -292,6 +292,7 @@ wasmHelperKeyRows : List (String, List String)
 wasmHelperKeyRows = [
   ("ePutStr", ["mdk_write_err_byte"]),
   ("ePutStrLn", ["mdk_write_err_byte"]),
+  ("byteBlockWriteStderr", ["mdk_write_err_byte"]),
   ("panic", ["mdk_write_err_byte"]),
   ("indexError", ["mdk_write_err_byte"]),
   ("panicAt", ["mdk_write_err_byte"]),
@@ -574,6 +575,7 @@ wasmUseRows = [
   ("byteBlockFromString", [UseStr, UseArray, UseByteBlock]),
   ("byteBlockToString", [UseStr, UseArray, UseByteBlock]),
   ("byteBlockWriteStdout", [UseStr, UseArray, UseByteBlock]),
+  ("byteBlockWriteStderr", [UseEPut]),
   ("sha256Native", [UseStr, UseArray, UseByteBlock]),
   ("stringToChars", [UseStr, UseStrLeaf, UseStrCodec, UseArray]),
   ("stringFromChars", [UseStr, UseStrLeaf, UseStrCodec, UseArray]),
@@ -1756,6 +1758,11 @@ catalogRows = [
   ExternRow
     "byteBlockWriteStdout"
     (CSymbol LlvmIo "mdk_byteblock_write_stdout")
+    (Inline WasmByteBlock)
+    Interpreted,
+  ExternRow
+    "byteBlockWriteStderr"
+    (CSymbol LlvmIo "mdk_byteblock_write_stderr")
     (Inline WasmByteBlock)
     Interpreted,
   ExternRow

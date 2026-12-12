@@ -3671,6 +3671,7 @@ externBindings _ = [
   ("putStrLn", prim1M pPutStrLn),
   ("ePutStr", prim1M pDiscard),
   ("ePutStrLn", prim1M pDiscard),
+  ("byteBlockWriteStderr", prim1M pDiscard),
   ("stashRunStdout", prim1M pStashRunStdout),
   ("setAbortReport", prim2M pSetAbortReport),
   ("enableRunStdoutFlush", prim1M pEnableRunStdoutFlush),
@@ -4329,6 +4330,14 @@ pByteBlockToString _ = panic "byteBlockToString: not a ByteBlock"
 pByteBlockWriteStdout : Value e -> <e> Value e
 pByteBlockWriteStdout (VByteBlock b) = appendOutput (stringFromUtf8Bytes b)
 pByteBlockWriteStdout _ = panic "byteBlockWriteStdout: not a ByteBlock"
+
+-- byteBlockWriteStderr : ByteBlock -> <Stderr> Unit.  The bytes go to the host
+-- standard error as they are, immediately, the way `pEPutStr` writes a String.
+pByteBlockWriteStderr : Value e -> <Stderr | e> Value e
+pByteBlockWriteStderr (VByteBlock b) =
+  byteBlockWriteStderr (byteBlockFromIntArray b)
+  VUnit
+pByteBlockWriteStderr _ = panic "byteBlockWriteStderr: not a ByteBlock"
 
 mkGroup : List (String, (List Pat, Expr, Loc)) ->
   String ->
@@ -5669,6 +5678,7 @@ ioHostExterns _ = [
   ("allocBytes", prim1M pAllocBytesIO),
   ("ePutStr", prim1M pEPutStr),
   ("ePutStrLn", prim1M pEPutStrLn),
+  ("byteBlockWriteStderr", prim1M pByteBlockWriteStderr),
   -- Random: the run's own entropy-seeded stream (see runRngRef)
   ("randomInt", prim2M (pRandomInt runRngDraw)),
   ("randomBool", prim1M (pRandomBool runRngDraw)),
@@ -5751,6 +5761,7 @@ testCapableExterns _ = [
   ("allocBytes", prim1M pAllocBytesIO),
   ("ePutStr", prim1M pEPutStr),
   ("ePutStrLn", prim1M pEPutStrLn),
+  ("byteBlockWriteStderr", prim1M pByteBlockWriteStderr),
   ("randomInt", prim2M (pRandomInt runRngDraw)),
   ("randomBool", prim1M (pRandomBool runRngDraw)),
   ("randomFloat", prim1M (pRandomFloat runRngDraw)),

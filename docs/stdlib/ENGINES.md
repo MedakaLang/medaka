@@ -145,6 +145,7 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `hashStringHex` | real | real | real | real | refused | real |
 | `hashFile` | refused | real | refused | real | refused | real |
 | `byteBlockWriteStdout` | canned | real | canned | real | real | real |
+| `byteBlockWriteStderr` | canned | real | real | real | real | real |
 | `processSubmitRaw` | refused | refused | refused | real | refused | policy |
 | `processStartRaw` | refused | refused | refused | real | refused | policy |
 | `processRetryStartRaw` | refused | refused | refused | real | refused | policy |

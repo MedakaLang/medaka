@@ -1,5 +1,5 @@
 # META
-source_lines=11182
+source_lines=11196
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), packSite}
@@ -7100,6 +7100,7 @@ emitArrayExternRef prog _ _ name _ =
 --   byteBlockFromString   s            → $mdk_bb_from_string
 --   byteBlockToString     b            → $mdk_bb_to_string
 --   byteBlockWriteStdout  b            → $mdk_bb_write_stdout
+--   byteBlockWriteStderr  b            → $mdk_eprint_bytes
 --   sha256Native          b            → $mdk_sha256
 emitByteBlockExternRef : Prog ->
   Env ->
@@ -7211,6 +7212,19 @@ emitByteBlockExternRef prog env d "byteBlockWriteStdout" [b] =
     ]
 emitByteBlockExternRef prog _env _d "byteBlockWriteStdout" _ =
   gapLP prog "wasm: byteBlockWriteStdout takes exactly one argument"
+-- byteBlockWriteStderr: the same loop over the $mdk_write_err_byte host import
+-- that ePutStr's $mdk_eprint_str uses; the helper lives with it in the stderr
+-- runtime group (UseEPut).
+emitByteBlockExternRef prog env d "byteBlockWriteStderr" [b] =
+  emitRefExpr prog env d b
+    ++ [
+      "ref.cast (ref $u8arr)",
+      rtCallW prog "mdk_eprint_bytes" 1,
+      "i32.const 0",
+      "ref.i31",
+    ]
+emitByteBlockExternRef prog _env _d "byteBlockWriteStderr" _ =
+  gapLP prog "wasm: byteBlockWriteStderr takes exactly one argument"
 emitByteBlockExternRef prog _ _ name _ =
   gapLP prog ("wasm: unsupported byte-block extern '" ++ name ++ "'")
 
@@ -12255,6 +12269,8 @@ hasFamilyW prog symbol tag =
 (DFunDef false "emitByteBlockExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "sha256Native")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: sha256Native takes exactly one argument"))))
 (DFunDef false "emitByteBlockExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "byteBlockWriteStdout")) (PList (PVar "b"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "b")) (EListLit (ELit (LString "ref.cast (ref $u8arr)")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_bb_write_stdout"))) (ELit (LInt 1))) (ELit (LString "i32.const 0")) (ELit (LString "ref.i31")))))
 (DFunDef false "emitByteBlockExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "byteBlockWriteStdout")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: byteBlockWriteStdout takes exactly one argument"))))
+(DFunDef false "emitByteBlockExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "byteBlockWriteStderr")) (PList (PVar "b"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "b")) (EListLit (ELit (LString "ref.cast (ref $u8arr)")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_eprint_bytes"))) (ELit (LInt 1))) (ELit (LString "i32.const 0")) (ELit (LString "ref.i31")))))
+(DFunDef false "emitByteBlockExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "byteBlockWriteStderr")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: byteBlockWriteStderr takes exactly one argument"))))
 (DFunDef false "emitByteBlockExternRef" ((PVar "prog") PWild PWild (PVar "name") PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (EBinOp "++" (EBinOp "++" (ELit (LString "wasm: unsupported byte-block extern '")) (EVar "name")) (ELit (LString "'")))))
 (DTypeSig false "bbIntArg" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "bbIntArg" ((PVar "prog") (PVar "env") (PVar "d") (PVar "e")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "e")) (EListLit (EApp (EVar "unboxIntW") (EVar "prog")) (ELit (LString "i32.wrap_i64")))))
@@ -14012,6 +14028,8 @@ hasFamilyW prog symbol tag =
 (DFunDef false "emitByteBlockExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "sha256Native")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: sha256Native takes exactly one argument"))))
 (DFunDef false "emitByteBlockExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "byteBlockWriteStdout")) (PList (PVar "b"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "b")) (EListLit (ELit (LString "ref.cast (ref $u8arr)")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_bb_write_stdout"))) (ELit (LInt 1))) (ELit (LString "i32.const 0")) (ELit (LString "ref.i31")))))
 (DFunDef false "emitByteBlockExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "byteBlockWriteStdout")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: byteBlockWriteStdout takes exactly one argument"))))
+(DFunDef false "emitByteBlockExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "byteBlockWriteStderr")) (PList (PVar "b"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "b")) (EListLit (ELit (LString "ref.cast (ref $u8arr)")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_eprint_bytes"))) (ELit (LInt 1))) (ELit (LString "i32.const 0")) (ELit (LString "ref.i31")))))
+(DFunDef false "emitByteBlockExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "byteBlockWriteStderr")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: byteBlockWriteStderr takes exactly one argument"))))
 (DFunDef false "emitByteBlockExternRef" ((PVar "prog") PWild PWild (PVar "name") PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (EBinOp "++" (EBinOp "++" (ELit (LString "wasm: unsupported byte-block extern '")) (EVar "name")) (ELit (LString "'")))))
 (DTypeSig false "bbIntArg" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "bbIntArg" ((PVar "prog") (PVar "env") (PVar "d") (PVar "e")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "e")) (EListLit (EApp (EVar "unboxIntW") (EVar "prog")) (ELit (LString "i32.wrap_i64")))))

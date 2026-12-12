@@ -273,6 +273,15 @@ static int call_byteBlockToString(const mdk_vm_word *args, mdk_vm_word *result, 
   return 1;
 }
 
+extern void mdk_byteblock_write_stderr(long long);
+static int call_byteBlockWriteStderr(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "ByteBlock")) return 0;
+  mdk_byteblock_write_stderr(args[0]);
+  *result = 1;
+  return 1;
+}
+
 extern void mdk_byteblock_write_stdout(long long);
 static int call_byteBlockWriteStdout(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1673,6 +1682,7 @@ static const mdk_vm_extern externs[] = {
   {"byteBlockSetUnsafe", 3, call_byteBlockSetUnsafe, 0},
   {"byteBlockToIntArray", 1, call_byteBlockToIntArray, 0},
   {"byteBlockToString", 1, call_byteBlockToString, 0},
+  {"byteBlockWriteStderr", 1, call_byteBlockWriteStderr, 0},
   {"byteBlockWriteStdout", 1, call_byteBlockWriteStdout, 0},
   {"bytesToFloat64", 2, call_bytesToFloat64, 0},
   {"canonicalizePath", 2, call_canonicalizePath, 0},

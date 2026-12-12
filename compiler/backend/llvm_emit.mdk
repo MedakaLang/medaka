@@ -2203,6 +2203,13 @@ emitIoExtern e env "byteBlockWriteStdout" args = match emitArgs e env args
     emit e (rtLine e "" "void" "mdk_byteblock_write_stdout" (i64Ops [bb]))
     ("1", LTUnit)
   _ => panic "llvm: byteBlockWriteStdout takes exactly one argument"
+-- The standard-error twin: the block register goes to the runtime, which
+-- hands standard output over first, as for ePutStr.
+emitIoExtern e env "byteBlockWriteStderr" args = match emitArgs e env args
+  [bb] =>
+    emit e (rtLine e "" "void" "mdk_byteblock_write_stderr" (i64Ops [bb]))
+    ("1", LTUnit)
+  _ => panic "llvm: byteBlockWriteStderr takes exactly one argument"
 emitIoExtern e _ name _ = gapE e ("unsupported IO extern " ++ name)
 
 -- abort externs.

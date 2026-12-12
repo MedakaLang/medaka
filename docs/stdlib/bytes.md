@@ -635,6 +635,23 @@ as it is. The exception is `medaka test`'s interpreter, which captures a
 program's output as a string, so there bytes that are not UTF-8 are
 captured as U+FFFD.
 
+### `writeStderrBytes`
+
+```
+writeStderrBytes : Bytes -> <Stderr> Unit
+```
+
+Writes the bytes of `b` to standard error, unchanged.
+
+The bytes need not be valid UTF-8, and nothing decodes or re-encodes them,
+so a multi-byte character written as two calls arrives whole. Standard
+error is not buffered: the bytes are written at once, after whatever
+waits in the standard output buffer, so text printed before the call
+reaches a reader of both streams first. An empty `b` writes nothing. A
+write that fails is not reported, as for `ePutStr`. The tree evaluator
+(`medaka run --engine eval`) holds the text a program printed until it
+ends, so there the bytes come first, as `ePutStr`'s do.
+
 ## Runtime interop
 
 ### `fromByteBlockPrefix`
