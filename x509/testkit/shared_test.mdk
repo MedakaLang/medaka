@@ -6,6 +6,7 @@
 import bytes.{Bytes}
 import bytes as B
 import test.{
+  Expectation,
   expectAll,
   expectEqual,
   expectErrContains,
@@ -62,6 +63,7 @@ test "domain: dt is the date and time of its six fields in order" =
       hour = 23,
       minute = 59,
       second = 58,
+      millisecond = 0,
     }
     (dt 1999 12 31 23 59 58)
 
