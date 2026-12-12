@@ -212,7 +212,7 @@ checkScratch : Boundary ->
   (String -> String -> Result String Report -> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
 checkScratch b files grade =
-  let root = canonicalizePath (medakaRoot ())
+  let root = canonicalOrSelf (medakaRoot ())
   withTreeIn root files (dir =>
     grade root dir (checkTree root (scratchInstance b dir)))
 
@@ -520,7 +520,7 @@ aliasNaming names (name, body) =
    holds the directory's own name, so a finding says which directory the
    module is in. -}
 parsedModule : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (String, List Sexp)
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (String, List Sexp)
 parsedModule file = match moduleDecls file
   Err e => Err "could not run the compiler's parse of \{file}: \{e}"
   Ok (Err e) => Err "could not parse \{file}: \{e}"
@@ -528,14 +528,14 @@ parsedModule file = match moduleDecls file
 
 -- | The compiler's parse of every module under `dir`, by name.
 dirParses : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (String, List Sexp))
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (String, List Sexp))
 dirParses dir = do
   paths <- mapErr (e => "could not walk \{dir}: \{e}") (fixtureFiles dir)
   traverse parsedModule (sort (filter (endsWith ".mdk") paths))
 
 -- | The compiler's parse of every module under each of `dirs`.
 libParses : List String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (String, List Sexp))
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (String, List Sexp))
 libParses dirs = map (flatMap identity) (traverse dirParses dirs)
 
 {- | The pure directories of the real project, as paths: the ones an `impl`
@@ -549,7 +549,7 @@ pureDirPaths () = map (d => underRoot "xcrypto/\{d}") xcryptoBoundary.pureDirs
    cannot be made fails the fixture. -}
 implFreeIn : List String ->
   List String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
 implFreeIn dirs types = match libParses dirs
   Err e => Fail "could not parse the lib: \{e}" "a parse of every module" "none"
   Ok mods => expectEqual [] (implFindings types mods)
@@ -683,3 +683,7 @@ bytes = \{intToString size}
 export
 ledgerText : List String -> String
 ledgerText rows = unlines (sourceTable "" :: rows)
+
+-- | `path` with `.`, `..` and links resolved, or `path` itself when it cannot be resolved.
+canonicalOrSelf : String -> <FileRead> String
+canonicalOrSelf path = resultOr path (canonicalizePath path)

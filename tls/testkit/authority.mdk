@@ -24,6 +24,7 @@
 
    `openssl` missing, or failing on one of the steps, is an `Err` that names
    the step and the tool. -}
+import array as Arr
 import bytes as B
 import bytes.{Bytes}
 import fs.{isFile}
@@ -407,10 +408,8 @@ flippedLast : Array Int -> Array Int
 flippedLast bytes =
   let n = arrayLength bytes
   arrayMakeWith n (i =>
-    if i == n - 1 then
-      bitXor (arrayGetUnsafe i bytes) 1
-    else
-      arrayGetUnsafe i bytes)
+    let b = optionOr 0 (Arr.get i bytes)
+    if i == n - 1 then bitXor b 1 else b)
 
 -- | A leaf of the authority in `dir` whose signature was altered after it
 -- was made.

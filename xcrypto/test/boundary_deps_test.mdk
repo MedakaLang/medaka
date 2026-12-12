@@ -274,7 +274,7 @@ listed path = match boundedVerb (medakaBin ()) ["check", "--json", path]
   Err e => Err "could not run check --json \{path}: \{e}"
   Ok (0, out, _) =>
     map
-      (fs => sort (nub (map canonicalizePath fs)))
+      (fs => sort (nub (map canonicalOrSelf fs)))
       (loadedFiles (medakaRoot ()) out)
   Ok (code, _, err) =>
     Err "check --json \{path} exited \{intToString code}: \{err}"
@@ -289,7 +289,7 @@ throughEntry dir c form =
   let entry = "\{dir}/\{entryPath c form}"
   match (listed "\{dir}/\{modulePath c form}", listed entry)
     (Ok alone, Ok viaEntry) =>
-      expectEqual alone (filter (/= canonicalizePath entry) viaEntry)
+      expectEqual alone (filter (/= canonicalOrSelf entry) viaEntry)
     (Err e, _) => Fail e "the module's files" "an Err"
     (_, Err e) => Fail e "the entry's files" "an Err"
 
@@ -823,3 +823,7 @@ test "manifestProbes: a directory holding a medaka.toml, a link to one and a dir
             (map
               (n => "\{dir}/\{n}")
               ["a", "b", "c", "l", "file.txt", "absent"])))
+
+-- | `path` with `.`, `..` and links resolved, or `path` itself when it cannot be resolved.
+canonicalOrSelf : String -> <FileRead> String
+canonicalOrSelf path = resultOr path (canonicalizePath path)

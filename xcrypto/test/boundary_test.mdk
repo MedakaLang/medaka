@@ -1299,8 +1299,8 @@ test "K55: check --json lists the stdlib module imported, and the module itself"
   (dir v =>
     expectEqual
       (Ok [
-        canonicalizePath (underRoot "stdlib/string.mdk"),
-        canonicalizePath "\{dir}/xcrypto/lib/p.mdk",
+        canonicalOrSelf (underRoot "stdlib/string.mdk"),
+        canonicalOrSelf "\{dir}/xcrypto/lib/p.mdk",
       ])
       v.files)
 
@@ -1464,7 +1464,7 @@ prop "plain" (n : Int) = plain n == n
 
 test "K62: a file outside lib, in a tree inside MEDAKA_ROOT" =
   withTreeIn
-    (canonicalizePath (medakaRoot ()))
+    (canonicalOrSelf (medakaRoot ()))
     [
       xcryptoManifest,
       (
@@ -1491,7 +1491,7 @@ stubCompiler : String -> <FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> String
 stubCompiler text =
   """#!/bin/sh
 if [ "$1" = check ] && [ "$2" = --json ]; then printf '%s' '\{text}'; exit 0; fi
-exec '\{canonicalizePath (medakaBin ())}' "$@"
+exec '\{canonicalOrSelf (medakaBin ())}' "$@"
 """
 
 test "K63: a check --json that prints no files list is a finding" =
@@ -1536,7 +1536,7 @@ test "K65: a check --json that lists other files but not the module is a finding
       (
         "bin/medaka",
         stubCompiler
-          "{\"files\":[{\"file\":\"\{canonicalizePath (underRoot "stdlib/core.mdk")}\"}]}",
+          "{\"files\":[{\"file\":\"\{canonicalOrSelf (underRoot "stdlib/core.mdk")}\"}]}",
       ),
     ]
     (dir => match boundedVerb "chmod" ["+x", "\{dir}/bin/medaka"]
@@ -1675,7 +1675,7 @@ test "K70: lib/sub/p imports lib.sub.q, with lib/sub/q.mdk and a second q.mdk at
         (checkTree dir xcryptoBoundary))
 
 test "K71: a root given relative to the working directory reads as its absolute path" =
-  let cwd = canonicalizePath "."
+  let cwd = canonicalOrSelf "."
   withTreeIn
     cwd
     [xcryptoManifest, ("xcrypto/lib/p.mdk", viewedModule)]
@@ -1729,7 +1729,7 @@ test "a pure directory that exists and holds no files is an Err, not a clean pas
 data Parsed = Parsed { file : String, tree : List Sexp }
 
 parsedAt : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Parsed
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Parsed
 parsedAt p = do
   rendered <- moduleDecls p
   decls <- mapErr (e => "\{p}: \{e}") rendered
@@ -1737,7 +1737,7 @@ parsedAt p = do
 
 -- | Every non-test stdlib module, parsed.
 stdlibParsed : Unit ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List Parsed)
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List Parsed)
 stdlibParsed () = match fixtureFiles (underRoot "stdlib")
   Err e => Err "could not walk the stdlib: \{e}"
   Ok paths =>
@@ -1747,7 +1747,7 @@ stdlibParsed () = match fixtureFiles (underRoot "stdlib")
 
 -- | `grade` over every stdlib module's parse; a module that cannot be read fails.
 withStdlib : (List Parsed -> Expectation) ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
 withStdlib grade = match stdlibParsed ()
   Err e =>
     Fail "the stdlib could not be read: \{e}" "a parse per module" "an Err"
@@ -1898,7 +1898,7 @@ closureFindings xdir v =
 
 -- | What the compiler shows of each `.mdk` under `xdir/vartime`, sorted.
 vartimeViews : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List View)
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List View)
 vartimeViews xdir = do
   paths <- walkFiles "\{xdir}/vartime"
   traverse (viewModule (medakaBin ())) (sort (filter (endsWith ".mdk") paths))
@@ -1907,7 +1907,7 @@ vartimeViews xdir = do
    `lib/refusal.mdk`, and the closure was read for each listed module, so
    an empty directory or a walk that read nothing cannot pass. -}
 test "real tree: every vartime module loads no lib file but lib/refusal.mdk" =
-  let xdir = canonicalizePath (underRoot "xcrypto")
+  let xdir = canonicalOrSelf (underRoot "xcrypto")
   let views = vartimeViews xdir
   expectAll [
     expectEqual (Ok (length expectedVartime)) (map length views),
@@ -1936,10 +1936,14 @@ g x = f x
       ),
     ]
     (dir =>
-      let xdir = canonicalizePath "\{dir}/xcrypto"
+      let xdir = canonicalOrSelf "\{dir}/xcrypto"
       expectEqual
         (Ok [
           "vartime/leak.mdk loads lib/other.mdk",
           "vartime/via.mdk loads lib/other.mdk",
         ])
         (map (flatMap (closureFindings xdir)) (vartimeViews xdir)))
+
+-- | `path` with `.`, `..` and links resolved, or `path` itself when it cannot be resolved.
+canonicalOrSelf : String -> <FileRead> String
+canonicalOrSelf path = resultOr path (canonicalizePath path)

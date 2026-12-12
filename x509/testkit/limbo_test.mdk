@@ -9,7 +9,11 @@ import bytes as B
 import list.{nub}
 import string.{contains, split}
 import test.{
-  Expectation, expectAll, expectEqual, expectErrContains, expectNotEqual
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectErrContains,
+  expectNotEqual,
 }
 import xcrypto.testkit.wycheproof.{expectRows}
 import testkit.limbo.{
