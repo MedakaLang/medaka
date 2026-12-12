@@ -496,6 +496,7 @@ Scoped binary file access with explicit read and write failures.
 - [`closeWriter`](file.md#closewriter): `Writer p -> <FileWrite p> Result FileError Unit`
 - [`withReader`](file.md#withreader): `(path : String) -> (Reader path -> <FileRead path | e> Result FileError a) -> <FileRead path | e> Result FileError a`
 - [`withWriter`](file.md#withwriter): `(path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a`
+- [`sameContent`](file.md#samecontent): `(a : String) -> (b : String) -> <FileRead a, FileRead b> Result FileError Bool`
 
 ## [`file_mode`](file_mode.md)
 
@@ -518,7 +519,6 @@ Filesystem helpers built on the host file primitives.
 - [`entryKind`](fs.md#entrykind): `(path : String) -> <FileRead path> Result String FileKind`
 - [`findProgram`](fs.md#findprogram): `String -> <Env, FileRead> Option String`
 - [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit`
-- [`sameContent`](fs.md#samecontent): `(a : String) -> (b : String) -> <FileRead a, FileRead b> Result String Bool`
 - [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result String Unit`
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`
 - [`errCode`](fs.md#errcode): `String -> String`

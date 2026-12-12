@@ -6,7 +6,7 @@ import file as F
 import fs.{
   FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
   fixtureFilesIn, glob, isDir, isFile, mkdirAll, mkdirAllDurably, namePath,
-  readBoth, sameBlocks, sameContent, stat, walkDir, walkFiles, walkFilesSkipping
+  stat, walkDir, walkFiles, walkFilesSkipping
 }
 import list.{sort}
 import string.{contains, drop, endsWith, startsWith}
@@ -1183,67 +1183,18 @@ test "entryKind of a named pipe is SpecialFile" = withScratchDir (dir =>
     Ok (0, _, _) => expectEqual (Ok SpecialFile) (entryKind pipe)
     other => fail "mkfifo failed: \{debug other}")
 
-test "sameContent of a named pipe is an Err and does not block" = withScratchDir
+-- Here and not with the other `file.sameContent` tests, which start no
+-- subprocess and so also run where one is refused.
+test "sameContent of a named pipe is a WrongKind Err and does not block" = withScratchDir
   (dir =>
     let pipe = joinPath dir "pipe"
     let path = joinPath dir "a.bin"
     match (writeFileBytes path [||], runVerb "mkfifo" [pipe])
       (Ok _, Ok (0, _, _)) =>
-        expectErrContains "EINVAL: \{pipe}: " (sameContent path pipe)
-      other => fail "setup failed: \{debug other}")
-
--- # sameContent
-
--- `n` bytes counting up and wrapping at 256.
-ramp : Int -> Array Int
-ramp n = A.makeWith n (i => bitAnd i 255)
-
--- Larger than two of the 64 KiB blocks `sameContent` asks for.
-bigBytes : Array Int
-bigBytes = ramp 200000
-
--- `sameBlocks` over two readers whose blocks differ in length: the second
--- reader has had its first 100 bytes read away, so its first block is shorter
--- than the first reader's.
-misalignedVerdict : String ->
-  String ->
-  <FileRead, FileWrite> Result F.FileError (Result String Bool)
-misalignedVerdict a b = F.withReader a (ra => F.withReader b (rb => do
-  _ <- F.read rb 100
-  Ok (sameBlocks a b ra rb)))
-
-test "sameBlocks compares readers that return blocks of different lengths" = withScratchDir
-  (dir =>
-    let a = joinPath dir "a.bin"
-    let b = joinPath dir "b.bin"
-    let content = ramp 30000
-    match writeFileBytes a content
-      Err e => fail "setup failed: \{e}"
-      Ok _ => match writeFileBytes b (A.concat [|A.make 100 7, content|])
-        Err e => fail "setup failed: \{e}"
-        Ok _ => expectEqual (Ok (Ok True)) (misalignedVerdict a b))
-
-test "sameBlocks finds a difference after blocks of different lengths" = withScratchDir
-  (dir =>
-    let a = joinPath dir "a.bin"
-    let b = joinPath dir "b.bin"
-    let content = ramp 30000
-    match writeFileBytes a content
-      Err e => fail "setup failed: \{e}"
-      Ok _ =>
-        match (writeFileBytes
-          b
-          (A.concat [|A.make 100 7, A.take 29999 content, [|0|]|]))
-          Err e => fail "setup failed: \{e}"
-          Ok _ => expectEqual (Ok (Ok False)) (misalignedVerdict a b))
-
-test "readBoth of a file and its own prefix is Ok False in both orders" = withScratchDir
-  (dir =>
-    let a = joinPath dir "a.bin"
-    let b = joinPath dir "b.bin"
-    match (writeFileBytes a bigBytes, writeFileBytes b (A.take 150000 bigBytes))
-      (Ok _, Ok _) => expectAll [
-        expectEqual (Ok False) (readBoth a b),
-        expectEqual (Ok False) (readBoth b a),
-      ]
+        expectEqual
+          (Err F.FileError {
+            kind = F.WrongKind,
+            message = "\{pipe}: Not a regular file",
+          })
+          (F.sameContent path pipe)
       other => fail "setup failed: \{debug other}")

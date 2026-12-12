@@ -9,7 +9,7 @@ The primitives are in scope without an import: `readFile`, `writeFile`,
 `isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `setFileMode`
 and `setModifiedTime`. This module adds a `FileStat` record over
 `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is, and
-the composed operations `copyFile`, `sameContent`, `editFile`,
+the composed operations `copyFile`, `editFile`,
 `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
 `walkFilesSkipping`, `walkFilesLenient`, `glob`, `copyTree`, `removeTree`,
 `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
@@ -170,26 +170,6 @@ A read failure leaves the destination untouched, even when the paths
 refer to the same file. Native programs, the evaluator, and the VM copy
 in fixed-size chunks and need temporary disk space for the source bytes.
 Wasm reads the whole source into memory before writing.
-
-### `sameContent`
-
-```
-sameContent : (a : String) -> (b : String) -> <FileRead a, FileRead b> Result String Bool
-sameContent a b
-```
-
-Whether two regular files hold the same bytes, links followed.
-
-Files of different sizes differ without being read. Otherwise both are read
-in blocks and the answer is `False` at the first block that differs, so a
-file is never held whole. A path that is missing, is a directory or is not
-a regular file is `Err "<TOKEN>: <path>: <message>"`, as `copyTree` words
-it, with no token when the host text has none. Both files are closed on
-every path. A file against itself is `Ok True`.
-
-It reads through the streams of `file`, so it runs in native programs, native
-tests and `medaka run`, and not on Wasm, whose target check rejects a
-program that reaches it.
 
 ### `editFile`
 

@@ -227,3 +227,21 @@ withWriter path body
 Opens a writer, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
 
+## `sameContent`
+
+```
+sameContent : (a : String) -> (b : String) -> <FileRead a, FileRead b> Result FileError Bool
+sameContent a b
+```
+
+Whether two regular files hold the same bytes, links followed.
+
+Files of different sizes differ without being read. Otherwise both are read
+in blocks and the answer is `False` at the first block that differs, so a
+file is never held whole. A file against itself is `Ok True`.
+
+An `Err` names the path it is about at the head of its `message`. A
+directory, or any other path that is not a regular file, is an `Err` of kind
+`WrongKind`, and a missing path is one of kind `NotFound`. Both files are
+closed on every path.
+

@@ -400,3 +400,103 @@ withWriter path body = do
   let closed = closeWriter writer
   value <- result
   map (_ => value) closed
+
+{- | Whether two regular files hold the same bytes, links followed.
+
+   Files of different sizes differ without being read. Otherwise both are read
+   in blocks and the answer is `False` at the first block that differs, so a
+   file is never held whole. A file against itself is `Ok True`.
+
+   An `Err` names the path it is about at the head of its `message`. A
+   directory, or any other path that is not a regular file, is an `Err` of kind
+   `WrongKind`, and a missing path is one of kind `NotFound`. Both files are
+   closed on every path. -}
+export
+sameContent : (a : String) ->
+  (b : String) ->
+  <FileRead a, FileRead b> Result FileError Bool
+sameContent a b = do
+  sizeA <- regularFileSize a
+  sizeB <- regularFileSize b
+  if sizesDiffer sizeA sizeB then Ok False else readBoth a b
+
+-- The size of a regular file. `None` when the host cannot examine the path:
+-- opening it then reports why, in this module's own error.
+regularFileSize : (path : String) ->
+  <FileRead path> Result FileError (Option Int)
+regularFileSize path = match statFile path
+  Err _ => Ok None
+  Ok (size, isDir, isFile, _) =>
+    if isDir then
+      Err (wrongKind path "Is a directory")
+    else if isFile then
+      Ok (Some size)
+    else
+      Err (wrongKind path "Not a regular file")
+
+wrongKind : String -> String -> FileError
+wrongKind path what =
+  FileError { kind = WrongKind, message = "\{path}: \{what}" }
+
+sizesDiffer : Option Int -> Option Int -> Bool
+sizesDiffer (Some x) (Some y) = x /= y
+sizesDiffer _ _ = False
+
+-- The error with the path it is about at the head of its message.
+inPath : String -> FileError -> FileError
+inPath path e = { e | message = "\{path}: \{e.message}" }
+
+-- The two readers are opened one inside the other. The comparison is the
+-- `Ok` payload of each `withReader`, so its own error already names its path
+-- and only an open or close failure reaches `inPath` here.
+readBoth : (a : String) ->
+  (b : String) ->
+  <FileRead a, FileRead b> Result FileError Bool
+readBoth a b = match withReader a (ra => Ok (readSecond a b ra))
+  Err e => Err (inPath a e)
+  Ok verdict => verdict
+
+readSecond : (a : String) ->
+  (b : String) ->
+  Reader a ->
+  <FileRead a, FileRead b> Result FileError Bool
+readSecond a b ra = match withReader b (rb => Ok (sameBlocks a b ra rb))
+  Err e => Err (inPath b e)
+  Ok verdict => verdict
+
+-- Compares the two readers a block at a time. A reader may return fewer bytes
+-- than asked for, so what one reader returned beyond the other's block is
+-- carried to the next round as `heldA` or `heldB`. Both are empty only when
+-- the previous round used its blocks up.
+sameBlocks : (a : String) ->
+  (b : String) ->
+  Reader a ->
+  Reader b ->
+  <FileRead a, FileRead b> Result FileError Bool
+sameBlocks a b ra rb = go empty empty
+  where
+    go heldA heldB = match nextBlock a ra heldA
+      Err e => Err e
+      Ok blockA => match nextBlock b rb heldB
+        Err e => Err e
+        Ok blockB =>
+          let n = min (B.length blockA) (B.length blockB)
+          if n == 0 then
+            Ok (B.length blockA == B.length blockB)
+          else if B.sliceClamped 0 n blockA /= B.sliceClamped 0 n blockB then
+            Ok False
+          else
+            go
+              (B.sliceClamped n (B.length blockA) blockA)
+              (B.sliceClamped n (B.length blockB) blockB)
+
+-- The bytes held over from the last round, or else the next block of the file.
+nextBlock : (path : String) ->
+  Reader p ->
+  Bytes ->
+  <FileRead p> Result FileError Bytes
+nextBlock path reader held =
+  if B.length held > 0 then
+    Ok held
+  else
+    mapErr (inPath path) (read reader 65536)

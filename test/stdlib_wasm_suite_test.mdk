@@ -193,7 +193,7 @@ roster = [
     ],
   ),
   (
-    "fs_content_test",
+    "file_content_test",
     Refused 0 (externs ["fileOpenReadRaw", "fileReadRaw", "fileCloseReadRaw"]),
   ),
   ("fs_links_test", Runs 14),
