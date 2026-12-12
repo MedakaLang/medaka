@@ -14,7 +14,7 @@
 import bytes as B
 import hex.{encode, encodeUpper}
 import string.{
-  cutBetween, drop, indexOf, isAlphaNum, lines, split, take, toChars, trim
+  cutBetween, drop, indexOf, isAlphaNumAscii, lines, split, take, toChars, trim
 }
 import test.{Expectation(..)}
 import test_process.{underRoot}
@@ -44,7 +44,7 @@ appendixB text =
 
 -- | Whether the one-character string `s` is a letter, a digit or an underscore.
 isIdentifier : String -> Bool
-isIdentifier s = any (c => isAlphaNum c || c == '_') (toList (toChars s))
+isIdentifier s = any (c => isAlphaNumAscii c || c == '_') (toList (toChars s))
 
 {- | Whether `token` occurs in `rest` with no identifier character before it;
    `before` is the character just before `rest`, or `""`. -}

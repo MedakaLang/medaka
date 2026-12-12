@@ -81,7 +81,7 @@ import string.{
   drop,
   indexOf,
   isDigit,
-  isUpper,
+  isUpperAscii,
   join,
   lastIndexOf,
   lines,
@@ -537,7 +537,7 @@ memberName _ = None
 
 isFunctionName : String -> Bool
 isFunctionName name = match toList (toChars name)
-  c :: _ => not (isUpper c)
+  c :: _ => not (isUpperAscii c)
   [] => False
 
 {- | The `(module id, binding)` of each function one import names from an

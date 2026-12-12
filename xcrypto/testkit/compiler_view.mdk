@@ -15,8 +15,8 @@ import string.{
   contains,
   fromChars,
   fromDigit,
-  isAlphaNum,
-  isUpper,
+  isAlphaNumAscii,
+  isUpperAscii,
   join,
   lines,
   split,
@@ -55,7 +55,7 @@ isBlank c = elem c [' ', '\n', '\t', '\r']
 
 -- | The characters of a bare atom: a tag, `true`, `None`, or a number.
 isAtomChar : Char -> Bool
-isAtomChar c = isAlphaNum c || elem c ['_', '.', '-', '+']
+isAtomChar c = isAlphaNumAscii c || elem c ['_', '.', '-', '+']
 
 {- | The S-expressions of `text`, in order.
 
@@ -164,7 +164,7 @@ membersOf _ = None
 isHeader : String -> Bool
 isHeader line = match stripPrefix "# " line
   Some name =>
-    name /= "" && all (c => isUpper c || c == '_') (toList (toChars name))
+    name /= "" && all (c => isUpperAscii c || c == '_') (toList (toChars name))
   None => False
 
 -- | The SOURCE line count a snapshot's META lines record.

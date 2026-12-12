@@ -131,8 +131,8 @@ import string.{
   contains,
   endsWith,
   fromChars,
-  isAlphaNum,
-  isUpper,
+  isAlphaNumAscii,
+  isUpperAscii,
   join,
   lines,
   startsWith,
@@ -266,7 +266,7 @@ charsOf s = toList (toChars s)
 
 -- | Whether `c` can be part of a label.
 isNameChar : Char -> Bool
-isNameChar c = isAlphaNum c || c == '_' || c == '.'
+isNameChar c = isAlphaNumAscii c || c == '_' || c == '.'
 
 -- | `c` added to the front of every open frame.
 pushAll : Char -> List (List Char) -> List (List Char)
@@ -362,7 +362,7 @@ atomLabels : String -> List String
 atomLabels atom =
   let name = takeWhile isNameChar (charsOf (trim atom))
   match name
-    c :: _ => if isUpper c then [fromChars name] else []
+    c :: _ => if isUpperAscii c then [fromChars name] else []
     [] => []
 
 {- | Every label named in any row of `line`, once each, in order of first
@@ -959,7 +959,7 @@ sectionLines inside (l :: rest) =
     sectionLines inside rest
 
 isKeyChar : Char -> Bool
-isKeyChar c = isAlphaNum c || c == '_' || c == '-'
+isKeyChar c = isAlphaNumAscii c || c == '_' || c == '-'
 
 -- | Whether `line` is exactly `name = "path"`, the path holding no quote or
 -- backslash.

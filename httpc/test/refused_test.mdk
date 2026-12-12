@@ -226,7 +226,7 @@ forged : (other : String) -> Origin other
 forged other = Origin other 80
 """,
   at = "Origin other 80",
-  text = "unbound variable `Origin`",
+  text = "unknown constructor `Origin`",
   from = "Origin other 80",
   to = "httpAt other 80",
 }

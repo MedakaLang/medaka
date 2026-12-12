@@ -139,7 +139,7 @@ abandonedWithQueueFullOn address = match N.listen address 0
       match counted
         Err why => skipped why
         Ok (dialed, before, after) => expectAll [
-          expectEqual (Err "timed out") dialed,
+          expectEqual (Err "EAGAIN: timed out") dialed,
           expectEqual before after,
         ]
 
@@ -161,7 +161,7 @@ test "a dial no address of a name answers fails with the refusal and closes its 
       Ok port => match withDescriptorsCounted (_ => dialLocalhost dialWait port)
         Err why => skipped why
         Ok (dialed, before, after) => expectAll [
-          expectEqual (Err "Connection refused") dialed,
+          expectEqual (Err "ECONNREFUSED: Connection refused") dialed,
           expectEqual before after,
         ]
 

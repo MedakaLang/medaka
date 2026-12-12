@@ -48,7 +48,7 @@ import list as L
 import list.{head, last, zip}
 import regex.{Group, Regex, fullMatch, mustCompile}
 import string.{
-  contains, drop, fromChars, fromDigit, indexOf, isAlpha, isDigit, join,
+  contains, drop, fromChars, fromDigit, indexOf, isAlphaAscii, isDigit, join,
   lastIndexOf, split, startsWith, take, toChars, toLower
 }
 import test.{Expectation(..), expectAll, expectEqual, expectOkThen}
@@ -86,8 +86,8 @@ isSchemeText : String -> Bool
 isSchemeText name = match chars name
   [] => False
   c :: rest =>
-    isAlpha c
-      && all (x => isAlpha x || isDigit x || elem x ['+', '-', '.']) rest
+    isAlphaAscii c
+      && all (x => isAlphaAscii x || isDigit x || elem x ['+', '-', '.']) rest
 
 inScope : Case -> Bool
 inScope c = c.base == None || isSome (schemeOf c.input)
@@ -226,7 +226,9 @@ badLabel : String -> Bool
 badLabel l =
   l == ""
     || stringByteLength l > 63
-    || any (c => not (isAlpha c || isDigit c || elem c ['-', '_'])) (chars l)
+    || any
+      (c => not (isAlphaAscii c || isDigit c || elem c ['-', '_']))
+      (chars l)
 
 -- N3: a network host whose last label is a number, decimal or `0x` hex.
 n3 : String -> Bool

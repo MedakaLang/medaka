@@ -45,6 +45,7 @@ dt y mo d h mi s = DateTime {
   hour = h,
   minute = mi,
   second = s,
+  millisecond = 0,
 }
 
 -- # The vendored suites
