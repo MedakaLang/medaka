@@ -54,7 +54,9 @@ Some b
 
 Use `List` when you build a sequence by walking it. Use `Array` when you need
 indexed access or in-place updates over a fixed number of slots. `arr[i] := v` writes
-in place and returns `Unit`; `arr[i]` reads an element. `A.get` returns an `Option`
+in place, and its value is the array. Where a `Unit` is wanted, as in one branch of an
+`if` or the body of a function passed to a loop, write `A.setInPlace i v arr`.
+`arr[i]` reads an element. `A.get` returns an `Option`
 instead, because an out-of-range index has no answer. Reach for `arr[i]` when you
 know the index is in bounds and `A.get` when you do not. That pattern, a total
 function returning `Option` instead of a partial one that crashes, runs through the

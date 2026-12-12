@@ -1046,7 +1046,9 @@ byte that is not. Python's `sys.stdin.read()` raises on such input instead. Wher
 script and its Python original must agree on JSON, two more differences matter:
 `json.get` returns the first member with a given key where a Python `dict` keeps the
 last, and `json.parse` refuses `NaN`, `Infinity` and a number too large for a float
-(`1e400`), which `json.loads` reads.
+(`1e400`), which `json.loads` reads. It also refuses an integer outside the range of
+`Int`, which is -2^62 to 2^62 - 1: a 64-bit identifier in a data file can be such a
+number, and a file that holds one has to carry it as a string.
 
 A file saved with a byte order mark keeps it in the text `readFile` returns, as it
 does in Python's `open(p).read()`, and the first heading or the first column name of
@@ -1159,6 +1161,11 @@ env: []
 command: []
 ```
 
+The same wrapping serves a script whose operands may begin with `-`, such as file
+names. A script that takes operands and is not wrapped this way refuses `--` as
+an unknown flag. Wrapped, it accepts `tool -- -odd-name.txt`, and its operands
+are `given.positionals ++ given.rest`.
+
 ```
 $ medaka run rt_wrap.mdk --env A=1 --env B=2 -- make --keep-going test
 env: ["A=1", "B=2"]
@@ -1189,11 +1196,38 @@ test "a note is written and read back" = withScratchDir (dir =>
 Without the parentheses, `withScratchDir dir => ...` is a function of two
 parameters named `withScratchDir` and `dir`, and `medaka check` says so.
 
-`expectEqual` compares its two values and prints them when they differ, so a type
+`expectEqual` takes the expected value first, and a failure reads
+`expected A but got B`. It compares its two values and prints them when they differ, so a type
 of the script's own that a test compares is declared `deriving (Eq, Debug)`. Tuples
 of up to five elements have both; past that, compare a record. `medaka test .` runs
 every `.mdk` file under the directory, a scratch program kept there included, so
 keep those elsewhere.
+
+A test can also run the script as a program and read what it printed.
+`test_process.medakaBin ()` is the `medaka` that is running the tests, and the
+test's working directory is the one `medaka test` was started in:
+
+```medaka-nocheck: a test file, which needs a script to run
+import string.{startsWith}
+import test.{expectEqual}
+import test_process.{medakaBin}
+
+test "the script prints its usage" =
+  match runCommand (medakaBin ()) ["run", "main.mdk", "--help"]
+    Err e => expectEqual "" e
+    Ok (status, out, _) => expectEqual (0, True) (status, startsWith "usage:" out)
+```
+
+What a test writes with `println` or `eprintln` is kept out of the report while
+the test passes. When it fails, both are printed under its `FAIL` line, so a
+print is a way to see what a failing test saw:
+
+```
+  FAIL main_test.mdk:9: a total is the sum of its rows
+       expected 6 but got 5
+       printed on standard output:
+         rows: [1, 2, 2]
+```
 
 ### Which engine
 
