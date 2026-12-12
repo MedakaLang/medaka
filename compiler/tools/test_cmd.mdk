@@ -2807,7 +2807,7 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
               filterOpt
               file
               index))
-      let ok = printGradedPropRows (quietPropRows report rows)
+      let ok = printGradedPropRows None (quietPropRows report rows)
       (
         ok,
         Tally {
@@ -2817,13 +2817,21 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
         },
       )
 
-printGradedPropRows : List GradedProp -> <IO> Bool
-printGradedPropRows [] = True
-printGradedPropRows (row :: rest) =
+-- `told` is the long detail the rows above last printed in full, with the
+-- name of the property that printed it.  A file that does not build gives
+-- every one of its properties the same error, and the report prints it under
+-- the first only.
+printGradedPropRows : Option (String, String) -> List GradedProp -> <IO> Bool
+printGradedPropRows _ [] = True
+printGradedPropRows told (row :: rest) =
   let raw = gradedPropRaw row
+  let ownDetail = propResultDetail raw
+  let shownDetail = match toldProp told ownDetail
+    Some first => "the same error as \"\{first}\", above"
+    None => ownDetail
   let rawDetail = match gradedPropPinDetail row
-    Some pin => "\{propResultDetail raw}; \{pin}"
-    None => propResultDetail raw
+    Some pin => "\{shownDetail}; \{pin}"
+    None => shownDetail
   let detail =
     if propResultPassed raw && rawDetail == "" then
       "\{intToString (propResultCases raw)} tests passed"
@@ -2837,8 +2845,23 @@ printGradedPropRows (row :: rest) =
     else
       putStrLn
         "  Seed: \{intToString (propResultSeed raw)}; Cases: \{intToString (propResultCases raw)}"
-  let restPassed = printGradedPropRows rest
+  let nextTold =
+    if isLongDetail ownDetail && isNone (toldProp told ownDetail) then
+      Some (ownDetail, propResultName raw)
+    else
+      told
+  let restPassed = printGradedPropRows nextTold rest
   gradedPropPassed row && restPassed
+
+-- The name of the property above that printed `detail` in full, when one did.
+-- A one-line detail is as short as a pointer to it, so it is printed each time.
+toldProp : Option (String, String) -> String -> Option String
+toldProp (Some (shown, name)) detail =
+  if shown == detail && isLongDetail detail then Some name else None
+toldProp None _ = None
+
+isLongDetail : String -> Bool
+isLongDetail detail = isSome (indexOf "\n" detail)
 
 gradedPropHumanStatus : GradedProp -> String
 gradedPropHumanStatus row

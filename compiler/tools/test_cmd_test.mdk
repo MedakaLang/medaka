@@ -2893,7 +2893,77 @@ test "a policy that grants something else refuses the test in the test verb's wo
       expectTrue (not (contains "`main`" out)),
       expectTrue (not (contains "__ts" out)),
       expectTrue (not (contains "Stdout" out)),
+      expectTrue (contains "spawning_test.mdk: a test performs <Exec>" out),
+      expectTrue (not (contains "<unknown location>" out)),
     ])
+
+-- Two properties and a named test, none of which the policy has to grant
+-- anything for.
+purePropsSrc : String
+purePropsSrc =
+  """import test.{expectEqual}
+
+prop "adding zero changes nothing" (n : Int) = n + 0 == n
+
+prop "a list twice is twice as long" (xs : List Int) = length (xs ++ xs) == 2 * length xs
+
+test "one and one" = expectEqual 2 (1 + 1)
+"""
+
+-- Two properties that both start a subprocess.
+spawningPropsSrc : String
+spawningPropsSrc =
+  """quiet : String -> <Exec> Bool
+quiet program = match runCommand program []
+  Ok (_, out, _) => out == ""
+  Err _ => False
+
+prop "true is quiet" (n : Int) = quiet "true"
+
+prop "true stays quiet" (n : Int) = quiet "true"
+"""
+
+test "the cases a property draws are the runner's, so no policy has to grant them" =
+  withFixtures
+    [
+      ("pure_test.mdk", purePropsSrc),
+      ("read_only.toml", readOnlyPolicySrc),
+    ]
+    (dir => withSpawn (seededTest (Some 7) [
+      "--engines",
+      "vm",
+      "--policy",
+      "\{dir}/read_only.toml",
+      "\{dir}/pure_test.mdk",
+    ]) ((code, out, err) => expectAll [
+      expectEqual "" err,
+      expectTrue (not (contains "Rand" out)),
+      expectTrue (contains "adding zero changes nothing\" [vm] ... OK" out),
+      expectTrue (contains "total 3/3 passed" out),
+      expectEqual 0 code,
+    ]))
+
+test "a refusal every property of a file shares is printed under the first only" =
+  withFixtures
+    [
+      ("props_test.mdk", spawningPropsSrc),
+      ("read_only.toml", readOnlyPolicySrc),
+    ]
+    (dir => withSpawn (seededTest (Some 7) [
+      "--engines",
+      "vm",
+      "--policy",
+      "\{dir}/read_only.toml",
+      "\{dir}/props_test.mdk",
+    ]) ((code, out, _) => expectAll [
+      expectEqual 1 code,
+      expectEqual 1 (countOccurrences "a test performs <Exec>" out),
+      expectEqual 1 (countOccurrences "help: grant it" out),
+      expectTrue
+        (contains
+          "Testing \"true stays quiet\" [vm] ... FAILED (the same error as \"true is quiet\", above)"
+          out),
+    ]))
 
 test "a policy is refused for an engine nothing holds to it" = expectAll [
   withPolicyRun

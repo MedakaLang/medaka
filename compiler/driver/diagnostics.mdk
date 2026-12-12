@@ -483,6 +483,13 @@ ppDiagCliLines srcLines file (Diag sev _ msg (Some (Loc _ sl sc _ _)) help _) =
 ppDiagCliLines _ _ (Diag sev _ msg None help _) =
   "\{ppSeverity sev}: <unknown location>: \{msg}\{helpLine help}"
 
+-- A diagnostic with no position that is about `file` as a whole, for a caller
+-- that knows which file that is: the file stands where the position would.
+export
+ppDiagCliOfFile : String -> Diag -> String
+ppDiagCliOfFile file (Diag sev _ msg _ help _) =
+  "\{ppSeverity sev}: \{displayPath file}: \{msg}\{helpLine help}"
+
 -- The structured `help` as a trailing line of the plain output, as `--json`
 -- carries it in its `help` field; absent when the diagnostic has none.
 helpLine : Option String -> String

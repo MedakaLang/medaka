@@ -56,6 +56,7 @@ import driver.diagnostics.{
   mkDiag,
   cjFoldIntoFile,
   ppDiagCliLines,
+  ppDiagCliOfFile,
   readFileSafe,
   srcLinesArr,
 }
@@ -160,13 +161,21 @@ targetDiagFile entry (Diag _ _ _ (Some (Loc f _ _ _ _)) _ _) =
   if f == "" then entry else f
 targetDiagFile entry _ = entry
 
--- One refusal as the verbs print it, against the source of its file.
+-- One refusal as the verbs print it, against the source of its file.  A
+-- refusal with no position is about the entry, so it names the entry.
 export
 ppTargetDiag : String -> String -> Diag -> <IO> String
 ppTargetDiag entry entrySrc d =
-  let file = targetDiagFile entry d
-  let src = if file == entry then entrySrc else readFileSafe file
-  ppDiagCliLines (srcLinesArr src) file d
+  if unlocated d then
+    ppDiagCliOfFile entry d
+  else
+    let file = targetDiagFile entry d
+    let src = if file == entry then entrySrc else readFileSafe file
+    ppDiagCliLines (srcLinesArr src) file d
+
+unlocated : Diag -> Bool
+unlocated (Diag _ _ _ None _ _) = True
+unlocated _ = False
 
 -- The refusals folded into a JSON report's per-file triples: each into its
 -- file's triple, or into a new one for a file the report has none for.
@@ -279,9 +288,10 @@ policyRefusal terms analysis = do
           (entryLoc analysis.tiEntryDecls))
 
 -- What a run is granted besides its policy.  A probe of `medaka test` writes
--- the report to standard output, which is the verb's doing and not a test's.
+-- the report to standard output and draws the cases of a property, which are
+-- the verb's doing and not a test's.
 harnessGrants : RunAsker -> List (String, EffParamTy)
-harnessGrants TestVerb = [("Stdout", EPTop)]
+harnessGrants TestVerb = [("Stdout", EPTop), ("Rand", EPTop)]
 harnessGrants RunVerb = []
 
 policyDiag : RunAsker ->

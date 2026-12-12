@@ -1,5 +1,5 @@
 # META
-source_lines=936
+source_lines=946
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -60,6 +60,7 @@ import driver.diagnostics.{
   mkDiag,
   cjFoldIntoFile,
   ppDiagCliLines,
+  ppDiagCliOfFile,
   readFileSafe,
   srcLinesArr,
 }
@@ -164,13 +165,21 @@ targetDiagFile entry (Diag _ _ _ (Some (Loc f _ _ _ _)) _ _) =
   if f == "" then entry else f
 targetDiagFile entry _ = entry
 
--- One refusal as the verbs print it, against the source of its file.
+-- One refusal as the verbs print it, against the source of its file.  A
+-- refusal with no position is about the entry, so it names the entry.
 export
 ppTargetDiag : String -> String -> Diag -> <IO> String
 ppTargetDiag entry entrySrc d =
-  let file = targetDiagFile entry d
-  let src = if file == entry then entrySrc else readFileSafe file
-  ppDiagCliLines (srcLinesArr src) file d
+  if unlocated d then
+    ppDiagCliOfFile entry d
+  else
+    let file = targetDiagFile entry d
+    let src = if file == entry then entrySrc else readFileSafe file
+    ppDiagCliLines (srcLinesArr src) file d
+
+unlocated : Diag -> Bool
+unlocated (Diag _ _ _ None _ _) = True
+unlocated _ = False
 
 -- The refusals folded into a JSON report's per-file triples: each into its
 -- file's triple, or into a new one for a file the report has none for.
@@ -283,9 +292,10 @@ policyRefusal terms analysis = do
           (entryLoc analysis.tiEntryDecls))
 
 -- What a run is granted besides its policy.  A probe of `medaka test` writes
--- the report to standard output, which is the verb's doing and not a test's.
+-- the report to standard output and draws the cases of a property, which are
+-- the verb's doing and not a test's.
 harnessGrants : RunAsker -> List (String, EffParamTy)
-harnessGrants TestVerb = [("Stdout", EPTop)]
+harnessGrants TestVerb = [("Stdout", EPTop), ("Rand", EPTop)]
 harnessGrants RunVerb = []
 
 policyDiag : RunAsker ->
@@ -957,7 +967,7 @@ firstOr _ (x :: _) = x
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFoldIntoFile" false) (mem "ppDiagCliLines" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFoldIntoFile" false) (mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "joinWith" false) (mem "dedup" false) (mem "dedupBy" false) (mem "contains" false) (mem "anyList" false) (mem "initList" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "trim" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "stdinEntry" false))))
@@ -982,7 +992,10 @@ firstOr _ (x :: _) = x
 (DFunDef false "targetDiagFile" ((PVar "entry") (PCon "Diag" PWild PWild PWild (PCon "Some" (PCon "Loc" (PVar "f") PWild PWild PWild PWild)) PWild PWild)) (EIf (EBinOp "==" (EVar "f") (ELit (LString ""))) (EVar "entry") (EVar "f")))
 (DFunDef false "targetDiagFile" ((PVar "entry") PWild) (EVar "entry"))
 (DTypeSig true "ppTargetDiag" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyEffect ("IO") None (TyCon "String"))))))
-(DFunDef false "ppTargetDiag" ((PVar "entry") (PVar "entrySrc") (PVar "d")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "targetDiagFile") (EVar "entry")) (EVar "d"))) (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "file") (EVar "entry")) (EVar "entrySrc") (EApp (EVar "readFileSafe") (EVar "file")))) (DoExpr (EApp (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")) (EVar "d")))))
+(DFunDef false "ppTargetDiag" ((PVar "entry") (PVar "entrySrc") (PVar "d")) (EIf (EApp (EVar "unlocated") (EVar "d")) (EApp (EApp (EVar "ppDiagCliOfFile") (EVar "entry")) (EVar "d")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "targetDiagFile") (EVar "entry")) (EVar "d"))) (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "file") (EVar "entry")) (EVar "entrySrc") (EApp (EVar "readFileSafe") (EVar "file")))) (DoExpr (EApp (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")) (EVar "d"))))))
+(DTypeSig false "unlocated" (TyFun (TyCon "Diag") (TyCon "Bool")))
+(DFunDef false "unlocated" ((PCon "Diag" PWild PWild PWild (PCon "None") PWild PWild)) (EVar "True"))
+(DFunDef false "unlocated" (PWild) (EVar "False"))
 (DTypeSig true "foldTargetDiags" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
 (DFunDef false "foldTargetDiags" ((PVar "entry") (PVar "entrySrc") (PVar "xs0") (PVar "triples0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "triples")) (EVar "triples")) (clause ((PCons (PVar "d") (PVar "ds")) (PVar "triples")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "targetDiagFile") (EVar "entry")) (EVar "d"))) (DoLet false false (PVar "folded") (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "p") PWild PWild)) (EBinOp "==" (EVar "p") (EVar "file")))) (EVar "triples")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EVar "file")) (EListLit (EVar "d"))) (EVar "triples")) (EBlock (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "file") (EVar "entry")) (EVar "entrySrc") (EApp (EVar "readFileSafe") (EVar "file")))) (DoExpr (EBinOp "++" (EVar "triples") (EListLit (ETuple (EVar "file") (EVar "src") (EListLit (EVar "d"))))))))) (DoExpr (EApp (EApp (EVar "go") (EVar "ds")) (EVar "folded"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "triples0"))))
 (DTypeSig false "capabilityRefusal" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "TargetInputs") (TyFun (TyCon "Scheme") (TyApp (TyCon "Option") (TyCon "Diag"))))))
@@ -992,7 +1005,7 @@ firstOr _ (x :: _) = x
 (DTypeSig false "policyRefusal" (TyFun (TyCon "RunTerms") (TyFun (TyCon "TargetInputs") (TyApp (TyCon "Option") (TyCon "Diag")))))
 (DFunDef false "policyRefusal" ((PVar "terms") (PVar "analysis")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "terms") "policy")) (ELam ((PVar "policy")) (ELet false (PVar "request") (ERecordCreate "ManifestRequest" ((fa "entry" (EApp (EVar "mainEntryKey") (EFieldAccess (EVar "analysis") "tiModules"))) (fa "protocol" (EVar "ExecutedMain")))) (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EFieldAccess (EVar "analysis") "tiOutputs") "doManifestRequests")) (EFieldAccess (EFieldAccess (EVar "analysis") "tiOutputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EBlock (DoLet false false (PVar "domains") (EFieldAccess (EFieldAccess (EVar "analysis") "tiOutputs") "doEffectDomains")) (DoLet false false (PVar "entries") (EBinOp "++" (EApp (EApp (EApp (EVar "policyEntries") (EVar "domains")) (EFieldAccess (EVar "manifest") "atoms")) (EVar "policy")) (EApp (EVar "harnessGrants") (EFieldAccess (EVar "terms") "asker")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "manifestAllowed") (EVar "domains")) (EVar "manifest")) (EVar "entries")) (arm (PCon "PolicyAdmitted") () (EVar "None")) (arm (PCon "PolicyRefused" (PVar "labels") (PVar "lines")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "policyDiag") (EFieldAccess (EVar "terms") "asker")) (EVar "policy")) (EVar "entries")) (EVar "analysis")) (EFieldAccess (EVar "manifest") "atoms")) (EApp (EVar "dedup") (EVar "labels"))) (EVar "lines")))))))) (arm PWild () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "runPolicyCode")) (ELit (LString "missing checked ExecutedMain manifest"))) (EApp (EVar "entryLoc") (EFieldAccess (EVar "analysis") "tiEntryDecls"))))))))))
 (DTypeSig false "harnessGrants" (TyFun (TyCon "RunAsker") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
-(DFunDef false "harnessGrants" ((PCon "TestVerb")) (EListLit (ETuple (ELit (LString "Stdout")) (EVar "EPTop"))))
+(DFunDef false "harnessGrants" ((PCon "TestVerb")) (EListLit (ETuple (ELit (LString "Stdout")) (EVar "EPTop")) (ETuple (ELit (LString "Rand")) (EVar "EPTop"))))
 (DFunDef false "harnessGrants" ((PCon "RunVerb")) (EListLit))
 (DTypeSig false "policyDiag" (TyFun (TyCon "RunAsker") (TyFun (TyCon "RunPolicy") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyFun (TyCon "TargetInputs") (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Diag")))))))))
 (DFunDef false "policyDiag" ((PCon "TestVerb") (PVar "policy") (PVar "entries") (PVar "analysis") (PVar "atoms") (PVar "labels") (PVar "lines")) (EBlock (DoLet false false (PVar "chain") (EApp (EVar "ownSteps") (EApp (EApp (EApp (EApp (EVar "viaChain") (EApp (EVar "buildCallGraph") (EFieldAccess (EVar "analysis") "tiEntryDecls"))) (EApp (EVar "fnEffectsTable") (EFieldAccess (EVar "analysis") "tiSchemes"))) (ELit (LString "main"))) (EApp (EApp (EVar "firstOr") (ELit (LString ""))) (EVar "labels"))))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "filter") (ELam ((PVar "a")) (EApp (EApp (EVar "contains") (EFieldAccess (EVar "a") "label")) (EVar "labels")))) (EVar "atoms"))) (DoLet false false (PVar "route") (EMatch (EVar "chain") (arm (PList) () (ELit (LString ""))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString " via `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " → "))) (EVar "chain")))) (ELit (LString "`")))))) (DoLet false false (PVar "detail") (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EBinOp "++" (ELit (LString "; ")) (EApp (EVar "trim") (EVar "l"))))) (EVar "lines")))) (DoExpr (EApp (EApp (EVar "withHelp") (EApp (EApp (EVar "grantHelp") (EVar "entries")) (EApp (EApp (EVar "capabilityGrants") (EVar "atoms")) (EApp (EApp (EVar "filter") (ELam ((PVar "a")) (EBinOp "/=" (EFieldAccess (EVar "a") "label") (ELit (LString "IO"))))) (EVar "refused"))))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "runPolicyCode")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a test performs <")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "frozenAtomText")) (EVar "refused"))))) (ELit (LString ">"))) (EApp (EVar "$core.display") (EVar "route"))) (ELit (LString ", which the policy `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "policy") "file"))) (ELit (LString "` does not grant; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "grantedText") (EVar "entries")) (EVar "labels")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "declaredText") (EVar "policy")) (EVar "entries")) (EVar "labels")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "detail"))) (ELit (LString "")))) (EVar "None"))))))
@@ -1154,7 +1167,7 @@ firstOr _ (x :: _) = x
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFoldIntoFile" false) (mem "ppDiagCliLines" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFoldIntoFile" false) (mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "joinWith" false) (mem "dedup" false) (mem "dedupBy" false) (mem "contains" false) (mem "anyList" false) (mem "initList" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "trim" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "stdinEntry" false))))
@@ -1179,7 +1192,10 @@ firstOr _ (x :: _) = x
 (DFunDef false "targetDiagFile" ((PVar "entry") (PCon "Diag" PWild PWild PWild (PCon "Some" (PCon "Loc" (PVar "f") PWild PWild PWild PWild)) PWild PWild)) (EIf (EBinOp "==" (EVar "f") (ELit (LString ""))) (EVar "entry") (EVar "f")))
 (DFunDef false "targetDiagFile" ((PVar "entry") PWild) (EVar "entry"))
 (DTypeSig true "ppTargetDiag" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyEffect ("IO") None (TyCon "String"))))))
-(DFunDef false "ppTargetDiag" ((PVar "entry") (PVar "entrySrc") (PVar "d")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "targetDiagFile") (EVar "entry")) (EVar "d"))) (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "file") (EVar "entry")) (EVar "entrySrc") (EApp (EVar "readFileSafe") (EVar "file")))) (DoExpr (EApp (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")) (EVar "d")))))
+(DFunDef false "ppTargetDiag" ((PVar "entry") (PVar "entrySrc") (PVar "d")) (EIf (EApp (EVar "unlocated") (EVar "d")) (EApp (EApp (EVar "ppDiagCliOfFile") (EVar "entry")) (EVar "d")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "targetDiagFile") (EVar "entry")) (EVar "d"))) (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "file") (EVar "entry")) (EVar "entrySrc") (EApp (EVar "readFileSafe") (EVar "file")))) (DoExpr (EApp (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")) (EVar "d"))))))
+(DTypeSig false "unlocated" (TyFun (TyCon "Diag") (TyCon "Bool")))
+(DFunDef false "unlocated" ((PCon "Diag" PWild PWild PWild (PCon "None") PWild PWild)) (EVar "True"))
+(DFunDef false "unlocated" (PWild) (EVar "False"))
 (DTypeSig true "foldTargetDiags" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
 (DFunDef false "foldTargetDiags" ((PVar "entry") (PVar "entrySrc") (PVar "xs0") (PVar "triples0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "triples")) (EVar "triples")) (clause ((PCons (PVar "d") (PVar "ds")) (PVar "triples")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "targetDiagFile") (EVar "entry")) (EVar "d"))) (DoLet false false (PVar "folded") (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "p") PWild PWild)) (EBinOp "==" (EVar "p") (EVar "file")))) (EVar "triples")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EVar "file")) (EListLit (EVar "d"))) (EVar "triples")) (EBlock (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "file") (EVar "entry")) (EVar "entrySrc") (EApp (EVar "readFileSafe") (EVar "file")))) (DoExpr (EBinOp "++" (EVar "triples") (EListLit (ETuple (EVar "file") (EVar "src") (EListLit (EVar "d"))))))))) (DoExpr (EApp (EApp (EVar "go") (EVar "ds")) (EVar "folded"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "triples0"))))
 (DTypeSig false "capabilityRefusal" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "TargetInputs") (TyFun (TyCon "Scheme") (TyApp (TyCon "Option") (TyCon "Diag"))))))
@@ -1189,7 +1205,7 @@ firstOr _ (x :: _) = x
 (DTypeSig false "policyRefusal" (TyFun (TyCon "RunTerms") (TyFun (TyCon "TargetInputs") (TyApp (TyCon "Option") (TyCon "Diag")))))
 (DFunDef false "policyRefusal" ((PVar "terms") (PVar "analysis")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "terms") "policy")) (ELam ((PVar "policy")) (ELet false (PVar "request") (ERecordCreate "ManifestRequest" ((fa "entry" (EApp (EVar "mainEntryKey") (EFieldAccess (EVar "analysis") "tiModules"))) (fa "protocol" (EVar "ExecutedMain")))) (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EFieldAccess (EVar "analysis") "tiOutputs") "doManifestRequests")) (EFieldAccess (EFieldAccess (EVar "analysis") "tiOutputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EBlock (DoLet false false (PVar "domains") (EFieldAccess (EFieldAccess (EVar "analysis") "tiOutputs") "doEffectDomains")) (DoLet false false (PVar "entries") (EBinOp "++" (EApp (EApp (EApp (EVar "policyEntries") (EVar "domains")) (EFieldAccess (EVar "manifest") "atoms")) (EVar "policy")) (EApp (EVar "harnessGrants") (EFieldAccess (EVar "terms") "asker")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "manifestAllowed") (EVar "domains")) (EVar "manifest")) (EVar "entries")) (arm (PCon "PolicyAdmitted") () (EVar "None")) (arm (PCon "PolicyRefused" (PVar "labels") (PVar "lines")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "policyDiag") (EFieldAccess (EVar "terms") "asker")) (EVar "policy")) (EVar "entries")) (EVar "analysis")) (EFieldAccess (EVar "manifest") "atoms")) (EApp (EVar "dedup") (EVar "labels"))) (EVar "lines")))))))) (arm PWild () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "runPolicyCode")) (ELit (LString "missing checked ExecutedMain manifest"))) (EApp (EVar "entryLoc") (EFieldAccess (EVar "analysis") "tiEntryDecls"))))))))))
 (DTypeSig false "harnessGrants" (TyFun (TyCon "RunAsker") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
-(DFunDef false "harnessGrants" ((PCon "TestVerb")) (EListLit (ETuple (ELit (LString "Stdout")) (EVar "EPTop"))))
+(DFunDef false "harnessGrants" ((PCon "TestVerb")) (EListLit (ETuple (ELit (LString "Stdout")) (EVar "EPTop")) (ETuple (ELit (LString "Rand")) (EVar "EPTop"))))
 (DFunDef false "harnessGrants" ((PCon "RunVerb")) (EListLit))
 (DTypeSig false "policyDiag" (TyFun (TyCon "RunAsker") (TyFun (TyCon "RunPolicy") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyFun (TyCon "TargetInputs") (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Diag")))))))))
 (DFunDef false "policyDiag" ((PCon "TestVerb") (PVar "policy") (PVar "entries") (PVar "analysis") (PVar "atoms") (PVar "labels") (PVar "lines")) (EBlock (DoLet false false (PVar "chain") (EApp (EVar "ownSteps") (EApp (EApp (EApp (EApp (EVar "viaChain") (EApp (EVar "buildCallGraph") (EFieldAccess (EVar "analysis") "tiEntryDecls"))) (EApp (EVar "fnEffectsTable") (EFieldAccess (EVar "analysis") "tiSchemes"))) (ELit (LString "main"))) (EApp (EApp (EVar "firstOr") (ELit (LString ""))) (EVar "labels"))))) (DoLet false false (PVar "refused") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "a")) (EApp (EApp (EVar "contains") (EFieldAccess (EVar "a") "label")) (EVar "labels")))) (EVar "atoms"))) (DoLet false false (PVar "route") (EMatch (EVar "chain") (arm (PList) () (ELit (LString ""))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString " via `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " → "))) (EVar "chain")))) (ELit (LString "`")))))) (DoLet false false (PVar "detail") (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EBinOp "++" (ELit (LString "; ")) (EApp (EVar "trim") (EVar "l"))))) (EVar "lines")))) (DoExpr (EApp (EApp (EVar "withHelp") (EApp (EApp (EVar "grantHelp") (EVar "entries")) (EApp (EApp (EVar "capabilityGrants") (EVar "atoms")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "a")) (EBinOp "/=" (EFieldAccess (EVar "a") "label") (ELit (LString "IO"))))) (EVar "refused"))))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "runPolicyCode")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a test performs <")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "frozenAtomText")) (EVar "refused"))))) (ELit (LString ">"))) (EApp (EVar "$core.display") (EVar "route"))) (ELit (LString ", which the policy `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "policy") "file"))) (ELit (LString "` does not grant; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "grantedText") (EVar "entries")) (EVar "labels")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "declaredText") (EVar "policy")) (EVar "entries")) (EVar "labels")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "detail"))) (ELit (LString "")))) (EVar "None"))))))
