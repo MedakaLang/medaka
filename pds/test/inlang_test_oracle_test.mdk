@@ -148,7 +148,7 @@ suites =
       -- spawns mktemp and rm for its scratch directories
       ("dirlock_test", (11, NativeCapability)),
       -- spawn mktemp, rm, mkfifo and ln for their scratch directories
-      ("datadir_test", (7, NativeCapability)),
+      ("datadir_test", (9, NativeCapability)),
       ("account_load_test", (4, NativeCapability)),
     ]
     ++ map ((name, floor) => (name, (floor, NativeSpeed))) interpreterSuites
@@ -687,7 +687,7 @@ test "pds/test/genesis_test.mdk executed >= 1 assertions" =
 test "pds/test/dirlock_test.mdk executed >= 11 assertions" =
   floorExpectation "dirlock_test"
 
-test "pds/test/datadir_test.mdk executed >= 7 assertions" =
+test "pds/test/datadir_test.mdk executed >= 9 assertions" =
   floorExpectation "datadir_test"
 
 test "pds/test/account_load_test.mdk executed >= 4 assertions" =
