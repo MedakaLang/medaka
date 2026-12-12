@@ -338,9 +338,22 @@ toFloat s
 The floating-point number written in `s`, or `None` when `s` is not
 one.
 
+The whole of `s` must be the number. Decimal notation with an optional
+exponent is accepted, and so is everything else the C library reads as a
+number: a hexadecimal float such as "0x10", the words "inf", "infinity"
+and "nan" in any letter case, and white space before the number (none
+after it). A caller that wants decimal notation alone checks the
+characters first.
+
 ```medaka
 > toFloat "3.5"
 Some 3.5
+> toFloat "1e3"
+Some 1000.0
+> toFloat "0x10"
+Some 16.0
+> toFloat "3.5 "
+None
 > toFloat "nope"
 None
 ```
