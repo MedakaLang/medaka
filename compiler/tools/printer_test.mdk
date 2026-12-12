@@ -63,6 +63,18 @@ test "a string literal escapes what cannot be seen and keeps running text" = exp
       "no-break space",
       expectEqual "\"a\{one 0xA0}b\"" (escStringLit "a\{one 0xA0}b"),
     ),
+    (
+      "a no-break space and nothing else",
+      expectEqual "\"\\u{a0}\"" (escStringLit (one 0xA0)),
+    ),
+    (
+      "two spaces of other kinds and nothing else",
+      expectEqual
+        "\"\\u{a0}\\u{3000}\""
+        (escStringLit "\{one 0xA0}\{one 0x3000}"),
+    ),
+    ("an ordinary space alone", expectEqual "\" \"" (escStringLit " ")),
+    ("the empty string", expectEqual "\"\"" (escStringLit "")),
   ]
 
 test "a byte literal keeps its own escape" = expectEach [

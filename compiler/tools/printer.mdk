@@ -1046,26 +1046,40 @@ codeHex n =
 -- String-literal escaping: quote, backslash, \n \t \r, NUL, and every other
 -- character `hiddenInSource` names as `\u{XX}`, never the raw character (a
 -- raw NUL once landed in this file's own source and made it invisible to grep).
+-- A string made only of characters that are hidden alone has no running text
+-- to carry them, so it is written as a char literal of each would be.
 escStringLit : String -> String
-escStringLit s = "\"" ++ stringConcat (escSChars (stringToChars s) 0) ++ "\""
+escStringLit s =
+  let cs = stringToChars s
+  let hidden = if allHiddenAlone cs 0 then hiddenAlone else hiddenInSource
+  "\"" ++ stringConcat (escSChars hidden cs) ++ "\""
 
-escSChars : Array Char -> Int -> List String
-escSChars cs i
-  | i >= arrayLength cs = []
-  | otherwise = escSOne (arrayGetUnsafe i cs) :: escSChars cs (i + 1)
+-- Every character of [cs] from [i] on is hidden alone, and there is one.
+allHiddenAlone : Array Char -> Int -> Bool
+allHiddenAlone cs i
+  | i >= arrayLength cs = i > 0
+  | otherwise =
+    hiddenAlone (charCode (arrayGetUnsafe i cs)) && allHiddenAlone cs (i + 1)
+
+escSChars : (Int -> Bool) -> Array Char -> List String
+escSChars hidden cs = go 0
+  where
+    go i
+      | i >= arrayLength cs = []
+      | otherwise = escSOne hidden (arrayGetUnsafe i cs) :: go (i + 1)
 
 -- `escOne` in compiler/support/util.mdk escapes for the dumps and messages
 -- that module renders and stops at the C0 controls; this one writes source,
 -- where every character a reader cannot see is escaped too.
-escSOne : Char -> String
-escSOne c
+escSOne : (Int -> Bool) -> Char -> String
+escSOne hidden c
   | c == '\\' = "\\\\"
   | c == '"' = "\\\""
   | c == '\n' = "\\n"
   | c == '\t' = "\\t"
   | c == '\r' = "\\r"
   | c == '\0' = "\\0"
-  | hiddenInSource (charCode c) = unicodeEscape (charCode c)
+  | hidden (charCode c) = unicodeEscape (charCode c)
   | otherwise = charToStr c
 
 printLit : Lit -> Doc
@@ -1669,12 +1683,7 @@ interpPartDoc (InterpExpr e) =
 
 -- OCaml `String.escaped`: backslash, quote, \n \t \r (printable passthrough).
 stringEscaped : String -> String
-stringEscaped s = stringConcat (escEChars (stringToChars s) 0)
-
-escEChars : Array Char -> Int -> List String
-escEChars cs i
-  | i >= arrayLength cs = []
-  | otherwise = escSOne (arrayGetUnsafe i cs) :: escEChars cs (i + 1)
+stringEscaped s = stringConcat (escSChars hiddenInSource (stringToChars s))
 
 -- ── Separator + body ──────────────────────────────
 
