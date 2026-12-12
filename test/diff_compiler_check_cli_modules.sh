@@ -582,6 +582,7 @@ esac
 #     reach for memory-unsafe primitives).  Rejected + attributed to the DEP's file.
 mkdir -p "$TMP/depapp" "$TMP/depdep"
 cat > "$TMP/depdep/medaka.toml" <<'EOF'
+[package]
 name = "depdep"
 EOF
 cat > "$TMP/depdep/k.mdk" <<'EOF'
@@ -589,6 +590,7 @@ export peek : Array Int -> Int
 peek a = arrayGetUnsafe 0 a
 EOF
 cat > "$TMP/depapp/medaka.toml" <<'EOF'
+[package]
 name = "depapp"
 
 [dependencies]
