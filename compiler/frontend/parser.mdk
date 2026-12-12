@@ -1659,6 +1659,22 @@ letExprKind TRec = letRecExpr
 letExprKind (TIdent name) = letIdentExpr name
 letExprKind _ = letPatExpr
 
+-- The `in` between the binding and the body of a `let` in expression position.
+-- A `let` that starts a line of a block takes no `in`, so a refusal here says
+-- which of the two forms this one is.
+expectLetIn : Parser Unit
+expectLetIn = defer
+  t <- peekP
+  letInFor t
+
+letInFor : Token -> Parser Unit
+letInFor (TIn | TEof) = expectTok TIn
+letInFor t = failP (letNeedsInMsg (unexpectedTokenMsg t))
+
+letNeedsInMsg : String -> String
+letNeedsInMsg found =
+  "\{found}: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none"
+
 -- IDENT-led: function-let `let f a… = e` (params present), annotated
 -- `let x : ty = e`, or plain `let x = e`, each followed by `in e2`
 letIdentExpr : String -> Parser Expr
@@ -1676,20 +1692,20 @@ letIdentExprRest name nameLoc [] TColon = defer
   ty <- parseTy
   expectTok TEqual
   e1 <- parseExpr
-  expectTok TIn
+  expectLetIn
   e2 <- parseExpr
   deferPure
     (ELet noDeclLoc False (PVar name nameLoc noBinderId) (EAnnot e1 ty) e2)
 letIdentExprRest name nameLoc [] TEqual = defer
   advance
   e1 <- parseExpr
-  expectTok TIn
+  expectLetIn
   e2 <- parseExpr
   deferPure (ELet noDeclLoc False (PVar name nameLoc noBinderId) e1 e2)
 letIdentExprRest name nameLoc params TEqual = defer
   advance
   e1 <- parseExpr
-  expectTok TIn
+  expectLetIn
   e2 <- parseExpr
   deferPure
     (ELet noDeclLoc True (PVar name nameLoc noBinderId) (curryLam params e1) e2)
@@ -1701,7 +1717,7 @@ letPatExpr = defer
   pat <- parsePat
   expectTok TEqual
   e1 <- parseExpr
-  expectTok TIn
+  expectLetIn
   e2 <- parseExpr
   deferPure (ELet noDeclLoc False pat e1 e2)
 
@@ -1712,7 +1728,7 @@ letRecExpr : Parser Expr
 letRecExpr = defer
   expectTok TRec
   clause <- letRecInlineClause
-  expectTok TIn
+  expectLetIn
   e2 <- parseExpr
   deferPure (ELetGroup (coalesceClauses [clause]) e2)
 

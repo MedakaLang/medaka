@@ -140,6 +140,7 @@ endsDecl : Token -> Bool
 eqGuardIfMsg : ParseDiagnosticKind
 eqGuardShapeFrom : Array Token -> Int -> Int -> Bool
 eqGuardShapeP : ParserE <> Bool
+expectLetIn : ParserE <> Unit
 expectMinus : ParserE <> Unit
 expectMinusGo : Token -> ParserE <> Unit
 exprStmtFor : Int -> Expr -> Token -> ParserE <> (List DoStmt)
@@ -252,7 +253,9 @@ letIdentBody : String -> Loc -> List Pat -> Token -> ParserE <> DoStmt
 letIdentExpr : String -> ParserE <> Expr
 letIdentExprRest : String -> Loc -> List Pat -> Token -> ParserE <> Expr
 letIdentRest : String -> Loc -> List Pat -> Expr -> ParserE <> DoStmt
+letInFor : Token -> ParserE <> Unit
 letKind : Token -> ParserE <> DoStmt
+letNeedsInMsg : String -> String
 letPat : ParserE <> DoStmt
 letPatExpr : ParserE <> Expr
 letRecDeclClause : ParserE <> (String, List Pat, Expr, Loc)

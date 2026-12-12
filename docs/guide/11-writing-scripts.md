@@ -654,6 +654,12 @@ Err "ENOENT: No such file or directory"
 files it did not write, such as every file of a repository, matches on that `Err` and
 skips the file, or reads it with `readFileBytes`.
 
+A step that may fail follows another with `flatMap`, which takes the step first and so
+sits after `|>`: `toInt text |> flatMap half`, for a `half : Int -> Option Int`.
+`andThen` takes the value first, `andThen (toInt text) half`, so
+`toInt text |> andThen half` hands it the two the wrong way round and is a type
+mismatch.
+
 `let _ = writeFile …` also compiles, and throws the `Err` away without a word. The
 house style keeps `let _ =` inside `do` blocks; in a plain block, unwrap or match.
 
@@ -708,7 +714,10 @@ Most of what scripts need is not in the prelude. Where the common names live:
 - `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `reverse`, `zip`, and `last`,
   which gives an `Option` because a list may be empty.
 - `path`: `basename`, `dirname`, `extname`.
-- `map`: `countBy`, `groupByKey`, `entries`.
+- `map`: `countBy`, `groupByKey`, `entries`, and for one key `get`, `getOr`, `has`,
+  `set` and `delete`, where Haskell and Python have `lookup`, `member`, `insert`
+  and `remove`. `set` has `has`, `insert` and `delete`. An empty map or set is
+  `empty`, from the prelude.
 - The prelude, with no import: `map`, `filter`, `flatMap`, `any`, `fold`, `each`,
   `length`, `intToString`, `debug`, `resultOrPanic`. There is no `concatMap` (it is `flatMap`) and
   no `foldl` (it is `fold`); `concatMap` gives

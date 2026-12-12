@@ -32,7 +32,7 @@ import frontend.parser.{
 }
 import test.{
   expectEqual, expectEach, expectAll, expectSome, expectNone, expectOkThen,
-  expectErrContains, Expectation, expectTextContainsAll
+  expectErrContains, Expectation, expectTextContainsAll, expectTrue
 }
 import frontend.parser as P
 import frontend.parse_engine as E
@@ -1411,6 +1411,47 @@ rejection r =
 
 test "text that is not a pattern in a lambda, do bind or guard bind is a located parse error" =
   expectEach (map nonPatternRow nonPatternRows)
+
+letNeedsIn : String -> String
+letNeedsIn found =
+  "unexpected `\{found}`: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none"
+
+test "a let inside an expression without its in says which form it is" = expectEach
+  [
+    (
+      "in parentheses, body on the next line",
+      expectEqual
+        (Err (letNeedsIn ")", (3, 20)))
+        (rejection
+          (parseResult
+            "main =\n  let t = (let a = 1\n               a + 2)\n  t\n")),
+    ),
+    (
+      "a lambda body in parentheses",
+      expectEqual
+        (Err (letNeedsIn ")", (1, 23)))
+        (rejection (parseResult "f = (x => let y = x + 1)\n")),
+    ),
+    (
+      "a list element",
+      expectEqual
+        (Err (letNeedsIn ",", (1, 14)))
+        (rejection (parseResult "f = [let a = 1, 2]\n")),
+    ),
+  ]
+
+test "a let with its in, and a let that starts a line of a block, still parse" =
+  expectEach
+    (map
+      ((name, src) => (name, expectTrue (isOk (parseResult src))))
+      [
+        ("in parentheses", "f = (let a = 1 in a + 2)\n"),
+        ("a lambda body", "f = (x => let y = x + 1 in y * 2)\n"),
+        ("a block", "f x =\n  let y = x + 1\n  y * 2\n"),
+        ("a pattern", "f p = (let (a, b) = p in a + b)\n"),
+        ("a function", "f = (let g n = n + 1 in g 2)\n"),
+        ("an annotation", "f = (let a : Int = 1 in a)\n"),
+      ])
 
 -- The accepted neighbours: real patterns in the same positions keep parsing.
 test "a real pattern in a lambda, do bind or guard bind still parses" =
