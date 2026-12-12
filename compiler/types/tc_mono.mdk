@@ -487,8 +487,8 @@ spineHeadsClash a b = match (concreteSpineHead a, concreteSpineHead b)
 concreteSpineHead : Mono -> Option Mono
 concreteSpineHead m = match peelQual m
   TApp f _ => concreteSpineHead f
-  TCon n o => Some (TCon n o)
-  TRigid n => Some (TRigid n)
+  head@(TCon _ _) => Some head
+  head@(TRigid _) => Some head
   _ => None
 
 rigidOrConName : Mono -> String

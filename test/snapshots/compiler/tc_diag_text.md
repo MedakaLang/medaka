@@ -1601,6 +1601,14 @@ noImplAdvice iface n applied
   where
     head = implHeadText n applied
 
+-- How many arguments the head of [t] is applied to.
+export
+appliedArgs : Mono -> Int
+appliedArgs t = match normalize t
+  TApp a _ => 1 + appliedArgs a
+  TQual a _ => appliedArgs a
+  _ => 0
+
 -- The head an `impl` for the type [n] is written with, for a goal that has
 -- [n] applied to [applied] arguments: an impl head takes a variable for each,
 -- and the bare name is the head only of a goal at the constructor itself
@@ -2194,6 +2202,8 @@ helpText help = Some help
 (DFunDef false "noImplFoundMsg" ((PVar "iface") (PVar "args")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "args")))) (ELit (LString ""))))
 (DTypeSig true "noImplAdvice" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "noImplAdvice" ((PVar "iface") (PVar "n") (PVar "applied")) (ELetGroup ((lgb "head" (clause () (EApp (EApp (EVar "implHeadText") (EVar "n")) (EVar "applied"))))) (EIf (EApp (EVar "derivableIface") (EVar "iface")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `deriving ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` to `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` or write `impl "))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig true "appliedArgs" (TyFun (TyCon "Mono") (TyCon "Int")))
+(DFunDef false "appliedArgs" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") PWild) () (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "appliedArgs") (EVar "a")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "appliedArgs") (EVar "a"))) (arm PWild () (ELit (LInt 0)))))
 (DTypeSig false "implHeadText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "implHeadText" ((PVar "n") (PVar "applied")) (EIf (EBinOp "<=" (EVar "applied") (ELit (LInt 0))) (EVar "n") (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "take") (EVar "applied")) (EVar "missingArgNames"))))) (ELit (LString ")"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "derivableIface" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -2713,6 +2723,8 @@ helpText help = Some help
 (DFunDef false "noImplFoundMsg" ((PVar "iface") (PVar "args")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "args")))) (ELit (LString ""))))
 (DTypeSig true "noImplAdvice" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "noImplAdvice" ((PVar "iface") (PVar "n") (PVar "applied")) (ELetGroup ((lgb "head" (clause () (EApp (EApp (EVar "implHeadText") (EVar "n")) (EVar "applied"))))) (EIf (EApp (EVar "derivableIface") (EVar "iface")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `deriving ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` to `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` or write `impl "))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig true "appliedArgs" (TyFun (TyCon "Mono") (TyCon "Int")))
+(DFunDef false "appliedArgs" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") PWild) () (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "appliedArgs") (EVar "a")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "appliedArgs") (EVar "a"))) (arm PWild () (ELit (LInt 0)))))
 (DTypeSig false "implHeadText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "implHeadText" ((PVar "n") (PVar "applied")) (EIf (EBinOp "<=" (EVar "applied") (ELit (LInt 0))) (EVar "n") (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "take") (EVar "applied")) (EVar "missingArgNames"))))) (ELit (LString ")"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "derivableIface" (TyFun (TyCon "String") (TyCon "Bool")))

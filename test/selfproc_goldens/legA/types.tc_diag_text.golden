@@ -14,6 +14,7 @@ ambiguousOverlapMsg : String -> List Mono -> List KeyEntry -> String
 ambiguousShadowHelp : String
 annotTooGeneralMsg : Ty -> String
 appSpineName : Expr -> Option String
+appliedArgs : Mono -> Int
 argAtomsMsgFor : Option String -> String -> String -> List Atom -> String
 argAtomsUncoveredFnMsg : String -> String -> List Atom -> String
 argAtomsUncoveredMsg : String -> String -> String -> List Atom -> String

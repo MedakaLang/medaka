@@ -1597,6 +1597,14 @@ noImplAdvice iface n applied
   where
     head = implHeadText n applied
 
+-- How many arguments the head of [t] is applied to.
+export
+appliedArgs : Mono -> Int
+appliedArgs t = match normalize t
+  TApp a _ => 1 + appliedArgs a
+  TQual a _ => appliedArgs a
+  _ => 0
+
 -- The head an `impl` for the type [n] is written with, for a goal that has
 -- [n] applied to [applied] arguments: an impl head takes a variable for each,
 -- and the bare name is the head only of a goal at the constructor itself
