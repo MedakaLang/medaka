@@ -1440,6 +1440,47 @@ test "a let inside an expression without its in says which form it is" = expectE
     ),
   ]
 
+test "a capitalised name after a lower-case name and a dot says how a module is named" = expectEach
+  [
+    (
+      "an expression",
+      expectEqual
+        (Err (
+          "`process.Null` is not a field access, because a field name starts with a lower-case letter; if `process` is a module, name what it exports through a capitalised alias: `import process as M`, then `M.Null`",
+          (1, 12),
+        ))
+        (rejection (parseResult "x = process.Null\n")),
+    ),
+    (
+      "after a call",
+      expectEqual
+        (Err (
+          "expected a field name after `.`, which starts with a lower-case letter, and found `Null`",
+          (1, 10),
+        ))
+        (rejection (parseResult "x = (f 1).Null\n")),
+    ),
+    (
+      "a type",
+      expectEqual
+        (Err (
+          "`json.Json` is not a type; if `json` is a module, name what it exports through a capitalised alias: `import json as M`, then `M.Json`",
+          (1, 4),
+        ))
+        (rejection (parseResult "f : json.Json -> Int\nf _ = 1\n")),
+    ),
+  ]
+
+test "a field access, an alias-qualified name and a type variable still parse" =
+  expectEach
+    (map
+      ((name, src) => (name, expectTrue (isOk (parseResult src))))
+      [
+        ("a field", "f r = r.name\n"),
+        ("an alias", "f = P.Null\n"),
+        ("an aliased type", "f : J.Json -> a -> a\nf _ x = x\n"),
+      ])
+
 test "a let with its in, and a let that starts a line of a block, still parse" =
   expectEach
     (map

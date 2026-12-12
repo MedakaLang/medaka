@@ -943,9 +943,28 @@ dotTail e = defer
 
 dotFor : Expr -> Token -> Parser Expr
 dotFor e TLBracket = indexOrSlice e
+dotFor e (TUpper n) = failP (capitalAfterDotMsg (plainName e) n)
 dotFor e _ = defer
   f <- identNameP
   postfixTail (EFieldAccess e f unminted)
+
+plainName : Expr -> Option String
+plainName (ELoc _ e) = plainName e
+plainName (EVar x) = Some x
+plainName _ = None
+
+-- `process.Null`: a capitalised name after a `.` that follows an expression.
+-- Only a capitalised module alias is followed by one (`P.Null`), so the message
+-- says how to get an alias.
+capitalAfterDotMsg : Option String -> String -> String
+capitalAfterDotMsg (Some m) n =
+  "`\{m}.\{n}` is not a field access, because a field name starts with a lower-case letter; \{aliasAdvice m n}"
+capitalAfterDotMsg None n =
+  "expected a field name after `.`, which starts with a lower-case letter, and found `\{n}`"
+
+aliasAdvice : String -> String -> String
+aliasAdvice m n =
+  "if `\{m}` is a module, name what it exports through a capitalised alias: `import \{m} as M`, then `M.\{n}`"
 
 indexOrSlice : Expr -> Parser Expr
 indexOrSlice e = defer
@@ -2759,7 +2778,10 @@ parseTyAtomRaw = defer
       n <- tyConQualTail c
       q <- getPos
       deferPure (tyConUnresolved n (Some (locOfSpan ctx s q)))
-    TIdent v => emit (TyVar v)
+    TIdent v => defer
+      t2 <- peek2P
+      t3 <- peek3P
+      tyVarFor v t2 t3
     TLParen => parseTyParen
     TLt => parseBareEffectAtom
     TStar => parseTyAuthTop
@@ -2800,6 +2822,14 @@ parseTyAuthJoin s = defer
   expectTok TRParen
   q <- getPos
   deferPure (TyAuth (first :: rest) (Some (locOfSpan ctx s q)))
+
+-- A type variable, or `json.Json`: a lower-case name before `.Upper`, which is
+-- how a module's type is named in languages that qualify by the module's own
+-- name.
+tyVarFor : String -> Token -> Token -> Parser Ty
+tyVarFor m TDot (TUpper n) =
+  failP "`\{m}.\{n}` is not a type; \{aliasAdvice m n}"
+tyVarFor v _ _ = emit (TyVar v)
 
 -- `M.Map` in type position: a module alias qualifies a TYPE name, not only a
 -- value (#2412).  The grammar has no notion of a qualified name, so the two
