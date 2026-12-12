@@ -100,10 +100,9 @@ itemChunk = 32
 -- One chunk's result for the width loops below, by the state each resumes from.
 type PieceStep = WideStep (Int, List String) (List String)
 
-type StrStep = WideStep (Int, List String) (Result String (String, Int))
+type StrStep = WideStep (Int, List String) (Result Fault (String, Int))
 
 type LineStep = WideStep (Int, Int, List (Result String Json)) (List (Result String Json))
-
 wideFinish : (s -> WideStep s r) -> WideStep s r -> r
 wideFinish step first = wideOuter step 0 first
 
@@ -383,11 +382,16 @@ skipWs arr i =
   else
     skipWsLimit arr (i + 2) n
 
+-- A fault in the text: the index of the character it is about, and the
+-- message. `faultText` turns the index into a line and a column, only when
+-- there is a fault.
+data Fault = Fault Int String
+
 -- String body (i points just past the opening quote). The state is the next
 -- index and the pieces read so far, last first: each run of characters that
 -- stand for themselves as one string, each escape as a one-character string.
 -- A body with no escape is one run, copied once.
-parseStr : Array Char -> Int -> Result String (String, Int)
+parseStr : Array Char -> Int -> Result Fault (String, Int)
 parseStr arr i = wideFinish (parseStrStep arr) (parseStrGo arr i [] charChunk)
 
 parseStrStep : Array Char -> (Int, List String) -> StrStep
@@ -401,7 +405,7 @@ parseStrGo arr i acc k
     let n = arrayLength arr
     let j = wideScan (plainUpTo arr n) i
     if j >= n then
-      WideDone (Err "unterminated string")
+      WideDone (Err (Fault n "unterminated string"))
     else
       parseStrStop arr i j acc k (arrayGetUnsafe j arr)
 
@@ -417,7 +421,7 @@ parseStrStop arr i j acc k c
         (stringFromChars [|e|] :: runBefore arr i j acc)
         (k - 1)
     Err why => WideDone (Err why)
-  | otherwise = WideDone (Err "unescaped control character in string")
+  | otherwise = WideDone (Err (Fault j "unescaped control character in string"))
 
 -- The first index at or after `i` whose character does not stand for itself
 -- in a string body (a quote, a backslash, a control character), stopping at
@@ -455,12 +459,12 @@ strPieces pieces = stringConcat (reverseWide pieces)
 
 -- The char an escape stands for and the index after it (`i` is just past the
 -- backslash).
-parseEsc : Array Char -> Int -> Result String (Char, Int)
+parseEsc : Array Char -> Int -> Result Fault (Char, Int)
 parseEsc arr i
-  | i >= arrayLength arr = Err "unterminated escape"
+  | i >= arrayLength arr = Err (Fault (arrayLength arr) "unterminated escape")
   | otherwise = parseEscChar arr i (arrayGetUnsafe i arr)
 
-parseEscChar : Array Char -> Int -> Char -> Result String (Char, Int)
+parseEscChar : Array Char -> Int -> Char -> Result Fault (Char, Int)
 parseEscChar arr i c
   | c == '"' = Ok (c, i + 1)
   | c == '\\' = Ok (c, i + 1)
@@ -470,8 +474,8 @@ parseEscChar arr i c
   | c == 'r' = Ok ('\r', i + 1)
   | c == 'b' = Ok (charOfCode 8, i + 1)
   | c == 'f' = Ok (charOfCode 12, i + 1)
-  | c == 'u' = parseUnicode arr (i + 1)
-  | otherwise = Err "invalid escape sequence"
+  | c == 'u' = parseUnicode arr (i - 1)
+  | otherwise = Err (Fault (i - 1) "invalid escape sequence")
 
 hexVal : Char -> Option Int
 hexVal c
@@ -512,40 +516,46 @@ isLowSurrogate k = k >= 56320 && k <= 57343
 combineSurrogates : Int -> Int -> Int
 combineSurrogates hi lo = 65536 + (hi - 55296) * 1024 + (lo - 56320)
 
-parseUnicode : Array Char -> Int -> Result String (Char, Int)
-parseUnicode arr i
-  | i + 4 > arrayLength arr = Err "invalid \\u escape"
-  | otherwise = parseUnicodeAt arr i (hex4 arr i)
+-- `bs` is the index of the backslash that starts the escape, and the four
+-- digits follow its `u`.
+parseUnicode : Array Char -> Int -> Result Fault (Char, Int)
+parseUnicode arr bs
+  | bs + 6 > arrayLength arr = Err (badUnicode bs)
+  | otherwise = parseUnicodeAt arr bs (hex4 arr (bs + 2))
 
-parseUnicodeAt : Array Char -> Int -> Option Int -> Result String (Char, Int)
-parseUnicodeAt _arr _i None = Err "invalid \\u escape"
-parseUnicodeAt arr i (Some k)
-  | isHighSurrogate k = parseLowSurrogate arr i k
-  | otherwise = parseUnicodeScalar (i + 4) k
+badUnicode : Int -> Fault
+badUnicode bs = Fault bs "invalid \\u escape"
 
--- A high surrogate at [i, i+4) must be immediately followed by a `\uXXXX`
--- low surrogate at [i+4, i+10) to complete a valid astral codepoint; anything
+parseUnicodeAt : Array Char -> Int -> Option Int -> Result Fault (Char, Int)
+parseUnicodeAt _arr bs None = Err (badUnicode bs)
+parseUnicodeAt arr bs (Some k)
+  | isHighSurrogate k = parseLowSurrogate arr bs k
+  | otherwise = parseUnicodeScalar bs (bs + 6) k
+
+-- A high surrogate at [bs+2, bs+6) must be immediately followed by a `\uXXXX`
+-- low surrogate at [bs+6, bs+12) to complete a valid astral codepoint; anything
 -- else (EOF, no `\u`, or a `\u` that isn't a low surrogate) is a lone
 -- surrogate, which is invalid JSON.
-parseLowSurrogate : Array Char -> Int -> Int -> Result String (Char, Int)
-parseLowSurrogate arr i hi
-  | i + 10 > arrayLength arr = Err "invalid \\u escape"
-  | arrayGetUnsafe (i + 4) arr /= '\\' = Err "invalid \\u escape"
-  | arrayGetUnsafe (i + 5) arr /= 'u' = Err "invalid \\u escape"
-  | otherwise = parseLowSurrogateAt i hi (hex4 arr (i + 6))
+parseLowSurrogate : Array Char -> Int -> Int -> Result Fault (Char, Int)
+parseLowSurrogate arr bs hi
+  | bs + 12 > arrayLength arr = Err (badUnicode bs)
+  | arrayGetUnsafe (bs + 6) arr /= '\\' = Err (badUnicode bs)
+  | arrayGetUnsafe (bs + 7) arr /= 'u' = Err (badUnicode bs)
+  | otherwise = parseLowSurrogateAt bs hi (hex4 arr (bs + 8))
 
-parseLowSurrogateAt : Int -> Int -> Option Int -> Result String (Char, Int)
-parseLowSurrogateAt i hi (Some lo)
-  | isLowSurrogate lo = parseUnicodeScalar (i + 10) (combineSurrogates hi lo)
-parseLowSurrogateAt _i _hi _ = Err "invalid \\u escape"
+parseLowSurrogateAt : Int -> Int -> Option Int -> Result Fault (Char, Int)
+parseLowSurrogateAt bs hi (Some lo)
+  | isLowSurrogate lo =
+    parseUnicodeScalar bs (bs + 12) (combineSurrogates hi lo)
+parseLowSurrogateAt bs _hi _ = Err (badUnicode bs)
 
 -- A codepoint that isn't a surrogate (a lone low surrogate lands here too,
 -- via the `otherwise` arm of `parseUnicodeAt` — `charFromCode` rejects it)
 -- → the matching `Char`; the string scan resumes at `j`.
-parseUnicodeScalar : Int -> Int -> Result String (Char, Int)
-parseUnicodeScalar j k = match charFromCode k
+parseUnicodeScalar : Int -> Int -> Int -> Result Fault (Char, Int)
+parseUnicodeScalar bs j k = match charFromCode k
   Some c => Ok (c, j)
-  None => Err "invalid \\u escape"
+  None => Err (badUnicode bs)
 
 -- Numbers: scan the token, classify int vs float, build the value.
 skipSign : Array Char -> Int -> Int
@@ -623,7 +633,7 @@ digitsValue arr first e = go first 0
 subString : Array Char -> Int -> Int -> String
 subString arr start end = stringFromChars (sliceChars arr start end)
 
-parseNumber : Array Char -> Int -> Result String (Json, Int)
+parseNumber : Array Char -> Int -> Result Fault (Json, Int)
 parseNumber arr start =
   let afterSign = skipSign arr start
   let afterInt = skipDigits arr afterSign
@@ -645,23 +655,23 @@ finishNumber : Array Char ->
   Int ->
   Int ->
   Bool ->
-  Result String (Json, Int)
+  Result Fault (Json, Int)
 finishNumber arr start afterSign afterInt afterFrac end isFloat
-  | afterInt == afterSign = Err "invalid number: no digits"
+  | afterInt == afterSign = Err (Fault start "invalid number: no digits")
   | afterFrac == afterInt + 1 && hasDot arr afterInt =
-    Err "invalid number: no digits after decimal point"
+    Err (Fault start "invalid number: no digits after decimal point")
   | afterInt - afterSign > 1 && arrayGetUnsafe afterSign arr == '0' =
-    Err "invalid number: leading zero"
-  | isFloat = finishFloat (subString arr start end) end
-  | otherwise = finishInt (subString arr start end) end
+    Err (Fault start "invalid number: leading zero")
+  | isFloat = finishFloat start (subString arr start end) end
+  | otherwise = finishInt start (subString arr start end) end
 
 hasDot : Array Char -> Int -> Bool
 hasDot arr i = i < arrayLength arr && arrayGetUnsafe i arr == '.'
 
-finishInt : String -> Int -> Result String (Json, Int)
-finishInt tok end = match toInt tok
+finishInt : Int -> String -> Int -> Result Fault (Json, Int)
+finishInt start tok end = match toInt tok
   Some n => Ok (JInt n, end)
-  None => Err intOutOfRange
+  None => Err (Fault start intOutOfRange)
 
 -- An integer is read exactly or not at all: no float stands in for it.
 intOutOfRange : String
@@ -672,10 +682,14 @@ intOutOfRange =
 -- too large for a float would read as an infinity, which `stringify` writes as
 -- `null`. `f - f` is zero only for a finite `f`. One too small to tell from
 -- zero reads as zero.
-finishFloat : String -> Int -> Result String (Json, Int)
-finishFloat tok end = match stringToFloat tok
-  Some f => if f - f == 0.0 then Ok (JFloat f, end) else Err floatOutOfRange
-  None => Err "invalid number"
+finishFloat : Int -> String -> Int -> Result Fault (Json, Int)
+finishFloat start tok end = match stringToFloat tok
+  Some f =>
+    if f - f == 0.0 then
+      Ok (JFloat f, end)
+    else
+      Err (Fault start floatOutOfRange)
+  None => Err (Fault start "invalid number")
 
 floatOutOfRange : String
 floatOutOfRange =
@@ -691,7 +705,7 @@ matchLit arr j litArr k0 m = go k0
       | arrayGetUnsafe (j + k) arr == arrayGetUnsafe k litArr = go (k + 1)
       | otherwise = False
 
-parseLit : Array Char -> Int -> String -> Json -> Result String (Json, Int)
+parseLit : Array Char -> Int -> String -> Json -> Result Fault (Json, Int)
 parseLit arr j lit val =
   let litArr = stringToChars lit
   parseLitGo arr j litArr (arrayLength litArr) lit val
@@ -702,10 +716,11 @@ parseLitGo : Array Char ->
   Int ->
   String ->
   Json ->
-  Result String (Json, Int)
+  Result Fault (Json, Int)
 parseLitGo arr j litArr m lit val
   | matchLit arr j litArr 0 m = Ok (val, j + m)
-  | otherwise = Err (stringConcat ["invalid literal, expected '", lit, "'"])
+  | otherwise =
+    Err (Fault j (stringConcat ["invalid literal, expected '", lit, "'"]))
 
 -- Arrays and objects are read without recursion: the brackets still open are
 -- a list, innermost first, so neither the depth of a value nor the number of
@@ -720,10 +735,10 @@ data ReadAt = ValueStarts Int | ValueEnds Json Int
 
 -- The state is where reading resumes, the number of open brackets and the
 -- brackets.
-type ReadStep = WideStep (ReadAt, Int, List Open) (Result String (Json, Int))
+type ReadStep = WideStep (ReadAt, Int, List Open) (Result Fault (Json, Int))
 
 -- The value starting at `j` and the index after it.
-readValue : Array Char -> Int -> Result String (Json, Int)
+readValue : Array Char -> Int -> Result Fault (Json, Int)
 readValue arr j = wideFinish (readStep arr) (valueAt arr j 0 [] itemChunk)
 
 readStep : Array Char -> (ReadAt, Int, List Open) -> ReadStep
@@ -735,12 +750,13 @@ readStep arr (ValueEnds v m, d, open) = valueEnds arr v m d open itemChunk
 valueAt : Array Char -> Int -> Int -> List Open -> Int -> ReadStep
 valueAt arr j d open k
   | k == 0 = WideMore (ValueStarts j, d, open)
-  | j >= arrayLength arr = WideDone (Err "unexpected end of input")
+  | j >= arrayLength arr = WideDone (Err (Fault j "unexpected end of input"))
   | otherwise = valueAtChar arr j d open (k - 1) (arrayGetUnsafe j arr)
 
 valueAtChar : Array Char -> Int -> Int -> List Open -> Int -> Char -> ReadStep
 valueAtChar arr j d open k c
-  | (c == '{' || c == '[') && d >= maxNesting = WideDone (Err nestingMessage)
+  | (c == '{' || c == '[') && d >= maxNesting =
+    WideDone (Err (Fault j nestingMessage))
   | c == '[' = arrayOpens arr (skipWs arr (j + 1)) d open k
   | c == '{' = objectOpens arr (skipWs arr (j + 1)) d open k
   | c == '"' = stringAt arr j d open k (plainBodyEnd arr (j + 1))
@@ -803,7 +819,7 @@ arrayAfter : Array Char ->
   Int ->
   ReadStep
 arrayAfter arr i d xs rest k
-  | i >= arrayLength arr = WideDone (Err "unterminated array")
+  | i >= arrayLength arr = WideDone (Err (Fault i "unterminated array"))
   | arrayGetUnsafe i arr == ',' =
     valueAt arr (skipWs arr (i + 1)) d (OpenArray xs :: rest) k
   | arrayGetUnsafe i arr == ']' =
@@ -814,7 +830,7 @@ arrayAfter arr i d xs rest k
       (d - 1)
       rest
       k
-  | otherwise = WideDone (Err "expected ',' or ']' in array")
+  | otherwise = WideDone (Err (Fault i "expected ',' or ']' in array"))
 
 -- A member of the innermost object, which holds `ms`, starts at `i`.
 memberAt : Array Char ->
@@ -825,10 +841,10 @@ memberAt : Array Char ->
   Int ->
   ReadStep
 memberAt arr i d ms rest k
-  | i >= arrayLength arr = WideDone (Err "unterminated object")
+  | i >= arrayLength arr = WideDone (Err (Fault i "unterminated object"))
   | arrayGetUnsafe i arr == '"' =
     keyAt arr i d ms rest k (plainBodyEnd arr (i + 1))
-  | otherwise = WideDone (Err "expected string key in object")
+  | otherwise = WideDone (Err (Fault i "expected string key in object"))
 
 -- A key opens at `i`; `e` is what `plainBodyEnd` says of its body.
 keyAt : Array Char ->
@@ -854,9 +870,9 @@ keyAt arr i d ms rest k e
 
 memberColon : Array Char -> Int -> Int -> List Open -> Int -> ReadStep
 memberColon arr j d open k
-  | j >= arrayLength arr = WideDone (Err "unterminated object")
+  | j >= arrayLength arr = WideDone (Err (Fault j "unterminated object"))
   | arrayGetUnsafe j arr == ':' = valueAt arr (skipWs arr (j + 1)) d open k
-  | otherwise = WideDone (Err "expected ':' after object key")
+  | otherwise = WideDone (Err (Fault j "expected ':' after object key"))
 
 -- A member of the innermost object, which holds `ms`, ended at `i`: another
 -- follows, or the object closes.
@@ -868,7 +884,7 @@ objectAfter : Array Char ->
   Int ->
   ReadStep
 objectAfter arr i d ms rest k
-  | i >= arrayLength arr = WideDone (Err "unterminated object")
+  | i >= arrayLength arr = WideDone (Err (Fault i "unterminated object"))
   | arrayGetUnsafe i arr == ',' = memberAt arr (skipWs arr (i + 1)) d ms rest k
   | arrayGetUnsafe i arr == '}' =
     valueEnds
@@ -878,10 +894,10 @@ objectAfter arr i d ms rest k
       (d - 1)
       rest
       k
-  | otherwise = WideDone (Err "expected ',' or '}' in object")
+  | otherwise = WideDone (Err (Fault i "expected ',' or '}' in object"))
 
 -- A value that is not an array or an object, starting with `c` at `j`.
-parseScalar : Array Char -> Int -> Char -> Result String (Json, Int)
+parseScalar : Array Char -> Int -> Char -> Result Fault (Json, Int)
 parseScalar arr j c
   | c == '"' = do
     (s, k) <- parseStr arr (j + 1)
@@ -891,7 +907,7 @@ parseScalar arr j c
   | c == 'n' = parseLit arr j "null" JNull
   | c == '-' = parseNumber arr j
   | isDigit c = parseNumber arr j
-  | otherwise = Err (unexpectedChar j c)
+  | otherwise = Err (Fault j (unexpectedChar j c))
 
 -- The message for a character at `j` that starts no value. A character with
 -- no glyph is named by its code point, so the message shows what was read.
@@ -932,13 +948,20 @@ upperHexDigit d = stringSlice d (d + 1) "0123456789ABCDEF"
    a `Float`, such as `1e400`, is an error too; one too small to tell from
    zero is zero.
 
+   An `Err` starts with the line and the column of the fault, both counted
+   from 1, the column in characters. A line ends at a `\n`.
+
    > parse "[1, 2, 3]"
    Ok [1,2,3]
    > parse "nope"
-   Err "invalid literal, expected 'null'" -}
+   Err "line 1, column 1: invalid literal, expected 'null'"
+   > parse "[1,\n 2 3]"
+   Err "line 2, column 4: expected ',' or ']' in array" -}
 export
 parse : String -> Result String Json
-parse s = parseTop (stringToChars s)
+parse s =
+  let arr = stringToChars s
+  parseTop (faultText arr 0 1) arr
 
 -- > parse "null"
 -- Ok null
@@ -949,9 +972,9 @@ parse s = parseTop (stringToChars s)
 -- > parse "\"\\uD834\\uDD1E\""
 -- Ok "𝄞"
 -- > parse "\"\\uD834\""
--- Err "invalid \\u escape"
+-- Err "line 1, column 2: invalid \\u escape"
 -- > parse "\"\\uDC00\""
--- Err "invalid \\u escape"
+-- Err "line 1, column 2: invalid \\u escape"
 -- > parse "1e+5"
 -- Ok 100000.0
 -- > parse "6.022e+23"
@@ -959,19 +982,49 @@ parse s = parseTop (stringToChars s)
 -- > parse (stringify (JFloat 1000000000000.0))
 -- Ok 1e+12
 -- > parse "1e+"
--- Err "invalid number"
+-- Err "line 1, column 1: invalid number"
 -- > parse "1e"
--- Err "invalid number"
+-- Err "line 1, column 1: invalid number"
 
-parseTop : Array Char -> Result String Json
-parseTop arr = do
-  (v, j) <- readValue arr (skipWs arr 0)
-  ensureEnd arr (skipWs arr j) v
+-- The value the text holds, or the message for a fault, as `render` writes it.
+parseTop : (Fault -> String) -> Array Char -> Result String Json
+parseTop render arr = match readValue arr (skipWs arr 0)
+  Err fault => Err (render fault)
+  Ok (v, j) => ensureEnd render arr (skipWs arr j) v
 
-ensureEnd : Array Char -> Int -> Json -> Result String Json
-ensureEnd arr j v
+ensureEnd : (Fault -> String) -> Array Char -> Int -> Json -> Result String Json
+ensureEnd render arr j v
   | j >= arrayLength arr = Ok v
-  | otherwise = Err "trailing characters after JSON value"
+  | otherwise = Err (render (Fault j "trailing characters after JSON value"))
+
+-- The message for a fault: the line and column of the character it is about,
+-- then what is wrong. `start` is the index in `arr` where the text read begins
+-- and `lineNo` its line; the fault's index counts from `start`.
+faultText : Array Char -> Int -> Int -> Fault -> String
+faultText arr start lineNo (Fault i why) =
+  let (line, column) = locate arr start lineNo (start + i)
+  stringConcat [
+    "line ",
+    intToString line,
+    ", column ",
+    intToString column,
+    ": ",
+    why,
+  ]
+
+-- The line and the column, both from 1, of the character at `target`, which
+-- may be one past the last: the walk starts at `from`, the first character of
+-- line `lineNo`. Each `\n` starts the next line.
+locate : Array Char -> Int -> Int -> Int -> (Int, Int)
+locate arr from lineNo target = wideFinish step (go from lineNo from charChunk)
+  where
+    stop = min target (arrayLength arr)
+    step (i, line, lineStart) = go i line lineStart charChunk
+    go i line lineStart k
+      | i >= stop = WideDone (line, target - lineStart + 1)
+      | k == 0 = WideMore (i, line, lineStart)
+      | arrayGetUnsafe i arr == '\n' = go (i + 1) (line + 1) (i + 1) (k - 1)
+      | otherwise = go (i + 1) line lineStart (k - 1)
 
 -- # Accessors
 
@@ -1378,7 +1431,7 @@ parseLinesGo arr start lineNo acc k
       next acc (k - 1)
     else
       next
-        (lineResult lineNo (parseTop (sliceChars arr start e)) :: acc)
+        (parseTop (faultText arr start lineNo) (sliceChars arr start e) :: acc)
         (k - 1)
 
 parseLinesStep : Array Char -> (Int, Int, List (Result String Json)) -> LineStep
@@ -1394,20 +1447,16 @@ sliceChars arr start end =
     arrayBlit arr start out 0 (end - start)
     out
 
-lineResult : Int -> Result String Json -> Result String Json
-lineResult _ (Ok j) = Ok j
-lineResult lineNo (Err e) =
-  Err (stringConcat ["line ", intToString lineNo, ": ", e])
-
 {- | One result per non-blank line of `s`, in order: the value on that line,
    or `Err` with the line number (counting from 1, blank lines included).
+   An `Err` starts with the line and the column of the fault, as in `parse`.
 
    A line ending `\r\n` is read like one ending `\n`. A last line cut short
    gives an `Err`, not a missing row. A line with `[` and `{` nested more than
    2048 levels deep gives an `Err`.
 
    > parseLines "{\"a\": 1}\n\n[2,\n"
-   [Ok {"a":1}, Err "line 3: unexpected end of input"] -}
+   [Ok {"a":1}, Err "line 3, column 4: unexpected end of input"] -}
 export
 parseLines : String -> List (Result String Json)
 parseLines s =

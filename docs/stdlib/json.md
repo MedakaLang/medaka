@@ -113,11 +113,16 @@ to a float. A number with a fraction or an exponent that is too large for
 a `Float`, such as `1e400`, is an error too; one too small to tell from
 zero is zero.
 
+An `Err` starts with the line and the column of the fault, both counted
+from 1, the column in characters. A line ends at a `\n`.
+
 ```medaka
 > parse "[1, 2, 3]"
 Ok [1,2,3]
 > parse "nope"
-Err "invalid literal, expected 'null'"
+Err "line 1, column 1: invalid literal, expected 'null'"
+> parse "[1,\n 2 3]"
+Err "line 2, column 4: expected ',' or ']' in array"
 ```
 
 ## Accessors
@@ -338,6 +343,7 @@ parseLines s
 
 One result per non-blank line of `s`, in order: the value on that line,
 or `Err` with the line number (counting from 1, blank lines included).
+An `Err` starts with the line and the column of the fault, as in `parse`.
 
 A line ending `\r\n` is read like one ending `\n`. A last line cut short
 gives an `Err`, not a missing row. A line with `[` and `{` nested more than
@@ -345,7 +351,7 @@ gives an `Err`, not a missing row. A line with `[` and `{` nested more than
 
 ```medaka
 > parseLines "{\"a\": 1}\n\n[2,\n"
-[Ok {"a":1}, Err "line 3: unexpected end of input"]
+[Ok {"a":1}, Err "line 3, column 4: unexpected end of input"]
 ```
 
 ### `stringifyLines`

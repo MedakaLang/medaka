@@ -1,5 +1,5 @@
 # META
-source_lines=959
+source_lines=1182
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the path, pretty-printing and line readers in `stdlib/json.mdk`,
@@ -194,7 +194,7 @@ test "stringify and pretty write non-finite floats as null, and parse reads them
 
 test "parseLines numbers lines over the input, blank lines included" =
   expectEqual
-    [Ok (JInt 1), Ok (JInt 2), Err "line 5: unexpected end of input"]
+    [Ok (JInt 1), Ok (JInt 2), Err "line 5, column 4: unexpected end of input"]
     (parseLines "1\n\n  \n2\n[3,")
 
 test "parseLines reads CRLF lines" =
@@ -204,18 +204,18 @@ test "parseLines reads CRLF lines" =
 
 test "parseLines returns a bad line as an Err and goes on" =
   expectEqual
-    [Err "line 1: unexpected character 'x'", Ok (JInt 2)]
+    [Err "line 1, column 1: unexpected character 'x'", Ok (JInt 2)]
     (parseLines "x\n2\n")
 
 test "parse names a character with no glyph by its code point" =
   expectEqual
     [
       Err
-        "the text starts with a byte order mark (U+FEFF), which JSON does not allow",
-      Err "unexpected character U+FEFF",
-      Err "unexpected character U+0001",
-      Err "unexpected character U+007F",
-      Err "unexpected character 'x'",
+        "line 1, column 1: the text starts with a byte order mark (U+FEFF), which JSON does not allow",
+      Err "line 1, column 2: unexpected character U+FEFF",
+      Err "line 1, column 1: unexpected character U+0001",
+      Err "line 1, column 5: unexpected character U+007F",
+      Err "line 1, column 1: unexpected character 'x'",
     ]
     [
       parse "\u{feff}{}",
@@ -324,8 +324,15 @@ nestedMixed k innermost = stringConcat [
   repeat k "}]",
 ]
 
-tooDeep : Result String Json
-tooDeep = Err "nesting deeper than 2048 levels"
+-- The refusal of the bracket at `column` of the first line.
+tooDeepAt : Int -> Result String Json
+tooDeepAt column =
+  Err
+    (stringConcat [
+      "line 1, column ",
+      intToString column,
+      ": nesting deeper than 2048 levels",
+    ])
 
 readsBack : String -> Expectation
 readsBack s = expectOkThen (j => expectEqualText s (stringify j)) (parse s)
@@ -369,16 +376,16 @@ test "pretty writes an array at the deepest nesting parse accepts" =
     (parse (nestedArrays depth))
 
 test "parse refuses an array nested 2049 deep" =
-  expectEqual tooDeep (parse (nestedArrays 2049))
+  expectEqual (tooDeepAt 2049) (parse (nestedArrays 2049))
 
 test "parse refuses an object nested 2049 deep" =
-  expectEqual tooDeep (parse (nestedObjects 2049))
+  expectEqual (tooDeepAt 10241) (parse (nestedObjects 2049))
 
 test "parse refuses a mixed array and object nest 2049 deep" =
-  expectEqual tooDeep (parse (nestedMixed 1024 "[null]"))
+  expectEqual (tooDeepAt 6145) (parse (nestedMixed 1024 "[null]"))
 
 test "parse counts a bracket before it is read to the end" =
-  expectEqual tooDeep (parse (repeat 2049 "["))
+  expectEqual (tooDeepAt 2049) (parse (repeat 2049 "["))
 
 test "parse does not count brackets inside a string as nesting" =
   expectEqual
@@ -390,16 +397,16 @@ test "parse counts depth along a path, not over siblings" =
     (stringConcat ["[", join "," (replicate 5 (nestedArrays 2047)), "]"])
 
 test "parse returns the refusal for a value nested 100000 deep" = expectAll [
-  expectEqual tooDeep (parse (nestedArrays 100000)),
-  expectEqual tooDeep (parse (nestedObjects 100000)),
-  expectEqual tooDeep (parse (repeat 100000 "[")),
+  expectEqual (tooDeepAt 2049) (parse (nestedArrays 100000)),
+  expectEqual (tooDeepAt 10241) (parse (nestedObjects 100000)),
+  expectEqual (tooDeepAt 2049) (parse (repeat 100000 "[")),
 ]
 
 test "parseLines refuses only the line nested over 2048 deep" =
   expectEqual
     [
       Ok (nestedArrays 2048),
-      Err "line 3: nesting deeper than 2048 levels",
+      Err "line 3, column 2049: nesting deeper than 2048 levels",
       Ok "[2]",
     ]
     (map
@@ -512,41 +519,47 @@ test "parse skips 300000 spaces on both sides of an element" =
     (Ok (jArray [JInt 1]))
     (parse (stringConcat ["[", repeat 300000 " ", "1", repeat 300000 " ", "]"]))
 
-floatOutOfRange : Result String Json
-floatOutOfRange =
-  Err
+-- The refusal of the number at `column` of the first line.
+floatOutOfRange : Int -> Result String Json
+floatOutOfRange column =
+  faultAt
+    1
+    column
     "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size"
 
 test "a number too large for a float is refused, and one too small is zero" = expectAll
   [
-    expectEqual floatOutOfRange (parse "1e400"),
-    expectEqual floatOutOfRange (parse "-1e400"),
-    expectEqual floatOutOfRange (parse "{\"big\": [123456789.0e301]}"),
+    expectEqual (floatOutOfRange 1) (parse "1e400"),
+    expectEqual (floatOutOfRange 1) (parse "-1e400"),
+    expectEqual (floatOutOfRange 10) (parse "{\"big\": [123456789.0e301]}"),
     expectEqual
       (Ok (JFloat 1.7976931348623157e+308))
       (parse "1.7976931348623157e308"),
     expectEqual (Ok (JFloat 0.0)) (parse "1e-400"),
   ]
 
-outOfRange : Result String Json
-outOfRange =
-  Err
+-- The refusal of the integer at `column` of the first line.
+outOfRange : Int -> Result String Json
+outOfRange column =
+  faultAt
+    1
+    column
     "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903"
 
 test "an integer is read exactly up to the ends of Int, and refused past them" = expectAll
   [
     expectEqual (Ok (JInt intMaxBound)) (parse "4611686018427387903"),
     expectEqual (Ok (JInt intMinBound)) (parse "-4611686018427387904"),
-    expectEqual outOfRange (parse "4611686018427387904"),
-    expectEqual outOfRange (parse "-4611686018427387905"),
-    expectEqual outOfRange (parse "{\"id\": [18446744073709551615]}"),
+    expectEqual (outOfRange 1) (parse "4611686018427387904"),
+    expectEqual (outOfRange 1) (parse "-4611686018427387905"),
+    expectEqual (outOfRange 9) (parse "{\"id\": [18446744073709551615]}"),
     expectEqual
       (Ok (JFloat 4.611686018427388e+18))
       (parse "4611686018427387904.0"),
   ]
 
 test "parse reads a number of 100000 digits" = expectAll [
-  expectEqual outOfRange (parse (repeat 100000 "7")),
+  expectEqual (outOfRange 1) (parse (repeat 100000 "7")),
   expectEqual
     (Ok (jArray [JFloat 0.0, JInt 2]))
     (parse (stringConcat ["[0.", repeat 100000 "0", "5,2]"])),
@@ -569,7 +582,7 @@ test "parseLines numbers the last of 30000 lines" =
   expectAll [
     expectEqual 30000 (rowCount rows),
     expectEqual
-      (Err "line 30000: unexpected character 'x'")
+      (Err "line 30000, column 1: unexpected character 'x'")
       (arrayGetUnsafe 29999 (arrayFromList rows)),
   ]
 
@@ -663,6 +676,11 @@ wideObjectOpen w = stringConcat [
   if w == 0 then "" else ",",
   "\"n\":",
 ]
+
+-- The column of the first character of the level after `n` whole levels of
+-- `open`.
+levelsBefore : Int -> String -> Int
+levelsBefore n open = n * stringLength open + 1
 
 wideArrayText : Int -> Int -> String
 wideArrayText d w = stringConcat [repeat d (wideArrayOpen w), "1", repeat d "]"]
@@ -759,14 +777,22 @@ test "parse reads an object 2048 deep with 80 scalar members before each bracket
 
 test "parse refuses an array and an object 2049 deep with 5 scalars before each bracket" = expectAll
   [
-    expectEqual tooDeep (parse (wideArrayText (wideDepth + 1) 5)),
-    expectEqual tooDeep (parse (wideObjectText (wideDepth + 1) 5)),
+    expectEqual
+      (tooDeepAt (levelsBefore wideDepth (wideArrayOpen 5)))
+      (parse (wideArrayText (wideDepth + 1) 5)),
+    expectEqual
+      (tooDeepAt (levelsBefore wideDepth (wideObjectOpen 5)))
+      (parse (wideObjectText (wideDepth + 1) 5)),
   ]
 
 test "parse refuses an array and an object 2049 deep with 31 scalars before each bracket" = expectAll
   [
-    expectEqual tooDeep (parse (wideArrayText (wideDepth + 1) 31)),
-    expectEqual tooDeep (parse (wideObjectText (wideDepth + 1) 31)),
+    expectEqual
+      (tooDeepAt (levelsBefore wideDepth (wideArrayOpen 31)))
+      (parse (wideArrayText (wideDepth + 1) 31)),
+    expectEqual
+      (tooDeepAt (levelsBefore wideDepth (wideObjectOpen 31)))
+      (parse (wideObjectText (wideDepth + 1) 31)),
   ]
 
 test "stringify and pretty write an array 2048 deep with 5 scalars before each bracket" =
@@ -880,6 +906,10 @@ oneObjectText = "{\"a\":1}"
 oneObjectPretty : String
 oneObjectPretty = "{\n\"a\": 1\n}"
 
+objectsArrayOpen : String
+objectsArrayOpen =
+  stringConcat ["[", join "," (replicate 16 oneObjectText), ","]
+
 objectsArrayText : Int -> Int -> String
 objectsArrayText d w =
   let open = stringConcat ["[", join "," (replicate w oneObjectText), ","]
@@ -900,6 +930,13 @@ objectsArrayValue d w =
 
 objectMember : String -> Int -> String
 objectMember sib i = stringConcat ["\"k", intToString i, "\":", sib]
+
+objectsObjectOpen : String
+objectsObjectOpen = stringConcat [
+  "{",
+  join "," (map (objectMember oneObjectText) [1..=16]),
+  ",\"n\":",
+]
 
 objectsObjectText : Int -> Int -> String
 objectsObjectText d w =
@@ -931,13 +968,19 @@ objectsObjectValue d w =
 test "parse reads an array 2047 deep with 16 objects before each bracket and refuses one 2048 deep" = expectAll
   [
     wideParseRowAt (wideDepth - 1) (d => objectsArrayText d 16) (at 16),
-    expectEqual tooDeep (parse (objectsArrayText wideDepth 16)),
+    expectEqual
+      (tooDeepAt (levelsBefore (wideDepth - 1) objectsArrayOpen + 1))
+      (parse (objectsArrayText wideDepth 16)),
   ]
 
 test "parse reads an object 2047 deep with 16 object members before each bracket and refuses one 2048 deep" = expectAll
   [
     wideParseRowAt (wideDepth - 1) (d => objectsObjectText d 16) (get "n"),
-    expectEqual tooDeep (parse (objectsObjectText wideDepth 16)),
+    expectEqual
+      (tooDeepAt
+        (levelsBefore (wideDepth - 1) objectsObjectOpen
+          + stringLength "{\"k1\":"))
+      (parse (objectsObjectText wideDepth 16)),
   ]
 
 test "stringify and pretty write an array 2048 deep with 16 objects before each bracket" =
@@ -960,6 +1003,186 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
     expectEqual
       (objectsObjectValue wideDepth 16)
       (objectsObjectValue wideDepth 16),
+  ]
+
+-- Where a fault is. The columns below are counted by hand from the text:
+-- the index of the character the fault is about, plus one.
+
+faultAt : Int -> Int -> String -> Result String Json
+faultAt line column why =
+  Err
+    (stringConcat [
+      "line ",
+      intToString line,
+      ", column ",
+      intToString column,
+      ": ",
+      why,
+    ])
+
+test "parse puts a wrong character at its own column" = expectAll [
+  expectEqual (faultAt 1 4 "expected ',' or ']' in array") (parse "[1 2]"),
+  expectEqual
+    (faultAt 1 8 "expected ',' or '}' in object")
+    (parse "{\"a\":1 \"b\":2}"),
+  expectEqual (faultAt 1 2 "expected string key in object") (parse "{1:2}"),
+  expectEqual (faultAt 1 6 "expected ':' after object key") (parse "{\"a\" 1}"),
+  expectEqual (faultAt 1 1 "invalid literal, expected 'null'") (parse "nope"),
+  expectEqual (faultAt 1 2 "invalid literal, expected 'true'") (parse "[tru]"),
+  expectEqual
+    (faultAt 1 5 "invalid literal, expected 'false'")
+    (parse "[1, fals]"),
+  expectEqual (faultAt 1 5 "unexpected character '?'") (parse "[1, ?]"),
+]
+
+test "parse puts trailing characters at the first one that is not whitespace" = expectAll
+  [
+    expectEqual
+      (faultAt 1 5 "trailing characters after JSON value")
+      (parse "[1] x"),
+    expectEqual
+      (faultAt 2 3 "trailing characters after JSON value")
+      (parse "1 \n  x"),
+  ]
+
+test "parse puts what the text lacks at its end" = expectAll [
+  expectEqual (faultAt 1 4 "unexpected end of input") (parse "[1,"),
+  expectEqual (faultAt 1 6 "unexpected end of input") (parse "{\"a\":"),
+  expectEqual (faultAt 1 2 "unexpected end of input") (parse "["),
+  expectEqual (faultAt 1 5 "unterminated string") (parse "\"abc"),
+  expectEqual (faultAt 1 3 "unterminated array") (parse "[1"),
+  expectEqual (faultAt 1 4 "unterminated array") (parse "[1 "),
+  expectEqual (faultAt 1 7 "unterminated object") (parse "{\"a\":1"),
+  expectEqual (faultAt 1 2 "unterminated object") (parse "{"),
+  expectEqual (faultAt 1 5 "unterminated object") (parse "{\"a\""),
+  expectEqual (faultAt 1 4 "unterminated escape") (parse "\"a\\"),
+]
+
+test "parse puts a control character in a string at that character" = expectAll
+  [
+    expectEqual
+      (faultAt 1 3 "unescaped control character in string")
+      (parse "\"a\tb\""),
+    expectEqual
+      (faultAt 1 4 "unescaped control character in string")
+      (parse "{\"k\t\": 1}"),
+  ]
+
+test "parse puts a bad escape at its backslash" = expectAll [
+  expectEqual (faultAt 1 4 "invalid escape sequence") (parse "\"ab\\qc\""),
+  expectEqual (faultAt 1 4 "invalid escape sequence") (parse "\"\\n\\q\""),
+  expectEqual (faultAt 1 2 "invalid \\u escape") (parse "\"\\u12G4\""),
+  expectEqual (faultAt 1 2 "invalid \\u escape") (parse "\"\\u12\""),
+  expectEqual (faultAt 1 3 "invalid \\u escape") (parse "\"x\\uD834\""),
+  expectEqual (faultAt 1 3 "invalid \\u escape") (parse "\"a\\uDC00\""),
+  expectEqual (faultAt 1 2 "invalid \\u escape") (parse "\"\\uD834\\u0041\""),
+]
+
+test "parse puts a bad number at its first character" = expectAll [
+  expectEqual (faultAt 1 1 "invalid number: no digits") (parse "-"),
+  expectEqual (faultAt 1 2 "invalid number: no digits") (parse "[-]"),
+  expectEqual
+    (faultAt 1 1 "invalid number: no digits after decimal point")
+    (parse "1."),
+  expectEqual (faultAt 1 5 "invalid number: leading zero") (parse "[1, 01]"),
+  expectEqual (faultAt 1 3 "invalid number: leading zero") (parse "[ -01]"),
+  expectEqual (faultAt 1 1 "invalid number") (parse "1e"),
+  expectEqual (faultAt 1 5 "invalid number") (parse "[0, -1e+]"),
+  expectEqual
+    (faultAt
+      1
+      2
+      "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size")
+    (parse "[1e400]"),
+  expectEqual
+    (faultAt
+      1
+      7
+      "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903")
+    (parse "{\"a\": 4611686018427387904}"),
+]
+
+test "parse counts a line from the start of its text and ends it at a newline" = expectAll
+  [
+    expectEqual
+      (faultAt 3 8 "unexpected character '?'")
+      (parse "{\n  \"a\": 1,\n  \"b\": ?\n}"),
+    expectEqual
+      (faultAt 3 8 "unexpected character '?'")
+      (parse "{\r\n  \"a\": 1,\r\n  \"b\": ?\r\n}"),
+  ]
+
+test "parse counts a carriage return and a tab as one character of their line" = expectAll
+  [
+    expectEqual
+      (faultAt 1 7 "expected ',' or ']' in array")
+      (parse "[1,\r2 x]"),
+    expectEqual
+      (faultAt 1 7 "expected ',' or ']' in array")
+      (parse "[1,\t2 x]"),
+    expectEqual (faultAt 2 1 "unexpected end of input") (parse "[1,\r\n"),
+  ]
+
+test "parse counts a character outside ASCII as one column" = expectAll [
+  expectEqual (faultAt 1 6 "expected ',' or ']' in array") (parse "[\"é\" x]"),
+  expectEqual (faultAt 1 6 "expected ',' or ']' in array") (parse "[\"😀\" x]"),
+  expectEqual
+    (faultAt 2 5 "expected ',' or ']' in array")
+    (parse "[\"é\",\n\"😀\" x]"),
+  expectEqual
+    (faultAt 2 2 "trailing characters after JSON value")
+    (parse "\"😀\"\n x"),
+]
+
+test "parse puts the end of an empty or blank text on its last line" = expectAll
+  [
+    expectEqual (faultAt 1 1 "unexpected end of input") (parse ""),
+    expectEqual (faultAt 2 1 "unexpected end of input") (parse "\n"),
+    expectEqual (faultAt 3 2 "unexpected end of input") (parse "  \n\n "),
+  ]
+
+test "parseLines gives the line and the column in that line" =
+  expectEqual
+    [
+      Ok (JInt 1),
+      faultAt 3 6 "expected ',' or ']' in array",
+      Ok (JInt 4),
+    ]
+    (parseLines "1\n\n  [2 3]\n4")
+
+test "parseLines gives a column on a third line with no blank line before it" =
+  expectEqual
+    [Ok (JInt 1), Ok (JInt 2), faultAt 3 3 "unexpected character 'x'"]
+    (parseLines "1\n2\n  x")
+
+test "parseLines counts characters, and a carriage return as one" = expectAll [
+  expectEqual
+    [
+      Ok (JInt 1),
+      Ok (JInt 2),
+      faultAt 3 5 "trailing characters after JSON value",
+    ]
+    (parseLines "1\n2\n\"é\" x"),
+  expectEqual [faultAt 1 5 "unexpected end of input"] (parseLines "[2,\r\n"),
+]
+
+test "parse and parseLines place a fault at the end of a long text at once" = expectAll
+  [
+    expectEqual
+      (faultAt 1 200004 "trailing characters after JSON value")
+      (parse (stringConcat [quoted (repeat 200000 "a"), " x"])),
+    expectEqual
+      (faultAt 1 200002 "unterminated string")
+      (parse (stringConcat ["\"", repeat 200000 "a"])),
+    expectEqual
+      (faultAt 1 200001 "unexpected character 'x'")
+      (parse (stringConcat [repeat 200000 " ", "x"])),
+    expectEqual
+      (faultAt 100001 1 "unexpected character 'x'")
+      (parse (stringConcat [repeat 100000 "\n", "x"])),
+    expectEqual
+      [Ok (JInt 1), faultAt 2 60001 "unexpected character 'x'"]
+      (parseLines (stringConcat ["1\n", repeat 60000 " ", "x"])),
   ]
 # DESUGAR
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asNumber" false) (mem "asObject" false) (mem "at" false) (mem "atPath" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "parseLines" false) (mem "pretty" false) (mem "stringify" false) (mem "stringifyLines" false))))
@@ -991,10 +1214,10 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "pretty keeps empty containers inline and ends without a newline" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "[]"))) (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EApp (EVar "jArray") (EListLit)))) (EApp (EApp (EVar "expectEqual") (ELit (LString "{}"))) (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EApp (EVar "jObject") (EListLit)))) (EApp (EApp (EVar "expectEqual") (ELit (LString "[\n  1\n]"))) (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))))))
 (DTest false "parse reads back what pretty writes" (EApp (EVar "withDoc") (ELam ((PVar "j")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "j"))) (EApp (EVar "parse") (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EVar "j")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "j"))) (EApp (EVar "parse") (EApp (EApp (EVar "pretty") (ELit (LInt 0))) (EVar "j")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "j"))) (EApp (EVar "parse") (EApp (EApp (EVar "pretty") (ELit (LInt 8))) (EVar "j")))))))))
 (DTest false "stringify and pretty write non-finite floats as null, and parse reads them back" (EBlock (DoLet false false (PVar "doc") (EApp (EVar "jArray") (EListLit (EApp (EVar "JFloat") (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0)))) (EApp (EVar "JFloat") (EBinOp "-" (ELit (LFloat 0.0)) (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0))))) (EApp (EVar "JFloat") (EBinOp "/" (ELit (LFloat 0.0)) (ELit (LFloat 0.0))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "[null,null,null]"))) (EApp (EVar "stringify") (EVar "doc"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "[\n  null,\n  null,\n  null\n]"))) (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EVar "doc"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EVar "JNull") (EVar "JNull") (EVar "JNull"))))) (EApp (EVar "parse") (EApp (EVar "stringify") (EVar "doc")))))))))
-(DTest false "parseLines numbers lines over the input, blank lines included" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))) (EApp (EVar "Err") (ELit (LString "line 5: unexpected end of input"))))) (EApp (EVar "parseLines") (ELit (LString "1\n\n  \n2\n[3,")))))
+(DTest false "parseLines numbers lines over the input, blank lines included" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))) (EApp (EVar "Err") (ELit (LString "line 5, column 4: unexpected end of input"))))) (EApp (EVar "parseLines") (ELit (LString "1\n\n  \n2\n[3,")))))
 (DTest false "parseLines reads CRLF lines" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 2)))))))) (EApp (EVar "parseLines") (ELit (LString "{\"a\":1}\r\n\r\n[2]\r\n")))))
-(DTest false "parseLines returns a bad line as an Err and goes on" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "line 1: unexpected character 'x'"))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))))) (EApp (EVar "parseLines") (ELit (LString "x\n2\n")))))
-(DTest false "parse names a character with no glyph by its code point" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "the text starts with a byte order mark (U+FEFF), which JSON does not allow"))) (EApp (EVar "Err") (ELit (LString "unexpected character U+FEFF"))) (EApp (EVar "Err") (ELit (LString "unexpected character U+0001"))) (EApp (EVar "Err") (ELit (LString "unexpected character U+007F"))) (EApp (EVar "Err") (ELit (LString "unexpected character 'x'"))))) (EListLit (EApp (EVar "parse") (ELit (LString "﻿{}"))) (EApp (EVar "parse") (ELit (LString "[﻿]"))) (EApp (EVar "parse") (ELit (LString "\u{01}"))) (EApp (EVar "parse") (ELit (LString "[1, ]"))) (EApp (EVar "parse") (ELit (LString "x"))))))
+(DTest false "parseLines returns a bad line as an Err and goes on" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "line 1, column 1: unexpected character 'x'"))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))))) (EApp (EVar "parseLines") (ELit (LString "x\n2\n")))))
+(DTest false "parse names a character with no glyph by its code point" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "line 1, column 1: the text starts with a byte order mark (U+FEFF), which JSON does not allow"))) (EApp (EVar "Err") (ELit (LString "line 1, column 2: unexpected character U+FEFF"))) (EApp (EVar "Err") (ELit (LString "line 1, column 1: unexpected character U+0001"))) (EApp (EVar "Err") (ELit (LString "line 1, column 5: unexpected character U+007F"))) (EApp (EVar "Err") (ELit (LString "line 1, column 1: unexpected character 'x'"))))) (EListLit (EApp (EVar "parse") (ELit (LString "﻿{}"))) (EApp (EVar "parse") (ELit (LString "[﻿]"))) (EApp (EVar "parse") (ELit (LString "\u{01}"))) (EApp (EVar "parse") (ELit (LString "[1, ]"))) (EApp (EVar "parse") (ELit (LString "x"))))))
 (DTest false "parseLines of nothing is empty" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "parseLines") (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "parseLines") (ELit (LString "\n \n\n")))))))
 (DTest false "parseLines keeps a last line without a newline" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))))) (EApp (EVar "parseLines") (ELit (LString "1\n2")))))
 (DTest false "stringifyLines ends each value with a newline" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "stringifyLines") (EListLit))) (EApp (EApp (EVar "expectEqual") (ELit (LString "1\n\"a\"\n"))) (EApp (EVar "stringifyLines") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))) (EApp (EVar "JString") (ELit (LString "a")))))))))
@@ -1014,8 +1237,8 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DFunDef false "nestedObjects" ((PVar "n")) (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (ELit (LString "{\"a\":"))) (ELit (LString "{}")) (EApp (EApp (EVar "repeat") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (ELit (LString "}"))))))
 (DTypeSig false "nestedMixed" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "nestedMixed" ((PVar "k") (PVar "innermost")) (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "k")) (ELit (LString "[{\"a\":"))) (EVar "innermost") (EApp (EApp (EVar "repeat") (EVar "k")) (ELit (LString "}]"))))))
-(DTypeSig false "tooDeep" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))
-(DFunDef false "tooDeep" () (EApp (EVar "Err") (ELit (LString "nesting deeper than 2048 levels"))))
+(DTypeSig false "tooDeepAt" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))
+(DFunDef false "tooDeepAt" ((PVar "column")) (EApp (EVar "Err") (EApp (EVar "stringConcat") (EListLit (ELit (LString "line 1, column ")) (EApp (EVar "intToString") (EVar "column")) (ELit (LString ": nesting deeper than 2048 levels"))))))
 (DTypeSig false "readsBack" (TyFun (TyCon "String") (TyCon "Expectation")))
 (DFunDef false "readsBack" ((PVar "s")) (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EApp (EVar "expectEqualText") (EVar "s")) (EApp (EVar "stringify") (EVar "j"))))) (EApp (EVar "parse") (EVar "s"))))
 (DTest false "parse accepts an array nested exactly 2048 deep" (EApp (EVar "readsBack") (EApp (EVar "nestedArrays") (ELit (LInt 2048)))))
@@ -1024,14 +1247,14 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTypeSig false "prettyNested" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "prettyNested" ((PVar "depth")) (EBlock (DoLet false false (PVar "levels") (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "depth") (ELit (LInt 2))) true)) (DoExpr (EApp (EVar "stringConcat") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EBinOp "++" (ELit (LString "[\n")) (EApp (EApp (EVar "repeat") (EBinOp "*" (ELit (LInt 2)) (EBinOp "+" (EVar "d") (ELit (LInt 1))))) (ELit (LString " ")))))) (EVar "levels")) (EListLit (ELit (LString "[]")))) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EVar "repeat") (EBinOp "*" (ELit (LInt 2)) (EVar "d"))) (ELit (LString " ")))) (ELit (LString "]"))))) (EApp (EVar "reverse") (EVar "levels"))))))))
 (DTest false "pretty writes an array at the deepest nesting parse accepts" (EBlock (DoLet false false (PVar "depth") (ELit (LInt 2048))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EBlock (DoLet false false (PVar "want") (EApp (EVar "prettyNested") (EVar "depth"))) (DoLet false false (PVar "got") (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EVar "j"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "stringLength") (EVar "want"))) (EApp (EVar "stringLength") (EVar "got"))) (EApp (EApp (EVar "expectEqualText") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 64))) (EVar "want"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 64))) (EVar "got"))) (EApp (EApp (EVar "expectEqualText") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EApp (EVar "stringLength") (EVar "want")) (ELit (LInt 64)))) (EApp (EVar "stringLength") (EVar "want"))) (EVar "want"))) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EApp (EVar "stringLength") (EVar "got")) (ELit (LInt 64)))) (EApp (EVar "stringLength") (EVar "got"))) (EVar "got"))))))))) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (EVar "depth")))))))
-(DTest false "parse refuses an array nested 2049 deep" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 2049))))))
-(DTest false "parse refuses an object nested 2049 deep" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedObjects") (ELit (LInt 2049))))))
-(DTest false "parse refuses a mixed array and object nest 2049 deep" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "nestedMixed") (ELit (LInt 1024))) (ELit (LString "[null]"))))))
-(DTest false "parse counts a bracket before it is read to the end" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 2049))) (ELit (LString "["))))))
+(DTest false "parse refuses an array nested 2049 deep" (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 2049)))) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 2049))))))
+(DTest false "parse refuses an object nested 2049 deep" (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 10241)))) (EApp (EVar "parse") (EApp (EVar "nestedObjects") (ELit (LInt 2049))))))
+(DTest false "parse refuses a mixed array and object nest 2049 deep" (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 6145)))) (EApp (EVar "parse") (EApp (EApp (EVar "nestedMixed") (ELit (LInt 1024))) (ELit (LString "[null]"))))))
+(DTest false "parse counts a bracket before it is read to the end" (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 2049)))) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 2049))) (ELit (LString "["))))))
 (DTest false "parse does not count brackets inside a string as nesting" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 2049))) (ELit (LString "[")))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[\"")) (EApp (EApp (EVar "repeat") (ELit (LInt 2049))) (ELit (LString "["))) (ELit (LString "\"]")))))))
 (DTest false "parse counts depth along a path, not over siblings" (EApp (EVar "readsBack") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (ELit (LInt 5))) (EApp (EVar "nestedArrays") (ELit (LInt 2047))))) (ELit (LString "]"))))))
-(DTest false "parse returns the refusal for a value nested 100000 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 100000))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedObjects") (ELit (LInt 100000))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "["))))))))
-(DTest false "parseLines refuses only the line nested over 2048 deep" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "nestedArrays") (ELit (LInt 2048)))) (EApp (EVar "Err") (ELit (LString "line 3: nesting deeper than 2048 levels"))) (EApp (EVar "Ok") (ELit (LString "[2]"))))) (EApp (EApp (EVar "map") (EApp (EVar "map") (EVar "stringify"))) (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (EApp (EVar "nestedArrays") (ELit (LInt 2048))) (ELit (LString "\n\n")) (EApp (EVar "nestedArrays") (ELit (LInt 2049))) (ELit (LString "\n[2]"))))))))
+(DTest false "parse returns the refusal for a value nested 100000 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 2049)))) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 100000))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 10241)))) (EApp (EVar "parse") (EApp (EVar "nestedObjects") (ELit (LInt 100000))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 2049)))) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "["))))))))
+(DTest false "parseLines refuses only the line nested over 2048 deep" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "nestedArrays") (ELit (LInt 2048)))) (EApp (EVar "Err") (ELit (LString "line 3, column 2049: nesting deeper than 2048 levels"))) (EApp (EVar "Ok") (ELit (LString "[2]"))))) (EApp (EApp (EVar "map") (EApp (EVar "map") (EVar "stringify"))) (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (EApp (EVar "nestedArrays") (ELit (LInt 2048))) (ELit (LString "\n\n")) (EApp (EVar "nestedArrays") (ELit (LInt 2049))) (ELit (LString "\n[2]"))))))))
 (DTypeSig false "flatArray" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "flatArray" ((PVar "n")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (EVar "n")) (ELit (LString "1")))) (ELit (LString "]")))))
 (DTypeSig false "memberText" (TyFun (TyCon "Int") (TyCon "String")))
@@ -1059,16 +1282,16 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "parse names what cuts a string short after an escape" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated string"))) (EApp (EVar "parse") (ELit (LString "\"a\\nb")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated escape"))) (EApp (EVar "parse") (ELit (LString "\"a\\")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "control character"))) (EApp (EVar "parse") (ELit (LString "\"a\\nb\tc\"")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid escape"))) (EApp (EVar "parse") (ELit (LString "\"ab\\qc\"")))))))
 (DTest false "parse skips 600000 spaces before a value" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 600000))) (ELit (LString " "))) (ELit (LString "1")))))))
 (DTest false "parse skips 300000 spaces on both sides of an element" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "]")))))))
-(DTypeSig false "floatOutOfRange" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))
-(DFunDef false "floatOutOfRange" () (EApp (EVar "Err") (ELit (LString "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size"))))
-(DTest false "a number too large for a float is refused, and one too small is zero" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "floatOutOfRange")) (EApp (EVar "parse") (ELit (LString "1e400")))) (EApp (EApp (EVar "expectEqual") (EVar "floatOutOfRange")) (EApp (EVar "parse") (ELit (LString "-1e400")))) (EApp (EApp (EVar "expectEqual") (EVar "floatOutOfRange")) (EApp (EVar "parse") (ELit (LString "{\"big\": [123456789.0e301]}")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 1.7976931348623157e+308))))) (EApp (EVar "parse") (ELit (LString "1.7976931348623157e308")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 0.0))))) (EApp (EVar "parse") (ELit (LString "1e-400")))))))
-(DTypeSig false "outOfRange" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))
-(DFunDef false "outOfRange" () (EApp (EVar "Err") (ELit (LString "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903"))))
-(DTest false "an integer is read exactly up to the ends of Int, and refused past them" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (EVar "intMaxBound")))) (EApp (EVar "parse") (ELit (LString "4611686018427387903")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (EVar "intMinBound")))) (EApp (EVar "parse") (ELit (LString "-4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (ELit (LString "4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (ELit (LString "-4611686018427387905")))) (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (ELit (LString "{\"id\": [18446744073709551615]}")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 4.611686018427388e+18))))) (EApp (EVar "parse") (ELit (LString "4611686018427387904.0")))))))
-(DTest false "parse reads a number of 100000 digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "7"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JFloat") (ELit (LFloat 0.0))) (EApp (EVar "JInt") (ELit (LInt 2))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[0.")) (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "0"))) (ELit (LString "5,2]")))))))))
+(DTypeSig false "floatOutOfRange" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))
+(DFunDef false "floatOutOfRange" ((PVar "column")) (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (EVar "column")) (ELit (LString "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size"))))
+(DTest false "a number too large for a float is refused, and one too small is zero" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "floatOutOfRange") (ELit (LInt 1)))) (EApp (EVar "parse") (ELit (LString "1e400")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "floatOutOfRange") (ELit (LInt 1)))) (EApp (EVar "parse") (ELit (LString "-1e400")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "floatOutOfRange") (ELit (LInt 10)))) (EApp (EVar "parse") (ELit (LString "{\"big\": [123456789.0e301]}")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 1.7976931348623157e+308))))) (EApp (EVar "parse") (ELit (LString "1.7976931348623157e308")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 0.0))))) (EApp (EVar "parse") (ELit (LString "1e-400")))))))
+(DTypeSig false "outOfRange" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))
+(DFunDef false "outOfRange" ((PVar "column")) (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (EVar "column")) (ELit (LString "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903"))))
+(DTest false "an integer is read exactly up to the ends of Int, and refused past them" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (EVar "intMaxBound")))) (EApp (EVar "parse") (ELit (LString "4611686018427387903")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (EVar "intMinBound")))) (EApp (EVar "parse") (ELit (LString "-4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "outOfRange") (ELit (LInt 1)))) (EApp (EVar "parse") (ELit (LString "4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "outOfRange") (ELit (LInt 1)))) (EApp (EVar "parse") (ELit (LString "-4611686018427387905")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "outOfRange") (ELit (LInt 9)))) (EApp (EVar "parse") (ELit (LString "{\"id\": [18446744073709551615]}")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 4.611686018427388e+18))))) (EApp (EVar "parse") (ELit (LString "4611686018427387904.0")))))))
+(DTest false "parse reads a number of 100000 digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "outOfRange") (ELit (LInt 1)))) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "7"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JFloat") (ELit (LFloat 0.0))) (EApp (EVar "JInt") (ELit (LInt 2))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[0.")) (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "0"))) (ELit (LString "5,2]")))))))))
 (DTest false "parseLines reads one line of 60000 characters" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString "a"))))))) (EApp (EVar "parseLines") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString "a")))))))
 (DTest false "parseLines reads 30000 lines" (EBlock (DoLet false false (PVar "rows") (EApp (EVar "parseLines") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "replicate") (ELit (LInt 30000))) (ELit (LString "1")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 30000))) (EApp (EVar "rowCount") (EVar "rows"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 29999))) (EApp (EVar "arrayFromList") (EVar "rows")))))))))
-(DTest false "parseLines numbers the last of 30000 lines" (EBlock (DoLet false false (PVar "rows") (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "replicate") (ELit (LInt 29999))) (ELit (LString "1")))) (ELit (LString "\nx")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 30000))) (EApp (EVar "rowCount") (EVar "rows"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 30000: unexpected character 'x'")))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 29999))) (EApp (EVar "arrayFromList") (EVar "rows")))))))))
+(DTest false "parseLines numbers the last of 30000 lines" (EBlock (DoLet false false (PVar "rows") (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "replicate") (ELit (LInt 29999))) (ELit (LString "1")))) (ELit (LString "\nx")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 30000))) (EApp (EVar "rowCount") (EVar "rows"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 30000, column 1: unexpected character 'x'")))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 29999))) (EApp (EVar "arrayFromList") (EVar "rows")))))))))
 (DTest false "parseLines skips 30000 blank lines and a blank line of 60000 spaces" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "rowCount") (EApp (EVar "parseLines") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n")))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "rowCount") (EApp (EVar "parseLines") (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString " ")))))))))
 (DTest false "stringify writes an array of 30000 elements and parse reads it back" (EBlock (DoLet false false (PVar "text") (EApp (EVar "stringify") (EApp (EVar "ones") (ELit (LInt 30000))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 60001))) (EApp (EVar "stringLength") (EVar "text"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "ones") (ELit (LInt 30000))))) (EApp (EVar "parse") (EVar "text"))))))))
 (DTest false "stringify writes an object of 4000 members and parse reads it back" (EBlock (DoLet false false (PVar "text") (EApp (EVar "stringify") (EApp (EVar "keyed") (ELit (LInt 4000))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqualText") (ELit (LString "{\"k0\":0,\"k1\":1"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 14))) (EVar "text"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "keyed") (ELit (LInt 4000))))) (EApp (EVar "parse") (EVar "text"))))))))
@@ -1087,6 +1310,8 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DFunDef false "memberZero" ((PVar "i")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"k")) (EApp (EVar "intToString") (EVar "i")) (ELit (LString "\":0")))))
 (DTypeSig false "wideObjectOpen" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "wideObjectOpen" ((PVar "w")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "{")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "map") (EVar "memberZero")) (ERangeList (ELit (LInt 1)) (EVar "w") true))) (EIf (EBinOp "==" (EVar "w") (ELit (LInt 0))) (ELit (LString "")) (ELit (LString ","))) (ELit (LString "\"n\":")))))
+(DTypeSig false "levelsBefore" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Int"))))
+(DFunDef false "levelsBefore" ((PVar "n") (PVar "open")) (EBinOp "+" (EBinOp "*" (EVar "n") (EApp (EVar "stringLength") (EVar "open"))) (ELit (LInt 1))))
 (DTypeSig false "wideArrayText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "wideArrayText" ((PVar "d") (PVar "w")) (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EApp (EVar "wideArrayOpen") (EVar "w"))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "]"))))))
 (DTypeSig false "wideObjectText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -1120,8 +1345,8 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "parse reads an object 2048 deep with 31 scalar members before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideObjectText") (EVar "d")) (ELit (LInt 31))))) (EApp (EVar "get") (ELit (LString "n")))))
 (DTest false "parse reads an object 2048 deep with 64 scalar members before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideObjectText") (EVar "d")) (ELit (LInt 64))))) (EApp (EVar "get") (ELit (LString "n")))))
 (DTest false "parse reads an object 2048 deep with 80 scalar members before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideObjectText") (EVar "d")) (ELit (LInt 80))))) (EApp (EVar "get") (ELit (LString "n")))))
-(DTest false "parse refuses an array and an object 2049 deep with 5 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 5))))))))
-(DTest false "parse refuses an array and an object 2049 deep with 31 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 31))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 31))))))))
+(DTest false "parse refuses an array and an object 2049 deep with 5 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (EApp (EApp (EVar "levelsBefore") (EVar "wideDepth")) (EApp (EVar "wideArrayOpen") (ELit (LInt 5)))))) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (EApp (EApp (EVar "levelsBefore") (EVar "wideDepth")) (EApp (EVar "wideObjectOpen") (ELit (LInt 5)))))) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 5))))))))
+(DTest false "parse refuses an array and an object 2049 deep with 31 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (EApp (EApp (EVar "levelsBefore") (EVar "wideDepth")) (EApp (EVar "wideArrayOpen") (ELit (LInt 31)))))) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 31))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (EApp (EApp (EVar "levelsBefore") (EVar "wideDepth")) (EApp (EVar "wideObjectOpen") (ELit (LInt 31)))))) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 31))))))))
 (DTest false "stringify and pretty write an array 2048 deep with 5 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 5)))))
 (DTest false "stringify and pretty write an array 2048 deep with 20 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 20)))))
 (DTest false "stringify and pretty write an array 2048 deep with 31 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 31)))))
@@ -1147,6 +1372,8 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DFunDef false "oneObjectText" () (ELit (LString "{\"a\":1}")))
 (DTypeSig false "oneObjectPretty" (TyCon "String"))
 (DFunDef false "oneObjectPretty" () (ELit (LString "{\n\"a\": 1\n}")))
+(DTypeSig false "objectsArrayOpen" (TyCon "String"))
+(DFunDef false "objectsArrayOpen" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (ELit (LInt 16))) (EVar "oneObjectText"))) (ELit (LString ",")))))
 (DTypeSig false "objectsArrayText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "objectsArrayText" ((PVar "d") (PVar "w")) (EBlock (DoLet false false (PVar "open") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (EVar "w")) (EVar "oneObjectText"))) (ELit (LString ","))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EVar "open")) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "]"))))))))
 (DTypeSig false "objectsArrayPretty" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -1156,6 +1383,8 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DFunDef false "objectsArrayValue" ((PVar "d") (PVar "w")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EBinOp "++" (EApp (EApp (EVar "replicate") (EVar "w")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1))))))) (EListLit (EApp (EApp (EVar "objectsArrayValue") (EBinOp "-" (EVar "d") (ELit (LInt 1)))) (EVar "w")))))))
 (DTypeSig false "objectMember" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "objectMember" ((PVar "sib") (PVar "i")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"k")) (EApp (EVar "intToString") (EVar "i")) (ELit (LString "\":")) (EVar "sib"))))
+(DTypeSig false "objectsObjectOpen" (TyCon "String"))
+(DFunDef false "objectsObjectOpen" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "{")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "map") (EApp (EVar "objectMember") (EVar "oneObjectText"))) (ERangeList (ELit (LInt 1)) (ELit (LInt 16)) true))) (ELit (LString ",\"n\":")))))
 (DTypeSig false "objectsObjectText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "objectsObjectText" ((PVar "d") (PVar "w")) (EBlock (DoLet false false (PVar "members") (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "map") (EApp (EVar "objectMember") (EVar "oneObjectText"))) (ERangeList (ELit (LInt 1)) (EVar "w") true)))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "{")) (EVar "members") (ELit (LString ",\"n\":"))))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "}"))))))))
 (DTypeSig false "objectsObjectPretty" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -1163,11 +1392,27 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTypeSig false "objectsObjectValue" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))
 (DFunDef false "objectsObjectValue" ((PLit (LInt 0)) PWild) (EApp (EVar "JInt") (ELit (LInt 1))))
 (DFunDef false "objectsObjectValue" ((PVar "d") (PVar "w")) (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EApp (EVar "stringConcat") (EListLit (ELit (LString "k")) (EApp (EVar "intToString") (EVar "i")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1))))))))) (ERangeList (ELit (LInt 1)) (EVar "w") true)) (EListLit (ETuple (ELit (LString "n")) (EApp (EApp (EVar "objectsObjectValue") (EBinOp "-" (EVar "d") (ELit (LInt 1)))) (EVar "w"))))))))
-(DTest false "parse reads an array 2047 deep with 16 objects before each bracket and refuses one 2048 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "wideParseRowAt") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELam ((PVar "d")) (EApp (EApp (EVar "objectsArrayText") (EVar "d")) (ELit (LInt 16))))) (EApp (EVar "at") (ELit (LInt 16)))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "objectsArrayText") (EVar "wideDepth")) (ELit (LInt 16))))))))
-(DTest false "parse reads an object 2047 deep with 16 object members before each bracket and refuses one 2048 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "wideParseRowAt") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELam ((PVar "d")) (EApp (EApp (EVar "objectsObjectText") (EVar "d")) (ELit (LInt 16))))) (EApp (EVar "get") (ELit (LString "n")))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "objectsObjectText") (EVar "wideDepth")) (ELit (LInt 16))))))))
+(DTest false "parse reads an array 2047 deep with 16 objects before each bracket and refuses one 2048 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "wideParseRowAt") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELam ((PVar "d")) (EApp (EApp (EVar "objectsArrayText") (EVar "d")) (ELit (LInt 16))))) (EApp (EVar "at") (ELit (LInt 16)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (EBinOp "+" (EApp (EApp (EVar "levelsBefore") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (EVar "objectsArrayOpen")) (ELit (LInt 1))))) (EApp (EVar "parse") (EApp (EApp (EVar "objectsArrayText") (EVar "wideDepth")) (ELit (LInt 16))))))))
+(DTest false "parse reads an object 2047 deep with 16 object members before each bracket and refuses one 2048 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "wideParseRowAt") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELam ((PVar "d")) (EApp (EApp (EVar "objectsObjectText") (EVar "d")) (ELit (LInt 16))))) (EApp (EVar "get") (ELit (LString "n")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (EBinOp "+" (EApp (EApp (EVar "levelsBefore") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (EVar "objectsObjectOpen")) (EApp (EVar "stringLength") (ELit (LString "{\"k1\":")))))) (EApp (EVar "parse") (EApp (EApp (EVar "objectsObjectText") (EVar "wideDepth")) (ELit (LInt 16))))))))
 (DTest false "stringify and pretty write an array 2048 deep with 16 objects before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "objectsArrayText") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayPretty") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))))
 (DTest false "stringify and pretty write an object 2048 deep with 16 object members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "objectsObjectText") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectPretty") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))))
 (DTest false "equality compares an array and an object 2048 deep with 16 objects before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))))))
+(DTypeSig false "faultAt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))))
+(DFunDef false "faultAt" ((PVar "line") (PVar "column") (PVar "why")) (EApp (EVar "Err") (EApp (EVar "stringConcat") (EListLit (ELit (LString "line ")) (EApp (EVar "intToString") (EVar "line")) (ELit (LString ", column ")) (EApp (EVar "intToString") (EVar "column")) (ELit (LString ": ")) (EVar "why")))))
+(DTest false "parse puts a wrong character at its own column" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "parse") (ELit (LString "[1 2]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 8))) (ELit (LString "expected ',' or '}' in object")))) (EApp (EVar "parse") (ELit (LString "{\"a\":1 \"b\":2}")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "expected string key in object")))) (EApp (EVar "parse") (ELit (LString "{1:2}")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 6))) (ELit (LString "expected ':' after object key")))) (EApp (EVar "parse") (ELit (LString "{\"a\" 1}")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LString "invalid literal, expected 'null'")))) (EApp (EVar "parse") (ELit (LString "nope")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "invalid literal, expected 'true'")))) (EApp (EVar "parse") (ELit (LString "[tru]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "invalid literal, expected 'false'")))) (EApp (EVar "parse") (ELit (LString "[1, fals]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "unexpected character '?'")))) (EApp (EVar "parse") (ELit (LString "[1, ?]")))))))
+(DTest false "parse puts trailing characters at the first one that is not whitespace" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "trailing characters after JSON value")))) (EApp (EVar "parse") (ELit (LString "[1] x")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 2))) (ELit (LInt 3))) (ELit (LString "trailing characters after JSON value")))) (EApp (EVar "parse") (ELit (LString "1 \n  x")))))))
+(DTest false "parse puts what the text lacks at its end" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "[1,")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 6))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "{\"a\":")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "[")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "unterminated string")))) (EApp (EVar "parse") (ELit (LString "\"abc")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 3))) (ELit (LString "unterminated array")))) (EApp (EVar "parse") (ELit (LString "[1")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "unterminated array")))) (EApp (EVar "parse") (ELit (LString "[1 ")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 7))) (ELit (LString "unterminated object")))) (EApp (EVar "parse") (ELit (LString "{\"a\":1")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "unterminated object")))) (EApp (EVar "parse") (ELit (LString "{")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "unterminated object")))) (EApp (EVar "parse") (ELit (LString "{\"a\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "unterminated escape")))) (EApp (EVar "parse") (ELit (LString "\"a\\")))))))
+(DTest false "parse puts a control character in a string at that character" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 3))) (ELit (LString "unescaped control character in string")))) (EApp (EVar "parse") (ELit (LString "\"a\tb\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "unescaped control character in string")))) (EApp (EVar "parse") (ELit (LString "{\"k\t\": 1}")))))))
+(DTest false "parse puts a bad escape at its backslash" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "invalid escape sequence")))) (EApp (EVar "parse") (ELit (LString "\"ab\\qc\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "invalid escape sequence")))) (EApp (EVar "parse") (ELit (LString "\"\\n\\q\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "invalid \\u escape")))) (EApp (EVar "parse") (ELit (LString "\"\\u12G4\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "invalid \\u escape")))) (EApp (EVar "parse") (ELit (LString "\"\\u12\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 3))) (ELit (LString "invalid \\u escape")))) (EApp (EVar "parse") (ELit (LString "\"x\\uD834\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 3))) (ELit (LString "invalid \\u escape")))) (EApp (EVar "parse") (ELit (LString "\"a\\uDC00\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "invalid \\u escape")))) (EApp (EVar "parse") (ELit (LString "\"\\uD834\\u0041\"")))))))
+(DTest false "parse puts a bad number at its first character" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LString "invalid number: no digits")))) (EApp (EVar "parse") (ELit (LString "-")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "invalid number: no digits")))) (EApp (EVar "parse") (ELit (LString "[-]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LString "invalid number: no digits after decimal point")))) (EApp (EVar "parse") (ELit (LString "1.")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "invalid number: leading zero")))) (EApp (EVar "parse") (ELit (LString "[1, 01]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 3))) (ELit (LString "invalid number: leading zero")))) (EApp (EVar "parse") (ELit (LString "[ -01]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LString "invalid number")))) (EApp (EVar "parse") (ELit (LString "1e")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "invalid number")))) (EApp (EVar "parse") (ELit (LString "[0, -1e+]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size")))) (EApp (EVar "parse") (ELit (LString "[1e400]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 7))) (ELit (LString "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903")))) (EApp (EVar "parse") (ELit (LString "{\"a\": 4611686018427387904}")))))))
+(DTest false "parse counts a line from the start of its text and ends it at a newline" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 3))) (ELit (LInt 8))) (ELit (LString "unexpected character '?'")))) (EApp (EVar "parse") (ELit (LString "{\n  \"a\": 1,\n  \"b\": ?\n}")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 3))) (ELit (LInt 8))) (ELit (LString "unexpected character '?'")))) (EApp (EVar "parse") (ELit (LString "{\r\n  \"a\": 1,\r\n  \"b\": ?\r\n}")))))))
+(DTest false "parse counts a carriage return and a tab as one character of their line" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 7))) (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "parse") (ELit (LString "[1,\r2 x]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 7))) (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "parse") (ELit (LString "[1,\t2 x]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 2))) (ELit (LInt 1))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "[1,\r\n")))))))
+(DTest false "parse counts a character outside ASCII as one column" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 6))) (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "parse") (ELit (LString "[\"é\" x]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 6))) (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "parse") (ELit (LString "[\"😀\" x]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 2))) (ELit (LInt 5))) (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "parse") (ELit (LString "[\"é\",\n\"😀\" x]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 2))) (ELit (LInt 2))) (ELit (LString "trailing characters after JSON value")))) (EApp (EVar "parse") (ELit (LString "\"😀\"\n x")))))))
+(DTest false "parse puts the end of an empty or blank text on its last line" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 2))) (ELit (LInt 1))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "\n")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 3))) (ELit (LInt 2))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "  \n\n ")))))))
+(DTest false "parseLines gives the line and the column in that line" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 3))) (ELit (LInt 6))) (ELit (LString "expected ',' or ']' in array"))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 4)))))) (EApp (EVar "parseLines") (ELit (LString "1\n\n  [2 3]\n4")))))
+(DTest false "parseLines gives a column on a third line with no blank line before it" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))) (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 3))) (ELit (LInt 3))) (ELit (LString "unexpected character 'x'"))))) (EApp (EVar "parseLines") (ELit (LString "1\n2\n  x")))))
+(DTest false "parseLines counts characters, and a carriage return as one" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))) (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LString "trailing characters after JSON value"))))) (EApp (EVar "parseLines") (ELit (LString "1\n2\n\"é\" x")))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "unexpected end of input"))))) (EApp (EVar "parseLines") (ELit (LString "[2,\r\n")))))))
+(DTest false "parse and parseLines place a fault at the end of a long text at once" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 200004))) (ELit (LString "trailing characters after JSON value")))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "a")))) (ELit (LString " x")))))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 200002))) (ELit (LString "unterminated string")))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"")) (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "a"))))))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 200001))) (ELit (LString "unexpected character 'x'")))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString " "))) (ELit (LString "x")))))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 100001))) (ELit (LInt 1))) (ELit (LString "unexpected character 'x'")))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "\n"))) (ELit (LString "x")))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 2))) (ELit (LInt 60001))) (ELit (LString "unexpected character 'x'"))))) (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (ELit (LString "1\n")) (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString " "))) (ELit (LString "x")))))))))
 # MARK
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asNumber" false) (mem "asObject" false) (mem "at" false) (mem "atPath" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "parseLines" false) (mem "pretty" false) (mem "stringify" false) (mem "stringifyLines" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false) (mem "reverse" false))))
@@ -1198,10 +1443,10 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "pretty keeps empty containers inline and ends without a newline" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "[]"))) (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EApp (EVar "jArray") (EListLit)))) (EApp (EApp (EVar "expectEqual") (ELit (LString "{}"))) (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EApp (EVar "jObject") (EListLit)))) (EApp (EApp (EVar "expectEqual") (ELit (LString "[\n  1\n]"))) (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))))))
 (DTest false "parse reads back what pretty writes" (EApp (EVar "withDoc") (ELam ((PVar "j")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "j"))) (EApp (EVar "parse") (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EVar "j")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "j"))) (EApp (EVar "parse") (EApp (EApp (EVar "pretty") (ELit (LInt 0))) (EVar "j")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "j"))) (EApp (EVar "parse") (EApp (EApp (EVar "pretty") (ELit (LInt 8))) (EVar "j")))))))))
 (DTest false "stringify and pretty write non-finite floats as null, and parse reads them back" (EBlock (DoLet false false (PVar "doc") (EApp (EVar "jArray") (EListLit (EApp (EVar "JFloat") (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0)))) (EApp (EVar "JFloat") (EBinOp "-" (ELit (LFloat 0.0)) (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0))))) (EApp (EVar "JFloat") (EBinOp "/" (ELit (LFloat 0.0)) (ELit (LFloat 0.0))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "[null,null,null]"))) (EApp (EVar "stringify") (EVar "doc"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "[\n  null,\n  null,\n  null\n]"))) (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EVar "doc"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EVar "JNull") (EVar "JNull") (EVar "JNull"))))) (EApp (EVar "parse") (EApp (EVar "stringify") (EVar "doc")))))))))
-(DTest false "parseLines numbers lines over the input, blank lines included" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))) (EApp (EVar "Err") (ELit (LString "line 5: unexpected end of input"))))) (EApp (EVar "parseLines") (ELit (LString "1\n\n  \n2\n[3,")))))
+(DTest false "parseLines numbers lines over the input, blank lines included" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))) (EApp (EVar "Err") (ELit (LString "line 5, column 4: unexpected end of input"))))) (EApp (EVar "parseLines") (ELit (LString "1\n\n  \n2\n[3,")))))
 (DTest false "parseLines reads CRLF lines" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 2)))))))) (EApp (EVar "parseLines") (ELit (LString "{\"a\":1}\r\n\r\n[2]\r\n")))))
-(DTest false "parseLines returns a bad line as an Err and goes on" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "line 1: unexpected character 'x'"))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))))) (EApp (EVar "parseLines") (ELit (LString "x\n2\n")))))
-(DTest false "parse names a character with no glyph by its code point" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "the text starts with a byte order mark (U+FEFF), which JSON does not allow"))) (EApp (EVar "Err") (ELit (LString "unexpected character U+FEFF"))) (EApp (EVar "Err") (ELit (LString "unexpected character U+0001"))) (EApp (EVar "Err") (ELit (LString "unexpected character U+007F"))) (EApp (EVar "Err") (ELit (LString "unexpected character 'x'"))))) (EListLit (EApp (EVar "parse") (ELit (LString "﻿{}"))) (EApp (EVar "parse") (ELit (LString "[﻿]"))) (EApp (EVar "parse") (ELit (LString "\u{01}"))) (EApp (EVar "parse") (ELit (LString "[1, ]"))) (EApp (EVar "parse") (ELit (LString "x"))))))
+(DTest false "parseLines returns a bad line as an Err and goes on" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "line 1, column 1: unexpected character 'x'"))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))))) (EApp (EVar "parseLines") (ELit (LString "x\n2\n")))))
+(DTest false "parse names a character with no glyph by its code point" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "line 1, column 1: the text starts with a byte order mark (U+FEFF), which JSON does not allow"))) (EApp (EVar "Err") (ELit (LString "line 1, column 2: unexpected character U+FEFF"))) (EApp (EVar "Err") (ELit (LString "line 1, column 1: unexpected character U+0001"))) (EApp (EVar "Err") (ELit (LString "line 1, column 5: unexpected character U+007F"))) (EApp (EVar "Err") (ELit (LString "line 1, column 1: unexpected character 'x'"))))) (EListLit (EApp (EVar "parse") (ELit (LString "﻿{}"))) (EApp (EVar "parse") (ELit (LString "[﻿]"))) (EApp (EVar "parse") (ELit (LString "\u{01}"))) (EApp (EVar "parse") (ELit (LString "[1, ]"))) (EApp (EVar "parse") (ELit (LString "x"))))))
 (DTest false "parseLines of nothing is empty" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "parseLines") (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "parseLines") (ELit (LString "\n \n\n")))))))
 (DTest false "parseLines keeps a last line without a newline" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))))) (EApp (EVar "parseLines") (ELit (LString "1\n2")))))
 (DTest false "stringifyLines ends each value with a newline" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "stringifyLines") (EListLit))) (EApp (EApp (EVar "expectEqual") (ELit (LString "1\n\"a\"\n"))) (EApp (EVar "stringifyLines") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))) (EApp (EVar "JString") (ELit (LString "a")))))))))
@@ -1221,8 +1466,8 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DFunDef false "nestedObjects" ((PVar "n")) (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (ELit (LString "{\"a\":"))) (ELit (LString "{}")) (EApp (EApp (EVar "repeat") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (ELit (LString "}"))))))
 (DTypeSig false "nestedMixed" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "nestedMixed" ((PVar "k") (PVar "innermost")) (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "k")) (ELit (LString "[{\"a\":"))) (EVar "innermost") (EApp (EApp (EVar "repeat") (EVar "k")) (ELit (LString "}]"))))))
-(DTypeSig false "tooDeep" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))
-(DFunDef false "tooDeep" () (EApp (EVar "Err") (ELit (LString "nesting deeper than 2048 levels"))))
+(DTypeSig false "tooDeepAt" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))
+(DFunDef false "tooDeepAt" ((PVar "column")) (EApp (EVar "Err") (EApp (EVar "stringConcat") (EListLit (ELit (LString "line 1, column ")) (EApp (EVar "intToString") (EVar "column")) (ELit (LString ": nesting deeper than 2048 levels"))))))
 (DTypeSig false "readsBack" (TyFun (TyCon "String") (TyCon "Expectation")))
 (DFunDef false "readsBack" ((PVar "s")) (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EApp (EVar "expectEqualText") (EVar "s")) (EApp (EVar "stringify") (EVar "j"))))) (EApp (EVar "parse") (EVar "s"))))
 (DTest false "parse accepts an array nested exactly 2048 deep" (EApp (EVar "readsBack") (EApp (EVar "nestedArrays") (ELit (LInt 2048)))))
@@ -1231,14 +1476,14 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTypeSig false "prettyNested" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "prettyNested" ((PVar "depth")) (EBlock (DoLet false false (PVar "levels") (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "depth") (ELit (LInt 2))) true)) (DoExpr (EApp (EVar "stringConcat") (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EBinOp "++" (ELit (LString "[\n")) (EApp (EApp (EVar "repeat") (EBinOp "*" (ELit (LInt 2)) (EBinOp "+" (EVar "d") (ELit (LInt 1))))) (ELit (LString " ")))))) (EVar "levels")) (EListLit (ELit (LString "[]")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EVar "repeat") (EBinOp "*" (ELit (LInt 2)) (EVar "d"))) (ELit (LString " ")))) (ELit (LString "]"))))) (EApp (EVar "reverse") (EVar "levels"))))))))
 (DTest false "pretty writes an array at the deepest nesting parse accepts" (EBlock (DoLet false false (PVar "depth") (ELit (LInt 2048))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EBlock (DoLet false false (PVar "want") (EApp (EVar "prettyNested") (EVar "depth"))) (DoLet false false (PVar "got") (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EVar "j"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "stringLength") (EVar "want"))) (EApp (EVar "stringLength") (EVar "got"))) (EApp (EApp (EVar "expectEqualText") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 64))) (EVar "want"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 64))) (EVar "got"))) (EApp (EApp (EVar "expectEqualText") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EApp (EVar "stringLength") (EVar "want")) (ELit (LInt 64)))) (EApp (EVar "stringLength") (EVar "want"))) (EVar "want"))) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EApp (EVar "stringLength") (EVar "got")) (ELit (LInt 64)))) (EApp (EVar "stringLength") (EVar "got"))) (EVar "got"))))))))) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (EVar "depth")))))))
-(DTest false "parse refuses an array nested 2049 deep" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 2049))))))
-(DTest false "parse refuses an object nested 2049 deep" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedObjects") (ELit (LInt 2049))))))
-(DTest false "parse refuses a mixed array and object nest 2049 deep" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "nestedMixed") (ELit (LInt 1024))) (ELit (LString "[null]"))))))
-(DTest false "parse counts a bracket before it is read to the end" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 2049))) (ELit (LString "["))))))
+(DTest false "parse refuses an array nested 2049 deep" (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 2049)))) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 2049))))))
+(DTest false "parse refuses an object nested 2049 deep" (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 10241)))) (EApp (EVar "parse") (EApp (EVar "nestedObjects") (ELit (LInt 2049))))))
+(DTest false "parse refuses a mixed array and object nest 2049 deep" (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 6145)))) (EApp (EVar "parse") (EApp (EApp (EVar "nestedMixed") (ELit (LInt 1024))) (ELit (LString "[null]"))))))
+(DTest false "parse counts a bracket before it is read to the end" (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 2049)))) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 2049))) (ELit (LString "["))))))
 (DTest false "parse does not count brackets inside a string as nesting" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 2049))) (ELit (LString "[")))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[\"")) (EApp (EApp (EVar "repeat") (ELit (LInt 2049))) (ELit (LString "["))) (ELit (LString "\"]")))))))
 (DTest false "parse counts depth along a path, not over siblings" (EApp (EVar "readsBack") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (ELit (LInt 5))) (EApp (EVar "nestedArrays") (ELit (LInt 2047))))) (ELit (LString "]"))))))
-(DTest false "parse returns the refusal for a value nested 100000 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 100000))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedObjects") (ELit (LInt 100000))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "["))))))))
-(DTest false "parseLines refuses only the line nested over 2048 deep" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "nestedArrays") (ELit (LInt 2048)))) (EApp (EVar "Err") (ELit (LString "line 3: nesting deeper than 2048 levels"))) (EApp (EVar "Ok") (ELit (LString "[2]"))))) (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EVar "stringify"))) (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (EApp (EVar "nestedArrays") (ELit (LInt 2048))) (ELit (LString "\n\n")) (EApp (EVar "nestedArrays") (ELit (LInt 2049))) (ELit (LString "\n[2]"))))))))
+(DTest false "parse returns the refusal for a value nested 100000 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 2049)))) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 100000))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 10241)))) (EApp (EVar "parse") (EApp (EVar "nestedObjects") (ELit (LInt 100000))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (ELit (LInt 2049)))) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "["))))))))
+(DTest false "parseLines refuses only the line nested over 2048 deep" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "nestedArrays") (ELit (LInt 2048)))) (EApp (EVar "Err") (ELit (LString "line 3, column 2049: nesting deeper than 2048 levels"))) (EApp (EVar "Ok") (ELit (LString "[2]"))))) (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EVar "stringify"))) (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (EApp (EVar "nestedArrays") (ELit (LInt 2048))) (ELit (LString "\n\n")) (EApp (EVar "nestedArrays") (ELit (LInt 2049))) (ELit (LString "\n[2]"))))))))
 (DTypeSig false "flatArray" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "flatArray" ((PVar "n")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (EVar "n")) (ELit (LString "1")))) (ELit (LString "]")))))
 (DTypeSig false "memberText" (TyFun (TyCon "Int") (TyCon "String")))
@@ -1266,16 +1511,16 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "parse names what cuts a string short after an escape" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated string"))) (EApp (EVar "parse") (ELit (LString "\"a\\nb")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated escape"))) (EApp (EVar "parse") (ELit (LString "\"a\\")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "control character"))) (EApp (EVar "parse") (ELit (LString "\"a\\nb\tc\"")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid escape"))) (EApp (EVar "parse") (ELit (LString "\"ab\\qc\"")))))))
 (DTest false "parse skips 600000 spaces before a value" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 600000))) (ELit (LString " "))) (ELit (LString "1")))))))
 (DTest false "parse skips 300000 spaces on both sides of an element" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "]")))))))
-(DTypeSig false "floatOutOfRange" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))
-(DFunDef false "floatOutOfRange" () (EApp (EVar "Err") (ELit (LString "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size"))))
-(DTest false "a number too large for a float is refused, and one too small is zero" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "floatOutOfRange")) (EApp (EVar "parse") (ELit (LString "1e400")))) (EApp (EApp (EVar "expectEqual") (EVar "floatOutOfRange")) (EApp (EVar "parse") (ELit (LString "-1e400")))) (EApp (EApp (EVar "expectEqual") (EVar "floatOutOfRange")) (EApp (EVar "parse") (ELit (LString "{\"big\": [123456789.0e301]}")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 1.7976931348623157e+308))))) (EApp (EVar "parse") (ELit (LString "1.7976931348623157e308")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 0.0))))) (EApp (EVar "parse") (ELit (LString "1e-400")))))))
-(DTypeSig false "outOfRange" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))
-(DFunDef false "outOfRange" () (EApp (EVar "Err") (ELit (LString "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903"))))
-(DTest false "an integer is read exactly up to the ends of Int, and refused past them" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (EVar "intMaxBound")))) (EApp (EVar "parse") (ELit (LString "4611686018427387903")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (EVar "intMinBound")))) (EApp (EVar "parse") (ELit (LString "-4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (ELit (LString "4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (ELit (LString "-4611686018427387905")))) (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (ELit (LString "{\"id\": [18446744073709551615]}")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 4.611686018427388e+18))))) (EApp (EVar "parse") (ELit (LString "4611686018427387904.0")))))))
-(DTest false "parse reads a number of 100000 digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "outOfRange")) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "7"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JFloat") (ELit (LFloat 0.0))) (EApp (EVar "JInt") (ELit (LInt 2))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[0.")) (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "0"))) (ELit (LString "5,2]")))))))))
+(DTypeSig false "floatOutOfRange" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))
+(DFunDef false "floatOutOfRange" ((PVar "column")) (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (EVar "column")) (ELit (LString "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size"))))
+(DTest false "a number too large for a float is refused, and one too small is zero" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "floatOutOfRange") (ELit (LInt 1)))) (EApp (EVar "parse") (ELit (LString "1e400")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "floatOutOfRange") (ELit (LInt 1)))) (EApp (EVar "parse") (ELit (LString "-1e400")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "floatOutOfRange") (ELit (LInt 10)))) (EApp (EVar "parse") (ELit (LString "{\"big\": [123456789.0e301]}")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 1.7976931348623157e+308))))) (EApp (EVar "parse") (ELit (LString "1.7976931348623157e308")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 0.0))))) (EApp (EVar "parse") (ELit (LString "1e-400")))))))
+(DTypeSig false "outOfRange" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))
+(DFunDef false "outOfRange" ((PVar "column")) (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (EVar "column")) (ELit (LString "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903"))))
+(DTest false "an integer is read exactly up to the ends of Int, and refused past them" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (EVar "intMaxBound")))) (EApp (EVar "parse") (ELit (LString "4611686018427387903")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (EVar "intMinBound")))) (EApp (EVar "parse") (ELit (LString "-4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "outOfRange") (ELit (LInt 1)))) (EApp (EVar "parse") (ELit (LString "4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "outOfRange") (ELit (LInt 1)))) (EApp (EVar "parse") (ELit (LString "-4611686018427387905")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "outOfRange") (ELit (LInt 9)))) (EApp (EVar "parse") (ELit (LString "{\"id\": [18446744073709551615]}")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JFloat") (ELit (LFloat 4.611686018427388e+18))))) (EApp (EVar "parse") (ELit (LString "4611686018427387904.0")))))))
+(DTest false "parse reads a number of 100000 digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "outOfRange") (ELit (LInt 1)))) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "7"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JFloat") (ELit (LFloat 0.0))) (EApp (EVar "JInt") (ELit (LInt 2))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[0.")) (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "0"))) (ELit (LString "5,2]")))))))))
 (DTest false "parseLines reads one line of 60000 characters" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString "a"))))))) (EApp (EVar "parseLines") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString "a")))))))
 (DTest false "parseLines reads 30000 lines" (EBlock (DoLet false false (PVar "rows") (EApp (EVar "parseLines") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "replicate") (ELit (LInt 30000))) (ELit (LString "1")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 30000))) (EApp (EVar "rowCount") (EVar "rows"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 29999))) (EApp (EVar "arrayFromList") (EVar "rows")))))))))
-(DTest false "parseLines numbers the last of 30000 lines" (EBlock (DoLet false false (PVar "rows") (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "replicate") (ELit (LInt 29999))) (ELit (LString "1")))) (ELit (LString "\nx")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 30000))) (EApp (EVar "rowCount") (EVar "rows"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 30000: unexpected character 'x'")))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 29999))) (EApp (EVar "arrayFromList") (EVar "rows")))))))))
+(DTest false "parseLines numbers the last of 30000 lines" (EBlock (DoLet false false (PVar "rows") (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "replicate") (ELit (LInt 29999))) (ELit (LString "1")))) (ELit (LString "\nx")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 30000))) (EApp (EVar "rowCount") (EVar "rows"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 30000, column 1: unexpected character 'x'")))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 29999))) (EApp (EVar "arrayFromList") (EVar "rows")))))))))
 (DTest false "parseLines skips 30000 blank lines and a blank line of 60000 spaces" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "rowCount") (EApp (EVar "parseLines") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n")))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "rowCount") (EApp (EVar "parseLines") (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString " ")))))))))
 (DTest false "stringify writes an array of 30000 elements and parse reads it back" (EBlock (DoLet false false (PVar "text") (EApp (EVar "stringify") (EApp (EVar "ones") (ELit (LInt 30000))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 60001))) (EApp (EVar "stringLength") (EVar "text"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "ones") (ELit (LInt 30000))))) (EApp (EVar "parse") (EVar "text"))))))))
 (DTest false "stringify writes an object of 4000 members and parse reads it back" (EBlock (DoLet false false (PVar "text") (EApp (EVar "stringify") (EApp (EVar "keyed") (ELit (LInt 4000))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqualText") (ELit (LString "{\"k0\":0,\"k1\":1"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 14))) (EVar "text"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "keyed") (ELit (LInt 4000))))) (EApp (EVar "parse") (EVar "text"))))))))
@@ -1294,6 +1539,8 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DFunDef false "memberZero" ((PVar "i")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"k")) (EApp (EVar "intToString") (EVar "i")) (ELit (LString "\":0")))))
 (DTypeSig false "wideObjectOpen" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "wideObjectOpen" ((PVar "w")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "{")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (EVar "memberZero")) (ERangeList (ELit (LInt 1)) (EVar "w") true))) (EIf (EBinOp "==" (EVar "w") (ELit (LInt 0))) (ELit (LString "")) (ELit (LString ","))) (ELit (LString "\"n\":")))))
+(DTypeSig false "levelsBefore" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Int"))))
+(DFunDef false "levelsBefore" ((PVar "n") (PVar "open")) (EBinOp "+" (EBinOp "*" (EVar "n") (EApp (EVar "stringLength") (EVar "open"))) (ELit (LInt 1))))
 (DTypeSig false "wideArrayText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "wideArrayText" ((PVar "d") (PVar "w")) (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EApp (EVar "wideArrayOpen") (EVar "w"))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "]"))))))
 (DTypeSig false "wideObjectText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -1327,8 +1574,8 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "parse reads an object 2048 deep with 31 scalar members before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideObjectText") (EVar "d")) (ELit (LInt 31))))) (EApp (EVar "get") (ELit (LString "n")))))
 (DTest false "parse reads an object 2048 deep with 64 scalar members before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideObjectText") (EVar "d")) (ELit (LInt 64))))) (EApp (EVar "get") (ELit (LString "n")))))
 (DTest false "parse reads an object 2048 deep with 80 scalar members before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideObjectText") (EVar "d")) (ELit (LInt 80))))) (EApp (EVar "get") (ELit (LString "n")))))
-(DTest false "parse refuses an array and an object 2049 deep with 5 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 5))))))))
-(DTest false "parse refuses an array and an object 2049 deep with 31 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 31))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 31))))))))
+(DTest false "parse refuses an array and an object 2049 deep with 5 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (EApp (EApp (EVar "levelsBefore") (EVar "wideDepth")) (EApp (EVar "wideArrayOpen") (ELit (LInt 5)))))) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (EApp (EApp (EVar "levelsBefore") (EVar "wideDepth")) (EApp (EVar "wideObjectOpen") (ELit (LInt 5)))))) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 5))))))))
+(DTest false "parse refuses an array and an object 2049 deep with 31 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (EApp (EApp (EVar "levelsBefore") (EVar "wideDepth")) (EApp (EVar "wideArrayOpen") (ELit (LInt 31)))))) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 31))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (EApp (EApp (EVar "levelsBefore") (EVar "wideDepth")) (EApp (EVar "wideObjectOpen") (ELit (LInt 31)))))) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 31))))))))
 (DTest false "stringify and pretty write an array 2048 deep with 5 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 5)))))
 (DTest false "stringify and pretty write an array 2048 deep with 20 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 20)))))
 (DTest false "stringify and pretty write an array 2048 deep with 31 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 31)))))
@@ -1354,6 +1601,8 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DFunDef false "oneObjectText" () (ELit (LString "{\"a\":1}")))
 (DTypeSig false "oneObjectPretty" (TyCon "String"))
 (DFunDef false "oneObjectPretty" () (ELit (LString "{\n\"a\": 1\n}")))
+(DTypeSig false "objectsArrayOpen" (TyCon "String"))
+(DFunDef false "objectsArrayOpen" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (ELit (LInt 16))) (EVar "oneObjectText"))) (ELit (LString ",")))))
 (DTypeSig false "objectsArrayText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "objectsArrayText" ((PVar "d") (PVar "w")) (EBlock (DoLet false false (PVar "open") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (EVar "w")) (EVar "oneObjectText"))) (ELit (LString ","))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EVar "open")) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "]"))))))))
 (DTypeSig false "objectsArrayPretty" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -1363,6 +1612,8 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DFunDef false "objectsArrayValue" ((PVar "d") (PVar "w")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EBinOp "++" (EApp (EApp (EVar "replicate") (EVar "w")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1))))))) (EListLit (EApp (EApp (EVar "objectsArrayValue") (EBinOp "-" (EVar "d") (ELit (LInt 1)))) (EVar "w")))))))
 (DTypeSig false "objectMember" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "objectMember" ((PVar "sib") (PVar "i")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"k")) (EApp (EVar "intToString") (EVar "i")) (ELit (LString "\":")) (EVar "sib"))))
+(DTypeSig false "objectsObjectOpen" (TyCon "String"))
+(DFunDef false "objectsObjectOpen" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "{")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (EApp (EVar "objectMember") (EVar "oneObjectText"))) (ERangeList (ELit (LInt 1)) (ELit (LInt 16)) true))) (ELit (LString ",\"n\":")))))
 (DTypeSig false "objectsObjectText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "objectsObjectText" ((PVar "d") (PVar "w")) (EBlock (DoLet false false (PVar "members") (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (EApp (EVar "objectMember") (EVar "oneObjectText"))) (ERangeList (ELit (LInt 1)) (EVar "w") true)))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "{")) (EVar "members") (ELit (LString ",\"n\":"))))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "}"))))))))
 (DTypeSig false "objectsObjectPretty" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -1370,8 +1621,24 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTypeSig false "objectsObjectValue" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))
 (DFunDef false "objectsObjectValue" ((PLit (LInt 0)) PWild) (EApp (EVar "JInt") (ELit (LInt 1))))
 (DFunDef false "objectsObjectValue" ((PVar "d") (PVar "w")) (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EApp (EVar "stringConcat") (EListLit (ELit (LString "k")) (EApp (EVar "intToString") (EVar "i")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1))))))))) (ERangeList (ELit (LInt 1)) (EVar "w") true)) (EListLit (ETuple (ELit (LString "n")) (EApp (EApp (EVar "objectsObjectValue") (EBinOp "-" (EVar "d") (ELit (LInt 1)))) (EVar "w"))))))))
-(DTest false "parse reads an array 2047 deep with 16 objects before each bracket and refuses one 2048 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "wideParseRowAt") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELam ((PVar "d")) (EApp (EApp (EVar "objectsArrayText") (EVar "d")) (ELit (LInt 16))))) (EApp (EVar "at") (ELit (LInt 16)))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "objectsArrayText") (EVar "wideDepth")) (ELit (LInt 16))))))))
-(DTest false "parse reads an object 2047 deep with 16 object members before each bracket and refuses one 2048 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "wideParseRowAt") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELam ((PVar "d")) (EApp (EApp (EVar "objectsObjectText") (EVar "d")) (ELit (LInt 16))))) (EApp (EVar "get") (ELit (LString "n")))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "objectsObjectText") (EVar "wideDepth")) (ELit (LInt 16))))))))
+(DTest false "parse reads an array 2047 deep with 16 objects before each bracket and refuses one 2048 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "wideParseRowAt") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELam ((PVar "d")) (EApp (EApp (EVar "objectsArrayText") (EVar "d")) (ELit (LInt 16))))) (EApp (EVar "at") (ELit (LInt 16)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (EBinOp "+" (EApp (EApp (EVar "levelsBefore") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (EVar "objectsArrayOpen")) (ELit (LInt 1))))) (EApp (EVar "parse") (EApp (EApp (EVar "objectsArrayText") (EVar "wideDepth")) (ELit (LInt 16))))))))
+(DTest false "parse reads an object 2047 deep with 16 object members before each bracket and refuses one 2048 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "wideParseRowAt") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELam ((PVar "d")) (EApp (EApp (EVar "objectsObjectText") (EVar "d")) (ELit (LInt 16))))) (EApp (EVar "get") (ELit (LString "n")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "tooDeepAt") (EBinOp "+" (EApp (EApp (EVar "levelsBefore") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (EVar "objectsObjectOpen")) (EApp (EVar "stringLength") (ELit (LString "{\"k1\":")))))) (EApp (EVar "parse") (EApp (EApp (EVar "objectsObjectText") (EVar "wideDepth")) (ELit (LInt 16))))))))
 (DTest false "stringify and pretty write an array 2048 deep with 16 objects before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "objectsArrayText") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayPretty") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))))
 (DTest false "stringify and pretty write an object 2048 deep with 16 object members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "objectsObjectText") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectPretty") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))))
 (DTest false "equality compares an array and an object 2048 deep with 16 objects before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))))))
+(DTypeSig false "faultAt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))))
+(DFunDef false "faultAt" ((PVar "line") (PVar "column") (PVar "why")) (EApp (EVar "Err") (EApp (EVar "stringConcat") (EListLit (ELit (LString "line ")) (EApp (EVar "intToString") (EVar "line")) (ELit (LString ", column ")) (EApp (EVar "intToString") (EVar "column")) (ELit (LString ": ")) (EVar "why")))))
+(DTest false "parse puts a wrong character at its own column" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "parse") (ELit (LString "[1 2]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 8))) (ELit (LString "expected ',' or '}' in object")))) (EApp (EVar "parse") (ELit (LString "{\"a\":1 \"b\":2}")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "expected string key in object")))) (EApp (EVar "parse") (ELit (LString "{1:2}")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 6))) (ELit (LString "expected ':' after object key")))) (EApp (EVar "parse") (ELit (LString "{\"a\" 1}")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LString "invalid literal, expected 'null'")))) (EApp (EVar "parse") (ELit (LString "nope")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "invalid literal, expected 'true'")))) (EApp (EVar "parse") (ELit (LString "[tru]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "invalid literal, expected 'false'")))) (EApp (EVar "parse") (ELit (LString "[1, fals]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "unexpected character '?'")))) (EApp (EVar "parse") (ELit (LString "[1, ?]")))))))
+(DTest false "parse puts trailing characters at the first one that is not whitespace" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "trailing characters after JSON value")))) (EApp (EVar "parse") (ELit (LString "[1] x")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 2))) (ELit (LInt 3))) (ELit (LString "trailing characters after JSON value")))) (EApp (EVar "parse") (ELit (LString "1 \n  x")))))))
+(DTest false "parse puts what the text lacks at its end" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "[1,")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 6))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "{\"a\":")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "[")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "unterminated string")))) (EApp (EVar "parse") (ELit (LString "\"abc")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 3))) (ELit (LString "unterminated array")))) (EApp (EVar "parse") (ELit (LString "[1")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "unterminated array")))) (EApp (EVar "parse") (ELit (LString "[1 ")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 7))) (ELit (LString "unterminated object")))) (EApp (EVar "parse") (ELit (LString "{\"a\":1")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "unterminated object")))) (EApp (EVar "parse") (ELit (LString "{")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "unterminated object")))) (EApp (EVar "parse") (ELit (LString "{\"a\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "unterminated escape")))) (EApp (EVar "parse") (ELit (LString "\"a\\")))))))
+(DTest false "parse puts a control character in a string at that character" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 3))) (ELit (LString "unescaped control character in string")))) (EApp (EVar "parse") (ELit (LString "\"a\tb\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "unescaped control character in string")))) (EApp (EVar "parse") (ELit (LString "{\"k\t\": 1}")))))))
+(DTest false "parse puts a bad escape at its backslash" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "invalid escape sequence")))) (EApp (EVar "parse") (ELit (LString "\"ab\\qc\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 4))) (ELit (LString "invalid escape sequence")))) (EApp (EVar "parse") (ELit (LString "\"\\n\\q\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "invalid \\u escape")))) (EApp (EVar "parse") (ELit (LString "\"\\u12G4\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "invalid \\u escape")))) (EApp (EVar "parse") (ELit (LString "\"\\u12\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 3))) (ELit (LString "invalid \\u escape")))) (EApp (EVar "parse") (ELit (LString "\"x\\uD834\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 3))) (ELit (LString "invalid \\u escape")))) (EApp (EVar "parse") (ELit (LString "\"a\\uDC00\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "invalid \\u escape")))) (EApp (EVar "parse") (ELit (LString "\"\\uD834\\u0041\"")))))))
+(DTest false "parse puts a bad number at its first character" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LString "invalid number: no digits")))) (EApp (EVar "parse") (ELit (LString "-")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "invalid number: no digits")))) (EApp (EVar "parse") (ELit (LString "[-]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LString "invalid number: no digits after decimal point")))) (EApp (EVar "parse") (ELit (LString "1.")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "invalid number: leading zero")))) (EApp (EVar "parse") (ELit (LString "[1, 01]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 3))) (ELit (LString "invalid number: leading zero")))) (EApp (EVar "parse") (ELit (LString "[ -01]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LString "invalid number")))) (EApp (EVar "parse") (ELit (LString "1e")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "invalid number")))) (EApp (EVar "parse") (ELit (LString "[0, -1e+]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "number out of range: a number with a fraction or an exponent is at most 1.7976931348623157e308 in size")))) (EApp (EVar "parse") (ELit (LString "[1e400]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 7))) (ELit (LString "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903")))) (EApp (EVar "parse") (ELit (LString "{\"a\": 4611686018427387904}")))))))
+(DTest false "parse counts a line from the start of its text and ends it at a newline" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 3))) (ELit (LInt 8))) (ELit (LString "unexpected character '?'")))) (EApp (EVar "parse") (ELit (LString "{\n  \"a\": 1,\n  \"b\": ?\n}")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 3))) (ELit (LInt 8))) (ELit (LString "unexpected character '?'")))) (EApp (EVar "parse") (ELit (LString "{\r\n  \"a\": 1,\r\n  \"b\": ?\r\n}")))))))
+(DTest false "parse counts a carriage return and a tab as one character of their line" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 7))) (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "parse") (ELit (LString "[1,\r2 x]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 7))) (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "parse") (ELit (LString "[1,\t2 x]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 2))) (ELit (LInt 1))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "[1,\r\n")))))))
+(DTest false "parse counts a character outside ASCII as one column" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 6))) (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "parse") (ELit (LString "[\"é\" x]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 6))) (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "parse") (ELit (LString "[\"😀\" x]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 2))) (ELit (LInt 5))) (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "parse") (ELit (LString "[\"é\",\n\"😀\" x]")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 2))) (ELit (LInt 2))) (ELit (LString "trailing characters after JSON value")))) (EApp (EVar "parse") (ELit (LString "\"😀\"\n x")))))))
+(DTest false "parse puts the end of an empty or blank text on its last line" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 2))) (ELit (LInt 1))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "\n")))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 3))) (ELit (LInt 2))) (ELit (LString "unexpected end of input")))) (EApp (EVar "parse") (ELit (LString "  \n\n ")))))))
+(DTest false "parseLines gives the line and the column in that line" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 3))) (ELit (LInt 6))) (ELit (LString "expected ',' or ']' in array"))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 4)))))) (EApp (EVar "parseLines") (ELit (LString "1\n\n  [2 3]\n4")))))
+(DTest false "parseLines gives a column on a third line with no blank line before it" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))) (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 3))) (ELit (LInt 3))) (ELit (LString "unexpected character 'x'"))))) (EApp (EVar "parseLines") (ELit (LString "1\n2\n  x")))))
+(DTest false "parseLines counts characters, and a carriage return as one" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))) (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LString "trailing characters after JSON value"))))) (EApp (EVar "parseLines") (ELit (LString "1\n2\n\"é\" x")))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 5))) (ELit (LString "unexpected end of input"))))) (EApp (EVar "parseLines") (ELit (LString "[2,\r\n")))))))
+(DTest false "parse and parseLines place a fault at the end of a long text at once" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 200004))) (ELit (LString "trailing characters after JSON value")))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "a")))) (ELit (LString " x")))))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 200002))) (ELit (LString "unterminated string")))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"")) (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "a"))))))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 1))) (ELit (LInt 200001))) (ELit (LString "unexpected character 'x'")))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString " "))) (ELit (LString "x")))))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 100001))) (ELit (LInt 1))) (ELit (LString "unexpected character 'x'")))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "\n"))) (ELit (LString "x")))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "faultAt") (ELit (LInt 2))) (ELit (LInt 60001))) (ELit (LString "unexpected character 'x'"))))) (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (ELit (LString "1\n")) (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString " "))) (ELit (LString "x")))))))))

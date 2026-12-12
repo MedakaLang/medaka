@@ -190,7 +190,7 @@ UPPER "String"
 RPAREN
 LPAREN
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "String"
 COMMA
@@ -1926,6 +1926,13 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
+DATA
+UPPER "Fault"
+EQUAL
+UPPER "Fault"
+UPPER "Int"
+UPPER "String"
+NEWLINE
 IDENT "parseStr"
 COLON
 UPPER "Array"
@@ -1934,7 +1941,7 @@ ARROW
 UPPER "Int"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "String"
 COMMA
@@ -2049,7 +2056,11 @@ INDENT
 UPPER "WideDone"
 LPAREN
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "n"
 STRING "unterminated string"
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
@@ -2185,7 +2196,11 @@ EQUAL
 UPPER "WideDone"
 LPAREN
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "j"
 STRING "unescaped control character in string"
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
@@ -2410,7 +2425,7 @@ ARROW
 UPPER "Int"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Char"
 COMMA
@@ -2428,7 +2443,14 @@ IDENT "arrayLength"
 IDENT "arr"
 EQUAL
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+LPAREN
+IDENT "arrayLength"
+IDENT "arr"
+RPAREN
 STRING "unterminated escape"
+RPAREN
 NEWLINE
 PIPE
 IDENT "otherwise"
@@ -2454,7 +2476,7 @@ ARROW
 UPPER "Char"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Char"
 COMMA
@@ -2589,7 +2611,7 @@ IDENT "parseUnicode"
 IDENT "arr"
 LPAREN
 IDENT "i"
-PLUS
+MINUS
 INT 1
 RPAREN
 NEWLINE
@@ -2597,7 +2619,15 @@ PIPE
 IDENT "otherwise"
 EQUAL
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+LPAREN
+IDENT "i"
+MINUS
+INT 1
+RPAREN
 STRING "invalid escape sequence"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -2899,7 +2929,7 @@ ARROW
 UPPER "Int"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Char"
 COMMA
@@ -2908,32 +2938,52 @@ RPAREN
 NEWLINE
 IDENT "parseUnicode"
 IDENT "arr"
-IDENT "i"
+IDENT "bs"
 INDENT
 PIPE
-IDENT "i"
+IDENT "bs"
 PLUS
-INT 4
+INT 6
 GT
 IDENT "arrayLength"
 IDENT "arr"
 EQUAL
 UPPER "Err"
-STRING "invalid \\u escape"
+LPAREN
+IDENT "badUnicode"
+IDENT "bs"
+RPAREN
 NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
 IDENT "parseUnicodeAt"
 IDENT "arr"
-IDENT "i"
+IDENT "bs"
 LPAREN
 IDENT "hex4"
 IDENT "arr"
-IDENT "i"
+LPAREN
+IDENT "bs"
+PLUS
+INT 2
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "badUnicode"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Fault"
+NEWLINE
+IDENT "badUnicode"
+IDENT "bs"
+EQUAL
+UPPER "Fault"
+IDENT "bs"
+STRING "invalid \\u escape"
 NEWLINE
 IDENT "parseUnicodeAt"
 COLON
@@ -2946,7 +2996,7 @@ UPPER "Option"
 UPPER "Int"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Char"
 COMMA
@@ -2955,15 +3005,18 @@ RPAREN
 NEWLINE
 IDENT "parseUnicodeAt"
 IDENT "_arr"
-IDENT "_i"
+IDENT "bs"
 UPPER "None"
 EQUAL
 UPPER "Err"
-STRING "invalid \\u escape"
+LPAREN
+IDENT "badUnicode"
+IDENT "bs"
+RPAREN
 NEWLINE
 IDENT "parseUnicodeAt"
 IDENT "arr"
-IDENT "i"
+IDENT "bs"
 LPAREN
 UPPER "Some"
 IDENT "k"
@@ -2975,17 +3028,18 @@ IDENT "k"
 EQUAL
 IDENT "parseLowSurrogate"
 IDENT "arr"
-IDENT "i"
+IDENT "bs"
 IDENT "k"
 NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
 IDENT "parseUnicodeScalar"
+IDENT "bs"
 LPAREN
-IDENT "i"
+IDENT "bs"
 PLUS
-INT 4
+INT 6
 RPAREN
 IDENT "k"
 NEWLINE
@@ -3001,7 +3055,7 @@ ARROW
 UPPER "Int"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Char"
 COMMA
@@ -3010,61 +3064,70 @@ RPAREN
 NEWLINE
 IDENT "parseLowSurrogate"
 IDENT "arr"
-IDENT "i"
+IDENT "bs"
 IDENT "hi"
 INDENT
 PIPE
-IDENT "i"
+IDENT "bs"
 PLUS
-INT 10
+INT 12
 GT
 IDENT "arrayLength"
 IDENT "arr"
 EQUAL
 UPPER "Err"
-STRING "invalid \\u escape"
+LPAREN
+IDENT "badUnicode"
+IDENT "bs"
+RPAREN
 NEWLINE
 PIPE
 IDENT "arrayGetUnsafe"
 LPAREN
-IDENT "i"
+IDENT "bs"
 PLUS
-INT 4
+INT 6
 RPAREN
 IDENT "arr"
 NEQ
 CHAR "\\"
 EQUAL
 UPPER "Err"
-STRING "invalid \\u escape"
+LPAREN
+IDENT "badUnicode"
+IDENT "bs"
+RPAREN
 NEWLINE
 PIPE
 IDENT "arrayGetUnsafe"
 LPAREN
-IDENT "i"
+IDENT "bs"
 PLUS
-INT 5
+INT 7
 RPAREN
 IDENT "arr"
 NEQ
 CHAR "u"
 EQUAL
 UPPER "Err"
-STRING "invalid \\u escape"
+LPAREN
+IDENT "badUnicode"
+IDENT "bs"
+RPAREN
 NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
 IDENT "parseLowSurrogateAt"
-IDENT "i"
+IDENT "bs"
 IDENT "hi"
 LPAREN
 IDENT "hex4"
 IDENT "arr"
 LPAREN
-IDENT "i"
+IDENT "bs"
 PLUS
-INT 6
+INT 8
 RPAREN
 RPAREN
 NEWLINE
@@ -3080,7 +3143,7 @@ UPPER "Option"
 UPPER "Int"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Char"
 COMMA
@@ -3088,7 +3151,7 @@ UPPER "Int"
 RPAREN
 NEWLINE
 IDENT "parseLowSurrogateAt"
-IDENT "i"
+IDENT "bs"
 IDENT "hi"
 LPAREN
 UPPER "Some"
@@ -3099,11 +3162,13 @@ PIPE
 IDENT "isLowSurrogate"
 IDENT "lo"
 EQUAL
+INDENT
 IDENT "parseUnicodeScalar"
+IDENT "bs"
 LPAREN
-IDENT "i"
+IDENT "bs"
 PLUS
-INT 10
+INT 12
 RPAREN
 LPAREN
 IDENT "combineSurrogates"
@@ -3113,13 +3178,18 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
+DEDENT
+NEWLINE
 IDENT "parseLowSurrogateAt"
-IDENT "_i"
+IDENT "bs"
 IDENT "_hi"
 UNDERSCORE
 EQUAL
 UPPER "Err"
-STRING "invalid \\u escape"
+LPAREN
+IDENT "badUnicode"
+IDENT "bs"
+RPAREN
 NEWLINE
 IDENT "parseUnicodeScalar"
 COLON
@@ -3127,8 +3197,10 @@ UPPER "Int"
 ARROW
 UPPER "Int"
 ARROW
+UPPER "Int"
+ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Char"
 COMMA
@@ -3136,6 +3208,7 @@ UPPER "Int"
 RPAREN
 NEWLINE
 IDENT "parseUnicodeScalar"
+IDENT "bs"
 IDENT "j"
 IDENT "k"
 EQUAL
@@ -3156,7 +3229,10 @@ NEWLINE
 UPPER "None"
 FAT_ARROW
 UPPER "Err"
-STRING "invalid \\u escape"
+LPAREN
+IDENT "badUnicode"
+IDENT "bs"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -3658,7 +3734,7 @@ ARROW
 UPPER "Int"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Json"
 COMMA
@@ -3749,7 +3825,7 @@ UPPER "Bool"
 ARROW
 NEWLINE
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Json"
 COMMA
@@ -3773,7 +3849,11 @@ EQ_EQ
 IDENT "afterSign"
 EQUAL
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "start"
 STRING "invalid number: no digits"
+RPAREN
 NEWLINE
 PIPE
 IDENT "afterFrac"
@@ -3788,7 +3868,11 @@ IDENT "afterInt"
 EQUAL
 INDENT
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "start"
 STRING "invalid number: no digits after decimal point"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -3807,7 +3891,11 @@ CHAR "0"
 EQUAL
 INDENT
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "start"
 STRING "invalid number: leading zero"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -3815,6 +3903,7 @@ PIPE
 IDENT "isFloat"
 EQUAL
 IDENT "finishFloat"
+IDENT "start"
 LPAREN
 IDENT "subString"
 IDENT "arr"
@@ -3827,6 +3916,7 @@ PIPE
 IDENT "otherwise"
 EQUAL
 IDENT "finishInt"
+IDENT "start"
 LPAREN
 IDENT "subString"
 IDENT "arr"
@@ -3863,12 +3953,14 @@ CHAR "."
 NEWLINE
 IDENT "finishInt"
 COLON
+UPPER "Int"
+ARROW
 UPPER "String"
 ARROW
 UPPER "Int"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Json"
 COMMA
@@ -3876,6 +3968,7 @@ UPPER "Int"
 RPAREN
 NEWLINE
 IDENT "finishInt"
+IDENT "start"
 IDENT "tok"
 IDENT "end"
 EQUAL
@@ -3897,7 +3990,11 @@ NEWLINE
 UPPER "None"
 FAT_ARROW
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "start"
 IDENT "intOutOfRange"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -3914,12 +4011,14 @@ DEDENT
 NEWLINE
 IDENT "finishFloat"
 COLON
+UPPER "Int"
+ARROW
 UPPER "String"
 ARROW
 UPPER "Int"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Json"
 COMMA
@@ -3927,6 +4026,7 @@ UPPER "Int"
 RPAREN
 NEWLINE
 IDENT "finishFloat"
+IDENT "start"
 IDENT "tok"
 IDENT "end"
 EQUAL
@@ -3937,6 +4037,7 @@ INDENT
 UPPER "Some"
 IDENT "f"
 FAT_ARROW
+INDENT
 IF
 IDENT "f"
 MINUS
@@ -3944,6 +4045,7 @@ IDENT "f"
 EQ_EQ
 FLOAT 0.0
 THEN
+INDENT
 UPPER "Ok"
 LPAREN
 UPPER "JFloat"
@@ -3951,14 +4053,29 @@ IDENT "f"
 COMMA
 IDENT "end"
 RPAREN
+NEWLINE
+DEDENT
 ELSE
+INDENT
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "start"
 IDENT "floatOutOfRange"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 UPPER "None"
 FAT_ARROW
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "start"
 STRING "invalid number"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -4064,7 +4181,7 @@ ARROW
 UPPER "Json"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Json"
 COMMA
@@ -4120,7 +4237,7 @@ UPPER "Json"
 ARROW
 NEWLINE
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Json"
 COMMA
@@ -4157,7 +4274,11 @@ NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
+INDENT
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "j"
 LPAREN
 IDENT "stringConcat"
 LBRACKET
@@ -4168,6 +4289,9 @@ COMMA
 STRING "'"
 RBRACKET
 RPAREN
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -4215,7 +4339,7 @@ UPPER "Open"
 RPAREN
 LPAREN
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Json"
 COMMA
@@ -4231,7 +4355,7 @@ ARROW
 UPPER "Int"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Json"
 COMMA
@@ -4358,7 +4482,11 @@ EQUAL
 UPPER "WideDone"
 LPAREN
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "j"
 STRING "unexpected end of input"
+RPAREN
 RPAREN
 NEWLINE
 PIPE
@@ -4423,11 +4551,18 @@ IDENT "d"
 GEQ
 IDENT "maxNesting"
 EQUAL
+INDENT
 UPPER "WideDone"
 LPAREN
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "j"
 IDENT "nestingMessage"
 RPAREN
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 PIPE
 IDENT "c"
@@ -5064,7 +5199,11 @@ EQUAL
 UPPER "WideDone"
 LPAREN
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "i"
 STRING "unterminated array"
+RPAREN
 RPAREN
 NEWLINE
 PIPE
@@ -5138,7 +5277,11 @@ EQUAL
 UPPER "WideDone"
 LPAREN
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "i"
 STRING "expected ',' or ']' in array"
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
@@ -5191,7 +5334,11 @@ EQUAL
 UPPER "WideDone"
 LPAREN
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "i"
 STRING "unterminated object"
+RPAREN
 RPAREN
 NEWLINE
 PIPE
@@ -5227,7 +5374,11 @@ EQUAL
 UPPER "WideDone"
 LPAREN
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "i"
 STRING "expected string key in object"
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
@@ -5397,7 +5548,11 @@ EQUAL
 UPPER "WideDone"
 LPAREN
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "j"
 STRING "unterminated object"
+RPAREN
 RPAREN
 NEWLINE
 PIPE
@@ -5428,7 +5583,11 @@ EQUAL
 UPPER "WideDone"
 LPAREN
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "j"
 STRING "expected ':' after object key"
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
@@ -5481,7 +5640,11 @@ EQUAL
 UPPER "WideDone"
 LPAREN
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "i"
 STRING "unterminated object"
+RPAREN
 RPAREN
 NEWLINE
 PIPE
@@ -5548,7 +5711,11 @@ EQUAL
 UPPER "WideDone"
 LPAREN
 UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "i"
 STRING "expected ',' or '}' in object"
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
@@ -5563,7 +5730,7 @@ ARROW
 UPPER "Char"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "Fault"
 LPAREN
 UPPER "Json"
 COMMA
@@ -5667,9 +5834,13 @@ IDENT "otherwise"
 EQUAL
 UPPER "Err"
 LPAREN
+UPPER "Fault"
+IDENT "j"
+LPAREN
 IDENT "unexpectedChar"
 IDENT "j"
 IDENT "c"
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
@@ -5823,14 +5994,32 @@ NEWLINE
 IDENT "parse"
 IDENT "s"
 EQUAL
-IDENT "parseTop"
-LPAREN
+INDENT
+LET
+IDENT "arr"
+EQUAL
 IDENT "stringToChars"
 IDENT "s"
+NEWLINE
+IDENT "parseTop"
+LPAREN
+IDENT "faultText"
+IDENT "arr"
+INT 0
+INT 1
 RPAREN
+IDENT "arr"
+NEWLINE
+DEDENT
 NEWLINE
 IDENT "parseTop"
 COLON
+LPAREN
+UPPER "Fault"
+ARROW
+UPPER "String"
+RPAREN
+ARROW
 UPPER "Array"
 UPPER "Char"
 ARROW
@@ -5839,16 +6028,10 @@ UPPER "String"
 UPPER "Json"
 NEWLINE
 IDENT "parseTop"
+IDENT "render"
 IDENT "arr"
 EQUAL
-DO
-INDENT
-LPAREN
-IDENT "v"
-COMMA
-IDENT "j"
-RPAREN
-LARROW
+MATCH
 IDENT "readValue"
 IDENT "arr"
 LPAREN
@@ -5856,8 +6039,25 @@ IDENT "skipWs"
 IDENT "arr"
 INT 0
 RPAREN
+INDENT
+UPPER "Err"
+IDENT "fault"
+FAT_ARROW
+UPPER "Err"
+LPAREN
+IDENT "render"
+IDENT "fault"
+RPAREN
 NEWLINE
+UPPER "Ok"
+LPAREN
+IDENT "v"
+COMMA
+IDENT "j"
+RPAREN
+FAT_ARROW
 IDENT "ensureEnd"
+IDENT "render"
 IDENT "arr"
 LPAREN
 IDENT "skipWs"
@@ -5870,6 +6070,12 @@ DEDENT
 NEWLINE
 IDENT "ensureEnd"
 COLON
+LPAREN
+UPPER "Fault"
+ARROW
+UPPER "String"
+RPAREN
+ARROW
 UPPER "Array"
 UPPER "Char"
 ARROW
@@ -5882,6 +6088,7 @@ UPPER "String"
 UPPER "Json"
 NEWLINE
 IDENT "ensureEnd"
+IDENT "render"
 IDENT "arr"
 IDENT "j"
 IDENT "v"
@@ -5899,7 +6106,222 @@ PIPE
 IDENT "otherwise"
 EQUAL
 UPPER "Err"
+LPAREN
+IDENT "render"
+LPAREN
+UPPER "Fault"
+IDENT "j"
 STRING "trailing characters after JSON value"
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "faultText"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Fault"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "faultText"
+IDENT "arr"
+IDENT "start"
+IDENT "lineNo"
+LPAREN
+UPPER "Fault"
+IDENT "i"
+IDENT "why"
+RPAREN
+EQUAL
+INDENT
+LET
+LPAREN
+IDENT "line"
+COMMA
+IDENT "column"
+RPAREN
+EQUAL
+IDENT "locate"
+IDENT "arr"
+IDENT "start"
+IDENT "lineNo"
+LPAREN
+IDENT "start"
+PLUS
+IDENT "i"
+RPAREN
+NEWLINE
+IDENT "stringConcat"
+LBRACKET
+STRING "line "
+COMMA
+IDENT "intToString"
+IDENT "line"
+COMMA
+STRING ", column "
+COMMA
+IDENT "intToString"
+IDENT "column"
+COMMA
+STRING ": "
+COMMA
+IDENT "why"
+COMMA
+RBRACKET
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "locate"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+LPAREN
+UPPER "Int"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+IDENT "locate"
+IDENT "arr"
+IDENT "from"
+IDENT "lineNo"
+IDENT "target"
+EQUAL
+IDENT "wideFinish"
+IDENT "step"
+LPAREN
+IDENT "go"
+IDENT "from"
+IDENT "lineNo"
+IDENT "from"
+IDENT "charChunk"
+RPAREN
+INDENT
+WHERE
+INDENT
+IDENT "stop"
+EQUAL
+IDENT "min"
+IDENT "target"
+LPAREN
+IDENT "arrayLength"
+IDENT "arr"
+RPAREN
+NEWLINE
+IDENT "step"
+LPAREN
+IDENT "i"
+COMMA
+IDENT "line"
+COMMA
+IDENT "lineStart"
+RPAREN
+EQUAL
+IDENT "go"
+IDENT "i"
+IDENT "line"
+IDENT "lineStart"
+IDENT "charChunk"
+NEWLINE
+IDENT "go"
+IDENT "i"
+IDENT "line"
+IDENT "lineStart"
+IDENT "k"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "stop"
+EQUAL
+UPPER "WideDone"
+LPAREN
+IDENT "line"
+COMMA
+IDENT "target"
+MINUS
+IDENT "lineStart"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "k"
+EQ_EQ
+INT 0
+EQUAL
+UPPER "WideMore"
+LPAREN
+IDENT "i"
+COMMA
+IDENT "line"
+COMMA
+IDENT "lineStart"
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "\n"
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+LPAREN
+IDENT "line"
+PLUS
+INT 1
+RPAREN
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+IDENT "line"
+IDENT "lineStart"
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -7776,16 +8198,18 @@ ELSE
 INDENT
 IDENT "next"
 LPAREN
-IDENT "lineResult"
-IDENT "lineNo"
-LPAREN
 IDENT "parseTop"
+LPAREN
+IDENT "faultText"
+IDENT "arr"
+IDENT "start"
+IDENT "lineNo"
+RPAREN
 LPAREN
 IDENT "sliceChars"
 IDENT "arr"
 IDENT "start"
 IDENT "e"
-RPAREN
 RPAREN
 CONS
 IDENT "acc"
@@ -7897,53 +8321,6 @@ NEWLINE
 IDENT "out"
 NEWLINE
 DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "lineResult"
-COLON
-UPPER "Int"
-ARROW
-UPPER "Result"
-UPPER "String"
-UPPER "Json"
-ARROW
-UPPER "Result"
-UPPER "String"
-UPPER "Json"
-NEWLINE
-IDENT "lineResult"
-UNDERSCORE
-LPAREN
-UPPER "Ok"
-IDENT "j"
-RPAREN
-EQUAL
-UPPER "Ok"
-IDENT "j"
-NEWLINE
-IDENT "lineResult"
-IDENT "lineNo"
-LPAREN
-UPPER "Err"
-IDENT "e"
-RPAREN
-EQUAL
-INDENT
-UPPER "Err"
-LPAREN
-IDENT "stringConcat"
-LBRACKET
-STRING "line "
-COMMA
-IDENT "intToString"
-IDENT "lineNo"
-COMMA
-STRING ": "
-COMMA
-IDENT "e"
-RBRACKET
-RPAREN
 NEWLINE
 DEDENT
 NEWLINE
