@@ -1,7 +1,8 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/alias_member_missing.mdk:6:26: unbound variable `M.insert`: module `map` has no export `insert`
+error: test/error_quality_fixtures/resolve/alias_member_missing.mdk:6:26: unbound variable `M.insert`: module `map` has no export `insert`; did you mean `M.set`?
   |
 6 |   println (debug (M.size (M.insert 1 2 (M.fromList [])) + S.size s))
   |                           ^
+  help: did you mean `M.set`?
