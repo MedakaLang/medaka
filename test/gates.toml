@@ -567,6 +567,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -4403,6 +4404,7 @@ oracles = []
 sources = ["pds/*", "docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -4466,6 +4468,7 @@ oracles = []
 sources = ["pds/backup.sh"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # Builds pdsd (as upgrade_layout_e2e does) and runs pds/tools/restore_drill.sh over
@@ -4485,6 +4488,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # S-1-dist-tarball (#74 D3: native distribution, Linux tarball arm; tracking
