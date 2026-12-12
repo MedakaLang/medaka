@@ -404,6 +404,35 @@ test "an interface another language names differently is answered with ours" = e
     expectEqual [] (filter ((bad, sug) => bad == sug) interfaceAliases),
   ]
 
+test "a type of a module the file does not import is answered with its import" =
+  let exports = [("bytes", ["Bytes"]), ("blob", ["Bytes", "load"])]
+  expectEqual
+    [
+      "unknown type `Bytes`; add `import blob.{Bytes}` or `import bytes.{Bytes}`",
+      "unknown type `Byte`; did you mean `Bytes`?",
+      "unknown type `load`",
+      "unbound variable `Bytes`",
+      "unknown type `Bytes`; add `import mine.{Bytes}`, `import blob.{Bytes}` or `import bytes.{Bytes}`",
+    ]
+    (map
+      ppResError
+      (withStdlibExports exports [
+        UnknownType "Bytes" None (Some "Byte"),
+        UnknownType "Byte" None (Some "Bytes"),
+        UnknownType "load" None None,
+        UnboundVariable "Bytes" None None,
+        UnknownTypeExported "Bytes" ["mine"] None,
+      ]))
+
+test "a type no import binds is one of the names the driver looks up" =
+  expectEqual
+    ["Bytes", "Map"]
+    (hintableUnboundNames [
+      UnknownType "Bytes" None None,
+      UnknownTypeExported "Map" ["map"] None,
+      UnknownInterface "Show" None,
+    ])
+
 renamedWith : List (String, List String) -> String -> List String
 renamedWith exports name =
   map ppResError (withStdlibExports exports [UnboundVariable name None None])

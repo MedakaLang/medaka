@@ -146,6 +146,7 @@ import frontend.visibility.{
   expandMemberNames,
   coreExports,
   nsValues,
+  nsTypes,
   nsFieldOwners,
   nsCtorOrigins,
   exportsIn,
@@ -1316,13 +1317,16 @@ unexportedBareErrors cur env scope n = match renamedIn env n
       [UnboundVariable n cur (suggestName env scope n)]
 
 -- The driver's post-pass over a module's resolve errors: an
--- `UnboundVariable` whose name a module of `exports` exports becomes the
--- import hint, naming every such module, ahead of any edit-distance guess.
--- `exports` is (module id, exported value names) for modules this file does
--- not import, so the import arm of `unboundVarErrors` cannot have fired for
--- them.  Where it fired for a module the file does import, the others follow
--- it: an import made for another name says nothing about which module this
--- one was meant to come from.
+-- `UnboundVariable` or an `UnknownType` whose name a module of `exports`
+-- exports becomes the import hint, naming every such module, ahead of any
+-- edit-distance guess.  `exports` is (module id, exported value and type
+-- names) for modules this file does not import, so the import arm of
+-- `unboundVarErrors` or `unknownTypeErrors` cannot have fired for them.  Where
+-- it fired for a module the file does import, the others follow it: an import
+-- made for another name says nothing about which module this one was meant to
+-- come from.  A value is spelled lowercase and a type capitalized, so one list
+-- holds both; a constructor spelling in an expression is not a type's name to
+-- import, and is left as it is.
 export
 withStdlibExports : List (String, List String) -> List ResError -> List ResError
 withStdlibExports [] errs = errs
@@ -1330,12 +1334,24 @@ withStdlibExports exports errs = map (hintFromExports exports) errs
 
 hintFromExports : List (String, List String) -> ResError -> ResError
 hintFromExports exports (UnboundVariable n l s) =
-  match sortUniqS (flatMap (matchesExport n) exports)
+  if spellingNs n == NsCtor then
+    UnboundVariable n l s
+  else match sortUniqS (flatMap (matchesExport n) exports)
     [] => renamedHint exports n l s
     mods => UnboundVariableExported n mods l
 hintFromExports exports (UnboundVariableExported n imported l) =
   let others = sortUniqS (flatMap (matchesExport n) exports)
   UnboundVariableExported
+    n
+    (imported ++ filter (m => not (contains m imported)) others)
+    l
+hintFromExports exports (UnknownType n l s) =
+  match sortUniqS (flatMap (matchesExport n) exports)
+    mods@(_ :: _) if spellingNs n == NsCtor => UnknownTypeExported n mods l
+    _ => UnknownType n l s
+hintFromExports exports (UnknownTypeExported n imported l) =
+  let others = sortUniqS (flatMap (matchesExport n) exports)
+  UnknownTypeExported
     n
     (imported ++ filter (m => not (contains m imported)) others)
     l
@@ -1379,6 +1395,8 @@ hintableName (UnboundVariable n _ _) = match splitOnChar '.' n
     None => [n]
   _ => []
 hintableName (UnboundVariableExported n _ _) = [n]
+hintableName (UnknownType n _ _) = [n]
+hintableName (UnknownTypeExported n _ _) = [n]
 hintableName _ = []
 
 -- The value names a module's own declarations export: the direct half of
@@ -1386,6 +1404,11 @@ hintableName _ = []
 export
 exportedValueNames : List Decl -> List String
 exportedValueNames prog = directIn nsValues prog
+
+-- The type names a module's own declarations export, read the same way.
+export
+exportedTypeNames : List Decl -> List String
+exportedTypeNames prog = directIn nsTypes prog
 
 -- module ids (of modules this file already imports) that export `n` as a
 -- value — deliberately NOT scope/local-shadow aware, since `unboundVarErrors`

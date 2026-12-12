@@ -131,6 +131,7 @@ dvbName : ResError -> String
 emptyAdds : ImportAdds
 emptyScope : Scope
 expandMemberErrs : (String -> Option ModuleExports) -> ModuleExports -> UseMember -> List ResError
+exportedTypeNames : List Decl -> List String
 exportedValueNames : List Decl -> List String
 externNames : List Decl -> List String
 externSpelling : Decl -> List String

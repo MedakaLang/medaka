@@ -23,8 +23,8 @@ import driver.diagnostics.{
   FrontInput(..), FrontPolicy(..), FrontProgram(..), FrontOutput(..), Diag(..),
   diagIdText, passCacheRef, PassCaches(..), PassEntry(..), checkJsonFileParts,
   sourceCheckFiles, ppCheckJson, checkJsonText, stdlibExportsReader,
-  desugaredModPairs, checkedGuardLines, ChainSteps(..), ppDiagCliSrc,
-  DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
+  exportsAmong, desugaredModPairs, checkedGuardLines, ChainSteps(..),
+  ppDiagCliSrc, DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
   internalFrontWalk, guardedFrontWalk, diagOfCarried, rawPassRows, carriedKept,
   GraphWarnings(..), deriveErrToDiag, guardWarnToDiag, preludeShadowWarnToDiag,
   diagOfTypeError, servedResolve, LibraryTrees(..), noLibraryTrees,
@@ -2248,3 +2248,16 @@ test "a project run's warnings drop the carried guard rows, a check's keep every
       ["R-CANNOT-DERIVE", "W-PRELUDE-METHOD-SHADOW"]
       (kept ProjectRunWarnings),
   ]
+
+test "a module is read for the values and the types it exports, not its constructors" =
+  let shapes =
+    "public export data Shape = Circle Int\n\ndata Hidden = Hidden\n\nexport\narea : Shape -> Int\narea _ = 0\n\nside : Int\nside = 1\n"
+  expectEqual
+    [("shapes", ["area", "Shape"])]
+    (exportsAmong
+      ["Shape", "Circle", "Hidden", "area", "side"]
+      [
+        ("shapes", shapes),
+        ("broken", "export data = ="),
+        ("other", "export\nfar : Int\nfar = 1\n"),
+      ])

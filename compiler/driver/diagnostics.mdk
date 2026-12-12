@@ -82,6 +82,7 @@ import frontend.resolve.{
   withStdlibExports,
   hintableUnboundNames,
   exportedValueNames,
+  exportedTypeNames,
 }
 import frontend.ast.{SiblingPair(..)}
 import frontend.visibility.{
@@ -238,8 +239,8 @@ diagOfResError e =
 
 -- ── the stdlib import hint ──────────────────────────────────────────────────
 --
--- An unbound name that a stdlib module exports gets "did you forget to
--- import …", even when the file imports nothing.  Resolve only knows the
+-- An unbound name or an unknown type that a stdlib module exports gets "did
+-- you forget to import …", even when the file imports nothing.  Resolve only knows the
 -- modules a program loads, so the names the rest of the stdlib exports come in
 -- through `exportsFor`, an explicit argument of every analysis below: given the
 -- unbound names, it returns (module id, which of them that module exports).
@@ -303,7 +304,8 @@ moduleExportsAmong : List String ->
 moduleExportsAmong names (mid, src) = match parseResult src
   Err _ => []
   Ok decls =>
-    match filterList (n => contains n names) (exportedValueNames decls)
+    let exported = exportedValueNames decls ++ exportedTypeNames decls
+    match filterList (n => contains n names) exported
       [] => []
       found => [(mid, found)]
 
