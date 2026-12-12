@@ -1,5 +1,5 @@
 # META
-source_lines=4022
+source_lines=4023
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -920,6 +920,7 @@ rejectedCtorSpelling (UnknownConstructor n _ _) = [n]
 rejectedCtorSpelling (TypeOnlyCtor n _ _ _) = [n]
 rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
 rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]
+rejectedCtorSpelling (CtorTypeNotImported n _ _) = [n]
 rejectedCtorSpelling (AmbiguousConstructor n _ _) = [n]
 rejectedCtorSpelling (AmbiguousAliasCtor n _ _) = [n]
 rejectedCtorSpelling _ = []
@@ -4177,6 +4178,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "rejectedCtorSpelling" ((PCon "TypeOnlyCtor" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "NewtypeCtorUnbound" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AbstractCtorUnbound" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "rejectedCtorSpelling" ((PCon "CtorTypeNotImported" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousConstructor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousAliasCtor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" (PWild) (EListLit))
@@ -4864,6 +4866,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "rejectedCtorSpelling" ((PCon "TypeOnlyCtor" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "NewtypeCtorUnbound" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AbstractCtorUnbound" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "rejectedCtorSpelling" ((PCon "CtorTypeNotImported" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousConstructor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousAliasCtor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" (PWild) (EListLit))

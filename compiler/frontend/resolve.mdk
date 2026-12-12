@@ -307,6 +307,10 @@ public export data ResError =
   | AbstractCtorUnbound String String (Option Loc)
   -- ctor spelling, declaring module: the same occurrence of a constructor of
   -- a type its declaring module exports abstractly.
+  | CtorTypeNotImported String (List (String, String)) (Option Loc)
+  -- constructor, then (declaring module, type) for each type with that
+  -- constructor in a module the file imports: a constructor occurrence that
+  -- nothing binds because no import names its type.
   | PrivilegedReexport String String (Option Loc)
   -- name, subject module: a test sibling's `export import` of its subject
   -- names something the subject does not export, which the sibling sees only
@@ -501,6 +505,7 @@ resErrorLoc (AbstractCtorImport _ _ _ l) = l
 resErrorLoc (TypeOnlyCtor _ _ _ l) = l
 resErrorLoc (NewtypeCtorUnbound _ l) = l
 resErrorLoc (AbstractCtorUnbound _ _ l) = l
+resErrorLoc (CtorTypeNotImported _ _ l) = l
 resErrorLoc (EffectLabelNoMembers _ _ l) = l
 resErrorLoc (UnknownModule _ l) = l
 resErrorLoc (NonRecursiveValueLet _ l) = l
@@ -927,8 +932,36 @@ ctorOccurrenceErrs env n cur = match unboundCtorErrs env n cur
     if isSome (namespaceBinding env.bareScope NsCtor n) then
       ambiguousCtorErrors env n cur
     else
-      [UnknownConstructor n cur (suggestCtor n)]
+      unknownCtorErrors env n cur
   errs => errs
+
+-- The error for a constructor spelling [n] in a pattern, which nothing binds:
+-- the import that would bind it, when a module the file imports has it.
+unknownCtorErrors : Env -> String -> Option Loc -> List ResError
+unknownCtorErrors env n cur = match ctorHomes env n
+  [] => [UnknownConstructor n cur (suggestCtor n)]
+  homes => [CtorTypeNotImported n homes cur]
+
+-- (declaring module, type) for each type with a constructor [n] that a module
+-- the file imports exports.  The import of the module was made for another of
+-- its names; the constructor comes with its type, as `T(..)`.
+ctorHomes : Env -> String -> List (String, String)
+ctorHomes env n =
+  dedupBy
+    homeKey
+    (flatMap (ctorHomeIn env n) (map fst env.importedModuleValues))
+
+homeKey : (String, String) -> String
+homeKey (m, t) = "\{m}.\{t}"
+
+-- The import that binds the constructors of type [t] of module [m].
+ctorImport : (String, String) -> String
+ctorImport (m, t) = "`import \{m}.{\{t}(..)}`"
+
+ctorHomeIn : Env -> String -> String -> List (String, String)
+ctorHomeIn env n mid = match andThen (env.exportsOf mid) (typeOfCtor n)
+  Some t => [(typeDeclarer env mid t, t)]
+  None => []
 
 -- The interface peer, shared by all four interface-occurrence positions.
 --
@@ -1265,15 +1298,22 @@ missingMember exp n alias bare cur =
 unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unboundBareErrors cur env scope n = match dedup (modulesExportingName env n)
   mods@(_ :: _) => [UnboundVariableExported n mods cur]
-  [] => match renamedIn env n
-    Some (sug, mods) => [UnboundVariableRenamed n sug mods cur]
-    None =>
-      if isImportedModuleName env n then
-        [UnboundVariableIsModule n cur]
-      else if isSome (lookupAssoc n foreignKeywordNotes) then
-        [UnboundVariable n cur None]
-      else
-        [UnboundVariable n cur (suggestName env scope n)]
+  [] => match ctorHomes env n
+    homes@(_ :: _) => [CtorTypeNotImported n homes cur]
+    [] => unexportedBareErrors cur env scope n
+
+-- The error for [n], a name that no module the file imports exports under
+-- that spelling, as a value or as a constructor.
+unexportedBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unexportedBareErrors cur env scope n = match renamedIn env n
+  Some (sug, mods) => [UnboundVariableRenamed n sug mods cur]
+  None =>
+    if isImportedModuleName env n then
+      [UnboundVariableIsModule n cur]
+    else if isSome (lookupAssoc n foreignKeywordNotes) then
+      [UnboundVariable n cur None]
+    else
+      [UnboundVariable n cur (suggestName env scope n)]
 
 -- The driver's post-pass over a module's resolve errors: an
 -- `UnboundVariable` whose name a module of `exports` exports becomes the
@@ -1629,6 +1669,30 @@ foreignValueAliases = [
   ("unwrap_or", "optionOr"),
   ("getOrElse", "optionOr"),
   ("withDefault", "optionOr"),
+  ("true", "True"),
+  ("false", "False"),
+]
+
+-- The same for a type of the prelude.
+foreignTypeAliases : List (String, String)
+foreignTypeAliases = [
+  ("Integer", "Int"),
+  ("Double", "Float"),
+  ("Boolean", "Bool"),
+  ("Str", "String"),
+  ("Text", "String"),
+]
+
+-- An interface of the prelude under the name another language gives it.
+export
+interfaceAliases : List (String, String)
+interfaceAliases = [
+  ("Show", "Debug"),
+  ("Functor", "Mappable"),
+  ("Monad", "Thenable"),
+  ("PartialEq", "Eq"),
+  ("PartialOrd", "Ord"),
+  ("Hash", "Hashable"),
 ]
 
 -- A value another language's library has under one name and this one has under
@@ -1845,9 +1909,10 @@ modulesExportingType env n =
     (map fst env.importedModuleValues)
 
 suggestType : Env -> String -> Option String
-suggestType env n = match lookupAssoc n haskellTypeAliases
-  Some sug => Some sug
-  None => suggestTypeFuzzy env n
+suggestType env n =
+  match lookupAssoc n (haskellTypeAliases ++ foreignTypeAliases)
+    Some sug => Some sug
+    None => suggestTypeFuzzy env n
 
 suggestTypeFuzzy : Env -> String -> Option String
 suggestTypeFuzzy env n
@@ -3436,6 +3501,8 @@ resErrorSexp (TypeOnlyCtor n t m _) =
 resErrorSexp (NewtypeCtorUnbound n _) = "(NewtypeCtorUnbound \{escStr n})"
 resErrorSexp (AbstractCtorUnbound n m _) =
   "(AbstractCtorUnbound \{escStr n} \{escStr m})"
+resErrorSexp (CtorTypeNotImported n homes _) =
+  "(CtorTypeNotImported \{escStr n} \{joinWith " " (map (home => escStr (homeKey home)) homes)})"
 resErrorSexp (EffectLabelNoMembers n m _) =
   "(EffectLabelNoMembers \{escStr n} \{escStr m})"
 resErrorSexp (UnknownModule n _) = "(UnknownModule " ++ escStr n ++ ")"
@@ -3573,13 +3640,15 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
 -- `` `import m.{n}` `` for each module exporting `n`, joined as alternatives:
 -- "`import a.{n}`, `import b.{n}` or `import c.{n}`".
 importChoices : String -> List String -> String
-importChoices n ms =
-  let choices = map (m => "`import \{m}.{\{n}}`") ms
-  match reverseL choices
-    [] => ""
-    [only] => only
-    lastChoice :: earlier =>
-      "\{joinWith ", " (reverseL earlier)} or \{lastChoice}"
+importChoices n ms = orChoices (map (m => "`import \{m}.{\{n}}`") ms)
+
+-- Remedies of which any one will do, as a phrase: `a`, `a or b`, `a, b or c`.
+orChoices : List String -> String
+orChoices choices = match reverseL choices
+  [] => ""
+  [only] => only
+  lastChoice :: earlier =>
+    "\{joinWith ", " (reverseL earlier)} or \{lastChoice}"
 
 -- The remedy of an internal-extern error where the module stands: the manifest
 -- key of its own project, or nothing to apply when it is a dependency's module.
@@ -3659,7 +3728,10 @@ ppResError (DuplicateDefinition "prelude interface" n _) =
   "`\{n}` is a prelude interface, and a program's interface cannot share its name; rename the interface"
 ppResError (DuplicateDefinition k n _) =
   "duplicate definition of `\{n}`; rename this \{k}"
-ppResError (UnknownInterface n _) = "unknown interface `\{n}`"
+ppResError (UnknownInterface n _) = match lookupAssoc n interfaceAliases
+  Some sug =>
+    "unknown interface `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug
+  None => "unknown interface `\{n}`"
 ppResError (TypeAsInterface n _) =
   "`\{n}` is a type, not an interface: in a type, `=>` follows a constraint. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
 ppResError (MethodNotInInterface m i _) =
@@ -3694,6 +3766,8 @@ ppResError (NewtypeCtorUnbound n _) =
   "unknown constructor `\{n}`: \{newtypeCtorRemedy}"
 ppResError (AbstractCtorUnbound n m _) =
   "unknown constructor `\{n}`: \{withheldCtorRemedy DeclAbstractData (dottedBare n) m}"
+ppResError (CtorTypeNotImported n homes _) =
+  "unknown constructor `\{n}`; add \{orChoices (map ctorImport homes)}"
 ppResError (AbstractCtorImport n t m _) =
   "`\{n}` is a constructor of `\{t}`, which module `\{m}` exports abstractly; declare `\{t}` a `public export data` in `\{m}`"
 ppResError (PrivilegedReexport n m _) =
@@ -3832,6 +3906,7 @@ resErrorCode (AbstractCtorImport _ _ _ _) = RAbstractCtorImport
 resErrorCode (TypeOnlyCtor _ _ _ _) = RUnknownCtor
 resErrorCode (NewtypeCtorUnbound _ _) = RUnknownCtor
 resErrorCode (AbstractCtorUnbound _ _ _) = RUnknownCtor
+resErrorCode (CtorTypeNotImported _ _ _) = RUnknownCtor
 resErrorCode (EffectLabelNoMembers _ _ _) = REffectLabelNoMembers
 resErrorCode (UnknownModule _ _) = RUnknownModule
 resErrorCode (NonRecursiveValueLet _ _) = RNonrecValueLet

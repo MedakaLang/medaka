@@ -60,6 +60,7 @@ import frontend.resolve.{
   withStdlibExports,
   haskellValueAliases,
   foreignValueAliases,
+  interfaceAliases,
   libraryRenames,
   mapOriginsInDecl,
   importNamesIn,
@@ -348,6 +349,60 @@ test "the other spelling is found in a module the file already imports" =
     (resolvedErrors
         (resolveGraph (openWalk catalogDecls scopeCore) renamedImportGraph)
       |> map ppResError)
+
+-- `shapes` exports two types with their constructors; the importer imports
+-- one of its functions and writes the constructors.
+ctorImportGraph : String -> List (String, List Decl)
+ctorImportGraph entry = [
+  (
+    "shapes",
+    desugar
+      (parse
+        "public export data Shape = Circle Int | Square Int\n\npublic export data Tint = Red | Blue\n\nexport\narea : Shape -> Int\narea _ = 0\n"),
+  ),
+  ("entry", desugar (parse entry)),
+]
+
+ctorImportErrors : String -> List String
+ctorImportErrors entry =
+  resolvedErrors
+      (resolveGraph (openWalk catalogDecls scopeCore) (ctorImportGraph entry))
+    |> map ppResError
+
+test "a constructor whose type no import names is answered with the import that binds it" = expectAll
+  [
+    expectEqual
+      ["unknown constructor `Circle`; add `import shapes.{Shape(..)}`"]
+      (ctorImportErrors "import shapes.{area}\nmain = area (Circle 1)\n"),
+    expectEqual
+      ["unknown constructor `Red`; add `import shapes.{Tint(..)}`"]
+      (ctorImportErrors
+        "import shapes.{area}\nisRed t = match t\n  Red => 1\n  _ => 0\nmain = area\n"),
+    expectEqual
+      ["unknown constructor `Circle`; add `import shapes.{Shape(..)}`"]
+      (ctorImportErrors "import shapes as S\nmain = S.area (Circle 1)\n"),
+    expectEqual
+      []
+      (ctorImportErrors
+        "import shapes.{Shape(..), area}\nmain = area (Circle 1)\n"),
+    expectEqual
+      ["unbound variable `Triangle`"]
+      (ctorImportErrors "import shapes.{area}\nmain = area (Triangle 1)\n"),
+  ]
+
+test "an interface another language names differently is answered with ours" = expectAll
+  [
+    expectEqual
+      [
+        "unknown interface `Show`; did you mean `Debug`?",
+        "unknown interface `Monad`; did you mean `Thenable`? (Haskell's `Monad` is `Thenable` in Medaka)",
+        "unknown interface `Speak`",
+      ]
+      (map
+        (n => ppResError (UnknownInterface n None))
+        ["Show", "Monad", "Speak"]),
+    expectEqual [] (filter ((bad, sug) => bad == sug) interfaceAliases),
+  ]
 
 renamedWith : List (String, List String) -> String -> List String
 renamedWith exports name =

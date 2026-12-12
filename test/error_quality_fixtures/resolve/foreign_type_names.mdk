@@ -1,0 +1,10 @@
+half : Integer -> Double
+half n = 0.5
+
+known : Boolean
+known = true
+
+shown : Show a => a -> Str
+shown x = "x"
+
+main = println (shown (half 1))

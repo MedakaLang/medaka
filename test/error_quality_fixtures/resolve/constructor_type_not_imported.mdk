@@ -1,0 +1,11 @@
+import json.{parse}
+import process.{run}
+
+label : Int -> String
+label n = match parse "1"
+  Ok (JInt k) => "int"
+  _ => "other"
+
+quiet = Null
+
+main = println (label 1)

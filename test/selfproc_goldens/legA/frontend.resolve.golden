@@ -102,6 +102,9 @@ coreUseErrorsOf : ModuleExports -> Decl -> List ResError
 coreUsePaths : List Decl -> List UsePath
 ctorAmbiguity : Env -> String -> Option (List String)
 ctorDeclsBoundBy : Map String (List Decl) -> Map String ModuleExports -> List UsePath -> List Decl
+ctorHomeIn : Env -> String -> String -> List (String, String)
+ctorHomes : Env -> String -> List (String, String)
+ctorImport : (String, String) -> String
 ctorNamesByDeclarer : List (String, String, List String) -> Map String (Map String Unit) -> Map String (Map String Unit)
 ctorOccurrenceErrs : Env -> String -> Option Loc -> List ResError
 dbName : ResError -> String
@@ -153,6 +156,7 @@ foldDeclProvenance : (UsePath -> String -> String) -> (Map String (List String),
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
 foldMergedProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
 foreignKeywordNotes : List (String, String)
+foreignTypeAliases : List (String, String)
 foreignValueAliases : List (String, String)
 funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
 hasNullaryClause : List FunClause -> Bool
@@ -167,6 +171,7 @@ hintFromExports : List (String, List String) -> ResError -> ResError
 hintPastSubject : Map String ModuleExports -> Option (String, List Decl) -> ResError -> ResError
 hintableName : ResError -> List String
 hintableUnboundNames : List ResError -> List String
+homeKey : (String, String) -> String
 ifaceDefaultArityErrors : IfaceMethod -> List ResError
 ifaceMethodCollisions : List Decl -> List ResError
 ifaceMethodCollisionsGo : Map String String -> List (String, List (String, Option Loc)) -> List ResError
@@ -192,6 +197,7 @@ importerSubject : List SiblingPair -> List (String, List Decl) -> String -> Opti
 indexOwners : List (String, (String, String)) -> Map String (List (String, String)) -> Map String (List (String, String))
 insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
 insertPat : Pat -> StampEnv -> StampEnv
+interfaceAliases : List (String, String)
 internalExterns : List String
 internalGuardFor : Bool -> TrustClass -> InternalGuard
 internalRemedy : TrustClass -> String
@@ -251,6 +257,7 @@ openGuard : InternalGuard
 openWalk : List Decl -> List Decl -> ResolveWalk
 optStrEq : Option String -> String -> Bool
 orBinderErrors : Option Loc -> List Pat -> List ResError
+orChoices : List String -> String
 originName : (String, String, List String) -> String
 orphanSigError : Map String Unit -> List String -> (String, Option Loc) -> List ResError
 orphanSignatureErrors : List Decl -> List ResError
@@ -418,6 +425,8 @@ typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unboundCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unexportedBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unknownCtorErrors : Env -> String -> Option Loc -> List ResError
 unknownTypeErrors : Env -> String -> Option Loc -> List ResError
 unmergedDecl : (String -> String) -> (String, String, List String) -> List (String, String)
 unqualAliasDecl : List String -> (Ns -> String -> Option NameRef) -> (String -> Option NameRef) -> Decl -> Decl

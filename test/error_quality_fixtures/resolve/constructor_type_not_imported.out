@@ -1,0 +1,11 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/resolve/constructor_type_not_imported.mdk:5:10: unknown constructor `JInt`; add `import json.{Json(..)}`
+  |
+5 | label n = match parse "1"
+  |           ^
+error: test/error_quality_fixtures/resolve/constructor_type_not_imported.mdk:9:8: unknown constructor `Null`; add `import process.{PipeChoice(..)}`
+  |
+9 | quiet = Null
+  |         ^
