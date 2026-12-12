@@ -682,7 +682,9 @@ and script helpers unsigned is the easiest way.
 
 `medaka check file.mdk` prints the signature it inferred for each top-level name,
 row included: `shout : String -> <Stdout> Unit`. To sign a helper, leave the
-signature off, run `check`, and paste the line it prints.
+signature off, run `check`, and paste the line it prints. `medaka lint` warns about
+each top-level name but `main` that has no signature, so a script kept for later ends
+up signed this way, and one written to run once need not be.
 
 ```medaka
 shout : String -> <IO> Unit
