@@ -309,8 +309,9 @@ test "applications headed by different constructors are one mismatch of the whol
   let int = tconBuiltin "Int"
   let string = tconBuiltin "String"
   let listOf = TApp (tconBuiltin "List")
-  let optionOf = TApp (tconBuiltin "Option")
-  let resultOf = e a => TApp (TApp (tconBuiltin "Result") e) a
+  let optionOf = TApp (tconFrom (OriginModule "core") "Option")
+  let resultOf =
+    e a => TApp (TApp (tconFrom (OriginModule "core") "Result") e) a
   unify m (optionOf (listOf int)) (listOf int)
   unify m (resultOf string int) (optionOf int)
   unify m (TApp (TRigid "f") int) (TApp (TRigid "g") string)
@@ -328,7 +329,10 @@ test "a clash of heads binds no variable in the arguments" =
   let m = fresh ()
   let a = freshVar m ()
   let int = tconBuiltin "Int"
-  unify m (TApp (tconBuiltin "Option") a) (TApp (tconBuiltin "List") int)
+  unify
+    m
+    (TApp (tconFrom (OriginModule "core") "Option") a)
+    (TApp (tconBuiltin "List") int)
   let bound = match normalize a
     TVar _ => False
     _ => True

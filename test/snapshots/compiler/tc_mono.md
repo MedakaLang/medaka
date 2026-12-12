@@ -491,8 +491,8 @@ spineHeadsClash a b = match (concreteSpineHead a, concreteSpineHead b)
 concreteSpineHead : Mono -> Option Mono
 concreteSpineHead m = match peelQual m
   TApp f _ => concreteSpineHead f
-  TCon n o => Some (TCon n o)
-  TRigid n => Some (TRigid n)
+  head@(TCon _ _) => Some head
+  head@(TRigid _) => Some head
   _ => None
 
 rigidOrConName : Mono -> String
@@ -2476,7 +2476,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "spineHeadsClash" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "spineHeadsClash" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "concreteSpineHead") (EVar "a")) (EApp (EVar "concreteSpineHead") (EVar "b"))) (arm (PTuple (PCon "Some" (PCon "TCon" (PVar "x") (PVar "ox"))) (PCon "Some" (PCon "TCon" (PVar "y") (PVar "oy")))) () (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EVar "x")) (EVar "ox")) (EVar "y")) (EVar "oy")))) (arm (PTuple (PCon "Some" (PVar "x")) (PCon "Some" (PVar "y"))) () (EBinOp "/=" (EApp (EVar "rigidOrConName") (EVar "x")) (EApp (EVar "rigidOrConName") (EVar "y")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "concreteSpineHead" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))
-(DFunDef false "concreteSpineHead" ((PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "f") PWild) () (EApp (EVar "concreteSpineHead") (EVar "f"))) (arm (PCon "TCon" (PVar "n") (PVar "o")) () (EApp (EVar "Some") (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "o")))) (arm (PCon "TRigid" (PVar "n")) () (EApp (EVar "Some") (EApp (EVar "TRigid") (EVar "n")))) (arm PWild () (EVar "None"))))
+(DFunDef false "concreteSpineHead" ((PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "f") PWild) () (EApp (EVar "concreteSpineHead") (EVar "f"))) (arm (PAs "head" (PCon "TCon" PWild PWild)) () (EApp (EVar "Some") (EVar "head"))) (arm (PAs "head" (PCon "TRigid" PWild)) () (EApp (EVar "Some") (EVar "head"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "rigidOrConName" (TyFun (TyCon "Mono") (TyCon "String")))
 (DFunDef false "rigidOrConName" ((PCon "TCon" (PVar "n") PWild)) (EVar "n"))
 (DFunDef false "rigidOrConName" ((PCon "TRigid" (PVar "n"))) (EVar "n"))
@@ -3095,7 +3095,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "spineHeadsClash" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "spineHeadsClash" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "concreteSpineHead") (EVar "a")) (EApp (EVar "concreteSpineHead") (EVar "b"))) (arm (PTuple (PCon "Some" (PCon "TCon" (PVar "x") (PVar "ox"))) (PCon "Some" (PCon "TCon" (PVar "y") (PVar "oy")))) () (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EVar "x")) (EVar "ox")) (EVar "y")) (EVar "oy")))) (arm (PTuple (PCon "Some" (PVar "x")) (PCon "Some" (PVar "y"))) () (EBinOp "/=" (EApp (EVar "rigidOrConName") (EVar "x")) (EApp (EVar "rigidOrConName") (EVar "y")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "concreteSpineHead" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))
-(DFunDef false "concreteSpineHead" ((PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "f") PWild) () (EApp (EVar "concreteSpineHead") (EVar "f"))) (arm (PCon "TCon" (PVar "n") (PVar "o")) () (EApp (EVar "Some") (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "o")))) (arm (PCon "TRigid" (PVar "n")) () (EApp (EVar "Some") (EApp (EVar "TRigid") (EVar "n")))) (arm PWild () (EVar "None"))))
+(DFunDef false "concreteSpineHead" ((PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "f") PWild) () (EApp (EVar "concreteSpineHead") (EVar "f"))) (arm (PAs "head" (PCon "TCon" PWild PWild)) () (EApp (EVar "Some") (EVar "head"))) (arm (PAs "head" (PCon "TRigid" PWild)) () (EApp (EVar "Some") (EVar "head"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "rigidOrConName" (TyFun (TyCon "Mono") (TyCon "String")))
 (DFunDef false "rigidOrConName" ((PCon "TCon" (PVar "n") PWild)) (EVar "n"))
 (DFunDef false "rigidOrConName" ((PCon "TRigid" (PVar "n"))) (EVar "n"))
