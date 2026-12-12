@@ -436,6 +436,47 @@ same directory: True
 `inheritOptions ()` leaves `workDir` at `/`. `environment ()` lists the variables in the
 order the system gives them.
 
+`run` answers with the output when the child has ended. A script that wraps a long
+command shows the output while the command runs: `process.runStreaming` takes the same
+options and a function, calls the function with each piece of output as it is read,
+and answers how the run ended.
+
+```medaka
+import bytes as B
+import io.{eprint}
+import process.{OutputStream(..), runOptions, runStreaming}
+
+forward : OutputStream -> B.Bytes -> <Stdout, Stderr> Unit
+forward ChildStdout bytes = B.writeStdoutBytes bytes
+forward ChildStderr bytes = eprint (B.decodeUtf8Lossy bytes)
+
+main =
+  let options = { runOptions |
+    arguments = ["-c", "echo compiling; echo linking; exit 3"],
+    timeoutMs = Some 5000,
+  }
+  println (debug (runStreaming "/bin/sh" options forward))
+```
+
+```toml
+[agent.capabilities]
+Stdout = true
+Stderr = true
+Clock = true
+Exec = ["/bin/sh"]
+```
+
+```
+$ medaka run --policy live_output.toml live_output.mdk
+compiling
+linking
+Ok (Ended (Exited 3))
+```
+
+A piece is what one read returned, so a line can arrive in two pieces. The two streams
+are separate pipes: a piece of one and a piece of the other can arrive in either order,
+whichever the child wrote first.
+
 The same module starts a child and returns a handle at once (`start`, with `tryRead`,
 `pollExit` and `signal`), for a script that talks to the child while it runs. The
 `process_async` module has those operations as tasks that wait, with deadlines and

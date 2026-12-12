@@ -1,9 +1,11 @@
 # META
-source_lines=463
+source_lines=533
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
+import list.{reverse}
 import process.{
+  OutputStream(..),
   PipeChoice(..),
   GroupChoice(..),
   ProcessSignal(..),
@@ -25,6 +27,7 @@ import process.{
   exitFd,
   run,
   runBytes,
+  runStreaming,
   inheritOptions,
   runOptions,
 }
@@ -220,6 +223,73 @@ test "run answers the status, output and error of a program" = expectAll [
     (Ok RunResult { outcome = Ended (Signalled 9 False), out = "", err = "" })
     (run "/bin/sh" (sh "kill -9 $$")),
 ]
+
+-- What `runStreaming` handed on from each stream, joined, with how it ended.
+streamed : (program : String) ->
+  RunOptions ->
+  <Exec program, Clock> (Result ProcessError RunEnd, String, String)
+streamed program opts =
+  let seen = Ref []
+  let outcome =
+    runStreaming program opts (stream bytes => seen := (stream, bytes) :: !seen)
+  let pieces = reverse !seen
+  (outcome, textOf ChildStdout pieces, textOf ChildStderr pieces)
+
+textOf : OutputStream -> List (OutputStream, B.Bytes) -> String
+textOf stream pieces =
+  B.decodeUtf8Lossy
+    (B.concat (map snd (filter (piece => fst piece == stream) pieces)))
+
+test "runStreaming hands on what each stream wrote and answers how the run ended" = expectAll
+  [
+    expectEqual
+      (Ok (Ended (Exited 3)), "out\n", "err\n")
+      (streamed "/bin/sh" (sh "echo out; echo err >&2; exit 3")),
+    expectEqual
+      (Ok (Ended (Exited 0)), "hello", "")
+      (streamed "/bin/cat" { runOptions | input = Some "hello" }),
+    expectEqual
+      (Ok (Ended (Exited 0)), "", "")
+      (streamed "/bin/sh" (sh "exit 0")),
+  ]
+
+test "runStreaming hands on a megabyte from each stream" =
+  let script =
+    "head -c 1048576 /dev/zero | tr '\\0' a; head -c 1048576 /dev/zero | tr '\\0' b >&2"
+  let (outcome, out, err) = streamed "/bin/sh" (sh script)
+  expectAll [
+    expectEqual (Ok (Ended (Exited 0))) outcome,
+    expectEqualLines (repeat 1048576 "a") out,
+    expectEqualLines (repeat 1048576 "b") err,
+  ]
+
+-- The first line is handed on while the child sleeps, well before the run ends.
+test "runStreaming hands a piece on when it is written, not when the run ends" =
+  let t0 = monotonicSec ()
+  let first = Ref None
+  let outcome = runStreaming "/bin/sh" (sh
+    "echo first; sleep 1; echo second") (_ _ =>
+    if isNone !first then first := Some (monotonicSec () - t0))
+  let took = monotonicSec () - t0
+  expectAll [
+    expectEqual (Ok (Ended (Exited 0))) outcome,
+    expectTrue (took >= 1.0),
+    expectTrue (optionOr took !first < took - 0.5),
+  ]
+
+test "runStreaming at the time limit ends the child after handing on what it wrote" =
+  expectEqual
+    (Ok (TimedOut (Signalled 15 False)), "before\n", "oops\n")
+    (streamed "/bin/sh" { sh "echo before; echo oops >&2; sleep 30" |
+      timeoutMs = Some 200,
+    })
+
+test "runStreaming answers a program that does not exist with an error and hands nothing on" =
+  let (outcome, out, err) = streamed "/no/such/program" runOptions
+  expectAll [
+    expectTrue (isErr outcome),
+    expectEqual ("", "") (out, err),
+  ]
 
 test "run gives the child the working directory and the environment" =
   let opts = { sh "pwd; echo \"[$FOO]\"" |
@@ -468,7 +538,8 @@ test "environment has no entry with an empty name" =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("process") ((mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "run" false) (mem "runBytes" false) (mem "inheritOptions" false) (mem "runOptions" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "inheritOptions" false) (mem "runOptions" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "toInt" false) (mem "trim" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
@@ -496,6 +567,15 @@ test "environment has no entry with an empty name" =
 (DTypeSig false "timed" (TyFun (TyFun (TyCon "Unit") (TyEffect ((atom "Exec" "/bin/sh") "Clock") None (TyVar "a"))) (TyEffect ((atom "Exec" "/bin/sh") "Clock") None (TyTuple (TyVar "a") (TyCon "Float")))))
 (DFunDef false "timed" ((PVar "go")) (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "answer") (EApp (EVar "go") (ELit LUnit))) (DoExpr (ETuple (EVar "answer") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0"))))))
 (DTest false "run answers the status, output and error of a program" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "a b\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/echo"))) (ERecordUpdate (EVar "runOptions") ((fa "arguments" (EListLit (ELit (LString "a")) (ELit (LString "b")))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 3))) (ELit (LString "out\n"))) (ELit (LString "err\n"))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "echo out; echo err >&2; exit 3"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "Ended") (EApp (EApp (EVar "Signalled") (ELit (LInt 9))) (EVar "False")))) (fa "out" (ELit (LString ""))) (fa "err" (ELit (LString ""))))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "kill -9 $$"))))))))
+(DTypeSig false "streamed" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "RunOptions") (TyEffect ((atom "Exec" (name "program")) "Clock") None (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "RunEnd")) (TyCon "String") (TyCon "String"))))))
+(DFunDef false "streamed" ((PVar "program") (PVar "opts")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EVar "runStreaming") (EVar "program")) (EVar "opts")) (ELam ((PVar "stream") (PVar "bytes")) (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (ETuple (EVar "stream") (EVar "bytes")) (EUnOp "!" (EVar "seen"))))))) (DoLet false false (PVar "pieces") (EApp (EVar "reverse") (EUnOp "!" (EVar "seen")))) (DoExpr (ETuple (EVar "outcome") (EApp (EApp (EVar "textOf") (EVar "ChildStdout")) (EVar "pieces")) (EApp (EApp (EVar "textOf") (EVar "ChildStderr")) (EVar "pieces"))))))
+(DTypeSig false "textOf" (TyFun (TyCon "OutputStream") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "OutputStream") (TyCon "B.Bytes"))) (TyCon "String"))))
+(DFunDef false "textOf" ((PVar "stream") (PVar "pieces")) (EApp (EVar "B.decodeUtf8Lossy") (EApp (EVar "B.concat") (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filter") (ELam ((PVar "piece")) (EBinOp "==" (EApp (EVar "fst") (EVar "piece")) (EVar "stream")))) (EVar "pieces"))))))
+(DTest false "runStreaming hands on what each stream wrote and answers how the run ended" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 3))))) (ELit (LString "out\n")) (ELit (LString "err\n")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "echo out; echo err >&2; exit 3"))))) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (ELit (LString "hello")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (ELit (LString "hello")))))))) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (ELit (LString "")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "exit 0"))))))))
+(DTest false "runStreaming hands on a megabyte from each stream" (EBlock (DoLet false false (PVar "script") (ELit (LString "head -c 1048576 /dev/zero | tr '\\0' a; head -c 1048576 /dev/zero | tr '\\0' b >&2"))) (DoLet false false (PTuple (PVar "outcome") (PVar "out") (PVar "err")) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (EVar "script")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EVar "outcome")) (EApp (EApp (EVar "expectEqualLines") (EApp (EApp (EVar "repeat") (ELit (LInt 1048576))) (ELit (LString "a")))) (EVar "out")) (EApp (EApp (EVar "expectEqualLines") (EApp (EApp (EVar "repeat") (ELit (LInt 1048576))) (ELit (LString "b")))) (EVar "err")))))))
+(DTest false "runStreaming hands a piece on when it is written, not when the run ends" (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "first") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EVar "runStreaming") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "echo first; sleep 1; echo second")))) (ELam (PWild PWild) (EIf (EApp (EVar "isNone") (EUnOp "!" (EVar "first"))) (EApp (EApp (EVar "$setRef") (EVar "first")) (EApp (EVar "Some") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0")))) (ELit LUnit))))) (DoLet false false (PVar "took") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EVar "outcome")) (EApp (EVar "expectTrue") (EBinOp ">=" (EVar "took") (ELit (LFloat 1.0)))) (EApp (EVar "expectTrue") (EBinOp "<" (EApp (EApp (EVar "optionOr") (EVar "took")) (EUnOp "!" (EVar "first"))) (EBinOp "-" (EVar "took") (ELit (LFloat 0.5))))))))))
+(DTest false "runStreaming at the time limit ends the child after handing on what it wrote" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "TimedOut") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (ELit (LString "before\n")) (ELit (LString "oops\n")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo before; echo oops >&2; sleep 30"))) ((fa "timeoutMs" (EApp (EVar "Some") (ELit (LInt 200)))))))))
+(DTest false "runStreaming answers a program that does not exist with an error and hands nothing on" (EBlock (DoLet false false (PTuple (PVar "outcome") (PVar "out") (PVar "err")) (EApp (EApp (EVar "streamed") (ELit (LString "/no/such/program"))) (EVar "runOptions"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EVar "isErr") (EVar "outcome"))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "")))) (ETuple (EVar "out") (EVar "err"))))))))
 (DTest false "run gives the child the working directory and the environment" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EApp (EVar "sh") (ELit (LString "pwd; echo \"[$FOO]\""))) ((fa "workDir" (ELit (LString "/usr"))) (fa "environment" (EListLit (ETuple (ELit (LString "PATH")) (ELit (LString "/usr/bin:/bin"))) (ETuple (ELit (LString "FOO")) (ELit (LString "bar")))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "/usr\n[bar]\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EVar "opts"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString ""))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/usr/bin/env"))) (ERecordUpdate (EVar "runOptions") ((fa "environment" (EListLit)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "FOO=1\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/usr/bin/env"))) (ERecordUpdate (EVar "runOptions") ((fa "environment" (EListLit (ETuple (ELit (LString "FOO")) (ELit (LString "1"))))))))))))))
 (DTest false "run sends the input and then closes standard input" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "hello"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (ELit (LString "hello")))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString ""))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (ELit (LString "")))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "héllo→"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (ELit (LString "héllo→")))))))))))
 (DTest false "run without input gives the child no input to read" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString ""))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/cat"))) (EVar "runOptions"))))
@@ -536,7 +616,8 @@ test "environment has no entry with an empty name" =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("process") ((mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "run" false) (mem "runBytes" false) (mem "inheritOptions" false) (mem "runOptions" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "inheritOptions" false) (mem "runOptions" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "toInt" false) (mem "trim" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
@@ -564,6 +645,15 @@ test "environment has no entry with an empty name" =
 (DTypeSig false "timed" (TyFun (TyFun (TyCon "Unit") (TyEffect ((atom "Exec" "/bin/sh") "Clock") None (TyVar "a"))) (TyEffect ((atom "Exec" "/bin/sh") "Clock") None (TyTuple (TyVar "a") (TyCon "Float")))))
 (DFunDef false "timed" ((PVar "go")) (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "answer") (EApp (EVar "go") (ELit LUnit))) (DoExpr (ETuple (EVar "answer") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0"))))))
 (DTest false "run answers the status, output and error of a program" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "a b\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/echo"))) (ERecordUpdate (EVar "runOptions") ((fa "arguments" (EListLit (ELit (LString "a")) (ELit (LString "b")))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 3))) (ELit (LString "out\n"))) (ELit (LString "err\n"))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "echo out; echo err >&2; exit 3"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "Ended") (EApp (EApp (EVar "Signalled") (ELit (LInt 9))) (EVar "False")))) (fa "out" (ELit (LString ""))) (fa "err" (ELit (LString ""))))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "kill -9 $$"))))))))
+(DTypeSig false "streamed" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "RunOptions") (TyEffect ((atom "Exec" (name "program")) "Clock") None (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "RunEnd")) (TyCon "String") (TyCon "String"))))))
+(DFunDef false "streamed" ((PVar "program") (PVar "opts")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EVar "runStreaming") (EVar "program")) (EVar "opts")) (ELam ((PVar "stream") (PVar "bytes")) (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (ETuple (EVar "stream") (EVar "bytes")) (EUnOp "!" (EVar "seen"))))))) (DoLet false false (PVar "pieces") (EApp (EVar "reverse") (EUnOp "!" (EVar "seen")))) (DoExpr (ETuple (EVar "outcome") (EApp (EApp (EVar "textOf") (EVar "ChildStdout")) (EVar "pieces")) (EApp (EApp (EVar "textOf") (EVar "ChildStderr")) (EVar "pieces"))))))
+(DTypeSig false "textOf" (TyFun (TyCon "OutputStream") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "OutputStream") (TyCon "B.Bytes"))) (TyCon "String"))))
+(DFunDef false "textOf" ((PVar "stream") (PVar "pieces")) (EApp (EVar "B.decodeUtf8Lossy") (EApp (EVar "B.concat") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "piece")) (EBinOp "==" (EApp (EVar "fst") (EVar "piece")) (EVar "stream")))) (EVar "pieces"))))))
+(DTest false "runStreaming hands on what each stream wrote and answers how the run ended" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 3))))) (ELit (LString "out\n")) (ELit (LString "err\n")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "echo out; echo err >&2; exit 3"))))) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (ELit (LString "hello")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (ELit (LString "hello")))))))) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (ELit (LString "")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "exit 0"))))))))
+(DTest false "runStreaming hands on a megabyte from each stream" (EBlock (DoLet false false (PVar "script") (ELit (LString "head -c 1048576 /dev/zero | tr '\\0' a; head -c 1048576 /dev/zero | tr '\\0' b >&2"))) (DoLet false false (PTuple (PVar "outcome") (PVar "out") (PVar "err")) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (EVar "script")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EVar "outcome")) (EApp (EApp (EVar "expectEqualLines") (EApp (EApp (EVar "repeat") (ELit (LInt 1048576))) (ELit (LString "a")))) (EVar "out")) (EApp (EApp (EVar "expectEqualLines") (EApp (EApp (EVar "repeat") (ELit (LInt 1048576))) (ELit (LString "b")))) (EVar "err")))))))
+(DTest false "runStreaming hands a piece on when it is written, not when the run ends" (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "first") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EVar "runStreaming") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "echo first; sleep 1; echo second")))) (ELam (PWild PWild) (EIf (EApp (EVar "isNone") (EUnOp "!" (EVar "first"))) (EApp (EApp (EVar "$setRef") (EVar "first")) (EApp (EVar "Some") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0")))) (ELit LUnit))))) (DoLet false false (PVar "took") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EVar "outcome")) (EApp (EVar "expectTrue") (EBinOp ">=" (EVar "took") (ELit (LFloat 1.0)))) (EApp (EVar "expectTrue") (EBinOp "<" (EApp (EApp (EVar "optionOr") (EVar "took")) (EUnOp "!" (EVar "first"))) (EBinOp "-" (EVar "took") (ELit (LFloat 0.5))))))))))
+(DTest false "runStreaming at the time limit ends the child after handing on what it wrote" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "TimedOut") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (ELit (LString "before\n")) (ELit (LString "oops\n")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo before; echo oops >&2; sleep 30"))) ((fa "timeoutMs" (EApp (EVar "Some") (ELit (LInt 200)))))))))
+(DTest false "runStreaming answers a program that does not exist with an error and hands nothing on" (EBlock (DoLet false false (PTuple (PVar "outcome") (PVar "out") (PVar "err")) (EApp (EApp (EVar "streamed") (ELit (LString "/no/such/program"))) (EVar "runOptions"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EVar "isErr") (EVar "outcome"))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "")))) (ETuple (EVar "out") (EVar "err"))))))))
 (DTest false "run gives the child the working directory and the environment" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EApp (EVar "sh") (ELit (LString "pwd; echo \"[$FOO]\""))) ((fa "workDir" (ELit (LString "/usr"))) (fa "environment" (EListLit (ETuple (ELit (LString "PATH")) (ELit (LString "/usr/bin:/bin"))) (ETuple (ELit (LString "FOO")) (ELit (LString "bar")))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "/usr\n[bar]\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EVar "opts"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString ""))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/usr/bin/env"))) (ERecordUpdate (EVar "runOptions") ((fa "environment" (EListLit)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "FOO=1\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/usr/bin/env"))) (ERecordUpdate (EVar "runOptions") ((fa "environment" (EListLit (ETuple (ELit (LString "FOO")) (ELit (LString "1"))))))))))))))
 (DTest false "run sends the input and then closes standard input" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "hello"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (ELit (LString "hello")))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString ""))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (ELit (LString "")))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "héllo→"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (ELit (LString "héllo→")))))))))))
 (DTest false "run without input gives the child no input to read" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString ""))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/cat"))) (EVar "runOptions"))))

@@ -1,0 +1,14 @@
+import bytes as B
+import io.{eprint}
+import process.{OutputStream(..), runOptions, runStreaming}
+
+forward : OutputStream -> B.Bytes -> <Stdout, Stderr> Unit
+forward ChildStdout bytes = B.writeStdoutBytes bytes
+forward ChildStderr bytes = eprint (B.decodeUtf8Lossy bytes)
+
+main =
+  let options = { runOptions |
+    arguments = ["-c", "echo compiling; echo linking; exit 3"],
+    timeoutMs = Some 5000,
+  }
+  println (debug (runStreaming "/bin/sh" options forward))

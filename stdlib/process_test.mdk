@@ -1,5 +1,7 @@
 import bytes as B
+import list.{reverse}
 import process.{
+  OutputStream(..),
   PipeChoice(..),
   GroupChoice(..),
   ProcessSignal(..),
@@ -21,6 +23,7 @@ import process.{
   exitFd,
   run,
   runBytes,
+  runStreaming,
   inheritOptions,
   runOptions,
 }
@@ -216,6 +219,73 @@ test "run answers the status, output and error of a program" = expectAll [
     (Ok RunResult { outcome = Ended (Signalled 9 False), out = "", err = "" })
     (run "/bin/sh" (sh "kill -9 $$")),
 ]
+
+-- What `runStreaming` handed on from each stream, joined, with how it ended.
+streamed : (program : String) ->
+  RunOptions ->
+  <Exec program, Clock> (Result ProcessError RunEnd, String, String)
+streamed program opts =
+  let seen = Ref []
+  let outcome =
+    runStreaming program opts (stream bytes => seen := (stream, bytes) :: !seen)
+  let pieces = reverse !seen
+  (outcome, textOf ChildStdout pieces, textOf ChildStderr pieces)
+
+textOf : OutputStream -> List (OutputStream, B.Bytes) -> String
+textOf stream pieces =
+  B.decodeUtf8Lossy
+    (B.concat (map snd (filter (piece => fst piece == stream) pieces)))
+
+test "runStreaming hands on what each stream wrote and answers how the run ended" = expectAll
+  [
+    expectEqual
+      (Ok (Ended (Exited 3)), "out\n", "err\n")
+      (streamed "/bin/sh" (sh "echo out; echo err >&2; exit 3")),
+    expectEqual
+      (Ok (Ended (Exited 0)), "hello", "")
+      (streamed "/bin/cat" { runOptions | input = Some "hello" }),
+    expectEqual
+      (Ok (Ended (Exited 0)), "", "")
+      (streamed "/bin/sh" (sh "exit 0")),
+  ]
+
+test "runStreaming hands on a megabyte from each stream" =
+  let script =
+    "head -c 1048576 /dev/zero | tr '\\0' a; head -c 1048576 /dev/zero | tr '\\0' b >&2"
+  let (outcome, out, err) = streamed "/bin/sh" (sh script)
+  expectAll [
+    expectEqual (Ok (Ended (Exited 0))) outcome,
+    expectEqualLines (repeat 1048576 "a") out,
+    expectEqualLines (repeat 1048576 "b") err,
+  ]
+
+-- The first line is handed on while the child sleeps, well before the run ends.
+test "runStreaming hands a piece on when it is written, not when the run ends" =
+  let t0 = monotonicSec ()
+  let first = Ref None
+  let outcome = runStreaming "/bin/sh" (sh
+    "echo first; sleep 1; echo second") (_ _ =>
+    if isNone !first then first := Some (monotonicSec () - t0))
+  let took = monotonicSec () - t0
+  expectAll [
+    expectEqual (Ok (Ended (Exited 0))) outcome,
+    expectTrue (took >= 1.0),
+    expectTrue (optionOr took !first < took - 0.5),
+  ]
+
+test "runStreaming at the time limit ends the child after handing on what it wrote" =
+  expectEqual
+    (Ok (TimedOut (Signalled 15 False)), "before\n", "oops\n")
+    (streamed "/bin/sh" { sh "echo before; echo oops >&2; sleep 30" |
+      timeoutMs = Some 200,
+    })
+
+test "runStreaming answers a program that does not exist with an error and hands nothing on" =
+  let (outcome, out, err) = streamed "/no/such/program" runOptions
+  expectAll [
+    expectTrue (isErr outcome),
+    expectEqual ("", "") (out, err),
+  ]
 
 test "run gives the child the working directory and the environment" =
   let opts = { sh "pwd; echo \"[$FOO]\"" |

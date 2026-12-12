@@ -186,7 +186,7 @@ built = ["run_compare", "cheat_proc"]
 -- Programs that supervise a child with the `process` module, which works on
 -- Linux alone.
 supervising : List String
-supervising = ["time_limit", "run_here"]
+supervising = ["time_limit", "run_here", "live_output"]
 
 -- `body` on Linux; elsewhere the program's recorded output.
 onLinux : String -> String
@@ -207,6 +207,7 @@ shownSources = [
   "run_compare",
   "time_limit",
   "run_here",
+  "live_output",
   "json_report",
   "rt_sequencing",
   "rt_results",
@@ -235,6 +236,7 @@ shownOutputs = [
   "run_compare",
   "time_limit",
   "run_here",
+  "live_output",
   "json_report",
   "rt_sequencing",
   "rt_results",

@@ -517,6 +517,31 @@ wrote, as `run` does with text.
 The same as `run`, except that `out` and `err` are the child's output
 unchanged.
 
+### `runStreaming`
+
+```
+runStreaming : (program : String) -> RunOptions -> (OutputStream -> Bytes -> <e> Unit) -> <Exec program, Clock | e> Result ProcessError RunEnd
+runStreaming program opts onOutput
+```
+
+Runs `program` to its end as `run` does, and hands each piece of its
+output to `onOutput` as it is read instead of keeping it.
+
+`onOutput` is called with the stream a piece came from and its bytes, for
+every piece, in the order the pieces of that stream were written. The two
+streams are separate pipes: between a piece of one and a piece of the
+other, the order is the order they were read in, which need not be the
+order the child wrote them in. A piece is whatever one read returned, so
+a line, or a character of several bytes, can be split across two pieces.
+
+The arguments, working directory, environment, input, time limit and
+process group are those of `run`, and so are the errors. The answer is
+how the run ended. After a `TimedOut`, `onOutput` has been handed what
+the child wrote before its group was ended.
+
+The effect is `Exec program` and `Clock`, with whatever `onOutput`
+performs.
+
 ### `run`
 
 ```
