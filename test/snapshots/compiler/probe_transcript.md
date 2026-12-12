@@ -1,5 +1,5 @@
 # META
-source_lines=479
+source_lines=493
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -90,6 +90,20 @@ public export data Section = Section {
 export
 testSeedRef : Ref (Option Int)
 testSeedRef = Ref None
+
+-- The policy file `medaka test --policy` was given: one per run, as the seed
+-- is.  The build of a VM probe is held to it, and a per-file child is given
+-- the flag again.
+export
+testPolicyRef : Ref (Option String)
+testPolicyRef = Ref None
+
+-- The flag as a spawned `medaka test` or probe build reads it.
+export
+policyFlagArgs : Unit -> List String
+policyFlagArgs _ = match !testPolicyRef
+  Some path => ["--policy", path]
+  None => []
 
 export
 seedEnvArgs : Unit -> List String
@@ -490,6 +504,10 @@ applyEdit (UnitArg _ col) l =
 (DData Public "Section" () ((variant "Section" (ConNamed (field "secPrefix" (TyCon "String")) (field "secImports" (TyApp (TyCon "List") (TyCon "String"))) (field "secDecls" (TyApp (TyCon "List") (TyCon "String"))) (field "secEntry" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig true "testSeedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "testSeedRef" () (EApp (EVar "Ref") (EVar "None")))
+(DTypeSig true "testPolicyRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "testPolicyRef" () (EApp (EVar "Ref") (EVar "None")))
+(DTypeSig true "policyFlagArgs" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "policyFlagArgs" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "--policy")) (EVar "path"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "seedEnvArgs" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "seedEnvArgs" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_SEED=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
@@ -614,6 +632,10 @@ applyEdit (UnitArg _ col) l =
 (DData Public "Section" () ((variant "Section" (ConNamed (field "secPrefix" (TyCon "String")) (field "secImports" (TyApp (TyCon "List") (TyCon "String"))) (field "secDecls" (TyApp (TyCon "List") (TyCon "String"))) (field "secEntry" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig true "testSeedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "testSeedRef" () (EApp (EVar "Ref") (EVar "None")))
+(DTypeSig true "testPolicyRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "testPolicyRef" () (EApp (EVar "Ref") (EVar "None")))
+(DTypeSig true "policyFlagArgs" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "policyFlagArgs" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "--policy")) (EVar "path"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "seedEnvArgs" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "seedEnvArgs" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_SEED=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))

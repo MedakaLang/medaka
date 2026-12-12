@@ -1,5 +1,5 @@
 # META
-source_lines=669
+source_lines=673
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{
@@ -246,6 +246,10 @@ runVmProbeCmd : Bool -> List String -> <IO> Unit
 runVmProbeCmd _ ["run", path] = match executeVmProbe path
   Ok () => ()
   Err reason => runAbort ("VM test probe: " ++ reason)
+runVmProbeCmd sources ("build" :: "--policy" :: policy :: entry :: output :: target :: roots) = runInvocation
+  (ProbeBuild target roots output)
+  sources
+  ["--engine", "vm", "--allow-internal", "--policy", policy, entry]
 runVmProbeCmd sources ("build" :: entry :: output :: target :: roots) = runInvocation
   (ProbeBuild target roots output)
   sources
@@ -740,6 +744,7 @@ prepareInvocation invocation sourcesMatch argv =
 (DData Private "RunInvocation" () ((variant "UserRun" (ConPos)) (variant "ProbeBuild" (ConNamed (field "sourceTarget" (TyCon "String")) (field "extraRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "output" (TyCon "String"))))) ())
 (DTypeSig true "runVmProbeCmd" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "runVmProbeCmd" (PWild (PList (PLit (LString "run")) (PVar "path"))) (EMatch (EApp (EVar "executeVmProbe") (EVar "path")) (arm (PCon "Ok" (PLit LUnit)) () (ELit LUnit)) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "runAbort") (EBinOp "++" (ELit (LString "VM test probe: ")) (EVar "reason"))))))
+(DFunDef false "runVmProbeCmd" ((PVar "sources") (PCons (PLit (LString "build")) (PCons (PLit (LString "--policy")) (PCons (PVar "policy") (PCons (PVar "entry") (PCons (PVar "output") (PCons (PVar "target") (PVar "roots")))))))) (EApp (EApp (EApp (EVar "runInvocation") (EApp (EApp (EApp (EVar "ProbeBuild") (EVar "target")) (EVar "roots")) (EVar "output"))) (EVar "sources")) (EListLit (ELit (LString "--engine")) (ELit (LString "vm")) (ELit (LString "--allow-internal")) (ELit (LString "--policy")) (EVar "policy") (EVar "entry"))))
 (DFunDef false "runVmProbeCmd" ((PVar "sources") (PCons (PLit (LString "build")) (PCons (PVar "entry") (PCons (PVar "output") (PCons (PVar "target") (PVar "roots")))))) (EApp (EApp (EApp (EVar "runInvocation") (EApp (EApp (EApp (EVar "ProbeBuild") (EVar "target")) (EVar "roots")) (EVar "output"))) (EVar "sources")) (EListLit (ELit (LString "--engine")) (ELit (LString "vm")) (ELit (LString "--allow-internal")) (EVar "entry"))))
 (DFunDef false "runVmProbeCmd" (PWild PWild) (EApp (EVar "runAbort") (ELit (LString "medaka test --vm-probe: invalid worker arguments"))))
 (DTypeSig true "runRunCmd" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
@@ -835,6 +840,7 @@ prepareInvocation invocation sourcesMatch argv =
 (DData Private "RunInvocation" () ((variant "UserRun" (ConPos)) (variant "ProbeBuild" (ConNamed (field "sourceTarget" (TyCon "String")) (field "extraRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "output" (TyCon "String"))))) ())
 (DTypeSig true "runVmProbeCmd" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "runVmProbeCmd" (PWild (PList (PLit (LString "run")) (PVar "path"))) (EMatch (EApp (EVar "executeVmProbe") (EVar "path")) (arm (PCon "Ok" (PLit LUnit)) () (ELit LUnit)) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "runAbort") (EBinOp "++" (ELit (LString "VM test probe: ")) (EVar "reason"))))))
+(DFunDef false "runVmProbeCmd" ((PVar "sources") (PCons (PLit (LString "build")) (PCons (PLit (LString "--policy")) (PCons (PVar "policy") (PCons (PVar "entry") (PCons (PVar "output") (PCons (PVar "target") (PVar "roots")))))))) (EApp (EApp (EApp (EVar "runInvocation") (EApp (EApp (EApp (EVar "ProbeBuild") (EVar "target")) (EVar "roots")) (EVar "output"))) (EVar "sources")) (EListLit (ELit (LString "--engine")) (ELit (LString "vm")) (ELit (LString "--allow-internal")) (ELit (LString "--policy")) (EVar "policy") (EVar "entry"))))
 (DFunDef false "runVmProbeCmd" ((PVar "sources") (PCons (PLit (LString "build")) (PCons (PVar "entry") (PCons (PVar "output") (PCons (PVar "target") (PVar "roots")))))) (EApp (EApp (EApp (EVar "runInvocation") (EApp (EApp (EApp (EVar "ProbeBuild") (EVar "target")) (EVar "roots")) (EVar "output"))) (EVar "sources")) (EListLit (ELit (LString "--engine")) (ELit (LString "vm")) (ELit (LString "--allow-internal")) (EVar "entry"))))
 (DFunDef false "runVmProbeCmd" (PWild PWild) (EApp (EVar "runAbort") (ELit (LString "medaka test --vm-probe: invalid worker arguments"))))
 (DTypeSig true "runRunCmd" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))

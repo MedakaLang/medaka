@@ -229,8 +229,10 @@ import tools.eval_props.{
   takeEvalPropBootstrap,
 }
 import tools.probe_transcript.{
-  firstNonEmptyLine, testSeedRef, seedEnvArgs, runUnderSeed
+  firstNonEmptyLine, testSeedRef, testPolicyRef, policyFlagArgs, seedEnvArgs,
+  runUnderSeed
 }
+import tools.run_policy.{readPolicy}
 import tools.test_pins.{
   PinIndex,
   PinKind(..),
@@ -5503,8 +5505,8 @@ testHelpText : String
 testHelpText = stringConcat [
   "medaka test — Run doctests + property tests\n", "\n", "Usage:\n",
   "  medaka test [--native | --engines eval,native,wasm,vm] [--json | --quiet]\n",
-  "              [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk | dir]\n",
-  "\n",
+  "              [--filter <substring>] [--seed <n>] [--cases <n>]\n",
+  "              [--policy <file>] [file.mdk | dir]\n", "\n",
   "  --native            run doctests, properties and `test \"…\"` decls through a\n",
   "                      compiled native binary (the default; shorthand\n",
   "                      for --engines native)\n",
@@ -5531,7 +5533,14 @@ testHelpText = stringConcat [
   "                      failure so the counterexample is replayable); never\n",
   "                      affects a program under test's own random draws\n",
   "  --cases <n>           run each property with <n> generated cases\n",
-  "                      instead of the default 100\n", "\n",
+  "                      instead of the default 100\n",
+  "  --policy <file>      hold the run to the policy in <file>, the file\n",
+  "                      `medaka run --policy` reads. Needs `--engines vm`: only\n",
+  "                      the VM starts a program under a policy. Without one, a\n",
+  "                      test that starts a subprocess is refused on the VM;\n",
+  "                      under a policy that grants `Exec` it runs. The report\n",
+  "                      is written to standard output, so `Stdout` is granted\n",
+  "                      besides what the file grants\n", "\n",
   "  --eval-worker         internal evaluator worker, invoked by the test runner\n",
   "\n",
   "Random draws in the program under test use one seed per run: MEDAKA_SEED\n",
@@ -5584,6 +5593,7 @@ testArgSpec =
       value ["--filter"] "SUBSTRING" "run only matching examples",
       value ["--seed"] "N" "seed the property RNG",
       value ["--cases"] "N" "property cases per test",
+      value ["--policy"] "FILE" "policy the vm engine's run is held to",
       internal
         (switch
           ["--eval-worker"]
@@ -5635,6 +5645,32 @@ parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
   (Some spec, False) => parseEngineList spec
   (None, True) => Ok [EngNative]
   (None, False) => Ok [EngNative]
+
+-- `--policy <file>` holds the run to a policy, as `medaka run --policy` does.
+-- Only the VM starts a program under one: a native or wasm probe is a built
+-- program that nothing holds, and the tree evaluator starts no subprocess.  So
+-- the flag is refused unless `vm` is the only engine, where letting it apply
+-- to some engines would report tests as held that were not.  The file is read
+-- here, so a policy that cannot be read fails a run that builds no probe too.
+export
+adoptTestPolicy : Args -> List Engine -> <IO> Result String Unit
+adoptTestPolicy a engines = match flagValue "--policy" a
+  None => Ok ()
+  Some path =>
+    if not (onlyVm engines) then
+      Err
+        "--policy holds a run on the vm engine only, and this run's engines are \{joinWith ", " (map engineName engines)}; pass `--engines vm` with it"
+    else match readFile path
+      Err reason => Err "cannot read the policy \{path}: \{reason}"
+      Ok text => match readPolicy path text
+        Err reason => Err "the policy \{reason}"
+        Ok _ =>
+          testPolicyRef := Some path
+          Ok ()
+
+onlyVm : List Engine -> Bool
+onlyVm [EngVm] = True
+onlyVm _ = False
 
 -- `--quiet` shortens the human report; `--json` has no human report to
 -- shorten, so asking for both is refused rather than one flag winning.
@@ -6116,6 +6152,7 @@ testChildArgs engines report cases filterOpt seedOpt f =
     ++ (match seedOpt
       Some s => ["--seed", intToString s]
       None => [])
+    ++ policyFlagArgs ()
 
 -- Fold over an expanded file list, aggregating whether ANY file failed
 -- (tests failed, the file itself couldn't be read/parsed, or the child

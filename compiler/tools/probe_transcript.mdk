@@ -87,6 +87,20 @@ export
 testSeedRef : Ref (Option Int)
 testSeedRef = Ref None
 
+-- The policy file `medaka test --policy` was given: one per run, as the seed
+-- is.  The build of a VM probe is held to it, and a per-file child is given
+-- the flag again.
+export
+testPolicyRef : Ref (Option String)
+testPolicyRef = Ref None
+
+-- The flag as a spawned `medaka test` or probe build reads it.
+export
+policyFlagArgs : Unit -> List String
+policyFlagArgs _ = match !testPolicyRef
+  Some path => ["--policy", path]
+  None => []
+
 export
 seedEnvArgs : Unit -> List String
 seedEnvArgs _ = match !testSeedRef

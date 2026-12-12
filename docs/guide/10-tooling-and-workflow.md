@@ -132,6 +132,13 @@ runs them under Node; it needs a Wasm emitter (`MEDAKA_WASM_EMITTER`),
 file, environment or process primitives and has no tail-call elimination, so a
 test that passes natively can fail there.
 
+On the VM a test that starts a subprocess is refused, as `medaka run` refuses a
+program that does. `--policy <file>` with `--engines vm` holds the run to a policy
+file, the one `medaka run --policy` reads, and a policy that grants `Exec` lets
+those tests run. The flag is an error with any other engine, because a natively
+built test is held to nothing. The report goes to standard output, so `Stdout`
+is granted besides what the file grants.
+
 `--filter <substring>` narrows a run to the tests whose name, or for a doctest
 whose expression, contains the substring.
 

@@ -19,7 +19,7 @@ import tools.run_policy.{RunPolicy(..), policyEntries}
 import backend.emit_target.{Backend(..), profileColumn}
 import frontend.ast.{
   Decl(..),
-  EffParamTy,
+  EffParamTy(..),
   ExternBind(..),
   ExternDecl(..),
   LetBind(..),
@@ -100,8 +100,8 @@ public export data RunTerms = RunTerms {
 
 -- Whose program a run evaluates: the one `medaka run` was given, or a probe
 -- `medaka test` generated around a file's tests.  A probe's `main` and test
--- bindings are no code of the user's, and `medaka test` takes no policy, so
--- its refusal names neither and advises what the test verb can do.
+-- bindings are no code of the user's, so its refusal names neither and
+-- advises what the test verb can do.
 public export data RunAsker = RunVerb | TestVerb
 
 -- A check or a build is held to its profile alone.
@@ -256,12 +256,14 @@ policyRefusal terms analysis = do
     analysis.tiOutputs.doManifests)
     Published manifest =>
       let domains = analysis.tiOutputs.doEffectDomains
-      let entries = policyEntries domains manifest.atoms policy
+      let entries =
+        policyEntries domains manifest.atoms policy ++ harnessGrants terms.asker
       match manifestAllowed domains manifest entries
         PolicyAdmitted => None
         PolicyRefused labels lines =>
           Some
             (policyDiag
+              terms.asker
               policy
               entries
               analysis
@@ -276,14 +278,43 @@ policyRefusal terms analysis = do
           "missing checked ExecutedMain manifest"
           (entryLoc analysis.tiEntryDecls))
 
-policyDiag : RunPolicy ->
+-- What a run is granted besides its policy.  A probe of `medaka test` writes
+-- the report to standard output, which is the verb's doing and not a test's.
+harnessGrants : RunAsker -> List (String, EffParamTy)
+harnessGrants TestVerb = [("Stdout", EPTop)]
+harnessGrants RunVerb = []
+
+policyDiag : RunAsker ->
+  RunPolicy ->
   List (String, EffParamTy) ->
   TargetInputs ->
   List FrozenAtom ->
   List String ->
   List String ->
   Diag
-policyDiag policy entries analysis atoms labels lines =
+policyDiag TestVerb policy entries analysis atoms labels lines =
+  let chain =
+    ownSteps
+      (viaChain
+        (buildCallGraph analysis.tiEntryDecls)
+        (fnEffectsTable analysis.tiSchemes)
+        "main"
+        (firstOr "" labels))
+  let refused = filter (a => contains a.label labels) atoms
+  let route = match chain
+    [] => ""
+    _ => " via `\{joinWith " → " chain}`"
+  let detail = stringConcat (map (l => "; " ++ trim l) lines)
+  withHelp
+    (grantHelp
+      entries
+      (capabilityGrants atoms (filter (a => a.label /= "IO") refused)))
+    (mkDiag
+      SevError
+      runPolicyCode
+      "a test performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText entries labels}\{declaredText policy entries labels}\{detail}"
+      None)
+policyDiag RunVerb policy entries analysis atoms labels lines =
   let chain =
     viaChain
       (buildCallGraph analysis.tiEntryDecls)
@@ -644,16 +675,21 @@ alikeNote others =
 -- `main` or carries the probe's `__` prefix.
 testRefusal : String -> String -> List String -> List String -> String
 testRefusal name why alike chain =
-  let own = filter (step => step /= "main" && not (startsWith "__" step)) chain
+  let own = ownSteps chain
   let via = match own
     _ :: _ :: _ => " via `\{joinWith " → " own}`"
     _ => ""
   let held =
     if contains name policyHeld then
-      ", and `medaka test` takes no policy"
+      ", or hold the VM run to a policy that grants it: `medaka test --engines vm --policy <file>`"
     else
       ""
-  "a test reaches the built-in `\{name}`\{via}, and `medaka test` refuses it on the VM on purpose (\{why}\{held})\{alikeNote alike}\nhelp: run the tests natively: leave `vm` out of `--engines`"
+  "a test reaches the built-in `\{name}`\{via}, and `medaka test` refuses it on the VM on purpose (\{why})\{alikeNote alike}\nhelp: run the tests natively: leave `vm` out of `--engines`\{held}"
+
+-- The steps of a probe's route that are the file's own: a generated step is
+-- `main` or carries the probe's `__` prefix.
+ownSteps : List String -> List String
+ownSteps = filter (step => step /= "main" && not (startsWith "__" step))
 
 -- Where a deliberate refusal points: the user's frame, and nowhere for a
 -- probe, whose frames are lines of generated source.

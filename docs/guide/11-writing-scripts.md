@@ -1039,6 +1039,9 @@ program, which takes a few tenths of a second; later runs reuse that work and
 start in a few hundredths. `MEDAKA_NO_RUN_CACHE=1` turns the reuse off. For repeated runs of a
 compute-heavy script, `medaka build` produces a native executable. A script that
 starts a subprocess runs under `medaka run --policy <file>`, or as a native build.
+Its tests run the same two ways: `medaka test` builds them natively, and
+`medaka test --engines vm --policy <file>` runs them on the VM under the policy,
+with no native build.
 The [engines table](../stdlib/ENGINES.md) lists which operations each engine
 supports.
 
