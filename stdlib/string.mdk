@@ -408,6 +408,34 @@ export
 toFixed : Int -> Float -> String
 toFixed digits x = floatToFixed (max 0 (min 100 digits)) x
 
+{- | `x` written with at most `digits` significant digits, the digit count
+   first, as C and Python write `%.6g`.
+
+   The digits are rounded from the exact binary value of `x`, not from its
+   shortest decimal form, and an exact tie goes to the even digit. The text is
+   in fixed notation when the decimal exponent of the rounded value is from `-4`
+   up to one below `digits`, and in exponent notation otherwise, with a sign and
+   at least two exponent digits. Trailing zeros are dropped, and the point with
+   them. A `digits` below `1` counts as `1` and one above `100` as `100`. Zero
+   is `0` and negative zero is `-0`; `NaN` and the infinities print as
+   `floatToString` prints them.
+
+   > toSignificant 6 3.14159265
+   "3.14159"
+   > toSignificant 6 2.0
+   "2"
+   > toSignificant 6 1000000.0
+   "1e+06"
+   > toSignificant 3 1234567.0
+   "1.23e+06"
+   > toSignificant 6 0.00001
+   "1e-05"
+   > toSignificant 1 2.5
+   "2" -}
+export
+toSignificant : Int -> Float -> String
+toSignificant digits x = floatToSignificant (max 1 (min 100 digits)) x
+
 {- | `n` written in decimal, with a comma before each group of three digits.
 
    The groups count from the last digit, and a leading minus sign stays in

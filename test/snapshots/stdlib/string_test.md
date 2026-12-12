@@ -1,5 +1,5 @@
 # META
-source_lines=2160
+source_lines=2251
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -14,10 +14,10 @@ import string.{
   replaceOnce, indexOf, indexOfFrom, indicesOf, join, lastIndexOf, lines,
   padLeft, padRight, replace, replaceAll, reverse, nextChar, sliceBetween,
   startCursor, split, splitAt, toSeq, startsWith, stripCR, stripPrefix,
-  stripSuffix, take, toInt, toLower, toUpper, toFixed, toLowerAscii,
-  toUpperAscii, trim, trimAscii, trimLeft, trimRight, unlines, unwords,
-  utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix, toIntRadix,
-  capitalize
+  stripSuffix, take, toInt, toLower, toUpper, toFixed, toSignificant,
+  toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft, trimRight, unlines,
+  unwords, utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix,
+  toIntRadix, capitalize
 }
 import string as S
 import list as L
@@ -1481,6 +1481,97 @@ test "toFixed prints NaN and the infinities as floatToString does" =
     ["nan", "inf", "-inf"]
     [toFixed 2 (0.0 / 0.0), toFixed 2 (1.0 / 0.0), toFixed 2 (-1.0 / 0.0)]
 
+-- # toSignificant
+
+test "toSignificant sends an exact tie to the even digit" =
+  expectEqual
+    ["2", "0.12", "489584", "1707.43"]
+    [
+      toSignificant 1 2.5,
+      toSignificant 2 0.125,
+      toSignificant 6 489583.5,
+      toSignificant 6 1707.435,
+    ]
+
+test "toSignificant rounds the exact binary value, not the shortest decimal" =
+  expectEqual
+    ["99999.9", "0.000999", "1.234e+04", "9.99999e-08"]
+    [
+      toSignificant 6 99999.95,
+      toSignificant 3 0.0009995,
+      toSignificant 4 12345.0,
+      toSignificant 6 9.999995e-08,
+    ]
+
+test "toSignificant drops trailing zeros and the point with them" =
+  expectEqual
+    ["2", "0.5", "100000", "0.0001"]
+    [
+      toSignificant 6 2.0,
+      toSignificant 6 0.5,
+      toSignificant 6 100000.0,
+      toSignificant 6 0.0001,
+    ]
+
+test "toSignificant uses fixed notation for exponents from -4 below the digit count" =
+  expectEqual
+    ["12345", "123456789012", "0.000123457"]
+    [
+      toSignificant 5 12345.0,
+      toSignificant 12 123456789012.0,
+      toSignificant 6 0.000123456789,
+    ]
+
+test "toSignificant writes exponent notation with a sign and two digits at least" =
+  expectEqual
+    ["1e+06", "1.23e+06", "1e-05", "1.5e-05", "1e+100", "1.23457e+11"]
+    [
+      toSignificant 6 1000000.0,
+      toSignificant 3 1234567.0,
+      toSignificant 6 1e-05,
+      toSignificant 6 1.5e-05,
+      toSignificant 6 1e+100,
+      toSignificant 6 123456789012.0,
+    ]
+
+test "toSignificant carries a rounded-up digit into the next exponent" =
+  expectEqual "1e+06" (toSignificant 6 999999.5)
+
+test "toSignificant writes zero and negative zero" =
+  expectEqual ["0", "-0"] [toSignificant 6 0.0, toSignificant 6 (-0.0)]
+
+test "toSignificant keeps the sign of a negative value" =
+  expectEqual "-123457" (toSignificant 6 (-123456.789))
+
+test "toSignificant shows the exact binary value of 0.1 at 17 digits" =
+  expectEqual "0.10000000000000001" (toSignificant 17 0.1)
+
+test "toSignificant handles a subnormal and the largest Float" =
+  expectEqual
+    ["9.99989e-321", "4.94066e-324", "1.79769e+308"]
+    [
+      toSignificant 6 1e-320,
+      toSignificant 6 5e-324,
+      toSignificant 6 1.7976931348623157e+308,
+    ]
+
+test "toSignificant counts a digit count below 1 as 1" =
+  expectEqual ["4", "4"] [toSignificant 0 3.7, toSignificant (-5) 3.7]
+
+test "toSignificant clamps the digit count to 100" =
+  expectEqual
+    "0.1000000000000000055511151231257827021181583404541015625"
+    (toSignificant 500 0.1)
+
+test "toSignificant prints NaN and the infinities as floatToString does" =
+  expectEqual
+    ["nan", "inf", "-inf"]
+    [
+      toSignificant 6 (0.0 / 0.0),
+      toSignificant 6 (1.0 / 0.0),
+      toSignificant 6 (-1.0 / 0.0),
+    ]
+
 -- # Digit grouping
 
 test "groupThousands groups the digits in threes from the right" =
@@ -2164,7 +2255,7 @@ matchesAt n h ps =
     && all (p => all (q => q <= p || q >= p + m) ps) ps
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("list") "L"))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
@@ -2500,6 +2591,19 @@ matchesAt n h ps =
 (DTest false "toFixed treats a negative digit count as 0" (EApp (EApp (EVar "expectEqual") (ELit (LString "2"))) (EApp (EApp (EVar "toFixed") (EUnOp "-" (ELit (LInt 1)))) (ELit (LFloat 1.5)))))
 (DTest false "toFixed clamps the digit count to 100" (EApp (EApp (EVar "expectEqual") (EBinOp "++" (ELit (LString "1.5")) (EApp (EApp (EVar "repeat") (ELit (LInt 99))) (ELit (LString "0"))))) (EApp (EApp (EVar "toFixed") (ELit (LInt 120))) (ELit (LFloat 1.5)))))
 (DTest false "toFixed prints NaN and the infinities as floatToString does" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "nan")) (ELit (LString "inf")) (ELit (LString "-inf")))) (EListLit (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EBinOp "/" (ELit (LFloat 0.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EBinOp "/" (EUnOp "-" (ELit (LFloat 1.0))) (ELit (LFloat 0.0)))))))
+(DTest false "toSignificant sends an exact tie to the even digit" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "2")) (ELit (LString "0.12")) (ELit (LString "489584")) (ELit (LString "1707.43")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 1))) (ELit (LFloat 2.5))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 2))) (ELit (LFloat 0.125))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 489583.5))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1707.435))))))
+(DTest false "toSignificant rounds the exact binary value, not the shortest decimal" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "99999.9")) (ELit (LString "0.000999")) (ELit (LString "1.234e+04")) (ELit (LString "9.99999e-08")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 99999.95))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 3))) (ELit (LFloat 0.0009995))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 4))) (ELit (LFloat 12345.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 9.999995e-08))))))
+(DTest false "toSignificant drops trailing zeros and the point with them" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "2")) (ELit (LString "0.5")) (ELit (LString "100000")) (ELit (LString "0.0001")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 2.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.5))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 100000.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.0001))))))
+(DTest false "toSignificant uses fixed notation for exponents from -4 below the digit count" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "12345")) (ELit (LString "123456789012")) (ELit (LString "0.000123457")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 5))) (ELit (LFloat 12345.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 12))) (ELit (LFloat 123456789012.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.000123456789))))))
+(DTest false "toSignificant writes exponent notation with a sign and two digits at least" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "1e+06")) (ELit (LString "1.23e+06")) (ELit (LString "1e-05")) (ELit (LString "1.5e-05")) (ELit (LString "1e+100")) (ELit (LString "1.23457e+11")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1000000.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 3))) (ELit (LFloat 1234567.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1e-05))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1.5e-05))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1e+100))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 123456789012.0))))))
+(DTest false "toSignificant carries a rounded-up digit into the next exponent" (EApp (EApp (EVar "expectEqual") (ELit (LString "1e+06"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 999999.5)))))
+(DTest false "toSignificant writes zero and negative zero" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "0")) (ELit (LString "-0")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EUnOp "-" (ELit (LFloat 0.0)))))))
+(DTest false "toSignificant keeps the sign of a negative value" (EApp (EApp (EVar "expectEqual") (ELit (LString "-123457"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EUnOp "-" (ELit (LFloat 123456.789))))))
+(DTest false "toSignificant shows the exact binary value of 0.1 at 17 digits" (EApp (EApp (EVar "expectEqual") (ELit (LString "0.10000000000000001"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 17))) (ELit (LFloat 0.1)))))
+(DTest false "toSignificant handles a subnormal and the largest Float" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "9.99989e-321")) (ELit (LString "4.94066e-324")) (ELit (LString "1.79769e+308")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1e-320))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 5e-324))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1.7976931348623157e+308))))))
+(DTest false "toSignificant counts a digit count below 1 as 1" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "4")) (ELit (LString "4")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 0))) (ELit (LFloat 3.7))) (EApp (EApp (EVar "toSignificant") (EUnOp "-" (ELit (LInt 5)))) (ELit (LFloat 3.7))))))
+(DTest false "toSignificant clamps the digit count to 100" (EApp (EApp (EVar "expectEqual") (ELit (LString "0.1000000000000000055511151231257827021181583404541015625"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 500))) (ELit (LFloat 0.1)))))
+(DTest false "toSignificant prints NaN and the infinities as floatToString does" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "nan")) (ELit (LString "inf")) (ELit (LString "-inf")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (ELit (LFloat 0.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (EUnOp "-" (ELit (LFloat 1.0))) (ELit (LFloat 0.0)))))))
 (DTest false "groupThousands groups the digits in threes from the right" (EApp (EApp (EVar "expectEqual") (ELit (LString "1,234,567"))) (EApp (EVar "groupThousands") (ELit (LInt 1234567)))))
 (DTest false "groupThousands leaves values under 1000 in magnitude unchanged" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "0")) (ELit (LString "999")) (ELit (LString "-999")))) (EListLit (EApp (EVar "groupThousands") (ELit (LInt 0))) (EApp (EVar "groupThousands") (ELit (LInt 999))) (EApp (EVar "groupThousands") (EUnOp "-" (ELit (LInt 999)))))))
 (DTest false "groupThousands keeps the minus sign in front of the groups" (EApp (EApp (EVar "expectEqual") (ELit (LString "-1,234,567"))) (EApp (EVar "groupThousands") (EUnOp "-" (ELit (LInt 1234567))))))
@@ -2634,7 +2738,7 @@ matchesAt n h ps =
 (DFunDef false "matchesAt" ((PVar "n") (PVar "h") (PVar "ps")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "stringLength") (EVar "n"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "p")) (EBinOp "+" (EVar "p") (EVar "m"))) (EVar "h")) (EVar "n")))) (EVar "ps")) (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EApp (EApp (EVar "all") (ELam ((PVar "q")) (EBinOp "||" (EBinOp "<=" (EVar "q") (EVar "p")) (EBinOp ">=" (EVar "q") (EBinOp "+" (EVar "p") (EVar "m")))))) (EVar "ps")))) (EVar "ps"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("list") "L"))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
@@ -2970,6 +3074,19 @@ matchesAt n h ps =
 (DTest false "toFixed treats a negative digit count as 0" (EApp (EApp (EVar "expectEqual") (ELit (LString "2"))) (EApp (EApp (EVar "toFixed") (EUnOp "-" (ELit (LInt 1)))) (ELit (LFloat 1.5)))))
 (DTest false "toFixed clamps the digit count to 100" (EApp (EApp (EVar "expectEqual") (EBinOp "++" (ELit (LString "1.5")) (EApp (EApp (EVar "repeat") (ELit (LInt 99))) (ELit (LString "0"))))) (EApp (EApp (EVar "toFixed") (ELit (LInt 120))) (ELit (LFloat 1.5)))))
 (DTest false "toFixed prints NaN and the infinities as floatToString does" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "nan")) (ELit (LString "inf")) (ELit (LString "-inf")))) (EListLit (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EBinOp "/" (ELit (LFloat 0.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EBinOp "/" (EUnOp "-" (ELit (LFloat 1.0))) (ELit (LFloat 0.0)))))))
+(DTest false "toSignificant sends an exact tie to the even digit" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "2")) (ELit (LString "0.12")) (ELit (LString "489584")) (ELit (LString "1707.43")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 1))) (ELit (LFloat 2.5))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 2))) (ELit (LFloat 0.125))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 489583.5))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1707.435))))))
+(DTest false "toSignificant rounds the exact binary value, not the shortest decimal" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "99999.9")) (ELit (LString "0.000999")) (ELit (LString "1.234e+04")) (ELit (LString "9.99999e-08")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 99999.95))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 3))) (ELit (LFloat 0.0009995))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 4))) (ELit (LFloat 12345.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 9.999995e-08))))))
+(DTest false "toSignificant drops trailing zeros and the point with them" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "2")) (ELit (LString "0.5")) (ELit (LString "100000")) (ELit (LString "0.0001")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 2.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.5))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 100000.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.0001))))))
+(DTest false "toSignificant uses fixed notation for exponents from -4 below the digit count" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "12345")) (ELit (LString "123456789012")) (ELit (LString "0.000123457")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 5))) (ELit (LFloat 12345.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 12))) (ELit (LFloat 123456789012.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.000123456789))))))
+(DTest false "toSignificant writes exponent notation with a sign and two digits at least" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "1e+06")) (ELit (LString "1.23e+06")) (ELit (LString "1e-05")) (ELit (LString "1.5e-05")) (ELit (LString "1e+100")) (ELit (LString "1.23457e+11")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1000000.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 3))) (ELit (LFloat 1234567.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1e-05))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1.5e-05))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1e+100))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 123456789012.0))))))
+(DTest false "toSignificant carries a rounded-up digit into the next exponent" (EApp (EApp (EVar "expectEqual") (ELit (LString "1e+06"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 999999.5)))))
+(DTest false "toSignificant writes zero and negative zero" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "0")) (ELit (LString "-0")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EUnOp "-" (ELit (LFloat 0.0)))))))
+(DTest false "toSignificant keeps the sign of a negative value" (EApp (EApp (EVar "expectEqual") (ELit (LString "-123457"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EUnOp "-" (ELit (LFloat 123456.789))))))
+(DTest false "toSignificant shows the exact binary value of 0.1 at 17 digits" (EApp (EApp (EVar "expectEqual") (ELit (LString "0.10000000000000001"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 17))) (ELit (LFloat 0.1)))))
+(DTest false "toSignificant handles a subnormal and the largest Float" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "9.99989e-321")) (ELit (LString "4.94066e-324")) (ELit (LString "1.79769e+308")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1e-320))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 5e-324))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1.7976931348623157e+308))))))
+(DTest false "toSignificant counts a digit count below 1 as 1" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "4")) (ELit (LString "4")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 0))) (ELit (LFloat 3.7))) (EApp (EApp (EVar "toSignificant") (EUnOp "-" (ELit (LInt 5)))) (ELit (LFloat 3.7))))))
+(DTest false "toSignificant clamps the digit count to 100" (EApp (EApp (EVar "expectEqual") (ELit (LString "0.1000000000000000055511151231257827021181583404541015625"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 500))) (ELit (LFloat 0.1)))))
+(DTest false "toSignificant prints NaN and the infinities as floatToString does" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "nan")) (ELit (LString "inf")) (ELit (LString "-inf")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (ELit (LFloat 0.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (EUnOp "-" (ELit (LFloat 1.0))) (ELit (LFloat 0.0)))))))
 (DTest false "groupThousands groups the digits in threes from the right" (EApp (EApp (EVar "expectEqual") (ELit (LString "1,234,567"))) (EApp (EVar "groupThousands") (ELit (LInt 1234567)))))
 (DTest false "groupThousands leaves values under 1000 in magnitude unchanged" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "0")) (ELit (LString "999")) (ELit (LString "-999")))) (EListLit (EApp (EVar "groupThousands") (ELit (LInt 0))) (EApp (EVar "groupThousands") (ELit (LInt 999))) (EApp (EVar "groupThousands") (EUnOp "-" (ELit (LInt 999)))))))
 (DTest false "groupThousands keeps the minus sign in front of the groups" (EApp (EApp (EVar "expectEqual") (ELit (LString "-1,234,567"))) (EApp (EVar "groupThousands") (EUnOp "-" (ELit (LInt 1234567))))))

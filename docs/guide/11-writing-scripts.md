@@ -171,7 +171,8 @@ Err "app.toml: expected 1 occurrence of `line`, found 2"
 takes a pattern such as `"tree/**/*.mdk"`. `countBy` turns a list into a map from
 each key to its count. Sorting by `Down` count puts the biggest first, and the
 second element of the key breaks ties by name. `toFixed` writes a float with a given
-number of places, and `groupThousands` puts commas in an integer:
+number of places (`toSignificant` a given number of significant digits, as `'%.6g'`
+does), and `groupThousands` puts commas in an integer:
 
 ```medaka
 import fs.{glob, mkdirAll, walkFiles}
@@ -1356,7 +1357,7 @@ import list.{last, reverse, sort, sortOn, take}
 import map.{countBy, entries}
 import path.{basename}
 import regex as R
-import string.{contains, lines, replaceAll, split, toFixed, trim}
+import string.{contains, lines, replaceAll, split, toFixed, toSignificant, trim}
 
 matchText : R.Match -> String
 matchText m = m.text
@@ -1409,6 +1410,7 @@ main =
 | `rm f`, `os.remove(f)` | 1,249 | `resultOrPanic "rm" (removeFile "out.txt")` |
 | `re.findall(r"\d+", s)` | 1,051 | `println (debug (map matchText (R.findAll digits "a1b22")))` |
 | `printf "%.2f"`, `f"{x:.2f}"` | 882 | `println (toFixed 2 3.14159)` |
+| `'%.6g' % x`, `f"{x:.6g}"` | – | `println (toSignificant 6 3.14159265)` |
 | `sorted(xs, key=len)` | 789 | `println (debug (sortOn stringLength ["ccc", "a", "bb"]))` |
 | `wc -l file` | 777 | `println (debug (map length (readLines "notes.txt")))` |
 | `cp a b`, `shutil.copy(a, b)` | 712 | `resultOrPanic "cp" (copyFile "notes.txt" "copy.txt")` |

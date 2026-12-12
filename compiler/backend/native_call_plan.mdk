@@ -229,6 +229,7 @@ nativeCallSpecs =
         ReturnWord,
       nativeSpec "floatToString" [UnboxFloat] ReturnWord,
       nativeSpec "floatToFixed" [UntagInt, UnboxFloat] ReturnWord,
+      nativeSpec "floatToSignificant" [UntagInt, UnboxFloat] ReturnWord,
       nativeSpec "intBitsToFloat" [UntagInt] ReturnWord,
       nativeSpec "bytesToFloat64" [PassWord, UntagInt] ReturnWord,
       nativeSpec "floatToBytes64" [UnboxFloat] ReturnWord,

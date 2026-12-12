@@ -1685,6 +1685,26 @@ long long mdk_float_to_fixed(long long digits, double d) {
   return mdk_str_cell(buf, len, len);
 }
 
+/* floatToSignificant: at most `digits` significant digits (the wrapper clamps to
+ * 1..100) as C's `%.*g`, correctly rounded from the exact binary value, ties to
+ * even; trailing zeros and a bare point are dropped, and the exponent form
+ * carries a sign and two digits at least.  NaN and infinity are decided before
+ * snprintf, as for floatToFixed.  The longest result is the fixed form of 100
+ * digits ("0.000" and 100 digits) or the exponent form of 100 digits, each well
+ * under the buffer. */
+long long mdk_float_to_significant(long long digits, double d) {
+  char buf[160];
+  if (isnan(d) || isinf(d)) {
+    mdk_float_lexeme(d, buf);
+  } else {
+    if (digits < 1) digits = 1;
+    if (digits > 100) digits = 100;
+    snprintf(buf, sizeof buf, "%.*g", (int)digits, d);
+  }
+  long long len = (long long)strlen(buf);
+  return mdk_str_cell(buf, len, len);
+}
+
 /* ---------------------------------------------------------------------------
  * BUILD-BINARY STDOUT-LOSS FIX (companion to the `medaka run` "drops stdout on
  * panic" fix below, but for a COMPILED, non-interpreter `medaka build` binary).

@@ -768,6 +768,7 @@ cheatRowsText =
   `rm f`, `os.remove(f)` ==> `resultOrPanic "rm" (removeFile "out.txt")`
   `re.findall(r"\d+", s)` ==> `println (debug (map matchText (R.findAll digits "a1b22")))`
   `printf "%.2f"`, `f"{x:.2f}"` ==> `println (toFixed 2 3.14159)`
+  `'%.6g' % x`, `f"{x:.6g}"` ==> `println (toSignificant 6 3.14159265)`
   `sorted(xs, key=len)` ==> `println (debug (sortOn stringLength ["ccc", "a", "bb"]))`
   `wc -l file` ==> `println (debug (map length (readLines "notes.txt")))`
   `cp a b`, `shutil.copy(a, b)` ==> `resultOrPanic "cp" (copyFile "notes.txt" "copy.txt")`

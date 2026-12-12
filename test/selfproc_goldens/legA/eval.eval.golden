@@ -384,6 +384,7 @@ pFloatRem : Value a -> Value a -> <a> Value a
 pFloatToBytes64 : Value a -> <a> Value a
 pFloatToFixed : Value a -> Value a -> <a> Value a
 pFloatToInt : Value a -> <a> Value a
+pFloatToSignificant : Value a -> Value a -> <a> Value a
 pFloatToString : Value a -> <a> Value a
 pFloor : Value a -> <a> Value a
 pFlushStdout : Value a -> <a> Value a

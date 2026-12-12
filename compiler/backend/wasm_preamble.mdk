@@ -2006,6 +2006,8 @@ hostImportSigOf "mdk_write_file_push" = Some " (param i32)"
 hostImportSigOf "mdk_write_file_commit" = Some " (result i32)"
 hostImportSigOf "mdk_float_fixed" = Some " (param i32) (param f64) (result i32)"
 hostImportSigOf "mdk_float_fixed_byte" = Some " (param i32) (result i32)"
+hostImportSigOf "mdk_float_sig" = Some " (param i32) (param f64) (result i32)"
+hostImportSigOf "mdk_float_sig_byte" = Some " (param i32) (result i32)"
 hostImportSigOf "mdk_str_to_float" = Some " (result f64)"
 hostImportSigOf "mdk_str_to_float_ok" = Some " (result i32)"
 hostImportSigOf "mdk_grant_reset" = Some ""
@@ -2103,6 +2105,27 @@ floatFixedLines callW _tailW = [
   "    (block $d (loop $l",
   "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
   "      (array.set $u8arr (local.get $buf) (local.get $i) (\{callW "mdk_float_fixed_byte" 1} (local.get $i)))",
+  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
+  "    (struct.new $str (local.get $n) (local.get $buf)))",
+]
+
+-- floatToSignificant : the host formats `k` significant digits as C's `%.*g` into
+-- its own cache (the digit count first, the double second, the byte length back);
+-- the bytes are copied into a fresh $str.
+-- Gated on the plan's `mdk_float_sig` host key.
+floatSigLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+floatSigLines callW _tailW = [
+  "  ;; floatToSignificant : the host formats exactly (ties to even) into a cache; copy the bytes.",
+  "  (func $mdk_float_to_significant (param $k i32) (param $d f64) (result (ref $str))",
+  "    (local $n i32) (local $i i32) (local $buf (ref $u8arr))",
+  "    (local.set $n (\{callW "mdk_float_sig" 2} (local.get $k) (local.get $d)))",
+  "    (local.set $buf (array.new $u8arr (i32.const 0) (local.get $n)))",
+  "    (local.set $i (i32.const 0))",
+  "    (block $d (loop $l",
+  "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
+  "      (array.set $u8arr (local.get $buf) (local.get $i) (\{callW "mdk_float_sig_byte" 1} (local.get $i)))",
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    (struct.new $str (local.get $n) (local.get $buf)))",
 ]
@@ -4162,6 +4185,8 @@ plannedHelperBlock callW tailW _plan _files "floatStrLines" =
   floatStrLines callW tailW
 plannedHelperBlock callW tailW _plan _files "floatFixedLines" =
   floatFixedLines callW tailW
+plannedHelperBlock callW tailW _plan _files "floatSigLines" =
+  floatSigLines callW tailW
 plannedHelperBlock callW tailW _plan _files "strSearchRuntimeLines" =
   strSearchRuntimeLines callW tailW
 plannedHelperBlock callW tailW _plan _files "strToIntRuntimeLines" =

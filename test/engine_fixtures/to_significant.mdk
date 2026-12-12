@@ -1,0 +1,48 @@
+-- floatToSignificant (string.toSignificant) over the rounding, notation, sign and
+-- clamp rows. Every engine must print the same text as C's `%.*g`: the exact
+-- binary value, ties to even, fixed notation for exponents -4 up to one below the
+-- digit count and exponent notation otherwise, trailing zeros dropped.
+import string.{join, toSignificant}
+
+main =
+  println
+    (join "\n" [
+      toSignificant 1 2.5,
+      toSignificant 2 0.125,
+      toSignificant 6 489583.5,
+      toSignificant 6 1707.435,
+      toSignificant 6 2.0,
+      toSignificant 6 0.5,
+      toSignificant 6 100000.0,
+      toSignificant 6 999999.5,
+      toSignificant 6 1000000.0,
+      toSignificant 3 1234567.0,
+      toSignificant 6 0.0001,
+      toSignificant 6 1e-05,
+      toSignificant 6 0.000123456789,
+      toSignificant 6 1.5e-05,
+      toSignificant 6 1e+100,
+      toSignificant 6 (-123456.789),
+      toSignificant 17 0.1,
+      toSignificant 6 9.999995e-08,
+      toSignificant 6 99999.95,
+      toSignificant 3 0.0009995,
+      toSignificant 6 0.0,
+      toSignificant 6 (-0.0),
+      toSignificant 6 5e-324,
+      toSignificant 6 1e-320,
+      toSignificant 6 2.2250738585072014e-308,
+      toSignificant 6 1.7976931348623157e+308,
+      toSignificant 20 1.7976931348623157e+308,
+      toSignificant 6 (0.0 / 0.0),
+      toSignificant 6 (1.0 / 0.0),
+      toSignificant 6 (-1.0 / 0.0),
+      toSignificant 0 3.7,
+      toSignificant (-5) 3.7,
+      toSignificant 500 0.5,
+      toSignificant 100 0.1,
+      toSignificant 10 123456789012.0,
+      toSignificant 12 123456789012.0,
+      toSignificant 4 12345.0,
+      toSignificant 5 12345.0,
+    ])

@@ -892,6 +892,32 @@ IDENT "x"
 NEWLINE
 EXPORT
 NEWLINE
+IDENT "toSignificant"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Float"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "toSignificant"
+IDENT "digits"
+IDENT "x"
+EQUAL
+IDENT "floatToSignificant"
+LPAREN
+IDENT "max"
+INT 1
+LPAREN
+IDENT "min"
+INT 100
+IDENT "digits"
+RPAREN
+RPAREN
+IDENT "x"
+NEWLINE
+EXPORT
+NEWLINE
 IDENT "groupThousands"
 COLON
 UPPER "Int"

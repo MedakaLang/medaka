@@ -1,5 +1,5 @@
 # META
-source_lines=2002
+source_lines=2030
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -411,6 +411,34 @@ toFloat s = stringToFloat s
 export
 toFixed : Int -> Float -> String
 toFixed digits x = floatToFixed (max 0 (min 100 digits)) x
+
+{- | `x` written with at most `digits` significant digits, the digit count
+   first, as C and Python write `%.6g`.
+
+   The digits are rounded from the exact binary value of `x`, not from its
+   shortest decimal form, and an exact tie goes to the even digit. The text is
+   in fixed notation when the decimal exponent of the rounded value is from `-4`
+   up to one below `digits`, and in exponent notation otherwise, with a sign and
+   at least two exponent digits. Trailing zeros are dropped, and the point with
+   them. A `digits` below `1` counts as `1` and one above `100` as `100`. Zero
+   is `0` and negative zero is `-0`; `NaN` and the infinities print as
+   `floatToString` prints them.
+
+   > toSignificant 6 3.14159265
+   "3.14159"
+   > toSignificant 6 2.0
+   "2"
+   > toSignificant 6 1000000.0
+   "1e+06"
+   > toSignificant 3 1234567.0
+   "1.23e+06"
+   > toSignificant 6 0.00001
+   "1e-05"
+   > toSignificant 1 2.5
+   "2" -}
+export
+toSignificant : Int -> Float -> String
+toSignificant digits x = floatToSignificant (max 1 (min 100 digits)) x
 
 {- | `n` written in decimal, with a comma before each group of three digits.
 
@@ -2058,6 +2086,8 @@ propRows =
 (DFunDef false "toFloat" ((PVar "s")) (EApp (EVar "stringToFloat") (EVar "s")))
 (DTypeSig true "toFixed" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
 (DFunDef false "toFixed" ((PVar "digits") (PVar "x")) (EApp (EApp (EVar "floatToFixed") (EApp (EApp (EVar "max") (ELit (LInt 0))) (EApp (EApp (EVar "min") (ELit (LInt 100))) (EVar "digits")))) (EVar "x")))
+(DTypeSig true "toSignificant" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
+(DFunDef false "toSignificant" ((PVar "digits") (PVar "x")) (EApp (EApp (EVar "floatToSignificant") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EApp (EApp (EVar "min") (ELit (LInt 100))) (EVar "digits")))) (EVar "x")))
 (DTypeSig true "groupThousands" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "groupThousands" ((PVar "n")) (EApp (EVar "groupSigned") (EApp (EVar "intToString") (EVar "n"))))
 (DTypeSig false "groupSigned" (TyFun (TyCon "String") (TyCon "String")))
@@ -2413,6 +2443,8 @@ propRows =
 (DFunDef false "toFloat" ((PVar "s")) (EApp (EVar "stringToFloat") (EVar "s")))
 (DTypeSig true "toFixed" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
 (DFunDef false "toFixed" ((PVar "digits") (PVar "x")) (EApp (EApp (EVar "floatToFixed") (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EApp (EApp (EMethodRef "min") (ELit (LInt 100))) (EVar "digits")))) (EVar "x")))
+(DTypeSig true "toSignificant" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
+(DFunDef false "toSignificant" ((PVar "digits") (PVar "x")) (EApp (EApp (EVar "floatToSignificant") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EApp (EApp (EMethodRef "min") (ELit (LInt 100))) (EVar "digits")))) (EVar "x")))
 (DTypeSig true "groupThousands" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "groupThousands" ((PVar "n")) (EApp (EVar "groupSigned") (EApp (EVar "intToString") (EVar "n"))))
 (DTypeSig false "groupSigned" (TyFun (TyCon "String") (TyCon "String")))

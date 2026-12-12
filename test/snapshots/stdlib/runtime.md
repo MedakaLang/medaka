@@ -1,5 +1,5 @@
 # META
-source_lines=1392
+source_lines=1402
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -898,6 +898,16 @@ extern floatToString : Float -> String
 -- ever called with `0` to `100` digits, by `string.toFixed`.
 extern floatToFixed : Int -> Float -> String
 
+-- | A float to a number of significant digits, the digit count first, as C
+-- writes `%.*g`. The digits are rounded from the float's exact binary value, with
+-- exact ties going to the even digit, and trailing zeros go with the point. The
+-- text is in fixed notation when the decimal exponent of the rounded value is
+-- from `-4` up to one below the digit count, and in exponent notation (`1e+06`)
+-- otherwise. Zero is `0` and negative zero is `-0`. `NaN` and the infinities
+-- print as `floatToString` prints them. It is only ever called with `1` to `100`
+-- digits, by `string.toSignificant`.
+extern floatToSignificant : Int -> Float -> String
+
 -- | A string as a quoted, escaped Medaka literal. A control character is
 -- written as an escape, `\u{1b}` for one with no shorter form.
 export
@@ -1564,6 +1574,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern true "intToString" (TyFun (TyCon "Int") (TyCon "String")))
 (DExtern false "floatToString" (TyFun (TyCon "Float") (TyCon "String")))
 (DExtern false "floatToFixed" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
+(DExtern false "floatToSignificant" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
 (DExtern true "debugStringLit" (TyFun (TyCon "String") (TyCon "String")))
 (DExtern false "debugCharLit" (TyFun (TyCon "Char") (TyCon "String")))
 (DExtern true "arrayLength" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Int")))
@@ -1833,6 +1844,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern true "intToString" (TyFun (TyCon "Int") (TyCon "String")))
 (DExtern false "floatToString" (TyFun (TyCon "Float") (TyCon "String")))
 (DExtern false "floatToFixed" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
+(DExtern false "floatToSignificant" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
 (DExtern true "debugStringLit" (TyFun (TyCon "String") (TyCon "String")))
 (DExtern false "debugCharLit" (TyFun (TyCon "Char") (TyCon "String")))
 (DExtern true "arrayLength" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Int")))

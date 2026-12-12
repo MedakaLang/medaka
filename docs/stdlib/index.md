@@ -1307,6 +1307,7 @@ The host primitives.
 - [`intToString`](runtime.md#inttostring): `Int -> String`
 - [`floatToString`](runtime.md#floattostring): `Float -> String`
 - [`floatToFixed`](runtime.md#floattofixed): `Int -> Float -> String`
+- [`floatToSignificant`](runtime.md#floattosignificant): `Int -> Float -> String`
 - [`arrayLength`](runtime.md#arraylength): `Array a -> Int`
 - [`arrayMake`](runtime.md#arraymake): `Int -> a -> Array a`
 - [`arrayMakeWith`](runtime.md#arraymakewith): `Int -> (Int -> <e> a) -> <e> Array a`
@@ -1454,6 +1455,7 @@ Operations on `String` and `Char`.
 - [`toIntRadix`](string.md#tointradix): `Int -> String -> Option Int`
 - [`toFloat`](string.md#tofloat): `String -> Option Float`
 - [`toFixed`](string.md#tofixed): `Int -> Float -> String`
+- [`toSignificant`](string.md#tosignificant): `Int -> Float -> String`
 - [`groupThousands`](string.md#groupthousands): `Int -> String`
 - [`startsWith`](string.md#startswith): `String -> String -> Bool`
 - [`endsWith`](string.md#endswith): `String -> String -> Bool`

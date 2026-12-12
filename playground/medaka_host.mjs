@@ -49,7 +49,7 @@ const MATH_KEYS = [
 export const SLICES = {
   stdout: { needs: ['Stdout'], keys: ['mdk_write_byte'], externs: ['putStr'] },
   stderr: { needs: ['Stderr'], keys: ['mdk_write_err_byte'], externs: ['ePutStr'] },
-  floatfmt: { needs: [], keys: ['mdk_float_fmt', 'mdk_float_fmt_byte', 'mdk_float_fixed', 'mdk_float_fixed_byte'] },
+  floatfmt: { needs: [], keys: ['mdk_float_fmt', 'mdk_float_fmt_byte', 'mdk_float_fixed', 'mdk_float_fixed_byte', 'mdk_float_sig', 'mdk_float_sig_byte'] },
   math: { needs: [], keys: MATH_KEYS },
   strtod: { needs: [], keys: ['mdk_str_to_float', 'mdk_str_to_float_ok', ...PATH_KEYS] },
   fs: {
@@ -312,6 +312,61 @@ export function fmtFixed(k, d) {
   let s = q.toString().padStart(k + 1, '0');
   if (k > 0) s = s.slice(0, s.length - k) + '.' + s.slice(s.length - k);
   return neg ? '-' + s : s;
+}
+
+// ── floatToSignificant (≡ medaka_rt.c mdk_float_to_significant) ──────────────
+// C's `%.*g`.  Like fmtFixed, the double is split into an integer mantissa and a power
+// of two and rounded in BigInt with exact ties going to the EVEN digit, so the digits
+// are those of the exact binary value.  The decimal exponent X of the rounded value
+// picks fixed notation (-4 <= X < p) or exponent notation (a sign and two digits at
+// least), and trailing zeros go with the point.
+export function fmtSignificant(p, d) {
+  if (Number.isNaN(d)) return 'nan';
+  if (d === Infinity) return 'inf';
+  if (d === -Infinity) return '-inf';
+  f64Scratch.setFloat64(0, d);
+  const bits = f64Scratch.getBigUint64(0);
+  const neg = (bits >> 63n) === 1n;
+  const e = Number((bits >> 52n) & 0x7ffn);
+  const frac = bits & ((1n << 52n) - 1n);
+  const m = e === 0 ? frac : (frac | (1n << 52n));
+  const ex = e === 0 ? -1074 : e - 1075;
+  if (m === 0n) return neg ? '-0' : '0';
+  // |d| / 10^k as the fraction num/den.
+  const ratio = (k) => {
+    let num = m, den = 1n;
+    if (ex >= 0) num <<= BigInt(ex); else den <<= BigInt(-ex);
+    if (k >= 0) den *= 10n ** BigInt(k); else num *= 10n ** BigInt(-k);
+    return [num, den];
+  };
+  // X = floor(log10 |d|), exact: start from the estimate and correct it.
+  let x = Math.floor(Math.log10(Math.abs(d)));
+  for (;;) {
+    const [n0, d0] = ratio(x);
+    if (n0 < d0) { x -= 1; continue; }
+    const [n1, d1] = ratio(x + 1);
+    if (n1 >= d1) { x += 1; continue; }
+    break;
+  }
+  // q = round-half-even(|d| / 10^(x - p + 1)): p digits, or 10^p after a carry.
+  const [num, den] = ratio(x - p + 1);
+  let q = num / den;
+  const twice = (num % den) * 2n;
+  if (twice > den || (twice === den && (q & 1n) === 1n)) q += 1n;
+  if (q === 10n ** BigInt(p)) { q = 10n ** BigInt(p - 1); x += 1; }
+  const s = q.toString();
+  let out;
+  if (x < -4 || x >= p) {
+    const t = s.replace(/0+$/, '');
+    const mant = t.length > 1 ? t[0] + '.' + t.slice(1) : t;
+    out = mant + 'e' + (x < 0 ? '-' : '+') + Math.abs(x).toString().padStart(2, '0');
+  } else if (x >= 0) {
+    const f = s.slice(x + 1).replace(/0+$/, '');
+    out = s.slice(0, x + 1) + (f.length > 0 ? '.' + f : '');
+  } else {
+    out = '0.' + '0'.repeat(-x - 1) + s.replace(/0+$/, '');
+  }
+  return neg ? '-' + out : out;
 }
 
 // ── string -> float (WH2: ≡ medaka_rt.c mdk_string_to_float) ─────────────────
@@ -812,7 +867,7 @@ export function createHost(profile, opts = {}) {
     fetch: opts.fetch,
     stdoutBuf: [], stderrBuf: [],
     pathBuf: [], resultBuf: new Uint8Array(0), writeBuf: [],
-    floatFmtBuf: new Uint8Array(0), floatFixedBuf: new Uint8Array(0), strToFloatOk: 0,
+    floatFmtBuf: new Uint8Array(0), floatFixedBuf: new Uint8Array(0), floatSigBuf: new Uint8Array(0), strToFloatOk: 0,
     argBytes: null, waitCell: null,
     // The grant the guest pushed for the next file operation (null: none pushed, or
     // already taken), the element it is pushing, the grant that ended with a -2 push
@@ -824,7 +879,7 @@ export function createHost(profile, opts = {}) {
     host.stdoutBuf = []; host.stderrBuf = [];
     host.pathBuf = []; host.resultBuf = new Uint8Array(0); host.writeBuf = [];
     host.stdinBuf = new Uint8Array(0); host.stdinPos = 0; host.stdinEof = false;
-    host.floatFmtBuf = new Uint8Array(0); host.floatFixedBuf = new Uint8Array(0); host.strToFloatOk = 0; host.argBytes = null;
+    host.floatFmtBuf = new Uint8Array(0); host.floatFixedBuf = new Uint8Array(0); host.floatSigBuf = new Uint8Array(0); host.strToFloatOk = 0; host.argBytes = null;
     host.grant = null; host.grantElem = []; host.grantFirst = null; host.stat = null; host.bounds = [];
   };
   host.deliver = (stream) => {
@@ -937,6 +992,9 @@ export function createHost(profile, opts = {}) {
     // floatToFixed: format with `k` digits (0..100), cache the bytes, return the length.
     mdk_float_fixed: (k, d) => { host.floatFixedBuf = enc(fmtFixed(k, d)); return host.floatFixedBuf.length; },
     mdk_float_fixed_byte: (i) => host.floatFixedBuf[i] & 0xff,
+    // floatToSignificant: format with `k` significant digits (1..100), cache the bytes, return the length.
+    mdk_float_sig: (k, d) => { host.floatSigBuf = enc(fmtSignificant(k, d)); return host.floatSigBuf.length; },
+    mdk_float_sig_byte: (i) => host.floatSigBuf[i] & 0xff,
     // libm math: the transcendentals (+ pow/atan2/hypot) have no WasmGC opcode,
     // so they route to JS Math.*; the IEEE-exact ops lower to wasm opcodes.
     mdk_cbrt: Math.cbrt, mdk_exp: Math.exp, mdk_log: Math.log,

@@ -3592,6 +3592,7 @@ externBindings _ = [
   ("floatToInt", prim1 pFloatToInt),
   ("floatToString", prim1 pFloatToString),
   ("floatToFixed", prim2 pFloatToFixed),
+  ("floatToSignificant", prim2 pFloatToSignificant),
   ("charToStr", prim1 pCharToStr),
   ("charCode", prim1 pCharCode),
   ("charFromCode", prim1 pCharFromCode),
@@ -3915,6 +3916,10 @@ pFloatToString _ = panic "floatToString: not a Float"
 pFloatToFixed : Value e -> Value e -> <e> Value e
 pFloatToFixed (VInt n) (VFloat f) = VString (floatToFixed n f)
 pFloatToFixed _ _ = panic "floatToFixed: not an Int and a Float"
+
+pFloatToSignificant : Value e -> Value e -> <e> Value e
+pFloatToSignificant (VInt n) (VFloat f) = VString (floatToSignificant n f)
+pFloatToSignificant _ _ = panic "floatToSignificant: not an Int and a Float"
 
 pCharToStr : Value e -> <e> Value e
 pCharToStr (VChar s) = VString s

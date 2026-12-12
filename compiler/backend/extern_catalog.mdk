@@ -398,6 +398,7 @@ wasmHelperKeyRows = [
     ],
   ),
   ("floatToFixed", ["mdk_float_fixed", "mdk_float_fixed_byte"]),
+  ("floatToSignificant", ["mdk_float_sig", "mdk_float_sig_byte"]),
 ]
 
 -- A file extern's grant goes to the host element by element, ahead of its path.
@@ -543,6 +544,7 @@ wasmUseRows = [
   ("floatToBytes64", [UseFloat, UseArray]),
   ("floatToString", [UseStr, UseFloat]),
   ("floatToFixed", [UseStr, UseFloat]),
+  ("floatToSignificant", [UseStr, UseFloat]),
   ("debugStringLit", [UseStr, UseStrLeaf]),
   ("debugCharLit", [UseStr, UseStrLeaf]),
   ("arrayLength", [UseArray]),
@@ -1595,6 +1597,11 @@ catalogRows = [
   ExternRow
     "floatToFixed"
     (CSymbol LlvmNum "mdk_float_to_fixed")
+    (Inline WasmStr)
+    Interpreted,
+  ExternRow
+    "floatToSignificant"
+    (CSymbol LlvmNum "mdk_float_to_significant")
     (Inline WasmStr)
     Interpreted,
   ExternRow

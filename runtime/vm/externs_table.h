@@ -650,6 +650,16 @@ static int call_floatToFixed(const mdk_vm_word *args, mdk_vm_word *result, const
   return 1;
 }
 
+extern long long mdk_float_to_significant(long long, double);
+static int call_floatToSignificant(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  double arg_1;
+  if (!mdk_vm_native_float(args[1], &arg_1)) return 0;
+  *result = mdk_float_to_significant(((args[0] - 1) / 2), arg_1);
+  return 1;
+}
+
 extern long long mdk_float_to_string(double);
 static int call_floatToString(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1725,6 +1735,7 @@ static const mdk_vm_extern externs[] = {
   {"floatRem", 2, call_floatRem, 0},
   {"floatToBytes64", 1, call_floatToBytes64, 0},
   {"floatToFixed", 2, call_floatToFixed, 0},
+  {"floatToSignificant", 2, call_floatToSignificant, 0},
   {"floatToString", 1, call_floatToString, 0},
   {"floor", 1, call_floor, 0},
   {"flushStdout", 1, call_flushStdout, 0},

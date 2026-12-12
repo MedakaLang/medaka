@@ -1266,6 +1266,21 @@ ties going to the even digit, and a value that rounds to zero keeps its sign.
 `NaN` and the infinities print as `floatToString` prints them. It is only
 ever called with `0` to `100` digits, by `string.toFixed`.
 
+### `floatToSignificant`
+
+```
+floatToSignificant : Int -> Float -> String
+```
+
+A float to a number of significant digits, the digit count first, as C
+writes `%.*g`. The digits are rounded from the float's exact binary value, with
+exact ties going to the even digit, and trailing zeros go with the point. The
+text is in fixed notation when the decimal exponent of the rounded value is
+from `-4` up to one below the digit count, and in exponent notation (`1e+06`)
+otherwise. Zero is `0` and negative zero is `-0`. `NaN` and the infinities
+print as `floatToString` prints them. It is only ever called with `1` to `100`
+digits, by `string.toSignificant`.
+
 ## Arrays
 
 ### `arrayLength`
