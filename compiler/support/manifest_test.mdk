@@ -1,0 +1,585 @@
+-- Sibling test module for `compiler/support/manifest.mdk` ([P-TEST-SIBLING]).
+--
+-- The reader against `toml` itself: over texts drawn from the forms a manifest
+-- line takes and every header spelling, a text reads with no refused line
+-- exactly when `toml` reads it, the keys are `toml`'s, and the first refused
+-- line is where `toml` fails.  The reading compared with is
+-- `parseKeepingRepeats`: the reader is line-local, so a name a text writes
+-- twice is two lines to it, and the module that reads the section reports it.
+
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectFalse, expectLessThan,
+  fail
+}
+import test_process.{makeSymlink, withScratchDir}
+import fs.{mkdirAll}
+import support.manifest.{
+  ManifestLine(..), Opener(..), firstKey, keyValueLine, lineKey, manifestThere,
+  readManifestText, targetProfile, tryReadManifestAt
+}
+import toml.{Toml(..), TomlValue(..), parseKeepingRepeats}
+import list.{get, indexed, last, lookup, take}
+import string.{join, lines, stripPrefix}
+
+-- The lines a generated text is drawn from: dependency, section and value
+-- forms, one line each, header spellings, and blank, comment and multi-line
+-- lines.
+pool : List String
+pool = [
+  "[dependencies]",
+  "json5 = \"git+https://h/r#3f2a9c1e5b7d00112233445566778899aabbccdd\" # c",
+  "[ dependencies ]",
+  "json5 = \"../j\"",
+  "[dependencies] # note",
+  "[\"dependencies\"]",
+  "[dependencies.json5]",
+  "path = \"../j\"",
+  "[[dependencies]]",
+  "dependencies.json5 = \"../j\"",
+  "dependencies = { json5 = \"../j\" }",
+  "\"json5\" = \"../j\"",
+  "json5' = \"../j\"",
+  "json5 = '../j'",
+  "json5 = bare",
+  "json5 \"../j\"",
+  "json5 = \"../j\" junk",
+  "json5 = \"a\\\"b\"",
+  "json5 = \"..\\u002Fj\"",
+  "[package]",
+  "description = \"\"\"",
+  "x",
+  "\"\"\"",
+  "name = \"a\"",
+  "name = \"b\"",
+  "[foreign-libraries] # libm",
+  "m = \"\"",
+  "m = vendor",
+  "allow-internal = true # c",
+  "allow-internal = True",
+  "[ lint ]",
+  "internal = true",
+  "\u{feff}[target]",
+  "[target]",
+  "profile = \"x\"",
+  "[workspace]",
+  "members = [",
+  "  \"a\",",
+  "]",
+  "members = [\"a\", \"b\"]",
+  "notes = '''",
+  "notes = \"\"\"one line\"\"\"",
+  "\"a=b\" = \"\"\"",
+  "kw = [\"\"\"x\"y\"\"\"]",
+  "kw = [\"\"\"",
+  "kw = [\"a\", \"\"\"",
+  "kw = [\"a\",",
+  "kw = ['''x''']",
+  "\"m\" = \"\"",
+  "'m' = \"\"",
+  "\"stdc++\" = \"\"",
+  "stdc++ = \"\"",
+  "\"internal\" = True",
+  "\"x\" = '''",
+  "'y' = \"\"\"",
+  "k # = \"\"\"",
+  "k = [\"\"\"x\"\"\"\"]",
+  "d = \"\"\"a\"\"\"\"\"",
+  "n = 42",
+  "[a]",
+  "[ a ]",
+  "[a] # c",
+  "[[a]]",
+  "[[ a ]]",
+  "[]",
+  "[[]]",
+  "[[]]]",
+  "[a]]",
+  "[[a]",
+  "[a] b",
+  "[\"a\"]",
+  "['a']",
+  "[ \"a\" . b ]",
+  "[a b]",
+  "[a.]",
+  "[a.b]",
+  "[[a]] # c",
+  " [a] ",
+  "[ ]",
+  "k = 1",
+  "",
+  "# a comment",
+]
+
+-- The element of [xs] at [n] taken modulo its length, `""` for no element.
+export
+pickFrom : List String -> Int -> String
+pickFrom xs n =
+  let k = length xs
+  optionOr "" (get ((n % k + k) % k) xs)
+
+textOf : List Int -> String
+textOf raw = join "\n" (map (pickFrom pool) raw)
+
+-- What `toml` reads of [text], with the one byte order mark the reader
+-- drops dropped.  The strip is written out here, not `withoutBom`'s, so that
+-- the property below checks the reader against an oracle that shares no code
+-- with it.
+tomlOf : String -> Result String Toml
+tomlOf text = parseKeepingRepeats (optionOr text (stripPrefix "\u{feff}" text))
+
+refusedAt : List ManifestLine -> List Int
+refusedAt read =
+  flatMap
+    (l => match l
+      RefusedLine n _ _ _ => [n]
+      _ => [])
+    read
+
+-- The reader's keys, each qualified by its section as `toml.parse` qualifies
+-- it.
+qualifiedKeys : List ManifestLine -> List (String, TomlValue)
+qualifiedKeys read =
+  flatMap
+    (l => match l
+      KeyLine _ "" key value _ => [(key, value)]
+      KeyLine _ section key value _ => [("\{section}.\{key}", value)]
+      _ => [])
+    read
+
+-- Whether `toml.parse` reads the first [n] lines of [text].
+readsUpTo : String -> Int -> Bool
+readsUpTo text n = lines text |> take n |> join "\n" |> tomlOf |> isOk
+
+prop "the reader refuses no line exactly when toml reads the text" (raw : List Int) =
+  let text = textOf raw
+  isOk (tomlOf text) == isEmpty (refusedAt (readManifestText text))
+
+-- The lines of the pool that `toml.parse` reads on their own.  Its grammar is
+-- line-local, so it reads every text drawn from them, and the property below
+-- holds over texts it reads, not vacuously over texts it refuses.
+readable : List String
+readable = filter (l => isOk (parseKeepingRepeats l)) pool
+
+prop "the reader's keys are toml's" (raw : List Int) =
+  let text = join "\n" (map (pickFrom readable) raw)
+  match tomlOf text
+    Ok (Toml kvs) => qualifiedKeys (readManifestText text) == kvs
+    Err _ => False
+
+prop "the first refused line is the first line toml cannot read up to" (raw : List Int) =
+  let text = textOf raw
+  match refusedAt (readManifestText text)
+    [] => True
+    n :: _ => readsUpTo text (n - 1) && not (readsUpTo text n)
+
+-- The value each line of the pool that opens one opens, as TOML reads the
+-- line: its value starts on it and does not end on it.  Every other line of
+-- the pool opens nothing.
+openerForms : List (String, Opener)
+openerForms = [
+  ("description = \"\"\"", OpensString "description"),
+  ("members = [", OpensArray "members"),
+  ("notes = '''", OpensString "notes"),
+  ("\"a=b\" = \"\"\"", OpensString "a=b"),
+  ("\"x\" = '''", OpensString "x"),
+  ("'y' = \"\"\"", OpensString "y"),
+  ("kw = [\"\"\"", OpensArray "kw"),
+  ("kw = [\"a\", \"\"\"", OpensArray "kw"),
+  ("kw = [\"a\",", OpensArray "kw"),
+]
+
+-- The first line of [ls] that opens a value, with its 1-based number.
+firstOpener : List String -> List (Int, Opener)
+firstOpener ls =
+  take
+    1
+    (flatMap
+      ((i, l) => map (o => (i + 1, o)) (toList (lookup l openerForms)))
+      (indexed ls))
+
+-- The opener the reading of [text] stops at, and the number of the last line
+-- it reads.
+stopOf : String -> (List (Int, Opener), Int)
+stopOf text =
+  let read = readManifestText text
+  let stops =
+    flatMap
+      (l => match l
+        RefusedLine n _ _ (Some o) => [(n, o)]
+        _ => [])
+      read
+  (stops, optionOr 0 (last (map lineNumber read)))
+
+lineNumber : ManifestLine -> Int
+lineNumber (HeaderLine n _ _ _) = n
+lineNumber (KeyLine n _ _ _ _) = n
+lineNumber (RefusedLine n _ _ _) = n
+
+prop "the reading stops at the first line that opens a value, and only there" (raw : List Int) =
+  let ls = map (pickFrom pool) raw
+  let (stops, lastRead) = stopOf (join "\n" ls)
+  match firstOpener ls
+    [] => isEmpty stops
+    [(n, o)] => stops == [(n, o)] && lastRead == n
+    _ => False
+
+-- (line, opener) of each refused line of [text].
+openers : String -> List (Int, Option Opener)
+openers text =
+  flatMap
+    (l => match l
+      RefusedLine n _ _ opens => [(n, opens)]
+      _ => [])
+    (readManifestText text)
+
+test "a line that opens a multi-line value ends the reading" = expectEach [
+  (
+    "an opener on the last line",
+    expectEqual [(2, Some (OpensString "d"))] (openers "[package]\nd = \"\"\""),
+  ),
+  (
+    "an opener in the dependencies",
+    expectEqual
+      [(2, Some (OpensString "json5"))]
+      (openers "[dependencies]\njson5 = \"\"\"\nx = 1\"\"\"\nm = vendor"),
+  ),
+  (
+    "a string closed on its line opens nothing",
+    expectEqual
+      [(1, None), (2, None)]
+      (openers "d = \"\"\"one\"\"\"\nm = vendor"),
+  ),
+  (
+    "an escaped quote does not close it",
+    expectEqual
+      [(1, Some (OpensString "d"))]
+      (openers "d = \"\"\"a\\\"\"\"\nallow-internal = true"),
+  ),
+  (
+    "a literal string",
+    expectEqual
+      [(1, Some (OpensString "d"))]
+      (openers """
+        d = '''
+        allow-internal = true
+        '''"""),
+  ),
+  (
+    "an array closed on a later line",
+    expectEqual
+      [(2, Some (OpensArray "members"))]
+      (openers """
+        [workspace]
+        members = [ # list
+          "a",
+        ]
+        m = vendor"""),
+  ),
+  (
+    "an array closed on its line opens nothing",
+    expectEqual [(1, None)] (openers "m = [1, \"]\", [2]]\nk = 1"),
+  ),
+  (
+    "a bracket in a string does not close it",
+    expectEqual [(1, Some (OpensArray "m"))] (openers "m = [\"]\",\n\"b\"]"),
+  ),
+  (
+    "a quoted key may hold an equals sign",
+    expectEqual
+      [(3, Some (OpensString "a=b"))]
+      (openers
+        "[package]\nname = \"app\"\n\"a=b\" = \"\"\"\nallow-internal = true\n\"\"\""),
+  ),
+  (
+    "a text before the equals sign that is no TOML key opens nothing",
+    expectEqual
+      [(2, None), (3, None)]
+      (openers "[package]\nk # = \"\"\"\nzz = vendor"),
+  ),
+  (
+    "a run of four quotes closes an array's string on its line",
+    expectEqual
+      [(1, None), (2, None)]
+      (openers "k = [\"\"\"x\"\"\"\"]\nzz = vendor"),
+  ),
+  (
+    "a run of five quotes closes a string on its line",
+    expectEqual
+      [(1, None), (2, None)]
+      (openers "d = \"\"\"a\"\"\"\"\"\nzz = vendor"),
+  ),
+  (
+    "a quoted key names the string it opens",
+    expectEqual [(1, Some (OpensString "x"))] (openers "\"x\" = '''\nm = 1"),
+  ),
+  (
+    "a literal-quoted key names the string it opens",
+    expectEqual [(1, Some (OpensString "y"))] (openers "'y' = \"\"\"\nm = 1"),
+  ),
+  (
+    "in an array, three quotes are one string, closed on its line",
+    expectEqual
+      [(3, None), (5, None)]
+      (openers
+        "[package]\nname = \"app\"\nkw = [\"\"\"x\"y\"\"\"]\n[dependencies]\nm = vendor"),
+  ),
+  (
+    "in an array, three quotes open a string that is not closed",
+    expectEqual [(1, Some (OpensArray "kw"))] (openers "kw = [\"\"\"\nx\"\"\"]"),
+  ),
+  (
+    "in an array after an item, three quotes open a string",
+    expectEqual
+      [(1, Some (OpensArray "kw"))]
+      (openers "kw = [\"a\", \"\"\"\nx\"\"\"]"),
+  ),
+  (
+    "an array open after a comma",
+    expectEqual
+      [(1, Some (OpensArray "kw"))]
+      (openers "kw = [\"a\",\n\"\"\"x\"\"\"]"),
+  ),
+]
+
+test "a key and a header segment are read as TOML reads them" = expectEach [
+  (
+    "a quoted key is decoded",
+    expectEqual
+      [
+        HeaderLine 1 "foreign-libraries" False "[foreign-libraries]",
+        KeyLine 2 "foreign-libraries" "stdc++" (TString "") "\"stdc++\" = \"\"",
+        KeyLine 3 "foreign-libraries" "m" (TString "") "'m' = \"\"",
+      ]
+      (readManifestText "[foreign-libraries]\n\"stdc++\" = \"\"\n'm' = \"\""),
+  ),
+  (
+    "a quoted header segment is the segment",
+    expectEqual
+      [HeaderLine 1 "target" False "[\"target\"]"]
+      (readManifestText "[\"target\"]"),
+  ),
+  (
+    "a key that is no TOML key is refused at its line",
+    expectEqual
+      [2]
+      (refusedAt (readManifestText "[foreign-libraries]\nstdc++ = \"\"")),
+  ),
+  (
+    "a refused line's key is the decoded key",
+    expectEqual
+      [Some "internal", Some "m", Some "a=b", None, None]
+      (map lineKey [
+        "\"internal\" = True",
+        "'m' = vendor",
+        "\"a=b\" = vendor",
+        "stdc++ = vendor",
+        "k # = vendor",
+      ]),
+  ),
+  (
+    "the first occurrence decides, written quoted or not",
+    expectEqual
+      None
+      (firstKey
+        "lint"
+        "internal"
+        (readManifestText "[lint]\n\"internal\" = True\ninternal = true")),
+  ),
+  (
+    "a quoted key's line is the key's line",
+    expectEqual
+      (Some (TBool True))
+      (firstKey
+        "lint"
+        "internal"
+        (readManifestText "[lint]\n\"internal\" = true")),
+  ),
+]
+
+test "one byte order mark before the text is dropped" = expectEach [
+  (
+    "first",
+    expectEqual
+      [HeaderLine 1 "target" False "[target]"]
+      (readManifestText "\u{feff}[target]"),
+  ),
+  (
+    "second",
+    expectEqual [1] (refusedAt (readManifestText "\u{feff}\u{feff}[target]")),
+  ),
+]
+
+-- The profile of a manifest text, or the reason it cannot be read.
+profileOf : String -> Result String (Option String)
+profileOf text = targetProfile (readManifestText text)
+
+test "the target profile is read from the lines of [target]" = expectEach [
+  (
+    "a byte order mark before the header",
+    expectEqual
+      (Ok (Some "wasmgc/node"))
+      (profileOf "\u{feff}[target]\nprofile = \"wasmgc/node\""),
+  ),
+  (
+    "a spaced and commented header and a comment",
+    expectEqual
+      (Ok (Some "wasmgc/node"))
+      (profileOf "[ target ] # t\nprofile = \"wasmgc/node\" # p"),
+  ),
+  (
+    "the first occurrence decides",
+    expectEqual
+      (Ok (Some "a"))
+      (profileOf """
+        [target]
+        profile = "a"
+        profile = "b"
+        """),
+  ),
+  (
+    "a value that is not a string is loud",
+    expectEqual
+      (Err
+        "`profile` is not a string; write a profile name, such as `profile = \"wasmgc/node\"`")
+      (profileOf "[target]\nprofile = true"),
+  ),
+  (
+    "a profile in another section is no profile",
+    expectEqual (Ok None) (profileOf "[package]\nprofile = \"wasmgc/node\""),
+  ),
+  (
+    "a line the reader refuses is no key and adds no message",
+    expectEqual
+      (Ok (Some "wasmgc/node"))
+      (profileOf """
+        [target]
+        profile = "wasmgc/node"
+        [dependencies"""),
+  ),
+  (
+    "a target with only a refused line states no key",
+    expectEqual (Ok None) (profileOf "[target]\nprofile = wasmgc/node"),
+  ),
+  (
+    "a key after a multi-line string is not read",
+    expectEqual
+      (Ok None)
+      (profileOf "[target]\nd = \"\"\"\nprofile = \"wasmgc/node\"\n\"\"\""),
+  ),
+]
+
+-- A key written bare reads back as itself, and one that needs quotes is
+-- written quoted.
+test "the line that writes a key and a directory reads back as that key and directory" =
+  expectEach
+    (map
+      (kv =>
+        let line = keyValueLine (fst kv) (snd kv)
+        (
+          "\{line}",
+          expectEqual
+            [KeyLine 1 "" (fst kv) (TString (snd kv)) line]
+            (readManifestText line),
+        ))
+      [
+        ("twice", "../dep/vendor"),
+        ("tw+ice", "../dep/vendor"),
+        ("stdc++", "vendor/lib"),
+        ("é", "vendor/lib"),
+        ("a\"b", "vendor/lib"),
+        ("twice", "d\"ir\\sub"),
+        ("tw+ice", "a\"b\\c"),
+        ("twice", ""),
+      ])
+
+test "a bare key is written bare, and any other quoted" = expectEach [
+  ("a bare key", expectEqual "m_x-1 = \"\"" (keyValueLine "m_x-1" "")),
+  ("a plus", expectEqual "\"m+\" = \"\"" (keyValueLine "m+" "")),
+  ("an empty key", expectEqual "\"\" = \"\"" (keyValueLine "" "")),
+  ("a space", expectEqual "\"a b\" = \"\"" (keyValueLine "a b" "")),
+  ("an equals sign", expectEqual "\"a=b\" = \"\"" (keyValueLine "a=b" "")),
+  ("a hash", expectEqual "\"a#b\" = \"\"" (keyValueLine "a#b" "")),
+  (
+    "a quote at either end",
+    expectEqual "\"\\\"a\\\"\" = \"\"" (keyValueLine "\"a\"" ""),
+  ),
+  ("a header", expectEqual "\"[x]\" = \"\"" (keyValueLine "[x]" "")),
+  ("an escape", expectEqual "\"a\\nb\" = \"\"" (keyValueLine "a\nb" "")),
+]
+
+-- What `tryReadManifestAt` made of a directory.
+readShape : Result String (Option (List ManifestLine)) -> String
+readShape (Ok (Some _)) = "read"
+readShape (Ok None) = "absent"
+readShape (Err _) = "unreadable"
+
+-- A scratch directory made as [setup] says: whether it holds a manifest, and
+-- what reading it comes to.
+manifestFormRow : (String -> <IO, Exec> Result String Unit) ->
+  (Bool, String) ->
+  <IO, Exec, FileRead, FileWrite> Expectation
+manifestFormRow setup expected = withScratchDir (dir => match setup dir
+  Err e => fail e
+  Ok _ =>
+    expectEqual expected (manifestThere dir, readShape (tryReadManifestAt dir)))
+
+test "a directory holds a manifest when its listing names medaka.toml, whatever the entry is" = expectEach
+  [
+    (
+      "a regular file",
+      manifestFormRow
+        (dir => writeFile "\{dir}/medaka.toml" "[package]\nname = \"p\"\n")
+        (True, "read"),
+    ),
+    (
+      "a directory",
+      manifestFormRow
+        (dir => mkdirAll "\{dir}/medaka.toml")
+        (True, "unreadable"),
+    ),
+    (
+      "a dangling link",
+      manifestFormRow
+        (dir => makeSymlink "nowhere.toml" "\{dir}/medaka.toml")
+        (True, "unreadable"),
+    ),
+    (
+      "a link loop",
+      manifestFormRow
+        (dir => makeSymlink "medaka.toml" "\{dir}/medaka.toml")
+        (True, "unreadable"),
+    ),
+    (
+      "a live link",
+      manifestFormRow
+        (dir => do
+          _ <- writeFile "\{dir}/real.toml" "[package]\nname = \"p\"\n"
+          makeSymlink "real.toml" "\{dir}/medaka.toml")
+        (True, "read"),
+    ),
+    (
+      "no entry",
+      manifestFormRow
+        (dir => writeFile "\{dir}/other.toml" "")
+        (False, "absent"),
+    ),
+  ]
+
+test "checking for a missing manifest allocates independently of directory width" = withScratchDir
+  (dir =>
+    let measure =
+      _ =>
+        let before = allocBytes ()
+        let present = manifestThere dir
+        let bytes = allocBytes () - before
+        (present, bytes)
+    let (empty, base) = measure ()
+    match traverse (n => writeFile "\{dir}/sibling-\{display n}" "") [1..=512]
+      Err e => fail e
+      Ok _ =>
+        let (wide, bytes) = measure ()
+        expectAll [
+          expectFalse empty,
+          expectFalse wide,
+          expectLessThan (base + 16384.0) bytes,
+        ])

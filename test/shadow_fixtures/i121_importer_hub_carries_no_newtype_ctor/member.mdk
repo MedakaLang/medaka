@@ -1,0 +1,10 @@
+-- MedakaLang/medaka#5443: the hub's `export import a.{N}` carries the type alone,
+-- so `N` is b's on every engine: b! N "b"
+import hm.*
+import b.*
+
+f : M -> String
+f (N s) = s ++ "!"
+f Z = "Z"
+
+main = println (f (N "b") ++ " " ++ debug (N "b"))

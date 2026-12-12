@@ -1,0 +1,10 @@
+-- L1/L2: an indexed fall-through reads the top-level array `y`, whose type differs from the Int bound by `Some y <-`: check accepts and the head is 7
+y : Array Int
+y = [|7, 8|]
+
+f : Option Int -> Int
+f x
+  | Some y <- x, y > 100 = y
+  | otherwise = y.[0]
+
+main = println (f (Some 5))

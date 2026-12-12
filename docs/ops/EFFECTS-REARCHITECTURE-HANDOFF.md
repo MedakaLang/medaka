@@ -215,7 +215,7 @@ is owed, not the design.
   `test/effect_param_fixtures` dropped their local declarations (the builtin
   labels already carry the domain). This is the type-shadowing rule applied to
   labels, not a defect.
-- *`α` reads syntax before types.* Typecheck sees `EVar`/`EVarId` (`EVarAt` is
+- *`α` reads syntax before types.* Typecheck sees `EVar`/`ERef` (formerly `EVarId`) (`EVarAt` is
   minted by `annotateProgram` after typecheck); the `EVarAt` arm in
   `effect_infer.mdk` is harmless but never hit during inference.
 - *A second application route was hiding in the standalone-shadow arms.* A
@@ -670,9 +670,9 @@ landed is itemised in [Effects architecture](../../compiler/EFFECTS-ARCHITECTURE
   what they are.
 - #3304 had a second half: the label's NAME crossed a member-list hop once
   `nsEffects` carried it, but its declaring identity did not
-  (`typeOriginExports` carried `effect:` origin rows for wildcard hops only),
+  (the old origin export table carried `effect:` origin rows for wildcard hops only),
   so `<Logging>` from the facade and `<Logging>` from `doLog` were two labels
-  (`T-EFFECT-LEAK`). `reexportedEffectOrigins` applies the same binding rule.
+  (`T-EFFECT-LEAK`). The scope's effect-label rung applies the same binding rule.
 
 **The whole-diff review (on `1c431448e`), reproduced first and answered:**
 

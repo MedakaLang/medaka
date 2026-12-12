@@ -1,0 +1,66 @@
+import driver.loader.{
+  loadProgramFilesLocatedCachedSourcesJudgedE, targetEntryRoots, loadErrorMessage,
+  loadedSourceOf, loadedSourceDigest, dropPathTriple, projectTrust, stdlibOwnership
+}
+import driver.package_graph.{GraphReading(..)}
+import frontend.parser.{parseLocatedResult}
+import frontend.ast.{Decl(..)}
+import support.ordmap.{omEmpty}
+import support.content_digest.{sha256Hex}
+import support.path.{canonicalOrSelf}
+import tools.printer.{programToString}
+
+imports ds = filter (d => match d
+  DUse _ _ _ => True
+  _ => False) ds
+
+must (Ok result) = result
+must (Err msg) = panic (display msg)
+
+parser mode dir path src =
+  let row = dir ++ "/" ++ loadedSourceDigest path src
+  if mode == "warm" then
+    parseLocatedResult (must (readFile row))
+  else
+    match parseLocatedResult src
+      Err fault => Err fault
+      Ok ds =>
+        if mode == "record" then
+          let _ = must (writeFile row (programToString (imports ds)))
+          ()
+        else ()
+        Ok ds
+
+fileRow role path =
+  let src = must (readFile path)
+  println (display (role, path, canonicalOrSelf path, sha256Hex src))
+
+moduleRow (key, path, ds) =
+  match loadedSourceOf path
+    None => panic "missing loaded source"
+    Some src =>
+      println (display ["module", key, path, canonicalOrSelf path,
+        loadedSourceDigest path src, programToString (imports ds)])
+
+run mode dir entry lib =
+  let roots = targetEntryRoots lib entry ++ [lib]
+  let load = loadProgramFilesLocatedCachedSourcesJudgedE
+    (parser mode dir) (Ref omEmpty) (_ => None) entry roots
+  match load.jlResult
+    Err e =>
+      ePutStrLn (loadErrorMessage e)
+      exit 1
+    Ok (mods, _) =>
+      let pairs = map dropPathTriple mods
+      let (trusted, _) = projectTrust entry roots lib pairs
+      println (display ("roots", roots))
+      println (display ("ownership", stdlibOwnership entry roots lib pairs, trusted))
+      fileRow "prelude" (lib ++ "/core.mdk")
+      fileRow "runtime" (lib ++ "/runtime.mdk")
+      let _ = map (fileRow "manifest") load.jlJudged.gjReading.grManifests
+      let _ = map moduleRow mods
+      ()
+
+main = match args ()
+  [mode, dir, entry, lib] => run mode dir entry lib
+  _ => panic "mode rows-directory entry stdlib"

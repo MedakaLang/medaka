@@ -1,0 +1,31 @@
+-- Option C, reduce-with-control (Elixir `Enumerable.reduce`, Clojure
+-- transducers): a source is a loop that calls a step returning `ControlFlow`;
+-- adaptors transform the step, so they hold no loop and no recursion.
+
+n : Int
+n = @N@
+
+rangeReduce : Int -> Int -> (r -> Int -> ControlFlow r) -> r -> r
+rangeReduce i hi step acc =
+  if i > hi then
+    acc
+  else match step acc i
+    Continue acc1 => rangeReduce (i + 1) hi step acc1
+    Break acc1 => acc1
+
+mapping : (a -> b) -> (r -> b -> ControlFlow r) -> r -> a -> ControlFlow r
+mapping f step = acc x => step acc (f x)
+
+filtering : (a -> Bool) -> (r -> a -> ControlFlow r) -> r -> a -> ControlFlow r
+filtering p step = acc x => if p x then step acc x else Continue acc
+
+summing : Int -> Int -> ControlFlow Int
+summing acc x = Continue (acc + x)
+
+main =
+  let before = allocBytes ()
+  let r =
+    rangeReduce 1 n (mapping (x => x * 3) (filtering (x => x % 2 == 0) summing)) 0
+  let after = allocBytes ()
+  println (debug r)
+  println "alloc \{floatToString (after - before)}"

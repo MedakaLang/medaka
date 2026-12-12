@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/parse/if_missing_then.mdk:2:2: unexpected `if`; expected the end of the block
+error: test/error_quality_fixtures/parse/if_missing_then.mdk:3:17: unexpected line break; expected `then`
   |
-2 |   if True
-  |   ^
+3 |     println "yes"
+  |                  ^

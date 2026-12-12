@@ -1,0 +1,17 @@
+#!/bin/sh
+# Early-exit probe on three engines, and the interpreter's depth wall for an
+# unchunked tail loop (the shape of any hand-written `next` consumer).
+D=/var/tmp/medaka-sprints/design-d2-iteration-protocol/raw
+M=/root/medaka/.claude/worktrees/agent-a6c0b55b8a99d4136/medaka
+F=$D/facts
+O=$D/out/facts; mkdir -p "$O"
+MEDAKA_STRICT=1 "$M" build "$F/f_early_exit.mdk" -o "$O/f_early_exit.bin" > "$O/f_early_exit.build.txt" 2>&1
+"$O/f_early_exit.bin" > "$O/f_early_exit.native.txt" 2>&1
+MEDAKA_STRICT=1 "$M" run --engine vm "$F/f_early_exit.mdk" > "$O/f_early_exit.vm.txt" 2>&1
+MEDAKA_STRICT=1 "$M" run "$F/f_early_exit.mdk" > "$O/f_early_exit.run.txt" 2>&1
+echo "exit $?" >> "$O/f_early_exit.run.txt"
+for n in 12000 12500 16000 20000 24000 25000 26000 50000 100000; do
+  sed "s|@N@|$n|g" "$D/pipeline/t_v0_hand.mdk" > "$O/wall_$n.mdk"
+  MEDAKA_STRICT=1 "$M" run "$O/wall_$n.mdk" > "$O/wall_$n.txt" 2>&1
+  echo "wall n=$n exit=$? $(head -c 200 "$O/wall_$n.txt" | tr '\n' ' ')" >> "$O/wall.txt"
+done

@@ -1,0 +1,56 @@
+from pathlib import Path
+import tempfile,subprocess as sp,sys,os,shutil
+i,worker,tmp=map(Path,sys.argv[1:]);d=Path(tempfile.mkdtemp(dir=tmp,prefix="vm-native-replay-controls-"));print(d,flush=True)
+lib=d/'stdlib';shutil.copytree(i/'stdlib',lib)
+app=d/'app';app.mkdir();cli=i/'medaka';entry=app/'main.mdk'
+base={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_TEST_'))}
+base.update(MEDAKA_ROOT=str(d),MEDAKA_VM_LINK='require',MEDAKA_STRICT='1',GC_MARKERS='1')
+def call(cmd,env,stdin=b""):
+    r=sp.run(cmd,cwd=app,env=env,input=stdin,capture_output=True,timeout=60)
+    return r.returncode,r.stdout,r.stderr
+def build(path,opts,env):
+    img=d/path;img.mkdir();(img/'rows').mkdir()
+    r=call([cli,'test','--vm-probe','prepare-user',img/'entry',*opts,entry],env)
+    assert r[0]==0 and not r[1],r
+    (img/'warnings').write_bytes(r[2])
+    r=call([worker,'seal',img,entry,lib],env)
+    assert r==(0,b'',b''),r
+    return img
+def run(img,args,env,stdin=b''):
+    return call([worker,'run',img,entry,lib,*args],env,stdin)
+def equal(tag,img,args,opts,env,stdin=b''):
+    direct=call([cli,'run','--engine=vm',*opts,entry,*args],env,stdin)
+    tried=run(img,args,env,stdin)
+    assert tried==direct,(tag,tried,direct)
+    print(tag,direct[0],repr(direct[1][:32]),repr(direct[2][:100]),flush=True)
+    return tried
+def miss(tag,img,env):
+    r=run(img,[],env)
+    assert r[0]!=0 and not r[1],(tag,r)
+    print('invalidated:',tag,flush=True)
+entry.write_text('import list.{head}\nmain =\n  println (optionOr "empty" (head (args ())))\n  println (optionOr "unset" (getEnv "VM_TEST_INPUT"))\n  println (readLine ())\n')
+img=build('input',[],base)
+assert equal('arguments, stdin and runtime environment',img,['--target'],[],{**base,'VM_TEST_INPUT':'now'},b'new line\n')==(0,b'--target\nnow\nnew line\n',b'')
+miss('target profile',img,{**base,'VM_TEST_TARGET':'wasmgc/wasi-p2'})
+miss('internal-call switch',img,{**base,'VM_TEST_ALLOW_INTERNAL':'1'})
+stat=entry.stat();src=entry.read_bytes()
+entry.write_bytes(src.replace(b'"unset"',b'"other"'));os.utime(entry,ns=(stat.st_atime_ns,stat.st_mtime_ns));miss('source bytes at unchanged timestamp',img,base)
+entry.write_bytes(src)
+for file in ('entry','entry.bco','warnings'):
+    p=img/file;old=p.read_bytes()
+    p.write_bytes(b'0' if file=='entry' and old!=b'0' else (b'1' if file=='entry' else old+b'x'))
+    miss('damaged '+file,img,base);p.write_bytes(old)
+entry.write_text('main =\n  let _ = appendFile "events" "x"\n  exit 2\n')
+img=build('file',[],base)
+assert equal('exit two after file effect',img,[],[],base)==(2,b'',b'')
+assert (app/'events').read_bytes()==b'xx'
+entry.write_text('main = panic "runtime abort"\n')
+img=build('abort',[],base);r=equal('runtime abort and source location',img,[],[],base);assert r[0]!=0 and b'runtime abort' in r[2]
+entry.write_text('import list\nmain = println 7\n')
+p=lib/'list.mdkd';old=p.read_bytes();p.write_bytes(b'X'+old[1:])
+loose={**base,'MEDAKA_STRICT':''}
+img=build('warning',[],loose)
+r=equal('compile warning exactly once',img,[],[],loose);assert r[1]==b'7\n' and r[2].count(b'stale')==1,r
+miss('strict mode',img,base)
+p.write_bytes(old);miss('restored interface',img,loose)
+print('PASS',flush=True)

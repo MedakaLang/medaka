@@ -1,6 +1,6 @@
 addrCell : List (String, Ref (Value a)) -> Int -> String -> Ref (Value a)
 afterPrelude : List (String, List String) -> List (String, List String)
-anyAdmits : String -> List String -> <FileRead | a> Bool
+anyAdmits : Bool -> String -> List String -> <FileRead | a> Bool
 anyTypedImpl : List (Value a) -> Bool
 appSpine : Expr -> List Expr -> (Expr, List Expr)
 appendComponent : String -> String -> String
@@ -37,6 +37,7 @@ buildRootModuleStateWith : ProgramFacts -> List (String, Value a) -> List Decl -
 buildStampExterns : Unit -> List (String, Value a)
 bytesBEGo : Array Int -> Int -> U64 -> U64
 bytesBEToU64 : Array Int -> U64
+cPathText : String -> String
 candIface : Value a -> String
 candIfaceKey : Value a -> (String, String)
 candKey : Value a -> String
@@ -69,6 +70,7 @@ confineEnclosing : Bool -> Bool -> String -> List (Bool, List String) -> <FileRe
 confineFileBounds : Bool -> Bool -> List String -> String -> <FileRead | a> Option String
 confinePath : Bool -> List String -> String -> <FileRead | a> Option String
 confined : Bool -> Confine -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
+confinedBy : Bool -> Confine -> List (Value <IO>) -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 consVal : Value a -> Value a -> Value a
 containsInt : Int -> List Int -> Bool
 coreAliasCells : UsePath -> ModExports (Value a) -> List (String, Ref (Value a))
@@ -90,7 +92,7 @@ dictOfRoute : EvalEnv (Value a) -> Route -> <a> Value a
 doSetRef : Ref (Value a) -> Value a -> <a> Value a
 dropShadowed : List String -> List Decl -> List Decl
 dropShadowedExp : List String -> List Decl -> List Decl
-elementAdmits : String -> String -> <FileRead | a> Bool
+elementAdmits : Bool -> String -> String -> <FileRead | a> Bool
 entropyU64 : Unit -> <Rand | a> U64
 entryPresent : String -> String -> <FileRead | a> Bool
 envFrameCells : EvalEnv a -> List (List (String, Ref a))
@@ -155,6 +157,7 @@ fmtSentinel : String
 fnvFold64 : List Int -> U64 -> U64
 fnvStep64 : U64 -> Int -> U64
 force : Value a -> <a> Value a
+forceThunks : Value a -> <a> Value a
 frameAtDepth : List (EnvFrame (Value a)) -> Int -> String -> EnvFrame (Value a)
 frameCells : EnvFrame a -> List (String, Ref a)
 funClauseToClause : Loc -> FunClause -> (List Pat, Expr, Loc)
@@ -166,7 +169,13 @@ globalFramesWith : List (String, Ref (Value a)) -> EnvFrame (Value a) -> List (E
 granted1 : Bool -> Confine -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted3 : (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedCopy : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedEntry2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedLink : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedPair : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStream1 : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStream3 : Bool -> (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStreamClose : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 groupInit : EvalEnv (Value a) -> List (String, Ref (Value a)) -> (String, List (List Pat, Expr, Loc)) -> List (String, (Ref (Value a), Unit -> <a> Value a))
 groupInits : EvalEnv (Value a) -> List (String, Ref (Value a)) -> List (String, List (List Pat, Expr, Loc)) -> List (String, (Ref (Value a), Unit -> <a> Value a))
 groupSite : List (List Pat, Expr, Loc) -> Loc
@@ -177,6 +186,7 @@ groupsOf : List Decl -> List (String, List (List Pat, Expr, Loc))
 hasFunSite : Value a -> Bool
 hasKey : String -> Value a -> Bool
 hasLaterSlot : Value a -> Bool
+holdsNul : Value a -> Bool
 i64Value : (Int, Int) -> Value a
 ifaceMethodNmE : IfaceMethod -> String
 ifaceRivalSeen : (String, String) -> List (String, String) -> Bool
@@ -212,6 +222,7 @@ ioExternBindings : Unit -> List (String, Value <IO>)
 ioHostExterns : Unit -> List (String, Value <IO>)
 isAppSpine : Expr -> Bool
 isClauseGroup : List (Value a) -> Bool
+isClosureClause : Value a -> Bool
 isDispatching : Value a -> Bool
 isInheritedEntry : String -> String -> Bool
 isMethodBinding : Value a -> Bool
@@ -271,12 +282,16 @@ moduleGlobalFrames : List (String, Ref (Value a)) -> EnvFrame (Value a) -> List 
 moduleMethodNames : List Decl -> List String
 moduleMethodNamesOf : Decl -> List String
 modulePathMap : Ref (List (String, String))
+namedCtorFields : String -> List (Value a) -> Option (List (String, Value a))
 narrowMethod : EvalEnv (Value a) -> String -> Value a -> String -> <a> Value a
 narrowToIface : String -> Value a -> Value a
 narrowedWord : EvalEnv (Value a) -> Route -> Value a -> <a> String
 negFloatIEEE : Float -> Float
 noCandidateMatched : List (Value a) -> Option (Value a)
 noMainMsg : String
+nulMessage : String
+nulRefused : Confine -> Value a
+nulStreamErr : Value <IO>
 oneModuleFacts : ProgramFacts -> List Decl -> String -> ProgramFacts
 oneOrMulti : List (Value a) -> Value a
 oneOrMultiV : List (Value a) -> List (Value a) -> Value a
@@ -337,19 +352,32 @@ pCharFromCode : Value a -> <a> Value a
 pCharToLower : Value a -> <a> Value a
 pCharToStr : Value a -> <a> Value a
 pCharToUpper : Value a -> <a> Value a
+pCopyFile : Value a -> Value a -> <FileRead, FileWrite | a> Value a
 pCos : Value a -> <a> Value a
 pCosh : Value a -> <a> Value a
+pCreatePrivateEntry : Value a -> Value a -> <FileWrite | a> Value a
+pCreateSymlink : Value a -> Value a -> <FileWrite | a> Value a
+pCurrentDir : Value a -> <Env | a> Value a
 pDebugCharLit : Value a -> <a> Value a
 pDebugStringLit : Value a -> <a> Value a
 pDiscard : Value a -> <a> Value a
 pEPutStr : Value a -> <Stderr | a> Value a
 pEPutStrLn : Value a -> <Stderr | a> Value a
 pEnableRunStdoutFlush : Value a -> <a> Value a
+pEnvironment : Value a -> <Env | a> Value a
 pExecutablePath : Value a -> <Env | a> Value a
 pExit : Value a -> <Stderr | a> Value a
 pExp : Value a -> <a> Value a
+pFileCloseRead : Value a -> Value a -> <FileRead | a> Value a
+pFileCloseWrite : Value a -> Value a -> <FileWrite | a> Value a
 pFileExists : Value a -> <FileRead | a> Value a
 pFileMode : Value a -> <FileRead | a> Value a
+pFileOpenRead : Value a -> <FileRead | a> Value a
+pFileOpenWrite : Value a -> <FileWrite | a> Value a
+pFileRead : Value a -> Value a -> Value a -> <FileRead | a> Value a
+pFileSeekRead : Value a -> Value a -> Value a -> <FileRead | a> Value a
+pFileSeekWrite : Value a -> Value a -> Value a -> <FileWrite | a> Value a
+pFileWrite : Value a -> Value a -> Value a -> <FileWrite | a> Value a
 pFixedToInt : Value a -> <a> Value a
 pFloatRem : Value a -> Value a -> <a> Value a
 pFloatToBytes64 : Value a -> <a> Value a
@@ -376,16 +404,19 @@ pIndexErrorAtSite : Value a -> Value a -> <a> Value a
 pIntBitsToFloat : Value a -> <a> Value a
 pIntToFloat : Value a -> <a> Value a
 pIntToString : Value a -> <a> Value a
+pIsSymlink : Value a -> <FileRead | a> Value a
 pListDir : Value a -> <FileRead | a> Value a
 pLog : Value a -> <a> Value a
 pLog10 : Value a -> <a> Value a
 pLog2 : Value a -> <a> Value a
 pMakeDir : Value a -> <FileWrite | a> Value a
+pMakeTempDir : Value a -> <FileWrite | a> Value a
 pMonotonicSec : Value a -> <a> Value a
 pMonotonicSecIO : Value a -> <Clock | a> Value a
 pOsEntropyBytes : Value a -> <Rand | a> Value a
 pPanic : Value a -> <a> b
 pPanicAt : Value a -> Value a -> <a> b
+pPathEntryExists : Value a -> <FileRead | a> Value a
 pPow : Value a -> Value a -> <a> Value a
 pPutStr : Value a -> <a> Value a
 pPutStrLn : Value a -> <a> Value a
@@ -400,6 +431,7 @@ pReadFile : Value a -> <FileRead | a> Value a
 pReadFileBytes : Value a -> <FileRead | a> Value a
 pReadLine : Value a -> <Stdin | a> Value a
 pReadLineOpt : Value a -> <Stdin | a> Value a
+pReadLink : Value a -> <FileRead | a> Value a
 pRef : Value a -> <a> Value a
 pRemoveDir : Value a -> <FileWrite | a> Value a
 pRemoveFile : Value a -> <FileWrite | a> Value a
@@ -407,6 +439,8 @@ pRename : Value a -> Value a -> <FileWrite | a> Value a
 pRestoreRandomState : Ref U64 -> Value a -> <a> Value a
 pRound : Value a -> <a> Value a
 pSetAbortReport : Value a -> Value a -> <a> Value a
+pSetFileMode : Value a -> Value a -> <FileWrite | a> Value a
+pSetModifiedTime : Value a -> Value a -> <FileWrite | a> Value a
 pSetRef : Value a -> Value a -> <a> Value a
 pSetSeed : Ref U64 -> Value a -> <a> Value a
 pSha256Native : Value a -> <a> Value a
@@ -426,6 +460,7 @@ pStringCompare : Value a -> Value a -> <a> Value a
 pStringConcat : Value a -> <a> Value a
 pStringCountOccurrences : Value a -> Value a -> <a> Value a
 pStringEndsWith : Value a -> Value a -> <a> Value a
+pStringFindBytesFrom : Value a -> Value a -> Value a -> <a> Value a
 pStringFromChars : Value a -> <a> Value a
 pStringFromUtf8Bytes : Value a -> <a> Value a
 pStringIndexOf : Value a -> Value a -> <a> Value a
@@ -459,11 +494,13 @@ pathComponents : String -> List String
 payloadArity : ConPayload -> Int
 pendingRunDiags : Ref (List (String, String, List Diag))
 pickByKey : List (Value a) -> String -> <a> Value a
+plainBind : List (String, List String) -> (String, String) -> List (String, Ref (Value a)) -> List (String, Ref (Value a))
 positionsById : String -> String -> List ((String, String, String), List Int) -> Option (List Int)
 positionsByName : String -> String -> List ((String, String, String), List Int) -> List Int
-ppField : (String, Value a) -> String
+ppField : (Bool -> String) -> (String, Value a) -> String
+ppRecord : (Bool -> String) -> String -> List (String, Value a) -> String
 ppValue : Value a -> String
-ppValueAtom : Value a -> String
+ppValueAtom : (Bool -> String) -> Value a -> String
 preludeShadowNames : List Decl -> List String
 prim1 : (Value a -> <a> Value a) -> Value a
 prim1M : (Value a -> <a> Value a) -> Value a
@@ -485,7 +522,10 @@ readCell : Ref (Value a) -> String -> <a> Value a
 readOutput : Unit -> <a> String
 receiverOf : EvalEnv (Value a) -> Route -> List Route -> <a> Value a
 recordCreateVals : String -> List String -> List (String, Value a) -> List (Value a)
+recordCreateValue : String -> List (String, Value a) -> Value a
 reexport : ModExports (Value a) -> List (String, ModExports (Value a)) -> UsePath -> List (String, Ref (Value a))
+refusedCopy : Value <IO> -> String -> <IO> Value <IO>
+renderValue : (Bool -> String) -> Value a -> String
 reportIfUndecidable : String -> List (Value a) -> Unit
 requireMethodRoute : String -> String -> Route -> Route
 resetOutput : Unit -> <a> Unit
@@ -517,6 +557,7 @@ runtimeTypeTag : Value a -> Option String
 scopedFileBound : Bool -> Value a
 seedRunRng : Int -> Unit
 selectByName : String -> List (String, (Int, Value a)) -> List (Int, Value a)
+selectedImplBody : Value a -> Value a
 selfBind : String -> (String, String)
 shadowedFun : List String -> Decl -> Bool
 sharedDefaultValue : EvalEnv (Value a) -> List Int -> List Pat -> Expr -> String -> Value a
@@ -526,11 +567,14 @@ sortGo : List (Int, Value a) -> List (Int, Value a) -> List (Int, Value a)
 stampDefiningFile : EvalEnv (Value a) -> <a> Unit
 startsWithAt : String -> Bool
 statTuple : (Int, Bool, Bool, Float) -> Value a
+streamConfined : Bool -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
+streamResult : (a -> Value b) -> Result (Int, String) a -> Value b
 stripBody : Value a -> Value a -> <a> Value a
 stripResolved : Value a -> <a> Value a
 subClampZero : Int -> Int -> Int
 takeN : Int -> List a -> List a
 testCapableExterns : Unit -> List (String, Value <IO>)
+tokenErr : String -> String -> Value a
 topClausesValue : EvalEnv (Value a) -> String -> List (List Pat, Expr, Loc) -> Value a
 topGroupValue : EvalEnv (Value a) -> String -> List (List Pat, Expr, Loc) -> Value a
 twoDistinctKeys : List (Value a) -> List (String, String) -> Bool

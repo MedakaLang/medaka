@@ -1,0 +1,33 @@
+"""Save the object produced by a local installed CLI. Requires Linux x86-64 and GDB."""
+import os
+from pathlib import Path
+import resource
+import subprocess
+import sys
+
+install, entry, output = (Path(arg).resolve() for arg in sys.argv[1:4])
+if output.exists() or any(char.isspace() for char in str(output)):
+    raise SystemExit("use a new output file in a path without whitespace")
+
+env = {key: value for key, value in os.environ.items()
+       if not key.startswith(("GC_", "MEDAKA_"))}
+env.update(MEDAKA_ROOT=str(install), MEDAKA_STRICT="1",
+           MEDAKA_VM_LINK="require", GC_MARKERS="1")
+os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+# Both entry points take the same checked byte block as their first argument.
+# Its second word counts the bytes immediately following the two-word header.
+setup = ["set disable-randomization off", "handle SIGPWR nostop noprint pass",
+         "handle SIGXCPU nostop noprint pass", "break mdk_vm_execute_reported",
+         "break mdk_vm_load_object", "run", "set $block = (unsigned long long *)$rdi",
+         "set $size = $block[1]",
+         f"dump binary memory {output} $block+2 (char *)($block+2)+$size",
+         "disable breakpoints", "continue"]
+command = ["gdb", "--batch", "-nx", "-q", "-iex", "set debuginfod enabled off",
+           "-iex", "set auto-load libthread-db off", "-iex", "maint set worker-threads 1"]
+for instruction in setup:
+    command.extend(["-ex", instruction])
+command.extend(["--args", install / "medaka", "run", "--engine=vm", entry, *sys.argv[4:]])
+subprocess.run(command, cwd=output.parent, env=env, check=True, timeout=180)
+assert output.stat().st_size > 64

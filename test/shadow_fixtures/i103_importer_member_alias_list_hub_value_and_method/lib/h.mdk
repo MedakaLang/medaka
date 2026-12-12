@@ -1,0 +1,2 @@
+export import lib.d.{pick}
+export import lib.c.{Pick}

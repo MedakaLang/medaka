@@ -10,6 +10,7 @@ typedef struct {
   const char *reason;
   uint32_t function;
   size_t offset;
+  int stack_limit;
 } mdk_vm_fault;
 
 typedef struct {

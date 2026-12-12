@@ -10,7 +10,7 @@
 -- This is the cell that distinguishes "the overlay picked the right record" from
 -- "the overlay made record-literal checking permissive".  The drain fixtures cannot
 -- see the difference: they only assert that a CORRECT literal is accepted.
-import arcol.{Cfg}
+import arcol.{Cfg(..)}
 import zrcol.{zrf}
 
 bad : Cfg

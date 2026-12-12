@@ -14,7 +14,7 @@
 --     or ends with `where`
 --
 -- Implementation strategy (no try/catch in Medaka):
---   1. Tokenize input to classify (decl vs expr) BEFORE calling parse.
+--   1. Read input with the expression and declaration grammars.
 --   2. Expression input wrapped as `__repl__ () = <src>` so parse succeeds; the
 --      unit function keeps an effectful expression out of the top-level value rule
 --      (L1 I2) and is applied once to run it.
@@ -27,18 +27,24 @@
 --   * Non-parse errors lack source locations (compiler AST is location-stripped).
 --   * No :load / :reload commands.
 
-import frontend.ast.{Decl(..), DataVis(..), IfaceMethod(..)}
-import frontend.lexer.{Token(..), tokenize}
+import frontend.ast.{Decl(..), DataVis(..)}
 import frontend.parser.{
   parseResult, ParseError, parseErrorLine, parseErrorCol, parseErrorMessage
 }
 import frontend.desugar.{desugar}
-import frontend.resolve.{resolveProgram, ppResError}
-import types.repr.{Mono(..), ppScheme, Scheme(..), normalize}
-import types.typecheck.{
-  driveInputsFor, elaborateModulesWithSchemes, pubSchemes, tcMsg
+import frontend.resolve.{
+  ResolveWalk(..), TrustClass(..), ownClasses, openWalk, resolveFile,
+  resolvedErrors, ppResError
 }
-import driver.build_cmd.{withHeldPrelude}
+import types.repr.{Mono(..), Scheme(..), normalize}
+import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes, tcMsg}
+import types.publish.{PubScheme(..), ppPubScheme}
+import driver.interface_files.{withHeldPrelude}
+import driver.diagnostics.{loadErrorText}
+import driver.loader.{
+  EntryTrust(..), entryTrust, packageFaultsOf, targetSearchRoots
+}
+import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{factsOfElab}
@@ -46,13 +52,13 @@ import eval.eval.{
   Value(..),
   evalOneRootEnvFacts,
   testCapableExterns,
-  funNamesOf,
-  ppValue,
+  renderValue,
   lookupBinding,
   force,
   applyValue,
 }
-import support.util.{contains, joinWith, startsWith}
+import support.path.{canonicalOrSelf, joinPath}
+import support.util.{contains, joinWith, startsWith, lookupAssoc}
 import string.{
   split as splitString, trimAscii, replaceAll, contains as hasSubstring
 }
@@ -62,101 +68,39 @@ import string.{
 accumulatedRef : Ref (List (String, List Decl))
 accumulatedRef = Ref []
 
-knownNamesRef : Ref (List String)
-knownNamesRef = Ref []
-
 userBindingsRef : Ref (List (String, String))
 userBindingsRef = Ref []
 
-runtimeDeclsRef : Ref (List Decl)
-runtimeDeclsRef = Ref []
+-- What the session resolves against, set once by `initSession`: the runtime and
+-- prelude declarations, and whether the session module may reference
+-- internal-only externs with the class of the directory it runs in for the
+-- remedy of a refusal.
+data Session = Session {
+  seRuntime : List Decl,
+  sePrelude : List Decl,
+  seTrust : EntryTrust,
+}
 
-preludeDeclsRef : Ref (List Decl)
-preludeDeclsRef = Ref []
+sessionRef : Ref Session
+sessionRef = Ref Session {
+  seRuntime = [],
+  sePrelude = [],
+  seTrust = EntryTrust { etTrusted = False, etClass = TrustNoProject },
+}
 
-preludeNamesRef : Ref (List String)
-preludeNamesRef = Ref []
-
--- ── Initialise session ────────────────────────────────────────────────────
--- The names a whole-graph check of the prelude would list: top-level binders
--- plus interface method names (the check lists methods as schemes too).
-preludeBinderNames : List Decl -> List String
-preludeBinderNames decls = funNamesOf decls ++ flatMap ifaceMethodNames decls
-
-ifaceMethodNames : Decl -> List String
-ifaceMethodNames (DAttrib _ d) = ifaceMethodNames d
-ifaceMethodNames (DInterface { methods, ... }) =
-  map
-    (m => match m
-      IfaceMethod n _ _ _ => n)
-    methods
-ifaceMethodNames _ = []
-
+-- The session over [runtimeDecls] and [preludeDecls], whose own module is
+-- trusted with internal-only externs when [trust] says so (`judgeReplProject`'s
+-- judgement).
 export
-initSession : List Decl -> List Decl -> Unit
-initSession runtimeDecls preludeDecls =
-  runtimeDeclsRef := runtimeDecls
-  preludeDeclsRef := preludeDecls
-  let prelNames = preludeBinderNames preludeDecls
-  preludeNamesRef := prelNames
-  knownNamesRef := prelNames
+initSession : List Decl -> List Decl -> EntryTrust -> Unit
+initSession runtimeDecls preludeDecls trust =
+  sessionRef := Session {
+    seRuntime = runtimeDecls,
+    sePrelude = preludeDecls,
+    seTrust = trust,
+  }
   accumulatedRef := []
   userBindingsRef := []
-
--- ── Input classification ──────────────────────────────────────────────────
-isDeclStartToken : Token -> Bool
-isDeclStartToken TData = True
-isDeclStartToken TInterface = True
-isDeclStartToken TImpl = True
-isDeclStartToken TImport = True
-isDeclStartToken TExtern = True
-isDeclStartToken TType = True
-isDeclStartToken TNewtype = True
-isDeclStartToken TProp = True
-isDeclStartToken TTest = True
-isDeclStartToken TEffect = True
-isDeclStartToken TPublic = True
-isDeclStartToken TExport = True
-isDeclStartToken _ = False
-
-skipNoiseToks : List Token -> List Token
-skipNoiseToks [] = []
-skipNoiseToks (TNewline :: rest) = skipNoiseToks rest
-skipNoiseToks (TIndent :: rest) = skipNoiseToks rest
-skipNoiseToks (TDedent :: rest) = skipNoiseToks rest
-skipNoiseToks ts = ts
-
--- Heuristic: does the token stream look like a declaration?
-looksLikeDecl : List Token -> Bool
-looksLikeDecl toks = match skipNoiseToks toks
-  [] => False
-  first :: rest =>
-    if isDeclStartToken first then
-      True
-    else match first
-      TIdent _ => afterIdentToks (skipNoiseToks rest)
-      TUpper _ => afterIdentToks (skipNoiseToks rest)
-      _ => False
-
--- After an identifier on the LHS: skip more LHS tokens, look for `=` not `==`.
-afterIdentToks : List Token -> Bool
-afterIdentToks [] = False
-afterIdentToks (TEqual :: _) = True
-afterIdentToks (TEqEq :: _) = False
-afterIdentToks ((TIdent _) :: rest) = afterIdentToks (skipNoiseToks rest)
-afterIdentToks ((TUpper _) :: rest) = afterIdentToks (skipNoiseToks rest)
-afterIdentToks (TLParen :: rest) = afterParenToks (skipNoiseToks rest)
-afterIdentToks (TUnderscore :: rest) = afterIdentToks (skipNoiseToks rest)
-afterIdentToks _ = False
-
-afterParenToks : List Token -> Bool
-afterParenToks [] = False
-afterParenToks (TRParen :: rest) = afterIdentToks (skipNoiseToks rest)
-afterParenToks (_ :: rest) = afterParenToks rest
-
-export
-isDecl : String -> Bool
-isDecl src = looksLikeDecl (tokenize src)
 
 -- ── Multi-line continuation heuristic ────────────────────────────────────
 isIdentChar : String -> Bool
@@ -227,39 +171,76 @@ startsWithAt : String -> Bool
 startsWithAt s = stringLength s > 0 && stringSlice 0 1 s == "@"
 
 -- Filter scheme list to only new user-visible names.
-userSchemes : List (String, Scheme) -> List String -> List (String, Scheme)
+userSchemes : List (String, PubScheme) ->
+  List String ->
+  List (String, PubScheme)
 userSchemes [] _ = []
 userSchemes ((n, s) :: rest) known
   | contains n known = userSchemes rest known
   | startsWithAt n = userSchemes rest known
   | otherwise = (n, s) :: userSchemes rest known
 
-lookupScheme : String -> List (String, Scheme) -> Option Scheme
-lookupScheme _ [] = None
-lookupScheme name ((n, s) :: rest)
-  | name == n = Some s
-  | otherwise = lookupScheme name rest
+sessionModuleId : String
+sessionModuleId = "__repl__"
+
+-- The walk a session line resolves under: the internal-extern guard on, the
+-- session module exempt from it when [trust] says so.
+sessionWalk : EntryTrust -> List Decl -> List Decl -> ResolveWalk
+sessionWalk trust runtimeDecls preludeDecls = { openWalk runtimeDecls preludeDecls |
+  rwAllowInternal = False,
+  rwTrusted = if trust.etTrusted then [sessionModuleId] else [],
+  rwClasses = ownClasses trust.etClass,
+}
+
+-- The file the working directory's project is judged through: an entry there
+-- that imports nothing, spelled relative as a typed `check` argument is.
+replEntry : String
+replEntry = "./repl"
+
+-- The project holding the working directory, judged before the prompt as
+-- `check` judges an entry there that imports nothing: [Err text] is `check`'s
+-- text for the first fault of the project's packages.  Otherwise the project's
+-- target profile is selected and the trust says whether the session module may
+-- reference internal-only externs (the project grants `allow-internal`, or the
+-- directory lies under [stdlibDir]), with the directory's class.  The faults
+-- spell the entry as `replEntry`; the trust judges the same entry by its
+-- absolute path, which can lie under [stdlibDir].
+export
+judgeReplProject : String -> <IO> Result String EntryTrust
+judgeReplProject stdlibDir =
+  match packageFaultsOf replEntry (targetSearchRoots stdlibDir replEntry)
+    Some le => Err (loadErrorText (Some stdlibDir) "" replEntry le)
+    None =>
+      bestEffort
+        "the package graph judged the manifest above"
+        (carryManifestProfile stdlibDir replEntry)
+      Ok (entryTrust (joinPath (canonicalOrSelf ".") "repl") stdlibDir)
 
 runPipeline : List Decl ->
-  <IO> (List String, List (String, Scheme), List (String, Value <IO>))
+  <IO> (List String, List (String, PubScheme), List (String, Value <IO>))
 runPipeline combined =
-  let runtimeDecls = !runtimeDeclsRef
-  let preludeDecls = !preludeDeclsRef
-  let resErrs = resolveProgram runtimeDecls preludeDecls combined
+  let session = !sessionRef
+  let runtimeDecls = session.seRuntime
+  let preludeDecls = session.sePrelude
+  let resolved =
+    resolveFile
+      (sessionWalk session.seTrust runtimeDecls preludeDecls)
+      sessionModuleId
+      combined
+  let resErrs = resolvedErrors resolved
   match resErrs
     e :: _ => (map ppResError resErrs, [], [])
     [] =>
       -- One drive yields the diagnostics, the entry's own schemes and the
       -- elaborated trees.  The prelude stays whole: a session definition
       -- shadows a core name only for session code, never inside core.
-      let (elab, _, allSchemes) = elaborateModulesWithSchemes (withHeldPrelude
-        preludeDecls
-        (driveInputsFor
-          !selectedProfile
+      let (elab, _, allSchemes) =
+        elaborateModulesWithSchemes
+          (withHeldPrelude
+            preludeDecls
+            (driveInputsFor !selectedProfile False []))
           False
-          [])) False runtimeDecls preludeDecls [
-        ("__repl__", combined),
-      ]
+          resolved
       let coreE = elab.erCore
       let modulesE = elab.erModules
       let diagsE = elab.erPerModule
@@ -274,7 +255,7 @@ runPipeline combined =
             "__repl__",
             flatMap snd modulesM,
           )
-          ([], pubSchemes allSchemes, bindings)
+          ([], allSchemes, bindings)
 -- DRIVER-COLLAPSE Phase 3/4: eval via the 1-module wrapper (evalOneRootEnvFacts
 -- = evalModulesRootEnvFacts over [("__repl__", combined)]) instead of the flat
 -- evalProgram (preludeDecls ++ combined).  The prelude is installed
@@ -289,6 +270,9 @@ combinedDecls newDecls = flatMap snd !accumulatedRef ++ newDecls
 printErr : String -> <IO> Unit
 printErr msg = ePutStrLn ("<repl>: " ++ msg)
 
+-- A parse error of text that followed [prefix] columns the user did not type
+-- on its first line.
+export
 printParseErr : Int -> ParseError -> <IO> Unit
 printParseErr prefix e =
   let line = parseErrorLine e
@@ -310,11 +294,6 @@ mapIO_ f (x :: rest) =
   mapIO_ f rest
 
 -- ── Process a declaration input ───────────────────────────────────────────
-processDeclInput : String -> <IO> Unit
-processDeclInput src = match parseResult src
-  Err e => printParseErr 0 e
-  Ok raw => processDeclParsed src (desugar raw)
-
 -- A top-level value binding is initialised when the program starts, and an
 -- initialiser that aborts ends the process: Medaka panics are not catchable.
 mayFailAtInit : Decl -> Bool
@@ -341,13 +320,13 @@ initFailure medaka src =
     Ok (0, out, _) =>
       let dir = trimAscii out
       let file = "\{dir}/session.mdk"
-      let hasMain = contains "main" !knownNamesRef
+      let hasMain = contains "main" (map fst !userBindingsRef)
       let mainDef = if hasMain then "" else "main = ()\n"
       let failure =
         match (writeFile
           file
           (joinWith "" (map fst !accumulatedRef) ++ src ++ mainDef))
-          Ok _ => match runCommand medaka ["run", file]
+          Ok _ => match runCommand medaka ["run", "--engine=eval", file]
             Ok (rc, _, err) =>
               if rc /= 0 && hasSubstring "runtime error" err then
                 Some (trimAscii (replaceAll "\{dir}/" "" err))
@@ -379,25 +358,23 @@ acceptDecls src newDecls =
   match errs
     e :: _ => mapIO_ printErr errs
     [] =>
-      let known = !knownNamesRef
+      let known = map fst !userBindingsRef
       let newSchemes = userSchemes allSchemes known
       mapIO printNewScheme newSchemes
       let typeAnns = declTypeAnnotations newDecls
       mapIO_ printTypeAnn typeAnns
-      let newNames = map fst newSchemes ++ map snd typeAnns
       accumulatedRef := !accumulatedRef ++ [(src, newDecls)]
-      knownNamesRef := known ++ newNames
       let newUserBindings = map schemeToBinding newSchemes
       userBindingsRef := !userBindingsRef ++ newUserBindings
 
-printNewScheme : (String, Scheme) -> <IO> Unit
-printNewScheme (n, s) = putStrLn "val \{n} : \{ppScheme s}"
+printNewScheme : (String, PubScheme) -> <IO> Unit
+printNewScheme (n, s) = putStrLn "val \{n} : \{ppPubScheme s}"
 
 printTypeAnn : (String, String) -> <IO> Unit
 printTypeAnn (kind, name) = putStrLn "\{kind} \{name}"
 
-schemeToBinding : (String, Scheme) -> (String, String)
-schemeToBinding (n, s) = (n, ppScheme s)
+schemeToBinding : (String, PubScheme) -> (String, String)
+schemeToBinding (n, s) = (n, ppPubScheme s)
 
 -- ── Process an expression input ───────────────────────────────────────────
 -- An expression is bound as the unit function `__repl__`, the source text after the
@@ -414,15 +391,12 @@ replWrapLen = stringLength replWrapPrefix
 -- The scheme of the expression's value, read off the unit function's scheme: the result
 -- type, with the function arrow's row as the value's forcing row.
 export
-replResultScheme : Scheme -> Option Scheme
-replResultScheme (Forall qs es auths residual _ t) = match normalize t
-  TFun _ row res => Some (Forall qs es auths residual row res)
-  _ => None
-
-processExprInput : String -> <IO> Unit
-processExprInput src = match parseResult (replWrap src)
-  Err e => printParseErr replWrapLen e
-  Ok raw => processExprParsed (desugar raw)
+replResultScheme : PubScheme -> Option PubScheme
+replResultScheme published = match published.psScheme
+  Forall qs es auths residual _ t => match normalize t
+    TFun _ row res =>
+      Some (PubScheme (Forall qs es auths residual row res) published.psContext)
+    _ => None
 
 processExprParsed : List Decl -> <IO> Unit
 processExprParsed newDecls =
@@ -432,12 +406,12 @@ processExprParsed newDecls =
     e :: _ => mapIO_ printErr errs
     [] =>
       let valOpt = lookupBinding "__repl__" bindings
-      let schemeOpt = lookupScheme "__repl__" allSchemes
+      let schemeOpt = lookupAssoc "__repl__" allSchemes
       match (valOpt, schemeOpt)
         (Some v, Some scheme) => match replResultScheme scheme
           Some rs =>
-            let vStr = ppValue (force (applyValue (force v) VUnit))
-            putStrLn "\{vStr} : \{ppScheme rs}"
+            let vStr = renderValue display (force (applyValue (force v) VUnit))
+            putStrLn "\{vStr} : \{ppPubScheme rs}"
           None => ()
         _ => ()
 
@@ -457,9 +431,9 @@ processTypeParsed newDecls =
   let (errs, allSchemes, _) = runPipeline combined
   match errs
     e :: _ => mapIO_ printErr errs
-    [] => match lookupScheme "__repl__" allSchemes
+    [] => match lookupAssoc "__repl__" allSchemes
       Some scheme => match replResultScheme scheme
-        Some rs => putStrLn (ppScheme rs)
+        Some rs => putStrLn (ppPubScheme rs)
         None => ()
       None => ()
 
@@ -497,7 +471,6 @@ processReset : Unit -> <IO> Unit
 processReset _ =
   accumulatedRef := []
   userBindingsRef := []
-  knownNamesRef := !preludeNamesRef
   putStrLn "Session reset"
 
 -- ── Meta-command dispatch ─────────────────────────────────────────────────
@@ -560,10 +533,30 @@ dispatchInput src =
   let trimmed = trimAscii src
   if trimmed == "" then
     ()
-  else if isDecl src then
-    processDeclInput src
   else
-    processExprInput src
+    -- A bare annotation such as `x : Int` is also a file-level signature.
+    -- At the prompt it requests the value of the annotated expression.
+    let expression = parseResult (replWrap src)
+    match expression
+      Ok [expr] => processExprParsed (desugar [expr])
+      _ => match parseResult src
+        Ok [] => ()
+        Ok decls => processDeclParsed src (desugar decls)
+        Err declError => match expression
+          Err exprError => printInputError declError exprError
+          _ => printParseErr 0 declError
+
+printInputError : ParseError -> ParseError -> <IO> Unit
+printInputError declError exprError =
+  let declLine = parseErrorLine declError
+  let exprLine = parseErrorLine exprError
+  let prefix = if exprLine == 1 then replWrapLen else 0
+  let exprCol = parseErrorCol exprError - prefix
+  if declLine > exprLine
+    || declLine == exprLine && parseErrorCol declError > exprCol then
+    printParseErr 0 declError
+  else
+    printParseErr replWrapLen exprError
 
 -- ── String utilities ──────────────────────────────────────────────────────
 -- Trimming is `string.trimAscii` (imported above).

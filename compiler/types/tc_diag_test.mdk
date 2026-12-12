@@ -12,7 +12,8 @@ import test.{
   expectFalse,
   expectTrue,
 }
-import frontend.ast.{Loc(..)}
+import frontend.ast.{Loc(..), TyConOrigin(..)}
+import types.repr.{IfaceRef(..)}
 import list.{replicate, reverse}
 import types.publish.{TcDiag(..), tcCode, tcLoc, tcMsg}
 import types.tc_diag.{
@@ -23,6 +24,9 @@ import types.tc_diag.{
 import types.tc_mono.{tconBuiltin}
 import types.tc_state.{blankModuleCtx, mctxAt, probeGraphCtx, wAll}
 import types.tc_types.{ModuleCtx(..)}
+
+displayRef : IfaceRef
+displayRef = IfaceRef { irName = "Display", irOrigin = OriginBuiltin }
 
 freshCtx : Unit -> ModuleCtx
 freshCtx _ = blankModuleCtx (probeGraphCtx ()) "probe"
@@ -175,8 +179,8 @@ test "a help-bearing push folds on its text and carries its help" =
 
 test "a missing impl for a builtin type is a T-NO-IMPL naming the interface and type" =
   let m = freshCtx ()
-  pushNoImplError m "Display" siteA [tconBuiltin "Int"]
-  pushNoImplError m "Display" siteA [tconBuiltin "Int"]
+  pushNoImplError m displayRef siteA [tconBuiltin "Int"]
+  pushNoImplError m displayRef siteA [tconBuiltin "Int"]
   expectEqual [("T-NO-IMPL", "no impl of Display for Int")] (stored m)
 
 test "an unlocated push takes the span of the construct around it" =

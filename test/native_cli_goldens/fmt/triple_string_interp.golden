@@ -18,7 +18,6 @@ h : Int -> String
 h n =
   let u =
     -- note "q"
-
     """
     u \{n}
     """

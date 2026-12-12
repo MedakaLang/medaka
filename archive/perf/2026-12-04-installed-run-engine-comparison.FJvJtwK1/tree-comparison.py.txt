@@ -1,0 +1,32 @@
+"""Fresh installed bare run vs explicit eval, including a complete repository transcript."""
+from pathlib import Path
+import csv, hashlib, os, random, statistics, subprocess, sys, time
+source, root, refs, out=map(lambda x:Path(x).resolve(), sys.argv[1:])
+out.mkdir()
+os.sched_setaffinity(0,{9})
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_'))}
+env.update(MEDAKA_ROOT=str(root),MEDAKA_STRICT='1')
+pds=source/'pds/test';corpus=pds/'vectors/repo_reference_corpus.txt'
+cases={'four':([source/'test/stage_count_fixtures/startup4.mdk'],b'hi\n'),
+       'fib0':([refs/'fib.mdk','0'],b'0\n'),'fib25':([refs/'fib.mdk','25'],b'75025\n'),
+       'representative':([pds/'repo_vectors_main.mdk','--representative',corpus],(refs/'representative-native.out').read_bytes())}
+rng=random.Random(40827)
+with (out/'results.tsv').open('w',buffering=1) as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(['round','case','engine','elapsed_s','sha256'])
+    for i in range(-1,5):
+        seq=[(k,e) for k in cases for e in ('eval','default') if k!='representative' or 0<=i<3];rng.shuffle(seq)
+        for k,e in seq:
+            argv,want=cases[k]; flags=['--engine=eval'] if e=='eval' else []
+            route=out/(k+'-'+e+'.route')
+            proof=i<0 or (i==0 and k=='representative')
+            child=dict(env,MEDAKA_VM_LINK_REPORT=str(route)) if proof else env
+            start=time.monotonic()
+            p=subprocess.run([root/'medaka','run',*flags,*argv],cwd=out,env=child,capture_output=True,timeout=420)
+            elapsed=round(time.monotonic()-start,4)
+            assert (p.returncode,p.stdout,p.stderr)==(0,want,b''),(k,e,p.returncode,p.stdout[:150],p.stderr[:500])
+            if proof:
+                if e=='eval': assert not route.exists()
+                else:
+                    t=route.read_text();assert 'path=linked ' in t and 'libraryFrames=0' in t and 'lowered=user' in t,t
+            if i>=0:writer.writerow([i,k,e,elapsed,hashlib.sha256(p.stdout).hexdigest()])
+        print(i,'finished',flush=True)

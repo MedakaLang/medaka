@@ -18,6 +18,7 @@
    These assertions spawn a subprocess, which the interpreter does not
    support, so a file using them runs under `medaka test --native`. -}
 
+import fs.{removeTree}
 import io.{getEnvOr, runVerb}
 import json.{asInt, get, parse}
 import list.{findMap, zipWith3}
@@ -26,6 +27,7 @@ import string.{
   drop,
   endsWith,
   indexOf,
+  indexOfFrom,
   lines,
   startsWith,
   stripPrefix,
@@ -34,7 +36,7 @@ import string.{
   trim,
   unwords,
 }
-import test.{Expectation(..), expectAll}
+import test.{Expectation(..), expectAll, expectTrue}
 
 -- # Locating the tree
 
@@ -157,11 +159,8 @@ buildWithGc secs label args =
    > map (startsWith "/") (scratchDir ())
    Ok True -}
 export
-scratchDir : Unit -> <Exec "mktemp*"> Result String String
-scratchDir () = match runVerb "mktemp" ["-d"]
-  Err e => Err e
-  Ok (0, out, _) => Ok (trim out)
-  Ok (code, _, err) => Err "mktemp -d exited \{intToString code}: \{err}"
+scratchDir : Unit -> <FileWrite> Result String String
+scratchDir () = makeTempDir "medaka-scratch-"
 
 {- | Runs `body` with a fresh, empty directory of its own, then removes it.
 
@@ -178,54 +177,44 @@ scratchDir () = match runVerb "mktemp" ["-d"]
    > withScratchDir (dir => expectSpawnOk "ls" [dir])
    Pass "" "" -}
 export
-withScratchDir : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
-  <Exec, IO, FileRead, FileWrite> Expectation
-withScratchDir body = match runVerb "mktemp" ["-d"]
+withScratchDir : (String -> <e> Expectation) ->
+  <FileRead, FileWrite | e> Expectation
+withScratchDir body = match makeTempDir "medaka-scratch-"
   Err e => Fail "could not make a scratch directory: \{e}" "a directory" "none"
-  Ok (0, out, _) =>
-    let dir = trim out
+  Ok dir =>
     let result = body dir
-    expectAll [result, removeScratch dir]
-  Ok (code, _, err) =>
-    Fail
-      "mktemp -d exited \{intToString code}: \{err}"
-      "a directory"
-      "exit \{intToString code}"
+    expectAll [result, removed dir (removeTree dir)]
 
-removeScratch : String -> <Exec> Expectation
-removeScratch dir =
-  if dir == "" || dir == "/" || not (startsWith "/" dir) then
-    Fail "refusing to remove \{debug dir}" "an absolute scratch path" dir
-  else
-    let made = boundedVerb "chmod" ["-R", "u+rwX", dir]
-    let removed = removeTree dir
-    match removed
-      Pass _ _ => removed
-      Fail _ _ _ => match made
-        Err e =>
-          Fail "could not make \{dir} removable: \{e}" "exit 0" "no spawn"
-        Ok (0, _, _) => removed
-        Ok (code, _, err) =>
-          Fail
-            "making \{dir} removable exited \{intToString code}: \{err}"
-            "exit 0"
-            "exit \{intToString code}"
+removed : String -> Result String Unit -> Expectation
+removed _ (Ok _) = Pass "removed" "removed"
+removed dir (Err e) =
+  Fail "could not remove \{dir}: \{e}" "removed" "left behind"
 
--- `rm -rf` cannot empty a directory the test left unreadable when the run is
--- not root. `removeScratch` runs the permission change first and always
--- attempts the removal, so a root-owned leftover that the change cannot
--- reach does not stop the rest of the tree from being removed.
-removeTree : String -> <Exec> Expectation
-removeTree dir = match boundedVerb "rm" ["-rf", dir]
-  Err e => Fail "could not remove \{dir}: \{e}" "exit 0" "no spawn"
-  Ok (code, _, err) =>
-    if code == 0 then
-      Pass "removed" "removed"
-    else
-      Fail
-        "removing \{dir} exited \{intToString code}: \{err}"
-        "exit 0"
-        "exit \{intToString code}"
+-- # Staging a tree
+
+{- | Makes `at` a symbolic link to `target`.
+
+   `target` is stored as written, so a relative `target` is read from the
+   directory `at` lies in, and it need not exist. `at` must not exist: a path
+   that exists, whether a file, a directory or a link to either, is an `Err`
+   (`EEXIST`), and so is an `at` in a directory that is not there. A `target`
+   or `at` that begins with `-` is a path like any other.
+
+   > withScratchDir (dir => if makeSymlink "t" "\{dir}/l" == Ok () then Pass "linked" "linked" else Fail "no link" "linked" "none")
+   Pass "" ""
+   > withScratchDir (dir => if makeSymlink "-x" "\{dir}/l" == Ok () then expectTrue (readLink "\{dir}/l" == Ok "-x") else Fail "no link" "linked" "none")
+   Pass "" ""
+   > withScratchDir (dir => expectTrue (isErr (makeSymlink "t" dir)))
+   Pass "" ""
+   > withScratchDir (dir => expectTrue (makeSymlink dir "\{dir}/l" == Ok () && isErr (makeSymlink "t" "\{dir}/l")))
+   Pass "" ""
+   > withScratchDir (dir => expectTrue (isOk (writeFile "\{dir}/f" "") && isErr (makeSymlink "t" "\{dir}/f")))
+   Pass "" ""
+   > withScratchDir (dir => expectTrue (isErr (makeSymlink "t" "\{dir}/no/such/l")))
+   Pass "" "" -}
+export
+makeSymlink : String -> String -> <FileWrite> Result String Unit
+makeSymlink target at = createSymlink target at
 
 -- # Grading a spawn
 
@@ -628,8 +617,8 @@ titledFloorName titlePrefix line = do
 gradedFloorName : String -> String -> Option String
 gradedFloorName callOpen line = do
   i <- indexOf callOpen line
-  let rest = stringSlice (i + stringLength callOpen) (stringLength line) line
-  map (j => stringSlice 0 j rest) (indexOf "\"" rest)
+  let nameStart = i + stringLength callOpen
+  map (j => stringSlice nameStart j line) (indexOfFrom nameStart "\"" line)
 
 -- | The unit graded by the body following a title line: the lines up to the
 -- next top-level `test` declaration, so a block that grades nothing cannot

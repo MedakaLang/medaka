@@ -44,3 +44,5 @@ main =
   println (debug (entries (countBy (x => x) ["a", "b", "a"])))
   println (debug (atPath ["a", "b"] doc))
   print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))
+  resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")
+  resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)

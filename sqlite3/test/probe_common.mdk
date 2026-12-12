@@ -1,0 +1,78 @@
+{- | What the probe programs under `test/probes/` print and do alike: a row per
+   result, a handle opened and closed around a body, and the case that names
+   no case.
+
+   The runners compare each probe's stdout with text written in the runner, so
+   the formats here are part of what those rows say. A probe that must not
+   depend on `lib.db` (the raw-layer probe) keeps its own printing and does not
+   import this module. -}
+
+import lib.db.{Db, close, open, openReadOnly}
+import lib.error.{DbError}
+
+{- | A row of an error: `label kind=.. code=.. msg=..`. -}
+export
+errorLine : String -> DbError -> <Stdout> Unit
+errorLine label e =
+  println "\{label} kind=\{debug e.kind} code=\{e.code} msg=\{e.message}"
+
+{- | A row of a refusal the binding makes itself: its kind and code, which are
+   what a caller decides by. -}
+export
+kindLine : String -> DbError -> <Stdout> Unit
+kindLine label e = println "\{label} kind=\{debug e.kind} code=\{e.code}"
+
+{- | One row: `ok`, or the error's kind, code and message. -}
+export
+report : String -> Result DbError a -> <Stdout> Unit
+report label (Ok _) = println "\{label} ok"
+report label (Err e) = errorLine label e
+
+{- | One row of a refusal: its kind and code, or `unexpectedly ok`. -}
+export
+refusal : String -> Result DbError a -> <Stdout> Unit
+refusal label (Ok _) = println "\{label} unexpectedly ok"
+refusal label (Err e) = kindLine label e
+
+{- | A step that prints only when it fails. -}
+export
+quietly : String -> Result DbError a -> <Stdout> Unit
+quietly _ (Ok _) = ()
+quietly label (Err e) = errorLine label e
+
+{- | Closes a handle and drops the answer, for the end of a body. -}
+export
+finish : Db p -> <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Unit
+finish db = match close db
+  _ => ()
+
+{- | Opens `path` for writing, runs `k` on the handle, then closes it; an open
+   that fails prints its error under `label`. -}
+export
+withOpen : (path : String @FileWrite*) ->
+  String ->
+  (Db path -> <e> Unit) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path, Stdout | e> Unit
+withOpen path label k = match open path
+  Err e => report label (Err e)
+  Ok db =>
+    k db
+    finish db
+
+{- | `withOpen` for a read-only open; the path is a write binder because
+   `finish` closes the handle, and `close` charges the write. -}
+export
+withReadOnly : (path : String @FileWrite*) ->
+  String ->
+  (Db path -> <e> Unit) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path, Stdout | e> Unit
+withReadOnly path label k = match openReadOnly path
+  Err e => report label (Err e)
+  Ok db =>
+    k db
+    finish db
+
+{- | The row of a case name the probe does not know. -}
+export
+unknownCase : String -> <Stdout> Unit
+unknownCase other = println "unknown case \{other}"

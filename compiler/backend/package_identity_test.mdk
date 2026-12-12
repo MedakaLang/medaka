@@ -5,15 +5,18 @@ import ir.core_ir.{
 import frontend.ast.{Pat(..), Addr(..)}
 import backend.package_identity.{
   PackageIdentity(..), IdentityPlan(..), emptyPackage, planPackageIdentity,
-  planProgramIdentity, validateIdentityPlan, renderIdentityDefect,
-  IdentityDefect(..), IdentityKind(..), packSite
+  planLibraryIdentity, packageFileBase, planProgramIdentity,
+  validateIdentityPlan, renderIdentityDefect, IdentityDefect(..),
+  IdentityKind(..), packSite, packageRangeToken, packageRangeRows
 }
 import backend.runtime_layout.{abiVersion, reservedTypeBase}
-import ir.core_ir.{CProgram(..), CBind(..), CClause(..), CExpr(..), noDeclFacts}
+import ir.core_ir.{
+  CProgram(..), CBind(..), CClause(..), CExpr(..), noDeclFacts, siteSentinelName
+}
 import frontend.ast.{Loc(..), Lit(..), noBinderId, noDeclLoc}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import frontend.resolve.{stampGraphTyOrigins}
+import types.tc_mark_test.{stampedUnits}
 import types.private_mangle.{mangleUnits}
 import types.dispatch_keys.{buildCtorToType}
 import support.ordmap.{omEmpty, omInsert, omLookup}
@@ -86,13 +89,32 @@ test "package identities survive unrelated additions and declaration reorder" =
         (planProgramIdentity pkg user1))
     (planPackageIdentity "pkg" packageProgram)
 
+test "a library package numbers its files above the file base, a program package from 1" =
+  expectOkThen
+    (library =>
+      expectOkThen
+        (program => expectAll [
+          expectEqual
+            (Some (packageFileBase + 1))
+            (omLookup "pkg.mdk" (library : PackageIdentity).files),
+          expectEqual
+            (packageFileBase + 1)
+            (library : PackageIdentity).fileHigh,
+          expectEqual
+            (Some 1)
+            (omLookup "pkg.mdk" (program : PackageIdentity).files),
+          expectEqual 1 (program : PackageIdentity).fileHigh,
+        ])
+        (planPackageIdentity "pkg" packageProgram))
+    (planLibraryIdentity "pkg" packageProgram)
+
 test "stamped module types have distinct owners" =
   let units = [
     ("a", desugar (parse "public export data T = A\n")),
     ("b", desugar (parse "public export data T = B\n")),
     ("app", desugar (parse "main = 1\n")),
   ]
-  let (_, stamped) = stampGraphTyOrigins [] [] units
+  let stamped = stampedUnits units
   let (_, renamed) = mangleUnits [] stamped
   expectOkThen
     (plan => expectAll [
@@ -177,7 +199,7 @@ siteExpr file =
 test "inventory visits nested sites and explicit literals" =
   let literal =
     CApp
-      (CVar "__site__" AGlobal)
+      (CVar siteSentinelName AGlobal)
       [
         CLit (LString "literal"),
         CLit (LInt 2),
@@ -185,7 +207,7 @@ test "inventory visits nested sites and explicit literals" =
         CLit (LInt 2),
         CLit (LInt 4),
       ]
-      (CallSite CallExact False)
+      (CallSite CallExact False (Loc "application" 4 5 4 6))
   let tree =
     CTSwitch
       [CTBranch HUnit (CTGuard 0 (CTFail (NoArm (Loc "branch" 2 3 2 4))))]
@@ -194,7 +216,13 @@ test "inventory visits nested sites and explicit literals" =
     CDecision
       (siteExpr "scrutinee")
       [
-        CArm PWild [CGBool (siteExpr "guard")] literal,
+        CArm
+          PWild
+          [CGBool (siteExpr "guard")]
+          (CApp
+            (CVar "f" AGlobal)
+            [literal]
+            (CallSite CallExact False (Loc "outer" 1 4 1 8))),
         CArmAlt PWild [CGBool (siteExpr "alt")] 0,
       ]
       tree
@@ -217,8 +245,8 @@ test "inventory visits nested sites and explicit literals" =
     (plan => expectAll [
       expectEqual
         [
-          "alt", "binding", "branch", "default", "fallback", "guard", "impl",
-          "literal", "scrutinee"
+          "alt", "application", "binding", "branch", "default", "fallback",
+          "guard", "impl", "literal", "outer", "scrutinee"
         ]
         plan.orderedFiles,
       expectEqual [] (validateIdentityPlan cp plan),
@@ -294,6 +322,8 @@ test "identity planning returns structured defects" =
       (_ => ())
       (planProgramIdentity { emptyPackage | abi = abiVersion + 1 } cp))
 
+-- Several sites share each file. Repeating only one file can allocate zero
+-- bytes at all three sizes and leaves no growth ratio to measure.
 perfChain : Int -> CExpr
 perfChain n =
   if n <= 0 then
@@ -304,7 +334,7 @@ perfChain n =
       (perfChain (n - 1))
       (CLit (LInt 1))
       "Int"
-      (Loc "perf.mdk" 2 3 2 4)
+      (Loc (intToString (n / 8)) 2 3 2 4)
 
 perfProgram : Int -> CProgram
 perfProgram n =
@@ -330,7 +360,11 @@ test "identity inventory allocation scales linearly" =
   let a = identityAllocation 1000
   let b = identityAllocation 2000
   let c = identityAllocation 4000
-  expectAll [expectTrue (b < a * 3.0), expectTrue (c < b * 3.0)]
+  expectAll [
+    expectTrue (a > 0.0),
+    expectTrue (b < a * 3.0),
+    expectTrue (c < b * 3.0),
+  ]
 
 test "a unary-only source file receives a native site identity" =
   let site = Loc "unary.mdk" 4 2 4 8
@@ -350,3 +384,19 @@ test "a unary-only source file receives a native site identity" =
       expectEqual [] (validateIdentityPlan cp plan),
     ])
     (planProgramIdentity emptyPackage cp)
+
+test "package range tokens distinguish ends at the same start" =
+  let sites = Ref empty
+  let short = Loc "a" 2 3 2 5
+  let long = Loc "a" 2 3 4 1
+  let first = packageRangeToken sites 99 short
+  let second = packageRangeToken sites 99 long
+  expectAll [
+    expectEqual (shiftLeft 1 60) first,
+    expectEqual (first + 1) second,
+    expectEqual first (packageRangeToken sites 99 short),
+    expectEqual 0 (packageRangeToken sites 0 short),
+    expectEqual 99 (packageRangeToken sites 99 (Loc "a" 2 3 3 (-1))),
+    expectEqual 99 (packageRangeToken sites 99 (Loc "a" 2 3 3 4294967296)),
+    expectEqual [(99, 2, 5), (99, 4, 1)] (packageRangeRows !sites),
+  ]

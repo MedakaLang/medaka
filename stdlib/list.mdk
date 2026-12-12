@@ -207,6 +207,49 @@ init (x :: xs) = map (x :: _) (init xs)
 -- > init ([] : List Int)
 -- None
 
+{- | Everything except the last element, then the last element, or `None`
+   when the list is empty. The mirror of `uncons`.
+
+   > unsnoc [1, 2, 3]
+   Some ([1, 2], 3)
+   > unsnoc [1]
+   Some ([], 1) -}
+export
+unsnoc : List a -> Option (List a, a)
+unsnoc [] = None
+unsnoc (x :: xs) = Some (unsnocChunks [] x xs)
+
+-- Elements a walk visits in one run of calls. The interpreter has no tail-call
+-- optimisation and caps the call depth at 25000, so a walk that must reach
+-- 100000 elements returns to its chunk loop after this many.
+walkChunk : Int
+walkChunk = 250
+
+-- Splits the list into reversed chunks (`done` holds them newest first), then
+-- joins them, so no call runs deeper than a chunk or the chunk loop.
+unsnocChunks : List (List a) -> a -> List a -> (List a, a)
+unsnocChunks done x ys = match unsnocRun [] walkChunk x ys
+  (cur, final, []) => (unsnocJoin (cur :: done) [], final)
+  (cur, newest, rest) => unsnocChunks (cur :: done) newest rest
+
+-- `cur` holds the elements before `x`, newest first; stops after `k` elements.
+unsnocRun : List a -> Int -> a -> List a -> (List a, a, List a)
+unsnocRun cur _ x [] = (cur, x, [])
+unsnocRun cur 0 x ys = (cur, x, ys)
+unsnocRun cur k x (y :: ys) = unsnocRun (x :: cur) (k - 1) y ys
+
+unsnocJoin : List (List a) -> List a -> List a
+unsnocJoin [] acc = acc
+unsnocJoin (chunk :: older) acc = unsnocJoin older (reverseOnto chunk acc)
+
+-- `ys` (a reversed chunk) read back to front, in front of `acc`.
+reverseOnto : List a -> List a -> List a
+reverseOnto [] acc = acc
+reverseOnto (y :: ys) acc = reverseOnto ys (y :: acc)
+
+-- > unsnoc ([] : List Int)
+-- None
+
 {- | The element at index `i`, counting from `0`, or `None` when `i` is out
    of range.
 
@@ -235,10 +278,7 @@ get i (_ :: xs) = get (i - 1) xs
    [3, 2, 1] -}
 export
 reverse : List a -> List a
-reverse xs = go xs []
-  where
-    go [] acc = acc
-    go (y :: ys) acc = go ys (y :: acc)
+reverse xs = reverseOnto xs []
 
 {- | The list with `sep` placed between each pair of adjacent elements.
 
@@ -847,7 +887,14 @@ containsSub sub (xs@(_ :: rest))
    [3, 2, 1] -}
 export
 sortBy : (a -> a -> <e> Ordering) -> List a -> <e> List a
-sortBy cmp xs = sortMergeAll cmp (sortRuns cmp xs)
+sortBy cmp (xs@(first :: _ :: _)) =
+  let arr = arrayFromList xs
+  let n = arrayLength arr
+  let bounds = arrayMake (n / sortMinRun + 2) 0
+  let runs = sortFindRuns cmp arr n bounds
+  let sorted = sortMergePasses cmp arr (arrayMake n first) bounds runs
+  sortToList sorted (n - 1) []
+sortBy _ xs = xs
 
 -- > sortBy compare ([] : List Int)
 -- []
@@ -858,59 +905,198 @@ sortBy cmp xs = sortMergeAll cmp (sortRuns cmp xs)
 -- > sortBy compare [1, 2, 3, 2, 1]
 -- [1, 1, 2, 2, 3]
 
--- Maximal non-decreasing prefix, accumulated reversed; the caller reverses it.
-sortRunAsc : (a -> a -> <e> Ordering) ->
-  List a ->
-  a ->
-  List a ->
-  <e> (List a, List a)
-sortRunAsc _ acc x [] = (x :: acc, [])
-sortRunAsc cmp acc x (y :: ys) = match cmp x y
-  Gt => (x :: acc, y :: ys)
-  _ => sortRunAsc cmp (x :: acc) y ys
+-- A run found shorter than this is extended by insertion; so every run but the
+-- last is at least this long, whatever the comparator answers, which bounds the
+-- run count (and so the size of the boundary array) by `n / sortMinRun + 1`.
+sortMinRun : Int
+sortMinRun = 12
 
--- Maximal strictly descending prefix; prepending while descending leaves it ascending.
-sortRunDesc : (a -> a -> <e> Ordering) ->
-  List a ->
-  a ->
-  List a ->
-  <e> (List a, List a)
-sortRunDesc _ acc x [] = (x :: acc, [])
-sortRunDesc cmp acc x (y :: ys) = match cmp x y
-  Gt => sortRunDesc cmp (x :: acc) y ys
-  _ => (x :: acc, y :: ys)
+-- Splits `arr` into sorted runs in place and records where each starts in
+-- `bounds`, with `n` after the last; returns the number of runs.
+-- The sort bounds its indices with comparisons and not with `min` and `max`:
+-- those are methods of `Ord Int`, and a Wasm program that reaches the sort
+-- would carry the dictionary and both defaults for every `Ord` instance.
+sortFindRuns : (a -> a -> <e> Ordering) ->
+  Array a ->
+  Int ->
+  Array Int ->
+  <e> Int
+sortFindRuns cmp arr n bounds = go 0 0
+  where
+    go lo count =
+      if lo >= n then
+        arraySetUnsafe count n bounds
+        count
+      else
+        let hi = sortExtendRun cmp arr n lo (sortRunEnd cmp arr n lo)
+        arraySetUnsafe count lo bounds
+        go hi (count + 1)
 
-sortRunsFrom : (a -> a -> <e> Ordering) -> a -> List a -> <e> List (List a)
-sortRunsFrom _ x [] = [[x]]
-sortRunsFrom cmp x (y :: ys) = match cmp x y
-  Gt => let (run, after) = sortRunDesc cmp [x] y ys in run :: sortRuns cmp after
-  _ =>
-    let (run, after) = sortRunAsc cmp [x] y ys in
-      reverse run :: sortRuns cmp after
+-- The end of the run that starts at `lo`: the longest non-decreasing prefix of
+-- `arr[lo, n)`, or the longest strictly descending one, which is reversed in
+-- place. Strictness keeps equal elements in their input order.
+sortRunEnd : (a -> a -> <e> Ordering) -> Array a -> Int -> Int -> <e> Int
+sortRunEnd cmp arr n lo =
+  if lo + 1 >= n then
+    n
+  else if sortGtAt cmp arr (lo + 1) then
+    sortReversed arr lo (sortDescEnd cmp arr n (lo + 2))
+  else
+    sortAscEnd cmp arr n (lo + 2)
 
--- The maximal runs of `xs`, in input order. A strictly descending run is the only
--- one reversed, so no equal elements change their relative order.
-sortRuns : (a -> a -> <e> Ordering) -> List a -> <e> List (List a)
-sortRuns _ [] = []
-sortRuns cmp (x :: rest) = sortRunsFrom cmp x rest
+-- The first index from `i0` on that does not continue a non-decreasing run.
+sortAscEnd : (a -> a -> <e> Ordering) -> Array a -> Int -> Int -> <e> Int
+sortAscEnd cmp arr n i0 = go i0
+  where
+    go i = if i >= n then n else if sortGtAt cmp arr i then i else go (i + 1)
 
--- Merge two sorted runs, taking from the left on ties so the sort stays stable.
-merge : (a -> a -> <e> Ordering) -> List a -> List a -> <e> List a
-merge _ [] ys = ys
-merge _ xs [] = xs
-merge cmp (xs@(x :: xs')) (ys@(y :: ys')) = match cmp x y
-  Gt => y :: merge cmp xs ys'
-  _ => x :: merge cmp xs' ys
+-- The first index from `i0` on that does not continue a strictly descending run.
+sortDescEnd : (a -> a -> <e> Ordering) -> Array a -> Int -> Int -> <e> Int
+sortDescEnd cmp arr n i0 = go i0
+  where
+    go i = if i >= n then n else if sortGtAt cmp arr i then go (i + 1) else i
 
--- Merge adjacent pairs of runs; an odd trailing run passes through unchanged.
-sortMergePairs : (a -> a -> <e> Ordering) -> List (List a) -> <e> List (List a)
-sortMergePairs cmp (a :: b :: rest) = merge cmp a b :: sortMergePairs cmp rest
-sortMergePairs _ rs = rs
+-- Whether `arr[i - 1]` compares greater than `arr[i]`.
+sortGtAt : (a -> a -> <e> Ordering) -> Array a -> Int -> <e> Bool
+sortGtAt cmp arr i =
+  match cmp (arrayGetUnsafe (i - 1) arr) (arrayGetUnsafe i arr)
+    Gt => True
+    _ => False
 
-sortMergeAll : (a -> a -> <e> Ordering) -> List (List a) -> <e> List a
-sortMergeAll _ [] = []
-sortMergeAll _ [r] = r
-sortMergeAll cmp rs = sortMergeAll cmp (sortMergePairs cmp rs)
+-- Reverses `arr[lo, hi)` in place and returns `hi`.
+sortReversed : Array a -> Int -> Int -> Int
+sortReversed arr lo hi =
+  sortReverseRange arr lo (hi - 1)
+  hi
+
+-- Reverses `arr[i..=j]` in place.
+sortReverseRange : Array a -> Int -> Int -> Unit
+sortReverseRange arr i j =
+  if i >= j then
+    ()
+  else
+    let x = arrayGetUnsafe i arr
+    arraySetUnsafe i (arrayGetUnsafe j arr) arr
+    arraySetUnsafe j x arr
+    sortReverseRange arr (i + 1) (j - 1)
+
+-- `arr[lo, hi)` is sorted; inserts the elements after it one by one until the
+-- run is `sortMinRun` long or `arr` ends at `n`, and returns where the run ends.
+-- An element moves left only past strictly greater ones, so the sort stays stable.
+sortExtendRun : (a -> a -> <e> Ordering) ->
+  Array a ->
+  Int ->
+  Int ->
+  Int ->
+  <e> Int
+sortExtendRun cmp arr n lo hi = go hi
+  where
+    go i =
+      if i >= n || i >= lo + sortMinRun then
+        i
+      else
+        sortInsert cmp arr lo i (arrayGetUnsafe i arr)
+        go (i + 1)
+
+sortInsert : (a -> a -> <e> Ordering) -> Array a -> Int -> Int -> a -> <e> Unit
+sortInsert cmp arr lo j0 x = go j0
+  where
+    go j =
+      if j <= lo then
+        arraySetUnsafe j x arr
+      else
+        let prev = arrayGetUnsafe (j - 1) arr
+        match cmp prev x
+          Gt =>
+            arraySetUnsafe j prev arr
+            go (j - 1)
+          _ => arraySetUnsafe j x arr
+
+-- Merges adjacent runs from one buffer into the other and swaps their roles
+-- until a single run is left; returns the buffer holding it. `bounds` is
+-- rewritten in place for each pass: pair `p` reads three slots from `2 * p` on
+-- and writes slot `p`, which is never ahead of a slot still to be read.
+sortMergePasses : (a -> a -> <e> Ordering) ->
+  Array a ->
+  Array a ->
+  Array Int ->
+  Int ->
+  <e> Array a
+sortMergePasses cmp src0 dst0 bounds runs0 = go src0 dst0 runs0
+  where
+    go src dst runs =
+      if runs <= 1 then
+        src
+      else
+        sortMergePass cmp src dst bounds runs
+        go dst src ((runs + 1) / 2)
+
+sortMergePass : (a -> a -> <e> Ordering) ->
+  Array a ->
+  Array a ->
+  Array Int ->
+  Int ->
+  <e> Unit
+sortMergePass cmp src dst bounds runs = go 0
+  where
+    go p =
+      let i = p * 2
+      if i >= runs then
+        arraySetUnsafe p (arrayGetUnsafe runs bounds) bounds
+      else
+        let lo = arrayGetUnsafe i bounds
+        let mid = arrayGetUnsafe (i + 1) bounds
+        -- An odd run out has no partner: its pair ends where it does.
+        let hi = arrayGetUnsafe (if i + 1 == runs then runs else i + 2) bounds
+        sortMergePair cmp src dst lo mid hi
+        arraySetUnsafe p lo bounds
+        go (p + 1)
+
+-- Merges the sorted `src[lo, mid)` and `src[mid, hi)` into `dst[lo, hi)`. When
+-- the left run's last element is not greater than the right run's first, the
+-- merge is a plain copy.
+sortMergePair : (a -> a -> <e> Ordering) ->
+  Array a ->
+  Array a ->
+  Int ->
+  Int ->
+  Int ->
+  <e> Unit
+sortMergePair cmp src dst lo mid hi =
+  if mid >= hi || not (sortGtAt cmp src mid) then
+    arrayBlit src lo dst lo (hi - lo)
+  else
+    sortMergeRuns cmp src dst mid hi lo mid lo
+
+-- Merges `src[i0, mid)` and `src[j0, hi)` into `dst` from index `k0` on.
+sortMergeRuns : (a -> a -> <e> Ordering) ->
+  Array a ->
+  Array a ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  <e> Unit
+sortMergeRuns cmp src dst mid hi i0 j0 k0 = go i0 j0 k0
+  where
+    go i j k =
+      if i >= mid then
+        arrayBlit src j dst k (hi - j)
+      else if j >= hi then
+        arrayBlit src i dst k (mid - i)
+      else match cmp (arrayGetUnsafe i src) (arrayGetUnsafe j src)
+        Gt =>
+          arraySetUnsafe k (arrayGetUnsafe j src) dst
+          go i (j + 1) (k + 1)
+        _ =>
+          arraySetUnsafe k (arrayGetUnsafe i src) dst
+          go (i + 1) j (k + 1)
+
+-- `arr[0..=i]` consed onto `acc`.
+sortToList : Array a -> Int -> List a -> List a
+sortToList arr i acc =
+  if i < 0 then acc else sortToList arr (i - 1) (arrayGetUnsafe i arr :: acc)
 
 {- | The list sorted in ascending order.
 
@@ -921,6 +1107,64 @@ sortMergeAll cmp rs = sortMergeAll cmp (sortMergePairs cmp rs)
 export
 sort : Ord a => List a -> List a
 sort xs = sortBy compare xs
+
+{- | Whether every element is related to the next by `rel`.
+
+   `True` for an empty or one-element list. The relation is a `Bool`, not an
+   `Ordering`, so strictly ascending is `isSortedBy (<)`. An effectful `rel` is
+   called on adjacent pairs from left to right and not again after the first
+   `False`.
+
+   > isSortedBy (<) [1, 2, 2]
+   False
+   > isSortedBy (>=) [3, 2, 2, 1]
+   True -}
+export
+isSortedBy : (a -> a -> <e> Bool) -> List a -> <e> Bool
+isSortedBy _ [] = True
+isSortedBy rel (x :: rest) = isSortedByChunks rel x rest
+
+-- One chunk at a time (`walkChunk` calls deep), so a long list stays within the
+-- interpreter's call depth.
+isSortedByChunks : (a -> a -> <e> Bool) -> a -> List a -> <e> Bool
+isSortedByChunks rel prev ys = match isSortedByRun rel walkChunk prev ys
+  (False, _, _) => False
+  (True, _, []) => True
+  (True, newest, rest) => isSortedByChunks rel newest rest
+
+-- Whether `prev` and the next `k` elements ascend by `rel`, with the last one
+-- reached and the elements after it.
+isSortedByRun : (a -> a -> <e> Bool) ->
+  Int ->
+  a ->
+  List a ->
+  <e> (Bool, a, List a)
+isSortedByRun _ _ prev [] = (True, prev, [])
+isSortedByRun _ 0 prev ys = (True, prev, ys)
+isSortedByRun rel k prev (y :: ys) =
+  if rel prev y then isSortedByRun rel (k - 1) y ys else (False, prev, [])
+
+-- > isSortedBy (<) [1, 2, 3]
+-- True
+-- > isSortedBy (<) ([] : List Int)
+-- True
+-- > isSortedBy (<) [7]
+-- True
+
+{- | Whether each element is less than or equal to the next.
+
+   Equal neighbours are allowed. `True` for an empty or one-element list.
+
+   > isSorted [1, 2, 2, 3]
+   True
+   > isSorted [2, 1]
+   False -}
+export
+isSorted : Ord a => List a -> Bool
+isSorted xs = isSortedBy lte xs
+
+-- > isSorted ([] : List Int)
+-- True
 
 {- | A value ordered in reverse.
 
@@ -1225,12 +1469,6 @@ unzip3 ((x, y, z) :: rest) =
 
 -- ── Properties (executed by `medaka test`) ──────────────────────────────────
 
--- Ascending check used by the sort properties below.
-isSorted : Ord a => List a -> Bool
-isSorted [] = True
-isSorted [_] = True
-isSorted (x :: y :: rest) = lte x y && isSorted (y :: rest)
-
 -- The double reverse is the property subject: `xs` in its place would make
 -- `eq xs xs` a tautology, so the prop keeps both reversals.
 -- lint-disable-next-line rule-double-reverse
@@ -1356,3 +1594,51 @@ prop "elemIndices agrees with the plain findIndices reference on [] and singleto
   eq (elemIndices k []) (findIndicesRef (== k) [])
     && eq (elemIndices k [k]) [0]
     && eq (elemIndices k xs) (findIndicesRef (== k) xs)
+
+prop "unsnoc is None exactly on the empty list" (xs : List Int) =
+  isNone (unsnoc xs) == isEmpty xs
+
+prop "unsnoc splits the list into its init and last" (xs : List Int) =
+  match unsnoc xs
+    None => isEmpty xs
+    Some (front, final) => eq (front ++ [final]) xs
+
+prop "unsnoc agrees with init and last" (xs : List Int) =
+  let pair = (init xs, last xs)
+  match unsnoc xs
+    None => eq pair (None, None)
+    Some (front, final) => eq pair (Some front, Some final)
+
+-- Reference model for `isSortedBy (<)`: the pairwise strict check, written without it.
+strictAscentRef : List Int -> Bool
+strictAscentRef [] = True
+strictAscentRef [_] = True
+strictAscentRef (x :: y :: rest) = x < y && strictAscentRef (y :: rest)
+
+prop "isSortedBy (<) agrees with the hand-written strict ascent check" (xs : List Int) =
+  isSortedBy (<) xs == strictAscentRef xs
+    && isSortedBy (<) (sort xs) == strictAscentRef (sort xs)
+
+prop "isSortedBy is True for the empty and one-element lists" (x : Int) =
+  isSortedBy (a b => False) ([] : List Int) && isSortedBy (a b => False) [x]
+
+-- Each call of `rel` appends its pair to the log held in `seen`.
+loggingLt : Ref (List (Int, Int)) -> Int -> Int -> Bool
+loggingLt seen x y =
+  seen := (x, y) :: !seen
+  x < y
+
+prop "isSortedBy calls rel on adjacent pairs left to right and stops at the first False" (xs : List Int) =
+  let seen = Ref []
+  let result = isSortedBy (loggingLt seen) xs
+  let pairs = zip xs (drop 1 xs)
+  let (good, rest) = span (p => fst p < snd p) pairs
+  eq (reverse !seen) (good ++ take 1 rest) && result == isEmpty rest
+
+prop "isSorted holds for every sorted list" (xs : List Int) = isSorted (sort xs)
+
+prop "isSorted allows equal neighbours" (x : Int) (n : Int) =
+  isSorted (replicate (abs n % 20) x)
+
+prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
+  isSorted xs == isSortedBy (<=) xs

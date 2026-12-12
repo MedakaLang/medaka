@@ -1,5 +1,6 @@
 #include "object.h"
 #include "exports.h"
+#include "session.h"
 #include "number.h"
 #include "dictionary.h"
 #include "constructor.h"
@@ -36,6 +37,22 @@ static int reject_key(reader *r, const char *what, const unsigned char *key, uin
   memcpy(text + head, ": ", 2);
   memcpy(text + head + 2, key, size);
   text[head + 2 + size] = 0;
+  return reject(r, text);
+}
+
+/* "<what>: <module>.<name>", so an unresolved native names its export row. */
+static int reject_row(reader *r, const char *what, const unsigned char *module, uint32_t module_size,
+                      const unsigned char *name, uint32_t name_size) {
+  size_t head = strlen(what);
+  char *text = GC_malloc_atomic(head + (size_t)module_size + name_size + 4);
+  if (!text) return reject(r, what);
+  char *at = text;
+  memcpy(at, what, head); at += head;
+  memcpy(at, ": ", 2); at += 2;
+  memcpy(at, module, module_size); at += module_size;
+  *at++ = '.';
+  memcpy(at, name, name_size); at += name_size;
+  *at = 0;
   return reject(r, text);
 }
 
@@ -188,7 +205,8 @@ static int constants(reader *r, mdk_vm_program *p) {
   return !r->failed;
 }
 
-static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *exports) {
+static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *exports,
+                      const mdk_vm_export_index *inputs) {
   p->reference_count = count(r, 5);
   p->references = heap_table(r, p->reference_count, sizeof(*p->references), 0);
   for (uint32_t i = 0; i < p->reference_count && !r->failed; ++i) {
@@ -202,13 +220,16 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       uint32_t arity = word(r);
       if (r->failed) break;
       const mdk_vm_native_export *entry = mdk_vm_exports_find(exports, module, module_size, name, name_size);
-      if (!entry) return reject(r, "unresolved native function");
+      if (!entry)
+        return reject_row(r, "unresolved native function", module, module_size, name, name_size);
       if (entry->global) return reject(r, "native export is a global value");
       if (entry->slots) return reject(r, "native export is a dictionary instance");
       if (entry->arity != arity) return reject(r, "native export arity mismatch");
       ref->native = entry->closure ? entry->closure
                                    : mdk_vm_native_new(p, arity, entry->entry, 0, NULL);
       if (!ref->native) return reject(r, "native closure allocation failed");
+      ref->native_entry = mdk_vm_resolve_native_entry(exports->adapters, ref->native,
+          entry->entry ? entry->entry : mdk_vm_native_closure_call);
     }
     else if (ref->kind == 2) {
       uint32_t length;
@@ -216,14 +237,16 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       if (r->failed) break;
       ref->external = mdk_vm_extern_find(name, length);
       if (!ref->external) return reject(r, "unsupported runtime extern");
-    } else if (ref->kind == 5 && exports) {
-      /* A library instance: the template is the export row's slot words. */
+    } else if (ref->kind == 5 && (exports || inputs)) {
+      /* An instance of the library or of an earlier session input: the
+         template is the row's slot words. */
       uint32_t size;
       identity(r, &size);
       const unsigned char *key = identity(r, &size);
       uint32_t supers = word(r), requirements = word(r), slots = word(r);
       if (r->failed) break;
-      const mdk_vm_native_export *row = mdk_vm_exports_find_instance(exports, key, size);
+      const mdk_vm_native_export *row = exports ? mdk_vm_exports_find_instance(exports, key, size) : NULL;
+      if (!row && inputs) row = mdk_vm_exports_find_instance(inputs, key, size);
       if (!row) return reject_key(r, "unresolved native instance", key, size);
       if (row->supers != supers || row->requirements != requirements || row->slot_count != slots)
         return reject_key(r, "native instance counts disagree with the reference", key, size);
@@ -289,13 +312,24 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       ref->global = global;
       global->name = identity(r, &global->name_size);
       ++p->global_count;
-    } else if (ref->kind == 7 && exports) {
+    } else if (ref->kind == 7 && (exports || inputs)) {
       uint32_t module_size, name_size;
       const unsigned char *module = identity(r, &module_size);
       const unsigned char *name = identity(r, &name_size);
       if (r->failed) break;
+      const mdk_vm_native_export *binding = inputs
+        ? mdk_vm_exports_find(inputs, module, module_size, name, name_size) : NULL;
+      if (binding) {
+        /* The caller lends its import rows for this load only. The scanned
+           reference holds the frozen value for the entire program lifetime. */
+        ref->native = *binding->global;
+        ref->cell = &ref->native;
+        continue;
+      }
+      if (!exports) return reject_row(r, "unresolved session global", module, module_size, name, name_size);
       const mdk_vm_native_export *entry = mdk_vm_exports_find(exports, module, module_size, name, name_size);
-      if (!entry) return reject(r, "unresolved native global");
+      if (!entry)
+        return reject_row(r, "unresolved native global", module, module_size, name, name_size);
       if (!entry->global) return reject(r, "native export is not a global value");
       ref->cell = entry->global;
     } else return reject(r, "unsupported reference kind");
@@ -479,7 +513,7 @@ static int instance_table(reader *r, mdk_vm_program *p, const mdk_vm_export_inde
 
 static int functions(reader *r, mdk_vm_program *p) {
   p->function_count = count(r, 21);
-  if (p->function_count > MDK_VM_NATIVE_FRAME) return reject(r, "too many bytecode functions");
+  if (p->function_count > MDK_VM_CALL_SITE_FRAME) return reject(r, "too many bytecode functions");
   p->functions = heap_table(r, p->function_count, sizeof(*p->functions), 0);
   if (r->failed) return 0;
   size_t name_capacity = 1;
@@ -570,7 +604,10 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
     case MDK_BC_CLOSURE:
     case MDK_BC_CALL_PARTIAL: case MDK_BC_CALL_OVER:
     case MDK_BC_CALL_EXACT: case MDK_BC_TAIL_EXACT:
+    case MDK_BC_CALL_EXACT_AT: case MDK_BC_TAIL_EXACT_AT: case MDK_BC_CALL_OVER_AT:
       if (args[0] >= p->reference_count) reason = "function reference out of bounds";
+      else if ((op == MDK_BC_CALL_EXACT_AT || op == MDK_BC_TAIL_EXACT_AT || op == MDK_BC_CALL_OVER_AT) &&
+               args[2] >= p->site_count) reason = "source site out of bounds";
       else if (p->references[args[0]].kind > 1) reason = "reference is not a callable function";
       else {
         const mdk_vm_reference *ref = p->references + args[0];
@@ -585,11 +622,14 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
         if (op == MDK_BC_CLOSURE) {
           if (args[1] != captures) reason = "closure capture count disagrees with target";
         } else if (captures) reason = "direct call targets capturing function";
-        else if (op == MDK_BC_CALL_PARTIAL || op == MDK_BC_CALL_OVER) {
+        else if (op == MDK_BC_CALL_PARTIAL || op == MDK_BC_CALL_OVER || op == MDK_BC_CALL_OVER_AT) {
           if (op == MDK_BC_CALL_PARTIAL ? args[1] >= arity : args[1] <= arity)
             reason = "call mode disagrees with target arity";
         } else if (args[1] != arity) reason = "call arity disagrees with target";
       }
+      break;
+    case MDK_BC_CALL_DYNAMIC_AT: case MDK_BC_TAIL_DYNAMIC_AT:
+      if (args[1] >= p->site_count) reason = "source site out of bounds";
       break;
     case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED: case MDK_BC_VARIANT_MISS:
       if (args[0] >= p->site_count) reason = "source site out of bounds";
@@ -626,7 +666,7 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
 static int edge(uint32_t target, uint32_t height, const mdk_vm_function *f,
                 uint32_t *heights, uint32_t *queue, size_t *tail,
                 uint32_t owner, uint32_t at, mdk_vm_fault *fault) {
-  if (target >= f->code_size || !f->starts[target])
+  if (target >= f->code_size || !f->layout[target])
     return mdk_vm_error(fault, owner, at, "target is not an instruction start");
   if (heights[target] == UINT32_MAX) {
     heights[target] = height;
@@ -636,12 +676,167 @@ static int edge(uint32_t target, uint32_t height, const mdk_vm_function *f,
   return 1;
 }
 
+typedef struct {
+  mdk_vm_unary_call *rows;
+  size_t used, capacity;
+} unary_call_table;
+
+/* Only the load-slot instruction changes meaning. Its operand indexes the
+   decoded call; each interior instruction keeps its original operands. */
+static void specialize_unary_call(mdk_vm_program *p, unary_call_table *calls,
+                                  unsigned char *load, const unsigned char *binary,
+                                  unsigned binary_words, uint32_t target, uint32_t return_pc) {
+  if (calls->used == calls->capacity) {
+    size_t capacity = calls->capacity ? calls->capacity * 2 : 8;
+    if (capacity <= calls->capacity || capacity > SIZE_MAX / sizeof(*calls->rows) ||
+        calls->used > UINT32_MAX) return;
+    size_t bytes = capacity * sizeof(*calls->rows);
+    /* The constant is a tagged scalar. Its source, if any, belongs to p->sites. */
+    void *rows = calls->rows ? GC_realloc(calls->rows, bytes) : GC_malloc_atomic(bytes);
+    if (!rows) return;
+    calls->rows = rows;
+    calls->capacity = capacity;
+  }
+  uint32_t index = (uint32_t)calls->used++;
+  calls->rows[index] = (mdk_vm_unary_call){
+    .slot = mdk_vm_u32(load + 1), .constant = p->constants[mdk_vm_u32(load + 6)].value,
+    .opcode = *binary, .source = binary_words == 2 ? &p->sites[mdk_vm_u32(binary + 5)] : NULL,
+    .target = target, .return_pc = return_pc
+  };
+  *load = MDK_VM_SLOT_INT_CALL;
+  for (unsigned i = 0; i < 4; ++i) load[1 + i] = (unsigned char)(index >> (8 * i));
+}
+
+/* Each marker names an original U64 producer. A branch to that byte offset
+   can start execution there with ordinary boxed operands. */
+static unsigned u64_producer(const unsigned char *code) {
+  switch (*code) {
+    case MDK_BC_ADD: return mdk_vm_u32(code + 1) == MDK_BC_KIND_U64 ? MDK_VM_U64_CHAIN_ADD : 0;
+    case MDK_BC_SUB: return mdk_vm_u32(code + 1) == MDK_BC_KIND_U64 ? MDK_VM_U64_CHAIN_SUB : 0;
+    case MDK_BC_MUL: return mdk_vm_u32(code + 1) == MDK_BC_KIND_U64 ? MDK_VM_U64_CHAIN_MUL : 0;
+    case MDK_BC_U64_AND: return MDK_VM_U64_CHAIN_AND;
+    case MDK_BC_U64_OR: return MDK_VM_U64_CHAIN_OR;
+    case MDK_BC_U64_XOR: return MDK_VM_U64_CHAIN_XOR;
+    case MDK_BC_U64_TRUNCATE: return MDK_VM_U64_CHAIN_TRUNCATE;
+    case MDK_BC_U64_SHL: return MDK_VM_U64_CHAIN_SHL;
+    case MDK_BC_U64_SHR: return MDK_VM_U64_CHAIN_SHR;
+    default: return 0;
+  }
+}
+
+static int u64_binary_producer(unsigned opcode) {
+  return opcode >= MDK_VM_U64_CHAIN_ADD && opcode <= MDK_VM_U64_CHAIN_XOR;
+}
+
+/* After a binary producer the temporary load fits in the operand space just
+   vacated. A unary truncate alone does not provide that stack word. */
+static int u64_loaded_right(const unsigned char *code, uint32_t remaining) {
+  if (remaining <= 5 || (*code != MDK_BC_CONST && *code != MDK_BC_LOAD_SLOT)) return 0;
+  unsigned consumer = u64_producer(code + 5);
+  return u64_binary_producer(consumer) ||
+         consumer == MDK_VM_U64_CHAIN_SHL || consumer == MDK_VM_U64_CHAIN_SHR;
+}
+
+/* Keep every byte offset and instruction entry point. Branches into the
+   middle of a sequence still execute the original constant or binary op. */
+static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f,
+                                     unary_call_table *calls) {
+  unsigned char *code = p->image + (f->code - p->image);
+  unsigned previous = 0;
+  uint32_t previous_at = 0;
+  for (uint32_t at = 0; at < f->code_size;) {
+    unsigned operands = (f->layout[at] - 1u) & 3u;
+    unsigned producer = u64_producer(code + at);
+    if (previous && (u64_binary_producer(producer) || code[at] == MDK_BC_U64_TO_INT ||
+                     (previous != MDK_VM_U64_CHAIN_TRUNCATE &&
+                      u64_loaded_right(code + at, f->code_size - at))))
+      code[previous_at] = (unsigned char)previous;
+    previous = producer;
+    previous_at = at;
+    if (f->code_size - at >= 15 && code[at] == MDK_BC_LOAD_SLOT && code[at + 5] == MDK_BC_CONST) {
+      const unsigned char *binary = code + at + 10;
+      if (*binary >= MDK_BC_ADD && *binary <= MDK_BC_GE &&
+          mdk_vm_u32(binary + 1) == MDK_BC_KIND_INT &&
+          (p->constants[mdk_vm_u32(code + at + 6)].value & 1)) {
+        code[at] = MDK_VM_SLOT_CONST_INT;
+        unsigned binary_words = (f->layout[at + 10] - 1u) & 3u;
+        uint32_t next = at + 11 + 4 * binary_words;
+        if (*binary >= MDK_BC_EQ && next < f->code_size && code[next] == MDK_BC_BRANCH_FALSE)
+          code[at] = MDK_VM_SLOT_INT_BRANCH;
+        else if (f->code_size - next >= 9 &&
+                 (code[next] == MDK_BC_CALL_EXACT || code[next] == MDK_BC_CALL_EXACT_AT) &&
+                 mdk_vm_u32(code + next + 5) == 1) {
+          const mdk_vm_reference *ref = p->references + mdk_vm_u32(code + next + 1);
+          if (ref->kind == 0 && p->functions[ref->function].slots == 1)
+            specialize_unary_call(p, calls, code + at, binary, binary_words, ref->function,
+                                  next + (code[next] == MDK_BC_CALL_EXACT_AT ? 13 : 9));
+        }
+      }
+    }
+    at += 1 + 4 * operands;
+  }
+}
+
+static int int_binary(const unsigned char *code) {
+  return *code >= MDK_BC_ADD && *code <= MDK_BC_GE && mdk_vm_u32(code + 1) == MDK_BC_KIND_INT;
+}
+
+static int branch_at(const mdk_vm_function *f, const unsigned char *code, uint32_t at) {
+  return at < f->code_size && code[at] == MDK_BC_BRANCH_FALSE;
+}
+
+/* What the slot load at `at` and the instructions after it run as, or 0. */
+static unsigned slot_sequence(const mdk_vm_program *p, const mdk_vm_function *f,
+                              const unsigned char *code, uint32_t at) {
+  uint32_t next = at + 5;
+  if (next >= f->code_size) return 0;
+  switch (code[next]) {
+    case MDK_BC_STORE_SLOT: return MDK_VM_SLOT_MOVE;
+    case MDK_BC_FIELD_GET:
+      return next + 5 < f->code_size && code[next + 5] == MDK_BC_STORE_SLOT
+        ? MDK_VM_SLOT_FIELD_STORE : MDK_VM_SLOT_FIELD;
+    case MDK_BC_TEST_LITERAL:
+      return (p->constants[mdk_vm_u32(code + next + 1)].value & 1) && branch_at(f, code, next + 5)
+        ? MDK_VM_SLOT_TEST_BRANCH : 0;
+    case MDK_BC_TEST_TAG: case MDK_BC_TEST_TUPLE:
+      return branch_at(f, code, next + 5) ? MDK_VM_SLOT_TEST_BRANCH : 0;
+    case MDK_BC_TEST_NIL: case MDK_BC_TEST_CONS: case MDK_BC_TEST_UNIT:
+      return branch_at(f, code, next + 1) ? MDK_VM_SLOT_TEST_BRANCH : 0;
+    case MDK_BC_LOAD_SLOT:
+      return next + 5 < f->code_size && int_binary(code + next + 5) ? MDK_VM_SLOT_SLOT_INT : 0;
+    default: return int_binary(code + next) ? MDK_VM_SLOT_INT_RIGHT : 0;
+  }
+}
+
+/* A slot load and the instructions that consume its value run as one
+   instruction, dispatched where the load was. As above, every byte offset,
+   operand and entry point stays: only the load's opcode changes, so a branch
+   into the sequence runs the original instructions. A load that a U64
+   sequence reads as its right operand is followed by a U64 consumer, which
+   is none of the consumers here, and so keeps its opcode.
+
+   Two loads in a row run as one last, and only where the second starts no
+   sequence of its own: running that one whole saves more. */
+static void specialize_slot_sequences(mdk_vm_program *p, const mdk_vm_function *f) {
+  unsigned char *code = p->image + (f->code - p->image);
+  for (uint32_t at = 0; at < f->code_size; at += 1 + 4 * ((f->layout[at] - 1u) & 3u))
+    if (code[at] == MDK_BC_LOAD_SLOT) {
+      unsigned sequence = slot_sequence(p, f, code, at);
+      if (sequence) code[at] = (unsigned char)sequence;
+    }
+  for (uint32_t at = 0; at < f->code_size; at += 1 + 4 * ((f->layout[at] - 1u) & 3u))
+    if (code[at] == MDK_BC_LOAD_SLOT && at + 5 < f->code_size && code[at + 5] == MDK_BC_LOAD_SLOT)
+      code[at] = MDK_VM_SLOT_PAIR;
+}
+
 static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_budget, mdk_vm_fault *fault) {
   mdk_vm_function *f = p->functions + owner;
+  mdk_vm_word previous = 0;
+  int known_witness = 0;
   uint32_t instructions = 0;
-  f->starts = GC_malloc_atomic(f->code_size);
-  if (!f->starts) return mdk_vm_error(fault, owner, 0, "out of memory validating code");
-  memset(f->starts, 0, f->code_size);
+  f->layout = GC_malloc_atomic(f->code_size);
+  if (!f->layout) return mdk_vm_error(fault, owner, 0, "out of memory validating code");
+  memset(f->layout, 0, f->code_size);
   for (uint32_t at = 0; at < f->code_size;) {
     unsigned op = f->code[at];
     const struct mdk_bc_shape *shape = mdk_bc_shape_at(op);
@@ -652,7 +847,17 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
     uint32_t args[3] = {0, 0, 0};
     for (int i = 0; i < shape->operands; ++i) args[i] = mdk_vm_u32(f->code + at + 1 + 4 * i);
     if (!operands(p, owner, at, op, args, fault)) return 0;
-    f->starts[at] = 1;
+    if (op == MDK_BC_MAKE_DICT && (!args[1] || (args[1] == 1 && known_witness))) {
+      previous = mdk_vm_prepare_dictionary(p, p->references[args[0]].dictionary,
+                                           args[1] ? &previous : NULL);
+      known_witness = previous != 0;
+    } else {
+      previous = 0;
+      known_witness = op == MDK_BC_NULL_DICT;
+    }
+    uint64_t pops = mdk_vm_stack_inputs(shape, f->code + at + 1);
+    unsigned compact = pops < MDK_VM_WIDE_POPS ? (unsigned)pops : MDK_VM_WIDE_POPS;
+    f->layout[at] = (unsigned char)(1 + (compact << 2) + (unsigned)shape->operands);
     ++instructions;
     at += 1 + 4 * (uint32_t)shape->operands;
   }
@@ -660,7 +865,7 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
     const struct mdk_bc_shape *shape = mdk_bc_shape_at(f->code[at]);
     if (shape->flow == MDK_BC_FLOW_JUMP || shape->flow == MDK_BC_FLOW_BRANCH) {
       uint32_t target = mdk_vm_u32(f->code + at + 1);
-      if (target >= f->code_size || !f->starts[target])
+      if (target >= f->code_size || !f->layout[target])
         return mdk_vm_error(fault, owner, at, "target is not an instruction start");
     }
     if (shape->flow == MDK_BC_FLOW_DISPATCH) {
@@ -669,7 +874,7 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
         return mdk_vm_error(fault, owner, at, "switch validation work limit exceeded");
       *switch_budget -= table->target_count;
       for (size_t j = 0; j < table->target_count; ++j)
-        if (table->targets[j] >= f->code_size || !f->starts[table->targets[j]])
+        if (table->targets[j] >= f->code_size || !f->layout[table->targets[j]])
           return mdk_vm_error(fault, owner, at, "target is not an instruction start");
     }
     at += 1 + 4 * (uint32_t)shape->operands;
@@ -688,9 +893,7 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
     uint32_t at = queue[head++], height = heights[at];
     const struct mdk_bc_shape *shape = mdk_bc_shape_at(f->code[at]);
     uint32_t next = at + 1 + 4 * (uint32_t)shape->operands;
-    uint64_t pops = (unsigned)shape->pops;
-    if (shape->count_operand >= 0)
-      pops += mdk_vm_u32(f->code + at + 1 + 4 * shape->count_operand);
+    uint64_t pops = mdk_vm_stack_inputs(shape, f->code + at + 1);
     if (pops > height) {
       ok = mdk_vm_error(fault, owner, at, "operand stack underflow"); break;
     }
@@ -738,9 +941,62 @@ void mdk_vm_program_destroy(mdk_vm_program *p) {
   GC_free(root);
 }
 
-static mdk_vm_program *load_object(const void *bytes, size_t length,
-                                    const mdk_vm_export_index *exports, mdk_vm_fault *fault) {
-  if (fault) *fault = (mdk_vm_fault){NULL, UINT32_MAX, 0};
+static int site_file_order(const void *a, const void *b) {
+  const struct mdk_site_file *left = a, *right = b;
+  return (left->id > right->id) - (left->id < right->id);
+}
+
+/* The two header checks run before any reference is resolved, so an object of
+   the wrong package is refused by its digest and not by a missing symbol. */
+static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *library) {
+  const unsigned char *digest = NULL;
+  uint32_t digest_size = 0;
+  unsigned tag = byte(r);
+  if (tag == 1) digest = identity(r, &digest_size);
+  else if (tag != 0) reject(r, "invalid package tag");
+  uint32_t n = count(r, 4);
+  if (r->failed) return;
+  if (!digest && n) { reject(r, "required modules without a package"); return; }
+  const char *reason = NULL;
+  if (library) reason = mdk_vm_package_check_digest(library, digest, digest_size);
+  else if (digest) reason = mdk_vm_package_unsupplied(digest, digest_size);
+  if (reason) { reject(r, reason); return; }
+  p->library = library;
+  p->needed = heap_table(r, n, sizeof(*p->needed), 1);
+  for (uint32_t i = 0; i < n && !r->failed; ++i) {
+    uint32_t size;
+    const unsigned char *name = identity(r, &size);
+    if (r->failed) return;
+    reason = mdk_vm_package_find_module(library, name, size, p->needed + i);
+    if (reason) reject(r, reason);
+  }
+  if (!r->failed && mdk_vm_package_repeat(library, p->needed, n)) reject(r, "duplicate required module");
+  p->needed_count = n;
+  if (!digest || r->failed) return;
+  p->site_files.ranges = mdk_vm_package_sites(library);
+  uint32_t files = count(r, 8);
+  if (!files) return;
+  size_t binary_files = mdk_binary_site_file_count();
+  struct mdk_site_file *rows = heap_table(r, files, sizeof(*rows), 0);
+  for (uint32_t i = 0; i < files && !r->failed; ++i) {
+    rows[i].id = word(r);
+    rows[i].path = identity(r, &rows[i].size);
+    if (r->failed) return;
+    if (!rows[i].id || rows[i].id >= 1u << 16) reject(r, "site file id out of range");
+    else if (rows[i].id <= binary_files) reject(r, "site file id is at or below the binary's own files");
+  }
+  if (r->failed) return;
+  qsort(rows, files, sizeof(*rows), site_file_order);
+  for (uint32_t i = 1; i < files; ++i)
+    if (rows[i - 1].id == rows[i].id) { reject(r, "site file id repeated"); return; }
+  p->site_files.count = files;
+  p->site_files.rows = rows;
+}
+
+mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
+                                   const mdk_vm_export_index *exports, const mdk_vm_package *library,
+                                   const mdk_vm_export_index *inputs, mdk_vm_fault *fault) {
+  if (fault) *fault = (mdk_vm_fault){NULL, UINT32_MAX, 0, 0};
   if (!bytes || length < 16 || !GC_is_init_called()) {
     mdk_vm_error(fault, UINT32_MAX, 0, "invalid input or collector not initialized");
     return NULL;
@@ -750,6 +1006,7 @@ static mdk_vm_program *load_object(const void *bytes, size_t length,
   memset(p, 0, sizeof(*p));
   p->initializer = UINT32_MAX;
   p->identity = &mdk_vm_program_identity;
+  p->adapters = exports ? exports->adapters : NULL;
   p->root = GC_malloc_uncollectable(sizeof(*p->root));
   if (!p->root) {
     mdk_vm_error(fault, UINT32_MAX, 0, "out of memory rooting program"); return NULL;
@@ -768,8 +1025,9 @@ static mdk_vm_program *load_object(const void *bytes, size_t length,
   if (word(&r) != MDK_BC_ISA_VERSION) reject(&r, "incompatible instruction set");
   if (word(&r) != MDK_ABI_VERSION) reject(&r, "incompatible native ABI");
   p->module = identity(&r, &p->module_size);
+  if (!r.failed) package_header(&r, p, library);
   if (!r.failed) constants(&r, p);
-  if (!r.failed) references(&r, p, exports);
+  if (!r.failed) references(&r, p, exports, inputs);
   if (!r.failed) functions(&r, p);
   if (!r.failed) {
     p->site_count = count(&r, 1);
@@ -791,6 +1049,8 @@ static mdk_vm_program *load_object(const void *bytes, size_t length,
           reject(&r, "source site needs an ordered positive range");
       } else if (kind != 0) reject(&r, "unknown source site tag");
     }
+    p->site_files.object_count = p->site_count;
+    p->site_files.object_sites = p->sites;
     unsigned has_initializer = byte(&r);
     if (has_initializer == 1) {
       p->initializer = word(&r);
@@ -820,21 +1080,52 @@ static mdk_vm_program *load_object(const void *bytes, size_t length,
   for (uint32_t i = 0; i < p->function_count && !r.failed; ++i)
     if (!validate_function(p, i, &switch_budget, fault)) r.failed = 1;
   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
-  p->init_state = p->initializer == UINT32_MAX ? MDK_VM_READY : MDK_VM_LOADED;
+  unary_call_table calls = {0};
+  for (uint32_t i = 0; i < p->function_count; ++i) {
+    specialize_int_sequences(p, &p->functions[i], &calls);
+    specialize_slot_sequences(p, &p->functions[i]);
+  }
+  p->unary_calls = calls.rows;
+  p->init_state = p->initializer == UINT32_MAX && !p->needed_count ? MDK_VM_READY : MDK_VM_LOADED;
   return p;
 }
 
+int mdk_vm_object_names_package(const void *bytes, size_t length) {
+  reader r = {bytes, length, 0, NULL, 0};
+  if (length < 4 || memcmp(bytes, "MDKB", 4)) return 0;
+  r.at = 4;
+  word(&r); word(&r); word(&r);
+  uint32_t size;
+  blob(&r, &size);
+  return byte(&r) == 1 && !r.failed;
+}
+
 mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *fault) {
-  return load_object(bytes, length, NULL, fault);
+  return mdk_vm_link_object(bytes, length, NULL, NULL, NULL, fault);
+}
+
+static mdk_vm_program *load_with_index(const void *bytes, size_t length,
+                                       const mdk_vm_native_export *exports, size_t count,
+                                       const mdk_vm_package *package, mdk_vm_fault *fault) {
+  mdk_vm_export_index index;
+  const char *reason = mdk_vm_exports_init(&index, exports, count);
+  if (reason) { mdk_vm_error(fault, UINT32_MAX, 0, reason); return NULL; }
+  mdk_vm_program *program = mdk_vm_link_object(bytes, length, &index, package, NULL, fault);
+  mdk_vm_exports_destroy(&index);
+  return program;
 }
 
 mdk_vm_program *mdk_vm_load_with_exports(const void *bytes, size_t length,
                                         const mdk_vm_native_export *exports, size_t count,
                                         mdk_vm_fault *fault) {
-  mdk_vm_export_index index;
-  const char *reason = mdk_vm_exports_init(&index, exports, count);
-  if (reason) { mdk_vm_error(fault, UINT32_MAX, 0, reason); return NULL; }
-  mdk_vm_program *program = load_object(bytes, length, &index, fault);
-  mdk_vm_exports_destroy(&index);
-  return program;
+  return load_with_index(bytes, length, exports, count, NULL, fault);
+}
+
+mdk_vm_program *mdk_vm_load_with_package(const void *bytes, size_t length,
+                                        const mdk_vm_package *package, mdk_vm_fault *fault) {
+  if (!package || !package->digest) {
+    mdk_vm_error(fault, UINT32_MAX, 0, "invalid package");
+    return NULL;
+  }
+  return load_with_index(bytes, length, package->exports, package->export_count, package, fault);
 }

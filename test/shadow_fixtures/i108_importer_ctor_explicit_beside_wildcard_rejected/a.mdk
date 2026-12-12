@@ -1,0 +1,6 @@
+public export data A = Node Int
+
+export
+showA : A -> String
+showA x = match x
+  Node n => "a\{intToString n}"

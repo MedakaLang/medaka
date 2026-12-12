@@ -2,6 +2,7 @@ import copy
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 import subprocess
 import sys
 
@@ -93,6 +94,10 @@ class LifecycleTest(unittest.TestCase):
         finally:
             child.kill()
             child.wait()
+
+    def test_child_reaped_during_proc_stat_read(self):
+        with patch.object(Path, 'read_text', side_effect=ProcessLookupError):
+            assert_child_exited(123)
 
     def test_terminating_and_reaped_children_are_accepted(self):
         child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])

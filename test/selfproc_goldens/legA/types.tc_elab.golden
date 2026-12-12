@@ -7,6 +7,7 @@ binopRouteSplit : Route -> (Route, List Route)
 bottomGrant : Expr
 builtinClassOfMethod : String -> Option BuiltinClass
 builtinMethodIfaceWord : GraphCtx -> String -> String
+builtinMethodRef : GraphCtx -> String -> NameRef
 clauseImplDictUser : ModuleCtx -> PassEvidence -> IfaceRef -> Int -> ImplMethod -> List String
 collectDictSites : PassEvidence -> Expr -> List String
 constrainedSigPredicateSlots : Decl -> List (String, List PredicateSlot)
@@ -18,8 +19,8 @@ dictParamsGo : String -> Int -> Int -> List Pat
 dictPass : ModuleCtx -> EvIndex -> String -> List String -> List Decl -> List Decl
 dictPassDecl : ModuleCtx -> PassEvidence -> Map String Unit -> Decl -> Decl
 dictPassLetBind : ModuleCtx -> Map String Unit -> LetBind -> LetBind
-dictPassModulesIfEnabled : ModuleCtx -> List String -> Bool -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
-dictPassModulesScoped : ModuleCtx -> EvIndex -> List String -> List ((String, String), List PredicateSlot) -> Map String (Map String Unit) -> List Decl -> List (String, List Decl) -> List (String, List Decl) -> List (String, List Decl)
+dictPassModulesIfEnabled : ModuleCtx -> (String -> List Decl -> List String) -> Bool -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
+dictPassModulesScoped : ModuleCtx -> EvIndex -> (String -> List Decl -> List String) -> List ((String, String), List PredicateSlot) -> Map String (Map String Unit) -> List Decl -> List (String, List Decl) -> List (String, List Decl) -> List (String, List Decl)
 doStmtDictSites : PassEvidence -> DoStmt -> List String
 drivenEvidence : GraphCtx -> Unit -> List EvEntry
 fieldAssignDictSites : PassEvidence -> FieldAssign -> List String
@@ -47,7 +48,7 @@ grantSpine : Expr -> List Expr -> (Expr, List Expr)
 grantStmt : GraphCtx -> PassEvidence -> DoStmt -> DoStmt
 grantTerm : GraphCtx -> List GrantBinder -> Authority -> Expr
 grantTerms : GraphCtx -> GrantOcc -> List Expr
-grantUse : GraphCtx -> String -> EvId -> Expr
+grantUse : GraphCtx -> String -> NameRef -> EvId -> Expr
 grantVarParams : GraphCtx -> List GrantBinder -> List (Ref Authvar) -> List String -> Option (List String)
 grantWholeDomain : List Decl -> List Decl
 guardDictSites : PassEvidence -> Guard -> List String
@@ -65,7 +66,6 @@ literalRouteHead : String -> String
 localAbsFor : GraphCtx -> String -> Option LocalAbs
 localDictPat : String -> Pat
 localGrantIds : GraphCtx -> String -> List Int
-mapDeclBodies : (Expr -> Expr) -> Decl -> Decl
 methodDictArityAtOrigin : ModuleCtx -> TyConOrigin -> String -> Int
 methodGrantUse : GraphCtx -> PassEvidence -> String -> EvId -> MethodGrantUse
 methodTerms : GraphCtx -> String -> MethodGrant -> GrantOcc -> List Expr

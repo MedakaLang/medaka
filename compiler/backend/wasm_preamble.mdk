@@ -862,12 +862,16 @@ strLeafRuntimeLines callW _tailW = [
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    (struct.new $str (struct.get $str $cp_count (local.get $s)) (local.get $buf)))",
   "  ;; ── W9 debug-literal quoting ──",
-  "  ;; Map ONE source byte to its escaped form, appending into $buf at $bo; returns the",
-  "  ;; next write offset.  Specials: \" / ' (whichever == $q) / \\ / \\n / \\t / \\r / NUL.",
-  "  ;; All escapes are <backslash><ascii>, so 2 bytes; everything else copies verbatim.",
+  "  ;; The rule is the C runtime's mdk_escape_bytes: the quote ($q), the backslash, newline,",
+  "  ;; tab, carriage return and NUL are a backslash and one character; every other control",
+  "  ;; character (U+0001..U+001F, U+007F..U+009F) is a backslash, u and its lower-case hex in",
+  "  ;; braces with no leading zero; everything else copies verbatim.",
+  "  ;; Append the escaped form of ONE scalar into $buf at $bo and return the next write",
+  "  ;; offset.  $c is a byte below 128 or a control of U+0080..U+009F, never a byte of a",
+  "  ;; longer sequence: $mdk_dbg_quote copies those itself.",
   "  (func $mdk_dbg_esc_byte (param $buf (ref $u8arr)) (param $bo i32) (param $c i32) (param $q i32) (result i32)",
   "    (local $r i32)",
-  "    ;; $r = the char AFTER the backslash for an escaped byte, else -1 (copy verbatim).",
+  "    ;; $r = the char AFTER the backslash for a two-character escape, else -1.",
   "    (local.set $r (i32.const -1))",
   "    (if (i32.eq (local.get $c) (local.get $q)) (then (local.set $r (local.get $q))))",
   "    (if (i32.eq (local.get $c) (i32.const 92)) (then (local.set $r (i32.const 92))))",
@@ -875,41 +879,76 @@ strLeafRuntimeLines callW _tailW = [
   "    (if (i32.eq (local.get $c) (i32.const 9))  (then (local.set $r (i32.const 116))))",
   "    (if (i32.eq (local.get $c) (i32.const 13)) (then (local.set $r (i32.const 114))))",
   "    (if (i32.eq (local.get $c) (i32.const 0))  (then (local.set $r (i32.const 48))))",
-  "    (if (result i32) (i32.eq (local.get $r) (i32.const -1))",
+  "    (if (i32.ne (local.get $r) (i32.const -1))",
   "      (then",
-  "        (array.set $u8arr (local.get $buf) (local.get $bo) (local.get $c))",
-  "        (i32.add (local.get $bo) (i32.const 1)))",
-  "      (else",
   "        (array.set $u8arr (local.get $buf) (local.get $bo) (i32.const 92))",
   "        (array.set $u8arr (local.get $buf) (i32.add (local.get $bo) (i32.const 1)) (local.get $r))",
-  "        (i32.add (local.get $bo) (i32.const 2)))))",
-  "  ;; Quote+escape a $str with quote byte $q ('\"' for String, ''' for Char).  Two-pass:",
-  "  ;; count escaped output bytes, alloc exact, fill; cp_count via $mdk_cp_count.",
+  "        (return (i32.add (local.get $bo) (i32.const 2)))))",
+  "    (if (i32.and (i32.ge_u (local.get $c) (i32.const 32)) (i32.lt_u (local.get $c) (i32.const 127)))",
+  "      (then",
+  "        (array.set $u8arr (local.get $buf) (local.get $bo) (local.get $c))",
+  "        (return (i32.add (local.get $bo) (i32.const 1)))))",
+  "    (array.set $u8arr (local.get $buf) (local.get $bo) (i32.const 92))",
+  "    (array.set $u8arr (local.get $buf) (i32.add (local.get $bo) (i32.const 1)) (i32.const 117))",
+  "    (array.set $u8arr (local.get $buf) (i32.add (local.get $bo) (i32.const 2)) (i32.const 123))",
+  "    (local.set $bo (i32.add (local.get $bo) (i32.const 3)))",
+  "    (if (i32.ge_u (local.get $c) (i32.const 16)) (then",
+  "      (array.set $u8arr (local.get $buf) (local.get $bo) (i32.add (i32.shr_u (local.get $c) (i32.const 4)) (if (result i32) (i32.lt_u (i32.shr_u (local.get $c) (i32.const 4)) (i32.const 10)) (then (i32.const 48)) (else (i32.const 87)))))",
+  "      (local.set $bo (i32.add (local.get $bo) (i32.const 1)))))",
+  "    (array.set $u8arr (local.get $buf) (local.get $bo) (i32.add (i32.and (local.get $c) (i32.const 15)) (if (result i32) (i32.lt_u (i32.and (local.get $c) (i32.const 15)) (i32.const 10)) (then (i32.const 48)) (else (i32.const 87)))))",
+  "    (array.set $u8arr (local.get $buf) (i32.add (local.get $bo) (i32.const 1)) (i32.const 125))",
+  "    (i32.add (local.get $bo) (i32.const 2)))",
+  "  ;; Quote+escape a $str with quote byte $q (34 for String, 39 for Char).  Two-pass:",
+  "  ;; measure the escaped output, alloc exact, fill; cp_count via $mdk_cp_count.  Each",
+  "  ;; pass reads one unit into $c: a byte, or, for the byte 194 followed by one of",
+  "  ;; 128..159, that control's scalar with bit 8 set, both bytes consumed.",
   "  (func $mdk_dbg_quote (param $s (ref $str)) (param $q i32) (result (ref $str))",
   "    (local $b (ref $u8arr)) (local $n i32) (local $i i32) (local $c i32)",
   "    (local $out i32) (local $buf (ref $u8arr)) (local $bo i32)",
   "    (local.set $b (struct.get $str $bytes (local.get $s)))",
   "    (local.set $n (array.len (local.get $b)))",
-  "    ;; pass 1: total output bytes = 2 quotes + per-byte (2 if escaped else 1).",
+  "    ;; pass 1: total output bytes = 2 quotes + what each unit takes.  A byte of a longer",
+  "    ;; sequence is copied, so it takes one; for any other unit $mdk_dbg_esc_byte says, by",
+  "    ;; writing its form at the start of a scratch buffer of the longest form's size.",
+  "    (local.set $buf (array.new $u8arr (i32.const 0) (i32.const 6)))",
   "    (local.set $out (i32.const 2)) (local.set $i (i32.const 0))",
   "    (block $d1 (loop $l1",
   "      (br_if $d1 (i32.ge_s (local.get $i) (local.get $n)))",
   "      (local.set $c (array.get_u $u8arr (local.get $b) (local.get $i)))",
-  "      (if (i32.or (i32.or (i32.or (i32.eq (local.get $c) (local.get $q)) (i32.eq (local.get $c) (i32.const 92)))",
-  "                          (i32.or (i32.eq (local.get $c) (i32.const 10)) (i32.eq (local.get $c) (i32.const 9))))",
-  "                  (i32.or (i32.eq (local.get $c) (i32.const 13)) (i32.eq (local.get $c) (i32.const 0))))",
-  "        (then (local.set $out (i32.add (local.get $out) (i32.const 2))))",
-  "        (else (local.set $out (i32.add (local.get $out) (i32.const 1)))))",
-  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l1)))",
+  "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
+  "      (if (i32.eq (local.get $c) (i32.const 194)) (then",
+  "        (if (i32.lt_s (local.get $i) (local.get $n)) (then",
+  "          (if (i32.le_u (array.get_u $u8arr (local.get $b) (local.get $i)) (i32.const 159)) (then",
+  "            (local.set $c (i32.or (array.get_u $u8arr (local.get $b) (local.get $i)) (i32.const 256)))",
+  "            (local.set $i (i32.add (local.get $i) (i32.const 1)))))))))",
+  "      (if (i32.and (i32.ge_u (local.get $c) (i32.const 128)) (i32.lt_u (local.get $c) (i32.const 256)))",
+  "        (then (local.set $out (i32.add (local.get $out) (i32.const 1))))",
+  "        (else",
+  "          (local.set $out (i32.add (local.get $out)",
+  "            (\{callW "mdk_dbg_esc_byte" 4} (local.get $buf) (i32.const 0)",
+  "              (i32.and (local.get $c) (i32.const 255)) (local.get $q))))))",
+  "      (br $l1)))",
   "    (local.set $buf (array.new $u8arr (i32.const 0) (local.get $out)))",
-  "    ;; pass 2: opening quote, escaped bytes, closing quote.",
+  "    ;; pass 2: opening quote, escaped units, closing quote.",
   "    (array.set $u8arr (local.get $buf) (i32.const 0) (local.get $q))",
   "    (local.set $bo (i32.const 1)) (local.set $i (i32.const 0))",
   "    (block $d2 (loop $l2",
   "      (br_if $d2 (i32.ge_s (local.get $i) (local.get $n)))",
   "      (local.set $c (array.get_u $u8arr (local.get $b) (local.get $i)))",
-  "      (local.set $bo (\{callW "mdk_dbg_esc_byte" 4} (local.get $buf) (local.get $bo) (local.get $c) (local.get $q)))",
-  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l2)))",
+  "      (local.set $i (i32.add (local.get $i) (i32.const 1)))",
+  "      (if (i32.eq (local.get $c) (i32.const 194)) (then",
+  "        (if (i32.lt_s (local.get $i) (local.get $n)) (then",
+  "          (if (i32.le_u (array.get_u $u8arr (local.get $b) (local.get $i)) (i32.const 159)) (then",
+  "            (local.set $c (i32.or (array.get_u $u8arr (local.get $b) (local.get $i)) (i32.const 256)))",
+  "            (local.set $i (i32.add (local.get $i) (i32.const 1)))))))))",
+  "      (if (i32.and (i32.ge_u (local.get $c) (i32.const 128)) (i32.lt_u (local.get $c) (i32.const 256)))",
+  "        (then",
+  "          (array.set $u8arr (local.get $buf) (local.get $bo) (local.get $c))",
+  "          (local.set $bo (i32.add (local.get $bo) (i32.const 1))))",
+  "        (else",
+  "          (local.set $bo (\{callW "mdk_dbg_esc_byte" 4} (local.get $buf) (local.get $bo)",
+  "            (i32.and (local.get $c) (i32.const 255)) (local.get $q)))))",
+  "      (br $l2)))",
   "    (array.set $u8arr (local.get $buf) (local.get $bo) (local.get $q))",
   "    (struct.new $str (\{callW "mdk_cp_count" 2} (local.get $buf) (local.get $out)) (local.get $buf)))",
   "  ;; debugStringLit : $str -> $str, surround with double-quotes (q = 34).",
@@ -1696,20 +1735,39 @@ rngRuntimeLines callW _tailW = [
   "    (i64.xor (local.get $z) (i64.shr_u (local.get $z) (i64.const 31))))",
   "  ;; #179 randomInt lo hi : i64 lo/hi -> i64 in [lo,hi] (INCLUSIVE).  lo > hi -> lo.",
   "  ;; i64 (not i32): a range > 2^30 (e.g. randomInt 0 1000000000000000) overflows i32 —",
-  "  ;; and the old ref.i31 box at the call site trapped `illegal cast` on the large draw.",
-  "  ;; Byte-identical to native mdk_random_int: the span hi-lo+1 is read UNSIGNED, so",
-  "  ;; the full Int range's 2^63 draws too (#3451); it is never 0 for 63-bit bounds.",
+  "  ;; and a draw can exceed i31, so the result is an i64, not an i31 box.",
+  "  ;; Byte-identical to native mdk_random_int (runtime/medaka_rt.c) and to pRandomInt",
+  "  ;; (compiler/eval/eval.mdk): the span hi-lo+1 is read UNSIGNED, so the full Int",
+  "  ;; range's 2^63 draws too; it is never 0 for 63-bit bounds.",
+  "  ;; Exactly uniform: mask each draw to the smallest 2^k-1 covering span-1",
+  "  ;; (smear the top bit down) and redraw while it is >= span.",
   "  (func $mdk_random_int (param $lo i64) (param $hi i64) (result i64)",
+  "    (local $span i64) (local $mask i64) (local $v i64)",
   "    (if (result i64) (i64.lt_s (local.get $hi) (local.get $lo))",
   "      (then (local.get $lo))",
   "      (else",
-  "        (i64.add (local.get $lo)",
-  "          (i64.rem_u (\{callW "mdk_next_u64" 0})",
-  "            (i64.add (i64.sub (local.get $hi) (local.get $lo)) (i64.const 1)))))))",
+  "        (local.set $span (i64.add (i64.sub (local.get $hi) (local.get $lo)) (i64.const 1)))",
+  "        (local.set $mask (i64.sub (local.get $span) (i64.const 1)))",
+  "        (local.set $mask (i64.or (local.get $mask) (i64.shr_u (local.get $mask) (i64.const 1))))",
+  "        (local.set $mask (i64.or (local.get $mask) (i64.shr_u (local.get $mask) (i64.const 2))))",
+  "        (local.set $mask (i64.or (local.get $mask) (i64.shr_u (local.get $mask) (i64.const 4))))",
+  "        (local.set $mask (i64.or (local.get $mask) (i64.shr_u (local.get $mask) (i64.const 8))))",
+  "        (local.set $mask (i64.or (local.get $mask) (i64.shr_u (local.get $mask) (i64.const 16))))",
+  "        (local.set $mask (i64.or (local.get $mask) (i64.shr_u (local.get $mask) (i64.const 32))))",
+  "        (loop $again",
+  "          (local.set $v (i64.and (\{callW "mdk_next_u64" 0}) (local.get $mask)))",
+  "          (br_if $again (i64.ge_u (local.get $v) (local.get $span))))",
+  "        (i64.add (local.get $lo) (local.get $v)))))",
   "  (func $mdk_random_bool (result i32)",
   "    (i32.wrap_i64 (i64.and (\{callW "mdk_next_u64" 0}) (i64.const 1))))",
+  "  ;; randomChar: the same mask-and-reject over 95 values (mask 127); mirrors",
+  "  ;; mdk_random_char (runtime/medaka_rt.c) and pRandomChar (compiler/eval/eval.mdk).",
   "  (func $mdk_random_char (result i32)",
-  "    (i32.add (i32.const 32) (i32.wrap_i64 (i64.rem_u (\{callW "mdk_next_u64" 0}) (i64.const 95)))))",
+  "    (local $v i64)",
+  "    (loop $again",
+  "      (local.set $v (i64.and (\{callW "mdk_next_u64" 0}) (i64.const 127)))",
+  "      (br_if $again (i64.ge_u (local.get $v) (i64.const 95))))",
+  "    (i32.add (i32.const 32) (i32.wrap_i64 (local.get $v))))",
 ]
 
 -- ── W8 Hashable per-type hashers — SPECIFIED, byte-identical to medaka_rt.c ────
@@ -1921,6 +1979,7 @@ hostImportSigOf "mdk_path_reset" = Some ""
 hostImportSigOf "mdk_path_push" = Some " (param i32)"
 hostImportSigOf "mdk_read_file" = Some " (result i32)"
 hostImportSigOf "mdk_file_exists" = Some " (result i32)"
+hostImportSigOf "mdk_path_entry_exists" = Some " (result i32)"
 hostImportSigOf "mdk_get_env" = Some " (result i32)"
 hostImportSigOf "mdk_read_line" = Some " (result i32)"
 hostImportSigOf "mdk_read_all" = Some ""
@@ -1945,12 +2004,19 @@ hostImportSigOf "mdk_grant_push" = Some " (param i32)"
 hostImportSigOf "mdk_canonicalize_path" = Some " (result i32)"
 hostImportSigOf "mdk_write_file" = Some " (result i32)"
 hostImportSigOf "mdk_append_file" = Some " (result i32)"
+hostImportSigOf "mdk_create_private_entry" = Some " (param i32) (result i32)"
 hostImportSigOf "mdk_make_dir" = Some " (result i32)"
 hostImportSigOf "mdk_remove_file" = Some " (result i32)"
 hostImportSigOf "mdk_remove_dir" = Some " (result i32)"
 hostImportSigOf "mdk_fsync" = Some " (result i32)"
 hostImportSigOf "mdk_file_mode" = Some " (result i32)"
 hostImportSigOf "mdk_write_file_mode" = Some " (param i32) (result i32)"
+hostImportSigOf "mdk_is_symlink" = Some " (result i32)"
+hostImportSigOf "mdk_set_file_mode" = Some " (param i32) (result i32)"
+hostImportSigOf "mdk_make_temp_dir" = Some " (result i32)"
+hostImportSigOf "mdk_read_link" = Some " (result i32)"
+hostImportSigOf "mdk_create_symlink" = Some " (param i32) (result i32)"
+hostImportSigOf "mdk_set_modified_time" = Some " (param f64) (result i32)"
 hostImportSigOf "mdk_rename" = Some " (param i32) (result i32)"
 hostImportSigOf "mdk_list_dir" = Some " (result i32)"
 hostImportSigOf "mdk_stat_file" = Some " (result i32)"
@@ -2203,8 +2269,8 @@ randomFloatRuntimeLines callW _tailW = [
 --     Contents that are not UTF-8 are an Err naming the path ($mdk_str_not_utf8).
 --   fileExists: push path, mdk_file_exists() -> i32 (1/0) -> Bool i31; 2 is a
 --     refusal, whose message is on the result channel ($mdk_refused_panic).
---   canonicalizePath: push path, mdk_canonicalize_path() -> i32 (1=the canonical
---     path, or the path itself when it has none, on the result channel / 0=a refusal).
+--   canonicalizePath: push path, mdk_canonicalize_path() -> i32 (1=Ok the canonical
+--     path / 0=Err message, a refusal among them), both on the result channel.
 --   A file extern whose path is an authority pushes its grant first
 --   ($mdk_push_grant): mdk_grant_reset(), then each element's bytes through
 --   mdk_grant_push(byte), each element ended by mdk_grant_push(-1).  `[]` pushes
@@ -2222,9 +2288,12 @@ randomFloatRuntimeLines callW _tailW = [
 --     fold a Cons chain right-to-left ending in Nil (i31 ord 1).
 -- Each import is a host key of the reached externs (`EmitPlan.hostKeys`), and
 -- each runtime helper below is gated on the key it calls.
--- readFile's Err suffix for contents that are not UTF-8, the text of
--- medaka_rt.c mdk_read_file's, as the WAT that builds it as a $u8arr.  ASCII,
--- so one element per character.
+-- readFile's Err prefix (the EILSEQ token) and suffix for contents that are not
+-- UTF-8, the text of medaka_rt.c mdk_read_file's, as the WAT that builds each
+-- as a $u8arr.  ASCII, so one element per character.
+notUtf8PrefixWat : String
+notUtf8PrefixWat = asciiU8arrWat "EILSEQ: "
+
 notUtf8SuffixWat : String
 notUtf8SuffixWat =
   asciiU8arrWat ": not valid UTF-8 (use readFileBytes for raw bytes)"
@@ -2260,26 +2329,43 @@ ioHostRuntimeLines callW tailW keys =
     ++ gatedOn "mdk_rename" keys (ioPushGrantMoreLines callW tailW)
     ++ gatedOn "mdk_result_len" keys (ioResultLines callW tailW)
     ++ (if contains "mdk_file_exists" keys
-      || contains "mdk_canonicalize_path" keys
+      || contains "mdk_path_entry_exists" keys
       || contains "mdk_os_entropy" keys then
       ioRefusedPanicLines callW tailW
     else
       [])
     ++ gatedOn "mdk_read_file" keys (ioReadFileLines callW tailW)
     ++ gatedOn "mdk_fetch_text" keys (ioFetchTextLines callW tailW)
-    ++ gatedOn "mdk_file_exists" keys (ioFileExistsLines callW tailW)
+    ++ gatedOn
+      "mdk_file_exists"
+      keys
+      (ioPathPresenceLines "mdk_file_exists" callW)
+    ++ gatedOn
+      "mdk_path_entry_exists"
+      keys
+      (ioPathPresenceLines "mdk_path_entry_exists" callW)
     ++ gatedOn "mdk_canonicalize_path" keys (ioCanonicalizeLines callW tailW)
     ++ gatedOn "mdk_write_file" keys (ioWriteFileLines callW tailW)
     ++ gatedOn "mdk_append_file" keys (ioAppendFileLines callW tailW)
     ++ gatedOn "mdk_rename" keys (ioRenameLines callW tailW)
     ++ gatedOn "mdk_list_dir" keys (ioListDirLines callW tailW)
     ++ gatedOn "mdk_stat_file" keys (ioStatFileLines callW tailW)
+    ++ gatedOn
+      "mdk_create_private_entry"
+      keys
+      (ioCreatePrivateEntryLines callW tailW)
     ++ gatedOn "mdk_make_dir" keys (ioMakeDirLines callW tailW)
     ++ gatedOn "mdk_remove_file" keys (ioRemoveFileLines callW tailW)
     ++ gatedOn "mdk_remove_dir" keys (ioRemoveDirLines callW tailW)
     ++ gatedOn "mdk_fsync" keys (ioFsyncLines callW tailW)
     ++ gatedOn "mdk_file_mode" keys (ioFileModeLines callW tailW)
     ++ gatedOn "mdk_write_file_mode" keys (ioWriteFileModeLines callW tailW)
+    ++ gatedOn "mdk_is_symlink" keys (ioIsSymlinkLines callW tailW)
+    ++ gatedOn "mdk_set_file_mode" keys (ioSetFileModeLines callW tailW)
+    ++ gatedOn "mdk_make_temp_dir" keys (ioMakeTempDirLines callW tailW)
+    ++ gatedOn "mdk_read_link" keys (ioReadLinkLines callW tailW)
+    ++ gatedOn "mdk_create_symlink" keys (ioCreateSymlinkLines callW tailW)
+    ++ gatedOn "mdk_set_modified_time" keys (ioSetModifiedTimeLines callW tailW)
     ++ gatedOn "mdk_get_env" keys (ioGetEnvLines callW tailW)
     ++ gatedOn "mdk_read_line" keys (ioReadLineLines callW tailW)
     ++ gatedOn "mdk_read_all" keys (ioReadAllLines callW tailW)
@@ -2696,17 +2782,19 @@ ioReadFileLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
 ioReadFileLines callW _tailW = [
-  "  ;; readFile's Err for contents that are not UTF-8: the path, then a fixed ASCII",
-  "  ;; suffix, byte-identical to medaka_rt.c mdk_read_file.",
+  "  ;; readFile's Err for contents that are not UTF-8: a fixed ASCII token prefix, the",
+  "  ;; path, then a fixed ASCII suffix, byte-identical to medaka_rt.c mdk_read_file.",
   "  (func $mdk_str_not_utf8 (param $path (ref $str)) (result (ref $str))",
-  "    (local $pb (ref $u8arr)) (local $pl i32) (local $sfx (ref $u8arr)) (local $out (ref $u8arr))",
+  "    (local $pb (ref $u8arr)) (local $pl i32) (local $pfx (ref $u8arr)) (local $sfx (ref $u8arr)) (local $out (ref $u8arr))",
   "    (local.set $pb (struct.get $str $bytes (local.get $path)))",
   "    (local.set $pl (array.len (local.get $pb)))",
+  "    (local.set $pfx \{notUtf8PrefixWat})",
   "    (local.set $sfx \{notUtf8SuffixWat})",
-  "    (local.set $out (array.new $u8arr (i32.const 0) (i32.add (local.get $pl) (array.len (local.get $sfx)))))",
-  "    (array.copy $u8arr $u8arr (local.get $out) (i32.const 0) (local.get $pb) (i32.const 0) (local.get $pl))",
-  "    (array.copy $u8arr $u8arr (local.get $out) (local.get $pl) (local.get $sfx) (i32.const 0) (array.len (local.get $sfx)))",
-  "    (struct.new $str (i32.add (struct.get $str $cp_count (local.get $path)) (array.len (local.get $sfx))) (local.get $out)))",
+  "    (local.set $out (array.new $u8arr (i32.const 0) (i32.add (i32.add (array.len (local.get $pfx)) (local.get $pl)) (array.len (local.get $sfx)))))",
+  "    (array.copy $u8arr $u8arr (local.get $out) (i32.const 0) (local.get $pfx) (i32.const 0) (array.len (local.get $pfx)))",
+  "    (array.copy $u8arr $u8arr (local.get $out) (array.len (local.get $pfx)) (local.get $pb) (i32.const 0) (local.get $pl))",
+  "    (array.copy $u8arr $u8arr (local.get $out) (i32.add (array.len (local.get $pfx)) (local.get $pl)) (local.get $sfx) (i32.const 0) (array.len (local.get $sfx)))",
+  "    (struct.new $str (i32.add (i32.add (array.len (local.get $pfx)) (struct.get $str $cp_count (local.get $path))) (array.len (local.get $sfx))) (local.get $out)))",
   "  ;; readFile : $str path -> Result String String.  1=Ok contents / 0=Err message.",
   "  ;; Contents that are not UTF-8 are an Err naming the path (medaka_rt.c mdk_read_file).",
   "  (func $mdk_read_file_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
@@ -2736,16 +2824,14 @@ ioFetchTextLines callW _tailW = [
   "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
 ]
 
-ioFileExistsLines : (String -> Int -> String) ->
-  (String -> Int -> String) ->
-  List String
-ioFileExistsLines callW _tailW = [
-  "  ;; fileExists : $str path -> Bool (i31 ordinal: False=0 / True=1); 2 = refused.",
-  "  (func $mdk_file_exists_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
+ioPathPresenceLines : String -> (String -> Int -> String) -> List String
+ioPathPresenceLines symbol callW = [
+  "  ;; \{symbol} : $str path -> Bool (i31 ordinal: False=0 / True=1); 2 = refused.",
+  "  (func $\{symbol}_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
   "    (local $r i32)",
   "    (\{callW "mdk_push_grant" 1} (local.get $g))",
   "    (\{callW "mdk_push_path" 1} (local.get $path))",
-  "    (local.set $r (\{callW "mdk_file_exists" 0}))",
+  "    (local.set $r (\{callW symbol 0}))",
   "    (if (i32.eq (local.get $r) (i32.const 2)) (then (\{callW "mdk_refused_panic" 0})))",
   "    (ref.i31 (local.get $r)))",
 ]
@@ -2754,12 +2840,13 @@ ioCanonicalizeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
 ioCanonicalizeLines callW _tailW = [
-  "  ;; canonicalizePath : $str path -> $str.  1=the host's answer / 0=refused.",
+  "  ;; canonicalizePath : $str path -> Result String String.  1=Ok path / 0=Err message.",
   "  (func $mdk_canonicalize_path_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
   "    (\{callW "mdk_push_grant" 1} (local.get $g))",
   "    (\{callW "mdk_push_path" 1} (local.get $path))",
-  "    (if (i32.eqz (\{callW "mdk_canonicalize_path" 0})) (then (\{callW "mdk_refused_panic" 0})))",
-  "    (\{callW "mdk_io_result_to_str" 0}))",
+  "    (if (result (ref eq)) (\{callW "mdk_canonicalize_path" 0})",
+  "      (then (struct.new $C_Ok (i32.const 0) (\{callW "mdk_io_result_to_str" 0})))",
+  "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
 ]
 
 ioWriteFileLines : (String -> Int -> String) ->
@@ -2900,6 +2987,20 @@ ioStatFileLines callW _tailW = [
   "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
 ]
 
+ioCreatePrivateEntryLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioCreatePrivateEntryLines callW _tailW = [
+  "  (func $mdk_create_private_entry_io (param $path (ref $str)) (param $directory (ref eq)) (param $g (ref eq)) (result (ref eq))",
+  "    (local $status i32)",
+  "    (\{callW "mdk_push_grant" 1} (local.get $g))",
+  "    (\{callW "mdk_push_path" 1} (local.get $path))",
+  "    (local.set $status (\{callW "mdk_create_private_entry" 1} (i31.get_u (ref.cast (ref i31) (local.get $directory)))))",
+  "    (if (result (ref eq)) (i32.eqz (local.get $status))",
+  "      (then (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))",
+  "      (else (struct.new $C_Ok (i32.const 0) (ref.i31 (i32.eq (local.get $status) (i32.const 1)))))))",
+]
+
 ioMakeDirLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -2964,6 +3065,90 @@ ioFileModeLines callW _tailW = [
   "    (if (result (ref eq)) (\{callW "mdk_file_mode" 0})",
   "      (then (struct.new $C_Ok (i32.const 0)",
   "        (\{callW "mdk_box_int" 1} (i64.trunc_f64_s (\{callW "mdk_stat_field" 1} (i32.const 4))))))",
+  "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
+]
+
+ioIsSymlinkLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioIsSymlinkLines callW _tailW = [
+  "  ;; isSymlink : $str path -> Result String Bool.  The host answers 2=Ok True / 1=Ok False",
+  "  ;; / 0=Err msg, judging the entry itself and never following a link.",
+  "  (func $mdk_is_symlink_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
+  "    (local $status i32)",
+  "    (\{callW "mdk_push_grant" 1} (local.get $g))",
+  "    (\{callW "mdk_push_path" 1} (local.get $path))",
+  "    (local.set $status (\{callW "mdk_is_symlink" 0}))",
+  "    (if (result (ref eq)) (i32.eqz (local.get $status))",
+  "      (then (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))",
+  "      (else (struct.new $C_Ok (i32.const 0) (ref.i31 (i32.eq (local.get $status) (i32.const 2)))))))",
+]
+
+ioSetFileModeLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioSetFileModeLines callW _tailW = [
+  "  ;; setFileMode : $str path -> Int mode -> Result String Unit.  1=Ok () / 0=Err msg.",
+  "  (func $mdk_set_file_mode_io (param $path (ref $str)) (param $mode (ref eq)) (param $g (ref eq)) (result (ref eq))",
+  "    (\{callW "mdk_push_grant" 1} (local.get $g))",
+  "    (\{callW "mdk_push_path" 1} (local.get $path))",
+  "    (if (result (ref eq)) (\{callW "mdk_set_file_mode" 1} (i32.wrap_i64 (\{callW "mdk_unbox_int" 1} (local.get $mode))))",
+  "      (then (struct.new $C_Ok (i32.const 0) (ref.i31 (i32.const 0))))",
+  "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
+]
+
+ioMakeTempDirLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioMakeTempDirLines callW _tailW = [
+  "  ;; makeTempDir : $str prefix -> Result String String.  1=Ok the new directory's path on",
+  "  ;; the result channel / 0=Err msg.",
+  "  (func $mdk_make_temp_dir_io (param $prefix (ref $str)) (result (ref eq))",
+  "    (\{callW "mdk_push_path" 1} (local.get $prefix))",
+  "    (if (result (ref eq)) (\{callW "mdk_make_temp_dir" 0})",
+  "      (then (struct.new $C_Ok (i32.const 0) (\{callW "mdk_io_result_to_str" 0})))",
+  "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
+]
+
+ioReadLinkLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioReadLinkLines callW _tailW = [
+  "  ;; readLink : $str path -> Result String String.  1=Ok the link's text / 0=Err message.",
+  "  (func $mdk_read_link_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
+  "    (\{callW "mdk_push_grant" 1} (local.get $g))",
+  "    (\{callW "mdk_push_path" 1} (local.get $path))",
+  "    (if (result (ref eq)) (\{callW "mdk_read_link" 0})",
+  "      (then (struct.new $C_Ok (i32.const 0) (\{callW "mdk_io_result_to_str" 0})))",
+  "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
+]
+
+ioCreateSymlinkLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioCreateSymlinkLines callW _tailW = [
+  "  ;; createSymlink : $str target -> $str path -> path grant -> Result String Unit.  Both",
+  "  ;; strings go on the path channel, the target first; the host splits the buffer at the",
+  "  ;; target's byte length.  1=Ok () / 0=Err msg.",
+  "  (func $mdk_create_symlink_io (param $target (ref $str)) (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
+  "    (\{callW "mdk_push_grant" 1} (local.get $g))",
+  "    (\{callW "mdk_push_path" 1} (local.get $target))",
+  "    (\{callW "mdk_push_path_more" 1} (local.get $path))",
+  "    (if (result (ref eq)) (\{callW "mdk_create_symlink" 1} (array.len (struct.get $str $bytes (local.get $target))))",
+  "      (then (struct.new $C_Ok (i32.const 0) (ref.i31 (i32.const 0))))",
+  "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
+]
+
+ioSetModifiedTimeLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioSetModifiedTimeLines callW _tailW = [
+  "  ;; setModifiedTime : $str path -> f64 seconds -> Result String Unit.  1=Ok () / 0=Err msg.",
+  "  (func $mdk_set_modified_time_io (param $path (ref $str)) (param $t f64) (param $g (ref eq)) (result (ref eq))",
+  "    (\{callW "mdk_push_grant" 1} (local.get $g))",
+  "    (\{callW "mdk_push_path" 1} (local.get $path))",
+  "    (if (result (ref eq)) (\{callW "mdk_set_modified_time" 1} (local.get $t))",
+  "      (then (struct.new $C_Ok (i32.const 0) (ref.i31 (i32.const 0))))",
   "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
 ]
 
@@ -3094,6 +3279,31 @@ fileBytesRuntimeLines callW tailW readsBytes keys =
     else
       [])
 
+copyFileLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+copyFileLines callW _tailW = [
+  "  ;; copyFile : src path -> dst path -> src grant -> dst grant -> Result String Unit.",
+  "  ;; A NUL in the destination is refused with the host's EINVAL text before the source is",
+  "  ;; granted or read, the order every other engine takes; a NUL in the source is refused",
+  "  ;; by the host at the read.",
+  "  (func $mdk_copy_file_io (param $src (ref $str)) (param $dst (ref $str)) (param $gs (ref eq)) (param $gd (ref eq)) (result (ref eq))",
+  "    (local $r (ref eq)) (local $b (ref $u8arr)) (local $i i32) (local $n i32)",
+  "    (local.set $b (struct.get $str $bytes (local.get $dst)))",
+  "    (local.set $n (array.len (local.get $b)))",
+  "    (local.set $i (i32.const 0))",
+  "    (block $d (loop $l",
+  "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
+  "      (if (i32.eqz (array.get_u $u8arr (local.get $b) (local.get $i)))",
+  "        (then (return (struct.new $C_Err (i32.const 1) (\{callW "mdk_u8_to_str_lossy" 1}",
+  "          (array.new_fixed $u8arr 20 (i32.const 69) (i32.const 73) (i32.const 78) (i32.const 86) (i32.const 65) (i32.const 76) (i32.const 58) (i32.const 32) (i32.const 105) (i32.const 110) (i32.const 118) (i32.const 97) (i32.const 108) (i32.const 105) (i32.const 100) (i32.const 32) (i32.const 112) (i32.const 97) (i32.const 116) (i32.const 104)))))))",
+  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
+  "    (local.set $r (\{callW "mdk_read_file_bytes_io" 2} (local.get $src) (local.get $gs)))",
+  "    (if (result (ref eq)) (i32.eqz (struct.get $T_Result 0 (ref.cast (ref $T_Result) (local.get $r))))",
+  "      (then (\{callW "mdk_write_file_bytes_io" 3} (local.get $dst) (ref.cast (ref $arr) (struct.get $C_Ok 1 (ref.cast (ref $C_Ok) (local.get $r)))) (local.get $gd)))",
+  "      (else (local.get $r))))",
+]
+
 readFileBytesLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -3223,6 +3433,26 @@ strSearchRuntimeLines callW _tailW = [
   "        (else (local.set $b (i32.add (local.get $b) (i32.const 1)))))",
   "      (br $scan)))",
   "    (local.get $c))",
+  "  ;; first byte offset >= from where the needle occurs, or -1; an empty needle is at from;",
+  "  ;; a from outside [0, byte length] gives -1.",
+  "  (func $mdk_str_find_from (param $n (ref $str)) (param $h (ref $str)) (param $from i32) (result i32)",
+  "    (local $nb (ref $u8arr)) (local $hb (ref $u8arr)) (local $nl i32) (local $hl i32)",
+  "    (local $b i32)",
+  "    (local.set $nb (struct.get $str $bytes (local.get $n)))",
+  "    (local.set $hb (struct.get $str $bytes (local.get $h)))",
+  "    (local.set $nl (array.len (local.get $nb)))",
+  "    (local.set $hl (array.len (local.get $hb)))",
+  "    (if (i32.or (i32.lt_s (local.get $from) (i32.const 0)) (i32.gt_s (local.get $from) (local.get $hl)))",
+  "      (then (return (i32.const -1))))",
+  "    (if (i32.eqz (local.get $nl)) (then (return (local.get $from))))",
+  "    (local.set $b (local.get $from))",
+  "    (block $done (loop $scan",
+  "      (br_if $done (i32.gt_s (i32.add (local.get $b) (local.get $nl)) (local.get $hl)))",
+  "      (if (\{callW "mdk_bytes_match_at" 3} (local.get $nb) (local.get $hb) (local.get $b))",
+  "        (then (return (local.get $b))))",
+  "      (local.set $b (i32.add (local.get $b) (i32.const 1)))",
+  "      (br $scan)))",
+  "    (i32.const -1))",
   "  ;; overlapping occurrences, the last one wins; an empty needle is at the codepoint end.",
   "  (func $mdk_str_last_index_of (param $n (ref $str)) (param $h (ref $str)) (result (ref eq))",
   "    (local $nb (ref $u8arr)) (local $hb (ref $u8arr)) (local $nl i32) (local $hl i32)",
@@ -3955,8 +4185,10 @@ plannedHelperBlock callW tailW _plan _files "ioReadFileLines" =
   ioReadFileLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioFetchTextLines" =
   ioFetchTextLines callW tailW
-plannedHelperBlock callW tailW _plan _files "ioFileExistsLines" =
-  ioFileExistsLines callW tailW
+plannedHelperBlock callW _ _plan _files "ioFileExistsLines" =
+  ioPathPresenceLines "mdk_file_exists" callW
+plannedHelperBlock callW _ _plan _files "ioPathEntryExistsLines" =
+  ioPathPresenceLines "mdk_path_entry_exists" callW
 plannedHelperBlock callW tailW _plan _files "ioCanonicalizeLines" =
   ioCanonicalizeLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioWriteFileLines" =
@@ -3969,6 +4201,8 @@ plannedHelperBlock callW tailW _plan _files "ioListDirLines" =
   ioListDirLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioStatFileLines" =
   ioStatFileLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioCreatePrivateEntryLines" =
+  ioCreatePrivateEntryLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioMakeDirLines" =
   ioMakeDirLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioRemoveFileLines" =
@@ -3981,6 +4215,18 @@ plannedHelperBlock callW tailW _plan _files "ioFileModeLines" =
   ioFileModeLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioWriteFileModeLines" =
   ioWriteFileModeLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioIsSymlinkLines" =
+  ioIsSymlinkLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioSetFileModeLines" =
+  ioSetFileModeLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioMakeTempDirLines" =
+  ioMakeTempDirLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioReadLinkLines" =
+  ioReadLinkLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioCreateSymlinkLines" =
+  ioCreateSymlinkLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioSetModifiedTimeLines" =
+  ioSetModifiedTimeLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioGetEnvLines" =
   ioGetEnvLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioReadLineLines" =
@@ -4003,6 +4249,8 @@ plannedHelperBlock callW tailW _plan _files "writeFileBytesLines" =
   writeFileBytesLines callW tailW
 plannedHelperBlock callW tailW _plan _files "osEntropyLines" =
   osEntropyLines callW tailW
+plannedHelperBlock callW tailW _plan _files "copyFileLines" =
+  copyFileLines callW tailW
 plannedHelperBlock callW tailW _plan _files "readFileBytesLines" =
   readFileBytesLines callW tailW
 plannedHelperBlock callW tailW _plan _files "trapIntRuntimeLines" =

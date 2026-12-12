@@ -4,9 +4,11 @@ Operations on `String` and `Char`.
 
 A string is an immutable sequence of Unicode codepoints, and a `Char` is
 one codepoint. Positions and lengths count codepoints, not bytes and not
-grapheme clusters. Character classification and case mapping are ASCII
-only: a non-ASCII character is never a letter, digit, or space to these
-functions, and passes through `toUpper` and `toLower` unchanged.
+grapheme clusters. Letter and digit classification is ASCII only: a
+non-ASCII character is never a letter or digit, while `isSpace` also
+accepts the Unicode spaces. Case mapping (`toUpper`, `toLower`,
+`capitalize`) follows Unicode and does not depend on locale;
+`toUpperAscii` and `toLowerAscii` change ASCII letters only.
 
 `length s` counts codepoints; `byteLength` counts UTF-8 bytes.
 Use `s == ""` to test whether a string is empty.
@@ -30,20 +32,20 @@ True
 False
 ```
 
-### `isAlpha`
+### `isAlphaAscii`
 
 ```
-isAlpha : Char -> Bool
-isAlpha c
+isAlphaAscii : Char -> Bool
+isAlphaAscii c
 ```
 
 Whether `c` is an ASCII letter.
 
-### `isAlphaNum`
+### `isAlphaNumAscii`
 
 ```
-isAlphaNum : Char -> Bool
-isAlphaNum c
+isAlphaNumAscii : Char -> Bool
+isAlphaNumAscii c
 ```
 
 Whether `c` is an ASCII letter or digit.
@@ -67,32 +69,36 @@ line and paragraph separators.
 True
 ```
 
-### `isUpper`
+### `isUpperAscii`
 
 ```
-isUpper : Char -> Bool
-isUpper c
+isUpperAscii : Char -> Bool
+isUpperAscii c
 ```
 
 Whether `c` is an ASCII uppercase letter.
 
-### `isLower`
+Non-ASCII letters such as `É` are not, though `toLower` maps them.
+
+### `isLowerAscii`
 
 ```
-isLower : Char -> Bool
-isLower c
+isLowerAscii : Char -> Bool
+isLowerAscii c
 ```
 
 Whether `c` is an ASCII lowercase letter.
 
-### `isPunct`
+Non-ASCII letters such as `é` are not, though `toUpper` maps them.
+
+### `isPunctAscii`
 
 ```
-isPunct : Char -> Bool
-isPunct c
+isPunctAscii : Char -> Bool
+isPunctAscii c
 ```
 
-Whether `c` is ASCII punctuation.
+Whether `c` is ASCII punctuation: printable, not a letter, digit or space.
 
 ### `fromDigit`
 
@@ -149,7 +155,7 @@ toChars s
 
 The codepoints of a string, as an array.
 
-`array.toList` turns the result into a `List Char` when one is needed.
+The prelude's `toList` turns the result into a `List Char` when one is needed.
 
 ```medaka
 > arrayLength (toChars "héllo→")
@@ -277,6 +283,48 @@ outside the `Int` range.
 > toInt "42"
 Some 42
 > toInt "12x"
+None
+```
+
+### `fromIntRadix`
+
+```
+fromIntRadix : Int -> Int -> Option String
+fromIntRadix radix n
+```
+
+`n` written in `radix`, the radix first.
+
+The digits are 0 to 9 then the lowercase letters a to z, with a leading `-`
+for a negative `n` and no prefix. `None` when `radix` is outside 2 to 36. The
+most negative `Int` renders correctly.
+
+```medaka
+> fromIntRadix 16 255
+Some "ff"
+> fromIntRadix 2 (-5)
+Some "-101"
+```
+
+### `toIntRadix`
+
+```
+toIntRadix : Int -> String -> Option Int
+toIntRadix radix s
+```
+
+The integer written in `s` in `radix`, the radix first.
+
+Letters are read in either case, and one leading `-` is allowed. Leading
+zeros are fine. `None` for a radix outside 2 to 36, an empty string, a lone
+`-`, a `+`, a prefix such as `0x`, an underscore, whitespace, a digit
+outside the radix, or a value outside the `Int` range; the text of the
+smallest and the largest `Int` is accepted.
+
+```medaka
+> toIntRadix 16 "FF"
+Some 255
+> toIntRadix 2 "12"
 None
 ```
 
@@ -485,6 +533,54 @@ The number of non-overlapping occurrences of `needle` in `haystack`.
 2
 ```
 
+### `indexOfFrom`
+
+```
+indexOfFrom : Int -> String -> String -> Option Int
+indexOfFrom from needle haystack
+```
+
+The position of the first occurrence of `needle` in `haystack` at or
+after position `from`, or `None`.
+
+The position is counted from the start of `haystack`, as `indexOf`
+counts it, not from `from`, so a loop that resumes after each hit passes
+the hit's position plus one as `from`. A `from` below `0` counts as `0`.
+An empty needle is found at `from`, and nowhere when `from` is past the
+end of the string.
+
+```medaka
+> indexOfFrom 2 "l" "hello"
+Some 2
+> indexOfFrom 3 "l" "hello"
+Some 3
+> indexOfFrom 4 "l" "hello"
+None
+```
+
+### `indicesOf`
+
+```
+indicesOf : String -> String -> List Int
+indicesOf needle haystack
+```
+
+The positions of every occurrence of `needle` in `haystack`, in
+increasing order.
+
+Occurrences are counted as `countOccurrences` counts them: each search
+resumes after the end of the previous match, so matches do not overlap.
+An empty needle has none.
+
+```medaka
+> indicesOf "l" "hello"
+[2, 3]
+> indicesOf "aa" "aaaaa"
+[0, 2]
+> indicesOf "z" "hello"
+[]
+```
+
 ## Building
 
 ### `prepend`
@@ -641,12 +737,32 @@ toUpper : String -> String
 toUpper s
 ```
 
-The string with every ASCII letter in uppercase.
+The string with every letter in uppercase, by Unicode's full case mapping.
 
-Other characters are unchanged, so `ß` stays `ß`.
+The mapping does not depend on locale, and one letter can become several:
+`ß` becomes `SS`. Characters without an uppercase form are unchanged. Use
+`toUpperAscii` to change only the ASCII letters.
 
 ```medaka
-> toUpper "Straße"
+> toUpper "straße"
+"STRASSE"
+> toUpper "héllo"
+"HÉLLO"
+```
+
+### `toUpperAscii`
+
+```
+toUpperAscii : String -> String
+toUpperAscii s
+```
+
+The string with every lowercase ASCII letter in uppercase.
+
+Every other code point is unchanged, so `ß` stays `ß`.
+
+```medaka
+> toUpperAscii "straße"
 "STRAßE"
 ```
 
@@ -657,13 +773,71 @@ toLower : String -> String
 toLower s
 ```
 
-The string with every ASCII letter in lowercase.
+The string with every letter in lowercase, by Unicode's full case mapping.
 
-Other characters are unchanged.
+The mapping does not depend on locale. `Σ` becomes the final form `ς` at
+the end of a word and `σ` elsewhere, so `toLower (a ++ b)` can differ from
+`toLower a ++ toLower b`. Characters without a lowercase form are
+unchanged. Use `toLowerAscii` to change only the ASCII letters.
 
 ```medaka
+> toLower "ΟΔΥΣΣΕΥΣ"
+"οδυσσευς"
 > toLower "HÉLLO"
+"héllo"
+```
+
+### `toLowerAscii`
+
+```
+toLowerAscii : String -> String
+toLowerAscii s
+```
+
+The string with every uppercase ASCII letter in lowercase.
+
+Every other code point is unchanged, so `É` stays `É`.
+
+```medaka
+> toLowerAscii "HÉllo"
 "hÉllo"
+```
+
+### `equalsIgnoreCaseAscii`
+
+```
+equalsIgnoreCaseAscii : String -> String -> Bool
+equalsIgnoreCaseAscii a b
+```
+
+Whether two strings are the same except for the case of ASCII letters.
+
+A non-ASCII character matches only itself, so `"É"` and `"é"` differ.
+Neither string is copied.
+
+```medaka
+> equalsIgnoreCaseAscii "Content-Length" "content-length"
+True
+> equalsIgnoreCaseAscii "É" "é"
+False
+```
+
+### `asciiLowerCode`
+
+```
+asciiLowerCode : Int -> Int
+asciiLowerCode c
+```
+
+Returns the code of the lower-case ASCII letter for an upper-case one
+(`A` to `Z`, codes 65 to 90). Every other code, non-ASCII codes included,
+is returned unchanged.
+
+```medaka
+> asciiLowerCode 65
+97
+> asciiLowerCode 201
+201
 ```
 
 ### `capitalize`
@@ -673,11 +847,17 @@ capitalize : String -> String
 capitalize s
 ```
 
-The string with its first character in uppercase.
+The string with its first character in titlecase and the rest unchanged.
+
+Titlecase is Unicode's mapping for the start of a word: it differs from
+uppercase for digraphs such as `ǆ`, which becomes `ǅ` rather than `Ǆ`, and
+one character can become several, as `ß` does.
 
 ```medaka
-> capitalize "hello"
-"Hello"
+> capitalize "élan"
+"Élan"
+> capitalize "ǆungla"
+"ǅungla"
 ```
 
 ### `replace`
@@ -1040,6 +1220,185 @@ Unchanged when the string is already at least `n` long.
 ".ab.."
 ```
 
+## Characters by predicate
+
+### `takeWhile`
+
+```
+takeWhile : (Char -> Bool) -> String -> String
+takeWhile p s
+```
+
+The longest prefix of `s` whose characters all satisfy `p`.
+
+```medaka
+> takeWhile isDigit "123abc"
+"123"
+> takeWhile isDigit "abc"
+""
+```
+
+### `dropWhile`
+
+```
+dropWhile : (Char -> Bool) -> String -> String
+dropWhile p s
+```
+
+What is left of `s` after `takeWhile p s`.
+
+```medaka
+> dropWhile isDigit "123abc"
+"abc"
+> dropWhile isDigit "123"
+""
+```
+
+### `span`
+
+```
+span : (Char -> Bool) -> String -> (String, String)
+span p s
+```
+
+`takeWhile p s` and `dropWhile p s` together, in one walk.
+
+```medaka
+> span isDigit "123abc"
+("123", "abc")
+```
+
+### `takeWhileEnd`
+
+```
+takeWhileEnd : (Char -> Bool) -> String -> String
+takeWhileEnd p s
+```
+
+The longest suffix of `s` whose characters all satisfy `p`.
+
+```medaka
+> takeWhileEnd isDigit "abc123"
+"123"
+> takeWhileEnd isDigit "abc"
+""
+```
+
+### `dropWhileEnd`
+
+```
+dropWhileEnd : (Char -> Bool) -> String -> String
+dropWhileEnd p s
+```
+
+What is left of `s` after `takeWhileEnd p s`.
+
+```medaka
+> dropWhileEnd isSpace "hi  \n"
+"hi"
+```
+
+### `all`
+
+```
+all : (Char -> Bool) -> String -> Bool
+all p s
+```
+
+Whether every character of `s` satisfies `p`.
+
+`True` for the empty string.
+
+```medaka
+> all isDigit "2024"
+True
+> all isDigit "20x4"
+False
+```
+
+### `any`
+
+```
+any : (Char -> Bool) -> String -> Bool
+any p s
+```
+
+Whether some character of `s` satisfies `p`.
+
+`False` for the empty string.
+
+```medaka
+> any isDigit "ab1"
+True
+> any isDigit "abc"
+False
+```
+
+### `find`
+
+```
+find : (Char -> Bool) -> String -> Option Char
+find p s
+```
+
+The first character of `s` that satisfies `p`, or `None`.
+
+```medaka
+> find isUpperAscii "abCd"
+Some 'C'
+> find isUpperAscii "abcd"
+None
+```
+
+### `findIndex`
+
+```
+findIndex : (Char -> Bool) -> String -> Option Int
+findIndex p s
+```
+
+The position of the first character of `s` that satisfies `p`, or
+`None`.
+
+Positions count characters, as `indexOf` does.
+
+```medaka
+> findIndex isDigit "ab1d2"
+Some 2
+> findIndex isDigit "abc"
+None
+```
+
+### `countWhere`
+
+```
+countWhere : (Char -> Bool) -> String -> Int
+countWhere p s
+```
+
+The number of characters of `s` that satisfy `p`.
+
+```medaka
+> countWhere isDigit "a1b22"
+3
+```
+
+### `chars`
+
+```
+chars : String -> List Char
+chars s
+```
+
+The characters of `s` in order.
+
+```medaka
+> chars "héy"
+['h', 'é', 'y']
+> chars ""
+[]
+```
+
 ## Cursors
 
 ### `StrCursor`
@@ -1076,6 +1435,20 @@ end of the string.
 ```medaka
 > isNone (nextChar (startCursor ""))
 True
+```
+
+### `toSeq`
+
+```
+toSeq : String -> Seq Char
+toSeq s
+```
+
+The code points of a string in order, produced on demand.
+
+```medaka
+> toList (toSeq "héllo")
+['h', 'é', 'l', 'l', 'o']
 ```
 
 ### `sliceBetween`

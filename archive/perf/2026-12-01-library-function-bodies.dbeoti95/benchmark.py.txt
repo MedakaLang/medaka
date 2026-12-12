@@ -1,0 +1,66 @@
+import csv, os, random, shutil, statistics, subprocess as sp, tempfile, time
+from pathlib import Path
+
+import sys
+base, checkout, projection, s = (Path(arg).resolve() for arg in sys.argv[1:])
+work = Path(tempfile.mkdtemp(prefix="vm-library-bodies-", dir=s))
+print(work, flush=True)
+variant = work / "without-function-bodies"
+variant.mkdir()
+for name in ["medaka", "medaka_emitter"]:
+    shutil.copy2(base / name, variant / name)
+for name in ["stdlib", "runtime"]:
+    shutil.copytree(base / name, variant / name)
+baseenv = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_"))}
+cases = {"startup": ([checkout / "test/stage_count_fixtures/startup4.mdk"], b"hi\n")}
+for port in ["port_02", "port_04"]:
+    p = checkout / "test/vm_split_fixtures" / port
+    cases[port] = ([p / "entry.mdk", *[p / line for line in (p / "args").read_text().splitlines()]], (p / "expected.out").read_bytes())
+original_bytes = trimmed_bytes = changed = 0
+for f in sorted((variant / "stdlib").rglob("*.mdkd")):
+    if f.name == "core.mdkd": continue
+    original = f.read_bytes()
+    result = sp.run([projection, f], check=True, capture_output=True)
+    assert not result.stderr and result.stdout.startswith(b"(medaka-module-syntax ")
+    f.write_bytes(result.stdout)
+    original_bytes += len(original)
+    trimmed_bytes += len(result.stdout)
+    changed += original != result.stdout
+print("library syntax bytes", original_bytes, trimmed_bytes, "files changed", changed, flush=True)
+
+rows = {}
+arms = {"control": base, "headers": variant}
+rng = random.Random(4792)
+with (work / "samples.tsv").open("w") as stream:
+    wr = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    wr.writerow(["case","metric","lap","arm","value"])
+    for metric, reps in [("proof",1),("ms",21),("instructions",7)]:
+        for lap in range(reps):
+            batch = [(name,arm) for name in cases for arm in arms]
+            rng.shuffle(batch)
+            for name,arm in batch:
+                root = arms[arm]
+                args, expected = cases[name]
+                cmd = [root / "medaka","run","--engine=vm",*args]
+                env = dict(baseenv, MEDAKA_ROOT=str(root), MEDAKA_STRICT="1", MEDAKA_VM_LINK="require")
+                if metric == "proof":
+                    env.update(MEDAKA_VM_LINK_REPORT=str(work / f"{name}-{arm}.proof"), MEDAKA_STAGE_COUNTS="1")
+                if metric == "instructions":
+                    cmd = ["perf","stat","-x,","-o",work / "counter","-e","instructions:u","--",*cmd]
+                before = time.monotonic_ns()
+                run = sp.run(cmd, env=env, cwd=root, capture_output=True)
+                ms = (time.monotonic_ns()-before)/1e6
+                if run.returncode or run.stdout != expected:
+                    print(name, arm, run.returncode, "stdout", run.stdout[:150], "stderr", run.stderr[:1250],flush=True)
+                    raise SystemExit(1)
+                if metric == "proof":
+                    (work / f"{name}-{arm}.stages").write_bytes(run.stderr)
+                    assert b"typecheck.module\t1\n" in run.stderr and (work / f"{name}-{arm}.proof").read_text().endswith("lowered=user\n")
+                    continue
+                assert not run.stderr,run.stderr
+                value = ms if metric=="ms" else int(next(line.split(",")[0] for line in (work/"counter").read_text().splitlines() if "instructions:u" in line))
+                wr.writerow([name,metric,lap,arm,value])
+                rows.setdefault((metric,name,arm),[]).append(value)
+            stream.flush()
+        for key in sorted(rows):
+            if key[0]==metric: print(key,statistics.median(rows[key]),flush=True)

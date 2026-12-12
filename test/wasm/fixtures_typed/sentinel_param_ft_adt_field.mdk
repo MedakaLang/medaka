@@ -1,0 +1,8 @@
+-- a parameter spelled `__ft__<label>` stored in an ADT field is an ordinary value
+data P a = P a Int
+
+h __ft__a = P __ft__a 1
+
+fstP (P a _) = a
+
+main = fstP (h 42) + 1

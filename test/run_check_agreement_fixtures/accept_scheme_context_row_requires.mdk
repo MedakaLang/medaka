@@ -1,0 +1,28 @@
+-- An instance whose head writes an arrow and has a `requires`: the context a
+-- scheme carries reaches it at the use's row, and the prerequisite's
+-- dictionary with it.
+-- Expected value from the source: 41 + 1, twice, and `isOne True`.
+interface Default a where
+  def : Unit -> a
+
+impl Default Int where
+  def _ = 41
+
+impl Default Bool where
+  def _ = True
+
+interface Runner f where
+  run : f -> Int
+
+impl Runner (a -> Int) requires Default a where
+  run f = f (def ())
+
+h f = run (y => f y)
+
+inc : Int -> Int
+inc x = x + 1
+
+isOne : Bool -> Int
+isOne b = if b then 1 else 0
+
+main = println (run inc + h inc + h isOne)

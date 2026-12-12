@@ -113,7 +113,7 @@ orElseOkPassthru isResult p body =
   orElseBareVarArm ctor p body || ctorVarPassthru ctor p body
 
 orElseBareVarArm : String -> Pat -> Expr -> Bool
-orElseBareVarArm ctor (PCon c [PVar v _ _]) body =
+orElseBareVarArm ctor (PCon c _ [PVar v _ _]) body =
   c == ctor && isEVarNamed v body
 orElseBareVarArm _ _ _ = False
 
@@ -123,7 +123,7 @@ orElseFailPat isResult p =
   if isResult then orElseErrWildPat p else isNilPCon "None" p
 
 orElseErrWildPat : Pat -> Bool
-orElseErrWildPat (PCon "Err" [PWild]) = True
+orElseErrWildPat (PCon "Err" _ [PWild]) = True
 orElseErrWildPat _ = False
 
 -- number of staircase levels rooted at `e` for the chosen monad, 0 if `e` is not

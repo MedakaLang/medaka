@@ -1,0 +1,5 @@
+-- The hub re-exports `R` without `(..)`, so it carries no constructor and
+-- `import h.{R(..)}` is an error whose remedy is the hub's `export import`
+import h.{R(..)}
+
+main = println ((R { v = 4 }).v)

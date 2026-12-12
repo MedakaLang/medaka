@@ -17,6 +17,7 @@
 import support.diag_codes.{codeText}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
+import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, checkOneDiags, tcCode}
 
 export
@@ -37,11 +38,13 @@ run runtimeP coreP targetP = match readFile runtimeP
       Ok src =>
         let desugared = desugar (parse src)
         let coreDesugared = desugar (parse csrc)
-        let (errs, _warns) = checkOneDiags defaultDriveInputs (desugar
-          (parse rsrc)) coreDesugared (
-          "probe",
-          desugared,
-        )
+        let (errs, _warns) =
+          checkOneDiags
+            defaultDriveInputs
+            (resolveFile
+              (openWalk (desugar (parse rsrc)) coreDesugared)
+              "probe"
+              desugared)
         match errs
           [] =>
             putStrLn "ACCEPT"

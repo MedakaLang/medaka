@@ -128,7 +128,7 @@ sendAllFrom write end off0 = go off0
         Ok ()
       else match write off
         Err e => Err e
-        Ok 0 => Err "net.sendAll: 0 bytes written (connection stalled)"
+        Ok 0 => Err "EIO: net.sendAll: 0 bytes written (connection stalled)"
         Ok n => go (off + n)
 
 testScriptedSend : Ref Int ->
@@ -164,7 +164,7 @@ test "sendAll advances one offset and covers exact bytes" =
 
 test "sendAll rejects a zero-byte write exactly" =
   expectEqual
-    (Err "net.sendAll: 0 bytes written (connection stalled)")
+    (Err "EIO: net.sendAll: 0 bytes written (connection stalled)")
     (sendAllFrom (_ => Ok 0) 1 0)
 
 testFirstErrorSend : Ref Int -> Ref (List Int) -> Int -> Result String Int

@@ -47,6 +47,7 @@ import types.tc_test_support.{
 import types.tc_types.{
   GrantOcc(..),
   GroupCtx(..),
+  PendingEscape(..),
   MethodGrant(..),
   MethodPredicateTemplate(..),
   MethodSchemeRow(..),
@@ -115,7 +116,7 @@ closeOver rows =
   let m = fresh ()
   beginEffectSummaryScope m ()
   let summary = collectProducedSummary m rows
-  (summary, finishEffectSummaryScopeKeeping m noScopeRoles Tip Tip)
+  (summary, finishEffectSummaryScopeKeeping m None noScopeRoles Tip Tip)
 
 -- The effects of the summary the rows [rows] join into, after its scope closed.
 summaryOf : List EffRow -> List String
@@ -317,7 +318,17 @@ signatureOf src = match firstSig src
 
 -- A group record holding the walk's findings [pending], newest first.
 groupWith : List (String, Option Loc, String) -> GroupCtx
-groupWith pending = GroupCtx { gcPendingEscapes = Ref pending }
+groupWith pending = GroupCtx {
+  gcPendingEscapes = Ref (map finding pending),
+  gcDeferredEscapes = Ref [],
+}
+  where
+    finding (member, loc, message) = PendingEscape {
+      peMember = member,
+      peLoc = loc,
+      peMessage = message,
+      peExtras = [],
+    }
 
 test "a finding the solver said nothing about is reported when the group closes, oldest first" =
   let m = fresh ()

@@ -1,0 +1,5 @@
+[agent.capabilities]
+Stdout = true
+Exec = ["echo", "sh"]
+FileRead = true
+FileWrite = true

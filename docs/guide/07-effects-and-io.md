@@ -67,6 +67,7 @@ error: probe.mdk:3:10: performs <Stdout> where only <> is allowed
   |
 3 |   println "doubling"
   |           ^
+  help: `double`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off
 ```
 
 So a signature tells you whether a function can touch the outside world, and the
@@ -144,7 +145,8 @@ a `do` block is an error:
 
 ```
 error: probe.mdk:3:12: this `do` block needs a `Thenable` value here, such as `Option` or
-`Result`, but got `Unit`; bind a plain `Unit` with `let` instead of `<-`
+`Result`, but got `Unit`; a `Unit` statement belongs in a plain block, and inside a `do`
+block it is written `let _ = …`
   |
 3 |     println "step one"
   |             ^

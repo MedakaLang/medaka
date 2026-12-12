@@ -16,6 +16,8 @@ obsolete table was subsequently deleted. Do not schedule that widening or demand
 a new witness of the disproved premise. SA-10a is the dated landing record;
 issue closeout and the current tree determine what remains implemented.
 
+Instance candidacy is the import closure since 2026-11-14 (docs/spec/DICT-SEMANTICS.md §8 I5); sections below that describe graph-global candidacy describe the design this replaced.
+
 **Status:** PROPOSAL — the idealized architecture for the full type-system pipeline
 (resolve identity → declaration analysis → inference → entailment → elaboration →
 global checks), designed from the semantics in `docs/spec/DICT-SEMANTICS.md`,
@@ -92,10 +94,11 @@ The identity-acquisition function lives in `resolve.mdk` (`:4644`, *"Acquire ide
 whole module GRAPH"*) and is **called through** from typecheck's own preamble. The reason is a
 build-configuration fact, stated first-hand at `compiler/frontend/resolve.mdk:4630-4642`:
 `medaka build` shells out to a separate `medaka_emitter` process whose pipeline
-(`driveModules → runEmitWith → mangleUnits → elaborateModules`) never runs resolve —
-**resolve's resolution pass is DCE'd out of that binary** — so data threaded from a `check`-path
-driver cannot reach it, and identity acquired that way would exist on `check` and not on
-`build`. ⚠️ **Do not record "R is a fiction" or "fold R into K" as a constraint the plan
+(`driveModules → runEmitWith → mangleUnits → elaborateModules`) builds its own resolve:
+the type stamp reads scope answers (`scopeAnswersOf`, `compiler/types/tc_mark.mdk`) built from
+resolve's `NameScope`s, and `build`'s front gate (`compiler/driver/front_gate.mdk`) imports
+`frontend.resolve` — so data threaded from a `check`-path driver cannot reach it, and identity
+acquired that way would exist on `check` and not on `build`. ⚠️ **Do not record "R is a fiction" or "fold R into K" as a constraint the plan
 inherits.** R is reachable by call-through; whether the emitter binary *should* run resolve is
 an owner question (SA-10 Q3). What is settled either way: the ~1,300 stranded lines inside
 typecheck are **#1288's duplicates**, not R (SA-6).
@@ -657,7 +660,7 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    narrowing in the correct direction, inert on the def side since `dictArityOf` reads
    the per-module-scoped slot table).  Resolve's binding-id stamp then runs over the
    marked clauses of that group alone (`stampTopScope`/`stampClauseWith`, the two halves
-   of `stampBindingIds`), so inference reads the stamped twin and the module's returned
+   of the per-group walk), so inference reads the stamped twin and the module's returned
    tree is the marked, unstamped one every downstream consumer already reads.  The one
    occurrence a callee has not generalized under is inside its own group: at group close
    the members `registerInferredConstraints` promoted join the set and the group's own
@@ -1304,7 +1307,7 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    HISTORICAL: `setLocalPinDisabled` and the local pin it toggled are deleted under
    #1082 (2026-09-26); a re-derivation of this census now finds two publishers, not
    three. `setCoherenceUserDecls` (since replaced: deleted by arch-p2-6a S-inputs) reaches
-   the flat arm only and no Module-arm driver calls it; `projectTrustedMods` and
+   the flat arm only and no Module-arm driver calls it; `projectTrust` and
    `--allow-internal` feed resolve, which stays with the parent by design.
    **What is still NOT converged**, and was not in this unit's scope: `build --json` still
    runs `checkJsonFileParts` in the parent plus the child (`runBuildJsonCmd`), because the
@@ -1445,10 +1448,10 @@ namespace this document ever exempted from Stage A. Re-derived against `main`
 identity, and nothing else:
 
 - They are sequential integers over one decl list, with **no module component**:
-  `stampBindingIds decls = let top = numberFrom 1 (dedup (topBinderNames decls))`
+  `stampTopScope decls = let top = numberFrom 1 (dedup (topBinderNames decls))`
   (`compiler/frontend/resolve.mdk:3402-3403`).
 - They are minted **inside typecheck**, not at resolve. The one call is
-  `let stampRes = stampBindingIds prog` (`compiler/types/typecheck.mdk:15447`),
+  `let (top, ids) = stampTopScope prog` (`compiler/types/tc_module.mdk:624`),
   in the body of `checkBodyImpl` (`compiler/types/typecheck.mdk:15432`) — and
   `prog` there is the *current pass's* declaration list (on `Module`, one
   module's decls; on `Flat`, `coreProg ++ prog0`), so two modules' bindings are
@@ -1461,7 +1464,7 @@ only place any defect in family A lives.
 This document already said the true thing one paragraph down and never propagated
 it into the claim above: the *Honesty about scope* paragraph immediately
 following calls value binder ids "the one identity precedent" and records that
-they are "minted by `stampBindingIds` *inside* `checkBodyImpl`, per run".
+they are "minted by `stampTopScope` *inside* `checkBodyImpl`, per run".
 `docs/spec/DICT-SEMANTICS.md`'s §11 **I4** row states it at full strength — value
 binder ids "are per-run integers, not `(module, name)`"
 (`docs/spec/DICT-SEMANTICS.md:2138`). ⚠️ That row's own two line citations for it
@@ -1511,7 +1514,7 @@ now carries the owed unit; §4 family A marks its drains ◇A-values.
 Honesty about scope: today resolve does **not** resolve type/interface names at
 all (`checkType` checks existence; type-name→origin resolution happens inside
 typecheck via `fromAstTypeE` + `universeAliasTable`), and the one identity
-precedent — value binder ids — is minted by `stampBindingIds` *inside*
+precedent — value binder ids — is minted by `stampTopScope` *inside*
 `checkBodyImpl`, per run. R is therefore *created*, not extended: namespace
 resolution moves to the resolve phase and the identity-minting seam moves out of
 mid-typecheck. §6 A-1 carries the mechanics (named-field AST records; structural
@@ -2422,7 +2425,7 @@ orders merges, and the plan does not pretend otherwise.
 - **A-1. Resolve-acquired qualified identity.** *Creating* resolve-phase
   namespace resolution (not extending — resolve only existence-checks type
   names today) and relocating identity minting out of mid-typecheck
-  (`stampBindingIds`). AST carries origin via **named-field records**; the
+  (`stampTopScope`). AST carries origin via **named-field records**; the
   structural dumps and printer **strip identity fields the way `ELoc` is
   stripped** — the stated invariant that makes the first PR series
   byte-identical; use-site ambiguity diagnostics (R-series codes). The
@@ -3636,12 +3639,13 @@ has bystander coverage when F1 is the only member that ran.
   🚨 **The no-import-edge property must hold between the two COLLIDERS, and the
   entry must import all three — an earlier draft said "a third module that imports
   neither", which would have graded nothing.** The loader is **entry-rooted**:
-  `loadProgramFilesE` is one DFS that recurses over `directImports` from the entry
-  module and nothing else (`compiler/driver/loader.mdk:860-887`, with `:462-463`'s
-  *"there is exactly ONE DFS"*; `analyzeProject` takes the same `entry` +`roots`
-  pair, `compiler/driver/diagnostics.mdk:798-799` — DERIVED at `da16471c`; the
+  `loadProgramFilesE` is one DFS (`visitModsF`) that recurses over each module's
+  import edges (`resolveImports`) from the entry module and nothing else
+  (`compiler/driver/loader.mdk`, whose walk comment says there is exactly ONE DFS;
+  `analyzeProject` takes the same `entry` + `roots` pair,
+  `compiler/driver/diagnostics.mdk`; the
   only directory-walk enumeration in the tree is `compiler/tools/refindex.mdk`'s
-  #254 whole-project index — `moduleIdOfPath` exists for it, `loader.mdk:112-118`
+  #254 whole-project index, which keys each file by `canonicalPathId`
   — whose consumers are `tools/lsp.mdk` and `tools/mcp.mdk`, not `check`/`run`/
   `build`). So
   a module no import edge reaches is **never loaded, never parsed, never
@@ -4131,7 +4135,7 @@ and reverting — not landed:
 
 - **`main = println 1` and `compiler/driver/medaka_cli.mdk`** (a user program importing the
   prelude, in flat/no-module-graph mode) — CLEAN with the leg removed. #1227 already closed
-  this shape: `stampFlatTyOrigins`'s occurrence layer stamps a prelude interface occurrence
+  this shape: the scope's prelude rung answers a prelude interface occurrence with
   `core` even with no module graph, and `checkProgramSeededSplit` separately stamps the
   prelude's OWN declarations `core` too, so goal and impl already agree on identity without
   the leg.
@@ -4229,7 +4233,7 @@ this row's answer.
 YES — SO ITS ROW ABOVE IS MIS-SIZED. #1113 Phase 4 re-keyed that table and
 measured the flat-path half: the flat/loader-less drivers (`medaka check`
 on a no-import file, `lsp`, `repl`, `doc`, the playground) stamp nothing
-(`stampFlatTyOrigins`), so on those paths EVERY row and EVERY query carries
+(no flat stamper runs on them), so on those paths EVERY row and EVERY query carries
 the absent identity and an `ifaceIdMatches` tier answers None for all of
 them. Its key is therefore NOT the `Ident × Ident` this row states: it is
 TWO-TIERED — identity when one is present, bare SPELLING when it is not —

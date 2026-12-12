@@ -1,0 +1,9 @@
+{
+   Boehm_conservative_thread_stack_scan
+   Memcheck:Addr8
+   fun:GC_push_all_eager
+   obj:*/libgc.so.*
+   fun:mdk_push_atomic_lists
+   ...
+   fun:GC_gcollect
+}

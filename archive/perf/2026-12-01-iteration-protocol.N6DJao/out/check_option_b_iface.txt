@@ -1,0 +1,3 @@
+main : <Stdout> Unit
+-- /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_option_b_iface.mdk: ok (1 declaration(s) checked, 0 errors)
+exit 0

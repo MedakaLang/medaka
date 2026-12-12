@@ -1,0 +1,6 @@
+-- SHADOW-SEMANTICS L2: a bare `import conv` binds no names (it brings the
+-- module's impls into scope), so `intToString 5` is the runtime catalog's
+-- extern at rung 5.
+import conv
+
+main = println (intToString 5)

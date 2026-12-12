@@ -1,0 +1,174 @@
+"""Encode captured library graphs using node ordinals and shared shape and literal tables."""
+import argparse
+import ctypes as ct
+from ctypes.util import find_library
+from collections import Counter, defaultdict, deque
+import csv
+from pathlib import Path
+import struct
+
+u32 = struct.Struct("<I")
+u64 = struct.Struct("<Q")
+signed = struct.Struct("<q")
+
+def varint(number):
+    assert number >= 0
+    data = bytearray()
+    while number >= 128:
+        data.append((number & 127) | 128)
+        number >>= 7
+    data.append(number)
+    return data
+
+def zig(number):
+    return number * 2 if number >= 0 else -2 * number - 1
+
+def tree(path):
+    data = path.read_bytes()
+    roots = struct.unpack_from("<5Q", data)
+    pos = 40
+    nodes = [None]
+    while pos < len(data):
+        kind = data[pos]
+        size = u64.unpack_from(data, pos + 1)[0]
+        pos += 9
+        if kind == ord('b'):
+            nodes.append(('literal', data[pos:pos+size]))
+            pos += size
+        else:
+            assert kind == ord('v') and size >= 8 and size % 8 == 0
+            tag = signed.unpack_from(data, pos)[0]
+            pos += 8
+            fields = []
+            for _ in range(size // 8 - 1):
+                ref = data[pos] == ord('r')
+                assert ref or data[pos] == ord('i')
+                word = signed.unpack_from(data, pos + 1)[0]
+                assert ref or (word & 1)
+                fields.append((ref, word))
+                pos += 9
+            nodes.append(('value', tag, fields))
+    assert pos == len(data)
+    return roots, nodes
+
+def index(table, item):
+    if item not in table:
+        table[item] = len(table)
+    return table[item]
+
+REF=6382862214
+def classify(nodes,root,pool):
+    order=[root];seen={root};parents=defaultdict(list);remaining=Counter()
+    for n in order:
+        node=nodes[n]
+        if node[0]=='value':
+            for ref,x in node[2]:
+                if ref:
+                    parents[x].append(n);remaining[n]+=1
+                    if x not in seen:seen.add(x);order.append(x)
+    ready=deque(n for n in order if not remaining[n])
+    ids={}
+    while ready:
+        n=ready.popleft()
+        node=nodes[n]
+        if node[0]=='literal':key=node
+        else:
+            if node[1]==REF:continue
+            key=('value',node[1],tuple(('r',ids[x]) if ref else ('i',x) for ref,x in node[2]))
+        if key not in pool:
+            pool[key]=len(pool)
+        ids[n]=pool[key]
+        for p in parents[n]:
+            remaining[p]-=1
+            if remaining[p]==0:ready.append(p)
+    return order,ids
+
+
+def pack(captures, output, share, key_blocks):
+    output.mkdir()
+    used_literals = set()
+    literals, shapes = {}, {}
+    pool = bytearray()
+    entries = []
+    data = bytearray()
+    rows = []
+    for path in sorted(captures.glob("*.tree")):
+        roots, nodes = tree(path)
+        keys = []
+        for n in roots[:4]:
+            assert nodes[n][0] == 'literal'
+            keys.append(index(literals, nodes[n][1]))
+        start = len(data)
+        # Each read owns the result graph. Only immutable literal duplicates
+        # share a node here, as in the original captured graph reader.
+        immutable = classify(nodes, roots[4], {})[1] if share else {}
+        local = {}
+        order = []
+        def ordinal(n):
+            node = nodes[n]
+            key = ('value', n) if node[0] == 'value' else ('literal', node[1])
+            if n in immutable:
+                key = ('immutable', immutable[n])
+            if key not in local:
+                local[key] = len(order)
+                order.append(n)
+            return local[key]
+        assert ordinal(roots[4]) == 0
+        count = Counter()
+        for n in order:
+            node = nodes[n]
+            if node[0] == 'literal':
+                used_literals.add(node[1])
+                data.extend(varint(index(literals, node[1]) * 2 + 1))
+                count['literals'] += 1
+            else:
+                _, tag, fields = node
+                assert len(fields) <= 64
+                refs = sum(int(ref) << i for i,(ref,_) in enumerate(fields))
+                data.extend(varint(index(shapes, (tag, len(fields), refs)) * 2))
+                for ref, word in fields:
+                    data.extend(varint(ordinal(word) if ref else zig(word >> 1)))
+                count['values'] += 1
+        entries.append((*keys,start,len(data)-start,len(order)))
+        name = nodes[roots[0]][1][24:-1].decode()
+        rows.append((path.name,name,len(order),count['values'],count['literals'],len(data)-start))
+    if key_blocks:
+        lib = ct.CDLL(find_library('lz4'))
+        lib.LZ4_compress_default.argtypes = [ct.c_void_p,ct.c_void_p,ct.c_int,ct.c_int]
+        lib.LZ4_compressBound.argtypes = [ct.c_int]
+    literal_offsets=[]
+    for blob in literals:
+        literal_offsets.append(len(pool))
+        if key_blocks and len(blob) >= 256 and blob not in used_literals:
+            tag, n, _ = struct.unpack_from('<qqq',blob)
+            assert tag == 1 and len(blob) == n + 25
+            buf = ct.create_string_buffer(lib.LZ4_compressBound(n))
+            size = lib.LZ4_compress_default(blob[24:24+n],buf,n,len(buf))
+            assert size > 0
+            if size + 16 < len(blob):
+                blob = struct.pack('<qq',-1,n) + buf.raw[:size]
+        pool.extend(blob)
+    literal_offsets.append(len(pool))
+    (output/'pool.bin').write_bytes(pool)
+    (output/'graphs.bin').write_bytes(data)
+    (output/'literal-offsets.bin').write_bytes(b''.join(u32.pack(x) for x in literal_offsets))
+    (output/'entries.bin').write_bytes(b''.join(struct.pack('<7I',*row) for row in entries))
+    (output/'shapes.bin').write_bytes(b''.join(struct.pack('<qQQ',*shape) for shape in shapes))
+    with (output/'sections.tsv').open('w') as stream:
+        writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(('capture','name','nodes','values','literals','graph_bytes'));writer.writerows(rows)
+    sizes=[len(pool),len(data),4*len(literal_offsets),28*len(entries),24*len(shapes)]
+    keyids=set(k for row in entries for k in row[:4]);keybytes=sum(len(b) for b,k in literals.items() if k in keyids)
+    print(f'{len(entries)} graphs, {len(shapes)} shapes, {len(literals)} literals, {keybytes} input key bytes, {sum(sizes)} bytes total ({sizes})')
+    asm=['.section .rodata']
+    for label,filename in [('lib_pool','pool'),('lib_graphs','graphs'),('lib_offsets','literal-offsets'),('lib_entries','entries'),('lib_shapes','shapes')]:
+        asm.extend(['.p2align 3','.globl '+label,label+':','.incbin "'+filename+'.bin"'])
+    asm.extend(['.p2align 3','.globl lib_counts','lib_counts:',f'.long {len(entries)},{len(shapes)},{len(literals)}','.section .note.GNU-stack,"",@progbits'])
+    (output/'graphs.S').write_text('\n'.join(asm)+'\n')
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('captures',type=Path);parser.add_argument('output',type=Path)
+    parser.add_argument('--share', action='store_true')
+    parser.add_argument('--key-blocks', action='store_true')
+    args = parser.parse_args()
+    pack(args.captures,args.output,args.share,args.key_blocks)

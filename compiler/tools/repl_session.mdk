@@ -1,0 +1,828 @@
+import frontend.ast.{
+  Decl(..), Expr(..), Lit(..), Pat(..), Loc, UsePath(..), UseMember(..),
+  DataVis(..), IfaceMethod(..), noDeclLoc, noBinderId, variantName
+}
+import frontend.desugar.{desugarIn}
+import frontend.resolve.{
+  ResolveWalk(..), ResError, ResolvedModule, ResolvedProgram, assembleResolved,
+  resolveModuleIn, resolvedModuleErrors, resolvedExports, stampDeclOrigins
+}
+import frontend.visibility.{ModuleExports}
+import types.module_interface.{freshModuleSerial, moduleSourceKey}
+import string.{startsWith}
+import frontend.name_scope.{declaredValueSets}
+import backend.bc_object.{
+  BytecodeObject, FunctionCode, Reference(..), encodeObject
+}
+import bytes as B
+import array as A
+import list.{indexed, reverse}
+import ir.core_ir.{LinkedBinding(..), LinkedInstance, LinkedRows, linkedRowsOf}
+import backend.package_identity.{PackageIdentity}
+import support.ordmap.{OrdMap, omDelete, omEmpty, omHasKey, omInsert, omLookup}
+import types.private_mangle.{mangledName}
+import types.publish.{
+  PubScheme(..), CheckedProgram, CompletedMains, emptyCompletedMains,
+  saveMainType, liveCells
+}
+import types.serve_policy.{StepKeys(..)}
+import map as M
+
+data Binding = Binding {
+  owner : String,
+  symbol : String,
+  declaredAs : String,
+  scheme : PubScheme,
+  savedValue : VmValue,
+}
+
+-- A type, interface or effect an input declared: the input's module, the
+-- member a later input imports it by, and the constructors it brings.
+data Declared = Declared {
+  declaredIn : String,
+  declaredMember : UseMember,
+  declaredCtors : List String,
+}
+
+-- A module an input imports: its id, its file, that file's text and its
+-- parsed declarations. [libraryLinked] says it is a module of the standard
+-- library this binary links, whose package rows answer for its code; any
+-- other module is compiled from its source (`prepareModule`).
+public export data LibraryModule = LibraryModule {
+  libraryId : String,
+  libraryPath : String,
+  librarySource : String,
+  libraryDecls : List Decl,
+  libraryLinked : Bool,
+}
+
+data History = History {
+  walk : ResolveWalk,
+  terminal : ResolvedModule,
+  known : OrdMap ModuleExports,
+  past : List ResolvedModule,
+  codeUnits : List (String, List Decl),
+  keys : List String,
+}
+
+export data ReplSession = ReplSession {
+  machine : VmSession,
+  symbols : OrdMap Binding,
+  scope : OrdMap Binding,
+  history : History,
+  completed : CompletedMains,
+  beforeResult : Option ReplSession,
+  -- The types, interfaces and effects in scope by name, the module of each
+  -- interface method in scope, and the modules whose instances every later
+  -- input sees.
+  sessionTypes : OrdMap Declared,
+  sessionMethods : OrdMap String,
+  sessionInstances : List String,
+  -- What the compiled inputs give the lowering of the next one: the instances
+  -- they define, and the type identities assigned so far (None before the
+  -- first compiled declaration, when they are the package's own).
+  linkedInstances : List LinkedInstance,
+  typeIdentity : Option PackageIdentity,
+  -- The library modules the session holds, and what the user's imports of
+  -- them give every later input: each explicitly imported member by the name
+  -- it binds, with its module's path, and each other import whole (a bare
+  -- import of every imported module, so its instances stay in scope).
+  sessionLibraries : List String,
+  importedNames : OrdMap (List String, UseMember),
+  importedModules : List Decl,
+  -- The modules the session compiled from their source files
+  -- (`acceptModule`).
+  sourceModules : List String,
+}
+
+export
+openSession : ResolveWalk -> List String -> <IO> Result String ReplSession
+openSession walk args = do
+  machine <- vmOpenSession args
+  let end = resolveModuleIn walk None omEmpty "@repl-check" []
+  Ok
+    (ReplSession
+      machine
+      omEmpty
+      omEmpty
+      (History walk end omEmpty [] [] [])
+      emptyCompletedMains
+      None
+      omEmpty
+      omEmpty
+      []
+      []
+      None
+      []
+      omEmpty
+      []
+      [])
+
+export data ReplInput = ReplInput {
+  prior : ReplSession,
+  owner : String,
+  unit : ResolvedModule,
+  codeDecls : List Decl,
+  source : String,
+  expressionOnly : Bool,
+  -- The input's module as its check elaborated it (`checkedAs`), where the
+  -- session keeps that in place of the source declarations.
+  elaborated : Option (List Decl),
+}
+
+export
+prepareInput : ReplSession ->
+  String ->
+  List Decl ->
+  Result (List ResError) ReplInput
+prepareInput state source parsed =
+  let (values, _) = declaredValueSets parsed
+  -- The compiler checks a host entry for every input. Loading declarations
+  -- runs only their initializers, even when the user supplies a program body.
+  let decls =
+    if omHasKey "main" values then
+      parsed
+    else
+      DFunDef False "main" [] (ELit LUnit) noDeclLoc noBinderId :: parsed
+  prepare False state source decls
+
+-- The program body can only run as main. The private function gives its
+-- result an ordinary importable name once the VM has evaluated the input.
+resultName : String
+resultName = "$replValue"
+
+export
+prepareExpression : ReplSession ->
+  String ->
+  Loc ->
+  Expr ->
+  Result (List ResError) ReplInput
+prepareExpression state source site body =
+  let compute = DFunDef True resultName [PLit LUnit] body site noBinderId
+  let enter =
+    DFunDef True "main" [] (EApp (EVar resultName) (ELit LUnit)) site noBinderId
+  prepare True state source [compute, enter]
+
+-- The expression wrapped as `prepareExpression` wraps it, under an entry that
+-- does not evaluate it: no use fixes its type, so its scheme is as general
+-- as the text is.
+export
+prepareQuery : ReplSession ->
+  String ->
+  Loc ->
+  Expr ->
+  Result (List ResError) ReplInput
+prepareQuery state source site body =
+  let compute = DFunDef True resultName [PLit LUnit] body site noBinderId
+  let enter = DFunDef True "main" [] (ELit LUnit) site noBinderId
+  prepare True state source [compute, enter]
+
+prepare : Bool ->
+  ReplSession ->
+  String ->
+  List Decl ->
+  Result (List ResError) ReplInput
+prepare expressionOnly state source parsed =
+  let h = state.history
+  let owner = "@repl" ++ intToString (freshModuleSerial ())
+  -- A qualified reference is rewritten by the alias import its module holds,
+  -- so an earlier input's alias import is this input's own.
+  let aliases = filter aliasImport state.importedModules
+  let own = desugarIn owner (aliases ++ parsed)
+  let local = inputDecls state own
+  let m = resolveModuleIn h.walk None h.known owner local
+  match resolvedModuleErrors m
+    [] =>
+      let surface =
+        if all definesOnlyValues own then map exportValue own else local
+      Ok (ReplInput state owner m surface source expressionOnly None)
+    errors => Err errors
+
+-- Compiled value definitions expose their own names. Their bodies are never
+-- emitted again, and the private imports used by those bodies declare no names
+-- for a later input. Other declaration forms retain their complete scope.
+definesOnlyValues : Decl -> Bool
+definesOnlyValues (DFunDef _ _ _ _ _ _ | DTypeSig _ _ _ _ | DLetGroup _ _) =
+  True
+definesOnlyValues (DAttrib _ d) = definesOnlyValues d
+definesOnlyValues _ = False
+
+export
+inputCodeUnits : ReplInput -> List Decl -> List (String, List Decl)
+inputCodeUnits input current =
+  reverse ((input.owner, current) :: input.prior.history.codeUnits)
+
+-- [input] kept, once accepted, as [current]: its module as the check
+-- elaborated it. The check names each type an impl head or a signature
+-- mentions by the module that declares it, which is how a later input's
+-- lowering tells this module's `Color` from an earlier input's. An input of
+-- values alone declares no type and keeps its source.
+export
+checkedAs : List Decl -> ReplInput -> ReplInput
+checkedAs current input =
+  if all definesOnlyValues input.codeDecls then
+    input
+  else
+    { input | elaborated = Some current }
+
+appendInput : ReplInput -> History -> History
+appendInput input h =
+  let known = match resolvedExports input.unit
+    Some exports => omInsert input.owner exports h.known
+    None => h.known
+  { h |
+    known = known,
+    past = input.unit :: h.past,
+    -- A later input's lowering names a type or interface of this module by
+    -- the module, as the check of this input did.
+
+    codeUnits =
+      (
+          input.owner,
+          stampDeclOrigins
+            input.owner
+            (optionOr input.codeDecls input.elaborated),
+        )
+        :: h.codeUnits,
+    keys = input.source :: h.keys,
+  }
+
+export
+inputOwner : ReplInput -> String
+inputOwner input = input.owner
+
+-- The library modules the input is checked with.
+export
+inputLibraries : ReplInput -> List String
+inputLibraries input = input.prior.sessionLibraries
+
+-- The input's module and the modules of the session's earlier inputs: the
+-- increments of the one module a session is.
+export
+inputIncrements : ReplInput -> List String
+inputIncrements input =
+  let state = input.prior
+  input.owner
+    :: filter
+      (mid =>
+        not (elem mid state.sessionLibraries)
+          && not (elem mid state.sourceModules))
+      (map fst state.history.codeUnits)
+
+-- Whether the session compiled the module [mid] from its source file.
+export
+holdsModule : String -> ReplSession -> Bool
+holdsModule mid state = elem mid state.sourceModules
+
+-- The key one compilation of the source module [m] is checked under. The
+-- interface cache is the process's, and a module it serves is not elaborated,
+-- so a session after `:reset` that found the first session's entry would hold
+-- the module's interface and none of its code.
+compilationKey : LibraryModule -> String
+compilationKey m =
+  moduleSourceKey
+    m.libraryId
+    "\{m.libraryPath}#\{intToString (freshModuleSerial ())}"
+    m.librarySource
+
+-- The session input a source module is compiled as: its declarations under
+-- its own id, with the entry every input is checked under where it declares
+-- none. The modules it imports are held already.
+export
+prepareModule : ReplSession -> LibraryModule -> Result (List ResError) ReplInput
+prepareModule state m =
+  let h = state.history
+  let (values, _) = declaredValueSets m.libraryDecls
+  let entered =
+    if omHasKey "main" values then
+      m.libraryDecls
+    else
+      DFunDef False "main" [] (ELit LUnit) noDeclLoc noBinderId
+        :: m.libraryDecls
+  let decls = desugarIn m.libraryId entered
+  let unit = resolveModuleIn h.walk None h.known m.libraryId decls
+  match resolvedModuleErrors unit
+    [] =>
+      Ok (ReplInput state m.libraryId unit decls (compilationKey m) False None)
+    errors => Err errors
+
+-- [state] holding each of [modules] it did not hold. They come in dependency
+-- order; each is resolved against the modules before it as the library it
+-- is, and is checked once per process under its file's key.
+export
+withLibraries : List LibraryModule ->
+  ReplSession ->
+  Result (List ResError) ReplSession
+withLibraries [] state = Ok state
+withLibraries (m :: rest) state =
+  let h = state.history
+  if elem m.libraryId state.sessionLibraries then
+    withLibraries rest state
+  else
+    let decls =
+      stampDeclOrigins m.libraryId (desugarIn m.libraryId m.libraryDecls)
+    let trusting = { h.walk | rwAllowInternal = True }
+    let unit = resolveModuleIn trusting None h.known m.libraryId decls
+    match (resolvedModuleErrors unit, resolvedExports unit)
+      ([], Some exports) => withLibraries rest { state |
+        history = { h |
+          known = omInsert m.libraryId exports h.known,
+          past = unit :: h.past,
+          codeUnits = (m.libraryId, decls) :: h.codeUnits,
+          keys =
+            moduleSourceKey m.libraryId m.libraryPath m.librarySource :: h.keys,
+        },
+        sessionLibraries = m.libraryId :: state.sessionLibraries,
+      }
+      (errors, _) => Err errors
+
+-- The empty terminal puts this input through the ordinary dependency recording
+-- step. A later input can then use its published types.
+export
+inputProgram : ReplInput -> ResolvedProgram
+inputProgram input =
+  let h = input.prior.history
+  assembleResolved h.walk (reverse (h.terminal :: input.unit :: h.past))
+
+export
+inputSteps : ReplInput -> StepKeys
+inputSteps input =
+  -- An expression publishes its scheme only once its value exists. Its
+  -- temporary check never needs an entry in the process-wide interface cache.
+  let current = if input.expressionOnly then None else Some input.source
+  RecordingWithValues
+    (reverse (None :: current :: map Some input.prior.history.keys))
+    input.prior.completed
+
+export
+bindingScheme : String -> ReplSession -> Option PubScheme
+bindingScheme name state =
+  map (b => (b : Binding).scheme) (omLookup name state.scope)
+
+-- Session imports are values, including those that hold callable closures.
+export
+sessionRows : ReplSession -> LinkedRows
+sessionRows state =
+  linkedRowsOf
+    (map
+      (b =>
+        LinkedBinding
+          (b : Binding).symbol
+          b.owner
+          0
+          (length b.scheme.psContext))
+      (M.values state.symbols))
+    state.linkedInstances
+    []
+
+-- The type identities a compiler plans the next input against.
+export
+sessionTypeIdentity : ReplSession -> Option PackageIdentity
+sessionTypeIdentity state = state.typeIdentity
+
+-- [state] once an accepted input's compilation defined [instances] and left
+-- the session's type identities at [identity].
+export
+linkedWith : List LinkedInstance ->
+  PackageIdentity ->
+  ReplSession ->
+  ReplSession
+linkedWith instances identity state = { state |
+  linkedInstances = state.linkedInstances ++ instances,
+  typeIdentity = Some identity,
+}
+
+export
+loadInput : ReplSession -> BytecodeObject -> <IO> Result String VmProgram
+loadInput state object = do
+  bytes <- mapErr display (encodeObject object)
+  vmLoadInput
+    state.machine
+    (B.lendByteBlockUnsafe bytes)
+    (arrayFromList (filterMap (inputBinding state) object.references))
+
+inputBinding : ReplSession -> Reference -> Option (String, String, VmValue)
+inputBinding state (GlobalImport owner name) = match omLookup name state.symbols
+  Some b if b.owner == owner => Some (owner, name, b.savedValue)
+  _ => None
+inputBinding _ _ = None
+
+checkInputOwner : ReplInput -> BytecodeObject -> Result String Unit
+checkInputOwner input object =
+  if object.moduleName == input.owner then
+    Ok ()
+  else
+    Err "compiled object belongs to a different REPL input"
+
+-- The two tables change together only after every requested value is available.
+export
+acceptDeclarations : ReplInput ->
+  BytecodeObject ->
+  List (String, PubScheme) ->
+  <IO> Result String ReplSession
+acceptDeclarations input object names = do
+  let state = input.prior
+  _ <- checkInputOwner input object
+  _ <- if input.expressionOnly then Err "expected REPL declarations" else Ok ()
+  let owner = object.moduleName
+  saved <- savedBindings input object (valueNames input names)
+  Ok
+    (fold
+      install
+      (declaring owner input.codeDecls { state |
+        history = appendInput input state.history,
+        beforeResult = None,
+      })
+      saved)
+
+-- The session holding the source module [input] was prepared from
+-- (`prepareModule`). Its bindings answer the references of the inputs after
+-- it and enter no scope: a name of the module is in scope where an input
+-- imports it. A name the object keeps no binding for is one nothing outside
+-- the module can reach.
+export
+acceptModule : ReplInput ->
+  BytecodeObject ->
+  List (String, PubScheme) ->
+  <IO> Result String ReplSession
+acceptModule input object names = do
+  let state = input.prior
+  _ <- checkInputOwner input object
+  let owner = object.moduleName
+  let refs = definedReferences object
+  let bound =
+    filter
+      ((name, _) => omHasKey (mangledName owner name) refs)
+      (valueNames input names)
+  saved <- savedBindings input object bound
+  Ok
+    (fold
+      ((acc : ReplSession) (_, b) => { acc |
+        symbols = omInsert (b : Binding).symbol b acc.symbols,
+      })
+      { state |
+        history = appendInput input state.history,
+        beforeResult = None,
+        sourceModules = owner :: state.sourceModules,
+      }
+      saved)
+
+-- [names] without the methods of the interfaces [input] declares: a method
+-- is published with the input's values and is no value of its own, since the
+-- instances answer for it.
+valueNames : ReplInput -> List (String, PubScheme) -> List (String, PubScheme)
+valueNames input names =
+  let methods = inputMethods input
+  filter ((name, _) => not (elem name methods)) names
+
+-- The interface methods [input] declares.
+export
+inputMethods : ReplInput -> List String
+inputMethods input = flatMap declaredMethods input.codeDecls
+
+-- The reference of each global and each top-level function [object] defines,
+-- by symbol.
+definedReferences : BytecodeObject -> OrdMap Int
+definedReferences object =
+  let functions = arrayFromList object.functions
+  let index acc (i, ref) = match ref
+    GlobalDefinition name => omInsert name i acc
+    BytecodeFunction target => match A.get target functions
+      Some f if (f : FunctionCode).argumentCount > 0 && f.captureCount == 0 =>
+        omInsert f.name i acc
+      _ => acc
+    _ => acc
+  fold index omEmpty (indexed object.references)
+
+-- The binding of each of [names], read from [object] once it is loaded over
+-- the session [input] was prepared in. Nothing is loaded unless every name
+-- has a binding the session can keep.
+savedBindings : ReplInput ->
+  BytecodeObject ->
+  List (String, PubScheme) ->
+  <IO> Result String (List (String, Binding))
+savedBindings input object names = do
+  let refs = definedReferences object
+  let owner = object.moduleName
+  exports <- traverse
+    ((name, scheme) =>
+      let symbol = mangledName owner name
+      match omLookup symbol refs
+        None => Err ("no VM binding for " ++ name)
+        Some _ if not (isEmpty (liveCells name scheme)) =>
+          Err ("add a type annotation for '" ++ name ++ "' before saving it")
+        Some i => Ok (name, symbol, scheme, i))
+    names
+  program <- loadInput input.prior object
+  let read (name, symbol, scheme, i) = do
+    value <- vmReadBinding program i
+    Ok (name, Binding owner symbol name scheme value)
+  traverse read exports
+
+-- A completed expression exports the value of its checked main. Later inputs
+-- import that value as it. Effects inside a returned function stay on the arrow.
+export
+acceptExpression : ReplInput ->
+  BytecodeObject ->
+  CheckedProgram ->
+  <IO> Result String (ReplSession, VmValue)
+acceptExpression input object checked = do
+  let owner = input.owner
+  _ <- checkInputOwner input object
+  _ <- if input.expressionOnly then
+    Ok ()
+  else
+    Err "expected a single REPL expression"
+  let state = input.prior
+  -- Each expression exports only it. A declaration pins the value it saw,
+  -- and breaks the run of results that the next expression can replace.
+  let base = optionOr state state.beforeResult
+  (stored, completed) <- saveMainType owner resultName checked base.completed
+  entry <- expressionEntry object
+  program <- loadInput state object
+  value <- vmRunValue program entry
+  let binding =
+    Binding owner (mangledName owner resultName) resultName stored value
+  let next = { base |
+    history = appendInput input base.history,
+    beforeResult = Some base,
+    completed = completed,
+  }
+  Ok (install next ("it", binding), value)
+
+expressionEntry : BytecodeObject -> Result String Int
+expressionEntry object =
+  match (filter
+    ((_, f) =>
+      (f : FunctionCode).name == "main"
+        && f.argumentCount == 0
+        && f.captureCount == 0)
+    (indexed object.functions))
+    [(i, _)] => Ok i
+    _ => Err "missing unique nullary expression entry"
+
+-- The scheme `acceptExpression` would save for this expression, without
+-- evaluating it.
+export
+expressionScheme : ReplInput -> CheckedProgram -> Result String PubScheme
+expressionScheme input checked =
+  let base = optionOr input.prior input.prior.beforeResult
+  map fst (saveMainType input.owner resultName checked base.completed)
+
+-- The value of a checked expression, which the session does not keep.
+export
+runExpression : ReplInput -> BytecodeObject -> <IO> Result String VmValue
+runExpression input object = do
+  _ <- checkInputOwner input object
+  entry <- expressionEntry object
+  program <- loadInput input.prior object
+  vmRunValue program entry
+
+-- The session with the last result as its only name: what an expression over
+-- `it` sees when no session definition may stand in for a prelude name.
+export
+resultOnly : ReplSession -> ReplSession
+resultOnly state = { state |
+  scope = match omLookup "it" state.scope
+    Some b => omInsert "it" b omEmpty
+    None => omEmpty,
+  importedNames = omEmpty,
+  importedModules = filter bareImport state.importedModules,
+}
+
+aliasImport : Decl -> Bool
+aliasImport (DUse _ (UseAlias _ _) _) = True
+aliasImport _ = False
+
+bareImport : Decl -> Bool
+bareImport (DUse _ (UseName _) _) = True
+bareImport _ = False
+
+-- Each name the session binds with its scheme, in name order.
+export
+sessionBindings : ReplSession -> List (String, PubScheme)
+sessionBindings state =
+  M.foldrWithKey
+    (name b acc => (name, (b : Binding).scheme) :: acc)
+    []
+    state.scope
+
+install : ReplSession -> (String, Binding) -> ReplSession
+install current (name, b) = { current |
+  symbols = omInsert b.symbol b current.symbols,
+  scope = omInsert name b current.scope,
+  sessionMethods = omDelete name current.sessionMethods,
+  importedNames = omDelete name current.importedNames,
+}
+
+-- What [decl] of the module [owner] declares in the type namespace, by name.
+declaredTypes : String -> Decl -> List (String, Declared)
+declaredTypes owner (DData { dataName = name, dataCtors = variants }) = [
+  (
+    name,
+    Declared
+      owner
+      (UseMember name True noDeclLoc None)
+      (map variantName variants),
+  ),
+]
+declaredTypes owner (DNewtype { newtypeName = name, newtypeCtor = ctor }) =
+  [(name, Declared owner (UseMember name True noDeclLoc None) [ctor])]
+declaredTypes owner (DTypeAlias { tyAliasName = name }) =
+  [(name, Declared owner (UseMember name False noDeclLoc None) [])]
+declaredTypes owner (DInterface { name = name, ... }) =
+  [(name, Declared owner (UseMember name False noDeclLoc None) [])]
+declaredTypes owner (DEffect _ name _ _ _ _) =
+  [(name, Declared owner (UseMember name False noDeclLoc None) [])]
+declaredTypes owner (DAttrib _ d) = declaredTypes owner d
+declaredTypes _ _ = []
+
+-- The interface methods [decl] declares.
+declaredMethods : Decl -> List String
+declaredMethods (DInterface { methods = ms, ... }) =
+  map ((IfaceMethod name _ _ _) => name) ms
+declaredMethods (DAttrib _ d) = declaredMethods d
+declaredMethods _ = []
+
+-- The session once the module [owner] has declared [decls]: a name declared
+-- again, and an earlier type one of whose constructors is declared again, give
+-- way to the new declaration; a method takes its name from an earlier value.
+declaring : String -> List Decl -> ReplSession -> ReplSession
+declaring owner decls before =
+  let state = fold importing before (filter libraryImport decls)
+  let types = flatMap (declaredTypes owner) decls
+  let methods = flatMap declaredMethods decls
+  if all definesOnlyValues (filter (d => not (isImport d)) decls) then
+    state
+  else
+    let ctors = flatMap ((_, d) => (d : Declared).declaredCtors) types
+    let standing =
+      M.filterWithKey
+        (_ d => not (any (c => elem c ctors) (d : Declared).declaredCtors))
+        state.sessionTypes
+    { state |
+      sessionTypes = fold (acc (name, d) => omInsert name d acc) standing types,
+      sessionMethods =
+        fold (acc name => omInsert name owner acc) state.sessionMethods methods,
+      scope = fold (acc name => omDelete name acc) state.scope methods,
+      sessionInstances = state.sessionInstances ++ [owner],
+      importedNames =
+        fold
+          (acc name => omDelete name acc)
+          state.importedNames
+          (map fst types ++ methods),
+    }
+
+-- The module an import names.
+importedPath : UsePath -> List String
+importedPath (UseName path) = path
+importedPath (UseGroup path _) = path
+importedPath (UseWild path) = path
+importedPath (UseAlias path _) = path
+
+-- Whether [decl] imports a library module: an input's module is `@repl<N>`,
+-- which no source spells.
+libraryImport : Decl -> Bool
+libraryImport (DUse _ path _) = match importedPath path
+  [owner] => not (startsWith "@" owner)
+  _ => True
+libraryImport _ = False
+
+-- The name a member binds in the module that imports it.
+memberName : UseMember -> String
+memberName (UseMember origin _ _ alias) = optionOr origin alias
+
+sameImport : Decl -> Decl -> Bool
+sameImport (DUse _ (UseName a) _) (DUse _ (UseName b) _) = a == b
+sameImport (DUse _ (UseWild a) _) (DUse _ (UseWild b) _) = a == b
+sameImport (DUse _ (UseAlias a x) _) (DUse _ (UseAlias b y) _) =
+  a == b && x == y
+sameImport _ _ = False
+
+opening : ReplSession -> Decl -> ReplSession
+opening state decl =
+  if any (sameImport decl) state.importedModules then
+    state
+  else
+    { state | importedModules = state.importedModules ++ [decl] }
+
+-- The latest declaration of a name wins: a member imported under a name the
+-- session bound takes the name.
+bindingMember : List String -> ReplSession -> UseMember -> ReplSession
+bindingMember path state member =
+  let name = memberName member
+  { state |
+    importedNames = omInsert name (path, member) state.importedNames,
+    scope = omDelete name state.scope,
+    sessionTypes = omDelete name state.sessionTypes,
+    sessionMethods = omDelete name state.sessionMethods,
+  }
+
+-- [state] once an input has imported a library module by [decl]: its
+-- instances are in scope from then on, and so is what the import names.
+importing : ReplSession -> Decl -> ReplSession
+importing state (DUse _ path _) =
+  let bare = DUse False (UseName (importedPath path)) noDeclLoc
+  let opened = opening state bare
+  match path
+    UseGroup modulePath members =>
+      fold (bindingMember modulePath) opened members
+    UseName _ => opened
+    UseWild _ | UseAlias _ _ => opening opened (DUse False path noDeclLoc)
+importing state _ = state
+
+isImport : Decl -> Bool
+isImport (DUse _ _ _) = True
+isImport _ = False
+
+-- An input sees the latest value of each name, except where it declares its own.
+-- A previously compiled function keeps the module imports under which it was built.
+export
+inputDecls : ReplSession -> List Decl -> List Decl
+inputDecls state local =
+  let (values, methods) = declaredValueSets local
+  let add grouped name binding =
+    if omHasKey name values || omHasKey name methods then
+      grouped
+    else
+      let origin = (binding : Binding).declaredAs
+      let alias = if name == origin then None else Some name
+      M.insertWith
+        (++)
+        binding.owner
+        [UseMember origin False noDeclLoc alias]
+        grouped
+  let grouped =
+    M.foldrWithKey (name b acc => add acc name b) omEmpty state.scope
+  let ownTypes = flatMap (declaredTypes "") local
+  let ownCtors = flatMap ((_, d) => (d : Declared).declaredCtors) ownTypes
+  let visible name d =
+    not (any (t => fst t == name) ownTypes)
+      && not (any (c => elem c ownCtors) (d : Declared).declaredCtors)
+  let typed =
+    M.foldrWithKey
+      (name d acc =>
+        if visible name d then
+          M.insertWith (++) (d : Declared).declaredIn [d.declaredMember] acc
+        else
+          acc)
+      grouped
+      state.sessionTypes
+  let named =
+    M.foldrWithKey
+      (name owner acc =>
+        if omHasKey name values || omHasKey name methods then
+          acc
+        else
+          M.insertWith (++) owner [UseMember name False noDeclLoc None] acc)
+      typed
+      state.sessionMethods
+  let imported =
+    M.foldrWithKey
+      (owner members ds =>
+        DUse False (UseGroup [owner] members) noDeclLoc :: ds)
+      []
+      named
+  let instances =
+    map (owner => DUse False (UseName [owner]) noDeclLoc) state.sessionInstances
+  -- What the user imported earlier, less what this input imports or declares
+  -- itself.
+  let ownImports = filter libraryImport local
+  let ownMembers =
+    flatMap
+      (d => match d
+        DUse _ (UseGroup _ members) _ => map memberName members
+        _ => [])
+      ownImports
+  let opened =
+    filter (d => not (any (sameImport d) ownImports)) state.importedModules
+  let carried =
+    M.foldrWithKey
+      (name (path, member) acc =>
+        if omHasKey name values
+          || omHasKey name methods
+          || any (t => fst t == name) ownTypes
+          || elem name ownMembers then
+          acc
+        else
+          DUse False (UseGroup path [member]) noDeclLoc :: acc)
+      []
+      state.importedNames
+  instances ++ opened ++ carried ++ imported ++ map exportValue local
+
+exportValue : Decl -> Decl
+exportValue (DTypeSig _ name ty loc) = DTypeSig True name ty loc
+exportValue (DFunDef _ name pats body loc id) =
+  DFunDef True name pats body loc id
+exportValue (DLetGroup _ binds) = DLetGroup True binds
+exportValue (DAttrib attr d) = DAttrib attr (exportValue d)
+exportValue (d@(DData { dataName = _ })) = DData { d | dataVis = VisPublic }
+exportValue (d@(DNewtype { newtypeName = _ })) =
+  DNewtype { d | newtypePub = True }
+exportValue (d@(DTypeAlias { tyAliasName = _ })) =
+  DTypeAlias { d | tyAliasPub = True }
+exportValue (d@(DInterface { ifaceOrigin = _ })) = DInterface { d | pub = True }
+exportValue (d@(DImpl { implOrigin = _ })) = DImpl { d | pub = True }
+exportValue (DEffect _ name domain axes origin loc) =
+  DEffect True name domain axes origin loc
+exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d

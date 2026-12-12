@@ -1,0 +1,45 @@
+from pathlib import Path
+import os,subprocess,sys
+repo,objects,out=map(Path,sys.argv[1:])
+fixture=(repo/'test/vm/sequence_test.c').read_text().split('static mdk_vm_word cons(')[0]
+fixture=fixture.replace('word(&o, 2); word(&o, 2); word(&o, 0);','word(&o, 4); word(&o, 4); word(&o, 0);')
+a=fixture.index('    MDK_BC_LOAD_SLOT');b=fixture.index('  };',a)
+fixture=fixture[:a]+'''    MDK_BC_LOAD_SLOT,0,0,0,0, MDK_BC_BRANCH_FALSE,20,0,0,0,
+    MDK_BC_LOAD_SLOT,1,0,0,0, MDK_BC_JUMP,25,0,0,0,
+    MDK_BC_LOAD_SLOT,2,0,0,0, MDK_BC_LOAD_SLOT,3,0,0,0,
+    MDK_BC_SUB,MDK_BC_KIND_INT,0,0,0, MDK_BC_RETURN,
+'''+fixture[b:]
+fixture+=r'''
+const long long MDK_PROGRAM_ABI_SYMBOL=MDK_ABI_VERSION;
+int mdk_program_main(int argc,char **argv) {
+  (void)argc;(void)argv;
+  object o=fixture(); mdk_vm_fault fault;
+  mdk_vm_program *p=mdk_vm_load(o.bytes,o.size,&fault);
+  if (!p) return 1;
+  long long closure=mdk_vm_closure_new(p,0,NULL);
+  for(unsigned condition=0;condition<2;condition++)
+    for(unsigned words=4;words<=12;words++)
+      for(unsigned steps=1;steps<=12;steps++){
+        mdk_vm_result res={0};
+        long long args[]={2*condition+1, 21, 61, 7};
+        int ok=mdk_vm_apply(closure,args,4,(mdk_vm_limits){words,4,steps},&res,&fault);
+        if(ok && (res.value!=(condition?15:55))) return 3;
+        if(words==12 && steps==12 && !ok) return 4;
+        printf("%u %u %u ",condition,words,steps);
+        if(ok)printf("ok %lld %llu %zu %zu\n",res.value,(unsigned long long)res.steps,res.peak_words,res.peak_frames);
+        else printf("%s %u %zu\n",fault.reason,fault.function,fault.offset);
+        mdk_vm_result_destroy(&res);
+      }
+  mdk_vm_program_destroy(p);
+  return 0;
+}'''
+path=out/'branch.c';path.write_text(fixture)
+rt=repo/'runtime';keep=[x for x in objects.glob('rt-*.o') if x.stem not in ('rt-interp','rt-link')]
+for arm,extra in [('base',[objects/'rt-interp.o',objects/'rt-link.o']),('pair',[out/'pair-interp.o',out/'pair-link.o'])]:
+    exe=out/('branch-'+arm)
+    subprocess.run(['clang-21','-O2','-pthread','-I'+str(rt),path,*keep,*extra,'-lgc','-lm','-ldl','-o',exe],check=True)
+    proc=subprocess.run([exe],capture_output=True,check=True)
+    assert not proc.stderr and len(proc.stdout.splitlines())==216
+    dest=out/(arm+'-boundaries.txt');dest.write_bytes(proc.stdout)
+    assert dest.read_bytes()==(out/'base-boundaries.txt').read_bytes()
+print('two valid paths, 216 matching result/step/peak/fault rows, including a branch into the second load')

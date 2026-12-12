@@ -1,5 +1,5 @@
 # META
-source_lines=465
+source_lines=479
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -137,10 +137,12 @@ export
 startTag : Int -> String
 startTag i = "\{intToString i}.start"
 
--- A scratch probe imports the runtime catalog through this generated dependency
--- name.  It is deliberately separate from the probe's aliases: dependency
--- resolution happens before ordinary module search roots, so a target sibling
--- named `runtime.mdk` cannot supply the probe's printing or RNG externs.
+-- A scratch probe imports the stdlib's `runtime` and `io` through a generated
+-- package of this name, written beside the scratch manifest by
+-- `scratchProbeManifest`.  It is deliberately separate from the probe's
+-- aliases: dependency resolution happens before ordinary module search roots,
+-- so a target sibling named `runtime.mdk` cannot supply the probe's printing
+-- or RNG externs.
 export
 runtimeDependencyPrefix : String
 runtimeDependencyPrefix = "np_runtime_dep_"
@@ -149,6 +151,18 @@ export
 runtimeDependencyName : String -> String
 runtimeDependencyName nonce =
   runtimeDependencyPrefix ++ replaceAll "-" "_" nonce
+
+-- The generated package's two modules, as an import names them.  Their files
+-- (`rt.mdk`, `sys.mdk`) are written by `scratchProbeManifest`, whose names
+-- these must match.  They cannot be called `runtime` or `io`: the package's own
+-- root is searched before the stdlib, so such a module would import itself.
+export
+runtimeShimModule : String -> String
+runtimeShimModule nonce = runtimeDependencyName nonce ++ ".rt"
+
+export
+ioShimModule : String -> String
+ioShimModule nonce = runtimeDependencyName nonce ++ ".sys"
 
 -- A fresh per-invocation token, drawn at driver time.
 -- OS entropy keeps protocol tags independent of the program's deterministic
@@ -481,7 +495,7 @@ applyEdit (UnitArg _ col) l =
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
 (DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EApp (EVar "seedEnvArgs") (ELit LUnit)) (EVar "assignmentsAndCommand"))))
 (DTypeSig true "sentTagOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "sentTagOf" ((PVar "prefix") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "sentTagOf" ((PVar "prefix") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "sentinelLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "sentinelLine" ((PVar "prefix") (PVar "tag")) (EBinOp "++" (EVar "prefix") (EVar "tag")))
 (DTypeSig true "noncedPrefix" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -496,12 +510,16 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "runtimeDependencyPrefix" () (ELit (LString "np_runtime_dep_")))
 (DTypeSig true "runtimeDependencyName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runtimeDependencyName" ((PVar "nonce")) (EBinOp "++" (EVar "runtimeDependencyPrefix") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "-"))) (ELit (LString "_"))) (EVar "nonce"))))
+(DTypeSig true "runtimeShimModule" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "runtimeShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".rt"))))
+(DTypeSig true "ioShimModule" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "ioShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".sys"))))
 (DTypeSig true "mintNonce" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "mintNonce" (PWild) (EApp (EApp (EVar "nonceBytes") (EApp (EVar "osEntropyBytes") (ELit (LInt 16)))) (ELit (LInt 0))))
 (DTypeSig false "tokensRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))
 (DFunDef false "tokensRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig false "probeTokens" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "probeTokens" ((PVar "src")) (EMatch (EUnOp "!" (EVar "tokensRef")) (arm (PCon "Some" (PTuple (PVar "key") (PVar "toks"))) ((GBool (EBinOp "==" (EVar "key") (EVar "src")))) (EVar "toks")) (arm PWild () (EBlock (DoLet false false (PVar "toks") (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "tokensRef")) (EApp (EVar "Some") (ETuple (EVar "src") (EVar "toks"))))) (DoExpr (EVar "toks"))))))
+(DFunDef false "probeTokens" ((PVar "src")) (EMatch (EUnOp "!" (EVar "tokensRef")) (arm (PCon "Some" (PTuple (PVar "key") (PVar "toks"))) ((GBool (EBinOp "==" (EVar "key") (EVar "src")))) (EVar "toks")) (arm PWild () (EBlock (DoLet false false (PVar "toks") (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tokensRef")) (EApp (EVar "Some") (ETuple (EVar "src") (EVar "toks"))))) (DoExpr (EVar "toks"))))))
 (DTypeSig false "nonceBytes" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "nonceBytes" ((PVar "bytes") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "bytes"))) (ELit (LString "")) (EBlock (DoLet false false (PVar "byte") (EApp (EApp (EVar "$core.index") (EVar "bytes")) (EVar "i"))) (DoLet false false (PVar "padding") (EIf (EBinOp "<" (EVar "byte") (ELit (LInt 10))) (ELit (LString "00")) (EIf (EBinOp "<" (EVar "byte") (ELit (LInt 100))) (ELit (LString "0")) (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "padding") (EApp (EVar "intToString") (EVar "byte"))) (EApp (EApp (EVar "nonceBytes") (EVar "bytes")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))
 (DTypeSig true "freshProbeNonce" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String")))))
@@ -540,7 +558,7 @@ applyEdit (UnitArg _ col) l =
 (DTypeSig true "unquoteLit" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "unquoteLit" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")) (ELit (LChar "\"")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "\"")))) (EApp (EApp (EApp (EApp (EVar "unquoteScan") (EVar "cs")) (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EListLit)) (EVar "None")))))
 (DTypeSig false "unquoteScan" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "unquoteScan" ((PVar "cs") (PVar "i0") (PVar "end") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EApp (EVar "Some") (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EApp (EVar "reverseL") (EVar "acc"))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "\\"))) (EIf (EBinOp ">=" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "end")) (EVar "None") (EMatch (EApp (EVar "unescapeChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "::" (EVar "c") (EVar "acc")))) (arm (PCon "None") () (EVar "None")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EVar "acc"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
+(DFunDef false "unquoteScan" ((PVar "cs") (PVar "i0") (PVar "end") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EApp (EVar "Some") (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EApp (EVar "reverseL") (EVar "acc"))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "\\"))) (EIf (EBinOp ">=" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "end")) (EVar "None") (EMatch (EApp (EVar "unescapeChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "::" (EVar "c") (EVar "acc")))) (arm (PCon "None") () (EVar "None")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
 (DTypeSig false "unescapeChar" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Char"))))
 (DFunDef false "unescapeChar" ((PLit (LChar "n"))) (EApp (EVar "Some") (ELit (LChar "\n"))))
 (DFunDef false "unescapeChar" ((PLit (LChar "t"))) (EApp (EVar "Some") (ELit (LChar "\t"))))
@@ -551,16 +569,16 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "unescapeChar" (PWild) (EVar "None"))
 (DTypeSig true "lookupChunk" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyApp (TyCon "Option") (TyCon "Chunk")))))
 (DFunDef false "lookupChunk" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupChunk" ((PVar "tag") (PCons (PCon "Chunk" (PVar "t") (PVar "ls") (PVar "done")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "t") (EVar "tag")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "Chunk") (EVar "t")) (EVar "ls")) (EVar "done"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupChunk") (EVar "tag")) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "lookupChunk" ((PVar "tag") (PCons (PCon "Chunk" (PVar "t") (PVar "ls") (PVar "done")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "t") (EVar "tag")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "Chunk") (EVar "t")) (EVar "ls")) (EVar "done"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupChunk") (EVar "tag")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "firstNonEmptyLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "firstNonEmptyLine" ((PList)) (ELit (LString "")))
-(DFunDef false "firstNonEmptyLine" ((PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "l")) (ELit (LString ""))) (EApp (EVar "firstNonEmptyLine") (EVar "rest")) (EIf (EVar "otherwise") (EApp (EVar "trimAscii") (EVar "l")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "firstNonEmptyLine" ((PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "l")) (ELit (LString ""))) (EApp (EVar "firstNonEmptyLine") (EVar "rest")) (EIf (EVar "otherwise") (EApp (EVar "trimAscii") (EVar "l")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "userMainName" (TyCon "String"))
 (DFunDef false "userMainName" () (ELit (LString "__probe_user_main__")))
 (DTypeSig true "renameUserMain" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "renameUserMain" ((PVar "src")) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStartsOf") (EVar "src"))) (DoLet false false (PTuple (PVar "toks") (PVar "spans")) (EApp (EVar "probeTokens") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mainHeads") (EVar "starts")) (EVar "toks")) (EVar "spans")) (arm (PList) () (EApp (EVar "blankShebang") (EVar "src"))) (arm (PVar "heads") () (EApp (EVar "blankShebang") (EApp (EVar "joinNl") (EApp (EApp (EApp (EVar "applyEdits") (ELit (LInt 1))) (EApp (EApp (EVar "flatMap") (EVar "headEdits")) (EVar "heads"))) (EApp (EVar "splitNl") (EVar "src"))))))))))
 (DTypeSig false "blankShebang" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "blankShebang" ((PVar "src")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "#!"))) (EVar "src")) (EMatch (EApp (EVar "splitNl") (EVar "src")) (arm (PCons PWild (PVar "rest")) () (EApp (EVar "joinNl") (EBinOp "::" (ELit (LString "")) (EVar "rest")))) (arm (PList) () (EVar "src"))) (EIf (EVar "otherwise") (EVar "src") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "blankShebang" ((PVar "src")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "#!"))) (EVar "src")) (EMatch (EApp (EVar "splitNl") (EVar "src")) (arm (PCons PWild (PVar "rest")) () (EApp (EVar "joinNl") (EBinOp "::" (ELit (LString "")) (EVar "rest")))) (arm (PList) () (EVar "src"))) (EIf (EVar "otherwise") (EVar "src") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DData Private "MainHead" () ((variant "DefHead" (ConPos (TyCon "Int"))) (variant "SigHead" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())
 (DData Private "HeadEdit" () ((variant "RenameMain" (ConPos (TyCon "Int") (TyCon "String"))) (variant "UnitArg" (ConPos (TyCon "Int") (TyCon "Int")))) ())
 (DTypeSig false "editLine" (TyFun (TyCon "HeadEdit") (TyCon "Int")))
@@ -574,7 +592,7 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "mainHeads" ((PVar "starts") (PCons PWild (PVar "toks")) (PCons PWild (PVar "spans"))) (EApp (EApp (EApp (EVar "mainHeads") (EVar "starts")) (EVar "toks")) (EVar "spans")))
 (DFunDef false "mainHeads" (PWild PWild PWild) (EListLit))
 (DTypeSig false "classifyHead" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "MainHead"))))))
-(DFunDef false "classifyHead" ((PVar "starts") (PVar "line") (PVar "xs0") (PVar "xs1")) (ELetGroup ((lgb "go" (clause ((PCons (PCon "TColon") PWild) (PCons (PTuple (PVar "off") PWild) PWild)) (EMatch (EApp (EApp (EVar "offsetToLineColFast") (EVar "starts")) (EVar "off")) (arm (PTuple (PVar "colonLine") (PVar "col")) () (EApp (EApp (EApp (EVar "SigHead") (EVar "line")) (EVar "colonLine")) (EVar "col"))))) (clause ((PCons (PVar "tok") (PVar "toks")) (PCons PWild (PVar "spans"))) (EIf (EApp (EVar "isLayout") (EVar "tok")) (EApp (EApp (EVar "go") (EVar "toks")) (EVar "spans")) (EIf (EVar "otherwise") (EApp (EVar "DefHead") (EVar "line")) (EApp (EVar "__fallthrough__") (ELit LUnit))))) (clause (PWild PWild) (EApp (EVar "DefHead") (EVar "line"))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "xs1"))))
+(DFunDef false "classifyHead" ((PVar "starts") (PVar "line") (PVar "xs0") (PVar "xs1")) (ELetGroup ((lgb "go" (clause ((PCons (PCon "TColon") PWild) (PCons (PTuple (PVar "off") PWild) PWild)) (EMatch (EApp (EApp (EVar "offsetToLineColFast") (EVar "starts")) (EVar "off")) (arm (PTuple (PVar "colonLine") (PVar "col")) () (EApp (EApp (EApp (EVar "SigHead") (EVar "line")) (EVar "colonLine")) (EVar "col"))))) (clause ((PCons (PVar "tok") (PVar "toks")) (PCons PWild (PVar "spans"))) (EIf (EApp (EVar "isLayout") (EVar "tok")) (EApp (EApp (EVar "go") (EVar "toks")) (EVar "spans")) (EIf (EVar "otherwise") (EApp (EVar "DefHead") (EVar "line")) (EApp (EVar "$fallthrough") (ELit LUnit))))) (clause (PWild PWild) (EApp (EVar "DefHead") (EVar "line"))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "xs1"))))
 (DTypeSig false "isLayout" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isLayout" ((PCon "TNewline")) (EVar "True"))
 (DFunDef false "isLayout" ((PCon "TIndent")) (EVar "True"))
@@ -601,7 +619,7 @@ applyEdit (UnitArg _ col) l =
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
 (DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EApp (EVar "seedEnvArgs") (ELit LUnit)) (EVar "assignmentsAndCommand"))))
 (DTypeSig true "sentTagOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "sentTagOf" ((PVar "prefix") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "sentTagOf" ((PVar "prefix") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "sentinelLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "sentinelLine" ((PVar "prefix") (PVar "tag")) (EBinOp "++" (EVar "prefix") (EVar "tag")))
 (DTypeSig true "noncedPrefix" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -616,12 +634,16 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "runtimeDependencyPrefix" () (ELit (LString "np_runtime_dep_")))
 (DTypeSig true "runtimeDependencyName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runtimeDependencyName" ((PVar "nonce")) (EBinOp "++" (EVar "runtimeDependencyPrefix") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "-"))) (ELit (LString "_"))) (EVar "nonce"))))
+(DTypeSig true "runtimeShimModule" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "runtimeShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".rt"))))
+(DTypeSig true "ioShimModule" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "ioShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".sys"))))
 (DTypeSig true "mintNonce" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "mintNonce" (PWild) (EApp (EApp (EVar "nonceBytes") (EApp (EVar "osEntropyBytes") (ELit (LInt 16)))) (ELit (LInt 0))))
 (DTypeSig false "tokensRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))
 (DFunDef false "tokensRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig false "probeTokens" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "probeTokens" ((PVar "src")) (EMatch (EUnOp "!" (EVar "tokensRef")) (arm (PCon "Some" (PTuple (PVar "key") (PVar "toks"))) ((GBool (EBinOp "==" (EVar "key") (EVar "src")))) (EVar "toks")) (arm PWild () (EBlock (DoLet false false (PVar "toks") (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "tokensRef")) (EApp (EVar "Some") (ETuple (EVar "src") (EVar "toks"))))) (DoExpr (EVar "toks"))))))
+(DFunDef false "probeTokens" ((PVar "src")) (EMatch (EUnOp "!" (EVar "tokensRef")) (arm (PCon "Some" (PTuple (PVar "key") (PVar "toks"))) ((GBool (EBinOp "==" (EVar "key") (EVar "src")))) (EVar "toks")) (arm PWild () (EBlock (DoLet false false (PVar "toks") (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tokensRef")) (EApp (EVar "Some") (ETuple (EVar "src") (EVar "toks"))))) (DoExpr (EVar "toks"))))))
 (DTypeSig false "nonceBytes" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "nonceBytes" ((PVar "bytes") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "bytes"))) (ELit (LString "")) (EBlock (DoLet false false (PVar "byte") (EApp (EApp (EVar "$core.index") (EVar "bytes")) (EVar "i"))) (DoLet false false (PVar "padding") (EIf (EBinOp "<" (EVar "byte") (ELit (LInt 10))) (ELit (LString "00")) (EIf (EBinOp "<" (EVar "byte") (ELit (LInt 100))) (ELit (LString "0")) (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "padding") (EApp (EVar "intToString") (EVar "byte"))) (EApp (EApp (EVar "nonceBytes") (EVar "bytes")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))
 (DTypeSig true "freshProbeNonce" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String")))))
@@ -660,7 +682,7 @@ applyEdit (UnitArg _ col) l =
 (DTypeSig true "unquoteLit" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "unquoteLit" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")) (ELit (LChar "\"")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "\"")))) (EApp (EApp (EApp (EApp (EVar "unquoteScan") (EVar "cs")) (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EListLit)) (EVar "None")))))
 (DTypeSig false "unquoteScan" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "unquoteScan" ((PVar "cs") (PVar "i0") (PVar "end") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EApp (EVar "Some") (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EApp (EVar "reverseL") (EVar "acc"))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "\\"))) (EIf (EBinOp ">=" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "end")) (EVar "None") (EMatch (EApp (EVar "unescapeChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "::" (EVar "c") (EVar "acc")))) (arm (PCon "None") () (EVar "None")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EVar "acc"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
+(DFunDef false "unquoteScan" ((PVar "cs") (PVar "i0") (PVar "end") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EApp (EVar "Some") (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EApp (EVar "reverseL") (EVar "acc"))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "\\"))) (EIf (EBinOp ">=" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "end")) (EVar "None") (EMatch (EApp (EVar "unescapeChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "::" (EVar "c") (EVar "acc")))) (arm (PCon "None") () (EVar "None")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
 (DTypeSig false "unescapeChar" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Char"))))
 (DFunDef false "unescapeChar" ((PLit (LChar "n"))) (EApp (EVar "Some") (ELit (LChar "\n"))))
 (DFunDef false "unescapeChar" ((PLit (LChar "t"))) (EApp (EVar "Some") (ELit (LChar "\t"))))
@@ -671,16 +693,16 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "unescapeChar" (PWild) (EVar "None"))
 (DTypeSig true "lookupChunk" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyApp (TyCon "Option") (TyCon "Chunk")))))
 (DFunDef false "lookupChunk" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupChunk" ((PVar "tag") (PCons (PCon "Chunk" (PVar "t") (PVar "ls") (PVar "done")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "t") (EVar "tag")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "Chunk") (EVar "t")) (EVar "ls")) (EVar "done"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupChunk") (EVar "tag")) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "lookupChunk" ((PVar "tag") (PCons (PCon "Chunk" (PVar "t") (PVar "ls") (PVar "done")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "t") (EVar "tag")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "Chunk") (EVar "t")) (EVar "ls")) (EVar "done"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupChunk") (EVar "tag")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "firstNonEmptyLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "firstNonEmptyLine" ((PList)) (ELit (LString "")))
-(DFunDef false "firstNonEmptyLine" ((PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "l")) (ELit (LString ""))) (EApp (EVar "firstNonEmptyLine") (EVar "rest")) (EIf (EVar "otherwise") (EApp (EVar "trimAscii") (EVar "l")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "firstNonEmptyLine" ((PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "l")) (ELit (LString ""))) (EApp (EVar "firstNonEmptyLine") (EVar "rest")) (EIf (EVar "otherwise") (EApp (EVar "trimAscii") (EVar "l")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "userMainName" (TyCon "String"))
 (DFunDef false "userMainName" () (ELit (LString "__probe_user_main__")))
 (DTypeSig true "renameUserMain" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "renameUserMain" ((PVar "src")) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStartsOf") (EVar "src"))) (DoLet false false (PTuple (PVar "toks") (PVar "spans")) (EApp (EVar "probeTokens") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mainHeads") (EVar "starts")) (EVar "toks")) (EVar "spans")) (arm (PList) () (EApp (EVar "blankShebang") (EVar "src"))) (arm (PVar "heads") () (EApp (EVar "blankShebang") (EApp (EVar "joinNl") (EApp (EApp (EApp (EVar "applyEdits") (ELit (LInt 1))) (EApp (EApp (EDictApp "flatMap") (EVar "headEdits")) (EVar "heads"))) (EApp (EVar "splitNl") (EVar "src"))))))))))
 (DTypeSig false "blankShebang" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "blankShebang" ((PVar "src")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "#!"))) (EVar "src")) (EMatch (EApp (EVar "splitNl") (EVar "src")) (arm (PCons PWild (PVar "rest")) () (EApp (EVar "joinNl") (EBinOp "::" (ELit (LString "")) (EVar "rest")))) (arm (PList) () (EVar "src"))) (EIf (EVar "otherwise") (EVar "src") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "blankShebang" ((PVar "src")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "#!"))) (EVar "src")) (EMatch (EApp (EVar "splitNl") (EVar "src")) (arm (PCons PWild (PVar "rest")) () (EApp (EVar "joinNl") (EBinOp "::" (ELit (LString "")) (EVar "rest")))) (arm (PList) () (EVar "src"))) (EIf (EVar "otherwise") (EVar "src") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DData Private "MainHead" () ((variant "DefHead" (ConPos (TyCon "Int"))) (variant "SigHead" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())
 (DData Private "HeadEdit" () ((variant "RenameMain" (ConPos (TyCon "Int") (TyCon "String"))) (variant "UnitArg" (ConPos (TyCon "Int") (TyCon "Int")))) ())
 (DTypeSig false "editLine" (TyFun (TyCon "HeadEdit") (TyCon "Int")))
@@ -694,7 +716,7 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "mainHeads" ((PVar "starts") (PCons PWild (PVar "toks")) (PCons PWild (PVar "spans"))) (EApp (EApp (EApp (EVar "mainHeads") (EVar "starts")) (EVar "toks")) (EVar "spans")))
 (DFunDef false "mainHeads" (PWild PWild PWild) (EListLit))
 (DTypeSig false "classifyHead" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "MainHead"))))))
-(DFunDef false "classifyHead" ((PVar "starts") (PVar "line") (PVar "xs0") (PVar "xs1")) (ELetGroup ((lgb "go" (clause ((PCons (PCon "TColon") PWild) (PCons (PTuple (PVar "off") PWild) PWild)) (EMatch (EApp (EApp (EVar "offsetToLineColFast") (EVar "starts")) (EVar "off")) (arm (PTuple (PVar "colonLine") (PVar "col")) () (EApp (EApp (EApp (EVar "SigHead") (EVar "line")) (EVar "colonLine")) (EVar "col"))))) (clause ((PCons (PVar "tok") (PVar "toks")) (PCons PWild (PVar "spans"))) (EIf (EApp (EVar "isLayout") (EVar "tok")) (EApp (EApp (EVar "go") (EVar "toks")) (EVar "spans")) (EIf (EVar "otherwise") (EApp (EVar "DefHead") (EVar "line")) (EApp (EVar "__fallthrough__") (ELit LUnit))))) (clause (PWild PWild) (EApp (EVar "DefHead") (EVar "line"))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "xs1"))))
+(DFunDef false "classifyHead" ((PVar "starts") (PVar "line") (PVar "xs0") (PVar "xs1")) (ELetGroup ((lgb "go" (clause ((PCons (PCon "TColon") PWild) (PCons (PTuple (PVar "off") PWild) PWild)) (EMatch (EApp (EApp (EVar "offsetToLineColFast") (EVar "starts")) (EVar "off")) (arm (PTuple (PVar "colonLine") (PVar "col")) () (EApp (EApp (EApp (EVar "SigHead") (EVar "line")) (EVar "colonLine")) (EVar "col"))))) (clause ((PCons (PVar "tok") (PVar "toks")) (PCons PWild (PVar "spans"))) (EIf (EApp (EVar "isLayout") (EVar "tok")) (EApp (EApp (EVar "go") (EVar "toks")) (EVar "spans")) (EIf (EVar "otherwise") (EApp (EVar "DefHead") (EVar "line")) (EApp (EVar "$fallthrough") (ELit LUnit))))) (clause (PWild PWild) (EApp (EVar "DefHead") (EVar "line"))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "xs1"))))
 (DTypeSig false "isLayout" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isLayout" ((PCon "TNewline")) (EVar "True"))
 (DFunDef false "isLayout" ((PCon "TIndent")) (EVar "True"))

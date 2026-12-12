@@ -136,7 +136,19 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
 
 import array as A
 import compiler_cli_test_support.{
-  between, boundedInTree, chompNewlines, summarizeSweep, sweepUnits
+  between,
+  boundedInTree,
+  chompNewlines,
+  decodeFrames,
+  summarizeSweep,
+  sweepUnits,
+  dig,
+  replyTo,
+  resultTo,
+  publishes,
+  elems,
+  diagsOf,
+  uriOf,
 }
 import fs.{mkdirAll}
 import json.{
@@ -147,11 +159,22 @@ import json.{
   parse,
   stringify,
 }
-import list.{nub, reverse, somes, sort}
+import list.{drop, nub, reverse, somes, sort, take}
 import path.{basename}
-import string.{contains, join, lines, startsWith, trim, unlines}
-import test.{fail, pass, expectEach, expectEqual, expectTextContainsAll}
-import test_process.{medakaBin, medakaRoot, withScratchDir}
+import string.{
+  contains, countOccurrences, join, lines, split, startsWith, trim, unlines
+}
+import percent.{encodeString}
+import test.{
+  Expectation,
+  fail,
+  pass,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectTextContainsAll,
+}
+import test_process.{makeSymlink, medakaBin, medakaRoot, withScratchDir}
 
 -- # Framing
 
@@ -169,133 +192,27 @@ frame msg =
 utf8Len : String -> Int
 utf8Len s = arrayLength (stringToUtf8Bytes s)
 
--- # Decoding
+-- The program of the rows that open `alpha.api` under the alias `A`.
+aliasedMain : String
+aliasedMain = """import alpha.api as A
 
-headerBytes : Array Int
-headerBytes = stringToUtf8Bytes "Content-Length: "
+main = println A.describe
+"""
 
-separatorBytes : Array Int
-separatorBytes = stringToUtf8Bytes "\r\n\r\n"
+-- The program of the rows that open `beta.api` under the alias `B`.
+betaMain : String
+betaMain = """import beta.api as B
 
-{- | The JSON objects of a framed JSON-RPC response stream, or an `Err`
-   naming the byte offset where the framing stopped making sense.
+main = println B.v
+"""
 
-   Strict by construction: each frame's declared count is consumed exactly,
-   and the bytes that follow must begin the next header or end the stream.
-   A declared count that does not match the body therefore fails here rather
-   than being re-synchronized. -}
-decodeFrames : String -> Result String (List Json)
-decodeFrames out = framesFrom (stringToUtf8Bytes out) 0 []
+-- The publications [objs] make on the document [u], in order.
+publishesOn : List Json -> String -> List Json
+publishesOn objs u = publishes objs |> filter (p => uriOf p == u)
 
-framesFrom : Array Int -> Int -> List Json -> Result String (List Json)
-framesFrom bs i acc
-  | i >= arrayLength bs = Ok (reverse acc)
-  | not (matchesAt bs i headerBytes) =
-    Err
-      "byte \{intToString i}: expected a Content-Length header, found \{debug (peek bs i)}"
-  | otherwise = match digitsAt bs (i + arrayLength headerBytes)
-    None => Err "byte \{intToString i}: Content-Length carries no digits"
-    Some (declared, afterDigits) =>
-      if not (matchesAt bs afterDigits separatorBytes) then
-        Err
-          "byte \{intToString afterDigits}: Content-Length is not followed by a blank line"
-      else
-        bodyFrom bs declared (afterDigits + arrayLength separatorBytes) acc
-
-bodyFrom : Array Int -> Int -> Int -> List Json -> Result String (List Json)
-bodyFrom bs declared start acc =
-  let stop = start + declared
-  if stop > arrayLength bs then
-    Err
-      "byte \{intToString start}: the frame declares \{intToString declared} bytes but only \{intToString (arrayLength bs - start)} remain"
-  else match parse (stringFromUtf8Bytes (A.sliceClamped start stop bs))
-    Err e =>
-      Err
-        "byte \{intToString start}: the \{intToString declared} bytes the frame declares are not one JSON value: \{e}"
-    Ok j => framesFrom bs stop (j :: acc)
-
--- | The byte at `i`, or `-1` past either end, so a scan never has to bound
--- itself twice.
-byteAt : Array Int -> Int -> Int
-byteAt bs i = match A.get i bs
-  Some b => b
-  None => -1
-
-matchesAt : Array Int -> Int -> Array Int -> Bool
-matchesAt bs i pat = matchesFrom bs i pat 0
-
-matchesFrom : Array Int -> Int -> Array Int -> Int -> Bool
-matchesFrom bs i pat j
-  | j >= arrayLength pat = True
-  | byteAt bs (i + j) /= byteAt pat j = False
-  | otherwise = matchesFrom bs i pat (j + 1)
-
--- | The decimal run at `i` and the index just past it, or `None` when `i`
--- is not a digit.
-digitsAt : Array Int -> Int -> Option (Int, Int)
-digitsAt bs i =
-  if isDigitByte (byteAt bs i) then Some (digitsFrom bs i 0) else None
-
-digitsFrom : Array Int -> Int -> Int -> (Int, Int)
-digitsFrom bs i acc =
-  let b = byteAt bs i
-  if isDigitByte b then
-    digitsFrom bs (i + 1) (acc * 10 + (b - 48))
-  else
-    (acc, i)
-
-isDigitByte : Int -> Bool
-isDigitByte b = b >= 48 && b <= 57
-
--- | A short excerpt for a framing failure's message.
-peek : Array Int -> Int -> String
-peek bs i = stringFromUtf8Bytes (A.sliceClamped i (i + 48) bs)
-
--- # Reading a response apart
-
--- | The value at a path of object keys, or `None` at the first key that is
--- absent or whose parent is not an object.
-dig : List String -> Json -> Option Json
-dig [] j = Some j
-dig (k :: rest) j = match get k j
-  None => None
-  Some v => dig rest v
-
--- | The response object carrying `id`, or `None` when the server never
--- answered that request.
-replyTo : Int -> List Json -> Option Json
-replyTo idn objs = match filter (o => get "id" o == Some (JInt idn)) objs
-  o :: _ => Some o
-  [] => None
-
-{- | The `result` of the reply to `id`.
-
-   `Some JNull` (the server answered `null`) and `None` (the server did not
-   answer at all) are different outcomes, and `textDocument/hover` off an
-   identifier is specified to produce the first. -}
-resultTo : Int -> List Json -> Option Json
-resultTo idn objs = match replyTo idn objs
-  None => None
-  Some o => get "result" o
-
-publishes : List Json -> List Json
-publishes objs =
-  filter
-    (o => get "method" o == Some (JString "textDocument/publishDiagnostics"))
-    objs
-
--- | The elements of a JSON array, or `[]` for anything else.
-elems : Option Json -> List Json
-elems (Some (JArray a)) = toList a
-elems _ = []
-
-diagsOf : Json -> List Json
-diagsOf pub = elems (dig ["params", "diagnostics"] pub)
-
-uriOf : Json -> String
-uriOf pub = match dig ["params", "uri"] pub
-  Some (JString u) => u
-  _ => ""
+-- The diagnostics [objs] publish for the document [u].
+onUri : List Json -> String -> List Json
+onUri objs u = publishesOn objs u |> flatMap diagsOf
 
 strField : String -> Json -> String
 strField k j = match get k j
@@ -1560,10 +1477,25 @@ sessionTimeoutSeconds = 180
    own staleness warning or a server that was not well — either of which makes
    every answer below untrustworthy however right it looks. -}
 drive : List Json -> <Exec, IO> (List String, String)
-drive msgs =
+drive msgs = driveWith "printf '%s' \"$1\" | \"$2\" lsp" [] msgs
+
+{- | `drive` with the server started in `dir` and `MEDAKA_ROOT` unset, as an
+   editor starts it in a user's project: the stdlib is then wherever the binary
+   is, and nothing in `dir` supplies it. -}
+driveIn : String -> List Json -> <Exec, IO> (List String, String)
+driveIn dir msgs =
+  driveWith
+    "cd \"$3\" && printf '%s' \"$1\" | env -u MEDAKA_ROOT \"$2\" lsp"
+    [dir]
+    msgs
+
+driveWith : String ->
+  List String ->
+  List Json ->
+  <Exec, IO> (List String, String)
+driveWith script extra msgs =
   let stream = join "" (map frame msgs)
-  let args =
-    ["-c", "printf '%s' \"$1\" | \"$2\" lsp", "sh", stream, medakaBin ()]
+  let args = ["-c", script, "sh", stream, medakaBin ()] ++ extra
   match boundedInTree sessionTimeoutSeconds "sh" args
     Err e => (["could not spawn medaka lsp: \{e}"], "")
     Ok (code, out, err) =>
@@ -1677,12 +1609,1922 @@ test "unreadable manifest publishes a source-less diagnostic" = withScratchDir
               expectEqual [Some (JInt 1)] (map (get "severity") diagnostics),
             ),
             (
+              "code",
+              expectEqual
+                [Some (JString "R-PACKAGE-MANIFEST")]
+                (map (get "code") diagnostics),
+            ),
+            (
               "message retained",
               expectTextContainsAll
-                ["cannot read `[target]`", "medaka.toml"]
+                ["medaka.toml: cannot read the manifest: "]
                 (join "\n" (map (strField "message") diagnostics)),
             ),
           ])
+
+-- A project whose manifest names, at its line 5, a profile the profile table
+-- does not know, and whose entry is [main].
+unknownTargetProject : String -> String -> <FileWrite, IO> Result String Unit
+unknownTargetProject dir main = layOut "\{dir}/app" [
+  (
+    "medaka.toml",
+    "[package]\nname = \"app\"\n\n[target]\nprofile = \"nope\"\n",
+  ),
+  ("main.mdk", main),
+]
+
+-- An unknown `[target] profile` is published on the manifest at its line,
+-- coded as the package graph's faults are, and on the open buffer at the start
+-- of its first line, whether the buffer imports nothing or a stdlib module.
+targetFaultRow : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+targetFaultRow main dir = match unknownTargetProject dir main
+  Err e => fail e
+  Ok _ =>
+    let uri = "file://\{dir}/app/main.mdk"
+    let manifest = "\{realDir dir}/app/medaka.toml"
+    let (errors, out) = drive [didOpenMsg uri main, bye]
+    match decodeFrames out
+      Err e => fail e
+      Ok objs =>
+        let onManifest = onUri objs "file://\{manifest}"
+        let onBuffer =
+          filter
+            (d => get "code" d == Some (JString "R-PACKAGE-MANIFEST"))
+            (onUri objs uri)
+        expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "manifest code",
+            expectEqual
+              [Some (JString "R-PACKAGE-MANIFEST")]
+              (map (get "code") onManifest),
+          ),
+          (
+            "at the profile line",
+            expectEqual [Some (coordRange 4 0 0)] (map (get "range") onManifest),
+          ),
+          (
+            "located text",
+            expectTextContainsAll
+              ["\{manifest}:5: unknown target `nope` (known: "]
+              (join "\n" (map (strField "message") onManifest)),
+          ),
+          (
+            "buffer at the start",
+            expectEqual [Some (coordRange 0 0 0)] (map (get "range") onBuffer),
+          ),
+          (
+            "same message on both",
+            expectEqual
+              (map (strField "message") onManifest)
+              (map (strField "message") onBuffer),
+          ),
+        ]
+
+test "an unknown [target] profile is the manifest's fault at its line, for a buffer without imports" =
+  withScratchDir (targetFaultRow "main = println \"hi\"\n")
+
+test "an unknown [target] profile is the manifest's fault at its line, for a buffer with a stdlib import" =
+  withScratchDir (targetFaultRow stdlibImporter)
+
+-- A server started in a project reads the stdlib the prelude came from, not
+-- `./stdlib` of its working directory.
+stdlibImporter : String
+stdlibImporter = """import list.{reverse}
+
+main = println (reverse [1, 2])
+"""
+
+test "a stdlib import resolves for a server started in a project" = withScratchDir
+  (dir => match layOut dir [("lst.mdk", stdlibImporter)]
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://" ++ dir ++ "/lst.mdk"
+      let (errors, out) = driveIn dir [didOpenMsg uri stdlibImporter, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the buffer is clean",
+            expectEqual
+              [[]]
+              (map diagsOf (filter (p => uriOf p == uri) (publishes objs))),
+          ),
+        ])
+
+test "a stdlib import resolves again after a change in a project with a manifest" = withScratchDir
+  (dir => match layOut dir [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("main.mdk", stdlibImporter),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://" ++ dir ++ "/main.mdk"
+      let (errors, out) = driveIn dir [
+        didOpenMsg uri stdlibImporter,
+        didChangeMsg uri stdlibImporter,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "both analyses are clean",
+            expectEqual
+              [[], []]
+              (map diagsOf (filter (p => uriOf p == uri) (publishes objs))),
+          ),
+        ])
+
+test "a package fault is published on the manifest and on the open buffer" = withScratchDir
+  (dir => match packageFaultProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://" ++ dir ++ "/app/main.mdk"
+      let manifestUri = "file://" ++ dir ++ "/app/medaka.toml"
+      let (errors, out) = drive [
+        didOpenMsg uri betaMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          ("buffer count", expectEqual 1 (length (onUri objs uri))),
+          (
+            "buffer at the start",
+            expectEqual
+              [Some (coordRange 0 0 0)]
+              (map (get "range") (onUri objs uri)),
+          ),
+          (
+            "buffer code",
+            expectEqual
+              [Some (JString "R-PACKAGE-MANIFEST")]
+              (map (get "code") (onUri objs uri)),
+          ),
+          (
+            "same message on both",
+            expectEqual
+              (map (strField "message") (onUri objs manifestUri))
+              (map (strField "message") (onUri objs uri)),
+          ),
+          (
+            "manifest keeps its own",
+            expectEqual 1 (length (onUri objs manifestUri)),
+          ),
+        ])
+
+-- [dir] as its real path: the server names a file that is not open by its
+-- real path.
+realDir : String -> <FileRead> String
+realDir dir = resultOr dir (canonicalizePath dir)
+
+gammaAlphaApi : String
+gammaAlphaApi =
+  """import gamma.core as G
+
+export
+describe : String
+describe = G.version
+"""
+
+gammaCore1 : String
+gammaCore1 = """export
+version : String
+version = "gamma-1"
+"""
+
+gammaCore2 : String
+gammaCore2 = """export
+version : String
+version = "gamma-2"
+"""
+
+apponlyApi : String
+apponlyApi =
+  """import apponly as G
+
+export
+describe : String
+describe = G.version
+"""
+
+brokenUtil : String
+brokenUtil = """export
+f : Int -> Int
+f x = = 1
+"""
+
+depMSrc : String
+depMSrc = """export
+g : Int
+g = 1
+"""
+
+plainUtilF : String
+plainUtilF = """export
+f : Int
+f = 1
+"""
+
+-- A project whose entry manifest replaces `alpha`'s requirement of `gamma`.
+overrideProject : String -> <FileWrite, IO> Result String Unit
+overrideProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\ngamma = \"../gamma2\"\n",
+    ),
+    ("main.mdk", aliasedMain),
+  ]
+  _ <- layOut "\{dir}/alpha" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"alpha\"\n\n[dependencies]\ngamma = \"../gamma1\"\n",
+    ),
+    (
+      "api.mdk",
+      gammaAlphaApi,
+    ),
+  ]
+  _ <- layOut "\{dir}/gamma1" [
+    ("medaka.toml", "[package]\nname = \"gamma\"\n"),
+    ("core.mdk", gammaCore1),
+  ]
+  layOut "\{dir}/gamma2" [
+    ("medaka.toml", "[package]\nname = \"gamma\"\n"),
+    ("core.mdk", gammaCore2),
+  ]
+
+test "a requirement the root manifest replaced is published on the manifest that holds it" = withScratchDir
+  (dir => match overrideProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/alpha/medaka.toml"
+      let (errors, out) = drive [
+        didOpenMsg uri aliasedMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          ("one note", expectEqual 1 (length (onUri objs manifestUri))),
+          (
+            "code",
+            expectEqual
+              [Some (JString "W-PACKAGE-OVERRIDE")]
+              (map (get "code") (onUri objs manifestUri)),
+          ),
+          (
+            "a warning",
+            expectEqual
+              [Some (JInt 2)]
+              (map (get "severity") (onUri objs manifestUri)),
+          ),
+          (
+            "at the replaced line",
+            expectEqual
+              [Some (coordRange 4 0 0)]
+              (map (get "range") (onUri objs manifestUri)),
+          ),
+          (
+            "text",
+            expectEqual
+              [
+                "\{dir}/app/../alpha/medaka.toml:5: note: dependency `gamma` of `alpha` (`\{dir}/app/../alpha/../gamma1`) is replaced by the root manifest's `gamma = \"../gamma2\"` (\{dir}/app/medaka.toml:6).",
+              ]
+              (map (strField "message") (onUri objs manifestUri)),
+          ),
+          ("the buffer stays clean", expectEqual 0 (length (onUri objs uri))),
+        ])
+
+-- The checks of a row whose fault is in a module other than the open buffer:
+-- no process error, one diagnostic on [moduleUri] and one on [uri], the
+-- buffer's `R-MODULE-LOAD`, and the same message on both; [more] are the row's
+-- own.
+expectFaultOnBoth : String ->
+  String ->
+  List String ->
+  List Json ->
+  List (String, Expectation) ->
+  Expectation
+expectFaultOnBoth uri moduleUri errors objs more =
+  expectEach
+    ([
+        ("process", expectEqual [] errors),
+        ("module count", expectEqual 1 (length (onUri objs moduleUri))),
+        ("buffer count", expectEqual 1 (length (onUri objs uri))),
+        (
+          "buffer code",
+          expectEqual
+            [Some (JString "R-MODULE-LOAD")]
+            (map (get "code") (onUri objs uri)),
+        ),
+        (
+          "same message on both",
+          expectEqual
+            (map (strField "message") (onUri objs moduleUri))
+            (map (strField "message") (onUri objs uri)),
+        ),
+      ]
+      ++ more)
+
+-- `alpha`, a dependency, imports a module only `app`, its dependent, has.
+-- [depPath] is the manifest's path to `alpha`, [alphaDir] where `alpha` lies
+-- under [dir].
+upwardProject : String -> String -> String -> <FileWrite, IO> Result String Unit
+upwardProject dir depPath alphaDir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"\{depPath}\"\n",
+    ),
+    ("apponly.mdk", "export\nversion : String\nversion = \"app\"\n"),
+    ("main.mdk", aliasedMain),
+  ]
+  layOut "\{dir}/\{alphaDir}" [
+    ("medaka.toml", "[package]\nname = \"alpha\"\n"),
+    ("api.mdk", apponlyApi),
+  ]
+
+test "an import fault in a dependency's module is published on the open buffer too" = withScratchDir
+  (dir => match upwardProject dir "../alpha" "alpha"
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let moduleUri = "file://\{realDir dir}/alpha/api.mdk"
+      let (errors, out) = drive [
+        didOpenMsg uri aliasedMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectFaultOnBoth uri moduleUri errors objs [
+          (
+            "buffer at the start",
+            expectEqual
+              [Some (coordRange 0 0 0)]
+              (map (get "range") (onUri objs uri)),
+          ),
+        ])
+
+-- The entry of the project below: `d`'s `api`, imported by its name.
+nestedMain : String
+nestedMain = """import d.api as A
+
+main = println A.val
+"""
+
+-- `app` depends on `d`; `d/api.mdk` imports `inner.y` by its directory, and
+-- `inner` is a package nested in `d`, not a module of `d`.
+nestedDepProject : String -> <FileWrite, IO> Result String Unit
+nestedDepProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nd = \"../d\"\n",
+    ),
+    ("main.mdk", nestedMain),
+  ]
+  _ <- layOut "\{dir}/d" [
+    ("medaka.toml", "[package]\nname = \"d\"\n"),
+    (
+      "api.mdk",
+      """import inner.y as Y
+
+export
+val : String
+val = Y.val
+""",
+    ),
+  ]
+  layOut "\{dir}/d/inner" [
+    ("medaka.toml", "[package]\nname = \"inner\"\n"),
+    (
+      "y.mdk",
+      """export
+val : String
+val = "inner"
+""",
+    ),
+  ]
+
+test "an import fault in a package nested in a dependency is published on the entry buffer too" = withScratchDir
+  (dir => match nestedDepProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let moduleUri = "file://\{realDir dir}/d/api.mdk"
+      let (errors, out) = drive [
+        didOpenMsg uri nestedMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectFaultOnBoth uri moduleUri errors objs [])
+
+test "an import fault in a dependency's module under the project directory is published on the open buffer too" = withScratchDir
+  (dir => match upwardProject dir "./vendor/alpha" "app/vendor/alpha"
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let moduleUri = "file://\{realDir dir}/app/vendor/alpha/api.mdk"
+      let (errors, out) = drive [
+        didOpenMsg uri aliasedMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectFaultOnBoth uri moduleUri errors objs [])
+
+-- The entry imports `helper`, a module of its own package, and `helper`
+-- imports a module the dependency `dep` does not have.
+ownModuleFaultProject : String -> <FileWrite, IO> Result String Unit
+ownModuleFaultProject dir = do
+  _ <- layOut "\{dir}/dep" [
+    ("medaka.toml", "[package]\nname = \"dep\"\n"),
+    ("m.mdk", """export
+g : Int
+g = 1
+"""),
+  ]
+  layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+    ),
+    (
+      "helper.mdk",
+      """import dep.nothere.{h}
+
+export
+h2 : Int
+h2 = h
+""",
+    ),
+    ("main.mdk", ownModuleMain),
+  ]
+
+-- The entry of the rows over `ownModuleFaultProject`.
+ownModuleMain : String
+ownModuleMain = """import helper as H
+
+main = println (intToString H.h2)
+"""
+
+test "an import fault in another module of the entry's own package is published on that module only" = withScratchDir
+  (dir => match ownModuleFaultProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let moduleUri = "file://\{realDir dir}/app/helper.mdk"
+      let (errors, out) = drive [didOpenMsg uri ownModuleMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the module's fault",
+            expectAll [
+              expectEqual 1 (length (onUri objs moduleUri)),
+              expectTextContainsAll
+                ["R-MODULE-LOAD"]
+                (stringify (jArray (onUri objs moduleUri))),
+            ],
+          ),
+          (
+            "no module-load fault on the buffer",
+            expectEqual
+              []
+              (filter
+                (d => get "code" d == Some (JString "R-MODULE-LOAD"))
+                (onUri objs uri)),
+          ),
+        ])
+
+-- A project whose manifest names a directory that does not exist.
+packageFaultProject : String -> <FileWrite, IO> Result String Unit
+packageFaultProject dir = match mkdirAll (dir ++ "/app")
+  Err e => Err e
+  Ok _ => layOut dir [
+    (
+      "app/medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nbeta = \"../beta\"\n",
+    ),
+    ("app/main.mdk", betaMain),
+  ]
+
+{- | `drive` with a disk edit in the middle of the session: [first] is
+   written, the server's output is awaited until it holds [published]
+   publications, the shell command [edit] runs, then [rest] is written. The
+   output goes to [outFile] so that the script can watch it; a server that
+   never publishes stops the wait after about a minute. -}
+driveEditing : String ->
+  List Json ->
+  Int ->
+  String ->
+  List Json ->
+  <Exec, IO> (List String, String)
+driveEditing outFile first published edit rest =
+  driveWith
+    "o=\"$4\"; : > \"$o\"; { printf '%s' \"$1\"; n=0; until [ \"$(grep -o publishDiagnostics \"$o\" | wc -l)\" -ge \"$5\" ] || [ $n -ge 600 ]; do sleep 0.1; n=$((n+1)); done; sh -c \"$6\"; printf '%s' \"$3\"; } | \"$2\" lsp > \"$o\"; s=$?; cat \"$o\"; exit $s"
+    [join "" (map frame rest), outFile, intToString published, edit]
+    first
+
+-- Every published URI that names a file through `..`.
+dotDotUris : List Json -> List String
+dotDotUris objs = filter (contains "/../") (map uriOf (publishes objs))
+
+-- How many diagnostics each publication for [u] carried, in order.
+countsOn : List Json -> String -> List Int
+countsOn objs u = publishesOn objs u |> map (p => length (diagsOf p))
+
+-- [path] as a `file:` URI, each segment percent-encoded.
+encodedUri : String -> String
+encodedUri path = "file://" ++ join "/" (map encodeString (split "/" path))
+
+test "a package fault the disk repairs is cleared on the manifest" = withScratchDir
+  (dir => match packageFaultProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/app/medaka.toml"
+      let mainSrc = betaMain
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg uri mainSrc]
+          2
+          "mkdir -p '\{dir}/beta' && printf 'export\\nv : String\\nv = \"b\"\\n' > '\{dir}/beta/api.mdk' && printf '[package]\\nname = \"beta\"\\n' > '\{dir}/beta/medaka.toml'"
+          [didChangeMsg uri mainSrc, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "manifest faulted, then cleared",
+            expectEqual [1, 0] (countsOn objs manifestUri),
+          ),
+          (
+            "buffer faulted, then clean",
+            expectEqual [1, 0] (countsOn objs uri),
+          ),
+          ("no URI through ..", expectEqual [] (dotDotUris objs)),
+        ])
+
+-- A project whose manifest has [manifestText] and whose only file imports nothing.
+soloProject : String -> String -> <FileWrite, IO> Result String Unit
+soloProject dir manifestText = layOut "\{dir}/app" [
+  ("medaka.toml", manifestText),
+  ("main.mdk", soloMain),
+]
+
+soloMain : String
+soloMain = "main = println \"hi\"\n"
+
+refusedManifest : String
+refusedManifest = "[package]\nname = \"app\"\nx = junk\n"
+
+missingDepManifest : String
+missingDepManifest =
+  "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
+
+-- The checks of a buffer that imports nothing in a project whose manifest is
+-- refused: one fault on the manifest and the same one at the start of the
+-- buffer, in `check`'s code, and no URI through `..`.
+expectGraphFaultOnBoth : String ->
+  String ->
+  List String ->
+  List Json ->
+  String ->
+  Expectation
+expectGraphFaultOnBoth uri manifestUri errors objs wording = expectEach [
+  ("process", expectEqual [] errors),
+  ("manifest count", expectEqual 1 (length (onUri objs manifestUri))),
+  ("buffer count", expectEqual 1 (length (onUri objs uri))),
+  (
+    "buffer at the start",
+    expectEqual [Some (coordRange 0 0 0)] (map (get "range") (onUri objs uri)),
+  ),
+  (
+    "codes",
+    expectEqual
+      [Some (JString "R-PACKAGE-MANIFEST"), Some (JString "R-PACKAGE-MANIFEST")]
+      (map (get "code") (onUri objs manifestUri ++ onUri objs uri)),
+  ),
+  (
+    "same message on both",
+    expectEqual
+      (map (strField "message") (onUri objs manifestUri))
+      (map (strField "message") (onUri objs uri)),
+  ),
+  (
+    "check's wording",
+    expectEqual
+      [True]
+      (map (d => contains wording (strField "message" d)) (onUri objs uri)),
+  ),
+  ("no URI through ..", expectEqual [] (dotDotUris objs)),
+]
+
+test "a refused manifest line is published on the manifest and on a buffer that imports nothing" = withScratchDir
+  (dir => match soloProject dir refusedManifest
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/app/medaka.toml"
+      let (errors, out) = drive [didOpenMsg uri soloMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          expectGraphFaultOnBoth
+            uri
+            manifestUri
+            errors
+            objs
+            "medaka.toml:3: the line `x = junk` is not read")
+
+test "a missing path dependency is published on the manifest and on a buffer that imports nothing" = withScratchDir
+  (dir => match soloProject dir missingDepManifest
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/app/medaka.toml"
+      let (errors, out) = drive [didOpenMsg uri soloMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          expectGraphFaultOnBoth
+            uri
+            manifestUri
+            errors
+            objs
+            "dependency `x` names a directory that does not exist")
+
+test "a manifest the disk repairs is cleared on a buffer that imports nothing" = withScratchDir
+  (dir => match soloProject dir refusedManifest
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/app/medaka.toml"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg uri soloMain]
+          2
+          "printf '[package]\\nname = \"app\"\\n' > '\{dir}/app/medaka.toml'"
+          [didChangeMsg uri soloMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "manifest faulted, then cleared",
+            expectEqual [1, 0] (countsOn objs manifestUri),
+          ),
+          (
+            "buffer faulted, then clean",
+            expectEqual [1, 0] (countsOn objs uri),
+          ),
+          ("no URI through ..", expectEqual [] (dotDotUris objs)),
+        ])
+
+-- `app` depends on `dep`, whose manifest holds a refused line at its line 3.
+depFaultProject : String -> <FileWrite, IO> Result String Unit
+depFaultProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+    ),
+  ]
+  layOut "\{dir}/dep" [
+    ("medaka.toml", "[package]\nname = \"dep\"\nx = junk\n"),
+    ("m.mdk", "export\ntwo : Int\ntwo = 2\n"),
+  ]
+
+-- `alpha` and `beta` each require `gamma` at another directory: the fault is at
+-- line 5 of `alpha`'s manifest and line 6 of `beta`'s.
+twoRootsProject : String -> <FileWrite, IO> Result String Unit
+twoRootsProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\nbeta = \"../beta\"\n",
+    ),
+  ]
+  _ <- layOut "\{dir}/alpha" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"alpha\"\n\n[dependencies]\ngamma = \"../gamma1\"\n",
+    ),
+  ]
+  _ <- layOut "\{dir}/beta" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"beta\"\n\n\n[dependencies]\ngamma = \"../gamma2\"\n",
+    ),
+  ]
+  _ <- layOut "\{dir}/gamma1" [("medaka.toml", "[package]\nname = \"gamma\"\n")]
+  layOut "\{dir}/gamma2" [("medaka.toml", "[package]\nname = \"gamma\"\n")]
+
+faultDepImporter : String
+faultDepImporter = """import dep.m.{two}
+
+main = println (debug two)
+"""
+
+-- The project [lay] lays out under the scratch directory [dir], with the
+-- server driven by the messages [msgs] makes from the URI of `app/main.mdk`:
+-- the process is quiet, and the rows [rows] makes from the directory, that URI
+-- and the decoded answers hold.
+projectRows : (String -> <FileWrite, IO> Result String Unit) ->
+  (String -> List Json) ->
+  (String -> String -> List Json -> <FileRead> List (String, Expectation)) ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+projectRows lay msgs rows dir = match lay dir
+  Err e => fail e
+  Ok _ =>
+    let uri = "file://\{dir}/app/main.mdk"
+    let (errors, out) = drive (msgs uri ++ [bye])
+    match decodeFrames out
+      Err e => fail e
+      Ok objs =>
+        expectEach (("process", expectEqual [] errors) :: rows dir uri objs)
+
+-- `app/main.mdk` holding [main] is opened in the project [lay] lays out under
+-- the scratch directory: each of [sites], a manifest below that directory and
+-- the 1-based lines of its faults, has one diagnostic at each line and column
+-- 0, and the buffer has the fault once, at its start.
+faultLinesRow : (String -> <FileWrite, IO> Result String Unit) ->
+  String ->
+  List (String, List Int) ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+faultLinesRow lay main sites =
+  projectRows
+    lay
+    (uri => [didOpenMsg uri main])
+    (dir uri objs =>
+      let onBuffer =
+        filter
+          (d => get "code" d == Some (JString "R-PACKAGE-MANIFEST"))
+          (onUri objs uri)
+      (
+          "buffer at the start, once",
+          expectEqual [Some (coordRange 0 0 0)] (map (get "range") onBuffer),
+        )
+        :: map
+          ((manifest, atLines) => (
+            manifest,
+            expectEqual
+              (map (line => Some (coordRange (line - 1) 0 0)) atLines)
+              (map
+                (get "range")
+                (onUri objs "file://\{realDir dir}/\{manifest}")),
+          ))
+          sites)
+
+test "a refused manifest line is published at its line, for a buffer that imports nothing" =
+  withScratchDir
+    (faultLinesRow
+      (dir => soloProject dir refusedManifest)
+      soloMain
+      [("app/medaka.toml", [3])])
+
+test "a refused manifest line is published at its line, for a buffer with a stdlib import" =
+  withScratchDir
+    (faultLinesRow
+      (dir => soloProject dir refusedManifest)
+      stdlibImporter
+      [("app/medaka.toml", [3])])
+
+test "a refused line in a dependency's manifest is published at its line, for a buffer that imports nothing" =
+  withScratchDir
+    (faultLinesRow depFaultProject soloMain [("dep/medaka.toml", [3])])
+
+test "a refused line in a dependency's manifest is published at its line, for a buffer that imports the dependency" =
+  withScratchDir
+    (faultLinesRow depFaultProject faultDepImporter [("dep/medaka.toml", [3])])
+
+test "a two-roots fault is published on each manifest at its line, for a buffer that imports nothing" =
+  withScratchDir
+    (faultLinesRow twoRootsProject soloMain [
+      ("alpha/medaka.toml", [5]),
+      ("beta/medaka.toml", [6]),
+    ])
+
+-- Two faults in one manifest, at its lines 3 and 4.
+severalFaultsManifest : String
+severalFaultsManifest = "[package]\nname = \"app\"\nsite-root = 5\nx = junk\n"
+
+-- A manifest with several faults publishes one diagnostic per fault, each at
+-- its line and once, the package graph's before the root-only keys', and the
+-- buffer carries every fault's text once in its one diagnostic.
+test "two faults in one manifest are published at their own lines, once each, and joined once on the buffer" =
+  withScratchDir
+    (projectRows
+      (dir => soloProject dir severalFaultsManifest)
+      (uri => [didOpenMsg uri soloMain])
+      (dir uri objs =>
+        let onBuffer = onUri objs uri
+        let joined = unlines (map (strField "message") onBuffer)
+        [
+          (
+            "the manifest: two diagnostics, at lines 4 and 3",
+            expectEqual
+              [Some (coordRange 3 0 0), Some (coordRange 2 0 0)]
+              (map
+                (get "range")
+                (onUri objs "file://\{realDir dir}/app/medaka.toml")),
+          ),
+          ("the buffer: one diagnostic", expectEqual 1 (length onBuffer)),
+          (
+            "the buffer's text holds each fault once",
+            expectEqual
+              [1, 1]
+              (map
+                (fault => countOccurrences fault joined)
+                [
+                  "`site-root` is not a string",
+                  "the line `x = junk` is not read"
+                ]),
+          ),
+        ]))
+
+-- `depFaultProject`, with a fault in `app`'s manifest too, at its line 3.
+bothFaultedProject : String -> <FileWrite, IO> Result String Unit
+bothFaultedProject dir = do
+  _ <- depFaultProject dir
+  layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\nsite-root = 5\n[dependencies]\ndep = \"../dep\"\n",
+    ),
+  ]
+
+test "a fault in the root manifest and one in a dependency's are each published once, on their own manifest" =
+  withScratchDir
+    (faultLinesRow bothFaultedProject faultDepImporter [
+      ("app/medaka.toml", [3]),
+      ("dep/medaka.toml", [3]),
+    ])
+
+test "a manifest that cannot be read is published at the start of the manifest" = withScratchDir
+  (dir => match mkdirAll (dir ++ "/app/medaka.toml")
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let (errors, out) = drive [didOpenMsg uri soloMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "no line",
+            expectEqual
+              [Some (coordRange 0 0 0)]
+              (map
+                (get "range")
+                (onUri objs "file://\{realDir dir}/app/medaka.toml")),
+          ),
+        ])
+
+-- The `[target]` reader and the package graph both judge these manifests; the
+-- server states each fault once per file.  A manifest that cannot be read has
+-- no line, so its one diagnostic is at the start of its first line.
+test "a [target] fault and an unreadable manifest are each published once per file" = withScratchDir
+  (dir => expectEach [
+    (
+      "unknown [target] profile",
+      faultLinesRow
+        (d => unknownTargetProject d soloMain)
+        soloMain
+        [("app/medaka.toml", [5])]
+        "\{dir}/target",
+    ),
+    (
+      "unreadable manifest",
+      faultLinesRow
+        (d => mkdirAll "\{d}/app/medaka.toml")
+        soloMain
+        [("app/medaka.toml", [1])]
+        "\{dir}/unread",
+    ),
+  ])
+
+-- The internal-extern rows: the server refuses an internal extern as `check`
+-- does without `--allow-internal`.  Trusted are the stdlib's modules and, when
+-- the entry project's manifest says `allow-internal = true`, the project's own
+-- modules; a dependency's are never.
+internalMain : String
+internalMain = "main = println (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))\n"
+
+internalFixed : String
+internalFixed = "main = println 1\n"
+
+internalDepModule : String
+internalDepModule =
+  "export\nfirst : Int\nfirst = arrayGetUnsafe 0 (arrayFromList [1, 2, 3])\n"
+
+internalDepImporter : String
+internalDepImporter = "import dep.m.{first}\n\nmain = println (debug first)\n"
+
+-- Whether a manifest sets `allow-internal`.
+data Grant = Granted | Withheld
+
+-- `app` holding [main], with `allow-internal` set as [grant] says.
+internalSoloProject : Grant ->
+  String ->
+  String ->
+  <FileWrite, IO> Result String Unit
+internalSoloProject grant main dir = layOut "\{dir}/app" [
+  ("medaka.toml", internalManifest grant []),
+  ("main.mdk", main),
+]
+
+-- A manifest of `app` with `allow-internal` set as [grant] says, and [deps].
+internalManifest : Grant -> List String -> String
+internalManifest grant deps =
+  let granted = match grant
+    Granted => "allow-internal = true\n"
+    Withheld => ""
+  let section = if isEmpty deps then "" else "[dependencies]\n\{unlines deps}"
+  "[package]\nname = \"app\"\n\{granted}\{section}"
+
+-- `app` imports `dep`, whose manifest grants `allow-internal` and whose module
+-- uses an internal extern; `app` grants it or not as [rootGrant] says.
+internalDepProject : Grant -> String -> <FileWrite, IO> Result String Unit
+internalDepProject rootGrant dir = do
+  _ <- layOut "\{dir}/app" [
+    ("medaka.toml", internalManifest rootGrant ["dep = \"../dep\""]),
+    ("main.mdk", internalDepImporter),
+  ]
+  layOut "\{dir}/dep" [
+    ("medaka.toml", "[package]\nname = \"dep\"\nallow-internal = true\n"),
+    ("m.mdk", internalDepModule),
+  ]
+
+-- The codes and the start `line:character` of each diagnostic on [u].
+codesAt : List Json -> String -> List (String, String)
+codesAt objs u =
+  map (d => (strField "code" d, endpoint "start" d)) (onUri objs u)
+
+internalRefusal : String
+internalRefusal = "R-INTERNAL-EXTERN"
+
+-- `app` holding `internalMain`, `allow-internal` set as [grant] says, driven
+-- by the messages [msgs] makes from the buffer's URI; [rows] makes the rows
+-- the decoded answers have to hold from that URI.
+internalBufferRow : Grant ->
+  (String -> List Json) ->
+  (String -> List Json -> List (String, Expectation)) ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+internalBufferRow grant msgs rows = projectRows (internalSoloProject
+  grant
+  internalMain) msgs (_ uri objs =>
+  rows uri objs)
+
+test "an internal extern in a buffer of a project without the grant is refused at its use" =
+  withScratchDir
+    (internalBufferRow
+      Withheld
+      (uri => [didOpenMsg uri internalMain])
+      (uri objs => [
+        (
+          "refused at 0:16",
+          expectEqual [(internalRefusal, "0:16")] (codesAt objs uri),
+        ),
+      ]))
+
+test "an internal extern in a buffer of a project with the grant is accepted" =
+  withScratchDir
+    (internalBufferRow
+      Granted
+      (uri => [didOpenMsg uri internalMain])
+      (uri objs => [("none", expectEqual [] (codesAt objs uri))]))
+
+test "a refused internal extern the edit repairs is cleared" =
+  withScratchDir
+    (internalBufferRow
+      Withheld
+      (uri => [didOpenMsg uri internalMain, didChangeMsg uri internalFixed])
+      (uri objs =>
+        [("refused, then clean", expectEqual [1, 0] (countsOn objs uri))]))
+
+-- The buffer imports a dependency whose own manifest grants `allow-internal`:
+-- the refusal is on the dependency's file, whether or not the root grants it.
+depRefusedRow : Grant -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+depRefusedRow rootGrant =
+  projectRows
+    (internalDepProject rootGrant)
+    (uri => [didOpenMsg uri internalDepImporter])
+    (dir uri objs => [
+      (
+        "refused on the dependency's file",
+        expectEqual
+          [(internalRefusal, "2:8")]
+          (codesAt objs "file://\{realDir dir}/dep/m.mdk"),
+      ),
+      (
+        "none on the buffer, as `check --json` buckets it",
+        expectEqual [] (codesAt objs uri),
+      ),
+    ])
+
+test "a dependency's internal extern is refused though its own manifest grants it, whether or not the root grants its own" = withScratchDir
+  (dir => expectEach [
+    ("root withholds", depRefusedRow Withheld "\{dir}/withheld"),
+    ("root grants", depRefusedRow Granted "\{dir}/granted"),
+  ])
+
+-- A file at [path], opened in the editor, is trusted whether or not it
+-- imports.
+openTrustedFile : String -> <Exec, IO, FileRead> Expectation
+openTrustedFile path = match readFile path
+  Err e => fail "could not read \{path}: \{e}"
+  Ok text =>
+    let uri = "file://\{path}"
+    let (errors, out) = drive [didOpenMsg uri text, bye]
+    match decodeFrames out
+      Err e => fail e
+      Ok objs => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "no internal-extern refusal",
+          expectEqual
+            []
+            (filter (c => fst c == internalRefusal) (codesAt objs uri)),
+        ),
+      ]
+
+test "a stdlib file opened in the editor is not refused for its internal externs" = expectEach
+  [
+    ("array", openTrustedFile "\{medakaRoot ()}/stdlib/array.mdk"),
+    (
+      "nested crypto/hmac",
+      openTrustedFile "\{medakaRoot ()}/stdlib/crypto/hmac.mdk",
+    ),
+  ]
+
+test "a compiler file opened in the editor is not refused for its internal externs" =
+  openTrustedFile "\{medakaRoot ()}/compiler/support/util.mdk"
+
+-- A module with a type error, the same module fixed, and an importer of it.
+badUtil : String
+badUtil = """export
+f : Int -> Int
+f x = x + "a long string literal here"
+"""
+
+goodUtil : String
+goodUtil = """export
+f : Int -> Int
+f x = x
+"""
+
+utilMain : String
+utilMain =
+  """import util.{f}
+
+main : <IO> Unit
+main = println (intToString (f 1))
+"""
+
+-- A project of `util.mdk` with [util] as its text and two importers of it.
+utilProject : String -> String -> <FileWrite, IO> Result String Unit
+utilProject dir util = layOut dir [
+  ("medaka.toml", "[package]\nname = \"app\"\n"),
+  ("util.mdk", util),
+  ("a.mdk", utilMain),
+  ("b.mdk", utilMain),
+]
+
+test "a file that is not open shows the latest analysis that read it" = withScratchDir
+  (dir => match utilProject dir badUtil
+    Err e => fail e
+    Ok _ =>
+      let real = realDir dir
+      let aUri = "file://\{real}/a.mdk"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg aUri utilMain, didOpenMsg "file://\{real}/b.mdk" utilMain]
+          4
+          "printf 'export\\nf : Int -> Int\\nf x = x\\n' > '\{dir}/util.mdk'"
+          [didChangeMsg aUri utilMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "faulted twice, then clean",
+            expectEqual [1, 1, 0] (countsOn objs "file://\{real}/util.mdk"),
+          ),
+        ])
+
+test "a document that stops importing a module leaves the other importer's fault on it" = withScratchDir
+  (dir => match utilProject dir badUtil
+    Err e => fail e
+    Ok _ =>
+      let real = realDir dir
+      let aUri = "file://\{real}/a.mdk"
+      let (errors, out) = drive [
+        didOpenMsg aUri utilMain,
+        didOpenMsg "file://\{real}/b.mdk" utilMain,
+        didChangeMsg aUri soloMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "faulted twice, never cleared",
+            expectEqual [1, 1] (countsOn objs "file://\{real}/util.mdk"),
+          ),
+        ])
+
+-- util's clean buffer differs from its faulted disk text, so the open of util
+-- analyses a and b (each restates util's own clean buffer), and the
+-- close analyses them again, their analyses publishing the fault once more
+-- after the close's own publication.
+test "a closed module shows the fault its importer still states" = withScratchDir
+  (dir => match utilProject dir badUtil
+    Err e => fail e
+    Ok _ =>
+      let real = realDir dir
+      let utilUri = "file://\{real}/util.mdk"
+      let bUri = "file://\{real}/b.mdk"
+      let (errors, out) = drive [
+        didOpenMsg "file://\{real}/a.mdk" utilMain,
+        didOpenMsg bUri utilMain,
+        didOpenMsg utilUri goodUtil,
+        notify "textDocument/didClose" (docParams utilUri),
+        didChangeMsg bUri soloMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "faulted twice, its own clean buffer and the two readers' restatements of it, then the fault at the close and again",
+            expectEqual [1, 1, 0, 0, 0, 1, 1] (countsOn objs utilUri),
+          ),
+        ])
+
+test "a closed document's discarded buffer is not published again" = withScratchDir
+  (dir => match utilProject dir goodUtil
+    Err e => fail e
+    Ok _ =>
+      let real = realDir dir
+      let utilUri = "file://\{real}/util.mdk"
+      let (errors, out) = drive [
+        didOpenMsg utilUri goodUtil,
+        didChangeMsg utilUri brokenUtil,
+        notify "textDocument/didClose" (docParams utilUri),
+        didOpenMsg "file://\{real}/a.mdk" utilMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "clean, the buffer's error, then the disk's text",
+            expectEqual [0, 1, 0] (countsOn objs utilUri),
+          ),
+        ])
+
+test "a file opened under another spelling clears the URI it was published under" = withScratchDir
+  (dir => match utilProject "\{dir}/real" badUtil
+    Err e => fail e
+    Ok _ => match makeSymlink "real" "\{dir}/lnk"
+      Err e => fail e
+      Ok _ =>
+        let mainUri = "file://\{dir}/lnk/a.mdk"
+        let lnkUtil = "file://\{dir}/lnk/util.mdk"
+        let (errors, out) = drive [
+          didOpenMsg mainUri utilMain,
+          didOpenMsg lnkUtil badUtil,
+          notify "textDocument/didClose" (docParams lnkUtil),
+          didChangeMsg mainUri utilMain,
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the real path: faulted, cleared when opened, faulted at the close and when restated",
+              expectEqual
+                [1, 0, 1, 1]
+                (countsOn objs "file://\{realDir dir}/real/util.mdk"),
+            ),
+            (
+              "the link: its own analysis, cleared once the path is not open",
+              expectEqual [1, 0] (countsOn objs lnkUtil),
+            ),
+          ])
+
+-- The `start` and `end` of each diagnostic on [u], as `line:character`.
+rangesOn : List Json -> String -> List (String, String)
+rangesOn objs u =
+  map (d => (endpoint "start" d, endpoint "end" d)) (onUri objs u)
+
+-- The disk text of `goodUtil` is three lines, so the whole-document range
+-- of a buffer's fault that no longer fits it ends at 3:0.
+test "a closed buffer's fault that does not fit the disk text is published on the whole document" = withScratchDir
+  (dir => match utilProject "\{dir}/sp ace" goodUtil
+    Err e => fail e
+    Ok _ =>
+      let raw = "file://\{dir}/sp ace/util.mdk"
+      let mainUri = encodedUri "\{realDir dir}/sp ace/a.mdk"
+      let (errors, out) = drive [
+        didOpenMsg raw goodUtil,
+        didOpenMsg mainUri utilMain,
+        didChangeMsg raw badUtil,
+        didChangeMsg mainUri (utilMain ++ "\n"),
+        notify "textDocument/didClose" (docParams raw),
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the file's own URI, the spelling of its fileUri",
+            expectEqual
+              [("0:0", "3:0")]
+              (rangesOn objs (encodedUri "\{realDir dir}/sp ace/util.mdk")),
+          ),
+          (
+            "the file's own URI ends with the disk's clean text",
+            expectEqual
+              (Some [])
+              (finalOn objs (encodedUri "\{realDir dir}/sp ace/util.mdk")),
+          ),
+        ])
+
+test "a closed buffer open through a link is published on the whole document at the real path" = withScratchDir
+  (dir => match utilProject "\{dir}/real" goodUtil
+    Err e => fail e
+    Ok _ => match makeSymlink "real" "\{dir}/lnk"
+      Err e => fail e
+      Ok _ =>
+        let lnkUtil = "file://\{dir}/lnk/util.mdk"
+        let mainUri = "file://\{dir}/lnk/a.mdk"
+        let (errors, out) = drive [
+          didOpenMsg lnkUtil goodUtil,
+          didOpenMsg mainUri utilMain,
+          didChangeMsg lnkUtil badUtil,
+          didChangeMsg mainUri (utilMain ++ "\n"),
+          notify "textDocument/didClose" (docParams lnkUtil),
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the real path",
+              expectEqual
+                [("0:0", "3:0")]
+                (rangesOn objs "file://\{realDir dir}/real/util.mdk"),
+            ),
+            (
+              "the real path ends with the disk's clean text",
+              expectEqual
+                (Some [])
+                (finalOn objs "file://\{realDir dir}/real/util.mdk"),
+            ),
+          ])
+
+-- `overrideProject` with a module of `app` that imports nothing.
+overrideSoloProject : String -> <FileWrite, IO> Result String Unit
+overrideSoloProject dir = do
+  _ <- overrideProject dir
+  layOut "\{dir}/app" [("solo.mdk", soloMain)]
+
+test "a buffer that imports nothing keeps the notes the project path published" = withScratchDir
+  (dir => match overrideSoloProject dir
+    Err e => fail e
+    Ok _ =>
+      let (errors, out) = drive [
+        didOpenMsg "file://\{dir}/app/main.mdk" aliasedMain,
+        didOpenMsg "file://\{dir}/app/solo.mdk" soloMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "every publication holds the note",
+            expectEqual
+              [1]
+              (nub (countsOn objs "file://\{realDir dir}/alpha/medaka.toml")),
+          ),
+        ])
+
+test "a buffer that does not parse is judged against its package graph" = withScratchDir
+  (dir => match soloProject dir refusedManifest
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/app/medaka.toml"
+      let (errors, out) = drive [didOpenMsg uri "main = = 1\n", bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the graph's fault on the manifest",
+            expectEqual
+              [Some (JString "R-PACKAGE-MANIFEST")]
+              (map (get "code") (onUri objs manifestUri)),
+          ),
+          (
+            "the parse error, then the graph's copy",
+            expectEqual
+              [Some (JString "P-PARSE"), Some (JString "R-PACKAGE-MANIFEST")]
+              (map (get "code") (onUri objs uri)),
+          ),
+        ])
+
+-- An importer of `dep`'s module `m`.
+depMMain : String
+depMMain =
+  """import dep.m.{g}
+
+main : <IO> Unit
+main = println (intToString g)
+"""
+
+-- Projects `p` and `q`, both depending on `dep`, whose manifest refuses a line.
+sharedDepProjects : String -> <FileWrite, IO> Result String Unit
+sharedDepProjects dir = do
+  _ <- layOut "\{dir}/dep" [
+    ("medaka.toml", "[package]\nname = \"dep\"\nx = junk\n"),
+    ("m.mdk", depMSrc),
+  ]
+  _ <- layOut "\{dir}/p" (dependentOf "p")
+  layOut "\{dir}/q" (dependentOf "q")
+
+dependentOf : String -> List (String, String)
+dependentOf name = [
+  (
+    "medaka.toml",
+    "[package]\nname = \"\{name}\"\n\n[dependencies]\ndep = \"../dep\"\n",
+  ),
+  ("main.mdk", depMMain),
+]
+
+test "a manifest two projects judge shows one fault and clears when one finds it fixed" = withScratchDir
+  (dir => match sharedDepProjects dir
+    Err e => fail e
+    Ok _ =>
+      let pUri = "file://\{dir}/p/main.mdk"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [
+            didOpenMsg pUri depMMain,
+            didOpenMsg "file://\{dir}/q/main.mdk" depMMain,
+          ]
+          4
+          "printf '[package]\\nname = \"dep\"\\n' > '\{dir}/dep/medaka.toml'"
+          [didChangeMsg pUri depMMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "one fault each time, then clean",
+            expectEqual
+              [1, 1, 0]
+              (countsOn objs "file://\{realDir dir}/dep/medaka.toml"),
+          ),
+        ])
+
+-- `app` depends on `dep`, whose module imports a module nobody has.
+brokenDepProject : String -> <FileWrite, IO> Result String Unit
+brokenDepProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+    ),
+    ("main.mdk", depMain),
+  ]
+  layOut "\{dir}/dep" [
+    ("medaka.toml", "[package]\nname = \"dep\"\n"),
+    ("m.mdk", brokenDepSrc),
+  ]
+
+depMain : String
+depMain = """import dep.m as M
+
+main = println M.v
+"""
+
+brokenDepSrc : String
+brokenDepSrc = """import nosuch.thing as N
+
+export
+v : String
+v = N.v
+"""
+
+fixedDepSrc : String
+fixedDepSrc = """export
+v : String
+v = "dep"
+"""
+
+test "an open dependency module shows its own analysis under the URI it was opened by" = withScratchDir
+  (dir => match brokenDepProject dir
+    Err e => fail e
+    Ok _ =>
+      let depUri = "file://\{dir}/dep/m.mdk"
+      let uri = "file://\{dir}/app/main.mdk"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg depUri brokenDepSrc, didOpenMsg uri depMain]
+          3
+          "printf 'export\\nv : String\\nv = \"dep\"\\n' > '\{dir}/dep/m.mdk'"
+          [didChangeMsg depUri fixedDepSrc, didChangeMsg uri depMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let ownView =
+            publishes objs
+              |> filter (p => uriOf p == depUri)
+              |> map (p =>
+                map
+                  (d =>
+                    startsWith
+                      "unknown module: nosuch.thing"
+                      (strField "message" d))
+                  (diagsOf p))
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "its own analysis, then clean, and clean again in the entry's analysis of the fixed buffer",
+              expectEqual [[True], [True], [], [], []] ownView,
+            ),
+            (
+              "the entry's copy, clean at the fix of the dependency, clean again at its own edit",
+              expectEqual [1, 0, 0] (countsOn objs uri),
+            ),
+            ("no URI through ..", expectEqual [] (dotDotUris objs)),
+          ])
+
+test "a dependency reached through a directory link is published at its real path" = withScratchDir
+  (dir => match brokenDepProject "\{dir}/real"
+    Err e => fail e
+    Ok _ => match makeSymlink "real" "\{dir}/lnk"
+      Err e => fail e
+      Ok _ =>
+        let uri = "file://\{dir}/lnk/app/main.mdk"
+        let depUri = "file://\{realDir dir}/real/dep/m.mdk"
+        let (errors, out) = drive [didOpenMsg uri depMain, bye]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the real path and the open buffer",
+              expectEqual
+                (sort [depUri, uri])
+                (sort (nub (map uriOf (publishes objs)))),
+            ),
+            ("the dependency's fault", expectEqual [1] (countsOn objs depUri)),
+          ])
+
+-- The editor's ledger (`lsp_publish.mdk`): a file shows what the latest owner
+-- that still reads it states. An owner that stops reading a file, or a manifest
+-- that no longer exists, takes its statement back; a judgement that does not
+-- ask a question of a file states nothing about it; a file is named by its real
+-- path. The rows below pin each clause.
+
+ledgerPackage : String -> String -> String
+ledgerPackage name extra =
+  "[package]\nname = \"\{name}\"\nversion = \"0.1.0\"\n" ++ extra
+
+ledgerRequiresDep : String
+ledgerRequiresDep = "\n[dependencies]\ndep = \"../dep\"\n"
+
+ledgerUse : String
+ledgerUse =
+  """import dep.m.{f}
+
+main : <IO> Unit
+main = println (intToString f)
+"""
+
+ledgerPlain : String
+ledgerPlain = """main : <IO> Unit
+main = println "hi"
+"""
+
+ledgerDepModule : String
+ledgerDepModule = """export
+f : Int
+f = 1
+"""
+
+ledgerBadTarget : String
+ledgerBadTarget = "\n[target]\nprofile = \"nope\"\n"
+
+-- `p1` and `p2` depend on `dep`, whose manifest holds a refused line.
+sharedFaultProject : String -> <FileWrite, IO> Result String Unit
+sharedFaultProject dir = do
+  _ <- layOut "\{dir}/dep" [
+    ("medaka.toml", ledgerPackage "dep" "x = junk\n"),
+    ("m.mdk", ledgerDepModule),
+  ]
+  _ <- layOut "\{dir}/p1" [
+    ("medaka.toml", ledgerPackage "p1" ledgerRequiresDep),
+    ("main.mdk", ledgerUse),
+  ]
+  layOut "\{dir}/p2" [
+    ("medaka.toml", ledgerPackage "p2" ledgerRequiresDep),
+    ("main.mdk", ledgerUse),
+  ]
+
+test "a manifest a project stops reading keeps the statement of the project that still reads it" = withScratchDir
+  (dir => match sharedFaultProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri1 = "file://\{dir}/p1/main.mdk"
+      let uri2 = "file://\{dir}/p2/main.mdk"
+      let manifestUri = "file://\{realDir dir}/dep/medaka.toml"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg uri1 ledgerUse, didOpenMsg uri2 ledgerUse]
+          4
+          "printf '[package]\\nname = \"p1\"\\nversion = \"0.1.0\"\\n' > '\{dir}/p1/medaka.toml'"
+          [didChangeMsg uri1 ledgerPlain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the fault after each open, nothing after the drop",
+            expectEqual [1, 1] (countsOn objs manifestUri),
+          ),
+          (
+            "p1's buffer faulted, then clean",
+            expectEqual [1, 0] (countsOn objs uri1),
+          ),
+          ("p2's buffer faulted", expectEqual [1] (countsOn objs uri2)),
+        ])
+
+-- The project `app`, which requires `dep` and uses its module.
+appProject : String -> <FileWrite, IO> Result String Unit
+appProject dir = layOut "\{dir}/app" [
+  ("medaka.toml", ledgerPackage "app" ledgerRequiresDep),
+  ("main.mdk", ledgerUse),
+]
+
+-- `dep` is a project whose manifest has an unknown target; `app` depends on it.
+rootKeysProject : String -> <FileWrite, IO> Result String Unit
+rootKeysProject dir = do
+  _ <- layOut "\{dir}/dep" [
+    ("medaka.toml", ledgerPackage "dep" ledgerBadTarget),
+    ("m.mdk", ledgerDepModule),
+    ("main.mdk", ledgerPlain),
+  ]
+  appProject dir
+
+test "a dependency's manifest is not stated about its root-only keys by the graph that reads it" = withScratchDir
+  (dir => match rootKeysProject dir
+    Err e => fail e
+    Ok _ =>
+      let depUri = "file://\{dir}/dep/main.mdk"
+      let appUri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/dep/medaka.toml"
+      let (errors, out) = drive [
+        didOpenMsg depUri ledgerPlain,
+        didOpenMsg appUri ledgerUse,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the unknown target, stated once and never cleared",
+            expectEqual [1] (countsOn objs manifestUri),
+          ),
+          (
+            "its wording",
+            expectEqual
+              [True]
+              (map
+                (d => contains "unknown target `nope`" (strField "message" d))
+                (onUri objs manifestUri)),
+          ),
+          (
+            "the dependent's buffer is clean",
+            expectEqual [0] (countsOn objs appUri),
+          ),
+        ])
+
+test "an override note on a dependency's manifest survives a load failure of the buffer" = withScratchDir
+  (dir => match overrideProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/alpha/medaka.toml"
+      let broken = "import nosuch.thing\n" ++ aliasedMain
+      let (errors, out) = drive [
+        didOpenMsg uri aliasedMain,
+        didChangeMsg uri broken,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the note after the open and after the change, never cleared",
+            expectEqual [1, 1] (countsOn objs manifestUri),
+          ),
+          (
+            "both are the override note",
+            expectEqual
+              [
+                Some (JString "W-PACKAGE-OVERRIDE"),
+                Some (JString "W-PACKAGE-OVERRIDE"),
+              ]
+              (map (get "code") (onUri objs manifestUri)),
+          ),
+          (
+            "the buffer's load failure",
+            expectEqual
+              [Some (JString "R-MODULE-LOAD")]
+              (map (get "code") (onUri objs uri)),
+          ),
+        ])
+
+-- `g1` and `g2` are both named `g`; `a` requires `g1` and `b` `g2`. `p1`
+-- depends on `a` and `b`, so its graph requires `g` at two directories; `p2`
+-- depends on `a` alone.
+twoRootsProjects : String -> <FileWrite, IO> Result String Unit
+twoRootsProjects dir = do
+  _ <- layOut "\{dir}/g1" [("medaka.toml", ledgerPackage "g" "")]
+  _ <- layOut "\{dir}/g2" [("medaka.toml", ledgerPackage "g" "")]
+  _ <- layOut "\{dir}/a" [
+    ("medaka.toml", ledgerPackage "a" "\n[dependencies]\ng = \"../g1\"\n"),
+    ("m.mdk", ledgerDepModule),
+  ]
+  _ <- layOut "\{dir}/b" [
+    ("medaka.toml", ledgerPackage "b" "\n[dependencies]\ng = \"../g2\"\n"),
+    ("m.mdk", ledgerDepModule),
+  ]
+  _ <- layOut "\{dir}/p1" [
+    (
+      "medaka.toml",
+      ledgerPackage "p1" "\n[dependencies]\na = \"../a\"\nb = \"../b\"\n",
+    ),
+    ("main.mdk", useA),
+  ]
+  layOut "\{dir}/p2" [
+    ("medaka.toml", ledgerPackage "p2" "\n[dependencies]\na = \"../a\"\n"),
+    ("main.mdk", useA),
+  ]
+
+useA : String
+useA = "import a.m.{f}\n\nmain : <IO> Unit\nmain = println (intToString f)\n"
+
+test "a fault one project's root puts on a shared manifest stays while another reads it clean" = withScratchDir
+  (dir => match twoRootsProjects dir
+    Err e => fail e
+    Ok _ =>
+      let uri1 = "file://\{dir}/p1/main.mdk"
+      let manifestUri = "file://\{realDir dir}/a/medaka.toml"
+      let (errors, out) = drive [
+        didOpenMsg uri1 useA,
+        didOpenMsg "file://\{dir}/p2/main.mdk" useA,
+        didChangeMsg uri1 (useA ++ "\n"),
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "p1's fault at its open and its change, never cleared by p2",
+            expectEqual [1, 1] (countsOn objs manifestUri),
+          ),
+          (
+            "it is the two-directories fault",
+            expectEqual
+              [True, True]
+              (map
+                (d => contains "names two directories" (strField "message" d))
+                (onUri objs manifestUri)),
+          ),
+        ])
+
+test "an override note one project's root puts on a manifest stays while another reads it" = withScratchDir
+  (dir => match overrideProject dir
+    Err e => fail e
+    Ok _ => match layOut "\{dir}/app2" [
+      (
+        "medaka.toml",
+        "[package]\nname = \"app2\"\n\n[dependencies]\nalpha = \"../alpha\"\n",
+      ),
+      ("main.mdk", aliasedMain),
+    ]
+      Err e => fail e
+      Ok _ =>
+        let uri = "file://\{dir}/app/main.mdk"
+        let manifestUri = "file://\{realDir dir}/alpha/medaka.toml"
+        let (errors, out) = drive [
+          didOpenMsg uri aliasedMain,
+          didOpenMsg "file://\{dir}/app2/main.mdk" aliasedMain,
+          didChangeMsg uri (aliasedMain ++ "\n"),
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "app's note at its open and its change, never cleared by app2",
+              expectEqual
+                [
+                  Some (JString "W-PACKAGE-OVERRIDE"),
+                  Some (JString "W-PACKAGE-OVERRIDE"),
+                ]
+                (map (get "code") (onUri objs manifestUri)),
+            ),
+            ("published twice", expectEqual [1, 1] (countsOn objs manifestUri)),
+          ])
+
+-- A project `d` with an unknown target and a file in `d/src`.
+deletedManifestProject : String -> <FileWrite, IO> Result String Unit
+deletedManifestProject dir = do
+  _ <- layOut "\{dir}/d" [("medaka.toml", ledgerPackage "app" ledgerBadTarget)]
+  layOut "\{dir}/d/src" [("main.mdk", ledgerPlain)]
+
+-- The session of a project [layProject] lays out under a scratch directory:
+-- [file] is opened, [manifest] (a path under that directory, as [file] is)
+-- deleted, and [file] changed. The manifest's fault and the file's are
+-- published once each, then cleared.
+expectClearedOnce : (String -> <FileWrite, IO> Result String Unit) ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+expectClearedOnce layProject file manifest = withScratchDir
+  (dir => match layProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/\{file}"
+      let manifestUri = "file://\{realDir dir}/\{manifest}"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg uri ledgerPlain]
+          2
+          "rm '\{dir}/\{manifest}'"
+          [didChangeMsg uri (ledgerPlain ++ "\n"), bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the fault, then cleared once",
+            expectEqual [1, 0] (countsOn objs manifestUri),
+          ),
+          (
+            "the buffer faulted, then clean",
+            expectEqual [1, 0] (countsOn objs uri),
+          ),
+        ])
+
+test "a manifest deleted from under a file in a subdirectory is cleared once on its URI" =
+  expectClearedOnce deletedManifestProject "d/src/main.mdk" "d/medaka.toml"
+
+test "a manifest deleted after its file was closed is cleared when the file is reopened" = withScratchDir
+  (dir => match deletedManifestProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/d/src/main.mdk"
+      let manifestUri = "file://\{realDir dir}/d/medaka.toml"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [
+            didOpenMsg uri ledgerPlain,
+            notify "textDocument/didClose" (docParams uri),
+          ]
+          2
+          "rm '\{dir}/d/medaka.toml'"
+          [didOpenMsg uri ledgerPlain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the manifest's fault, then cleared once at the reopening",
+            expectEqual [1, 0] (countsOn objs manifestUri),
+          ),
+          (
+            "the buffer faulted, then clean",
+            expectEqual [1, 0] (countsOn objs uri),
+          ),
+        ])
+
+-- A clean project `d` enclosing the project `d/app`, which has an unknown target.
+nestedFaultProject : String -> <FileWrite, IO> Result String Unit
+nestedFaultProject dir = do
+  _ <- layOut "\{dir}/d" [("medaka.toml", ledgerPackage "outer" "")]
+  layOut "\{dir}/d/app" [
+    ("medaka.toml", ledgerPackage "app" ledgerBadTarget),
+    ("main.mdk", ledgerPlain),
+  ]
+
+test "a manifest deleted from a project nested in a clean project is cleared once on its URI" =
+  expectClearedOnce nestedFaultProject "d/app/main.mdk" "d/app/medaka.toml"
+
+-- `app` depends on `dep`, which has a module but no manifest yet.
+danglingManifestProject : String -> <FileWrite, IO> Result String Unit
+danglingManifestProject dir = do
+  _ <- layOut "\{dir}/dep" [("m.mdk", ledgerDepModule)]
+  appProject dir
+
+test "a dependency's dangling manifest link is published at its real path, not through .." = withScratchDir
+  (dir => match danglingManifestProject dir
+    Err e => fail e
+    Ok _ => match makeSymlink "nowhere.toml" "\{dir}/dep/medaka.toml"
+      Err e => fail e
+      Ok _ =>
+        let uri = "file://\{dir}/app/main.mdk"
+        let manifestUri = "file://\{realDir dir}/dep/medaka.toml"
+        let (errors, out) = drive [didOpenMsg uri ledgerUse, bye]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the fault under the link's real-path URI",
+              expectEqual
+                [Some (JString "R-PACKAGE-MANIFEST")]
+                (map (get "code") (onUri objs manifestUri)),
+            ),
+            (
+              "the manifest cannot be read",
+              expectEqual
+                [True]
+                (map
+                  (d =>
+                    contains "cannot read the manifest" (strField "message" d))
+                  (onUri objs manifestUri)),
+            ),
+            ("no URI through ..", expectEqual [] (dotDotUris objs)),
+          ])
+
+test "a percent-encoded document URI is decoded and the manifest's URI encoded" = withScratchDir
+  (dir => match packageFaultProject "\{dir}/sp ace"
+    Err e => fail e
+    Ok _ =>
+      let uri = encodedUri "\{dir}/sp ace/app/main.mdk"
+      let manifestUri = encodedUri "\{realDir dir}/sp ace/app/medaka.toml"
+      let (errors, out) = drive [
+        didOpenMsg uri betaMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the manifest's fault",
+            expectEqual
+              [Some (JString "R-PACKAGE-MANIFEST")]
+              (map (get "code") (onUri objs manifestUri)),
+          ),
+          (
+            "the copy on the URI as sent",
+            expectEqual
+              [Some (JString "R-PACKAGE-MANIFEST")]
+              (map (get "code") (onUri objs uri)),
+          ),
+        ])
 
 test "project diagnostic empty bucket clears an earlier error" = withScratchDir
   (dir => match layOut dir [
@@ -1818,6 +3660,42 @@ test "formatting edits end at EOF" =
           (resultTo 4 objs),
       ),
     ]
+
+test "an unsaved stdlib dependency shadows the saved syntax on an entry edit" = withScratchDir
+  (dir =>
+    let src = "import u8.{editorValue}\nmain = editorValue\n"
+    let path = dir ++ "/main.mdk"
+    match writeFile path src
+      Err e => fail e
+      Ok _ =>
+        let uri = "file://\{path}"
+        let (errors, out) = drive [
+          didOpenMsg uri src,
+          didOpenMsg
+            "file://\{medakaRoot ()}/stdlib/u8.mdk"
+            "export editorValue = 7\n",
+          didChangeMsg uri (src ++ "-- edit\n"),
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs =>
+            match map diagsOf (filter (p => uriOf p == uri) (publishes objs))
+              [before, opened, after] => expectEach [
+                ("server", expectEqual [] errors),
+                (
+                  "on disk",
+                  expectTextContainsAll
+                    ["editorValue"]
+                    (stringify (jArray before)),
+                ),
+                (
+                  "unsaved, at the open of the stdlib buffer",
+                  expectEqual [] opened,
+                ),
+                ("unsaved, at the edit", expectEqual [] after),
+              ]
+              _ => fail "expected three publishes for the importing entry")
 
 test "cross-file coordinates use unsaved destination source" = withScratchDir
   (dir => match layOut dir [
@@ -2243,7 +4121,7 @@ main = bad
                 (
                   "project identity",
                   expectEqual
-                    [Some snapshotData, Some snapshotData]
+                    [Some snapshotData]
                     (map (get "data") (diagsOf project)),
                 ),
                 (
@@ -2650,6 +4528,101 @@ export value = 9
             ("second definition", expectEqual expected (resultTo 11 objs)),
           ])
 
+-- The modules of the two hover tests below: an interface with a method `pick`,
+-- an entry and a dependency that write `pick` bare after `import method.{AliasPick}`
+-- (which binds the interface, not the method), and an entry that imports that
+-- dependency.
+aliasPickModule : String
+aliasPickModule =
+  """export interface AliasPick a where
+  pick : Int -> a -> Int
+impl AliasPick String where
+  pick n _ = n
+"""
+
+pickingMain : String
+pickingMain = """import method.{AliasPick}
+main : Int
+main = pick 1 "x"
+"""
+
+pickingDep : String
+pickingDep =
+  """import method.{AliasPick}
+export h : Int -> Int
+h n = pick n "x"
+"""
+
+importingMain : String
+importingMain = """import dep.{h}
+main : Int
+main = h 3
+u = h
+"""
+
+-- A hover on a project whose entry writes a bare method its import does not
+-- bind (`import m.{I}` binds the interface, not `pick`): resolve rejects the
+-- entry, the hover's drive reports the name instead of aborting, and the server
+-- answers, keeps running and exits 0.
+test "hover in a module resolve rejected answers and the server survives" = withScratchDir
+  (dir => match layOut dir [
+    ("medaka.toml", "[project]\nname = \"hoverreject\"\n"),
+    ("method.mdk", aliasPickModule),
+    ("main.mdk", pickingMain),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let main = stringConcat ["file://", dir, "/main.mdk"]
+      let (errors, out) = drive [
+        didOpenMsg main pickingMain,
+        rpc 2 "textDocument/hover" (posParams main 2 7),
+        rpc 3 "shutdown" (jObject []),
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process exits 0, no panic", expectEqual [] errors),
+          ("hover is answered", expectEqual (Some JNull) (resultTo 2 objs)),
+          ("shutdown is answered", expectEqual (Some JNull) (resultTo 3 objs)),
+          (
+            "the publish names the unbound method",
+            expectTextContainsAll
+              ["unbound variable `pick`"]
+              (join "" (map stringify (publishes objs))),
+          ),
+        ])
+
+-- A hover in a module that resolve accepts, over a dependency whose bare method
+-- resolve rejected: the importer's hover drives the dependency's tree too, so it
+-- must answer with the importer's own type and the server must exit 0.
+test "hover in a clean module over a resolve-rejected dependency answers and the server survives" = withScratchDir
+  (dir => match layOut dir [
+    ("medaka.toml", "[project]\nname = \"hoverimporter\"\n"),
+    ("method.mdk", aliasPickModule),
+    ("dep.mdk", pickingDep),
+    ("main.mdk", importingMain),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let main = stringConcat ["file://", dir, "/main.mdk"]
+      let (errors, out) = drive [
+        didOpenMsg main importingMain,
+        rpc 2 "textDocument/hover" (posParams main 3 0),
+        rpc 3 "shutdown" (jObject []),
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process exits 0, no panic", expectEqual [] errors),
+          (
+            "hover answers the importer's type",
+            expectEqual "u : Int -> Int" (hoverAnswer 2 objs),
+          ),
+          ("shutdown is answered", expectEqual (Some JNull) (resultTo 3 objs)),
+        ])
+
 test "project definition retains requested root across cache eviction" = withScratchDir
   (dir => match layOut dir [
     ("medaka.toml", "[project]\nname = \"capacity\"\n"),
@@ -2797,3 +4770,1311 @@ export value = match R 2
                 (resultTo 15 objs),
             ),
           ])
+
+-- # An open file that is a link into a nested package
+
+linkedSrc : String
+linkedSrc = """import helper.{who}
+
+main = println who
+"""
+
+-- `linkedSrc` with an undefined name in the open buffer.
+linkedEdited : String
+linkedEdited = """import helper.{who}
+
+main = println (who ++ undefinedThing)
+"""
+
+helperOf : String -> String
+helperOf tag = """export
+who = "\{tag}"
+"""
+
+-- | `app/lnk.mdk` is a link to `app/sub/x.mdk`; `app` and `sub` are packages
+-- that each have a `helper.mdk`.
+linkedProject : String -> <FileWrite, Exec, IO> Result String Unit
+linkedProject dir = do
+  _ <- layOut "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("helper.mdk", helperOf "APP"),
+  ]
+  _ <- layOut "\{dir}/app/sub" [
+    ("medaka.toml", "[package]\nname = \"sub\"\n"),
+    ("helper.mdk", helperOf "SUB"),
+    ("x.mdk", linkedSrc),
+  ]
+  makeSymlink "sub/x.mdk" "\{dir}/app/lnk.mdk"
+
+-- The entry's imports resolve in the package its real file lies in, and an
+-- edit in the open buffer is read at the link's path, not the file on disk.
+test "an open file that links into a nested package is loaded in that package" = withScratchDir
+  (dir => match linkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/lnk.mdk"
+      let (errors, out) = drive [
+        initCaps,
+        didOpenMsg uri linkedSrc,
+        rpc 2 "textDocument/definition" (posParams uri 2 15),
+        didChangeMsg uri linkedEdited,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let pubs = filter (p => uriOf p == uri) (publishes objs)
+          let defUris = resultTo 2 objs |> elems |> map (strField "uri")
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the open file loads clean",
+              expectEqual [] (flatMap diagsOf (take 1 pubs)),
+            ),
+            (
+              "the import resolves in sub",
+              expectEqual ["file://\{dir}/app/sub/helper.mdk"] defUris,
+            ),
+            (
+              "an edit in the open buffer is seen",
+              expectTextContainsAll
+                ["undefinedThing"]
+                (pubs
+                  |> reverse
+                  |> take 1
+                  |> flatMap diagsOf
+                  |> jArray
+                  |> stringify),
+            ),
+          ])
+
+-- | Packages `a` and `b`; `a/src/ln.mdk` and `a/src/lz.mdk` are links to
+-- `b/lib/y.mdk` (a type error, no import) and `b/lib/z.mdk` (imports `zh`,
+-- which only package `b` has).
+crossLinkedProject : String -> <FileWrite, Exec, IO> Result String Unit
+crossLinkedProject dir = do
+  _ <- layOut "\{dir}/a" [("medaka.toml", "[package]\nname = \"a\"\n")]
+  _ <- layOut "\{dir}/b" [
+    ("medaka.toml", "[package]\nname = \"b\"\n"),
+    ("zh.mdk", """export
+zz : Int
+zz = 3
+"""),
+  ]
+  _ <- layOut "\{dir}/b/lib" [
+    ("y.mdk", crossLinkedFault),
+    ("z.mdk", crossLinkedUse),
+  ]
+  _ <- mkdirAll "\{dir}/a/src"
+  _ <- makeSymlink "../../b/lib/y.mdk" "\{dir}/a/src/ln.mdk"
+  makeSymlink "../../b/lib/z.mdk" "\{dir}/a/src/lz.mdk"
+
+crossLinkedFault : String
+crossLinkedFault = """main : <IO> Unit
+main = println (1 + "a")
+"""
+
+crossLinkedUse : String
+crossLinkedUse =
+  """import zh.{zz}
+
+main : <IO> Unit
+main = println (intToString zz)
+"""
+
+-- | One session over the open link [uri] whose text is [src]: open, then the
+-- same text plus a blank line, then hover at [line] [col] and references
+-- (declaration included) at column 0 of [line]. The hover is reply 2, the
+-- references reply 3.
+crossLinkedSession : String ->
+  String ->
+  Int ->
+  Int ->
+  <Exec, IO> (List String, List Json)
+crossLinkedSession uri src line col =
+  let (errors, out) = drive [
+    initCaps,
+    didOpenMsg uri src,
+    didChangeMsg uri (src ++ "\n"),
+    rpc 2 "textDocument/hover" (posParams uri line col),
+    rpc
+      3
+      "textDocument/references"
+      (jObject [
+        ("textDocument", jObject [("uri", JString uri)]),
+        ("position", coordPos line 0),
+        ("context", jObject [("includeDeclaration", JBool True)]),
+      ]),
+    bye,
+  ]
+  match decodeFrames out
+    Err e => (errors ++ [e], [])
+    Ok objs => (errors, objs)
+
+-- A link into a package with no import: the fault is the real file's, and
+-- every location is named by the URI of the link the client opened.
+test "an open link into another package keeps its URI for diagnostics, hover and references" = withScratchDir
+  (dir => match crossLinkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let link = "file://\{dir}/a/src/ln.mdk"
+      let (errors, objs) = crossLinkedSession link crossLinkedFault 1 0
+      let diags = onUri objs link
+      let perPublish =
+        publishes objs |> filter (p => uriOf p == link) |> map diagsOf
+      expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the fault is published on open and on change, once each",
+          expectEqual
+            [["T-NO-IMPL"], ["T-NO-IMPL"]]
+            (map (ds => map (strField "code") ds) perPublish),
+        ),
+        (
+          "at the use of `+`",
+          expectEqual
+            [["1:16"], ["1:16"]]
+            (map (ds => map (endpoint "start") ds) perPublish),
+        ),
+        (
+          "the message",
+          expectTextContainsAll
+            ["no impl of Num for String"]
+            (join "\n" (map (strField "message") diags)),
+        ),
+        (
+          "hover",
+          expectTextContainsAll ["main : <IO> Unit"] (hoverValue 2 objs),
+        ),
+        (
+          "references",
+          expectEqual
+            (Some (jArray [coordLocation link 0 0 4, coordLocation link 1 0 4]))
+            (resultTo 3 objs),
+        ),
+      ])
+
+-- A link whose import only the package it points into can resolve.
+test "an open link whose import resolves in the package it points into loads clean" = withScratchDir
+  (dir => match crossLinkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let link = "file://\{dir}/a/src/lz.mdk"
+      let (errors, objs) = crossLinkedSession link crossLinkedUse 3 26
+      let codes = publishes objs |> flatMap diagsOf |> map (strField "code")
+      expectEach [
+        ("process", expectEqual [] errors),
+        ("no diagnostic on the link", expectEqual [] (onUri objs link)),
+        (
+          "no module-load fault anywhere",
+          expectEqual False (elem "R-MODULE-LOAD" codes),
+        ),
+        (
+          "hover",
+          expectTextContainsAll
+            ["intToString : Int -> String"]
+            (hoverValue 2 objs),
+        ),
+        (
+          "references",
+          expectEqual
+            (Some (jArray [coordLocation link 2 0 4, coordLocation link 3 0 4]))
+            (resultTo 3 objs),
+        ),
+      ])
+
+-- The `references` replies at `who` for the open file [uri], before and after
+-- the buffer becomes `main = println (who ++ who)`.
+referencesAcrossEdit : String ->
+  <Exec, IO> (List String, (Option Json, Option Json))
+referencesAcrossEdit uri =
+  let params line col = jObject [
+    ("textDocument", jObject [("uri", JString uri)]),
+    ("position", coordPos line col),
+    ("context", jObject [("includeDeclaration", JBool False)]),
+  ]
+  let (errors, out) = drive [
+    initCaps,
+    didOpenMsg uri linkedSrc,
+    rpc 2 "textDocument/references" (params 2 15),
+    didChangeMsg uri "import helper.{who}\n\nmain = println (who ++ who)\n",
+    rpc 3 "textDocument/references" (params 2 17),
+    bye,
+  ]
+  match decodeFrames out
+    Err e => (errors ++ [e], (None, None))
+    Ok objs => (errors, (resultTo 2 objs, resultTo 3 objs))
+
+-- The index names the file at its real path, so its locations are measured
+-- against the open buffer of the link, not the file on disk; they are named by
+-- the URI the client opened that buffer under.
+test "references on an open link into a nested package are those of its real file" = withScratchDir
+  (dir => match linkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let real = "file://\{dir}/app/sub/x.mdk"
+      let link = "file://\{dir}/app/lnk.mdk"
+      let (linkErrors, (linkBefore, linkAfter)) = referencesAcrossEdit link
+      let (realErrors, (realBefore, realAfter)) = referencesAcrossEdit real
+      let before uri = Some (jArray [coordLocation uri 2 15 18])
+      let after uri =
+        Some (jArray [coordLocation uri 2 16 19, coordLocation uri 2 23 26])
+      expectEach [
+        ("process", expectEqual [] (linkErrors ++ realErrors)),
+        ("real file before the edit", expectEqual (before real) realBefore),
+        ("real file after the edit", expectEqual (after real) realAfter),
+        ("link before the edit", expectEqual (before link) linkBefore),
+        ("link after the edit", expectEqual (after link) linkAfter),
+      ])
+
+-- The URIs of the `references` reply at the use of `f` in `a.mdk` of
+-- `utilProject`, with the document (uri, text) of `a.mdk` open, then those
+-- of [others].
+referenceUris : (String, String) ->
+  List (String, String) ->
+  <Exec, IO> (List String, List String)
+referenceUris (uri, text) others =
+  let (errors, out) =
+    drive
+      ([initCaps]
+        ++ map ((u, t) => didOpenMsg u t) ((uri, text) :: others)
+        ++ [rpc 2 "textDocument/references" (posParams uri 3 29), bye])
+  match decodeFrames out
+    Err e => (errors ++ [e], [])
+    Ok objs => (errors, resultTo 2 objs |> elems |> map (strField "uri"))
+
+test "references name a file the client has open by the URI it opened it under" = withScratchDir
+  (dir => match utilProject "\{dir}/real" goodUtil
+    Err e => fail e
+    Ok _ => match makeSymlink "real" "\{dir}/lnk"
+      Err e => fail e
+      Ok _ =>
+        let (errors, uris) =
+          referenceUris
+            ("file://\{dir}/lnk/a.mdk", utilMain)
+            [("file://\{dir}/lnk/util.mdk", goodUtil)]
+        expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "a file open through the link keeps the link, one that is not open is at its real path",
+            expectEqual
+              [
+                "file://\{dir}/lnk/a.mdk",
+                "file://\{realDir dir}/real/b.mdk",
+                "file://\{dir}/lnk/util.mdk",
+                "file://\{dir}/lnk/util.mdk",
+              ]
+              uris,
+          ),
+        ])
+
+test "references name a file that is not open by the path the publisher names it at" = withScratchDir
+  (dir => match utilProject "\{dir}/real" goodUtil
+    Err e => fail e
+    Ok _ => match makeSymlink "real" "\{dir}/lnk"
+      Err e => fail e
+      Ok _ =>
+        let (errors, uris) =
+          referenceUris ("file://\{dir}/lnk/a.mdk", utilMain) []
+        expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the files that are not open are at their real paths",
+            expectEqual
+              [
+                "file://\{dir}/lnk/a.mdk",
+                "file://\{realDir dir}/real/b.mdk",
+                "file://\{realDir dir}/real/util.mdk",
+                "file://\{realDir dir}/real/util.mdk",
+              ]
+              uris,
+          ),
+        ])
+
+test "references keep the spelling of a raw client URI for the files it has open" = withScratchDir
+  (dir => match utilProject "\{dir}/sp ace" goodUtil
+    Err e => fail e
+    Ok _ =>
+      let (errors, uris) =
+        referenceUris
+          ("file://\{dir}/sp ace/a.mdk", utilMain)
+          [("file://\{dir}/sp ace/util.mdk", goodUtil)]
+      expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the open files as spelled, the file that is not open encoded",
+          expectEqual
+            [
+              "file://\{dir}/sp ace/a.mdk",
+              encodedUri "\{realDir dir}/sp ace/b.mdk",
+              "file://\{dir}/sp ace/util.mdk",
+              "file://\{dir}/sp ace/util.mdk",
+            ]
+            uris,
+        ),
+      ])
+
+-- # An open buffer is read by its file, whatever URI spells it
+
+-- A `util` whose `f` takes a String, so `utilMain`'s `f 1` is a mismatch.
+stringUtil : String
+stringUtil = """export
+f : String -> Int
+f x = 1
+"""
+
+-- The codes of each publication on [u], in order.
+codesOn : List Json -> String -> List (List String)
+codesOn objs u =
+  publishesOn objs u |> map (p => map (strField "code") (diagsOf p))
+
+-- `utilProject` at `<dir>/real` with [util] on disk, the link `<dir>/lnk` to
+-- it, and one session of [msgs]: its process errors and decoded frames.
+linkedUtilSession : String ->
+  String ->
+  List Json ->
+  <FileWrite, Exec, IO> Result String (List String, List Json)
+linkedUtilSession dir util msgs = do
+  _ <- utilProject "\{dir}/real" util
+  _ <- makeSymlink "real" "\{dir}/lnk"
+  let (errors, out) = drive ([initCaps] ++ msgs ++ [bye])
+  objs <- decodeFrames out
+  Ok (errors, objs)
+
+test "an analysis reads an import's buffer open through a link" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg "file://\{dir}/lnk/util.mdk" stringUtil,
+      didOpenMsg main utilMain,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the buffer's mismatch on main",
+          expectEqual [("T-TYPE-MISMATCH", "3:31")] (codesAt objs main),
+        ),
+      ])
+
+test "an analysis through a link reads an import's buffer open by its real path" = withScratchDir
+  (dir =>
+    let main = "file://\{dir}/lnk/a.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg "file://\{realDir dir}/real/util.mdk" stringUtil,
+      didOpenMsg main utilMain,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the buffer's mismatch on main",
+          expectEqual [("T-TYPE-MISMATCH", "3:31")] (codesAt objs main),
+        ),
+      ])
+
+test "a buffer open through a link fixes what its file on disk breaks" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    match linkedUtilSession dir stringUtil [
+      didOpenMsg "file://\{dir}/lnk/util.mdk" goodUtil,
+      didOpenMsg main utilMain,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        ("main is clean", expectEqual [] (codesAt objs main)),
+      ])
+
+test "hover reads an import's buffer open through a link, definition names the link" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let util = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg util stringUtil,
+      didOpenMsg main utilMain,
+      rpc 2 "textDocument/hover" (posParams main 3 29),
+      rpc 3 "textDocument/definition" (posParams main 3 29),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "hover",
+          expectTextContainsAll ["f : String -> Int"] (hoverValue 2 objs),
+        ),
+        (
+          "definition",
+          expectEqual
+            [util, util]
+            (resultTo 3 objs |> elems |> map (strField "uri")),
+        ),
+      ])
+
+-- One file open under its real and its link URI with different buffers: an
+-- analysis reads the one opened or changed last.
+test "a file open under two URIs is read from the newest buffer" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let real = "file://\{realDir dir}/real/util.mdk"
+    let link = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg real goodUtil,
+      didOpenMsg link stringUtil,
+      didOpenMsg main utilMain,
+      didChangeMsg real (goodUtil ++ "\n"),
+      didChangeMsg main (utilMain ++ "\n"),
+      didChangeMsg link (stringUtil ++ "\n"),
+      didChangeMsg main utilMain,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the link's on open; the real one's at its edit and again at main's; the link's at its edit and again at main's",
+          expectEqual
+            [
+              ["T-TYPE-MISMATCH"],
+              [],
+              [],
+              ["T-TYPE-MISMATCH"],
+              ["T-TYPE-MISMATCH"],
+            ]
+            (codesOn objs main),
+        ),
+      ])
+
+-- `goodUtil` and `stringUtil` with a use of `f` at the last line, column 4.
+usedGoodUtil : String
+usedGoodUtil = """export
+f : Int -> Int
+f x = x
+
+g : Int
+g = f 1
+"""
+
+-- Two lines longer before `f` than `usedGoodUtil`, so a reply read from the
+-- wrong buffer names other lines.
+usedStringUtil : String
+usedStringUtil =
+  """export
+
+
+f : String -> Int
+f x = 1
+
+g : Int
+g = f "a"
+"""
+
+-- The 0-based start lines of the locations in the reply to `idn` that name [u].
+locationLinesOn : Int -> String -> List Json -> List Int
+locationLinesOn idn u objs =
+  resultTo idn objs
+    |> elems
+    |> filter (l => strField "uri" l == u)
+    |> map (l => match dig ["range", "start", "line"] l
+      Some (JInt n) => n
+      _ => -1)
+
+-- `posParams` with the declaration included, as `references` takes it.
+refParams : String -> Int -> Int -> Json
+refParams uri line ch = jObject [
+  ("textDocument", jObject [("uri", JString uri)]),
+  ("position", jObject [("line", JInt line), ("character", JInt ch)]),
+  ("context", jObject [("includeDeclaration", JBool True)]),
+]
+
+-- A request on one of the two URIs a file is open under reads the buffer of
+-- that URI, though the other was opened last: `references` and `definition`
+-- name the lines of that buffer. The hovers pin nothing about the order: a
+-- hover reads the text of the document it names.
+test "a request on a file open under two URIs reads the buffer of the URI it names" = withScratchDir
+  (dir =>
+    let real = "file://\{realDir dir}/real/util.mdk"
+    let link = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg real usedGoodUtil,
+      didOpenMsg link usedStringUtil,
+      rpc 2 "textDocument/references" (refParams real 5 4),
+      rpc 3 "textDocument/references" (refParams link 7 4),
+      rpc 4 "textDocument/definition" (posParams real 5 4),
+      rpc 5 "textDocument/definition" (posParams link 7 4),
+      rpc 6 "textDocument/hover" (posParams real 5 4),
+      rpc 7 "textDocument/hover" (posParams link 7 4),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "references on the real URI name the real buffer's lines",
+          expectEqual [1, 2, 5] (locationLinesOn 2 real objs),
+        ),
+        (
+          "references on the link URI name the link buffer's lines",
+          expectEqual [3, 4, 7] (locationLinesOn 3 link objs),
+        ),
+        (
+          "definition on the real URI names the real buffer's lines",
+          expectEqual [1, 2] (locationLinesOn 4 real objs),
+        ),
+        (
+          "definition on the link URI names the link buffer's lines",
+          expectEqual [3, 4] (locationLinesOn 5 link objs),
+        ),
+        (
+          "hover on the real URI",
+          expectTextContainsAll ["f : Int -> Int"] (hoverValue 6 objs),
+        ),
+        (
+          "hover on the link URI",
+          expectTextContainsAll ["f : String -> Int"] (hoverValue 7 objs),
+        ),
+      ])
+
+-- The load reads `util` at the link's path while it is open at its real one;
+-- closing another document must not drop util's last-good source.
+test "a close keeps the last-good source of a buffer the load reads through a link" = withScratchDir
+  (dir =>
+    let main = "file://\{dir}/lnk/a.mdk"
+    let util = "file://\{realDir dir}/real/util.mdk"
+    let other = "file://\{realDir dir}/real/b.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg util goodUtil,
+      didOpenMsg main utilMain,
+      didOpenMsg other utilMain,
+      notify "textDocument/didClose" (docParams other),
+      didChangeMsg util brokenUtil,
+      didChangeMsg main (utilMain ++ "\n"),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "main is analysed over the last-good util at the edit of util and at its own",
+          expectEqual [[], [], []] (codesOn objs main),
+        ),
+      ])
+
+-- The code and start of each diagnostic of the last publication on [u], or
+-- `None` when [u] was never published.
+finalOn : List Json -> String -> Option (List (String, String))
+finalOn objs u = match reverse (publishesOn objs u)
+  [] => None
+  p :: _ =>
+    Some (map (d => (strField "code" d, endpoint "start" d)) (diagsOf p))
+
+test "closing a faulted buffer read through a link leaves its file the disk's statement" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let util = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg util goodUtil,
+      didOpenMsg main utilMain,
+      didChangeMsg util badUtil,
+      didChangeMsg main (utilMain ++ "\n"),
+      notify "textDocument/didClose" (docParams util),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the real path",
+          expectEqual
+            (Some [])
+            (finalOn objs "file://\{realDir dir}/real/util.mdk"),
+        ),
+        ("the reader", expectEqual (Some []) (finalOn objs main)),
+      ])
+
+-- `util.mdk` under the directory [spelling] (`real` or the link `lnk`) holds
+-- `goodUtil` over the disk's `stringUtil`, so `a.mdk` reads it clean until it
+-- closes.
+closedFixingBuffer : String -> String -> <FileWrite, Exec, IO> Expectation
+closedFixingBuffer spelling dir =
+  let main = "file://\{realDir dir}/real/a.mdk"
+  let util = "file://\{realDir dir}/\{spelling}/util.mdk"
+  match linkedUtilSession dir stringUtil [
+    didOpenMsg util goodUtil,
+    didOpenMsg main utilMain,
+    notify "textDocument/didClose" (docParams util),
+  ]
+    Err e => fail e
+    Ok (errors, objs) => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "clean while the buffer is open",
+        expectEqual [[]] (take 1 (codesOn objs main)),
+      ),
+      (
+        "the disk's fault once it closes",
+        expectEqual (Some [("T-TYPE-MISMATCH", "3:31")]) (finalOn objs main),
+      ),
+    ]
+
+test "closing a buffer that fixed its reader states the disk's fault on the reader" = expectEach
+  [
+    ("one spelling", withScratchDir (closedFixingBuffer "real")),
+    ("through a link", withScratchDir (closedFixingBuffer "lnk")),
+  ]
+
+-- The URI and diagnostic count of each publication of [objs], in order.
+publicationCounts : List Json -> List (String, Int)
+publicationCounts objs =
+  map (p => (uriOf p, length (diagsOf p))) (publishes objs)
+
+test "closing a buffer equal to the disk text publishes nothing" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let util = "file://\{dir}/lnk/util.mdk"
+    let opened = [didOpenMsg main utilMain, didOpenMsg util goodUtil]
+    match linkedUtilSession dir goodUtil opened
+      Err e => fail e
+      Ok (errors, objs) =>
+        let (closeErrors, closeOut) =
+          drive
+            ([initCaps]
+              ++ opened
+              ++ [
+                notify "textDocument/didClose" (docParams util),
+                bye,
+              ])
+        match decodeFrames closeOut
+          Err e => fail e
+          Ok closeObjs => expectEach [
+            ("process", expectEqual [] (errors ++ closeErrors)),
+            (
+              "the same publications with and without the close",
+              expectEqual (publicationCounts objs) (publicationCounts closeObjs),
+            ),
+          ])
+
+-- # An edit reaches the open documents that read the file
+
+-- util changed to a String signature with `a.mdk` open: `a.mdk` states
+-- `check`'s answer of the open buffers in the step of the change, whichever
+-- `spelling` of util's directory the client edits.
+changeReachesReader : String -> String -> <FileWrite, Exec, IO> Expectation
+changeReachesReader spelling dir =
+  let main = "file://\{realDir dir}/real/a.mdk"
+  let util = "file://\{realDir dir}/\{spelling}/util.mdk"
+  match linkedUtilSession dir goodUtil [
+    didOpenMsg util goodUtil,
+    didOpenMsg main utilMain,
+    didChangeMsg util stringUtil,
+  ]
+    Err e => fail e
+    Ok (errors, objs) => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "the reader's fault, in the step of the change",
+        expectEqual (Some [("T-TYPE-MISMATCH", "3:31")]) (finalOn objs main),
+      ),
+      ("the changed document", expectEqual (Some []) (finalOn objs util)),
+    ]
+
+-- The same session, then the buffer changed back.
+changeBackClearsReader : String -> <FileWrite, Exec, IO> Expectation
+changeBackClearsReader dir =
+  let main = "file://\{realDir dir}/real/a.mdk"
+  let util = "file://\{realDir dir}/real/util.mdk"
+  match linkedUtilSession dir goodUtil [
+    didOpenMsg util goodUtil,
+    didOpenMsg main utilMain,
+    didChangeMsg util stringUtil,
+    didChangeMsg util goodUtil,
+  ]
+    Err e => fail e
+    Ok (errors, objs) => expectEach [
+      ("process", expectEqual [] errors),
+      ("fault cleared", expectEqual (Some []) (finalOn objs main)),
+      (
+        "faulted once between",
+        expectEqual [[], ["T-TYPE-MISMATCH"], []] (codesOn objs main),
+      ),
+    ]
+
+test "a change to an imported module's buffer re-analyses the open documents that read it" = expectEach
+  [
+    ("one spelling", withScratchDir (changeReachesReader "real")),
+    ("through a link", withScratchDir (changeReachesReader "lnk")),
+    ("and back", withScratchDir changeBackClearsReader),
+  ]
+
+test "opening an imported module's buffer that differs from disk re-analyses its readers" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let util = "file://\{realDir dir}/real/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg main utilMain,
+      didOpenMsg util stringUtil,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the reader's fault",
+          expectEqual [[], ["T-TYPE-MISMATCH"]] (codesOn objs main),
+        ),
+      ])
+
+test "an open equal to the disk, and a change to the same text, analyse no reader" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let util = "file://\{realDir dir}/real/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg main utilMain,
+      didOpenMsg util goodUtil,
+      didChangeMsg util goodUtil,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        ("the reader once", expectEqual [[]] (codesOn objs main)),
+        (
+          "the document at each step",
+          expectEqual [[], [], []] (codesOn objs util),
+        ),
+      ])
+
+-- `a.mdk` imports `mid.mdk`, which imports `util.mdk`; `check` of a.mdk with a
+-- String `f` fails at `mid.mdk` 4:8 only.
+midSrc : String
+midSrc = """import util.{f}
+
+export
+g : Int -> Int
+g x = f x
+"""
+
+midMain : String
+midMain =
+  """import mid.{g}
+
+main : <IO> Unit
+main = println (intToString (g 1))
+"""
+
+test "a change reaches a reader two imports away, and the reader between states its own fault" = withScratchDir
+  (dir =>
+    let a = "file://\{realDir dir}/a.mdk"
+    let mid = "file://\{realDir dir}/mid.mdk"
+    let util = "file://\{realDir dir}/util.mdk"
+    match layOut dir [
+      ("medaka.toml", "[package]\nname = \"app\"\n"),
+      ("util.mdk", goodUtil),
+      ("mid.mdk", midSrc),
+      ("a.mdk", midMain),
+    ]
+      Err e => fail e
+      Ok _ =>
+        let (errors, out) = drive [
+          initCaps,
+          didOpenMsg util goodUtil,
+          didOpenMsg mid midSrc,
+          didOpenMsg a midMain,
+          didChangeMsg util stringUtil,
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "mid's last statement is check's",
+              expectEqual (Some [("T-TYPE-MISMATCH", "4:8")]) (finalOn objs mid),
+            ),
+            ("a ends clean", expectEqual (Some []) (finalOn objs a)),
+          ])
+
+test "a file open under two URIs: the readers read the newest buffer" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let real = "file://\{realDir dir}/real/util.mdk"
+    let link = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg real goodUtil,
+      didOpenMsg link goodUtil,
+      didOpenMsg main utilMain,
+      didChangeMsg link stringUtil,
+      didChangeMsg real goodUtil,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the reader's fault from the link's buffer, cleared by the newer real one",
+          expectEqual [[], ["T-TYPE-MISMATCH"], []] (codesOn objs main),
+        ),
+        ("main ends clean", expectEqual (Some []) (finalOn objs main)),
+      ])
+
+-- The change of the link's buffer analyses the link's own file once (it
+-- publishes both URIs of util) and the reader once; the real URI is not
+-- analysed as a reader, which would publish both util URIs a third time.
+test "a change analyses no other URI of its own file as a reader" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let real = "file://\{realDir dir}/real/util.mdk"
+    let link = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg real goodUtil,
+      didOpenMsg link goodUtil,
+      didOpenMsg main utilMain,
+      didChangeMsg link stringUtil,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the reader reads the newest buffer",
+          expectEqual [[], ["T-TYPE-MISMATCH"]] (codesOn objs main),
+        ),
+        (
+          "publications on the real URI and on the link",
+          expectEqual
+            (5, 4)
+            (length (publishesOn objs real), length (publishesOn objs link)),
+        ),
+      ])
+
+test "a close of a document that is not open analyses no reader" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let util = "file://\{realDir dir}/real/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg main utilMain,
+      notify "textDocument/didClose" (docParams util),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        ("the reader once", expectEqual [[]] (codesOn objs main)),
+      ])
+
+-- `utilMain` with a String argument to `f`, which `goodUtil` rejects.
+badMain : String
+badMain =
+  """import util.{f}
+
+main : <IO> Unit
+main = println (intToString (f "s"))
+"""
+
+test "a close of the newest URI of a file, equal to the disk, states what the readers now read" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let real = "file://\{realDir dir}/real/util.mdk"
+    let link = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg link stringUtil,
+      didOpenMsg main utilMain,
+      didOpenMsg real goodUtil,
+      notify "textDocument/didClose" (docParams real),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the reader reads the older buffer again",
+          expectEqual (Some [("T-TYPE-MISMATCH", "3:31")]) (finalOn objs main),
+        ),
+        (
+          "the reader's statements",
+          expectEqual
+            [["T-TYPE-MISMATCH"], [], ["T-TYPE-MISMATCH"]]
+            (codesOn objs main),
+        ),
+      ])
+
+test "a close of one of two URIs of a file clears the closed URI through the other's analysis" = withScratchDir
+  (dir =>
+    let real = "file://\{realDir dir}/real/a.mdk"
+    let link = "file://\{dir}/lnk/a.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg real utilMain,
+      didOpenMsg link badMain,
+      notify "textDocument/didClose" (docParams link),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        ("cleared by the close", expectEqual (Some []) (finalOn objs link)),
+      ])
+
+test "the readers of a change are analysed after the changed document, the most recently edited first" = withScratchDir
+  (dir =>
+    let util = "file://\{realDir dir}/real/util.mdk"
+    let a = "file://\{realDir dir}/real/a.mdk"
+    let b = "file://\{realDir dir}/real/b.mdk"
+    let opened = [
+      didOpenMsg util goodUtil,
+      didOpenMsg a utilMain,
+      didOpenMsg b utilMain,
+      didChangeMsg a (utilMain ++ "\n"),
+    ]
+    match linkedUtilSession dir goodUtil opened
+      Err e => fail e
+      Ok (errors, objs) =>
+        let (changeErrors, changeOut) =
+          drive ([initCaps] ++ opened ++ [didChangeMsg util stringUtil, bye])
+        match decodeFrames changeOut
+          Err e => fail e
+          Ok changeObjs =>
+            let earlier = length (publishes objs)
+            let last = drop earlier (publishes changeObjs)
+            expectEach [
+              ("process", expectEqual [] (errors ++ changeErrors)),
+              (
+                "the URIs of the change, in the order of their first publication",
+                expectEqual [util, a, b] (nub (map uriOf last)),
+              ),
+            ])
+
+-- # An open file whose import names no module
+
+unknownImportSrc : String
+unknownImportSrc = "-- entry\nimport nosuch.mod as N\n\nmain = 1\n"
+
+-- The project analysis reads an unknown module as `medaka check` does: the
+-- message carries the available modules, and the diagnostic sits on the
+-- `import` line, not at the top of the file.
+test "an open file importing an unknown module is published at its import line with the available modules" = withScratchDir
+  (dir => match layOut "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("e.mdk", unknownImportSrc),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/e.mdk"
+      let (errors, out) = drive [
+        initCaps,
+        didOpenMsg uri unknownImportSrc,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let pubs = filter (p => uriOf p == uri) (publishes objs)
+          let diags = flatMap diagsOf (take 1 pubs)
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the message names the available modules",
+              expectTextContainsAll
+                ["unknown module: nosuch.mod; available modules:"]
+                (stringify (jArray diags)),
+            ),
+            (
+              "the range starts on the import line",
+              expectEqual
+                [Some (JInt 1)]
+                (map (dig ["range", "start", "line"]) diags),
+            ),
+          ])
+
+-- An entry that is a link is located on its import line as the real file is:
+-- the entry's source is the one the load read at the real path.
+test "an open link importing an unknown module is published at its import line" = withScratchDir
+  (dir => match linkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/lnk.mdk"
+      let (errors, out) = drive [
+        initCaps,
+        didOpenMsg uri linkedSrc,
+        didChangeMsg
+          uri
+          "-- c\nimport nosuch.mod as N\nimport helper.{who}\n\nmain = println who\n",
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let pubs = filter (p => uriOf p == uri) (publishes objs)
+          let diags = flatMap diagsOf (take 1 (reverse pubs))
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the message names the available modules",
+              expectTextContainsAll
+                ["unknown module: nosuch.mod; available modules:"]
+                (stringify (jArray diags)),
+            ),
+            (
+              "the range starts on the import line",
+              expectEqual
+                [Some (JInt 1)]
+                (map (dig ["range", "start", "line"]) diags),
+            ),
+          ])
+
+-- The program of the row that opens a directory by a raw `%` spelling.
+utilImportMain : String
+utilImportMain = """import util.{f}
+
+main = println (intToString f)
+"""
+
+test "a raw percent in a client's directory spelling still reads that directory" = withScratchDir
+  (dir => match layOut "\{dir}/a%41b" [
+    ("medaka.toml", refusedManifest),
+    ("util.mdk", plainUtilF),
+    ("main.mdk", utilImportMain),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/a%41b/main.mdk"
+      let (errors, out) = drive [didOpenMsg uri utilImportMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the buffer is judged in its project",
+            expectEqual
+              [Some (JString "R-PACKAGE-MANIFEST")]
+              (map (get "code") (onUri objs uri)),
+          ),
+        ])
+
+-- The diagnostics of each publication [objs] make on the document [u].
+publishedOn : List Json -> String -> List (List Json)
+publishedOn objs u = publishesOn objs u |> map diagsOf
+
+-- One diagnostic's code, message and range, as `check --json` states them.
+data Reported = Reported {
+  code : String,
+  message : String,
+  from : String,
+  to : String,
+} deriving (Eq, Debug)
+
+codeAndRange : Json -> Reported
+codeAndRange d = Reported {
+  code = strField "code" d,
+  message = strField "message" d,
+  from = endpoint "start" d,
+  to = endpoint "end" d,
+}
+
+-- The manifest of a project named `app`.
+appManifest : String
+appManifest = """[package]
+name = "app"
+"""
+
+-- The document opened under [uri], in a project whose `main.mdk` imports
+-- `util`, is published clean once and hovers on the imported name.
+openedByUri : String -> <Exec, IO> Expectation
+openedByUri uri =
+  let (errors, out) = drive [
+    didOpenMsg uri utilImportMain,
+    rpc 2 "textDocument/hover" (posParams uri 2 28),
+    bye,
+  ]
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      ("published clean, once", expectEqual [[]] (publishedOn objs uri)),
+      (
+        "hover answers the imported name",
+        expectTextContainsAll
+          ["f : Int"]
+          (optionOr "" (map stringify (resultTo 2 objs))),
+      ),
+    ]
+
+-- `localhost` names this machine (RFC 8089 §2), so the document is its
+-- project's file, as under `file:///`.
+test "a file://localhost document is analysed in its project, under the URI it was opened by" = withScratchDir
+  (dir => match layOut "\{dir}/app" [
+    ("medaka.toml", appManifest),
+    ("util.mdk", plainUtilF),
+    ("main.mdk", utilImportMain),
+  ]
+    Err e => fail e
+    Ok _ => openedByUri "file://localhost\{dir}/app/main.mdk")
+
+-- A `file:` URI's path ends at its first `?` or `#` (RFC 3986 §3): a query or a
+-- fragment names no file, so the document is its project's file, published
+-- under the URI the client opened it by.
+test "a document whose URI carries a query or a fragment is its file, under the URI it was opened by" = withScratchDir
+  (dir => match layOut "\{dir}/app" [
+    ("medaka.toml", appManifest),
+    ("util.mdk", plainUtilF),
+    ("main.mdk", utilImportMain),
+  ]
+    Err e => fail e
+    Ok _ =>
+      expectEach
+        (map
+          (suffix =>
+            (suffix, openedByUri "file://\{dir}/app/main.mdk\{suffix}"))
+          ["?x=1", "#L3"]))
+
+-- A document whose URI names no local file is in no project: neither the
+-- manifest of the server's directory nor a module beside it is read for it.
+test "a document whose URI names no local file is in no project, whatever the server's directory holds" = withScratchDir
+  (dir => match layOut "\{dir}/pj" [
+    ("medaka.toml", refusedManifest),
+    ("util.mdk", plainUtilF),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let plain = ["untitled:Untitled-2", "file://otherhost/nowhere/x.mdk"]
+      let importing = "untitled:Untitled-3"
+      let broken = "untitled:Untitled-4"
+      let manifestUri = "file://\{realDir dir}/pj/medaka.toml"
+      let (errors, out) =
+        driveIn
+          "\{dir}/pj"
+          (map (u => didOpenMsg u soloMain) plain
+            ++ [
+              didOpenMsg importing utilImportMain,
+              didOpenMsg broken "main = (\n",
+              bye,
+            ])
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "each plain document is published clean, once",
+            expectEqual [[[]], [[]]] (map (publishedOn objs) plain),
+          ),
+          (
+            "nothing is published on the manifest",
+            expectEqual [] (publishedOn objs manifestUri),
+          ),
+          (
+            "the module beside the server is not read, as check says",
+            expectTextContainsAll
+              ["unknown module: util; available modules:"]
+              (stringify (jArray (onUri objs importing))),
+          ),
+          (
+            "a document that does not parse states its own fault alone",
+            expectEqual
+              [Some (JString "P-PARSE")]
+              (map (get "code") (onUri objs broken)),
+          ),
+        ])
+
+-- An untitled document's imports resolve over the stdlib, as `check` resolves
+-- the same text in a file.
+test "an untitled document's stdlib import resolves as check resolves it" =
+  let uri = "untitled:Untitled-1"
+  let (errors, out) = drive [
+    didOpenMsg
+      uri
+      """import list.{sum}
+
+main : <IO> Unit
+main = println (sum [1, 2] + "a")
+""",
+    didChangeMsg
+      uri
+      """import list.{last}
+
+main : <IO> Unit
+main = println (1 + "a")
+""",
+    bye,
+  ]
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "a name the module does not export, then a type error",
+        expectEqual
+          [
+            [
+              Reported {
+                code = "R-PRIVATE-NAME",
+                message =
+                  "module `list` has no export `sum`: `sum` is in the prelude, so every module has it without an import; delete it from this import",
+                from = "0:13",
+                to = "0:16",
+              },
+            ],
+            [
+              Reported {
+                code = "T-NO-IMPL",
+                message = "no impl of Num for String",
+                from = "3:16",
+                to = "3:23",
+              },
+            ],
+          ]
+          (map (map codeAndRange) (publishedOn objs uri)),
+      ),
+    ]
+
+-- The server answers `definition` at (line, col) of a `main.mdk` that imports
+-- the member `a.{R}` of a one-type module, with the project named `name`.
+definitionInScratch : String ->
+  String ->
+  Int ->
+  Int ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+definitionInScratch name text line col dir = match layOut dir [
+  ("medaka.toml", "[project]\nname = \"\{name}\"\n"),
+  ("a.mdk", "public export data R = R { v : Int }\n"),
+  ("main.mdk", text),
+]
+  Err e => fail e
+  Ok _ =>
+    let main = stringConcat ["file://", dir, "/main.mdk"]
+    let (errors, out) = drive [
+      didOpenMsg main text,
+      rpc 2 "textDocument/definition" (posParams main line col),
+      bye,
+    ]
+    match decodeFrames out
+      Err e => fail e
+      Ok objs => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "definition",
+          expectEqual ["\{main}@2"] (map locationKey (elems (resultTo 2 objs))),
+        ),
+      ]
+
+-- The definition at `R` where the module declares its own constructor `R` beside
+-- a plain member `import a.{R}`, which binds the type alone (docs/spec/SYNTAX.md's
+-- import table): the module's own `data Q` on line 2 of `main.mdk`, not the
+-- member's type in `a.mdk`.  First in an expression `R 5`, then at a record head
+-- `R { w = 7 }`.
+test "definition on an own constructor beside a plain member of the same spelling" =
+  withScratchDir (definitionInScratch "ownctor" ownCtorExpr 7 26)
+
+test "definition on a record head spelled as an own constructor beside a plain member" =
+  withScratchDir (definitionInScratch "ownhead" ownCtorHead 4 4)
+
+ownCtorExpr : String
+ownCtorExpr =
+  """import a.{R}
+
+data Q = R Int
+
+f : Q -> Int
+f (R n) = n
+
+main = println (debug (f (R 5)))
+"""
+
+ownCtorHead : String
+ownCtorHead =
+  """import a.{R}
+
+data Q = R { w : Int }
+
+q = R { w = 7 }
+
+main = println (debug q.w)
+"""

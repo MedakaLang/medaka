@@ -1,0 +1,19 @@
+import shapes.{Shape(..), Area, area, total}
+import map as M
+
+-- A user type and impls from a second user module, and the library's Map and
+-- its impls, in one program.
+data Tag = Tag String
+
+impl Display Tag where
+  display (Tag s) = "<\{s}>"
+
+main =
+  let shapes = [Circle 2, Square 3, Circle 1]
+  println shapes
+  println (map area shapes)
+  println (total shapes)
+  println (Tag "t")
+  let byArea = M.fromList (map (s => (area s, display s)) shapes)
+  println (M.entries byArea)
+  println (M.size byArea)

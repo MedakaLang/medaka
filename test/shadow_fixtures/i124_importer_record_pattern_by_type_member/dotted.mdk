@@ -1,0 +1,8 @@
+-- The dotted `import a.R` binds the type alone, so the record pattern and the
+-- construction through it are each an unbound constructor on every verb
+import a.R
+
+f : R -> Int
+f (R { x }) = x
+
+main = println (f (R { x = 3 }))

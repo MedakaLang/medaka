@@ -1,0 +1,55 @@
+"""Generate typed section selectors using only the ordinary packer's manifest and bytes."""
+from collections import defaultdict
+from pathlib import Path
+import json
+import re
+import sys
+
+def frames(data):
+    pos = 0
+    while pos < len(data):
+        end = data.index(b':', pos)
+        size = data[pos:end]
+        if not size.isdigit() or size != str(int(size)).encode():
+            raise ValueError('invalid length')
+        pos = end + 1
+        limit = pos + int(size)
+        if limit > len(data):
+            raise ValueError('truncated field')
+        yield data[pos:limit].decode('utf-8')
+        pos = limit
+
+def quoted(text):
+    return json.dumps(text, ensure_ascii=False)
+
+def selector_sections(source):
+    sections = defaultdict(list)
+    for line in (source / 'manifest.tsv').read_text().splitlines():
+        module, digest = line.split()
+        if not re.fullmatch(r'[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*', module):
+            raise ValueError(module)
+        if digest == 'fallback':
+            continue
+        if not re.fullmatch(r'[0-9a-f]{64}', digest):
+            raise ValueError(digest)
+        payload, types, effects, authorities, *pool = frames((source / (digest + '.packed')).read_bytes())
+        counts = (types, effects, authorities)
+        if any(s != str(int(s)) or int(s) < 0 for s in counts):
+            raise ValueError('invalid reference counts')
+        chunks = [quoted(payload[i:i+2000]) for i in range(0, len(payload), 2000)]
+        call = 'Prepared.decode (stringConcat [' + ', '.join(chunks) + ']) [' + ', '.join(map(quoted, pool)) + '] ' + ' '.join(counts)
+        sections[module].append('  | digest == ' + quoted(digest) + ' = Some (' + call + ')')
+    return sections
+
+source, output = map(Path, sys.argv[1:])
+output.mkdir(exist_ok=True)
+header = '''import driver.prepared_decode as Prepared
+import types.module_interface_sexp.{ModuleSection}
+
+export
+sectionFor : String -> Option ModuleSection
+sectionFor digest
+'''
+for module, arms in selector_sections(source).items():
+    filename = 'prepared_' + module.replace('.', '_') + '_facts.mdk'
+    (output / filename).write_text(header + '\n'.join(arms) + '\n  | otherwise = None\n')

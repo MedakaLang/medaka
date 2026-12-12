@@ -451,8 +451,11 @@ commentLineRe = R.mustCompile "^\\s*--"
 --                  through an <verb>ArgSpec value because they enter a loop first.
 --   splitCodemodArgv/parseEffectArgs  codemod's per-codemod vocabulary (§4).
 --   parseCiArgs/parseBalArgs  undocumented maintainer subcommands of gate.
+--   checkSourceStaleness  matches the interpreter worker's argv to skip a
+--                  repeated warning; it parses no flags.
 exemptArms : List String
 exemptArms = [
+  "compiler/driver/medaka_cli.mdk:checkSourceStaleness",
   "compiler/driver/medaka_cli.mdk:dispatchSub",
   "compiler/driver/medaka_cli.mdk:runReplCmd",
   "compiler/driver/medaka_cli.mdk:runLspCmd",
@@ -466,11 +469,14 @@ exemptArms = [
 -- compiler/entries/ harness programs, exempt by file. Each is a standalone
 -- entry point, not a `medaka <verb>`. Known gap, kept on purpose: this pattern
 -- does not reach exact list-literal arms (`["--isolation", ...] =>`).
+-- module_closure_probe's `--keys`/`--roots` select a key listing for
+-- module-id audits; they are not verb flags.
 exemptEntries : List String
 exemptEntries = [
   "compiler/entries/build_main.mdk",
   "compiler/entries/core_ir_modules_main.mdk",
   "compiler/entries/fuzz_gen_main.mdk",
+  "compiler/entries/module_closure_probe.mdk",
   "compiler/entries/refindex_main.mdk",
   "compiler/entries/wasm_emit_typed_main.mdk",
 ]

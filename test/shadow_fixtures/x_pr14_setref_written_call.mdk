@@ -1,0 +1,4 @@
+main =
+  let r = Ref 1
+  setRef r 7
+  println !r

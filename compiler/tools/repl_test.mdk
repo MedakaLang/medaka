@@ -1,43 +1,82 @@
-import test.{expectAll, expectEqual, expectTrue}
-import list.{sort}
-import test_process.{medakaBin}
+import test.{
+  Expectation, expectAll, expectEqual, expectFalse, expectTextContainsAll,
+  expectTrue, fail
+}
+import test_process.{medakaBin, boundedVerb, withScratchDir}
+import io.{runVerb}
+import string.{contains, join}
 import frontend.parser.{parse}
 import frontend.ast.{Decl}
 import frontend.desugar.{desugar}
+import frontend.resolve.{
+  TrustClass(..), openWalk, resolveFile, resolvedErrors, ppResError
+}
+import driver.loader.{EntryTrust(..)}
 import types.typecheck.{checkOneScheme, defaultDriveInputs}
-import types.repr.{ppScheme}
+import types.publish.{PubScheme(..), ppPubScheme}
 import tools.repl.{
-  preludeBinderNames,
   endsWithKeyword,
   replResultScheme,
   initFailure,
+  sessionWalk,
 }
 
-sortedUnique : List String -> List String
-sortedUnique xs = dedupe (sort xs)
+prompt : String ->
+  <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
+prompt = promptWith []
 
-dedupe : List String -> List String
-dedupe (a :: b :: rest)
-  | a == b = dedupe (b :: rest)
-  | otherwise = a :: dedupe (b :: rest)
-dedupe xs = xs
+promptWith : List String ->
+  String ->
+  <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
+promptWith env source =
+  boundedVerb
+    "env"
+    (env
+      ++ [
+        "sh",
+        "-c",
+        "printf '%s' \"$1\" | \"$2\" repl",
+        "medaka-repl-test",
+        source,
+        medakaBin (),
+      ])
 
--- The session-init name set must equal what the whole-graph check of the
--- prelude lists, so the REPL never prints a prelude binding as new.
-test "prelude binder names equal the names a whole-graph check lists" = match (
-  readFile "stdlib/runtime.mdk",
-  readFile "stdlib/core.mdk",
-)
-  (Ok r, Ok c) =>
-    let rd = desugar (parse r)
-    let cd = desugar (parse c)
-    expectAll [
-      expectEqual
-        (sortedUnique
-          (map fst (checkOneScheme defaultDriveInputs rd [] ("__user__", cd))))
-        (sortedUnique (preludeBinderNames cd)),
-    ]
-  _ => expectEqual "readable" "unreadable"
+-- The prompt of the tree evaluator, which `--engine eval` still selects.
+promptOnTreeEvaluator : String ->
+  <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
+promptOnTreeEvaluator source = boundedVerb "sh" [
+  "-c",
+  "printf '%s' \"$1\" | \"$2\" repl --engine eval",
+  "medaka-repl-test",
+  source,
+  medakaBin (),
+]
+
+banner : String
+banner = "medaka repl (:quit to exit, :reset to clear session)\n"
+
+test "the prompt prints source booleans, shadowing bindings and published constraints" =
+  let source =
+    "Some True\n[False, True]\ncompareNaN x y = 1\n:type max\n:browse\n:reset\n:browse\n:q\n"
+  let expected =
+    "medaka repl (:quit to exit, :reset to clear session)\n> Some True : Option Bool\n> [False, True] : List Bool\n> val compareNaN : a -> b -> Int\n> Ord a => a -> a -> a\n> val compareNaN : a -> b -> Int\n> Session reset\n> (no user-defined bindings)\n> "
+  expectEqual (Ok (0, expected, "")) (prompt source)
+
+test "the prompt accepts pattern and guarded definitions, recursive declarations and annotated expressions" =
+  let source =
+    "left ((x, y), z) = x\nleft ((7, 8), 9)\nlet rec ident n = n\nident 5\nguarded n | otherwise = n\nguarded 7\nfoo = 3\nfoo : Int\nlet x = 1 in x + 1\n"
+  let expected =
+    "medaka repl (:quit to exit, :reset to clear session)\n> val left : ((a, b), c) -> a\n> 7 : Int\n> val ident : a -> a\n> 5 : Int\n> val guarded : a -> a\n> 7 : Int\n> val foo : Int\n> 3 : Int\n> 2 : Int\n> "
+  expectEqual (Ok (0, expected, "")) (prompt source)
+
+test "invalid interface and let inputs report prompt positions and the next expression runs" =
+  let source =
+    "interface Speak a where speak : a -> String\ninterface X a where { a : b ; ... }\nlet y = 5\n2 + 3\n"
+  let expected =
+    "medaka repl (:quit to exit, :reset to clear session)\n> > > > 5 : Int\n> "
+  let errors =
+    "<repl>:1:24: a `where` block must start on the next line; move this member onto its own line, indented below the `interface` header\n<repl>:1:28: Medaka has no statement terminator `;`; write each statement on its own line\n<repl>:1:9: unexpected line break; expected `in`\n"
+  expectEqual (Ok (0, expected, errors)) (prompt source)
 
 test "a trailing vertical tab or form feed does not hide a block-opening keyword" = expectAll
   [
@@ -49,10 +88,13 @@ test "a trailing vertical tab or form feed does not hide a block-opening keyword
 exprSchemeText : List Decl -> List Decl -> String -> String
 exprSchemeText rd cd src =
   let user = desugar (parse "__repl__ () = \{src}\n")
-  let schemes = checkOneScheme defaultDriveInputs rd cd ("__repl__", user)
+  let schemes =
+    checkOneScheme
+      defaultDriveInputs
+      (resolveFile (openWalk rd cd) "__repl__" user)
   match find (p => fst p == "__repl__") schemes
-    Some (_, sc) => match replResultScheme sc
-      Some rs => ppScheme rs
+    Some (_, sc) => match replResultScheme (PubScheme sc [])
+      Some rs => ppPubScheme rs
       None => "not a function"
     None => "no __repl__"
 
@@ -68,7 +110,7 @@ test "an effectful REPL expression is a unit function whose value scheme keeps i
         expectEqual "<Stdout> Unit" (exprSchemeText rd cd "putStrLn \"hi\""),
         expectEqual "Int" (exprSchemeText rd cd "1 + 2"),
       ]
-    _ => expectEqual "readable" "unreadable"
+    _ => fail "runtime.mdk or core.mdk unreadable"
 
 -- Transcript `a = 1`, `a + 1`, `boom = panic "late"`, `a + 2`, `f x = x + a`, `f 10`
 -- prints `val a`, `2`, the runtime error, `3`, `val f`, `11` and exits 0: the
@@ -81,3 +123,348 @@ test "a binding whose initialiser aborts is reported with its location" = expect
       (initFailure (medakaBin ()) "boom = panic \"late\"\n"),
     expectEqual None (initFailure (medakaBin ()) "a = 1\n"),
   ]
+
+test "a runtime error is the error of its input, binds nothing, and the session goes on" =
+  let source =
+    "x = 2\n1 / 0\npanic \"boom\"\ndeep n = if n == 0 then 0 else 1 + deep (n - 1)\ndeep 100000000\nx + 1\nboom = (panic \"late\" : Int)\nboom\nx\n"
+  let expected =
+    "\{banner}> val x : Int\n> > > val deep : (Eq a, Num a) => a -> Int\n> > 3 : Int\n> > > 2 : Int\n> "
+  let errors =
+    "<repl>: runtime error [E-DIV-ZERO]: division by zero\n<repl>: runtime error [E-PANIC]: boom\n<repl>: runtime error [E-STACK-OVERFLOW]: VM stack limit reached (recursion too deep)\n<repl>: runtime error [E-PANIC]: late\n<repl>: unbound variable `boom`\n"
+  expectEqual (Ok (0, expected, errors)) (prompt source)
+
+test "a session under the require link policy runs against the linked standard library" =
+  expectEqual
+    (Ok (0, "\{banner}> val a : Int\n> 42 : Int\n> ", ""))
+    (promptWith ["MEDAKA_VM_LINK=require"] "a = 41\na + 1\n:q\n")
+
+-- The standard library's callers of these run natively from the linked
+-- package, so no check of the input's bytecode sees them.
+test "an input starts no subprocess and opens no socket, by any route, and the session goes on" =
+  let source =
+    "import io.{runCommandOk}\nrunCommand \"echo\" [\"hi\"]\nrunCommandOk \"echo\" [\"hi\"]\ngo x = runCommand \"echo\" [x]\ngo \"a\"\nimport net.{resolve}\nresolve \"localhost\"\n1 + 1\n"
+  let expected =
+    "\{banner}> > > > val go : String -> <Exec \"echo\"> Result String (Int, String, String)\n> > > > 2 : Int\n> "
+  let noSubprocess =
+    "<repl>: `medaka repl` does not start a subprocess; run a program that does under a policy that grants `Exec`, `medaka run --policy <file>`\n"
+  let noNetwork =
+    "<repl>: `medaka repl` does not use the network; build a program that does with `medaka build`\n"
+  expectEqual
+    (Ok (
+      0,
+      expected,
+      noSubprocess ++ noSubprocess ++ noSubprocess ++ noNetwork,
+    ))
+    (prompt source)
+
+test "an import at the prompt serves the inputs after it, and a session name shadows an imported one" =
+  let source =
+    "import list.{reverse}\nreverse [1, 2, 3]\nimport map as M\nm = M.fromList [(1, \"a\")]\nM.get 1 m\nreverse x = x\nreverse [1, 2]\nimport nosuchmodule\nm\n"
+  let expected =
+    "\{banner}> > [3, 2, 1] : List Int\n> > val m : Map Int String\n> Some \"a\" : Option String\n> val reverse : a -> a\n> [1, 2] : List Int\n> > fromList [(1, \"a\")] : Map Int String\n> "
+  expectEqual
+    (Ok (0, expected, "<repl>: unknown module: nosuchmodule\n"))
+    (prompt source)
+
+test "a function prints its general type and a value of a polymorphic type renders" =
+  let source =
+    "max\n:type max\nf x = x + 1\nf\nit 2\n[]\nNone\n(None, 1)\n\"abc\"\n"
+  let expected =
+    "\{banner}> <closure> : Ord a => a -> a -> a\n> Ord a => a -> a -> a\n> val f : Num a => a -> a\n> <closure> : Num a => a -> a\n> 3 : Int\n> [] : List a\n> None : Option a\n> (None, 1) : (Option a, Int)\n> \"abc\" : String\n> "
+  expectEqual (Ok (0, expected, "")) (prompt source)
+
+test "a type, an interface and an impl serve the inputs after them, and a type declared again leaves the earlier one working" =
+  let source =
+    "data Color = Red | Green deriving (Debug, Eq)\ninterface Shout a where\n  shout : a -> String\n\nimpl Shout Color where\n  shout c = \"COLOR\"\n\nshout Red\nimpl Shout Int where\n  shout n = \"INT\"\n\nloud v = shout v ++ \"!\"\nloud 3\n[Red, Green]\nRed == Green\nc = Red\ndata Color = Blue | Red deriving (Debug)\nBlue\nc\nshout c\nshout Blue\n"
+  let expected =
+    "\{banner}> type Color\n>     val shout : Shout a => a -> String\ninterface Shout\n>     > \"COLOR\" : String\n>     > val loud : Shout a => a -> String\n> \"INT!\" : String\n> [Red, Green] : List Color\n> False : Bool\n> val c : Color\n> type Color\n> Blue : Color\n> Red : Color\n> \"COLOR\" : String\n> > "
+  let errors = "<repl>: no impl of Shout for Color; write `impl Shout Color`\n"
+  expectEqual (Ok (0, expected, errors)) (prompt source)
+
+test "the tree evaluator's prompt is selected by name" =
+  expectEqual
+    (Ok (0, "\{banner}> 3 : Int\n> abc : String\n> ", ""))
+    (promptOnTreeEvaluator "1 + 2\n\"abc\"\n")
+
+-- The resolve errors the session module gets for one internal-extern line,
+-- under the walk a session of trust [trust] resolves with.
+internalLineErrors : EntryTrust -> List Decl -> List Decl -> List String
+internalLineErrors trust rd cd =
+  let user =
+    desugar (parse "__repl__ () = arrayGetUnsafe 0 (arrayFromList [1])\n")
+  map
+    ppResError
+    (resolvedErrors (resolveFile (sessionWalk trust rd cd) "__repl__" user))
+
+trustedSession : EntryTrust
+trustedSession = EntryTrust { etTrusted = True, etClass = TrustNoProject }
+
+untrustedSession : EntryTrust
+untrustedSession = EntryTrust { etTrusted = False, etClass = TrustNoProject }
+
+test "the session module may use an internal extern only when it is trusted" =
+  match (
+    readFile "stdlib/runtime.mdk",
+    readFile "stdlib/core.mdk",
+  )
+    (Ok r, Ok c) =>
+      let rd = desugar (parse r)
+      let cd = desugar (parse c)
+      let refused = internalLineErrors untrustedSession rd cd
+      expectAll [
+        expectEqual [] (internalLineErrors trustedSession rd cd),
+        expectTextContainsAll
+          ["`arrayGetUnsafe` is an internal-only primitive"]
+          (join "\n" refused),
+      ]
+    _ => fail "runtime.mdk or core.mdk unreadable"
+
+-- The repl run from [cwd] with [source] on stdin; the binary and
+-- MEDAKA_ROOT are made absolute first, since the working directory changes.
+replIn : String ->
+  String ->
+  <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
+replIn cwd source = boundedVerb "sh" [
+  "-c",
+  "bin=$(realpath \"$3\") || exit 97; if [ -n \"${MEDAKA_ROOT:-}\" ]; then MEDAKA_ROOT=$(realpath \"$MEDAKA_ROOT\"); export MEDAKA_ROOT; fi; cd \"$1\" || exit 98; printf '%s' \"$2\" | \"$bin\" repl",
+  "medaka-repl-test",
+  cwd,
+  source,
+  medakaBin (),
+]
+
+replInApp : String ->
+  String ->
+  <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
+replInApp dir = replIn "\{dir}/app"
+
+internalSession : String
+internalSession = """arrayGetUnsafe 0 (arrayFromList [1])
+1 + 1
+"""
+
+-- A project of one `app/` directory holding [manifest] (None: no manifest at
+-- all), then [check] on the repl's (exit code, stdout, stderr) from there.
+sessionRow : Option String ->
+  String ->
+  ((Int, String, String) -> Expectation) ->
+  String ->
+  <Exec, IO, FileWrite, Env "MEDAKA", Env "MEDAKA_ROOT"> Expectation
+sessionRow manifest source check dir =
+  match runVerb "mkdir" ["-p", "\{dir}/app"]
+    Err e => fail "mkdir failed: \{e}"
+    Ok _ => match stageManifest dir manifest
+      Err e => fail "could not write the manifest: \{e}"
+      Ok () => match replInApp dir source
+        Err e => fail "could not spawn medaka: \{e}"
+        Ok r => check r
+
+stageManifest : String -> Option String -> <FileWrite> Result String Unit
+stageManifest _ None = Ok ()
+stageManifest dir (Some text) = writeFile "\{dir}/app/medaka.toml" text
+
+grantingManifest : String
+grantingManifest = "[package]\nname = \"app\"\nallow-internal = true\n"
+
+plainManifest : String
+plainManifest = "[package]\nname = \"app\"\n"
+
+faultedManifest : String
+faultedManifest = "[package]\nname = \"app\"\nsite-root = 5\n"
+
+internalRefusal : String
+internalRefusal = "`arrayGetUnsafe` is an internal-only primitive"
+
+ranInternalSession : (Int, String, String) -> Expectation
+ranInternalSession (code, out, err) = expectAll [
+  expectEqual 0 code,
+  expectTextContainsAll ["1 : Int", "2 : Int"] out,
+  expectEqual "" err,
+]
+
+-- The remedy `medaka check` prints for each class of refused line.
+ownProjectRemedy : String
+ownProjectRemedy = "add `allow-internal = true` to the project's `medaka.toml`"
+
+noProjectRemedy : String
+noProjectRemedy =
+  "add a `medaka.toml` with `allow-internal = true` next to the file"
+
+refusedInternalLine : String -> (Int, String, String) -> Expectation
+refusedInternalLine remedy (code, out, err) = expectAll [
+  expectEqual 0 code,
+  expectTextContainsAll ["2 : Int"] out,
+  expectFalse (contains "1 : Int" out),
+  expectTextContainsAll [internalRefusal, remedy] err,
+]
+
+stoppedAtStart : (Int, String, String) -> Expectation
+stoppedAtStart (code, out, err) = expectAll [
+  expectEqual 1 code,
+  expectEqual "" out,
+  expectTextContainsAll ["./medaka.toml:3:", "`site-root` is not a string"] err,
+]
+
+test "a repl in a project that grants allow-internal runs an internal extern" =
+  withScratchDir
+    (sessionRow (Some grantingManifest) internalSession ranInternalSession)
+
+test "a repl in a project that grants nothing refuses an internal extern and carries on" =
+  withScratchDir
+    (sessionRow
+      (Some plainManifest)
+      internalSession
+      (refusedInternalLine ownProjectRemedy))
+
+test "a repl outside any project refuses an internal extern" =
+  withScratchDir
+    (sessionRow None internalSession (refusedInternalLine noProjectRemedy))
+
+test "a repl in a project with a faulted manifest stops before the prompt with the fault" =
+  withScratchDir
+    (sessionRow (Some faultedManifest) internalSession stoppedAtStart)
+
+test "a repl in a directory under the stdlib runs an internal extern" =
+  match replIn "stdlib/crypto" internalSession
+    Err e => fail "could not spawn medaka: \{e}"
+    Ok r => ranInternalSession r
+
+shapesModule : String
+shapesModule =
+  """import list.{reverse}
+
+export
+twice : Int -> Int
+twice x = x * 2
+
+public export data Shape = Circle Int | Square Int deriving (Debug)
+
+export
+area : Shape -> Int
+area (Circle r) = 3 * r * r
+area (Square s) = s * s
+
+export
+total : List Shape -> Int
+total shapes = sum (map area (reverse shapes))
+
+export
+counter : Ref Int
+counter = Ref 7
+"""
+
+describeModule : String
+describeModule =
+  """import shapes.{Shape(..), area}
+
+export interface Describe a where
+  describe : a -> String
+
+export impl Describe Shape where
+  describe s = "shape of area " ++ intToString (area s)
+"""
+
+brokenModule : String
+brokenModule = """export
+broken : Int
+broken = "not an int"
+"""
+
+-- Each input of this transcript but the last three imports a module of the
+-- directory the prompt runs in. `counter` is one cell for every input, a
+-- module that does not check is the error of the input that imports it, and a
+-- reset session imports the module again.
+workingDirectorySession : String
+workingDirectorySession =
+  """import shapes.{twice, Shape(..), total, counter}
+twice 21
+total [Circle 1, Square 2]
+import describe.{describe}
+describe (Square 3)
+counter := 9
+import shapes as Sh
+!Sh.counter
+import broken.{broken}
+twice 2
+:reset
+twice 3
+import shapes.{twice}
+twice 3
+"""
+
+test "a module of the working directory is imported at the prompt with the modules it imports" = withScratchDir
+  (dir =>
+    let expected =
+      "\{banner}> > 42 : Int\n> 7 : Int\n> > \"shape of area 9\" : String\n> > > 9 : Int\n> > 4 : Int\n> Session reset\n> > > 6 : Int\n> "
+    let errors =
+      "<repl>: ./broken.mdk: type mismatch: Int vs String\n<repl>: unbound variable `twice`\n"
+    let written =
+      traverse
+        ((name, text) => writeFile "\{dir}/\{name}.mdk" text)
+        [
+          ("shapes", shapesModule),
+          ("describe", describeModule),
+          ("broken", brokenModule),
+        ]
+    match written
+      Err e => fail "could not write the modules: \{e}"
+      Ok _ =>
+        expectEqual
+          (Ok (0, expected, errors))
+          (replIn dir workingDirectorySession))
+
+-- The module is unchanged between the two imports, so the second session's
+-- compilation of it is keyed as the first one's was but for the compilation.
+reimportSession : String
+reimportSession =
+  """import bump.{bump}
+bump 1
+:reset
+import bump.{bump}
+bump 2
+"""
+
+test "a reset session compiles an unchanged module it imports again" = withScratchDir
+  (dir =>
+    match (writeFile
+      "\{dir}/bump.mdk"
+      "export\nbump : Int -> Int\nbump x = x + 1\n")
+      Err e => fail "could not write the module: \{e}"
+      Ok _ =>
+        expectEqual
+          (Ok (0, "\{banner}> > 2 : Int\n> Session reset\n> > 3 : Int\n> ", ""))
+          (replIn dir reimportSession))
+
+-- `spin` never returns. It writes `started` once it is running, which is when
+-- the test may send the signal: a SIGINT that arrived before the input ran
+-- would end the prompt, as it does for any process.
+interruptSession : String
+interruptSession =
+  """spin n = if n == 1000 && isOk (writeFile "started" "x") then spin (n + 2) else spin (n + 1)
+spin 0
+1 + 1
+"""
+
+-- The repl in [cwd] over [source], sent one SIGINT once the file `started`
+-- exists there: its exit code, stdout and stderr.
+replInterrupted : String ->
+  String ->
+  <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
+replInterrupted cwd source = boundedVerb "sh" [
+  "-c",
+  "bin=$(realpath \"$3\") || exit 97; if [ -n \"${MEDAKA_ROOT:-}\" ]; then MEDAKA_ROOT=$(realpath \"$MEDAKA_ROOT\"); export MEDAKA_ROOT; fi; cd \"$1\" || exit 98; printf '%s' \"$2\" > session.in; \"$bin\" repl < session.in > session.out 2> session.err & pid=$!; n=0; while [ ! -e started ] && [ \"$n\" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done; if [ ! -e started ]; then kill -9 \"$pid\"; exit 96; fi; kill -INT \"$pid\"; wait \"$pid\"; rc=$?; cat session.out; cat session.err >&2; exit \"$rc\"",
+  "medaka-repl-test",
+  cwd,
+  source,
+  medakaBin (),
+]
+
+test "an interrupt stops the running input and the session goes on" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok (
+        0,
+        "\{banner}> val spin : (Eq a, Num a) => a -> <FileWrite \"started\"> b\n> > 2 : Int\n> ",
+        "<repl>: interrupted\n",
+      ))
+      (replInterrupted dir interruptSession))

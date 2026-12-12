@@ -161,7 +161,7 @@ dynRow src = match boundedInTree 900 (medakaBin ()) ["check", src]
   Ok (checkCode, _, _) =>
     if checkCode /= 0 then
       fail "\{stem src}: dynamic-arity semantic probe did not typecheck"
-    else match boundedInTree 900 (medakaBin ()) ["run", src]
+    else match boundedInTree 900 (medakaBin ()) ["run", "--engine", "eval", src]
       Err e => fail "\{stem src}: run could not run: \{e}"
       Ok (runCode, out, _) =>
         if runCode /= 0 then

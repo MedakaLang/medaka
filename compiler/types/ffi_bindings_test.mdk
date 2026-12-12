@@ -12,7 +12,9 @@ import frontend.ast.{
   externBindings,
   noDeclLoc,
 }
-import types.ffi_bindings.{FfiDiag(..), ffiDeclarationDiags}
+import types.ffi_bindings.{
+  FfiDiag(..), ffiDeclarationDiags, ffiGeneratedNameMsg
+}
 
 ffiAtom : TyConOrigin -> EffParamTy -> EffAtomTy
 ffiAtom origin p = EffAtomTy {
@@ -105,3 +107,8 @@ test "a catalog redeclaration meets only the bind-clause rule" = expectAll [
 
 test "a signature with no arrow is refused once" =
   expectEqual ["T-FFI-NULLARY"] (codes False (decl "k" []) None)
+
+test "the generated-extern message quotes the spelling the user wrote" =
+  expectEqual
+    "foreign declaration `__setRef__` names a runtime-generated extern: the runtime declares it itself, and no program may declare it at any type but the runtime's own; rename the extern"
+    (ffiGeneratedNameMsg "__setRef__")

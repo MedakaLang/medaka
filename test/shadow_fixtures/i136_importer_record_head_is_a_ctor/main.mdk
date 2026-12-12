@@ -1,0 +1,8 @@
+-- `import a.{R}` binds a's type and no constructor, and `b.*` binds b's
+-- constructor `R`, so the head `R { v = 4 }` is b's constructor: 4
+import a.{R}
+import b.*
+
+s = R { v = 4 }
+
+main = println (debug (vOf s))

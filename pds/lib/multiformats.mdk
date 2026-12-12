@@ -34,17 +34,14 @@
    commit d7406cdea189b82a0b3937f5737b440f5fa92f92, table row: "U+007a, z,
    base58btc, Base58 Bitcoin, final"). -}
 
-import bytes.{Bytes, get, fromU8Array}
+import bytes.{Bytes, fromU8Array}
 import bytes as B
-import bytebuilder.{Builder, newBuilder, emitU8, buildBytes}
+import bytebuilder.{newBuilder, emitUvarint, buildBytes}
+import byteparser.{BResult(..), runBP, uvarint}
+import u64 as U64
 import string.{stripPrefix}
-import u8 as U8
 import lib.base58.{base58btcEncode, base58btcDecode}
 import base32.{base32Encode, base32Decode}
-
-byteAt : Int -> Bytes -> Int
-byteAt i bs =
-  U8.toInt (optionOrPanic "multiformats: byte index out of bounds" (get i bs))
 
 -- ── unsigned-varint (LEB128) ─────────────────────────────────────────────
 
@@ -52,21 +49,6 @@ byteAt i bs =
 export
 uvarintMaxBytes : Int
 uvarintMaxBytes = 9
-
-uvarintEncodeGo : Int -> List Int
-uvarintEncodeGo n =
-  if n < 128 then
-    [n]
-  else
-    bitOr (bitAnd n 0x7f) 0x80 :: uvarintEncodeGo (shiftRight n 7)
-
--- Every element of `uvarintEncodeGo`'s result is `bitAnd _ 0x7f` bitOr'd with
--- `0x80` or `0`, so each is in the byte domain by construction.
-emitDigitBytes : List Int -> Builder -> Unit
-emitDigitBytes [] _ = ()
-emitDigitBytes (x :: rest) buf =
-  emitU8 (U8.truncate x) buf
-  emitDigitBytes rest buf
 
 {- | Non-negative `Int` -> minimal unsigned-varint bytes (LSB-first, 7 bits
    per byte, continuation bit `0x80` set on every byte but the last).
@@ -87,58 +69,19 @@ export
 uvarintEncode : Int -> Bytes
 uvarintEncode n =
   if n < 0 then
-    -- unsigned-varint encodes non-negative values only, and
-    -- `uvarintEncodeGo`'s `n < 128` test is TRUE for every negative `n`, so
-    -- without this guard a negative argument silently produces a 1-element
-    -- encoding of that negative value. Not `Result`-typed (the signature is
+    -- unsigned-varint encodes non-negative values only, and `U64.truncate`
+    -- would take a negative `n` modulo 2^64 into a ten-byte encoding of a
+    -- value nobody asked for. Not `Result`-typed (the signature is
     -- `Int -> Bytes` and `multicodecPrefix` is total on constants), so this
     -- panics — same in-family precedent as `pds/lib/field.mdk`'s
-    -- `feFromBytesReduce`.
-    --
-    -- `uvarintDecode` must never reach this panic: it is `Result`-typed,
-    -- and turning a correct `Err` into a process abort would break its own
-    -- type-level promise. That is what its explicit `value < 0` arm is for.
+    -- `feFromBytesReduce`. `uvarintDecode` never calls this function, so its
+    -- `Err` results cannot become a process abort.
     panic
       "uvarint: negative value \{intToString n} (unsigned-varint encodes non-negative values only)"
   else
     let buf = newBuilder ()
-    emitDigitBytes (uvarintEncodeGo n) buf
+    emitUvarint (U64.truncate n) buf
     buildBytes buf
-
--- Read one varint from `bytes` starting at `idx`, accumulating `acc` with
--- `shift` bits already placed. `Err` on truncation (ran out of input while
--- the continuation bit was still set) or over-length (more than
--- `uvarintMaxBytes` bytes).
-uvarintDecodeGo : Bytes -> Int -> Int -> Int -> Int -> Result String (Int, Int)
-uvarintDecodeGo bytes idx0 n shift0 acc0 = go idx0 shift0 acc0
-  where
-    go idx shift acc =
-      if idx >= uvarintMaxBytes then
-        Err "uvarint: over-long (more than 9 bytes)"
-      else if idx >= n then
-        Err
-          "uvarint: truncated (input ended with the continuation bit still set)"
-      else
-        let b = byteAt idx bytes
-        let acc2 = acc + shiftLeft (bitAnd b 0x7f) shift
-        if bitAnd b 0x80 == 0 then
-          Ok (acc2, idx + 1)
-        else
-          go (idx + 1) (shift + 7) acc2
-
--- Byte-for-byte comparison of `bytes[0 .. len)` against `expected`, used to
--- confirm a decoded value's canonical (minimal) re-encoding matches what
--- was actually consumed.
-prefixEquals : Bytes -> Bytes -> Int -> Int -> Bool
-prefixEquals a b i0 len = go i0
-  where
-    go i =
-      if i >= len then
-        True
-      else if byteAt i a /= byteAt i b then
-        False
-      else
-        go (i + 1)
 
 {- | Decode one unsigned-varint from the front of `bytes`. `Ok (value,
    bytesConsumed)`. `Err` on a non-minimal encoding (the published
@@ -153,35 +96,27 @@ prefixEquals a b i0 len = go i0
    Err "uvarint: non-minimal encoding" -}
 export
 uvarintDecode : Bytes -> Result String (Int, Int)
-uvarintDecode bytes = do
-  (value, consumed) <- uvarintDecodeGo bytes 0 (B.length bytes) 0 0
-  -- RANGE, checked FIRST and EXPLICITLY. Only the 9th byte can shift a
-  -- payload past `intMaxBound` (shifts of 49 or less contribute < 2^56),
-  -- and the accumulator wraps into the negatives exactly when the true
-  -- value is >= 2^62 — so `value < 0` is a total, exact discriminator for
-  -- "out of representable range", not a heuristic.
-  --
-  -- The check belongs here and not in the minimality arm below: a value
-  -- above the representable range can be perfectly minimal, so diagnosing
-  -- it as "non-minimal" would name the wrong defect. Deleting this arm
-  -- does not make the value decode: a negative `value` would reach the
-  -- minimality arm's `uvarintEncode value` call below, which panics on
-  -- its own `n < 0` guard -- turning this function's `Err` into a process
-  -- abort, exactly the promise its `Result` signature exists to keep.
-  if value < 0 then
-    Err "uvarint: value exceeds the representable Int range (max 2^62-1)"
-  else
-    -- MINIMALITY, and after the arm above it covers minimality ONLY. Do
-    -- not refactor it away as redundant with the range check: it is the
-    -- sole enforcement of the spec's MUST-reject-non-minimal-encoding
-    -- requirement (the published `{0x81, 0x00}` case), which the range
-    -- check does not touch.
-    let reencoded = uvarintEncode value
-    if B.length reencoded /= consumed
-      || not (prefixEquals reencoded bytes 0 consumed) then
-      Err "uvarint: non-minimal encoding"
-    else
-      Ok (value, consumed)
+uvarintDecode bytes =
+  -- The parser sees at most `uvarintMaxBytes` bytes. A refusal is classified
+  -- by where it failed, not by its text: at the window's end the input ran
+  -- out (over-long when the window is the full nine bytes, truncated when
+  -- the input itself was shorter), anywhere earlier the final byte was a
+  -- redundant `0x00`.
+  let window = min uvarintMaxBytes (B.length bytes)
+  match runBP uvarint bytes 0 window
+    BOk value consumed => match U64.toInt value
+      -- Only a ninth byte can carry a value past `Int`'s maximum (2^62-1).
+      Some n => Ok (n, consumed)
+      None =>
+        Err "uvarint: value exceeds the representable Int range (max 2^62-1)"
+    BErr _ pos =>
+      if pos < window then
+        Err "uvarint: non-minimal encoding"
+      else if window == uvarintMaxBytes then
+        Err "uvarint: over-long (more than 9 bytes)"
+      else
+        Err
+          "uvarint: truncated (input ended with the continuation bit still set)"
 
 {- | `uvarintDecode`, additionally requiring the WHOLE input be consumed.
 

@@ -28,6 +28,7 @@ public export data DiagKind =
   deriving (Eq, Debug)
 
 public export data DiagCode =
+  | BFfiLibNotFound
   | EAmbiguousDispatch
   | EDivZero
   | EIndexOob
@@ -77,6 +78,7 @@ public export data DiagCode =
   | PGuardBarInMatch
   | PGuardIfInEquation
   | PHsCase
+  | PHsOperator
   | PHsSig
   | PMissingWhere
   | PNoPowOperator
@@ -87,7 +89,6 @@ public export data DiagCode =
   | PUnexpectedEof
   | PWhereBodySameLine
   | RAbstractCtorImport
-  | RAbstractField
   | RAmbiguousCtor
   | RAmbiguousEffect
   | RAmbiguousInterface
@@ -122,6 +123,7 @@ public export data DiagCode =
   | ROrPatternBinders
   | ROrPatternMisplaced
   | ROrphanSignature
+  | RPackageManifest
   | RPrivateName
   | RPrivilegedReexport
   | RTestModuleImport
@@ -188,8 +190,8 @@ public export data DiagCode =
   | TImplTooSpecific
   | TIncompleteImpl
   | TInfiniteType
-  | TInitUnimportedImpl
   | TInternalOrdinal
+  | TInternalStamp
   | TMainUsed
   | TManifestEntry
   | TManifestInvalid
@@ -203,12 +205,14 @@ public export data DiagCode =
   | TNotAFunction
   | TOrPatternBinderTypes
   | TOrPatternTooMany
+  | TOrphanImpl
   | TPhantomMethod
   | TRecursiveAlias
   | TRequiresCycle
   | TRequiresDepth
   | TRequiresUnrouted
   | TResidual
+  | TRunPolicy
   | TSigOverExpansive
   | TTargetCapability
   | TTargetNoBinding
@@ -223,6 +227,7 @@ public export data DiagCode =
   | TUnroutedDispatch
   | TUpdateMultiCtor
   | TWrittenKindMismatch
+  | WFfiLibDirUnused
   | WGuardInexhaustive
   | WIncomparableImpls
   | WKeepIrFailed
@@ -230,6 +235,7 @@ public export data DiagCode =
   | WMainShape
   | WNonexhaustive
   | WNonexhaustiveClauses
+  | WPackageOverride
   | WPreludeMethodShadow
   | WUnreachableAlt
   | WUnreachableArm
@@ -238,6 +244,7 @@ public export data DiagCode =
 -- The text of [c], as it appears in `--json` output, the LSP and the interface cache.
 export
 codeText : DiagCode -> String
+codeText BFfiLibNotFound = "B-FFI-LIB-NOT-FOUND"
 codeText EAmbiguousDispatch = "E-AMBIGUOUS-DISPATCH"
 codeText EDivZero = "E-DIV-ZERO"
 codeText EIndexOob = "E-INDEX-OOB"
@@ -287,6 +294,7 @@ codeText PForWhile = "P-FOR-WHILE"
 codeText PGuardBarInMatch = "P-GUARD-BAR-IN-MATCH"
 codeText PGuardIfInEquation = "P-GUARD-IF-IN-EQUATION"
 codeText PHsCase = "P-HS-CASE"
+codeText PHsOperator = "P-HS-OPERATOR"
 codeText PHsSig = "P-HS-SIG"
 codeText PMissingWhere = "P-MISSING-WHERE"
 codeText PNoPowOperator = "P-NO-POW-OPERATOR"
@@ -297,7 +305,6 @@ codeText PReservedKeyword = "P-RESERVED-KEYWORD"
 codeText PUnexpectedEof = "P-UNEXPECTED-EOF"
 codeText PWhereBodySameLine = "P-WHERE-BODY-SAME-LINE"
 codeText RAbstractCtorImport = "R-ABSTRACT-CTOR-IMPORT"
-codeText RAbstractField = "R-ABSTRACT-FIELD"
 codeText RAmbiguousCtor = "R-AMBIGUOUS-CTOR"
 codeText RAmbiguousEffect = "R-AMBIGUOUS-EFFECT"
 codeText RAmbiguousInterface = "R-AMBIGUOUS-INTERFACE"
@@ -332,6 +339,7 @@ codeText RNonrecValueLet = "R-NONREC-VALUE-LET"
 codeText ROrPatternBinders = "R-OR-PATTERN-BINDERS"
 codeText ROrPatternMisplaced = "R-OR-PATTERN-MISPLACED"
 codeText ROrphanSignature = "R-ORPHAN-SIGNATURE"
+codeText RPackageManifest = "R-PACKAGE-MANIFEST"
 codeText RPrivateName = "R-PRIVATE-NAME"
 codeText RPrivilegedReexport = "R-PRIVILEGED-REEXPORT"
 codeText RTestModuleImport = "R-TEST-MODULE-IMPORT"
@@ -398,8 +406,8 @@ codeText TImplMissingRequires = "T-IMPL-MISSING-REQUIRES"
 codeText TImplTooSpecific = "T-IMPL-TOO-SPECIFIC"
 codeText TIncompleteImpl = "T-INCOMPLETE-IMPL"
 codeText TInfiniteType = "T-INFINITE-TYPE"
-codeText TInitUnimportedImpl = "T-INIT-UNIMPORTED-IMPL"
 codeText TInternalOrdinal = "T-INTERNAL-ORDINAL"
+codeText TInternalStamp = "T-INTERNAL-STAMP"
 codeText TMainUsed = "T-MAIN-USED"
 codeText TManifestEntry = "T-MANIFEST-ENTRY"
 codeText TManifestInvalid = "T-MANIFEST-INVALID"
@@ -413,12 +421,14 @@ codeText TNonrecValueLet = "T-NONREC-VALUE-LET"
 codeText TNotAFunction = "T-NOT-A-FUNCTION"
 codeText TOrPatternBinderTypes = "T-OR-PATTERN-BINDER-TYPES"
 codeText TOrPatternTooMany = "T-OR-PATTERN-TOO-MANY"
+codeText TOrphanImpl = "T-ORPHAN-IMPL"
 codeText TPhantomMethod = "T-PHANTOM-METHOD"
 codeText TRecursiveAlias = "T-RECURSIVE-ALIAS"
 codeText TRequiresCycle = "T-REQUIRES-CYCLE"
 codeText TRequiresDepth = "T-REQUIRES-DEPTH"
 codeText TRequiresUnrouted = "T-REQUIRES-UNROUTED"
 codeText TResidual = "T-RESIDUAL"
+codeText TRunPolicy = "T-RUN-POLICY"
 codeText TSigOverExpansive = "T-SIG-OVER-EXPANSIVE"
 codeText TTargetCapability = "T-TARGET-CAPABILITY"
 codeText TTargetNoBinding = "T-TARGET-NO-BINDING"
@@ -433,6 +443,7 @@ codeText TUnknownRecord = "T-UNKNOWN-RECORD"
 codeText TUnroutedDispatch = "T-UNROUTED-DISPATCH"
 codeText TUpdateMultiCtor = "T-UPDATE-MULTI-CTOR"
 codeText TWrittenKindMismatch = "T-WRITTEN-KIND-MISMATCH"
+codeText WFfiLibDirUnused = "W-FFI-LIB-DIR-UNUSED"
 codeText WGuardInexhaustive = "W-GUARD-INEXHAUSTIVE"
 codeText WIncomparableImpls = "W-INCOMPARABLE-IMPLS"
 codeText WKeepIrFailed = "W-KEEP-IR-FAILED"
@@ -440,6 +451,7 @@ codeText WMainMissing = "W-MAIN-MISSING"
 codeText WMainShape = "W-MAIN-SHAPE"
 codeText WNonexhaustive = "W-NONEXHAUSTIVE"
 codeText WNonexhaustiveClauses = "W-NONEXHAUSTIVE-CLAUSES"
+codeText WPackageOverride = "W-PACKAGE-OVERRIDE"
 codeText WPreludeMethodShadow = "W-PRELUDE-METHOD-SHADOW"
 codeText WUnreachableAlt = "W-UNREACHABLE-ALT"
 codeText WUnreachableArm = "W-UNREACHABLE-ARM"
@@ -472,9 +484,9 @@ kindOfText t
 export
 allDiagCodes : List DiagCode
 allDiagCodes = [
-  EAmbiguousDispatch, EDivZero, EIndexOob, EIntOverflow, ELetRefute,
-  EMainAsyncPayload, EModZero, ENoMain, ENonexhaustiveMatch, ENotAFunction,
-  EPanic, EPhysDuplicate, EPhysShape, EPhysUndeclaredFuncref,
+  BFfiLibNotFound, EAmbiguousDispatch, EDivZero, EIndexOob, EIntOverflow,
+  ELetRefute, EMainAsyncPayload, EModZero, ENoMain, ENonexhaustiveMatch,
+  ENotAFunction, EPanic, EPhysDuplicate, EPhysShape, EPhysUndeclaredFuncref,
   EPhysUndeclaredType, EPhysUndefined, EPhysUnchecked, ESliceOob,
   EStackOverflow, EVariantUpdateMiss, EVmFailure, EWasmNoBinding,
   LBadByteLiteral, LBadChar, LBadCharLiteral, LBadEscape, LBadUnicodeEscape,
@@ -482,20 +494,20 @@ allDiagCodes = [
   LFloatOverflow, LHsDollar, LHsLambda, LIntOverflow, LMalformedFloat,
   LMalformedRadix, LNestedInterpolation, LSemicolon, LUnterminatedComment,
   LUnterminatedString, PBadNeq, PBraceBlock, PDefKeyword, PDoEndsInBinding,
-  PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase, PHsSig,
+  PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase, PHsOperator, PHsSig,
   PMissingWhere, PNoPowOperator, POcamlMatchWith, PParse, PRawStringAfterDot,
   PReservedKeyword, PUnexpectedEof, PWhereBodySameLine, RAbstractCtorImport,
-  RAbstractField, RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface,
-  RAmbiguousOccurrence, RAmbiguousType, RAsPatternMisplaced, RBareCtorImport,
-  RBuildFailed, RCannotDerive, RClauseArity, RDupBinder, RDupBinding,
-  RDuplicateBinding, RDuplicateDef, RDuplicateIfaceMethod,
-  RDuplicateMethodValue, RDuplicateSignature, REffectLabelNoMembers,
-  RExternWithBody, RFieldNotInRecord, RFileNotFound, RFileNotUtf8,
-  RImmutableAssign, RImportOwnName, RInternalExtern, RMethodNotInInterface,
+  RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface, RAmbiguousOccurrence,
+  RAmbiguousType, RAsPatternMisplaced, RBareCtorImport, RBuildFailed,
+  RCannotDerive, RClauseArity, RDupBinder, RDupBinding, RDuplicateBinding,
+  RDuplicateDef, RDuplicateIfaceMethod, RDuplicateMethodValue,
+  RDuplicateSignature, REffectLabelNoMembers, RExternWithBody,
+  RFieldNotInRecord, RFileNotFound, RFileNotUtf8, RImmutableAssign,
+  RImportOwnName, RInternalExtern, RMethodNotInInterface,
   RMisplacedAuthorityBinder, RModuleLoad, RNewtypeCtorPrivate, RNoExportedCtors,
   RNonrecValueLet, ROrPatternBinders, ROrPatternMisplaced, ROrphanSignature,
-  RPrivateName, RPrivilegedReexport, RTestModuleImport, RUnbound,
-  RUnboundAuthority, RUnknownCtor, RUnknownEffect, RUnknownField,
+  RPackageManifest, RPrivateName, RPrivilegedReexport, RTestModuleImport,
+  RUnbound, RUnboundAuthority, RUnknownCtor, RUnknownEffect, RUnknownField,
   RUnknownInterface, RUnknownModule, RUnknownType, TAbstractField, TAliasArity,
   TAmbiguousAliasMethod, TAmbiguousField, TAmbiguousInstance, TAmbiguousMethod,
   TAmbiguousReexport, TAuthority, TAuthorityBinder, TAuthorityDomain,
@@ -510,18 +522,19 @@ allDiagCodes = [
   TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiUnboundHost,
   TFfiUnknownHost, TFfiUnlabelled, TFieldNotInAllCtors, TFieldPositionDiffers,
   TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch, TImplMissingRequires,
-  TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInitUnimportedImpl,
-  TInternalOrdinal, TMainUsed, TManifestEntry, TManifestInvalid,
-  TManifestWrapper, TMethodMismatch, TMissingConstraint, TMissingField,
-  TMissingSuperImpl, TNoImpl, TNonrecValueLet, TNotAFunction,
-  TOrPatternBinderTypes, TOrPatternTooMany, TPhantomMethod, TRecursiveAlias,
-  TRequiresCycle, TRequiresDepth, TRequiresUnrouted, TResidual,
+  TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInternalOrdinal,
+  TInternalStamp, TMainUsed, TManifestEntry, TManifestInvalid, TManifestWrapper,
+  TMethodMismatch, TMissingConstraint, TMissingField, TMissingSuperImpl,
+  TNoImpl, TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes,
+  TOrPatternTooMany, TOrphanImpl, TPhantomMethod, TRecursiveAlias,
+  TRequiresCycle, TRequiresDepth, TRequiresUnrouted, TResidual, TRunPolicy,
   TSigOverExpansive, TTargetCapability, TTargetNoBinding, TTargetNotProvided,
   TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor,
   TUnknownField, TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor,
-  TWrittenKindMismatch, WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed,
-  WMainMissing, WMainShape, WNonexhaustive, WNonexhaustiveClauses,
-  WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm
+  TWrittenKindMismatch, WFfiLibDirUnused, WGuardInexhaustive,
+  WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
+  WNonexhaustiveClauses, WPackageOverride, WPreludeMethodShadow,
+  WUnreachableAlt, WUnreachableArm
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

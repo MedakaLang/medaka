@@ -1,0 +1,23 @@
+-- Two honest identity signatures at different rows composed by an unsigned
+-- binding.  Expected diagnostic: effect row mismatch inside a non-covariant
+-- type argument.
+asPure : f (Unit -> Unit) -> f (Unit -> Unit)
+asPure x = x
+
+asEff : f (Unit -> <Stdout> Unit) -> f (Unit -> <Stdout> Unit)
+asEff x = x
+
+-- Unsigned on purpose: the composed type is the one inference gives.
+-- lint-disable-next-line rule-missing-signature
+launder x = asEff (asPure x)
+
+pureCaller : Unit -> Unit
+pureCaller _u =
+  let r : Ref (Unit -> Unit) = Ref (v => ())
+  let w = launder r
+  w := v => putStr "LEAK\n"
+  r.value ()
+
+main =
+  pureCaller ()
+  println "done"

@@ -1,0 +1,11 @@
+-- The head's arrow is a tuple component.
+-- Expected diagnostic: the instance and the goal differ in a row.
+interface Runner f where
+  runIt : f -> Unit
+
+impl Runner (Int, Unit -> Unit) where
+  runIt p = match p
+    (_, f) => f ()
+
+main : <> Unit
+main = runIt (1, u => putStr "LEAK\n")

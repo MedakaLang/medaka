@@ -1,0 +1,9 @@
+-- NS2: import order never decides; with the wildcard written first `<E>` is
+-- still a's, so 7
+import b.*
+import a.{E, act}
+
+run1 : Unit -> <E> Int
+run1 () = act ()
+
+main = println (intToString (run1 ()))

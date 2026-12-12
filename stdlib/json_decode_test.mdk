@@ -1,0 +1,169 @@
+import json.{Json(..), jArray, jObject, parse}
+import json_decode as D
+import json_decode.{DecodeError(..), DecodeProblem(..), PathSegment(..)}
+import list.{drop, head, last, take}
+import test.{expectAll, expectEqual, expectOkThen}
+
+data User = User { name : String, age : Int } deriving (Eq, Debug)
+
+user : D.Decoder User
+user =
+  deferAp
+    (deferMap
+      (name age => User { name = name, age = age })
+      (D.field "name" D.string))
+    (D.field "age" D.int)
+
+test "decode a record from a real parsed JSON document" =
+  expectOkThen
+    (j => expectEqual (Ok User { name = "Ada", age = 37 }) (D.decode user j))
+    (parse "{\"name\":\"Ada\",\"age\":37}")
+
+test "a nested array error carries a structured path" =
+  expectEqual
+    (Err
+      (DecodeError
+        [Field "items", Index 1, Field "name"]
+        (Expected "string" "integer")))
+    (D.decode
+      (D.field "items" (D.list (D.field "name" D.string)))
+      (jObject [
+        (
+          "items",
+          jArray [jObject [("name", JString "one")], jObject [("name", JInt 2)]],
+        ),
+      ]))
+
+test "missing, null, and a malformed optional field stay distinct" = expectAll [
+  expectEqual
+    (Ok None)
+    (D.decode (D.optionalField "name" D.string) (jObject [])),
+  expectEqual
+    (Err (DecodeError [Field "name"] (Expected "string" "null")))
+    (D.decode (D.optionalField "name" D.string) (jObject [("name", JNull)])),
+  expectEqual
+    (Err (DecodeError [Field "name"] (Expected "string" "integer")))
+    (D.decode (D.optionalField "name" D.string) (jObject [("name", JInt 1)])),
+  expectEqual
+    (Err (DecodeError [Field "name"] (MissingField "name")))
+    (D.decode (D.field "name" D.string) (jObject [])),
+  expectEqual
+    (Ok (Some None))
+    (D.decode
+      (D.optionalField "name" (D.nullable D.string))
+      (jObject [("name", JNull)])),
+  expectEqual
+    (Ok (Some (Some "ok")))
+    (D.decode
+      (D.optionalField "name" (D.nullable D.string))
+      (jObject [("name", JString "ok")])),
+]
+
+test "array bounds and root types are reported" = expectAll [
+  expectEqual
+    (Err (DecodeError [Index (-1)] (MissingIndex (-1))))
+    (D.decode (D.index (-1) D.int) (jArray [JInt 1])),
+  expectEqual
+    (Err (DecodeError [Index 1] (MissingIndex 1)))
+    (D.decode (D.index 1 D.int) (jArray [JInt 1])),
+  expectEqual
+    (Err (DecodeError [] (Expected "object" "null")))
+    (D.decode (D.optionalField "x" D.int) JNull),
+]
+
+test "alternatives try each decoder and retain the first error" = expectAll [
+  expectEqual
+    (Ok 7)
+    (D.decode
+      (D.oneOf [D.field "a" D.int, D.field "b" D.int])
+      (jObject [("b", JInt 7)])),
+  expectEqual
+    (Err (DecodeError [Field "a"] (MissingField "a")))
+    (D.decode (D.oneOf [D.field "a" D.int, D.field "b" D.int]) (jObject [])),
+  expectEqual
+    (Err (DecodeError [] NoAlternatives))
+    (D.decode (D.oneOf ([] : List (D.Decoder Int))) JNull),
+]
+
+test "number accepts ints and floats while float accepts floats" = expectAll [
+  expectEqual (Ok 2.0) (D.decode D.number (JInt 2)),
+  expectEqual (Ok 2.5) (D.decode D.number (JFloat 2.5)),
+  expectEqual
+    (Err (DecodeError [] (Expected "float" "integer")))
+    (D.decode D.float (JInt 2)),
+]
+
+test "deferThen chooses a decoder on the same input" =
+  expectEqual
+    (Ok 5)
+    (D.decode
+      (deferThen (D.field "which" D.string) (name => D.field name D.int))
+      (jObject [("which", JString "age"), ("age", JInt 5)]))
+
+test "error messages render escaped field names and indexes" =
+  expectEqual
+    "$[\"a.b\"][2]: expected string, found null"
+    (D.errorMessage
+      (DecodeError [Field "a.b", Index 2] (Expected "string" "null")))
+
+test "custom validation errors inherit the field path" =
+  expectEqual
+    (Err (DecodeError [Field "age"] (CustomFailure "must be positive")))
+    (D.decode
+      (D.field
+        "age"
+        (deferThen D.int (n =>
+          if n > 0 then deferPure n else D.failWith "must be positive")))
+      (jObject [("age", JInt 0)]))
+
+clockInt : D.DecoderE <Clock> Int
+clockInt = D.DecoderE (j =>
+  let _ = monotonicSec ()
+  D.decode D.int j)
+
+test "nested decoders carry the effects of their steps" =
+  expectEqual
+    (Ok [1, 2])
+    (D.decode
+      (D.field "items" (D.list clockInt))
+      (jObject [("items", jArray [JInt 1, JInt 2])]))
+
+chunkSummary : List Int -> (Int, Option Int)
+chunkSummary values = go values 0 None
+  where
+    go [] count final = (count, final)
+    go remaining count _ =
+      let chunk = take 64 remaining
+      go (drop 64 remaining) (count + length chunk) (last chunk)
+
+test "large arrays decode without exhausting the evaluator stack" =
+  let input = JArray (arrayMakeWith 50000 (i => JInt i))
+  expectOkThen
+    (values => expectAll [
+      expectEqual (Some 0) (head values),
+      expectEqual (50000, Some 49999) (chunkSummary values),
+    ])
+    (mapErr D.errorMessage (D.decode (D.list D.int) input))
+
+checkedElement : Ref Int -> Json -> Result DecodeError Int
+checkedElement seen j =
+  let expected = !seen
+  seen := expected + 1
+  match j
+    JInt n =>
+      if n /= expected then
+        Err (DecodeError [] (CustomFailure "out of order"))
+      else if n == 32769 then
+        Err (DecodeError [] (CustomFailure "stop"))
+      else
+        Ok n
+    _ => Err (DecodeError [] (CustomFailure "expected integer"))
+
+test "array decoding evaluates left to right and stops at the first failure" =
+  let seen = Ref 0
+  let input = JArray (arrayMakeWith 50000 (i => JInt i))
+  let actual = D.decode (D.list (D.DecoderE (j => checkedElement seen j))) input
+  expectAll [
+    expectEqual (Err (DecodeError [Index 32769] (CustomFailure "stop"))) actual,
+    expectEqual 32770 !seen,
+  ]

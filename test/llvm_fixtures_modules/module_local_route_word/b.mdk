@@ -5,11 +5,11 @@
 import iface.{Speak(..), speak, Loud(..), loud}
 import boxty.{Box(..)}
 
-export impl Speak (Box String) where
+public export data StrTag = StrTag
 
+export impl Speak (Box StrTag)
 
 -- Variant 2's sibling: same head tycon `Box`, differing type argument, and it
 -- OVERRIDES.  Pre-fix, a's `Box Int` receiver was dispatched INTO this body.
-export impl Loud (Box String) where
+export impl Loud (Box StrTag) where
   loud _ = "loudstr"
-

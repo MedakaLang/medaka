@@ -106,7 +106,8 @@ conforming factoring is valid.
 - `Comment …` — a captured comment (a side-channel for the formatter; **never**
   reaches the parser; dropped by `stripComments` before Stage B),
 - `Nl col` — a *line boundary* carrying `col`, the column of the **first
-  non-whitespace** of the line it introduces.
+  non-whitespace** of the line it introduces,
+- `REnd end` carries the character offset just past the last source character.
 
 The key design fact: **everything that suppresses a line boundary at the
 *scanner* level — comment-only lines, leading-operator continuations, and being
@@ -175,7 +176,7 @@ L (Nl col : rest) (stack@(top : _), prev, opener)
     | col == top   =  NEWLINE : L rest (stack, None, False)             -- (II)
     | col <  top   =  NEWLINE : popDedents col rest stack               -- (III)
 
-L [] (stack, _, _)  =  closeAll stack                          -- EOF (§8)
+L [REnd end] (stack, _, _) = closeAll stack at offset end               -- EOF (§8)
 ```
 
 A `NEWLINE`/`INDENT`/`DEDENT` resets `prev := None` and `opener := False` — they
@@ -519,7 +520,9 @@ closeAll [c]          =  NEWLINE : EOF                 -- only base 0 left
 closeAll (c : rest)   =  NEWLINE : DEDENT : closeAll rest
 ```
 
-An empty source lexes to exactly `NEWLINE EOF`. (Both lexers: verified.)
+Each token emitted by this flush has the zero-width range `[end, end)`, where
+`end` counts all source characters, including trailing whitespace and comments.
+An empty source lexes to exactly `NEWLINE EOF`, both at offset zero.
 
 ---
 
@@ -535,6 +538,8 @@ An empty source lexes to exactly `NEWLINE EOF`. (Both lexers: verified.)
 | `let …⏎ in …` (`in` leads a line) | n/a | **rejected** by both parsers — no `parse-error(t)` to close the let-block; see §11, AUDIT P-LETIN |
 | `where` at end of body line | implicit | `… body where⏎  defs` — `where` heralds the defs block |
 | `where` on its own indented line | implicit | defs must be **deeper** than `where`; both forms in SYNTAX.md verified |
+| `where` closing a body that began on the next line | implicit | `where` sits at the column of the body's statements and ends them; its defs open a deeper block |
+| `where` closing the arms of a `match` or the statements of a `do`/`defer` | implicit | `where` sits at the column of the arms or statements and ends them; it scopes over the whole `match` or block, and its defs open a deeper block |
 | `match s` arms | implicit | `match` arms `opener` ⟹ arm line opens block; arms are siblings (II) |
 | `Arm => body` (body on next line) | implicit | `=>` heralds the arm-body block |
 | `if / then / else` (multi-line) | none | `then`/`else` leading a line continue the `if` (§5.4); **no** block. Corollary: `else let x = e` with the body on a *following* line is a **parse error by design** — `let x = e`'s RHS (`e`) is the last token (`canEndExpr`, §7.1), so the next line is absorbed as a continuation (§5.0/I.c), not a block; and the inline `let` form requires `in`. Use `else let x = e in body` (one-liner) or `else`-on-its-own-line + an indented `let … ⏎ body` block. Same root as the §11 `x = id⏎ let …` example. |

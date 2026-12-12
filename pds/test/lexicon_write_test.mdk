@@ -7,8 +7,7 @@
    lexicon accepts is written and reported `"valid"`; one it refuses is
    `400 InvalidRequest` and leaves the store as it was, and in an
    `applyWrites` batch one refused record refuses the batch. A record whose
-   only open constraint is a grapheme bound of a string with a non-ASCII
-   codepoint (a pure ASCII string is graded exactly), and a collection with no
+   only open constraint is a missing `$type`, and a collection with no
    schema, are written and reported `"unknown"`. Every record key here is a
    TID, which is what `app.bsky.feed.post` requires. -}
 
@@ -393,13 +392,14 @@ test "an over-limit ASCII displayName and tag are 400 InvalidRequest" =
     ),
   ]
 
-{- | 301 codepoints against `text`'s 300-grapheme bound, in 602 bytes against
-   its 3000-byte one: with a non-ASCII codepoint the codepoints may or may
-   not be 301 graphemes, so the post is written, and it is not reported
-   valid. -}
-test "a non-ASCII grapheme bound left open is written and reported unknown" =
-  let answer = postTextAnswer (repeat 301 "é")
-  expectEqual ("<missing:error>", "unknown") (errorOf answer, statusOf answer)
+test "non-ASCII grapheme limits grade the write" =
+  let over = postTextAnswer (repeat 301 "é")
+  let joined = postTextAnswer (repeat 300 "é")
+  expectEach [
+    ("301 graphemes rejected", expectEqual "InvalidRequest" (errorOf over)),
+    ("rejected write unchanged", expectTrue (unchanged over)),
+    ("300 combining sequences valid", expectEqual "valid" (statusOf joined)),
+  ]
 
 test "putRecord grades as createRecord does" =
   let profile = jObject [

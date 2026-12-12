@@ -1,0 +1,8 @@
+-- L6: a user `sliceInclusiveEnd` beside `xs.[1..=2]` is not the slice's helper, so the slice is [|20, 30|]
+sliceInclusiveEnd : Int -> Int
+sliceInclusiveEnd hi = hi + 100
+
+xs : Array Int
+xs = [|10, 20, 30, 40, 50|]
+
+main = println (xs.[1..=2])

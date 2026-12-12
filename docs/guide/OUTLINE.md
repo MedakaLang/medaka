@@ -172,7 +172,9 @@ These are decisions, not suggestions. Read them rather than re-inventing them.
    This outline's own scope notes are the one licensed exception: they name `Async`
    in the per-chapter "Defer" lines and in the out-of-scope list above, because that
    is how the exclusion gets recorded. Nothing in `docs/guide/*.md` other than this
-   file may mention it.
+   file may mention it. The Advanced Topics section is not bound by this: it has a
+   Concurrency topic (`docs/advanced/concurrency-*.md`), to be revised if the
+   surface changes before 0.1.0.
 9. **`docs/spec/SYNTAX.md` is ground truth**, over this outline and over any
    existing guide prose. Where they disagree, the binary decides and the guide
    gets corrected. `docs/spec/language-design.md` describes unimplemented

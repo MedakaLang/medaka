@@ -10,7 +10,7 @@
 -- defaults the roots, then calls runTest.  Output byte-mirrors
 -- `./_build/default/bin/main.exe test <file.mdk>`.
 
-import tools.test_cmd.{runTest, rootsOrDefault}
+import tools.test_cmd.{runTest, rootsOrDefault, Report(..)}
 import tools.doctest.{Engine(..)}
 
 export
@@ -20,6 +20,7 @@ oracleMain () = match args ()
     let ok =
       runTest
         [EngInterp]
+        EveryRow
         runtimeP
         coreP
         target

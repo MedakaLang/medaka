@@ -24,6 +24,7 @@ types.effect_values
 types.evidence
 types.evidence_complete
 types.evidence_coverage
+types.impl_orphan
 types.invocation_basis
 types.manifest_publish
 types.publish

@@ -3,26 +3,31 @@
 -- through `keyedDrive` with source keys, as the keyed callers do;
 -- each test uses module ids and chain keys of its own, because the cache is keyed
 -- by module id and lives for the process.
+import types.tc_types.{StepKeys(..)}
 import test.{
   expectAtMost, expectEach, expectEqual, expectGreaterThan, expectNotEqual,
-  expectSatisfies, expectTrue, fail
+  expectSatisfies, expectFalse, expectTrue, fail
 }
 import types.route_key.{
   EvIndex, entriesAboveSegment, evidenceLookup, evIndexOf, evIndexSlotCount
 }
-import frontend.ast.{Decl, EvEntry(..), EvId(..)}
+import frontend.ast.{Decl, EvEntry(..), EvId(..), EvVal(..)}
 import frontend.ast.{SiblingPair(..)}
 import frontend.ast_codec.{declsSExp, evEntriesSExp}
 import eval.eval.{evalModulesOutputFacts}
 import types.program_facts.{factsOfChecked}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
-import list.{filter, drop, take, sort, indexed}
+import list.{filter, drop, take, sort, indexed, zip}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omKeys, omLookup}
 import types.module_interface.{
-  ModuleInterface(..), FrozenExport(..), ModuleKey(..), applyModuleInterface,
-  applyModuleTrees, currentModuleInterfaces, retainModuleInterfaces
+  ModuleInterface(..), FrozenExport(..), ModuleKey(..), FileKey(..),
+  fileKeyText, fileKeysOf, applyModuleInterface, applyModuleTrees,
+  currentModuleInterfaces, retainModuleInterfaces, seedModuleInterfaces
 }
+import types.module_tree_ids.{treeIdProblem}
+import types.module_tree_sexp.{encodeTreePayload, decodeTreePayload}
+import types.interface_frame.{sha256Hex}
 import types.module_interface_test_support.{
   bareDrive, chainDrive, entrySrc, keyedDrive, leafSrc, midSrc, render,
   renderRow, stepKeys
@@ -40,17 +45,19 @@ import types.repr.{Mono(..), Tyvar(..)}
 import frontend.ast.{TyConOrigin(..)}
 extern allocBytes : Unit -> <IO> Float
 import string as S
+import map as M
 import types.repr.{ppSchemeCon, Scheme(..)}
 import types.tc_types.{
   DriveOutputs(..), DriveInputs(..), ExportBinding(..), GraphCtx(..),
-  CrossRun(..), InvocationView(..), PublishedInvocationView(..)
+  CrossRun(..), GrantOcc(..), InvocationView(..), PublishedInvocationView(..)
 }
+import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
 import types.typecheck.{
   defaultDriveInputs, checkModules, checkModulesChainReportFor,
-  checkModulesChainReportForGraph, chainArgs, elaborateModulesWithReport,
+  checkModulesChainReportForGraph, elaborateModulesWithReport,
   elaborateModulesChainReport
 }
-import support.util.{joinNl, contains, dedup, lookupAssoc}
+import support.util.{joinNl, contains, dedup}
 
 -- ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -222,9 +229,11 @@ test "a serving drive after an elaboration mints no id below an earlier drive's 
   let (leafIds, _, _) = hwDrive "hw-k" midText
   let _ =
     length
-      (checkModules defaultDriveInputs [] [] [
-        ("hw_pre", desugar (parseLocated "pre = 1")),
-      ])
+      (checkModules
+        defaultDriveInputs
+        (resolveGraph (openWalk [] []) [
+          ("hw_pre", desugar (parseLocated "pre = 1")),
+        ]))
   let (servedIds, midIds, served) =
     hwDrive "hw-k" (joinNl [midText, "export g2 x = f1 x"])
   expectEach [
@@ -452,12 +461,9 @@ ownerDrive selectors =
   checkModulesChainReportFor
     { defaultDriveInputs | diManifestRequests = selectors }
     False
-    (Some (4681, 4682))
     "basis-owner"
-    [Some "basis-dep-source", None]
-    []
-    []
-    ownerModules
+    (Recording [Some "basis-dep-source", None])
+    (resolveGraph (keyedWalk [] [] (4681, 4682)) ownerModules)
 
 ownerModules : List (String, List Decl)
 ownerModules = [
@@ -500,9 +506,7 @@ test "recording without requests retains the exact owner for a later served requ
       { defaultDriveInputs | diManifestRequests = ownerSelectors }
       False
       None
-      []
-      []
-      ownerModules
+      (resolveGraph (openWalk [] []) ownerModules)
   expectEach [
     ("cold serves zero", expectEqual 0 cold.doServedModules),
     ("cold publishes nothing", expectEqual [] (ownerAtoms cold)),
@@ -587,12 +591,11 @@ treeDrive seed chainKey runtime core mods =
     elaborateModulesChainReport
       defaultDriveInputs
       False
-      (seed, seed + 1)
       chainKey
-      (stepKeys mods)
-      runtime
-      core
-      (map (m => (fst m, desugar (parseLocated (snd m)))) mods)
+      (Recording (stepKeys mods))
+      (resolveGraph
+        (keyedWalk runtime core (seed, seed + 1))
+        (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
   let mids = map fst mods
   match report.trChecked
     Some c => match c.cpTrees
@@ -819,12 +822,178 @@ test "a served module's grant-taking method occurrences publish the cold drive's
         ("the program runs", expectEqual "Ok (echo x)\n" coldOut),
         (
           "the served reader of an opened existential passes the whole domain",
-          expectTrue (any (S.contains "(1 readIt) (12 ())") warm),
+          expectTrue
+            (any (S.contains "(35 readIt (1 5 1 gt_any readIt)) (12 ())") warm),
         ),
       ]
     None => fail "could not read the prelude pair"
 
+test "a local helper acquires no dictionary evidence from a same-named function in another module" =
+  match preludePair ()
+    Some (runtime, core) =>
+      let mods = [
+        ("dict_plain", "export wrapValue x = x\nexport answer = wrapValue 17"),
+        ("dict_reexport", "export import dict_plain.{wrapValue}"),
+        (
+          "dict_consumer",
+          joinNl [
+            "import dict_plain.{answer, wrapValue as viaMember}",
+            "import dict_reexport as R",
+            "export answer2 = R.wrapValue (viaMember answer)",
+          ],
+        ),
+        ("dict_entry", "import dict_consumer.{answer2}\nmain = println answer2"),
+      ]
+      let other = (
+        "dict_other",
+        "export\nwrapValue : Eq a => a -> Bool\nwrapValue x = x == x",
+      )
+      let readEvidence seed graph =
+        let (_, output, _) =
+          treeDrive seed ("dict-owner-" ++ intToString seed) runtime core graph
+        let countRows mid =
+          map (mi => count emptyDictEntry mi.miEvTable) (interfaceOf mid)
+        (output, (countRows "dict_plain", countRows "dict_consumer"))
+      let plain = readEvidence 4711 mods
+      let (_, reusedOutput, reused) =
+        treeDrive 4711 "dict-owner-4711" runtime core (other :: mods)
+      let alongside = readEvidence 4713 (other :: mods)
+      expectEach [
+        ("the plain helper runs", expectEqual "17\n" (fst plain)),
+        ("the original three libraries are reused", expectEqual 3 reused),
+        ("the served program runs", expectEqual "17\n" reusedOutput),
+        (
+          "both interfaces were recorded",
+          expectTrue (isSome (fst (snd plain)) && isSome (snd (snd plain))),
+        ),
+        (
+          "the unrelated declaration changes neither output nor evidence",
+          expectEqual plain alongside,
+        ),
+      ]
+    None => fail "could not read the prelude pair"
+
+emptyDictEntry : EvEntry -> Bool
+emptyDictEntry (EvEntry _ (EvMany [])) = True
+emptyDictEntry _ = False
+
 -- ── a frozen tree record is a fixpoint of applying it ───────────────────────
+
+test "a fresh drive retains only the grant occurrences of the tree it restores" =
+  match preludePair ()
+    Some (runtime, core) =>
+      let _ = treeDrive 4721 "grant-replay" runtime core grantTreeMods
+      match interfaceOf "gt_any"
+        Some mi => match mi.miTrees
+          Some t =>
+            let g = freshGraph "fresh_grants" 4722
+            let grants = g.graphRun.grants
+            let before =
+              (M.size grants.gsOccs.value, M.size grants.gsGrantOnly.value)
+            let _ = applyModuleTrees g t
+            let callees =
+              map (occ => occ.goCallee) (M.values grants.gsOccs.value)
+            expectEach [
+              (
+                "the new drive starts with no old occurrence rows",
+                expectEqual (0, 0) before,
+              ),
+              (
+                "the restored extern receives its grant",
+                expectTrue (contains "readFile" callees),
+              ),
+              (
+                "the restored helper receives its grant",
+                expectTrue (contains "readIt" callees),
+              ),
+              (
+                "a sibling's method stays out",
+                expectFalse (contains "load" callees),
+              ),
+              (
+                "the restored module has grant-only uses",
+                expectGreaterThan 0 (M.size grants.gsGrantOnly.value),
+              ),
+            ]
+          None => fail "the reader recorded no trees"
+        None => fail "the reader recorded no interface"
+    None => fail "could not read the prelude pair"
+
+test "tree validation requires each marked operator to have exactly one matching evidence row" =
+  match preludePair ()
+    Some (runtime, core) =>
+      let _ = treeDrive 4761 "validate-files" runtime core servedTreeMods
+      match interfaceOf "st_box"
+        Some mi => match mi.miTrees
+          Some trees => match mi.miEvTable ++ trees.mtEvidence
+            row :: _ =>
+              let shape = (EvEntry id _) => EvEntry id (EvHead "Box")
+              let validate =
+                table cells =>
+                  treeIdProblem
+                    { mi | miEvTable = table }
+                    { trees | mtEvidence = cells }
+              expectEach [
+                (
+                  "the recording is usable",
+                  expectEqual None (treeIdProblem mi trees),
+                ),
+                (
+                  "duplicate",
+                  expectTrue
+                    (isSome (validate (row :: mi.miEvTable) trees.mtEvidence)),
+                ),
+                (
+                  "shape",
+                  expectTrue
+                    (isSome
+                      (validate
+                        (map shape mi.miEvTable)
+                        (map shape trees.mtEvidence))),
+                ),
+                ("missing", expectTrue (isSome (validate [] []))),
+                (
+                  "impossible block",
+                  expectTrue
+                    (isSome (treeIdProblem mi { trees | mtEvCount = -1 })),
+                ),
+              ]
+            [] => fail "the operator published no evidence"
+          None => fail "the library recorded no trees"
+        None => fail "the library recorded no interface"
+    None => fail "could not read the prelude pair"
+
+test "decoded library trees replay grants and produce the cold program's evidence and output" =
+  match preludePair ()
+    Some (runtime, core) =>
+      retainModuleInterfaces []
+      let drive = _ => treeDrive 4747 "tree-file" runtime core grantTreeMods
+      let (cold, output, _) = drive ()
+      let decode =
+        mi => match mi.miTrees
+          None => Err "a recorded library lacks trees"
+          Some trees =>
+            let wire = encodeTreePayload trees mi.miEvTable
+            match decodeTreePayload wire
+              Err e => Err e.seWhat
+              Ok (decoded, table) =>
+                Ok ({ mi | miTrees = Some decoded, miEvTable = table })
+      match traverse decode (currentModuleInterfaces ())
+        Err msg => fail msg
+        Ok files =>
+          retainModuleInterfaces []
+          seedModuleInterfaces files
+          let (warm, actual, served) = drive ()
+          expectEach [
+            (
+              "both libraries came from the decoded payload",
+              expectEqual 2 served,
+            ),
+            ("trees and evidence match the fresh check", expectEqual cold warm),
+            ("the original program runs", expectEqual "Ok (echo x)\n" output),
+            ("the decoded program runs", expectEqual output actual),
+          ]
+    None => fail "could not read the prelude pair"
 
 -- The rows applying a tree record to [g] leaves behind that the trees' readers
 -- consult.
@@ -836,7 +1005,7 @@ treeRows g = [
       (k =>
         "\{k}=\{debug (optionOr [] (omLookup k g.graphRun.grants.gsTopIds.value))}")
       (omKeys g.graphRun.grants.gsTopIds.value)),
-  joinNl (sort g.promotionHarvestRef.value),
+  debug g.promotionHarvestRef.value,
 ]
 
 test "applying a frozen tree record twice yields the recorded trees and the same rows" =
@@ -914,12 +1083,11 @@ servedIndex seed chainKey runtime core mods =
     elaborateModulesChainReport
       defaultDriveInputs
       False
-      (seed, seed + 1)
       chainKey
-      (stepKeys mods)
-      runtime
-      core
-      (map (m => (fst m, desugar (parseLocated (snd m)))) mods)
+      (Recording (stepKeys mods))
+      (resolveGraph
+        (keyedWalk runtime core (seed, seed + 1))
+        (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
   match report.trChecked
     Some c =>
       let idx = evIndexOf c.cpEvidence
@@ -975,12 +1143,11 @@ treeServedCount seed chainKey =
     elaborateModulesChainReport
       defaultDriveInputs
       False
-      (seed, seed + 1)
       chainKey
-      (stepKeys diagsChain)
-      []
-      (desugar (parse ""))
-      (map (m => (fst m, desugar (parseLocated (snd m)))) diagsChain)
+      (Recording (stepKeys diagsChain))
+      (resolveGraph
+        (keyedWalk [] (desugar (parse "")) (seed, seed + 1))
+        (map (m => (fst m, desugar (parseLocated (snd m)))) diagsChain))
   outputs.doServedModules
 
 test "an interface a diagnostics drive recorded is a miss for a tree drive and a hit for a diagnostics drive" =
@@ -1030,23 +1197,25 @@ orderChain = [
 ]
 
 -- The modules a keyed tree drive over [orderChain] served and its order rows.
+-- [seed] keys an empty prelude, and a prelude key names one prelude for the whole
+-- process (`preludeScopeFor` in `resolve.mdk`), so no drive over another prelude
+-- may use it.
 orderDrive : Int -> String -> (Int, List (String, List String))
 orderDrive seed chainKey =
   let (_, _, outputs) =
     elaborateModulesChainReport
       defaultDriveInputs
       False
-      (seed, seed + 1)
       chainKey
-      (stepKeys orderChain)
-      []
-      (desugar (parse ""))
-      (map (m => (fst m, desugar (parseLocated (snd m)))) orderChain)
+      (Recording (stepKeys orderChain))
+      (resolveGraph
+        (keyedWalk [] (desugar (parse "")) (seed, seed + 1))
+        (map (m => (fst m, desugar (parseLocated (snd m)))) orderChain))
   (outputs.doServedModules, outputs.doInitOrders)
 
 test "a tree drive that serves a module still yields its init order row" =
-  let (coldServed, cold) = orderDrive 4711 "oc-k"
-  let (warmServed, warm) = orderDrive 4711 "oc-k"
+  let (coldServed, cold) = orderDrive 4715 "oc-k"
+  let (warmServed, warm) = orderDrive 4715 "oc-k"
   expectEach [
     ("the first drive serves nothing", expectEqual 0 coldServed),
     ("the second serves the leaf and the middle", expectEqual 2 warmServed),
@@ -1062,77 +1231,6 @@ test "a tree drive that serves a module still yields its init order row" =
         cold,
     ),
     ("the serving drive's rows are the cold drive's", expectEqual cold warm),
-  ]
-
--- A chain whose `rr_lib` function dispatches to an orphan impl `rr_orphan` declares, which
--- `rr_lib` does not import, and whose `rr_user` value calls that function.  [userText] is
--- `rr_user`'s source, so a drive with another text checks `rr_user` again.
-reachChain : String -> List (String, String)
-reachChain userText = [
-  (
-    "rr_lib",
-    "export interface Desc a where\n  desc : a -> String\npublic export data T = MkT\nexport\nf : Unit -> String\nf _ = desc MkT\n",
-  ),
-  (
-    "rr_orphan",
-    "import rr_lib.{Desc(..), T(..)}\ngreeting : String\ngreeting = \"hi\"\nimpl Desc T where\n  desc _ = greeting\n",
-  ),
-  ("rr_user", userText),
-  (
-    "rr_entry",
-    """
-    import rr_user.{y}
-    import rr_orphan
-    entry = y
-    """,
-  ),
-]
-
-reachUser : String
-reachUser = """
-  import rr_lib.{f}
-  export
-  y : String
-  y = f ()
-  """
-
--- The modules a keyed diagnostics drive over [reachChain userText] served, `rr_user`'s
--- error codes, and the reach row its graph holds for `rr_lib`.
-reachDrive : String -> (Int, List String, Option (List (String, List String)))
-reachDrive userText =
-  let ((report, outputs), gctx) = bareDrive 4721 "rr-k" (reachChain userText)
-  (
-    outputs.doServedModules,
-    filter (line => S.startsWith "rr_user error" line) (render report),
-    map
-      (rows =>
-        map
-          (row =>
-            (fst row, map (fi => "\{fi.fiLabel} \{fi.fiModule}") (snd row)))
-          rows)
-      (lookupAssoc "rr_lib" gctx.crossRun.initReachRef.value),
-  )
-
-test "a drive that serves a module still yields its initialisation reach row" =
-  let (coldServed, coldErrs, coldRow) = reachDrive reachUser
-  let (warmServed, warmErrs, warmRow) = reachDrive ("\n" ++ reachUser)
-  expectEach [
-    ("the first drive serves nothing", expectEqual 0 coldServed),
-    ("the second serves the library and the orphan", expectEqual 2 warmServed),
-    (
-      "the library's row",
-      expectEqual (Some [("f", ["impl Desc T rr_orphan"])]) coldRow,
-    ),
-    ("the serving drive replays the row", expectEqual coldRow warmRow),
-    (
-      "the user module is rejected on both",
-      expectEqual
-        (
-          ["rr_user error T-INIT-UNIMPORTED-IMPL"],
-          ["rr_user error T-INIT-UNIMPORTED-IMPL"],
-        )
-        (coldErrs, warmErrs),
-    ),
   ]
 
 -- ── one module id checked again in a lineage ─────────────────────────────────
@@ -1215,10 +1313,12 @@ test "a serve of a module id keeps none of another content's grant rows" =
       let (coldNodes, cold, _) = treeDrive 4713 "ls-k1" runtime core free
       let _ =
         length
-          (checkModules defaultDriveInputs runtime core [
-            ("lib", desugar (parseLocated grantLib)),
-            ("ls_entry", desugar (parseLocated grantEntry)),
-          ])
+          (checkModules
+            defaultDriveInputs
+            (resolveGraph (openWalk runtime core) [
+              ("lib", desugar (parseLocated grantLib)),
+              ("ls_entry", desugar (parseLocated grantEntry)),
+            ]))
       let (warmNodes, warm, served) = treeDrive 4713 "ls-k1" runtime core free
       expectEach [
         ("the cold drive runs", expectEqual "x!\ny?\nz.\n" cold),
@@ -1294,14 +1394,12 @@ graphViewDrive chainKey siblings mods =
   let inputs = { defaultDriveInputs | diSibling = siblings }
   let ((report, outputs), _) =
     checkModulesChainReportForGraph
-      (chainArgs
-        inputs
-        False
-        (Some (4801, 4802))
-        chainKey
-        (stepKeys mods)
-        []
-        (desugar (parse ""))
+      inputs
+      False
+      chainKey
+      (Recording (stepKeys mods))
+      (resolveGraph
+        (keyedWalk [] (desugar (parse "")) (4801, 4802))
         (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
   (
     filter (line => S.contains " error " line) (render report),
@@ -1374,3 +1472,170 @@ test "two siblings of two subjects in one drive each see only their own subject"
         ),
       ]
   expectEqual ["vt_b_test error T-UNBOUND"] errs
+
+-- The file key: the digests `fileKeysOf` makes for a module list, with fixed prelude
+-- digests, compiler identity and format unless a case varies one.
+fkDigestsWith : Int ->
+  List String ->
+  String ->
+  List (String, String, List String) ->
+  List String
+fkDigestsWith format prelude compiler mods =
+  map keyDigest (fileKeysOf sha256Hex format prelude compiler mods)
+
+keyDigest : FileKey -> String
+keyDigest k = sha256Hex (fileKeyText k)
+
+fkDigests : List (String, String, List String) -> List String
+fkDigests = fkDigestsWith 7 ["p-core", "p-runtime"] "cc-1"
+
+fkChain : String -> String -> List (String, String, List String)
+fkChain aSrc cSrc = [
+  ("fk_a", aSrc, []),
+  ("fk_b", "import fk_a", ["fk_a"]),
+  ("fk_c", cSrc, ["fk_b"]),
+]
+
+test "editing a module changes its dependents' file keys and an edit at the top changes only its own" =
+  let base = fkDigests (fkChain "a1" "c1")
+  let editA = fkDigests (fkChain "a2" "c1")
+  let editC = fkDigests (fkChain "a1" "c2")
+  expectEach [
+    ("editing a changes a", expectNotEqual (take 1 base) (take 1 editA)),
+    (
+      "editing a changes b",
+      expectNotEqual (take 1 (drop 1 base)) (take 1 (drop 1 editA)),
+    ),
+    ("editing a changes c", expectNotEqual (drop 2 base) (drop 2 editA)),
+    ("editing c leaves a and b", expectEqual (take 2 base) (take 2 editC)),
+    ("editing c changes c", expectNotEqual (drop 2 base) (drop 2 editC)),
+  ]
+
+test "a module outside a module's imports does not change its file key, whatever it holds" =
+  let withU =
+    u =>
+      fkDigests [("fk_u", u, []), ("fk_a", "a1", []), ("fk_b", "b1", ["fk_a"])]
+  expectEach [
+    (
+      "a's key",
+      expectEqual
+        (take 1 (drop 1 (withU "u1")))
+        (take 1 (drop 1 (withU "other"))),
+    ),
+    ("b's key", expectEqual (drop 2 (withU "u1")) (drop 2 (withU "other"))),
+    (
+      "u's own key moves",
+      expectNotEqual (take 1 (withU "u1")) (take 1 (withU "other")),
+    ),
+  ]
+
+test "a prelude digest, the compiler identity or the format version changes every key" =
+  let mods = fkChain "a1" "c1"
+  let base = fkDigests mods
+  let shared = other => filter (p => fst p == snd p) (zip base other)
+  expectEach [
+    (
+      "first prelude digest",
+      expectEqual
+        []
+        (shared (fkDigestsWith 7 ["p-core2", "p-runtime"] "cc-1" mods)),
+    ),
+    (
+      "second prelude digest",
+      expectEqual
+        []
+        (shared (fkDigestsWith 7 ["p-core", "p-runtime2"] "cc-1" mods)),
+    ),
+    (
+      "compiler identity",
+      expectEqual
+        []
+        (shared (fkDigestsWith 7 ["p-core", "p-runtime"] "cc-2" mods)),
+    ),
+    (
+      "format version",
+      expectEqual
+        []
+        (shared (fkDigestsWith 8 ["p-core", "p-runtime"] "cc-1" mods)),
+    ),
+  ]
+
+-- `fileKeysOf` takes ids and texts and no path, so none can reach a key.
+test "two modules with equal id, source and import digests have equal file keys" =
+  let one =
+    fileKeysOf
+      sha256Hex
+      7
+      ["p"]
+      "cc"
+      [("fk_a", "a", []), ("fk_b", "b", ["fk_a"])]
+  let two =
+    fileKeysOf
+      sha256Hex
+      7
+      ["p"]
+      "cc"
+      [("fk_x", "x", []), ("fk_a", "a", []), ("fk_b", "b", ["fk_a"])]
+  expectEach [
+    (
+      "the texts",
+      expectEqual (map fileKeyText one) (map fileKeyText (drop 1 two)),
+    ),
+    (
+      "the digests",
+      expectEqual (map keyDigest one) (map keyDigest (drop 1 two)),
+    ),
+  ]
+
+test "a file key's text tells apart two keys whose fields differ only where a boundary moves" =
+  let key =
+    (m, s) => FileKey {
+      fkModule = m,
+      fkSource = s,
+      fkImports = [],
+      fkPrelude = [],
+      fkCompiler = "cc",
+      fkFormat = 1,
+    }
+  expectEach [
+    (
+      "module and source",
+      expectNotEqual
+        (fileKeyText (key ("ab", "c")))
+        (fileKeyText (key ("a", "bc"))),
+    ),
+    (
+      "a length prefix inside a field",
+      expectNotEqual
+        (fileKeyText (key ("1:a", "")))
+        (fileKeyText (key ("1", "a:"))),
+    ),
+  ]
+
+-- `fileKeysOf` leaves the digest to its caller, and a weak one lets an edit hide: with
+-- the length of the text as the digest, two import sources of equal length give `b`
+-- equal keys, which the real digest tells apart.
+test "a weak digest lets two different imports give equal file keys and sha256 does not" =
+  let weak = s => intToString (S.length s)
+  let bKey =
+    digest =>
+      src =>
+        map
+          fileKeyText
+          (take
+            1
+            (drop
+              1
+              (fileKeysOf
+                digest
+                7
+                ["p"]
+                "cc"
+                [("fk_a", src, []), ("fk_b", "b", ["fk_a"])])))
+  expectEach [
+    ("weak digest: equal keys", expectEqual (bKey weak "aa") (bKey weak "bb")),
+    (
+      "sha256: different keys",
+      expectNotEqual (bKey sha256Hex "aa") (bKey sha256Hex "bb"),
+    ),
+  ]

@@ -25,7 +25,7 @@ static long long fixture(int tuple) {
   size_t at = 4;
   word(bytes, &at, MDK_BCO_FORMAT_VERSION); word(bytes, &at, MDK_BC_ISA_VERSION);
   word(bytes, &at, MDK_ABI_VERSION);
-  word(bytes, &at, 1); bytes[at++] = 'm';
+  word(bytes, &at, 1); bytes[at++] = 'm'; bytes[at++] = 0; word(bytes, &at, 0);
   word(bytes, &at, 1); bytes[at++] = 0; bytes[at++] = 0;
   word(bytes, &at, 42); word(bytes, &at, 0);
   word(bytes, &at, 0);
@@ -47,7 +47,7 @@ static long long scalar_fixture(unsigned number_kind, uint64_t bits, const char 
   size_t at = 4;
   word(bytes, &at, MDK_BCO_FORMAT_VERSION); word(bytes, &at, MDK_BC_ISA_VERSION);
   word(bytes, &at, MDK_ABI_VERSION);
-  word(bytes, &at, 1); bytes[at++] = 'm';
+  word(bytes, &at, 1); bytes[at++] = 'm'; bytes[at++] = 0; word(bytes, &at, 0);
   word(bytes, &at, 1);
   if (text) {
     bytes[at++] = 1; word(bytes, &at, (uint32_t)length);
@@ -134,11 +134,12 @@ static int scalar_boundaries(void) {
   long long negative = scalar_handle(MDK_BC_KIND_INT, UINT64_MAX, NULL, 0);
   long long wide = scalar_handle(MDK_BC_KIND_INT, 256, NULL, 0);
   if (!handle || !surrogate || !too_large || !negative || !wide) return 0;
+  /* A Unit result carries no value, whatever word the entry returned. */
+  if (!scalar_render(handle, MDK_BC_KIND_UNIT, "()", 2)) return 0;
   const char *bad_scalar = "invalid scalar representation";
   if (!is_error(mdk_vm_run_scalar(handle, 1, MDK_BC_KIND_BOOL * 2 + 1), bad_scalar) ||
       !is_error(mdk_vm_run_scalar(handle, 1, MDK_BC_KIND_STRING * 2 + 1), bad_scalar) ||
       !is_error(mdk_vm_run_scalar(handle, 1, MDK_BC_KIND_FLOAT * 2 + 1), bad_scalar) ||
-      !is_error(mdk_vm_run_scalar(handle, 1, MDK_BC_KIND_UNIT * 2 + 1), bad_scalar) ||
       !is_error(mdk_vm_run_scalar(wide, 1, MDK_BC_KIND_U8 * 2 + 1), bad_scalar) ||
       !is_error(mdk_vm_run_scalar(surrogate, 1, MDK_BC_KIND_CHAR * 2 + 1), bad_scalar) ||
       !is_error(mdk_vm_run_scalar(too_large, 1, MDK_BC_KIND_CHAR * 2 + 1), bad_scalar) ||
@@ -167,7 +168,7 @@ static long long args_fixture(unsigned mode) {
   unsigned char bytes[512] = {'M', 'D', 'K', 'B'};
   size_t at = 4;
   word(bytes, &at, MDK_BCO_FORMAT_VERSION); word(bytes, &at, MDK_BC_ISA_VERSION);
-  word(bytes, &at, MDK_ABI_VERSION); word(bytes, &at, 1); bytes[at++] = 'm';
+  word(bytes, &at, MDK_ABI_VERSION); word(bytes, &at, 1); bytes[at++] = 'm'; bytes[at++] = 0; word(bytes, &at, 0);
   word(bytes, &at, 1); bytes[at++] = 4; /* Unit constant */
   word(bytes, &at, 2);
   bytes[at++] = 2; word(bytes, &at, 4); memcpy(bytes + at, "args", 4); at += 4;
@@ -243,9 +244,15 @@ static int is_error_tag(long long result) {
   return cell && cell[0] == MDK_TAG_ERR;
 }
 
+static mdk_vm_word ok_payload(mdk_vm_word result) {
+  const mdk_vm_word *cell = mdk_vm_cell(result, 2);
+  return cell && cell[0] == MDK_TAG_OK ? cell[1] : 0;
+}
+
 typedef struct {
   void **handle_root;
-  void **weak_program;
+  void **weak_owner;
+  int use_session;
   int ok;
 } handle_test;
 
@@ -255,14 +262,22 @@ static void *install_handle(void *arg) {
   if (GC_get_stack_base(&base) != GC_SUCCESS) return NULL;
   int registered = GC_register_my_thread(&base);
   if (registered != GC_SUCCESS && registered != GC_DUPLICATE) return NULL;
-  long long *loaded = (long long *)(uintptr_t)mdk_vm_load_object(fixture(0), no_args());
-  if (loaded && loaded[0] == MDK_TAG_OK) {
-    long long *handle = (long long *)(uintptr_t)loaded[1];
-    mdk_vm_program *program = (mdk_vm_program *)(uintptr_t)handle[1];
-    *test->handle_root = handle;
-    *test->weak_program = program;
-    test->ok = program && program->root == NULL &&
-        GC_general_register_disappearing_link(test->weak_program, program) == GC_SUCCESS;
+  mdk_vm_word handle;
+  if (test->use_session) {
+    mdk_vm_word session = ok_payload(mdk_vm_open_session(no_args()));
+    handle = ok_payload(mdk_vm_load_input(session, fixture(0), mdk_vm_make_cell(0, 0, NULL)));
+    *test->handle_root = (void *)(uintptr_t)ok_payload(mdk_vm_run_value(handle, 1));
+  } else {
+    handle = ok_payload(mdk_vm_load_object(fixture(0), no_args()));
+    *test->handle_root = (void *)(uintptr_t)handle;
+  }
+  if (handle && *test->handle_root) {
+    const mdk_vm_word *words = (const mdk_vm_word *)(uintptr_t)handle;
+    mdk_vm_program *program = (mdk_vm_program *)(uintptr_t)words[1];
+    void *owner = test->use_session ? (void *)program->session : (void *)program;
+    *test->weak_owner = owner;
+    test->ok = owner && !program->root &&
+        GC_general_register_disappearing_link(test->weak_owner, owner) == GC_SUCCESS;
   }
   if (registered == GC_SUCCESS) GC_unregister_my_thread();
   return NULL;
@@ -274,15 +289,19 @@ static void *check_handle(void *arg) {
   if (GC_get_stack_base(&base) != GC_SUCCESS) { test->ok = 0; return NULL; }
   int registered = GC_register_my_thread(&base);
   if (registered != GC_SUCCESS && registered != GC_DUPLICATE) { test->ok = 0; return NULL; }
-  long long *result = (long long *)(uintptr_t)mdk_vm_run_int((long long)(uintptr_t)*test->handle_root, 1);
-  test->ok = *test->weak_program && result && result[0] == MDK_TAG_OK && result[1] == 85;
+  mdk_vm_word handle = (mdk_vm_word)(uintptr_t)*test->handle_root;
+  if (test->use_session) {
+    mdk_vm_word text = ok_payload(mdk_vm_value_scalar(handle, MDK_BC_KIND_INT * 2 + 1));
+    test->ok = *test->weak_owner && mdk_vm_string(text) &&
+        !strcmp((const char *)(uintptr_t)text + MDK_STRING_BYTES_OFFSET, "42");
+  } else test->ok = *test->weak_owner && ok_payload(mdk_vm_run_int(handle, 1)) == 85;
   if (registered == GC_SUCCESS) GC_unregister_my_thread();
   return NULL;
 }
 
-static void *check_program(void *arg) {
+static void *check_owner(void *arg) {
   handle_test *test = arg;
-  test->ok = *test->weak_program != NULL;
+  test->ok = *test->weak_owner != NULL;
   return NULL;
 }
 
@@ -291,13 +310,13 @@ static int handle_worker(void *(*action)(void *), handle_test *test) {
   return pthread_create(&thread, NULL, action, test) == 0 && pthread_join(thread, NULL) == 0;
 }
 
-static int handle_lifetime(void) {
-  handle_test test = {0};
+static int handle_lifetime(int use_session) {
+  handle_test test = {.use_session = use_session};
   test.handle_root = GC_malloc_uncollectable(sizeof(*test.handle_root));
-  test.weak_program = GC_malloc_atomic_uncollectable(sizeof(*test.weak_program));
-  if (!test.handle_root || !test.weak_program) goto fail;
+  test.weak_owner = GC_malloc_atomic_uncollectable(sizeof(*test.weak_owner));
+  if (!test.handle_root || !test.weak_owner) goto fail;
   *test.handle_root = NULL;
-  *test.weak_program = NULL;
+  *test.weak_owner = NULL;
   GC_allow_register_threads();
   if (!handle_worker(install_handle, &test) || !test.ok) goto fail;
   GC_gcollect();
@@ -306,16 +325,16 @@ static int handle_lifetime(void) {
   int alive = 1;
   for (int i = 0; i < 8 && alive; ++i) {
     GC_gcollect();
-    if (!handle_worker(check_program, &test)) goto fail;
+    if (!handle_worker(check_owner, &test)) goto fail;
     alive = test.ok;
   }
   if (alive) goto fail;
-  GC_unregister_disappearing_link(test.weak_program);
-  GC_free(test.weak_program);
+  GC_unregister_disappearing_link(test.weak_owner);
+  GC_free(test.weak_owner);
   GC_free(test.handle_root);
   return 1;
 fail:
-  if (test.weak_program) { GC_unregister_disappearing_link(test.weak_program); GC_free(test.weak_program); }
+  if (test.weak_owner) { GC_unregister_disappearing_link(test.weak_owner); GC_free(test.weak_owner); }
   if (test.handle_root) GC_free(test.handle_root);
   return 0;
 }
@@ -469,8 +488,35 @@ done:
   return ok;
 }
 
+static int session_handles(void) {
+  mdk_vm_word bytes = fixture(0), empty = mdk_vm_make_cell(0, 0, NULL);
+  mdk_vm_word session = ok_payload(mdk_vm_open_session(no_args()));
+  mdk_vm_word program = ok_payload(mdk_vm_load_input(session, bytes, empty));
+  mdk_vm_word value = ok_payload(mdk_vm_run_value(program, 1));
+  if (!session || !program || !value) return 0;
+  GC_gcollect();
+  mdk_vm_word result = ok_payload(mdk_vm_value_scalar(value, MDK_BC_KIND_INT * 2 + 1));
+  if (!mdk_vm_string(result) || strcmp((const char *)(uintptr_t)result + MDK_STRING_BYTES_OFFSET, "42"))
+    return 0;
+  const mdk_vm_word fields[] = {mdk_runtime_string("m"), mdk_runtime_string("x"), program};
+  mdk_vm_word row = mdk_vm_make_cell(MDK_TUPLE_TAG, 3, fields);
+  mdk_vm_word bad = mdk_vm_make_cell(1, 1, &row);
+  return is_error(mdk_vm_open_session(0), "invalid VM program arguments") &&
+         is_error(mdk_vm_load_input(program, bytes, empty), "invalid VM session handle") &&
+         is_error(mdk_vm_load_input(session, 1, empty), "invalid VM bytecode buffer") &&
+         is_error(mdk_vm_load_input(session, bytes, 1), "invalid VM input bindings") &&
+         is_error(mdk_vm_load_input(session, bytes, bad), "invalid VM input binding") &&
+         is_error(mdk_vm_read_binding(value, 1), "invalid VM program handle") &&
+         is_error(mdk_vm_read_binding(program, 0), "invalid VM binding reference") &&
+         is_error(mdk_vm_read_binding(program, -1), "invalid VM binding reference") &&
+         is_error(mdk_vm_read_binding(program, 1), "invalid VM binding reference") &&
+         is_error(mdk_vm_run_value(value, 1), "invalid VM program handle") &&
+         is_error(mdk_vm_value_scalar(program, 1), "invalid VM value handle") &&
+         is_error(mdk_vm_value_scalar(value, -1), "invalid VM result kind");
+}
+
 int vm_entry_tests(void) {
-  if (!handle_lifetime() || !scalar_boundaries() || !argument_boundaries() ||
+  if (!session_handles() || !handle_lifetime(0) || !handle_lifetime(1) || !scalar_boundaries() || !argument_boundaries() ||
       !callback_argument_lifetime()) goto failed;
   long long bytes = fixture(0);
   long long *loaded = (long long *)(uintptr_t)mdk_vm_load_object(bytes, no_args());

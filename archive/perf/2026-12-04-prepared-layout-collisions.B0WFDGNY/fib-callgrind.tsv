@@ -1,0 +1,11 @@
+arm	scope	instructions
+base	PROGRAM TOTALS	2046560331
+base	execute	1126522844
+base	GC_base	121635849
+base	mdk_vm_cell	57906055
+base	layout	28405988
+candidate	PROGRAM TOTALS	2229744345
+candidate	execute	1126522844
+candidate	mdk_vm_cell	239994055
+candidate	GC_base	121635543
+candidate	layout	29498364

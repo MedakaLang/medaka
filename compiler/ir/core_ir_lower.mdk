@@ -15,9 +15,9 @@ import types.symbol_origins.{
 -- map (the IR deliberately stays close to the core AST so the equivalence gate
 -- is a clean diff, not a rewrite).
 
-import ir.extern_lower.{lowerExterns}
+import ir.extern_lower.{lowerExterns, saturateExternCalls}
 import ir.core_walk.{patBinders}
-import ir.core_opt_inline.{inlineSmallCalls}
+import ir.core_opt_inline.{InlineReach(..), inlineCallsFor}
 import ir.core_opt_devirt.{directSoleImpl}
 import ir.core_opt_lift.{liftLocalFunctions}
 import ir.core_opt_simplify.{simplifyProgram}
@@ -67,7 +67,7 @@ import frontend.ast.{
   MethodDefault(..),
   ImplMethod(..),
   Route(..),
-  TyConOrigin,
+  TyConOrigin(..),
   ifaceIdentity,
   defaultReceiverDict,
   patHasOr,
@@ -121,6 +121,14 @@ import ir.core_ir.{
   BinderSite(..),
   obviousRuntimeType,
   withBinderRows,
+  LinkedRows(..),
+  LinkedInstance(..),
+  LinkedMethod(..),
+  LinkedTables(..),
+  noLinkedRows,
+  withLinkedRows,
+  entryValueArity,
+  entryArityKey,
 }
 import frontend.desugar.{mapProg, freshBinderId}
 import types.runtime_types.{
@@ -148,8 +156,8 @@ import types.dispatch_keys.{
   tyvarsInArgs,
   headTyconHead,
 }
-import types.expr_loc.{exprStartLoc}
-import list.{replicate, take, drop, range, sortBy}
+import types.expr_loc.{exprStartLoc, isNoLoc}
+import list.{replicate, take, drop, range, sortBy, isSortedBy}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -175,7 +183,6 @@ import support.util.{
   isNonEmptyL,
   joinWith,
   reverseL,
-  lenKey,
   splitOnChar,
   fallthroughName,
 }
@@ -203,9 +210,9 @@ lower _ (ENumLit n _ _) = CLit (LInt n)
 lower _ (EWideLit hi lo _ _) = CLit (LU64 hi lo)
 lower _ (EVar x) = CVar x AGlobal
 -- #837: strip the resolve-only binding-id tag; lower exactly as bare EVar.
-lower _ (EVarId x _) = CVar x AGlobal
+lower _ (ERef x _) = CVar x AGlobal
 lower _ (EVarAt x addr) = CVar x addr
-lower facts (EApp f x) = mkApp (lower facts f) [lower facts x]
+lower facts (app@(EApp f x)) = lowerApp facts (exprStartLoc app) f [x]
 lower facts (ELam pats body) =
   let (params, lowered) = orDefaultParams facts pats body
   CLam params lowered
@@ -224,11 +231,12 @@ lower facts (EBinOp op l r _) = lowerBinop facts op l r ""
 lower facts (EInfix op l r) =
   mkApp (CVar op AGlobal) [lower facts l, lower facts r]
 -- #1739 half A: `!x` lowers to the SAME Core IR node `x.value` does, rather than a
--- `CUnOp "!"` both backends would then need a new arm for.  `CFieldAccess _ "value"`
--- already carries Ref-read end-to-end (core_ir_eval, llvm_emit, wasm_emit), so the
--- repurpose costs zero emitter work — and cannot make the two spellings diverge.
--- The empty record-name stamp matches what `EFieldAccess e "value"` lowers with:
--- `inferValueField` never stamps a head, because a Ref is not a record.
+-- `CUnOp "!"` both backends would then need a new arm for.  An unstamped
+-- `CFieldAccess _ "value"` already carries Ref-read end-to-end (core_ir_eval,
+-- llvm_emit, wasm_emit), so the repurpose costs zero emitter work — and cannot make
+-- the two spellings diverge.  The empty record-name stamp matches what
+-- `EFieldAccess e "value"` lowers with on a `Ref`: `inferValueField` stamps a head
+-- only where the receiver is a record that declares `value`.
 lower facts (EUnOp "!" e _) = CFieldAccess (lower facts e) "value" "" (-1)
 lower facts (EUnOp op e _) = CUnOp op (lower facts e) noDeclLoc
 lower facts (ETuple es) = CTuple (map (lower facts) es)
@@ -242,17 +250,18 @@ lower _ (EIndex _ _) = panic "EIndex is desugared to index before lowering"
 lower _ (ESlice _ _ _ _) = panic "ESlice is desugared to slice before lowering"
 lower facts (EFieldAccess e f ev) =
   CFieldAccess (lower facts e) f (evSiteHeadIn facts.pfEvidence ev) (-1)
-lower facts (ERecordCreate name fields) =
+lower facts (ERecordCreate name _ fields) =
   CRecord name (map (lowerField facts) fields)
 lower facts (ERecordUpdate base fields ev) =
   CRecordUpdate
     (evSiteHeadIn facts.pfEvidence ev)
     (lower facts base)
     (map (lowerField facts) fields)
-lower facts (EVariantUpdate con base fields) =
+lower facts (EVariantUpdate con org base fields) =
   variantUpdateDecision
     (exprStartLoc base)
     con
+    org
     (lower facts base)
     (map (lowerField facts) fields)
 lower facts (EBlock stmts) = CBlock (lowerStmts facts stmts)
@@ -271,26 +280,40 @@ lower facts (EHeadAnnot e _) = lower facts e
 -- IR experiment; drop them, the core_ir fixtures carry no requires-impls)
 -- #2705: the occurrence's answer is read from the published evidence table, the
 -- same seam `EDictAt` crosses below.
-lower facts (EMethodAt name ev) =
+lower facts (EMethodAt name _ ev) =
   cmethodOf name (evMethodRoutesIn facts.pfEvidence ev)
 -- A dictionary application of no dictionaries is the plain name: the marker's
 -- dict-name set is bare-named, so a definition sharing its name with another
 -- module's constrained one reaches here with no routes, and a value global (a CAF)
 -- has no function to apply them to.
-lower facts (EDictAt name ev) = match evDictRoutesIn facts.pfEvidence ev
+lower facts (EDictAt name _ ev) = match evDictRoutesIn facts.pfEvidence ev
   [] => CVar name AGlobal
   routes => CDict name routes
 -- A located `match` keeps its keyword's span as the trap site of the decision
 -- it lowers to, the span the interpreter reports (`eval`'s `ELoc l (EMatch …)`
 -- arm); a refutable `let` takes its own site field (the `ELet` arm above).
--- Every other ELoc is stripped: no location wrapper reaches the Core IR, and
--- only the trap fields carry one.
+-- Core expressions carry locations on traps and applications.
 lower facts (ELoc l (EMatch scrut arms)) =
   lowerMatch facts l (lower facts scrut) arms
 lower facts (ELoc loc (EUnOp "-" e _)) = CUnOp "-" (lower facts e) loc
 lower facts (ELoc _ e) = lower facts e
 lower facts (EDoOrigin _ e) = lower facts e
 lower _ other = panic ("core_ir lower: unsupported node " ++ nodeTag other)
+
+-- Collect a source application spine before lowering its head and arguments.
+lowerApp : ProgramFacts -> Loc -> Expr -> List Expr -> CExpr
+lowerApp facts loc = go
+  where
+    go (EApp f x) args = go f (x :: args)
+    go (ELoc _ (EApp f x)) args = go f (x :: args)
+    go head args =
+      let loweredHead = lower facts head
+      let lowered = map (lower facts) args
+      let site =
+        CallSite CallDynamic False (if isNoLoc loc then noDeclLoc else loc)
+      match loweredHead
+        CApp f inner _ => CApp f (inner ++ lowered) site
+        f => CApp f lowered site
 
 -- surface binops that are really sugar are lowered to primitive control flow /
 -- application here; only the genuinely-primitive ops survive as CBinPrim.
@@ -299,7 +322,7 @@ lowerBinop facts "&&" l r _ =
   CIf (lower facts l) (lower facts r) (CLit (LBool False))
 lowerBinop facts "||" l r _ =
   CIf (lower facts l) (CLit (LBool True)) (lower facts r)
-lowerBinop facts "|>" l r _ = mkApp (lower facts r) [lower facts l]
+lowerBinop facts "|>" l r _ = lower facts (EApp r l)
 lowerBinop facts ">>" l r _ = composeLam (lower facts l) (lower facts r)
 lowerBinop facts "<<" l r _ = composeLam (lower facts r) (lower facts l)
 lowerBinop facts op l r tag =
@@ -356,10 +379,15 @@ letDecision facts site rawPat scrut body =
 -- `Con`, whose miss is E-VARIANT-UPDATE at [site].  The arm's record pattern is
 -- resolved to a positional one by the record-pattern rewrite; before it the arm
 -- needs a guard, which routes a miss to the same site.
-variantUpdateDecision : Loc -> String -> CExpr -> List CField -> CExpr
-variantUpdateDecision site con base fields =
+variantUpdateDecision : Loc ->
+  String ->
+  TyConOrigin ->
+  CExpr ->
+  List CField ->
+  CExpr
+variantUpdateDecision site con org base fields =
   let temp = CVar variantBaseTemp AGlobal
-  let arms = [CArm (PRec con [] False) [] (CVariantUpdate con temp fields)]
+  let arms = [CArm (PRec con org [] False) [] (CVariantUpdate con temp fields)]
   CLet
     False
     (PVar variantBaseTemp (Loc "" 0 0 0 0) noBinderId)
@@ -461,7 +489,7 @@ lowerErasedClause facts pats body
       [orTested facts pats lowered [miss]]
   | otherwise = [(pats, lower facts body)]
 
--- Whether [e] can reach the `__fallthrough__` sentinel of its own clause: a
+-- Whether [e] can reach the fall-through sentinel of its own clause: a
 -- lambda's body belongs to the lambda.
 cFallsThrough : CExpr -> Bool
 cFallsThrough (CVar x _) = x == fallthroughName
@@ -500,7 +528,7 @@ patMayFail (PVar _ _ _) = False
 patMayFail (PLit LUnit) = False
 patMayFail (PAs _ _ _ p) = patMayFail p
 patMayFail (PTuple ps) = anyList patMayFail ps
-patMayFail (PLit _ | PCon _ _ | PCons _ _ | PList _ | POr _ | PRng _ _ _ | PRec _ _ _ | PAnn _ _) =
+patMayFail (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | POr _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
   True
 
 -- A block's statements.  A refutable `let` takes the rest of the block as its
@@ -534,13 +562,13 @@ treeablePat : Pat -> Bool
 treeablePat PWild = True
 treeablePat (PVar _ _ _) = True
 treeablePat (PLit _) = True
-treeablePat (PCon _ args) = allList treeablePat args
+treeablePat (PCon _ _ args) = allList treeablePat args
 treeablePat (PCons h t) = treeablePat h && treeablePat t
 treeablePat (PList ps) = allList treeablePat ps
 treeablePat (PTuple ps) = allList treeablePat ps
 treeablePat (PAs _ _ _ p) = treeablePat p
 treeablePat (PRng _ _ _) = True
-treeablePat (PRec _ _ _) = True
+treeablePat (PRec _ _ _ _) = True
 treeablePat (POr ps) = allList treeablePat ps
 
 compileArms : FailSite -> List Arm -> CTree
@@ -556,8 +584,8 @@ armHasGuard (Arm pat gs _) = isNonEmptyL gs || patNeedsGuard pat
 
 patNeedsGuard : Pat -> Bool
 patNeedsGuard (PRng _ _ _) = True
-patNeedsGuard (PRec _ _ _) = True
-patNeedsGuard (PCon _ args) = anyList patNeedsGuard args
+patNeedsGuard (PRec _ _ _ _) = True
+patNeedsGuard (PCon _ _ args) = anyList patNeedsGuard args
 patNeedsGuard (PCons h t) = patNeedsGuard h || patNeedsGuard t
 patNeedsGuard (PList ps) = anyList patNeedsGuard ps
 patNeedsGuard (PTuple ps) = anyList patNeedsGuard ps
@@ -753,14 +781,14 @@ unitName = "__unit__"
 -- each of those erases through here, and a new entry must too.
 eraseBytePat : Pat -> Pat
 eraseBytePat (PLit (LByte n)) = PLit (LInt n)
-eraseBytePat (PCon c ps) = PCon c (map eraseBytePat ps)
+eraseBytePat (PCon c org ps) = PCon c org (map eraseBytePat ps)
 eraseBytePat (PCons h t) = PCons (eraseBytePat h) (eraseBytePat t)
 eraseBytePat (PTuple ps) = PTuple (map eraseBytePat ps)
 eraseBytePat (PList ps) = PList (map eraseBytePat ps)
 eraseBytePat (PAs x l bid p) = PAs x l bid (eraseBytePat p)
 eraseBytePat (POr ps) = POr (map eraseBytePat ps)
 eraseBytePat (PRng lo hi incl) = PRng (eraseByteLit lo) (eraseByteLit hi) incl
-eraseBytePat (PRec n fs open) = PRec n (map eraseBytePatField fs) open
+eraseBytePat (PRec n org fs open) = PRec n org (map eraseBytePatField fs) open
 eraseBytePat (p@(PLit _ | PVar _ _ _ | PWild | PAnn _ _)) = p
 
 eraseBytePatField : RecPatField -> RecPatField
@@ -786,18 +814,19 @@ export
 canonPat : Pat -> Pat
 canonPat (PVar _ _ _) = PWild
 canonPat PWild = PWild
-canonPat (PLit (LBool True)) = PCon "True" []
-canonPat (PLit (LBool False)) = PCon "False" []
-canonPat (PLit LUnit) = PCon unitName []
+canonPat (PLit (LBool True)) = PCon "True" OriginBuiltin []
+canonPat (PLit (LBool False)) = PCon "False" OriginBuiltin []
+canonPat (PLit LUnit) = PCon unitName OriginBuiltin []
 canonPat (PLit l) = PLit l
-canonPat (PTuple ps) = PCon tupleName (map canonPat ps)
-canonPat (PCon c args) = PCon c (map canonPat args)
-canonPat (PCons h t) = PCon consName [canonPat h, canonPat t]
-canonPat (PList []) = PCon nilName []
-canonPat (PList (h :: r)) = PCon consName [canonPat h, canonPat (PList r)]
+canonPat (PTuple ps) = PCon tupleName OriginBuiltin (map canonPat ps)
+canonPat (PCon c org args) = PCon c org (map canonPat args)
+canonPat (PCons h t) = PCon consName OriginBuiltin [canonPat h, canonPat t]
+canonPat (PList []) = PCon nilName OriginBuiltin []
+canonPat (PList (h :: r)) =
+  PCon consName OriginBuiltin [canonPat h, canonPat (PList r)]
 canonPat (PAs _ _ _ p) = canonPat p
 canonPat (PRng _ _ _) = PWild
-canonPat (PRec _ _ _) = PWild
+canonPat (PRec _ _ _ _) = PWild
 -- Lowering expands an or-pattern into candidates before any matrix is built;
 -- were one to reach it, a wildcard re-tested at a guarded leaf
 -- (`patNeedsGuard`) would still select the right arm.
@@ -808,7 +837,7 @@ allWild : List Pat -> Bool
 allWild ps = allList isWildPat ps
 
 rowHasCon : (List Pat, Int) -> Bool
-rowHasCon ((PCon _ _) :: _, _) = True
+rowHasCon ((PCon _ _ _) :: _, _) = True
 rowHasCon _ = False
 
 rowHasLit : (List Pat, Int) -> Bool
@@ -826,7 +855,8 @@ distinctConHeads rows = dedupHeads (colHeads rows) omEmpty
 
 colHeads : List (List Pat, Int) -> List (String, Int)
 colHeads [] = []
-colHeads (((PCon c args) :: _, _) :: rest) = (c, listLen args) :: colHeads rest
+colHeads (((PCon c _ args) :: _, _) :: rest) =
+  (c, listLen args) :: colHeads rest
 colHeads (_ :: rest) = colHeads rest
 
 -- First-seen dedup by constructor name.  `seen` is an `OrdMap`-backed membership
@@ -952,7 +982,7 @@ conBuckets : Int ->
   OrdMap (List (Int, (List Pat, Int))) ->
   OrdMap (List (Int, (List Pat, Int)))
 conBuckets _ [] acc = acc
-conBuckets k (((PCon c args) :: rest, i) :: more) acc =
+conBuckets k (((PCon c _ args) :: rest, i) :: more) acc =
   conBuckets (k + 1) more (pushBucket c (k, (args ++ rest, i)) acc)
 conBuckets k (_ :: more) acc = conBuckets (k + 1) more acc
 
@@ -1068,9 +1098,11 @@ lowerProgramWithFactsConfigured config facts prog =
       pcFieldOrders = [],
       pcNoInline = [],
       pcWholeProgram = False,
+      pcInterpreted = False,
+      pcLinked = noLinkedRows,
     }
     interpPasses
-    (lowerProgramWith facts None [] prog)
+    (lowerProgramWith facts None [] noLinkedRows prog)
 
 -- Lowering after an elaboration, against the table it published.  Refuses (panics)
 -- when none was published instead of silently lowering every inherited default away.
@@ -1097,20 +1129,24 @@ lowerTypedProgramConfigured config facts prog =
       pcFieldOrders = [],
       pcNoInline = [],
       pcWholeProgram = False,
+      pcInterpreted = False,
+      pcLinked = noLinkedRows,
     }
     interpPasses
-    (lowerProgramWith facts (Some dispositions) [] prog)
+    (lowerProgramWith facts (Some dispositions) [] noLinkedRows prog)
 
 -- [dispositions] is the typechecker's table for [prog] (`None` for an untyped
 -- probe; see `lowerProgramWithFacts`).  Refutable lets are still one-arm decisions here
 -- (`letDecision`); each public lowering decides which of them to keep, and ends
--- with `finishPasses`.
+-- with `finishPasses`.  An instance [linked] names is the library's, so none of
+-- its inherited defaults is lowered here.
 lowerProgramWith : ProgramFacts ->
   Option DispositionTable ->
   List (String, String, String) ->
+  LinkedRows ->
   List Decl ->
   CProgram
-lowerProgramWith facts dispositions pins prog =
+lowerProgramWith facts dispositions pins linked prog =
   let origins = originsFor facts prog
   let groups = lowerGroupsRaw facts prog
   let ctorTypes = buildCtorToType prog
@@ -1121,6 +1157,7 @@ lowerProgramWith facts dispositions pins prog =
       (instanceReqCounts prog)
       (declaredMethodArities prog)
       dispositions
+      (linkedInstanceKeys linked)
       prog
   let symbols = projectOrigins origins groups ctorTypes impls
   stampImplSymbols
@@ -1151,8 +1188,9 @@ patCanMiss _ (PLit LUnit) = False
 patCanMiss _ (PLit _) = True
 patCanMiss sib (PAs _ _ _ p) = patCanMiss sib p
 patCanMiss sib (PTuple ps) = anyList (patCanMiss sib) ps
-patCanMiss sib (PCon c ps) = ctorHasSibling sib c || anyList (patCanMiss sib) ps
-patCanMiss _ (PRec _ _ _) = False
+patCanMiss sib (PCon c _ ps) =
+  ctorHasSibling sib c || anyList (patCanMiss sib) ps
+patCanMiss _ (PRec _ _ _ _) = False
 patCanMiss _ (PCons _ _ | PList _ | POr _ | PRng _ _ _ | PAnn _ _) = True
 
 ctorHasSibling : OrdMap Bool -> String -> Bool
@@ -1314,9 +1352,10 @@ isSomeLoc None = False
 -- `..` form and a fully-specified record naming a subset).  After the rewrite no
 -- PRec reaches canonPat / bindPattern, so the emitter needs no record-specific code.
 --
--- This is an EMIT-ONLY transform: the tree-walking core_ir_eval evaluates a record
--- to a by-name `VRecord`, and a positional `PCon` cannot match a `VRecord` value at
--- all, so it must NOT see the rewrite.  Hence it lives
+-- This is an EMIT-ONLY transform: the tree-walking core_ir_eval builds a record
+-- of a constructor `ctorFieldOrdersRef` does not hold as a by-name `VRecord`, and
+-- a positional `PCon` cannot match a `VRecord` value at all, so it must NOT see the
+-- rewrite; its `PRec` arm matches both value shapes.  Hence it lives
 -- in `lowerProgramEmitWith` — which the LLVM emit drivers call — NOT in the shared
 -- `lowerProgramWithFacts` that core_ir_main / core_ir_eval use.  The field-order map is
 -- DECLARED order (DData named-field variants), the same order
@@ -1357,7 +1396,30 @@ lowerProgramEmitConfigured : PassConfig ->
   List (String, String, String) ->
   List Decl ->
   PassRun
-lowerProgramEmitConfigured = lowerProgramEmitPasses emitPasses
+lowerProgramEmitConfigured config =
+  lowerProgramEmitPasses emitPasses config noLinkedRows
+
+-- The emitting lowering of a program that links the libraries [linked]
+-- describes instead of lowering them: the program's declarations hold no
+-- library function or impl body, and every reader of an arity, a dictionary
+-- count or an instance reads [linked] beside the program's own rows
+-- (`DeclFacts.factLinked`).  The program is never the whole program, so no
+-- whole-program pass runs.  A fault panics naming its pass.
+export
+lowerProgramEmitLinked : LinkedRows ->
+  PassConfig ->
+  ProgramFacts ->
+  List Decl ->
+  CProgram
+lowerProgramEmitLinked linked config facts prog =
+  programOrPanic
+    (lowerProgramEmitPasses
+      emitPasses
+      { config | wholeProgram = False }
+      linked
+      facts
+      []
+      prog)
 
 -- Reporting uses the same selector at the same pipeline position; only the
 -- invocation-local result sink differs. No report state enters the Core IR.
@@ -1376,17 +1438,24 @@ lowerProgramEmitReported config facts pins prog =
     report := text
     out
   let run =
-    lowerProgramEmitPasses (emitPassesWith specialize) config facts pins prog
+    lowerProgramEmitPasses
+      (emitPassesWith specialize)
+      config
+      noLinkedRows
+      facts
+      pins
+      prog
   (run, !report)
 
 lowerProgramEmitPasses : List (CorePass PassCtx) ->
   PassConfig ->
+  LinkedRows ->
   ProgramFacts ->
   List (String, String, String) ->
   List Decl ->
   PassRun
-lowerProgramEmitPasses passes config facts pins prog =
-  let sited = siteTrapCalls facts prog
+lowerProgramEmitPasses passes config linked facts pins prog =
+  let sited = siteTrapCalls facts linked prog
   let dispositions = facts.pfDispositions
   -- An emitting lowering is untyped exactly when no elaboration published the
   -- disposition table it lowered against (`lowerProgramWith`).
@@ -1401,25 +1470,29 @@ lowerProgramEmitPasses passes config facts pins prog =
       pcSited = sited,
       pcLowering = lowering,
       pcFieldOrders = declaredRecordFieldOrders prog,
-      pcNoInline = noInlineFnNames prog,
+      pcNoInline = noInlineFnNames prog ++ config.noInline,
       pcWholeProgram = config.wholeProgram,
+      pcInterpreted = config.interpreted,
+      pcLinked = linked,
     }
     passes
-    (lowerProgramWith facts dispositions pins sited)
+    (lowerProgramWith facts dispositions pins linked sited)
 
 -- The declaration facts an emitting lowering publishes (see `DeclFacts`): every
--- instance's `requires` count, and the super count of each of their interfaces.
+-- instance's `requires` count, and the super count of each of their interfaces,
+-- the linked library's instances among them (`withLinkedRows`).
 -- Without a published table an interface has no supers, as the emitters lay a
 -- dictionary out (`llvm_emit.superCountOf`).
 emitDeclFacts : ProgramFacts ->
   List Decl ->
   Option CoreSymbolOrigins ->
+  LinkedRows ->
   DeclFacts
-emitDeclFacts facts decls symbols =
+emitDeclFacts facts decls symbols linked =
   let reqs = instanceReqCounts decls
   let table = optionOr emptyDispositionTable facts.pfDispositions
   let words = omKeys (omFromNames (map ifaceWordOfKey (omKeys reqs)) omEmpty)
-  DeclFacts {
+  withLinkedRows linked DeclFacts {
     factSymbolOrigins = symbols,
     factInitOrder = map (lowerInitOrders symbols) facts.pfInitOrders,
     factRequires = map (k => (k, optionOr 0 (omLookup k reqs))) (omKeys reqs),
@@ -1429,6 +1502,7 @@ emitDeclFacts facts decls symbols =
     factEntryOutcome = entryFact facts,
     factExterns = omEmpty,
     factManifests = facts.pfManifests,
+    factLinked = noLinkedRows,
   }
 
 -- The carried initialisation order in Core names: each module's source names
@@ -1629,8 +1703,8 @@ cprogramCtorTypes (CProgram _ _ ctorTypes _ _ _) = ctorTypes
 
 -- What a pass list reads besides the program: the facts, the declarations as
 -- given and as the site-trap rewrite left them, the lowering mode, the
--- declared field order of each record, and the top-level functions a
--- `@noinline` attribute marks.
+-- declared field order of each record, the top-level functions a
+-- `@noinline` attribute marks, and the rows of the libraries the program links.
 data PassCtx = PassCtx {
   pcFacts : ProgramFacts,
   pcDecls : List Decl,
@@ -1639,6 +1713,8 @@ data PassCtx = PassCtx {
   pcFieldOrders : List (String, List String),
   pcNoInline : List String,
   pcWholeProgram : Bool,
+  pcInterpreted : Bool,
+  pcLinked : LinkedRows,
 }
 
 namedPass : String -> (PassCtx -> CProgram -> CProgram) -> CorePass PassCtx
@@ -1669,14 +1745,19 @@ emitPassesWith specialize =
   [
       namedPass "decl-facts" (c p =>
         withDeclFacts
-          (emitDeclFacts c.pcFacts c.pcSited (cprogramSymbolOrigins p))
+          (emitDeclFacts
+            c.pcFacts
+            c.pcSited
+            (cprogramSymbolOrigins p)
+            c.pcLinked)
           p),
       namedPass "record-patterns" (c p =>
         rewriteProgramRecPats c.pcFieldOrders p),
+      namedPass "refold-lets" (_ p =>
+        refoldProgram (patCanMiss (siblingTable (cprogramCtorTypes p))) p),
       namedPass
-        "refold-lets"
-        (_ p =>
-          refoldProgram (patCanMiss (siblingTable (cprogramCtorTypes p))) p),
+        "saturate-extern-calls"
+        (c p => saturateExternCalls c.pcFacts c.pcDecls p),
       -- optimization slot: passes here run before the stamps below, so eta, call
       -- modes, tail marks and binder stamps all see their output
       -- typed lowering only: the untyped lowering takes a value's representation
@@ -1695,7 +1776,10 @@ emitPassesWith specialize =
       namedPass "inline-small-calls" (c p =>
         typedOnly
           c.pcLowering
-          (inlineSmallCalls c.pcNoInline c.pcFacts.pfBinders)
+          (inlineCallsFor
+            (if c.pcInterpreted then EverySmallCall else PayingCalls)
+            c.pcNoInline
+            c.pcFacts.pfBinders)
           p),
       namedPass "simplify" (c p =>
         typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
@@ -1739,7 +1823,9 @@ finishPasses = [
 
 -- A program's defined arities: each top-level binding's clause pattern count,
 -- each constructor's field count, each impl entry's value arity by method and
--- route word (`entryArityKey`), and each method's least entry value arity.
+-- route word (`entryArityKey`), and each method's least entry value arity.  A
+-- linked library's rows (`DeclFacts.factLinked`) stand for its bindings and
+-- entries; the program's own binding of a name wins.
 public export data ArityEnv =
   ArityEnv (OrdMap Int) (OrdMap Int) (OrdMap Int) (OrdMap Int)
 
@@ -1750,12 +1836,13 @@ export type CallScope = OrdMap (Option Int)
 
 export
 programArities : CProgram -> ArityEnv
-programArities (CProgram groups ctors _ impls _ _) =
+programArities (CProgram groups ctors _ impls _ facts) =
+  let tables = facts.factLinked.linkedTables
   ArityEnv
-    (omFromPairs (map bindArityRow groups) omEmpty)
+    (omFromPairs (map bindArityRow groups) tables.ltArities)
     (omFromPairs ctors omEmpty)
-    (omFromPairs (map entryArityRow impls) omEmpty)
-    (leastEntryArities impls omEmpty)
+    (omFromPairs (map entryArityRow impls) tables.ltEntries)
+    (leastEntryArities impls tables.ltLeast)
 
 bindArityRow : CBind -> (String, Int)
 bindArityRow (CBind name clauses _ _) = (name, clausesArity clauses)
@@ -1767,13 +1854,8 @@ clausesArity [] = 0
 -- An entry's group key (`entryArityKey`) and value arity.
 export
 entryArityRow : CImplEntry -> (String, Int)
-entryArityRow (CImplEntry m _ _ (CImplTagged _ key _ _ _ pats _)) =
-  (entryArityKey m key, valueArity pats)
-entryArityRow (CImplEntry m _ _ (CImplDefault _ _ key _ _ pats _)) =
-  (entryArityKey m key, valueArity pats)
-
-entryArityKey : String -> String -> String
-entryArityKey method key = lenKey method ++ key
+entryArityRow ent =
+  (entryArityKey (implEntryMethodName ent) (entryKey ent), entryValueArity ent)
 
 -- the parameters an entry or binding takes after its leading dictionaries
 valueArity : List Pat -> Int
@@ -1797,17 +1879,16 @@ implEntryMethodName (CImplEntry m _ _ _) = m
 -- dictionary or through no route, an application's result.
 export
 definedArityOf : ArityEnv -> CallScope -> CExpr -> Option Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-definedArityOf env scope (CVar x _) = match omLookup x scope
-  Some local => local
-  None => globalArityOf env x
-definedArityOf (ArityEnv _ _ entries _) _ (CMethod name (MethodEvidence _ _ (RKey key _ _) _ _)) =
-  omLookup (entryArityKey name key) entries
-definedArityOf env scope (CDict name routes) =
-  lessDicts (listLen routes) (definedArityOf env scope (CVar name AGlobal))
-definedArityOf _ _ (CMethod _ _ | CLit _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CStatic _) =
-  None
+definedArityOf (env@(ArityEnv _ _ entries _)) scope expr = go expr
+  where
+    go (CVar x _) = match omLookup x scope
+      Some local => local
+      None => globalArityOf env x
+    go (CMethod name (MethodEvidence _ _ (RKey key _ _) _ _)) =
+      omLookup (entryArityKey name key) entries
+    go (CDict name routes) = lessDicts (listLen routes) (go (CVar name AGlobal))
+    go (CMethod _ _ | CLit _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CStatic _) =
+      None
 
 lessDicts : Int -> Option Int -> Option Int
 lessDicts n (Some k) = Some (k - n)
@@ -2107,11 +2188,11 @@ callsEntry env (CImplEntry m s d (CImplDefault w tag key sym pos pats body)) =
 -- Every constructor is listed, with no catch-all arm, so a new expression form
 -- must decide where its binders scope.
 callsExpr : ArityEnv -> CallScope -> CExpr -> CExpr
-callsExpr env scope (CApp f args (CallSite _ tailPos)) =
+callsExpr env scope (CApp f args (CallSite _ tailPos loc)) =
   let args2 = map (callsExpr env scope) args
   match callsExpr env scope f
-    CApp hd inner _ => callsApp env scope hd (inner ++ args2) tailPos
-    hd => callsApp env scope hd args2 tailPos
+    CApp hd inner _ => callsApp env scope hd (inner ++ args2) tailPos loc
+    hd => callsApp env scope hd args2 tailPos loc
 callsExpr _ _ (CLit l) = CLit l
 callsExpr _ _ (CVar x addr) = CVar x addr
 callsExpr env scope (CLam pats body) =
@@ -2162,14 +2243,15 @@ callsExpr _ _ (CMethod name (MethodEvidence iface arity r ir mr)) =
 callsExpr _ _ (CDict name rs) = CDict name rs
 callsExpr env scope (CStatic e) = CStatic (callsExpr env scope e)
 
-callsApp : ArityEnv -> CallScope -> CExpr -> List CExpr -> Bool -> CExpr
-callsApp env scope hd args tailPos =
+callsApp : ArityEnv -> CallScope -> CExpr -> List CExpr -> Bool -> Loc -> CExpr
+callsApp env scope hd args tailPos loc =
   CApp
     hd
     args
     (CallSite
       (callModeFor (definedArityOf env scope hd) (listLen args))
-      tailPos)
+      tailPos
+      loc)
 
 -- An arm's pattern scopes over its guards and body; a `Pat <- e` guard's
 -- pattern scopes over the guards after it and the body.
@@ -2246,11 +2328,11 @@ tailEntry (CImplEntry m s d (CImplDefault w tag key sym pos pats body)) =
     (CImplDefault w tag key sym pos pats (tailExpr (isNonEmptyL pats) body))
 
 tailExpr : Bool -> CExpr -> CExpr
-tailExpr tl (CApp f args (CallSite mode _)) =
+tailExpr tl (CApp f args (CallSite mode _ loc)) =
   CApp
     (tailExpr False f)
     (map (tailExpr False) args)
-    (CallSite mode (tl && not (isPartialMode mode)))
+    (CallSite mode (tl && not (isPartialMode mode)) loc)
 tailExpr _ (CLit l) = CLit l
 tailExpr _ (CVar x addr) = CVar x addr
 tailExpr _ (CLam pats body) = CLam pats (tailExpr True body)
@@ -2323,17 +2405,25 @@ tailField (CField k o e) = CField k o (tailExpr False e)
 -- and `xs[i]` the impl's site-carrying twin, `arrayIndexAt <site> xs i`.  The
 -- site is the start of the application, where `medaka run` reports it, as a
 -- `siteSentinelName` literal the emitter packs.  Only a site with a file is
--- rewritten, so a build whose driver stamps no files lowers as before.
-siteTrapCalls : ProgramFacts -> List Decl -> List Decl
-siteTrapCalls facts prog =
-  let twins = indexTwins (topFunNames prog omEmpty)
+-- rewritten, so a build whose driver stamps no files lowers as before.  A twin
+-- a linked library defines (a row of [linked]) counts as defined.
+siteTrapCalls : ProgramFacts -> LinkedRows -> List Decl -> List Decl
+siteTrapCalls facts linked prog =
+  let linkedNames = linked.linkedTables.ltArities
+  let twins =
+    indexTwins
+      (omFromNames
+        (filter (n => omHasKey n linkedNames) indexTwinNames)
+        (topFunNames prog omEmpty))
   map (siteTrapDecl facts twins) prog
 
--- The Core IR cannot tell the `panic` extern from a local of the same name, so
--- a declaration that binds `panic` anywhere keeps every `panic` call as it was.
+-- The Core IR cannot tell the `panic` or `panicAt` extern from a local of the
+-- same name, so a declaration that binds either anywhere keeps every `panic`
+-- call as it was.
 siteTrapDecl : ProgramFacts -> OrdMap String -> Decl -> Decl
 siteTrapDecl facts twins d =
-  let panicFree = not (contains "panic" (declBinders d))
+  let binders = declBinders d
+  let panicFree = not (contains "panic" binders || contains "panicAt" binders)
   match mapProg (siteTrapExpr facts panicFree twins) [d]
     [d2] => d2
     _ => d
@@ -2371,7 +2461,7 @@ siteLiteral (Loc f line col endLine endCol) = applyAll (EVar siteSentinelName) [
 isPanicHead : Expr -> Bool
 isPanicHead (ELoc _ e) = isPanicHead e
 isPanicHead (EVar "panic") = True
-isPanicHead (EVarId "panic" _) = True
+isPanicHead (ERef "panic" _) = True
 isPanicHead (EVarAt "panic" AGlobal) = True
 isPanicHead _ = False
 
@@ -2379,15 +2469,21 @@ isPanicHead _ = False
 -- A twin the program does not define (a driver that lowers no prelude) is left
 -- out, so its `xs[i]` keeps the plain method call.
 indexTwins : OrdMap Unit -> OrdMap String
-indexTwins names =
-  indexTwinsGo
-    names
-    [
-      ("core::Index|(Array a) Int a|", "arrayIndexAt"),
-      ("core::Index|(List a) Int a|", "listIndexAt"),
-      ("core::Index|String Int Char|", "stringIndexAt"),
-    ]
-    omEmpty
+indexTwins names = indexTwinsGo names indexTwinTable omEmpty
+
+indexTwinTable : List (String, String)
+indexTwinTable = [
+  ("core::Index|(Array a) Int a|", "arrayIndexAt"),
+  ("core::Index|(List a) Int a|", "listIndexAt"),
+  ("core::Index|String Int Char|", "stringIndexAt"),
+]
+
+-- The twins' emitted names in a program whose prelude is mangled. A lowering
+-- that hands the twin's `$site` argument to a native callee keeps them out of
+-- the inliner, so the sentinel stays a direct argument of the twin.
+export
+indexTwinNames : List String
+indexTwinNames = map (t => encodePair "core" (snd t)) indexTwinTable
 
 indexTwinsGo : OrdMap Unit ->
   List (String, String) ->
@@ -2440,7 +2536,7 @@ indexTwinOf : ProgramFacts -> OrdMap String -> Expr -> Option String
 indexTwinOf facts twins x0 = go x0
   where
     go (ELoc _ h) = go h
-    go (EMethodAt "index" ev) =
+    go (EMethodAt "index" _ ev) =
       let evidence = facts.pfEvidence
       match evMethodRoutesIn evidence ev
         (_, _, RKey key _ _, _, _) => omLookup key twins
@@ -2524,13 +2620,13 @@ fieldLabel (Field n _) = n
 -- the single pattern rewrite: a record pattern becomes a positional constructor
 -- pattern over the type's declared field order; recurse into EVERY nested form.
 rewritePat : RecOrders -> Pat -> Pat
-rewritePat fo (PRec name recFields _) = match recLabelsOf fo name
-  Some labels => PCon name (map (recPatForLabel fo recFields) labels)
-  None => PRec name (map (rewriteRecPatField fo) recFields) False
+rewritePat fo (PRec name org recFields _) = match recLabelsOf fo name
+  Some labels => PCon name org (map (recPatForLabel fo recFields) labels)
+  None => PRec name org (map (rewriteRecPatField fo) recFields) False
 -- no declared order found (e.g. an anonymous record with no `data`): leave the
 -- PRec untouched — the emitter's existing gap-path reports it, no silent miscompile.
 
-rewritePat fo (PCon c args) = PCon c (map (rewritePat fo) args)
+rewritePat fo (PCon c org args) = PCon c org (map (rewritePat fo) args)
 rewritePat fo (PCons h t) = PCons (rewritePat fo h) (rewritePat fo t)
 rewritePat fo (PTuple ps) = PTuple (map (rewritePat fo) ps)
 rewritePat fo (PList ps) = PList (map (rewritePat fo) ps)
@@ -2751,10 +2847,14 @@ labelOrdinalFrom _ _ [] = -1
 labelOrdinalFrom i label (l :: rest) =
   if l == label then i else labelOrdinalFrom (i + 1) label rest
 
--- `.value` is always the `Ref` read (the typechecker refuses it on a record), so
--- it stays unstamped even when some record declares a field `value`.
+-- `.value` is a record's field only where the typechecker stamped the read with
+-- a record that declares `value`.  Everywhere else it is the `Ref` read, which
+-- stays unstamped: no other record that declares `value` is looked for.
 stampFieldAccess : RecOrders -> CExpr -> String -> String -> CExpr
-stampFieldAccess _ ex "value" n = CFieldAccess ex "value" n (-1)
+stampFieldAccess fo ex "value" n = match recLabelsOf fo n
+  Some labels if contains "value" labels =>
+    CFieldAccess ex "value" n (labelOrdinal "value" labels)
+  _ => CFieldAccess ex "value" "" (-1)
 stampFieldAccess fo ex f n = match resolveRecord fo n f
   Some (name, labels) => CFieldAccess ex f name (labelOrdinal f labels)
   None => CFieldAccess ex f n (-1)
@@ -2795,7 +2895,7 @@ stampUpdate mk labels base fields =
   let stamped = map (stampField labels) fields
   if anyList (f => cFieldOrdinal f < 0) stamped then
     mk base fields
-  else if ascendingOrdinals stamped then
+  else if isSortedBy (a b => cFieldOrdinal a < cFieldOrdinal b) stamped then
     mk base stamped
   else
     bindUpdateTemps
@@ -2804,12 +2904,6 @@ stampUpdate mk labels base fields =
         (CVar updateBaseTemp AGlobal)
         (map recTempFieldOf (sortByOrdinal stamped)))
       base
-
-ascendingOrdinals : List CField -> Bool
-ascendingOrdinals [] = True
-ascendingOrdinals [_] = True
-ascendingOrdinals (a :: b :: rest) =
-  cFieldOrdinal a < cFieldOrdinal b && ascendingOrdinals (b :: rest)
 
 sortByOrdinal : List CField -> List CField
 sortByOrdinal fs =
@@ -3153,19 +3247,35 @@ lowerImplsWithFacts : ProgramFacts ->
 lowerImplsWithFacts facts disp reqCounts arities dispositions prog =
   map
     (refoldImpl noLetCheck)
-    (lowerImplsRaw facts disp reqCounts arities dispositions prog)
+    (lowerImplsRaw facts disp reqCounts arities dispositions omEmpty prog)
 
+-- [linked] holds the instance keys a linked library owns: an interface lowers no
+-- inherited default for them, since the library's own entry is linked instead.
 lowerImplsRaw : ProgramFacts ->
   List ((String, String, String), List Int) ->
   OrdMap Int ->
   OrdMap Int ->
   Option DispositionTable ->
+  OrdMap Unit ->
   List Decl ->
   List CImplEntry
-lowerImplsRaw facts disp reqCounts arities dispositions prog =
+lowerImplsRaw facts disp reqCounts arities dispositions linked prog =
   flatMap
-    (lowerDeclImpl facts (positionsIndex disp) reqCounts arities dispositions)
+    (lowerDeclImpl
+      facts
+      (positionsIndex disp)
+      reqCounts
+      arities
+      dispositions
+      linked)
     prog
+
+-- The instance keys of [linked], as a set.
+linkedInstanceKeys : LinkedRows -> OrdMap Unit
+linkedInstanceKeys linked =
+  omFromNames
+    (map ((i : LinkedInstance) => i.liKey) linked.linkedInstances)
+    omEmpty
 
 -- `disp` re-keyed once per program: `lookupPositions` scans it per impl method and per
 -- interface default, and an interface's own rows grow with its method count.  Keys are
@@ -3212,9 +3322,10 @@ lowerDeclImpl : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   Option DispositionTable ->
+  OrdMap Unit ->
   Decl ->
   List CImplEntry
-lowerDeclImpl facts disp reqCounts arities dt decl0 = go decl0
+lowerDeclImpl facts disp reqCounts arities dt linked decl0 = go decl0
   where
     -- #1037: an attribute is metadata: it must never change which impls exist.  A
     -- decl attribute parses to `DAttrib attrs <decl>` (parser.parseAttrib wraps ANY
@@ -3240,7 +3351,15 @@ lowerDeclImpl facts disp reqCounts arities dt decl0 = go decl0
       match dt
         Some t =>
           flatMap
-            (lowerInheritedDefault facts disp reqCounts arities t o ifaceName)
+            (lowerInheritedDefault
+              facts
+              disp
+              reqCounts
+              arities
+              t
+              linked
+              o
+              ifaceName)
             methods
         None => []
     go _ = []
@@ -3282,12 +3401,13 @@ lowerInheritedDefault : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   DispositionTable ->
+  OrdMap Unit ->
   TyConOrigin ->
   String ->
   IfaceMethod ->
   List CImplEntry
-lowerInheritedDefault _ _ _ _ _ _ _ (IfaceMethod _ _ None _) = []
-lowerInheritedDefault facts disp reqCounts arities dt o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
+lowerInheritedDefault _ _ _ _ _ _ _ _ (IfaceMethod _ _ None _) = []
+lowerInheritedDefault facts disp reqCounts arities dt linked o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
   flatMap
     (c => match c
       FunClause pats body =>
@@ -3297,6 +3417,7 @@ lowerInheritedDefault facts disp reqCounts arities dt o ifaceName (IfaceMethod m
           reqCounts
           arities
           dt
+          linked
           o
           ifaceName
           mname
@@ -3309,57 +3430,65 @@ lowerDefaultClause : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   DispositionTable ->
+  OrdMap Unit ->
   TyConOrigin ->
   String ->
   String ->
   List Pat ->
   Expr ->
   List CImplEntry
-lowerDefaultClause facts disp reqCounts arities dt o ifaceName mname pats body =
+lowerDefaultClause facts disp reqCounts arities dt linked o ifaceName mname pats body =
   let ifaceWord = ifaceWordOf o ifaceName
-  let positions = positionsOf disp (ifaceIdentity o ifaceName) ifaceName mname
-  let nMethodDicts = leadingDictParams pats
-  let receiver = "$dict_\{mname}_\{intToString nMethodDicts}"
-  let clauses =
-    lowerErasedClause
-      facts
-      (map eraseBytePat (drop nMethodDicts pats ++ lamParams body))
-      (underLam body)
-  let spec =
-    shape => DefaultRow {
-      drSelf = defaultReceiverDict mname,
-      drReceiver = receiver,
-      drIface = ifaceWord,
-      drWord = shape.isWord,
-      drSupers = receiverFields receiver 0 (ifaceSuperCount ifaceWord dt),
-      drReqs =
-        receiverFields
-          receiver
-          (ifaceSuperCount ifaceWord dt)
-          (optionOr 0 (omLookup shape.isWord reqCounts)),
-    }
-  flatMap
-    (clause =>
-      let params =
-        take nMethodDicts pats
-          ++ [PVar receiver (Loc "" 0 0 0 0) noBinderId]
-          ++ fst clause
-      map
-        (shape =>
-          CImplEntry
-            mname
-            (tyvarsInArgs shape.isTys)
-            (declaredArityOr arities ifaceWord mname params)
-            (CImplDefault
-              ifaceWord
-              (optionOr noneHeadTag (headTyconHead shape.isTys))
-              shape.isWord
-              noImplSym
-              positions
-              params
-              (specializeRow (spec shape) (snd clause))))
-        (inheritorsOf ifaceWord mname dt))
-    clauses
+  let heirs =
+    filter
+      (shape => not (omHasKey shape.isWord linked))
+      (inheritorsOf ifaceWord mname dt)
+  if isEmptyL heirs then
+    []
+  else
+    let positions = positionsOf disp (ifaceIdentity o ifaceName) ifaceName mname
+    let nMethodDicts = leadingDictParams pats
+    let receiver = "$dict_\{mname}_\{intToString nMethodDicts}"
+    let clauses =
+      lowerErasedClause
+        facts
+        (map eraseBytePat (drop nMethodDicts pats ++ lamParams body))
+        (underLam body)
+    let spec =
+      shape => DefaultRow {
+        drSelf = defaultReceiverDict mname,
+        drReceiver = receiver,
+        drIface = ifaceWord,
+        drWord = shape.isWord,
+        drSupers = receiverFields receiver 0 (ifaceSuperCount ifaceWord dt),
+        drReqs =
+          receiverFields
+            receiver
+            (ifaceSuperCount ifaceWord dt)
+            (optionOr 0 (omLookup shape.isWord reqCounts)),
+      }
+    flatMap
+      (clause =>
+        let params =
+          take nMethodDicts pats
+            ++ [PVar receiver (Loc "" 0 0 0 0) noBinderId]
+            ++ fst clause
+        map
+          (shape =>
+            CImplEntry
+              mname
+              (tyvarsInArgs shape.isTys)
+              (declaredArityOr arities ifaceWord mname params)
+              (CImplDefault
+                ifaceWord
+                (optionOr noneHeadTag (headTyconHead shape.isTys))
+                shape.isWord
+                noImplSym
+                positions
+                params
+                (specializeRow (spec shape) (snd clause))))
+          heirs)
+      clauses
 
 -- A lambda's value parameters and lowered body.  Its parameters holding
 -- or-patterns are tested by a decision whose miss is a non-exhaustive match: a
@@ -3638,7 +3767,7 @@ methodArgTys (TyConstrained _ t) = methodArgTys t
 methodArgTys (TyEffect _ _ t) = methodArgTys t
 methodArgTys (TyFun (TyNamed _ a _) b) = a :: methodArgTys b
 methodArgTys (TyFun a b) = a :: methodArgTys b
-methodArgTys (TyCon {  } | TyVar _ | TyApp _ _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) =
+methodArgTys (TyCon {} | TyVar _ | TyApp _ _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) =
   []
 
 -- ── method → (interface, full-arity) table (native backend: default methods) ─
@@ -4012,7 +4141,7 @@ nodeTag (ESection _) = "ESection"
 nodeTag (EGuards _) = "EGuards"
 nodeTag (EDo _ _) = "EDo"
 nodeTag (EStringInterp _) = "EStringInterp"
-nodeTag (EVariantUpdate _ _ _) = "EVariantUpdate"
+nodeTag (EVariantUpdate _ _ _ _) = "EVariantUpdate"
 nodeTag (EMapLit _ _) = "EMapLit"
 nodeTag (ESetLit _ _) = "ESetLit"
 nodeTag (EAsPat _ _) = "EAsPat"

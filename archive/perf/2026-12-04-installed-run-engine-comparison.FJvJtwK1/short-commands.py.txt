@@ -1,0 +1,100 @@
+"""Compare ordinary installed run with its explicit tree evaluator on short source commands."""
+import argparse
+import csv
+import hashlib
+import os
+from pathlib import Path
+import random
+import signal
+import statistics
+import subprocess
+import tempfile
+import time
+
+
+def collect(command, directory, environment):
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        start = time.monotonic_ns()
+        with subprocess.Popen(command, cwd=directory, env=environment,
+                              stdin=subprocess.DEVNULL, stdout=output, stderr=errors) as process:
+            signal.alarm(120)
+            try:
+                _, status, usage = os.wait4(process.pid, 0)
+                process.returncode = os.waitstatus_to_exitcode(status)
+            except BaseException:
+                process.kill()
+                raise
+            finally:
+                signal.alarm(0)
+        elapsed = (time.monotonic_ns() - start) / 1e6
+        output.seek(0)
+        errors.seek(0)
+        return process.returncode, output.read(), errors.read(), elapsed, usage.ru_maxrss
+
+
+def timeout(signum, frame):
+    raise TimeoutError("source command ran for two minutes")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ("source", "installed", "output"):
+        parser.add_argument(arg, type=Path)
+    parser.add_argument("--cpu", type=int, required=True)
+    args = parser.parse_args()
+    source, installed, out = (getattr(args, name).resolve() for name in ("source", "installed", "output"))
+    out.mkdir()
+    signal.signal(signal.SIGALRM, timeout)
+    os.sched_setaffinity(0, {args.cpu})
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_"))}
+    env.update(MEDAKA_ROOT=str(installed), MEDAKA_STRICT="1", MEDAKA_CODEGEN_JOBS="1")
+    medaka = installed / "medaka"
+    visitors = source / "test/visitor_battery"
+    tasks = {}
+    for name in ("01_hello", "03_fizzbuzz", "06_quicksort", "07_wordfreq", "08_expr_eval",
+                 "17_json", "33_map_set", "40_display_tree", "41_curried_lambda"):
+        program = visitors / (name + ".mdk")
+        compiled = out / name
+        subprocess.run([medaka, "build", program, "-o", compiled], env=env, cwd=out,
+                       capture_output=True, check=True, timeout=180)
+        expected = subprocess.run([compiled], cwd=out, env=env, check=True, capture_output=True, timeout=30)
+        assert expected.stdout and not expected.stderr, name
+        tasks[name] = ([program], out, expected.stdout)
+    for name in ("port_02", "port_04"):
+        fixture = source / "test/vm_split_fixtures" / name
+        tasks[name] = ([fixture / "entry.mdk", *(fixture / "args").read_text().splitlines()],
+                       fixture, (fixture / "expected.out").read_bytes())
+
+    samples = {}
+    order = random.Random(4806)
+    with (out / "samples.tsv").open("w", buffering=1) as stream:
+        writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        writer.writerow(["round", "program", "engine", "wall_ms", "rss_kiB", "stdout_sha256"])
+        for lap in range(-1, 7):
+            names = list(tasks)
+            order.shuffle(names)
+            for name in names:
+                argv, cwd, expected = tasks[name]
+                engines = ["default", "eval"]
+                order.shuffle(engines)
+                for engine in engines:
+                    flags = [] if engine == "default" else ["--engine=eval"]
+                    route = out / (name + "-" + engine + ".route")
+                    settings = dict(env, MEDAKA_VM_LINK_REPORT=str(route)) if lap < 0 else env
+                    status, stdout, stderr, ms, rss = collect([medaka, "run", *flags, *argv], cwd, settings)
+                    assert (status, stdout, stderr) == (0, expected, b""), (name, engine, status, stdout[:200], stderr[:500])
+                    if lap < 0:
+                        if engine == "eval":
+                            assert not route.exists(), name
+                        else:
+                            report = route.read_text()
+                            assert "path=linked " in report and "libraryFrames=0" in report and "lowered=user" in report, (name, report)
+                    else:
+                        writer.writerow([lap, name, engine, round(ms, 3), rss, hashlib.sha256(stdout).hexdigest()])
+                        samples.setdefault((name, engine), []).append(ms)
+    for name in tasks:
+        print(name, *(round(statistics.median(samples[name, engine]), 1) for engine in ("default", "eval")))
+
+
+if __name__ == "__main__":
+    main()

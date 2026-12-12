@@ -6,12 +6,14 @@
    fixture's warnings are sorted and compared against its `.expected`. Does
    NOT cover the same fixtures' `.analyze.golden` (the diagnostics row). -}
 
-import frontend.ast.{Lit(..), Pat(..), TabKey}
+import frontend.ast.{TyConOrigin(..), Lit(..), Pat(..), TabKey}
 import frontend.exhaust.{
   Oracle,
   buildOracle,
   buildOracleOver,
   builtinOracle,
+  checkGuardExhaustivenessWith,
+  otherwiseUnbound,
   oracleAccEmpty,
   oracleAccExtend,
   desugarPat,
@@ -33,6 +35,7 @@ import test.{
   expectAll,
   expectAtLeast,
   expectAtMost,
+  expectEach,
   expectEqual,
   expectNoFindings,
   expectNone,
@@ -68,6 +71,97 @@ check () = match fixtureFiles "test/exhaust_fixtures"
 
 test "exhaust: guard warnings match each fixture's .expected" = check ()
 
+test "a record clause with variable fields can still miss a constructor" =
+  let src = "data Shape = Point { x : Int } | Empty\nf (Point { x }) = x\n"
+  expectSome (indexOf "missing `Empty`" (exhaustToLines (parse src)))
+
+test "an unconditional outer clause still checks local clauses" =
+  let src = "outer x = inner x\n  where\n    inner True = 1\n"
+  expectSome
+    (indexOf "clauses of `inner`: missing `False`" (exhaustToLines (parse src)))
+
+countAsk : Ref Int -> Bool
+countAsk asked =
+  asked := !asked + 1
+  False
+
+-- (warning count, how many times the guard pass asked whether `otherwise` is
+-- bound); the count is forced before the cell is read.
+otherwiseAsks : String -> (Int, Int)
+otherwiseAsks src =
+  let asked = Ref 0
+  let warns =
+    checkGuardExhaustivenessWith
+      (_ => countAsk asked)
+      (_ => False)
+      []
+      (parse src)
+  let n = length warns
+  (n, !asked)
+
+test "a module with no guard spelled otherwise never asks whether it is bound" =
+  expectEqual
+    0
+    (snd
+      (otherwiseAsks "g : Int -> Int\ng x\n  | x > 100 = 1\n  | x > 5 = 2\n"))
+
+test "a guard spelled otherwise asks whether it is bound" =
+  expectAtLeast
+    1
+    (snd
+      (otherwiseAsks
+        "g : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n"))
+
+-- The warnings of `src` when resolve rejected the constructor spelling `C`
+-- (`rejects`) or accepted every spelling (`False`).
+warningsWhenRejecting : Bool -> String -> Int
+warningsWhenRejecting rejects src =
+  length
+    (checkGuardExhaustivenessWith
+      otherwiseUnbound
+      (c => rejects && c == "C")
+      []
+      (parse src))
+
+-- Each group's second clause nests `C` under another pattern form and its first
+-- clause omits a constructor, so the group misses a case unless the rejected
+-- spelling stops the coverage claim. One source per nested arm of
+-- `holdsRejectedCtor`: constructor argument, tuple, cons, record field.
+rejectedNestedGroups : List (String, String)
+rejectedNestedGroups = [
+  (
+    "a constructor argument",
+    "data K = C | D\nf : Option K -> Int -> Int\nf None x = x\nf (Some C) x = x\n",
+  ),
+  (
+    "a tuple component",
+    "data K = C | D | E\nf : (K, Int) -> Int\nf (D, x) = x\nf (C, x) = x\n",
+  ),
+  (
+    "a cons head",
+    "data K = C | D\nf : List K -> Int\nf [] = 0\nf (C :: t) = 1\n",
+  ),
+  (
+    "a record field",
+    "data K = C | D | E\ndata W = W { k : K }\nf : W -> Int\nf (W { k = D }) = 0\nf (W { k = C }) = 1\n",
+  ),
+]
+
+test "a group whose later clause nests a rejected constructor spelling makes no coverage claim" =
+  expectEach
+    (flatMap
+      ((label, src) => [
+        (
+          "\{label}: the spelling resolve rejected",
+          expectEqual 0 (warningsWhenRejecting True src),
+        ),
+        (
+          "\{label}: the control, every spelling accepted",
+          expectEqual 1 (warningsWhenRejecting False src),
+        ),
+      ])
+      rejectedNestedGroups)
+
 readBuiltinOracle : Int -> Int -> Int
 readBuiltinOracle 0 found = found
 readBuiltinOracle n found =
@@ -91,14 +185,24 @@ test "the builtin oracle is shared without retaining user declarations" =
     expectNone
       (map
         (map renderWitness)
-        (usefulWitness first None [[PCon "True" []], [PCon "False" []]] 1)),
+        (usefulWitness
+          first
+          None
+          [
+            [PCon "True" OriginUnresolved []],
+            [PCon "False" OriginUnresolved []],
+          ]
+          1)),
     expectNone
       (map
         (map renderWitness)
         (usefulWitness
           again
           None
-          [[PCon "[]" []], [PCon "::" [PWild, PWild]]]
+          [
+            [PCon "[]" OriginUnresolved []],
+            [PCon "::" OriginUnresolved [PWild, PWild]],
+          ]
           1)),
   ]
 
@@ -158,10 +262,10 @@ data Box a = Empty | Full a
 """)
 
 con : String -> Pat
-con c = PCon c []
+con c = PCon c OriginUnresolved []
 
 full : Pat -> Pat
-full p = PCon "Full" [p]
+full p = PCon "Full" OriginUnresolved [p]
 
 orRows : List Pat -> List (List Pat)
 orRows pats = map (p => [desugarPat colourOracle p]) pats
@@ -195,9 +299,12 @@ test "a wide complete signature finds the missing field of its last constructor"
       (parse ("data Wide = " ++ joinWith " | " (map (++ " Bool") names)))
   let rows =
     flatMap
-        (c => [[PCon c [con "True"]], [PCon c [con "False"]]])
+        (c => [
+          [PCon c OriginUnresolved [con "True"]],
+          [PCon c OriginUnresolved [con "False"]],
+        ])
         (take 127 names)
-      ++ [[PCon "C128" [con "True"]]]
+      ++ [[PCon "C128" OriginUnresolved [con "True"]]]
   expectEqual
     (Some ["C128 False"])
     (map (map renderWitness) (usefulWitness oracle None rows 1))
@@ -211,14 +318,18 @@ test "missing constructors follow declaration order rather than bucket key order
     (Some ["Zebra _"])
     (map
       (map renderWitness)
-      (usefulWitness branchOracle None [[PCon "Mango" [PWild]]] 1))
+      (usefulWitness
+        branchOracle
+        None
+        [[PCon "Mango" OriginUnresolved [PWild]]]
+        1))
 
 test "wildcard rows contribute to every witness branch across multiple columns" =
   let rows = [
     [PWild, con "True"],
-    [PCon "Zebra" [PWild], con "False"],
-    [PCon "Apple" [con "True"], con "False"],
-    [PCon "Mango" [PWild], con "False"],
+    [PCon "Zebra" OriginUnresolved [PWild], con "False"],
+    [PCon "Apple" OriginUnresolved [con "True"], con "False"],
+    [PCon "Mango" OriginUnresolved [PWild], con "False"],
   ]
   expectAll [
     expectEqual

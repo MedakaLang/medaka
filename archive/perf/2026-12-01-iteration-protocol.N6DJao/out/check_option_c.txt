@@ -1,0 +1,11 @@
+mapping : (a -> <b> c) -> (d -> c -> <b> ControlFlow d) -> d -> a -> <b> ControlFlow d
+filtering : (a -> <b> Bool) -> (c -> a -> <b> ControlFlow c) -> c -> a -> <b> ControlFlow c
+takingWhile : (a -> <b> Bool) -> (c -> a -> <b> ControlFlow c) -> c -> a -> <b> ControlFlow c
+dropping : Int -> (a -> b -> <c> ControlFlow a) -> a -> b -> <c> ControlFlow a
+indexing : (a -> (Int, b) -> <c> ControlFlow a) -> a -> b -> <c> ControlFlow a
+iterateR : (a -> a) -> a -> (b -> a -> <c> ControlFlow b) -> b -> <c> b
+rangeR : Int -> Int -> (a -> Int -> <b> ControlFlow a) -> a -> <b> a
+foldChars : (a -> Char -> <b> ControlFlow a) -> a -> String -> <b> a
+main : <Stdout> Unit
+-- /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_option_c.mdk: ok (9 declaration(s) checked, 0 errors)
+exit 0

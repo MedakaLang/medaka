@@ -550,13 +550,13 @@ withBinders pats s = omFromPairs (flatMap binderParams pats) s
 binderParams : Pat -> List (String, Pat)
 binderParams (p@(PVar x _ _)) = [(x, p)]
 binderParams (PAs x site bid p) = (x, PVar x site bid) :: binderParams p
-binderParams (PCon _ ps) = flatMap binderParams ps
+binderParams (PCon _ _ ps) = flatMap binderParams ps
 binderParams (PCons a b) = binderParams a ++ binderParams b
 binderParams (PTuple ps) = flatMap binderParams ps
 binderParams (PList ps) = flatMap binderParams ps
 binderParams (POr (p :: _)) = binderParams p
 binderParams (POr []) = []
-binderParams (PRec _ fields _) = flatMap fieldParams fields
+binderParams (PRec _ _ fields _) = flatMap fieldParams fields
 binderParams (PAnn p _) = binderParams p
 binderParams PWild = []
 binderParams (PLit _) = []

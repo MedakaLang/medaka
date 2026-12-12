@@ -1,109 +1,244 @@
+addLineText : String -> ImportNotes -> String
+addLineThen : String -> ImportNotes -> String -> String
 availableModuleIds : String -> <IO> List String
 availableModulesHint : String -> <IO> String
 availableModulesText : String -> <IO> String
+becomesPackage : DepLine -> String -> String
+cannotBeText : String -> String
 canonRootFor : List String -> String -> <IO> Option String
 canonRootGo : List String -> String -> Option String -> <IO> Option String
-canonRoundTrips : List (String, String) -> List String -> String -> String -> <IO> Bool
-canonicalModId : List (String, String) -> List String -> String -> <IO> String
+canonRoundTrips : PackageCtx -> String -> String -> <IO> Bool
 canonicalPathId : List (String, String) -> List String -> String -> <IO> String
-childDeps : List (String, String) -> String -> List String -> <IO> List (String, String)
-childRoots : String -> List String -> List String
+citedManifests : PackageError -> List String
+clashNote : Option String -> String -> DepLine -> DepLine -> <IO> List (String, LineNote)
+clashNotesIn : Option String -> String -> PackageError -> <IO> List (String, LineNote)
 clearLoadedSourceRecords : Unit -> Unit
-collectDeps : String -> List String -> List (String, String)
-collectDepsIn : String -> List String -> List (String, String)
-collectLibs : String -> List String -> List (String, String)
-collectLibsIn : String -> List String -> List (String, String)
+contextRootOf : PackageGraph -> List String -> String -> String -> String -> <IO> String
+copyClause : PackageNotes -> DepLine -> String -> String
+copyNote : Option String -> DepLine -> <IO> List (String, LineNote)
+copyStep : PackageNotes -> DepLine -> String -> String -> String
 cycleChain : String -> List String -> List String
-cycleSite : List (String, String) -> List String -> String -> String -> <IO> Option (String, Loc)
+declaresText : String -> List String -> String
+depSpelling : String -> (String, String) -> <IO> List (List String)
+dependencyDecls : List (String, String) -> <IO> List (String, String)
+deriveProject : String -> String -> <IO> DerivedProject
 directImports : List Decl -> List String
 dropPathTriple : (String, String, List Decl) -> (String, List Decl)
 dropPrefix : Int -> String -> String
+entryDirectory : String -> Option String
+entryFileFrom : String -> List String -> String -> <IO> String
+entryFileOf : List String -> String -> <IO> String
+entryHome : MintScope -> List String -> String -> <IO> ModuleHome
 entryModIdOf : List (String, List Decl) -> String
-entryModuleIds : String -> String -> List String -> <IO> List String
+entryModuleIds : List String -> String -> String -> List String -> <IO> List String
+entryProjectRoot : List String -> String -> <IO> Option String
 entrySearchRoots : String -> <IO> List String
+entryTrust : String -> String -> <IO> EntryTrust
+entryTrustFrom : (String -> <IO> Option String) -> String -> String -> <IO> EntryTrust
+entryUnder : String -> String -> Bool
 entryUnderRoots : List String -> String -> <IO> Option (String, String)
+faultManifest : List PackageError -> Option String
+fetchedKey : Option String -> List (String, String) -> String -> <IO> Option String
+fileHome : MintScope -> String -> Option (ModuleHome, String)
 fileOfModuleId : String -> String -> String
+fileUnderRoots : List String -> String -> <IO> Option (String, String)
 findImportLoc : String -> List Decl -> Option Loc
-findInRoots : List String -> String -> <IO> Option (String, String)
-findModuleFile : List (String, String) -> List String -> String -> <IO> Option (String, String)
-findModuleOrEntryFile : List (String, String) -> List String -> String -> String -> <IO> Option (String, String)
 findProjectRoot : String -> <IO> Option String
 findProjectRootOrSelf : String -> <IO> String
-findRootGo : String -> <IO> Option String
-finishCachedLoad : Ref (Map String (List Decl)) -> Result LoadError (List String, List (String, String, List Decl)) -> Result LoadError (List (String, String, List Decl))
-finishLoad : Result LoadError (List String, List (String, String, List Decl)) -> Result LoadError (List (String, String, List Decl))
-importSite : List (String, String) -> List String -> String -> String -> <IO> (String, Option (String, Loc))
+finishCachedLoad : Ref (Map String (List Decl)) -> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote) -> Result LoadError (List (String, String, List Decl), List OverrideNote)
+finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote) -> Result LoadError (List (String, String, List Decl), List OverrideNote)
+firstNamePerRoot : List (String, String) -> List (String, String)
+firstNaming : String -> List String -> <IO> String
+formFaultText : DepLine -> FormFault -> String
+hasNote : LineNote -> PackageNotes -> DepLine -> Bool
+holdsOtherFile : String -> String -> String -> <IO> Bool
+homeSpellingTaken : List String -> List (String, String) -> List String -> String -> ModuleHome -> List String -> <IO> Bool
+importEdges : MintScope -> PackageGraph -> List String -> String -> PackageCtx -> List Decl -> <IO> List ImportEdge
+importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
+importKeyChanged : ImportEdge -> Bool
+importNotes : Option String -> PackageGraph -> String -> String -> ImportTarget -> <IO> ImportNotes
+importSiteOf : String -> String -> Option (String, Loc)
+importSpellingOf : List (String, String) -> List String -> String -> <IO> Result String String
+importerNotes : String -> <IO> ImportNotes
+importingPackageDir : PackageGraph -> String -> String -> <IO> String
+inFetchedCache : Option String -> String -> Bool
+inImporter : String -> String
+innerPackageOf : String -> Option (String, String) -> (String, String) -> Option (String, String)
+internalTrustedRoots : Bool -> List String -> String -> <IO> List String
+isGitLine : DepLine -> Bool
+isImportSegment : String -> Bool
+isKeyFaultAt : DepLine -> PackageError -> Bool
+isRefused : OwnKey -> Bool
+isTestFile : String -> <IO> Bool
 joinArrow : List String -> String
-joinPathL : String -> String -> String
 joinSlash : List String -> String
-keyBeforeEq : String -> String
+judgeGraphFrom : String -> (String -> <IO> Option String) -> List String -> String -> <IO> GraphJudged
+judgeGraphOfTyped : List String -> String -> <IO> GraphJudged
+judgedModsGo : List (String, String) -> List String -> String -> List String -> List String -> <IO> List ModuleJudgement
+keyAccepted : Option String -> String -> String -> String -> String -> <IO> Bool
+keyFaultDeclaring : DepLine -> String -> PackageError -> Bool
+keyHolder : List PackageError -> DepLine -> DepLine -> <IO> KeyHolder
+keyOfNeither : List LineNote -> Option (OwnName, OwnName)
+keyRing : List PackageError -> DepLine -> Option (List (DepLine, String))
 lastOr : a -> List a -> a
-lineValueIsTrue : String -> Bool
+lineNotes : PackageNotes -> DepLine -> List LineNote
+lineNotesIn : Option String -> PackageError -> <IO> List (String, LineNote)
+lineRef : DepLine -> String
 loadErrorMessage : LoadError -> String
 loadErrorSite : String -> LoadError -> Option (DiagCode, String, String, Option String, Option Loc)
 loadProgram : String -> List String -> <IO> Result String (List (String, List Decl))
 loadProgramE : String -> List String -> <IO> Result LoadError (List (String, List Decl))
-loadProgramFilesE : (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl))
-loadProgramFilesLocatedCached : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result String (List (String, String, List Decl))
-loadProgramFilesLocatedCachedE : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl))
-loadProgramFilesLocatedCachedSourcesE : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> (Result LoadError (List (String, String, List Decl)), Map String String)
-loadProgramFilesLocatedE : (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl))
-loadedPairs : List (String, String, List Decl) -> List (String, String)
+loadProgramFilesE : (String -> <FileRead> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl))
+loadProgramFilesLocatedCached : Ref (Map String (List Decl)) -> (String -> <FileRead> Option String) -> String -> List String -> <IO> Result String (List (String, String, List Decl))
+loadProgramFilesLocatedCachedE : Ref (Map String (List Decl)) -> (String -> <FileRead> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl))
+loadProgramFilesLocatedCachedNotesE : (String -> String -> <IO> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> (String -> <FileRead> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+loadProgramFilesLocatedCachedSourcesE : Ref (Map String (List Decl)) -> (String -> <FileRead> Option String) -> String -> List String -> <IO> (Result LoadError (List (String, String, List Decl)), Map String String)
+loadProgramFilesLocatedCachedSourcesJudgedE : (String -> String -> <IO> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> (String -> <FileRead> Option String) -> String -> List String -> <IO> JudgedLoad
+loadProgramFilesLocatedCachedSourcesNotesE : (String -> String -> <IO> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> (String -> <FileRead> Option String) -> String -> List String -> <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), Map String String)
+loadProgramFilesLocatedE : (String -> <FileRead> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl))
+loadProgramFilesLocatedNotesE : (String -> <FileRead> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+loadProgramFilesUsing : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+loadedHomeOf : String -> Option (String, String)
+loadedHomes : List (String, String, List Decl) -> List (String, (String, String))
+loadedPairs : List (String, String, List Decl) -> List (String, LoadedText)
+loadedSourceDigest : String -> String -> String
 loadedSourceOf : String -> Option String
-loadedSourcesRef : Ref (Map String String)
+loadedSourcesRef : Ref LoadRecords
 manifestAllowsInternal : String -> <IO> Bool
+manifestLinesAt : String -> <IO> List ManifestLine
 manifestLintInternal : String -> <IO> Bool
-manifestSiteRoot : String -> <IO> Option String
-mdkBaseName : String -> Option String
+manifestSiteRoot : String -> <IO> Result String (Option String)
+mdkBaseName : List String -> String -> Option String
+mintAt : MintScope -> String -> String -> <IO> Option (ModuleId, String)
+mintEntry : MintScope -> List String -> String -> String -> <IO> ModuleId
+mintImported : MintScope -> String -> String -> <IO> (ModuleId, String)
+mintScopeOf : List (String, String) -> List String -> <IO> MintScope
+mintSpelled : MintScope -> String -> String -> String -> <IO> Option (ModuleId, String)
+missingImport : PackageGraph -> List String -> String -> String -> String -> ImportTarget -> <IO> LoadError
 modIdToPath : (String, String, List Decl) -> (String, String)
+moduleFileOf : List (String, String) -> List String -> String -> <IO> Option String
+moduleHomeOf : List (String, String) -> List String -> String -> <IO> Option (String, String)
 moduleIdOfPath : List String -> String -> String
-moduleIdsUnder : String -> String -> <IO> List String
+moduleIdsUnder : List String -> String -> String -> <IO> List String
+modulesShown : Int
+modulesText : List String -> String
+nameStep : DepLine -> Unnamed -> String -> String
+namesDependency : List String -> List String -> Bool
+namesNoPackageText : PackageNotes -> DepLine -> Unnamed -> String
+noImportNotes : ImportNotes
+notImportableFile : String -> List String -> String -> <IO> Option String
+notImportableMessage : String -> String -> String
+notKeyIn : Option String -> String -> List PackageError -> PackageError -> <IO> List (String, NotKey)
+notKeyReason : Option String -> PackageGraph -> String -> String -> String -> String -> <IO> Option String
+notKeyStep : PackageNotes -> DepLine -> String -> NotKey -> String
+notKeyWhy : Option String -> String -> String -> String -> String -> <IO> String
+notPlainName : ModuleHome -> Bool
+noteLoadedHome : String -> String -> String -> Unit
 noteLoadedSource : String -> String -> Unit
+noteText : Option String -> String
+openedKey : Opener -> String
+openedWhat : Opener -> String
+otherPackageHas : String -> String -> String -> String -> (String, String) -> <IO> Bool
+otherRemedy : Option String -> PackageGraph -> String -> String -> String -> String -> <IO> OtherRemedy
+otherRemedyText : String -> String -> ImportNotes -> OtherRemedy -> String
+otherRootHas : String -> String -> String -> String -> <IO> Bool
+outerOf : String -> Option String -> String -> Option String
+overriddenLine : PackageGraph -> String -> String -> <IO> Option (String, String, String)
+overrideNote : (DepLine, DepLine) -> <IO> OverrideNote
+overrideNotesOf : PackageGraph -> <IO> List OverrideNote
+ownKey : Option String -> String -> DepLine -> String -> <IO> OwnKey
+ownNameStep : PackageNotes -> DepLine -> OwnName -> String
+ownText : ImportNotes -> String
+packageDirOf : String -> <IO> String
+packageErrorBody : PackageNotes -> PackageError -> String
+packageErrorText : PackageNotes -> PackageError -> String
+packageFaultsOf : String -> List String -> <IO> Option LoadError
+packageGraphOfTyped : List String -> String -> <IO> Result LoadError (String, PackageGraph)
+packageImportFault : Option String -> PackageGraph -> String -> String -> String -> ImportTarget -> <IO> LoadError
+packageNameIn : String -> <IO> String
+packageNotes : String -> List PackageError -> <IO> PackageNotes
+packageOf : PackageNotes -> DepLine -> String
+packageStepText : String -> ImportNotes -> String
+packageText : String -> String
+packageWins : String -> Option String -> Bool
 parentDir : String -> String
 parseCachedLocated : Ref (Map String (List Decl)) -> String -> Result ParseError (List Decl)
-parsedModule : (String -> String -> Result ParseError (List Decl)) -> String -> String -> String -> Result LoadError (String, String, List Decl)
-projectTrustedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
-rawValAfterEq : String -> String
+parseCachedWith : (String -> <a> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> String -> <a> Result ParseError (List Decl)
+parsedModule : (String -> String -> <IO> Result ParseError (List Decl)) -> String -> String -> <IO> Result LoadError (List Decl)
+pathFromManifest : String -> DepLine -> <IO> String
+projectDirOf : DerivedProject -> String
+projectRootFrom : DerivedProject -> String -> <IO> Option String
+projectTrust : String -> List String -> String -> List (String, List Decl) -> <IO> (List String, TrustClasses)
 readDeps : String -> <IO> List (String, String)
-readFileNotUtf8Suffix : String
-readForeignLibs : String -> <IO> List (String, String)
-readModuleProgF : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> List (String, String) -> List String -> String -> String -> <IO> Result LoadError (String, String, List Decl)
+readModuleAt : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> String -> <IO> Result LoadError (List Decl)
 readSource : String -> <FileRead> Result String String
 readSourceE : String -> <FileRead> Result (Option String) String
 readStdinProgram : Unit -> <Stdin> Result String String
 readVerbTarget : String -> String -> <FileRead> Result String String
+readsFile : List (String, String) -> List String -> String -> String -> <IO> Bool
+readsOther : List (String, String) -> List String -> String -> <IO> String
 relUnderRoots : List String -> String -> String
-resolveDepFile : List (String, String) -> String -> <IO> Option (String, String)
+renameEither : DepLine -> DepLine -> String
+renameOwn : DepLine -> String
+renameOwnStep : DepLine -> String
+renameStep : Option String -> PackageGraph -> String -> String -> String -> String -> <IO> Option String
+renamed : DepLine -> String
 retainParsed : Ref (Map String (List Decl)) -> List String -> Unit
 retainedEntries : Map String (List Decl) -> List String -> List (String, List Decl)
-revLookupRoot : String -> List (String, String) -> <IO> Option String
-rewriteDecl : List (String, String) -> List String -> Decl -> <IO> Decl
-rewriteDecls : List (String, String) -> List String -> List Decl -> <IO> List Decl
+rewriteDecls : List ImportEdge -> List Decl -> List Decl
+rewriteImports : List ImportEdge -> List Decl -> List Decl
 rewriteUsePath : String -> UsePath -> UsePath
-scanAllowInternal : Bool -> List String -> Bool
-scanLintInternal : Bool -> List String -> Bool
-scanSiteRoot : Bool -> List String -> Option String
+rewrittenPath : ImportEdge -> UsePath -> UsePath
+ringItem : (DepLine, String) -> String
+rootHome : String -> (ModuleHome, String)
+rootPackageOf : PackageNotes -> String -> String
+rootSpelling : String -> String -> <IO> List (List String)
+sameNameStep : PackageNotes -> DepLine -> OwnName -> OwnName -> String
+searchRootsAt : String -> String -> List String
+segmentsBelow : List String -> String -> List String
+segmentsUnder : String -> String -> List String
+selfImportClause : List String -> String -> String -> <IO> String
 settleLoad : List (String, String, List Decl) -> List String
+shadowRemedy : PackageNotes -> DepLine -> Shadowed -> String
+shadowText : PackageNotes -> String -> Shadowed -> String
+shadowedManifest : String -> String
+shadowedText : Shadowed -> String
 siblingSubjectId : List (String, String) -> List String -> String -> <IO> Option String
 siblingSubjectName : String -> Option String
 siteFile : String -> String -> Option (String, Loc) -> String
 slashToDot : String -> String
 sourceNotUtf8Message : String -> String
+sourceText : DepLine -> String
+spelledOrFile : MintScope -> String -> ModuleId -> <IO> ModuleId
+spellingTaken : MintScope -> String -> ModuleId -> <IO> Bool
 splitDot : String -> List String
 splitOnChar : String -> String -> List String
 stdinEntry : String
 stdinReadOverride : String -> String -> Option String
+stdlibHas : Option String -> String -> <IO> Bool
+stdlibJudged : List (String, String) -> List String -> String -> List (String, List Decl) -> <IO> List ModuleJudgement
 stdlibOwnedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
 stdlibOwnership : String -> List String -> String -> List (String, List Decl) -> <IO> (Bool, List String)
+stdlibTrustedMods : List (String, String) -> List String -> String -> List (String, List Decl) -> <IO> List String
 takeTo : String -> List String -> List String
+targetEntryRoots : String -> String -> <IO> List String
 targetSearchRoots : String -> String -> <IO> List String
-testImportViolation : List (String, String) -> List String -> String -> String -> String -> <IO> Option LoadError
-trustedModsGo : List (String, String) -> List String -> String -> List String -> List String -> <IO> List String
+targetSearchRootsOf : DerivedProject -> String -> List String
+testImportViolation : String -> ImportEdge -> <IO> Option LoadError
+textEntry : String
+trustAndClasses : TrustClass -> List ModuleJudgement -> (List String, TrustClasses)
+trustedNames : List ModuleJudgement -> List String
+twoWhat : DepLine -> DepLine -> String
 underDir : String -> String -> Bool
+uniqueNames : List String -> List String
 unknownModuleIdOf : String -> Option String
-unquote : String -> String
-valAfterEq : String -> String
-visitModChecked : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> List (String, String) -> List String -> List String -> List String -> List (String, String, List Decl) -> String -> String -> String -> <IO> Result LoadError (List String, List (String, String, List Decl))
-visitModF : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> List (String, String) -> List String -> List String -> List String -> List (String, String, List Decl) -> String -> String -> String -> <IO> Result LoadError (List String, List (String, String, List Decl))
-visitModsF : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> List (String, String) -> List String -> List String -> List String -> List (String, String, List Decl) -> String -> List String -> <IO> Result LoadError (List String, List (String, String, List Decl))
-writtenImport : String -> List Decl -> List Decl -> Option (String, Loc)
+visitModChecked : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
+visitModF : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
+visitModsF : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> List ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
+walkFromEntry : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> String -> List String -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
+walkGraph : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> List String -> String -> PackageGraph -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
+walkJudged : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> String -> List String -> <IO> JudgedWalk
+whyNotKey : Option String -> String -> String -> String -> String -> List String -> <IO> Option String
+withNotKeys : Option String -> String -> List PackageError -> PackageNotes -> <IO> PackageNotes
+withoutNotes : Result LoadError (List (String, String, List Decl), List OverrideNote) -> Result LoadError (List (String, String, List Decl))
+writtenRoot : String -> List String -> String -> <IO> String

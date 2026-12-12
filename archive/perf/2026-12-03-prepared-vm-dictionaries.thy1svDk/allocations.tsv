@@ -1,0 +1,11 @@
+arm	case	zero_witness_allocs	one_witness_allocs	many_witness_allocs	dictionary_payload_bytes	reused	prepared_layout_hits	layout_queries
+base	gzip0	9242	17743	0	1088176	0	0	43379
+base	gzip6	39103	75900	0	4654728	0	0	121521
+base	sql	14549	9166	106	1006624	0	0	12231
+base	generic	3	2	0	288	0	0	1092532
+base	startup	1	0	0	32	0	0	0
+production	gzip0	9	45	0	2488	26947	34861	43379
+production	gzip6	9	45	0	2488	114965	115816	121521
+production	sql	18	696	106	33640	23027	2739	12231
+production	generic	2	2	0	256	5	1092532	1092532
+production	startup	1	0	0	32	1	0	0

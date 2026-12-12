@@ -1,13 +1,15 @@
-import frontend.ast.{Decl}
-import types.typecheck.{elaborateModulesWithReport, tcMsg}
+import frontend.resolve.{
+  ResolvedProgram, resolvedRuntime, resolvedCore, resolvedModules
+}
+import types.typecheck.{elaborateModulesWithReport}
 import types.tc_types.{DriveInputs, DriveOutputs(..)}
 import types.program_facts.{factsOfElab}
-import types.publish.{TcReport}
 import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees
 }
-import tools.vm_run.{prepareExecutedVm, runPreparedVm}
+import tools.vm_run.{prepareExecutedVm, runPreparedVm, RunProgram(..)}
+import driver.diagnostics.{reportErrorMessages}
 import entries.entry_support.{driveModules, failWith}
 import string.{join}
 
@@ -33,25 +35,19 @@ refuse kind reason =
 
 -- This probe shares the eval oracle's elaboration and automatic-print boundary.
 -- VM lowering additionally requires the executing entry's checked manifest.
-runElab : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  <IO> Unit
-runElab inputs runtime core modules =
+runElab : DriveInputs -> ResolvedProgram -> <IO> Unit
+runElab inputs resolved =
   let driver = EntryKey "async" "runAsyncMain"
+  let runtime = resolvedRuntime resolved
+  let core = resolvedCore resolved
+  let modules = resolvedModules resolved
   let (elab, report, outputs) =
     elaborateModulesWithReport
       (executedMainInputs inputs driver modules)
       (valueMainCandidate core modules)
       (Some "runAsyncMain")
-      runtime
-      core
-      modules
-  let errors =
-    flatMap
-      ((_, (_, errors, _)) => map tcMsg errors)
-      (report : TcReport).trDiagnostics
+      resolved
+  let errors = reportErrorMessages report
   if not (isEmpty errors) then
     refuse "types" (join "\n" errors)
   else match report.trChecked
@@ -63,8 +59,15 @@ runElab inputs runtime core modules =
         (core, modules)
         (elab.erCore, elab.erModules))
         Err reason => refuse "entry" reason
-        Ok trees =>
-          match prepareExecutedVm [] outputs runtime (factsOfElab elab) trees
+        Ok (executedCore, executedModules) =>
+          match prepareExecutedVm RunProgram {
+            paths = [],
+            outputs = outputs,
+            runtime = runtime,
+            facts = factsOfElab elab,
+            core = executedCore,
+            modules = executedModules,
+          }
             Err reason => refuse "bytecode" reason
             Ok prepared =>
               phase "execution"

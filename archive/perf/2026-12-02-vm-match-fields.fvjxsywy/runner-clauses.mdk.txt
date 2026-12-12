@@ -1,0 +1,9 @@
+makeList : Int -> List Int -> List Int
+makeList 0 xs = xs
+makeList n xs = makeList (n - 1) (n :: xs)
+
+walk : Int -> Int -> List Int -> Int
+walk _ a [] = a
+walk bias a (x :: xs) = walk bias (a + x + bias) xs
+
+main = walk 3 0 (makeList 100000 [])

@@ -1,0 +1,4 @@
+-- The abstract type `Q` imported from the module that declares it.
+import c.{Q, unQ}
+
+main = println (unQ (Q 3))

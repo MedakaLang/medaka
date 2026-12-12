@@ -1,0 +1,6 @@
+[package]
+name = "app"
+notes = """
+"""
+[dependencies]
+json5 = "../json5"

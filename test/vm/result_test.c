@@ -35,7 +35,7 @@ static void *run_result(void *arg) {
   size_t at = 4;
   put_word(bytes, &at, MDK_BCO_FORMAT_VERSION); put_word(bytes, &at, MDK_BC_ISA_VERSION);
   put_word(bytes, &at, MDK_ABI_VERSION);
-  put_word(bytes, &at, 1); bytes[at++] = 'm';
+  put_word(bytes, &at, 1); bytes[at++] = 'm'; bytes[at++] = 0; put_word(bytes, &at, 0);
   put_word(bytes, &at, 1); bytes[at++] = 0; bytes[at++] = 0;
   put_word(bytes, &at, 42); put_word(bytes, &at, 0);
   put_word(bytes, &at, 0); /* references */

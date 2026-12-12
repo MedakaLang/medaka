@@ -1,5 +1,6 @@
 #define GC_THREADS
 #include "vm/native.h"
+#include "vm/package.h"
 #include "vm/apply.h"
 #include "vm/value.h"
 #include <gc.h>
@@ -41,6 +42,22 @@ static void invalid(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_res
   (void)self;
   *out = (mdk_vm_native_result){MDK_VM_NATIVE_TRANSFER, 1, 1, (mdk_vm_word *)args};
 }
+static void transfer_buffer(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
+  mdk_vm_word target = mdk_vm_cell(self, MDK_VM_NATIVE_CAPTURE_START + 1)[MDK_VM_NATIVE_CAPTURE_START];
+  *out = (mdk_vm_native_result){MDK_VM_NATIVE_TRANSFER, target, 1, (mdk_vm_word *)(uintptr_t)args[0]};
+}
+static void transfer_from_parent(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
+  mdk_vm_word target = mdk_vm_cell(self, MDK_VM_NATIVE_CAPTURE_START + 1)[MDK_VM_NATIVE_CAPTURE_START];
+  mdk_vm_word buffer = (mdk_vm_word)(uintptr_t)GC_base((void *)args);
+  mdk_vm_result result = {0}; mdk_vm_fault fault;
+  int ok = mdk_vm_apply(target, &buffer, 1, limits, &result, &fault);
+  mdk_vm_result_destroy(&result);
+  answer(out, !ok && fault.reason && !strcmp(fault.reason, "invalid native VM transfer") ? 85 : 1);
+}
+static void missing_site(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
+  (void)self; (void)args;
+  *out = (mdk_vm_native_result){MDK_VM_NATIVE_TRANSFER_AT, 1, 0, NULL};
+}
 static void transfer_capture(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
   mdk_vm_word *cell = mdk_vm_cell(self, MDK_VM_NATIVE_CAPTURE_START + 1);
   mdk_vm_native_transfer(out, cell[MDK_VM_NATIVE_CAPTURE_START], 1, args);
@@ -51,7 +68,8 @@ static void zero_cycle(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_
 static void transfer_zero(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
   (void)args;
   mdk_vm_word target = mdk_vm_cell(self, MDK_VM_NATIVE_CAPTURE_START + 1)[MDK_VM_NATIVE_CAPTURE_START];
-  mdk_vm_native_transfer(out, target, 0, NULL);
+  /* A located transfer owns its site word even when it has no arguments. */
+  mdk_vm_native_transfer_at(out, target, 0, NULL, 1);
 }
 static void nested(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
   mdk_vm_word target = mdk_vm_cell(self, MDK_VM_NATIVE_CAPTURE_START + 1)[MDK_VM_NATIVE_CAPTURE_START];
@@ -104,14 +122,25 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(bytes && fread(bytes, 1, (size_t)length, file) == (size_t)length, "read");
   fclose(file);
   mdk_vm_fault fault;
-  mdk_vm_program *program = mdk_vm_load(bytes, (size_t)length, &fault);
+  mdk_vm_session *session = mdk_vm_session_open(NULL, &fault);
+  CHECK(session, "session open");
+  mdk_vm_program *program = mdk_vm_session_load(session, bytes, (size_t)length, NULL, 0, &fault);
+  mdk_vm_program *next = mdk_vm_session_load(session, bytes, (size_t)length, NULL, 0, &fault);
+  mdk_vm_session *separate = mdk_vm_session_open(NULL, &fault);
+  CHECK(separate, "second session open");
+  mdk_vm_program *unrelated = mdk_vm_session_load(separate, bytes, (size_t)length, NULL, 0, &fault);
+  mdk_vm_session_close(separate);
+  mdk_vm_session_close(session);
   mdk_vm_program *foreign = mdk_vm_load(bytes, (size_t)length, &fault);
   free(bytes);
-  CHECK(program && foreign, "load");
+  CHECK(program && foreign && next && unrelated, "load");
   CHECK(mdk_vm_initialize(program, limits, &fault) && mdk_vm_initialize(foreign, limits, &fault), "init");
   mdk_vm_result root = {0}, out = {0};
   CHECK(mdk_vm_run(program, (uint32_t)strtoul(argv[2], NULL, 10), limits, &root, &fault), "entry");
-  mdk_vm_word bridge = mdk_vm_native_new(program, 1, bounce, 1, &root.value);
+  /* The native half belongs to the later input, the bytecode half to the
+     earlier one. Both remain callable after all host handles are dropped. */
+  mdk_vm_word bridge = mdk_vm_native_new(next, 1, bounce, 1, &root.value);
+  mdk_vm_program_destroy(next);
   mdk_vm_program_destroy(program);
   mdk_vm_result_destroy(&root);
   GC_gcollect();
@@ -144,6 +173,27 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(tuple(__mdk_apply(f, 1, args + 2), 3, 5), "public draining vector");
   f = mdk_vm_native_new(program, 1, invalid, 0, NULL);
   CHECK(refuses(f, args, 1, limits, "invalid native VM transfer"), "borrowed transfer rejected");
+  mdk_vm_word identity = mdk_vm_native_new(program, 1, first, 0, NULL);
+  mdk_vm_word buffer_transfer = mdk_vm_native_new(program, 1, transfer_buffer, 1, &identity);
+  mdk_vm_word *owned = GC_malloc_uncollectable(sizeof(*owned));
+  CHECK(owned, "owned buffer allocation");
+  *owned = 85;
+  mdk_vm_word address = (mdk_vm_word)(uintptr_t)owned;
+  CHECK(call(buffer_transfer, &address, 1, limits, &out) && out.value == 85, "owned uncollectable vector");
+  mdk_vm_result_destroy(&out);
+  GC_free(owned);
+  f = mdk_vm_native_new(program, 1, transfer_from_parent, 1, &buffer_transfer);
+  CHECK(call(f, args, 1, limits, &out) && out.value == 85, "suspended parent keeps its word buffer");
+  mdk_vm_result_destroy(&out);
+  f = mdk_vm_native_new(program, 0, missing_site, 0, NULL);
+  CHECK(refuses(f, NULL, 0, limits, "invalid native VM transfer"), "located transfer requires its site word");
+  f = mdk_vm_native_new(unrelated, 1, first, 0, NULL);
+  f = mdk_vm_native_new(program, 1, transfer_capture, 1, &f);
+  CHECK(refuses(f, args, 1, limits, "local VM callable"), "unrelated session rejected");
+  f = mdk_vm_native_new(next, 2, pair, 0, NULL);
+  f = mdk_vm_native_new(program, 1, transfer_capture, 1, &f);
+  CHECK(call(f, args + 1, 2, limits, &out) && tuple(out.value, 3, 5), "cross-input partial and surplus");
+  mdk_vm_result_destroy(&out);
   f = mdk_vm_native_new(foreign, 1, first, 0, NULL);
   f = mdk_vm_native_new(program, 1, transfer_capture, 1, &f);
   CHECK(refuses(f, args, 1, limits, "local VM callable"), "foreign owner rejected");
@@ -168,6 +218,7 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(call(bridge, args, 1, limits, &out) && out.value == 85, "quota restored after failure");
   mdk_vm_result_destroy(&out);
   mdk_vm_result_destroy(&root);
+  mdk_vm_program_destroy(unrelated);
   mdk_vm_program_destroy(foreign);
   puts("native VM transfers passed");
   return 0;

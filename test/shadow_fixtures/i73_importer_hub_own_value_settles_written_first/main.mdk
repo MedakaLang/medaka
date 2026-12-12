@@ -1,0 +1,5 @@
+-- L1, L3: the i72 shape with `lib.hub2`'s own `foo` written before its
+-- `export import`; the order of a hub's lines takes no part, so 9 on every verb
+import lib.hub3.*
+
+main = println foo

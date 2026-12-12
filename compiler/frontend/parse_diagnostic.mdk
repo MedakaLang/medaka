@@ -40,6 +40,7 @@ public export data ParseDiagnosticKind =
   | HsCase
   | MatchWith
   | NoPow
+  | HsOperator String String
   | HsSignature
   | BlockComment
   | BraceBlock
@@ -92,6 +93,7 @@ problemCode RawStringAfterDot = PRawStringAfterDot
 problemCode HsCase = PHsCase
 problemCode MatchWith = POcamlMatchWith
 problemCode NoPow = PNoPowOperator
+problemCode (HsOperator _ _) = PHsOperator
 problemCode HsSignature = PHsSig
 problemCode BlockComment = LBlockcomment
 problemCode BraceBlock = PBraceBlock
@@ -162,6 +164,8 @@ renderParseProblem HsCase =
 renderParseProblem MatchWith =
   "Medaka has no `match ... with`; write `match e` with indented `pattern => body` arms"
 renderParseProblem NoPow = "Medaka has no `**`; write `pow x y`"
+renderParseProblem (HsOperator operator instead) =
+  "Medaka has no `\{operator}`; write `\{instead}`"
 renderParseProblem HsSignature =
   "`::` is the list cons operator; write `f : T` for a type signature"
 renderParseProblem BlockComment =

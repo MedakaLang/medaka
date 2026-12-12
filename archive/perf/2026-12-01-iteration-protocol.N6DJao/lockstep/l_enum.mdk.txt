@@ -1,0 +1,34 @@
+-- OCaml's `Map.equal` shape: each tree is walked by a lazy in-order
+-- enumeration (the left spine pushed onto a stack of pending right subtrees),
+-- and the two enumerations advance in lockstep.  Uses `Map`'s public
+-- constructors, so it runs as user code.
+
+import map as M
+import map.{Map(..)}
+
+n : Int
+n = @N@
+
+data Enum k v = End | More k v (Map k v) (Enum k v)
+
+consEnum : Map k v -> Enum k v -> Enum k v
+consEnum Tip e = e
+consEnum (Bin _ k v l r) e = consEnum l (More k v r e)
+
+eqEnum : (Eq k, Eq v) => Enum k v -> Enum k v -> Bool
+eqEnum End End = True
+eqEnum (More k1 v1 r1 e1) (More k2 v2 r2 e2) =
+  if k1 == k2 && v1 == v2 then
+    eqEnum (consEnum r1 e1) (consEnum r2 e2)
+  else
+    False
+eqEnum _ _ = False
+
+main =
+  let a = M.fromList (map (i => (i, i)) [1..=n])
+  let b = @B@
+  let before = allocBytes ()
+  let r = M.size a == M.size b && eqEnum (consEnum a End) (consEnum b End)
+  let after = allocBytes ()
+  println (debug r)
+  println "alloc \{floatToString (after - before)}"

@@ -1,0 +1,5 @@
+public export data T = T Int deriving (Debug)
+
+export
+mk : Int -> T
+mk n = T n

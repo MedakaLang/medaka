@@ -7,7 +7,7 @@
 -- EXPECT-TMC: upto
 upto m n
   | m > n = []
-  | otherwise = m :: upto (m + 1) n
+  | True = m :: upto (m + 1) n
 
 isNil xs = match xs
   [] => True
@@ -19,6 +19,6 @@ tl xs = match xs
 
 lenAcc acc xs
   | isNil xs = acc
-  | otherwise = lenAcc (acc + 1) (tl xs)
+  | True = lenAcc (acc + 1) (tl xs)
 
 main = lenAcc 0 (upto 1 2000000)

@@ -4,21 +4,32 @@
    contracts, and match diagnostics without tying those mechanics to one test
    corpus. -}
 
-import fs.{expectUnitCount, fixtureFiles}
+import fs.{expectUnitCount, fixtureFiles, mkdirAll}
+import array as A
 import io.{getEnvOr, runVerb}
-import list.{chunks, dropWhile, group, reverse, somes, sort, splitAt, takeWhile}
+import json.{Json(..), get, parse}
+import list.{
+  chunks, dropWhile, group, head, lookup, nub, reverse, somes, sort, splitAt,
+  takeWhile, unsnoc
+}
 import path.{dirname, stem}
 import string.{
   contains,
+  drop,
   endsWith,
+  indexOf,
   join,
   lines,
   padRight,
+  split,
   startsWith,
+  stripPrefix,
   stripSuffix,
-  toLower,
+  toInt,
+  toLowerAscii,
   trim,
   unlines,
+  words,
 }
 import regex.{Regex, mustCompile, isMatch}
 import test_process.{
@@ -28,9 +39,10 @@ import test_process.{
   medakaRoot,
   spawnTimeoutSeconds,
   testJobs,
+  underRoot,
 }
 import test.{
-  Expectation,
+  Expectation(..),
   expectEach,
   expectFalse,
   expectLineContainsAll,
@@ -67,6 +79,19 @@ writeEach [] = Ok ()
 writeEach ((path, text) :: rest) = match writeText path text
   Err e => Err e
   Ok _ => writeEach rest
+
+-- Writes each (relative path, text) of [files] below [dir], making the
+-- directory of each, and stops at the first failure.
+export
+writeTree : String ->
+  List (String, String) ->
+  <Exec, FileRead, FileWrite> Result String Unit
+writeTree _ [] = Ok ()
+writeTree dir ((rel, text) :: rest) = match mkdirAll (dirname "\{dir}/\{rel}")
+  Err e => Err e
+  Ok () => match writeFile "\{dir}/\{rel}" text
+    Err e => Err "\{dir}/\{rel}: \{e}"
+    Ok () => writeTree dir rest
 
 -- The lines after the first line that starts with `from`, up to (not
 -- including) the next line that starts with `to`.
@@ -105,6 +130,22 @@ runMedaka : List String -> <Exec, IO> Result String (Int, String)
 runMedaka args =
   map ((code, out, err) => (code, out ++ err)) (runVerb (medakaBin ()) args)
 
+-- # Listing the stdlib
+
+-- Every `stdlib/` entry, with a subdirectory replaced by its own entries
+-- spelled `dir/name`, so `crypto/hmac.mdk` names the unit `crypto/hmac`.
+export
+stdlibEntries : Unit -> <FileRead, IO> Result String (List String)
+stdlibEntries () = match listDir (underRoot "stdlib")
+  Err e => Err "could not list stdlib: \{e}"
+  Ok names => Ok (flatMap subdirEntriesOrSelf names)
+
+export
+subdirEntriesOrSelf : String -> <FileRead, IO> List String
+subdirEntriesOrSelf name = match listDir (underRoot "stdlib/\{name}")
+  Ok inner => map (n => "\{name}/\{n}") inner
+  Err _ => [name]
+
 -- # Spawning inside the tree under test
 
 {- | The raw native emitter to spawn, from `MEDAKA_EMITTER`, defaulting to the
@@ -126,22 +167,21 @@ wasmEmitter () =
     "MEDAKA_WASM_EMITTER"
     "\{medakaRoot ()}/test/bin/wasm_emit_modules_main"
 
+{- | The leading `env` arguments of a spawn that runs the wasm toolchain:
+   `MEDAKA_STRICT=1`, so a stale compiler fails loudly rather than answers,
+   and `MEDAKA_WASM_EMITTER` naming the wasm emitter explicitly. -}
+export
+wasmEnvPrefix : Unit -> <IO> List String
+wasmEnvPrefix () = ["MEDAKA_STRICT=1", "MEDAKA_WASM_EMITTER=\{wasmEmitter ()}"]
+
 {- | The `env` argv of `medaka build --target wasm src -o out`, with the wasm
    emitter named explicitly and `MEDAKA_STRICT=1` so a stale compiler fails
    the build loudly. -}
 export
 wasmBuildArgv : String -> String -> <IO> List String
-wasmBuildArgv src out = [
-  "MEDAKA_STRICT=1",
-  "MEDAKA_WASM_EMITTER=\{wasmEmitter ()}",
-  medakaBin (),
-  "build",
-  "--target",
-  "wasm",
-  src,
-  "-o",
-  out,
-]
+wasmBuildArgv src out =
+  wasmEnvPrefix ()
+    ++ [medakaBin (), "build", "--target", "wasm", src, "-o", out]
 
 {- | Runs `cmd` with `MEDAKA_ROOT` and `MEDAKA_EMITTER` named explicitly in its
    environment, killed after `secs` seconds.
@@ -202,9 +242,10 @@ rejectionLine : String -> Bool
 rejectionLine line = isMatch rejectionRe line
 
 firstErrorLine : String -> String
-firstErrorLine out = match filter (contains "error" << toLower) (lines out)
-  l :: _ => l
-  [] => "(no line mentioning an error)"
+firstErrorLine out =
+  optionOr
+    "(no line mentioning an error)"
+    (find (contains "error" << toLowerAscii) (lines out))
 
 export
 expectCheckAccept : String -> <Exec, IO> Expectation
@@ -326,6 +367,19 @@ checkRunBuildAll : List (String, String) ->
 checkRunBuildAll pairs =
   let shared = sharedPaths (map snd pairs)
   flatMap (checkRunBuildGroup shared) (chunks (testJobs ()) pairs)
+
+{- | `medaka run --engine vm` over every entry, one spawn each, at most
+   `testJobs ()` at once. Each element is what `boundedVerbsSeconds` returns
+   for its entry, in input order: `(exit, stdout, stderr)`, or the error that
+   stopped the spawn. A caller grades the engine's exit code and stdout
+   against `run`'s, so the stderr is handed back only as the spawn produced it. -}
+export
+runVmAll : List String -> <Exec, IO> List (Result String (Int, String, String))
+runVmAll entries =
+  let bin = medakaBin ()
+  boundedVerbsSeconds
+    spawnTimeoutSeconds
+    (map (entry => (bin, ["run", "--engine", "vm", entry])) entries)
 
 checkRunBuildGroup : List String ->
   List (String, String) ->
@@ -759,9 +813,9 @@ chompNewlines s = match stripSuffix "\n" s
 
 -- The last element dropped when it equals `want`.
 dropLastIf : String -> List String -> List String
-dropLastIf want ls = match reverse ls
-  l :: rest => if l == want then reverse rest else ls
-  [] => ls
+dropLastIf want ls = match unsnoc ls
+  Some (rest, l) => if l == want then rest else ls
+  None => ls
 
 {- | `out` without the trailing `()` line the native runtime auto-prints for
    a `main` that returns Unit (`runtime/medaka_rt.c`).
@@ -1075,3 +1129,267 @@ expectNoSymbols syms label text =
     (map
       (sym => ("\{label} has no \{sym}", expectFalse (contains sym text)))
       syms)
+
+-- The exit status `boundedVerbSeconds` reports for a spawn it killed at its
+-- bound: 128 + SIGALRM.
+export
+alarmExit : Int
+alarmExit = 142
+
+-- `<name>=<digits>` as a one-entry list, `[]` for any other word.
+export
+countField : String -> List (String, Int)
+countField word = match split "=" word
+  [name, digits] => match toInt digits
+    Some n => [(name, n)]
+    None => []
+  _ => []
+
+-- The value of `path=<value>` as a one-entry list, `[]` for any other word.
+export
+pathField : String -> List String
+pathField word = match stripPrefix "path=" word
+  Some value => [value]
+  None => []
+
+-- The text of the report file [report], None when the run wrote none.
+export
+readReport : String -> <FileRead> Result String (Option String)
+readReport report =
+  if fileExists report then do
+    text <- readFile report
+    Ok (Some text)
+  else
+    Ok None
+
+-- A VM link report (`MEDAKA_VM_LINK_REPORT`): `path=<linked|closed|refused>
+-- linked=<n> instances=<n> libraryFrames=<n>`, then on the linked path
+-- ` lowered=<how>` and off it ` reason=<why>`.
+public export data LinkReport = LinkReport {
+  reportPath : String,
+  reportLinked : Int,
+  reportInstances : Int,
+  reportFrames : Int,
+  reportReason : Option String,
+  reportLowered : Option String,
+}
+
+-- The report in [text]; None when the path or any of the three counts is
+-- missing, so a truncated report is refused rather than read as zeros.
+export
+parseLinkReport : String -> Option LinkReport
+parseLinkReport text = do
+  let report = trim text
+  let fields = words report
+  reported <- head (flatMap pathField fields)
+  let counts = flatMap countField fields
+  linked <- lookup "linked" counts
+  instances <- lookup "instances" counts
+  frames <- lookup "libraryFrames" counts
+  let reason = indexOf " reason=" report
+  Some
+    (LinkReport reported linked instances frames (map
+      (at => drop (at + 8) report)
+      reason) (if isSome reason then
+      None
+    else
+      head (flatMap loweredField fields)))
+
+-- The value of `lowered=<value>` as a one-entry list, `[]` for any other word.
+loweredField : String -> List String
+loweredField word = match stripPrefix "lowered=" word
+  Some value => [value]
+  None => []
+
+-- Whether a ledger line is a row: not blank and not a comment.
+export
+isLedgerRow : String -> Bool
+isLedgerRow line = trim line /= "" && not (startsWith "#" (trim line))
+
+-- # Decoding a framed language-server stream
+
+headerBytes : Array Int
+headerBytes = stringToUtf8Bytes "Content-Length: "
+
+separatorBytes : Array Int
+separatorBytes = stringToUtf8Bytes "\r\n\r\n"
+
+{- | The JSON objects of a framed JSON-RPC response stream, or an `Err`
+   naming the byte offset where the framing stopped making sense.
+
+   Strict by construction: each frame's declared count is consumed exactly,
+   and the bytes that follow must begin the next header or end the stream.
+   A declared count that does not match the body therefore fails here rather
+   than being re-synchronized. -}
+export
+decodeFrames : String -> Result String (List Json)
+decodeFrames out = framesFrom (stringToUtf8Bytes out) 0 []
+
+framesFrom : Array Int -> Int -> List Json -> Result String (List Json)
+framesFrom bs i acc
+  | i >= arrayLength bs = Ok (reverse acc)
+  | not (matchesAt bs i headerBytes) =
+    Err
+      "byte \{intToString i}: expected a Content-Length header, found \{debug (peek bs i)}"
+  | otherwise = match digitsAt bs (i + arrayLength headerBytes)
+    None => Err "byte \{intToString i}: Content-Length carries no digits"
+    Some (declared, afterDigits) =>
+      if not (matchesAt bs afterDigits separatorBytes) then
+        Err
+          "byte \{intToString afterDigits}: Content-Length is not followed by a blank line"
+      else
+        bodyFrom bs declared (afterDigits + arrayLength separatorBytes) acc
+
+bodyFrom : Array Int -> Int -> Int -> List Json -> Result String (List Json)
+bodyFrom bs declared start acc =
+  let stop = start + declared
+  if stop > arrayLength bs then
+    Err
+      "byte \{intToString start}: the frame declares \{intToString declared} bytes but only \{intToString (arrayLength bs - start)} remain"
+  else match parse (stringFromUtf8Bytes (A.sliceClamped start stop bs))
+    Err e =>
+      Err
+        "byte \{intToString start}: the \{intToString declared} bytes the frame declares are not one JSON value: \{e}"
+    Ok j => framesFrom bs stop (j :: acc)
+
+-- | The byte at `i`, or `-1` past either end, so a scan never has to bound
+-- itself twice.
+byteAt : Array Int -> Int -> Int
+byteAt bs i = match A.get i bs
+  Some b => b
+  None => -1
+
+matchesAt : Array Int -> Int -> Array Int -> Bool
+matchesAt bs i pat = matchesFrom bs i pat 0
+
+matchesFrom : Array Int -> Int -> Array Int -> Int -> Bool
+matchesFrom bs i pat j
+  | j >= arrayLength pat = True
+  | byteAt bs (i + j) /= byteAt pat j = False
+  | otherwise = matchesFrom bs i pat (j + 1)
+
+-- | The decimal run at `i` and the index just past it, or `None` when `i`
+-- is not a digit.
+digitsAt : Array Int -> Int -> Option (Int, Int)
+digitsAt bs i =
+  if isDigitByte (byteAt bs i) then Some (digitsFrom bs i 0) else None
+
+digitsFrom : Array Int -> Int -> Int -> (Int, Int)
+digitsFrom bs i acc =
+  let b = byteAt bs i
+  if isDigitByte b then
+    digitsFrom bs (i + 1) (acc * 10 + (b - 48))
+  else
+    (acc, i)
+
+isDigitByte : Int -> Bool
+isDigitByte b = b >= 48 && b <= 57
+
+-- | A short excerpt for a framing failure's message.
+peek : Array Int -> Int -> String
+peek bs i = stringFromUtf8Bytes (A.sliceClamped i (i + 48) bs)
+
+-- # Reading a response apart
+
+-- | The value at a path of object keys, or `None` at the first key that is
+-- absent or whose parent is not an object.
+export
+dig : List String -> Json -> Option Json
+dig [] j = Some j
+dig (k :: rest) j = match get k j
+  None => None
+  Some v => dig rest v
+
+-- | The response object carrying `id`, or `None` when the server never
+-- answered that request.
+export
+replyTo : Int -> List Json -> Option Json
+replyTo idn objs = match filter (o => get "id" o == Some (JInt idn)) objs
+  o :: _ => Some o
+  [] => None
+
+{- | The `result` of the reply to `id`.
+
+   `Some JNull` (the server answered `null`) and `None` (the server did not
+   answer at all) are different outcomes, and `textDocument/hover` off an
+   identifier is specified to produce the first. -}
+export
+resultTo : Int -> List Json -> Option Json
+resultTo idn objs = match replyTo idn objs
+  None => None
+  Some o => get "result" o
+
+export
+publishes : List Json -> List Json
+publishes objs =
+  filter
+    (o => get "method" o == Some (JString "textDocument/publishDiagnostics"))
+    objs
+
+-- | The elements of a JSON array, or `[]` for anything else.
+export
+elems : Option Json -> List Json
+elems (Some (JArray a)) = toList a
+elems _ = []
+
+export
+diagsOf : Json -> List Json
+diagsOf pub = elems (dig ["params", "diagnostics"] pub)
+
+export
+uriOf : Json -> String
+uriOf pub = match dig ["params", "uri"] pub
+  Some (JString u) => u
+  _ => ""
+
+-- # Selecting rows by `STDLIB_SUITE_ONLY`
+
+{- | The rows `STDLIB_SUITE_ONLY` names: `Everything` when it is unset or
+   blank, else `Only value stems` with each comma-separated stem trimmed and
+   repeated stems dropped, so `set,set` selects what `set` does. An empty stem
+   (`set,`) is kept, so it is an unknown stem and fails loudly rather than
+   quietly selecting less than was typed. -}
+public export data Selection = Everything | Only String (List String)
+
+export
+selection : Unit -> <Env "STDLIB_SUITE_ONLY"> Selection
+selection () =
+  let raw = getEnvOr "STDLIB_SUITE_ONLY" ""
+  if trim raw == "" then
+    Everything
+  else
+    Only raw (nub (map trim (split "," raw)))
+
+-- The stems of a selection that no row of `roster` carries.
+export
+unknownStems : List String -> List String -> List String
+unknownStems roster stems = filter (s => not (elem s roster)) stems
+
+export
+notSelected : String -> String
+notSelected raw = "not selected by STDLIB_SUITE_ONLY=\{raw}"
+
+unknownSelection : String -> List String -> Expectation
+unknownSelection raw bad =
+  Fail
+    "STDLIB_SUITE_ONLY=\{raw} names no roster row: \{debug bad}"
+    "every stem a roster row"
+    "unknown stem(s) \{debug bad}"
+
+{- | What a row takes under the current selection: `whole` when nothing is
+   selected, `unknown` of the failure when a stem is no row of `roster`, else
+   `selected` of the raw value and the stems. `whole` is an argument, so it is
+   evaluated under every selection: a caller passes a value that is cheap or
+   already computed (a memoised batch, which spawns nothing for an unknown
+   stem). -}
+export
+underSelection : List String ->
+  a ->
+  (Expectation -> a) ->
+  (String -> List String -> a) ->
+  <Env "STDLIB_SUITE_ONLY"> a
+underSelection roster whole unknown selected = match selection ()
+  Everything => whole
+  Only raw stems => match unknownStems roster stems
+    [] => selected raw stems
+    bad => unknown (unknownSelection raw bad)

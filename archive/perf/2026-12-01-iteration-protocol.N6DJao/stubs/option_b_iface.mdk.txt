@@ -1,0 +1,17 @@
+-- Option B, the interface half: can "every container gives a `Seq`" be an
+-- interface?  Three spellings.  Each is checked in its own file
+-- (option_b_iface_1.mdk ... _3.mdk, cut from the sections below) so one
+-- rejection does not hide another.
+
+-- 1. A single-parameter interface whose method returns `Seq e a` with the
+--    row free: the row appears only in the result.
+data Seq (e : Effect) a = Seq (Unit -> <e> Option (a, Seq e a))
+
+interface IntoSeq t where
+  toSeq : t a -> Seq e a
+
+impl IntoSeq List where
+  toSeq [] = Seq (_ => None)
+  toSeq (x :: rest) = Seq (_ => Some (x, toSeq rest))
+
+main = println "ok"

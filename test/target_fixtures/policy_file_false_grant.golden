@@ -1,0 +1,4 @@
+exit=1
+--- stdout
+--- stderr
+error: the policy <fixtures>/policy/false_grant.toml: `Exec = false` grants nothing; leave `Exec` out of `[agent.capabilities]`

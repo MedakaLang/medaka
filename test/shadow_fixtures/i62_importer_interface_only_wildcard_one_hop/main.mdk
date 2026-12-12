@@ -1,0 +1,5 @@
+-- L2 rung 4, L5: `lib.hub` names only the interface `Pick`; a wildcard over it
+-- binds the interface's method, so the bare `pick 5` is 1005
+import lib.hub.*
+
+main = println (pick 5)

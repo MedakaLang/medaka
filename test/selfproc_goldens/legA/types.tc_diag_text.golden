@@ -5,13 +5,16 @@ allDigits : String -> Bool
 allDigitsFrom : Array Char -> Int -> Bool
 ambigReexportHelp : String -> String -> List String -> String
 ambigReexportMsg : String -> String -> List String -> String
-ambiguousFieldDeclsMsg : String -> List String -> List (String, RecordInfo) -> String
+ambiguousAliasUseMsg : String -> Int -> List String -> String
+ambiguousFieldDeclsMsg : String -> String -> List String -> List (String, RecordInfo) -> String
+ambiguousFieldExampleMsg : String -> List String -> String -> String
 ambiguousFieldMsg : String -> List String -> String
 ambiguousImplMsg : String -> String
 ambiguousOverlapMsg : String -> List Mono -> List KeyEntry -> String
 ambiguousShadowHelp : String
 annotTooGeneralMsg : Ty -> String
 appSpineName : Expr -> Option String
+appliedArgs : Mono -> Int
 argAtomsMsgFor : Option String -> String -> String -> List Atom -> String
 argAtomsUncoveredFnMsg : String -> String -> List Atom -> String
 argAtomsUncoveredMsg : String -> String -> String -> List Atom -> String
@@ -38,15 +41,17 @@ binderTypeMsg : String -> String -> String
 boxedLitPatHelp : String -> String
 boxedLitPatMsg : String -> String -> String
 calleeLabel : Option String -> String
+calleeSpelling : String -> String
 closedRowMismatchMsg : List Atom -> List Atom -> String
 cohCrossModuleMsg : String -> String -> String -> String
 cohIncomparableHelp : String
 cohOverlapMsg : String -> List Mono -> List Mono -> String
 cohPreludeOverlapMsg : String -> List Mono -> List Mono -> String
+cohUnrelatedMsg : String -> List Mono -> List Mono -> String -> String -> String
 collapsesEffvarsMsg : String -> Ty -> String
 collapsesTyvarsMsg : String -> Ty -> String
 constrainedApplicationText : Mono -> Mono -> List String -> String
-containerArgHint : String -> String
+containerArgHint : Option String -> String -> String
 containerArgMsg : Option String -> String -> String
 contraRowMsg : List Atom -> List Atom -> List Atom -> String
 countTypeArguments : Int -> String
@@ -85,8 +90,10 @@ fieldTypeDiffersMsg : String -> String -> String -> Mono -> String -> Mono -> St
 findSigTvMap : String -> List (String, Ty, List (String, Mono)) -> Option (List (String, Mono))
 findTupleCand : String -> List (Mono, String, Option (Loc, String)) -> Option (String, Option (Loc, String))
 firstMid : List String -> String
+givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 groundedSigVarMsg : String -> String -> Mono -> String
 headL : List String -> String
+helpText : String -> Option String
 i64RangeText : String
 idConflictHelp : (String, TyConOrigin, TyConOrigin) -> String
 ifaceParamAuthorityKindMsg : String -> String -> String
@@ -96,12 +103,16 @@ implGoalFixesHeadMsg : String -> String -> List String -> String
 implHeadIndexMsg : String -> String -> String
 implHeadKindClause : String -> Int -> List Kind -> String
 implHeadLabel : String -> KeyEntry -> String
+implHeadQualifierMsg : String -> String
+implHeadText : String -> Int -> String
 implKindMismatchFix : String -> String -> Int -> String
 implKindMismatchMsg : String -> String -> Int -> List Kind -> List Kind -> String
 implSubject : String -> String -> String
 implTupleHeadKindMsg : String -> Int -> List Kind -> String
 indexEagerMsg : String -> String -> String
 indexRowMismatchMsg : List Atom -> List Atom -> String
+instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
+instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
 isTupleTyName : String -> Bool
 joinAnd : List String -> String
 joinDomainMsg : List String -> String
@@ -121,7 +132,7 @@ missingImplMethodMsg : String -> List Ty -> String -> String
 msgAtKey : String -> Option Loc -> String
 nameNotAuthorityMsg : String -> String
 narrowsImplHeadMsg : String -> List String -> String -> String
-noImplAdvice : String -> String -> String
+noImplAdvice : String -> String -> Int -> String
 noImplFoundMsg : String -> List Mono -> String
 noMinimumClause : Int -> String
 nonExhaustiveMatchWarning : String
@@ -134,7 +145,9 @@ ordinalSentinelMsg : String
 ordinalWord : Int -> String
 ordinaryInPatternSlotMsg : String -> String -> String
 originPhrase : TyConOrigin -> String
+orphanImplMsg : String -> String -> List String -> String
 overAppliedMsg : String -> Int -> Int -> String
+ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
 paramVarianceMismatchMsg : List Atom -> List Atom -> String
 partialExistentialUpdateMsg : String -> List String -> String
 patternDomainMsg : String -> String -> String
@@ -166,6 +179,7 @@ sigOverExpansiveMsg : String -> Ty -> String
 sigTooGeneralMsg : String -> Ty -> String
 sigVarGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> List Int -> IfaceRef -> List Mono -> String
 sigVarOwner : List (String, Ty, List (String, Mono)) -> Int -> List (String, (Int, String))
+signatureRowHelp : String -> List Atom -> List Atom -> String
 starSpelling : String -> Option String -> String
 stickyDiagsInPushOrder : List (String, TcDiag) -> List (String, TcDiag)
 superContextNoImplMsg : String -> Bool -> String -> String -> String -> String
@@ -185,9 +199,9 @@ unannotatedGradedParamMsg : String -> String -> List Kind -> String
 unannotatedRowParamMsg : String -> String -> String
 unboundVarMsg : String -> String
 undeclaredConstraintMsg : String -> Ty -> String -> String -> String
+undeclaredFieldMsg : String -> Option String -> String
 undeclaredImplPredicateMsg : String -> String -> String
 undeclaredImplPrerequisiteMsg : String -> String -> String -> String
-unimportedImplMsg : String -> String -> ForeignImpl -> List String -> String
 unknownCtorMsg : String -> String
 unknownFieldMsg : String -> String -> String
 unknownRecordMsg : String -> String

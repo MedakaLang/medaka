@@ -1,4 +1,6 @@
-import iface.{Tag, tagOf, Wrap}
+import iface.{Tag, tagOf}
+
+public export data Wrap a = Wrap a
 
 export impl Tag (Wrap a) requires Tag a where
   tagOf (Wrap x) = "wrap(\{tagOf x})"

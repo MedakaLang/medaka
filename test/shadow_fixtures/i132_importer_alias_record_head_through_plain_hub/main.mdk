@@ -1,0 +1,8 @@
+-- The hub carries a's record type without its constructor, and this module
+-- declares a constructor `R` of its own; the alias binds no `H.R`: unbound
+import h as H
+
+data Q = R Int
+
+main = println (match H.R { v = 7, w = 1 }
+  H.R { v } => v)

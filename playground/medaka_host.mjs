@@ -55,16 +55,18 @@ export const SLICES = {
   fs: {
     needs: ['FileRead', 'FileWrite'],
     keys: [
-      'mdk_read_file', 'mdk_file_exists', 'mdk_canonicalize_path',
+      'mdk_read_file', 'mdk_file_exists', 'mdk_path_entry_exists', 'mdk_canonicalize_path',
       'mdk_write_file_reset', 'mdk_write_file_push', 'mdk_write_file_commit',
       'mdk_write_file', 'mdk_append_file', 'mdk_rename', 'mdk_list_dir', 'mdk_stat_file', 'mdk_stat_field',
-      'mdk_make_dir', 'mdk_remove_file', 'mdk_remove_dir', 'mdk_fsync', 'mdk_file_mode', 'mdk_write_file_mode',
+      'mdk_create_private_entry', 'mdk_make_dir', 'mdk_remove_file', 'mdk_remove_dir', 'mdk_fsync', 'mdk_file_mode', 'mdk_write_file_mode',
+      'mdk_is_symlink', 'mdk_set_file_mode', 'mdk_make_temp_dir',
+      'mdk_read_link', 'mdk_create_symlink', 'mdk_set_modified_time',
       ...PATH_KEYS, ...RESULT_KEYS, ...GRANT_KEYS,
     ],
     externs: [
-      'readFile', 'readFileBytes', 'fileExists', 'canonicalizePath', 'writeFile', 'writeFileBytes',
-      'appendFile', 'writeFileMode', 'rename', 'listDir', 'statFile', 'fileMode', 'makeDir', 'removeFile', 'removeDir',
-      'fsync',
+      'readFile', 'readFileBytes', 'fileExists', 'pathEntryExists', 'canonicalizePath', 'writeFile', 'writeFileBytes',
+      'appendFile', 'writeFileMode', 'rename', 'listDir', 'statFile', 'fileMode', 'makeDir', 'createPrivateEntryRaw', 'removeFile', 'removeDir',
+      'fsync', 'isSymlink', 'setFileMode', 'makeTempDir', 'readLink', 'createSymlink', 'setModifiedTime',
     ],
   },
   // A declared file bound's frame (EFFECTS-SEMANTICS §7) is bookkeeping, not a
@@ -158,13 +160,15 @@ export const WASM_GAP_EXTERNS = [];
 // every key of a withholdable slice has a row naming one of that slice's `externs`.
 export const KEY_EXTERN = {
   mdk_write_byte: 'putStr', mdk_write_err_byte: 'ePutStr',
-  mdk_read_file: 'readFile', mdk_file_exists: 'fileExists', mdk_canonicalize_path: 'canonicalizePath',
+  mdk_read_file: 'readFile', mdk_file_exists: 'fileExists', mdk_path_entry_exists: 'pathEntryExists', mdk_canonicalize_path: 'canonicalizePath',
   mdk_write_file_reset: 'writeFileBytes', mdk_write_file_push: 'writeFileBytes',
   mdk_write_file_commit: 'writeFileBytes', mdk_write_file: 'writeFile', mdk_append_file: 'appendFile',
   mdk_rename: 'rename',
   mdk_list_dir: 'listDir', mdk_stat_file: 'statFile', mdk_stat_field: 'statFile', mdk_get_env: 'getEnv',
-  mdk_make_dir: 'makeDir', mdk_remove_file: 'removeFile', mdk_remove_dir: 'removeDir', mdk_fsync: 'fsync', mdk_file_mode: 'fileMode',
+  mdk_create_private_entry: 'createPrivateEntryRaw', mdk_make_dir: 'makeDir', mdk_remove_file: 'removeFile', mdk_remove_dir: 'removeDir', mdk_fsync: 'fsync', mdk_file_mode: 'fileMode',
   mdk_write_file_mode: 'writeFileMode',
+  mdk_is_symlink: 'isSymlink', mdk_set_file_mode: 'setFileMode', mdk_make_temp_dir: 'makeTempDir',
+  mdk_read_link: 'readLink', mdk_create_symlink: 'createSymlink', mdk_set_modified_time: 'setModifiedTime',
   mdk_read_line: 'readLine', mdk_read_all: 'readAll', mdk_read_exactly: 'readExactly',
   mdk_os_entropy: 'osEntropyBytes', mdk_rng_seed: 'osEntropyBytes', mdk_executable_path: 'executablePath',
   mdk_args_count: 'args', mdk_arg_len: 'args', mdk_arg_byte: 'args', mdk_exit: 'exit',
@@ -389,9 +393,8 @@ export class MemoryVfs {
   constructor(entries) {
     this.files = new Map();
     this.dirs = new Set(['']);
-    // A file's permission bits and modification time (seconds), by key.  A file made
-    // without a mode reads 0o644, as a file created under the usual umask does, and a
-    // directory 0o755.
+    // Permission bits and modification time (seconds), by key. Files default to
+    // 0o644 and directories to 0o755. Private entries store their restricted mode.
     this.modes = new Map();
     this.mtimes = new Map();
     for (const [p, bytes] of entries || []) {
@@ -455,7 +458,7 @@ export class MemoryVfs {
     if (this.dirs.has(key)) throw new Error(`EISDIR: illegal operation on a directory, open '${p}'`);
     this.files.set(key, bytes);
     if (mode !== undefined) this.modes.set(key, mode & 0o7777);
-    this.mtimes.set(key, Math.floor(Date.now() / 1000));
+    this.mtimes.set(key, Date.now() / 1000);
   }
   // appendFile: the bytes go to the end of the file, which is created (at the default
   // mode) when absent; an existing file keeps its mode.
@@ -468,14 +471,14 @@ export class MemoryVfs {
     out.set(old, 0);
     out.set(bytes, old.length);
     this.files.set(key, out);
-    this.mtimes.set(key, Math.floor(Date.now() / 1000));
+    this.mtimes.set(key, Date.now() / 1000);
   }
   stat(p) {
     const { key, error } = this.resolve(p);
     const isDir = !error && this.dirs.has(key);
     if (error || !(isDir || this.files.has(key)))
       throw new Error(`ENOENT: no such file or directory, stat '${p}'`);
-    if (isDir) return { size: 0, isDir: true, isFile: false, mtime: 0, mode: 0o755 };
+    if (isDir) return { size: 0, isDir: true, isFile: false, mtime: this.mtimes.get(key) ?? 0, mode: this.modes.get(key) ?? 0o755 };
     return {
       size: this.files.get(key).length, isDir: false, isFile: true,
       mtime: this.mtimes.get(key) || 0, mode: this.modes.has(key) ? this.modes.get(key) : 0o644,
@@ -510,6 +513,8 @@ export class MemoryVfs {
     if (!srcDir && this.dirs.has(dk)) fail('EISDIR: illegal operation on a directory');
     if (srcDir && this.files.has(dk)) fail('ENOTDIR: not a directory');
     if (srcDir && this.dirs.has(dk) && this.readdir(dk).length > 0) fail('ENOTEMPTY: directory not empty');
+    this.modes.delete(dk);
+    this.mtimes.delete(dk);
     const move = (k) => dk + k.slice(sk.length);
     for (const [k, bytes] of [...this.files])
       if (k === sk || k.startsWith(sk + '/')) {
@@ -519,7 +524,11 @@ export class MemoryVfs {
       }
     if (srcDir)
       for (const k of [...this.dirs])
-        if (k === sk || k.startsWith(sk + '/')) { this.dirs.delete(k); this.dirs.add(move(k)); }
+        if (k === sk || k.startsWith(sk + '/')) {
+          this.dirs.delete(k); this.dirs.add(move(k));
+          for (const m of [this.modes, this.mtimes])
+            if (m.has(k)) { m.set(move(k), m.get(k)); m.delete(k); }
+        }
   }
   // unlink(2): removes a file; a directory is EISDIR, a missing path ENOENT.
   unlink(p) {
@@ -530,6 +539,62 @@ export class MemoryVfs {
     this.files.delete(key);
     this.modes.delete(key);
     this.mtimes.delete(key);
+  }
+  // lstat(2) for the link bit: there are no links here, so an entry that exists is not one.
+  isSymlink(p) {
+    const { key, error } = this.resolve(p);
+    if (error || !(this.dirs.has(key) || this.files.has(key)))
+      throw new Error(`ENOENT: no such file or directory, lstat '${p}'`);
+    return false;
+  }
+  // readlink(2): nothing here is a link, so an existing entry is EINVAL, as for any
+  // entry that is not one, and an absent one is ENOENT.
+  readlink(p) {
+    const { key, error } = this.resolve(p);
+    if (error || !(this.dirs.has(key) || this.files.has(key)))
+      throw new Error(`ENOENT: no such file or directory, readlink '${p}'`);
+    throw new Error(`EINVAL: invalid argument, readlink '${p}'`);
+  }
+  // symlink(2): this file system holds no links, so the call is refused, as a file
+  // system that cannot hold one refuses it; the usual answers for the path come first.
+  symlink(target, p) {
+    const { key, error } = this.resolve(p);
+    if (error) throw new Error(`${error}, symlink '${target}' -> '${p}'`);
+    if (this.dirs.has(key) || this.files.has(key))
+      throw new Error(`EEXIST: file already exists, symlink '${target}' -> '${p}'`);
+    throw new Error(`EPERM: operation not permitted, symlink '${target}' -> '${p}'`);
+  }
+  // utimensat(2): the modification time, in seconds with their fraction, of an
+  // existing file or directory.
+  utimes(p, seconds) {
+    const { key, error } = this.resolve(p);
+    if (error || !(this.dirs.has(key) || this.files.has(key)))
+      throw new Error(`ENOENT: no such file or directory, utime '${p}'`);
+    this.mtimes.set(key, seconds);
+  }
+  // chmod(2): the permission bits of an existing file or directory.
+  chmod(p, mode) {
+    const { key, error } = this.resolve(p);
+    if (error || !(this.dirs.has(key) || this.files.has(key)))
+      throw new Error(`ENOENT: no such file or directory, chmod '${p}'`);
+    this.modes.set(key, mode & 0o7777);
+  }
+  // mkdtemp(3): a new directory at mode 0o700 named `prefix` and six random characters
+  // under `base`, which is created, with its parents, when absent; the path is absolute.
+  mkdtemp(base, prefix) {
+    const parts = MemoryVfs.split(base);
+    for (let i = 1; i <= parts.length; i++) this.dirs.add(parts.slice(0, i).join('/'));
+    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    for (;;) {
+      let tail = '';
+      for (let i = 0; i < 6; i++) tail += chars[Math.floor(Math.random() * chars.length)];
+      const key = [...parts, prefix + tail].join('/');
+      if (this.dirs.has(key) || this.files.has(key)) continue;
+      this.dirs.add(key);
+      this.modes.set(key, 0o700);
+      this.mtimes.set(key, Date.now() / 1000);
+      return '/' + key;
+    }
   }
   // fsync(2) on a file or a directory: nothing to flush in memory, so only the path's
   // existence is answered.
@@ -546,6 +611,17 @@ export class MemoryVfs {
     if (this.dirs.has(key) || this.files.has(key)) throw new Error(`EEXIST: file already exists, mkdir '${p}'`);
     this.dirs.add(key);
   }
+  // Create a private entry only if the complete path is absent.
+  createPrivateEntry(p, directory) {
+    const { key, error } = this.resolve(p);
+    if (error) throw new Error(`${error}, create '${p}'`);
+    if (this.dirs.has(key) || this.files.has(key)) return false;
+    if (directory) this.dirs.add(key);
+    else this.files.set(key, new Uint8Array(0));
+    this.modes.set(key, directory ? 0o700 : 0o600);
+    this.mtimes.set(key, Date.now() / 1000);
+    return true;
+  }
   // rmdir(2): removes an empty directory; a file is ENOTDIR, the root EBUSY.
   rmdir(p) {
     const { key, error } = this.resolve(p);
@@ -555,6 +631,8 @@ export class MemoryVfs {
     if (key === '') throw new Error(`EBUSY: resource busy or locked, rmdir '${p}'`);
     if (this.readdir(key).length > 0) throw new Error(`ENOTEMPTY: directory not empty, rmdir '${p}'`);
     this.dirs.delete(key);
+    this.modes.delete(key);
+    this.mtimes.delete(key);
   }
 }
 
@@ -628,7 +706,9 @@ export function canonPath(vfs, p, entry) {
 // Whether one grant element admits the canonical path `canon`: an exact element by
 // canonical equality, a pattern `<dir>/<stem>*` by prefix of the canonical `<dir>`
 // followed by `/<stem>` (and `<dir>` itself for an empty stem), `*` alone always.
-function elementAdmits(vfs, elem, canon) {
+// With `entry`, `canon` was taken as an entry's, and an exact element also admits the
+// entry it names.
+function elementAdmits(vfs, elem, canon, entry) {
   if (elem.length >= PATH_MAX) return false;
   if (elem.endsWith('*')) {
     const e = elem.slice(0, -1);
@@ -643,7 +723,10 @@ function elementAdmits(vfs, elem, canon) {
     return prefix !== null && canon.startsWith(prefix);
   }
   const c = canonPath(vfs, elem, false);
-  return c !== null && c === canon;
+  if (c !== null && c === canon) return true;
+  if (!entry) return false;
+  const own = canonPath(vfs, elem, true);
+  return own !== null && own === canon;
 }
 
 // null when `grant` (`[]` = the whole domain) admits `path`, else the refusal text.
@@ -652,9 +735,25 @@ function elementAdmits(vfs, elem, canon) {
 export function confine(vfs, path, grant, entry) {
   if (grant.length === 0) return null;
   const canon = canonPath(vfs, byteString(enc(path)), entry);
-  if (canon !== null && grant.some((g) => elementAdmits(vfs, byteString(enc(g)), canon))) return null;
+  if (canon !== null && grant.some((g) => elementAdmits(vfs, byteString(enc(g)), canon, entry))) return null;
   return `${path} is outside the granted authority [${grant.map((g) => `"${g}"`).join(', ')}]`;
 }
+
+// An errno name for a failure's `code`, or null: Node's ERR_* codes are not errno names.
+const errnoCode = (code) => (typeof code === 'string' && /^E[A-Z0-9_]+$/.test(code) && !code.startsWith('ERR_')
+  ? (code === 'ENOTFOUND' ? 'EAI_NONAME' : code) : null);
+
+// The Err text of a failed host operation: "TOKEN: message".  A message that already
+// begins with its token (MemoryVfs, Node's fs errors) is kept; otherwise the token is
+// the failure's errno `code`, EINVAL for Node's ERR_INVALID_ARG_*, else EUNKNOWN.
+const hostErrText = (e) => {
+  const message = String((e && e.message) || e);
+  if (/^E[A-Z0-9_]+: /.test(message)) return message;
+  const code = e && e.code;
+  const token = errnoCode(code)
+    ?? (typeof code === 'string' && code.startsWith('ERR_INVALID_ARG_') ? 'EINVAL' : 'EUNKNOWN');
+  return `${token}: ${message}`;
+};
 
 // Byte order of two encoded names.
 const compareBytes = (a, b) => {
@@ -755,7 +854,7 @@ export function createHost(profile, opts = {}) {
     return true;
   };
   const takePath = () => { const s = dec(host.pathBuf); host.pathBuf = []; return s; };
-  const fail = (e) => { host.resultBuf = enc(String((e && e.message) || e)); return 0; };
+  const fail = (e) => { host.resultBuf = enc(hostErrText(e)); return 0; };
   // A grant is taken by the operation it was pushed for, so an operation that finds
   // none refuses rather than inherit a previous call's.
   const takeGrant = () => { const g = host.grant; host.grant = null; host.grantFirst = null; return g; };
@@ -774,15 +873,28 @@ export function createHost(profile, opts = {}) {
     return refused;
   };
   const refusal = (path, entry, write) => refusalUnder(takeGrant(), path, entry, write);
+  // A path holding a NUL is refused before any grant is judged or the file system is
+  // touched, as native does (native's system calls stop at the NUL, so the grant and the
+  // call would otherwise see different names).  The operation's grants are still taken.
+  const nulRefused = (...paths) => {
+    if (!paths.some((p) => p.includes('\0'))) return false;
+    takeGrant();
+    return true;
+  };
+  const refuseNul = () => refuse('EINVAL: invalid path');
   const refuse = (msg) => { host.resultBuf = enc(msg); return 0; };
+  // A refusal an `Err`-returning extern reports; fileExists keeps the raw text, which
+  // the guest panics with.
+  const refuseErr = (msg) => refuse(`ENOTCAPABLE: ${msg}`);
   // The write channel's bytes to the path on the path channel, in write mode.
   // `mode`, when given, is the permission bits the file is left at (writeFileMode).
   const commitWrite = (append, mode) => {
     const bytes = new Uint8Array(host.writeBuf);
     host.writeBuf = [];
     const p = takePath();
+    if (nulRefused(p)) return refuseNul();
     const refused = refusal(p, false, 1);
-    if (refused !== null) return refuse(refused);
+    if (refused !== null) return refuseErr(refused);
     try {
       if (append) host.vfs.appendFile(p, bytes); else host.vfs.writeFile(p, bytes, mode);
       return 1;
@@ -792,13 +904,22 @@ export function createHost(profile, opts = {}) {
   // then take its stat for mdk_stat_field.
   const takeStat = () => {
     const p = takePath();
+    if (nulRefused(p)) return refuseNul();
     const refused = refusal(p, false, 0);
-    if (refused !== null) return refuse(refused);
+    if (refused !== null) return refuseErr(refused);
     try { host.stat = host.vfs.stat(p); return 1; } catch (e) { return fail(e); }
   };
   const argBytes = (i) => {
     if (!host.argBytes) host.argBytes = host.args.map(enc);
     return host.argBytes[i];
+  };
+  const pathPresent = (entry) => {
+    const p = takePath();
+    if (nulRefused(p)) return 0;
+    const inspectEntry = entry && p !== "." && !p.endsWith("/") && !p.endsWith("/.");
+    const refused = refusal(p, inspectEntry, 0);
+    if (refused !== null) { refuse(refused); return 2; }
+    return Number(entry ? host.vfs.lexists(byteString(enc(p))) : host.vfs.exists(p));
   };
   const real = {
     mdk_write_byte: (b) => {
@@ -859,29 +980,25 @@ export function createHost(profile, opts = {}) {
     mdk_file_bound_exit: () => { host.bounds.pop(); },
     mdk_read_file: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, false, 0);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       try { host.resultBuf = host.vfs.readFile(p); return 1; } catch (e) { return fail(e); }
     },
-    // fileExists and canonicalizePath return no Result: a refusal is 2 / 0 with its
-    // text on the result channel, and the guest panics with it.
-    mdk_file_exists: () => {
-      const p = takePath();
-      const refused = refusal(p, false, 0);
-      if (refused !== null) { refuse(refused); return 2; }
-      return host.vfs.exists(p) ? 1 : 0;
-    },
-    // realpath(3), or the path unchanged when it has none (mdk_canonicalize_path).  A
-    // resolved name that is not UTF-8 reaches the guest with each ill-formed subpart
-    // as U+FFFD, as native's mdk_str_lossy gives it.
+    mdk_file_exists: () => pathPresent(false),
+    mdk_path_entry_exists: () => pathPresent(true),
+    // realpath(3) (mdk_canonicalize_path): 1 with the resolved path, or 0 with the
+    // error or the refusal.  A resolved name that is not UTF-8 reaches the guest with
+    // each ill-formed subpart as U+FFFD, as native's mdk_str_lossy gives it.
     mdk_canonicalize_path: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, false, 0);
-      if (refused !== null) return refuse(refused);
-      let out = p;
-      try { out = dec(byteStringBytes(host.vfs.realpath(byteString(enc(p))))); } catch (e) { out = p; }
-      host.resultBuf = enc(out);
-      return 1;
+      if (refused !== null) return refuseErr(refused);
+      try {
+        host.resultBuf = enc(dec(byteStringBytes(host.vfs.realpath(byteString(enc(p))))));
+        return 1;
+      } catch (e) { return fail(e); }
     },
     // writeFileBytes: the path arrives on the path channel, the bytes stream into
     // writeBuf, commit writes them.  Ok -> 1; an error caches its message -> 0.
@@ -899,16 +1016,18 @@ export function createHost(profile, opts = {}) {
     mdk_rename: (srcLen) => {
       const bytes = host.pathBuf; host.pathBuf = [];
       const src = dec(bytes.slice(0, srcLen)), dst = dec(bytes.slice(srcLen));
+      if (nulRefused(src, dst)) return refuseNul();
       const gs = host.grantFirst, gd = takeGrant();
       const refused = refusalUnder(gs, src, true, 1) ?? refusalUnder(gd, dst, true, 1);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       try { host.vfs.rename(src, dst); return 1; } catch (e) { return fail(e); }
     },
     // listDir: the entry names, sorted by their UTF-8 bytes, each followed by a NUL.
     mdk_list_dir: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, false, 0);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       let names;
       try { names = host.vfs.readdir(p).filter((n) => n !== '.' && n !== '..'); } catch (e) { return fail(e); }
       const parts = names.map(enc).sort(compareBytes);
@@ -927,33 +1046,108 @@ export function createHost(profile, opts = {}) {
       const st = host.stat;
       return [st.size, st.isDir ? 1 : 0, st.isFile ? 1 : 0, st.mtime, st.mode][i];
     },
+    // isSymlink: the entry itself, never its target: 2 when it is a link, 1 when it is
+    // not, 0 with the error or the refusal.
+    mdk_is_symlink: () => {
+      const p = takePath();
+      if (nulRefused(p)) return refuseNul();
+      const refused = refusal(p, true, 0);
+      if (refused !== null) return refuseErr(refused);
+      try { return host.vfs.isSymlink(p) ? 2 : 1; } catch (e) { return fail(e); }
+    },
+    // setFileMode: the permission bits of the entry itself, confined in entry mode.
+    mdk_set_file_mode: (m) => {
+      const p = takePath();
+      if (nulRefused(p)) return refuseNul();
+      const refused = refusal(p, true, 1);
+      if (refused !== null) return refuseErr(refused);
+      const bits = m >>> 0;
+      if (bits > 0o7777) { host.resultBuf = enc('EINVAL: Invalid argument'); return 0; }
+      try { host.vfs.chmod(p, bits); return 1; } catch (e) { return fail(e); }
+    },
+    // makeTempDir: a new private directory named by the prefix under the host's TMPDIR
+    // (/tmp when it is unset or empty); the prefix names a direct child, so a `/` in it
+    // is refused.  1 with the absolute path on the result channel, or 0 with the error.
+    mdk_make_temp_dir: () => {
+      const prefix = takePath();
+      if (nulRefused(prefix)) return refuseNul();
+      if (prefix.includes('/')) { host.resultBuf = enc('EINVAL: Invalid argument'); return 0; }
+      const base = host.getEnv ? host.getEnv('TMPDIR') : undefined;
+      try { host.resultBuf = enc(host.vfs.mkdtemp(base === undefined || base === '' ? '/tmp' : base, prefix)); return 1; }
+      catch (e) { return fail(e); }
+    },
+    // readLink: the text of the link at the path, judged as an entry; 1 with the text on
+    // the result channel, or 0 with the error or the refusal.
+    mdk_read_link: () => {
+      const p = takePath();
+      if (nulRefused(p)) return refuseNul();
+      const refused = refusal(p, true, 0);
+      if (refused !== null) return refuseErr(refused);
+      try { host.resultBuf = enc(host.vfs.readlink(p)); return 1; } catch (e) { return fail(e); }
+    },
+    // createSymlink: the target's bytes, `targetLen` of them, then the path's arrive on the
+    // path channel; only the path is confined, in entry mode.  The target is never resolved.
+    mdk_create_symlink: (targetLen) => {
+      const bytes = host.pathBuf; host.pathBuf = [];
+      const target = dec(bytes.slice(0, targetLen)), p = dec(bytes.slice(targetLen));
+      if (nulRefused(target, p)) return refuseNul();
+      const refused = refusal(p, true, 1);
+      if (refused !== null) return refuseErr(refused);
+      try { host.vfs.symlink(target, p); return 1; } catch (e) { return fail(e); }
+    },
+    // setModifiedTime: the modification time (and the access time) of the path, which a
+    // link is followed to, in seconds with their fraction; a time that is not finite or is
+    // negative is refused before the file system is touched.
+    mdk_set_modified_time: (seconds) => {
+      const p = takePath();
+      if (nulRefused(p)) return refuseNul();
+      const refused = refusal(p, false, 1);
+      if (refused !== null) return refuseErr(refused);
+      if (!Number.isFinite(seconds) || seconds < 0 || seconds >= 9.0e18) {
+        host.resultBuf = enc('EINVAL: modification time must be a finite, non-negative number of seconds');
+        return 0;
+      }
+      try { host.vfs.utimes(p, seconds); return 1; } catch (e) { return fail(e); }
+    },
     // makeDir, removeFile and removeDir: the path is confined in entry mode, so a
     // symbolic link as the last component is the entry itself (makeDir finds it
     // present; the removals take it, not its target).
+    mdk_create_private_entry: (directory) => {
+      const p = takePath();
+      if (nulRefused(p)) return refuseNul();
+      const refused = refusal(p, true, 1);
+      if (refused !== null) return refuseErr(refused);
+      try { return host.vfs.createPrivateEntry(p, !!directory) ? 1 : 2; }
+      catch (e) { return fail(e); }
+    },
     mdk_make_dir: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, true, 1);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       try { host.vfs.mkdir(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_remove_file: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, true, 1);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       try { host.vfs.unlink(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_remove_dir: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, true, 1);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       try { host.vfs.rmdir(p); return 1; } catch (e) { return fail(e); }
     },
     // fsync: a regular file or a directory, confined as a write that follows its last
     // component.
     mdk_fsync: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, false, 1);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       try { host.vfs.fsync(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_get_env: () => {
@@ -1065,7 +1259,8 @@ export function createHost(profile, opts = {}) {
     },
     // GET the url on the path channel: 1 with the body of a 2xx response on the result
     // channel, 0 with "<status> <statusText>" (just the status when the text is empty)
-    // for any other status or the failure's message when no response arrives.  Only
+    // for any other status, or `TOKEN: <message>` when no response arrives (the errno
+    // name, EINVAL for a Node ERR_INVALID_ARG_* code, else EUNKNOWN).  Only
     // http and https URLs are fetched: other schemes (file: on Bun and Deno reads local
     // files) fail before `fetch` is called.  The url is taken before the first await,
     // so the channel is free again while the guest is suspended.
@@ -1076,8 +1271,8 @@ export function createHost(profile, opts = {}) {
       try { scheme = new URL(url).protocol; } catch (_) { scheme = null; }
       if (scheme !== 'http:' && scheme !== 'https:') {
         host.resultBuf = enc(scheme === null
-          ? `fetchText: unsupported URL ${JSON.stringify(url)} (only absolute http and https URLs)`
-          : `fetchText: unsupported URL scheme "${scheme}" (only http and https)`);
+          ? `EINVAL: fetchText: unsupported URL ${JSON.stringify(url)} (only absolute http and https URLs)`
+          : `EINVAL: fetchText: unsupported URL scheme "${scheme}" (only http and https)`);
         return 0;
       }
       try {
@@ -1086,7 +1281,8 @@ export function createHost(profile, opts = {}) {
         host.resultBuf = enc(res.statusText ? `${res.status} ${res.statusText}` : String(res.status));
         return 0;
       } catch (e) {
-        host.resultBuf = enc(String((e && e.message) || e));
+        const cause = e && e.cause && errnoCode(e.cause.code) ? e.cause : e;
+        host.resultBuf = enc(hostErrText({ code: cause && cause.code, message: String((e && e.message) || e) }));
         return 0;
       }
     },

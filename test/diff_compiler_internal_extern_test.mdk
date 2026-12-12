@@ -2,7 +2,9 @@
    test/diff_compiler_internal_extern.sh: a user module may not reference the
    internal-only array kernels without --allow-internal; the stdlib is trusted;
    a manifest grants the privilege only by a canonical `allow-internal = true`;
-   test and doc are exempt; the compiler and nested stdlib modules check clean.
+   `medaka test` refuses as `check` does and doc is exempt; the compiler and
+   nested stdlib modules check clean; a module's own definition spelled like a
+   primitive shadows it.
    Replaces test/diff_compiler_internal_extern.sh.
 
    Runs under `medaka test --native`: it spawns the `medaka` binary (check, run,
@@ -10,7 +12,9 @@
 
 import fs.{mkdirAll}
 import test_process.{medakaBin, medakaRoot, withScratchDir, boundedVerb}
-import test.{Expectation, expectEach, expectTextContainsAll, fail, pass}
+import test.{
+  Expectation, expectEach, expectEqual, expectTextContainsAll, fail, pass
+}
 import string.{contains, startsWith}
 
 test "VM scalar entry requires explicit internal access" = withScratchDir
@@ -37,6 +41,25 @@ test "VM reported execution requires explicit internal access" = withScratchDir
       ("rejected", runStdoutRejected "vmExecuteReported" source tmp),
       ("allowed", runStdoutAllowed "vmExecuteReported" source tmp),
     ])
+
+test "VM session and saved-value primitives require explicit internal access" = withScratchDir
+  (tmp =>
+    let rows = [
+      ("vmOpenSession", "probe args = vmOpenSession args"),
+      ("vmLoadInput", "probe s bytes = vmLoadInput s bytes [||]"),
+      ("vmRunValue", "probe p = vmRunValue p 0"),
+      ("vmReadBinding", "probe p = vmReadBinding p 0"),
+      ("vmValueScalar", "probe v = vmValueScalar v 0"),
+    ]
+    expectEach
+      (flatMap
+        ((name, body) =>
+          let source = body ++ "\nmain = 42\n"
+          [
+            (name ++ " refused", runStdoutRejected name source tmp),
+            (name ++ " granted", runStdoutAllowed name source tmp),
+          ])
+        rows))
 
 -- Run a command; stdout then stderr, as the script's `2>&1` read them.
 runWith : String ->
@@ -73,15 +96,20 @@ fixturesThen tmp body = match setup tmp
   Err e => fail "could not write fixtures: \{e}"
   Ok _ => body tmp
 
+-- The verdict every refusal row shares: exit 1, and each of [wants] in the output.
+expectRefused : String -> Int -> String -> List String -> Expectation
+expectRefused what code out wants =
+  if code /= 1 then
+    fail "\{what} exited \{intToString code}, want 1: [\{out}]"
+  else
+    expectTextContainsAll wants out
+
 -- 1. check-reject: no flag, InternalExternAccess, exit 1.
 checkReject : String -> <Exec, IO, FileRead> Expectation
 checkReject tmp = match spawn ["check", "\{tmp}/u.mdk"]
   Err e => fail "could not spawn check: \{e}"
   Ok (code, out) =>
-    if code /= 1 then
-      fail "check without flag exited \{intToString code}, want 1: [\{out}]"
-    else
-      expectTextContainsAll ["internal-only primitive"] out
+    expectRefused "check without flag" code out ["internal-only primitive"]
 
 -- 2. check-allow: --allow-internal, clean, exit 0.
 checkAllow : String -> <Exec, IO, FileRead> Expectation
@@ -240,7 +268,7 @@ test "internal-extern 1-10: the wall, the opt-in, stdlib trust, self-check" = wi
 -- without it, check 11 could pass for any reason at all.
 
 -- Scratch project: a helper that calls the kernel, and a main that imports it.
-setupProject : String -> <FileWrite> Result String Unit
+setupProject : String -> <FileRead, FileWrite> Result String Unit
 setupProject tmp = do
   mkdirAll "\{tmp}/proj"
   writeFile
@@ -306,6 +334,32 @@ manifestVerdict name allow code out =
   else
     pass
 
+-- A manifest the project check refuses before the wall is reached: exit 1 and
+-- the fault [want].  A key read as an opt-in would have been accepted (exit 0).
+manifestFaultVerdict : String -> String -> Int -> String -> Expectation
+manifestFaultVerdict name want code out =
+  if not (contains want out) then
+    fail
+      "\{name}: expected the manifest fault [\{want}]: exit \{intToString code} [\{out}]"
+  else if code /= 1 then
+    fail "\{name}: faulted but exit \{intToString code}, want 1"
+  else
+    pass
+
+-- Rewrite the project manifest, then check the same main.mdk against it, wanting
+-- the fault [want].
+manifestFaultCase : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+manifestFaultCase tmp name want src =
+  match writeFile "\{tmp}/proj/medaka.toml" src
+    Err e => fail "could not write manifest for \{name}: \{e}"
+    Ok _ => match spawn ["check", "\{tmp}/proj/main.mdk"]
+      Err e => fail "could not spawn check for \{name}: \{e}"
+      Ok (code, out) => manifestFaultVerdict name want code out
+
 -- Rewrite the project manifest, then check the same main.mdk against it.
 manifestCase : String ->
   String ->
@@ -347,10 +401,10 @@ manifestMatrix tmp = expectEach [
   ),
   (
     "16 quoted-true-reject",
-    manifestCase
+    manifestFaultCase
       tmp
       "quoted-true-reject"
-      False
+      "is not a boolean"
       "[package]\nname = \"probe\"\nallow-internal = \"true\"\n",
   ),
   (
@@ -363,26 +417,26 @@ manifestMatrix tmp = expectEach [
   ),
   (
     "18 malformed-reject",
-    manifestCase
+    manifestFaultCase
       tmp
       "malformed-reject"
-      False
+      "is not read"
       "[package]\nname = \"probe\"\nallow-internal = true-ish\n",
   ),
   (
     "19 dep-name-not-optin",
-    manifestCase
+    manifestFaultCase
       tmp
       "dep-name-not-optin"
-      False
+      "is not one import segment"
       "[package]\nname = \"probe\"\n\n[dependencies]\nallow-internal = true\n",
   ),
   (
     "20 dep-header-comment",
-    manifestCase
+    manifestFaultCase
       tmp
       "dep-header-comment"
-      False
+      "is not one import segment"
       "[package]\nname = \"probe\"\n\n[dependencies] # dependency table\nallow-internal = true\n",
   ),
   (
@@ -395,20 +449,28 @@ manifestMatrix tmp = expectEach [
   ),
 ]
 
--- 22. test-exemption: `medaka test` runs the internal-primitive corpus, no flag.
-testExemption : Unit -> <Exec, IO, FileRead> Expectation
-testExemption () = match spawn [
-  "test",
-  "\{medakaRoot ()}/test/ported/test_eval_internal_prims_ported.mdk",
-]
-  Err e => fail "could not spawn medaka test: \{e}"
-  Ok (code, out) =>
-    if not (contains "10/10 passed" out) then
-      fail "test-exemption did not report 10/10 passed: [\{out}]"
-    else if code /= 0 then
-      fail "test-exemption passed but exit \{intToString code}"
-    else
-      pass
+-- 22. test-reject: `medaka test` on a test in a project that grants nothing is
+-- refused before any engine runs, with the error `check` prints.
+testRejectSource : String
+testRejectSource =
+  """
+  import test.{expectEqual}
+
+  test "unsafe get" = expectEqual 1 (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))
+  """
+
+testReject : String -> <Exec, IO, FileRead, FileWrite> Expectation
+testReject tmp =
+  match runInProject tmp noGrant "test" "t_test.mdk" testRejectSource
+    Err e => fail e
+    Ok (code, out) =>
+      if contains "passed" out then
+        fail "test-reject ran an engine: [\{out}]"
+      else
+        expectRefused "test-reject" code out [
+          "`medaka test` requires its names to resolve",
+          "t_test.mdk:3:35: `arrayGetUnsafe` is an internal-only primitive",
+        ]
 
 -- 23. doc-exemption: `medaka doc` extracts the scheme, no internal-only wall.
 docExemption : String -> <Exec, IO, FileRead, FileWrite> Expectation
@@ -620,12 +682,283 @@ test "internal-extern 11-12: a manifest alone grants nothing; the flag works on 
 test "internal-extern 13-21: the manifest opt-in matrix" =
   withProject (tmp => manifestMatrix tmp)
 
-test "internal-extern 22-24: test and doc are exempt; the compiler self-check is clean" = withScratchDir
+test "internal-extern 22-24: test is refused as check is, doc is exempt; the compiler self-check is clean" = withScratchDir
   (tmp => expectEach [
-    ("22 test-exemption", testExemption ()),
+    ("22 test-reject", testReject tmp),
     ("23 doc-exemption", docExemption tmp),
     ("24 compiler-self-check", compilerSelfCheck ()),
   ])
+
+-- 29-32. own-definition: a module's own top-level definition spelled like a
+-- primitive shadows it (docs/spec/SHADOW-SEMANTICS.md L2), so `check` and `test`
+-- accept a reference to it in a project that grants nothing.  The primitive itself
+-- and an own `extern` of its spelling, which binds the primitive, stay refused.
+ownDefSource : String
+ownDefSource = """
+  arrayGetUnsafe () = 99
+
+  main = println (arrayGetUnsafe ())
+  """
+
+ownDefTestSource : String
+ownDefTestSource =
+  """
+  import test.{expectEqual}
+
+  arrayGetUnsafe () = 99
+
+  test "own definition" = expectEqual 99 (arrayGetUnsafe ())
+  """
+
+ownExternSource : String
+ownExternSource =
+  """
+  extern arrayGetUnsafe : Int -> Array a -> a
+
+  main = println (arrayGetUnsafe 0 [|1|])
+  """
+
+noGrant : String
+noGrant = "[package]\nname = \"probe\"\n"
+
+grant : String
+grant = "[package]\nname = \"probe\"\nallow-internal = true\n"
+
+-- Exit code and output of one verb on one file of a project whose manifest is
+-- [manifest]: the one runner of the verb rows from 22 on.
+runInProject : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String)
+runInProject tmp manifest verb file src =
+  let written = do
+    writeFile "\{tmp}/medaka.toml" manifest
+    writeFile "\{tmp}/\{file}" src
+  match written
+    Err e => Err "could not write \{file}: \{e}"
+    Ok _ => spawn [verb, "\{tmp}/\{file}"]
+
+ownDefAccepted : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+ownDefAccepted tmp verb file src = match runInProject tmp noGrant verb file src
+  Err e => fail e
+  Ok (code, out) =>
+    if contains "internal-only primitive" out then
+      fail "\{verb} \{file} refused an own definition: [\{out}]"
+    else
+      expectEqual 0 code
+
+ownDefRefused : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+ownDefRefused tmp file src = match runInProject tmp noGrant "check" file src
+  Err e => fail e
+  Ok (code, out) => expectRefused "check \{file}" code out [
+    "`arrayGetUnsafe` is an internal-only primitive",
+  ]
+
+test "internal-extern 29-32: an own definition shadows the primitive; an own extern does not" = withScratchDir
+  (tmp => expectEach [
+    ("29 own-def check", ownDefAccepted tmp "check" "own.mdk" ownDefSource),
+    (
+      "30 own-def test",
+      ownDefAccepted tmp "test" "own_test.mdk" ownDefTestSource,
+    ),
+    (
+      "31 primitive still refused",
+      ownDefRefused tmp "prim.mdk" "main = println (arrayGetUnsafe 0 [|1|])\n",
+    ),
+    ("32 own extern refused", ownDefRefused tmp "ext.mdk" ownExternSource),
+  ])
+
+-- 33-34. doctest-reject: `medaka test` on a module whose only call of an internal
+-- extern is a doctest example is refused as `check` refuses a call, with and
+-- without an import in the module, and the example does not pass.
+doctestExampleSource : String
+doctestExampleSource =
+  """
+  -- | Identity.
+  --
+  -- > ident (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))
+  -- 1
+  export
+  ident : Int -> Int
+  ident x = x
+  """
+
+doctestImportExampleSource : String
+doctestImportExampleSource =
+  """
+  import h.{helper}
+
+  -- | Identity.
+  --
+  -- > ident (arrayGetUnsafe helper (arrayFromList [1, 2, 3]))
+  -- 1
+  export
+  ident : Int -> Int
+  ident x = x
+  """
+
+-- `medaka test` on [src] as `lib.mdk`, beside the helper module `h.mdk` the
+-- import-bearing source reads, in a project whose manifest is [manifest].
+doctestRun : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String)
+doctestRun tmp manifest src =
+  match writeFile "\{tmp}/h.mdk" "export\nhelper : Int\nhelper = 0\n"
+    Err e => Err "could not write h.mdk: \{e}"
+    Ok _ => runInProject tmp manifest "test" "lib.mdk" src
+
+doctestRefused : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+doctestRefused tmp src = match doctestRun tmp noGrant src
+  Err e => fail e
+  Ok (code, out) =>
+    if contains "1/1 passed" out then
+      fail "doctest example passed: [\{out}]"
+    else
+      expectRefused "doctest example" code out ["internal-only primitive"]
+
+test "internal-extern 33-34: a doctest example calling an internal extern is refused, with and without an import" = withScratchDir
+  (tmp => expectEach [
+    ("33 doctest no import", doctestRefused tmp doctestExampleSource),
+    ("34 doctest with import", doctestRefused tmp doctestImportExampleSource),
+  ])
+
+-- 35-36. doctest-grant: the same modules in a project that grants
+-- `allow-internal` pass their example (docs/spec/MANIFEST.md, `medaka test`).
+doctestGranted : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+doctestGranted tmp src = match doctestRun tmp grant src
+  Err e => fail e
+  Ok (code, out) =>
+    if code /= 0 then
+      fail "granted doctest example exited \{intToString code}: [\{out}]"
+    else
+      expectTextContainsAll ["1/1 passed"] out
+
+test "internal-extern 35-36: a doctest example calling an internal extern passes in a project that grants" = withScratchDir
+  (tmp => expectEach [
+    ("35 granted doctest no import", doctestGranted tmp doctestExampleSource),
+    (
+      "36 granted doctest with import",
+      doctestGranted tmp doctestImportExampleSource,
+    ),
+  ])
+
+-- 37-41. The remedy of the refusal is the one that works where it is printed: a
+-- module of the entry's project is told the manifest key, a dependency's module
+-- that none applies, a file in no project that it needs a manifest.  Each of the
+-- three lives under one scratch root with no manifest above it.
+unsafeMain : String
+unsafeMain = "main = println (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))\n"
+
+setupRemedies : String -> <FileRead, FileWrite> Result String Unit
+setupRemedies tmp = do
+  mkdirAll "\{tmp}/own"
+  mkdirAll "\{tmp}/loose"
+  mkdirAll "\{tmp}/app"
+  mkdirAll "\{tmp}/dep"
+  writeFile "\{tmp}/own/medaka.toml" noGrant
+  writeFile "\{tmp}/own/main.mdk" unsafeMain
+  writeFile "\{tmp}/loose/main.mdk" unsafeMain
+  writeFile
+    "\{tmp}/app/medaka.toml"
+    "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n"
+  writeFile
+    "\{tmp}/app/main.mdk"
+    "import dep.m.{first}\n\nmain = println (debug first)\n"
+  writeFile
+    "\{tmp}/dep/medaka.toml"
+    "[package]\nname = \"dep\"\nallow-internal = true\n"
+  writeFile
+    "\{tmp}/dep/m.mdk"
+    "export\nfirst : Int\nfirst = arrayGetUnsafe 0 (arrayFromList [1, 2, 3])\n"
+
+-- `check` on `<dir>/main.mdk`: its output when the wall refused it.
+refusedText : String -> <Exec, IO, FileRead> Result String String
+refusedText dir = match spawn ["check", "\{dir}/main.mdk"]
+  Err e => Err "could not spawn check in \{dir}: \{e}"
+  Ok (1, out) => Ok out
+  Ok (code, out) =>
+    Err "check in \{dir} exited \{intToString code}, want 1: [\{out}]"
+
+remedyTexts : String ->
+  <Exec, IO, FileRead> Result String (String, String, String)
+remedyTexts tmp = do
+  own <- refusedText "\{tmp}/own"
+  dep <- refusedText "\{tmp}/app"
+  loose <- refusedText "\{tmp}/loose"
+  Ok (own, dep, loose)
+
+test "internal-extern 37-39: the remedy names what works where the refusal stands" = withScratchDir
+  (tmp => match setupRemedies tmp
+    Err e => fail "could not write the remedy trees: \{e}"
+    Ok _ => match remedyTexts tmp
+      Err e => fail e
+      Ok (own, dep, loose) => expectEach [
+        (
+          "37 own project: the manifest key",
+          expectTextContainsAll
+            [
+              "`arrayGetUnsafe` is an internal-only primitive",
+              "add `allow-internal = true` to the project's `medaka.toml`",
+            ]
+            own,
+        ),
+        (
+          "38 dependency: none applies, whatever its manifest says",
+          expectTextContainsAll
+            [
+              "`arrayGetUnsafe` is an internal-only primitive",
+              "a dependency's module is never allowed an internal primitive",
+            ]
+            dep,
+        ),
+        (
+          "39 no project: a manifest is needed",
+          expectTextContainsAll
+            [
+              "`arrayGetUnsafe` is an internal-only primitive",
+              "add a `medaka.toml` with `allow-internal = true`",
+            ]
+            loose,
+        ),
+        (
+          "no text names the flag",
+          expectEqual 0 (count (contains "--allow-internal") [own, dep, loose]),
+        ),
+      ])
+
+-- The two remedies that apply, applied: the refusal is gone.  The dependency's
+-- stays, its own manifest granting notwithstanding (38).
+cleanCheck : String -> <Exec, IO, FileRead> Expectation
+cleanCheck dir = match spawn ["check", "\{dir}/main.mdk"]
+  Err e => fail "could not spawn check in \{dir}: \{e}"
+  Ok (code, out) =>
+    if contains "internal-only primitive" out then
+      fail "still refused in \{dir}: [\{out}]"
+    else
+      expectEqual 0 code
+
+test "internal-extern 40-41: applying the remedy lifts the refusal" = withScratchDir
+  (tmp => match setupRemedies tmp
+    Err e => fail "could not write the remedy trees: \{e}"
+    Ok _ => match (
+      writeFile "\{tmp}/own/medaka.toml" grant,
+      writeFile "\{tmp}/loose/medaka.toml" grant,
+    )
+      (Ok _, Ok _) => expectEach [
+        ("40 own project granted", cleanCheck "\{tmp}/own"),
+        ("41 loose file given a manifest", cleanCheck "\{tmp}/loose"),
+      ]
+      _ => fail "could not write the granting manifests")
 
 test "internal-extern 25-26: a nested stdlib module is trusted by its file, not its root" = withNested
   (tmp => expectEach [
@@ -638,3 +971,69 @@ test "internal-extern 27-28: run trusts a stdlib-owned entry, not a same-named u
     ("27 run-stdlib-entry", runStdlibEntry ()),
     ("28 run-same-name-user", runSameNameUser tmp),
   ])
+streamGuardChecks : String -> <Exec, IO, FileRead, FileWrite> Expectation
+streamGuardChecks tmp = expectEach [
+  (
+    "exclusive private creation",
+    runStdoutRejected
+      "createPrivateEntryRaw"
+      "main = createPrivateEntryRaw \"x\" False\n"
+      tmp,
+  ),
+  (
+    "open read",
+    runStdoutRejected "fileOpenReadRaw" "main = fileOpenReadRaw \"x\"\n" tmp,
+  ),
+  (
+    "open write",
+    runStdoutRejected "fileOpenWriteRaw" "main = fileOpenWriteRaw \"x\"\n" tmp,
+  ),
+  (
+    "read",
+    runStdoutRejected "fileReadRaw" "main = fileReadRaw \"x\" 1 1\n" tmp,
+  ),
+  (
+    "write",
+    runStdoutRejected "fileWriteRaw" "main = fileWriteRaw \"x\" 1 [||]\n" tmp,
+  ),
+  (
+    "seek read",
+    runStdoutRejected "fileSeekReadRaw" "main = fileSeekReadRaw \"x\" 1 0\n" tmp,
+  ),
+  (
+    "seek write",
+    runStdoutRejected
+      "fileSeekWriteRaw"
+      "main = fileSeekWriteRaw \"x\" 1 0\n"
+      tmp,
+  ),
+  (
+    "close read",
+    runStdoutRejected "fileCloseReadRaw" "main = fileCloseReadRaw \"x\" 1\n" tmp,
+  ),
+  (
+    "close write",
+    runStdoutRejected
+      "fileCloseWriteRaw"
+      "main = fileCloseWriteRaw \"x\" 1\n"
+      tmp,
+  ),
+]
+
+test "internal-extern file stream tokens are hidden from user programs" =
+  withScratchDir streamGuardChecks
+
+qualifiedStreamCheck : String -> <Exec, IO, FileRead, FileWrite> Expectation
+qualifiedStreamCheck tmp =
+  let result =
+    runStdoutCheck
+      "qualified-stream"
+      "import runtime as R\nmain = R.fileOpenReadRaw \"x\"\n"
+      []
+      tmp
+  match result
+    Err e => fail e
+    Ok (code, _) => expectEqual 1 code
+
+test "internal-extern file stream tokens cannot be accessed through a runtime alias" =
+  withScratchDir qualifiedStreamCheck

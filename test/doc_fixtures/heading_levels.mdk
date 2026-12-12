@@ -1,0 +1,13 @@
+{- | A page with an entry above its first section. -}
+
+{- | Comes before any section heading. -}
+export
+early : Int -> Int
+early x = x
+
+-- # Later
+
+{- | Comes after a section heading. -}
+export
+late : Int -> Int
+late x = x

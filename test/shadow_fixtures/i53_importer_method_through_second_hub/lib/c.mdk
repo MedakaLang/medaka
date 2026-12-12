@@ -1,0 +1,5 @@
+export interface Pick a where
+  fst : a -> Int
+
+export impl Pick (a, b) where
+  fst _ = 555

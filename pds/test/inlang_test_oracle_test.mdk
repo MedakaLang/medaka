@@ -26,6 +26,7 @@ import test_process.{
   mdkModuleStem,
   missingTestFiles,
   missingUnits,
+  testAssertionCount,
   testAssertionCounts,
   underRoot,
   ungradedRosterRows,
@@ -110,9 +111,10 @@ suites =
       -- stays on eval
       ("ratelimit_test", (43, Eval)),
       ("websocket_test", (43, NativeSpeed)),
+      ("datadir_test", (4, NativeCapability)),
       ("event_log_test", (22, NativeCapability)),
       ("sync_event_test", (7, NativeCapability)),
-      ("lexicon_corpus_test", (4, NativeCapability)),
+      ("lexicon_corpus_test", (5, NativeCapability)),
       ("lexicon_schemas_test", (3, NativeCapability)),
       ("lexicon_write_test", (21, NativeCapability)),
       -- these two spawn the compiler, and the interpreter binds no subprocess extern
@@ -320,7 +322,6 @@ libExempt = [
   ("repo", "0 assertions"),
   ("secp256k1", "0 assertions"),
   ("server_core", "0 assertions"),
-  ("sha1", "0 assertions"),
   ("sign", "0 assertions"),
   ("store", "0 assertions"),
   ("sync_event", "0 assertions"),
@@ -364,12 +365,7 @@ libResultsCell : Ref (Option (List (String, (Int, Result String Int))))
 libResultsCell = Ref None
 
 libResults : Unit -> <Exec, IO> List (String, (Int, Result String Int))
-libResults () = match !libResultsCell
-  Some v => v
-  None =>
-    let v = resultsOfKind LibRow
-    libResultsCell := Some v
-    v
+libResults () = cachedResults LibRow libResultsCell
 
 -- Grades one `pds/lib/`/`pds/shell/` module's floor, same shape as
 -- `floorExpectation`.
@@ -539,11 +535,16 @@ resultsCell : Ref (Option (List (String, (Int, Result String Int))))
 resultsCell = Ref None
 
 results : Unit -> <Exec, IO> List (String, (Int, Result String Int))
-results () = match !resultsCell
+results () = cachedResults SuiteRow resultsCell
+
+cachedResults : RowKind ->
+  Ref (Option (List (String, (Int, Result String Int)))) ->
+  <Exec, IO> List (String, (Int, Result String Int))
+cachedResults kind cell = match !cell
   Some v => v
   None =>
-    let v = resultsOfKind SuiteRow
-    resultsCell := Some v
+    let v = resultsOfKind kind
+    cell := Some v
     v
 
 {- | Grades one suite's floor. The message names the file and both numbers
@@ -560,11 +561,25 @@ floorExpectation name = match lookup name excluded
 test "pds/test/skeleton_test.mdk executed >= 2 assertions" =
   floorExpectation "skeleton_test"
 
-test "pds/test/httpclient_test.mdk executed >= 12 assertions" =
+test "pds/test/httpclient_test.mdk executed >= 16 assertions" =
   floorExpectation "httpclient_test"
 
-test "pds/test/http_test.mdk executed >= 85 assertions" =
+test "pds/test/http_test.mdk executed >= 86 assertions" =
   floorExpectation "http_test"
+
+vmHttpFloor : String -> <Exec, IO> Expectation
+vmHttpFloor name = match lookup name interpreterSuites
+  None => Fail "missing HTTP suite \{name} in the interpreter roster" "" ""
+  Some floor =>
+    let path = "pds/test/\{name}.mdk"
+    expectFloor
+      "\{path} [vm]"
+      floor
+      (testAssertionCount (underRoot path) ["--engines", "vm"])
+
+test "the VM runs the PDS HTTP client assertions" =
+  vmHttpFloor "httpclient_test"
+test "the VM runs the PDS HTTP parser assertions" = vmHttpFloor "http_test"
 
 test "pds/test/xrpc_test.mdk executed >= 29 assertions" =
   floorExpectation "xrpc_test"
@@ -638,6 +653,9 @@ test "pds/test/egress_census_test.mdk executed >= 9 assertions" =
 test "pds/test/websocket_test.mdk executed >= 43 assertions" =
   floorExpectation "websocket_test"
 
+test "pds/test/datadir_test.mdk executed >= 4 assertions" =
+  floorExpectation "datadir_test"
+
 test "pds/test/event_log_test.mdk executed >= 22 assertions" =
   floorExpectation "event_log_test"
 
@@ -647,7 +665,7 @@ test "pds/test/sync_event_test.mdk executed >= 3 assertions" =
 test "pds/test/route_policy_test.mdk executed >= 4 assertions" =
   floorExpectation "route_policy_test"
 
-test "pds/test/lexicon_corpus_test.mdk executed >= 4 assertions" =
+test "pds/test/lexicon_corpus_test.mdk executed >= 5 assertions" =
   floorExpectation "lexicon_corpus_test"
 
 test "pds/test/lexicon_schemas_test.mdk executed >= 3 assertions" =

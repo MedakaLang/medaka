@@ -1,4 +1,4 @@
--- importing `hidden` is a PrivateNameAccess; `greet` resolves fine.
+-- importing `hidden` is an UnexportedName; `greet` resolves fine.
 import secret.{greet, hidden}
 
 msg : String

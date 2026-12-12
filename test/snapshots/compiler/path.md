@@ -1,12 +1,15 @@
 # META
-source_lines=52
+source_lines=143
 stages=DESUGAR,MARK
 # SOURCE
 -- Compiler-private POSIX-"/" path string operations: dirOf / baseOf, chopExt,
 -- joinPath, stripMdk and modIdOf, shared by the module-entry mains and the
 -- build/test drivers. stdlib/path.mdk is the general path library (dirname,
 -- basename, extname, normalize); these helpers cover only what the compiler
--- itself calls.
+-- itself calls, the one canonicalizing helper, and `hostText`, the host's error
+-- text without its token for a message the CLI prints.
+
+import fs.{errCode}
 
 -- dirname: the path up to (not including) the final "/"; "." if none.
 export
@@ -40,6 +43,58 @@ export
 joinPath : String -> String -> String
 joinPath a b = "\{a}/\{b}"
 
+-- The real path of `path`, or `path` itself when it has none.
+export
+canonicalOrSelf : (path : String) -> <FileRead path> String
+canonicalOrSelf path = resultOr path (canonicalizePath path)
+
+-- The host's own text of an fs or net `Err`, without its leading error token,
+-- for a message the CLI prints as its own (`medaka check x.mdk` on a missing
+-- file says `No such file or directory`).  `fs.errCode` is the one parser of
+-- the token (`TOKEN: text`); a string without a token comes back unchanged.
+-- A string a PROGRAM receives as an `Err` keeps its token, so this is for CLI
+-- rendering only.
+export
+hostText : String -> String
+hostText e = match errCode e
+  "" => e
+  code => stringSlice (stringLength code + 2) (stringLength e) e
+
+-- The CLI's one-line refusal for a path it cannot use: `label path: host text`,
+-- the host text as `hostText` gives it.
+export
+pathFailure : String -> String -> String -> String
+pathFailure label path e = "\{label} \{path}: \{hostText e}"
+
+-- The medaka cache directory, from the values of `MEDAKA_CACHE_DIR`,
+-- `XDG_CACHE_HOME` and `HOME` as `getEnv` gives them, a variable set to the
+-- empty string counting as unset: the first as given, else `medaka` under the
+-- second, else `.cache/medaka` under the third, else `None`.  The object cache
+-- and the package cache both live here.
+-- > cacheRootOf (Some "/c") (Some "/x") (Some "/h")
+-- Some "/c"
+-- > cacheRootOf (Some "") (Some "/x") (Some "/h")
+-- Some "/x/medaka"
+-- > cacheRootOf None None (Some "/h")
+-- Some "/h/.cache/medaka"
+-- > cacheRootOf None (Some "") (Some "")
+-- None
+export
+cacheRootOf : Option String -> Option String -> Option String -> Option String
+cacheRootOf explicit xdg home = match (
+  nonEmpty explicit,
+  nonEmpty xdg,
+  nonEmpty home,
+)
+  (Some dir, _, _) => Some dir
+  (_, Some base, _) => Some (joinPath base "medaka")
+  (_, _, Some user) => Some (joinPath user ".cache/medaka")
+  _ => None
+
+nonEmpty : Option String -> Option String
+nonEmpty (Some "") = None
+nonEmpty value = value
+
 -- Drop a trailing ".mdk".
 export
 stripMdk : String -> String
@@ -50,12 +105,49 @@ stripMdk s =
   else
     s
 
--- Module id from a path: basename with the ".mdk" extension stripped.
+-- A file's basename with the ".mdk" extension stripped.  Not a loader module id
+-- (no root, no collision rule): it labels the files a harness entry reads in
+-- `compiler/entries/resolve_modules_main.mdk`, which loads no graph.
 export
 modIdOf : String -> String
 modIdOf path = stripMdk (baseName path)
+
+-- The path that leads from the directory [from] to [to], both canonical
+-- absolute paths: one `..` for each directory of [from] below their common
+-- prefix, then the rest of [to]; `./` leads a path that goes only downward.
+export
+relativeBetween : String -> String -> String
+relativeBetween from to = relativeFrom (pathSegments from) (pathSegments to)
+
+relativeFrom : List String -> List String -> String
+relativeFrom (f :: fs) (t :: ts)
+  | f == t = relativeFrom fs ts
+relativeFrom [] [] = "."
+relativeFrom [] ts = "./" ++ joinSegments ts
+relativeFrom fs ts = joinSegments (map (_ => "..") fs ++ ts)
+
+joinSegments : List String -> String
+joinSegments [] = ""
+joinSegments [s] = s
+joinSegments (s :: rest) = "\{s}/\{joinSegments rest}"
+
+-- The non-empty segments of a `/`-separated path, as stdlib `path.segments`
+-- gives them.  `import path` from this module names this module, not the
+-- stdlib's, so that function cannot be imported here.
+pathSegments : String -> List String
+-- lint-disable-next-line rule-stdlib-reimpl
+pathSegments path = match stringIndexOf "/" path
+  Some i =>
+    keepSegment (stringSlice 0 i path)
+      ++ pathSegments (stringSlice (i + 1) (stringLength path) path)
+  None => keepSegment path
+
+keepSegment : String -> List String
+keepSegment "" = []
+keepSegment s = [s]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("fs") ((mem "errCode" false))))
 (DTypeSig true "dirOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "dirOf" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "path"))) (arm (PCon "None") () (ELit (LString ".")))))
 (DTypeSig true "baseOf" (TyFun (TyCon "String") (TyCon "String")))
@@ -66,12 +158,40 @@ modIdOf path = stripMdk (baseName path)
 (DFunDef false "chopExt" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "path")) (arm (PCon "Some" (PVar "d")) () (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "s")) () (EIf (EBinOp ">" (EVar "s") (EVar "d")) (EVar "path") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "path")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "path"))))) (arm (PCon "None") () (EVar "path"))))
 (DTypeSig true "joinPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "joinPath" ((PVar "a") (PVar "b")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString ""))))
+(DTypeSig true "canonicalOrSelf" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "String"))))
+(DFunDef false "canonicalOrSelf" ((PVar "path")) (EApp (EApp (EVar "resultOr") (EVar "path")) (EApp (EVar "canonicalizePath") (EVar "path"))))
+(DTypeSig true "hostText" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "hostText" ((PVar "e")) (EMatch (EApp (EVar "errCode") (EVar "e")) (arm (PLit (LString "")) () (EVar "e")) (arm (PVar "code") () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "code")) (ELit (LInt 2)))) (EApp (EVar "stringLength") (EVar "e"))) (EVar "e")))))
+(DTypeSig true "pathFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "pathFailure" ((PVar "label") (PVar "path") (PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString ""))))
+(DTypeSig true "cacheRootOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "cacheRootOf" ((PVar "explicit") (PVar "xdg") (PVar "home")) (EMatch (ETuple (EApp (EVar "nonEmpty") (EVar "explicit")) (EApp (EVar "nonEmpty") (EVar "xdg")) (EApp (EVar "nonEmpty") (EVar "home"))) (arm (PTuple (PCon "Some" (PVar "dir")) PWild PWild) () (EApp (EVar "Some") (EVar "dir"))) (arm (PTuple PWild (PCon "Some" (PVar "base")) PWild) () (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "base")) (ELit (LString "medaka"))))) (arm (PTuple PWild PWild (PCon "Some" (PVar "user"))) () (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "user")) (ELit (LString ".cache/medaka"))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "nonEmpty" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "nonEmpty" ((PCon "Some" (PLit (LString "")))) (EVar "None"))
+(DFunDef false "nonEmpty" ((PVar "value")) (EVar "value"))
 (DTypeSig true "stripMdk" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripMdk" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 4)))) (EVar "n")) (EVar "s")) (ELit (LString ".mdk")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 4)))) (EVar "s")) (EVar "s")))))
 (DTypeSig true "modIdOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "modIdOf" ((PVar "path")) (EApp (EVar "stripMdk") (EApp (EVar "baseName") (EVar "path"))))
+(DTypeSig true "relativeBetween" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "relativeBetween" ((PVar "from") (PVar "to")) (EApp (EApp (EVar "relativeFrom") (EApp (EVar "pathSegments") (EVar "from"))) (EApp (EVar "pathSegments") (EVar "to"))))
+(DTypeSig false "relativeFrom" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "relativeFrom" ((PCons (PVar "f") (PVar "fs")) (PCons (PVar "t") (PVar "ts"))) (EIf (EBinOp "==" (EVar "f") (EVar "t")) (EApp (EApp (EVar "relativeFrom") (EVar "fs")) (EVar "ts")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "relativeFrom" ((PList) (PList)) (ELit (LString ".")))
+(DFunDef false "relativeFrom" ((PList) (PVar "ts")) (EBinOp "++" (ELit (LString "./")) (EApp (EVar "joinSegments") (EVar "ts"))))
+(DFunDef false "relativeFrom" ((PVar "fs") (PVar "ts")) (EApp (EVar "joinSegments") (EBinOp "++" (EApp (EApp (EVar "map") (ELam (PWild) (ELit (LString "..")))) (EVar "fs")) (EVar "ts"))))
+(DTypeSig false "joinSegments" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
+(DFunDef false "joinSegments" ((PList)) (ELit (LString "")))
+(DFunDef false "joinSegments" ((PList (PVar "s"))) (EVar "s"))
+(DFunDef false "joinSegments" ((PCons (PVar "s") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "joinSegments") (EVar "rest")))) (ELit (LString ""))))
+(DTypeSig false "pathSegments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "pathSegments" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "i")) () (EBinOp "++" (EApp (EVar "keepSegment") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "path"))) (EApp (EVar "pathSegments") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "path"))) (EVar "path"))))) (arm (PCon "None") () (EApp (EVar "keepSegment") (EVar "path")))))
+(DTypeSig false "keepSegment" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "keepSegment" ((PLit (LString ""))) (EListLit))
+(DFunDef false "keepSegment" ((PVar "s")) (EListLit (EVar "s")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("fs") ((mem "errCode" false))))
 (DTypeSig true "dirOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "dirOf" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "path"))) (arm (PCon "None") () (ELit (LString ".")))))
 (DTypeSig true "baseOf" (TyFun (TyCon "String") (TyCon "String")))
@@ -82,7 +202,34 @@ modIdOf path = stripMdk (baseName path)
 (DFunDef false "chopExt" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "path")) (arm (PCon "Some" (PVar "d")) () (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "s")) () (EIf (EBinOp ">" (EVar "s") (EVar "d")) (EVar "path") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "path")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "path"))))) (arm (PCon "None") () (EVar "path"))))
 (DTypeSig true "joinPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "joinPath" ((PVar "a") (PVar "b")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString ""))))
+(DTypeSig true "canonicalOrSelf" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "String"))))
+(DFunDef false "canonicalOrSelf" ((PVar "path")) (EApp (EApp (EVar "resultOr") (EVar "path")) (EApp (EVar "canonicalizePath") (EVar "path"))))
+(DTypeSig true "hostText" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "hostText" ((PVar "e")) (EMatch (EApp (EVar "errCode") (EVar "e")) (arm (PLit (LString "")) () (EVar "e")) (arm (PVar "code") () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "code")) (ELit (LInt 2)))) (EApp (EVar "stringLength") (EVar "e"))) (EVar "e")))))
+(DTypeSig true "pathFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "pathFailure" ((PVar "label") (PVar "path") (PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString ""))))
+(DTypeSig true "cacheRootOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "cacheRootOf" ((PVar "explicit") (PVar "xdg") (PVar "home")) (EMatch (ETuple (EApp (EVar "nonEmpty") (EVar "explicit")) (EApp (EVar "nonEmpty") (EVar "xdg")) (EApp (EVar "nonEmpty") (EVar "home"))) (arm (PTuple (PCon "Some" (PVar "dir")) PWild PWild) () (EApp (EVar "Some") (EVar "dir"))) (arm (PTuple PWild (PCon "Some" (PVar "base")) PWild) () (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "base")) (ELit (LString "medaka"))))) (arm (PTuple PWild PWild (PCon "Some" (PVar "user"))) () (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "user")) (ELit (LString ".cache/medaka"))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "nonEmpty" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "nonEmpty" ((PCon "Some" (PLit (LString "")))) (EVar "None"))
+(DFunDef false "nonEmpty" ((PVar "value")) (EVar "value"))
 (DTypeSig true "stripMdk" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripMdk" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 4)))) (EVar "n")) (EVar "s")) (ELit (LString ".mdk")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 4)))) (EVar "s")) (EVar "s")))))
 (DTypeSig true "modIdOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "modIdOf" ((PVar "path")) (EApp (EVar "stripMdk") (EApp (EVar "baseName") (EVar "path"))))
+(DTypeSig true "relativeBetween" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "relativeBetween" ((PVar "from") (PVar "to")) (EApp (EApp (EVar "relativeFrom") (EApp (EVar "pathSegments") (EVar "from"))) (EApp (EVar "pathSegments") (EVar "to"))))
+(DTypeSig false "relativeFrom" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "relativeFrom" ((PCons (PVar "f") (PVar "fs")) (PCons (PVar "t") (PVar "ts"))) (EIf (EBinOp "==" (EVar "f") (EVar "t")) (EApp (EApp (EVar "relativeFrom") (EVar "fs")) (EVar "ts")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "relativeFrom" ((PList) (PList)) (ELit (LString ".")))
+(DFunDef false "relativeFrom" ((PList) (PVar "ts")) (EBinOp "++" (ELit (LString "./")) (EApp (EVar "joinSegments") (EVar "ts"))))
+(DFunDef false "relativeFrom" ((PVar "fs") (PVar "ts")) (EApp (EVar "joinSegments") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam (PWild) (ELit (LString "..")))) (EVar "fs")) (EVar "ts"))))
+(DTypeSig false "joinSegments" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
+(DFunDef false "joinSegments" ((PList)) (ELit (LString "")))
+(DFunDef false "joinSegments" ((PList (PVar "s"))) (EVar "s"))
+(DFunDef false "joinSegments" ((PCons (PVar "s") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "joinSegments") (EVar "rest")))) (ELit (LString ""))))
+(DTypeSig false "pathSegments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "pathSegments" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "i")) () (EBinOp "++" (EApp (EVar "keepSegment") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "path"))) (EApp (EVar "pathSegments") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "path"))) (EVar "path"))))) (arm (PCon "None") () (EApp (EVar "keepSegment") (EVar "path")))))
+(DTypeSig false "keepSegment" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "keepSegment" ((PLit (LString ""))) (EListLit))
+(DFunDef false "keepSegment" ((PVar "s")) (EListLit (EVar "s")))

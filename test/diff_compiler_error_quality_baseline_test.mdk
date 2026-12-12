@@ -10,7 +10,7 @@ import compiler_cli_test_support.{chompNewlines}
 import fs.{fixtureFiles}
 import list.{sort}
 import path.{basename, dirname, stem}
-import string.{endsWith, lines, replaceAll, startsWith, toLower, unlines}
+import string.{endsWith, lines, replaceAll, startsWith, toLowerAscii, unlines}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqualText, fail
 }
@@ -43,7 +43,7 @@ subcommandFor stage =
    case-insensitive), where the exhaustiveness warnings are printed. -}
 isDiagLine : String -> Bool
 isDiagLine l =
-  let t = toLower l
+  let t = toLowerAscii l
   startsWith "warning:" t || startsWith "error:" t
 
 stripNewlines : String -> String

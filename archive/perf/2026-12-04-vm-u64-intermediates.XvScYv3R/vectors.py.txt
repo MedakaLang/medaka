@@ -1,0 +1,42 @@
+"""Check full arithmetic corpora and SQLite rowids using an installed VM."""
+import os
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+source, install, output = (Path(arg).resolve() for arg in sys.argv[1:])
+output.mkdir()
+env = {k: v for k, v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_"))}
+env.update(MEDAKA_ROOT=str(install), MEDAKA_STRICT="1", MEDAKA_VM_LINK="require")
+
+def run(name, entry, *args):
+    route = output / (name + ".route")
+    result = subprocess.run([install / "medaka", "run", "--engine=vm", entry, *args],
+                            cwd=output, env=dict(env, MEDAKA_VM_LINK_REPORT=str(route)),
+                            capture_output=True, check=True, timeout=600)
+    assert not result.stderr, result.stderr
+    evidence = route.read_text()
+    assert "path=linked " in evidence and "libraryFrames=0" in evidence and "lowered=user" in evidence
+    return result.stdout.decode()
+
+pds = source / "pds/test"
+for name, count in (("field", 944), ("scalar", 1028)):
+    result = run(name, pds / (name + "_vectors_main.mdk"),
+                 pds / "vectors" / (name + "_reference_corpus.txt"))
+    assert result.endswith(f"counted: {count}/{count} rows ok, 0 skipped (stride 1)\nTOTAL: PASS\n"), result
+    print(name, count, flush=True)
+
+keys = [-(1 << 60), -17, -1, 0, 1, 127, 128, 16383, 16384, (1 << 55) - 1, (1 << 58), (1 << 61) - 1]
+rows = [(k, "row " + str(k)) for k in keys]
+original = output / "input.db"
+with sqlite3.connect(original) as db:
+    db.execute("create table numbers(label text)")
+    db.executemany("insert into numbers(rowid, label) values(?, ?)", rows)
+copy = output / "output.db"
+stdout = run("sqlite-rowids", source / "sqlite/rowid_roundtrip_demo.mdk", original, copy)
+assert stdout == f"wrote {copy}\n", stdout
+with sqlite3.connect(copy.as_uri() + "?mode=ro", uri=True) as db:
+    assert db.execute("pragma integrity_check").fetchall() == [("ok",)]
+    assert db.execute("select rowid, label from numbers order by rowid").fetchall() == rows
+print("SQLite", len(rows), "rowids", flush=True)

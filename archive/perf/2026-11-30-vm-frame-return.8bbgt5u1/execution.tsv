@@ -1,0 +1,13 @@
+variant	fixture	result	steps	frames	words	instructions	instructions_per_step
+before	fib	75025	3034812	26	79	259063058	85.36
+before	tail	8000	120015	2	9	9536727	79.46
+before	depth	8000	104012	8002	32006	9996969	96.11
+before	list	8000	440037	2	17	34975574	79.48
+inline-frame-push	fib	75025	3034812	26	79	251900825	83.0
+inline-frame-push	tail	8000	120015	2	9	9624625	80.2
+inline-frame-push	depth	8000	104012	8002	32006	9765025	93.88
+inline-frame-push	list	8000	440037	2	17	35352312	80.34
+return-and-shrink	fib	75025	3034812	26	79	249837146	82.32
+return-and-shrink	tail	8000	120015	2	9	9472604	78.93
+return-and-shrink	depth	8000	104012	8002	32006	9700858	93.27
+return-and-shrink	list	8000	440037	2	17	34728270	78.92

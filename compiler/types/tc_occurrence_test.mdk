@@ -46,7 +46,7 @@ import types.solver_contract.{
   Wanted(..),
 }
 import types.evidence_complete.{
-  Inner,
+  Inner(..),
   innerNone,
 }
 import support.ordmap.{
@@ -123,6 +123,7 @@ import types.tc_test_support.{
   intTy,
   scoped,
   snd3,
+  stamped,
   varM,
 }
 import types.tc_unify.{
@@ -271,7 +272,11 @@ markedAs : ModuleCtx ->
   String ->
   OrdMap (List (List Pat, Expr))
 markedAs m mm members src =
-  markGroupClauses mm (envFor m) members (groupedOf src)
+  markGroupClauses
+    mm
+    (envFor m)
+    members
+    (parse src |> stamped |> groupedOfDecls)
 
 -- The bodies of [name]'s clauses in [grouped], in source order.
 export
@@ -286,13 +291,13 @@ nodesOf (EBinOp _ l r ev) = minted "op" ev ++ nodesOf l ++ nodesOf r
 nodesOf (EUnOp _ x ev) = minted "op" ev ++ nodesOf x
 nodesOf (EFieldAccess e _ ev) = minted "head" ev ++ nodesOf e
 nodesOf (ENumLit _ ev _) = minted "lit" ev
-nodesOf (EMethodAt _ ev) = minted "method" ev
-nodesOf (EDictAt _ ev) = minted "dict" ev
+nodesOf (EMethodAt _ _ ev) = minted "method" ev
+nodesOf (EDictAt _ _ ev) = minted "dict" ev
 nodesOf (EApp f x) = nodesOf f ++ nodesOf x
 nodesOf (ELoc _ e) = nodesOf e
 nodesOf (ELam _ e) = nodesOf e
 nodesOf (ETuple es) = flatMap nodesOf es
-nodesOf (ELit _ | EVar _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EInfix _ _ _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EDoOrigin _ _ | EWideLit _ _ _ _) =
+nodesOf (ELit _ | EVar _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EInfix _ _ _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EDoOrigin _ _ | EWideLit _ _ _ _) =
   []
 
 -- The node [kind] with id [ev], when [ev] was minted; the parser leaves a node unminted.
@@ -577,7 +582,12 @@ test "a monomorphic scheme instantiates to its own type" =
 -- The clauses of [src], grouped the way a group's map keeps them.
 export
 groupedOf : String -> OrdMap (List (List Pat, Expr))
-groupedOf src =
+groupedOf src = groupedOfDecls (parse src)
+
+-- The clauses of [decls], grouped the way a group's map keeps them.
+export
+groupedOfDecls : List Decl -> OrdMap (List (List Pat, Expr))
+groupedOfDecls decls =
   fold
     (m (name, clause) =>
       omInsert name (clause :: optionOr [] (omLookup name m)) m)
@@ -586,7 +596,7 @@ groupedOf src =
       (d => match d
         DFunDef _ name pats body _ _ => [(name, (pats, body))]
         _ => [])
-      (parse src))
+      decls)
 
 -- ── the ordinary-return probes ────────────────────────────────────────────
 

@@ -128,7 +128,7 @@ mkdir -p "$AGG_ROOT"
   echo "main = 0"
 } > "$AGG_ROOT/typecheck_gate_all.mdk"
 
-out="$(cd "$ROOT" && "$SELF" "$RT" "$CORE" "$AGG_ROOT/typecheck_gate_all.mdk" compiler stdlib "$AGG_ROOT" 2>&1)"
+out="$(cd "$ROOT" && "$SELF" "$RT" "$CORE" "$AGG_ROOT/typecheck_gate_all.mdk" "$AGG_ROOT" compiler stdlib 2>&1)"
 status=$?
 
 if [ "$status" -ne 0 ]; then
@@ -294,12 +294,40 @@ compiler/tools/prop_runner_test.mdk"
 # `unresolved` and reads that atom back, so it reproduces an origin a frozen row
 # already held and acquires none. `frontend/ast_codec.mdk` and its sibling test do
 # the same for the elaborated tree: they name the constructor to write and read it.
-originun_allowed="compiler/frontend/ast.mdk
+# `frontend/parser.mdk`, `frontend/desugar.mdk` and `entries/fuzz_gen_main.mdk` build the
+# four nodes that carry a constructor origin (`PCon`, `PRec`, `ERecordCreate`,
+# `EVariantUpdate`) BEFORE resolve, where the field has no answer yet, so they write the
+# sentinel directly; the `*_test.mdk` files listed build the same nodes as inputs. Two
+# post-resolve files are here for a reason each: `ir/core_ir_eval.mdk` reads a `PCon` back
+# from a Core IR head, which carries no origin and names a constructor that may be a
+# user's, so `OriginBuiltin` would be false (I6.3 speaks of the typechecked surface tree,
+# which this is not); `frontend/exhaust.mdk` builds witness patterns from an oracle's
+# constructor NAME alone, for rendering, and never reads them back by identity. Every
+# other post-resolve rebuild carries the origin it matched or writes `OriginBuiltin`.
+# `frontend/resolved_check.mdk` is validator clause 1's origin half: it matches the
+# sentinel to report a head left without a declaring module, and builds none.
+originun_allowed="compiler/backend/bc_emit_pattern_test.mdk
+compiler/backend/package_identity_sexp_test.mdk
+compiler/backend/wasm_fn_values_test.mdk
+compiler/entries/fuzz_gen_main.mdk
+compiler/eval/eval_test.mdk
+compiler/frontend/ast.mdk
 compiler/frontend/ast_codec.mdk
 compiler/frontend/ast_codec_test.mdk
+compiler/frontend/ast_test.mdk
+compiler/frontend/desugar.mdk
+compiler/frontend/exhaust.mdk
+compiler/frontend/exhaust_test.mdk
+compiler/frontend/parser.mdk
 compiler/frontend/resolve.mdk
+compiler/frontend/resolved_check.mdk
+compiler/frontend/resolved_check_test.mdk
+compiler/ir/core_ir_eval.mdk
+compiler/ir/core_ir_lower_test.mdk
 compiler/ir/core_ir_sexp.mdk
 compiler/ir/core_ir_sexp_parse.mdk
+compiler/ir/core_opt_simplify_test.mdk
+compiler/ir/core_walk_test.mdk
 compiler/tools/check_policy.mdk
 compiler/tools/native_props_test.mdk
 compiler/tools/prop_plan.mdk
@@ -316,7 +344,8 @@ compiler/types/tc_mono.mdk
 compiler/types/tc_solve.mdk
 compiler/types/tc_solve_givens.mdk
 compiler/types/tc_stamp.mdk
-compiler/types/tc_state.mdk"
+compiler/types/tc_state.mdk
+compiler/types/tc_test_support.mdk"
 tyconun_actual=$(ratchet_producer_files 'tyConUnresolved')
 if [ "$tyconun_actual" != "$tyconun_allowed" ]; then
   echo "FAIL: the #1110 \`tyConUnresolved\` producer set changed."
@@ -485,8 +514,12 @@ stampTy names (ty@(TyCon { tyConName, tyConOrigin = OriginUnresolved })) =' || e
 # These sites observe origins or restore their explicit serialized value.
 check_origin_observers compiler/ir/core_ir_sexp.mdk \
   'OriginUnresolved => "unresolved"' || exit 1
+# `core_ir_sexp_parse.mdk` also rebuilds the two pattern nodes it reads from IR text,
+# whose sexp prints no constructor origin.
 check_origin_observers compiler/ir/core_ir_sexp_parse.mdk \
-  'SAtom "unresolved" => OriginUnresolved' || exit 1
+  'PCon (toStr name) OriginUnresolved (map toPat args)
+PRec (toStr name) OriginUnresolved (map toRecPatField fields) (toBool rest)
+SAtom "unresolved" => OriginUnresolved' || exit 1
 check_origin_observers compiler/tools/check_policy.mdk \
   'frozenOrigin OriginUnresolved = "unresolved"' || exit 1
 check_origin_observers compiler/types/capability_manifest.mdk \
@@ -593,6 +626,9 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # `cellHeadKey`'s arm eliminates the origin of a `data`/`newtype` head to a lookup
 # key (`cellTypeHeads`); it constructs no node, and keeping the match exhaustive
 # is why it names the constructor rather than ending in a wildcard.
+# `tc_test_support.mdk` binds `noCtorOrigin = OriginUnresolved` once and the `tc_*_test.mdk`
+# files that build the constructor-origin nodes as inputs import that name, so their
+# pattern and record fixtures add one line here rather than one per fixture.
 tc_originun_allowed="(OriginUnresolved, _) => a.irName == b.irName
 (OriginUnresolved, _) => givenAnswerResidual g
 (_, OriginUnresolved) => a.irName == b.irName
@@ -609,6 +645,7 @@ ifaceRefBare n = IfaceRef { irName = n, irOrigin = OriginUnresolved }
 ifaceRefNone = IfaceRef { irName = \"\", irOrigin = OriginUnresolved }
 implKeyTc iface tys = implRouteKeyWord OriginUnresolved iface tys None
 implOrigin = OriginUnresolved,
+noCtorOrigin = OriginUnresolved
 originPhrase OriginUnresolved = \"an unknown module\"
 tconUnresolved n = TCon n OriginUnresolved"
 tc_originun_actual=$(grep -hw 'OriginUnresolved' "$ROOT/compiler/types/typecheck.mdk" "$ROOT"/compiler/types/tc_*.mdk \
@@ -798,6 +835,11 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     review fix, #500): the `main : Async` driver rewrite must fire only for the
 #     stdlib `async` module's type, so this READS the origin against a literal —
 #     the bare-name match it replaced rewrote a user type named `Async` too.
+#   `(Some (TCon x ox), Some (TCon y oy)) => not (sameTyConHead x ox y oy)`  —
+#     `spineHeadsClash` (`compiler/types/tc_mono.mdk`): whether two spines are headed
+#     by different constructors, asked through `sameTyConHead` as `unifyN` asks it of
+#     two bare heads. It words a mismatch that `unify` has already refused (the whole
+#     types, not an argument pair) and decides nothing about acceptance.
 #
 # 🚨 THIS LIST IS THE ONLY PLACE THE COMPARISON SET IS ENUMERATED MECHANICALLY.
 # ANY further comparison added without listing it here FAILS this gate, which is the
@@ -808,6 +850,7 @@ mono_tcon_allowed="| TCon String TyConOrigin
 TCon n o => Some (headKeyOfCon o n)
 (TCon n1 o1, TCon n2 o2) =>
 TCon \"Async\" (OriginModule \"async\") => True
+(Some (TCon x ox), Some (TCon y oy)) => not (sameTyConHead x ox y oy)
 unifyN dyn (ta@(TCon a oa)) (tb@(TCon b ob)) =
 cohGoR _ (TCon a oa) (TCon b ob) = sameTyConHead a oa b ob
 TCon a oa => match s
@@ -865,19 +908,20 @@ echo "  ok: $mono_tcon_mints Mono.TCon mint(s) + $mono_tcon_pats origin-binding 
 # authority is resolve's own `primitiveTypes` rather than a second hand-kept list here.
 #
 # ⚠️ WHAT THIS CHECK ACTUALLY BUYS, stated because the first cut claimed something
-# stronger and false ("one list read by both layers, so they cannot disagree"). The
-# `Ty` layer does NOT answer *from* `primitiveTypes`: `tyOriginScope`
-# (compiler/frontend/resolve.mdk) is a LAST-WINS fold whose builtin layer has the
-# LOWEST precedence, under prelude, imports and the module's own declarations. What
-# closes the gap is a different fact -- `primitiveTypes` is ALSO the duplicate-type
-# seed (`duplicateErrors`'s `typeSeed = primitiveTypes ++ …`, unconditional), so no
-# module can declare a TYPE of one of these names and the higher layers are empty at
-# those keys. Measured: `data List a = …` -> `Duplicate type: List`.
+# stronger and false ("one list read by both layers, so they cannot disagree"). The `Ty`
+# layer does NOT answer *from* `primitiveTypes`: the scope's answer (the prelude rung of
+# the module's scope, compiler/frontend/name_scope.mdk) gives builtin heads the LOWEST
+# rung, under prelude, imports and the module's own declarations. What closes the gap is
+# a different fact -- `primitiveTypes` is ALSO the duplicate-type seed
+# (`duplicateErrors`'s `typeSeed = primitiveTypes ++ …`, unconditional), so no module
+# can declare a TYPE of one of these names and the higher layers are empty at those
+# keys. Measured: `data List a = …` -> `Duplicate type: List`.
 #
 # ⚠️ Only the TYPE namespace: `primitiveTypes` does not seed `ifaceSeed`, so
 # `interface Int a where …` is accepted (measured, exit 0). It cannot collide here
-# because interfaces are keyed `iface:<Name>` while the builtin layer holds the bare
-# name -- witness `test/references_fixtures/iface_ty_collide/`.
+# because an interface occurrence asks the scope in the interface namespace while the
+# builtin layer answers only the type namespace -- witness
+# `test/references_fixtures/iface_ty_collide/`.
 #
 # 🚨 THEREFORE THIS CHECK IS MEMBERSHIP, NOT AGREEMENT, AND CANNOT SEE THE DAY THAT
 # CHANGES. If duplicate-type rejection is ever relaxed -- resolve's own comment
@@ -1036,7 +1080,7 @@ require_signature_scope() {
     exit 1
   fi
 }
-require_signature_flat 'registerReqSlots : ModuleCtx -> ScopeId -> List (String, Mono) -> Int -> List Require -> Unit'
+require_signature_flat 'registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int -> List Require -> Unit'
 require_signature_flat 'recordCallObligations : ModuleCtx -> List CSlot -> List Mono -> List (List Mono) -> Unit'
 require_signature_flat 'dedupPredicateSlotEntry : (String, List PredicateSlot) -> (String, List PredicateSlot)'
 require_signature_flat 'pushGiven : GraphCtx -> GivenMatch -> GivenProvenance -> PredicateSlot -> EvidenceBinderId -> Unit'

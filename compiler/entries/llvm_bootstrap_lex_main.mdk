@@ -27,7 +27,8 @@ import types.extern_source.{externSourceHeadRows}
 
 import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
-import frontend.ast.{externDecls, Decl}
+import frontend.ast.{externDecls}
+import frontend.resolve.{ResolvedProgram, resolvedRuntime}
 import types.typecheck.{
   checkedFfiExternTypeNamesModules,
   elaborateModulesWithReport,
@@ -57,15 +58,11 @@ export
 oracleMain : Unit -> <IO> Unit
 oracleMain () = driveModules runEmit
 
-runEmit : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  <IO> Unit
-runEmit inputs runtimeDecls coreDecls modules =
+runEmit : DriveInputs -> ResolvedProgram -> <IO> Unit
+runEmit inputs resolved =
+  let runtimeDecls = resolvedRuntime resolved
   -- #2809: elaborate the program as written, then mangle its elaborated trees.
-  let (elab, _, outputs) =
-    elaborateModulesWithReport inputs False None runtimeDecls coreDecls modules
+  let (elab, _, outputs) = elaborateModulesWithReport inputs False None resolved
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let evTable = elab.erEvidence

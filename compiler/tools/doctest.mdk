@@ -25,6 +25,7 @@ import frontend.ast.{Decl(..), UsePath(..), preludeAlias}
 import frontend.parser.{parseLocatedResult, parseErrorMessage}
 import frontend.desugar.{desugar, moduleAliases, qualifyAliasRefsWith}
 import support.util.{listLen, reverseL, joinNl, startsWith, splitNl, isEmptyL}
+import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
 import regex.{Regex, mustCompile, isMatch, find}
 import string.{repeat, trimAscii}
@@ -84,17 +85,21 @@ runDetails (RunResult _ _ _ _ d) = d
 -- Which execution engine renders an example's actual value. `EngInterp` is
 -- today's tree-walking interpreter (compiler/eval/eval.mdk); `EngNative`
 -- compiles the module under test to a real native binary and runs it (Stage 2,
--- `compiler/tools/native_doctest.mdk`). A `RunResult` itself doesn't carry
--- which engine produced it — this type exists purely to SELECT the engine at a
--- call site and to name it when reporting, so callers can derive labels/JSON
--- fields from the engine(s) actually run instead of hardcoding a string that
--- would start lying the day a second engine ships.
-public export data Engine = EngInterp | EngNative
+-- `compiler/tools/native_doctest.mdk`); `EngWasm` builds the same probe for
+-- `wasmgc/node` and runs it under Node (`compiler/tools/probe_backend.mdk`).
+-- A `RunResult` itself doesn't carry which engine produced it — this type
+-- exists purely to SELECT the engine at a call site and to name it when
+-- reporting, so callers can derive labels/JSON fields from the engine(s)
+-- actually run instead of hardcoding a string that would start lying the day a
+-- second engine ships.
+public export data Engine = EngInterp | EngNative | EngWasm | EngVm
 
 export
 engineName : Engine -> String
 engineName EngInterp = "eval"
 engineName EngNative = "native"
+engineName EngWasm = "wasm"
+engineName EngVm = "vm"
 
 -- ── reporting ────────────────────────────────────────────────────────────
 -- The per-example `ok`/`FAIL`/`ERROR` lines and the `(F failed, E errors)`
@@ -305,9 +310,9 @@ blockWithFences c = (clLine c, "--") :: expandBlock c ++ [(clLine c, "--")]
 -- An example with an expected line is rendered through the user-facing `debug`
 -- (so the comparison is against the language's own Debug contract, matching
 -- ppValue (VString s) = s); a smoke example stays raw.  Either way the binding
--- is a unit function, `__dt_i__ () = rhs`, and every engine calls it.
+-- is a unit function, written `__dt_i__ () = rhs` and renamed to `synthBinderName i`
+-- once parsed, and every engine calls it under the renamed binder.
 
-export
 synthName : Int -> String
 synthName i = "__dt_" ++ intToString i ++ "__"
 
@@ -317,8 +322,8 @@ synthSrc : Int -> Example -> String
 synthSrc i ex = synthSrcNamed (synthName i) ex
 
 -- Native probes give synthesized bindings a per-run name so target source
--- cannot capture them. The evaluator keeps `synthName` as its stable lookup
--- convention through the adapter above.
+-- cannot capture them.  The evaluator reads the parsed binding, which
+-- `buildSynthResults` renames to `synthBinderName`.
 export
 synthSrcNamed : String -> Example -> String
 synthSrcNamed name ex =
@@ -348,6 +353,10 @@ synthSrcNamed name ex =
 -- reads that table from `targetDecls`; `qualifyAliasRefsWith` applies it to
 -- the synth decl the same way `desugar` applies a module's own aliases to
 -- itself.
+--
+-- The parsed binder of example i is renamed to `synthBinderName i`, a name no
+-- module can declare, so a module's own `__dt_i__` neither collides with an
+-- example nor is read for it, by resolve or by the interpreter.
 export
 buildSynthResults : List Decl ->
   List Example ->
@@ -367,13 +376,44 @@ synthOne : List String -> Int -> Example -> Result String (List Decl)
 synthOne aliases i ex =
   let pad = repeat (exampleLine ex - 1) "\n"
   match parseLocatedResult (pad ++ synthSrc i ex)
-    Ok ds => Ok (desugar (qualifyAliasRefsWith aliases ds))
-    Err e => Err (parseErrorMessage e)
+    Ok ds =>
+      Ok (map (renameSynthBinder i) (desugar (qualifyAliasRefsWith aliases ds)))
+    Err e => Err ("parse error: " ++ parseErrorMessage e)
 
--- The decls to actually elaborate/run: every example that parsed, concatenated
--- in order.  A failed example contributes NO decl (and so no `__dt_i__`
--- binding) — its outcome is reported straight from `synthResults` in
--- the per-example result builder, without ever reaching `lookupBinding`.
+renameSynthBinder : Int -> Decl -> Decl
+renameSynthBinder i (DFunDef pub name ps body loc bid)
+  | name == synthName i = DFunDef pub (synthBinderName i) ps body loc bid
+renameSynthBinder _ d = d
+
+-- The `$` puts it out of every module's reach, as for desugar's generated
+-- binders.
+export
+synthBinderName : Int -> String
+synthBinderName i = "$dt$" ++ intToString i
+
+-- An example whose doctest line carries a message in [lineErrors] fails with
+-- that message instead of running: its binding is dropped from the decls every
+-- engine elaborates, and it is reported from its synth result.  An example
+-- that already failed to parse keeps its parse error.
+export
+withLineErrors : OrdMap String ->
+  List Example ->
+  List (Result String (List Decl)) ->
+  List (Result String (List Decl))
+withLineErrors _ [] _ = []
+withLineErrors _ _ [] = []
+withLineErrors lineErrors (ex :: rest) (sr :: srRest) =
+  let here = match sr
+    Ok _ => match omLookup (intToString (exampleLine ex)) lineErrors
+      Some msg => Err msg
+      None => sr
+    Err _ => sr
+  here :: withLineErrors lineErrors rest srRest
+
+-- The decls to resolve and elaborate: every example that parsed, concatenated
+-- in order.  A failed example contributes NO decl (and so no binding) — its
+-- outcome is reported straight from `synthResults` in the per-example result
+-- builder, without ever reaching `lookupBinding`.
 export
 buildSynthDecls : List (Result String (List Decl)) -> List Decl
 buildSynthDecls synthResults = concatOkDecls synthResults
@@ -394,7 +434,7 @@ concatOkDecls ((Err _) :: rest) = concatOkDecls rest
 -- `examples`: Ok (the debug-rendered actual) or Err (that example's own
 -- run/lookup failure, e.g. "could not evaluate: <expr>"). A native engine
 -- implements this contract directly; the interpreter arm (test_cmd.mdk) is a
--- thin adapter over `lookupBinding (synthName i) env`, applying it to `()`.
+-- thin adapter over `lookupBinding (synthBinderName i) env`, applying it to `()`.
 
 export
 buildDetailsFrom : Result String (List (Result String String)) ->
@@ -418,10 +458,9 @@ detailsGoFrom (Ok rendered) synthResults examples =
   detailsGoOk rendered synthResults examples
 
 -- Whole-file error: every example is Errored with that message, UNLESS its
--- own synth failed to parse — a parse error is reported at its own location
--- and never conflated with the whole-file failure (mirrors the pre-Stage-1
--- result builder's `_ (Err msg) i ex` catch-all, which fired
--- regardless of the env/render outcome).
+-- own synth failed (a parse error, or a name error `withLineErrors` folded in)
+-- — that failure is reported at its own location and never conflated with the
+-- whole-file failure.
 detailsGoErr : String ->
   List (Result String (List Decl)) ->
   List Example ->
@@ -435,11 +474,11 @@ detailsGoErr _ [] (_ :: _) = []
 -- example, so this is unreachable in practice; kept for exhaustiveness.)
 
 oneResultErr : String -> Result String (List Decl) -> ExResult
-oneResultErr _ (Err pmsg) = Errored ("parse error: " ++ pmsg)
+oneResultErr _ (Err synthMsg) = Errored synthMsg
 oneResultErr msg (Ok _) = Errored msg
 
 -- Successful run: one rendered Result per example, positionally aligned (a
--- per-example parse failure still wins — it never reaches the rendered
+-- per-example synth failure still wins — it never reaches the rendered
 -- result, so it can't be conflated with "ran but produced no/bad output").
 detailsGoOk : List (Result String String) ->
   List (Result String (List Decl)) ->
@@ -455,7 +494,7 @@ oneResultOk : Result String String ->
   Result String (List Decl) ->
   Example ->
   ExResult
-oneResultOk _ (Err pmsg) _ex = Errored ("parse error: " ++ pmsg)
+oneResultOk _ (Err synthMsg) _ex = Errored synthMsg
 oneResultOk (Err msg) (Ok _) _ex = Errored msg
 oneResultOk (Ok actual) (Ok _) ex = compareValue ex actual
 

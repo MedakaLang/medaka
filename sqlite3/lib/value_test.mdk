@@ -1,0 +1,264 @@
+{- | The values and rows of `lib.value`: each storage-class conversion both ways,
+   at its edges.
+
+   The edges are SQLite's and Medaka's: an `Int` holds 2^62 - 1 at most (the
+   range of `i64.toInt`), a REAL is exact as an INTEGER up to 2^53, and the
+   NUL and invalid-UTF-8 texts are the byte strings of the pointer path. -}
+
+import bytes.{encodeUtf8, fromArrayAssumeByteDomain}
+import lib.error.{DbError, ErrorKind(..)}
+import lib.value.{
+  Row, Value(..), checkBindable, columnNames, decodeText, getBytes,
+  getBytesNamed, getBytesOpt, getFloat, getFloatNamed, getFloatOpt, getI64,
+  getI64Named, getI64Opt, getI64OptNamed, getInt, getIntNamed, getIntOpt,
+  getIntOptNamed, getFloatOptNamed, getString, getStringNamed, getStringOpt,
+  getStringOptNamed, getBytesOptNamed, int, makeRow, valueAt, valueOf
+}
+import test.{Expectation, expectAll, expectEqual, expectLessThan, fail}
+
+-- A column that fails with `kind` and exactly `msg`, and nothing else is
+-- checked: the message is the whole of what the row says to the caller.
+refusedWith : ErrorKind -> String -> Result DbError a -> Expectation
+refusedWith kind msg (Err e) =
+  expectAll [expectEqual kind e.kind, expectEqual msg e.message]
+refusedWith _ _ (Ok _) = fail "expected a refusal, got Ok"
+
+-- A one-column row, the single cell under test.
+single : Value -> Row
+single v = match makeRow [|"v"|] [|v|]
+  Ok r => r
+  Err e => panic "single row: \{e}"
+
+-- Column names are the `Row`'s own, shared by every row of a result.
+fixtureNames : Array String
+fixtureNames = [|"i", "f", "t", "b", "n", "big", "neg"|]
+
+-- -0.0 built at run time, since a literal may fold to +0.0.
+negZero : Float
+negZero = 0.0 * -1.0
+
+-- One row with a column of every storage class and a NULL. Indices: 0 i, 1 f,
+-- 2 t, 3 b, 4 n, 5 big, 6 neg.
+fixtureValues : Array Value
+fixtureValues = [|
+  Integer 5,
+  Real 0.5,
+  Text "a\0b",
+  Blob (fromArrayAssumeByteDomain [|0, 1|]),
+  Null,
+  Integer 4611686018427387904,
+  Real negZero,
+|]
+
+fixture : Row
+fixture = match makeRow fixtureNames fixtureValues
+  Ok r => r
+  Err e => panic "fixture row: \{e}"
+
+-- A one-column row holding a REAL and checks its sign through 1 / x.
+signedZero : Result DbError Float -> Expectation
+signedZero (Ok x) = expectLessThan 0.0 (1.0 / x)
+signedZero (Err e) = fail "expected Ok, got \{e}"
+
+test "the row keeps its names and reads values by index and by name" = expectAll
+  [
+    expectEqual ["i", "f", "t", "b", "n", "big", "neg"] (columnNames fixture),
+    expectEqual (Ok (Text "a\0b")) (valueAt 2 fixture),
+    expectEqual (Ok (Text "a\0b")) (valueOf "t" fixture),
+    refusedWith
+      Internal
+      "row has 1 values for 2 columns"
+      (makeRow [|"a", "b"|] [|Null|]),
+  ]
+
+-- An INTEGER is Integer I64 both ways; an Int getter answers the Int range
+-- (-2^62 to 2^62 - 1) or refuses with the message that names the I64 getter.
+test "INTEGER is I64, and the Int getter refuses what does not fit" = expectAll
+  [
+    expectEqual (Integer 5) (int 5),
+    expectEqual (Ok 5) (getInt 0 (single (int 5))),
+    expectEqual
+      (Ok 4611686018427387903)
+      (getInt 0 (single (Integer 4611686018427387903))),
+    expectEqual
+      (Ok -4611686018427387904)
+      (getInt 0 (single (Integer -4611686018427387904))),
+    refusedWith
+      Mismatch
+      "INTEGER 4611686018427387904 in column v does not fit Int; read it with getI64"
+      (getInt 0 (single (Integer 4611686018427387904))),
+    refusedWith
+      Mismatch
+      "INTEGER -4611686018427387905 in column v does not fit Int; read it with getI64"
+      (getInt 0 (single (Integer (-4611686018427387905)))),
+    expectEqual
+      (Ok 9223372036854775807)
+      (getI64 0 (single (Integer 9223372036854775807))),
+    expectEqual
+      (Ok (-9223372036854775808))
+      (getI64 0 (single (Integer (-9223372036854775808)))),
+    expectEqual (Ok 4611686018427387904) (getI64 5 fixture),
+  ]
+
+-- A REAL is Real Float; NaN is refused at bind; the Float getter takes an
+-- INTEGER only when it is exact, |n| <= 2^53; -0.0 keeps its sign.
+test "REAL is Float, NaN is refused at bind, Float reads exact INTEGERs" = expectAll
+  [
+    expectEqual (Ok 0.5) (getFloat 1 fixture),
+    expectEqual (Ok ()) (checkBindable (Real 0.5)),
+    refusedWith
+      Mismatch
+      "NaN cannot be bound: SQLite would store NULL; bind Null for it"
+      (checkBindable (Real (0.0 / 0.0))),
+    expectEqual
+      (Ok 9.007199254740992e+15)
+      (getFloat 0 (single (Integer 9007199254740992))),
+    expectEqual
+      (Ok (-9.007199254740992e+15))
+      (getFloat 0 (single (Integer (-9007199254740992)))),
+    refusedWith
+      Mismatch
+      "INTEGER 9007199254740993 in column v is not exact as a Float; read it with getI64"
+      (getFloat 0 (single (Integer 9007199254740993))),
+    signedZero (getFloat 6 fixture),
+  ]
+
+-- A TEXT is Text String; "" binds as empty TEXT, not NULL; a NUL is kept;
+-- read by its bytes, a text is decoded strictly and refused when it is not UTF-8.
+test "TEXT keeps its NUL, decodes strictly, and binds \"\" as TEXT" = expectAll
+  [
+    expectEqual (Ok "a\0b") (getString 2 fixture),
+    expectEqual (Ok (encodeUtf8 "a\0b")) (getBytes 2 fixture),
+    expectEqual (Ok ()) (checkBindable (Text "")),
+    expectEqual (Ok ()) (checkBindable (Text "a\0b")),
+    expectEqual (Ok "") (getString 0 (single (Text ""))),
+    expectEqual
+      (Ok "a\0b")
+      (decodeText "t" (fromArrayAssumeByteDomain [|97, 0, 98|])),
+    expectEqual
+      (Ok "héllo")
+      (decodeText
+        "t"
+        (fromArrayAssumeByteDomain [|104, 195, 169, 108, 108, 111|])),
+    refusedWith
+      Mismatch
+      "column t holds TEXT that is not UTF-8; select CAST(t AS BLOB)"
+      (decodeText "t" (fromArrayAssumeByteDomain [|255, 65|])),
+  ]
+
+-- A BLOB reads byte for byte, empty included, and the Bytes getter also takes
+-- TEXT as its raw bytes.
+test "BLOB reads byte for byte, empty and past one word" = expectAll [
+  expectEqual (Ok (fromArrayAssumeByteDomain [|0, 1|])) (getBytes 3 fixture),
+  expectEqual (Ok (encodeUtf8 "")) (getBytes 0 (single (Blob (encodeUtf8 "")))),
+  expectEqual
+    (Ok (fromArrayAssumeByteDomain [|255, 0, 1, 2, 3, 4, 5, 6, 7, 255|]))
+    (getBytes
+      0
+      (single
+        (Blob
+          (fromArrayAssumeByteDomain [|255, 0, 1, 2, 3, 4, 5, 6, 7, 255|])))),
+  expectEqual (Ok ()) (checkBindable (Blob (encodeUtf8 ""))),
+]
+
+-- NULL is refused by a plain getter, and the Option twin answers None.
+test "NULL is None through the Option twins and Mismatch through the rest" = expectAll
+  [
+    refusedWith
+      Mismatch
+      "column n is NULL; read it with an Option getter"
+      (getInt 4 fixture),
+    refusedWith
+      Mismatch
+      "column n is NULL; read it with an Option getter"
+      (getString 4 fixture),
+    expectEqual (Ok None) (getIntOpt 4 fixture),
+    expectEqual (Ok None) (getI64Opt 4 fixture),
+    expectEqual (Ok None) (getFloatOpt 4 fixture),
+    expectEqual (Ok None) (getStringOpt 4 fixture),
+    expectEqual (Ok None) (getBytesOpt 4 fixture),
+    expectEqual (Ok (Some 5)) (getIntOpt 0 fixture),
+    refusedWith
+      Mismatch
+      "column t holds TEXT, not INTEGER"
+      (getIntOpt 2 fixture),
+  ]
+
+-- No conversion between storage classes beyond the two named above; a
+-- column index or a name that is not there is Range.
+test "no other conversion, and a missing column is Range" = expectAll [
+  refusedWith Mismatch "column t holds TEXT, not INTEGER" (getInt 2 fixture),
+  refusedWith Mismatch "column i holds INTEGER, not TEXT" (getString 0 fixture),
+  refusedWith Mismatch "column t holds TEXT, not REAL" (getFloat 2 fixture),
+  refusedWith Mismatch "column f holds REAL, not INTEGER" (getI64 1 fixture),
+  refusedWith
+    Mismatch
+    "column i holds INTEGER, not BLOB or TEXT"
+    (getBytes 0 fixture),
+  refusedWith
+    Range
+    "column index 7 is out of range; the row has 7 columns"
+    (valueAt 7 fixture),
+  refusedWith Range "no column named nope" (valueOf "nope" fixture),
+]
+
+-- The name getters are the index getters with the column looked up by name.
+test "the name getters read the same cells as the index getters" = expectAll [
+  expectEqual (Ok 5) (getIntNamed "i" fixture),
+  expectEqual (Ok 0.5) (getFloatNamed "f" fixture),
+  expectEqual (Ok "a\0b") (getStringNamed "t" fixture),
+  expectEqual
+    (Ok (fromArrayAssumeByteDomain [|0, 1|]))
+    (getBytesNamed "b" fixture),
+  expectEqual
+    (Ok 9223372036854775807)
+    (getI64Named "v" (single (Integer 9223372036854775807))),
+  refusedWith Range "no column named nope" (getIntNamed "nope" fixture),
+]
+
+-- The Option name getters answer None for NULL and Some for a value, convert
+-- exactly as the plain name getters do, and refuse a mismatch or a missing name.
+test "the Option name getters answer None for NULL and Some otherwise" = expectAll
+  [
+    expectEqual (Ok None) (getIntOptNamed "n" fixture),
+    expectEqual (Ok None) (getI64OptNamed "n" fixture),
+    expectEqual (Ok None) (getFloatOptNamed "n" fixture),
+    expectEqual (Ok None) (getStringOptNamed "n" fixture),
+    expectEqual (Ok None) (getBytesOptNamed "n" fixture),
+    expectEqual (Ok (Some 5)) (getIntOptNamed "i" fixture),
+    expectEqual (Ok (Some 4611686018427387904)) (getI64OptNamed "big" fixture),
+    expectEqual (Ok (Some 0.5)) (getFloatOptNamed "f" fixture),
+    expectEqual (Ok (Some "a\0b")) (getStringOptNamed "t" fixture),
+    expectEqual
+      (Ok (Some (fromArrayAssumeByteDomain [|0, 1|])))
+      (getBytesOptNamed "b" fixture),
+    refusedWith
+      Mismatch
+      "column t holds TEXT, not INTEGER"
+      (getIntOptNamed "t" fixture),
+    refusedWith Range "no column named nope" (getStringOptNamed "nope" fixture),
+  ]
+
+-- A name that two columns carry is ambiguous by name, in the plain getter and
+-- its Option twin; the cells stay readable by index, and a name the row has
+-- once is unaffected.
+test "a duplicated column name is ambiguous by name and readable by index" =
+  match makeRow [|"a", "b", "a"|] [|Integer 1, Integer 2, Integer 3|]
+    Err e => fail "row: \{e}"
+    Ok row => expectAll [
+      refusedWith
+        Range
+        "column name a is ambiguous; read it by index"
+        (valueOf "a" row),
+      refusedWith
+        Range
+        "column name a is ambiguous; read it by index"
+        (getIntNamed "a" row),
+      refusedWith
+        Range
+        "column name a is ambiguous; read it by index"
+        (getIntOptNamed "a" row),
+      expectEqual (Ok 2) (getIntNamed "b" row),
+      expectEqual (Ok 1) (getInt 0 row),
+      expectEqual (Ok 3) (getInt 2 row),
+    ]

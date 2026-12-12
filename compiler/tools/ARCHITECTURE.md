@@ -12,7 +12,7 @@ set of entries (#4141).
 | Module | Owns | Entry points |
 |---|---|---|
 | `check.mdk` | The composed front-end pass parse, desugar, resolve, exhaust, typecheck | `runCheck`, `runCheckFromDecls` |
-| `check_policy.mdk` | `medaka check-policy`: does an entry's effect summary fit an allow list | `analyzeProgram`, `runCheckPolicy` |
+| `check_policy.mdk` | `medaka check-policy`: does an entry's effect summary fit an allow list; the entry analysis of one elaboration, keyed or not, which `run` also reads | `analyzeProgram`, `analyzeKeyedReport`, `runCheckPolicy` |
 | `target_check.mdk` | Does an entry fit a target profile; a refusal is one located diagnostic | target-capability check |
 | `target_parse.mdk` | One parse, desugar and comment scan of a `medaka test` target per process | per-process memo |
 | `printer.mdk` | The comment-free Wadler/Leijen document printer over the AST | AST to source |
@@ -38,16 +38,22 @@ set of entries (#4141).
 | `lsp_harness.mdk` | A native harness driving the `medaka lsp` binary over JSON-RPC | test harness |
 | `mcp.mdk` | `medaka mcp`: the MCP server over stdio and its tool registry | tool registry |
 | `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |
-| `run_args.mdk` | Run prefix flags, engine selection, and program argument boundary | `runEngine`, `runArgvFilter`, `runTargetFlag`, `runFlagGiven` |
-| `run_finish.mdk` | Checked program execution and diagnostic-envelope completion | `finishRun` |
+| `run_cmd.mdk` | Loads and checks the program for `run`, applies the target profile and hands the checked entry to the selected engine | `runRunCmd`, `runHelpText` |
+| `run_args.mdk` | Run prefix flags, bytecode by default or the explicit tree evaluator, and the program argument boundary | `runEngine`, `runArgvFilter`, `runTargetFlag`, `runFlagGiven` |
+| `run_drive.mdk` | Selects the interface files required by the run engine and elaborates the entry with the keys loaded for its graph | `runDriveFor`, `seedRun`, `elaborateRun` |
+| `run_finish.mdk` | Assembles the executable program from its checked report, and completes execution and diagnostics for the selected engine. | `finishRun`, `checkedRunProgram` |
+| `run_cache.mdk` | The bytecode object a VM run prepared, kept on disk with the warnings it printed and found again by a hash of the run's inputs | `CachedRun`, `runCacheKey`, `readCachedRun`, `writeCachedRun` |
 | `vm_report.mdk` | Pre-rendered VM runtime diagnostic templates | `VmReportSpec`, `VmReport`, `prepareVmReport` |
-| `vm_run.mdk` | Closed bytecode compilation and execution of checked run trees | `PreparedVm`, `compilePreparedVm`, `prepareExecutedVm`, `runPreparedVm`, `runExecutedVm`, `runScalarObject` |
+| `vm_run.mdk` | Compiles and executes checked run trees, closed or linked against the package in the binary. The linker normally lowers only user modules. For stdlib modules served from interfaces, it uses declaration identities from the same typecheck drive. Named whole-program cases request a full drive. | `PreparedVm`, `ClosedVmInput`, `compilePreparedVm`, `prepareExecutedVm`, `prepareExternalVm`, `LinkCounts`, `LinkLowering`, `runPreparedVm`, `prepareRunVm`, `runPreparedReporting`, `VmLinkPolicy`, `LinkVerdict`, `vmLinkVerdict`, `ServedStdlib`, `runScalarObject` |
 | `repl.mdk` | The self-hosted REPL | REPL loop |
 | `new_cmd.mdk` | `medaka new`: project scaffolding | `newProject` |
+| `fetch_cmd.mdk` | `medaka fetch`: fills the package cache with the git entries a project's graph lacks; the one module that runs a networked `git` | `runFetch`, `remoteRefs`, `fetchEntry`, `isNotFetched` |
+| `add_cmd.mdk` | `medaka add`: pins one git dependency of the working directory's project, fetching it and what it needs | `runAdd` |
 | `syntax_cache.mdk` | Session-owned bounded FIFO reuse of exact prepared syntax | `lookupSyntax`, `insertSyntax`, `invalidateSyntax` |
 | `source_edits.mdk` | Validate and apply immutable source edits | `validateSourceEdits`, `applySourceEdits` |
 | `snapshot_syntax.mdk` | Binds a source revision to admitted syntax and the shared source index, or budget metadata alone | `prepareSnapshotSyntax`, `snapshotSyntaxSource` |
 | `snapshot.mdk` | `medaka snapshot`: the in-process snapshot runner | snapshot verb |
+| `vm_test_probe.mdk` | Writes a prepared test object and its entry index, and executes one section in a fresh process | `writeVmProbe`, `executeVmProbe` |
 | `test_cmd.mdk` | `medaka test`: doctests, properties and `test` blocks, shared by CLI and probe | `runTest` |
 | `test_runner.mdk` | The `test "…"` declaration runner returning an `Expectation` value | test rows |
 | `doctest.mdk` | Doctest extraction and running | `ExResult` |
@@ -67,7 +73,7 @@ set of entries (#4141).
 | `gate_registry.mdk` | The `test/gates.toml` schema, reader, selector language and renderers | registry reader |
 | `gate_cost.mdk` | The reader for `test/gate_cost_baseline.json` | cost baseline |
 | `gate_pack.mdk` | The gate scheduler: bin packing and the budget governor | `balance`, `budget` |
-| `interface_cmd.mdk` | `medaka interface`: write, show and verify the prelude interface file | interface verbs |
+| `interface_cmd.mdk` | `medaka interface`: write, show and verify the prelude interface file and every other stdlib module's, named or by `--stdlib` (the module list is `driver.interface_files.stdlibModulePaths`) | interface verbs |
 
 `lint_fix.mdk` applies the span edits of `Fix` values in passes of at most eight, keeping the
 non-overlapping subset that the applicability limit allows, and writes nothing when a pass's output
@@ -77,7 +83,7 @@ the decl-rewrite adapter for the rest.
 ## Writing a walking rule
 A rule built with `mkVisitorRule` returns its visitors once per file from the same inputs a `WholeFile` check gets, and computes any per-file state there. `OnAnyExpr f` is called on every expression node whatever its kind; the detector-based rules (`exprRuleVisitors` in `lint_shared.mdk`) use it. `OnExpr kinds f` is called on every expression node whose `frontend.ast_walk.ExprKind` is listed, in every body `declBodies` names: function clauses, `impl` methods, interface defaults, tests, props and top-level let-group clauses. `OnDecl f` is called on every top-level declaration. Each call gets a `Ctx`: the body owner's name and parameter patterns, whether the body is a test or prop, the parent node's kind, and the nearest enclosing `ELoc` span. `lintProgramFacts` runs one walk for every visitor rule of the file and emits findings rule by rule in registry order. A rule that reads no expressions, such as dead-code or the comment rules, stays a `WholeFile` check built with `mkRule`. `Ctx` and `Visitor` live in `lint_core.mdk` because rule modules may not import `lint_walk.mdk`.
 
-Two further shapes cover the rules that are not a per-node check. A rule that reports a pattern's outermost node and then consumes it (`rule-concat-to-interp`, `rule-orelse-staircase`, `rule-bind-chain-to-do`) is an `OnDecl` visitor over `declHeadHits` in `lint_shared.mdk`: the rule supplies only a `pick` function, and the descent is the shared `collectHeads` over `ast_walk.childExprs`. A decl-rewrite fixer uses `exprRuleFix` (bottom-up from a node-local detector); a span-edit fixer builds its edit with `replaceFix` over the node's span, and the driver in `tools/lint.mdk` applies the edits. A rule module holds no traversal of its own. `Ctx.ctxDeclLoc` is the declaration's start line, where an inline suppression sits; a rule that reports there rather than at `ctxSpan` keeps its existing suppressions.
+Two further shapes cover the rules that are not a per-node check. A rule that reports a pattern's outermost node and then consumes it (`rule-concat-to-interp`, `rule-orelse-staircase`, `rule-bind-chain-to-do`) is an `OnDecl` visitor over `declHeadHits` in `lint_shared.mdk`: the rule supplies only a `pick` function, and the descent is the shared `collectHeads` over `ast_walk.childExprs`. A decl-rewrite fixer uses `exprRuleFix` (bottom-up from a node-local detector); a span-edit fixer builds its edit with `replaceFix` over the node's span, and the driver in `tools/lint.mdk` applies the edits. A rule module holds no traversal of its own. `Ctx.ctxDeclLoc` is the declaration's start line; a rule reports a finding about the visited expression at `nodeLoc ctx e` (the node's own extent, else `ctxSpan`) and one about a sub-node it holds at `subNodeLoc fallback e`; `exprLoc ctx` is the same question with the declaration as the last resort. A `lint-disable-next-line` directive on the line above a declaration covers every line of it (`collectDirectivesIn`, `DScopeSpan`), so a finding located inside the declaration is still silenced by it, and so is one by a directive on the line above the finding.
 
 ## Laws that bind it
 - **A1** — `tools` may import any lower layer; only `driver` and `entries` import `tools`.

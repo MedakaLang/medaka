@@ -1,8 +1,8 @@
 -- lint rule rule-passthrough-arm: a two-arm `match` over an Option/Result with a verbatim `None => None` / `Err e => Err e` arm. Bind in a `do` block instead.
-
 import driver.diagnostics.{Severity(..)}
 import frontend.ast.{
-  Arm(..), Decl, DoStmt(..), Expr(..), FunClause(..), LetBind(..), Loc, Pat(..)
+  Arm(..), Decl, DoStmt(..), Expr(..), FunClause(..), LetBind(..), Loc(..),
+  Pat(..)
 }
 import frontend.ast_walk.{
   BodyOwner(..), DeclBody(..), ExprKind(..), childExprs, declBodies
@@ -159,7 +159,7 @@ bindArm (Arm fp fgs fbody) (Arm sp sgs sbody)
   | otherwise = None
 
 success : String -> String -> Pat -> Expr -> Option (String, Expr)
-success ctor kind (p@(PCon c [_])) body =
+success ctor kind (p@(PCon c _ [_])) body =
   if c == ctor && isNone (matchToMapTransform ctor p body) then
     Some (kind, body)
   else
@@ -177,7 +177,7 @@ selfTail name e = match unwrapLoc e
   EBlock stmts => match last stmts
     Some (DoExpr l) => selfTail name l
     _ => False
-  ELit _ | EVar _ | ELam _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ =>
+  ELit _ | EVar _ | ELam _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ =>
     False
 
 armTail : String -> Arm -> Bool
@@ -308,7 +308,7 @@ isBare _ = False
 
 -- The success arm's constructor and the pattern it wraps.
 successParts : Arm -> Option (String, Pat)
-successParts (Arm (PCon c [p]) _ _) = Some (c, p)
+successParts (Arm (PCon c _ [p]) _ _) = Some (c, p)
 successParts _ = None
 
 -- The line of the passthrough arm: the first arm, else the line its body is on.
@@ -406,7 +406,7 @@ patShapeOk : Pat -> Bool
 patShapeOk (PVar _ _ _) = True
 patShapeOk PWild = True
 patShapeOk (PTuple ps) = allList patShapeOk ps
-patShapeOk (PLit _ | PCon _ _ | PCons _ _ | PList _ | PAs _ _ _ _ | POr _ | PRng _ _ _ | PRec _ _ _ | PAnn _ _) =
+patShapeOk (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | PAs _ _ _ _ | POr _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
   False
 
 -- Consecutive line numbers as `(first, last)` runs.

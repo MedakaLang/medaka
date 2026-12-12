@@ -1,0 +1,44 @@
+from pathlib import Path
+import hashlib,os,shutil,subprocess as sp,sys,tempfile
+repo,release,worker,scratch=map(Path,sys.argv[1:])
+out=Path(tempfile.mkdtemp(prefix='vm-first-decl-controls-',dir=scratch)); print(out,flush=True)
+dist=out/'install';shutil.copytree(release/'stdlib',dist/'stdlib')
+entry=repo/'test/stage_count_fixtures/startup4.mdk'
+async_entry=repo/'test/engine_fixtures/async_main_dispatch.mdk'
+home=out/'user';home.mkdir()
+(home/'entry.mdk').write_text('import list.{head}\nmain = head [4]\n')
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_STUDY'))}
+def run(label, path, *, cfg={}, flags=(), success=0, diff=False, contains=b''):
+    observations=[]
+    for mode in ('source','keep','after','before'):
+        route=out/(label+'-'+mode+'.route')
+        cmd=[release/'medaka','run'] if mode=='source' else [worker]
+        p=sp.run([*cmd,*flags,path],env={**env,'MEDAKA_ROOT':str(dist),'MEDAKA_VM_LINK':'require','MEDAKA_VM_LINK_REPORT':str(route),'VM_STUDY_LIB_BODIES':mode,**cfg},cwd=home,capture_output=True,timeout=60)
+        observations.append((p.returncode,p.stdout,p.stderr,route.read_bytes() if route.exists() else b''))
+        (out/(label+'-'+mode+'.err')).write_bytes(p.stderr)
+    ref,keep,*candidates=observations
+    assert ref[0]==success and keep==ref,(label,ref,keep)
+    for result in candidates:
+        if diff:
+            assert ref[0]==0 and result[0]==1 and contains in result[2],(label,result)
+        else: assert result==ref,(label,ref,result)
+    print(label,'source',ref[0],repr(ref[1][:95]),'after/before',*[v[0] for v in candidates],flush=True)
+
+run('linked',entry)
+run('closed',entry,cfg={'MEDAKA_VM_LINK':'closed'})
+run('disabled',entry,cfg={'MEDAKA_NO_INTERFACE':'1'})
+run('json',entry,flags=['--json'])
+run('evaluator',entry,flags=['--engine=eval'])
+run('async-capture',async_entry,diff=True,contains=b'Async')
+run('async-closed',async_entry,cfg={'MEDAKA_VM_LINK':'closed'})
+run('async-disabled',async_entry,cfg={'MEDAKA_NO_INTERFACE':'1'})
+side=dist/'stdlib/string.mdki'; data=side.read_bytes(); side.unlink()
+run('missing-transitive',entry)
+side.write_bytes(b'torn\n')
+run('damaged-transitive',entry)
+run('strict-damaged-transitive',entry,cfg={'MEDAKA_STRICT':'1'},success=1)
+side.write_bytes(data);run('restored',entry)
+side=dist/'stdlib/list.mdki';data=side.read_bytes();side.unlink();run('missing-direct',home/'entry.mdk');side.write_bytes(data)
+subject=dist/'stdlib/list_test.mdk'; subject.write_text('import list.{head}\nmain = head [4]\n')
+run('sibling',subject,diff=True,contains=b'type mismatch')
+print('PASS')

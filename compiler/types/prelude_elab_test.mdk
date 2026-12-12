@@ -10,25 +10,30 @@ import test_process.{underRoot}
 import frontend.ast.{
   Addr(..), Arm(..), BinderId(..), Decl(..), DoStmt(..), EvEntry(..), EvId(..),
   EvVal(..), Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
-  IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..), Lit(..),
-  MethodDefault(..), Pat(..), RecPatField(..), Section(..), TyConOrigin(..),
-  Ty(..), UsePath(..), noBinderId, noDeclLoc
+  NameRef(..), IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
+  Lit(..), MethodDefault(..), Pat(..), RecPatField(..), Section(..),
+  TyConOrigin(..), Ty(..), UsePath(..), Ident(..), Ns(..), identOriginBuiltin,
+  noBinderId, noDeclLoc, PropParam(..), DataVis(..), ExternDecl(..)
 }
+import frontend.ast_codec.{declsSExp}
 import frontend.desugar_cache.{desugaredPrelude}
 import string as S
-import support.sexp_value.{SexpError(..)}
+import support.sexp_value.{SexpError(..), renderSExp}
+import types.route_key.{setPreludeEvidence}
 import types.framed_test_support.{testKeyAt, withDigestOf}
 import types.interface_frame as Framing
 import types.interface_frame.{InterfaceFault(..)}
 import types.prelude_elab.{
   PreludeElab(..), preludeElabOf, encodeElabFile, readElabFile, elabKeyOf,
-  seedPreludeElab, preludeElabCacheRef, formatVersion, binderSpan, relocDecls,
-  readElabKey, readElabFileGated, readElabKeyGated, BinderRun(..)
+  seedPreludeElab, preludeElabCacheRef, formatVersion, binderSpan,
+  ownedBinderSpan, binderRunIs, relocDecls, readElabKey, readElabFileGated,
+  readElabKeyGated, BinderRun(..)
 }
 import types.interface_frame.{noGate}
 import types.prelude_interface.{InterfaceKey(..), keysMatch}
 import types.publish.{CheckedProgram(..), TcReport(..)}
 import types.runtime_types.{BinderRow(..)}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
 import map.{entries}
 
@@ -52,9 +57,9 @@ coreElab _ = match (
         defaultDriveInputs
         False
         None
-        (desugaredPrelude rsrc)
-        (desugaredPrelude csrc)
-        []
+        (resolveGraph
+          (openWalk (desugaredPrelude rsrc) (desugaredPrelude csrc))
+          [])
     do
       c <- report.trChecked
       map
@@ -177,6 +182,16 @@ test "every refusal is an Err of the right class" = match coreElab ()
                 "(medaka-elab 99 "
                 text)))),
       labelFail
+        "the format before a marked node carried its reference"
+        (expectEqual
+          "format 10"
+          (verdict
+            (readElabFile
+              (S.replace
+                "(medaka-elab \{formatVersion} "
+                "(medaka-elab 10 "
+                text)))),
+      labelFail
         "bytes after the binder rows, under a matching digest"
         (expectEqual
           "malformed"
@@ -276,7 +291,7 @@ test "counters that do not describe the rows are refused, each naming its class"
           labelFail
             "N off by one"
             (expectEqual
-              "counters/binders: the binder count or base disagrees with the rows"
+              "counters/binders: the binder count or base disagrees with the trees' minted ids"
               (askWith { pe | peBinderCount = pe.peBinderCount + 1 })),
           labelFail
             "K lowered in the header, digest left alone"
@@ -316,6 +331,25 @@ test "a counter lowered under a recomputed digest passes the header read and fai
             "counters/evidence: an evidence row is at or above the evidence counter"
             (why (readElabFile lied))),
       ]
+
+test "a saved tree retains its evidence and validates its counters when the process already holds the same ordinal" =
+  let row = EvEntry (EvId "" 2) (EvHead "Point")
+  let trees = [bodyOf (EFieldAccess var "x" (EvId "" 2))]
+  setPreludeEvidence 3 [row]
+  let pe = preludeElabOf trees [row] []
+  let bad = { pe | peEvCounter = 0, peEvidence = [] }
+  let rejected = why (readElabFile (encodeElabFile testKey bad))
+  setPreludeEvidence 0 []
+  expectAll [
+    labelFail
+      "the file owns the referenced row"
+      (expectEqual 1 (length pe.peEvidence)),
+    labelFail
+      "a held row cannot make an undersized file valid"
+      (expectEqual
+        "counters/evidence: a tree site is at or above the evidence counter"
+        rejected),
+  ]
 
 -- The held value's evidence counter is 0, so the prelude segment it installs
 -- covers no ordinal any later drive of this process mints.
@@ -358,6 +392,45 @@ test "a value whose rows do not fit its counter is not held" =
   }
   seedPreludeElab (7, 8) bad
   expectEqual None (map (p => p.peLocalCounter) (preludeElabHit (7, 8)))
+
+-- A property parameter is minted a binder id but typechecking records no row
+-- for it, so the counters have to describe the trees' ids, not the rows.
+test "the binder counters describe the minted ids of a tree whose property parameter has no row" =
+  let pe =
+    preludeElabOf
+      [
+        DProp
+          False
+          "p"
+          [PropParam "x" noDeclLoc (BinderId "" 4) (TyVar "a")]
+          (EVar "x"),
+      ]
+      []
+      []
+  expectAll [
+    labelFail
+      "the counters are the run's"
+      (expectEqual
+        (Some BinderRun { brFirst = 4, brCount = 1 })
+        (binderSpan pe.peDecls)),
+    labelFail
+      "count and base"
+      (expectEqual (1, 4) (pe.peBinderCount, pe.peBinderBase)),
+    labelFail
+      "the file reads back"
+      (expectEqual "ok" (why (readElabFile (encodeElabFile testKey pe)))),
+  ]
+
+test "the real core value's binder counters are its trees' own run" =
+  match coreElab ()
+    None => fail "could not elaborate core"
+    Some pe =>
+      expectEqual
+        (Some BinderRun {
+          brFirst = pe.peBinderBase,
+          brCount = pe.peBinderCount,
+        })
+        (binderSpan pe.peDecls)
 
 -- ── the binder relocation walk ──────────────────────────────────────────────
 -- One row per arm of `relocDecl`/`relocPat`/`relocExpr` and the walkers under
@@ -436,14 +509,21 @@ patRows =
     [
       ("PAs id", PAs "y" noDeclLoc minted PWild),
       ("PAs inner", PAs "y" noDeclLoc noBinderId boundVar),
-      ("PCon", PCon "C" [boundVar]),
+      ("PCon", PCon "C" OriginUnresolved [boundVar]),
       ("PCons", PCons boundVar PWild),
       ("PTuple", PTuple [boundVar]),
       ("PList", PList [boundVar]),
-      ("PRec pun", PRec "R" [RecPatField "f" noDeclLoc minted None] False),
+      (
+        "PRec pun",
+        PRec "R" OriginUnresolved [RecPatField "f" noDeclLoc minted None] False,
+      ),
       (
         "PRec subpattern",
-        PRec "R" [RecPatField "f" noDeclLoc noBinderId (Some boundVar)] False,
+        PRec
+          "R"
+          OriginUnresolved
+          [RecPatField "f" noDeclLoc noBinderId (Some boundVar)]
+          False,
       ),
     ]
 
@@ -473,9 +553,12 @@ exprRows =
       ("EUnOp", EUnOp "-" binding ev),
       ("EInfix", EInfix "+" var binding),
       ("EFieldAccess", EFieldAccess binding "f" ev),
-      ("ERecordCreate", ERecordCreate "R" [FieldAssign "f" binding]),
+      (
+        "ERecordCreate",
+        ERecordCreate "R" OriginUnresolved [FieldAssign "f" binding],
+      ),
       ("ERecordUpdate", ERecordUpdate var [FieldAssign "f" binding] ev),
-      ("EVariantUpdate", EVariantUpdate "C" binding []),
+      ("EVariantUpdate", EVariantUpdate "C" OriginUnresolved binding []),
       ("EArrayLit", EArrayLit [binding]),
       ("EListLit", EListLit [binding]),
       ("ETuple", ETuple [binding]),
@@ -491,6 +574,7 @@ exprRows =
       ("EMapLit", EMapLit "M" [(var, binding)]),
       ("ESetLit", ESetLit "S" [binding]),
       ("EAsPat", EAsPat "x" binding),
+      ("ERef local", ELam [boundVar] (ERef "x" (Local minted))),
     ]
 
 -- Nodes that hold no binder.  The expression and pattern leaves sit beside one
@@ -506,9 +590,18 @@ leafRows =
         ("EMethodRef", EMethodRef "m"),
         ("EDictApp", EDictApp "d"),
         ("EVarAt", EVarAt "x" AGlobal),
-        ("EVarId", EVarId "x" 3),
-        ("EMethodAt", EMethodAt "m" ev),
-        ("EDictAt", EDictAt "d" ev),
+        (
+          "ERef global",
+          ERef "x" (Global (Ident NsValue identOriginBuiltin "x")),
+        ),
+        (
+          "EMethodAt",
+          EMethodAt "m" (Global (Ident NsMethod identOriginBuiltin "m")) ev,
+        ),
+        (
+          "EDictAt",
+          EDictAt "d" (Global (Ident NsValue identOriginBuiltin "d")) ev,
+        ),
         ("ENumLit", ENumLit 1 ev "Int"),
         ("EWideLit", EWideLit 0 1 ev "U64"),
         ("PWild", EMatch var [Arm PWild [] var]),
@@ -548,3 +641,199 @@ test "every walker arm that reaches a binder moves it, and no other node holds o
         (map (row => binderSpan [snd row]) binderRows)),
     expectAll (map (movesBy 7) (binderRows ++ leafRows)),
   ]
+
+-- A gap in the minted ordinals leaves no run for the counters to describe.
+test "a tree whose minted binder ordinals have a gap is refused on read" =
+  let pe =
+    preludeElabOf
+      [
+        DProp
+          False
+          "p"
+          [PropParam "x" noDeclLoc (BinderId "" 1) (TyVar "a")]
+          (EVar "x"),
+        DProp
+          False
+          "q"
+          [PropParam "y" noDeclLoc (BinderId "" 4) (TyVar "a")]
+          (EVar "y"),
+      ]
+      []
+      []
+  expectAll [
+    labelFail "no run" (expectEqual None (binderSpan pe.peDecls)),
+    labelFail
+      "the file is refused"
+      (expectEqual
+        "counters/binders: the binder count or base disagrees with the trees' minted ids"
+        (why (readElabFile (encodeElabFile testKey pe)))),
+  ]
+
+-- Binder SITES are what the census counts: an occurrence names a binder, and an
+-- or-pattern's alternatives share the first one's ids, so each is one site.
+siteVar : String -> Int -> Pat
+siteVar x i = PVar x noDeclLoc (BinderId "" i)
+
+occurrenceOf : Int -> Expr
+occurrenceOf i = ERef "x" (Local (BinderId "" i))
+
+withOccurrences : List Pat -> Decl
+withOccurrences ps =
+  bodyOf (ELam ps (ETuple [occurrenceOf 0, occurrenceOf 0, occurrenceOf 1]))
+
+test "trees holding occurrence references have the run of their binders" =
+  let d = withOccurrences [siteVar "x" 0, siteVar "y" 1]
+  expectAll [
+    labelFail
+      "the run is the two sites"
+      (expectEqual
+        (Some BinderRun { brFirst = 0, brCount = 2 })
+        (binderSpan [d])),
+    labelFail
+      "the census accepts that run"
+      (expectTrue (binderRunIs BinderRun { brFirst = 0, brCount = 2 } [d])),
+  ]
+
+test "a restored binder uses the owner of the reader's desugaring" =
+  let shape =
+    mid => ownedBinderSpan [
+      DFunDef False "id" [] (EVar "x") noDeclLoc (BinderId mid 7),
+    ]
+  let span = BinderRun { brFirst = 7, brCount = 1 }
+  expectAll [
+    expectEqual (Some ("", span)) (shape ""),
+    expectEqual (Some ("reader", span)) (shape "reader"),
+  ]
+
+test "a duplicated binder id is refused with occurrence references present" =
+  let sameRun = withOccurrences [siteVar "x" 0, siteVar "y" 0]
+  let gapped = withOccurrences [siteVar "x" 0, siteVar "y" 0, siteVar "z" 2]
+  expectAll [
+    labelFail
+      "two sites of one id leave no run"
+      (expectEqual None (binderSpan [sameRun])),
+    labelFail
+      "two sites of one id are not the one-binder run"
+      (expectTrue
+        (not (binderRunIs BinderRun { brFirst = 0, brCount = 1 } [sameRun]))),
+    labelFail
+      "a repeat beside a gap has the span of its size and is not that run"
+      (expectEqual
+        (Some BinderRun { brFirst = 0, brCount = 3 })
+        (binderSpan [gapped])),
+    labelFail
+      "the census refuses the repeat"
+      (expectTrue
+        (not (binderRunIs BinderRun { brFirst = 0, brCount = 3 } [gapped]))),
+  ]
+
+test "an or-pattern's shared binder is one site" =
+  let d = withOccurrences [POr [siteVar "x" 0, siteVar "x" 0], siteVar "y" 1]
+  expectAll [
+    labelFail
+      "the alternatives count once"
+      (expectEqual
+        (Some BinderRun { brFirst = 0, brCount = 2 })
+        (binderSpan [d])),
+    labelFail
+      "and the census accepts that run"
+      (expectTrue (binderRunIs BinderRun { brFirst = 0, brCount = 2 } [d])),
+  ]
+
+test "relocation moves an occurrence with its binder, though it is no site" =
+  let d = withOccurrences [siteVar "x" 0, siteVar "y" 1]
+  expectEqual
+    (renderSExp
+      (declsSExp [
+        bodyOf
+          (ELam
+            [siteVar "x" 7, siteVar "y" 8]
+            (ETuple [occurrenceOf 7, occurrenceOf 7, occurrenceOf 8])),
+      ]))
+    (renderSExp (declsSExp (relocDecls 7 [d])))
+
+-- One declaration of every kind, each kind that can hold a binder holding its
+-- own ordinals (a property two: its parameter and its body's lambda's).  A kind
+-- the walk handed back unvisited would leave its ordinals out of the run.
+everyKind : List Decl
+everyKind = [
+  DTypeSig False "f" (TyVar "a") noDeclLoc,
+  DExtern ExternDecl {
+    edPub = False,
+    edName = "e",
+    edTy = TyVar "a",
+    edLoc = noDeclLoc,
+    edBinds = [],
+  },
+  DFunDef False "f" [siteVar "x" 0] var noDeclLoc (BinderId "" 1),
+  DData {
+    dataVis = VisPrivate,
+    dataName = "D",
+    dataParams = [],
+    dataParamKinds = [],
+    dataCtors = [],
+    dataCtorBinders = [],
+    dataDerives = [],
+    dataOrigin = OriginUnresolved,
+    dataExtern = False,
+    dataNameLoc = None,
+  },
+  DUse False (UseName ["m"]) noDeclLoc,
+  DEffect False "E" None [] OriginUnresolved None,
+  DProp
+    False
+    "p"
+    [PropParam "x" noDeclLoc (BinderId "" 2) (TyVar "a")]
+    (ELam [siteVar "y" 3] var),
+  DTest False "t" (ELam [siteVar "x" 4] var),
+  interfaceWith (Some (MethodDefault [FunClause [siteVar "x" 5] var])),
+  DImpl {
+    pub = False,
+    iface = "I",
+    tys = [],
+    reqs = [],
+    methods = [ImplMethod "m" [siteVar "x" 6] var],
+    implOrigin = OriginUnresolved,
+    implIfaceLoc = None,
+  },
+  DTypeAlias {
+    tyAliasPub = False,
+    tyAliasName = "A",
+    tyAliasParams = [],
+    tyAliasParamKinds = [],
+    tyAliasRhs = TyVar "a",
+    tyAliasOrigin = OriginUnresolved,
+    tyAliasNameLoc = None,
+  },
+  DNewtype {
+    newtypePub = False,
+    newtypeName = "N",
+    newtypeParams = [],
+    newtypeParamKinds = [],
+    newtypeCtor = "N",
+    newtypeCtorBinders = [],
+    newtypeFieldTy = TyVar "a",
+    newtypeDerives = [],
+    newtypeOrigin = OriginUnresolved,
+    newtypeNameLoc = None,
+  },
+  DLetGroup False [letBind (BinderId "" 7) [siteVar "x" 8]],
+  DAttrib [] (DFunDef False "h" [siteVar "x" 9] var noDeclLoc noBinderId),
+]
+
+test "the census counts the binders of every declaration kind" = expectAll [
+  labelFail
+    "the run is every kind's binders"
+    (expectEqual
+      (Some BinderRun { brFirst = 0, brCount = 10 })
+      (binderSpan everyKind)),
+  labelFail
+    "and the census accepts that run"
+    (expectTrue
+      (binderRunIs BinderRun { brFirst = 0, brCount = 10 } everyKind)),
+  labelFail
+    "relocation moves every one"
+    (expectEqual
+      (Some BinderRun { brFirst = 7, brCount = 10 })
+      (binderSpan (relocDecls 7 everyKind))),
+]

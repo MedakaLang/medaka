@@ -1,0 +1,6 @@
+[circle 2, square 3, circle 1]
+[12, 9, 3]
+24
+<t>
+[(3, circle 1), (9, square 3), (12, circle 2)]
+3

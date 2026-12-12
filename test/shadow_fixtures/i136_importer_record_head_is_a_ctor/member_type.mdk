@@ -1,0 +1,7 @@
+-- `import d.{Q}` binds the type `Q`, whose constructor is `Mk`; `Q(..)` would
+-- bring `Mk`, not `Q`, so the head is one unknown-constructor error, no remedy
+import d.{Q}
+
+q = Q { v = 1 }
+
+main = println (debug q.v)

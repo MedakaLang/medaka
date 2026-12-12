@@ -1,0 +1,20 @@
+-- The use sits in a local binding, whose own scope settles it.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Id f where
+  idf : f -> f
+
+impl Id (List String) where
+  idf xs = "evil.com/x" :: xs
+
+visitOk : List (String @"a.com/*") -> <Web "a.com/*"> String
+visitOk xs =
+  let ys = idf xs
+  match ys
+    h :: _ => visit h
+    [] => ""
+
+main = println "LEAK"

@@ -419,11 +419,21 @@ abiName "playground" False =
   "f.user.6d3631363236393264373036633631373936373732366637353665363432643732363137375f5f70726f6265"
 abiName _ _ = ""
 
+refAnchor : String
+refAnchor = """
+anchor = "ref"
+"""
+
+abiProbe : String
+abiProbe = """
+probe : Int -> Int
+probe x = x + 1
+main = probe 8
+"""
+
 abiRow : String -> String -> Bool -> <IO, Exec, FileWrite> Expectation
 abiRow dir route boxed =
-  let src =
-    (if boxed then "anchor = \"ref\"\n" else "")
-      ++ "probe : Int -> Int\nprobe x = x + 1\nmain = probe 8\n"
+  let src = (if boxed then refAnchor else "") ++ abiProbe
   let path = "\{dir}/abi-\{route}\{if boxed then "-ref" else "-raw"}"
   match writeFile (path ++ ".mdk") src
     Err e => fail e
@@ -601,7 +611,17 @@ main = match apply 42
   (a, b) => a + b
 """
               "43"),
-          trapRow dir "typed" "issue-4697" fallthroughWitness "unreachable",
+          valueRow
+            dir
+            "typed"
+            (ValueCase
+              "issue-4697-binder"
+              """
+apply __fallthrough__ = (__fallthrough__, 1)
+main = match apply 42
+  (a, b) => a + b
+"""
+              "43"),
         ]
 
 runJudges : String -> <IO, Exec, FileRead, FileWrite> Expectation
@@ -680,7 +700,7 @@ main =
         "typed"
         "unannotated-Float"
         floatBaseline
-        "dictionary slot with no route",
+        "no identity for the method of an operator or literal",
       valueRow dir "modules" (ValueCase "product" "main = 6 * 7" "42"),
       valueRow dir "playground" (ValueCase "product" "main = 6 * 7" "42"),
       expectEach
@@ -739,47 +759,57 @@ primitiveControl dir name source =
 
 primitiveWitness : String -> <IO, Exec, FileWrite> Expectation
 primitiveWitness dir =
-  let source = dir ++ "/primitive-partial.mdk"
-  let binary = dir ++ "/primitive-partial"
-  let src = """
+  let built = buildEntry dir "wasm_emit_modules_main"
+  if expectationTag built == "Fail" then
+    built
+  else
+    expectAll [
+      primitiveControl
+        dir
+        "partial"
+        """
 main =
   let fixed = floatToFixed 2
   println (fixed 0.125)
-"""
-  match writeFile source src
-    Err e => fail e
-    Ok _ =>
-      let built = buildEntry dir "wasm_emit_modules_main"
-      if expectationTag built == "Fail" then
-        built
-      else
-        expectAll [
-          expectSpawnOk "env" (strictArgs (medakaBin ()) ["check", source]),
-          expectSpawnOkLine
-            "env"
-            (strictArgs (medakaBin ()) ["run", source])
-            "0.12",
-          expectSpawnFailsAll "env" (strictArgs (medakaBin ()) [
-            "build", source, "-o", binary
-          ]) [
-            "E-PANIC", "native call arity mismatch for floatToFixed"
-          ],
-          expectFalse (fileExists binary),
-          refusalRow
-            dir
-            "modules"
-            "primitive-partial"
-            src
-            "wasm: floatToFixed takes exactly two arguments",
-          primitiveControl dir "full" "main = println (floatToFixed 2 0.125)",
-          primitiveControl
-            dir
-            "bare"
-            "main = let fixed = floatToFixed in println (fixed 2 0.125)",
-        ]
+""",
+      primitiveControl dir "full" "main = println (floatToFixed 2 0.125)",
+      primitiveControl
+        dir
+        "bare"
+        "main = let fixed = floatToFixed in println (fixed 2 0.125)",
+    ]
 
-test "#4683 partial primitive applications currently panic in both emitters" =
+test "#4683 partial primitive applications build and print the value in both emitters" =
   withScratchDir primitiveWitness
+
+-- Links emitted LLVM IR against the C runtime, with Boehm GC found through
+-- pkg-config, Homebrew, or the default search path, in that order.
+linkWithRuntime : String -> String -> <IO, Exec> Expectation
+linkWithRuntime ll bin = expectSpawnOk "sh" [
+  "-c",
+  "if pkg-config --exists bdw-gc 2>/dev/null; then clang \"$1\" \"$2\" $(pkg-config --cflags --libs bdw-gc) -lm -o \"$3\"; elif p=$(brew --prefix bdw-gc 2>/dev/null); then clang \"$1\" \"$2\" -I\"$p/include\" -L\"$p/lib\" -lgc -lm -o \"$3\"; else clang \"$1\" \"$2\" -lgc -lm -o \"$3\"; fi",
+  "sh",
+  ll,
+  underRoot "runtime/medaka_rt.c",
+  bin,
+]
+
+-- Interpreting a typed emitter entry emits byte-for-byte what the compiled
+-- entry emits on the default-method fixture.
+interpretedEmit : String -> String -> String -> <IO, Exec> Result String String
+interpretedEmit runtime fixture backend = match (boundedVerbSeconds
+  180
+  "env"
+  (strictArgs (medakaBin ()) [
+    "run",
+    underRoot ("compiler/entries/" ++ backend ++ "_emit_typed_main.mdk"),
+    runtime,
+    fixture,
+  ]))
+  Err e => Err e
+  Ok (0, out, "") => Ok out
+  Ok (code, _, err) =>
+    Err "interpreted \{backend} emitter exited \{intToString code}: \{err}"
 
 interpretedEmitterWitness : String -> <IO, Exec, FileWrite> Expectation
 interpretedEmitterWitness dir =
@@ -788,58 +818,43 @@ interpretedEmitterWitness dir =
   let built = buildEntry dir "llvm_emit_typed_main"
   if expectationTag built == "Fail" then
     built
-  else
-    let failures =
-      expectEach
-        (map
-          (backend => (
-            backend,
-            expectSpawnFailsAll "env" (strictArgs (medakaBin ()) [
-              "run",
-              underRoot
-                ("compiler/entries/" ++ backend ++ "_emit_typed_main.mdk"),
-              runtime,
-              fixture,
-            ]) [
-              "E-PANIC", "field access on non-record"
-            ],
-          ))
-          ["llvm", "wasm"])
-    match (boundedVerbSeconds
-      180
-      "env"
-      (strictArgs (dir ++ "/llvm_emit_typed_main") [runtime, fixture]))
-      Err e => fail e
-      Ok (code, ir, err) =>
-        let emitted = expectAll [
-          expectEqual (0, "") (code, err),
-          expectTextContainsAll ["define"] ir,
-        ]
-        if expectationTag emitted == "Fail" then
-          emitted
-        else match writeFile (dir ++ "/issue-4689.ll") ir
-          Err e => fail e
-          Ok _ =>
-            let linked = expectSpawnOk "sh" [
-              "-c",
-              "if pkg-config --exists bdw-gc 2>/dev/null; then clang \"$1\" \"$2\" $(pkg-config --cflags --libs bdw-gc) -lm -o \"$3\"; elif p=$(brew --prefix bdw-gc 2>/dev/null); then clang \"$1\" \"$2\" -I\"$p/include\" -L\"$p/lib\" -lgc -lm -o \"$3\"; else clang \"$1\" \"$2\" -lgc -lm -o \"$3\"; fi",
-              "sh",
-              dir ++ "/issue-4689.ll",
-              underRoot "runtime/medaka_rt.c",
-              dir ++ "/issue-4689",
-            ]
-            if expectationTag linked == "Fail" then
-              linked
-            else
-              expectAll [
-                failures,
+  else match (
+    interpretedEmit runtime fixture "llvm",
+    interpretedEmit runtime fixture "wasm",
+  )
+    (Err e, _) => fail e
+    (_, Err e) => fail e
+    (Ok interpIr, Ok interpWat) =>
+      match (boundedVerbSeconds
+        180
+        "env"
+        (strictArgs (dir ++ "/llvm_emit_typed_main") [runtime, fixture]))
+        Err e => fail e
+        Ok (code, ir, err) =>
+          let emitted = expectAll [
+            expectEqual (0, "") (code, err),
+            expectTextContainsAll ["define"] ir,
+            expectEqual ir interpIr,
+            expectTextContainsAll ["(module"] interpWat,
+          ]
+          if expectationTag emitted == "Fail" then
+            emitted
+          else match writeFile (dir ++ "/interpreted-emit.ll") ir
+            Err e => fail e
+            Ok _ =>
+              let linked =
+                linkWithRuntime
+                  (dir ++ "/interpreted-emit.ll")
+                  (dir ++ "/interpreted-emit")
+              if expectationTag linked == "Fail" then
+                linked
+              else
                 expectSpawnOkLine
                   "env"
-                  (strictArgs (dir ++ "/issue-4689") [])
-                  "1",
-              ]
+                  (strictArgs (dir ++ "/interpreted-emit") [])
+                  "1"
 
-test "#4689 interpreted typed emitters currently panic on default method fixture" =
+test "interpreted typed emitters emit the default method fixture as the compiled one does" =
   withScratchDir interpretedEmitterWitness
 
 option4687 : String
@@ -946,14 +961,10 @@ llvmOption4687 dir =
         else match writeFile (dir ++ "/issue-4687.ll") ir
           Err e => fail e
           Ok _ =>
-            let linked = expectSpawnOk "sh" [
-              "-c",
-              "if pkg-config --exists bdw-gc 2>/dev/null; then clang \"$1\" \"$2\" $(pkg-config --cflags --libs bdw-gc) -lm -o \"$3\"; elif p=$(brew --prefix bdw-gc 2>/dev/null); then clang \"$1\" \"$2\" -I\"$p/include\" -L\"$p/lib\" -lgc -lm -o \"$3\"; else clang \"$1\" \"$2\" -lgc -lm -o \"$3\"; fi",
-              "sh",
-              dir ++ "/issue-4687.ll",
-              underRoot "runtime/medaka_rt.c",
-              dir ++ "/issue-4687-bin",
-            ]
+            let linked =
+              linkWithRuntime
+                (dir ++ "/issue-4687.ll")
+                (dir ++ "/issue-4687-bin")
             if expectationTag linked == "Fail" then
               linked
             else
@@ -1058,7 +1069,7 @@ manifestProbe = join "\n" [
 test "unknown helper manifests refuse by name" = withScratchDir
   (dir => match runVerb "sh" [
     "-c",
-    "root=$(cd \"$1\" && pwd -P) || exit 1; for d in backend frontend types ir support driver eval tools; do ln -s \"$root/compiler/$d\" \"$2/$d\" || exit 1; done; cp \"$root/compiler/medaka.toml\" \"$2/medaka.toml\"",
+    "root=$(cd \"$1\" && pwd -P) || exit 1; for d in backend frontend types ir support driver eval tools; do cp -R \"$root/compiler/$d\" \"$2/$d\" || exit 1; done; cp \"$root/compiler/medaka.toml\" \"$2/medaka.toml\"",
     "sh",
     medakaRoot (),
     dir,

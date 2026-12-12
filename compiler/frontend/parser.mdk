@@ -11,7 +11,8 @@ import frontend.parse_engine.{
   fatalP, fatalProblemAtP, fatalAtP, failProblem, orElse as parseOrElse, many,
   sepBy1, mark, rewind, locOfSpan, spanLoc, depthOf, withDepth,
   recordTrailingComma, recordUnitStart, forgetLatestUnitStart, contextCues,
-  unexpectedTokenMsg
+  unexpectedTokenMsg, forgetDiscarded, discardedBeyond, reportedFailure,
+  reportedFatal, noteDiscarded, renderFail
 }
 import frontend.parse_result.{
   ParsedSource, makeParsedSource, makeParseMetadata, parsedDecls,
@@ -34,6 +35,7 @@ import frontend.parse_diagnostic.{
 import support.source_index.{SourceIndex, indexSource}
 import support.stage_count.{stageBump}
 import frontend.ast.{
+  TyConOrigin(..),
   noBinderId,
   unminted,
   negateLiteral,
@@ -185,8 +187,8 @@ parseExpr = ParserE (ctx pos =>
 
 -- `:=` reference assignment (mutation). Looser than lambda so the RHS may be a
 -- full lambda (`r := x => x`), right-associative (`a := b := c` ⇒ `a := (b := c)`)
--- like OCaml. Desugars to `setRef lhs rhs` in `desugar.mdk` (an `EBinOp ":="` node
--- survives resolve/typecheck only up to that lowering).
+-- like OCaml. `desugar.mdk` lowers it to a call of the runtime's ref write, so an
+-- `EBinOp ":="` node survives resolve/typecheck only up to that lowering.
 parseAssign : Parser Expr
 parseAssign = ParserE (ctx pos =>
   runPWith
@@ -236,17 +238,70 @@ assignOpt e = ParserE (ctx pos => match peekTok (contextTokens ctx) pos
   TColonEq => runPWith ctx (parseOrElse (assignTail e) (deferPure e)) pos
   _ => POk e pos)
 
-lamOpt : Expr -> Parser Expr
-lamOpt e = ParserE (ctx pos => match peekTok (contextTokens ctx) pos
-  TFatArrow => runPWith ctx (parseOrElse (lamTail e) (deferPure e)) pos
+lamOpt : Int -> Expr -> Parser Expr
+lamOpt start e = ParserE (ctx pos => match peekTok (contextTokens ctx) pos
+  TFatArrow => runPWith ctx (parseOrElse (lamTail start e) (deferPure e)) pos
   _ => POk e pos)
 
 -- expression type annotation `e : ty` (loosest level)
 annotTail : Expr -> Parser Expr
 annotTail e = defer
   expectTok TColon
-  t <- parseTy
+  t <- annotTy
   deferPure (EAnnot e t)
+
+-- `parseTy` for an expression's annotation.  A `=>` after the type begins a
+-- constrained type, so `x : Int => body` reads `body` as a type, and the
+-- failure that follows is reported with the lambda spelling added.  It shows
+-- in one of three ways.  The body is no type: the annotation then ends before
+-- the `=>`, as in `parseTy`, and the reworded failure is kept for the parse
+-- that fails next.  The body fails inside a bracket, for good.  Or the body
+-- begins like a type and stops at a token that follows no annotation.
+annotTy : Parser Ty
+annotTy = ParserE (ctx pos => match runPWith ctx parseTyFun pos
+  POk lhs q => annotConstraint ctx lhs q (peekTok (contextTokens ctx) q)
+  r => r)
+
+annotConstraint : ParseContext -> Ty -> Int -> Token -> PR Ty
+annotConstraint ctx lhs q TFatArrow =
+  let saved = mark ctx
+  match runPWith ctx (constraintTail lhs) q
+    PErr f at =>
+      rewind saved
+      noteDiscarded ctx (annotatedParamFail f) at
+      POk lhs q
+    PFatal (FailExpect x t) at =>
+      rewind saved
+      let (said, far) = reportedFailure ctx (FailExpect x t) at
+      PFatal (annotatedParamFail said) far
+    PFatal f at =>
+      rewind saved
+      PFatal f at
+    POk t end => annotConstraintEnd t end (peekTok (contextTokens ctx) end)
+annotConstraint _ lhs q _ = POk lhs q
+
+annotConstraintEnd : Ty -> Int -> Token -> PR Ty
+annotConstraintEnd t end next
+  | followsNoAnnotation next =
+    PFatal (FailMsg (annotatedParamMsg (unexpectedTokenMsg next))) end
+  | otherwise = POk t end
+
+-- An operator, a field access, a literal, or a `(` the type did not take as
+-- an argument.  An annotation is the loosest expression, so what follows one
+-- closes or separates it.  `*`, `<` and `>` are left out: a kind and an effect
+-- row are written with them.
+followsNoAnnotation : Token -> Bool
+followsNoAnnotation (TPlus | TMinus | TSlash | TMod | TEqEq | TNeq | TLeq | TGeq | TAnd | TOr | TPlusPlus | TPipeRight | TDot) =
+  True
+followsNoAnnotation (TInt _ _ | TFloat _ | TString _ | TChar _ | TLParen) = True
+followsNoAnnotation _ = False
+
+annotatedParamFail : PFail -> PFail
+annotatedParamFail f = FailMsg (annotatedParamMsg (renderFail f))
+
+annotatedParamMsg : String -> String
+annotatedParamMsg said =
+  "\{said}. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
 
 parseLam : Parser Expr
 parseLam = ParserE (ctx pos =>
@@ -254,43 +309,50 @@ parseLam = ParserE (ctx pos =>
     ctx
     (defer
       e <- parsePipe
-      lamOpt e)
+      lamOpt pos e)
     pos)
 
-lamTail : Expr -> Parser Expr
-lamTail e = located (lamTailRaw e)
+lamTail : Int -> Expr -> Parser Expr
+lamTail start e = located (lamTailRaw start e)
 
 -- The body reads via `parseRhsExpr`, not a bare `parseExpr`: `=>` is a layout
 -- herald (LAYOUT-SEMANTICS.md §7.1) — it is absent from the lexer's
 -- `canEndExpr`, so `g x =>⏎  body` opens a bare-INDENT block, and a bare
 -- `parseExpr` has no TIndent case to read it.  Same production the decl body
 -- (`parseBody`) and a let/where RHS (`parseRhsExpr`) already use.
-lamTailRaw : Expr -> Parser Expr
-lamTailRaw e = defer
+lamTailRaw : Int -> Expr -> Parser Expr
+lamTailRaw start e = defer
   expectTok TFatArrow
+  ps <- patOrFail start (exprToParams e)
   body <- parseRhsExpr
-  deferPure (ELam (exprToParams e) body)
+  deferPure (ELam ps body)
 
 -- convert a lambda LHS expression to a parameter-pattern list (mirrors the
 -- reference expr_to_pats): an EApp spine with a lowercase head is a multi-arg
 -- lambda (one pattern per spine element); an uppercase head is a single
 -- constructor pattern; anything else is a single pattern.
-exprToParams : Expr -> List Pat
+exprToParams : Expr -> Option (List Pat)
 exprToParams (ELoc _ e) = exprToParams e
 exprToParams (EApp f x) = appToParams (EApp f x)
-exprToParams e = [exprToPat e]
+exprToParams e = map (p => [p]) (exprToPat e)
 
-appToParams : Expr -> List Pat
+appToParams : Expr -> Option (List Pat)
 appToParams app = paramsForHead (spineHead app) app
 
-paramsForHead : Expr -> Expr -> List Pat
+paramsForHead : Expr -> Expr -> Option (List Pat)
 paramsForHead (EVar c) app = paramsForCtor c app
-paramsForHead _ app = map exprToPat (spineList app)
+paramsForHead _ app = traverse exprToPat (spineList app)
 
-paramsForCtor : String -> Expr -> List Pat
+paramsForCtor : String -> Expr -> Option (List Pat)
 paramsForCtor c app
-  | isCtorName c = [exprToPat app]
-  | otherwise = map exprToPat (spineList app)
+  | isCtorName c = map (p => [p]) (exprToPat app)
+  | otherwise = traverse exprToPat (spineList app)
+
+-- A binding position read as an expression first: `None` is text that is not a pattern, the
+-- error `start` is the token the position began at (an unlocated parse has no usable `Loc`).
+patOrFail : Int -> Option a -> Parser a
+patOrFail _ (Some x) = deferPure x
+patOrFail start None = fatalAtP "expected a pattern" start
 
 -- head of an EApp spine.  App nodes are un-wrapped (the app level builds bare
 -- EApp), but the leaf head is ELoc-wrapped — strip it so callers can match the
@@ -309,28 +371,62 @@ spineOnto (ELoc _ e) acc = spineOnto e acc
 spineOnto (EApp f x) acc = spineOnto f (x :: acc)
 spineOnto e acc = e :: acc
 
-exprToPat : Expr -> Pat
+exprToPat : Expr -> Option Pat
 exprToPat (ELoc _ e) = exprToPat e
-exprToPat (EVar "_") = PWild
-exprToPat (EVar x) = ctorOrVar x
-exprToPat (ELit l) = PLit l
+exprToPat (EVar "_") = Some PWild
+exprToPat (EVar x) = Some (ctorOrVar x)
+exprToPat (ELit l) = Some (PLit l)
 -- PLAN.md #11 §0.4: an integer in pattern (binding-LHS) position stays a
 -- monomorphic `Int` pattern; only EXPRESSION-position integers go polymorphic.
-exprToPat (ENumLit n _ _) = PLit (LInt n)
-exprToPat (EWideLit hi lo _ _) = PLit (LU64 hi lo)
-exprToPat (ETuple es) = PTuple (map exprToPat es)
-exprToPat (EListLit es) = PList (map exprToPat es)
-exprToPat (EBinOp "::" a b _) = PCons (exprToPat a) (exprToPat b)
+exprToPat (ENumLit n _ _) = Some (PLit (LInt n))
+exprToPat (EWideLit hi lo _ _) = Some (PLit (LU64 hi lo))
+exprToPat (ETuple es) = map PTuple (traverse exprToPat es)
+exprToPat (EListLit es) = map PList (traverse exprToPat es)
+exprToPat (EBinOp "::" a b _) = map2 PCons (exprToPat a) (exprToPat b)
 -- `(x :: _)` in a binding LHS: the `_` was eaten by the left-section rewrite
 -- (parenResult/leftSectionOrExpr); recover it as a cons pattern (mirrors the
 -- reference expr_to_pat's `SecLeft (a, "::")` case).
-exprToPat (ESection (SecLeft a "::")) = PCons (exprToPat a) PWild
-exprToPat (EAsPat x sub) = PAs x (Loc "" 0 0 0 0) noBinderId (exprToPat sub)
-exprToPat (EOrPat es) = orPatOf (map exprToPat es)
+exprToPat (ESection (SecLeft a "::")) = map (p => PCons p PWild) (exprToPat a)
+exprToPat (EAsPat x sub) =
+  map (PAs x (Loc "" 0 0 0 0) noBinderId) (exprToPat sub)
+exprToPat (EOrPat es) = map orPatOf (traverse exprToPat es)
 exprToPat (EApp f x) = appToPat (EApp f x)
-exprToPat (EAnnot e t) = PAnn (exprToPat e) t
-exprToPat (ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | EDoOrigin _ _) =
-  PWild
+exprToPat (EAnnot e t) = map (p => PAnn p t) (exprToPat e)
+exprToPat (ERecordCreate c _ fs) =
+  map (rs => PRec c OriginUnresolved rs False) (traverse fieldAssignToPat fs)
+exprToPat (ESetLit c es) = setLitToPat c (punLabels es)
+exprToPat (ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _) =
+  None
+
+-- `C { a, b }` and `C {}` are parsed as set literals; as a pattern they are a pun record
+-- and an empty record pattern (a constructor test). A non-name item is not a record pattern.
+setLitToPat : String -> Option (List String) -> Option Pat
+setLitToPat c (Some ns) = Some (PRec c OriginUnresolved (map punField ns) False)
+setLitToPat _ _ = None
+
+punLabels : List Expr -> Option (List String)
+punLabels [] = Some []
+punLabels (e :: es) = match (punLabel e, punLabels es)
+  (Some x, Some xs) => Some (x :: xs)
+  _ => None
+
+punLabel : Expr -> Option String
+punLabel (ELoc _ e) = punLabel e
+punLabel (EVar x) = Some x
+punLabel _ = None
+
+punField : String -> RecPatField
+punField n = RecPatField n (Loc "" 0 0 0 0) noBinderId None
+
+-- A pun `{ k }` reaches here as `k = k`; both forms bind `k`, so it maps to the pun field.
+fieldAssignToPat : FieldAssign -> Option RecPatField
+fieldAssignToPat (FieldAssign n e) = recPatFieldOf n (stripLoc e)
+
+recPatFieldOf : String -> Expr -> Option RecPatField
+recPatFieldOf n (EVar m)
+  | n == m = Some (punField n)
+recPatFieldOf n e =
+  map (p => RecPatField n (Loc "" 0 0 0 0) noBinderId (Some p)) (exprToPat e)
 
 -- Alternatives joined into one pattern; nested or-patterns are flattened so a
 -- POr never sits directly inside a POr.
@@ -344,21 +440,22 @@ orAlts p = [p]
 
 ctorOrVar : String -> Pat
 ctorOrVar x
-  | isCtorName x = PCon x []
+  | isCtorName x = PCon x OriginUnresolved []
   | otherwise = PVar x (Loc "" 0 0 0 0) noBinderId
 
 -- constructor-application pattern: the spine head must be uppercase
-appToPat : Expr -> Pat
+appToPat : Expr -> Option Pat
 appToPat app = appToPatH (spineHead app) (spineList app)
 
-appToPatH : Expr -> List Expr -> Pat
+appToPatH : Expr -> List Expr -> Option Pat
 appToPatH (EVar c) spine = appToPatCtor c spine
-appToPatH _ _ = PWild
+appToPatH _ _ = None
 
-appToPatCtor : String -> List Expr -> Pat
+appToPatCtor : String -> List Expr -> Option Pat
 appToPatCtor c spine
-  | isCtorName c = PCon c (map exprToPat (dropFirst spine))
-  | otherwise = PWild
+  | isCtorName c =
+    map (PCon c OriginUnresolved) (traverse exprToPat (dropFirst spine))
+  | otherwise = None
 
 dropFirst : List a -> List a
 dropFirst [] = []
@@ -478,11 +575,11 @@ parseOr = ParserE (binLevel orLevel)
 -- up as the very `PR` its level returned, so a descent through all nine levels
 -- allocates nothing of its own.
 binLevel : Int -> ParseContext -> Int -> PR Expr
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-binLevel lvl ctx pos
-  | lvl > mulLevel = runPWith ctx parseUnary pos
-  | otherwise = binLevelRest lvl ctx (binLevel (lvl + 1) ctx pos)
+binLevel lvl0 ctx pos = go lvl0
+  where
+    go lvl
+      | lvl > mulLevel = runPWith ctx parseUnary pos
+      | otherwise = binLevelRest lvl ctx (go (lvl + 1))
 
 binLevelRest : Int -> ParseContext -> PR Expr -> PR Expr
 binLevelRest lvl ctx (r@(POk x pos)) =
@@ -524,7 +621,7 @@ binRhs saved _ ctx _ pos _ (PErr _ q)
       || peekTok (contextTokens ctx) q == TComma) =
     rewind saved
     PFatal
-      (FailMsg "expected an expression after the binary operator")
+      (FailMsg (missingOperandMsg (peekTok (contextTokens ctx) q)))
       (committedErrorPos ctx q)
 binRhs saved _ _ x pos _ (PErr _ _) =
   rewind saved
@@ -532,6 +629,14 @@ binRhs saved _ _ x pos _ (PErr _ _) =
 binRhs saved _ _ _ _ _ ry =
   rewind saved
   ry
+
+-- What to say when nothing follows a binary operator, given the token that
+-- stands where the operand should. Before a `)` the writer most likely meant
+-- a section, which other languages write by leaving the operand out.
+missingOperandMsg : Token -> String
+missingOperandMsg TRParen =
+  "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`"
+missingOperandMsg _ = "expected an expression after the binary operator"
 
 binNext : Int -> ParseContext -> PR Expr -> PR Expr
 binNext lvl ctx r
@@ -858,7 +963,7 @@ indexOrSliceRest _ _ _ = failP "expected `..`, `..=` or `]` in the index"
 sliceHi : Expr -> Expr -> Bool -> Parser Expr
 sliceHi e lo incl = defer
   advance
-  hi <- parseExpr
+  hi <- rangeHi
   expectTok TRBracket
   postfixTail (ESlice e lo hi incl)
 
@@ -962,7 +1067,8 @@ variantUpdateTail x = defer
   fields <- sepBy1 recordFieldExpr (expectTok TComma)
   optTrailingComma
   expectTok TRBrace
-  deferPure (EVariantUpdate x e (map (desugarDottedField e) fields))
+  deferPure
+    (EVariantUpdate x OriginUnresolved e (map (desugarDottedField e) fields))
 
 -- a kv_or_e item: a record field `f = v`, a map entry `k => v`, or a bare
 -- element/pun.  The classification of the whole brace picks the node kind.
@@ -1034,7 +1140,7 @@ kvKVorElemFor e _ = deferPure (KvElem e)
 -- entry → map literal; else → set literal.  (Mixed-kind braces are user errors.)
 classifyBrace : String -> List KvItem -> Expr
 classifyBrace name items
-  | anyField items = ERecordCreate name (map kvToField items)
+  | anyField items = ERecordCreate name OriginUnresolved (map kvToField items)
   | anyKV items = EMapLit name (kvPairs items)
   | otherwise = ESetLit name (kvElems items)
 
@@ -1074,11 +1180,20 @@ parseRecordUpdate : Parser Expr
 parseRecordUpdate = defer
   expectTok TLBrace
   e <- parseExpr
-  expectTok TPipe
+  t <- peekP
+  recordUpdateBar t
   fields <- sepBy1 recordFieldExpr (expectTok TComma)
   optTrailingComma
   expectTok TRBrace
   deferPure (ERecordUpdate e (map (desugarDottedField e) fields) unminted)
+
+-- The `|` of a record update.  `{ name = value }` is another language's record
+-- literal, and "expected `|`" does not say that a record names its constructor.
+recordUpdateBar : Token -> Parser Unit
+recordUpdateBar TEqual =
+  failP
+    "a record is built with its constructor, as in `Name { field = value }`; `{ r | field = value }` updates the record `r`"
+recordUpdateBar _ = expectTok TPipe
 
 -- a record-update field `path = expr` (dotted path) or a pun `name`
 -- (a dotted-path update field).
@@ -1210,10 +1325,7 @@ committedExpr msg p = ParserE (ctx pos => match runPWith ctx p pos
 committedErrorPos : ParseContext -> Int -> Int
 committedErrorPos ctx q =
   let toks = contextTokens ctx
-  let offs = contextOffsets ctx
-  if q > 0
-    && q < arrayLength offs
-    && fst (arrayGetUnsafe q offs) == 0
+  if q + 1 < arrayLength toks
     && peekTok toks q == TNewline
     && peekTok toks (q + 1) == TEof then
     q + 1
@@ -1390,9 +1502,22 @@ listAfterComma first _ = defer
 rangeAfter : Expr -> Bool -> Parser Expr
 rangeAfter lo incl = defer
   advance
-  hi <- parseExpr
+  hi <- rangeHi
   expectTok TRBracket
   deferPure (ERangeList lo hi incl)
+
+-- The upper bound of a range or a slice.  `..<` is how other languages spell
+-- the range `..` is here.
+rangeHi : Parser Expr
+rangeHi = defer
+  t <- peekP
+  rangeHiFor t
+
+rangeHiFor : Token -> Parser Expr
+rangeHiFor TLt =
+  failP
+    "`..` already stops before its upper bound: write `lo..hi`, or `lo..=hi` to include it"
+rangeHiFor _ = parseExpr
 
 -- array literal `[| e, … |]`
 parseArray : Parser Expr
@@ -1439,7 +1564,7 @@ arrayAfterComma first _ = defer
 arrayRangeAfter : Expr -> Bool -> Parser Expr
 arrayRangeAfter lo incl = defer
   advance
-  hi <- parseExpr
+  hi <- rangeHi
   expectTok TRArray
   deferPure (ERangeArray lo hi incl)
 
@@ -1504,7 +1629,7 @@ parseBranch = ParserE (ctx pos =>
       parseOrElse branchBlock parseExpr)
     pos)
 
--- Same offside-block production as `parseBracketBlock`/`indentedBody` (#602).
+-- Same offside-block production as `parseBracketBlock` (#602).
 branchBlock : Parser Expr
 branchBlock = ParserE (ctx pos =>
   runPWith
@@ -1608,8 +1733,10 @@ parseMatch = defer
   scrut <- parseExpr
   expectTok TIndent
   arms <- parseArms matchPos
+  t <- peekP
+  e <- ownLineWhereFor (EMatch scrut arms) t
   expectTok TDedent
-  deferPure (EMatch scrut arms)
+  deferPure e
 
 parseArms : Int -> Parser (List Arm)
 parseArms matchPos = defer
@@ -1625,8 +1752,16 @@ armsCons : Int -> Parser (List Arm)
 armsCons matchPos = defer
   a <- parseArm matchPos
   skipNewlines
-  rest <- armsLoop matchPos
+  rest <- armsAfterFirst matchPos
   deferPure (a :: rest)
+
+-- After an arm, a `where` at the arms' column ends them: no pattern starts
+-- with it, and it scopes over the whole match (`ownLineWhereFor`).  This is
+-- the shape `fmt` gives a `where` under a body that is one match.
+armsAfterFirst : Int -> Parser (List Arm)
+armsAfterFirst matchPos = defer
+  t <- peekP
+  if t == TWhere then deferPure [] else armsLoop matchPos
 
 parseArm : Int -> Parser Arm
 parseArm matchPos = ParserE (ctx pos => match runPWith ctx parseArmPat pos
@@ -1778,7 +1913,7 @@ upperPatRest : String -> Token -> Parser Pat
 upperPatRest c TLBrace = recordPat c
 upperPatRest c _ = defer
   args <- many parsePatAtom
-  deferPure (PCon c args)
+  deferPure (PCon c OriginUnresolved args)
 
 -- record pattern: `C { field, field = pat, … }` with an optional `...` rest
 recordPat : String -> Parser Pat
@@ -1789,7 +1924,7 @@ recordPat c = defer
   deferPure (mkRec c fr)
 
 mkRec : String -> (List RecPatField, Bool) -> Pat
-mkRec c (fields, rest) = PRec c fields rest
+mkRec c (fields, rest) = PRec c OriginUnresolved fields rest
 
 recordPatFields : Parser (List RecPatField, Bool)
 recordPatFields = defer
@@ -1950,7 +2085,7 @@ parsePatAtomRaw = defer
 -- (an *applied* ctor `C p…` needs parens at atom level, like the OCaml grammar).
 upperAtomRest : String -> Token -> Parser Pat
 upperAtomRest c TLBrace = recordPat c
-upperAtomRest c _ = deferPure (PCon c [])
+upperAtomRest c _ = deferPure (PCon c OriginUnresolved [])
 
 -- A function-definition parameter: a pat_atom, plus the `@` as-pattern
 -- (`x@atom`).  `parseOrElse` backtracks, so a plain-ident / non-`@` param falls
@@ -2234,8 +2369,17 @@ effectBodyFor (TUpper _) = defer
 effectBodyFor (TIdent _) = defer
   v <- identNameP
   rest <- pipeTail
+  after <- peekP
+  rowVariablesEnd after
   deferPure ([], v :: rest)
 effectBodyFor _ = deferPure ([], [])
+
+-- `,` separates a row's labels; its variables are joined with `|`.
+rowVariablesEnd : Token -> Parser Unit
+rowVariablesEnd TComma =
+  failP
+    "unexpected `,`; the variables of an effect row are joined with `|`, as in `<a | b>`"
+rowVariablesEnd _ = deferPure ()
 
 -- a row atom is a label with an optional parameter: `Foo` (the domain's top),
 -- `Net "a.com/*"` (a literal), `Env {"HOME"}` (a set), `Net Host="…" Method={…}`
@@ -2411,11 +2555,22 @@ tyArrowTail left = defer
   expectTok TArrow
   t <- peekP
   indented <- tyArrowSkipLayout t
+  next <- peekP
+  wrappedLineFollows next
   right <- parseTy
   deferWhen indented (defer
     skipNewlines
     expectTok TDedent)
   deferPure (TyFun left right)
+
+-- The lines a signature wraps onto form one block, at the indentation of the
+-- first of them. A line indented less ends that block, which leaves a
+-- line-final `->` before it without its right-hand type.
+wrappedLineFollows : Token -> Parser Unit
+wrappedLineFollows TDedent =
+  failP
+    "expected a type after `->`; the next line is indented less than the first wrapped line of this signature, so it does not continue it: indent every wrapped line at least that far"
+wrappedLineFollows _ = deferPure ()
 
 -- Skip NEWLINE or INDENT that can follow a trailing `->` in a type signature.
 -- Returns True if an INDENT was consumed (caller must then consume the matching DEDENT).
@@ -2427,6 +2582,26 @@ tyArrowSkipLayout TIndent = defer
   advance
   deferPure True
 tyArrowSkipLayout _ = deferPure False
+
+-- The type of a declaration's signature, after its `:`.  One that begins on
+-- the next, deeper line arrives as an implicit block, because `:` cannot end a
+-- logical line (docs/spec/LAYOUT-SEMANTICS.md §4, rule I.b); a line-final `->`
+-- wraps the same way (`tyArrowTail`).
+sigTy : Parser Ty
+sigTy = defer
+  t <- peekP
+  indented <- sigTyLayout t
+  ty <- parseTy
+  deferWhen indented (defer
+    skipNewlines
+    expectTok TDedent)
+  deferPure ty
+
+sigTyLayout : Token -> Parser Bool
+sigTyLayout TIndent = defer
+  advance
+  deferPure True
+sigTyLayout _ = deferPure False
 
 parseTyApp : Parser Ty
 parseTyApp = ParserE (ctx pos =>
@@ -2683,6 +2858,8 @@ parseTyParenAt s t _ = parseTyParenBody s t
 -- path.
 parseTyParenBody : Int -> Token -> Parser Ty
 parseTyParenBody s TComma = parseTupleCtorTail s 0
+parseTyParenBody _ TRParen =
+  failP "`()` is a value, not a type; its type is written `Unit`"
 -- `(e | e2)` in an Effect-kinded type-ARGUMENT slot is a bare row whose tail
 -- is a join (#821), the parenthesised spelling of `<e | e2>`: `f (e | e2) b`.
 -- Only a `|` right after the ident selects it, so `(e)` and `(e, f)` keep
@@ -2848,6 +3025,7 @@ afterExport = defer
   t <- peekP
   match t
     TImport => parseImport True
+    TPublic => failP "`public` goes before `export`: write `public export data`"
     TData => parseData VisAbstract
     TExtern => parseExtern True
     TProp => parseProp True
@@ -2894,7 +3072,7 @@ parseFunOrSig pub = defer
   match t
     TColon => defer
       advance
-      ty <- parseTy
+      ty <- sigTy
       skipNewlines
       deferPure (DTypeSig pub name ty site)
     TEqual => defer
@@ -2913,7 +3091,14 @@ parseFunOrSig pub = defer
       arm <- parseGuardArm
       skipNewlines
       deferPure (DFunDef pub name params (EGuards [arm]) site noBinderId)
+    TIf => failP clauseGuardIf
     _ => failP "expected `:` or `=` after the definition head"
+
+-- An `if` where a clause's `=` was due: the guard of a `match` arm, written on
+-- a clause.
+clauseGuardIf : String
+clauseGuardIf =
+  "a clause is guarded with `|`, as in `f x | x > 0 = …`; `if` guards a `match` arm"
 
 -- ── extern + import declarations ─────────────────────────────────────────
 parseExtern : Bool -> Parser Decl
@@ -3388,7 +3573,7 @@ propParam = defer
   expectTok TColon
   ty <- parseTy
   expectTok TRParen
-  deferPure (PropParam name (locOfSpan ctx s (s + 1)) ty)
+  deferPure (PropParam name (locOfSpan ctx s (s + 1)) noBinderId ty)
 
 -- `TTest` at a decl head is ambiguous between the two things `test` can mean:
 -- the start of a `test "…" = …` block, or an ordinary (but reserved, so
@@ -3641,7 +3826,7 @@ ifaceMemberRest : String ->
   Parser IfaceMethod
 ifaceMemberRest name nameLoc _ TColon = defer
   advance
-  ty <- parseTy
+  ty <- sigTy
   deferPure (IfaceMethod name ty None nameLoc)
 ifaceMemberRest name nameLoc pats TEqual = defer
   advance
@@ -3800,17 +3985,21 @@ implMethodRest _ _ _ = failP "expected `=` or `|` after the method head"
 guardArmsWhereOpt : List GuardArm -> Parser Expr
 guardArmsWhereOpt arms = defer
   t <- peekP
-  guardArmsWhereFor arms t
+  ownLineWhereFor (EGuards arms) t
 
-guardArmsWhereFor : List GuardArm -> Token -> Parser Expr
-guardArmsWhereFor arms TWhere = defer
+-- A `where` on its own line at the indentation of the block it closes (the
+-- guard arms, or a body's statements), scoping over all of it.
+ownLineWhereFor : Expr -> Token -> Parser Expr
+ownLineWhereFor body TWhere = defer
+  p <- getPos
   advance
+  recordUnitStart 5 p
   expectTok TIndent
   binds <- parseWhereBindings
   expectTok TDedent
   skipNewlines
-  deferPure (ELetGroup (coalesceClauses binds) (EGuards arms))
-guardArmsWhereFor arms _ = deferPure (EGuards arms)
+  deferPure (ELetGroup (coalesceClauses binds) body)
+ownLineWhereFor body _ = deferPure body
 
 -- function guards: an INDENT block of `| guard, … = body` arms
 parseGuardArms : Parser (List GuardArm)
@@ -3899,15 +4088,16 @@ parseGuard = ParserE (ctx pos =>
     (defer
       e <- parseOr
       t <- peekP
-      guardFor e t)
+      guardFor pos e t)
     pos)
 
-guardFor : Expr -> Token -> Parser Guard
-guardFor e TLArrow = defer
+guardFor : Int -> Expr -> Token -> Parser Guard
+guardFor start e TLArrow = defer
   advance
+  p <- patOrFail start (exprToPat e)
   rhs <- parseOr
-  deferPure (GBind (exprToPat e) rhs)
-guardFor e _ = deferPure (GBool e)
+  deferPure (GBind p rhs)
+guardFor _ e _ = deferPure (GBool e)
 
 -- ── data / record declarations ──────────────────────────────────────────
 lowerNameP : Parser String
@@ -4321,7 +4511,9 @@ parseBodyExpr = ParserE (ctx pos =>
 -- `<expr> WHERE INDENT bindings DEDENT` → ELetGroup
 whereEol : Expr -> Parser Expr
 whereEol e = defer
+  p <- getPos
   expectTok TWhere
+  recordUnitStart 5 p
   expectTok TIndent
   binds <- parseWhereBindings
   expectTok TDedent
@@ -4330,7 +4522,9 @@ whereEol e = defer
 whereTail : Expr -> Parser Expr
 whereTail e = defer
   expectTok TIndent
+  p <- getPos
   expectTok TWhere
+  recordUnitStart 5 p
   expectTok TIndent
   binds <- parseWhereBindings
   expectTok TDedent
@@ -4396,6 +4590,7 @@ whereBindRest name pats TIndent = defer
 whereBindRest name pats TPipe = defer
   arm <- parseGuardArm
   deferPure (name, pats, EGuards [arm])
+whereBindRest _ _ TIf = failP clauseGuardIf
 whereBindRest _ _ _ = failP "expected a body for the `where` binding"
 
 -- group CONSECUTIVE same-name bindings into one LetBind (mirrors the reference
@@ -4430,18 +4625,21 @@ coalesceStep name site acc n ps b nsite rest
     LetBind name (reverseL acc) site noBinderId
       :: coalesceGo n nsite [FunClause ps b] rest
 
--- Same offside-block production as `parseBracketBlock` (#602: the two must not
--- fork into independently-maintained byte-identical copies — one backing decl
--- bodies, the other let/where RHS and lambda bodies — exactly the class of
--- silent-divergence hazard `rule-duplicate-body` exists to catch). Consolidated
--- to a single definition; both call sites keep their own name since each is
--- reached from a different grammar context.
+-- A decl body on the lines below its `=`: the offside block
+-- `parseBracketBlock` reads for a let/where RHS and a lambda body, which here
+-- a `where` on its own line may close.
 indentedBody : Parser Expr
 indentedBody = ParserE (ctx pos =>
   runPWith
     ctx
     (defer
-      parseBracketBlock)
+      expectTok TIndent
+      stmts <- parseStmts
+      unrecordSoleStmt stmts
+      t <- peekP
+      body <- ownLineWhereFor (blockOrExpr stmts) t
+      expectTok TDedent
+      deferPure body)
     pos)
 
 blockOrExpr : List DoStmt -> Expr
@@ -4474,8 +4672,22 @@ parseDoBlock herald _deferred = defer
   expectTok TIndent
   p0 <- getPos
   r <- doStmtsFrom p0
+  t <- peekP
+  doBlockClose herald (fst r) (snd r) t
+
+-- After a statement, a `where` at the statements' column ends them: no
+-- statement starts with it, and it scopes over the whole block
+-- (`ownLineWhereFor`).  This is the shape `fmt` gives a `where` under a body
+-- that is one `do` or `defer`.
+doBlockClose : Token -> Int -> List DoStmt -> Token -> Parser Expr
+doBlockClose herald lastStart (stmts@(_ :: _)) TWhere = defer
+  block <- doBlockResult herald lastStart stmts
+  e <- ownLineWhereFor block TWhere
   expectTok TDedent
-  doBlockResult herald (fst r) (snd r)
+  deferPure e
+doBlockClose herald lastStart stmts _ = defer
+  expectTok TDedent
+  doBlockResult herald lastStart stmts
 
 -- The statements of a `do`/`defer` block, paired with the token index where the
 -- LAST source statement starts (`p0` for an empty block).
@@ -4704,10 +4916,11 @@ parseExprStmt = defer
   exprStmtFor startPos e t
 
 exprStmtFor : Int -> Expr -> Token -> Parser (List DoStmt)
-exprStmtFor _ e TLArrow = defer
+exprStmtFor startPos e TLArrow = defer
   advance
   rhs <- parseExpr
-  deferPure (bindStmts e rhs)
+  stmts <- patOrFail startPos (bindStmts e rhs)
+  deferPure stmts
 exprStmtFor startPos e TEqual = defer
   advance
   rhs <- parseExpr
@@ -4718,14 +4931,14 @@ exprStmtFor _ e _ = deferPure [DoExpr e]
 -- `pat <- e` → one DoBind; an annotated var LHS `x : ty <- e` → the bind PLUS a
 -- shadowing `let x = (x : ty)` so x is bound AND its declared type is enforced;
 -- any other annotated LHS keeps its type on the pattern (`PAnn`)
-bindStmts : Expr -> Expr -> List DoStmt
+bindStmts : Expr -> Expr -> Option (List DoStmt)
 bindStmts lhs rhs = match stripLoc lhs
   EAnnot inner ty => bindAnnot inner ty rhs
-  _ => [DoBind (exprToPat lhs) rhs]
+  _ => map (p => [DoBind p rhs]) (exprToPat lhs)
 
-bindAnnot : Expr -> Ty -> Expr -> List DoStmt
+bindAnnot : Expr -> Ty -> Expr -> Option (List DoStmt)
 bindAnnot inner ty rhs = match stripLoc inner
-  EVar x => [
+  EVar x => Some [
     DoBind (PVar x (Loc "" 0 0 0 0) noBinderId) rhs,
     DoLet
       False
@@ -4734,7 +4947,7 @@ bindAnnot inner ty rhs = match stripLoc inner
       (EAnnot (EVar x) ty)
       noDeclLoc,
   ]
-  other => [DoBind (PAnn (exprToPat other) ty) rhs]
+  _ => map (p => [DoBind (PAnn p ty) rhs]) (exprToPat inner)
 
 -- a `lhs = rhs` statement: bare var → DoAssign; a field path is rejected at the
 -- statement's start (`fatalAtP`, so the message survives `many` recovery)
@@ -4771,7 +4984,7 @@ flattenFieldPath (ELoc _ e) = flattenFieldPath e
 flattenFieldPath (EVar x) = Some (x, [])
 flattenFieldPath (EFieldAccess inner f _) =
   fieldPathExtend (flattenFieldPath inner) f
-flattenFieldPath (ELit _ | EApp _ _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+flattenFieldPath (ELit _ | EApp _ _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 fieldPathExtend : Option (String, List String) ->
@@ -4971,18 +5184,21 @@ parseSourcePairsWithIndex src tokList offPairs index =
                 (stringLength src)
                 pos))
         PErr f pos =>
+          let (said, at) = reportedFailure ctx f pos
           Err
             (parseErrorDiagnostic
-              (mkLocated src index toks offs (ends ()) (failProblem f) pos))
+              (mkLocated src index toks offs (ends ()) (failProblem said) at))
         PFatal f pos =>
+          let (said, at) = reportedFatal ctx f pos
           Err
             (parseErrorDiagnostic
-              (mkLocated src index toks offs (ends ()) (failProblem f) pos))
+              (mkLocated src index toks offs (ends ()) (failProblem said) at))
 
 export
 parseDeclAt : ParseContext -> Int -> PR Decl
 parseDeclAt ctx pos =
   let saved = mark ctx
+  forgetDiscarded ctx
   match runPWith ctx parseDecl pos
     r@(POk _ _) => r
     r =>
@@ -5048,10 +5264,12 @@ resultDeclsResult : ParseContext ->
   Int ->
   PR (List Decl) ->
   Result ParseError (List Decl)
-resultDeclsResult _ src index toks offs ends _ (PErr f pos) =
-  Err (mkLocated src index toks offs (ends ()) (failProblem f) pos)
-resultDeclsResult _ src index toks offs ends _ (PFatal f pos) =
-  Err (mkLocated src index toks offs (ends ()) (failProblem f) pos)
+resultDeclsResult ctx src index toks offs ends _ (PErr f pos) =
+  let (said, at) = reportedFailure ctx f pos
+  Err (mkLocated src index toks offs (ends ()) (failProblem said) at)
+resultDeclsResult ctx src index toks offs ends _ (PFatal f pos) =
+  let (said, at) = reportedFatal ctx f pos
+  Err (mkLocated src index toks offs (ends ()) (failProblem said) at)
 resultDeclsResult ctx src index toks offs ends srcLen (POk ds pos)
   | isEofTok (peekTok toks pos) = Ok ds
   | otherwise =
@@ -5067,14 +5285,17 @@ deepenLeftover : ParseContext ->
   Int ->
   ParseError
 deepenLeftover ctx src index toks offs ends srcLen pos =
+  -- What the parse that stopped at [pos] gave up on past it: an argument or
+  -- a statement that failed further on is why the declaration ended here.
+  let before = discardedBeyond ctx pos
   let saved = mark ctx
+  forgetDiscarded ctx
   let result = runPWith ctx parseDecl pos
   rewind saved
-  match result
-    PFatal f pos2 => mkLocated src index toks offs ends (failProblem f) pos2
-    PErr f pos2 if pos2 > pos =>
-      mkLocated src index toks offs ends (failProblem f) pos2
-    _ =>
+  let located (f, at) = mkLocated src index toks offs ends (failProblem f) at
+  let leftover _ = match before
+    Some found => located found
+    None =>
       mkLocated
         src
         index
@@ -5083,6 +5304,15 @@ deepenLeftover ctx src index toks offs ends srcLen pos =
         ends
         (GenericParse (unexpectedLeftoverMsg src toks offs srcLen pos))
         pos
+  match result
+    PFatal f pos2 => located (reportedFatal ctx f pos2)
+    PErr f pos2 =>
+      let deepest = reportedFailure ctx f pos2
+      let further = match before
+        Some found => snd found > snd deepest
+        None => False
+      if snd deepest > pos && not further then located deepest else leftover ()
+    POk _ _ => leftover ()
 
 mkLocated : String ->
   (Unit -> SourceIndex) ->
@@ -5153,25 +5383,7 @@ unexpectedLeftoverMsg src toks offs srcLen pos =
   let offset = locateOffset toks offs srcLen pos
   match leadingIndentAt src offset
     Some col if col > 0 => leadingIndentMsg (peekTok toks pos) base col
-    _ => trailingArrowLeftoverMsg (peekTok toks pos) base
-
--- #1718: a trailing-`->` type-signature continuation IS supported
--- (`tyArrowTail`/`tyArrowSkipLayout` above) as long as every wrapped line
--- indents at the same depth the first continuation established, or deeper.
--- A later line that dedents past that depth breaks the continuation, and the
--- resulting parse failure surfaces here — as a mid-line, non-leading `->`
--- reported leftover at the FIRST arrow of the signature — with no hint that
--- the true fault is a later line's indentation, not the arrow itself
--- (`expected type atom` / a bare `unexpected \`->\`` before this fix). This is
--- the trailing-side twin of #66's leading-`->` fix just above: name the real
--- cause instead of the token the parser happened to choke on. A leading `->`
--- is still never accepted at any indentation (#66), so — unlike the leading
--- case — there's no alternative form to point to; the fix is always to
--- re-indent the wrapped lines, which is what this message says.
-trailingArrowLeftoverMsg : Token -> String -> String
-trailingArrowLeftoverMsg TArrow base =
-  "\{base}; a later line of this type signature dedents past its first continuation line, so indent every wrapped line at least that far"
-trailingArrowLeftoverMsg _ base = base
+    _ => base
 
 -- `->` is deliberately absent from the leading-operator continuation set
 -- (LAYOUT-SEMANTICS.md §5 excludes arrows on both the leading and trailing

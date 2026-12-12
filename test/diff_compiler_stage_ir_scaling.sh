@@ -253,7 +253,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROFILE="$ROOT/test/bin/profile_main"
 # The MULTI-MODULE profiler, for the `modules` shape below. Same [perf] protocol as
 # PROFILE, same netting, same annotate read — but a DIFFERENT DRIVER
-# (loadProgram -> desugar -> resolveModulesToLines -> checkModules)
+# (loadProgram -> desugar -> resolveGraph -> checkModules)
 # over a DIRECTORY of modules rather than one file, so it exercises stage entry
 # points PROFILE never calls. See "THE MULTI-MODULE ARM" below.
 PROFILE_MODULES="$ROOT/test/bin/profile_modules_main"
@@ -472,12 +472,14 @@ stage_symbol() {
 [ "$(stage_symbol frontend.parser parse)" = 'mdk.user.6d3636373236663665373436353665363432653730363137323733363537325f5f7061727365' ] || { echo 'FAIL: parse symbol vector'; exit 1; }
 [ "$(stage_symbol frontend.parser parseResult)" = 'mdk.user.6d3636373236663665373436353665363432653730363137323733363537325f5f7061727365526573756c74' ] || { echo 'FAIL: parseResult symbol vector'; exit 1; }
 # mangleUnitsEv is an alias of mangleUnitsEvFor []; only the latter has a body to profile.
+# checkOneToLinesWithRuntime is a one-line wrapper over checkModulesEntryReportOut and inlines away;
+# the latter holds the body the single-file typecheck stage runs.
 STAGE_SYMS="parse=$(stage_symbol frontend.parser parse) \
 exhaust=$(stage_symbol frontend.exhaust checkGuardExhaustivenessWith) \
 desugar=$(stage_symbol frontend.desugar desugar) \
-resolve=$(stage_symbol frontend.resolve resolveToLines) \
+resolve=$(stage_symbol frontend.resolve resolveFile) \
 mark=$(stage_symbol frontend.marker markWithPrelude) \
-typecheck=$(stage_symbol types.typecheck checkOneToLinesWithRuntime) \
+typecheck=$(stage_symbol types.typecheck checkModulesEntryReportOut) \
 lower=$(stage_symbol ir.core_ir_lower lowerProgramEmitWith) \
 emit=$(stage_symbol backend.llvm_emit emitProgram) \
 plan=$(stage_symbol backend.emit_plan buildEmitPlan) \
@@ -490,9 +492,9 @@ lint=$(stage_symbol tools.lint_walk lintProgram)"
 # ── THE MULTI-MODULE ARM ─────────────────────────────────────────────────────
 #
 # Added by S-frontend-ir-arm part 1b. Everything above this line runs ONE driver
-# (profile_main) over ONE file. The frontend stage entry points a multi-module
-# compile actually calls are DIFFERENT FUNCTIONS — `resolveModulesToLines` not
-# `resolveToLines`, `checkModules` not `checkOneToLinesWithRuntime` — and `loadProgram` has no single-file counterpart at all.
+# (profile_main) over ONE file. The multi-module driver resolves the graph
+# through `resolveGraphWithCheckedLibraries` with an empty set of checked
+# libraries. It typechecks through `checkModules` and loads through `loadProgram`.
 # So the single-file rows above are not "the frontend, covered": they are one of
 # two drivers, and the O(modules^2) family (#153/#154) lands on stages ONLY this
 # arm can name.
@@ -504,7 +506,7 @@ lint=$(stage_symbol tools.lint_walk lintProgram)"
 # table) puts the residual quadratic in `declEnvReachIndex`, `buildDataEnv`'s
 # `addFieldOwnerIdents`, the `importedCtorTypeDeclsLastWins` -> `overlayScanRows`
 # chain, and `ieAddRows` — three of which are whole-graph PREAMBLE work
-# (`checkModulesPreambleK` -> `buildDeclEnvs`, reading 8.87x/9.89x against a linear
+# (`graphPreamble` -> `buildDeclEnvs`, reading 8.87x/9.89x against a linear
 # 4.00x) that did not exist when #153/#154 were written. `checkModuleFullImpl` itself
 # reads 5.02x, i.e. it CONTAINS the overlay term but is not itself the rescan the old
 # parenthetical describes, and `elabModuleStamp`/`buildKeyTable` do not appear on this
@@ -577,7 +579,7 @@ lint=$(stage_symbol tools.lint_walk lintProgram)"
 MOD_SYMS="parse=$(stage_symbol frontend.parser parseResult) \
 load=$(stage_symbol driver.loader loadProgram) \
 desugar=$(stage_symbol frontend.desugar desugarIn) \
-resolve=$(stage_symbol frontend.resolve resolveModulesToLines) \
+resolve=$(stage_symbol frontend.resolve resolveGraphWithCheckedLibraries) \
 typecheck=$(stage_symbol types.typecheck checkModules)"
 
 # ── KNOWN SLOW — a self-draining ledger, NOT a skip list ────────────────────

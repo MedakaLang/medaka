@@ -83,12 +83,15 @@ import frontend.ast.{
 }
 import support.util.{
   u64HalvesHex, i64HalvesLiteral, zipL, joinWith, listLen, allList, isEmptyL,
-  isNonEmptyL, escOneHex2
+  isNonEmptyL, escOneHex2, dedup, lookupAssoc, reverseL
 }
+import array.{partitionPoint}
 import list.{last, sortBy}
 import hex as Hex
 import bytes as B
-import support.char.{isUpper}
+import support.char.{isUpper, isIdentChar}
+import frontend.lex_literal.{readCharacter, readByteLiteral}
+import string as S
 
 -- ── Document algebra ──────────────────────────────
 
@@ -628,10 +631,10 @@ exprSpan (EBlock stmts) = spansOf stmtSpan stmts
 exprSpan (EDo _ stmts) = spansOf stmtSpan stmts
 exprSpan (EStringInterp parts) = spansOf interpSpan parts
 exprSpan (EGuards arms) = spansOf guardArmSpan arms
-exprSpan (ERecordCreate _ fs) = spansOf fieldAssignSpan fs
+exprSpan (ERecordCreate _ _ fs) = spansOf fieldAssignSpan fs
 exprSpan (ERecordUpdate e fs _) =
   mergeSpan (exprSpan e) (spansOf fieldAssignSpan fs)
-exprSpan (EVariantUpdate _ e fs) =
+exprSpan (EVariantUpdate _ _ e fs) =
   mergeSpan (exprSpan e) (spansOf fieldAssignSpan fs)
 exprSpan (EMapLit _ kvs) = spansOf kvSpan kvs
 exprSpan (ESetLit _ es) = spansOf exprSpan es
@@ -659,11 +662,11 @@ clauseSpan (FunClause pats body) =
 patSpan : Pat -> (Int, Int, Int, Int)
 patSpan (PVar _ l _) = locSpan l
 patSpan (PAs _ l _ p) = mergeSpan (locSpan l) (patSpan p)
-patSpan (PCon _ ps) = spansOf patSpan ps
+patSpan (PCon _ _ ps) = spansOf patSpan ps
 patSpan (PCons a b) = mergeSpan (patSpan a) (patSpan b)
 patSpan (PTuple ps) = spansOf patSpan ps
 patSpan (PList ps) = spansOf patSpan ps
-patSpan (PRec _ fs _) = spansOf recPatFieldSpan fs
+patSpan (PRec _ _ fs _) = spansOf recPatFieldSpan fs
 patSpan (POr ps) = spansOf patSpan ps
 patSpan (PAnn p t) = match firstTyLoc t
   Some l => mergeSpan (patSpan p) (locSpan l)
@@ -737,42 +740,42 @@ firstPieceCol [] = 0
 -- follows this sequence in the declaration — otherwise the enclosing
 -- sequence's next unit takes it as its leading comment.
 pieceDocsGo : (Bool -> Doc) -> Int -> Int -> List Piece -> List PieceOut
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-pieceDocsGo _ _ _ [] = []
-pieceDocsGo sepAfter dangCol prevEnd ((Piece s _sc en ec mk) :: rest) =
-  let isLast = isEmptyL rest
-  let bound = !commentBoundRef
-  let nextStart = match rest
-    (Piece s2 _ _ _ _) :: _ => if s2 > 0 then s2 else bound
-    [] => bound
-  let claim = not !noClaimRef
-  let leading = if claim && s > 0 then popBefore s else []
-  let firstLine = match leading
-    c :: _ => pcLine c
-    [] => s
-  let blankBefore = prevEnd > 0 && s > 0 && firstLine - prevEnd >= 2
-  let leadDoc = leadingCommentsDoc leading s
-  -- The trailing comment is claimed BEFORE the piece's own sub-documents are
-  -- built, so the OUTERMOST unit ending on that line owns it (an inner
-  -- operand would otherwise put it inside a closing bracket) — and only when
-  -- nothing else starts on that line after the piece, so the LAST unit on the
-  -- line owns it (a condition never takes its `then` branch's comment).
-  let trailing =
-    if claim && en > 0 && nextStart > en then popTrailingAt en ec else []
-  commentBoundRef := nextStart
-  let d = mk ()
-  commentBoundRef := bound
-  let trailDoc = concatD (map (c => LineComment (pcText c)) trailing)
-  let dangling =
-    if claim && isLast && s > 0 && nextStart == !declBoundRef then
-      popDanglingBefore nextStart dangCol
-    else
-      []
-  let dangDoc = concatD (map (c => Cat Hardline (text (pcText c))) dangling)
-  let out = Cat leadDoc (Cat d (Cat (sepAfter isLast) (Cat trailDoc dangDoc)))
-  PieceOut blankBefore out
-    :: pieceDocsGo sepAfter dangCol (if en > 0 then en else prevEnd) rest
+pieceDocsGo sepAfter dangCol prevEnd0 pieces = go prevEnd0 pieces
+  where
+    go _ [] = []
+    go prevEnd ((Piece s _sc en ec mk) :: rest) =
+      let isLast = isEmptyL rest
+      let bound = !commentBoundRef
+      let nextStart = match rest
+        (Piece s2 _ _ _ _) :: _ => if s2 > 0 then s2 else bound
+        [] => bound
+      let claim = not !noClaimRef
+      let leading = if claim && s > 0 then popBefore s else []
+      let firstLine = match leading
+        c :: _ => pcLine c
+        [] => s
+      let blankBefore = prevEnd > 0 && s > 0 && firstLine - prevEnd >= 2
+      let leadDoc = leadingCommentsDoc leading s
+      -- The trailing comment is claimed BEFORE the piece's own sub-documents are
+      -- built, so the OUTERMOST unit ending on that line owns it (an inner
+      -- operand would otherwise put it inside a closing bracket) — and only when
+      -- nothing else starts on that line after the piece, so the LAST unit on the
+      -- line owns it (a condition never takes its `then` branch's comment).
+      let trailing =
+        if claim && en > 0 && nextStart > en then popTrailingAt en ec else []
+      commentBoundRef := nextStart
+      let d = mk ()
+      commentBoundRef := bound
+      let trailDoc = concatD (map (c => LineComment (pcText c)) trailing)
+      let dangling =
+        if claim && isLast && s > 0 && nextStart == !declBoundRef then
+          popDanglingBefore nextStart dangCol
+        else
+          []
+      let dangDoc = concatD (map (c => Cat Hardline (text (pcText c))) dangling)
+      let out =
+        Cat leadDoc (Cat d (Cat (sepAfter isLast) (Cat trailDoc dangDoc)))
+      PieceOut blankBefore out :: go (if en > 0 then en else prevEnd) rest
 
 -- Leading comments, one per line, each followed by a preserved blank line when
 -- the source had one between it and what follows.
@@ -893,27 +896,16 @@ cmpPos : (Int, Int) -> (Int, Int) -> Ordering
 cmpPos (l1, c1) (l2, c2) = if l1 == l2 then compare c1 c2 else compare l1 l2
 
 -- number of entries strictly before (line, col)
-posLowerBound : Array (Int, Int) -> Int -> Int -> Int -> Int -> Int
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-posLowerBound arr line col lo hi =
-  if lo >= hi then
-    lo
-  else
-    let mid = (lo + hi) / 2
-    match arr[mid]
-      (l, c) =>
-        if l < line || l == line && c < col then
-          posLowerBound arr line col (mid + 1) hi
-        else
-          posLowerBound arr line col lo mid
+posLowerBound : Array (Int, Int) -> Int -> Int -> Int
+posLowerBound arr line col =
+  partitionPoint ((l, c) => l < line || l == line && c < col) arr
 
 -- A recorded trailing comma strictly after (`lastLine`, `lastCol`) — the last
 -- element's end — and before the literal's closing line/col.
 hasTrailingComma : Int -> Int -> Int -> Int -> Bool
 hasTrailingComma lastLine lastCol endLine endCol =
   let arr = !trailingCommasRef
-  let i = posLowerBound arr lastLine lastCol 0 (arrayLength arr)
+  let i = posLowerBound arr lastLine lastCol
   if i >= arrayLength arr then
     False
   else match arr[i]
@@ -948,15 +940,28 @@ kvForced loc kvs = literalForced loc (map (kv => snd kv) kvs)
 
 -- ── Literals ──────────────────────────────────────
 
+-- A char literal's body. A character that reads as nothing between two
+-- quotes, or as an ordinary space, is written as its escape.
 escapeCharLit : String -> String
-escapeCharLit c
-  | c == "'" = "\\'"
-  | c == "\\" = "\\\\"
-  | c == "\n" = "\\n"
-  | c == "\t" = "\\t"
-  | c == "\r" = "\\r"
-  | c == "\0" = "\\0"
-  | otherwise = c
+escapeCharLit c = match shortCharEscape c
+  Some escaped => escaped
+  None =>
+    let cs = stringToChars c
+    if arrayLength cs == 1 && hiddenAlone (charCode (arrayGetUnsafe 0 cs)) then
+      unicodeEscape (charCode (arrayGetUnsafe 0 cs))
+    else
+      c
+
+-- The escapes a char literal and a byte literal share.
+shortCharEscape : String -> Option String
+shortCharEscape c
+  | c == "'" = Some "\\'"
+  | c == "\\" = Some "\\\\"
+  | c == "\n" = Some "\\n"
+  | c == "\t" = Some "\\t"
+  | c == "\r" = Some "\\r"
+  | c == "\0" = Some "\\0"
+  | otherwise = None
 
 -- A byte literal body: the char-literal escapes, then printable ASCII as itself,
 -- everything else as `\xNN` in uppercase hex.
@@ -964,16 +969,67 @@ escapeByteLit : Int -> String
 escapeByteLit n = match charFromCode n
   Some c =>
     let s = charToStr c
-    let escaped = escapeCharLit s
-    if escaped /= s || n >= 32 && n < 127 then escaped else byteHexEscape n
+    match shortCharEscape s
+      Some escaped => escaped
+      None => if n >= 32 && n < 127 then s else byteHexEscape n
   None => byteHexEscape n
 
 byteHexEscape : Int -> String
 byteHexEscape n = "\\x" ++ Hex.encodeUpper (B.fromArrayAssumeByteDomain [|n|])
 
--- String-literal escaping: quote, backslash, \n \t \r, NUL, and any other C0
--- control char as `\u{XX}` — never a raw control byte (a raw NUL once landed in
--- this file's own source and made it invisible to grep).
+-- Written raw, the character cannot be seen in source, moves the text around
+-- it, or ends the line: a control (C0, DEL, C1), the soft hyphen, the zero
+-- width space, a directional mark or control, a line or paragraph separator,
+-- the word joiner and the invisible operators, the byte order mark, an
+-- interlinear annotation character. The printer writes a literal from its
+-- value, so this decides the spelling whatever the author wrote. The ranges
+-- are tests in the function, not a table: a top-level value of this module is
+-- initialised after the globals of modules that reach the printer.
+hiddenInSource : Int -> Bool
+hiddenInSource n
+  | n < 127 = n < 32
+  | n < 160 = True
+  | otherwise =
+    n == 0xAD
+      || n == 0x61C
+      || n == 0x180E
+      || n == 0x200B
+      || within 0x200E 0x200F n
+      || within 0x2028 0x202E n
+      || within 0x2060 0x206F n
+      || n == 0xFEFF
+      || within 0xFFF9 0xFFFB n
+
+-- Also hidden when it is a char literal's whole content, though it belongs
+-- raw in running text: a space other than U+0020, a joiner (emoji sequences,
+-- Indic and Persian text), a variation selector, a tag character.
+hiddenAlone : Int -> Bool
+hiddenAlone n =
+  hiddenInSource n
+    || n == 0xA0
+    || n == 0x1680
+    || within 0x2000 0x200A n
+    || within 0x200C 0x200D n
+    || n == 0x202F
+    || n == 0x205F
+    || n == 0x3000
+    || within 0xFE00 0xFE0F n
+    || within 0xE0000 0xE0FFF n
+
+within : Int -> Int -> Int -> Bool
+within lo hi n = n >= lo && n <= hi
+
+-- `\u{...}` with an even number of hex digits.
+unicodeEscape : Int -> String
+unicodeEscape n = "\\u{\{codeHex n}}"
+
+codeHex : Int -> String
+codeHex n =
+  if n < 256 then escOneHex2 n else codeHex (n / 256) ++ escOneHex2 (n % 256)
+
+-- String-literal escaping: quote, backslash, \n \t \r, NUL, and every other
+-- character `hiddenInSource` names as `\u{XX}`, never the raw character (a
+-- raw NUL once landed in this file's own source and made it invisible to grep).
 escStringLit : String -> String
 escStringLit s = "\"" ++ stringConcat (escSChars (stringToChars s) 0) ++ "\""
 
@@ -982,14 +1038,10 @@ escSChars cs i
   | i >= arrayLength cs = []
   | otherwise = escSOne (arrayGetUnsafe i cs) :: escSChars cs (i + 1)
 
+-- `escOne` in compiler/support/util.mdk escapes for the dumps and messages
+-- that module renders and stops at the C0 controls; this one writes source,
+-- where every character a reader cannot see is escaped too.
 escSOne : Char -> String
--- Cross-file duplicate of util.mdk's `escOne`, held byte-identical to it on
--- purpose (util.mdk's note records what the last divergence cost: a literal
--- NUL written into this file's own source). The copy exists because `escOne`
--- is private to util.mdk and `escSOne` is private here, and neither escaping
--- helper is something either module's public surface wants. Exporting one and
--- deleting the other is a real consolidation, not a suppression.
--- lint-disable-next-line rule-duplicate-body
 escSOne c
   | c == '\\' = "\\\\"
   | c == '"' = "\\\""
@@ -997,7 +1049,7 @@ escSOne c
   | c == '\t' = "\\t"
   | c == '\r' = "\\r"
   | c == '\0' = "\\0"
-  | charCode c < 32 = "\\u{\{escOneHex2 (charCode c)}}"
+  | hiddenInSource (charCode c) = unicodeEscape (charCode c)
   | otherwise = charToStr c
 
 printLit : Lit -> Doc
@@ -1147,8 +1199,8 @@ printPat : Pat -> Doc
 printPat (PVar x _ _) = text x
 printPat PWild = text "_"
 printPat (PLit l) = printLit l
-printPat (PCon c []) = text c
-printPat (PCon c pats) =
+printPat (PCon c _ []) = text c
+printPat (PCon c _ pats) =
   Cat
     (text "(")
     (Cat
@@ -1164,7 +1216,8 @@ printPat (PList ps) =
   Cat (text "[") (Cat (sepBy (text ", ") (map printPatListElem ps)) (text "]"))
 printPat (POr ps) = sepBy (text " | ") (map printPatArm ps)
 printPat (PAs x _ _ inner) = Cat (text x) (Cat (text "@") (printPatAtom inner))
-printPat (PRec name fields rest) =
+printPat (PRec name _ [] False) = text (name ++ " {}")
+printPat (PRec name _ fields rest) =
   let fieldDocs = map recPatFieldDoc fields
   let all = if rest then fieldDocs ++ [text "..."] else fieldDocs
   Cat (text name) (Cat (text " { ") (Cat (sepBy (text ", ") all) (text " }")))
@@ -1189,11 +1242,11 @@ printPatAtom : Pat -> Doc
 printPatAtom (PVar x l bid) = printPat (PVar x l bid)
 printPatAtom PWild = printPat PWild
 printPatAtom (PLit l) = printPat (PLit l)
-printPatAtom (PCon c ps) = printPat (PCon c ps)
+printPatAtom (PCon c org ps) = printPat (PCon c org ps)
 printPatAtom (PTuple ps) = printPat (PTuple ps)
 printPatAtom (PList ps) = printPat (PList ps)
-printPatAtom (PRec n fs r) =
-  Cat (text "(") (Cat (printPat (PRec n fs r)) (text ")"))
+printPatAtom (PRec n org fs r) =
+  Cat (text "(") (Cat (printPat (PRec n org fs r)) (text ")"))
 printPatAtom (PRng lo hi incl) = printPat (PRng lo hi incl)
 printPatAtom (PAnn p t) = printPat (PAnn p t)
 printPatAtom p = Cat (text "(") (Cat (printPat p) (text ")"))
@@ -1212,7 +1265,7 @@ printPatListElem p = printPatArm p
 -- Top-of-a-match-arm pattern: an outer constructor application stands alone, so
 -- `Some i =>` needs no parens; nested args still route through printPatAtom.
 printPatArm : Pat -> Doc
-printPatArm (PCon c (p :: ps)) =
+printPatArm (PCon c _ (p :: ps)) =
   Cat (text c) (concatD (map (q => Cat (text " ") (printPatAtom q)) (p :: ps)))
 printPatArm p = printPat p
 
@@ -1284,7 +1337,7 @@ exprPrec (ELit l) = if isNegLit l then precUnary else precAtom
 exprPrec (ENumLit n _ _) = if n < 0 then precUnary else precAtom
 exprPrec (EWideLit _ _ _ _) = precAtom
 exprPrec (EVar _) = precAtom
-exprPrec (EVarId _ _) = precAtom
+exprPrec (ERef _ _) = precAtom
 exprPrec (EMethodRef _) = precAtom
 exprPrec (EDictApp _) = precAtom
 exprPrec (ETuple _) = precAtom
@@ -1293,9 +1346,9 @@ exprPrec (EListLit _) = precAtom
 exprPrec (EMapLit _ _) = precAtom
 exprPrec (ESetLit _ _) = precAtom
 exprPrec (EStringInterp _) = precAtom
-exprPrec (ERecordCreate _ _) = precAtom
+exprPrec (ERecordCreate _ _ _) = precAtom
 exprPrec (ERecordUpdate _ _ _) = precAtom
-exprPrec (EVariantUpdate _ _ _) = precAtom
+exprPrec (EVariantUpdate _ _ _ _) = precAtom
 exprPrec (ERangeList _ _ _) = precAtom
 exprPrec (ERangeArray _ _ _) = precAtom
 exprPrec (ESlice _ _ _ _) = precAtom
@@ -1320,10 +1373,11 @@ exprPrec (EHeadAnnot _ _) = precTop
 exprPrec (EGuards _) = precTop
 -- typed-pipeline-only nodes (never from the parser); give them atom precedence.
 exprPrec (EVarAt _ _) = precAtom
-exprPrec (EMethodAt _ _) = precAtom
-exprPrec (EDictAt _ _) = precAtom
+exprPrec (EMethodAt _ _ _) = precAtom
+exprPrec (EDictAt _ _ _) = precAtom
 -- ELoc is transparent: the wrapper takes its child's precedence.
 exprPrec (ELoc _ e) = exprPrec e
+exprPrec (EDoOrigin _ e) = exprPrec e
 
 -- the outermost ELoc of an expression, if any (a literal's own span)
 -- ── Body shapes ───────────────────────────────────
@@ -1358,9 +1412,9 @@ isDelimitedBody e = match stripLocE e
   EListLit (_ :: _) => True
   EArrayLit (_ :: _) => True
   ETuple (_ :: _) => True
-  ERecordCreate _ (_ :: _) => True
+  ERecordCreate _ _ (_ :: _) => True
   ERecordUpdate _ _ _ => True
-  EVariantUpdate _ _ _ => True
+  EVariantUpdate _ _ _ _ => True
   EMapLit _ (_ :: _) => True
   ESetLit _ (_ :: _) => True
   _ => False
@@ -1377,9 +1431,9 @@ isHuggableArg e = match stripLocE e
   EListLit (_ :: _) => True
   EArrayLit (_ :: _) => True
   ETuple (_ :: _) => True
-  ERecordCreate _ (_ :: _) => True
+  ERecordCreate _ _ (_ :: _) => True
   ERecordUpdate _ _ _ => True
-  EVariantUpdate _ _ _ => True
+  EVariantUpdate _ _ _ _ => True
   EMapLit _ (_ :: _) => True
   ESetLit _ (_ :: _) => True
   _ => False
@@ -1411,11 +1465,11 @@ isFillAtom e = match stripLocE e
   EWideLit _ _ _ _ => True
   ELit _ => True
   EVar _ => True
-  EVarId _ _ => True
+  ERef _ _ => True
   EMethodRef _ => True
   EDictApp _ => True
   EUnOp op inner _ => op == "-" && isFillAtom inner
-  EApp _ _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EVarAt _ _ | EMethodAt _ _ | EDictAt _ _ | ELoc _ _ | EDoOrigin _ _ =>
+  EApp _ _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ =>
     False
 
 isFillable : List Expr -> Bool
@@ -1461,7 +1515,7 @@ printExprRaw _ (ENumLit n _ lx) = text (if lx == "" then intToString n else lx)
 printExprRaw _ (EWideLit hi lo _ lx) =
   text (if lx == "" then "0x" ++ u64HalvesHex hi lo else lx)
 printExprRaw _ (EVar n) = text n
-printExprRaw _ (EVarId n _) = text n
+printExprRaw _ (ERef n _) = text n
 printExprRaw _ (EMethodRef n) = text n
 printExprRaw _ (EDictApp n) = text n
 printExprRaw _ (EApp f x) = printAppSpine (EApp f x)
@@ -1478,7 +1532,7 @@ printExprRaw _ (EUnOp op e _) =
     Cat (text op) (printExpr precUnary e)
 printExprRaw _ (EFieldAccess e f _) =
   Cat (printExpr precPostfix e) (Cat (text ".") (text f))
-printExprRaw loc (ERecordCreate n fs) =
+printExprRaw loc (ERecordCreate n _ fs) =
   Cat
     (text n)
     (Cat
@@ -1488,7 +1542,7 @@ printExprRaw loc (ERecordUpdate e fs _) =
   let baseD = noClaimDoc (_ => printExpr precTop e)
   let headD = Cat (text "{ ") (Cat baseD (text " |"))
   bracedPieces (renderFlat headD) (fieldForced loc fs) (map fieldAssignPiece fs)
-printExprRaw loc (EVariantUpdate c e fs) =
+printExprRaw loc (EVariantUpdate c _ e fs) =
   let baseD = noClaimDoc (_ => printExpr precTop e)
   let headD = Cat (text c) (Cat (text " { ") (Cat baseD (text " |")))
   bracedPieces (renderFlat headD) (fieldForced loc fs) (map fieldAssignPiece fs)
@@ -1569,10 +1623,13 @@ printExprRaw _ (ESlice e lo hi incl) =
           (Cat (printExpr precTop hi) (text "]")))))
 -- typed-pipeline-only nodes: print the name / inner transparently.
 printExprRaw _ (EVarAt n _) = text n
-printExprRaw _ (EMethodAt n _) = text n
-printExprRaw _ (EDictAt n _) = text n
+printExprRaw _ (EMethodAt n _ _) = text n
+printExprRaw _ (EDictAt n _ _) = text n
 -- ELoc is transparent: print the wrapped expr, remembering the span.
 printExprRaw _ (ELoc l e) = printExprRaw (Some l) e
+-- Desugar's `do` marker: a native property body is printed after desugaring,
+-- so the marker is met here and prints as the lowered expression it wraps.
+printExprRaw loc (EDoOrigin _ e) = printExprRaw loc e
 
 fieldAssignPiece : FieldAssign -> Piece
 fieldAssignPiece (FieldAssign k v) = match exprSpan v
@@ -1610,8 +1667,9 @@ escEChars cs i
 sepBody : String -> Expr -> Doc
 sepBody sep body = sepBodyAt False sep body
 
--- `sameLine` pins the body to the separator's line: a `where` clause only
--- parses after a body that starts on the `=` line.
+-- `sameLine` keeps a body that fits on one line on the separator's line, with
+-- the `where` clause that follows it below. A body that holds a block cannot
+-- be one line, and goes below the separator like any other.
 sepBodyAt : Bool -> String -> Expr -> Doc
 sepBodyAt sameLine sep body
   | isGuardsBody body = printExprBody body
@@ -1641,7 +1699,12 @@ sepBodyAt sameLine sep body
     else if isDelimitedBody body || appHugsLast body then
       Hang sep (soloDoc body (_ => printExprBody body))
     else if sameLine then
-      Cat (text (sep ++ " ")) (flatDoc (soloDoc body (_ => printExprBody body)))
+      let solo = soloDoc body (_ => printExprBody body)
+      let flat = flatDoc solo
+      if docHasHardline flat then
+        Cat (text sep) (group (nest (Cat Line solo)))
+      else
+        Cat (text (sep ++ " ")) flat
     else
       Cat
         (text sep)
@@ -1913,8 +1976,9 @@ armPiece arm = match armSpan arm
 -- bare constructor pattern `None =>`, a `let` keyword, a method name) — the
 -- parser records the start position of every arm, statement, method and
 -- where-clause (`setUnitStarts`, tagged by kind: 0 arm, 1 statement, 2 impl
--- method, 3 where-clause), and the latest recorded start OF THAT KIND at or
--- before a unit's first located token is the unit's own.
+-- method, 3 where-clause, 4 record field, 5 the `where` keyword of a
+-- declaration), and the latest recorded start of that kind at or before a
+-- unit's first located token is the unit's own.
 -- Sorted by (kind, line, col) so each unit's lookup is a binary search; a
 -- scan per unit made a file with N units cost N^2, in `fmt` and in every
 -- `declToString` call lint makes after a parse.
@@ -1930,21 +1994,11 @@ cmpUnit (k1, l1, c1) (k2, l2, c2) =
   if k1 /= k2 then compare k1 k2 else cmpPos (l1, c1) (l2, c2)
 
 -- number of entries at or before (kind, line, col)
-unitUpperBound : Array (Int, Int, Int) -> Int -> Int -> Int -> Int -> Int -> Int
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-unitUpperBound arr kind line col lo hi =
-  if lo >= hi then
-    lo
-  else
-    let mid = (lo + hi) / 2
-    match arr[mid]
-      (k, l, c) =>
-        let le = k < kind || k == kind && (l < line || l == line && c <= col)
-        if le then
-          unitUpperBound arr kind line col (mid + 1) hi
-        else
-          unitUpperBound arr kind line col lo mid
+unitUpperBound : Array (Int, Int, Int) -> (Int, Int, Int) -> Int
+unitUpperBound arr (kind, line, col) =
+  partitionPoint
+    ((k, l, c) => k < kind || k == kind && (l < line || l == line && c <= col))
+    arr
 
 -- the latest recorded unit start of `kind` at or before (line, col); (line,
 -- col) itself when none is recorded (or the unit carries no location at all)
@@ -1954,7 +2008,7 @@ unitStartAt kind line col =
     (0, 0)
   else
     let arr = !unitStartsRef
-    let i = unitUpperBound arr kind line col 0 (arrayLength arr)
+    let i = unitUpperBound arr (kind, line, col)
     if i == 0 then
       (line, col)
     else match arr[i - 1]
@@ -2043,7 +2097,7 @@ endsInLayoutBlock e = match stripLocE e
   EAnnot body _ => endsInLayoutBlock body
   EHeadAnnot body _ => endsInLayoutBlock body
   EBinOp ":=" _ r _ => endsInLayoutBlock r
-  ELit _ | EVar _ | EApp _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EStringInterp _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EBinOp _ _ _ _ =>
+  ELit _ | EVar _ | EApp _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EStringInterp _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EBinOp _ _ _ _ =>
     False
 
 isMultiBindGroup : List LetBind -> Bool
@@ -2177,7 +2231,7 @@ printAppSpine e = match collectApp [] e
       let initOuts = pieceDocs noSep (argPiecesIndexed head (initOf args))
       let initDocs = map pieceOutDoc initOuts
       match last args
-        Some lastArg => match lastArgDocs head (isEmptyL (initOf args)) lastArg
+        Some lastArg => match lastArgDocs head (argBefore head args) lastArg
           (openD, closedD) =>
             let explode =
               group
@@ -2201,15 +2255,18 @@ printAppSpine e = match collectApp [] e
           2
           (Cat headD (concatD (map (o => Cat Line (pieceOutDoc o)) outs))))
 
+-- What the spine prints just ahead of its last argument.
+argBefore : Expr -> List Expr -> Expr
+argBefore head args = optionOr head (last (initOf args))
+
 -- The last argument of a hugging application, as (open, closed): the open
 -- form renders broken (`(x =>` with the body below, `[` with the elements
 -- below); the closed form is the ordinary one-line-when-it-fits doc.  Both
 -- share one body doc, so comments inside it are placed exactly once.
--- `isFirst` is True when this argument is also the FIRST (sole) argument of
--- the spine, the only position where a bare constructor head can fuse with a
--- following `{` (#2909).
-lastArgDocs : Expr -> Bool -> Expr -> (Doc, Doc)
-lastArgDocs head isFirst arg = match stripLocE arg
+-- `before` is what the spine prints just ahead of this argument: the argument
+-- before it, or the head when it is the sole argument (`appArgDoc`).
+lastArgDocs : Expr -> Expr -> Expr -> (Doc, Doc)
+lastArgDocs head before arg = match stripLocE arg
   ELam pats body =>
     let patsD = sepBy (text " ") (map printPatAtom pats)
     let bodyPart = sepBody " =>" body
@@ -2218,7 +2275,7 @@ lastArgDocs head isFirst arg = match stripLocE arg
     (openD, closedD)
 
   _ =>
-    let d = appArgDoc head isFirst arg
+    let d = appArgDoc head before arg
     (openDoc d, d)
 
 -- A separator+body doc with its width group removed, so the body always
@@ -2236,28 +2293,29 @@ openDoc (Cat (Text "(") (Cat (Group d) (Text ")"))) =
 openDoc (Cat (Text "(") (Cat d (Text ")"))) = Cat (text "(") (Cat d (text ")"))
 openDoc d = d
 
-argPieceAt : Expr -> Bool -> Expr -> Piece
-argPieceAt head isFirst arg = match exprSpan arg
-  (s, sc, en, ec) => Piece s sc en ec (_ => appArgDoc head isFirst arg)
+argPieceAt : Expr -> Expr -> Expr -> Piece
+argPieceAt head before arg = match exprSpan arg
+  (s, sc, en, ec) => Piece s sc en ec (_ => appArgDoc head before arg)
 
--- Piece a whole argument list, marking only the FIRST element — the one
--- position where a bare constructor head can fuse with a following `{`.
+-- Piece a whole argument list, each argument with what the spine prints just
+-- ahead of it: the head for the first, the argument before it for the rest.
 argPiecesIndexed : Expr -> List Expr -> List Piece
-argPiecesIndexed _head [] = []
-argPiecesIndexed head (a :: rest) =
-  argPieceAt head True a :: map (argPieceAt head False) rest
+argPiecesIndexed head args = go head args
+  where
+    go _ [] = []
+    go before (a :: rest) = argPieceAt head before a :: go a rest
 
 -- An application argument: atom-parenthesized by precedence, EXCEPT a tight
 -- negative literal (`f -1`) under a non-numeric head and a Ref deref (`f !r`),
 -- which the parser reads as arguments in their own right and which must print
--- bare to round-trip to the same node.  A record-update/create or variant-
--- update as the FIRST argument of a bare constructor head is force-
--- parenthesized regardless of its own precedence: `Con { … }` reparses as a
--- brace attached to `Con` itself (`upperBrace`, parser.mdk), not as `Con`
--- applied to a record-shaped argument (#2909).
-appArgDoc : Expr -> Bool -> Expr -> Doc
-appArgDoc head isFirst x =
-  if isFirst && ctorArgNeedsParens head x then
+-- bare to round-trip to the same node.  A record update that follows a bare
+-- constructor, the head or the argument `before` it, is force-parenthesized
+-- regardless of its own precedence: `Con { … }` reparses as a brace attached
+-- to `Con` itself (`upperBrace`, parser.mdk), not as a record-shaped argument
+-- after `Con` (#2909).
+appArgDoc : Expr -> Expr -> Expr -> Doc
+appArgDoc head before x =
+  if ctorArgNeedsParens before x then
     Cat (text "(") (Cat (printExpr precTop x) (text ")"))
   else if isTightNegLitArg x && not (headIsNumericHead (stripLocE head)) then
     printExprRaw None (stripLocE x)
@@ -2267,7 +2325,7 @@ appArgDoc head isFirst x =
     printExpr precPostfix x
 
 ctorArgNeedsParens : Expr -> Expr -> Bool
-ctorArgNeedsParens head arg = isBareCtorHead head && isBraceGlueArg arg
+ctorArgNeedsParens before arg = isBareCtorHead before && isBraceGlueArg arg
 
 isBareCtorHead : Expr -> Bool
 isBareCtorHead e = match stripLocE e
@@ -2325,19 +2383,42 @@ printDefRhs body = match stripLocE body
   ELetGroup binds inner => printWhere binds inner
   _ => sepBody " =" body
 
--- `body` + an indented `where` block (decl-body position only).
+-- `body` + an indented `where` block (decl-body position only). The body's
+-- comments stop at the `where` line: a comment after it belongs to the block,
+-- and one between the body and `where` stays between them.
 printWhere : List LetBind -> Expr -> Doc
 printWhere binds inner =
-  let bodyD =
+  let whereLine = whereKeywordLine binds inner
+  let bodyD = withBound whereLine (_ =>
     if isGuardsBody inner then
       printGuardArms (guardArmsOf inner)
     else
-      sepBodyAt True " =" inner
+      sepBodyAt True " =" inner)
+  let above = if whereLine > 0 then popBefore whereLine else []
+  let aboveD = concatD (map (c => Cat Hardline (text (pcText c))) above)
   Cat
     bodyD
     (Nest
       2
-      (Cat Hardline (Cat (text "where") (Nest 2 (letGroupClauses binds)))))
+      (Cat
+        aboveD
+        (Cat Hardline (Cat (text "where") (Nest 2 (letGroupClauses binds))))))
+
+-- The line of the `where` keyword that opens [binds], or 0 when the parser
+-- recorded none after the body (a tree that was not parsed from this source).
+whereKeywordLine : List LetBind -> Expr -> Int
+whereKeywordLine ((LetBind _ (clause :: _) _ _) :: _) inner = match (
+  clauseSpan clause,
+  exprSpan inner,
+)
+  ((s, sc, _, _), (_, _, bodyEnd, _)) => match unitStartAt 3 s sc
+    (first, firstCol) => match unitStartAt 5 first firstCol
+      (line, col) =>
+        if first == 0 || line == first && col == firstCol || line < bodyEnd then
+          0
+        else
+          line
+whereKeywordLine _ _ = 0
 
 guardArmsOf : Expr -> List GuardArm
 guardArmsOf e = match stripLocE e
@@ -2756,7 +2837,7 @@ methodsBlock ps = indentBlock (joinHard (pieceDocsHard ps))
 
 -- prop param: ` (name : ppTy ty)`.
 propParamDoc : PropParam -> Doc
-propParamDoc (PropParam x _ ty) = text " (\{x} : \{ppTy ty})"
+propParamDoc (PropParam x _ _ ty) = text " (\{x} : \{ppTy ty})"
 
 attrDoc : Attr -> Doc
 attrDoc (AttrDeprecated None) = Cat (text "@deprecated") Hardline
@@ -2916,6 +2997,102 @@ ppConstr (Constraint { constraintHead = iface, constraintArgs = args }) =
 export
 exprToString : Expr -> String
 exprToString e = render (printExpr precTop e)
+
+-- `exprToString` for text the lexer reads again.  Desugar's generated binders
+-- (`$sec$s`, `$do$x`, `$annot$0$`) are not source-spellable, so each distinct
+-- one is renamed to a fresh `__pt<n>`; `fmt` and the lint messages keep
+-- printing through `exprToString`, which leaves every name as it is.
+export
+exprToLexableString : Expr -> String
+exprToLexableString e = spellGenerated (exprToString e)
+
+spellGenerated : String -> String
+spellGenerated text =
+  let (pieces, rest) = generatedPieces text
+  let names = dedup (map snd pieces)
+  if isEmptyL names then
+    text
+  else
+    let spelled = spellings (freshNamePrefix 0 text) 0 names
+    stringConcat (map (spellPiece spelled) pieces) ++ rest
+
+-- The prefix occurs nowhere in [text], so no spelling can capture a name that
+-- is already there.
+freshNamePrefix : Int -> String -> String
+freshNamePrefix n text =
+  let prefix = "__pt\{S.repeat n "x"}"
+  if S.contains prefix text then freshNamePrefix (n + 1) text else prefix
+
+spellings : String -> Int -> List String -> List (String, String)
+spellings _ _ [] = []
+spellings prefix i (g :: rest) =
+  (g, "\{prefix}\{intToString i}") :: spellings prefix (i + 1) rest
+
+spellPiece : List (String, String) -> (String, String) -> String
+spellPiece spelled (before, g) = before ++ optionOr g (lookupAssoc g spelled)
+
+-- Splits printed source into (verbatim text, the `$`-led name after it) pairs
+-- and the text after the last name.  A `$` inside a string literal (an
+-- interpolation is code again) or a char or byte literal is text.  The lexer
+-- decides what a `'` opens: at a token start it opens a char literal, and a
+-- `b` there opens `b'x'` when `readByteLiteral` reads one; after a name
+-- character it is that name's prime.
+generatedPieces : String -> (List (String, String), String)
+generatedPieces text = scanCode 0 0 [] [] False
+  where
+    cs = stringToChars text
+    n = arrayLength cs
+    at i = arrayGetUnsafe i cs
+    finish from pieces = (reverseL pieces, stringSlice from n text)
+    -- `from` starts the pending verbatim text, `stack` holds the open `\{`
+    -- brace depths, and `named` says the previous character continues a name.
+    scanCode i from stack pieces named =
+      if i >= n then
+        finish from pieces
+      else
+        codeAt (at i) i from stack pieces named
+    codeAt c i from stack pieces named
+      | c == '"' = scanStr (i + 1) from stack pieces
+      | c == '$' =
+        let j = identEnd (i + 1)
+        scanCode
+          j
+          j
+          stack
+          ((stringSlice from i text, stringSlice i j text) :: pieces)
+          True
+      | c == '\'' && not named = match readCharacter cs i
+        Ok (_, next) => scanCode next from stack pieces False
+        Err _ => scanCode (i + 1) from stack pieces False
+      | c == 'b'
+        && not named
+        && i + 1 < n
+        && at (i + 1) == '\'' = match readByteLiteral cs i
+        Ok (_, next) => scanCode next from stack pieces False
+        Err _ => scanCode (i + 1) from stack pieces True
+      | c == '{' = scanCode (i + 1) from (openBrace stack) pieces False
+      | c == '}' = match stack
+        [] => scanCode (i + 1) from stack pieces False
+        1 :: outer => scanStr (i + 1) from outer pieces
+        d :: outer => scanCode (i + 1) from (d - 1 :: outer) pieces False
+      | otherwise = scanCode (i + 1) from stack pieces (isIdentChar c)
+    scanStr i from stack pieces =
+      if i >= n then finish from pieces else strAt (at i) i from stack pieces
+    strAt c i from stack pieces
+      | c == '\\' && i + 1 < n && at (i + 1) == '{' =
+        scanCode (i + 2) from (1 :: stack) pieces False
+      | c == '\\' = scanStr (i + 2) from stack pieces
+      | c == '"' = scanCode (i + 1) from stack pieces False
+      | otherwise = scanStr (i + 1) from stack pieces
+    identEnd j =
+      if j < n && (isIdentChar (at j) || at j == '$') then
+        identEnd (j + 1)
+      else
+        j
+
+openBrace : List Int -> List Int
+openBrace [] = []
+openBrace (d :: outer) = d + 1 :: outer
 
 export
 declToString : Decl -> String

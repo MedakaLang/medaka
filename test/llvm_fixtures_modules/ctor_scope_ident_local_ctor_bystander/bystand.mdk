@@ -3,7 +3,7 @@
 -- has type `Int` — it mentions neither `CA` nor `CB` nor anything either colliding
 -- module declares.
 --
--- It nonetheless imports colla's constructors WITH `(..)`, which is what makes this
+-- It nonetheless imports colla's constructors by a wildcard, which is what makes this
 -- able to fail rather than green by construction: colla's `Dup` is therefore in
 -- scope AND witnessed by an import of this module, so a scope decision that omitted
 -- the own-declaration rung would find exactly ONE witnessed candidate and override
@@ -19,7 +19,7 @@
 -- The rest of the colla import must keep working at the same time: `ACount` is not
 -- collided anywhere and is used here, so "the local ctor wins" cannot be bought by
 -- dropping the import.
-import colla.{CA(..), unCA}
+import colla.*
 
 public export data Plain =
   | Dup Int

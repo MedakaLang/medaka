@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/effect/io_not_annotated.mdk:2:20: performs <S
   |
 2 | logIt msg = println msg
   |                     ^
+  help: `logIt`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off

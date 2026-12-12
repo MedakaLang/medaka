@@ -1,0 +1,24 @@
+import entries.entry_support.{loadModulesLocated}
+import frontend.parser.{parse}
+import frontend.desugar.{desugar}
+import ir.dce.{reachedExternRoutes, ReachRoots(..)}
+import support.timer.{allocSnap}
+
+readDecls path = match readFile path
+  Ok text => desugar (parse text)
+  Err message => panic message
+
+main = match args ()
+  [kind, rt, core, file, root, lib] => match loadModulesLocated file [root, lib]
+    Err msg => panic msg
+    Ok mods =>
+      let runtime = Some ("<runtime>", readDecls rt)
+      let prelude = readDecls core
+      let modules = map ((mid, decls) => (mid, desugar decls)) mods
+      let mode = if kind == "emitted" then EmittedRoots else DispatchedRoots
+      let before = allocSnap ()
+      let routes = reachedExternRoutes mode runtime prelude modules
+      let after = allocSnap ()
+      println (floatToString (after - before))
+      println (debug routes)
+  _ => panic "missing arguments"

@@ -1,0 +1,119 @@
+{- | Bytes between C memory and Medaka, with no C shim.
+
+   An `Array Int` argument crosses the FFI as a copy that is copied back, and
+   each returned word is checked to fit `Int`'s 63 bits. A word therefore
+   carries seven bytes, little-endian, and every copy moves at most seven bytes
+   per call; a word of eight bytes would trap when its top bit is set. The
+   little-endian layout is a property of the target (x86_64 and arm64), and the
+   byte order of the host is assumed, not checked.
+
+   A pointer here is an `Int`. Nothing is validated: a pointer that is stale,
+   or shorter than the length asked for, is undefined behaviour in C. The safe
+   layer reads a pointer and its length from the same call on the same
+   statement and copies before the next step. -}
+
+import array as A
+import bytes.{Bytes, fromArrayAssumeByteDomain, toArray}
+import bytes as B
+import lib.raw.{
+  libcMemcpy, libcMemmove, libcStrlen, sqlite3Free, sqlite3Malloc64
+}
+import u64 as U64
+
+-- The bytes a word carries.
+wordBytes : Int
+wordBytes = 7
+
+-- Reads `k` bytes (at most seven) at `p + i` into the low bytes of one word.
+peekWord : Int -> Int -> <FFI "c/libc"> Int
+peekWord at k =
+  let word = [|0|]
+  let _ = libcMemmove word at k
+  word[0]
+
+-- Writes the low byte of `word` into `out[i]`, then the next, `k` times.
+unpackWord : Array Int -> Int -> Int -> Int -> Unit
+unpackWord out base k word =
+  if k <= 0 then
+    ()
+  else
+    setIndex out base (bitAnd word 255)
+    unpackWord out (base + 1) (k - 1) (shiftRight word 8)
+
+-- Fills `out[start ..< n]` from the bytes at `p`, seven at a time.
+peekInto : Int -> Int -> Array Int -> Int -> <FFI "c/libc"> Unit
+peekInto p n out start = go start
+  where
+    go i =
+      if i >= n then
+        ()
+      else
+        let k = min (n - i) wordBytes
+        unpackWord out i k (peekWord (p + i) k)
+        go (i + wordBytes)
+
+{- | The `n` bytes at the pointer `p`.
+
+   A length of zero reads nothing, so a NULL pointer with length 0 is allowed
+   (a column read of an empty blob answers a NULL pointer). -}
+export
+peekBytes : Int -> Int -> <FFI "c/libc"> Bytes
+peekBytes p n =
+  if n <= 0 then
+    B.concat []
+  else
+    let out = A.make n 0
+    peekInto p n out 0
+    fromArrayAssumeByteDomain out
+
+{- | The bytes of the NUL-terminated C string at `p`, without the NUL.
+
+   A NULL pointer reads as no bytes. -}
+export
+peekCString : Int -> <FFI "c/libc"> Bytes
+peekCString p = if p == 0 then B.concat [] else peekBytes p (libcStrlen p)
+
+-- Packs `arr[i ..< i + k]`, little-endian, into one word.
+packWord : Array Int -> Int -> Int -> Int
+packWord arr i k = go 0 0
+  where
+    go j acc =
+      if j >= k then
+        acc
+      else
+        go (j + 1) (bitOr acc (shiftLeft arr[i + j] (8 * j)))
+
+-- Copies `arr[start ..< n]` to the bytes at `p`, seven at a time.
+pokeInto : Int -> Array Int -> Int -> Int -> <FFI "c/libc"> Unit
+pokeInto p arr n start = go start
+  where
+    go i =
+      if i >= n then
+        ()
+      else
+        let k = min (n - i) wordBytes
+        let _ = libcMemcpy (p + i) [|packWord arr i k|] k
+        go (i + wordBytes)
+
+{- | Runs `k pointer length` on a fresh SQLite-allocated buffer holding
+   `bytes`, then frees the buffer; `None` when the allocation fails.
+
+   Empty bytes give no buffer: `k` gets the pointer 0 and length 0. The buffer
+   is freed when `k` returns, so `k` must not keep the pointer. -}
+export
+withCopy : Bytes ->
+  (Int -> Int -> <e> a) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Option a
+withCopy bytes k =
+  let n = B.length bytes
+  if n == 0 then
+    Some (k 0 0)
+  else
+    let p = sqlite3Malloc64 (U64.truncate n)
+    if p == 0 then
+      None
+    else
+      pokeInto p (toArray bytes) n 0
+      let result = k p n
+      sqlite3Free p
+      Some result

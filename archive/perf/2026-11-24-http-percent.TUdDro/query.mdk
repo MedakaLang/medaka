@@ -1,0 +1,24 @@
+import bytes.{encodeUtf8}
+import http.{QueryParam(..), parseRequest, parseTargetQuery}
+import string.{repeat}
+
+measure : String -> Int -> <IO> Unit
+measure group count =
+  let target = "/?q=" ++ repeat count group
+  let wire = "GET " ++ target ++ " HTTP/1.1\r\nHost: example.org\r\n\r\n"
+  match parseRequest (encodeUtf8 wire)
+    Err message => panic message
+    Ok request =>
+      let expected = repeat count "abc"
+      let before = allocBytes ()
+      let answer = parseTargetQuery request
+      let allocated = allocBytes () - before
+      match answer
+        Ok ("/", [QueryParam "q" text]) =>
+          if text == expected then println allocated else exit 1
+        _ => exit 1
+
+main = match args ()
+  ["plain", n] => measure "abc" (optionOrPanic "count" (stringToInt n))
+  ["escaped", n] => measure "%61%62%63" (optionOrPanic "count" (stringToInt n))
+  _ => exit 2

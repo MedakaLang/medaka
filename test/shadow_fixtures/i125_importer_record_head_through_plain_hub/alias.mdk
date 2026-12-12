@@ -1,0 +1,9 @@
+-- Through an alias of the same hub the heads are spelled `H.R`, and the alias
+-- binds no constructor `H.R`: each head is unbound
+import h as H
+
+getV : H.R -> Int
+getV r = match r
+  H.R { v } => v + 100
+
+main = println (getV (H.R { v = 4 }))

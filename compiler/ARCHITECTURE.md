@@ -37,11 +37,12 @@ source text
   -> CheckedProgram                  types/        typed program + schemes + evidence table
                                                    + downstream facts; or a diagnostics-only
                                                    TcReport when checking fails
-       |-> interpreter               eval/         reads CheckedProgram; the pure oracle
+       |-> tree evaluator            eval/         oracle, explicit run --engine eval
        |-> Core IR (CProgram)        ir/           target-neutral; one fact, one producer
              + Plan                  backend/      whole-program analyses, computed once
                  |-> LLVM text       backend/llvm_emit   physical only
                  |-> WAT             backend/wasm_emit   physical only
+                 |-> bytecode object backend/bc_emit     runtime/vm executes it
 
 ModuleInterface                      driver/       the serialized export surface of a
                                                    CheckedProgram, keyed by fingerprint;
@@ -225,12 +226,20 @@ built with its identity. An identity becomes a string once, by one specified and
 decodable encoding, in the backend. This is A4 applied to names; the contract is
 `docs/design/NAME-IDENTITY-DESIGN.md`.
 
-- *Today (2026-11-12):* a variable is a string from the parser to the symbol table.
-  Resolve returns errors and no tree; its stamps are called from the typechecker and
-  give a local occurrence no identity. Core IR's `CVar` does not distinguish a local from
+- *Today (2026-12-04):* a variable is a string from the parser to the symbol table. Resolve
+  returns a `ResolvedProgram` (`resolveGraph`, `resolveFile`, `compiler/frontend/resolve.mdk`)
+  and a local occurrence is `ERef n (Local id)`, its `BinderId` stamped at the end of
+  desugar (`stampBinderIds`); a top-level occurrence carries its `Ident` (step b of §5.2).
+  The typechecker still runs resolve's top-scope stamp itself (`stampTopScope`, called from
+  `types/tc_module.mdk`): step c is open, and step d (`refindex`, the LSP and rename
+  reading the tree) is open. Core IR's `CVar` does not distinguish a local from
   a global, so the mangler, five optimiser passes, both evaluators, the VM and both
   backends each keep a scope of spellings. Thirty-seven modules outside `frontend/` match
-  on an import declaration. Six front doors reach the typechecker without a resolve pass.
+  on an import declaration.
+  Every front door reaches a typecheck drive through a `ResolvedProgram`: the drives
+  take one, so a door with no resolve has no input to give it;
+  `docs/design/NAME-IDENTITY-DESIGN.md` §5.3 lists each door and the producer it
+  calls.
 - *Check:* the three censuses of #5258 (generated names a user can spell, readers of
   import declarations outside `frontend/`, functions that cut or compare a spelling),
   pinned and falling; the resolved-tree validator on every verb (milestone
@@ -246,8 +255,9 @@ decodable encoding, in the backend. This is A4 applied to names; the contract is
 | `frontend/` | lexer, parser, desugar, resolve (identity: every name resolved to its declaration before typechecking) | `docs/spec/SYNTAX.md`, `docs/spec/LAYOUT-SEMANTICS.md`, M-IDENTITY | #1122 |
 | `types/` | K declaration analysis, I inference, Sh shadow resolution, S one solver, E elaboration, G global checks, Dg diagnostics data, X state lifetime; published as `CheckedProgram` | `TYPECHECK-CONTRACTS.md` | #1122, #2549, #2547, #2586 |
 | `ir/` | Core IR as the contract (one fact, one producer), `core_validate`, the Plan record | `EMITTER-TARGET-ARCHITECTURE.md` R3 to R6 | #1398 |
-| `backend/` | two physical lowerings over Core plus Plan, nothing semantic | `EMITTER-TARGET-ARCHITECTURE.md` | #1398 |
-| `eval/` | the interpreter as a consumer of `CheckedProgram`; the pure deterministic oracle | `RUNTIME-DESIGN.md`, [T-EVAL-LOCKSTEP] | #1122 |
+| `backend/` | Core and Plan to LLVM IR, WAT or bytecode objects | `EMITTER-TARGET-ARCHITECTURE.md` | #1398 |
+| `../runtime/` | shared native heap and calling convention, bytecode loading and execution | [Runtime map](../runtime/ARCHITECTURE.md) | MedakaLang/medaka#4811 |
+| `eval/` | tree evaluator for explicit runs and the deterministic reference used by gates | `RUNTIME-DESIGN.md`, [T-EVAL-LOCKSTEP] | #1122 |
 | `driver/` | the session: module graph, `ModuleInterface` cache, verb dispatch, no implementation | `TYPECHECK-CONTRACTS.md` §5, #4141 | #2732, #4141 |
 | `tools/` | one file per user-facing tool, all reading the same memoized entries | `docs/ops/CLI-CONFORMANCE.md` | #4141 |
 | `support/` | the compiler-private mini-stdlib and the one hooks record | this file, A6 | #4201, #4202 |
@@ -289,7 +299,7 @@ Six decisions sat under these laws when they were drafted. Val ruled all six on
 - The file split is in the refactor and is sequenced behind the state-lifetime split
   (ruling 8, #2586).
 - `RNone` stays a pinned refining optimisation until its owning evidence work replaces it.
-- The interpreter stays a pure deterministic oracle.
+- The tree evaluator keeps its pure deterministic oracle entry points.
 - No tree-wide size gate (#2289). A8's growth rule is a different instrument, ruled
   separately as D1.
 

@@ -1,0 +1,11 @@
+The lockstep probes share this setup (inlined in each file, since a probe is one file):
+
+  a = M.fromList (map (i => (i, i)) [1..=n])
+  b = equal-content map built the same way (case "eq") or
+      b = M.insert 0 0 (M.delete 1 a)  (case "diff": same size, the first key differs)
+
+Variants:
+  l_build_*   builds the two maps and prints their sizes (the fixed cost to subtract)
+  l_entries_* `a == b`: the shipped Eq (Map k v), which compares `entries a` with `entries b`
+  l_enum_*    OCaml's Map.equal: a lazy in-order enumeration of each tree (cons_enum), compared in lockstep
+  l_seq_*     the same enumeration exposed as `seq.Seq (k, v)` through S.unfold, compared with S.next

@@ -1,0 +1,6 @@
+public export data S = R { v : Int } | Z
+
+export vOf : S -> Int
+vOf s = match s
+  R { v } => v
+  Z => 0

@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/effect/pure_fn_does_io.mdk:3:10: performs <St
   |
 3 |   println "computing"
   |           ^
+  help: `compute`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off

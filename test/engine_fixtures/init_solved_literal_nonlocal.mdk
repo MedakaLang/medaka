@@ -1,0 +1,19 @@
+-- Shows: c = 3 at Int is a solved literal; the local impl Num N reads it, so there is no cycle.
+-- Expected: accepted, prints 3 on run, vm, native and Wasm.
+data N = N Int deriving (Eq, Debug)
+
+impl Num N where
+  fromInt n = N (n + c)
+  add (N a) (N b) = N (a + b)
+  sub (N a) (N b) = N (a - b)
+  mul (N a) (N b) = N (a * b)
+  div (N a) (N b) = N (a / b)
+  rem (N a) (N b) = N (a % b)
+  negate (N a) = N (0 - a)
+  abs (N a) = N a
+  signum (N a) = N 1
+
+c : Int
+c = 3
+
+main = println (debug c)

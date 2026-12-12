@@ -1,0 +1,158 @@
+diff --git a/compiler/types/interface_sexp.mdk b/compiler/types/interface_sexp.mdk
+index 897c129dc..acb137a7c 100644
+--- a/compiler/types/interface_sexp.mdk
++++ b/compiler/types/interface_sexp.mdk
+@@ -628,0 +629,7 @@ decOpt path node = optionOfSExp expectAtom path node
++-- Successful reads need no path. A failed child reports its suffix from
++-- the empty root, and each enclosing field supplies its own component.
++readField : String -> String -> Int -> Reader a -> SExp -> Result SexpError a
++readField path tag index read node = match read "" node
++  Err e => Err ({ e | sePath = at path tag index ++ e.sePath })
++  ok => ok
++
+@@ -633 +640 @@ decOrigin path (SList [SAtom "module", m]) =
+-  map OriginModule (expectAtom (at path "module" 1) m)
++  map OriginModule (readField path "module" 1 expectAtom m)
+@@ -644 +651 @@ decParam path (SList [SAtom "prefix", s]) =
+-  map PPrefix (decOpt (at path "prefix" 1) s)
++  map PPrefix (readField path "prefix" 1 decOpt s)
+@@ -646 +653 @@ decParam path (SList [SAtom "path", s]) =
+-  map PPath (decOpt (at path "path" 1) s)
++  map PPath (readField path "path" 1 decOpt s)
+@@ -649 +656,3 @@ decParam path (SList [SAtom "set", members]) =
+-  map (ms => PSet (Some ms)) (decList expectAtom (at path "set" 1) members)
++  map
++    (ms => PSet (Some ms))
++    (readField path "set" 1 (decList expectAtom) members)
+@@ -651 +660 @@ decParam path (SList [SAtom "product", axes]) =
+-  map PProduct (decList decParamAxis (at path "product" 1) axes)
++  map PProduct (readField path "product" 1 (decList decParamAxis) axes)
+@@ -670 +679 @@ decAuth z path (SList [SAtom "const", p]) =
+-  map (q => (z, AConst q)) (decParam (at path "const" 1) p)
++  map (q => (z, AConst q)) (readField path "const" 1 decParam p)
+@@ -672,5 +681,5 @@ decAuth z path (node@(SList [SAtom "av", i, l, top, pat, name])) = do
+-  id <- atomInt (at path "av" 1) i
+-  lvl <- atomInt (at path "av" 2) l
+-  domain <- decParam (at path "av" 3) top
+-  patterned <- atomBool (at path "av" 4) pat
+-  binder <- decOpt (at path "av" 5) name
++  id <- readField path "av" 1 atomInt i
++  lvl <- readField path "av" 2 atomInt l
++  domain <- readField path "av" 3 decParam top
++  patterned <- readField path "av" 4 atomBool pat
++  binder <- readField path "av" 5 decOpt name
+@@ -685 +694 @@ decAuth z path (SList [SAtom "ajoin", members]) =
+-    (decEach decAuth z (at path "ajoin" 1) members)
++    (readField path "ajoin" 1 (decEach decAuth z) members)
+@@ -689 +698 @@ decAuth z path (SList [SAtom "aproduct", axes]) =
+-    (decEach decAuthAxis z (at path "aproduct" 1) axes)
++    (readField path "aproduct" 1 (decEach decAuthAxis z) axes)
+@@ -697,2 +706,2 @@ decLabel path (SList [SAtom "label", n, o]) = do
+-  name <- expectAtom (at path "label" 1) n
+-  origin <- decOrigin (at path "label" 2) o
++  name <- readField path "label" 1 expectAtom n
++  origin <- readField path "label" 2 decOrigin o
+@@ -704,2 +713,2 @@ decAtom z path (SList [SAtom "atom", l, a]) = do
+-  label <- decLabel (at path "atom" 1) l
+-  (z1, auth) <- decAuth z (at path "atom" 2) a
++  label <- readField path "atom" 1 decLabel l
++  (z1, auth) <- readField path "atom" 2 (decAuth z) a
+@@ -711,2 +720,2 @@ decRow z path (SList [SAtom "row", atoms, tail]) = do
+-  (z1, atoms1) <- decEach decAtom z (at path "row" 1) atoms
+-  (z2, tail1) <- decTail z1 (at path "row" 2) tail
++  (z1, atoms1) <- readField path "row" 1 (decEach decAtom z) atoms
++  (z2, tail1) <- readField path "row" 2 (decTail z1) tail
+@@ -742,2 +751,2 @@ decEffvar _ z path (node@(SList [SAtom "ev", i, l])) = do
+-  id <- atomInt (at path "ev" 1) i
+-  lvl <- atomInt (at path "ev" 2) l
++  id <- readField path "ev" 1 atomInt i
++  lvl <- readField path "ev" 2 atomInt l
+@@ -746,2 +755,2 @@ decEffvar _ z path (node@(SList [SAtom "ej", i, l, members])) = do
+-  id <- atomInt (at path "ej" 1) i
+-  lvl <- atomInt (at path "ej" 2) l
++  id <- readField path "ej" 1 atomInt i
++  lvl <- readField path "ej" 2 atomInt l
+@@ -751 +760 @@ decEffvar _ z path (node@(SList [SAtom "ej", i, l, members])) = do
+-      (decEach (decEffvar True) z0 (at path "ej" 3) members))
++      (readField path "ej" 3 (decEach (decEffvar True) z0) members))
+@@ -753 +762 @@ decEffvar True z path (node@(SList [SAtom "el", i, row])) = do
+-  id <- atomInt (at path "el" 1) i
++  id <- readField path "el" 1 atomInt i
+@@ -755 +764,3 @@ decEffvar True z path (node@(SList [SAtom "el", i, row])) = do
+-    map (r => (fst r, ELink id (snd r))) (decRow z0 (at path "el" 2) row))
++    map
++      (r => (fst r, ELink id (snd r)))
++      (readField path "el" 2 (decRow z0) row))
+@@ -774,2 +785,2 @@ decMono z path (node@(SList [SAtom "tv", i, l])) = do
+-  id <- atomInt (at path "tv" 1) i
+-  lvl <- atomInt (at path "tv" 2) l
++  id <- readField path "tv" 1 atomInt i
++  lvl <- readField path "tv" 2 atomInt l
+@@ -782,2 +793,2 @@ decMono z path (SList [SAtom "con", n, o]) = do
+-  name <- expectAtom (at path "con" 1) n
+-  origin <- decOrigin (at path "con" 2) o
++  name <- readField path "con" 1 expectAtom n
++  origin <- readField path "con" 2 decOrigin o
+@@ -786 +797 @@ decMono z path (SList [SAtom "rigid", n]) =
+-  map (name => (z, TRigid name)) (expectAtom (at path "rigid" 1) n)
++  map (name => (z, TRigid name)) (readField path "rigid" 1 expectAtom n)
+@@ -788,2 +799,2 @@ decMono z path (SList [SAtom "app", f, a]) = do
+-  (z1, f1) <- decMono z (at path "app" 1) f
+-  (z2, a1) <- decMono z1 (at path "app" 2) a
++  (z1, f1) <- readField path "app" 1 (decMono z) f
++  (z2, a1) <- readField path "app" 2 (decMono z1) a
+@@ -792,3 +803,3 @@ decMono z path (SList [SAtom "fun", a, row, b]) = do
+-  (z1, a1) <- decMono z (at path "fun" 1) a
+-  (z2, row1) <- decRow z1 (at path "fun" 2) row
+-  (z3, b1) <- decMono z2 (at path "fun" 3) b
++  (z1, a1) <- readField path "fun" 1 (decMono z) a
++  (z2, row1) <- readField path "fun" 2 (decRow z1) row
++  (z3, b1) <- readField path "fun" 3 (decMono z2) b
+@@ -797 +808 @@ decMono z path (SList [SAtom "eff", row]) =
+-  map (r => (fst r, TEff (snd r))) (decRow z (at path "eff" 1) row)
++  map (r => (fst r, TEff (snd r))) (readField path "eff" 1 (decRow z) row)
+@@ -799,2 +810,2 @@ decMono z path (SList [SAtom "qual", m, a]) = do
+-  (z1, m1) <- decMono z (at path "qual" 1) m
+-  (z2, a1) <- decAuth z1 (at path "qual" 2) a
++  (z1, m1) <- readField path "qual" 1 (decMono z) m
++  (z2, a1) <- readField path "qual" 2 (decAuth z1) a
+@@ -803 +814 @@ decMono z path (SList [SAtom "auth", a]) =
+-  map (r => (fst r, TAuth (snd r))) (decAuth z (at path "auth" 1) a)
++  map (r => (fst r, TAuth (snd r))) (readField path "auth" 1 (decAuth z) a)
+@@ -808,3 +819,3 @@ decResidual z path (SList [SAtom "residual", lo, hi, ex]) = do
+-  (z1, lower) <- decAuth z (at path "residual" 1) lo
+-  (z2, upper) <- decAuth z1 (at path "residual" 2) hi
+-  exact <- atomBool (at path "residual" 3) ex
++  (z1, lower) <- readField path "residual" 1 (decAuth z) lo
++  (z2, upper) <- readField path "residual" 2 (decAuth z1) hi
++  exact <- readField path "residual" 3 atomBool ex
+@@ -816,2 +827,2 @@ decIface path (SList [SAtom "iface", n, o]) = do
+-  name <- expectAtom (at path "iface" 1) n
+-  origin <- decOrigin (at path "iface" 2) o
++  name <- readField path "iface" 1 expectAtom n
++  origin <- readField path "iface" 2 decOrigin o
+@@ -823,3 +834,3 @@ decObl z path (SList [SAtom "obl", i, ids, args]) = do
+-  iface <- decIface (at path "obl" 1) i
+-  ids1 <- decList atomInt (at path "obl" 2) ids
+-  (z1, args1) <- decEach decMono z (at path "obl" 3) args
++  iface <- readField path "obl" 1 decIface i
++  ids1 <- readField path "obl" 2 (decList atomInt) ids
++  (z1, args1) <- readField path "obl" 3 (decEach decMono z) args
+@@ -831,6 +842,6 @@ decScheme z path (SList [SAtom "forall", ids, effIds, authIds, rs, row, t]) = do
+-  ids1 <- decList atomInt (at path "forall" 1) ids
+-  effIds1 <- decList atomInt (at path "forall" 2) effIds
+-  authIds1 <- decList atomInt (at path "forall" 3) authIds
+-  (z1, rs1) <- decEach decResidual z (at path "forall" 4) rs
+-  (z2, row1) <- decRow z1 (at path "forall" 5) row
+-  (z3, t1) <- decMono z2 (at path "forall" 6) t
++  ids1 <- readField path "forall" 1 (decList atomInt) ids
++  effIds1 <- readField path "forall" 2 (decList atomInt) effIds
++  authIds1 <- readField path "forall" 3 (decList atomInt) authIds
++  (z1, rs1) <- readField path "forall" 4 (decEach decResidual z) rs
++  (z2, row1) <- readField path "forall" 5 (decRow z1) row
++  (z3, t1) <- readField path "forall" 6 (decMono z2) t
+@@ -842,2 +853,2 @@ decPub z path (SList [SAtom "pub", s, ctx]) = do
+-  (z1, scheme) <- decScheme z (at path "pub" 1) s
+-  (z2, obls) <- decEach decObl z1 (at path "pub" 2) ctx
++  (z1, scheme) <- readField path "pub" 1 (decScheme z) s
++  (z2, obls) <- readField path "pub" 2 (decEach decObl z1) ctx

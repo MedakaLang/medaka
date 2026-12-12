@@ -1,0 +1,138 @@
+-- compiler/driver/source_stamp_test.mdk: sibling test for source_stamp.mdk.
+--
+-- Each case builds a scratch root holding `compiler/`, `stdlib/` and `.medaka/`
+-- and counts how often the content hash runs. The walk's start time is passed
+-- in, so no case waits for the clock: `later` is past every file the case
+-- wrote, and `0.0` is before them.
+-- Runs native: `medaka test compiler/driver/source_stamp_test.mdk`.
+
+import test.{expectEqual, expectAll}
+import test_process.{withScratchDir}
+import fs.{mkdirAll}
+import path.{dirname}
+import driver.source_stamp.{sourceFingerprintAt}
+
+-- Writes [text] to [path], making the directories above it.
+put : String -> String -> <IO, FileRead, FileWrite, Exec> Unit
+put path text =
+  resultOrPanic
+    "test setup: \{path}"
+    (andThen (mkdirAll (dirname path)) (_ => writeFile path text))
+
+setup : String -> <IO, FileRead, FileWrite, Exec> Unit
+setup dir =
+  put "\{dir}/.medaka/keep" ""
+  put "\{dir}/compiler/driver/a.mdk" "a = 1\n"
+  put "\{dir}/compiler/driver/a_test.mdk" "t = 1\n"
+  put "\{dir}/stdlib/b.mdk" "b = 1\n"
+
+-- A start time later than any file this test writes.
+later : Unit -> <IO> Float
+later () = wallTimeSec () + 10.0
+
+-- A content hash that counts its calls in [calls] and answers [answer].
+counting : Ref Int -> String -> String -> <IO> Option String
+counting calls answer _ =
+  calls := !calls + 1
+  Some answer
+
+test "a settled walk records, and an unchanged tree reuses the record" = withScratchDir
+  (dir =>
+    setup dir
+    let calls = Ref 0
+    let first = sourceFingerprintAt (later ()) dir (counting calls "f1")
+    let second = sourceFingerprintAt (later ()) dir (counting calls "f2")
+    expectAll [
+      expectEqual (Some "f1") first,
+      expectEqual (Some "f1") second,
+      expectEqual 1 !calls,
+    ])
+
+test "a walk in the second of the newest file is not recorded" = withScratchDir
+  (dir =>
+    setup dir
+    let calls = Ref 0
+    let first = sourceFingerprintAt 0.0 dir (counting calls "f1")
+    let second = sourceFingerprintAt 0.0 dir (counting calls "f2")
+    expectAll [
+      expectEqual (Some "f1") first,
+      expectEqual (Some "f2") second,
+      expectEqual 2 !calls,
+    ])
+
+test "an edited, added or removed source is hashed again" = withScratchDir
+  (dir =>
+    setup dir
+    let calls = Ref 0
+    let hashed answer =
+      sourceFingerprintAt (later ()) dir (counting calls answer)
+    let recorded = hashed "f1"
+    put "\{dir}/stdlib/b.mdk" "b = 12345\n"
+    let edited = hashed "f2"
+    put "\{dir}/compiler/c.mdk" "c = 1\n"
+    let added = hashed "f3"
+    resultOrPanic "test: removeFile" (removeFile "\{dir}/compiler/c.mdk")
+    let removed = hashed "f4"
+    expectAll [
+      expectEqual (Some "f1") recorded,
+      expectEqual (Some "f2") edited,
+      expectEqual (Some "f3") added,
+      expectEqual (Some "f4") removed,
+      expectEqual 4 !calls,
+    ])
+
+test "a test sibling is outside the signature" = withScratchDir (dir =>
+  setup dir
+  let calls = Ref 0
+  let first = sourceFingerprintAt (later ()) dir (counting calls "f1")
+  put "\{dir}/compiler/driver/a_test.mdk" "t = 123456\n"
+  put "\{dir}/compiler/driver/new_test.mdk" "n = 1\n"
+  let second = sourceFingerprintAt (later ()) dir (counting calls "f2")
+  expectAll [
+    expectEqual (Some "f1") first,
+    expectEqual (Some "f1") second,
+    expectEqual 1 !calls,
+  ])
+
+test "a root that cannot be walked or recorded hashes every time" = withScratchDir
+  (dir =>
+    put "\{dir}/compiler/a.mdk" "a = 1\n"
+    let calls = Ref 0
+    -- No `stdlib/`: the walk fails.
+    let unwalked = sourceFingerprintAt (later ()) dir (counting calls "f1")
+    put "\{dir}/stdlib/b.mdk" "b = 1\n"
+    -- No `.medaka/`: the record cannot be written.
+    let unrecorded = sourceFingerprintAt (later ()) dir (counting calls "f2")
+    let again = sourceFingerprintAt (later ()) dir (counting calls "f3")
+    expectAll [
+      expectEqual (Some "f1") unwalked,
+      expectEqual (Some "f2") unrecorded,
+      expectEqual (Some "f3") again,
+      expectEqual 3 !calls,
+    ])
+
+test "a hash that fails is not recorded" = withScratchDir (dir =>
+  setup dir
+  let calls = Ref 0
+  let failing _ =
+    calls := !calls + 1
+    None
+  let first = sourceFingerprintAt (later ()) dir failing
+  let second = sourceFingerprintAt (later ()) dir (counting calls "f2")
+  expectAll [
+    expectEqual None first,
+    expectEqual (Some "f2") second,
+    expectEqual 2 !calls,
+  ])
+
+test "a damaged record is ignored" = withScratchDir (dir =>
+  setup dir
+  let calls = Ref 0
+  let first = sourceFingerprintAt (later ()) dir (counting calls "f1")
+  put "\{dir}/.medaka/source-stamp" "v1 truncat"
+  let second = sourceFingerprintAt (later ()) dir (counting calls "f2")
+  expectAll [
+    expectEqual (Some "f1") first,
+    expectEqual (Some "f2") second,
+    expectEqual 2 !calls,
+  ])

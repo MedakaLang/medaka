@@ -187,8 +187,6 @@ shiftRight x k
 -- > toInt (shiftRight minBound 63)
 -- Some (-1)
 
--- # Instances
-
 export impl Eq I64 where
   eq a b = a == b
 

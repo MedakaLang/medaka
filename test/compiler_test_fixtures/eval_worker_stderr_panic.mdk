@@ -1,0 +1,11 @@
+import test.{expectEqual}
+
+test "a writes to stderr" =
+  ePutStrLn "stderr from a"
+  expectEqual 1 1
+
+test "b writes to stderr then panics" =
+  ePutStrLn "stderr from b"
+  expectEqual 1 (panic "boom-b")
+
+test "c ok" = expectEqual 3 (1 + 2)

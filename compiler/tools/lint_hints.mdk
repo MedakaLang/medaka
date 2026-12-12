@@ -18,7 +18,8 @@
 -- inside the definition of a function so named, where the rewrite would call
 -- the function from its own body.  A lowercase name the right side writes is
 -- introduced into the file: when the file binds it (or a wildcard import may),
--- or it is the enclosing definition, the finding is reported without a fix.
+-- or it is the enclosing definition, the finding is reported without a fix, and
+-- its message says that the name it writes is the prelude's.
 --
 -- Rows are compiled once per process, on first use; a rule module holds its
 -- compiled rows in an explicit memo, so a run with no hint rule active never
@@ -29,7 +30,7 @@ import frontend.ast.{Expr(..), Decl(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.parser.{Positions(..), parseResult}
 import driver.diagnostics.{Severity(..)}
-import string.{split, isLower, isDigit}
+import string.{split, isLowerAscii, isDigit}
 import support.util.{lookupAssoc}
 import tools.printer.{exprToString}
 import ir.sexp.{exprSexp}
@@ -44,6 +45,7 @@ import tools.lint_core.{
   fixLater,
 }
 import tools.lint_shared.{
+  nodeLoc,
   oneLine,
   rebinds,
   replaceNodeFix,
@@ -88,13 +90,13 @@ public export data Hint = Hint {
 -- A metavariable: one lowercase letter, then digits.
 isMeta : String -> Bool
 isMeta n = match toList (stringToChars n)
-  c :: rest => isLower c && all isDigit rest
+  c :: rest => isLowerAscii c && all isDigit rest
   [] => False
 
 -- A head: a lowercase literal name, the kind a file can rebind.
 isHeadName : String -> Bool
 isHeadName n = match toList (stringToChars n)
-  c :: _ => isLower c || c == '_'
+  c :: _ => isLowerAscii c || c == '_'
   [] => False
 
 exprOfText : String -> Result String Expr
@@ -117,7 +119,7 @@ templateOf (EBinOp op a b r) = match (templateOf a, templateOf b)
   (Ok a2, Ok b2) => Ok (EBinOp op a2 b2 r)
   (Err m, _) => Err m
   (_, Err m) => Err m
-templateOf (ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | EDoOrigin _ _ | EWideLit _ _ _ _ | EListLit _) =
+templateOf (ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _ | EWideLit _ _ _ _ | EListLit _) =
   Err "a template holds only names, literals, `[]`, applications and operators"
 
 -- The lowercase literal names a right side writes: the names the rewrite
@@ -126,14 +128,14 @@ introducedOf : Expr -> List String
 introducedOf (EVar n) = if isMeta n || not (isHeadName n) then [] else [n]
 introducedOf (EApp f x) = nub (introducedOf f ++ introducedOf x)
 introducedOf (EBinOp _ a b _) = nub (introducedOf a ++ introducedOf b)
-introducedOf (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+introducedOf (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 metasOf : Expr -> List String
 metasOf (EVar n) = if isMeta n then [n] else []
 metasOf (EApp f x) = metasOf f ++ metasOf x
 metasOf (EBinOp _ a b _) = metasOf a ++ metasOf b
-metasOf (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+metasOf (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 tmplOf : Expr -> Tmpl
@@ -310,7 +312,7 @@ fill : List (String, Expr) -> Expr -> Expr
 fill binds (EVar n) = optionOr (EVar n) (lookupAssoc n binds)
 fill binds (EApp f x) = EApp (fill binds f) (fill binds x)
 fill binds (EBinOp op a b r) = EBinOp op (fill binds a) (fill binds b) r
-fill _ (e@(ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _)) =
+fill _ (e@(ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _)) =
   e
 
 -- ── the rule ─────────────────────────────────────────────────────────────────
@@ -382,11 +384,19 @@ hintFinding name severity h found idx facts ctx e =
   Finding {
     rule = name,
     message =
-      "\{h.hintRow.rowMessage}. Rewrite as '\{oneLine (exprToString rewritten)}'",
+      "\{h.hintRow.rowMessage}. Rewrite as '\{oneLine (exprToString rewritten)}'\{reboundNote idx facts ctx h}",
     severity = severity,
-    loc = ctx.ctxSpan,
+    loc = nodeLoc ctx e,
     fix = fixLater (_ => hintFix h found idx facts ctx e rewritten),
   }
+
+-- The rewrite as printed would call the file's binding of a name it writes,
+-- so the message names the binding that is meant and why no fix comes with it.
+reboundNote : StdlibIndex -> FileFacts -> Ctx -> Hint -> String
+reboundNote idx facts ctx h = match filter (rebinds idx facts ctx) h.hintIntro
+  [] => ""
+  n :: _ =>
+    ", meaning the prelude's `\{n}`; this file binds or may import another `\{n}`, so no fix is offered"
 
 hintFix : Hint ->
   Found ->

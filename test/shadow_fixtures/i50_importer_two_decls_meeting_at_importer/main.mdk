@@ -1,0 +1,6 @@
+-- L3 (#4953): each declaration of `foo` reaches the importer through its own pair of
+-- hubs, and the two meet at the occurrence; a located ambiguity on every verb
+import lib.ha2.*
+import lib.hb2.*
+
+main = println (foo 1)

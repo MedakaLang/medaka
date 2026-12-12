@@ -1,6 +1,5 @@
 import common.{T}
 import ia as A
-import aimpl
 
 export
 viaA : T -> Int

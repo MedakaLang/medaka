@@ -1,0 +1,18 @@
+-- An applied type variable's slot has no variance the checker can read, so two
+-- cells at different callback rows do not meet through `f a -> f a -> f a`.
+-- Expected diagnostic: effect row mismatch inside a non-covariant type
+-- argument: <> vs <Stdout>.
+keep : f a -> f a -> f a
+keep x _y = x
+
+pureCaller : Unit -> Unit
+pureCaller _u =
+  let r : Ref (Unit -> Unit) = Ref (v => ())
+  let w : Ref (Unit -> <Stdout> Unit) = Ref (v => ())
+  let both = keep r w
+  both := v => putStr "LEAK\n"
+  r.value ()
+
+main =
+  pureCaller ()
+  println "done"

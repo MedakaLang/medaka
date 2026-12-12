@@ -14,6 +14,8 @@ mutations = [
      "else construct_native(&q->launch);", ["gc"], "elapsed<0.15"),
     ("pipe-slot", "close_once(&fd[1]); errno = e; return -1;",
      "close(fd[1]); errno = e; return -1;", [], "pipefds[0]==-1 && pipefds[1]==-1"),
+    ("unpublished-stop", "{ stop_unpublished(q); return MDK_LAUNCH_PENDING; }",
+     "{ return MDK_LAUNCH_PENDING; }", [], "stopped_before_exec"),
 ]
 for name, before, after, args, marker in mutations:
     assert source.count(before) == 1, (name, source.count(before))

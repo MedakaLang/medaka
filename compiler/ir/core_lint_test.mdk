@@ -31,7 +31,7 @@ v : String -> CExpr
 v x = CVar x AGlobal
 
 site : CallSite
-site = CallSite CallDynamic False
+site = CallSite CallDynamic False noDeclLoc
 
 num : Int -> CExpr
 num n = CLit (LInt n)

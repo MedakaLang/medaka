@@ -1,0 +1,44 @@
+
+#include <gc.h>
+#include <stdio.h>
+#include "vm/budget.h"
+
+static size_t words_allocated, words_freed, frames_allocated, frames_freed;
+void *__real_GC_malloc_uncollectable(size_t);
+void __real_GC_free(void *);
+void *__real_realloc(void *,size_t);
+void __real_free(void *);
+void *__wrap_GC_malloc_uncollectable(size_t n) {
+  void *p = __real_GC_malloc_uncollectable(n); if (p) ++words_allocated; return p;
+}
+void __wrap_GC_free(void *p) { if (p) ++words_freed; __real_GC_free(p); }
+void *__wrap_realloc(void *old,size_t n) {
+  void *p = __real_realloc(old,n); if (!old && p) ++frames_allocated; return p;
+}
+void __wrap_free(void *p) { if (p) ++frames_freed; __real_free(p); }
+int main(void) {
+  GC_INIT();
+
+  for (int root = 0; root < 1000; ++root) {
+    mdk_vm_stack outer;
+    mdk_vm_budget parent;
+    mdk_vm_result result;
+    if (!mdk_vm_stack_init(&outer, 256, 8) ||
+        !mdk_vm_budget_enter(&parent, &outer, NULL, 0)) return 1;
+    for (int cb = 0; cb < 8; ++cb) {
+      mdk_vm_stack child;
+      mdk_vm_budget nested;
+      if (!mdk_vm_stack_init(&child, 32, 2) ||
+          !mdk_vm_budget_enter(&nested, &child, NULL, 0) ||
+          !mdk_vm_stack_push(&child, 1) ||
+          !mdk_vm_stack_frame(&child, (mdk_vm_frame){0})) return 2;
+      mdk_vm_budget_leave(&nested, cb % 2 ? &result : NULL);
+      mdk_vm_stack_destroy(&child);
+    }
+    mdk_vm_budget_leave(&parent, root % 2 ? &result : NULL);
+    mdk_vm_stack_destroy(&outer);
+    if (words_allocated != words_freed || frames_allocated != frames_freed) return 3;
+  }
+  printf("word alloc/free %zu/%zu frame alloc/free %zu/%zu\n", words_allocated,words_freed,frames_allocated,frames_freed);
+  return 0;
+}

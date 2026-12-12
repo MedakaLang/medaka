@@ -1,15 +1,15 @@
 -- PERMUTATION A: intbox imported before strbox.
--- The two `import` lines below bind NO names (bare imports); their only effect is
+-- The two `import` lines below bind only a tag type (no method names); their effect is
 -- to bring each module's impls into scope. Their ORDER is therefore cosmetic and
 -- must not change any answer.
 import boxes.{Box(..), Tagged, tag}
-import intbox
-import strbox
+import intbox.{IntTag(..)}
+import strbox.{StrTag(..)}
 
-bi : Box Int
-bi = Box 1
+bi : Box IntTag
+bi = Box IntTag
 
-bs : Box String
-bs = Box "s"
+bs : Box StrTag
+bs = Box StrTag
 
 main = putStrLn (tag bi ++ " " ++ tag bs)

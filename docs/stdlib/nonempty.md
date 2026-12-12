@@ -10,7 +10,7 @@ or the `NonEmpty` constructor.
 Import the module by name, `import nonempty`, and call `nonempty.head`
 and the rest qualified, since the names overlap with `list`'s.
 
-### `NonEmpty`
+## `NonEmpty`
 
 ```
 data NonEmpty a
@@ -70,6 +70,48 @@ The first element.
 7
 ```
 
+### `last`
+
+```
+last : NonEmpty a -> a
+last ne
+```
+
+The last element.
+
+```medaka
+> last (NonEmpty 7 [8, 9])
+9
+```
+
+### `tail`
+
+```
+tail : NonEmpty a -> List a
+```
+
+The elements after the first.
+
+```medaka
+> tail (NonEmpty 7 [8, 9])
+[8, 9]
+```
+
+### `reduce`
+
+```
+reduce : (a -> a -> <e> a) -> NonEmpty a -> <e> a
+reduce f _
+```
+
+A left fold seeded with the first element, so `reduce f (NonEmpty x1 [x2, x3])`
+is `f (f x1 x2) x3`.
+
+```medaka
+> reduce (a b => a - b) (NonEmpty 10 [1, 2])
+7
+```
+
 ### `maximum`
 
 ```
@@ -118,7 +160,8 @@ impl Foldable NonEmpty
 ```
 
 The `Foldable` methods visit the elements in order, first element
-first. `toList` gives back the plain list.
+first, except `foldRight`, which combines from the last element back.
+`toList` gives back the plain list.
 
 ```medaka
 > toList (NonEmpty 1 [2, 3])

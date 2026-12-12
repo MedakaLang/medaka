@@ -791,7 +791,7 @@ receipts in [the handoff](../docs/ops/EFFECTS-REARCHITECTURE-HANDOFF.md) §
    delivered the shared invocation summary.
 7. **Label identity across member-list re-exports (#3304).** `nsEffects`
    carries a label through a member list or a single-name hop by the binding
-   rule every namespace uses, and `reexportedEffectOrigins` carries its
+   rule every namespace uses, and the module scope (`name_scope`) carries its
    declaring identity the same way.
 8. **Formatting.** A qualified type after a row prints bare
    (`printTypeAppLhs`), since `<L p> String @p` parses as the row over the

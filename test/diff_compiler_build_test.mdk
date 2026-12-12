@@ -18,7 +18,16 @@
    Needs clang and libgc. Build and run each fixture in one batch, at
    MEDAKA_TEST_JOBS at a time. -}
 
-import test_process.{medakaBin, medakaRoot, underRoot, withScratchDir, testJobs}
+import test_process.{
+  medakaBin,
+  medakaRoot,
+  underRoot,
+  withScratchDir,
+  testJobs,
+  boundedVerbSeconds,
+  spawnTimeoutSeconds,
+}
+import compiler_cli_test_support.{emitterBin}
 import test.{
   Expectation,
   expectAll,
@@ -28,7 +37,9 @@ import test.{
   expectNoFindings,
   expectOkThen,
   expectSatisfies,
+  expectTextContainsAll,
   fail,
+  pass,
 }
 import fs.{fixtureFiles, mkdirAll}
 import io.{getEnvOr}
@@ -469,3 +480,73 @@ abiProbe dir = match abiProbeSetup dir
 
 test "native build rejects stale emitter and runtime ABI" =
   withScratchDir abiProbe
+
+-- ---- the ungated emitter child --------------------------------------------
+-- The child `medaka test` spawns carries no front-end gate in its environment.
+-- Its one resolve still refuses a program resolve rejects, with the text and
+-- exit code the gated child gives the same program.
+
+-- The emitter child on `entry`, the gate asked for as `gateEnv` says.
+emitChild : String ->
+  List String ->
+  String ->
+  <Exec, IO> Result String (Int, String, String)
+emitChild dir gateEnv entry =
+  let root = medakaRoot ()
+  boundedVerbSeconds
+    (spawnTimeoutSeconds * 3)
+    "env"
+    (["MEDAKA_ROOT=\{root}", "MEDAKA_STRICT=1", "MEDAKA_DIAG_JSON="]
+      ++ gateEnv
+      ++ [
+        emitterBin (),
+        "\{root}/stdlib/runtime.mdk",
+        "\{root}/stdlib/core.mdk",
+        entry,
+        dir,
+        "\{root}/compiler",
+        "\{root}/stdlib",
+      ])
+
+-- Every gate variable set, empty, so none inherited from the caller steers it.
+ungated : List String
+ungated = ["MEDAKA_FRONT_GATE=", "MEDAKA_FRONT_GATE_ACK="]
+
+ungatedChild : String -> <Exec, IO, FileRead, FileWrite> Expectation
+ungatedChild dir =
+  let bad = "\{dir}/bad.mdk"
+  let good = "\{dir}/good.mdk"
+  match (
+    writeFile bad "main = println (show missingName)\n",
+    writeFile good "main = println \"hi\"\n",
+  )
+    (Ok _, Ok _) => match (
+      emitChild dir ungated bad,
+      emitChild
+        dir
+        ["MEDAKA_FRONT_GATE=1", "MEDAKA_FRONT_GATE_ACK=\{dir}/ack"]
+        bad,
+      emitChild dir ungated good,
+    )
+      (Ok (ucode, uout, uerr), Ok (gcode, _, gerr), Ok (okcode, okout, _)) => expectAll
+        [
+          if ucode == gcode then
+            pass
+          else
+            fail "ungated child exited \{ucode}, gated child \{gcode}",
+          expectEqual gerr uerr,
+          expectEqual "" uout,
+          expectTextContainsAll
+            ["unbound variable `missingName`", "did you mean `debug`"]
+            uerr,
+          if okcode == 0 then pass else fail "clean program exited \{okcode}",
+          expectTextContainsAll ["define "] okout,
+        ]
+      (Err e, _, _) => fail "ungated child on a rejected program: \{e}"
+      (_, Err e, _) => fail "gated child on a rejected program: \{e}"
+      (_, _, Err e) => fail "ungated child on a clean program: \{e}"
+    (Err e, _) => fail "write bad.mdk: \{e}"
+    (_, Err e) => fail "write good.mdk: \{e}"
+
+test "diff_compiler_build: the ungated emitter child refuses what the gated child refuses" =
+  withScratchDir ungatedChild

@@ -1,0 +1,4 @@
+-- The abstract type `Q` reaches this file through the hub `h`.
+import h.{Q, unQ}
+
+main = println (unQ (Q 3))

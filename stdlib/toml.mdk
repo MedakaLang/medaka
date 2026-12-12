@@ -4,30 +4,44 @@
    keys whose values are basic strings (double-quoted, with TOML 1.0.0's
    escapes `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`), arrays of basic
    strings, integers, or booleans, with `#` comments. Anything else is an
-   error, never silently dropped: literal strings (`'..'`), multi-line
-   strings, floats, dates, inline tables, dotted keys, any other escape
-   (including TOML 1.1's `\e` and `\xHH`), and a raw control character other
-   than tab inside a string.
+   error, never silently dropped: literal strings (`'..'`) as values,
+   multi-line strings, floats, dates, inline tables, dotted keys, any other
+   escape (including TOML 1.1's `\e` and `\xHH`), and a raw control character
+   other than tab inside a string.
+
+   A key, and each segment of a header, is a bare key (`A-Za-z0-9_-`), a
+   basic-quoted key with its escapes decoded, or a literal-quoted key:
+   `"stdc++" = ""` and `'m' = ""` read the keys stdc++ and m, and
+   `["target"]` is the table target. Any other spelling is an error, and so
+   is a decoded key or segment that is empty or holds a `.`, which the flat
+   names below could not tell from a dotted key.
 
    The parsed `Toml` is a flat list of keys and values, with every key
    qualified by its section: `name` under `[package]` is `"package.name"`,
    and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`.
    `getString`, `getInt`, `getBool` and `getArray` look a value up by that
    qualified key; `tableCount` and
-   `tableEntry` work with array-of-table entries. There is no writer. -}
+   `tableEntry` work with array-of-table entries. There is no writer.
+
+   A key defined twice in one table, and a `[table]` opened twice, are errors,
+   as TOML has it. `parseKeepingRepeats` reads such a document.
+
+   Every error of `parse` starts with `line N: `, N counted from 1, the line
+   the error is about. A name defined twice is reported at its second
+   definition and says on which line the first was. -}
 
 -- This module is the general TOML reader: it knows nothing about
 -- `medaka.toml`'s schema.  The `[package]`/`[workspace]` accessors live in
 -- `compiler/support/manifest.mdk`.
 
+import array.{sliceClamped}
 import list.{reverse}
-import map.{Map(..), get, insertWith}
+import map.{Map(..), get, has, insertWith, set}
 import string.{
-  lines, toInt, startsWith, drop, indexOf, contains, trimAscii, fromDigit,
-  toDigit, padLeft
+  lines, split, toInt, startsWith, endsWith, take, drop, indexOf, contains,
+  trimAscii, fromDigit, toDigit, padLeft, isAlphaNumAscii, isDigit
 }
 import core.{Display}
-import regex.{Regex, mustCompile, find as reFind}
 
 -- # The document
 
@@ -43,36 +57,54 @@ public export data Toml = Toml (List (String, TomlValue))
 
 -- ── Comment stripping ────────────────────────────────────────────────────────
 
--- Strip a `#` comment from a line, respecting double-quoted strings so
--- `entry = "foo#bar"` is preserved.  Inside a string a backslash escapes the
--- next character, so `\"` does not close it and `\\` before `"` does.
+-- Strip a `#` comment from a line, respecting quoted strings so
+-- `entry = "foo#bar"` and `'a#b' = 1` are preserved.  Inside a double-quoted
+-- string a backslash escapes the next character, so `\"` does not close it
+-- and `\\` before `"` does; a single-quoted string has no escapes.
 stripComment : String -> String
 stripComment s =
   let arr = stringToChars s
   let n = arrayLength arr
-  stripCommentGo arr 0 n False False []
+  stripCommentGo arr 0 n NoQuote False []
 
-stripCommentGo : Array Char -> Int -> Int -> Bool -> Bool -> List Char -> String
-stripCommentGo arr i n inStr esc acc
+-- Which quoted string the comment scan is inside, if any.
+data QuoteState = NoQuote | InBasic | InLiteral
+
+stripCommentGo : Array Char ->
+  Int ->
+  Int ->
+  QuoteState ->
+  Bool ->
+  List Char ->
+  String
+stripCommentGo arr i n q esc acc
   | i >= n = stringFromChars (arrayFromList (reverse acc))
-  | otherwise = stripCommentStep arr i n inStr esc acc (arrayGetUnsafe i arr)
+  | otherwise = stripCommentStep arr i n q esc acc (arrayGetUnsafe i arr)
 
 stripCommentStep : Array Char ->
   Int ->
   Int ->
-  Bool ->
+  QuoteState ->
   Bool ->
   List Char ->
   Char ->
   String
-stripCommentStep arr i n inStr esc acc c
-  | inStr && esc = stripCommentGo arr (i + 1) n True False (c :: acc)
-  | inStr && charCode c == 92 =
-    stripCommentGo arr (i + 1) n True True (c :: acc)
-  | charCode c == 34 = stripCommentGo arr (i + 1) n (not inStr) False (c :: acc)
-  | charCode c == 35 && not inStr =
-    stringFromChars (arrayFromList (reverse acc))
-  | otherwise = stripCommentGo arr (i + 1) n inStr False (c :: acc)
+stripCommentStep arr i n q esc acc c = go q
+  where
+    keep q2 e = stripCommentGo arr (i + 1) n q2 e (c :: acc)
+    go InBasic
+      | esc = keep InBasic False
+      | c == '\\' = keep InBasic True
+      | c == '"' = keep NoQuote False
+      | otherwise = keep InBasic False
+    go InLiteral
+      | c == '\'' = keep NoQuote False
+      | otherwise = keep InLiteral False
+    go NoQuote
+      | c == '"' = keep InBasic False
+      | c == '\'' = keep InLiteral False
+      | c == '#' = stringFromChars (arrayFromList (reverse acc))
+      | otherwise = keep NoQuote False
 
 -- ── String value parser ──────────────────────────────────────────────────────
 
@@ -98,16 +130,17 @@ parseQuotedBody key arr i0 acc0 = go i0 acc0
     bodyChar i acc c
       | c == '"' = Ok (stringFromChars (arrayFromList (reverse acc)), i + 1)
       | c == '\\' = parseEscape key arr (i + 1) acc
-      | isRawControl c =
-        Err
-          (stringConcat [
-            "invalid string for key '",
-            key,
-            "': raw control character ",
-            describeChar c,
-            " must be escaped",
-          ])
+      | isRawControl c = Err (rawControlMsg key c)
       | otherwise = go (i + 1) (c :: acc)
+
+rawControlMsg : String -> Char -> String
+rawControlMsg key c = stringConcat [
+  "invalid string for key '",
+  key,
+  "': raw control character ",
+  describeChar c,
+  " must be escaped",
+]
 
 -- The reader is line-based, so a missing closing quote and a string broken
 -- across lines both reach here as the line ending early.
@@ -144,7 +177,8 @@ hexDigit d = match toDigit d
   Some c => charToStr c
   None => "?"
 
--- The character after a backslash at `i`.
+-- The character after a backslash at `i`.  It is read only once `i` is known
+-- to be in bounds: a `where` binding is evaluated before the guards.
 parseEscape : String ->
   Array Char ->
   Int ->
@@ -152,23 +186,22 @@ parseEscape : String ->
   Result String (String, Int)
 parseEscape key arr i acc
   | i >= arrayLength arr = Err (unterminatedMsg key)
-  | c == 'u' = parseUnicodeEscape key arr (i + 1) 4 acc
-  | c == 'U' = parseUnicodeEscape key arr (i + 1) 8 acc
-  | otherwise = match simpleEscape c
-    Some d => parseQuotedBody key arr (i + 1) (d :: acc)
-    None =>
-      Err
-        (stringConcat [
-          "invalid string for key '",
-          key,
-          "': unknown escape ",
-          if charCode c > 32 && charCode c < 127 then
-            stringConcat ["'\\", charToStr c, "'"]
-          else
-            describeChar c,
-        ])
-  where
-    c = arrayGetUnsafe i arr
+  | otherwise = match arrayGetUnsafe i arr
+    'u' => parseUnicodeEscape key arr (i + 1) 4 acc
+    'U' => parseUnicodeEscape key arr (i + 1) 8 acc
+    c => match simpleEscape c
+      Some d => parseQuotedBody key arr (i + 1) (d :: acc)
+      None =>
+        Err
+          (stringConcat [
+            "invalid string for key '",
+            key,
+            "': unknown escape ",
+            if charCode c > 32 && charCode c < 127 then
+              stringConcat ["'\\", charToStr c, "'"]
+            else
+              describeChar c,
+          ])
 
 -- The character a one-letter escape stands for.
 simpleEscape : Char -> Option Char
@@ -254,9 +287,11 @@ parseArrayItems key arr i0 acc = go i0
       | otherwise =
         Err
           (stringConcat [
-            "unexpected char in array: '",
+            "array for key '",
+            key,
+            "' holds an item that is not a quoted string (it starts with '",
             charToStr (arrayGetUnsafe i arr),
-            "'",
+            "'); only an array of strings is read",
           ])
 
 parseArrayItemStr : String ->
@@ -305,35 +340,134 @@ skipSpaces arr i0 n = go i0
       | arrayGetUnsafe i arr == '\t' = go (i + 1)
       | otherwise = i
 
--- Parse `key = value` where value is a quoted string or array.
+-- The index of the first character at or after `i` that is not ASCII
+-- whitespace (code points 9 to 13 and 32, as `trimAscii` reads it): the
+-- space around a key, a header segment and its dots.
+skipWhite : Array Char -> Int -> Int -> Int
+skipWhite arr i0 n = go i0
+  where
+    go i
+      | i >= n = n
+      | charIsSpace (arrayGetUnsafe i arr) = go (i + 1)
+      | otherwise = i
+
+-- How a key is named in the errors of a quoted key that does not decode.
+quotedKeyLabel : String
+quotedKeyLabel = "(quoted key)"
+
+-- A character of a TOML bare key: `A-Za-z0-9_-`.
+isBareKeyChar : Char -> Bool
+isBareKeyChar c = isAlphaNumAscii c || c == '_' || c == '-'
+
+-- The key at `i`, as TOML reads it, and the index after it: a bare key, a
+-- basic-quoted key with its escapes decoded, or a literal-quoted key.  `None`
+-- when no key starts at `i`.  The key may be empty or hold `.`; the caller
+-- decides what that means.  `i` may be `n`, as after a header's trailing `.`,
+-- so the character is read only below that guard.
+readKey : Array Char -> Int -> Int -> Result String (Option (String, Int))
+readKey arr n i
+  | i >= n = Ok None
+  | otherwise = match arrayGetUnsafe i arr
+    '"' => map Some (parseQuotedStr quotedKeyLabel arr i)
+    '\'' => map Some (parseLiteralKey arr n (i + 1) [])
+    _ =>
+      let j = bareEnd arr n i
+      if j == i then Ok None else Ok (Some (charsText arr i j, j))
+
+-- The characters at indices `[lo, hi)` of `arr`, as a string.
+charsText : Array Char -> Int -> Int -> String
+charsText arr lo hi = arr |> sliceClamped lo hi |> stringFromChars
+
+-- The index after the bare-key characters that start at `i`.
+bareEnd : Array Char -> Int -> Int -> Int
+bareEnd arr n i0 = go i0
+  where
+    go i
+      | i < n && isBareKeyChar (arrayGetUnsafe i arr) = go (i + 1)
+      | otherwise = i
+
+-- The text of a literal-quoted key whose opening quote is before `i`, and the
+-- index after its closing quote.  A literal string has no escapes.
+parseLiteralKey : Array Char ->
+  Int ->
+  Int ->
+  List Char ->
+  Result String (String, Int)
+parseLiteralKey arr n i0 acc0 = go i0 acc0
+  where
+    go i acc
+      | i >= n = Err (unterminatedMsg quotedKeyLabel)
+      | otherwise = literalChar i acc (arrayGetUnsafe i arr)
+    literalChar i acc c
+      | c == '\'' = Ok (stringFromChars (arrayFromList (reverse acc)), i + 1)
+      | isRawControl c = Err (rawControlMsg quotedKeyLabel c)
+      | otherwise = go (i + 1) (c :: acc)
+
+-- Parse `key = value` where value is a quoted string, an array, an integer or
+-- a boolean, and the key is bare or quoted.
 parseKv : String -> Result String (String, TomlValue)
 parseKv line =
   let arr = stringToChars line
   let n = arrayLength arr
-  findEq arr n 0
+  match readKey arr n (skipWhite arr 0 n)
+    Err e => Err e
+    Ok None => noKey arr n (skipWhite arr 0 n)
+    Ok (Some (key, j)) =>
+      let eq = skipWhite arr j n
+      if eq >= n || arrayGetUnsafe eq arr /= '=' then
+        noKey arr n eq
+      else
+        keyedValue arr n key (skipSpaces arr (eq + 1) n)
 
-findEq : Array Char -> Int -> Int -> Result String (String, TomlValue)
-findEq arr n i0 = go i0
-  where
-    go i
-      | i >= n = Err (stringConcat ["expected '=' in: ", stringFromChars arr])
-      | arrayGetUnsafe i arr == '=' = parseKvAfterEq arr n i
-      | otherwise = go (i + 1)
-
-parseKvAfterEq : Array Char -> Int -> Int -> Result String (String, TomlValue)
-parseKvAfterEq arr n eq =
-  let keyRaw = stringFromChars (arrayMakeWith eq (k => arrayGetUnsafe k arr))
-  let key = trimAscii keyRaw
-  -- Dotted keys (`foo.bar = "zzz"`) are unsupported; reject loudly rather
-  -- than silently accepting a dot as an ordinary key character.
-  if contains "." key then
+-- The value after a key that has been read.  Dotted keys (`foo.bar = "zzz"`)
+-- are unsupported; a quoted key holding a dot is the same key to the flat
+-- qualified names, so it is rejected loudly too, rather than silently
+-- accepting a dot as an ordinary key character.
+keyedValue : Array Char ->
+  Int ->
+  String ->
+  Int ->
+  Result String (String, TomlValue)
+keyedValue arr n key valStart
+  | key == "" = Err "empty key: write a key before '='"
+  | contains "." key =
     Err
       (stringConcat [
-        "dotted key '", key, "' is not supported: use table headers instead"
+        "key '", key,
+        "' holds a '.', and a key is one name: use table headers instead"
       ])
-  else
-    let valStart = skipSpaces arr (eq + 1) n
-    parseKvValue arr n valStart key
+  | otherwise = parseKvValue arr n valStart key
+
+-- Why the line has no key before an `=` at `at`: it has no `=`, the key
+-- continues as a dotted key, or the text before the `=` is no TOML key.
+noKey : Array Char -> Int -> Int -> Result String (String, TomlValue)
+noKey arr n at = match firstEqual arr n 0
+  None => Err (stringConcat ["expected '=' in: ", stringFromChars arr])
+  Some e =>
+    let text = charsText arr 0 e |> trimAscii
+    if at < n && arrayGetUnsafe at arr == '.' then
+      Err
+        (stringConcat [
+          "dotted key '", text, "' is not supported: use table headers instead"
+        ])
+    else if text == "" then
+      Err "empty key: write a key before '='"
+    else
+      Err
+        (stringConcat [
+          "key '",
+          text,
+          "' is not a bare key (letters, digits, `_` and `-`): write it in quotes",
+        ])
+
+-- The index of the first `=` at or after `i`, if any.
+firstEqual : Array Char -> Int -> Int -> Option Int
+firstEqual arr n i0 = go i0
+  where
+    go i
+      | i >= n = None
+      | arrayGetUnsafe i arr == '=' = Some i
+      | otherwise = go (i + 1)
 
 parseKvValue : Array Char ->
   Int ->
@@ -377,9 +511,7 @@ parseKvArr arr i key = do
 -- The remaining characters of the line from `i`, trimmed.  Used for the
 -- unquoted scalar forms (integer / boolean), which run to end-of-line.
 restOfLine : Array Char -> Int -> Int -> String
-restOfLine arr n i =
-  trimAscii
-    (stringFromChars (arrayMakeWith (n - i) (j => arrayGetUnsafe (i + j) arr)))
+restOfLine arr n i = charsText arr i n |> trimAscii
 
 -- Unquoted scalar: `true`/`false`, or an integer.  Anything else (an inline
 -- table `{k = v}`, a float, a datetime, a bare word) is an error, never a
@@ -394,37 +526,134 @@ parseKvScalar tok key
     None =>
       Err
         (stringConcat [
-          "unsupported value for key '", key, "': ", tok,
-          " (expected a quoted string, a string array, an integer, or true/false)"
+          "unsupported value for key '",
+          key,
+          "': ",
+          tok,
+          " (",
+          unreadForm tok,
+          ")",
         ])
+
+-- Why an unquoted token that is no boolean and no integer in range is not
+-- read, by the TOML form it has.
+unreadForm : String -> String
+unreadForm tok =
+  let body =
+    if startsWith "+" tok || startsWith "-" tok then drop 1 tok else tok
+  let chars = stringToChars body
+  if digitAt chars 0 && all isDigit chars then
+    "an integer outside -4611686018427387904 to 4611686018427387903 is not read"
+  else if dateShaped chars then
+    "a date or a time is not read; quote it to carry its text"
+  else if floatShaped body chars then
+    "a float is not read; quote it to carry its text"
+  else
+    "expected a quoted string, a string array, an integer, or true/false"
+
+digitAt : Array Char -> Int -> Bool
+digitAt arr i = i < arrayLength arr && isDigit (arrayGetUnsafe i arr)
+
+isCharAt : Char -> Array Char -> Int -> Bool
+isCharAt c arr i = i < arrayLength arr && arrayGetUnsafe i arr == c
+
+-- `1979-05-27…` or `07:32…`: a year and a dash, or an hour and a colon.
+dateShaped : Array Char -> Bool
+dateShaped arr =
+  digitAt arr 0
+    && digitAt arr 1
+    && (isCharAt ':' arr 2
+      || digitAt arr 2 && digitAt arr 3 && isCharAt '-' arr 4)
+
+-- `3.14`, `1e6`, `6.02e+23`, and the two words TOML gives a float.
+floatShaped : String -> Array Char -> Bool
+floatShaped body arr =
+  body == "inf"
+    || body == "nan"
+    || digitAt arr 0 && all isFloatChar arr && not (all isDigit arr)
+
+isFloatChar : Char -> Bool
+isFloatChar c =
+  isDigit c
+    || c == '.'
+    || c == 'e'
+    || c == 'E'
+    || c == '+'
+    || c == '-'
+    || c == '_'
 
 -- ── Document parser ──────────────────────────────────────────────────────────
 
 -- A header line: `[name]` opens a plain table, `[[name]]` opens the next
--- element of an array of tables.
+-- element of an array of tables.  Each carries the line it was written on.
 -- lint-disable-next-line rule-clone-type
-data Header = HTable String | HArrayTable String
+data Header = HTable Int String | HArrayTable Int String
 
-arrayTableRe : Regex
-arrayTableRe = mustCompile "^\\[\\[(.+)\\]\\]$"
+-- One key a document defines: the line it is written on, its qualified name and
+-- its value.
+type Entry = (Int, String, TomlValue)
 
-tableRe : Regex
-tableRe = mustCompile "^\\[(.+)\\]$"
+-- The text between the `open` and `close` brackets that wrap `s`, trimmed.
+-- None unless `s` starts with `open` and ends with `close`.
+-- It needs at least one character between them: a bare `[]` names nothing,
+-- so it is not a header.
+bracketed : String -> String -> String -> Option String
+bracketed open close s
+  | stringLength s <= stringLength open + stringLength close = None
+  | startsWith open s && endsWith close s =
+    Some
+      (s
+        |> take (stringLength s - stringLength close)
+        |> drop (stringLength open)
+        |> trimAscii)
+  | otherwise = None
 
--- The single group of `re`'s match on `s`, trimmed.
-headerName : Regex -> String -> Option String
-headerName re s = do
-  m <- reFind re s
-  match m.groups
-    (Some g) :: [] => Some (trimAscii g.text)
-    _ => None
-
--- Detect a section header and classify it, or return None.
+-- Detect a section header written on line `ln` and classify it, or return
+-- None.  `Some (Err _)` is a header whose name is no TOML table name.
 -- `[[t]]` is checked first: it also satisfies the `[t]` shape.
-parseHeader : String -> Option Header
-parseHeader s = match headerName arrayTableRe s
-  Some name => Some (HArrayTable name)
-  None => map HTable (headerName tableRe s)
+parseHeader : Int -> String -> Option (Result String Header)
+parseHeader ln s = match bracketed "[[" "]]" s
+  Some name => Some (map (HArrayTable ln) (tableName name))
+  None => map (name => map (HTable ln) (tableName name)) (bracketed "[" "]" s)
+
+-- The name a header's text spells, its segments joined by `.`: each segment
+-- is a bare or quoted key, spaces may surround a `.`, and a segment may be
+-- neither empty nor hold a `.` after decoding, so the name splits back into
+-- the segments written.  The text between empty brackets (`[ ]`) is the
+-- top-level table.
+tableName : String -> Result String String
+tableName text
+  | text == "" = Ok ""
+  | otherwise = tableSegments (stringToChars text) text 0 []
+
+tableSegments : Array Char ->
+  String ->
+  Int ->
+  List String ->
+  Result String String
+tableSegments arr text i0 acc0 = go i0 acc0
+  where
+    n = arrayLength arr
+    go i acc = match readKey arr n (skipWhite arr i n)
+      Err e => Err e
+      Ok None => Err (badTableName text)
+      Ok (Some (seg, j)) =>
+        let next = skipWhite arr j n
+        if seg == "" || contains "." seg then
+          Err (badTableName text)
+        else if next >= n then
+          Ok (stringConcat (reverse (seg :: acc)))
+        else if arrayGetUnsafe next arr == '.' then
+          go (next + 1) ("." :: seg :: acc)
+        else
+          Err (badTableName text)
+
+badTableName : String -> String
+badTableName text = stringConcat [
+  "table name '",
+  text,
+  "' is not a TOML table name: each segment is a bare key (letters, digits, `_` and `-`) or a quoted one, and none is empty or holds a '.'",
+]
 
 -- Qualify a key relative to the current section.  Every section qualifies;
 -- `[package]` is not special.
@@ -446,29 +675,164 @@ bumpCount name ((k, c) :: rest)
   | k == name = (k, c + 1) :: rest
   | otherwise = (k, c) :: bumpCount name rest
 
-parseLinesAcc : List String ->
+-- A message about the line `n` of the document, counted from 1.
+atLine : Int -> String -> String
+atLine n msg = "line \{n}: \{msg}"
+
+-- The headers a document opens and the keys it defines, each in the order
+-- written.  `ln` is the number of the line `l`, and a line whose reading fails
+-- ends the loop with its message prefixed by that number.
+parseLinesAcc : Int ->
+  List String ->
   String ->
   List (String, Int) ->
-  List (String, TomlValue) ->
-  Result String (List (String, TomlValue))
-parseLinesAcc [] _ _ acc = Ok (reverse acc)
-parseLinesAcc (l :: ls) section counts acc =
+  List Header ->
+  List Entry ->
+  Result String (List Header, List Entry)
+parseLinesAcc _ [] _ _ headers acc = Ok (reverse headers, reverse acc)
+parseLinesAcc ln (l :: ls) section counts headers acc =
   let trimmed = trimAscii (stripComment l)
   if trimmed == "" then
-    parseLinesAcc ls section counts acc
-  else match parseHeader trimmed
-    Some (HTable hdr) => parseLinesAcc ls hdr counts acc
-    Some (HArrayTable hdr) =>
+    parseLinesAcc (ln + 1) ls section counts headers acc
+  else match parseHeader ln trimmed
+    Some (Err e) => Err (atLine ln e)
+    Some (Ok (HTable _ hdr)) =>
+      parseLinesAcc (ln + 1) ls hdr counts (HTable ln hdr :: headers) acc
+    Some (Ok (HArrayTable _ hdr)) =>
       let idx = seenCount hdr counts
       parseLinesAcc
+        (ln + 1)
         ls
         (stringConcat [hdr, ".", intToString idx])
         (bumpCount hdr counts)
+        (HArrayTable ln hdr :: headers)
         acc
     None => match parseKv trimmed
-      Err e => Err e
+      Err e => Err (atLine ln e)
       Ok (k, v) =>
-        parseLinesAcc ls section counts ((qualifyKey section k, v) :: acc)
+        parseLinesAcc
+          (ln + 1)
+          ls
+          section
+          counts
+          headers
+          ((ln, qualifyKey section k, v) :: acc)
+
+-- Why a document defines a name twice, or None when it defines none twice: a
+-- `[table]` opened twice, a name opened both as a `[table]` and as an
+-- `[[array of tables]]`, a key written twice in one table, or a name written
+-- both as a key and as a table.  The reason is about the line of the second
+-- definition and names the line of the first.
+repeatReason : List Header -> List Entry -> Option String
+repeatReason headers entries = orElseWith (orElseWith (repeatedTable
+  headers
+  Tip
+  Tip) (_ =>
+  firstRepeat entries Tip)) (_ =>
+  keyAsTable headers (keyLines entries Tip))
+
+-- Each key with the line that defines it.
+keyLines : List Entry -> Map String Int -> Map String Int
+keyLines [] seen = seen
+keyLines ((ln, name, _) :: rest) seen = keyLines rest (set name ln seen)
+
+-- A header whose table, or a table that holds it, is also written as a key:
+-- `a = 1` with `[a]`, or with `[a.b]`, which makes `a` a table too.
+keyAsTable : List Header -> Map String Int -> Option String
+keyAsTable [] _ = None
+keyAsTable (header :: rest) keys =
+  let (ln, table) = headerAt header
+  match keyOnPath (split "." table) "" keys
+    Some (key, first) => Some (keyAndTable key table first ln)
+    None => keyAsTable rest keys
+
+headerAt : Header -> (Int, String)
+headerAt (HTable ln name) = (ln, name)
+headerAt (HArrayTable ln name) = (ln, name)
+
+-- The first run of leading segments that `keys` holds, with its line. A
+-- segment holds no `.`, so a table's name splits back into its segments.
+keyOnPath : List String -> String -> Map String Int -> Option (String, Int)
+keyOnPath [] _ _ = None
+keyOnPath (segment :: rest) before keys =
+  let here = qualifyKey before segment
+  match get here keys
+    Some first => Some (here, first)
+    None => keyOnPath rest here keys
+
+-- `seen` maps each key met so far to the line that defined it.
+firstRepeat : List Entry -> Map String Int -> Option String
+firstRepeat [] _ = None
+firstRepeat ((ln, name, _) :: rest) seen = match get name seen
+  Some first => Some (keyTwice name ln first)
+  None => firstRepeat rest (set name ln seen)
+
+-- `tables` and `arrays` map the names opened so far with `[…]` and with
+-- `[[…]]` to the line of their first opening.  The top-level table (`[ ]`) is
+-- no name, so opening it again defines nothing twice; a key repeated under it
+-- is a repeated key.
+repeatedTable : List Header -> Map String Int -> Map String Int -> Option String
+repeatedTable [] _ _ = None
+repeatedTable ((HTable _ "") :: rest) tables arrays =
+  repeatedTable rest tables arrays
+repeatedTable ((HTable ln name) :: rest) tables arrays = match get name arrays
+  Some first => Some (tableAndArray name ln first)
+  None => match get name tables
+    Some first => Some (tableTwice name (enclosingArray name arrays) ln first)
+    None => repeatedTable rest (set name ln tables) arrays
+repeatedTable ((HArrayTable ln name) :: rest) tables arrays =
+  match get name tables
+    Some first => Some (tableAndArray name ln first)
+    None => repeatedTable rest tables (if has name arrays then
+      arrays
+    else
+      set name ln arrays)
+
+-- The array of tables whose element the table `name` would sit in: the
+-- shortest run of its leading segments that `[[…]]` opens.  A segment holds no
+-- `.`, so the name splits back into its segments.
+enclosingArray : String -> Map String Int -> Option String
+enclosingArray name arrays = go (split "." name) ""
+  where
+    go [] _ = None
+    go [_] _ = None
+    go (segment :: rest) before =
+      let here = qualifyKey before segment
+      if has here arrays then Some here else go rest here
+
+-- The repeat messages: `ln` is the line of the second definition, `first` the
+-- line of the first.
+keyTwice : String -> Int -> Int -> String
+keyTwice key ln first =
+  atLine
+    ln
+    "key '\{key}' is defined twice (first on line \{first}); a TOML document defines a key once"
+
+tableTwice : String -> Option String -> Int -> Int -> String
+tableTwice name None ln first =
+  atLine
+    ln
+    "table '\{name}' is opened twice (first on line \{first}) (`[\{name}]`); a TOML document opens a table once, and an array of tables is written `[[\{name}]]`"
+tableTwice name (Some array) ln first =
+  atLine
+    ln
+    "table '\{name}' is opened twice (first on line \{first}) (`[\{name}]`); a table inside an element of `[[\{array}]]` is not read, so give each element its keys directly"
+
+keyAndTable : String -> String -> Int -> Int -> String
+keyAndTable key table keyLine tableLine =
+  atLine
+    (max keyLine tableLine)
+    "'\{key}' is written as a key on line \{keyLine} and as the table `\{table}` on line \{tableLine}; a TOML document gives a name one meaning"
+
+tableAndArray : String -> Int -> Int -> String
+tableAndArray name ln first =
+  atLine
+    ln
+    "'\{name}' is opened both as a table (`[\{name}]`) and as an array of tables (`[[\{name}]]`) (first on line \{first}); a TOML document uses one form for a name"
+
+-- The key and value of an entry, without its line.
+entryPair : Entry -> (String, TomlValue)
+entryPair (_, k, v) = (k, v)
 
 -- # Parsing
 
@@ -476,15 +840,38 @@ parseLinesAcc (l :: ls) section counts acc =
    the first line that could not be read.
 
    Keys are qualified by their section. Comments and blank lines are
-   ignored.
+   ignored. A key defined twice in one table is an error, and so is a
+   `[table]` opened twice; each error names its line (see above).
 
    > parse "[package]\nname = \"hello\"\nversion = \"0.1.0\""
    Ok (Toml [("package.name", TString "hello"), ("package.version", TString "0.1.0")])
    > parse "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
-   Ok (Toml [("gate.0.name", TString "a"), ("gate.1.name", TString "b")]) -}
+   Ok (Toml [("gate.0.name", TString "a"), ("gate.1.name", TString "b")])
+   > parse "port = 80\nport = 8080"
+   Err "line 2: key 'port' is defined twice (first on line 1); a TOML document defines a key once"
+   > parse "log = \"brief\"\n[log]\nlevel = 2"
+   Err "line 2: 'log' is written as a key on line 1 and as the table `log` on line 2; a TOML document gives a name one meaning" -}
 export
 parse : String -> Result String Toml
-parse s = map Toml (parseLinesAcc (lines s) "" [] [])
+parse s = do
+  (headers, entries) <- parseLinesAcc 1 (lines s) "" [] [] []
+  match repeatReason headers entries
+    Some why => Err why
+    None => Ok (Toml (map entryPair entries))
+
+{- | What `parse` reads, without its refusal of a name defined twice: the
+   document keeps every key in the order written, a repeated one included,
+   and a lookup (`getString` and the others) answers with the first. For a
+   reader that reports a repeat in its own words.
+
+   > parseKeepingRepeats "port = 80\nport = 8080"
+   Ok (Toml [("port", TInt 80), ("port", TInt 8080)]) -}
+export
+parseKeepingRepeats : String -> Result String Toml
+parseKeepingRepeats s =
+  map
+    (read => Toml (map entryPair (snd read)))
+    (parseLinesAcc 1 (lines s) "" [] [] [])
 
 -- > parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
 -- Ok (Toml [("workspace.members", TArray ["pkg-a", "pkg-b"])])
@@ -500,21 +887,35 @@ parse s = map Toml (parseLinesAcc (lines s) "" [] [])
 -- fail.
 
 {- > parse "bad line no equals"
-   Err "expected '=' in: bad line no equals"
+   Err "line 1: expected '=' in: bad line no equals"
 
    > parse "[package]\nname = unterminated"
-   Err "unsupported value for key 'name': unterminated (expected a quoted string, a string array, an integer, or true/false)"
+   Err "line 2: unsupported value for key 'name': unterminated (expected a quoted string, a string array, an integer, or true/false)"
+
+   An integer too large for `Int`, a float and a date each say what they are:
+
+   > parse "n = 4611686018427387904"
+   Err "line 1: unsupported value for key 'n': 4611686018427387904 (an integer outside -4611686018427387904 to 4611686018427387903 is not read)"
+
+   > parse "ratio = 0.75"
+   Err "line 1: unsupported value for key 'ratio': 0.75 (a float is not read; quote it to carry its text)"
+
+   > parse "at = 2026-03-05T09:08:09Z"
+   Err "line 1: unsupported value for key 'at': 2026-03-05T09:08:09Z (a date or a time is not read; quote it to carry its text)"
+
+   > parse "ports = [80, 443]"
+   Err "line 1: array for key 'ports' holds an item that is not a quoted string (it starts with '8'); only an array of strings is read"
 
    An inline table is rejected loudly rather than dropped:
 
    > parse "[server]\naddr = {host = \"h\", port = 1}"
-   Err "unsupported value for key 'addr': {host = \"h\", port = 1} (expected a quoted string, a string array, an integer, or true/false)"
+   Err "line 2: unsupported value for key 'addr': {host = \"h\", port = 1} (expected a quoted string, a string array, an integer, or true/false)"
 
    Trailing garbage after a closed string value is rejected loudly, not
    silently dropped:
 
    > parse "name = \"abc\" this is garbage"
-   Err "trailing content after value for key 'name': this is garbage"
+   Err "line 1: trailing content after value for key 'name': this is garbage"
 
    A well-formed string on its own line still parses correctly (no
    regression):
@@ -525,13 +926,13 @@ parse s = map Toml (parseLinesAcc (lines s) "" [] [])
    Trailing garbage after a closed array value is rejected loudly:
 
    > parse "oracles = [\"x\"] junk"
-   Err "trailing content after value for key 'oracles': junk"
+   Err "line 1: trailing content after value for key 'oracles': junk"
 
    A missing comma between array items is rejected loudly, not silently
    accepted as two adjacent strings:
 
    > parse "oracles = [\"x\" \"y\"]"
-   Err "expected ',' or ']' in array, found: '\"'"
+   Err "line 1: expected ',' or ']' in array, found: '\"'"
 
    A well-formed array on its own line still parses correctly (no
    regression):
@@ -544,18 +945,40 @@ parse s = map Toml (parseLinesAcc (lines s) "" [] [])
    as the two trailing-garbage cases above:
 
    > parse "name = \"\"\"x\"\"\""
-   Err "trailing content after value for key 'name': \"x\"\"\""
+   Err "line 1: trailing content after value for key 'name': \"x\"\"\""
 
    A dotted key is rejected loudly:
 
    > parse "foo.bar = \"zzz\""
-   Err "dotted key 'foo.bar' is not supported: use table headers instead"
+   Err "line 1: dotted key 'foo.bar' is not supported: use table headers instead"
 
    A well-formed key under a table header still parses correctly (no
    regression):
 
    > parse "[foo]\nbar = \"zzz\""
-   Ok (Toml [("foo.bar", TString "zzz")]) -}
+   Ok (Toml [("foo.bar", TString "zzz")])
+
+   A quoted key is the key it spells: a basic-quoted key has its escapes
+   decoded, a literal-quoted key has none, and a quoted header segment is a
+   segment of the table name:
+
+   > parse "\"stdc++\" = \"\"\n'm' = 1\n\"a\\u0062\" = true"
+   Ok (Toml [("stdc++", TString ""), ("m", TInt 1), ("ab", TBool True)])
+
+   > parse "[\"target\"]\nprofile = \"x\""
+   Ok (Toml [("target.profile", TString "x")])
+
+   A key that is neither bare nor quoted is rejected loudly, not read as the
+   text before the `=`:
+
+   > parse "stdc++ = \"\""
+   Err "line 1: key 'stdc++' is not a bare key (letters, digits, `_` and `-`): write it in quotes"
+
+   A quoted key holding a dot is rejected, because the flat names could not
+   tell it from a dotted key:
+
+   > parse "\"a.b\" = 1"
+   Err "line 1: key 'a.b' holds a '.', and a key is one name: use table headers instead" -}
 
 -- # Accessors
 

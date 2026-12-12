@@ -170,7 +170,24 @@ public export data Oracle = Oracle {
   -- oracle from `buildOracle` says so; `oracleForPats` clears it for a match
   -- whose patterns hold none, so the head scan in `expandOrHeads` is skipped.
   scanOr : Bool,
+  -- Whether the module under check binds the name `otherwise`, asked only when a
+  -- guard is spelled `otherwise`: a plain `Bool` would make every module pay
+  -- for the scope walks that answer it.  Every oracle but the guard pass's says
+  -- `otherwiseUnbound`.
+  otherwiseBound : Unit -> Bool,
+  -- Whether resolve rejected the constructor spelling: a clause group with such
+  -- a head gets no coverage claim, only resolve's error.  Every oracle but the
+  -- guard pass's knows of none.
+  rejectedCtor : String -> Bool,
 }
+
+-- The answer for a module known not to bind `otherwise`: a guard spelled
+-- `otherwise` is the prelude's `True`.  The raw guard pass has no scope, so a
+-- caller that does check supplies its own answer, because the scope walkers
+-- live in modules this one may not import.
+export
+otherwiseUnbound : Unit -> Bool
+otherwiseUnbound () = False
 
 -- The declaration-free oracle is immutable and shared across graph drives.
 -- Construct it only when a blank typechecking context first needs it.
@@ -188,8 +205,9 @@ builtinOracle () = match !builtinOracleCache
 
 export
 buildOracle : List Decl -> Oracle
-buildOracle prog =
+buildOracle decls =
   stageBump "exhaust.oracle"
+  let prog = filter hasConstructors decls
   Oracle {
     -- No `reverseL`/`oracleMap` here: `lookupTab` is FIRST-match-wins, so the
     -- natural order (user data ahead of the builtins, an earlier `data` decl
@@ -219,7 +237,14 @@ buildOracle prog =
         (flatMap (d => dataSiblings d ++ newtypeSiblings d) prog
           ++ flatMap rowSiblings builtinTypeCtors),
     scanOr = True,
+    otherwiseBound = otherwiseUnbound,
+    rejectedCtor = _ => False,
   }
+
+hasConstructors : Decl -> Bool
+hasConstructors (DData {}) = True
+hasConstructors (DNewtype {}) = True
+hasConstructors _ = False
 
 -- The oracle tables of a run of decls, kept apart from `buildOracle` so a caller that
 -- builds one oracle per module over a growing accumulated prefix grows the prefix's
@@ -298,6 +323,8 @@ buildOracleOver acc front =
         (reverseL (flatMap (d => dataSiblings d ++ newtypeSiblings d) front))
         (addAbsent acc.oaSiblings (flatMap rowSiblings builtinTypeCtors)),
     scanOr = True,
+    otherwiseBound = otherwiseUnbound,
+    rejectedCtor = _ => False,
   }
 
 -- [oracle] for a match whose patterns are [pats]: when none holds an or-pattern,
@@ -459,28 +486,30 @@ export
 desugarPat : Oracle -> Pat -> Pat
 desugarPat _ PWild = PWild
 desugarPat _ (PVar _ _ _) = PWild
-desugarPat _ (PLit (LBool True)) = PCon "True" []
-desugarPat _ (PLit (LBool False)) = PCon "False" []
-desugarPat _ (PLit LUnit) = PCon unitCtor []
+desugarPat _ (PLit (LBool True)) = PCon "True" OriginBuiltin []
+desugarPat _ (PLit (LBool False)) = PCon "False" OriginBuiltin []
+desugarPat _ (PLit LUnit) = PCon unitCtor OriginBuiltin []
 desugarPat _ (PLit l) = PLit l
 desugarPat oracle (PTuple ps) =
-  PCon (tupleCtorName (listLen ps)) (map (desugarPat oracle) ps)
-desugarPat oracle (PCon c args) =
-  PCon (oracleCtorName oracle c) (map (desugarPat oracle) args)
+  PCon (tupleCtorName (listLen ps)) OriginBuiltin (map (desugarPat oracle) ps)
+desugarPat oracle (PCon c org args) =
+  PCon (oracleCtorName oracle c) org (map (desugarPat oracle) args)
 desugarPat oracle (PCons h t) =
-  PCon listConsCtor [desugarPat oracle h, desugarPat oracle t]
-desugarPat _ (PList []) = PCon listNilCtor []
-desugarPat oracle (PList (h :: rest)) =
-  PCon listConsCtor [desugarPat oracle h, desugarPat oracle (PList rest)]
+  PCon listConsCtor OriginBuiltin [desugarPat oracle h, desugarPat oracle t]
+desugarPat _ (PList []) = PCon listNilCtor OriginBuiltin []
+desugarPat oracle (PList (h :: rest)) = PCon listConsCtor OriginBuiltin [
+  desugarPat oracle h,
+  desugarPat oracle (PList rest),
+]
 desugarPat oracle (PAs _ _ _ p) = desugarPat oracle p
 desugarPat oracle (PAnn p _) = desugarPat oracle p
-desugarPat oracle (PRec name fields _) =
-  desugarRecPat oracle (oracleCtorName oracle name) fields
+desugarPat oracle (PRec name org fields _) =
+  desugarRecPat oracle (oracleCtorName oracle name) org fields
 desugarPat _ (PRng lo hi incl) = PRng lo hi incl
 desugarPat oracle (POr alts) = POr (map (desugarPat oracle) alts)
 
-desugarRecPat : Oracle -> String -> List RecPatField -> Pat
-desugarRecPat oracle name fields = match oGetCtorFields oracle name
+desugarRecPat : Oracle -> String -> TyConOrigin -> List RecPatField -> Pat
+desugarRecPat oracle name org fields = match oGetCtorFields oracle name
   -- Lower a record pattern to a constructor-tagged row.  This arm handles the
   -- `...` (open) form too: `...` means "and I don't care about the other
   -- FIELDS", never "...the CONSTRUCTOR", and `lookupRecField` already yields
@@ -493,7 +522,8 @@ desugarRecPat oracle name fields = match oGetCtorFields oracle name
   -- constructor's field layout is unknown (e.g. builtins).
 
   None => PWild
-  Some fieldOrder => PCon name (map (lookupRecField oracle fields) fieldOrder)
+  Some fieldOrder =>
+    PCon name org (map (lookupRecField oracle fields) fieldOrder)
 
 -- `A.Leaf` written through a module alias (#1287).  The clause-coverage pass runs
 -- on the RAW pre-resolve tree, where the prefix is still attached, while every
@@ -542,16 +572,16 @@ findRecField fn ((RecPatField f _ _ mPat) :: rest)
 -- recursion makes the inner call a statically-known one: same rows, same order,
 -- no allocation per row visited.
 specializeCon : String -> Int -> List (List Pat) -> List (List Pat)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-specializeCon _ _ [] = []
-specializeCon c arity (row :: rest) = match specConRow c arity row
-  Some r => r :: specializeCon c arity rest
-  None => specializeCon c arity rest
+specializeCon c arity rows = go rows
+  where
+    go [] = []
+    go (row :: rest) = match specConRow c arity row
+      Some r => r :: go rest
+      None => go rest
 
 specConRow : String -> Int -> List Pat -> Option (List Pat)
 specConRow _ _ [] = None
-specConRow c _ ((PCon c2 args) :: rest)
+specConRow c _ ((PCon c2 _ args) :: rest)
   | c2 == c = Some (args ++ rest)
   | otherwise = None
 specConRow _ arity (PWild :: rest) = Some (replicate arity PWild ++ rest)
@@ -601,7 +631,7 @@ defRow _ = None
 
 headCtors : List (List Pat) -> List String
 headCtors [] = []
-headCtors (((PCon c _) :: _) :: rest) = c :: headCtors rest
+headCtors (((PCon c _ _) :: _) :: rest) = c :: headCtors rest
 headCtors (_ :: rest) = headCtors rest
 
 -- The constructor set of a column: the given type's, or, for an untyped
@@ -660,7 +690,7 @@ usefulHead : Oracle ->
   Pat ->
   List Pat ->
   Bool
-usefulHead oracle _ pmat (PCon c args) restQ =
+usefulHead oracle _ pmat (PCon c _ args) restQ =
   useful oracle None (specializeCon c (listLen args) pmat) (args ++ restQ)
 usefulHead oracle _ pmat (PLit l) restQ =
   useful oracle None (specializeLit l pmat) restQ
@@ -730,7 +760,7 @@ headBuckets [] acc = acc
 headBuckets (row :: rest) acc = headBuckets rest (headBucketRow row acc)
 
 headBucketRow : List Pat -> OrdMap (List (List Pat)) -> OrdMap (List (List Pat))
-headBucketRow ((PCon c args) :: tl) acc =
+headBucketRow ((PCon c _ args) :: tl) acc =
   omInsert c (args ++ tl :: optionOr [] (omLookup c acc)) acc
 headBucketRow _ acc = acc
 
@@ -787,13 +817,13 @@ patUnreachable oracle col0 precMatrix qpat =
 export
 patHasRange : Pat -> Bool
 patHasRange (PRng _ _ _) = True
-patHasRange (PCon _ args) = anyList patHasRange args
+patHasRange (PCon _ _ args) = anyList patHasRange args
 patHasRange (PCons h t) = patHasRange h || patHasRange t
 patHasRange (PTuple ps) = anyList patHasRange ps
 patHasRange (PList ps) = anyList patHasRange ps
 patHasRange (PAs _ _ _ p) = patHasRange p
 patHasRange (POr ps) = anyList patHasRange ps
-patHasRange (PRec _ fields _) = anyList recFieldHasRange fields
+patHasRange (PRec _ _ fields _) = anyList recFieldHasRange fields
 patHasRange (PAnn p _) = patHasRange p
 patHasRange (PVar _ _ _ | PWild | PLit _) = False
 
@@ -875,7 +905,7 @@ witnessBranch : Oracle -> String -> List (List Pat) -> Int -> Option (List Pat)
 witnessBranch oracle c rows ncols =
   let a = oGetArity oracle c
   map
-    (ws => PCon c (take a ws) :: drop a ws)
+    (ws => PCon c OriginUnresolved (take a ws) :: drop a ws)
     (usefulWitness oracle None rows (a + ncols - 1))
 
 witnessPrepend : Pat -> Option (List Pat) -> Option (List Pat)
@@ -888,7 +918,7 @@ witnessPrepend p (Some ws) = Some (p :: ws)
 missingCtorPat : Oracle -> List String -> OrdMap (List (List Pat)) -> Pat
 missingCtorPat oracle ctors present = match firstMissing ctors present
   None => PWild
-  Some c => PCon c (replicate (oGetArity oracle c) PWild)
+  Some c => PCon c OriginUnresolved (replicate (oGetArity oracle c) PWild)
 
 firstMissing : List String -> OrdMap (List (List Pat)) -> Option String
 firstMissing [] _ = None
@@ -905,7 +935,7 @@ renderWitness : Pat -> String
 renderWitness p = renderWit False p
 
 renderWit : Bool -> Pat -> String
-renderWit paren (PCon c args) = renderConWit paren c args
+renderWit paren (PCon c _ args) = renderConWit paren c args
 renderWit _ _ = "_"
 
 renderConWit : Bool -> String -> List Pat -> String
@@ -939,45 +969,48 @@ isIrrefutablePat PWild = True
 isIrrefutablePat (PTuple ps) = allList isIrrefutablePat ps
 isIrrefutablePat (PAs _ _ _ p) = isIrrefutablePat p
 isIrrefutablePat (POr ps) = anyList isIrrefutablePat ps
-isIrrefutablePat (PRec _ fields _) = allList recFieldIrrefutable fields
+isIrrefutablePat (PRec _ _ fields _) = allList recFieldIrrefutable fields
 isIrrefutablePat (PAnn p _) = isIrrefutablePat p
-isIrrefutablePat (PLit _ | PCon _ _ | PCons _ _ | PList _ | PRng _ _ _) = False
+isIrrefutablePat (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | PRng _ _ _) =
+  False
 
 recFieldIrrefutable : RecPatField -> Bool
 recFieldIrrefutable (RecPatField _ _ _ None) = True
 recFieldIrrefutable (RecPatField _ _ _ (Some p)) = isIrrefutablePat p
 
-boolAlwaysTrue : Expr -> Bool
+-- `bound` is `oracle.otherwiseBound`: when the module binds `otherwise`, the
+-- spelling no longer means the prelude's `True`.
+boolAlwaysTrue : (Unit -> Bool) -> Expr -> Bool
 -- strip ELoc: guard conditions arrive
 -- wrapped from the parser, so `otherwise`/`True` must be matched through it.
-boolAlwaysTrue (ELoc _ e) = boolAlwaysTrue e
-boolAlwaysTrue (EDoOrigin _ e) = boolAlwaysTrue e
-boolAlwaysTrue (EVar "otherwise") = True
-boolAlwaysTrue (EVar "True") = True
-boolAlwaysTrue (ELit (LBool True)) = True
-boolAlwaysTrue _ = False
+boolAlwaysTrue bound (ELoc _ e) = boolAlwaysTrue bound e
+boolAlwaysTrue bound (EDoOrigin _ e) = boolAlwaysTrue bound e
+boolAlwaysTrue bound (EVar "otherwise") = not (bound ())
+boolAlwaysTrue _ (EVar "True") = True
+boolAlwaysTrue _ (ELit (LBool True)) = True
+boolAlwaysTrue _ _ = False
 
-guardAlwaysFires : Guard -> Bool
-guardAlwaysFires (GBool e) = boolAlwaysTrue e
-guardAlwaysFires (GBind p _) = isIrrefutablePat p
+guardAlwaysFires : (Unit -> Bool) -> Guard -> Bool
+guardAlwaysFires bound (GBool e) = boolAlwaysTrue bound e
+guardAlwaysFires _ (GBind p _) = isIrrefutablePat p
 
-guardsDecidablyExhaustive : List Guard -> Bool
-guardsDecidablyExhaustive gs = allList guardAlwaysFires gs
+guardsDecidablyExhaustive : (Unit -> Bool) -> List Guard -> Bool
+guardsDecidablyExhaustive bound gs = allList (guardAlwaysFires bound) gs
 
-guardArmsTotal : List GuardArm -> Bool
-guardArmsTotal arms = anyList guardArmTotal arms
+guardArmsTotal : (Unit -> Bool) -> List GuardArm -> Bool
+guardArmsTotal bound arms = anyList (guardArmTotal bound) arms
 
-guardArmTotal : GuardArm -> Bool
-guardArmTotal (GuardArm gs _) = guardsDecidablyExhaustive gs
+guardArmTotal : (Unit -> Bool) -> GuardArm -> Bool
+guardArmTotal bound (GuardArm gs _) = guardsDecidablyExhaustive bound gs
 
 -- a clause is (params, body); decide guard totality / guarded-partiality
-clauseGuardsTotal : (List Pat, Expr) -> Bool
-clauseGuardsTotal (_, EGuards arms) = guardArmsTotal arms
-clauseGuardsTotal _ = True
+clauseGuardsTotal : (Unit -> Bool) -> (List Pat, Expr) -> Bool
+clauseGuardsTotal bound (_, EGuards arms) = guardArmsTotal bound arms
+clauseGuardsTotal _ _ = True
 
-clauseIsGuardedPartial : (List Pat, Expr) -> Bool
-clauseIsGuardedPartial (_, EGuards arms) = not (guardArmsTotal arms)
-clauseIsGuardedPartial _ = False
+clauseIsGuardedPartial : (Unit -> Bool) -> (List Pat, Expr) -> Bool
+clauseIsGuardedPartial bound (_, EGuards arms) = not (guardArmsTotal bound arms)
+clauseIsGuardedPartial _ _ = False
 
 clausePats : (List Pat, Expr) -> List Pat
 clausePats (pats, _) = pats
@@ -986,6 +1019,16 @@ clausePats (pats, _) = pats
 guardWarning : String
 guardWarning = "Warning: guards may not be exhaustive"
 
+-- Variables and wildcards accept every argument. A guard can still fall through.
+plainCatchAll : (List Pat, Expr) -> Bool
+plainCatchAll (_, EGuards _) = False
+plainCatchAll (pats, _) = allList plainParameter pats
+
+plainParameter : Pat -> Bool
+plainParameter (PVar _ _ _) = True
+plainParameter PWild = True
+plainParameter _ = False
+
 -- Each warning carries an optional per-group source location (recovered from the
 -- first clause body's `ELoc` wrapper), so the CLI can render `file:L:C:` like the
 -- `match`-path non-exhaustiveness warnings do.
@@ -993,14 +1036,21 @@ checkGroup : Oracle ->
   String ->
   List (List Pat, Expr) ->
   List (DiagCode, String, Option Loc)
+checkGroup _ _ [clause]
+  | plainCatchAll clause = []
 checkGroup oracle name clauses
   -- A ragged group is rejected by resolve (`ClauseArityMismatch`); its rows
   -- cannot form a matrix, so no coverage claim is made about it.
   | anyList (c => listLen (clausePats c) /= groupArity clauses) clauses = []
+  -- Nor about a group one of whose constructor heads resolve rejected: that
+  -- error is the one the group gets.
+  | anyList (c => anyList (holdsRejectedCtor oracle) (clausePats c)) clauses =
+    []
   -- A group with a *guarded partial* clause → the guard may fall through; keep
   -- the flat "guards may not be exhaustive" wording (guard gaps aren't named by a
   -- constructor witness).
-  | anyList clauseIsGuardedPartial clauses = checkGroupCovered oracle clauses
+  | anyList (clauseIsGuardedPartial oracle.otherwiseBound) clauses =
+    checkGroupCovered oracle clauses
   -- Otherwise a plain constructor-matching group: warn when its patterns don't
   -- cover every constructor, naming the missing case like the `match` path.
   | otherwise = checkGroupClauses oracle name clauses
@@ -1070,7 +1120,7 @@ nonExhaustiveClausesMsg oracle name arity rows =
 -- unwrap so the rendered case is the bare pattern.  Higher arities render as the
 -- tuple across all columns.
 renderClauseWitness : Int -> Pat -> String
-renderClauseWitness 1 (PCon _ (inner :: _)) = renderWitness inner
+renderClauseWitness 1 (PCon _ _ (inner :: _)) = renderWitness inner
 renderClauseWitness _ w = renderWitness w
 
 -- Per-group loc: the first clause body carries the parser's `ELoc` wrapper.
@@ -1108,6 +1158,25 @@ guardCondsLoc ((GBind _ e) :: rest) = match clauseBodyLoc e
   Some l => Some l
   None => guardCondsLoc rest
 
+holdsRejectedCtor : Oracle -> Pat -> Bool
+holdsRejectedCtor oracle (PCon c _ ps) =
+  oracle.rejectedCtor c || anyList (holdsRejectedCtor oracle) ps
+holdsRejectedCtor oracle (PRec c _ fields _) =
+  oracle.rejectedCtor c || anyList (recFieldHoldsRejected oracle) fields
+holdsRejectedCtor oracle (PCons h t) =
+  holdsRejectedCtor oracle h || holdsRejectedCtor oracle t
+holdsRejectedCtor oracle (PTuple ps) = anyList (holdsRejectedCtor oracle) ps
+holdsRejectedCtor oracle (PList ps) = anyList (holdsRejectedCtor oracle) ps
+holdsRejectedCtor oracle (POr ps) = anyList (holdsRejectedCtor oracle) ps
+holdsRejectedCtor oracle (PAs _ _ _ p) = holdsRejectedCtor oracle p
+holdsRejectedCtor oracle (PAnn p _) = holdsRejectedCtor oracle p
+holdsRejectedCtor _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = False
+
+recFieldHoldsRejected : Oracle -> RecPatField -> Bool
+recFieldHoldsRejected oracle (RecPatField _ _ _ (Some p)) =
+  holdsRejectedCtor oracle p
+recFieldHoldsRejected _ _ = False
+
 groupArity : List (List Pat, Expr) -> Int
 groupArity [] = 0
 groupArity (c :: _) = listLen (clausePats c)
@@ -1116,7 +1185,7 @@ groupArity (c :: _) = listLen (clausePats c)
 totalClauseRows : Oracle -> List (List Pat, Expr) -> List (List Pat)
 totalClauseRows _ [] = []
 totalClauseRows oracle (c :: rest)
-  | clauseGuardsTotal c =
+  | clauseGuardsTotal oracle.otherwiseBound c =
     [desugarPat oracle (PTuple (clausePats c))] :: totalClauseRows oracle rest
   | otherwise = totalClauseRows oracle rest
 
@@ -1175,6 +1244,7 @@ funClauseToClause (FunClause pats body) = (pats, body)
 
 -- every LetBind from every ELetGroup anywhere in the tree (recurses into
 -- clause bodies and the result expr)
+export
 collectLetBinds : Expr -> List LetBind
 collectLetBinds (ELetGroup binds body) =
   binds ++ flatMap collectLetBindInner binds ++ collectLetBinds body
@@ -1189,10 +1259,10 @@ collectLetBinds (EBinOp _ a b _) = collectLetBinds a ++ collectLetBinds b
 collectLetBinds (EUnOp _ a _) = collectLetBinds a
 collectLetBinds (EInfix _ a b) = collectLetBinds a ++ collectLetBinds b
 collectLetBinds (EFieldAccess e0 _ _) = collectLetBinds e0
-collectLetBinds (ERecordCreate _ fs) = flatMap fieldAssignBinds fs
+collectLetBinds (ERecordCreate _ _ fs) = flatMap fieldAssignBinds fs
 collectLetBinds (ERecordUpdate e0 fs _) =
   collectLetBinds e0 ++ flatMap fieldAssignBinds fs
-collectLetBinds (EVariantUpdate _ e0 fs) =
+collectLetBinds (EVariantUpdate _ _ e0 fs) =
   collectLetBinds e0 ++ flatMap fieldAssignBinds fs
 collectLetBinds (EArrayLit es) = flatMap collectLetBinds es
 collectLetBinds (EListLit es) = flatMap collectLetBinds es
@@ -1215,7 +1285,7 @@ collectLetBinds (EHeadAnnot e0 _) = collectLetBinds e0
 collectLetBinds (EMapLit _ kvs) =
   flatMap (kv => collectLetBinds (fst kv) ++ collectLetBinds (snd kv)) kvs
 collectLetBinds (ESetLit _ es) = flatMap collectLetBinds es
-collectLetBinds (ELit _ | EVar _ | EAsPat _ _ | EOrPat _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+collectLetBinds (ELit _ | EVar _ | EAsPat _ _ | EOrPat _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 collectLetBindInner : LetBind -> List LetBind
@@ -1250,9 +1320,14 @@ interpBinds (InterpStr _) = []
 interpBinds (InterpExpr e) = collectLetBinds e
 
 -- ── top-level entry ───────────────────────────────────────────────────────
--- `checkGuardExhaustivenessWith oracleDecls checkDecls` builds the constructor
+-- `checkGuardExhaustivenessWith bound oracleDecls checkDecls` builds the constructor
 -- oracle from `oracleDecls` (a SUPERSET — runtime + core + every loaded module)
 -- while only CHECKING the function groups in `checkDecls` (the target module).
+-- `bound` asks whether the checked module binds `otherwise`, so a guard spelled
+-- `otherwise` is not the prelude's `True`; the pass has no scope to decide it
+-- itself, and importing the scope walkers here would widen every typechecker
+-- module's import closure.  `rejected` asks whether resolve rejected a
+-- constructor spelling in the checked module, for the same reason.
 -- The superset lets the multi-clause path see IMPORTED ADTs
 -- (`Expr`/`Decl`/`Result`/…) and stop false-flagging exhaustive functions over
 -- them.  Each warning carries an optional per-group loc.
@@ -1269,12 +1344,17 @@ interpBinds (InterpExpr e) = collectLetBinds e
 -- against a genuinely exhaustive group.  (`buildOracle` is duplicate-tolerant, so
 -- the checkDecls⊆oracleDecls overlap is harmless.)
 export
-checkGuardExhaustivenessWith : List Decl ->
+checkGuardExhaustivenessWith : (Unit -> Bool) ->
+  (String -> Bool) ->
+  List Decl ->
   List Decl ->
   List (DiagCode, String, Option Loc)
-checkGuardExhaustivenessWith oracleDecls checkDecls =
+checkGuardExhaustivenessWith bound rejected oracleDecls checkDecls =
   stageBump "exhaust.guards"
-  let oracle = buildOracle (checkDecls ++ oracleDecls)
+  let oracle = { buildOracle (checkDecls ++ oracleDecls) |
+    otherwiseBound = bound,
+    rejectedCtor = rejected,
+  }
   flatMap (checkNamedGroup oracle) (groupByName (topFunDefClauses checkDecls))
     ++ flatMap (declBodyWarnings oracle) checkDecls
 
@@ -1288,11 +1368,14 @@ checkNamedGroup oracle (name, clauses) = checkGroup oracle name clauses
 export
 checkGuardExhaustiveness : List Decl -> List String
 checkGuardExhaustiveness prog =
-  map warningMessage (checkGuardExhaustivenessWith prog prog)
+  map
+    warningMessage
+    (checkGuardExhaustivenessWith otherwiseUnbound (_ => False) prog prog)
 
 warningMessage : (DiagCode, String, Option Loc) -> String
 warningMessage (_, msg, _) = msg
 
+export
 topFunDefClauses : List Decl -> List (String, (List Pat, Expr))
 topFunDefClauses [] = []
 topFunDefClauses ((DFunDef _ n pats body _ _) :: rest) =
@@ -1338,12 +1421,14 @@ ifaceMethodWarnings oracle (IfaceMethod _ _ (Some (MethodDefault clauses)) _) =
 
 -- one warning per line (the harness sorts); oracle built from a superset of decls
 export
-exhaustToLinesWith : List Decl -> List Decl -> String
-exhaustToLinesWith oracleDecls checkDecls =
+exhaustToLinesWith : (Unit -> Bool) -> List Decl -> List Decl -> String
+exhaustToLinesWith bound oracleDecls checkDecls =
   joinNl
-    (map warningMessage (checkGuardExhaustivenessWith oracleDecls checkDecls))
+    (map
+      warningMessage
+      (checkGuardExhaustivenessWith bound (_ => False) oracleDecls checkDecls))
 
 -- entry-only oracle (self-contained single file: no imports available)
 export
 exhaustToLines : List Decl -> String
-exhaustToLines prog = exhaustToLinesWith prog prog
+exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog

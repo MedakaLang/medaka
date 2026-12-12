@@ -89,7 +89,10 @@ instead.
    - **Land time, or `mergeable` says `CONFLICTING`.**
 
    Whichever the trigger, resync with `sh scripts/sprint-resync.sh
-   <sprint-branch>` — never by hand.
+   <sprint-branch>` — never by hand. While the org is flagged, the script
+   merges GitHub's stale `main`: merge `gitlab/main` by hand in the script's
+   steps and re-run the sprint's `raw/census_*.sh` on the result
+   (MedakaLang/medaka#5354, MedakaLang/medaka#5397).
 3. **Dispatch** one `sprint-implementer` with `isolation: "worktree"` and the
    contract's model tier for the slice. The brief is one line: the packet
    path. (The harness mints the worktree from `main`'s tip; the packet's §2
@@ -141,21 +144,14 @@ in doubt, serial.
       one of the four merge triggers in the per-slice loop's step 2 has
       fired. The contract says resync happens at land.
 
-   b. **Trigger the unnarrowed CI run** on the sprint head:
-      `gh workflow run ci.yml --ref sprint/<stage>`. PR runs are narrowed;
-      this is the only pre-queue execution of the whole suite, and in
-      particular the only pre-queue run of `registry_keying_ratchet.sh`
-      (inside `compiler-soundness`, invisible to `make preflight`). It costs
-      ~40 min of wall-clock **in parallel with** the review round, so it is
-      off the critical path, and runner-minutes are free on this repo. Its
-      concurrency group is keyed on `github.ref`, so it will not cancel the
-      PR's own runs — but a second dispatch on the same branch cancels the
-      first, so trigger it once.
-      ⚠️ **Read it, and fold its reds into step 2's triage.** An unread red
-      run is the failure this replaces, not a lesser version of it. Two limits worth knowing when you read it: CI **warns** on a C3a
-      fixpoint failure where the local script hard-fails, and a break it
-      finds must be attributed by `git log`/bisect rather than by the slice
-      that owned it.
+   b. **The full-suite run before the queue.** On GitLab the MR pipeline and
+      the merge train are the full-suite run: read the MR pipeline's reds and
+      fold them into step 2's triage. The train runs gates no local preflight
+      derives, so until MedakaLang/medaka#5529 lands run
+      `sh test/run_gates.sh arch_boundaries diff_compiler_test_native` and
+      `make preflight` on the sprint head before `mr.sh land`. On GitHub, where PR runs are narrowed,
+      trigger the unnarrowed run instead (`.claude/dossier/sprint.md`,
+      "The unnarrowed CI run on GitHub").
 
    c. **Dispatch ONE `sprint-reviewer`** (opus, `isolation: "worktree"`) with the
       resynced head SHA, the merge-base with main, the contract path, and NOTES.md.
@@ -177,9 +173,7 @@ in doubt, serial.
    `REVIEW_BENCH_CACHE=/var/tmp/medaka-review-cache python3 -I scripts/review_bench/review.py --rev <merge-base>..<SHA> --json > findings.json 2> review.log`.
    It reads committed objects, so nothing gets checked out. Run `--dry-run`
    first and set `--max-usd` from its estimate, because a sprint diff can pass
-   the $1 default. A sprint diff of about 70 units costs about $0.40 and takes
-   about 15 minutes on an idle box, longer on a loaded one; unit cutting alone
-   is minutes. The shared cache path makes a rerun in any worktree free. Its
+   the $1 default. The shared cache path makes a rerun in any worktree free. Its
    findings are leads that the style pass verifies against the rubric; the
    comments it dropped as pre-existing are already listed in its output and
    need no ledger line each. Its DECLINED register is what stops it demanding churn;
@@ -210,10 +204,6 @@ in doubt, serial.
    loop's step 2 freshness CHECK before each. A fix that moves a golden gets
    the same by-name bless discipline.
 
-   In Codex, apply the adapter's implementation-tier rubric to each fix packet;
-   do not inherit the reviewer's Sol tier or upgrade solely because a finding
-   is S0. Name the unresolved decision if Sol is needed.
-
    ⚠️ **A one-line fix a previous fixer already located does NOT get its own
    dispatch.** Fold it into the packet still in flight, or make it yourself.
    Dispatch a fix when it needs a build and a judgment call; do it yourself
@@ -222,19 +212,51 @@ in doubt, serial.
    ⚠️ **A fix round that adds logic gets one cheap read-only re-read.** A new
    rule, exit-code path or helper (not only comment or typo edits) is read once
    at its pinned SHA by a sonnet agent, before the PR is armed. Re-run
-   `medaka gate verify` after any test helper the round added.
+   `medaka gate verify` after any test helper the round added. Its brief names
+   the guarantee the fix restores and asks, for every exit path and every work
+   loop the fix touched: which input reaches the guarantee's exception (a fault
+   only a later step sees), and which input makes the loop run again with no
+   progress.
+
+   ⚠️ **A fix packet that changes code on a path the sprint measured carries
+   that cost row in its own acceptance**, run on the pre-fix head and the fixed
+   head; it never names the contract's absolute budget as its comparator. A
+   row left out of §6 is a row nobody runs (`packages-readers-on-change` F1:
+   the fixer skipped the close-cost rows, the re-read agent ran them).
 4. **Land.** `medaka fmt --write` + `medaka lint` clean on touched files;
    `make preflight` if the diff touches blast-radius paths, else let CI
-   answer. Mark the PR ready (`gh pr ready N`), then start
+   answer. A local red read at box load above twice `nproc` is unattributed until the
+   gate is re-run alone (MedakaLang/medaka#5536); the merge train is the authority. Mark the PR ready (`gh pr ready N`), then start
    `sh scripts/pr.sh land --number N` as one background Bash call. Do not
    write your own poll. The merge queue runs the full gate suite. It is the
    correctness authority, not your local runs. `land` arms auto-merge and
    re-arms a lapse. It exits on the first RED / CONFLICT / QUEUE_FAILED /
    HEAD_MOVED, and on MERGED only once the head is proven on `main`. Act on its
    `verdict:` line. On QUEUE_FAILED, check `known-red` / open flake issues
-   before touching code, then re-run `land`.
+   before touching code. A failed train pipeline cannot be retried, and `land`
+   keeps reporting QUEUE_FAILED while it is the newest pipeline: start a new
+   merge-request pipeline with `POST /merge_requests/N/pipelines` (owner token),
+   then re-run `land` (stopgap for MedakaLang/medaka#5603 (mr.sh land loops on a
+   failed train pipeline); delete it when that closes). An armed MR that never becomes a car, or whose car keeps
+   leaving, is explained by `GET /merge_requests/N/notes?sort=desc`: a removal
+   for "conflicting files" means resync and re-arm (`mr.sh` does not read the
+   notes or say it was refused: MedakaLang/medaka#5506).
+   On GitLab, wait about 45 seconds after a `git push` before
+   `sh scripts/mr.sh land --iid N`: a call within a second of the push arms the
+   old head, and GitLab drops the request after a green train pipeline ("Branch
+   has been updated since the merge was requested"), which `land` reports as
+   STUCK with no reason. On STUCK, read the MR's system notes. Stopgap for
+   MedakaLang/medaka#5517 (`land` binds to the pushed head); delete this when it closes.
+   Before a land-time resync, wait until no OPEN MR (armed or not) changes a path
+   the sprint also changes, counting each compiler source's snapshot, the LEG A
+   goldens and `test/arch_goldens` as shared paths: a landing attempt takes about
+   70 minutes (merged-results pipeline, then train pipeline) and any such merge
+   inside it bounces the request. Stopgap for MedakaLang/medaka#5518 (`mr.sh
+   overlap`); delete this when it closes.
 5. **Wrap.** Close/update the tracking issue (what landed, what was filed,
-   SHAs). Dispatch `sprint-retro` (half a page; it routes each proposal to a
+   SHAs). An MR body or tracking issue quotes a performance figure only from
+   a re-measure at the sprint head (the end review's, or the land-time one); a
+   slice report's figure was taken at its own base and is a lead. Dispatch `sprint-retro` (half a page; it routes each proposal to a
    tool issue, a sprint-family note or the candidate list, proposes one
    deletion, and marks each `adopt` or `register`). Do not bring the retro to
    Val. File its `adopt` tool issues yourself, by readback. Then open one
@@ -253,12 +275,16 @@ in doubt, serial.
 The incidents behind this skill's rules are in `.claude/dossier/sprint.md`.
 
 
-- **Merge by the reported SHA**, never by branch name; verify a "landed on
-  main" claim with `git merge-base --is-ancestor <sha> origin/main`.
-- **Every `gh` write is verified by readback**, never exit code — bodies,
-  labels, merges, issue filings all have silently no-opped.
-- **Never background a build you then abandon.** Edits during a build and
-  `MEDAKA_STRICT=1` probes: `[B-NO-EDIT-DURING-BUILD]`, `[B-STDERR]` in AGENTS.md.
+- **Merge by the reported SHA**, never by branch name.
+- **A line or sentence saying a runnable thing was not probed, run or measured** ("Not
+  probed", "Not covered", "I did not probe it"; a probe, a caller class, a gate by name), in a
+  slice report or an end review, **is run, or struck with a
+  one-line reason, before the next step** (accepting the report, cutting a fix packet from
+  it, opening the MR). Writing it down as a RECORD item is not a third option, and a row
+  a review recommends is not put in a packet until its mutation has been run. Until
+  `sprint-report-check.sh` lists these sentences itself (MedakaLang/medaka#5554),
+  `rg -n -i "did not (probe|run|measure|check)|not probed|unprobed|not covered|not run" <report>`
+  at intake finds them, in `REVIEW.md` too.
 - **Issue filing and PR writes are yours alone** — no dispatched agent
   touches `gh` write operations; they draft, you file.
 - **Status to Val**: short, outcome-first, at phase boundaries or when

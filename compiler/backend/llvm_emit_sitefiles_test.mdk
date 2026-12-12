@@ -1,0 +1,73 @@
+-- A bytecode host retains writable linkage for runtimes that install linked
+-- file paths in its site table.
+
+import backend.emit_plan.{buildEmitPlanWithIdentity}
+import backend.emit_target.{Backend(..)}
+import backend.extern_catalog.{RuntimeExternDomain(..)}
+import backend.llvm_emit.{emitProgram, makeEmitInput}
+import backend.package_identity.{emptyPackage}
+import frontend.desugar.{desugar}
+import frontend.parser.{parseLocated}
+import frontend.source_sites.{stampModulePaths}
+import types.annotate.{annotateProgram}
+import types.capability_manifest.{ManifestRequirement(..)}
+import types.program_facts.{emptyFacts}
+import types.tc_elab.{grantWholeDomain}
+import ir.core_ir_lower.{ctorFieldTypeNames, lowerProgramEmitWith}
+import string.{contains, join, lines, startsWith}
+import test.{expectEqual, expectTrue, expectFalse}
+
+-- the IR of a program read from `site.mdk` whose `main` binds [body]: its one
+-- division site names one file, so the program defines a site-file table.
+llOfFile : String -> String
+llOfFile body =
+  let src =
+    "extern vmOpenSession : String -> Int\nextern vmLoadInput : Int -> Int -> Int -> Int\nextern vmLoadObject : Int -> Int -> Int\nextern vmExecuteReported : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int\nmain = let r = \{body} in if 7 / 2 == 3 then \"left\" else \"right\"\n"
+  let stamped = stampModulePaths [("m", "site.mdk")] [("m", parseLocated src)]
+  let decls = annotateProgram (grantWholeDomain (desugar (flatMap snd stamped)))
+  let cp = lowerProgramEmitWith emptyFacts decls
+  let input =
+    makeEmitInput
+      RawUnchecked
+      PreludeFreeRuntime
+      (ctorFieldTypeNames decls)
+      0
+      []
+      []
+      ""
+  let plan =
+    buildEmitPlanWithIdentity LlvmBackend PreludeFreeRuntime emptyPackage cp
+  match emitProgram input plan cp
+    Ok text => text
+    Err defects => panic "emit refused: \{length defects} symbol defects"
+
+siteTable : String -> String
+siteTable body =
+  join "\n" (filter (startsWith "@mdk_site_files") (lines (llOfFile body)))
+
+test "a program that loads a VM session input defines a writable site-file table" =
+  expectEqual
+    "@mdk_site_files = global ptr @.sitefiles"
+    (siteTable "vmLoadInput 1 2 3")
+
+test "a program that calls vmLoadObject defines a writable site-file table" =
+  expectEqual
+    "@mdk_site_files = global ptr @.sitefiles"
+    (siteTable "vmLoadObject 1 2")
+
+test "a program that calls vmExecuteReported defines a writable site-file table" =
+  expectEqual
+    "@mdk_site_files = global ptr @.sitefiles"
+    (siteTable "vmExecuteReported 1 2 3 4 5 6 7")
+
+test "a program that loads no object defines a read-only site-file table" =
+  expectEqual "@mdk_site_files = constant ptr @.sitefiles" (siteTable "1")
+
+test "a session host registers native literals that cross the VM boundary" =
+  expectTrue
+    (contains
+      "call void @mdk_register_static_cells("
+      (llOfFile "vmOpenSession \"literal\""))
+
+test "a program returning native string literals needs no VM registration" =
+  expectFalse (contains "call void @mdk_register_static_cells(" (llOfFile "1"))

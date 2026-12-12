@@ -1,0 +1,5 @@
+-- L3 (#3793): the control; a real occurrence of an ambiguously re-exported name is a located
+-- ambiguity on every verb
+import lib.hub.*
+
+main = println g

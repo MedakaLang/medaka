@@ -51,6 +51,7 @@ from this branch (base `359c870a`). Exit code in parentheses after the stage.
 | `forgot_import` | used `fromList` w/o import | `…:1:23: Unbound variable: fromList. (Did you forget to 'import array.{fromList}', … or 'import vector.{fromList}'?)` | Names all seven stdlib modules that export `fromList`, sorted by id; long, but each alternative is a working import |
 | `forgot_stdlib_import` | used `reverse` with nothing imported | `…:3:16: Unbound variable: reverse. (Did you forget to 'import array.{reverse}', 'import list.{reverse}' or 'import string.{reverse}'?)` | The exact stdlib export wins over the edit-distance guess (`traverse`) |
 | `typo_not_exported` | `revrse` for `reverse`, nothing imported | `…:3:16: Unbound variable: revrse` | No stdlib module exports it and no in-scope name is close enough: no hint |
+| `placeholder_left` | `filter (_ > 1) xs` | `` …:1:24: unbound variable `_`: `_` stands only for the missing right operand of an operator section, as in `(2 * _)`; … `` | Says where the placeholder may stand and what to write for a left operand |
 | `foreign_while` | `while c` loop | `` …:2:2: Unbound variable: while. Medaka has no `while`; write a recursive function `` | Names what Medaka writes instead |
 | `import_missing_export_typo` | `import map.{Map, delet}` | `…:1:17: Module 'map' has no exported name 'delet'. Did you mean 'delete'` | Did-you-mean over the module's exports; `--json` carries `help` + `fix` |
 | `unbound_but_exported_by_import` (added 2026-07-04) | `import list` then bare `reverse` (needs `import list.{reverse}`) | `…:3:16: Unbound variable: reverse — 'reverse' is exported by 'list'; import it with 'import list.{reverse}'` | **Excellent**: names the exporting module and the exact fixed import line; `--json` carries `R-UNBOUND` + a real span, but a second `T-UNBOUND` diagnostic echoes the same fact at the same span (cascade) |
@@ -155,7 +156,7 @@ previously is long fixed (the user's own panic message now surfaces as
 
 | Fixture | Intended mistake | Message (excerpt) | Observation |
 |---|---|---|---|
-| `internal_extern_use` | `arrayGetUnsafe` outside stdlib | `'arrayGetUnsafe' is an internal-only primitive … (pass --allow-internal to override)` | Clear + actionable; **location is `:1:0`** (line 0), not the use site |
+| `internal_extern_use` | `arrayGetUnsafe` outside stdlib | `` `arrayGetUnsafe` is an internal-only primitive … ; add a `medaka.toml` with `allow-internal = true` next to the file`` | Clear + actionable; **location is `:1:0`** (line 0), not the use site |
 | `type_error_at_build` | `"x" + 1` | `error: emitter failed compiling … / No such file or directory` | ⚠️ **build does not surface the type error** `check` gives ("No impl of Num for String"); confusing emitter/file error instead |
 | `main_takes_unit` | `main () = …` | `error: …:1:10: 'main' must be a value, not a function. …` | `build` now refuses this shape before the emitter runs, with one located error (rc 1), the same text `run` gives |
 

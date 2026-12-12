@@ -1,0 +1,6 @@
+-- The hub `h` declares its own value `pick` and re-exports the method `pick` of
+-- `c`; a member alias `{pick as p2}` binds the own value (SHADOW-SEMANTICS
+-- L10(a,c)), so `p2 5` is 17 on every engine.
+import member_alias_own_value_over_method.h.{pick as p2}
+
+main = println (p2 5)

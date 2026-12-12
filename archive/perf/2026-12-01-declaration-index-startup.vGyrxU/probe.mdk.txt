@@ -1,0 +1,33 @@
+import frontend.ast.{Decl, Ident(..), Ns(..), TyConOrigin(..), mkIdent, identOriginBuiltin}
+import frontend.parser.{parseLocatedResult}
+import frontend.name_scope.{declaredNames}
+import types.tc_mark.{declaredIn}
+import support.timer.{allocSnap}
+import types.interface_frame.{sha256Hex}
+import string.{join}
+import list.{replicate, take}
+
+readUnit root mid = match readFile (root ++ "/" ++ mid ++ ".mdk")
+  Err msg => panic msg
+  Ok src => match parseLocatedResult src
+    Err _ => panic mid
+    Ok ds => (mid, ds)
+
+questions (mid, decls) =
+  flatMap (ns => map (name => optionOrPanic mid (mkIdent ns (OriginModule mid) name))
+    ("absent" :: declaredNames ns decls)) [NsValue, NsMethod, NsCtor]
+
+main = match args ()
+  mode :: root :: mids =>
+    let rows = map (readUnit root) mids
+    let asks = match mode
+      "builtin" => [Ident NsCtor identOriginBuiltin "True"]
+      "first" => flatMap questions (take 1 rows)
+      "repeated" => flatMap identity (replicate 50 (flatMap questions (take 1 rows)))
+      _ => flatMap questions rows
+    let before = allocSnap ()
+    let declares = declaredIn rows
+    let verdicts = map declares asks
+    let after = allocSnap ()
+    println (join "\t" [intToString (length verdicts), sha256Hex (debug verdicts), floatToString (after - before)])
+  _ => panic "expected selection, stdlib root and modules"

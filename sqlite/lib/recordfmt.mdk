@@ -14,7 +14,7 @@
 
 import byteparser.{
   ByteParser,
-  ByteParserE,
+  ByteParserE(..),
   BResult(..),
   onOk,
   runBP,

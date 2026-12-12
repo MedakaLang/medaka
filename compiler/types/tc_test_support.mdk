@@ -4,10 +4,13 @@
 -- a source's declarations register, the interface reference and the monos of the probe module
 -- (`ifaceOf`, `intM`, `boolM`, `varM`), a hand-built pattern (`at`, `pvar`), the literal and
 -- type name of a generated kind (`kindLit`, `kindName`, `genKinds`, `nthInt`, `unitKind`), the
--- triple projections (`fst3`, `snd3`), the reader of a module that declares an interface with
+-- triple projections (`fst3`, `snd3`), the origin of an unstamped head (`noCtorOrigin`), the
+-- mark sets that name nothing (`noPreludeFacts`,
+-- `placeholderMarkSets`), the reader of a module that declares an interface with
 -- a live impl (`readerOfLib`), and the environment over the data and
 -- record types a source declares (`scopedWith`, `envWithData`, `declareData`,
--- `recordShapes`), and a source with an interface and its impl at `Int` (`sizeable`).  Test
+-- `recordShapes`), a source with an interface and its impl at `Int` (`sizeable`), and
+-- declarations stamped as the module driver stamps them (`stamped`, `stampedUnder`).  Test
 -- siblings import it and no production module does.
 -- It imports no module above `tc_decls`, so a sibling of a lower module cannot reach a higher
 -- one through it; the fixtures that run a source through the mark pass and `infer`
@@ -17,6 +20,7 @@
 -- import those, and its fixtures need the same tables.  `recordKindsOf` reads `tc_decls`'
 -- own `kindIsDeclared`, so the registration test it serves cannot disagree with it.
 
+import support.ordmap.{omEmpty}
 import support.diag_codes.{codeText}
 import list.{drop, range, reverse, zip}
 import test.{Expectation, expectEqual}
@@ -28,13 +32,17 @@ import frontend.ast.{
   EvId(..),
   Expr(..),
   Loc(..),
+  NameRef(..),
+  Ns(..),
   Pat(..),
   Route(..),
   TabKey,
   Ty(..),
   TyConOrigin(..),
+  mkIdent,
   noBinderId,
 }
+import frontend.resolve.{stampDeclWith, stampTopScope}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin}
 import types.publish.{tcCode, tcMsg}
@@ -69,13 +77,16 @@ import types.tc_types.{
   Kind(..),
   MarkCtx(..),
   ModuleCtx(..),
+  AliasKeyBinding(..),
   ClassEnv,
   ImplEnv,
+  MarkSets(..),
   ModuleMarking(..),
   OblProjection(..),
   Predicate(..),
   PreludeMarkFacts(..),
   Provenance(..),
+  ScopeClass(..),
   TcEnv,
   UObligation(..),
   ValueScheme(..),
@@ -90,6 +101,23 @@ noPreludeFacts = PreludeMarkFacts {
   pmfArgDispatch = [],
   pmfArgDispatchById = [],
   pmfConstrainedNames = [],
+}
+
+-- Mark sets that name nothing and answer no scope question: a test record-updates the
+-- fields it reads.
+export
+placeholderMarkSets : MarkSets
+placeholderMarkSets = MarkSets {
+  msMarkRpNames = [],
+  msMarkSharedNames = [],
+  msGraphShadowNames = [],
+  msArgNames = [],
+  msPreludeDictNames = omEmpty,
+  msScopeClass = _ _ => ScopeOther,
+  msAliasKey = _ _ => AliasKeyUnknown,
+  msReference = _ _ => None,
+  msNamespace = _ _ _ => None,
+  msDeclared = _ => True,
 }
 
 -- The tag a route carries, as text: a route has no `Show`, and the tests compare these.
@@ -346,6 +374,12 @@ genKinds n
   | n <= 0 = []
   | otherwise = randomInt 0 unitKind :: genKinds (n - 1)
 
+-- The origin of a hand-built constructor, record or type head no resolve stamp
+-- has written.
+export
+noCtorOrigin : TyConOrigin
+noCtorOrigin = OriginUnresolved
+
 -- The generated kind whose literal is `()` and whose type is Unit.
 export
 unitKind : Int
@@ -423,3 +457,37 @@ oblOver iface args = UObligation {
   uoScope = ScopeId 0,
   oblProj = OpProjected,
 }
+
+-- [decls] as the module driver hands them to the mark pass: a name a local binder holds is
+-- `Local`, one the declarations bind at top level is that top-level binder, and any other name
+-- is stamped as a value of module `lib`; a spelling the mark pass reads only as a stamped
+-- occurrence is marked in a fixture only when it is stamped.  A constructor or record head is
+-- stamped as a constructor of module `m`, which declares the data fixtures (`envWithData`):
+-- the typechecker reads the record a head names by that origin.
+export
+stamped : List Decl -> List Decl
+stamped = stampedBy libValue mCtor "m"
+
+-- [decls] stamped as the module driver stamps module [mid]: [reference] answers a name
+-- the declarations leave to the module's scope.
+export
+stampedUnder : (String -> Option NameRef) -> String -> List Decl -> List Decl
+stampedUnder reference = stampedBy reference reference
+
+-- [decls] stamped as module [mid]: [valueRef] answers a value name and [ctorRef] a constructor
+-- or record head that the declarations leave to the module's scope.
+export
+stampedBy : (String -> Option NameRef) ->
+  (String -> Option NameRef) ->
+  String ->
+  List Decl ->
+  List Decl
+stampedBy valueRef ctorRef mid decls =
+  let (top, _) = stampTopScope mid decls
+  map (stampDeclWith valueRef ctorRef top) decls
+
+libValue : String -> Option NameRef
+libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
+
+mCtor : String -> Option NameRef
+mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)

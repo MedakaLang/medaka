@@ -1,0 +1,6 @@
+export
+interface Conv a where
+  intToString : a -> String
+
+impl Conv Int where
+  intToString _ = "conv-int"

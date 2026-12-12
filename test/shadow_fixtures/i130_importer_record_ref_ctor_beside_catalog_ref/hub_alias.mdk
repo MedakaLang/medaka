@@ -1,0 +1,6 @@
+import h as H
+
+main =
+  let r = Ref 10
+  r := 11
+  println !r

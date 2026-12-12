@@ -5,6 +5,7 @@ import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
 }
 import types.capability_manifest.{EntryKey(..)}
+import types.serve_policy.{ServedLibraries(..), noServedLibraries}
 -- compiler/driver/diagnostics.mdk — structured error pipeline (Phase A.4)
 --
 -- Runs all pipeline stages accumulating diagnostics
@@ -23,30 +24,59 @@ import types.capability_manifest.{EntryKey(..)}
 -- one per line, sorted by the harness.
 
 import frontend.ast.{
-  Decl(..), Expr(..), Loc(..), Pat, UsePath(..), UseMember(..), useMemberLocal
+  Decl(..),
+  Expr(..),
+  Lit(..),
+  Loc(..),
+  Pat,
+  UsePath(..),
+  UseMember(..),
+  useMemberLocal,
 }
 import frontend.parser.{
   parse,
   parseLocated,
+  parseLocatedResult,
   parseResult,
   ParseError,
   parseErrorDiagnostic,
 }
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
-import frontend.desugar.{desugar, checkDerives}
+import frontend.desugar.{desugar, desugarIn, checkDerives}
 import frontend.resolve.{
-  ResError,
-  resolveProgramG2,
-  internalGuardFor,
+  ResError(..),
+  ResolvedModule,
+  ResolvedProgram,
+  TrustClass(..),
+  TrustClasses,
+  assembleResolved,
+  moduleClass,
   moduleTrusted,
+  noClasses,
+  ownClasses,
   ppResError,
   resErrorLoc,
   resErrorCode,
   resErrorDidYouMean,
   resErrorIsPrivateName,
-  resolveModuleG,
+  resolvedModuleErrors,
+  resolveFile,
+  resolveGraph,
+  resolveGraphWithCheckedLibraries,
+  resolveGraphModule,
+  resolvedCore,
+  resolvedErrorsByFile,
+  resolvedErrors,
+  resolvedErrorsByModule,
+  resolvedExports,
+  resolvedExportTable,
+  resolvedModules,
+  resolvedPreludeKey,
+  resolvedRuntime,
+  restrictResolved,
   ResolveWalk(..),
-  resolveModulesErrorsByFile,
+  keyedWalk,
+  userModuleId,
   importedCtorDeclsStep,
   importerSubject,
   withStdlibExports,
@@ -61,6 +91,7 @@ import frontend.visibility.{
 }
 import list.{last}
 import support.ordmap.{
+  omFromNames,
   OrdMap,
   omEmpty,
   omInsert,
@@ -71,8 +102,13 @@ import support.ordmap.{
   omSize,
   omRestrict,
 }
-import frontend.exhaust.{checkGuardExhaustivenessWith}
+import frontend.exhaust.{
+  checkGuardExhaustivenessWith,
+  exhaustToLinesWith,
+  topFunDefClauses,
+}
 import frontend.marker.{
+  bindsLocalName,
   preludeStandaloneShadows,
   preludeStandaloneSet,
   preludeStandaloneShadowsWith,
@@ -95,35 +131,44 @@ import types.typecheck.{
   schemeLines,
   tcMsg,
 }
-import types.tc_types.{DriveInputs(..), DriveOutputs(..), emptyDriveOutputs}
-import types.target_profile.{selectedProfile}
-import types.module_interface.{retainModuleInterfaces}
+import types.tc_types.{
+  DriveInputs(..), DriveOutputs(..), StepKeys(..), emptyDriveOutputs
+}
+import types.target_profile.{TargetProfile, selectedProfile}
+import types.module_interface.{retainModuleInterfaces, moduleSourceKey}
 import driver.loader.{
+  GraphJudged,
+  JudgedLoad(..),
   LoadError(..),
+  LoadedDecls,
+  ModuleParser,
+  OverrideNote(..),
   loadErrorSite,
-  loadProgramFilesLocatedCached,
-  loadProgramFilesLocatedCachedE,
-  loadProgramFilesLocatedCachedSourcesE,
+  loadErrorMessage,
+  loadProgramFilesLocatedCachedNotesE,
+  loadProgramFilesLocatedCachedSourcesJudgedE,
   loadedSourceOf,
   stdinEntry,
+  textEntry,
   parseCachedLocated,
-  loadProgramFilesLocatedE,
+  loadProgramFilesUsing,
   dropPathTriple,
-  projectTrustedMods,
+  projectTrust,
   stdlibOwnership,
-  entrySearchRoots,
+  targetSearchRoots,
   findImportLoc,
   unknownModuleIdOf,
   availableModulesText,
   availableModulesHint,
   availableModuleIds,
-  fileOfModuleId,
+  moduleFileOf,
   modIdToPath,
   siblingSubjectId,
   readDeps,
   findProjectRootOrSelf,
 }
-import support.path.{dirOf}
+import support.path.{dirOf, canonicalOrSelf}
+import driver.package_graph.{entryDirOfRoots}
 import driver.main_autoprint.{valueMainCandidate}
 import support.util.{
   endsWith,
@@ -237,10 +282,12 @@ sourcesMentioning _ _ [] = []
 sourcesMentioning root ids names = flatMap (sourceMentioning root names) ids
 
 sourceMentioning : String -> List String -> String -> <IO> List (String, String)
-sourceMentioning root names mid = match readFile (fileOfModuleId root mid)
-  Ok src =>
-    if any (n => isSome (stringIndexOf n src)) names then [(mid, src)] else []
-  Err _ => []
+sourceMentioning root names mid = match moduleFileOf [] [root] mid
+  None => []
+  Some file => match readFile file
+    Ok src =>
+      if any (n => isSome (stringIndexOf n src)) names then [(mid, src)] else []
+    Err _ => []
 
 -- (module id, which of `names` it exports) for each module source given, with
 -- modules that export none of them, or fail to parse, left out.
@@ -534,30 +581,19 @@ ppDiagBucketLines ((file, diags) :: rest) =
   let srcLines = srcLinesArr (readFileSafe file)
   map (ppDiagCliLines srcLines file) diags ++ ppDiagBucketLines rest
 
--- One file, two spellings, in one tool.  The loader mints a module's
--- path by joining its search root with the module id (`loader.fileOfModuleId`),
--- and the root for an entry named with no directory part is `"."` — so `medaka
--- check main.mdk` attributed its OWN entry as `./main.mdk`, while the
--- single-file arm, which echoes the target exactly as typed, printed
--- `main.mdk`.  Measured on both entry forms at the sprint base: `main.mdk` →
--- `./main.mdk:1:10:`, `proj/main.mdk` → `proj/main.mdk:1:10:` (already right),
--- absolute → absolute (already right).  Only the empty-dirname case diverged.
+-- One file, two spellings, in one tool.  The loader records a module it found
+-- under the search root `"."` as `./<file>`, while the single-file arm echoes
+-- the target as typed, so one file could be named two ways in one run.  The
+-- `./` is stripped here, at the render boundary, and from both arms: a user who
+-- types `./main.mdk` gets that spelling back from the single-file arm, so
+-- stripping only the module-graph arm would move the divergence, not remove
+-- it.  Called from `ppDiagCliLines` and `ppMainEntryError`.
 --
--- The convention is STRIPPED, and it must be applied to BOTH arms or it just
--- moves the divergence: a user who types `./main.mdk` gets that spelling back
--- verbatim from the single-file arm, so stripping only the module-graph arm
--- makes THAT invocation disagree instead.  Sole call site is `ppDiagCliLines`.
+-- Not in the loader: the path it records is the one it reads.
 --
--- 🚨 NORMALIZED HERE, AT THE RENDER BOUNDARY — NOT IN `fileOfModuleId`.  That
--- string is also a real path handed to `fileExists`/`readFile`, AND the prefix
--- `loader.relUnderRoots`/`canonicalModId` match module ids against; rewriting it
--- there would change module IDENTITY, not presentation.  `locatedProjectDiags`
--- likewise relies on the loader-normalised form to identify the entry triple
--- POSITIONALLY, which this leaves untouched.
---
--- Residual, NOT fixed here: `--json` still emits `"file":"./main.mdk"` (its
--- paths come straight off the loader's own list, not through any renderer), as
--- does eval's runtime-panic attribution.  Human channel only — see #2400.
+-- Residual: `--json` still emits `"file":"./main.mdk"` (its paths come straight
+-- off the loader's own list, not through any renderer), as does eval's
+-- runtime-panic attribution (MedakaLang/medaka#2400).
 export
 displayPath : String -> String
 displayPath path
@@ -636,15 +672,12 @@ analyze runtimeSrc coreSrc progSrc =
 -- result order (derives, guard exhaustiveness, prelude-standalone shadows,
 -- import shadows, resolve); the drive's half follows them (a value `main`'s
 -- auto-print obligation is already inside it).  `resolveClean` is False when
--- `resolveProgramG2` reported, and no caller may typecheck a program resolve
--- rejected.
+-- resolve reported, and no caller may typecheck a program resolve rejected.
+-- `surfaceResolved` is the file as resolve read it, named for the drive.
 data SurfaceAnalysis = SurfaceAnalysis {
   surfaceDiags : List Diag,
   resolveClean : Bool,
-  surfaceDesugared : List Decl,
-  surfaceRuntimeP : List Decl,
-  surfaceCoreP : List Decl,
-  surfacePreludeKey : Option (Int, Int),
+  surfaceResolved : ResolvedProgram,
 }
 
 -- One file's diagnostics, unguarded, parameterised over the already-parsed
@@ -661,22 +694,33 @@ analyzeFrom : (List String -> <e> List (String, List String)) ->
   List Decl ->
   <e> List Diag
 analyzeFrom exportsFor modName runtimeSrc coreSrc raw =
-  flatMap snd (fileFront exportsFor modName True runtimeSrc coreSrc raw).foDiags
+  flatMap
+    snd
+    (fileFront
+      exportsFor
+      modName
+      True
+      TrustNoProject
+      runtimeSrc
+      coreSrc
+      raw).foDiags
 
 -- One file through `frontEnd` and the check drive, with nothing kept beside the
 -- drive's report: the faces that render only diagnostics (the LSP's
 -- single-document path, the playground, `check --json`'s inline source).
--- `allowInternal` lifts the internal-extern guard.  No loader saw the file, so
--- no module is stdlib-owned; the profile is the one the process selected.
+-- `allowInternal` lifts the internal-extern guard; where it does not, [cls] is
+-- the file's class for the guard's remedy.  No loader saw the file, so no module
+-- is stdlib-owned; the profile is the one the process selected.
 export
 fileFront : (List String -> <e> List (String, List String)) ->
   String ->
   Bool ->
+  TrustClass ->
   String ->
   String ->
   List Decl ->
   <e> FrontOutput Unit
-fileFront exportsFor modName allowInternal runtimeSrc coreSrc raw =
+fileFront exportsFor modName allowInternal cls runtimeSrc coreSrc raw =
   frontEnd
     exportsFor
     (d => unkept (checkReportOf NoSteps "" d))
@@ -684,6 +728,7 @@ fileFront exportsFor modName allowInternal runtimeSrc coreSrc raw =
       fiInputs = driveInputsFor !selectedProfile False [],
       fiAllowInternal = allowInternal,
       fiTrusted = [],
+      fiClasses = ownClasses cls,
       fiRuntimeSrc = runtimeSrc,
       fiCoreSrc = coreSrc,
       fiPolicy = NeverDriveRejected,
@@ -744,27 +789,21 @@ checkReportOf steps chainKey original =
           executedMainInputs
             original.fdInputs
             EntryKey { moduleId = "async", binding = "runAsyncMain" }
-            original.fdPairs,
+            (resolvedModules original.fdResolved),
       }
-  match (d.fdMods, d.fdPairs)
-    ([], [up]) => checkModulesEntryFullReportK
-      d.fdInputs
-      (valueMainCandidate d.fdCore [up])
-      d.fdPreludeKey
-      d.fdRuntime
-      d.fdCore
-      [up]
+  let r = d.fdResolved
+  let core = resolvedCore r
+  match (d.fdMods, resolvedModules r)
+    ([], [up]) =>
+      checkModulesEntryFullReportK d.fdInputs (valueMainCandidate core [up]) r
     (mods, pairs) =>
       checkChainReport
         steps
         d.fdInputs
-        (valueMainCandidate d.fdCore pairs)
-        d.fdPreludeKey
+        (valueMainCandidate core pairs)
         chainKey
-        d.fdRuntime
-        d.fdCore
         mods
-        pairs
+        r
 
 -- The check drive with its `CheckDrive`, taken off the report before anything
 -- else can drive.
@@ -774,14 +813,14 @@ checkDriveReport : String ->
   (CheckDrive, TcReport, DriveOutputs)
 checkDriveReport chainKey d =
   let (r, outputs) = checkReportOf NoSteps chainKey d
-  let drive = match (d.fdMods, d.fdPairs)
-    ([], [_]) =>
+  let drive = match (d.fdMods, resolvedModules d.fdResolved)
+    ([], [up]) =>
       let (coreSchemes, schemes, _, _) = entrySplit r
       CheckDrive {
         cdEntrySchemes = pubSchemes schemes,
         cdCoreSchemes = pubSchemes coreSchemes,
         cdOutputs = outputs,
-        cdMods = d.fdPairs,
+        cdMods = [up],
         cdPaths = [],
       }
     (mods, pairs) => graphCheckDrive r outputs pairs (map modIdToPath mods)
@@ -799,32 +838,112 @@ checkFrontDrive : String ->
   (CheckDump, TcReport, DriveOutputs)
 checkFrontDrive target roots d =
   let (drive, r, outputs) = checkDriveReport (chainKeyOf target roots) d
-  let lines = match (d.fdMods, d.fdPairs)
+  let lines = match (d.fdMods, resolvedModules d.fdResolved)
     ([], [_]) =>
       let (_, schemes, _, tcWarns) = entrySplit r
       schemeLines schemes ++ map tcMsg tcWarns
     _ => []
   (CheckDump { cdLines = lines, cdDrive = drive }, r, outputs)
 
+-- Whether the checked decls bind `otherwise` anywhere: as a top-level function,
+-- a parameter, a let/where binder (value or function), a lambda or pattern
+-- variable.  The raw guard pass has no scope, so it reads a guard spelled
+-- `otherwise` as the prelude's `True` only when this is False.  Over-conservative
+-- by design: a module that binds the name loses the reading for every guard in
+-- it, even when the binder is an unrelated parameter.  A top-level
+-- `otherwise = True` is the prelude's own binding (the same value) and does not
+-- count.  An import of the name (shadow ladder rung 3/4) is not seen.
+moduleBindsOtherwise : List Decl -> Bool
+moduleBindsOtherwise decls =
+  anyList topBindsOtherwise (topFunDefClauses decls)
+    || bindsLocalName "otherwise" decls
+
+topBindsOtherwise : (String, (List Pat, Expr)) -> Bool
+topBindsOtherwise (name, (pats, body)) =
+  isOtherwise name && not (isEmpty pats && exprIsTrue body)
+
+exprIsTrue : Expr -> Bool
+exprIsTrue (ELoc _ e) = exprIsTrue e
+exprIsTrue (EDoOrigin _ e) = exprIsTrue e
+exprIsTrue (EVar "True") = True
+exprIsTrue (ELit (LBool True)) = True
+exprIsTrue _ = False
+
+-- The guard pass's question "does `decls` bind `otherwise`".  The walks behind
+-- `moduleBindsOtherwise` run on the first guard spelled `otherwise` and the
+-- answer is kept, so a module with no such guard pays for none of them.
+otherwiseBoundIn : List Decl -> Unit -> Bool
+otherwiseBoundIn decls =
+  let memo = Ref None
+  _ => memoBindsOtherwise memo decls
+
+memoBindsOtherwise : Ref (Option Bool) -> List Decl -> Bool
+memoBindsOtherwise memo decls = match !memo
+  Some bound => bound
+  None =>
+    let bound = moduleBindsOtherwise decls
+    memo := Some bound
+    bound
+
+-- The guard-exhaustiveness warnings of `checked`, with the module's own answer
+-- to whether it binds `otherwise`, and its resolve errors [resErrs]: a clause
+-- group holding a constructor head resolve rejected gets that error alone, no
+-- coverage warning.  Every caller that checks a module's guards goes through
+-- this pair, so none can forget the answer.
+export
+checkedGuardWarnings : List ResError ->
+  List Decl ->
+  List Decl ->
+  List (DiagCode, String, Option Loc)
+checkedGuardWarnings resErrs oracleDecls checked =
+  let rejected = omFromNames (flatMap rejectedCtorSpelling resErrs) omEmpty
+  checkGuardExhaustivenessWith
+    (otherwiseBoundIn checked)
+    (n => omHasKey n rejected)
+    oracleDecls
+    checked
+
+-- The spelling of the constructor occurrence [e] rejects.
+rejectedCtorSpelling : ResError -> List String
+rejectedCtorSpelling (UnknownConstructor n _ _) = [n]
+rejectedCtorSpelling (TypeOnlyCtor n _ _ _) = [n]
+rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
+rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]
+rejectedCtorSpelling (AmbiguousConstructor n _ _) = [n]
+rejectedCtorSpelling (AmbiguousAliasCtor n _ _) = [n]
+rejectedCtorSpelling _ = []
+
+export
+checkedGuardLines : List Decl -> List Decl -> String
+checkedGuardLines oracleDecls checked =
+  exhaustToLinesWith (otherwiseBoundIn checked) oracleDecls checked
+
+isOtherwise : String -> Bool
+isOtherwise n = n == "otherwise"
+
 -- `frontEnd`'s raw-tree passes over a single file: everything but the drive.
+-- `desugared` is `raw` desugared.  [walk]'s prelude key is the identity of its
+-- two prelude trees, for the typechecker's prelude interface cache
+-- (`checkCoreMemoized`, types/typecheck.mdk): the prelude is typechecked once
+-- per process, not once per call.
 analyzeSurface : (List String -> <e> List (String, List String)) ->
   String ->
   String ->
-  String ->
+  ResolveWalk ->
   List Decl ->
-  List String ->
+  List Decl ->
   <e> SurfaceAnalysis
-analyzeSurface exportsFor modName runtimeSrc coreSrc raw internalGuard =
-  let desugared = desugar raw
-  let runtimeP = desugaredPrelude runtimeSrc
-  let coreP = desugaredPrelude coreSrc
-  -- the identity of those two trees, for the typechecker's prelude interface cache
-  -- (`checkCoreMemoized`, types/typecheck.mdk): the prelude is typechecked once
-  -- per process, not once per call.
-  let preludeKey = Some (preludeGeneration runtimeSrc coreSrc)
+analyzeSurface exportsFor modName driveName walk raw desugared =
+  let runtimeP = walk.rwRuntime
+  let coreP = walk.rwPrelude
+  let resolved = resolveFile walk driveName desugared
   -- Oracle superset = target + prelude (runtime + core) so exhaustiveness of a
   -- multi-clause function over a prelude ADT (Result/Option/…) isn't false-flagged.
-  let guardWarns = checkGuardExhaustivenessWith (raw ++ runtimeP ++ coreP) raw
+  let guardWarns =
+    checkedGuardWarnings
+      (resolvedErrors resolved)
+      (raw ++ runtimeP ++ coreP)
+      raw
   -- #1375 clause (b) / #1499: an interface method of THIS module whose name is a
   -- prelude standalone.  Unlike the guard-exhaustiveness pass above, this predicate
   -- has no surface-sugar dependency, so it reads the DESUGARED decls — a defaulted
@@ -835,10 +954,7 @@ analyzeSurface exportsFor modName runtimeSrc coreSrc raw internalGuard =
   -- Derives live only on the RAW tree (`desugar` clears the field), so this reads
   -- `raw`, not `desugared`.
   let deriveDiags = map deriveErrToDiag (checkDerives raw)
-  let resErrs =
-    hintResErrors
-      exportsFor
-      (resolveProgramG2 internalGuard runtimeP coreP desugared)
+  let resErrs = hintResErrors exportsFor (resolvedErrors resolved)
   let resDiags = map diagOfResError resErrs
   let guardDiags = map guardWarnToDiag guardWarns
   let shadowDiags = map (preludeShadowWarnToDiag modName) shadowWarns
@@ -848,31 +964,21 @@ analyzeSurface exportsFor modName runtimeSrc coreSrc raw internalGuard =
   SurfaceAnalysis {
     surfaceDiags = deriveDiags ++ guardDiags ++ shadowDiags ++ resDiags,
     resolveClean = clean,
-    surfaceDesugared = desugared,
-    surfaceRuntimeP = runtimeP,
-    surfaceCoreP = coreP,
-    surfacePreludeKey = preludeKey,
+    surfaceResolved = resolved,
   }
 
 -- The errors among `analyzeSurface`'s diagnostics, in its order, without its
 -- warning passes (guard exhaustiveness and the prelude shadow check), which a
 -- caller that renders warnings from a later typecheck would otherwise run twice.
--- `desugared` is the tree resolve reads: `raw` desugared by the caller.
+-- `resErrs` are resolve's errors over the tree `raw` desugars to.
 export
 surfaceErrors : (List String -> <e> List (String, List String)) ->
   List Decl ->
-  List Decl ->
-  List Decl ->
-  List Decl ->
-  List String ->
+  List ResError ->
   <e> List Diag
-surfaceErrors exportsFor runtimeP coreP raw desugared internalGuard =
+surfaceErrors exportsFor raw resErrs =
   map deriveErrToDiag (checkDerives raw)
-    ++ map
-      diagOfResError
-      (hintResErrors
-        exportsFor
-        (resolveProgramG2 internalGuard runtimeP coreP desugared))
+    ++ map diagOfResError (hintResErrors exportsFor resErrs)
 
 -- A drive's per-module `(errs, warns)` as a single file's typecheck half: the
 -- `diagOfTypeError`/`diagOfTypeWarning` conversion, errors before warnings,
@@ -903,58 +1009,108 @@ perModuleWarns (_, (_, warns)) = warns
 
 -- The program as the loader returned it, `(modId, path, decls)` per module.  A
 -- single module is analysed from its raw, real-span decls and driven as
--- `__user__`; a graph comes with its desugared pairs, in the same dependency
--- order, the entry last.
+-- `__user__`, its binders stamped under no module; `FrontNamedFile naming`
+-- drives it under the `FrontNaming` instead (a verb that reads the elaborated
+-- trees back under the loader's id).  A graph comes with its desugared pairs,
+-- in the same dependency order, the entry last.
 public export data FrontProgram =
   | FrontFile (String, String, List Decl)
+  | FrontNamedFile FrontNaming (String, String, List Decl)
   | FrontGraph (List (String, String, List Decl)) (List (String, List Decl))
+
+-- The module a single file is driven as, and the module its binders are
+-- stamped under; `""` stamps under no module, as `desugar` does.
+public export data FrontNaming = FrontNaming {
+  fnDriveName : String,
+  fnStampedUnder : String,
+}
+
+-- A single file driven and stamped under the id the loader named it.
+export
+frontNamedFile : (String, String, List Decl) -> FrontProgram
+frontNamedFile (mid, path, raw) =
+  FrontNamedFile
+    FrontNaming { fnDriveName = mid, fnStampedUnder = mid }
+    (mid, path, raw)
 
 -- How a graph's resolve verdict is reached and what a rejection drives; a
 -- single file resolve rejects is never driven, under any policy.
 -- `NeverDriveRejected`: one unmemoised resolve of the whole graph, and a graph
--- it rejects is not driven (`check`, `run`, `check-policy`, `manifest`).
+-- it rejects is not driven (`run` outside a serving drive, `test`, `check-policy`,
+-- `manifest`).
+-- `PlainRunLibraries served` uses verified library body checks and the warnings
+-- rendered by a plain project run. The resolver still supplies scopes and exports.
+-- `CheckServedLibraries served`: `NeverDriveRejected`'s complete warnings, and the
+-- graph's served modules resolved as checked libraries and replayed from their
+-- files in place of the raw-tree passes (`check`).
 -- `DriveUnblocked chainKey`: per-module resolve through the pass caches keyed by
 -- `chainKey` (`passCacheRef`), and a rejected graph's modules the rejection does not
 -- block (`resolveBlockedMods`) get a check drive of their own, whose report the
--- LSP's hover reads (the LSP, `check --json`, `build --json`).
--- `ResolvedByGate`: no resolve here; `build`'s gate (`driver/front_gate.frontGate`)
--- resolved the graph before handing it over, or the emitter run is an ungated
--- one, which resolves nothing.
+-- LSP's hover reads (the LSP, `build --json`, `interface write`).
+-- `DriveUnblockedServed chainKey steps served`: `DriveUnblocked`, the graph's
+-- served modules resolved as checked libraries and replayed from their files in
+-- place of the raw-tree passes, as `CheckServedLibraries` does (`check --json`,
+-- MCP).  A graph resolve rejects is driven as `sfFull` gives it: the drive checks
+-- the last module it does not block without its serve policy, so a module handed
+-- on as its heads must not reach it.
+-- `DriveUnblockedOf chainKey steps resolved`: `DriveUnblocked`'s verdict and
+-- drives over `resolved`, the graph as its caller already resolved it once for
+-- every reader of the tree (`medaka test`); no resolve here and no pass cache.
+-- `ResolvedByGate resolved`: no resolve here; the graph was resolved before it
+-- was handed over, by `build`'s gate (`driver/front_gate.frontGate`) or by an
+-- ungated emitter run, which refused a rejected program before this policy was
+-- built (`entries/entry_support.refuseResolved`), and `resolved` is driven as it is.
 public export data FrontPolicy =
   | NeverDriveRejected
+  | PlainRunLibraries ServedLibraries
+  | CheckServedLibraries ServedLibraries
   | DriveUnblocked String ChainSteps
-  | ResolvedByGate
+  | DriveUnblockedServed String ChainSteps ServedFront
+  | DriveUnblockedOf String ChainSteps ResolvedProgram
+  | ResolvedByGate ResolvedProgram
+
+-- What `DriveUnblockedServed` serves: the modules a file stands for, whether the
+-- program holds them as their heads, and the program as a load that served
+-- nothing reads it.
+public export data ServedFront = ServedFront {
+  sfServed : ServedLibraries,
+  sfHeaded : Bool,
+  sfFull : Unit -> FrontProgram,
+}
 
 -- Whether a check drive of a graph passes its modules' source keys, so it serves
 -- unchanged modules from their recorded interfaces and records the ones it checks
 -- (`types/module_interface.mdk`).  A session (the LSP, the playground) analyzes the
 -- graph again and serves from them; a process that checks a graph once would only
 -- pay a drain and a frozen interface per module for interfaces nothing reads.
-public export data ChainSteps = RecordSteps | NoSteps
+public export data ChainSteps =
+  | RecordSteps
+  | RecordFiles (OrdMap String)
+  | NoSteps
 
 -- `fiInputs` is what every drive of the run is given: the verb's profile and the
 -- stdlib ownership its loader computed.  `fiAllowInternal`/`fiTrusted` lift the
 -- internal-extern guard: off for every module under `--allow-internal`, else off
--- for the modules named.
+-- for the modules named; `fiClasses` is each module's class for the remedy a
+-- guarded module's error gives.
 public export data FrontInput = FrontInput {
   fiInputs : DriveInputs,
   fiAllowInternal : Bool,
   fiTrusted : List String,
+  fiClasses : TrustClasses,
   fiRuntimeSrc : String,
   fiCoreSrc : String,
   fiPolicy : FrontPolicy,
   fiProgram : FrontProgram,
 }
 
--- What the verb's drive is handed: the run's drive inputs, the preludes resolve
--- read, their memo key, and the desugared program.  `fdMods` is `[]` for a single
--- file, whose one pair is named `__user__` and has no file.
+-- What the verb's drive is handed: the run's drive inputs and the program as
+-- resolve read it (its preludes, their memo key and the desugared modules).
+-- `fdMods` is `[]` for a single file, whose one module is named `__user__` (or as
+-- `FrontNamedFile` names it) and has no file.
 public export data FrontDriveIn = FrontDriveIn {
   fdInputs : DriveInputs,
-  fdPreludeKey : Option (Int, Int),
-  fdRuntime : List Decl,
-  fdCore : List Decl,
-  fdPairs : List (String, List Decl),
+  fdResolved : ResolvedProgram,
   fdMods : List (String, String, List Decl),
 }
 
@@ -980,112 +1136,225 @@ public export data FrontOutput a = FrontOutput {
 unkept : (TcReport, DriveOutputs) -> (Unit, TcReport, DriveOutputs)
 unkept (r, o) = ((), r, o)
 
+-- A drive that keeps the resolved program it ran over beside its report and
+-- outputs.
+keptResolved : ChainSteps ->
+  String ->
+  FrontDriveIn ->
+  (ResolvedProgram, TcReport, DriveOutputs)
+keptResolved steps chainKey d =
+  let (r, o) = checkReportOf steps chainKey d
+  (d.fdResolved, r, o)
+
 export
 frontEnd : (List String -> <e> List (String, List String)) ->
   (FrontDriveIn -> <e> (a, TcReport, DriveOutputs)) ->
   FrontInput ->
   <e> FrontOutput a
-frontEnd exportsFor drive fi = match fi.fiProgram
-  FrontFile (mid, path, raw) =>
-    let s =
-      analyzeSurface
-        exportsFor
-        mid
-        fi.fiRuntimeSrc
-        fi.fiCoreSrc
-        raw
-        (internalGuardFor (moduleTrusted fi.fiAllowInternal fi.fiTrusted mid))
-    match s.resolveClean
-      False => undrivenOutput [(path, s.surfaceDiags)]
-      True =>
-        let (kept, r, outputs) = drive FrontDriveIn {
-          fdInputs = fi.fiInputs,
-          fdPreludeKey = s.surfacePreludeKey,
-          fdRuntime = s.surfaceRuntimeP,
-          fdCore = s.surfaceCoreP,
-          fdPairs = [("__user__", s.surfaceDesugared)],
-          fdMods = [],
-        }
-        let tcHalf = tcHalfOfPerModule (map dropModSchemes r.trDiagnostics)
-        drivenOutput [(path, s.surfaceDiags ++ tcHalf)] r outputs kept
-  FrontGraph mods pairs =>
-    let rt = desugaredPrelude fi.fiRuntimeSrc
-    let core = desugaredPrelude fi.fiCoreSrc
-    let preludeKey = Some (preludeGeneration fi.fiRuntimeSrc fi.fiCoreSrc)
-    let driveIn = FrontDriveIn {
-      fdInputs = fi.fiInputs,
-      fdPreludeKey = preludeKey,
-      fdRuntime = rt,
-      fdCore = core,
-      fdPairs = pairs,
-      fdMods = mods,
-    }
-    let walk = ResolveWalk {
-      rwAllowInternal = fi.fiAllowInternal,
-      rwTrusted = fi.fiTrusted,
-      rwSibling = fi.fiInputs.diSibling,
-      rwPreludeKey = preludeKey,
-      rwRuntime = rt,
-      rwPrelude = core,
-    }
-    match fi.fiPolicy
-      NeverDriveRejected =>
-        let resolved =
-          hintResErrorPairs
-            exportsFor
-            (resolveModulesErrorsByFile (map modIdToPath mods) walk pairs)
-        match anyList (p => not (isEmpty (snd p))) resolved
-          True => undrivenOutput (map resolveBucket resolved)
-          False =>
-            drivenGraph drive None driveIn (seedAll (map midPath mods) [])
-      DriveUnblocked chainKey steps =>
-        let buckets = resolvedBuckets exportsFor walk chainKey mods pairs
-        match bucketsResolveRejected buckets
-          True =>
-            let (r, outputs, results) =
-              typecheckPassReport
-                steps
-                fi.fiInputs
-                rt
-                core
-                preludeKey
+frontEnd exportsFor drive = go
+  where
+    go fi = match fi.fiProgram
+      FrontFile file =>
+        frontSingle
+          exportsFor
+          drive
+          fi
+          FrontNaming { fnDriveName = userModuleId, fnStampedUnder = "" }
+          file
+      FrontNamedFile naming file => frontSingle exportsFor drive fi naming file
+      FrontGraph mods pairs =>
+        let walk =
+          guardedFrontWalk
+            fi.fiAllowInternal
+            fi.fiTrusted
+            fi.fiClasses
+            fi.fiInputs.diSibling
+            fi.fiRuntimeSrc
+            fi.fiCoreSrc
+        let driveIn =
+          resolved => FrontDriveIn {
+            fdInputs = fi.fiInputs,
+            fdResolved = resolved,
+            fdMods = mods,
+          }
+        let driveWith warnings resolved =
+          drivenGraph
+            drive
+            warnings
+            (driveIn resolved)
+            (seedAll (map midPath mods) [])
+        let unblocked =
+          chainKey steps served (buckets, resolved) =>
+            match bucketsResolveRejected buckets
+              True =>
+                let (r, outputs, results) =
+                  typecheckPassReport
+                    steps
+                    fi.fiInputs
+                    served.slDiags
+                    chainKey
+                    mods
+                    resolved
+                    buckets
+                FrontOutput {
+                  foDiags = results,
+                  foReport = r,
+                  foOutputs = outputs,
+                  foDriven = None,
+                }
+              False =>
+                drivenGraph
+                  drive
+                  (ServedWarnings
+                    (option
+                      CompleteWarnings
+                      CachedWarnings
+                      (foldServeKey
+                        steps
+                        (resolvedPreludeKey resolved)
+                        chainKey))
+                    served.slDiags)
+                  (driveIn resolved)
+                  buckets
+        let accepted warnings resolved =
+          let byFile =
+            hintResErrorPairs
+              exportsFor
+              (resolvedErrorsByFile (map modIdToPath mods) resolved)
+          match anyList (p => not (isEmpty (snd p))) byFile
+            True => undrivenOutput (map resolveBucket byFile)
+            False => driveWith warnings resolved
+        match fi.fiPolicy
+          NeverDriveRejected =>
+            accepted CompleteWarnings (resolveGraph walk pairs)
+          PlainRunLibraries served =>
+            accepted
+              (ServedWarnings projectRunWarnings served.slDiags)
+              (resolveGraphWithCheckedLibraries served.slIds walk pairs)
+          CheckServedLibraries served =>
+            accepted
+              (ServedWarnings CompleteWarnings served.slDiags)
+              (resolveGraphWithCheckedLibraries served.slIds walk pairs)
+          DriveUnblocked chainKey steps =>
+            unblocked
+              chainKey
+              steps
+              noServedLibraries
+              (resolvedBuckets
+                exportsFor
+                walk
                 chainKey
+                noLibraryTrees
+                mods
+                pairs)
+          DriveUnblockedServed chainKey steps front =>
+            let served = front.sfServed
+            let resolvedPair =
+              resolvedBuckets
+                exportsFor
+                walk
+                chainKey
+                LibraryTrees {
+                  ltChecked = omFromNames served.slIds omEmpty,
+                  ltHeaded = front.sfHeaded,
+                }
                 mods
                 pairs
-                buckets
-            FrontOutput {
-              foDiags = results,
-              foReport = r,
-              foOutputs = outputs,
-              foDriven = None,
-            }
-          False =>
-            drivenGraph
-              drive
-              (foldServeKey steps preludeKey chainKey)
-              driveIn
-              buckets
-      ResolvedByGate =>
-        drivenGraph drive None driveIn (seedAll (map midPath mods) [])
+            if bucketsResolveRejected (fst resolvedPair)
+              && not (isEmpty served.slIds) then
+              go { fi |
+                fiPolicy = DriveUnblocked chainKey steps,
+                fiProgram = front.sfFull (),
+              }
+            else
+              unblocked chainKey steps served resolvedPair
+          DriveUnblockedOf chainKey steps resolved => unblocked
+            chainKey
+            steps
+            noServedLibraries
+            (
+              resolvedBucketsOf exportsFor mods resolved,
+              resolved,
+            )
+          ResolvedByGate resolved => driveWith CompleteWarnings resolved
+
+-- A single file's front end: the raw-tree passes, resolve, then [drive] over the
+-- file as the module [naming] gives when resolve accepted it.
+frontSingle : (List String -> <e> List (String, List String)) ->
+  (FrontDriveIn -> <e> (a, TcReport, DriveOutputs)) ->
+  FrontInput ->
+  FrontNaming ->
+  (String, String, List Decl) ->
+  <e> FrontOutput a
+frontSingle exportsFor drive fi naming (mid, path, raw) =
+  -- Desugared before the preludes are looked up: binder ordinals are minted
+  -- in that order.  The file's guard is decided by its own module id.
+  let desugared = desugarIn naming.fnStampedUnder raw
+  let walk =
+    guardedFrontWalk
+      (moduleTrusted fi.fiAllowInternal fi.fiTrusted mid)
+      []
+      (ownClasses (moduleClass fi.fiClasses mid))
+      []
+      fi.fiRuntimeSrc
+      fi.fiCoreSrc
+  let s = analyzeSurface exportsFor mid naming.fnDriveName walk raw desugared
+  match s.resolveClean
+    False => undrivenOutput [(path, s.surfaceDiags)]
+    True =>
+      let (kept, r, outputs) = drive FrontDriveIn {
+        fdInputs = fi.fiInputs,
+        fdResolved = s.surfaceResolved,
+        fdMods = [],
+      }
+      let tcHalf = tcHalfOfPerModule (map dropModSchemes r.trDiagnostics)
+      drivenOutput [(path, s.surfaceDiags ++ tcHalf)] r outputs kept
+
+-- The resolve walk of a front end over the prelude sources [rsrc] and [csrc]
+-- (their desugared trees, keyed by their generation) and [sibling], the graph's
+-- test sibling pairs: the internal-extern guard is lifted for every module.
+export
+internalFrontWalk : List SiblingPair -> String -> String -> ResolveWalk
+internalFrontWalk sibling rsrc csrc =
+  let runtimeP = desugaredPrelude rsrc
+  let coreP = desugaredPrelude csrc
+  { keyedWalk runtimeP coreP (preludeGeneration rsrc csrc) |
+    rwSibling = sibling,
+  }
+
+-- `internalFrontWalk` with the guard lifted for every module under
+-- [allowInternal], else for the modules [trusted] names.
+export
+guardedFrontWalk : Bool ->
+  List String ->
+  TrustClasses ->
+  List SiblingPair ->
+  String ->
+  String ->
+  ResolveWalk
+guardedFrontWalk allowInternal trusted classes sibling rsrc csrc = { internalFrontWalk sibling rsrc csrc |
+  rwAllowInternal = allowInternal,
+  rwTrusted = trusted,
+  rwClasses = classes,
+}
 
 -- The verb's drive of a graph resolve admitted, its per-module diagnostics
 -- folded into `buckets`, which hold every loaded file.
 drivenGraph : (FrontDriveIn -> <e> (a, TcReport, DriveOutputs)) ->
-  Option String ->
+  GraphWarnings ->
   FrontDriveIn ->
   List (String, List Diag) ->
   <e> FrontOutput a
-drivenGraph drive served d buckets =
+drivenGraph drive warnings d buckets =
   let (kept, r, outputs) = drive d
   let folded =
     typecheckDiagsFold
       outputs
       d.fdInputs.diSibling
-      served
-      d.fdRuntime
-      d.fdCore
+      warnings
+      d.fdResolved
       d.fdMods
-      d.fdPairs
+      (resolvedModules d.fdResolved)
       (map dropModSchemes r.trDiagnostics)
       buckets
   drivenOutput folded r outputs kept
@@ -1304,9 +1573,9 @@ cacheRemove f ((k, v) :: rest)
 wrappedRead : Ref (List (String, String)) ->
   Ref (List (String, Diag)) ->
   Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
-  Option String
+  <FileRead> Option String
 wrappedRead cacheRef staleRef parseCacheRef read path = do
   src <- read path
   match parseCachedLocated parseCacheRef src
@@ -1324,13 +1593,64 @@ wrappedRead cacheRef staleRef parseCacheRef read path = do
 wrappedReadFor : ProjectLoad ->
   Ref (List (String, Diag)) ->
   String ->
-  Option String
+  <FileRead> Option String
 wrappedReadFor load staleRef path =
   wrappedRead load.plCache staleRef load.plParseCache load.plRead path
 
 export
 parseErrDiag : String -> ParseError -> Diag
 parseErrDiag path e = parseDiagnosticToDiag path (parseErrorDiagnostic e)
+
+-- A load failure as the diagnostic every surface reads, with the file it
+-- belongs to and that file's source.  [tsrc] is the entry's source: an unknown
+-- module carries the available-modules hint and the location of its `import`
+-- line in it (the loader's message has none), so the entry must already parse.
+-- [stdlibDir] is the stdlib the hint lists; `None` lists none.
+-- A parse failure in an imported module is that module's own error against its
+-- own source; a package fault belongs to [target] with no location.
+export
+loadErrorDiag : Option String ->
+  String ->
+  String ->
+  LoadError ->
+  <IO> (String, String, Diag)
+loadErrorDiag _ _ _ (LoadParseFailed mpath msrc pe) =
+  (mpath, msrc, parseErrDiag mpath pe)
+loadErrorDiag stdlibDir tsrc target (LoadMsg e) = match unknownModuleIdOf e
+  None => (target, tsrc, mkDiag SevError RModuleLoad e None)
+  Some mid =>
+    let hint = match stdlibDir
+      None => ""
+      Some dir => availableModulesHint dir
+    (
+      target,
+      tsrc,
+      mkDiag
+        SevError
+        RModuleLoad
+        (e ++ hint)
+        (findImportLoc mid (parseLocated tsrc)),
+    )
+loadErrorDiag _ tsrc target le = match loadErrorSite target le
+  Some (code, e, file, fsrc, loc) =>
+    (file, optionOr tsrc fsrc, mkDiag SevError code e loc)
+  None => (target, tsrc, mkDiag SevError RModuleLoad (loadErrorMessage le) None)
+
+-- A load fault with no location prints as its message alone, as `medaka check`
+-- prints it; every other diagnostic takes [render]'s located envelope.
+export
+ppDiagOrBare : (Diag -> String) -> Diag -> String
+ppDiagOrBare _ (Diag _ (Coded RModuleLoad) msg None _ _) = msg
+ppDiagOrBare _ (Diag _ (Coded RPackageManifest) msg None _ _) = msg
+ppDiagOrBare _ (Diag _ (Coded RTestModuleImport) msg None _ _) = msg
+ppDiagOrBare render d = render d
+
+-- The text `medaka check` prints for a failed load.
+export
+loadErrorText : Option String -> String -> String -> LoadError -> <IO> String
+loadErrorText stdlibDir tsrc target le =
+  let (file, src, d) = loadErrorDiag stdlibDir tsrc target le
+  ppDiagOrBare (ppDiagCliSrc src file) d
 
 -- ── project analysis ────────────────────────────────────────────────────────
 --
@@ -1348,12 +1668,6 @@ parseErrDiag path e = parseDiagnosticToDiag path (parseErrorDiagnostic e)
 -- fresh `Ref []` per call (the playground's multi-module arm) still pays the
 -- prelude parse+desugar once per process, not once per call.
 
--- Memoized prelude desugar, by source string.  One memo for every arm: a hit here
--- is a hit for `frontEnd` and for the emit drivers that read `desugaredPrelude`
--- after analysis, and vice versa.
-preludeDesugared : String -> List Decl
-preludeDesugared src = desugaredPrelude src
-
 -- One project-analysis load: the caches and reader it goes through, the entry and
 -- search roots it walks from, and the runtime/core prelude sources it checks
 -- against.  `plCache` persists last-good sources across calls; `plParseCache` lets
@@ -1361,24 +1675,28 @@ preludeDesugared src = desugaredPrelude src
 public export data ProjectLoad = ProjectLoad {
   plCache : Ref (List (String, String)),
   plParseCache : Ref (OrdMap (List Decl)),
-  plRead : String -> Option String,
+  plParse : ModuleParser,
+  plFacts : Option (List LoadedDecls -> <IO> (DriveInputs, OrdMap String)),
+  plRead : String -> <FileRead> Option String,
   plEntry : String,
   plRoots : List String,
   plRuntimeSrc : String,
   plCoreSrc : String,
 }
 
--- A `ProjectLoad` plus the internal-extern trust the resolve pass applies.
+-- A `ProjectLoad` plus the internal-extern trust the resolve pass applies:
+-- `None` trusts every module, `Some stdlibDir` trusts the modules
+-- `projectTrust` derives from the loaded graph, judged against
+-- `stdlibDir`.
 public export data ProjectQuery = ProjectQuery {
   pqLoad : ProjectLoad,
-  pqAllowInternal : Bool,
-  pqTrusted : List String,
+  pqTrustRoot : Option String,
 }
 
 -- A load with fresh, call-private caches.  A caller whose caches must outlive the
 -- call (the LSP's session caches) builds its own `ProjectLoad`.
 export
-freshLoad : (String -> Option String) ->
+freshLoad : (String -> <FileRead> Option String) ->
   String ->
   List String ->
   String ->
@@ -1387,6 +1705,8 @@ freshLoad : (String -> Option String) ->
 freshLoad read entry roots runtimeSrc coreSrc = ProjectLoad {
   plCache = Ref [],
   plParseCache = Ref omEmpty,
+  plParse = sourceCheckFiles.cfParse,
+  plFacts = None,
   plRead = read,
   plEntry = entry,
   plRoots = roots,
@@ -1397,21 +1717,32 @@ freshLoad read entry roots runtimeSrc coreSrc = ProjectLoad {
 -- The query that trusts every module: `allowInternal` set, no trusted-module list.
 export
 openQuery : ProjectLoad -> ProjectQuery
-openQuery load = ProjectQuery {
-  pqLoad = load,
-  pqAllowInternal = True,
-  pqTrusted = [],
-}
+openQuery load = ProjectQuery { pqLoad = load, pqTrustRoot = None }
 
--- `pqAllowInternal`/`pqTrusted` gate the internal-extern guard on the RESOLVE
--- pass exactly as `resolveModulesErrorsPairsG` (the human `check`/`run`/`build`
--- multi-module gate) already does: a module is trusted (no internalExterns
--- restriction) when `allowInternal` is set OR its modId is in the trusted set
--- (the stdlib-owned modules, per the loader's owning-root) — see `resolvePass`
--- below.  #1362: previously `analyzeProject` always called the unguarded
--- `resolveModule` (implicit `internalGuard = []`), so `check --json`/MCP
--- silently accepted an internal-extern violation a multi-module project's
--- human `check` correctly rejected via the guarded path.
+-- The query that trusts what `check` trusts without `--allow-internal`: the
+-- modules `projectTrust` derives from the loaded graph, judged against
+-- [stdlibDir].
+export
+checkQuery : ProjectLoad -> String -> ProjectQuery
+checkQuery load stdlibDir =
+  ProjectQuery { pqLoad = load, pqTrustRoot = Some stdlibDir }
+
+-- The `allowInternal` flag and trusted-module list the query's trust root
+-- stands for over the graph [mods] a load read.  They gate the internal-extern
+-- guard on the RESOLVE pass as `resolveModulesErrorsPairsG` (the human
+-- `check`/`run`/`build` multi-module gate) does: a module is trusted (no
+-- internalExterns restriction) when `allowInternal` is set OR its modId is in
+-- the trusted set.
+queryTrust : Option String ->
+  ProjectLoad ->
+  List (String, String, List Decl) ->
+  <IO> (Bool, List String, TrustClasses)
+queryTrust None _ _ = (True, [], noClasses)
+queryTrust (Some stdlibDir) load mods =
+  let (trusted, classes) =
+    projectTrust load.plEntry load.plRoots stdlibDir (map dropPathTriple mods)
+  (False, trusted, classes)
+
 export
 analyzeProject : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
@@ -1476,6 +1807,25 @@ analyzeProjectKeyed : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
   <IO | e> (Option ((TcReport, DriveOutputs), GraphId), List (String, List Diag))
 analyzeProjectKeyed exportsFor query =
+  let analysis = analyzeProjectResolved exportsFor query
+  (analysis.paKeyed, analysis.paDiags)
+
+-- What the project analysis hands back: the check of the graph with the identity
+-- of what it read, the graph as its resolve read it (the one tree the check
+-- drive ran over; `None` when the load failed or resolve rejected the program),
+-- and the diagnostics by file.
+public export data ProjectAnalysis = ProjectAnalysis {
+  paKeyed : Option ((TcReport, DriveOutputs), GraphId),
+  paResolved : Option ResolvedProgram,
+  paDiags : List (String, List Diag),
+}
+
+-- `analyzeProjectKeyed` handing back too the graph as its resolve read it.
+export
+analyzeProjectResolved : (List String -> <e> List (String, List String)) ->
+  ProjectQuery ->
+  <IO | e> ProjectAnalysis
+analyzeProjectResolved exportsFor query =
   let load = query.pqLoad
   let staleRef = newStale ()
   let wread = wrappedReadFor load staleRef
@@ -1483,73 +1833,141 @@ analyzeProjectKeyed exportsFor query =
     exportsFor
     query
     staleRef
-    (loadProgramFilesLocatedCachedE
+    (loadProgramFilesLocatedCachedNotesE
+      load.plParse
       load.plParseCache
       wread
       load.plEntry
       load.plRoots)
 
+-- `analyzeProjectKeyed` beside the text of every file the load read, by the
+-- path it named the file at, and the judgement of the load's package graph.
+public export data SourcesAnalysis = SourcesAnalysis {
+  saKeyed : Option ((TcReport, DriveOutputs), GraphId),
+  saDiags : List (String, List Diag),
+  saSources : OrdMap String,
+  saJudged : GraphJudged,
+}
+
 export
 analyzeProjectKeyedSources : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
-  <IO | e> (Option ((TcReport, DriveOutputs), GraphId), List (String, List Diag), OrdMap String)
+  <IO | e> SourcesAnalysis
 analyzeProjectKeyedSources exportsFor query =
+  let (loaded, analysis) = keyedLoad exportsFor query
+  SourcesAnalysis {
+    saKeyed = analysis.paKeyed,
+    saDiags = analysis.paDiags,
+    saSources = loaded.jlSources,
+    saJudged = loaded.jlJudged,
+  }
+
+-- The load of [query] beside the analysis of what it read.
+keyedLoad : (List String -> <e> List (String, List String)) ->
+  ProjectQuery ->
+  <IO | e> (JudgedLoad, ProjectAnalysis)
+keyedLoad exportsFor query =
   let load = query.pqLoad
   let staleRef = newStale ()
   let wread = wrappedReadFor load staleRef
-  let (loaded, sources) =
-    loadProgramFilesLocatedCachedSourcesE
+  let loaded =
+    loadProgramFilesLocatedCachedSourcesJudgedE
+      load.plParse
       load.plParseCache
       wread
       load.plEntry
       load.plRoots
-  let (keyed, diags) = projectKeyedFromLoad exportsFor query staleRef loaded
-  (keyed, diags, sources)
+  (loaded, projectKeyedFromLoad exportsFor query staleRef loaded.jlResult)
 
 projectKeyedFromLoad : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
   Ref (List (String, Diag)) ->
-  Result LoadError (List (String, String, List Decl)) ->
-  <IO | e> (Option ((TcReport, DriveOutputs), GraphId), List (String, List Diag))
+  Result LoadError (List (String, String, List Decl), List OverrideNote) ->
+  <IO | e> ProjectAnalysis
 -- Dependency errors keep the destination file and the exact located parser error.
 projectKeyedFromLoad _exportsFor _query staleRef (Err (LoadParseFailed mpath _ pe)) =
-  (None, appendStale staleRef [(mpath, [parseErrDiag mpath pe])])
-projectKeyedFromLoad _exportsFor query staleRef (Err (LoadMsg e)) = (
-  None,
-  appendStale staleRef [
-    (query.pqLoad.plEntry, [mkDiag SevError RModuleLoad e None]),
-  ],
-)
--- A located cycle or test-module import belongs to the importing module.
-projectKeyedFromLoad _exportsFor query staleRef (Err le) = (
-  None,
-  appendStale staleRef (match loadErrorSite query.pqLoad.plEntry le
-    Some (code, e, file, _, loc) => [(file, [mkDiag SevError code e loc])]
-    None => []),
-)
-projectKeyedFromLoad exportsFor query staleRef (Ok mods) =
+  failedAnalysis (appendStale staleRef [(mpath, [parseErrDiag mpath pe])])
+-- Every other fault is `check`'s reading of it: a cycle or test-module import
+-- belongs to the importing module, an unknown module to the entry's import line.
+-- The entry's source is the last one that parsed, which is what the loader read.
+projectKeyedFromLoad _exportsFor query staleRef (Err le) =
+  let load = query.pqLoad
+  let entrySrc = optionOr "" (lookupAssoc load.plEntry !load.plCache)
+  let (file, _, d) = loadErrorDiag (last load.plRoots) entrySrc load.plEntry le
+  failedAnalysis (appendStale staleRef [(file, [d])])
+projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
   let load = query.pqLoad
   let roots = load.plRoots
+  let (allowInternal, trusted, classes) = queryTrust query.pqTrustRoot load mods
   let chainKey = chainKeyOf load.plEntry roots
-  let front =
-    frontEnd
-      exportsFor
-      (d => unkept (checkReportOf RecordSteps chainKey d))
-      FrontInput {
-        fiInputs = { driveInputsFor !selectedProfile False [] |
-          diSibling = siblingPairsOf roots mods,
-        },
-        fiAllowInternal = query.pqAllowInternal,
-        fiTrusted = query.pqTrusted,
-        fiRuntimeSrc = load.plRuntimeSrc,
-        fiCoreSrc = load.plCoreSrc,
-        fiPolicy = DriveUnblocked chainKey RecordSteps,
-        fiProgram = FrontGraph mods (desugaredModPairs mods),
-      }
-  (
-    Some ((front.foReport, front.foOutputs), graphIdOf mods),
-    appendStale staleRef front.foDiags,
-  )
+  let (inputs, steps) = match load.plFacts
+    None => (driveInputsFor !selectedProfile False [], RecordSteps)
+    Some prepare =>
+      let (config, files) = prepare mods
+      (config, RecordFiles files)
+  let front = frontEnd exportsFor (keptResolved steps chainKey) FrontInput {
+    fiInputs = { inputs |
+      diSibling = siblingPairsOf roots mods,
+    },
+    fiAllowInternal = allowInternal,
+    fiTrusted = trusted,
+    fiClasses = classes,
+    fiRuntimeSrc = load.plRuntimeSrc,
+    fiCoreSrc = load.plCoreSrc,
+    fiPolicy = DriveUnblocked chainKey steps,
+    fiProgram = FrontGraph mods (desugaredModPairs mods),
+  }
+  ProjectAnalysis {
+    paKeyed = Some ((front.foReport, front.foOutputs), graphIdOf mods),
+    paResolved = front.foDriven,
+    paDiags = appendStale staleRef (withOverrideNotes notes front.foDiags),
+  }
+
+-- A load that failed: no check, no graph, the diagnostics it left.
+failedAnalysis : List (String, List Diag) -> ProjectAnalysis
+failedAnalysis diags =
+  ProjectAnalysis { paKeyed = None, paResolved = None, paDiags = diags }
+
+-- A requirement the root manifest replaced, as the warning of the manifest that
+-- holds it, at the line of the requirement.
+overrideDiag : OverrideNote -> Diag
+overrideDiag n =
+  mkDiag
+    SevWarning
+    WPackageOverride
+    n.onText
+    (Some (Loc n.onFile n.onLine 0 n.onLine 0))
+
+-- [buckets] with the notes of the replaced requirements added, each to the
+-- bucket of its manifest.
+export
+withOverrideNotes : List OverrideNote ->
+  List (String, List Diag) ->
+  List (String, List Diag)
+withOverrideNotes notes buckets =
+  fold (acc n => pushDiags n.onFile [overrideDiag n] acc) buckets notes
+
+-- [cj] with the notes of the replaced requirements added, each to the entry of
+-- its manifest.  A rendered envelope is a load failure, which has no notes.
+export
+cjWithOverrideNotes : List OverrideNote -> CheckJson -> CheckJson
+cjWithOverrideNotes notes (CjParts key triples) =
+  CjParts key (fold (acc n => addNoteTriple n acc) triples notes)
+cjWithOverrideNotes _ cj = cj
+
+addNoteTriple : OverrideNote ->
+  List (String, String, List Diag) ->
+  List (String, String, List Diag)
+addNoteTriple n triples =
+  if anyList ((f, _, _) => f == n.onFile) triples then
+    cjFoldIntoFile n.onFile [overrideDiag n] triples
+  else
+    triples ++ [(n.onFile, "", [overrideDiag n])]
+
+-- The notes on stderr, each as the line it is.
+export
+emitOverrideNotes : List OverrideNote -> <IO> Unit
+emitOverrideNotes notes = each (n => ePutStrLn n.onText) notes
 
 -- Whether resolve rejected any module of a bucketed graph.
 bucketsResolveRejected : List (String, List Diag) -> Bool
@@ -1573,38 +1991,63 @@ projectEntrySchemes load =
 -- `projectEntrySchemes` handing back its drive's `PartialAnalysis`: every
 -- module's schemes, the prelude's, and the last-checked module's locals and seed.
 projectEntryAnalysis : ProjectLoad -> <IO> Option PartialAnalysis
-projectEntryAnalysis load = projectEntryAnalysisOr (_ => None) load
+projectEntryAnalysis load =
+  projectEntryAnalysisOr noStdlibExports (_ => None) load
 
 -- `projectEntryAnalysis` that first asks `kept` for an analysis of the graph it
--- loaded, and drives only when `kept` has none.
+-- loaded, and drives only when `kept` has none.  The drive is handed the graph
+-- resolved through the pass cache a publish over the same load fills, as the
+-- publish resolves it (`openQuery`'s walk), so a module it served is served here
+-- and one this computes is the verdict, hints included, the publish would record
+-- ([exportsFor] is the publish's).
 export
-projectEntryAnalysisOr : (GraphId -> Option PartialAnalysis) ->
+projectEntryAnalysisOr : (List String -> <IO> List (String, List String)) ->
+  (GraphId -> Option PartialAnalysis) ->
   ProjectLoad ->
   <IO> Option PartialAnalysis
-projectEntryAnalysisOr kept load =
+projectEntryAnalysisOr exportsFor kept load =
   let roots = load.plRoots
   let staleRef = newStale ()
   let wread = wrappedReadFor load staleRef
-  let runtimeP = preludeDesugared load.plRuntimeSrc
-  let coreP = preludeDesugared load.plCoreSrc
-  -- #2719 (a1): the SAME prelude key `analyzeProject` mints, so hover/completion
-  -- shares the process-wide prelude interface instead of re-typechecking and
-  -- re-solving runtime + core on every request.
-  let preludeKey = Some (preludeGeneration load.plRuntimeSrc load.plCoreSrc)
-  match loadProgramFilesLocatedCached load.plParseCache wread load.plEntry roots
+  match (loadProgramFilesLocatedCachedNotesE
+    load.plParse
+    load.plParseCache
+    wread
+    load.plEntry
+    roots)
     Err _ => None
-    Ok mods => match kept (graphIdOf mods)
+    Ok (mods, _) => match kept (graphIdOf mods)
       Some pa => Some pa
       None =>
-        Some
-          (checkModulesPartialK
-            { driveInputsFor !selectedProfile False [] |
-              diSibling = siblingPairsOf roots mods,
-            }
-            preludeKey
-            runtimeP
-            coreP
-            (desugarGraph mods))
+        let sibling = siblingPairsOf roots mods
+        -- The walk's prelude key is the SAME one `analyzeProject` mints, so
+        -- hover/completion shares the process-wide prelude interface instead of
+        -- re-typechecking and re-solving runtime + core per request.
+        let walk = internalFrontWalk sibling load.plRuntimeSrc load.plCoreSrc
+        let (_, resolved) =
+          servedResolve
+            exportsFor
+            walk
+            (chainKeyOf load.plEntry roots)
+            noLibraryTrees
+            mods
+            (desugarGraph mods)
+        let (inputs, files) = match load.plFacts
+          None => (driveInputsFor !selectedProfile False [], omEmpty)
+          Some prepare => prepare mods
+        let config = { inputs | diSibling = sibling }
+        if omSize files == 0 then
+          Some (checkModulesPartialK config resolved)
+        else
+          let (report, _) =
+            checkChainReport
+              (RecordFiles files)
+              config
+              False
+              (chainKeyOf load.plEntry roots)
+              mods
+              resolved
+          Some report.trPartial
 
 -- resolve per module (threading exports), bucketing by file.
 
@@ -1641,7 +2084,7 @@ foldStale ((path, d) :: rest) buckets =
   foldStale rest (pushDiag path d (seedBucket path buckets))
 
 -- ── resolve pass (per module, threading exports) ────────────────────────────
--- Mirror analyze_project's resolve loop: resolveModuleG per module in dependency
+-- Mirror analyze_project's resolve loop: resolveModuleIn per module in dependency
 -- order, accumulating ModuleExports, bucketing each module's errors by its file.
 -- Guarded via `rwAllowInternal`/`rwTrusted` exactly like
 -- `resolveModulesErrorsPairsG` (the human check/run/build multi-module gate), so
@@ -1654,57 +2097,98 @@ foldStale ((path, d) :: rest) buckets =
 -- `mods`' decls are already DESUGARED (the caller shares one `desugarModule` per
 -- module with the typecheck half).  [served] is the chain key of an analyze that
 -- serves each module's verdict from `passCacheRef`, `None` for one that resolves
--- every module afresh; [ids] holds the resolve identities of the modules before.
+-- every module afresh; [ids] holds the resolve identities of the modules before
+-- and [done] their resolved values, last first.  A served module's value is the
+-- one its entry recorded.  [trees] says which modules a file stands for, which a
+-- module's entry is keyed by: an entry recorded for a module resolved as a checked
+-- library, or as its heads, is never served to a pass that resolves it in full.
 resolvePass : (List String -> <e> List (String, List String)) ->
   ResolveWalk ->
   (String -> Option (String, List Decl)) ->
+  LibraryTrees ->
   Option String ->
   OrdMap ModuleExports ->
   OrdMap Int ->
   List (String, String, List Decl) ->
   List (String, List Diag) ->
-  <e> List (String, List Diag)
+  List ResolvedModule ->
+  <e> (List (String, List Diag), List ResolvedModule)
 -- Bound: written as a where-local `go`, the body is refused: `resolvePass runs the
 -- caller-chosen row <(a | b)> where only <a> is allowed` against the declared `<e>`.
 -- lint-disable-next-line rule-threaded-invariant
-resolvePass _ _ _ _ _ _ [] buckets = buckets
-resolvePass exportsFor walk subjectOf served known ids ((m@(mid, path, desugared)) :: rest) buckets =
+resolvePass _ _ _ _ _ _ _ [] buckets done = (buckets, reverseL done)
+resolvePass exportsFor walk subjectOf trees served known ids ((m@(mid, path, desugared)) :: rest) buckets done =
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
   -- A module's verdict reads, beside its own decls and its imports' exports, its
   -- trust (#1362), whether any module came before it (a missing import is
   -- `UnknownModule` after the first module and a stub in the first), and whether
   -- it judges its imports as its subject's test sibling.
   let subject = subjectOf mid
+  let checked = omHasKey mid trees.ltChecked && not (isEmpty rest)
   let graph =
     map
       (k => joinNl [
         k,
         boolKey trusted,
+        classKey (moduleClass walk.rwClasses mid),
         boolKey (omSize known == 0),
         boolKey (isSome subject),
+        treeKey trees checked,
       ])
       served
-  let (diags, exp, ident) = servedPass ResolveKind graph ids m (_ =>
-    let (exp, errs) =
-      resolveModuleG
-        (internalGuardFor trusted)
-        subject
-        walk.rwPreludeKey
-        walk.rwRuntime
-        walk.rwPrelude
-        known
-        mid
-        desugared
-    (map diagOfResError (hintResErrors exportsFor errs), exp))
+  let (diags, resolved, ident) = servedPass resolveSlot graph ids m (_ =>
+    let r = resolveGraphModule checked walk subject known mid desugared
+    (resolveErrorDiags exportsFor (resolvedModuleErrors r), r))
   resolvePass
     exportsFor
     walk
     subjectOf
+    trees
     served
-    (omInsert exp.modId exp known)
+    (option
+      known
+      (exp => omInsert exp.modId exp known)
+      (resolvedExports resolved))
     (withIdentity mid ident ids)
     rest
     (pushDiags path diags buckets)
+    (resolved :: done)
+
+-- The modules a pass resolves as checked libraries (a fresh interface file stands
+-- for their body checks; the last module of a graph never is one), and whether
+-- the decls it was given for them are their heads.
+data LibraryTrees = LibraryTrees { ltChecked : OrdMap Unit, ltHeaded : Bool }
+
+noLibraryTrees : LibraryTrees
+noLibraryTrees = LibraryTrees { ltChecked = omEmpty, ltHeaded = False }
+
+-- The part of a module's pass key that says how its tree was resolved.
+treeKey : LibraryTrees -> Bool -> String
+treeKey trees checked
+  | not checked = "full"
+  | trees.ltHeaded = "heads"
+  | otherwise = "file"
+
+-- One module's resolve errors as its bucket's diagnostics, an unbound name with
+-- the import remedy [exportsFor] offers.
+resolveErrorDiags : (List String -> <e> List (String, List String)) ->
+  List ResError ->
+  <e> List Diag
+resolveErrorDiags exportsFor errs =
+  map diagOfResError (hintResErrors exportsFor errs)
+
+-- The buckets `resolvePass` gives a graph whose modules [resolved] already
+-- holds, each module's diagnostics against its own file.
+resolvedBucketsOf : (List String -> <e> List (String, List String)) ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
+  <e> List (String, List Diag)
+resolvedBucketsOf exportsFor mods resolved =
+  fold
+    (buckets (path, errs) =>
+      pushDiags path (resolveErrorDiags exportsFor errs) buckets)
+    (seedAll (map midPath mods) [])
+    (resolvedErrorsByFile (map modIdToPath mods) resolved)
 
 -- [ids] with [mid]'s identity, when its pass handed one out.
 withIdentity : String -> Option Int -> OrdMap Int -> OrdMap Int
@@ -1713,6 +2197,13 @@ withIdentity mid ident ids = option ids (i => omInsert mid i ids) ident
 boolKey : Bool -> String
 boolKey True = "T"
 boolKey False = "F"
+
+-- The cache key of a module's class: it picks the remedy its internal-extern
+-- error prints, which a served verdict carries.
+classKey : TrustClass -> String
+classKey TrustOwnProject = "own"
+classKey TrustDependency = "dep"
+classKey TrustNoProject = "none"
 
 -- ── typecheck pass (per module, ISOLATED) ───────────────────────────────────
 -- Run the shared multi-module typecheck (`checkModulesDiagsChain`): core + runtime are
@@ -1727,23 +2218,24 @@ boolKey False = "F"
 -- It hands back the drive's whole report and outputs, whose `trDiagnostics` is
 -- the per-module `(schemes, errs, warns)` list, beside the bucketed diagnostics.
 -- `typecheckDiagsFold` keeps consuming exactly `(errs, warns)`: the schemes are
--- a projection beside the fold, never an input to it.  `modPairs` is the
--- caller's, so the graph is desugared once per analyze.  `frontEnd` runs it over
--- a graph resolve rejected under `DriveUnblocked`.
+-- a projection beside the fold, never an input to it.  `resolved` is the graph
+-- as the caller's resolve read it, so the graph is desugared once per analyze.
+-- `frontEnd` runs it over a graph resolve rejected under `DriveUnblocked`.
 typecheckPassReport : ChainSteps ->
   DriveInputs ->
-  List Decl ->
-  List Decl ->
-  Option (Int, Int) ->
+  OrdMap (List TcDiag) ->
   String ->
   List (String, String, List Decl) ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   List (String, List Diag) ->
   (TcReport, DriveOutputs, List (String, List Diag))
-typecheckPassReport steps inputs runtimeP coreP preludeKey chainKey mods modPairs buckets =
+typecheckPassReport steps inputs carried chainKey mods resolved buckets =
+  let coreP = resolvedCore resolved
+  let preludeKey = resolvedPreludeKey resolved
+  let modPairs = resolvedModules resolved
   -- The graph analogue of a single file's `resolveClean` gate, per module: a
   -- module resolve rejected, or one importing such a module, is not typechecked
-  -- (a bare method name resolve left unbound would panic in `inferMethodAt`).
+  -- (its resolve errors already are the verdict, so a drive adds nothing).
   -- The blocked set is closed under importers, so what remains is closed under
   -- imports and still checks in dependency order.
   -- A rejected graph still records the interfaces and pass entries of the modules
@@ -1754,24 +2246,14 @@ typecheckPassReport steps inputs runtimeP coreP preludeKey chainKey mods modPair
   -- to what a checked module reads (the key's interface prefix rows are the third).
   let blocked = resolveBlockedMods buckets omEmpty mods
   let checkedMods = filterList ((mid, _, _) => not (omHasKey mid blocked)) mods
-  let checkedPairs =
-    filterList ((mid, _) => not (omHasKey mid blocked)) modPairs
+  let checkedResolved = restrictResolved (map modIdOf checkedMods) resolved
   -- A value `main`'s auto-print obligation is posed by this drive, unless some
   -- module is resolve-rejected: the entry is then not the graph's last checked
   -- module.
   let rejected = bucketsResolveRejected buckets
   let valueMain = not rejected && valueMainCandidate coreP modPairs
   let (driven, outputs) =
-    checkChainReport
-      steps
-      inputs
-      valueMain
-      preludeKey
-      chainKey
-      runtimeP
-      coreP
-      checkedMods
-      checkedPairs
+    checkChainReport steps inputs valueMain chainKey checkedMods checkedResolved
   -- The drive covers only the modules resolve let through, so on a rejected graph
   -- its report checks a program that is not the one loaded.
   let report = if rejected then { driven | trChecked = None } else driven
@@ -1781,9 +2263,13 @@ typecheckPassReport steps inputs runtimeP coreP preludeKey chainKey mods modPair
     typecheckDiagsFold
       outputs
       inputs.diSibling
-      (foldServeKey steps preludeKey chainKey)
-      runtimeP
-      coreP
+      (ServedWarnings
+        (option
+          CompleteWarnings
+          CachedWarnings
+          (foldServeKey steps preludeKey chainKey))
+        carried)
+      resolved
       mods
       modPairs
       (map dropModSchemes report.trDiagnostics)
@@ -1798,39 +2284,91 @@ typecheckPassReport steps inputs runtimeP coreP preludeKey chainKey mods modPair
 checkChainReport : ChainSteps ->
   DriveInputs ->
   Bool ->
-  Option (Int, Int) ->
   String ->
-  List Decl ->
-  List Decl ->
   List (String, String, List Decl) ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (TcReport, DriveOutputs)
-checkChainReport steps inputs valueMain preludeKey chainKey runtimeP coreP mods pairs =
+checkChainReport steps inputs valueMain chainKey mods resolved =
   narrowInterfaces steps mods
   checkModulesChainReportFor
     inputs
     valueMain
-    preludeKey
     chainKey
-    (stepKeysFor steps mods)
-    runtimeP
-    coreP
-    pairs
+    (stepKeysFor steps inputs.diStdlibOwned mods)
+    resolved
 
 -- A recording drive keeps the interfaces of its own graph's modules and no others.
 narrowInterfaces : ChainSteps -> List (String, String, List Decl) -> Unit
-narrowInterfaces RecordSteps mods = retainModuleInterfaces (map modIdOf mods)
 narrowInterfaces NoSteps _ = ()
+narrowInterfaces _ mods = retainModuleInterfaces (map modIdOf mods)
 
 modIdOf : (String, String, List Decl) -> String
 modIdOf (mid, _, _) = mid
 
--- With no step keys the drive's fold records nothing.
+-- The drive's step keys.  A drive that records keys every module; one that does
+-- not keys only the stdlib-owned modules of [owned], which a `check` may have
+-- seeded from their interface files, and records nothing.
 stepKeysFor : ChainSteps ->
+  OrdMap Unit ->
+  List (String, String, List Decl) ->
+  StepKeys
+stepKeysFor RecordSteps _ mods = Recording (map moduleStepKey mods)
+stepKeysFor (RecordFiles files) _ mods =
+  RecordingWithFiles (map moduleStepKey mods) files
+stepKeysFor NoSteps owned mods = ReadOnly (fileStepKeys owned mods)
+
+fileStepKeys : OrdMap Unit ->
   List (String, String, List Decl) ->
   List (Option String)
-stepKeysFor RecordSteps mods = map moduleStepKey mods
-stepKeysFor NoSteps _ = []
+fileStepKeys owned =
+  map (m => if omHasKey (modIdOf m) owned then moduleStepKey m else None)
+
+-- The keys of a drive of [d]'s graph that serves the stdlib modules a seed read
+-- (`interface_files.seedCheckedLibraries`) and records nothing, as `run`'s serving
+-- drive does (`tools/run_drive`); None for a single file, which loads no stdlib
+-- module.
+export
+servingKeys : FrontDriveIn -> Option StepKeys
+servingKeys d = match d.fdMods
+  [] => None
+  mods =>
+    map
+      (_ => stepKeysFor NoSteps d.fdInputs.diStdlibOwned mods)
+      (resolvedPreludeKey d.fdResolved)
+
+-- Only tree files loaded for this drive have binders in its desugared graph.
+export
+servingTreeKeys : List String -> FrontDriveIn -> Option StepKeys
+servingTreeKeys seeded d = savedTreeKeys seeded d.fdMods d.fdResolved
+
+export
+savedTreeKeys : List String ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
+  Option StepKeys
+savedTreeKeys [] _ _ = None
+savedTreeKeys seeded mods resolved =
+  map
+    (_ => ReadOnlyTrees (fileStepKeys (omFromNames seeded omEmpty) mods))
+    (resolvedPreludeKey resolved)
+
+-- Only complete diagnostic folds can be reused by an editor or JSON request.
+-- `ServedWarnings base carried` is `base` for every module but those `carried`
+-- holds: a fresh interface file served them, and its rows stand for their
+-- raw-tree diagnostics.
+data GraphWarnings =
+  | CompleteWarnings
+  | CachedWarnings String
+  | ProjectRunWarnings
+  | ServedWarnings GraphWarnings (OrdMap (List TcDiag))
+
+projectRunWarnings : GraphWarnings
+projectRunWarnings =
+  if elem WGuardInexhaustive runBuildWarnCodes
+    || elem WNonexhaustiveClauses runBuildWarnCodes then
+    CompleteWarnings
+  else
+    ProjectRunWarnings
 
 -- The non-typecheck half of `typecheckPassReport`, over per-module `(errs, warns)` a
 -- driver already produced: fold in each module's guard-exhaustiveness, `deriving`
@@ -1840,25 +2378,31 @@ stepKeysFor NoSteps _ = []
 -- graph is rendered from ONE typecheck rather than from a second, check-only one.
 -- Both drivers' diagnostics must bucket, filter and order identically, which is
 -- why there is one fold.
--- `modPairs` is passed in rather than re-derived: the keyed drive's source keys
--- need it, so the graph is desugared once.  [served] is the chain key of a caller
--- whose analyze serves each module's raw-tree diagnostics from `passCacheRef`
--- (`foldServeKey`), `None` for one that folds every module afresh.
+-- CachedWarnings carries the chain key for the editor's complete diagnostic fold.
 typecheckDiagsFold : DriveOutputs ->
   List SiblingPair ->
-  Option String ->
-  List Decl ->
-  List Decl ->
+  GraphWarnings ->
+  ResolvedProgram ->
   List (String, String, List Decl) ->
   List (String, List Decl) ->
   List (String, (List TcDiag, List TcDiag)) ->
   List (String, List Diag) ->
   List (String, List Diag)
-typecheckDiagsFold outputs sibling served runtimeP coreP mods modPairs tcByMid buckets =
-  let preludeDecls = runtimeP ++ coreP
+typecheckDiagsFold outputs sibling allWarnings resolved mods modPairs tcByMid buckets =
+  let (warnings, carried) = match allWarnings
+    ServedWarnings base rows => (base, rows)
+    _ => (allWarnings, omEmpty)
+  let served = match warnings
+    CachedWarnings key => Some key
+    _ => None
+  let coreP = resolvedCore resolved
+  let preludeDecls = resolvedRuntime resolved ++ coreP
   let desugaredPool = omFromPairs (reverseL modPairs) omEmpty
   let passes = RawPasses {
+    rpWarnings = warnings,
+    rpCarried = carried,
     rpCoreExports = coreExports coreP,
+    rpExports = resolvedExportTable resolved,
     rpSubjectOf = importerSubject sibling modPairs,
     rpPool = omFromPairs (map rawPairOf mods) omEmpty,
     rpPrelude = preludeDecls,
@@ -1875,6 +2419,7 @@ typecheckDiagsFold outputs sibling served runtimeP coreP mods modPairs tcByMid b
     rpOutputs = outputs,
     rpDesugared = desugaredPool,
     rpTc = omFromPairs (reverseL tcByMid) omEmpty,
+    rpResErrors = omFromPairs (resolvedErrorsByModule resolved) omEmpty,
   }
   foldModuleTc
     passes
@@ -1894,7 +2439,10 @@ typecheckDiagsFold outputs sibling served runtimeP coreP mods modPairs tcByMid b
 -- desugared decls by module id, the drive's outputs, and the typechecker's (errs,
 -- warns) by module id.
 data RawPasses = RawPasses {
+  rpWarnings : GraphWarnings,
+  rpCarried : OrdMap (List TcDiag),
   rpCoreExports : ModuleExports,
+  rpExports : OrdMap ModuleExports,
   rpSubjectOf : String -> Option (String, List Decl),
   rpPool : OrdMap (List Decl),
   rpPrelude : List Decl,
@@ -1903,39 +2451,58 @@ data RawPasses = RawPasses {
   rpOutputs : DriveOutputs,
   rpDesugared : OrdMap (List Decl),
   rpTc : OrdMap (List TcDiag, List TcDiag),
+  rpResErrors : OrdMap (List ResError),
 }
 
 -- The chain key under which a caller's analyze serves the bucketing fold's
 -- per-module diagnostics: a session's (`RecordSteps`) with a keyed prelude.
 foldServeKey : ChainSteps -> Option (Int, Int) -> String -> Option String
-foldServeKey RecordSteps (Some (rk, ck)) chainKey =
-  Some (chainFullKey rk ck chainKey)
+foldServeKey NoSteps _ _ = None
+foldServeKey _ (Some (rk, ck)) chainKey = Some (chainFullKey rk ck chainKey)
 foldServeKey _ _ _ = None
 
 -- Resolve a graph the caller has already loaded, bucketing each module's errors
--- by its file.  `frontEnd`'s `DriveUnblocked` arm resolves through it, so the
--- verdicts on a channel that has nothing to do with typing agree with the
--- `NeverDriveRejected` arm's `resolveModulesErrorsByFile`.
+-- by its file, beside the graph as resolve read it.  `frontEnd`'s
+-- `DriveUnblocked` arm resolves through it, so the verdicts on a channel that has
+-- nothing to do with typing agree with the `NeverDriveRejected` arm's
+-- `resolveGraph`.
 resolvedBuckets : (List String -> <e> List (String, List String)) ->
   ResolveWalk ->
   String ->
+  LibraryTrees ->
   List (String, String, List Decl) ->
   List (String, List Decl) ->
-  <e> List (String, List Diag)
-resolvedBuckets exportsFor walk chainKey mods modPairs =
+  <e> (List (String, List Diag), ResolvedProgram)
+resolvedBuckets exportsFor walk chainKey trees mods modPairs =
   -- A keyed prelude serves each module's verdict from `passCacheRef`; unkeyed,
   -- nothing is served or recorded, and no key is built.  The caches keep this
   -- graph's modules and no others.
   if isSome walk.rwPreludeKey then retainPassEntries (map modIdOf mods)
-  resolvePass
-    exportsFor
-    walk
-    (importerSubject walk.rwSibling modPairs)
-    (map ((rk, ck) => chainFullKey rk ck chainKey) walk.rwPreludeKey)
-    omEmpty
-    omEmpty
-    (desugaredTriples mods modPairs)
-    (seedAll (map midPath mods) [])
+  servedResolve exportsFor walk chainKey trees mods modPairs
+
+-- `resolvedBuckets` without the retention: the graph's modules resolved through
+-- the pass cache, a module served when its entry is current.
+servedResolve : (List String -> <e> List (String, List String)) ->
+  ResolveWalk ->
+  String ->
+  LibraryTrees ->
+  List (String, String, List Decl) ->
+  List (String, List Decl) ->
+  <e> (List (String, List Diag), ResolvedProgram)
+servedResolve exportsFor walk chainKey trees mods modPairs =
+  let (buckets, resolved) =
+    resolvePass
+      exportsFor
+      walk
+      (importerSubject walk.rwSibling modPairs)
+      trees
+      (map ((rk, ck) => chainFullKey rk ck chainKey) walk.rwPreludeKey)
+      omEmpty
+      omEmpty
+      (desugaredTriples mods modPairs)
+      (seedAll (map midPath mods) [])
+      []
+  (buckets, assembleResolved walk resolved)
 
 -- (modId, path, DESUGARED decls), pairing each module with the tree
 -- `desugarModule` already memoized for the typecheck half.  `resolvePass` must not
@@ -1975,7 +2542,7 @@ chainKeyOf entry roots = joinNl (entry :: roots)
 -- simply keeps that module (and those after it) out of the memo.
 moduleStepKey : (String, String, List Decl) -> Option String
 moduleStepKey (mid, path, _) =
-  map (src => joinNl [mid, path, src]) (loadedSourceOf path)
+  map (src => moduleSourceKey mid path src) (loadedSourceOf path)
 
 -- `desugar prog`, memoized by the module's PATH and loaded source: the desugared
 -- tree is what the typechecker stamps and checks (and what the resolve half reads),
@@ -1998,12 +2565,27 @@ desugarModule path prog = match loadedSourceOf path
         moduleDesugarCacheRef := omInsert key decls !moduleDesugarCacheRef
         decls
 
+desugaredPairUnless : List String ->
+  (String, String, List Decl) ->
+  (String, List Decl)
+desugaredPairUnless unmemoed (m@(mid, _, prog))
+  | elem mid unmemoed = (mid, desugar prog)
+  | otherwise = midToDesugaredPair m
+
 -- `midToDesugaredPair` over a whole loaded graph, then the memo narrows to the
 -- graph's entries: it is bounded by the graph, and no graph size evicts a
 -- module another module of the same graph still needs.
 desugarGraph : List (String, String, List Decl) -> List (String, List Decl)
-desugarGraph mods =
-  let pairs = map midToDesugaredPair mods
+desugarGraph = desugarGraphSkipping []
+
+-- `desugarGraph`, the modules named by [unmemoed] desugared afresh and never
+-- recorded: the memo is keyed by path and source, and a module handed on as its
+-- heads shares both with the module in full.
+desugarGraphSkipping : List String ->
+  List (String, String, List Decl) ->
+  List (String, List Decl)
+desugarGraphSkipping unmemoed mods =
+  let pairs = map (desugaredPairUnless unmemoed) mods
   let old = !moduleDesugarCacheRef
   moduleDesugarCacheRef := omFromPairs (keptDesugared old mods) omEmpty
   pairs
@@ -2076,11 +2658,11 @@ foldModuleTc passes graph k0 i0 ms0 b0 = go k0 i0 ms0 b0
       let sibling = isSome (passes.rpSubjectOf mid)
       let (rawDiags, exp, ident) =
         servedPass
-          FoldKind
+          foldSlot
           (map (k => joinNl [k, boolKey sibling]) graph)
           ids
           (mid, path, prog)
-          (_ => rawTreeDiags passes known (mid, path, prog))
+          (_ => servedOrRawDiags passes known (mid, path, prog))
       let (tcErrs, tcWarns) = optionOr ([], []) (omLookup mid passes.rpTc)
       let tcReported = match lookupBucket path buckets
         Some existing => not (resolveRejected existing)
@@ -2092,6 +2674,75 @@ foldModuleTc passes graph k0 i0 ms0 b0 = go k0 i0 ms0 b0
         (withIdentity mid ident ids)
         rest
         (pushDiags path (rawDiags ++ errDiags ++ warnDiags) buckets)
+
+-- A served module's raw-tree diagnostics are the rows its file carries and its
+-- exports are resolve's, which no pass reads the body for; any other module's,
+-- and a served one resolve gave no exports, are computed by `rawTreeDiags`.
+-- Under `ProjectRunWarnings` the guard rows are not kept, as that arm never
+-- computes them.
+servedOrRawDiags : RawPasses ->
+  OrdMap ModuleExports ->
+  (String, String, List Decl) ->
+  (List Diag, ModuleExports)
+servedOrRawDiags passes known (mid, path, prog) = match (
+  omLookup mid passes.rpCarried,
+  omLookup mid passes.rpExports,
+)
+  (Some rows, Some exp) => (
+    map diagOfCarried (filter (carriedKept passes.rpWarnings) rows),
+    exp,
+  )
+  _ => rawTreeDiags passes known (mid, path, prog)
+
+carriedKept : GraphWarnings -> TcDiag -> Bool
+carriedKept ProjectRunWarnings (TcDiag code _ _ _ _ _) =
+  code /= WGuardInexhaustive && code /= WNonexhaustiveClauses
+carriedKept _ _ = True
+
+-- The codes only `rawTreeDiags` gives a bucket: the typecheck's own rows never
+-- carry them.
+isRawPassCode : DiagCode -> Bool
+isRawPassCode RCannotDerive = True
+isRawPassCode WGuardInexhaustive = True
+isRawPassCode WNonexhaustiveClauses = True
+isRawPassCode WPreludeMethodShadow = True
+isRawPassCode _ = False
+
+-- The rows of [diags] that `rawTreeDiags` gave, in the form a file carries.
+export
+rawPassRows : List Diag -> List TcDiag
+rawPassRows = filterMap rawPassRow
+
+rawPassRow : Diag -> Option TcDiag
+rawPassRow (Diag sev (Coded code) msg loc help fix)
+  | isRawPassCode code =
+    Some (TcDiag code (carriedSeverity sev) loc msg help (carriedFix fix))
+rawPassRow _ = None
+
+carriedSeverity : Severity -> Int
+carriedSeverity SevError = 1
+carriedSeverity SevWarning = 2
+
+-- The inverse of `carriedSeverity`: `TcDiag`'s encoding, 1 for an error.
+severityOfCarried : Int -> Severity
+severityOfCarried 1 = SevError
+severityOfCarried _ = SevWarning
+
+carriedFix : Option Fix -> Option (Loc, String)
+carriedFix (Some (Fix l r)) = Some (l, r)
+carriedFix _ = None
+
+-- The `Diag` a carried row stands for.  Unlike `diagOfTypeError`, which always
+-- gives an error, it keeps the row's severity.
+diagOfCarried : TcDiag -> Diag
+diagOfCarried (TcDiag code severity loc msg help fix) =
+  Diag
+    (severityOfCarried severity)
+    (Coded code)
+    msg
+    loc
+    help
+    (map fixOfLocRepl fix)
 
 -- One module's derive, guard-exhaustiveness and prelude-shadow diagnostics, and its
 -- exports for the modules after it.
@@ -2105,14 +2756,25 @@ rawTreeDiags passes known (mid, _, prog) =
   -- declaring a constructor its imports bind, and the prelude: never every
   -- loaded module, where an unrelated module's same-spelled constructor
   -- answers for a pattern that names another (#1185).
-  let (imported, exp) = importedCtorDeclsStep
-    passes.rpCoreExports
-    passes.rpPool
-    (passes.rpSubjectOf mid)
-    known
-    (mid, desugared)
-  let guardWarns =
-    checkGuardExhaustivenessWith (imported ++ passes.rpPrelude) prog
+  let surface = omLookup mid passes.rpExports
+  let subject = passes.rpSubjectOf mid
+  let (guardWarns, exp) = match (passes.rpWarnings, surface)
+    (ProjectRunWarnings, Some resolved) => ([], resolved)
+    _ =>
+      let (imported, exports) = importedCtorDeclsStep
+        surface
+        passes.rpCoreExports
+        passes.rpPool
+        subject
+        known
+        (mid, desugared)
+      (
+        checkedGuardWarnings
+          (optionOr [] (omLookup mid passes.rpResErrors))
+          (imported ++ passes.rpPrelude)
+          prog,
+        exports,
+      )
   -- #1375 clause (b) / #1499, per module: this module's own interface methods
   -- against the prelude standalones, named by its own module id.  Reads the
   -- DESUGARED decls, not raw — see the FLAT-half comment in `analyzeSurface`
@@ -2143,8 +2805,11 @@ rawTreeDiags passes known (mid, _, prog) =
 -- identity is new whenever its pass computes it afresh, so a change anywhere in the
 -- import closure reaches the module.  Each pass keeps one entry per module id, the
 -- newest, for the modules of the graph last resolved: a keyed resolve drops the
--- entries of every other module.  An entry holds strings, string lists and maps of them
--- (`ModuleExports`, `Diag`): no `Decl`, no `Ref`, no `Scheme`, so it lies outside
+-- entries of every other module.  A fold entry holds strings, string lists and maps
+-- of them (`ModuleExports`, `Diag`).  A resolve entry holds the module's
+-- `ResolvedModule`, whose decls are the tree its verdict was given for, desugared
+-- (`desugarModule`) from the key's path and source, so a served module is driven
+-- from the tree resolve read.  Neither is a module interface, so neither is under
 -- the admissibility rule of `types/module_interface.mdk`.
 data PassKey = PassKey {
   pkGraph : String,
@@ -2153,17 +2818,19 @@ data PassKey = PassKey {
   pkImports : List (Option Int),
 } deriving (Eq)
 
-data PassEntry = PassEntry {
+-- [peValue] is what the pass hands the modules after it: the resolved module, or
+-- the fold's exports.
+data PassEntry a = PassEntry {
   peKey : PassKey,
   peIdentity : Int,
   peDiags : List Diag,
-  peExports : ModuleExports,
+  peValue : a,
 }
 
 -- [pcSerial] is the last identity handed out.
 data PassCaches = PassCaches {
-  pcResolve : OrdMap PassEntry,
-  pcFold : OrdMap PassEntry,
+  pcResolve : OrdMap (PassEntry ResolvedModule),
+  pcFold : OrdMap (PassEntry ModuleExports),
   pcSerial : Int,
 }
 
@@ -2174,11 +2841,23 @@ emptyPassCaches : Unit -> PassCaches
 emptyPassCaches _ =
   PassCaches { pcResolve = omEmpty, pcFold = omEmpty, pcSerial = 0 }
 
-data PassKind = ResolveKind | FoldKind
+-- One pass's entries in the caches: how to read them, and how to keep one.
+data PassSlot a = PassSlot {
+  slotEntries : PassCaches -> OrdMap (PassEntry a),
+  slotKeep : String -> PassEntry a -> PassCaches -> PassCaches,
+}
 
-passEntries : PassKind -> PassCaches -> OrdMap PassEntry
-passEntries ResolveKind c = c.pcResolve
-passEntries FoldKind c = c.pcFold
+resolveSlot : PassSlot ResolvedModule
+resolveSlot = PassSlot {
+  slotEntries = c => c.pcResolve,
+  slotKeep = mid entry c => { c | pcResolve = omInsert mid entry c.pcResolve },
+}
+
+foldSlot : PassSlot ModuleExports
+foldSlot = PassSlot {
+  slotEntries = c => c.pcFold,
+  slotKeep = mid entry c => { c | pcFold = omInsert mid entry c.pcFold },
+}
 
 retainPassEntries : List String -> Unit
 retainPassEntries mids =
@@ -2192,12 +2871,9 @@ export
 clearProjectPassEntries : Unit -> Unit
 clearProjectPassEntries () = retainPassEntries []
 
-keepPassEntry : PassKind -> String -> PassEntry -> Unit
-keepPassEntry kind mid entry =
-  let c = passCacheRef.value
-  passCacheRef := match kind
-    ResolveKind => { c | pcResolve = omInsert mid entry c.pcResolve }
-    FoldKind => { c | pcFold = omInsert mid entry c.pcFold }
+keepPassEntry : PassSlot a -> String -> PassEntry a -> Unit
+keepPassEntry slot mid entry =
+  passCacheRef := slot.slotKeep mid entry passCacheRef.value
 
 -- An identity no earlier call returned.
 freshPassIdentity : Unit -> Int
@@ -2207,24 +2883,24 @@ freshPassIdentity _ =
   passCacheRef := { c | pcSerial = next }
   next
 
--- [compute] of one module with its identity in [kind]'s pass: served when [graph]
+-- [compute] of one module with its identity in [slot]'s pass: served when [graph]
 -- is `Some` and the module's entry was recorded under the same graph part, path,
 -- source and import identities; otherwise computed, and under `Some` recorded with
 -- a fresh identity.
-servedPass : PassKind ->
+servedPass : PassSlot a ->
   Option String ->
   OrdMap Int ->
   (String, String, List Decl) ->
-  (Unit -> <e> (List Diag, ModuleExports)) ->
-  <e> (List Diag, ModuleExports, Option Int)
+  (Unit -> <e> (List Diag, a)) ->
+  <e> (List Diag, a, Option Int)
 servedPass _ None _ _ compute =
-  let (diags, exp) = compute ()
-  (diags, exp, None)
-servedPass kind (Some g) ids (mid, path, prog) compute =
+  let (diags, value) = compute ()
+  (diags, value, None)
+servedPass slot (Some g) ids (mid, path, prog) compute =
   match loadedSourceOf path
     None =>
-      let (diags, exp) = compute ()
-      (diags, exp, Some (freshPassIdentity ()))
+      let (diags, value) = compute ()
+      (diags, value, Some (freshPassIdentity ()))
     Some src =>
       let key = PassKey {
         pkGraph = g,
@@ -2233,20 +2909,20 @@ servedPass kind (Some g) ids (mid, path, prog) compute =
         pkImports = map (i => omLookup i ids) (useModuleIds prog),
       }
       let hit = do
-        e <- omLookup mid (passEntries kind passCacheRef.value)
+        e <- omLookup mid (slot.slotEntries passCacheRef.value)
         if e.peKey == key then Some e else None
       match hit
-        Some e => (e.peDiags, e.peExports, Some e.peIdentity)
+        Some e => (e.peDiags, e.peValue, Some e.peIdentity)
         None =>
-          let (diags, exp) = compute ()
+          let (diags, value) = compute ()
           let ident = freshPassIdentity ()
-          keepPassEntry kind mid PassEntry {
+          keepPassEntry slot mid PassEntry {
             peKey = key,
             peIdentity = ident,
             peDiags = diags,
-            peExports = exp,
+            peValue = value,
           }
-          (diags, exp, Some ident)
+          (diags, value, Some ident)
 
 -- What every module's raw-tree diagnostics read of the whole graph, beside the
 -- chain key [chainFull] (the prelude generation, the entry and the roots the
@@ -2287,7 +2963,7 @@ foldGraphPart chainFull outputs mods count pool =
     None
 
 declaresInterface : Decl -> Bool
-declaresInterface (DInterface {  }) = True
+declaresInterface (DInterface {}) = True
 declaresInterface (DAttrib _ d) = declaresInterface d
 declaresInterface _ = False
 
@@ -2520,15 +3196,9 @@ cjAllToJsonWith extra triples =
       ([("files", JArray (arrayFromList (map cjTriple triples)))] ++ extra))
 
 -- ── run --json envelope notices ─────────────────────────────────────────────
--- Staged here rather than in eval.mdk (which owns `pendingRunDiags`) because
--- BOTH envelope emitters must see them and only one of them is in eval.mdk:
--- the clean-exit flush lives in medaka_cli.mdk (`flushPendingRunDiags`) and the
--- runtime-panic one in eval.mdk (`runtimePanic`).  driver.diagnostics is the
--- module both already import, and putting them here adds no top-level binding
--- to a LEG-A-golden module.
---
--- Both are set ONLY on the `run --json` path; every other verb and every
--- non-JSON `run` leaves them empty and its output byte-identical.
+-- The run command and the evaluator's panic and exit paths share these
+-- notices so any of them can flush the JSON envelope. Only `run --json`
+-- stages notices.
 
 -- The `[B-STALENESS]` verdict, deferred so it lands INSIDE the envelope instead
 -- of ahead of it as prose.  `None` = fresh binary (or not `run --json`).
@@ -2850,6 +3520,7 @@ relDiagPath root path =
   else
     path
 
+export
 relDiagTriple : String ->
   (String, String, List Diag) ->
   (String, String, List Diag)
@@ -3047,13 +3718,6 @@ cjParseErrJson : String -> String -> ParseError -> String
 cjParseErrJson target src e =
   cjAllToJson [(target, src, [parseErrDiag target e])]
 
--- Single-module check → JSON.  Parse errors are detected FIRST; otherwise the
--- single-file located pipeline runs and its diags serialize via cjAllToJson.
--- Pure — NO import resolution — so it is exactly right for inline `source` (no
--- file on disk to resolve imports against) and for a no-import file.  `target` is
--- the value that lands in each diagnostic's `file` field (cjRangeOfLoc ignores the
--- filename inside each Loc), so an inline check can pass a stable synthetic name.
---
 -- A `check --json` envelope, before it is serialized.  Nearly every shape is
 -- the ordinary (file, source, diagnostics) triples `cjAllToJson` renders, and
 -- `CjParts` also carries the ENTRY's path key — the value a caller needs to
@@ -3070,56 +3734,9 @@ ppCheckJson : CheckJson -> String
 ppCheckJson (CjRendered json) = json
 ppCheckJson (CjParts _ triples) = cjAllToJson triples
 
-export
-checkJsonSingle : (List String -> <e> List (String, List String)) ->
-  String ->
-  Bool ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <e> (String, Bool)
-checkJsonSingle exportsFor modName allowInternal rsrc csrc target src =
-  let (cj, hasErr) =
-    checkJsonSingleParts exportsFor modName allowInternal rsrc csrc target src
-  (ppCheckJson cj, hasErr)
-
-export
-checkJsonSingleParts : (List String -> <e> List (String, List String)) ->
-  String ->
-  Bool ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <e> (CheckJson, Bool)
-checkJsonSingleParts exportsFor modName allowInternal rsrc csrc target src =
-  match parseResult src
-    Err e => (CjRendered (cjParseErrJson target src e), True)
-    Ok _ =>
-      let front =
-        fileFront exportsFor modName allowInternal rsrc csrc (parseLocated src)
-      let diags = flatMap snd front.foDiags
-      let hasErr = anyList diagIsError diags
-      -- #1236: fold the main-shape warning (`main () = …` / `main = 1 + 2`) into
-      -- the SAME envelope `check --json` already builds, instead of leaving it
-      -- entirely absent from this channel. Only on a clean program (no type
-      -- error already reported) — mirrors `checkRoute`'s human-CLI gating, and keeps
-      -- the warning from contradicting the errors already reported for an ill-typed
-      -- program.  (`mainShapeWarnings` itself is now free: it reads the `mainSchemeRef`
-      -- the drive above already populated, rather than re-elaborating.)
-      let mainWarns =
-        if hasErr then
-          []
-        else
-          let entryRaw = parseLocated src
-          mainShapeWarnings [] [] [] entryRaw
-      (CjParts target [(target, src, diags ++ mainWarns)], hasErr)
-
 -- The single-module envelope over a module's whole diagnostic list: the
--- main-shape warning joins it only on a clean program, as in
--- `checkJsonSingleParts`.  `decls` are the entry's located decls, read after
--- the drive that judged `main`.
+-- main-shape warning joins it only on a clean program.  `decls` are the
+-- entry's located decls, read after the drive that judged `main`.
 export
 cjSingleParts : String -> String -> List Decl -> List Diag -> (CheckJson, Bool)
 cjSingleParts target src decls diags =
@@ -3135,64 +3752,127 @@ cjSingleParts target src decls diags =
 -- `stdlibDir` is the <root>/stdlib dir; roots are derived from the target's
 -- directory + stdlibDir.
 export
-checkJsonFile : Bool ->
+checkJsonFile : CheckFiles ->
+  Bool ->
   String ->
   String ->
   String ->
   String ->
   <IO> (String, Bool)
-checkJsonFile allowInternal rsrc csrc target stdlibDir =
+checkJsonFile files allowInternal rsrc csrc target stdlibDir =
   let (cj, hasErr, _) =
-    checkJsonFileParts allowInternal rsrc csrc target stdlibDir
+    checkJsonFileParts files allowInternal rsrc csrc target stdlibDir
   (ppCheckJson cj, hasErr)
+
+-- The parser receives each module's path and exact source. Only a successful
+-- load hands the graph and its stdlib ownership to the interface reader.
+-- [cfSeed] answers which modules a fresh interface file serves; [cfHeads] hands
+-- those on as their declaration heads, or `None` where the door reads their bodies.
+public export data CheckFiles = CheckFiles {
+  cfParse : ModuleParser,
+  cfSeed : List String -> List LoadedDecls -> <IO> ServedLibraries,
+  cfHeads : DriveInputs -> ServedLibraries -> List LoadedDecls -> Option (List LoadedDecls),
+}
+
+export
+sourceCheckFiles : CheckFiles
+sourceCheckFiles = CheckFiles {
+  cfParse = _ src => parseLocatedResult src,
+  cfSeed = _ _ => noServedLibraries,
+  cfHeads = _ _ _ => None,
+}
 
 -- The same check, one step before serialization — see `CheckJson`.  `medaka
 -- check --json` runs this rather than `checkJsonFile` so it can fold the
 -- target refusal into the SAME `{"files":[…]}` envelope, judged from the drive
--- it hands back.
+-- it hands back. The caller selects its stdlib readers through [files].
 export
-checkJsonFileParts : Bool ->
+checkJsonFileParts : CheckFiles ->
+  Bool ->
   String ->
   String ->
   String ->
   String ->
   <IO> (CheckJson, Bool, Option CheckDrive)
-checkJsonFileParts allowInternal rsrc csrc target stdlibDir =
+checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
   let src = readFileSafe target
-  let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
-  match loadProgramFilesLocatedE (_ => None) target roots
+  let roots = targetSearchRoots stdlibDir target
+  match loadProgramFilesUsing files.cfParse (_ => None) target roots
     Err le => (cjLoadFailure target src stdlibDir le, True, None)
-    Ok modsWithPath =>
+    Ok (modsWithPath, notes) =>
       let mods = map dropPathTriple modsWithPath
       -- #1362: one trust set guards every module count, as on human `check`.
-      let trusted = projectTrustedMods target roots stdlibDir mods
+      let (trusted, classes) = projectTrust target roots stdlibDir mods
       -- #2072: the FFI-stamp discriminator (stdlib-root ownership, NO
       -- `allow-internal` opt-out) — see `stdlibOwnedMods` in loader.mdk for
       -- why it is not `trusted` above.
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership target roots stdlibDir mods
-      let program = match modsWithPath
-        [m] => FrontFile m
-        _ => FrontGraph modsWithPath (desugaredModPairs modsWithPath)
+      let served = files.cfSeed ownedStdlib modsWithPath
       let chainKey = chainKeyOf target roots
       let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
+        diOwnershipKnown = True,
         diSibling = siblingPairsOf roots modsWithPath,
       }
+      let headed = files.cfHeads inputs served modsWithPath
+      let loaded = optionOr modsWithPath headed
+      let unmemoed = if isSome headed then served.slIds else []
       let front = frontEnd (stdlibExportsReader stdlibDir) (checkDriveReport
         chainKey) FrontInput {
         fiInputs = inputs,
         fiAllowInternal = allowInternal,
         fiTrusted = trusted,
+        fiClasses = classes,
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
-        fiPolicy = DriveUnblocked chainKey NoSteps,
-        fiProgram = program,
+        fiPolicy = DriveUnblockedServed chainKey NoSteps ServedFront {
+          sfServed = served,
+          sfHeaded = isSome headed,
+          sfFull = _ => frontProgramOf modsWithPath [],
+        },
+        fiProgram = frontProgramOf loaded unmemoed,
       }
       let (cj, hasErr) = match modsWithPath
         [(_, _, decls)] =>
           cjSingleParts target src decls (flatMap snd front.foDiags)
         _ => cjGraphParts target stdlibDir mods front.foDiags
-      (cj, hasErr, front.foDriven)
+      (cjWithOverrideNotes notes cj, hasErr, front.foDriven)
+
+-- The program [mods] as a front end reads it, the modules named by [unmemoed]
+-- desugared outside the memo.
+frontProgramOf : List (String, String, List Decl) -> List String -> FrontProgram
+frontProgramOf [m] _ = FrontFile m
+frontProgramOf mods unmemoed =
+  FrontGraph mods (desugarGraphSkipping unmemoed mods)
+
+-- A text with no file checked as `check` checks a file whose imports resolve
+-- over the stdlib alone: the load has no directory (`textEntry`), so a module of
+-- the working directory is unknown and no manifest is read.  The answer keeps
+-- `textEntry` as its `file`.
+export
+checkJsonText : String -> String -> String -> String -> <IO> (CheckJson, Bool)
+checkJsonText stdlibDir rsrc csrc src =
+  let load =
+    freshLoad
+      (path => if path == textEntry then Some src else None)
+      textEntry
+      -- Never `[]`: a load with no root would read `./medaka.toml`.
+      [stdlibDir]
+      rsrc
+      csrc
+  let (loaded, analysis) =
+    keyedLoad (stdlibExportsReader stdlibDir) (checkQuery load stdlibDir)
+  match loaded.jlResult
+    Err le => (cjLoadFailure textEntry src stdlibDir le, True)
+    Ok (modsWithPath, _) => match modsWithPath
+      [(_, _, decls)] =>
+        cjSingleParts textEntry src decls (flatMap snd analysis.paDiags)
+      _ =>
+        cjGraphParts
+          textEntry
+          stdlibDir
+          (map dropPathTriple modsWithPath)
+          analysis.paDiags
 
 -- The graph's test sibling pairs: every module, wherever it
 -- sits in the graph, whose file is the test sibling of a module the graph loaded
@@ -3203,6 +3883,29 @@ siblingPairsOf : List String ->
   <IO> List SiblingPair
 siblingPairsOf roots mods =
   flatMap ((mid, path, _) => siblingPairFor roots mods mid path) mods
+
+-- The inputs of a drive under [profile] when the graph's stdlib ownership is
+-- known ([flatEntry], [owned]) and its prelude decls were desugared from the
+-- sources [rsrc] and [csrc]; [sibling] is the graph's test sibling pairs.
+export
+preludeDriveInputs : Option TargetProfile ->
+  String ->
+  String ->
+  Bool ->
+  List String ->
+  List SiblingPair ->
+  DriveInputs
+preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor profile flatEntry owned |
+  diOwnershipKnown = True,
+  diPreludeKey = Some (preludeGeneration rsrc csrc),
+  diSibling = sibling,
+}
+
+-- The message of every type error in [report], module by module.
+export
+reportErrorMessages : TcReport -> List String
+reportErrorMessages report =
+  flatMap ((_, (_, errors, _)) => map tcMsg errors) report.trDiagnostics
 
 -- `siblingPairsOf` with the entry's sibling relation read off `path` rather than
 -- off the entry's own file: a scratch build (`medaka test`'s native runners) names
@@ -3229,8 +3932,9 @@ siblingPairFor : List String ->
   String ->
   <IO> List SiblingPair
 siblingPairFor roots mods mid path =
-  if endsWith "_test.mdk" (canonicalizePath path) then
-    let deps = readDeps (findProjectRootOrSelf (dirOf path))
+  if endsWith "_test.mdk" (canonicalOrSelf path) then
+    let home = entryDirOfRoots roots path
+    let deps = readDeps (findProjectRootOrSelf home)
     match siblingSubjectId deps roots path
       Some subject =>
         if anyList ((m, _, _) => m == subject) mods then
@@ -3290,6 +3994,7 @@ lastDecls (_ :: rest) = lastDecls rest
 -- module serializes exactly like one in the entry — same `P-*`/`L-*` code, same
 -- real range — only attributed to the MODULE's file and rendered against the
 -- module's OWN source.
+export
 checkJsonLoadErr : String ->
   String ->
   String ->
@@ -3297,35 +4002,14 @@ checkJsonLoadErr : String ->
   <IO> (CheckJson, Bool)
 checkJsonLoadErr _ _ _ (LoadParseFailed mpath msrc pe) =
   (CjRendered (cjParseErrJson mpath msrc pe), True)
-checkJsonLoadErr target src stdlibDir (LoadMsg lmsg) =
-  let mloc = do
-    mid <- unknownModuleIdOf lmsg
-    findImportLoc mid (parseLocated src)
-  let mhelp = do
-    _ <- unknownModuleIdOf lmsg
-    match availableModulesText stdlibDir
-      "" => None
-      txt => Some txt
-  let jmsg =
-    lmsg
-      ++ (match unknownModuleIdOf lmsg
-        None => ""
-        Some _ => availableModulesHint stdlibDir)
-  (
-    CjParts target [
-      (target, src, [Diag SevError (Coded RModuleLoad) jmsg mloc mhelp None]),
-    ],
-    True,
-  )
-checkJsonLoadErr target src _ le = match loadErrorSite target le
-  Some (code, m, file, fileSrc, loc) => (
-    CjParts target [
-      (
-        file,
-        optionOr src fileSrc,
-        [Diag SevError (Coded code) m loc None None],
-      ),
-    ],
-    True,
-  )
-  None => (CjParts target [(target, src, [])], True)
+checkJsonLoadErr target src stdlibDir le =
+  let (file, fsrc, Diag sev code msg loc _ fix) =
+    loadErrorDiag (Some stdlibDir) src target le
+  let help = match le
+    LoadMsg lmsg => do
+      _ <- unknownModuleIdOf lmsg
+      match availableModulesText stdlibDir
+        "" => None
+        txt => Some txt
+    _ => None
+  (CjParts target [(file, fsrc, [Diag sev code msg loc help fix])], True)

@@ -33,7 +33,7 @@ import lib.dbwriter.{
 }
 import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
-import string.{join, toUpper}
+import string.{join, toUpperAscii}
 import list.{findIndex, reverse, get}
 
 -- ---------------------------------------------------------------------------
@@ -368,12 +368,11 @@ refuseIpkIndex _ _ _ None = Ok ()
 -- The 0-based index of the column named `col` (case-insensitive, as SQL
 -- identifiers are).
 columnIndexOf : List Column -> String -> Option Int
-columnIndexOf cols col = colIdxGo cols (toUpper col) 0
+columnIndexOf cols col = findIndex named cols
+  where
+    target = toUpperAscii col
 
-colIdxGo : List Column -> String -> Int -> Option Int
-colIdxGo [] _ _ = None
-colIdxGo ((Column { colName, ... }) :: rest) target i =
-  if toUpper colName == target then Some i else colIdxGo rest target (i + 1)
+    named (Column { colName, ... }) = toUpperAscii colName == target
 
 -- Extract `(keyCell, rowid)` for the indexed column from every row, threading
 -- the auto-rowid.  The rowid derivation MIRRORS the table writer's

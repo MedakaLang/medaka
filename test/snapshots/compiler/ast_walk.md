@@ -1,5 +1,5 @@
 # META
-source_lines=348
+source_lines=369
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/ast_walk.mdk — exhaustive traversal of the raw (pre-desugar)
@@ -31,6 +31,7 @@ import frontend.ast.{
   MethodDefault(..),
   Pat,
   mapFunClause,
+  mapFieldAssign,
   PropParam,
   Section(..),
 }
@@ -78,7 +79,7 @@ public export data ExprKind =
   | KMethodRef
   | KDictApp
   | KVarAt
-  | KVarId
+  | KRef
   | KMethodAt
   | KDictAt
   | KLoc
@@ -115,9 +116,9 @@ exprKind (EBlock _) = KBlock
 exprKind (EDo _ _) = KDo
 exprKind (EStringInterp _) = KStringInterp
 exprKind (EGuards _) = KGuards
-exprKind (ERecordCreate _ _) = KRecordCreate
+exprKind (ERecordCreate _ _ _) = KRecordCreate
 exprKind (ERecordUpdate _ _ _) = KRecordUpdate
-exprKind (EVariantUpdate _ _ _) = KVariantUpdate
+exprKind (EVariantUpdate _ _ _ _) = KVariantUpdate
 exprKind (EMapLit _ _) = KMapLit
 exprKind (ESetLit _ _) = KSetLit
 exprKind (EAsPat _ _) = KAsPat
@@ -125,9 +126,9 @@ exprKind (EOrPat _) = KOrPat
 exprKind (EMethodRef _) = KMethodRef
 exprKind (EDictApp _) = KDictApp
 exprKind (EVarAt _ _) = KVarAt
-exprKind (EVarId _ _) = KVarId
-exprKind (EMethodAt _ _) = KMethodAt
-exprKind (EDictAt _ _) = KDictAt
+exprKind (ERef _ _) = KRef
+exprKind (EMethodAt _ _ _) = KMethodAt
+exprKind (EDictAt _ _ _) = KDictAt
 exprKind (ELoc _ _) = KLoc
 exprKind (EDoOrigin _ _) = KDoOrigin
 exprKind (ENumLit _ _ _) = KNumLit
@@ -162,9 +163,9 @@ childExprs (EBlock stmts) = flatMap stmtExprs stmts
 childExprs (EDo _ stmts) = flatMap stmtExprs stmts
 childExprs (EStringInterp parts) = flatMap interpPartExprs parts
 childExprs (EGuards arms) = flatMap guardArmExprs arms
-childExprs (ERecordCreate _ fs) = map fieldAssignExpr fs
+childExprs (ERecordCreate _ _ fs) = map fieldAssignExpr fs
 childExprs (ERecordUpdate e fs _) = e :: map fieldAssignExpr fs
-childExprs (EVariantUpdate _ e fs) = e :: map fieldAssignExpr fs
+childExprs (EVariantUpdate _ _ e fs) = e :: map fieldAssignExpr fs
 childExprs (EMapLit _ kvs) = flatMap kvExprs kvs
 childExprs (ESetLit _ es) = es
 childExprs (EAsPat _ e) = [e]
@@ -172,9 +173,9 @@ childExprs (EOrPat es) = es
 childExprs (EMethodRef _) = []
 childExprs (EDictApp _) = []
 childExprs (EVarAt _ _) = []
-childExprs (EVarId _ _) = []
-childExprs (EMethodAt _ _) = []
-childExprs (EDictAt _ _) = []
+childExprs (ERef _ _) = []
+childExprs (EMethodAt _ _ _) = []
+childExprs (EDictAt _ _ _) = []
 childExprs (ELoc _ e) = [e]
 childExprs (EDoOrigin _ e) = [e]
 childExprs (ENumLit _ _ _) = []
@@ -246,12 +247,12 @@ mapChildExprs g (EBlock stmts) = EBlock (map (mapDoStmt g) stmts)
 mapChildExprs g (EDo d stmts) = EDo d (map (mapDoStmt g) stmts)
 mapChildExprs g (EStringInterp parts) = EStringInterp (map (mapInterp g) parts)
 mapChildExprs g (EGuards arms) = EGuards (map (mapGuardArm g) arms)
-mapChildExprs g (ERecordCreate n fs) =
-  ERecordCreate n (map (mapFieldAssign g) fs)
+mapChildExprs g (ERecordCreate n org fs) =
+  ERecordCreate n org (map (mapFieldAssign g) fs)
 mapChildExprs g (ERecordUpdate e0 fs r) =
   ERecordUpdate (g e0) (map (mapFieldAssign g) fs) r
-mapChildExprs g (EVariantUpdate c e0 fs) =
-  EVariantUpdate c (g e0) (map (mapFieldAssign g) fs)
+mapChildExprs g (EVariantUpdate c org e0 fs) =
+  EVariantUpdate c org (g e0) (map (mapFieldAssign g) fs)
 mapChildExprs g (EMapLit n kvs) =
   EMapLit n (map (kv => (g (fst kv), g (snd kv))) kvs)
 mapChildExprs g (ESetLit n es) = ESetLit n (map g es)
@@ -260,9 +261,9 @@ mapChildExprs g (EOrPat es) = EOrPat (map g es)
 mapChildExprs _ (EMethodRef n) = EMethodRef n
 mapChildExprs _ (EDictApp n) = EDictApp n
 mapChildExprs _ (EVarAt n a) = EVarAt n a
-mapChildExprs _ (EVarId n i) = EVarId n i
-mapChildExprs _ (EMethodAt n ev) = EMethodAt n ev
-mapChildExprs _ (EDictAt n ev) = EDictAt n ev
+mapChildExprs _ (ERef n i) = ERef n i
+mapChildExprs _ (EMethodAt n r ev) = EMethodAt n r ev
+mapChildExprs _ (EDictAt n r ev) = EDictAt n r ev
 mapChildExprs g (ELoc l e) = ELoc l (g e)
 mapChildExprs g (EDoOrigin l e) = EDoOrigin l (g e)
 mapChildExprs _ (ENumLit n ev lexeme) = ENumLit n ev lexeme
@@ -287,9 +288,6 @@ mapSection _ (SecBare op) = SecBare op
 mapSection g (SecRight op e) = SecRight op (g e)
 mapSection g (SecLeft e op) = SecLeft (g e) op
 
-mapFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
-mapFieldAssign g (FieldAssign n v) = FieldAssign n (g v)
-
 mapDoStmt : (Expr -> Expr) -> DoStmt -> DoStmt
 mapDoStmt g (DoExpr e) = DoExpr (g e)
 mapDoStmt g (DoBind p e) = DoBind p (g e)
@@ -313,6 +311,29 @@ public export data BodyOwner =
   | OwnerLetGroup String (List Pat)
 
 public export data DeclBody = DeclBody BodyOwner Expr
+
+-- Apply the traversal once at each expression root of the declaration.
+export
+mapDeclBodies : (Expr -> Expr) -> Decl -> Decl
+mapDeclBodies f (DFunDef pub n ps e site bid) = DFunDef pub n ps (f e) site bid
+mapDeclBodies f (d@(DInterface { methods, ... })) =
+  DInterface { d | methods = map (mapIfaceMethod f) methods }
+mapDeclBodies f (d@(DImpl { methods, ... })) =
+  DImpl { d | methods = map (mapImplMethod f) methods }
+mapDeclBodies f (DProp pub name params body) = DProp pub name params (f body)
+mapDeclBodies f (DTest pub name body) = DTest pub name (f body)
+mapDeclBodies f (DAttrib attrs d) = DAttrib attrs (mapDeclBodies f d)
+mapDeclBodies f (DLetGroup pub binds) = DLetGroup pub (map (mapLetBind f) binds)
+mapDeclBodies _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
+  d
+
+mapIfaceMethod : (Expr -> Expr) -> IfaceMethod -> IfaceMethod
+mapIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
+mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
+  IfaceMethod n ty (Some (MethodDefault (map (mapFunClause f) cs))) mloc
+
+mapImplMethod : (Expr -> Expr) -> ImplMethod -> ImplMethod
+mapImplMethod f (ImplMethod n ps e) = ImplMethod n ps (f e)
 
 -- Every expression body directly held by one top-level declaration, in source
 -- order; an attributed declaration yields the bodies of the one it wraps.
@@ -351,10 +372,10 @@ letGroupBodies : LetBind -> List DeclBody
 letGroupBodies (LetBind name clauses _ _) =
   map ((FunClause ps body) => DeclBody (OwnerLetGroup name ps) body) clauses
 # DESUGAR
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" false) (mem "mapFunClause" false) (mem "PropParam" false) (mem "Section" true))))
-(DData Public "ExprKind" () ((variant "KLit" (ConPos)) (variant "KVar" (ConPos)) (variant "KApp" (ConPos)) (variant "KLam" (ConPos)) (variant "KLet" (ConPos)) (variant "KMatch" (ConPos)) (variant "KIf" (ConPos)) (variant "KBinOp" (ConPos)) (variant "KUnOp" (ConPos)) (variant "KInfix" (ConPos)) (variant "KFieldAccess" (ConPos)) (variant "KTuple" (ConPos)) (variant "KListLit" (ConPos)) (variant "KArrayLit" (ConPos)) (variant "KRangeList" (ConPos)) (variant "KRangeArray" (ConPos)) (variant "KSlice" (ConPos)) (variant "KLetGroup" (ConPos)) (variant "KSection" (ConPos)) (variant "KIndex" (ConPos)) (variant "KAnnot" (ConPos)) (variant "KHeadAnnot" (ConPos)) (variant "KBlock" (ConPos)) (variant "KDo" (ConPos)) (variant "KStringInterp" (ConPos)) (variant "KGuards" (ConPos)) (variant "KRecordCreate" (ConPos)) (variant "KRecordUpdate" (ConPos)) (variant "KVariantUpdate" (ConPos)) (variant "KMapLit" (ConPos)) (variant "KSetLit" (ConPos)) (variant "KAsPat" (ConPos)) (variant "KOrPat" (ConPos)) (variant "KMethodRef" (ConPos)) (variant "KDictApp" (ConPos)) (variant "KVarAt" (ConPos)) (variant "KVarId" (ConPos)) (variant "KMethodAt" (ConPos)) (variant "KDictAt" (ConPos)) (variant "KLoc" (ConPos)) (variant "KDoOrigin" (ConPos)) (variant "KNumLit" (ConPos)) (variant "KWideLit" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "ExprKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "KLit") (PCon "KLit")) () (EVar "True")) (arm (PTuple (PCon "KVar") (PCon "KVar")) () (EVar "True")) (arm (PTuple (PCon "KApp") (PCon "KApp")) () (EVar "True")) (arm (PTuple (PCon "KLam") (PCon "KLam")) () (EVar "True")) (arm (PTuple (PCon "KLet") (PCon "KLet")) () (EVar "True")) (arm (PTuple (PCon "KMatch") (PCon "KMatch")) () (EVar "True")) (arm (PTuple (PCon "KIf") (PCon "KIf")) () (EVar "True")) (arm (PTuple (PCon "KBinOp") (PCon "KBinOp")) () (EVar "True")) (arm (PTuple (PCon "KUnOp") (PCon "KUnOp")) () (EVar "True")) (arm (PTuple (PCon "KInfix") (PCon "KInfix")) () (EVar "True")) (arm (PTuple (PCon "KFieldAccess") (PCon "KFieldAccess")) () (EVar "True")) (arm (PTuple (PCon "KTuple") (PCon "KTuple")) () (EVar "True")) (arm (PTuple (PCon "KListLit") (PCon "KListLit")) () (EVar "True")) (arm (PTuple (PCon "KArrayLit") (PCon "KArrayLit")) () (EVar "True")) (arm (PTuple (PCon "KRangeList") (PCon "KRangeList")) () (EVar "True")) (arm (PTuple (PCon "KRangeArray") (PCon "KRangeArray")) () (EVar "True")) (arm (PTuple (PCon "KSlice") (PCon "KSlice")) () (EVar "True")) (arm (PTuple (PCon "KLetGroup") (PCon "KLetGroup")) () (EVar "True")) (arm (PTuple (PCon "KSection") (PCon "KSection")) () (EVar "True")) (arm (PTuple (PCon "KIndex") (PCon "KIndex")) () (EVar "True")) (arm (PTuple (PCon "KAnnot") (PCon "KAnnot")) () (EVar "True")) (arm (PTuple (PCon "KHeadAnnot") (PCon "KHeadAnnot")) () (EVar "True")) (arm (PTuple (PCon "KBlock") (PCon "KBlock")) () (EVar "True")) (arm (PTuple (PCon "KDo") (PCon "KDo")) () (EVar "True")) (arm (PTuple (PCon "KStringInterp") (PCon "KStringInterp")) () (EVar "True")) (arm (PTuple (PCon "KGuards") (PCon "KGuards")) () (EVar "True")) (arm (PTuple (PCon "KRecordCreate") (PCon "KRecordCreate")) () (EVar "True")) (arm (PTuple (PCon "KRecordUpdate") (PCon "KRecordUpdate")) () (EVar "True")) (arm (PTuple (PCon "KVariantUpdate") (PCon "KVariantUpdate")) () (EVar "True")) (arm (PTuple (PCon "KMapLit") (PCon "KMapLit")) () (EVar "True")) (arm (PTuple (PCon "KSetLit") (PCon "KSetLit")) () (EVar "True")) (arm (PTuple (PCon "KAsPat") (PCon "KAsPat")) () (EVar "True")) (arm (PTuple (PCon "KOrPat") (PCon "KOrPat")) () (EVar "True")) (arm (PTuple (PCon "KMethodRef") (PCon "KMethodRef")) () (EVar "True")) (arm (PTuple (PCon "KDictApp") (PCon "KDictApp")) () (EVar "True")) (arm (PTuple (PCon "KVarAt") (PCon "KVarAt")) () (EVar "True")) (arm (PTuple (PCon "KVarId") (PCon "KVarId")) () (EVar "True")) (arm (PTuple (PCon "KMethodAt") (PCon "KMethodAt")) () (EVar "True")) (arm (PTuple (PCon "KDictAt") (PCon "KDictAt")) () (EVar "True")) (arm (PTuple (PCon "KLoc") (PCon "KLoc")) () (EVar "True")) (arm (PTuple (PCon "KDoOrigin") (PCon "KDoOrigin")) () (EVar "True")) (arm (PTuple (PCon "KNumLit") (PCon "KNumLit")) () (EVar "True")) (arm (PTuple (PCon "KWideLit") (PCon "KWideLit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "ExprKind")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "KLit") () (ELit (LString "KLit"))) (arm (PCon "KVar") () (ELit (LString "KVar"))) (arm (PCon "KApp") () (ELit (LString "KApp"))) (arm (PCon "KLam") () (ELit (LString "KLam"))) (arm (PCon "KLet") () (ELit (LString "KLet"))) (arm (PCon "KMatch") () (ELit (LString "KMatch"))) (arm (PCon "KIf") () (ELit (LString "KIf"))) (arm (PCon "KBinOp") () (ELit (LString "KBinOp"))) (arm (PCon "KUnOp") () (ELit (LString "KUnOp"))) (arm (PCon "KInfix") () (ELit (LString "KInfix"))) (arm (PCon "KFieldAccess") () (ELit (LString "KFieldAccess"))) (arm (PCon "KTuple") () (ELit (LString "KTuple"))) (arm (PCon "KListLit") () (ELit (LString "KListLit"))) (arm (PCon "KArrayLit") () (ELit (LString "KArrayLit"))) (arm (PCon "KRangeList") () (ELit (LString "KRangeList"))) (arm (PCon "KRangeArray") () (ELit (LString "KRangeArray"))) (arm (PCon "KSlice") () (ELit (LString "KSlice"))) (arm (PCon "KLetGroup") () (ELit (LString "KLetGroup"))) (arm (PCon "KSection") () (ELit (LString "KSection"))) (arm (PCon "KIndex") () (ELit (LString "KIndex"))) (arm (PCon "KAnnot") () (ELit (LString "KAnnot"))) (arm (PCon "KHeadAnnot") () (ELit (LString "KHeadAnnot"))) (arm (PCon "KBlock") () (ELit (LString "KBlock"))) (arm (PCon "KDo") () (ELit (LString "KDo"))) (arm (PCon "KStringInterp") () (ELit (LString "KStringInterp"))) (arm (PCon "KGuards") () (ELit (LString "KGuards"))) (arm (PCon "KRecordCreate") () (ELit (LString "KRecordCreate"))) (arm (PCon "KRecordUpdate") () (ELit (LString "KRecordUpdate"))) (arm (PCon "KVariantUpdate") () (ELit (LString "KVariantUpdate"))) (arm (PCon "KMapLit") () (ELit (LString "KMapLit"))) (arm (PCon "KSetLit") () (ELit (LString "KSetLit"))) (arm (PCon "KAsPat") () (ELit (LString "KAsPat"))) (arm (PCon "KOrPat") () (ELit (LString "KOrPat"))) (arm (PCon "KMethodRef") () (ELit (LString "KMethodRef"))) (arm (PCon "KDictApp") () (ELit (LString "KDictApp"))) (arm (PCon "KVarAt") () (ELit (LString "KVarAt"))) (arm (PCon "KVarId") () (ELit (LString "KVarId"))) (arm (PCon "KMethodAt") () (ELit (LString "KMethodAt"))) (arm (PCon "KDictAt") () (ELit (LString "KDictAt"))) (arm (PCon "KLoc") () (ELit (LString "KLoc"))) (arm (PCon "KDoOrigin") () (ELit (LString "KDoOrigin"))) (arm (PCon "KNumLit") () (ELit (LString "KNumLit"))) (arm (PCon "KWideLit") () (ELit (LString "KWideLit")))))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" false) (mem "mapFunClause" false) (mem "mapFieldAssign" false) (mem "PropParam" false) (mem "Section" true))))
+(DData Public "ExprKind" () ((variant "KLit" (ConPos)) (variant "KVar" (ConPos)) (variant "KApp" (ConPos)) (variant "KLam" (ConPos)) (variant "KLet" (ConPos)) (variant "KMatch" (ConPos)) (variant "KIf" (ConPos)) (variant "KBinOp" (ConPos)) (variant "KUnOp" (ConPos)) (variant "KInfix" (ConPos)) (variant "KFieldAccess" (ConPos)) (variant "KTuple" (ConPos)) (variant "KListLit" (ConPos)) (variant "KArrayLit" (ConPos)) (variant "KRangeList" (ConPos)) (variant "KRangeArray" (ConPos)) (variant "KSlice" (ConPos)) (variant "KLetGroup" (ConPos)) (variant "KSection" (ConPos)) (variant "KIndex" (ConPos)) (variant "KAnnot" (ConPos)) (variant "KHeadAnnot" (ConPos)) (variant "KBlock" (ConPos)) (variant "KDo" (ConPos)) (variant "KStringInterp" (ConPos)) (variant "KGuards" (ConPos)) (variant "KRecordCreate" (ConPos)) (variant "KRecordUpdate" (ConPos)) (variant "KVariantUpdate" (ConPos)) (variant "KMapLit" (ConPos)) (variant "KSetLit" (ConPos)) (variant "KAsPat" (ConPos)) (variant "KOrPat" (ConPos)) (variant "KMethodRef" (ConPos)) (variant "KDictApp" (ConPos)) (variant "KVarAt" (ConPos)) (variant "KRef" (ConPos)) (variant "KMethodAt" (ConPos)) (variant "KDictAt" (ConPos)) (variant "KLoc" (ConPos)) (variant "KDoOrigin" (ConPos)) (variant "KNumLit" (ConPos)) (variant "KWideLit" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "ExprKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "KLit") (PCon "KLit")) () (EVar "True")) (arm (PTuple (PCon "KVar") (PCon "KVar")) () (EVar "True")) (arm (PTuple (PCon "KApp") (PCon "KApp")) () (EVar "True")) (arm (PTuple (PCon "KLam") (PCon "KLam")) () (EVar "True")) (arm (PTuple (PCon "KLet") (PCon "KLet")) () (EVar "True")) (arm (PTuple (PCon "KMatch") (PCon "KMatch")) () (EVar "True")) (arm (PTuple (PCon "KIf") (PCon "KIf")) () (EVar "True")) (arm (PTuple (PCon "KBinOp") (PCon "KBinOp")) () (EVar "True")) (arm (PTuple (PCon "KUnOp") (PCon "KUnOp")) () (EVar "True")) (arm (PTuple (PCon "KInfix") (PCon "KInfix")) () (EVar "True")) (arm (PTuple (PCon "KFieldAccess") (PCon "KFieldAccess")) () (EVar "True")) (arm (PTuple (PCon "KTuple") (PCon "KTuple")) () (EVar "True")) (arm (PTuple (PCon "KListLit") (PCon "KListLit")) () (EVar "True")) (arm (PTuple (PCon "KArrayLit") (PCon "KArrayLit")) () (EVar "True")) (arm (PTuple (PCon "KRangeList") (PCon "KRangeList")) () (EVar "True")) (arm (PTuple (PCon "KRangeArray") (PCon "KRangeArray")) () (EVar "True")) (arm (PTuple (PCon "KSlice") (PCon "KSlice")) () (EVar "True")) (arm (PTuple (PCon "KLetGroup") (PCon "KLetGroup")) () (EVar "True")) (arm (PTuple (PCon "KSection") (PCon "KSection")) () (EVar "True")) (arm (PTuple (PCon "KIndex") (PCon "KIndex")) () (EVar "True")) (arm (PTuple (PCon "KAnnot") (PCon "KAnnot")) () (EVar "True")) (arm (PTuple (PCon "KHeadAnnot") (PCon "KHeadAnnot")) () (EVar "True")) (arm (PTuple (PCon "KBlock") (PCon "KBlock")) () (EVar "True")) (arm (PTuple (PCon "KDo") (PCon "KDo")) () (EVar "True")) (arm (PTuple (PCon "KStringInterp") (PCon "KStringInterp")) () (EVar "True")) (arm (PTuple (PCon "KGuards") (PCon "KGuards")) () (EVar "True")) (arm (PTuple (PCon "KRecordCreate") (PCon "KRecordCreate")) () (EVar "True")) (arm (PTuple (PCon "KRecordUpdate") (PCon "KRecordUpdate")) () (EVar "True")) (arm (PTuple (PCon "KVariantUpdate") (PCon "KVariantUpdate")) () (EVar "True")) (arm (PTuple (PCon "KMapLit") (PCon "KMapLit")) () (EVar "True")) (arm (PTuple (PCon "KSetLit") (PCon "KSetLit")) () (EVar "True")) (arm (PTuple (PCon "KAsPat") (PCon "KAsPat")) () (EVar "True")) (arm (PTuple (PCon "KOrPat") (PCon "KOrPat")) () (EVar "True")) (arm (PTuple (PCon "KMethodRef") (PCon "KMethodRef")) () (EVar "True")) (arm (PTuple (PCon "KDictApp") (PCon "KDictApp")) () (EVar "True")) (arm (PTuple (PCon "KVarAt") (PCon "KVarAt")) () (EVar "True")) (arm (PTuple (PCon "KRef") (PCon "KRef")) () (EVar "True")) (arm (PTuple (PCon "KMethodAt") (PCon "KMethodAt")) () (EVar "True")) (arm (PTuple (PCon "KDictAt") (PCon "KDictAt")) () (EVar "True")) (arm (PTuple (PCon "KLoc") (PCon "KLoc")) () (EVar "True")) (arm (PTuple (PCon "KDoOrigin") (PCon "KDoOrigin")) () (EVar "True")) (arm (PTuple (PCon "KNumLit") (PCon "KNumLit")) () (EVar "True")) (arm (PTuple (PCon "KWideLit") (PCon "KWideLit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "ExprKind")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "KLit") () (ELit (LString "KLit"))) (arm (PCon "KVar") () (ELit (LString "KVar"))) (arm (PCon "KApp") () (ELit (LString "KApp"))) (arm (PCon "KLam") () (ELit (LString "KLam"))) (arm (PCon "KLet") () (ELit (LString "KLet"))) (arm (PCon "KMatch") () (ELit (LString "KMatch"))) (arm (PCon "KIf") () (ELit (LString "KIf"))) (arm (PCon "KBinOp") () (ELit (LString "KBinOp"))) (arm (PCon "KUnOp") () (ELit (LString "KUnOp"))) (arm (PCon "KInfix") () (ELit (LString "KInfix"))) (arm (PCon "KFieldAccess") () (ELit (LString "KFieldAccess"))) (arm (PCon "KTuple") () (ELit (LString "KTuple"))) (arm (PCon "KListLit") () (ELit (LString "KListLit"))) (arm (PCon "KArrayLit") () (ELit (LString "KArrayLit"))) (arm (PCon "KRangeList") () (ELit (LString "KRangeList"))) (arm (PCon "KRangeArray") () (ELit (LString "KRangeArray"))) (arm (PCon "KSlice") () (ELit (LString "KSlice"))) (arm (PCon "KLetGroup") () (ELit (LString "KLetGroup"))) (arm (PCon "KSection") () (ELit (LString "KSection"))) (arm (PCon "KIndex") () (ELit (LString "KIndex"))) (arm (PCon "KAnnot") () (ELit (LString "KAnnot"))) (arm (PCon "KHeadAnnot") () (ELit (LString "KHeadAnnot"))) (arm (PCon "KBlock") () (ELit (LString "KBlock"))) (arm (PCon "KDo") () (ELit (LString "KDo"))) (arm (PCon "KStringInterp") () (ELit (LString "KStringInterp"))) (arm (PCon "KGuards") () (ELit (LString "KGuards"))) (arm (PCon "KRecordCreate") () (ELit (LString "KRecordCreate"))) (arm (PCon "KRecordUpdate") () (ELit (LString "KRecordUpdate"))) (arm (PCon "KVariantUpdate") () (ELit (LString "KVariantUpdate"))) (arm (PCon "KMapLit") () (ELit (LString "KMapLit"))) (arm (PCon "KSetLit") () (ELit (LString "KSetLit"))) (arm (PCon "KAsPat") () (ELit (LString "KAsPat"))) (arm (PCon "KOrPat") () (ELit (LString "KOrPat"))) (arm (PCon "KMethodRef") () (ELit (LString "KMethodRef"))) (arm (PCon "KDictApp") () (ELit (LString "KDictApp"))) (arm (PCon "KVarAt") () (ELit (LString "KVarAt"))) (arm (PCon "KRef") () (ELit (LString "KRef"))) (arm (PCon "KMethodAt") () (ELit (LString "KMethodAt"))) (arm (PCon "KDictAt") () (ELit (LString "KDictAt"))) (arm (PCon "KLoc") () (ELit (LString "KLoc"))) (arm (PCon "KDoOrigin") () (ELit (LString "KDoOrigin"))) (arm (PCon "KNumLit") () (ELit (LString "KNumLit"))) (arm (PCon "KWideLit") () (ELit (LString "KWideLit")))))))
 (DTypeSig true "exprKind" (TyFun (TyCon "Expr") (TyCon "ExprKind")))
 (DFunDef false "exprKind" ((PCon "ELit" PWild)) (EVar "KLit"))
 (DFunDef false "exprKind" ((PCon "EVar" PWild)) (EVar "KVar"))
@@ -382,9 +403,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "exprKind" ((PCon "EDo" PWild PWild)) (EVar "KDo"))
 (DFunDef false "exprKind" ((PCon "EStringInterp" PWild)) (EVar "KStringInterp"))
 (DFunDef false "exprKind" ((PCon "EGuards" PWild)) (EVar "KGuards"))
-(DFunDef false "exprKind" ((PCon "ERecordCreate" PWild PWild)) (EVar "KRecordCreate"))
+(DFunDef false "exprKind" ((PCon "ERecordCreate" PWild PWild PWild)) (EVar "KRecordCreate"))
 (DFunDef false "exprKind" ((PCon "ERecordUpdate" PWild PWild PWild)) (EVar "KRecordUpdate"))
-(DFunDef false "exprKind" ((PCon "EVariantUpdate" PWild PWild PWild)) (EVar "KVariantUpdate"))
+(DFunDef false "exprKind" ((PCon "EVariantUpdate" PWild PWild PWild PWild)) (EVar "KVariantUpdate"))
 (DFunDef false "exprKind" ((PCon "EMapLit" PWild PWild)) (EVar "KMapLit"))
 (DFunDef false "exprKind" ((PCon "ESetLit" PWild PWild)) (EVar "KSetLit"))
 (DFunDef false "exprKind" ((PCon "EAsPat" PWild PWild)) (EVar "KAsPat"))
@@ -392,9 +413,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "exprKind" ((PCon "EMethodRef" PWild)) (EVar "KMethodRef"))
 (DFunDef false "exprKind" ((PCon "EDictApp" PWild)) (EVar "KDictApp"))
 (DFunDef false "exprKind" ((PCon "EVarAt" PWild PWild)) (EVar "KVarAt"))
-(DFunDef false "exprKind" ((PCon "EVarId" PWild PWild)) (EVar "KVarId"))
-(DFunDef false "exprKind" ((PCon "EMethodAt" PWild PWild)) (EVar "KMethodAt"))
-(DFunDef false "exprKind" ((PCon "EDictAt" PWild PWild)) (EVar "KDictAt"))
+(DFunDef false "exprKind" ((PCon "ERef" PWild PWild)) (EVar "KRef"))
+(DFunDef false "exprKind" ((PCon "EMethodAt" PWild PWild PWild)) (EVar "KMethodAt"))
+(DFunDef false "exprKind" ((PCon "EDictAt" PWild PWild PWild)) (EVar "KDictAt"))
 (DFunDef false "exprKind" ((PCon "ELoc" PWild PWild)) (EVar "KLoc"))
 (DFunDef false "exprKind" ((PCon "EDoOrigin" PWild PWild)) (EVar "KDoOrigin"))
 (DFunDef false "exprKind" ((PCon "ENumLit" PWild PWild PWild)) (EVar "KNumLit"))
@@ -426,9 +447,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "childExprs" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "stmtExprs")) (EVar "stmts")))
 (DFunDef false "childExprs" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EVar "flatMap") (EVar "interpPartExprs")) (EVar "parts")))
 (DFunDef false "childExprs" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EVar "flatMap") (EVar "guardArmExprs")) (EVar "arms")))
-(DFunDef false "childExprs" ((PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EVar "map") (EVar "fieldAssignExpr")) (EVar "fs")))
+(DFunDef false "childExprs" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "map") (EVar "fieldAssignExpr")) (EVar "fs")))
 (DFunDef false "childExprs" ((PCon "ERecordUpdate" (PVar "e") (PVar "fs") PWild)) (EBinOp "::" (EVar "e") (EApp (EApp (EVar "map") (EVar "fieldAssignExpr")) (EVar "fs"))))
-(DFunDef false "childExprs" ((PCon "EVariantUpdate" PWild (PVar "e") (PVar "fs"))) (EBinOp "::" (EVar "e") (EApp (EApp (EVar "map") (EVar "fieldAssignExpr")) (EVar "fs"))))
+(DFunDef false "childExprs" ((PCon "EVariantUpdate" PWild PWild (PVar "e") (PVar "fs"))) (EBinOp "::" (EVar "e") (EApp (EApp (EVar "map") (EVar "fieldAssignExpr")) (EVar "fs"))))
 (DFunDef false "childExprs" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EVar "flatMap") (EVar "kvExprs")) (EVar "kvs")))
 (DFunDef false "childExprs" ((PCon "ESetLit" PWild (PVar "es"))) (EVar "es"))
 (DFunDef false "childExprs" ((PCon "EAsPat" PWild (PVar "e"))) (EListLit (EVar "e")))
@@ -436,9 +457,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "childExprs" ((PCon "EMethodRef" PWild)) (EListLit))
 (DFunDef false "childExprs" ((PCon "EDictApp" PWild)) (EListLit))
 (DFunDef false "childExprs" ((PCon "EVarAt" PWild PWild)) (EListLit))
-(DFunDef false "childExprs" ((PCon "EVarId" PWild PWild)) (EListLit))
-(DFunDef false "childExprs" ((PCon "EMethodAt" PWild PWild)) (EListLit))
-(DFunDef false "childExprs" ((PCon "EDictAt" PWild PWild)) (EListLit))
+(DFunDef false "childExprs" ((PCon "ERef" PWild PWild)) (EListLit))
+(DFunDef false "childExprs" ((PCon "EMethodAt" PWild PWild PWild)) (EListLit))
+(DFunDef false "childExprs" ((PCon "EDictAt" PWild PWild PWild)) (EListLit))
 (DFunDef false "childExprs" ((PCon "ELoc" PWild (PVar "e"))) (EListLit (EVar "e")))
 (DFunDef false "childExprs" ((PCon "EDoOrigin" PWild (PVar "e"))) (EListLit (EVar "e")))
 (DFunDef false "childExprs" ((PCon "ENumLit" PWild PWild PWild)) (EListLit))
@@ -496,9 +517,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "EDo") (EVar "d")) (EApp (EApp (EVar "map") (EApp (EVar "mapDoStmt") (EVar "g"))) (EVar "stmts"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EStringInterp" (PVar "parts"))) (EApp (EVar "EStringInterp") (EApp (EApp (EVar "map") (EApp (EVar "mapInterp") (EVar "g"))) (EVar "parts"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EGuards" (PVar "arms"))) (EApp (EVar "EGuards") (EApp (EApp (EVar "map") (EApp (EVar "mapGuardArm") (EVar "g"))) (EVar "arms"))))
-(DFunDef false "mapChildExprs" ((PVar "g") (PCon "ERecordCreate" (PVar "n") (PVar "fs"))) (EApp (EApp (EVar "ERecordCreate") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
+(DFunDef false "mapChildExprs" ((PVar "g") (PCon "ERecordCreate" (PVar "n") (PVar "org") (PVar "fs"))) (EApp (EApp (EApp (EVar "ERecordCreate") (EVar "n")) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ERecordUpdate" (PVar "e0") (PVar "fs") (PVar "r"))) (EApp (EApp (EApp (EVar "ERecordUpdate") (EApp (EVar "g") (EVar "e0"))) (EApp (EApp (EVar "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))) (EVar "r")))
-(DFunDef false "mapChildExprs" ((PVar "g") (PCon "EVariantUpdate" (PVar "c") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "c")) (EApp (EVar "g") (EVar "e0"))) (EApp (EApp (EVar "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
+(DFunDef false "mapChildExprs" ((PVar "g") (PCon "EVariantUpdate" (PVar "c") (PVar "org") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "c")) (EVar "org")) (EApp (EVar "g") (EVar "e0"))) (EApp (EApp (EVar "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EMapLit" (PVar "n") (PVar "kvs"))) (EApp (EApp (EVar "EMapLit") (EVar "n")) (EApp (EApp (EVar "map") (ELam ((PVar "kv")) (ETuple (EApp (EVar "g") (EApp (EVar "fst") (EVar "kv"))) (EApp (EVar "g") (EApp (EVar "snd") (EVar "kv")))))) (EVar "kvs"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "ESetLit") (EVar "n")) (EApp (EApp (EVar "map") (EVar "g")) (EVar "es"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EAsPat" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "EAsPat") (EVar "x")) (EApp (EVar "g") (EVar "e"))))
@@ -506,9 +527,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapChildExprs" (PWild (PCon "EMethodRef" (PVar "n"))) (EApp (EVar "EMethodRef") (EVar "n")))
 (DFunDef false "mapChildExprs" (PWild (PCon "EDictApp" (PVar "n"))) (EApp (EVar "EDictApp") (EVar "n")))
 (DFunDef false "mapChildExprs" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EVarId" (PVar "n") (PVar "i"))) (EApp (EApp (EVar "EVarId") (EVar "n")) (EVar "i")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EMethodAt" (PVar "n") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "ev")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EDictAt" (PVar "n") (PVar "ev"))) (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "ev")))
+(DFunDef false "mapChildExprs" (PWild (PCon "ERef" (PVar "n") (PVar "i"))) (EApp (EApp (EVar "ERef") (EVar "n")) (EVar "i")))
+(DFunDef false "mapChildExprs" (PWild (PCon "EMethodAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EVar "ev")))
+(DFunDef false "mapChildExprs" (PWild (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "r")) (EVar "ev")))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ELoc" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapChildExprs" (PWild (PCon "ENumLit" (PVar "n") (PVar "ev") (PVar "lexeme"))) (EApp (EApp (EApp (EVar "ENumLit") (EVar "n")) (EVar "ev")) (EVar "lexeme")))
@@ -526,8 +547,6 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapSection" (PWild (PCon "SecBare" (PVar "op"))) (EApp (EVar "SecBare") (EVar "op")))
 (DFunDef false "mapSection" ((PVar "g") (PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapSection" ((PVar "g") (PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "SecLeft") (EApp (EVar "g") (EVar "e"))) (EVar "op")))
-(DTypeSig false "mapFieldAssign" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign"))))
-(DFunDef false "mapFieldAssign" ((PVar "g") (PCon "FieldAssign" (PVar "n") (PVar "v"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EVar "g") (EVar "v"))))
 (DTypeSig false "mapDoStmt" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "DoStmt") (TyCon "DoStmt"))))
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoExpr" (PVar "e"))) (EApp (EVar "DoExpr") (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EVar "p")) (EApp (EVar "g") (EVar "e"))))
@@ -539,6 +558,20 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapInterp" ((PVar "g") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EVar "g") (EVar "e"))))
 (DData Public "BodyOwner" () ((variant "OwnerClause" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")))) (variant "OwnerImplMethod" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")))) (variant "OwnerIfaceDefault" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")))) (variant "OwnerTest" (ConPos (TyCon "String"))) (variant "OwnerProp" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "PropParam")))) (variant "OwnerLetGroup" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat"))))) ())
 (DData Public "DeclBody" () ((variant "DeclBody" (ConPos (TyCon "BodyOwner") (TyCon "Expr")))) ())
+(DTypeSig true "mapDeclBodies" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))) (EVar "site")) (EVar "bid")))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "mapIfaceMethod") (EVar "f"))) (EVar "methods"))))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "mapImplMethod") (EVar "f"))) (EVar "methods"))))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EApp (EVar "f") (EVar "body"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EVar "f") (EVar "body"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "mapDeclBodies") (EVar "f")) (EVar "d"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EVar "map") (EApp (EVar "mapLetBind") (EVar "f"))) (EVar "binds"))))
+(DFunDef false "mapDeclBodies" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
+(DTypeSig false "mapIfaceMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
+(DFunDef false "mapIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
+(DFunDef false "mapIfaceMethod" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "mapFunClause") (EVar "f"))) (EVar "cs"))))) (EVar "mloc")))
+(DTypeSig false "mapImplMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
+(DFunDef false "mapImplMethod" ((PVar "f") (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))))
 (DTypeSig true "declBodies" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "DeclBody"))))
 (DFunDef false "declBodies" ((PCon "DTypeSig" PWild PWild PWild PWild)) (EListLit))
 (DFunDef false "declBodies" ((PCon "DExtern" PWild)) (EListLit))
@@ -562,10 +595,10 @@ letGroupBodies (LetBind name clauses _ _) =
 (DTypeSig false "letGroupBodies" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "DeclBody"))))
 (DFunDef false "letGroupBodies" ((PCon "LetBind" (PVar "name") (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "map") (ELam ((PCon "FunClause" (PVar "ps") (PVar "body"))) (EApp (EApp (EVar "DeclBody") (EApp (EApp (EVar "OwnerLetGroup") (EVar "name")) (EVar "ps"))) (EVar "body")))) (EVar "clauses")))
 # MARK
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" false) (mem "mapFunClause" false) (mem "PropParam" false) (mem "Section" true))))
-(DData Public "ExprKind" () ((variant "KLit" (ConPos)) (variant "KVar" (ConPos)) (variant "KApp" (ConPos)) (variant "KLam" (ConPos)) (variant "KLet" (ConPos)) (variant "KMatch" (ConPos)) (variant "KIf" (ConPos)) (variant "KBinOp" (ConPos)) (variant "KUnOp" (ConPos)) (variant "KInfix" (ConPos)) (variant "KFieldAccess" (ConPos)) (variant "KTuple" (ConPos)) (variant "KListLit" (ConPos)) (variant "KArrayLit" (ConPos)) (variant "KRangeList" (ConPos)) (variant "KRangeArray" (ConPos)) (variant "KSlice" (ConPos)) (variant "KLetGroup" (ConPos)) (variant "KSection" (ConPos)) (variant "KIndex" (ConPos)) (variant "KAnnot" (ConPos)) (variant "KHeadAnnot" (ConPos)) (variant "KBlock" (ConPos)) (variant "KDo" (ConPos)) (variant "KStringInterp" (ConPos)) (variant "KGuards" (ConPos)) (variant "KRecordCreate" (ConPos)) (variant "KRecordUpdate" (ConPos)) (variant "KVariantUpdate" (ConPos)) (variant "KMapLit" (ConPos)) (variant "KSetLit" (ConPos)) (variant "KAsPat" (ConPos)) (variant "KOrPat" (ConPos)) (variant "KMethodRef" (ConPos)) (variant "KDictApp" (ConPos)) (variant "KVarAt" (ConPos)) (variant "KVarId" (ConPos)) (variant "KMethodAt" (ConPos)) (variant "KDictAt" (ConPos)) (variant "KLoc" (ConPos)) (variant "KDoOrigin" (ConPos)) (variant "KNumLit" (ConPos)) (variant "KWideLit" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "ExprKind")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "KLit") (PCon "KLit")) () (EVar "True")) (arm (PTuple (PCon "KVar") (PCon "KVar")) () (EVar "True")) (arm (PTuple (PCon "KApp") (PCon "KApp")) () (EVar "True")) (arm (PTuple (PCon "KLam") (PCon "KLam")) () (EVar "True")) (arm (PTuple (PCon "KLet") (PCon "KLet")) () (EVar "True")) (arm (PTuple (PCon "KMatch") (PCon "KMatch")) () (EVar "True")) (arm (PTuple (PCon "KIf") (PCon "KIf")) () (EVar "True")) (arm (PTuple (PCon "KBinOp") (PCon "KBinOp")) () (EVar "True")) (arm (PTuple (PCon "KUnOp") (PCon "KUnOp")) () (EVar "True")) (arm (PTuple (PCon "KInfix") (PCon "KInfix")) () (EVar "True")) (arm (PTuple (PCon "KFieldAccess") (PCon "KFieldAccess")) () (EVar "True")) (arm (PTuple (PCon "KTuple") (PCon "KTuple")) () (EVar "True")) (arm (PTuple (PCon "KListLit") (PCon "KListLit")) () (EVar "True")) (arm (PTuple (PCon "KArrayLit") (PCon "KArrayLit")) () (EVar "True")) (arm (PTuple (PCon "KRangeList") (PCon "KRangeList")) () (EVar "True")) (arm (PTuple (PCon "KRangeArray") (PCon "KRangeArray")) () (EVar "True")) (arm (PTuple (PCon "KSlice") (PCon "KSlice")) () (EVar "True")) (arm (PTuple (PCon "KLetGroup") (PCon "KLetGroup")) () (EVar "True")) (arm (PTuple (PCon "KSection") (PCon "KSection")) () (EVar "True")) (arm (PTuple (PCon "KIndex") (PCon "KIndex")) () (EVar "True")) (arm (PTuple (PCon "KAnnot") (PCon "KAnnot")) () (EVar "True")) (arm (PTuple (PCon "KHeadAnnot") (PCon "KHeadAnnot")) () (EVar "True")) (arm (PTuple (PCon "KBlock") (PCon "KBlock")) () (EVar "True")) (arm (PTuple (PCon "KDo") (PCon "KDo")) () (EVar "True")) (arm (PTuple (PCon "KStringInterp") (PCon "KStringInterp")) () (EVar "True")) (arm (PTuple (PCon "KGuards") (PCon "KGuards")) () (EVar "True")) (arm (PTuple (PCon "KRecordCreate") (PCon "KRecordCreate")) () (EVar "True")) (arm (PTuple (PCon "KRecordUpdate") (PCon "KRecordUpdate")) () (EVar "True")) (arm (PTuple (PCon "KVariantUpdate") (PCon "KVariantUpdate")) () (EVar "True")) (arm (PTuple (PCon "KMapLit") (PCon "KMapLit")) () (EVar "True")) (arm (PTuple (PCon "KSetLit") (PCon "KSetLit")) () (EVar "True")) (arm (PTuple (PCon "KAsPat") (PCon "KAsPat")) () (EVar "True")) (arm (PTuple (PCon "KOrPat") (PCon "KOrPat")) () (EVar "True")) (arm (PTuple (PCon "KMethodRef") (PCon "KMethodRef")) () (EVar "True")) (arm (PTuple (PCon "KDictApp") (PCon "KDictApp")) () (EVar "True")) (arm (PTuple (PCon "KVarAt") (PCon "KVarAt")) () (EVar "True")) (arm (PTuple (PCon "KVarId") (PCon "KVarId")) () (EVar "True")) (arm (PTuple (PCon "KMethodAt") (PCon "KMethodAt")) () (EVar "True")) (arm (PTuple (PCon "KDictAt") (PCon "KDictAt")) () (EVar "True")) (arm (PTuple (PCon "KLoc") (PCon "KLoc")) () (EVar "True")) (arm (PTuple (PCon "KDoOrigin") (PCon "KDoOrigin")) () (EVar "True")) (arm (PTuple (PCon "KNumLit") (PCon "KNumLit")) () (EVar "True")) (arm (PTuple (PCon "KWideLit") (PCon "KWideLit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "ExprKind")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "KLit") () (ELit (LString "KLit"))) (arm (PCon "KVar") () (ELit (LString "KVar"))) (arm (PCon "KApp") () (ELit (LString "KApp"))) (arm (PCon "KLam") () (ELit (LString "KLam"))) (arm (PCon "KLet") () (ELit (LString "KLet"))) (arm (PCon "KMatch") () (ELit (LString "KMatch"))) (arm (PCon "KIf") () (ELit (LString "KIf"))) (arm (PCon "KBinOp") () (ELit (LString "KBinOp"))) (arm (PCon "KUnOp") () (ELit (LString "KUnOp"))) (arm (PCon "KInfix") () (ELit (LString "KInfix"))) (arm (PCon "KFieldAccess") () (ELit (LString "KFieldAccess"))) (arm (PCon "KTuple") () (ELit (LString "KTuple"))) (arm (PCon "KListLit") () (ELit (LString "KListLit"))) (arm (PCon "KArrayLit") () (ELit (LString "KArrayLit"))) (arm (PCon "KRangeList") () (ELit (LString "KRangeList"))) (arm (PCon "KRangeArray") () (ELit (LString "KRangeArray"))) (arm (PCon "KSlice") () (ELit (LString "KSlice"))) (arm (PCon "KLetGroup") () (ELit (LString "KLetGroup"))) (arm (PCon "KSection") () (ELit (LString "KSection"))) (arm (PCon "KIndex") () (ELit (LString "KIndex"))) (arm (PCon "KAnnot") () (ELit (LString "KAnnot"))) (arm (PCon "KHeadAnnot") () (ELit (LString "KHeadAnnot"))) (arm (PCon "KBlock") () (ELit (LString "KBlock"))) (arm (PCon "KDo") () (ELit (LString "KDo"))) (arm (PCon "KStringInterp") () (ELit (LString "KStringInterp"))) (arm (PCon "KGuards") () (ELit (LString "KGuards"))) (arm (PCon "KRecordCreate") () (ELit (LString "KRecordCreate"))) (arm (PCon "KRecordUpdate") () (ELit (LString "KRecordUpdate"))) (arm (PCon "KVariantUpdate") () (ELit (LString "KVariantUpdate"))) (arm (PCon "KMapLit") () (ELit (LString "KMapLit"))) (arm (PCon "KSetLit") () (ELit (LString "KSetLit"))) (arm (PCon "KAsPat") () (ELit (LString "KAsPat"))) (arm (PCon "KOrPat") () (ELit (LString "KOrPat"))) (arm (PCon "KMethodRef") () (ELit (LString "KMethodRef"))) (arm (PCon "KDictApp") () (ELit (LString "KDictApp"))) (arm (PCon "KVarAt") () (ELit (LString "KVarAt"))) (arm (PCon "KVarId") () (ELit (LString "KVarId"))) (arm (PCon "KMethodAt") () (ELit (LString "KMethodAt"))) (arm (PCon "KDictAt") () (ELit (LString "KDictAt"))) (arm (PCon "KLoc") () (ELit (LString "KLoc"))) (arm (PCon "KDoOrigin") () (ELit (LString "KDoOrigin"))) (arm (PCon "KNumLit") () (ELit (LString "KNumLit"))) (arm (PCon "KWideLit") () (ELit (LString "KWideLit")))))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" false) (mem "mapFunClause" false) (mem "mapFieldAssign" false) (mem "PropParam" false) (mem "Section" true))))
+(DData Public "ExprKind" () ((variant "KLit" (ConPos)) (variant "KVar" (ConPos)) (variant "KApp" (ConPos)) (variant "KLam" (ConPos)) (variant "KLet" (ConPos)) (variant "KMatch" (ConPos)) (variant "KIf" (ConPos)) (variant "KBinOp" (ConPos)) (variant "KUnOp" (ConPos)) (variant "KInfix" (ConPos)) (variant "KFieldAccess" (ConPos)) (variant "KTuple" (ConPos)) (variant "KListLit" (ConPos)) (variant "KArrayLit" (ConPos)) (variant "KRangeList" (ConPos)) (variant "KRangeArray" (ConPos)) (variant "KSlice" (ConPos)) (variant "KLetGroup" (ConPos)) (variant "KSection" (ConPos)) (variant "KIndex" (ConPos)) (variant "KAnnot" (ConPos)) (variant "KHeadAnnot" (ConPos)) (variant "KBlock" (ConPos)) (variant "KDo" (ConPos)) (variant "KStringInterp" (ConPos)) (variant "KGuards" (ConPos)) (variant "KRecordCreate" (ConPos)) (variant "KRecordUpdate" (ConPos)) (variant "KVariantUpdate" (ConPos)) (variant "KMapLit" (ConPos)) (variant "KSetLit" (ConPos)) (variant "KAsPat" (ConPos)) (variant "KOrPat" (ConPos)) (variant "KMethodRef" (ConPos)) (variant "KDictApp" (ConPos)) (variant "KVarAt" (ConPos)) (variant "KRef" (ConPos)) (variant "KMethodAt" (ConPos)) (variant "KDictAt" (ConPos)) (variant "KLoc" (ConPos)) (variant "KDoOrigin" (ConPos)) (variant "KNumLit" (ConPos)) (variant "KWideLit" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "ExprKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "KLit") (PCon "KLit")) () (EVar "True")) (arm (PTuple (PCon "KVar") (PCon "KVar")) () (EVar "True")) (arm (PTuple (PCon "KApp") (PCon "KApp")) () (EVar "True")) (arm (PTuple (PCon "KLam") (PCon "KLam")) () (EVar "True")) (arm (PTuple (PCon "KLet") (PCon "KLet")) () (EVar "True")) (arm (PTuple (PCon "KMatch") (PCon "KMatch")) () (EVar "True")) (arm (PTuple (PCon "KIf") (PCon "KIf")) () (EVar "True")) (arm (PTuple (PCon "KBinOp") (PCon "KBinOp")) () (EVar "True")) (arm (PTuple (PCon "KUnOp") (PCon "KUnOp")) () (EVar "True")) (arm (PTuple (PCon "KInfix") (PCon "KInfix")) () (EVar "True")) (arm (PTuple (PCon "KFieldAccess") (PCon "KFieldAccess")) () (EVar "True")) (arm (PTuple (PCon "KTuple") (PCon "KTuple")) () (EVar "True")) (arm (PTuple (PCon "KListLit") (PCon "KListLit")) () (EVar "True")) (arm (PTuple (PCon "KArrayLit") (PCon "KArrayLit")) () (EVar "True")) (arm (PTuple (PCon "KRangeList") (PCon "KRangeList")) () (EVar "True")) (arm (PTuple (PCon "KRangeArray") (PCon "KRangeArray")) () (EVar "True")) (arm (PTuple (PCon "KSlice") (PCon "KSlice")) () (EVar "True")) (arm (PTuple (PCon "KLetGroup") (PCon "KLetGroup")) () (EVar "True")) (arm (PTuple (PCon "KSection") (PCon "KSection")) () (EVar "True")) (arm (PTuple (PCon "KIndex") (PCon "KIndex")) () (EVar "True")) (arm (PTuple (PCon "KAnnot") (PCon "KAnnot")) () (EVar "True")) (arm (PTuple (PCon "KHeadAnnot") (PCon "KHeadAnnot")) () (EVar "True")) (arm (PTuple (PCon "KBlock") (PCon "KBlock")) () (EVar "True")) (arm (PTuple (PCon "KDo") (PCon "KDo")) () (EVar "True")) (arm (PTuple (PCon "KStringInterp") (PCon "KStringInterp")) () (EVar "True")) (arm (PTuple (PCon "KGuards") (PCon "KGuards")) () (EVar "True")) (arm (PTuple (PCon "KRecordCreate") (PCon "KRecordCreate")) () (EVar "True")) (arm (PTuple (PCon "KRecordUpdate") (PCon "KRecordUpdate")) () (EVar "True")) (arm (PTuple (PCon "KVariantUpdate") (PCon "KVariantUpdate")) () (EVar "True")) (arm (PTuple (PCon "KMapLit") (PCon "KMapLit")) () (EVar "True")) (arm (PTuple (PCon "KSetLit") (PCon "KSetLit")) () (EVar "True")) (arm (PTuple (PCon "KAsPat") (PCon "KAsPat")) () (EVar "True")) (arm (PTuple (PCon "KOrPat") (PCon "KOrPat")) () (EVar "True")) (arm (PTuple (PCon "KMethodRef") (PCon "KMethodRef")) () (EVar "True")) (arm (PTuple (PCon "KDictApp") (PCon "KDictApp")) () (EVar "True")) (arm (PTuple (PCon "KVarAt") (PCon "KVarAt")) () (EVar "True")) (arm (PTuple (PCon "KRef") (PCon "KRef")) () (EVar "True")) (arm (PTuple (PCon "KMethodAt") (PCon "KMethodAt")) () (EVar "True")) (arm (PTuple (PCon "KDictAt") (PCon "KDictAt")) () (EVar "True")) (arm (PTuple (PCon "KLoc") (PCon "KLoc")) () (EVar "True")) (arm (PTuple (PCon "KDoOrigin") (PCon "KDoOrigin")) () (EVar "True")) (arm (PTuple (PCon "KNumLit") (PCon "KNumLit")) () (EVar "True")) (arm (PTuple (PCon "KWideLit") (PCon "KWideLit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "ExprKind")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "KLit") () (ELit (LString "KLit"))) (arm (PCon "KVar") () (ELit (LString "KVar"))) (arm (PCon "KApp") () (ELit (LString "KApp"))) (arm (PCon "KLam") () (ELit (LString "KLam"))) (arm (PCon "KLet") () (ELit (LString "KLet"))) (arm (PCon "KMatch") () (ELit (LString "KMatch"))) (arm (PCon "KIf") () (ELit (LString "KIf"))) (arm (PCon "KBinOp") () (ELit (LString "KBinOp"))) (arm (PCon "KUnOp") () (ELit (LString "KUnOp"))) (arm (PCon "KInfix") () (ELit (LString "KInfix"))) (arm (PCon "KFieldAccess") () (ELit (LString "KFieldAccess"))) (arm (PCon "KTuple") () (ELit (LString "KTuple"))) (arm (PCon "KListLit") () (ELit (LString "KListLit"))) (arm (PCon "KArrayLit") () (ELit (LString "KArrayLit"))) (arm (PCon "KRangeList") () (ELit (LString "KRangeList"))) (arm (PCon "KRangeArray") () (ELit (LString "KRangeArray"))) (arm (PCon "KSlice") () (ELit (LString "KSlice"))) (arm (PCon "KLetGroup") () (ELit (LString "KLetGroup"))) (arm (PCon "KSection") () (ELit (LString "KSection"))) (arm (PCon "KIndex") () (ELit (LString "KIndex"))) (arm (PCon "KAnnot") () (ELit (LString "KAnnot"))) (arm (PCon "KHeadAnnot") () (ELit (LString "KHeadAnnot"))) (arm (PCon "KBlock") () (ELit (LString "KBlock"))) (arm (PCon "KDo") () (ELit (LString "KDo"))) (arm (PCon "KStringInterp") () (ELit (LString "KStringInterp"))) (arm (PCon "KGuards") () (ELit (LString "KGuards"))) (arm (PCon "KRecordCreate") () (ELit (LString "KRecordCreate"))) (arm (PCon "KRecordUpdate") () (ELit (LString "KRecordUpdate"))) (arm (PCon "KVariantUpdate") () (ELit (LString "KVariantUpdate"))) (arm (PCon "KMapLit") () (ELit (LString "KMapLit"))) (arm (PCon "KSetLit") () (ELit (LString "KSetLit"))) (arm (PCon "KAsPat") () (ELit (LString "KAsPat"))) (arm (PCon "KOrPat") () (ELit (LString "KOrPat"))) (arm (PCon "KMethodRef") () (ELit (LString "KMethodRef"))) (arm (PCon "KDictApp") () (ELit (LString "KDictApp"))) (arm (PCon "KVarAt") () (ELit (LString "KVarAt"))) (arm (PCon "KRef") () (ELit (LString "KRef"))) (arm (PCon "KMethodAt") () (ELit (LString "KMethodAt"))) (arm (PCon "KDictAt") () (ELit (LString "KDictAt"))) (arm (PCon "KLoc") () (ELit (LString "KLoc"))) (arm (PCon "KDoOrigin") () (ELit (LString "KDoOrigin"))) (arm (PCon "KNumLit") () (ELit (LString "KNumLit"))) (arm (PCon "KWideLit") () (ELit (LString "KWideLit")))))))
 (DTypeSig true "exprKind" (TyFun (TyCon "Expr") (TyCon "ExprKind")))
 (DFunDef false "exprKind" ((PCon "ELit" PWild)) (EVar "KLit"))
 (DFunDef false "exprKind" ((PCon "EVar" PWild)) (EVar "KVar"))
@@ -593,9 +626,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "exprKind" ((PCon "EDo" PWild PWild)) (EVar "KDo"))
 (DFunDef false "exprKind" ((PCon "EStringInterp" PWild)) (EVar "KStringInterp"))
 (DFunDef false "exprKind" ((PCon "EGuards" PWild)) (EVar "KGuards"))
-(DFunDef false "exprKind" ((PCon "ERecordCreate" PWild PWild)) (EVar "KRecordCreate"))
+(DFunDef false "exprKind" ((PCon "ERecordCreate" PWild PWild PWild)) (EVar "KRecordCreate"))
 (DFunDef false "exprKind" ((PCon "ERecordUpdate" PWild PWild PWild)) (EVar "KRecordUpdate"))
-(DFunDef false "exprKind" ((PCon "EVariantUpdate" PWild PWild PWild)) (EVar "KVariantUpdate"))
+(DFunDef false "exprKind" ((PCon "EVariantUpdate" PWild PWild PWild PWild)) (EVar "KVariantUpdate"))
 (DFunDef false "exprKind" ((PCon "EMapLit" PWild PWild)) (EVar "KMapLit"))
 (DFunDef false "exprKind" ((PCon "ESetLit" PWild PWild)) (EVar "KSetLit"))
 (DFunDef false "exprKind" ((PCon "EAsPat" PWild PWild)) (EVar "KAsPat"))
@@ -603,9 +636,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "exprKind" ((PCon "EMethodRef" PWild)) (EVar "KMethodRef"))
 (DFunDef false "exprKind" ((PCon "EDictApp" PWild)) (EVar "KDictApp"))
 (DFunDef false "exprKind" ((PCon "EVarAt" PWild PWild)) (EVar "KVarAt"))
-(DFunDef false "exprKind" ((PCon "EVarId" PWild PWild)) (EVar "KVarId"))
-(DFunDef false "exprKind" ((PCon "EMethodAt" PWild PWild)) (EVar "KMethodAt"))
-(DFunDef false "exprKind" ((PCon "EDictAt" PWild PWild)) (EVar "KDictAt"))
+(DFunDef false "exprKind" ((PCon "ERef" PWild PWild)) (EVar "KRef"))
+(DFunDef false "exprKind" ((PCon "EMethodAt" PWild PWild PWild)) (EVar "KMethodAt"))
+(DFunDef false "exprKind" ((PCon "EDictAt" PWild PWild PWild)) (EVar "KDictAt"))
 (DFunDef false "exprKind" ((PCon "ELoc" PWild PWild)) (EVar "KLoc"))
 (DFunDef false "exprKind" ((PCon "EDoOrigin" PWild PWild)) (EVar "KDoOrigin"))
 (DFunDef false "exprKind" ((PCon "ENumLit" PWild PWild PWild)) (EVar "KNumLit"))
@@ -637,9 +670,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "childExprs" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "stmtExprs")) (EVar "stmts")))
 (DFunDef false "childExprs" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EDictApp "flatMap") (EVar "interpPartExprs")) (EVar "parts")))
 (DFunDef false "childExprs" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EDictApp "flatMap") (EVar "guardArmExprs")) (EVar "arms")))
-(DFunDef false "childExprs" ((PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EMethodRef "map") (EVar "fieldAssignExpr")) (EVar "fs")))
+(DFunDef false "childExprs" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EMethodRef "map") (EVar "fieldAssignExpr")) (EVar "fs")))
 (DFunDef false "childExprs" ((PCon "ERecordUpdate" (PVar "e") (PVar "fs") PWild)) (EBinOp "::" (EVar "e") (EApp (EApp (EMethodRef "map") (EVar "fieldAssignExpr")) (EVar "fs"))))
-(DFunDef false "childExprs" ((PCon "EVariantUpdate" PWild (PVar "e") (PVar "fs"))) (EBinOp "::" (EVar "e") (EApp (EApp (EMethodRef "map") (EVar "fieldAssignExpr")) (EVar "fs"))))
+(DFunDef false "childExprs" ((PCon "EVariantUpdate" PWild PWild (PVar "e") (PVar "fs"))) (EBinOp "::" (EVar "e") (EApp (EApp (EMethodRef "map") (EVar "fieldAssignExpr")) (EVar "fs"))))
 (DFunDef false "childExprs" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EDictApp "flatMap") (EVar "kvExprs")) (EVar "kvs")))
 (DFunDef false "childExprs" ((PCon "ESetLit" PWild (PVar "es"))) (EVar "es"))
 (DFunDef false "childExprs" ((PCon "EAsPat" PWild (PVar "e"))) (EListLit (EVar "e")))
@@ -647,9 +680,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "childExprs" ((PCon "EMethodRef" PWild)) (EListLit))
 (DFunDef false "childExprs" ((PCon "EDictApp" PWild)) (EListLit))
 (DFunDef false "childExprs" ((PCon "EVarAt" PWild PWild)) (EListLit))
-(DFunDef false "childExprs" ((PCon "EVarId" PWild PWild)) (EListLit))
-(DFunDef false "childExprs" ((PCon "EMethodAt" PWild PWild)) (EListLit))
-(DFunDef false "childExprs" ((PCon "EDictAt" PWild PWild)) (EListLit))
+(DFunDef false "childExprs" ((PCon "ERef" PWild PWild)) (EListLit))
+(DFunDef false "childExprs" ((PCon "EMethodAt" PWild PWild PWild)) (EListLit))
+(DFunDef false "childExprs" ((PCon "EDictAt" PWild PWild PWild)) (EListLit))
 (DFunDef false "childExprs" ((PCon "ELoc" PWild (PVar "e"))) (EListLit (EVar "e")))
 (DFunDef false "childExprs" ((PCon "EDoOrigin" PWild (PVar "e"))) (EListLit (EVar "e")))
 (DFunDef false "childExprs" ((PCon "ENumLit" PWild PWild PWild)) (EListLit))
@@ -707,9 +740,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "EDo") (EVar "d")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapDoStmt") (EVar "g"))) (EVar "stmts"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EStringInterp" (PVar "parts"))) (EApp (EVar "EStringInterp") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapInterp") (EVar "g"))) (EVar "parts"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EGuards" (PVar "arms"))) (EApp (EVar "EGuards") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapGuardArm") (EVar "g"))) (EVar "arms"))))
-(DFunDef false "mapChildExprs" ((PVar "g") (PCon "ERecordCreate" (PVar "n") (PVar "fs"))) (EApp (EApp (EVar "ERecordCreate") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
+(DFunDef false "mapChildExprs" ((PVar "g") (PCon "ERecordCreate" (PVar "n") (PVar "org") (PVar "fs"))) (EApp (EApp (EApp (EVar "ERecordCreate") (EVar "n")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ERecordUpdate" (PVar "e0") (PVar "fs") (PVar "r"))) (EApp (EApp (EApp (EVar "ERecordUpdate") (EApp (EVar "g") (EVar "e0"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))) (EVar "r")))
-(DFunDef false "mapChildExprs" ((PVar "g") (PCon "EVariantUpdate" (PVar "c") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "c")) (EApp (EVar "g") (EVar "e0"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
+(DFunDef false "mapChildExprs" ((PVar "g") (PCon "EVariantUpdate" (PVar "c") (PVar "org") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "c")) (EVar "org")) (EApp (EVar "g") (EVar "e0"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EMapLit" (PVar "n") (PVar "kvs"))) (EApp (EApp (EVar "EMapLit") (EVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "kv")) (ETuple (EApp (EVar "g") (EApp (EVar "fst") (EVar "kv"))) (EApp (EVar "g") (EApp (EVar "snd") (EVar "kv")))))) (EVar "kvs"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "ESetLit") (EVar "n")) (EApp (EApp (EMethodRef "map") (EVar "g")) (EVar "es"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EAsPat" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "EAsPat") (EVar "x")) (EApp (EVar "g") (EVar "e"))))
@@ -717,9 +750,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapChildExprs" (PWild (PCon "EMethodRef" (PVar "n"))) (EApp (EVar "EMethodRef") (EVar "n")))
 (DFunDef false "mapChildExprs" (PWild (PCon "EDictApp" (PVar "n"))) (EApp (EVar "EDictApp") (EVar "n")))
 (DFunDef false "mapChildExprs" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EVarId" (PVar "n") (PVar "i"))) (EApp (EApp (EVar "EVarId") (EVar "n")) (EVar "i")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EMethodAt" (PVar "n") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "ev")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EDictAt" (PVar "n") (PVar "ev"))) (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "ev")))
+(DFunDef false "mapChildExprs" (PWild (PCon "ERef" (PVar "n") (PVar "i"))) (EApp (EApp (EVar "ERef") (EVar "n")) (EVar "i")))
+(DFunDef false "mapChildExprs" (PWild (PCon "EMethodAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EVar "ev")))
+(DFunDef false "mapChildExprs" (PWild (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "r")) (EVar "ev")))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ELoc" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapChildExprs" (PWild (PCon "ENumLit" (PVar "n") (PVar "ev") (PVar "lexeme"))) (EApp (EApp (EApp (EVar "ENumLit") (EVar "n")) (EVar "ev")) (EVar "lexeme")))
@@ -737,8 +770,6 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapSection" (PWild (PCon "SecBare" (PVar "op"))) (EApp (EVar "SecBare") (EVar "op")))
 (DFunDef false "mapSection" ((PVar "g") (PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapSection" ((PVar "g") (PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "SecLeft") (EApp (EVar "g") (EVar "e"))) (EVar "op")))
-(DTypeSig false "mapFieldAssign" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign"))))
-(DFunDef false "mapFieldAssign" ((PVar "g") (PCon "FieldAssign" (PVar "n") (PVar "v"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EVar "g") (EVar "v"))))
 (DTypeSig false "mapDoStmt" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "DoStmt") (TyCon "DoStmt"))))
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoExpr" (PVar "e"))) (EApp (EVar "DoExpr") (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EVar "p")) (EApp (EVar "g") (EVar "e"))))
@@ -750,6 +781,20 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapInterp" ((PVar "g") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EVar "g") (EVar "e"))))
 (DData Public "BodyOwner" () ((variant "OwnerClause" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")))) (variant "OwnerImplMethod" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")))) (variant "OwnerIfaceDefault" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")))) (variant "OwnerTest" (ConPos (TyCon "String"))) (variant "OwnerProp" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "PropParam")))) (variant "OwnerLetGroup" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat"))))) ())
 (DData Public "DeclBody" () ((variant "DeclBody" (ConPos (TyCon "BodyOwner") (TyCon "Expr")))) ())
+(DTypeSig true "mapDeclBodies" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))) (EVar "site")) (EVar "bid")))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "mapIfaceMethod") (EVar "f"))) (EVar "methods"))))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "mapImplMethod") (EVar "f"))) (EVar "methods"))))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EApp (EVar "f") (EVar "body"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EVar "f") (EVar "body"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "mapDeclBodies") (EVar "f")) (EVar "d"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapLetBind") (EVar "f"))) (EVar "binds"))))
+(DFunDef false "mapDeclBodies" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
+(DTypeSig false "mapIfaceMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
+(DFunDef false "mapIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
+(DFunDef false "mapIfaceMethod" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFunClause") (EVar "f"))) (EVar "cs"))))) (EVar "mloc")))
+(DTypeSig false "mapImplMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
+(DFunDef false "mapImplMethod" ((PVar "f") (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))))
 (DTypeSig true "declBodies" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "DeclBody"))))
 (DFunDef false "declBodies" ((PCon "DTypeSig" PWild PWild PWild PWild)) (EListLit))
 (DFunDef false "declBodies" ((PCon "DExtern" PWild)) (EListLit))

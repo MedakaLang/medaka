@@ -1,0 +1,22 @@
+-- Shows: a literal at a user type whose local impl Num reads the constant base; c is solved.
+-- Expected: accepted, prints N 4 on run, vm, native and Wasm.
+data N = N Int deriving (Eq, Debug)
+
+impl Num N where
+  fromInt n = N (n + base)
+  add (N a) (N b) = N (a + b)
+  sub (N a) (N b) = N (a - b)
+  mul (N a) (N b) = N (a * b)
+  div (N a) (N b) = N (a / b)
+  rem (N a) (N b) = N (a % b)
+  negate (N a) = N (0 - a)
+  abs (N a) = N a
+  signum (N a) = N 1
+
+base : Int
+base = 1
+
+c : N
+c = 3
+
+main = println (debug c)

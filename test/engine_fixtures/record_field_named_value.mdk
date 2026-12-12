@@ -1,0 +1,26 @@
+-- `.value` on a record that declares a field named `value` reads that field,
+-- and `.value` on a `Ref` reads the cell, in one program.  `value` is the
+-- record's second field, so a record read emitted as the cell read (the first
+-- word) prints the name.
+-- Read with no engine in the loop: the first entry's `value` is 42; the two
+-- entries' are 42 and 8; the cell holds 7, then 7 + 1 = 8; the two cells hold
+-- 1 and 2; and `bump` of a cell holding 8 is 9.
+
+data Entry = Entry { name : String, value : Int }
+
+entries : List Entry
+entries = [Entry { name = "k", value = 42 }, Entry { name = "m", value = 8 }]
+
+valueOf : Entry -> Int
+valueOf e = e.value
+
+main =
+  let r = Ref 7
+  let bump c = c.value + 1
+  println (valueOf (Entry { name = "k", value = 42 }))
+  println (debug (map (e => e.value) entries))
+  println r.value
+  r := r.value + 1
+  println !r
+  println (debug (map (c => c.value) [Ref 1, Ref 2]))
+  println (bump r)

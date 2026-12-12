@@ -23,22 +23,26 @@ grantOnlyBindingId : ModuleCtx -> String -> Int
 grantOrder : Scheme -> List Int
 grantsEnabled : GraphCtx -> Unit -> Bool
 hasFileBoundValue : Mono -> Bool
+isFunctionSlot : Mono -> Bool
 markSourceless : GraphCtx -> List Int -> Unit
 methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
 narrowFileAtom : Atom -> Bool
 recordClauseFileBound : ModuleCtx -> Expr -> Int -> Mono -> Unit
 recordFileBound : ModuleCtx -> Expr -> EffRow -> Unit
+recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
+recordForcedFileBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Unit
 recordMethodGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Unit
 recordMethodGrants : GraphCtx -> List MethodSchemeRow -> Unit
 recordOccWith : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Option Int -> Unit
 recordRecursiveGrants : GraphCtx -> String -> String -> List (String, List Int) -> Expr -> Unit
 recordTopGrants : GraphCtx -> String -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
+recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
 recordValueFileBound : ModuleCtx -> Expr -> Mono -> Unit
 registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
-scopeFileBoundModule : ModuleCtx -> Unit -> String
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
+settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
 unsettledFileRow : EffRow -> EffRow -> Bool
 unsettledFileValueFlow : (Option Loc, Mono, Mono) -> Bool
 unsettledPackedFileBound : Bool -> Mono -> Mono -> Bool

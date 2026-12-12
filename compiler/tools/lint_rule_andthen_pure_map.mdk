@@ -28,6 +28,7 @@ import tools.lint_shared.{
   andThenEtaFn,
   rebinds,
   childExprs,
+  exprLoc,
   isEVarNamed,
   replaceNodeFix,
   ruleNameAndThenPureMap,
@@ -138,7 +139,7 @@ andThenPureMapAt : StdlibIndex -> FileFacts -> Ctx -> Expr -> List Finding
 andThenPureMapAt idx facts ctx e = match andThenPureMapOf e
   Some rewritten => [
     andThenPureMapFinding
-      ctx.ctxDeclLoc
+      (exprLoc ctx)
       rewritten
       (fixLater (_ => andThenPureMapFix idx facts ctx e rewritten)),
   ]

@@ -45,6 +45,11 @@ export
 readEvEntries : SexpCursor -> Result SexpError (List EvEntry)
 readEvEntries cur = checked "evidence" cur (cursorList readEvEntry cur)
 
+-- Read exactly one list of declarations from a complete file payload.
+export
+decodeDecls : String -> Result SexpError (List Decl)
+decodeDecls = decodeAll readDecls
+
 -- The whole of `text` is one list of evidence rows.
 export
 decodeEvEntries : String -> Result SexpError (List EvEntry)
@@ -114,6 +119,36 @@ export
 sexpBinderId : BinderId -> SExp
 sexpBinderId (BinderId "" n) = sexpInt n
 sexpBinderId (BinderId m n) = SList [SAtom m, sexpInt n]
+
+-- A `NameRef` is `(0 binderId)`, `(1 ns 0 name)` for a name of the language's own
+-- builtin origin, or `(1 ns 1 module name)`.  No field is the empty string, which
+-- an atom cannot spell.
+sexpNameRef : NameRef -> SExp
+sexpNameRef (Local b) = SList [sexpInt 0, sexpBinderId b]
+sexpNameRef (Global (Ident ns o n)) =
+  SList
+    ([sexpInt 1, sexpInt (nsCode ns)]
+      ++ identOriginFold [sexpInt 0] (m => [sexpInt 1, sexpString m]) o
+      ++ [sexpString n])
+
+nsCode : Ns -> Int
+nsCode NsType = 0
+nsCode NsIface = 1
+nsCode NsMethod = 2
+nsCode NsCtor = 3
+nsCode NsField = 4
+nsCode NsValue = 5
+nsCode NsEffect = 6
+
+nsOfCode : SexpCursor -> Int -> Ns
+nsOfCode _ 0 = NsType
+nsOfCode _ 1 = NsIface
+nsOfCode _ 2 = NsMethod
+nsOfCode _ 3 = NsCtor
+nsOfCode _ 4 = NsField
+nsOfCode _ 5 = NsValue
+nsOfCode _ 6 = NsEffect
+nsOfCode cur _ = cursorFail cur NsValue
 
 -- The bare atoms `t`, `f` and `z`.
 isTrueChar : Int -> Bool
@@ -218,6 +253,29 @@ readBinderId cur =
     BinderId m n
   else
     BinderId "" (readInt cur)
+
+readNameRef : SexpCursor -> NameRef
+readNameRef cur =
+  cursorOpen cur
+  let k = readInt cur
+  if k == 0 then
+    let b = readBinderId cur
+    cursorClose cur
+    Local b
+  else if k == 1 then
+    let ns = nsOfCode cur (readInt cur)
+    let origin =
+      if readInt cur == 0 then
+        identOriginBuiltin
+      else
+        optionOr
+          identOriginBuiltin
+          (identOriginOf (OriginModule (readString cur)))
+    let n = readString cur
+    cursorClose cur
+    Global (Ident ns origin n)
+  else
+    cursorFail cur dfltNameRef
 
 -- A value of a type with several constructors is `(k field...)` or the bare
 -- `k`; [tagged] reads the first, [bare] the second. `readExpr` and `readPat`
@@ -481,8 +539,8 @@ tagEDictApp : Unit -> Int
 tagEDictApp () = 33
 tagEVarAt : Unit -> Int
 tagEVarAt () = 34
-tagEVarId : Unit -> Int
-tagEVarId () = 35
+tagERef : Unit -> Int
+tagERef () = 35
 tagEMethodAt : Unit -> Int
 tagEMethodAt () = 36
 tagEDictAt : Unit -> Int
@@ -701,8 +759,12 @@ sexpPat (PVar a0 a1 a2) =
   SList [tagAtom (tagPVar ()), sexpString a0, sexpLoc a1, sexpBinderId a2]
 sexpPat PWild = tagAtom (tagPWild ())
 sexpPat (PLit a0) = SList [tagAtom (tagPLit ()), sexpLit a0]
-sexpPat (PCon a0 a1) =
-  SList [tagAtom (tagPCon ()), sexpString a0, sexpList sexpPat a1]
+sexpPat (PCon a0 a1 a2) = SList [
+  tagAtom (tagPCon ()),
+  sexpString a0,
+  sexpTyConOrigin a1,
+  sexpList sexpPat a2,
+]
 sexpPat (PCons a0 a1) = SList [tagAtom (tagPCons ()), sexpPat a0, sexpPat a1]
 sexpPat (PTuple a0) = SList [tagAtom (tagPTuple ()), sexpList sexpPat a0]
 sexpPat (PList a0) = SList [tagAtom (tagPList ()), sexpList sexpPat a0]
@@ -716,11 +778,12 @@ sexpPat (PAs a0 a1 a2 a3) = SList [
 sexpPat (POr a0) = SList [tagAtom (tagPOr ()), sexpList sexpPat a0]
 sexpPat (PRng a0 a1 a2) =
   SList [tagAtom (tagPRng ()), sexpLit a0, sexpLit a1, sexpBool a2]
-sexpPat (PRec a0 a1 a2) = SList [
+sexpPat (PRec a0 a1 a2 a3) = SList [
   tagAtom (tagPRec ()),
   sexpString a0,
-  sexpList sexpRecPatField a1,
-  sexpBool a2,
+  sexpTyConOrigin a1,
+  sexpList sexpRecPatField a2,
+  sexpBool a3,
 ]
 sexpPat (PAnn a0 a1) = SList [tagAtom (tagPAnn ()), sexpPat a0, sexpTy a1]
 
@@ -841,10 +904,11 @@ sexpExpr (EStringInterp a0) =
   SList [tagAtom (tagEStringInterp ()), sexpList sexpInterpPart a0]
 sexpExpr (EGuards a0) =
   SList [tagAtom (tagEGuards ()), sexpList sexpGuardArm a0]
-sexpExpr (ERecordCreate a0 a1) = SList [
+sexpExpr (ERecordCreate a0 a1 a2) = SList [
   tagAtom (tagERecordCreate ()),
   sexpString a0,
-  sexpList sexpFieldAssign a1,
+  sexpTyConOrigin a1,
+  sexpList sexpFieldAssign a2,
 ]
 sexpExpr (ERecordUpdate a0 a1 a2) = SList [
   tagAtom (tagERecordUpdate ()),
@@ -852,11 +916,12 @@ sexpExpr (ERecordUpdate a0 a1 a2) = SList [
   sexpList sexpFieldAssign a1,
   sexpEvId a2,
 ]
-sexpExpr (EVariantUpdate a0 a1 a2) = SList [
+sexpExpr (EVariantUpdate a0 a1 a2 a3) = SList [
   tagAtom (tagEVariantUpdate ()),
   sexpString a0,
-  sexpExpr a1,
-  sexpList sexpFieldAssign a2,
+  sexpTyConOrigin a1,
+  sexpExpr a2,
+  sexpList sexpFieldAssign a3,
 ]
 sexpExpr (EMapLit a0 a1) = SList [
   tagAtom (tagEMapLit ()),
@@ -872,12 +937,12 @@ sexpExpr (EMethodRef a0) = SList [tagAtom (tagEMethodRef ()), sexpString a0]
 sexpExpr (EDictApp a0) = SList [tagAtom (tagEDictApp ()), sexpString a0]
 sexpExpr (EVarAt a0 a1) =
   SList [tagAtom (tagEVarAt ()), sexpString a0, sexpAddr a1]
-sexpExpr (EVarId a0 a1) =
-  SList [tagAtom (tagEVarId ()), sexpString a0, sexpInt a1]
-sexpExpr (EMethodAt a0 a1) =
-  SList [tagAtom (tagEMethodAt ()), sexpString a0, sexpEvId a1]
-sexpExpr (EDictAt a0 a1) =
-  SList [tagAtom (tagEDictAt ()), sexpString a0, sexpEvId a1]
+sexpExpr (ERef a0 a1) =
+  SList [tagAtom (tagERef ()), sexpString a0, sexpNameRef a1]
+sexpExpr (EMethodAt a0 a1 a2) =
+  SList [tagAtom (tagEMethodAt ()), sexpString a0, sexpNameRef a1, sexpEvId a2]
+sexpExpr (EDictAt a0 a1 a2) =
+  SList [tagAtom (tagEDictAt ()), sexpString a0, sexpNameRef a1, sexpEvId a2]
 sexpExpr (ELoc a0 a1) = SList [tagAtom (tagELoc ()), sexpLoc a0, sexpExpr a1]
 sexpExpr (EDoOrigin a0 a1) =
   SList [tagAtom (tagEDoOrigin ()), sexpLoc a0, sexpExpr a1]
@@ -909,8 +974,8 @@ sexpUsePath (UseAlias a0 a1) =
   SList [tagAtom (tagUseAlias ()), sexpList sexpString a0, sexpString a1]
 
 sexpPropParam : PropParam -> SExp
-sexpPropParam (PropParam a0 a1 a2) =
-  SList [sexpString a0, sexpLoc a1, sexpTy a2]
+sexpPropParam (PropParam a0 a1 a2 a3) =
+  SList [sexpString a0, sexpLoc a1, sexpBinderId a2, sexpTy a3]
 
 sexpMethodDefault : MethodDefault -> SExp
 sexpMethodDefault (MethodDefault a0) = SList [sexpList sexpFunClause a0]
@@ -1103,6 +1168,9 @@ dfltEffParamTy = EPTop
 
 dfltKindAnn : KindAnn
 dfltKindAnn = KindType
+
+dfltNameRef : NameRef
+dfltNameRef = Local (BinderId "" 0)
 
 dfltRoute : Route
 dfltRoute = RNone
@@ -1438,8 +1506,9 @@ readPatTagged t cur
     PLit a0
   | t == tagPCon () =
     let a0 = readString cur
-    let a1 = cursorList readPat cur
-    PCon a0 a1
+    let a1 = readTyConOrigin cur
+    let a2 = cursorList readPat cur
+    PCon a0 a1 a2
   | t == tagPCons () =
     let a0 = readPat cur
     let a1 = readPat cur
@@ -1466,9 +1535,10 @@ readPatTagged t cur
     PRng a0 a1 a2
   | t == tagPRec () =
     let a0 = readString cur
-    let a1 = cursorList readRecPatField cur
-    let a2 = readBool cur
-    PRec a0 a1 a2
+    let a1 = readTyConOrigin cur
+    let a2 = cursorList readRecPatField cur
+    let a3 = readBool cur
+    PRec a0 a1 a2 a3
   | t == tagPAnn () =
     let a0 = readPat cur
     let a1 = readTy cur
@@ -1725,8 +1795,9 @@ readExprTagged t cur
     EGuards a0
   | t == tagERecordCreate () =
     let a0 = readString cur
-    let a1 = cursorList readFieldAssign cur
-    ERecordCreate a0 a1
+    let a1 = readTyConOrigin cur
+    let a2 = cursorList readFieldAssign cur
+    ERecordCreate a0 a1 a2
   | t == tagERecordUpdate () =
     let a0 = readExpr cur
     let a1 = cursorList readFieldAssign cur
@@ -1734,9 +1805,10 @@ readExprTagged t cur
     ERecordUpdate a0 a1 a2
   | t == tagEVariantUpdate () =
     let a0 = readString cur
-    let a1 = readExpr cur
-    let a2 = cursorList readFieldAssign cur
-    EVariantUpdate a0 a1 a2
+    let a1 = readTyConOrigin cur
+    let a2 = readExpr cur
+    let a3 = cursorList readFieldAssign cur
+    EVariantUpdate a0 a1 a2 a3
   | t == tagEMapLit () =
     let a0 = readString cur
     let a1 = cursorList (readPair readExpr readExpr) cur
@@ -1762,18 +1834,20 @@ readExprTagged t cur
     let a0 = readString cur
     let a1 = readAddr cur
     EVarAt a0 a1
-  | t == tagEVarId () =
+  | t == tagERef () =
     let a0 = readString cur
-    let a1 = readInt cur
-    EVarId a0 a1
+    let a1 = readNameRef cur
+    ERef a0 a1
   | t == tagEMethodAt () =
     let a0 = readString cur
-    let a1 = readEvId cur
-    EMethodAt a0 a1
+    let a1 = readNameRef cur
+    let a2 = readEvId cur
+    EMethodAt a0 a1 a2
   | t == tagEDictAt () =
     let a0 = readString cur
-    let a1 = readEvId cur
-    EDictAt a0 a1
+    let a1 = readNameRef cur
+    let a2 = readEvId cur
+    EDictAt a0 a1 a2
   | t == tagELoc () =
     let a0 = readLoc cur
     let a1 = readExpr cur
@@ -1831,9 +1905,10 @@ readPropParam cur =
   cursorOpen cur
   let a0 = readString cur
   let a1 = readLoc cur
-  let a2 = readTy cur
+  let a2 = readBinderId cur
+  let a3 = readTy cur
   cursorClose cur
-  PropParam a0 a1 a2
+  PropParam a0 a1 a2 a3
 
 readMethodDefault : SexpCursor -> MethodDefault
 readMethodDefault cur =

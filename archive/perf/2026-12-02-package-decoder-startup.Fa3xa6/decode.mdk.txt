@@ -1,0 +1,15 @@
+import backend.package_interface.{decodeInterfaceWithDigest}
+
+main = match args ()
+  [path] => match readFile path
+    Err message => panic message
+    Ok text =>
+      let before = allocBytes ()
+      let start = wallTimeSec ()
+      let answer = map fst (decodeInterfaceWithDigest text)
+      let end = wallTimeSec ()
+      let after = allocBytes ()
+      println (debug answer)
+      println (floatToString (end - start))
+      println (floatToString (after - before))
+  _ => panic "expected package"

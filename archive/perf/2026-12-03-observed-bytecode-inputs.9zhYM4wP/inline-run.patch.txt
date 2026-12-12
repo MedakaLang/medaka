@@ -1,0 +1,225 @@
+--- /dev/null
++++ b/compiler/support/observed_notice.mdk
+@@ -0,0 +1,11 @@
++export
++noticeObserver : Ref (Option (String -> Unit))
++noticeObserver = Ref None
++
++export
++printNotice : String -> <Stderr> Unit
++printNotice line =
++  let _ = match !noticeObserver
++    Some save => save line
++    None => ()
++  ePutStrLn line
+--- a/compiler/driver/interface_files.mdk
++++ b/compiler/driver/interface_files.mdk
+@@ -0,0 +1 @@
++import support.observed_notice.{printNotice}
+@@ -349 +350 @@
+-    None => ePutStrLn msg
++    None => printNotice msg
+--- a/compiler/driver/diagnostics.mdk
++++ b/compiler/driver/diagnostics.mdk
+@@ -0,0 +1 @@
++import support.observed_notice.{printNotice}
+@@ -1866 +1867 @@
+-emitOverrideNotes notes = each (n => ePutStrLn n.onText) notes
++emitOverrideNotes notes = each (n => printNotice n.onText) notes
+--- a/compiler/tools/run_finish.mdk
++++ b/compiler/tools/run_finish.mdk
+@@ -0,0 +1 @@
++import support.observed_notice.{printNotice}
+@@ -90 +91 @@
+-      lines => ePutStrLn (join "\n" lines)
++      lines => printNotice (join "\n" lines)
+--- a/compiler/tools/run_cmd.mdk
++++ b/compiler/tools/run_cmd.mdk
+@@ -0,0 +1 @@
++import tools.vm_run.{PreparedVm}
+@@ -204 +205 @@
+-  | UserRun (Option String)
++  | UserRun (Option (String, PreparedVm -> <IO> Result String Unit))
+@@ -219 +220 @@
+-  runInvocation (UserRun (Some path)) sources (["--engine=vm"] ++ argv)
++  runInvocation (UserRun (Some (path, writeVmProbe path))) sources (["--engine=vm"] ++ argv)
+@@ -287 +288 @@
+-        UserRun (Some output) => observeImports output baseParser
++        UserRun (Some (output, _)) => observeImports output baseParser
+@@ -321 +322 @@
+-        UserRun (Some output) =>
++        UserRun (Some (output, _)) =>
+@@ -323 +324 @@
+-            orExit
++            resultOr ""
+@@ -335 +336,2 @@
+-          orExit (writeFile (output ++ ".layout") layout)
++          let _ = writeFile (output ++ ".layout") layout
++          ()
+@@ -386 +388 @@
+-          UserRun path => map writeVmProbe path
++          UserRun capture => map snd capture
+@@ -474,0 +477,4 @@
++
++export
++runUserSaving : Bool -> String -> (PreparedVm -> <IO> Result String Unit) -> List String -> <IO> Unit
++runUserSaving sources path save argv = runInvocation (UserRun (Some (path, save))) sources argv
+--- /dev/null
++++ b/compiler/entries/inline_worker.mdk
+@@ -0,0 +1,156 @@
++import tools.run_cmd.{runUserSaving, runRunCmd}
++import tools.run_args.{runEngine, RunEngine(..), runArgvFilter, runTargetFlag, runFlagGiven}
++import tools.vm_run.{PreparedVm(..), runPreparedVm}
++import tools.vm_test_probe.{writeVmProbe}
++import tools.vm_read_receipt.{beginVmReads, ActiveVmReads(..)}
++import support.observed_notice.{noticeObserver}
++import driver.cli_diagnostics.{runAbort}
++import temp.{createDirIn, createFileIn}
++import list.{reverse}
++import path.{basename}
++import driver.loader.{
++  loadProgramFilesUsing, targetEntryRoots, loadErrorMessage,
++  loadedSourceDigest, dropPathTriple, projectTrust, stdlibOwnership
++}
++import driver.profile_select.{selectProjectProfile}
++import driver.diagnostics.{siblingPairsOf}
++import frontend.parser.{parseLocatedResult}
++import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert, omFromPairs}
++import support.sexp_value.{SExp(..), parseSExp}
++import support.observed_read.{readObserver}
++import types.target_profile.{profileName}
++import tools.vm_run.{vmLinkVerdict, vmPathFor, VmPath(..)}
++import tools.vm_read_receipt.{runLayout}
++import support.content_digest.{sha256Hex}
++import bytes as B
++import crypto.sha256_fast.{sha256Fast}
++import hex as Hex
++import string as S
++
++
++frame text = "\{intToString (S.byteLength text)}:\{text}"
++
++currentLayout image entry lib target internal = do
++  let roots = targetEntryRoots lib entry ++ [lib]
++  let parser = path src =>
++    match readFile (image ++ "/entry.imports/" ++ loadedSourceDigest path src)
++      Ok saved => parseLocatedResult saved
++      Err _ => parseLocatedResult src
++  (mods, _) <- mapErr loadErrorMessage (loadProgramFilesUsing parser (_ => None) entry roots)
++  let pairs = map dropPathTriple mods
++  let (trusted, classes) = projectTrust entry roots lib pairs
++  let (flat, owned) = stdlibOwnership entry roots lib pairs
++  let siblings = siblingPairsOf roots mods
++  profile <- selectProjectProfile target lib entry
++  runLayout entry roots mods trusted classes flat owned siblings (map profileName profile)
++    internal
++
++inputPair (SList [SAtom path, SAtom expected]) = Ok (path, expected)
++inputPair _ = Err "invalid observed input"
++
++inputs text = do
++  parsed <- mapErr (_ => "invalid observed input list") (parseSExp text)
++  match parsed
++    SList rows => traverse inputPair rows
++    _ => Err "invalid input list"
++
++digestRead (Ok text) = "s" ++ sha256Hex text
++digestRead (Err why) = "e" ++ sha256Hex why
++
++verifyInputs text check = do
++  pairs <- mapErr (_ => "invalid observed inputs") (inputs text)
++  let expected = omFromPairs pairs omEmpty
++  let verified : Ref (OrdMap Bool) = Ref omEmpty
++  let changed : Ref (Option String) = Ref None
++  let _ = readObserver := Some (path result =>
++    if omLookup path expected == Some (digestRead result) then
++      verified := omInsert path True !verified
++    else
++      changed := Some path)
++  let result = check ()
++  let _ = readObserver := None
++  result
++  match !changed
++    Some path => Err ("changed observed input " ++ path)
++    None => map (_ => ()) (traverse ((path, digest) =>
++      if omLookup path !verified == Some True || digestRead (readFile path) == digest then
++        Ok ()
++      else
++        Err ("changed input " ++ path)) pairs)
++
++verifyLayout image entry lib layout target internal _ = do
++  current <- currentLayout image entry lib target internal
++  if current /= layout then Err "changed load" else Ok ()
++  verdict <- vmLinkVerdict lib (_ => None)
++  if vmPathFor False verdict == ViaPackage then Ok () else Err "native package no longer applies"
++
++
++imageDigest layout reads entry bytes warnings =
++  sha256Hex (S.join "" (map frame ["inline-user-v1", "089ca5f5d8405f0f60992142c4c9c3095803fb2c6432aa9eb6017875f1b81e36", layout, reads, entry, Hex.encode (sha256Fast bytes), warnings]))
++
++tryLoad root entry lib target internal arguments = do
++  gen <- readFile (root ++ "/active")
++  if not (S.startsWith "medaka-" gen && S.byteLength gen == 39 && basename gen == gen) then Err "invalid generation" else Ok ()
++  let image = root ++ "/" ++ gen
++  raw <- readFileBytes (image ++ "/entry.bco")
++  let bytes = B.fromArrayAssumeByteDomain raw
++  entryText <- readFile (image ++ "/entry")
++  index <- toResult "invalid index" (S.toInt entryText)
++  warnings <- readFile (image ++ "/warnings")
++  reads <- readFile (image ++ "/entry.reads")
++  layout <- readFile (image ++ "/entry.layout")
++  digest <- readFile (image ++ "/receipt")
++  if imageDigest layout reads entryText bytes warnings /= digest then Err "damaged image" else Ok ()
++  _ <- verifyInputs reads (verifyLayout image entry lib layout target internal)
++  program <- vmLoadObject (B.lendByteBlockUnsafe bytes) arguments
++  Ok (program, index, warnings)
++
++publish root image finish warnings prepared = do
++  let path = image ++ "/entry"
++  _ <- finish (path ++ ".reads")
++  _ <- writeVmProbe path prepared
++  _ <- writeFile (image ++ "/warnings") warnings
++  layout <- readFile (path ++ ".layout")
++  reads <- readFile (path ++ ".reads")
++  _ <- writeFile (image ++ "/receipt") (imageDigest layout reads (intToString prepared.entry) prepared.bytes warnings)
++  pointer <- createFileIn root
++  _ <- writeFile pointer (basename image)
++  rename pointer (root ++ "/active")
++
++firstRun root image argv arguments =
++  let (ActiveVmReads finish) = beginVmReads ()
++  let notices : Ref (List String) = Ref []
++  noticeObserver := Some (line => notices := line :: !notices)
++  let save = prepared =>
++    noticeObserver := None
++    let warnings = S.join "" (map (line => line ++ "\n") (reverse !notices))
++    let _ = publish root image finish warnings prepared
++    runPreparedVm arguments prepared
++  runUserSaving False (image ++ "/entry") save argv
++
++isVm (Ok VmEngine) = True
++isVm _ = False
++
++eligible argv entry =
++  let skip = ["--json", "--release", "--types"]
++  let switches = ["MEDAKA_PERF", "MEDAKA_STAGE_COUNTS", "MEDAKA_VM_LINK_REPORT", "MEDAKA_NO_INTERFACE"]
++  isVm (runEngine argv) && not (S.startsWith "-" entry) && entry /= "<stdin>"
++    && not (any (flag => runFlagGiven flag argv) skip)
++    && not (any (name => isSome (getEnv name)) switches)
++
++cachedRun root lib argv = match runArgvFilter argv
++  (entry :: arguments) if eligible argv entry =>
++    match tryLoad root entry lib (runTargetFlag argv) (runFlagGiven "--allow-internal" argv) arguments
++      Ok (program, index, warnings) =>
++        ePutStr warnings
++        match vmRunScalar program index 11
++          Ok _ => ()
++          Err why => runAbort why
++      Err _ => match createDirIn root
++        Ok image => firstRun root image argv arguments
++        Err _ => runRunCmd False argv
++  _ => runRunCmd False argv
++
++main = match args ()
++  (root :: argv) => cachedRun root (optionOrPanic "installed root required" (getEnv "MEDAKA_ROOT") ++ "/stdlib") argv
++  _ => panic "private image root and VM run arguments"

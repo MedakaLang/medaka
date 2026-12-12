@@ -1,6 +1,10 @@
 -- The control entry: same module topology as the accepting sibling (one entry, two
 -- impl modules, one head `Int`), with ONE thing varied -- the interface is declared
 -- once and shared instead of twice and same-spelled.
+--
+-- Under the orphan rule two modules cannot both impl a shared interface at a head
+-- neither declares, so each of `amod` and `zmod` is rejected as T-ORPHAN-IMPL; a
+-- cross-module duplicate head cannot be written without an orphan.
 import amod.{useA}
 import zmod.{useZ}
 

@@ -1,3 +1,5 @@
 import regex.{find, mustCompile}
 
-main = println (debug (map (m => m.text) (find (mustCompile r"\d+") "ab12")))
+textOf m = m.text
+
+main = println (debug (map textOf (find (mustCompile r"\d+") "ab12")))

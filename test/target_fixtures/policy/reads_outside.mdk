@@ -1,0 +1,4 @@
+-- Reads a file outside the directory its policy grants.
+main = match readFile "/etc/hostname"
+  Ok text => putStr text
+  Err reason => putStrLn reason

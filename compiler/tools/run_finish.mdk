@@ -1,38 +1,84 @@
 import tools.run_args.{RunEngine(..)}
-import tools.vm_run.{runExecutedVm}
+import tools.vm_run.{
+  RunProgram(..), PreparedVm, runPreparedReporting, prepareRunVm, LinkVerdict,
+  ServedStdlib
+}
 import tools.vm_report.{VmReportSpec(..)}
 import eval.eval.{
   evalModulesOutputRunFacts, currentEvalFile, runJsonMode, pendingRunDiags
 }
+import driver.loader.{clearLoadedSourceRecords}
+import types.module_interface.{retainModuleInterfaces}
+import driver.main_autoprint.{executedFromReport}
+import types.capability_manifest.{EntryKey}
+import types.program_facts.{factsOfChecked, withSibling}
+import types.publish.{TcReport(..)}
 import driver.diagnostics.{
-  Diag, Severity(..), readFileSafe, mainEntryError, ppMainEntryError,
-  renderTripleWarnings, flushRunEnvelope, peekRunEnvelopeFields, mkDiag
+  FrontOutput(..), Diag, Severity(..), readFileSafe, mainEntryError,
+  ppMainEntryError, renderTripleWarnings, flushRunEnvelope,
+  peekRunEnvelopeFields, mkDiag
 }
 import support.diag_codes.{DiagCode(..)}
-import types.program_facts.{ProgramFacts}
-import types.tc_types.{DriveOutputs}
-import frontend.ast.{Decl}
+import frontend.ast.{Decl, SiblingPair}
 import string.{join}
 
--- The caller supplies checked, elaborated trees and their accumulated warnings.
+-- What the `run` verb was asked for: the engine, the stdlib root the loader read
+-- the library modules from, the program's own arguments, the entry file and
+-- whether `--json` was given; for the VM, the link verdict read before the drive
+-- (`runLinkVerdict`) and the stdlib modules that drive served, if it did.
+-- [keep] is handed the warnings a VM run printed and the object it prepared,
+-- before the program starts.
+public export data RunOptions = RunOptions {
+  engine : RunEngine,
+  saveProbe : Option (PreparedVm -> <IO> Result String Unit),
+  keep : String -> PreparedVm -> <IO> Unit,
+  stdlibRoot : String,
+  arguments : List String,
+  target : String,
+  jsonMode : Bool,
+  link : Result String LinkVerdict,
+  served : Option ServedStdlib,
+}
+
+-- A full redrive and a served drive both execute the trees and use the facts
+-- from their own report.
+export
+checkedRunProgram : List (String, String) ->
+  List Decl ->
+  List SiblingPair ->
+  EntryKey ->
+  (List Decl, List (String, List Decl)) ->
+  FrontOutput a ->
+  Result String RunProgram
+checkedRunProgram paths runtime siblings driver source front =
+  match front.foReport.trChecked
+    None =>
+      Err "internal error: the typecheck published no checked program to run"
+    Some checked => do
+      (core, modules) <- executedFromReport front.foReport driver source
+      Ok RunProgram {
+        paths = paths,
+        outputs = front.foOutputs,
+        runtime = runtime,
+        facts = withSibling siblings (factsOfChecked front.foOutputs checked),
+        core = core,
+        modules = modules,
+      }
+
+-- The caller supplies the checked program and its accumulated warnings.
 -- Abort callbacks retain the CLI's exit and deferred-notice policy.
 export
-finishRun : RunEngine ->
-  List (String, String) ->
-  List String ->
-  DriveOutputs ->
-  List Decl ->
-  String ->
-  Bool ->
-  ProgramFacts ->
-  (List Decl, List (String, List Decl)) ->
+finishRun : RunOptions ->
+  RunProgram ->
   Option (String, List Decl) ->
   List (String, String, List Diag) ->
   (String -> <IO> Unit) ->
   (List (String, String, List Diag) -> <IO> Unit) ->
   (Unit -> <IO> Unit) ->
-  <IO> Unit
-finishRun engine paths arguments outputs runtime target jsonMode facts elaborated entry cohWarns abort abortJson postPerf =
+  <IO> (Unit -> <IO> Unit)
+finishRun options program entry cohWarns abort abortJson postPerf =
+  let target = options.target
+  let jsonMode = options.jsonMode
   let tsrc = readFileSafe target
   let _ = match entry
     Some (_, edecls) => match mainEntryError edecls
@@ -41,44 +87,68 @@ finishRun engine paths arguments outputs runtime target jsonMode facts elaborate
         False => abort (ppMainEntryError tsrc target d)
       None => ()
     None => ()
-  let _ =
+  let warningText =
     if jsonMode then
-      pendingRunDiags := filter ((_, _, diags) => not (isEmpty diags)) cohWarns
+      ""
     else match flatMap renderTripleWarnings cohWarns
-      [] => ()
-      lines => ePutStrLn (join "\n" lines)
+      [] => ""
+      lines => "\{join "\n" lines}\n"
+  if jsonMode then
+    pendingRunDiags := filter ((_, _, diags) => not (isEmpty diags)) cohWarns
+  else if warningText /= "" then
+    ePutStr warningText
   currentEvalFile := target
   runJsonMode := jsonMode
-  match engine
+  let execute = match options.engine
     EvalEngine =>
-      putStr (evalModulesOutputRunFacts facts (fst elaborated) (snd elaborated))
+      _ =>
+        putStr
+          (evalModulesOutputRunFacts program.facts program.core program.modules)
     VmEngine =>
-      match (runExecutedVm
-        paths
-        (if jsonMode then
+      let reporting =
+        if jsonMode && isNone options.saveProbe then
           Some (VmReportSpec target !pendingRunDiags (peekRunEnvelopeFields ()))
         else
-          None)
-        arguments
-        outputs
-        runtime
-        facts
-        elaborated)
-        Ok () => ()
-        Err reason =>
-          if jsonMode then
-            abortJson
-              (!pendingRunDiags
-                ++ [
-                  (
-                    target,
-                    tsrc,
-                    [mkDiag SevError EVmFailure ("VM: " ++ reason) None],
-                  ),
-                ])
-          else
-            abort ("VM: " ++ reason)
-  -- Timings must enter the sink before the final envelope drains it.
-  let _ = postPerf ()
-  -- Runtime aborts do not return; only clean execution reaches this flush.
-  if jsonMode then flushRunEnvelope !pendingRunDiags
+          None
+      let dispatch = match options.saveProbe
+        Some save => save
+        None =>
+          vm =>
+            options.keep warningText vm
+            runPreparedReporting reporting options.arguments vm
+      let prepared =
+        prepareRunVm
+          options.stdlibRoot
+          options.link
+          options.served
+          program
+          (isSome reporting)
+      _ =>
+        let result = andThen
+          prepared
+          (vm =>
+            -- This one-shot invocation has finished checking and linking its modules.
+            retainModuleInterfaces []
+            clearLoadedSourceRecords ()
+            dispatch vm)
+        match result
+          Ok () => ()
+          Err reason =>
+            if jsonMode then
+              abortJson
+                (!pendingRunDiags
+                  ++ [
+                    (
+                      target,
+                      tsrc,
+                      [mkDiag SevError EVmFailure ("VM: " ++ reason) None],
+                    ),
+                  ])
+            else
+              abort ("VM: " ++ reason)
+  _ =>
+    let _ = execute ()
+    -- Timings must enter the sink before the final envelope drains it.
+    let _ = postPerf ()
+    -- Runtime aborts do not return; only clean execution reaches this flush.
+    if jsonMode then flushRunEnvelope !pendingRunDiags

@@ -242,9 +242,10 @@ kind = "exec"
 migration = "inverted-polarity"
 run = "test/diff_compiler_must_fail.sh"
 oracles = []
-sources = ["test/diff_compiler_must_fail.sh"]
+sources = ["test/MUST-FAIL-NOT-PINNABLE.txt", "test/diff_compiler_must_fail.sh"]
 corpus = ["test/must_fail_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 # An infra/ratchet gate that reads no oracle and builds nothing. Since S-4
@@ -265,6 +266,7 @@ oracles = []
 sources = ["compiler/tools/gate_cmd.mdk", "compiler/tools/gate_registry.mdk", "test/diff_compiler_ci_shard_coverage.sh", "test/gates.toml", ".github/workflows/ci.yml"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # #2200: the drift check between ci.yml's `detect`-job prose allowlist and
@@ -273,7 +275,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_prose_classifier"
 area = "infra"
-shard = "gates_6"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -284,6 +286,7 @@ oracles = []
 sources = ["compiler/tools/gate_cmd.mdk", "test/diff_compiler_prose_classifier.sh"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # Named in ci.yml's `backend` shard pattern as a bare `build_cmd`, not
@@ -302,13 +305,14 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/build_cmd_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 # The other non-`diff_` name, from ci.yml's `tools` shard pattern.
 [[gate]]
 name = "lsp_harness"
 area = "tools"
-shard = "gates_3"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -319,6 +323,7 @@ oracles = []
 sources = []
 corpus = ["test/lsp_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 # A toolchain-constrained gate: lives in a subdirectory of test/, needs the
@@ -337,6 +342,7 @@ oracles = ["wasm_emit_main"]
 sources = ["playground/medaka_host.mjs"]
 corpus = ["test/wasm/fixtures", "test/wasm/fixtures_demand"]
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 # ── Full enrolment (S-2, #2191): the remaining candidates ────────────────────
@@ -365,6 +371,7 @@ oracles = []
 sources = ["gzip/*"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -381,6 +388,7 @@ oracles = []
 sources = ["gzip/*"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -397,6 +405,7 @@ oracles = []
 sources = ["parsec/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -420,6 +429,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -441,6 +451,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -462,6 +473,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -480,6 +492,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -498,6 +511,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -516,6 +530,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -535,6 +550,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -551,12 +567,13 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "pds/test/car_vectors"
 area = "engines"
-shard = "gates_3"
+shard = "gates_8"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -567,6 +584,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 # One section: a three-engine value differential over this project's own
@@ -590,6 +608,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -606,6 +625,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -622,6 +642,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24", "clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -638,6 +659,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["clang", "valgrind"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -654,6 +676,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 # Two unrelated sections (#2592, #2595), two `test` blocks in one module. One
@@ -681,6 +704,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -697,6 +721,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -713,6 +738,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -729,6 +755,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -745,6 +772,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -766,6 +794,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -782,6 +811,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -798,6 +828,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -814,6 +845,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -830,6 +862,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # Two unrelated sections (#2592, #2595), the same pair as
@@ -853,6 +886,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 # The same pair of sections as pds/test/protocol_all_engines: a native == Wasm
@@ -863,7 +897,7 @@ link = "production"
 [[gate]]
 name = "pds/test/read_routes_all_engines"
 area = "engines"
-shard = "gates_1"
+shard = "gates_3"
 project = "pds"
 tiers = ["merge"]
 # Repository-free by construction (see the test's module doc): no signing, so
@@ -877,6 +911,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -899,6 +934,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -915,6 +951,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -931,6 +968,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -947,6 +985,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -963,6 +1002,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -979,6 +1019,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -995,12 +1036,13 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "pds/test/signing_parity"
 area = "engines"
-shard = "gates_8"
+shard = "gates_3"
 project = "pds"
 tiers = ["merge", "nightly/SIGNING_DEEP=1"]
 cost = "medium"
@@ -1011,6 +1053,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1027,6 +1070,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1043,6 +1087,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1059,6 +1104,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1075,12 +1121,13 @@ oracles = []
 sources = ["compiler/frontend/lexer.mdk", "compiler/frontend/lex_token.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "playground", "playground/*"]
 corpus = []
 toolchain = ["node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
 name = "sqlite/test/dml_oracle"
 area = "engines"
-shard = "gates_7"
+shard = "gates_8"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1091,12 +1138,13 @@ oracles = []
 sources = ["sqlite/*"]
 corpus = []
 toolchain = ["sqlite3"]
+prepare = []
 link = "production"
 
 [[gate]]
 name = "sqlite/test/index_write_oracle"
 area = "engines"
-shard = "gates_7"
+shard = "gates_8"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1107,6 +1155,7 @@ oracles = []
 sources = ["sqlite/*"]
 corpus = []
 toolchain = ["sqlite3"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1123,6 +1172,7 @@ oracles = []
 sources = ["sqlite/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # A gate OUTSIDE test/ entirely, owned by another project, needing an external
@@ -1133,7 +1183,7 @@ link = "production"
 [[gate]]
 name = "sqlite/test/oracle"
 area = "engines"
-shard = "gates_5"
+shard = "gates_4"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1144,6 +1194,7 @@ oracles = []
 sources = ["sqlite/*"]
 corpus = []
 toolchain = ["sqlite3"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1160,6 +1211,7 @@ oracles = []
 sources = ["sqlite/*"]
 corpus = []
 toolchain = ["sqlite3"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1176,6 +1228,7 @@ oracles = []
 sources = ["sqlite/*"]
 corpus = []
 toolchain = ["sqlite3"]
+prepare = []
 link = "production"
 
 # The STORAGE-write group's single row: five `sqlite/test/{writer,writer_api,
@@ -1185,7 +1238,7 @@ link = "production"
 [[gate]]
 name = "sqlite/test/writer_oracle"
 area = "engines"
-shard = "gates_7"
+shard = "gates_6"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1196,6 +1249,134 @@ oracles = []
 sources = ["sqlite/*"]
 corpus = []
 toolchain = ["sqlite3"]
+prepare = []
+link = "production"
+
+# sqlite3/ (FFI binding to libsqlite3, docs/design/SQLITE3-BINDING.md): one native
+# runner per test file. Each `test/*_test.mdk` runner builds probe programs under
+# sqlite3/test/probes/ with `medaka build` (clang), runs them natively and under
+# valgrind memcheck, and compares against the `sqlite3` shell; `db_open` also runs
+# one probe under strace. A missing tool is a failed row, never a skip. `lib` runs the
+# two pure unit tests under sqlite3/lib/ through `medaka test`: a native row whose `run`
+# is outside sqlite3/test/ fails the PREFLIGHT leg of test/diff_compiler_project_enrolment.sh.
+
+[[gate]]
+name = "sqlite3/test/db_open"
+area = "engines"
+shard = "gates_8"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/db_open_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+prepare = ["make", "-C", "sqlite3", "vendor"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/db_query"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "medium"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/db_query_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+prepare = ["make", "-C", "sqlite3", "vendor"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/demo"
+area = "engines"
+shard = "gates_6"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/demo_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+prepare = ["make", "-C", "sqlite3", "vendor"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/differential"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "medium"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/differential_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+prepare = ["make", "-C", "sqlite3", "vendor"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/raw"
+area = "engines"
+shard = "gates_6"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/raw_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+prepare = ["make", "-C", "sqlite3", "vendor"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/lib"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/lib_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3"]
+prepare = ["make", "-C", "sqlite3", "vendor"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/value_gen"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/value_gen_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+prepare = ["make", "-C", "sqlite3", "vendor"]
 link = "production"
 
 [[gate]]
@@ -1212,6 +1393,7 @@ oracles = ["eval_main"]
 sources = []
 corpus = ["test/eval_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1228,12 +1410,13 @@ oracles = ["lex_main"]
 sources = []
 corpus = ["test/diff_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
 name = "bootstrap_resolve"
 area = "frontend"
-shard = "gates_6"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1244,6 +1427,7 @@ oracles = ["resolve_main"]
 sources = []
 corpus = ["test/resolve_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1260,6 +1444,7 @@ oracles = ["typecheck_main"]
 sources = []
 corpus = ["test/typecheck_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1276,6 +1461,7 @@ oracles = []
 sources = ["compiler/backend/*", "compiler/driver/*"]
 corpus = ["test/construct_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1292,6 +1478,7 @@ oracles = []
 sources = ["playground/medaka_host.mjs"]
 corpus = ["test/wasm/fixtures_modules"]
 toolchain = ["wasm-tools", "node>=24", "clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1308,6 +1495,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1324,6 +1512,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1340,6 +1529,7 @@ oracles = []
 sources = ["compiler/frontend/lexer.mdk", "compiler/frontend/lex_token.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "playground", "playground/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1353,9 +1543,10 @@ kind = "exec"
 migration = "shell:trust-anchor"
 run = "test/check_fingerprint_parity.sh"
 oracles = []
-sources = []
+sources = ["compiler/driver/medaka_cli.mdk", "compiler/entries/module_closure_probe.mdk", "test/build_native_medaka.sh", "test/check_fingerprint_parity.sh", "test/emitter_source_set.awk"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1372,6 +1563,7 @@ oracles = []
 sources = ["compiler/frontend/lexer.mdk", "compiler/frontend/lex_token.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "playground", "playground/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1388,6 +1580,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1404,6 +1597,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1420,6 +1614,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1436,6 +1631,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1452,6 +1648,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1465,15 +1662,16 @@ kind = "exec"
 migration = "split-first"
 run = "test/check_syntax_examples.sh"
 oracles = []
-sources = ["compiler/*.md", "docs/*.md", "test/check_syntax_examples.sh"]
+sources = ["compiler/*.md", "compiler/support/manifest.mdk", "docs/*.md", "test/check_syntax_examples.sh"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "cross_project_deps"
 area = "infra"
-shard = "gates_6"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1481,9 +1679,10 @@ kind = "native"
 migration = "done"
 run = "test/cross_project_deps_test.mdk"
 oracles = []
-sources = ["compiler/driver/loader.mdk", "test/compiler_cli_test_support.mdk", "test/cross_project_deps_test.mdk"]
+sources = ["compiler/driver/build_cmd.mdk", "compiler/driver/link_libraries.mdk", "compiler/driver/loader.mdk", "compiler/driver/manifest_keys.mdk", "compiler/driver/package_graph.mdk", "compiler/driver/profile_select.mdk", "compiler/support/manifest.mdk", "compiler/support/path.mdk", "compiler/tools/add_cmd.mdk", "compiler/tools/fetch_cmd.mdk", "compiler/tools/lsp.mdk", "compiler/tools/lsp_publish.mdk", "compiler/tools/mcp.mdk", "compiler/tools/native_doctest.mdk", "compiler/tools/native_probe.mdk", "compiler/tools/native_props.mdk", "compiler/tools/native_test_decls.mdk", "compiler/tools/probe_backend.mdk", "compiler/tools/repl.mdk", "compiler/tools/test_cmd.mdk", "docs/spec/MANIFEST.md", "test/compiler_cli_test_support.mdk", "test/cross_project_deps_test.mdk"]
 corpus = ["test/cross_project_fixtures"]
-toolchain = []
+toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1500,6 +1699,7 @@ oracles = []
 sources = ["compiler/backend/*", "compiler/driver/*"]
 corpus = ["test/build_diff_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1512,10 +1712,28 @@ cost = "heavy"
 kind = "native"
 migration = "done"
 run = "test/diff_compiler_vm_split_test.mdk"
-oracles = ["vm_split_main"]
-sources = ["compiler/backend/*", "compiler/ir/*", "compiler/types/symbol_origins.mdk", "compiler/driver/vm_probe.mdk", "compiler/tools/vm_run.mdk", "compiler/entries/vm_split_main.mdk", "runtime/vm/*", "runtime/*.c", "runtime/*.h", "test/vm/split_run.c"]
-corpus = ["test/llvm_fixtures_modules", "test/vm_split_fixtures"]
+oracles = ["vm_split_main", "package_main"]
+sources = ["compiler/backend/*", "compiler/backend/package_*", "compiler/ir/*", "compiler/types/symbol_origins.mdk", "compiler/driver/vm_probe.mdk", "compiler/tools/vm_run.mdk", "compiler/tools/package_build.mdk", "compiler/entries/vm_split_main.mdk", "compiler/entries/package_main.mdk", "runtime/vm/*", "runtime/*.c", "runtime/*.h", "stdlib/*", "test/vm/split_run.c", "test/vm/package_run.c", "test/vm_split_gaps.txt", "test/vm_package_gaps.txt"]
+corpus = ["test/llvm_fixtures_modules", "test/vm_split_fixtures", "test/llvm_fixtures_typed"]
 toolchain = ["clang"]
+prepare = []
+link = "production"
+
+[[gate]]
+name = "diff_compiler_vm_parity"
+area = "backend"
+shard = "gates_1"
+project = "compiler"
+tiers = ["merge"]
+cost = "heavy"
+kind = "native"
+migration = "done"
+run = "test/diff_compiler_vm_parity_test.mdk"
+oracles = []
+sources = ["compiler/backend/*", "compiler/driver/*", "compiler/eval/*", "compiler/frontend/*", "compiler/ir/*", "compiler/types/*", "compiler/tools/run_args.mdk", "compiler/tools/run_cmd.mdk", "compiler/tools/vm_run.mdk", "compiler/tools/run_finish.mdk", "compiler/tools/run_drive.mdk", "compiler/tools/vm_report.mdk", "compiler/tools/engine_table.mdk", "runtime/vm/*", "runtime/*.c", "runtime/*.h", "stdlib/*", "test/compiler_cli_test_support.mdk", "test/eval_vm_divergence.txt", "test/vm_parity_fixtures/*"]
+corpus = ["test/eval_fixtures", "test/eval_typed_fixtures", "test/eval_dict_fixtures", "test/eval_modules_fixtures", "test/eval_typed_modules_fixtures", "test/eval_prelude_fixtures", "test/diff_fixtures", "test/visitor_battery", "test/vm_parity_fixtures"]
+toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1532,12 +1750,13 @@ oracles = []
 sources = ["compiler/backend/*", "compiler/ir/*", "compiler/types/*", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/build_diff_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
 name = "diff_compiler_capability_matrix"
 area = "infra"
-shard = "gates_7"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1548,6 +1767,7 @@ oracles = []
 sources = ["compiler/backend/*", "compiler/eval/*", "compiler/frontend/visibility.mdk", "compiler/ir/core_ir_eval.mdk", "stdlib/runtime.mdk", "test/EXTERN-DOMAIN-LEDGER.txt"]
 corpus = ["test/llvm_fixtures", "test/llvm_fixtures_typed", "test/wasm/fixtures", "test/wasm/fixtures_typed", "test/engine_value_pins"]
 toolchain = []
+prepare = []
 link = "production"
 
 
@@ -1562,15 +1782,16 @@ kind = "exec"
 migration = "split-first"
 run = "test/diff_compiler_check_cli_modules.sh"
 oracles = []
-sources = ["compiler/driver/*", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/tools/*", "compiler/types/*", "test/diff_compiler_check_cli_modules.sh"]
+sources = ["compiler/driver/*", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/support/manifest.mdk", "compiler/tools/*", "compiler/types/*", "test/diff_compiler_check_cli_modules.sh"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_check_json"
 area = "types"
-shard = "gates_4"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1581,6 +1802,7 @@ oracles = []
 sources = ["compiler/driver/*", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/tools/*", "compiler/types/*", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/check_json_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -1597,6 +1819,7 @@ oracles = []
 sources = ["compiler/types/*", "stdlib/*", "test/compiler_cli_test_support.mdk"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1611,14 +1834,15 @@ migration = "done"
 run = "test/diff_compiler_check_policy_test.mdk"
 oracles = []
 sources = ["compiler/driver/*", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/tools/*", "compiler/types/*", "demo", "demo/*", "test/compiler_cli_test_support.mdk"]
-corpus = ["test/check_policy_fixtures"]
+corpus = ["test/check_policy_fixtures", "test/sibling_view_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "target_fixtures"
 area = "types"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1626,15 +1850,16 @@ kind = "native"
 migration = "done"
 run = "test/target_fixtures_test.mdk"
 oracles = []
-sources = ["compiler/backend/core_validate.mdk", "compiler/driver/*", "compiler/entries/entry_support.mdk", "compiler/support/manifest.mdk", "compiler/tools/*", "compiler/types/*"]
+sources = ["compiler/backend/core_validate.mdk", "compiler/driver/*", "compiler/entries/entry_support.mdk", "compiler/frontend/decl_heads.mdk", "compiler/support/manifest.mdk", "compiler/tools/*", "compiler/types/*"]
 corpus = ["test/target_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
 name = "diff_compiler_check"
 area = "types"
-shard = "gates_7"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1642,9 +1867,10 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_check_test.mdk"
 oracles = ["check_batch", "check_main", "check_match_main", "check_modules_main", "parse_main", "parse_result_main", "resolve_batch", "resolve_main", "resolve_modules_main"]
-sources = ["compiler/driver/*", "compiler/frontend/ast.mdk", "compiler/frontend/exhaust.mdk", "compiler/frontend/lexer.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/parser.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/tools/*", "compiler/types/*", "test/compiler_cli_test_support.mdk", "test/diff_compiler_check_test.mdk"]
+sources = ["compiler/driver/*", "compiler/frontend/ast.mdk", "compiler/frontend/exhaust.mdk", "compiler/frontend/lexer.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/parser.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/support/manifest.mdk", "compiler/tools/*", "compiler/types/*", "test/compiler_cli_test_support.mdk", "test/diff_compiler_check_test.mdk"]
 corpus = ["test/check_match_fixtures", "test/check_module_fixtures", "test/diff_fixtures", "test/import_error_fixtures", "test/import_form_fixtures", "test/parse_error_fixtures", "test/resolve_fixtures", "test/resolve_module_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1661,6 +1887,7 @@ oracles = []
 sources = ["compiler/driver/*", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/tools/*", "compiler/types/*", "test/CHECK-WRAPPER-CALLERS.txt", "test/diff_compiler_check_wrapper_callers_test.mdk"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1677,6 +1904,7 @@ oracles = []
 sources = ["test/diff_compiler_ci_guard_failsafe.sh"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1693,12 +1921,13 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/codemod_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_core_ir_typed_modules"
 area = "eval"
-shard = "gates_3"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1709,6 +1938,7 @@ oracles = ["core_ir_modules_main", "core_ir_typed_modules_main", "eval_modules_m
 sources = ["compiler/backend/*", "compiler/eval/*", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/types/*", "test/CORE-IR-TYPED-LEDGER.txt", "test/diff_compiler_core_ir_typed_modules.sh"]
 corpus = ["test/core_ir_typed_modules_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 # The verdict + value + diagnostic-code table, and the coverage self-audit that
@@ -1729,6 +1959,7 @@ oracles = []
 sources = ["compiler/backend/*", "compiler/driver/*", "compiler/eval/*", "compiler/frontend/ast.mdk", "compiler/frontend/desugar.mdk", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/parser.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/tools/*test*", "compiler/tools/doctest.mdk", "compiler/tools/prop_runner.mdk", "compiler/types/*", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/dict_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 # Section 3 of the same conformance suite: `medaka build --keep-ir` and a
@@ -1754,6 +1985,7 @@ oracles = []
 sources = ["compiler/backend/*", "compiler/driver/*", "compiler/eval/*", "compiler/frontend/ast.mdk", "compiler/frontend/desugar.mdk", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/parser.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/tools/*test*", "compiler/tools/doctest.mdk", "compiler/tools/prop_runner.mdk", "compiler/types/*"]
 corpus = ["test/dict_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 # Section 4: reverse the `impl` blocks of one interface and require check, run
@@ -1776,12 +2008,13 @@ oracles = []
 sources = ["compiler/backend/*", "compiler/driver/*", "compiler/eval/*", "compiler/frontend/ast.mdk", "compiler/frontend/desugar.mdk", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/parser.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/tools/*test*", "compiler/tools/doctest.mdk", "compiler/tools/prop_runner.mdk", "compiler/types/*"]
 corpus = ["test/dict_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
 name = "diff_compiler_argtag_matrix"
 area = "soundness"
-shard = "gates_3"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -1792,6 +2025,7 @@ oracles = []
 sources = ["compiler/backend/*", "compiler/driver/*", "compiler/eval/*", "compiler/frontend/marker.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/types/*", "test/diff_compiler_argtag_matrix.sh"]
 corpus = ["test/argtag_matrix_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -1808,6 +2042,7 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk", "compiler/ir/core_specialize.mdk", "compiler/ir/core_ir_lower.mdk", "test/engine_fixtures/dictionary_specialize.mdk"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -1824,6 +2059,7 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/doc_fixtures", "test/doc_goldens"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1840,12 +2076,13 @@ oracles = []
 sources = ["compiler/tools/doc.mdk", "stdlib/*.mdk"]
 corpus = ["docs/stdlib"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_stdlib_conventions"
 area = "tools"
-shard = "gates_6"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1856,6 +2093,7 @@ oracles = []
 sources = ["test/diff_compiler_stdlib_conventions_test.mdk", "docs/stdlib/inventory.json"]
 corpus = ["docs/stdlib"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1872,6 +2110,7 @@ oracles = []
 sources = []
 corpus = ["test/effect_polarity_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1888,6 +2127,7 @@ oracles = ["eval_autoprint_main", "vm_autoprint_main"]
 sources = ["compiler/backend/*", "compiler/eval/*", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/types/*", "test/diff_compiler_engines_part1.sh", "test/lib_engines_differential.sh", "test/engine_value_pins/*", "test/engine_vm_divergence.txt", "compiler/tools/vm_run.mdk", "compiler/entries/vm_autoprint_main.mdk", "runtime/*", "compiler/driver/main_autoprint.mdk", "compiler/entries/entry_support.mdk", "test/wasm/run.js", "playground/medaka_host.mjs"]
 corpus = ["test/engine_fixtures", "test/llvm_fixtures", "test/llvm_fixtures_modules", "test/llvm_fixtures_typed", "test/wasm/fixtures", "test/wasm/fixtures_typed"]
 toolchain = ["wasm-tools", "node>=24", "clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -1904,6 +2144,7 @@ oracles = ["eval_autoprint_main", "vm_autoprint_main"]
 sources = ["compiler/backend/*", "compiler/eval/*", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/types/*", "test/diff_compiler_engines_part2.sh", "test/lib_engines_differential.sh", "test/engine_value_pins/*", "test/engine_vm_divergence.txt", "compiler/tools/vm_run.mdk", "compiler/entries/vm_autoprint_main.mdk", "runtime/*", "compiler/driver/main_autoprint.mdk", "compiler/entries/entry_support.mdk", "test/wasm/run.js", "playground/medaka_host.mjs"]
 corpus = ["test/engine_fixtures", "test/llvm_fixtures", "test/llvm_fixtures_modules", "test/llvm_fixtures_typed", "test/wasm/fixtures", "test/wasm/fixtures_typed"]
 toolchain = ["wasm-tools", "node>=24", "clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -1920,6 +2161,7 @@ oracles = ["eval_autoprint_main", "vm_autoprint_main"]
 sources = ["compiler/backend/*", "compiler/eval/*", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/types/*", "test/diff_compiler_engines_part3.sh", "test/lib_engines_differential.sh", "test/engine_value_pins/*", "test/engine_vm_divergence.txt", "compiler/tools/vm_run.mdk", "compiler/entries/vm_autoprint_main.mdk", "runtime/*", "compiler/driver/main_autoprint.mdk", "compiler/entries/entry_support.mdk", "test/wasm/run.js", "playground/medaka_host.mjs"]
 corpus = ["test/engine_fixtures", "test/llvm_fixtures", "test/llvm_fixtures_modules", "test/llvm_fixtures_typed", "test/wasm/fixtures", "test/wasm/fixtures_typed"]
 toolchain = ["wasm-tools", "node>=24", "clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -1936,12 +2178,13 @@ oracles = []
 sources = ["compiler/eval/*", "compiler/frontend/desugar.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/core_ir_eval.mdk", "compiler/driver/*", "test/compiler_cli_test_support.mdk", "compiler/ir/core_ir_lower.mdk", "compiler/backend/llvm_emit.mdk", "compiler/entries/llvm_emit_modules_main.mdk", "runtime/medaka_rt.c"]
 corpus = ["test/error_quality_fixtures", "test/trap_site_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_error_quality_baseline"
 area = "diagnostics"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1952,6 +2195,7 @@ oracles = []
 sources = ["compiler/frontend/*", "compiler/types/*", "compiler/eval/*", "compiler/backend/*", "compiler/driver/diagnostics.mdk", "test/error_quality_fixtures/capture.sh", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/error_quality_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -1965,9 +2209,10 @@ kind = "exec"
 migration = "shell:instrumentation"
 run = "test/diff_compiler_eval_scaling.sh"
 oracles = ["profile_eval_main", "vm_object_main"]
-sources = ["compiler/eval/*", "compiler/frontend/desugar.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/core_ir_eval.mdk", "test/diff_compiler_eval_scaling.sh", "compiler/backend/bc_*.mdk", "compiler/tools/vm_run.mdk", "compiler/driver/vm_probe.mdk", "compiler/entries/vm_object_main.mdk", "runtime/vm/*", "runtime/*.c", "runtime/*.h", "test/vm/profile.c"]
+sources = ["compiler/eval/*", "compiler/frontend/desugar.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/core_ir_eval.mdk", "test/diff_compiler_eval_scaling.sh", "compiler/backend/bc_*.mdk", "compiler/tools/vm_run.mdk", "compiler/backend/package_*.mdk", "compiler/driver/interface_files.mdk", "compiler/types/*interface*.mdk", "stdlib/*.mdk", "compiler/driver/vm_probe.mdk", "compiler/entries/vm_object_main.mdk", "runtime/vm/*", "runtime/*.c", "runtime/*.h", "test/vm/profile.c"]
 corpus = []
 toolchain = ["clang", "valgrind"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -1984,12 +2229,13 @@ oracles = ["core_ir_main", "core_ir_modules_main", "core_ir_prelude_main", "core
 sources = ["compiler/backend/*", "compiler/eval/*", "compiler/frontend/desugar.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/types/*", "test/compiler_cli_test_support.mdk", "test/diff_compiler_eval_test.mdk"]
 corpus = ["test/diff_fixtures", "test/eval_dict_fixtures", "test/eval_fixtures", "test/eval_modules_fixtures", "test/eval_prelude_fixtures", "test/eval_typed_fixtures", "test/eval_typed_modules_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_fixture_corpus_coverage"
 area = "infra"
-shard = "gates_2"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2000,12 +2246,13 @@ oracles = []
 sources = ["test/diff_compiler_fixture_corpus_coverage.sh"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_flat_vs_onemodule"
 area = "infra"
-shard = "gates_6"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2016,12 +2263,13 @@ oracles = ["check_one_diags_main"]
 sources = ["test/diff_compiler_flat_vs_onemodule.sh"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
 name = "diff_compiler_fmt_roundtrip"
 area = "frontend"
-shard = "gates_3"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2032,6 +2280,7 @@ oracles = ["fmt_main", "parse_main"]
 sources = ["test/diff_compiler_fmt_roundtrip.sh"]
 corpus = ["test/fmt_fixtures", "test/parse_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2045,9 +2294,10 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_fmt_test.mdk"
 oracles = ["check_main", "diagnostics_project_main", "fmt_main", "lex_main", "lint_fix_main", "lint_main", "llvm_emit_modules_main", "new_main", "refindex_main", "repl_main", "test_main", "typecheck_main"]
-sources = ["compiler/frontend/visibility.mdk", "compiler/types/private_mangle.mdk", "compiler/driver/*", "compiler/entries/entry_support.mdk", "compiler/eval/*", "compiler/frontend/ast.mdk", "compiler/frontend/exhaust.mdk", "compiler/frontend/lexer.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "compiler/frontend/parser.mdk", "compiler/ir/*", "compiler/tools/*test*", "compiler/tools/doctest.mdk", "compiler/tools/fmt.mdk", "compiler/tools/lint*.mdk", "compiler/tools/new_cmd.mdk", "compiler/tools/printer.mdk", "compiler/tools/prop_runner.mdk", "compiler/tools/repl.mdk", "compiler/types/*", "test/compiler_cli_test_support.mdk", "test/diff_compiler_fmt_test.mdk", "test/probe_runner.mdk"]
+sources = ["compiler/frontend/visibility.mdk", "compiler/types/private_mangle.mdk", "compiler/driver/*", "compiler/entries/entry_support.mdk", "compiler/eval/*", "compiler/frontend/ast.mdk", "compiler/frontend/exhaust.mdk", "compiler/frontend/lexer.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "compiler/frontend/parser.mdk", "compiler/ir/*", "compiler/tools/*test*", "compiler/tools/doctest.mdk", "compiler/tools/fmt.mdk", "compiler/tools/lint*.mdk", "compiler/tools/new_cmd.mdk", "compiler/tools/printer.mdk", "compiler/tools/prop_runner.mdk", "compiler/tools/repl.mdk", "compiler/types/*", "stdlib/*.mdk", "stdlib/*.test.golden", "test/compiler_cli_test_support.mdk", "test/diff_compiler_fmt_test.mdk", "test/probe_runner.mdk"]
 corpus = ["test/analyze_project_fixtures", "test/compiler_test_fixtures", "test/diff_fixtures", "test/fmt_fixtures", "test/lint_fix_fixtures", "test/lint_fixtures", "test/new_golden", "test/parse_fixtures", "test/references_fixtures", "test/repl_fixtures", "test/typecheck_error_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2064,6 +2314,7 @@ oracles = []
 sources = ["compiler/driver/*", "compiler/support/cli_targets.mdk"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2080,6 +2331,7 @@ oracles = []
 sources = ["compiler/driver/*", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/types/*", "test/IFACE-ORDER-LEDGER.txt", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/iface_order_fixtures", "test/must_fail_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -2096,6 +2348,7 @@ oracles = []
 sources = ["compiler/backend/*", "compiler/driver/*", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/types/*", "test/EMITTER-VERDICT-LEDGER.txt", "test/IMPORT-ORDER-LEDGER.txt", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/import_order_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -2112,6 +2365,7 @@ oracles = []
 sources = ["runtime/medaka_rt.c", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/index_oob_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -2128,6 +2382,7 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/index_fixtures", "test/index_goldens"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2141,9 +2396,10 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_internal_extern_test.mdk"
 oracles = []
-sources = []
+sources = ["compiler/driver/loader.mdk", "compiler/driver/manifest_keys.mdk", "compiler/driver/package_graph.mdk", "compiler/frontend/resolve.mdk", "compiler/support/manifest.mdk", "compiler/tools/test_cmd.mdk"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -2160,12 +2416,13 @@ oracles = []
 sources = ["test/diff_compiler_ir_scaling.sh", "test/perf_shapes.sh"]
 corpus = []
 toolchain = ["clang", "valgrind"]
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_ir_size"
 area = "infra"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2176,6 +2433,7 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2192,6 +2450,7 @@ oracles = []
 sources = ["runtime/medaka_rt.c", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/let_refute_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -2208,12 +2467,13 @@ oracles = []
 sources = ["runtime/medaka_rt.c", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/variant_update_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
 name = "diff_compiler_lint_cache"
 area = "tools"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2221,15 +2481,16 @@ kind = "exec"
 migration = "blocked:concurrent-spawn"
 run = "test/diff_compiler_lint_cache.sh"
 oracles = []
-sources = ["compiler/support/cli_targets.mdk", "compiler/tools/lint*.mdk", "compiler/driver/medaka_cli.mdk", "test/diff_compiler_lint_cache.sh"]
+sources = ["compiler/support/cli_targets.mdk", "compiler/support/manifest.mdk", "compiler/tools/lint*.mdk", "compiler/driver/medaka_cli.mdk", "test/diff_compiler_lint_cache.sh"]
 corpus = ["test/lint_fixtures", "test/lint_rule_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_lint_cache_soundness"
 area = "tools"
-shard = "gates_4"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2240,6 +2501,7 @@ oracles = []
 sources = ["compiler/tools/lint*.mdk"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2256,6 +2518,7 @@ oracles = []
 sources = ["compiler/support/cli_targets.mdk", "compiler/tools/lint*.mdk", "compiler/driver/medaka_cli.mdk", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/lint_multi_fixtures", "test/lint_multi_dir_fixtures", "test/lint_crossfile_fixtures", "test/lint_internal_fixtures", "test/lint_rule_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2272,6 +2535,7 @@ oracles = []
 sources = ["compiler/frontend/ast_walk.mdk", "compiler/tools/lint*.mdk", "compiler/tools/printer.mdk"]
 corpus = ["test/lint_rule_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2285,9 +2549,10 @@ kind = "exec"
 migration = "native-rewrite"
 run = "test/diff_compiler_lint_baseline.sh"
 oracles = []
-sources = ["compiler/support/cli_targets.mdk", "compiler/tools/lint*.mdk", "compiler/driver/medaka_cli.mdk", "compiler/driver/loader.mdk", "compiler/medaka.toml", "test/lint_baseline.toml", "test/lint_path_exempt.toml", "test/diff_compiler_lint_baseline.sh", "test/lint_rule_lists.sh", "test/pinned_paths.sh", "test/pinned_paths.txt", "docs/findings/*/summary.json", "pds/test/constant_time_*.sh", ".githooks/pre-commit"]
+sources = ["compiler/support/cli_targets.mdk", "compiler/tools/lint*.mdk", "compiler/driver/medaka_cli.mdk", "compiler/driver/loader.mdk", "compiler/medaka.toml", "test/lint_baseline.toml", "test/lint_path_exempt.toml", "test/diff_compiler_lint_baseline.sh", "test/lint_rule_lists.sh", "test/pinned_paths.sh", "test/pinned_paths.txt", "docs/findings/*/summary.json", "pds/test/constant_time_*.sh", ".githooks/pre-commit", "test/precommit_cross_ratchet.awk"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2304,6 +2569,7 @@ oracles = []
 sources = ["*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # Epic #3134 (Bytes) — the per-file Array Int position ratchet, a census
@@ -2324,6 +2590,7 @@ oracles = []
 sources = ["test/bytes_census_baseline.toml"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2337,15 +2604,16 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_llvm_ffi_test.mdk"
 oracles = []
-sources = ["compiler/backend/*", "compiler/ir/*", "test/compiler_cli_test_support.mdk"]
+sources = ["compiler/backend/*", "compiler/ir/*", "compiler/support/manifest.mdk", "compiler/driver/link_libraries.mdk", "compiler/driver/manifest_keys.mdk", "compiler/driver/package_graph.mdk", "compiler/driver/build_cmd.mdk", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/ffi_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_llvm_modules"
 area = "backend"
-shard = "gates_3"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2356,6 +2624,7 @@ oracles = ["llvm_emit_modules_main"]
 sources = ["compiler/backend/*", "compiler/ir/*", "test/diff_compiler_llvm_modules.sh"]
 corpus = ["test/llvm_fixtures_modules"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -2372,6 +2641,7 @@ oracles = ["llvm_emit_main"]
 sources = ["compiler/backend/*", "compiler/ir/*", "test/diff_compiler_llvm.sh"]
 corpus = ["test/llvm_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -2388,6 +2658,7 @@ oracles = []
 sources = ["compiler/backend/*", "compiler/ir/*", "test/diff_compiler_llvm_symbol_collision.sh"]
 corpus = ["test/symbol_collision_fixtures"]
 toolchain = ["clang", "wasm-tools"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -2404,6 +2675,7 @@ oracles = ["llvm_emit_typed_main"]
 sources = ["compiler/backend/*", "compiler/ir/*", "test/diff_compiler_llvm_typed_ir.sh"]
 corpus = ["test/llvm_fixtures_typed"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -2420,6 +2692,7 @@ oracles = ["core_ir_dict_pp_main", "llvm_emit_typed_main"]
 sources = ["compiler/backend/*", "compiler/ir/*", "test/diff_compiler_llvm_typed.sh"]
 corpus = ["test/llvm_fixtures_typed"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -2433,9 +2706,10 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_lsp_test.mdk"
 oracles = []
-sources = ["compiler/tools/lsp.mdk", "test/compiler_cli_test_support.mdk", "test/diff_compiler_lsp_test.mdk", "test/lsp_bless.sh", "test/lsp_warm_session.sh"]
-corpus = ["test/lsp_goldens"]
+sources = ["compiler/driver/diagnostics.mdk", "compiler/driver/loader.mdk", "compiler/driver/manifest_keys.mdk", "compiler/driver/package_graph.mdk", "compiler/driver/profile_select.mdk", "compiler/support/manifest.mdk", "compiler/tools/lsp.mdk", "compiler/tools/lsp_diagnostics.mdk", "compiler/tools/lsp_publish.mdk", "stdlib/core.mdk", "test/compiler_cli_test_support.mdk", "test/diff_compiler_lsp_test.mdk", "test/lsp_bless.sh", "test/lsp_warm_session.sh"]
+corpus = ["test/lsp_goldens", "test/sibling_view_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2449,9 +2723,10 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_mcp_test.mdk"
 oracles = []
-sources = []
+sources = ["compiler/driver/diagnostics.mdk", "compiler/tools/lsp.mdk", "compiler/tools/lsp_diagnostics.mdk", "compiler/tools/lsp_publish.mdk", "compiler/tools/mcp.mdk"]
 corpus = ["test/mcp_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2468,12 +2743,13 @@ oracles = ["wasm_emit_modules_main"]
 sources = ["stdlib/runtime.mdk", "compiler/eval/eval.mdk", "runtime/medaka_rt.c", "playground/medaka_host.mjs", "test/wasm/run.js", "compiler/backend/wasm_emit.mdk", "compiler/backend/wasm_repr.mdk", "compiler/backend/wasm_preamble.mdk", "compiler/backend/extern_catalog.mdk"]
 corpus = ["test/os_entropy_fixtures"]
 toolchain = ["clang", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
 name = "wasm_jsffi"
 area = "wasm"
-shard = "gates_8"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2484,12 +2760,13 @@ oracles = ["wasm_emit_modules_main"]
 sources = ["compiler/backend/emit_plan.mdk", "compiler/backend/wasm_emit.mdk", "compiler/backend/wasm_repr.mdk", "compiler/backend/wasm_preamble.mdk", "compiler/types/private_mangle.mdk", "playground/medaka_host.mjs"]
 corpus = ["test/wasm_jsffi_fixtures", "test/two_host_fixtures"]
 toolchain = ["clang", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
 name = "wasm_edge_loader"
 area = "wasm"
-shard = "gates_8"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2500,6 +2777,7 @@ oracles = ["wasm_emit_modules_main"]
 sources = ["compiler/backend/wasm_loader.mdk", "compiler/driver/build_cmd.mdk", "compiler/backend/wasm_emit.mdk", "compiler/backend/wasm_repr.mdk", "playground/medaka_host.mjs"]
 corpus = ["test/wasm_edge_loader_fixtures"]
 toolchain = ["clang", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2516,6 +2794,7 @@ oracles = ["wasm_emit_modules_main"]
 sources = ["compiler/backend/wasm_emit.mdk", "compiler/backend/wasm_repr.mdk", "compiler/backend/wasm_preamble.mdk", "compiler/backend/llvm_emit.mdk", "compiler/backend/extern_catalog.mdk", "compiler/types/target_profile.mdk", "test/wasm/run.js", "playground/medaka_host.mjs"]
 corpus = ["test/llvm_fixtures", "test/llvm_fixtures_typed", "test/wasm/fixtures", "test/wasm/fixtures_typed", "test/engine_fixtures", "test/llvm_fixtures_modules"]
 toolchain = ["clang", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2532,6 +2811,7 @@ oracles = []
 sources = ["compiler/frontend/ast.mdk", "compiler/frontend/lexer.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "compiler/frontend/parser.mdk", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/parse_error_loc_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2548,6 +2828,7 @@ oracles = ["profile_main", "profile_modules_main"]
 sources = ["test/diff_compiler_perf_scaling.sh", "test/perf_shapes.sh", "compiler/eval/eval.mdk", "stdlib/regex.mdk", "stdlib/fs.mdk", "stdlib/toml.mdk", "runtime/medaka_rt.c"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2564,6 +2845,7 @@ oracles = []
 sources = ["compiler/entries/profile_main.mdk", "compiler/entries/profile_modules_main.mdk", "test/PERF-STAGE-WAIVERS.txt", "test/diff_compiler_perf_scaling.sh"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # `inverted-polarity` here is deliberate and current, not a stale carry-over
@@ -2588,12 +2870,13 @@ oracles = []
 sources = ["compiler/eval/*", "compiler/frontend/visibility.mdk", "compiler/ir/core_ir_eval.mdk", "compiler/tools/*test*", "compiler/tools/doctest.mdk", "compiler/tools/prop_runner.mdk", "test/diff_compiler_ported.sh"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_preflight_base"
 area = "infra"
-shard = "gates_3"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2604,6 +2887,7 @@ oracles = []
 sources = ["test/diff_compiler_preflight_base.sh"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2620,6 +2904,7 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/construct_fixtures", "test/engine_fixtures", "test/llvm_fixtures", "test/prelude_obj_fixtures", "test/wasm/fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2633,9 +2918,10 @@ kind = "exec"
 migration = "inverted-polarity"
 run = "test/diff_compiler_prelude_shadow_census.sh"
 oracles = []
-sources = ["compiler/backend/*", "compiler/eval/*", "compiler/frontend/ast.mdk", "compiler/frontend/parser.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/types/*", "test/diff_compiler_prelude_shadow_census.sh"]
+sources = ["compiler/backend/*", "compiler/eval/*", "compiler/frontend/ast.mdk", "compiler/frontend/parser.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/types/*", "stdlib/core.mdk", "test/diff_compiler_prelude_shadow_census.sh", "test/prelude_shadow_census.ledger"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2652,6 +2938,7 @@ oracles = []
 sources = ["demo", "demo/*", "playground", "playground/*", "test/diff_compiler_project_enrolment.sh"]
 corpus = ["test/native_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2668,6 +2955,7 @@ oracles = []
 sources = [".github/workflows/ci.yml", "test/preflight.sh", "test/gates.toml", "test/diff_compiler_reach_fail_open.sh"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2684,6 +2972,7 @@ oracles = ["refindex_main"]
 sources = ["test/diff_compiler_references_scaling.sh"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2700,6 +2989,7 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/references_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2716,6 +3006,7 @@ oracles = []
 sources = ["test/diff_compiler_rejection_parity.sh"]
 corpus = ["test/llvm_fixtures", "test/llvm_fixtures_typed", "test/wasm/fixtures", "test/wasm/fixtures_typed"]
 toolchain = ["wasm-tools", "node>=24", "clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -2732,6 +3023,7 @@ oracles = []
 sources = ["compiler/backend/llvm_preamble.mdk", "compiler/backend/runtime_c_abi.mdk", "compiler/backend/llvm_emit.mdk", "runtime/medaka_rt.c", "runtime/medaka_process.c", "runtime/medaka_process.h", "runtime/medaka_stdio.c", "runtime/medaka_stdio.h", "runtime/medaka_abi.h", "test/wasm/fixtures_modules/tail_sites.mdk", "test/alloc_census/rt_copy.sh"]
 corpus = ["test/runtime_c_abi_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2748,6 +3040,7 @@ oracles = []
 sources = ["compiler/*", "stdlib/*", "runtime/*", "scripts/mcp_bench/prototypes/*"]
 corpus = ["test/process_authority_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2764,6 +3057,7 @@ oracles = []
 sources = ["compiler/driver/build_cmd.mdk", "runtime/medaka_rt.c", "runtime/medaka_runtime.h", "runtime/medaka_abi.h", "runtime/medaka_process.c", "runtime/medaka_process.h", "runtime/medaka_stdio.c", "runtime/medaka_stdio.h", "stdlib/process.mdk", "stdlib/process_async.mdk"]
 corpus = ["test/process_runtime_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2780,6 +3074,7 @@ oracles = []
 sources = ["stdlib/stdio_async.mdk", "stdlib/process_async.mdk", "stdlib/async.mdk", "runtime/medaka_stdio.c", "runtime/medaka_stdio.h", "runtime/medaka_rt.c", "compiler/driver/build_cmd.mdk", "stdlib/process.mdk", "stdlib/bytes.mdk", "stdlib/runtime.mdk", "runtime/medaka_process.c", "runtime/medaka_process.h", "compiler/backend/extern_catalog.mdk", "compiler/backend/llvm_emit.mdk", "compiler/backend/llvm_preamble.mdk"]
 corpus = ["test/stdio_async_runtime_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2796,6 +3091,7 @@ oracles = []
 sources = ["compiler/driver/build_cmd.mdk", "runtime/medaka_rt.c", "runtime/medaka_abi.h"]
 corpus = ["test/construct_fixtures", "test/llvm_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2813,6 +3109,7 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/fixed_width_refusal_fixtures", "test/run_check_agreement_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2826,9 +3123,10 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_run_entry_subdir_test.mdk"
 oracles = []
-sources = ["compiler/driver/loader.mdk"]
+sources = ["compiler/driver/loader.mdk", "compiler/driver/package_graph.mdk", "compiler/support/manifest.mdk", "compiler/tools/native_props.mdk", "compiler/tools/native_probe.mdk"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -2845,12 +3143,13 @@ oracles = []
 sources = ["runtime/medaka_rt.c", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/run_stdout_flush_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
 name = "diff_compiler_selfproc"
 area = "backend"
-shard = "gates_8"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2861,6 +3160,7 @@ oracles = ["check_all_main", "eval_modules_main", "eval_typed_modules_main"]
 sources = ["compiler/*.mdk", "compiler/*/*.mdk", "stdlib/core.mdk", "stdlib/runtime.mdk", "test/diff_compiler_selfproc.sh", "test/selfproc_modules.txt"]
 corpus = ["test/selfproc_goldens"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2877,12 +3177,13 @@ oracles = []
 sources = ["compiler/backend/*", "compiler/driver/diagnostics.mdk", "compiler/driver/medaka_cli.mdk", "compiler/eval/*", "compiler/frontend/ast.mdk", "compiler/frontend/desugar.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/parser.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/types/*", "playground", "playground/*", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/import_order_fixtures", "test/must_fail_fixtures", "test/shadow_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_slice_oob"
 area = "infra"
-shard = "gates_6"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2893,12 +3194,13 @@ oracles = []
 sources = ["runtime/medaka_rt.c", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/slice_oob_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
 name = "diff_compiler_snapshot_bless"
 area = "frontend"
-shard = "gates_7"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2909,6 +3211,7 @@ oracles = []
 sources = ["compiler/*.mdk", "compiler/*/*.mdk", "compiler/eval/*", "compiler/frontend/ast.mdk", "compiler/frontend/desugar.mdk", "compiler/frontend/lexer.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/parser.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/tools/fmt.mdk", "compiler/tools/printer.mdk", "compiler/tools/snapshot.mdk", "compiler/types/*", "stdlib/*.mdk", "test/snapshots/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2925,12 +3228,13 @@ oracles = []
 sources = ["compiler/*.mdk", "compiler/*/*.mdk", "compiler/eval/*", "compiler/frontend/ast.mdk", "compiler/frontend/desugar.mdk", "compiler/frontend/lexer.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/parser.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/tools/fmt.mdk", "compiler/tools/printer.mdk", "compiler/tools/snapshot.mdk", "compiler/types/*", "stdlib/*.mdk", "test/compiler_cli_test_support.mdk", "test/diff_compiler_snapshot_frontend_test.mdk", "test/snapshot_bless.sh", "test/snapshots/*"]
 corpus = ["test/comment_fixtures", "test/diff_fixtures", "test/eval_dict_fixtures", "test/eval_error_fixtures", "test/eval_fixtures", "test/eval_typed_fixtures", "test/parse_fixtures", "test/parse_only_fixtures", "test/positions_fixtures", "test/typecheck_fixtures", "test/typecheck_panic_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_snapshot_wasm_input"
 area = "frontend"
-shard = "gates_3"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2938,9 +3242,10 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_snapshot_wasm_input_test.mdk"
 oracles = []
-sources = ["compiler/*.mdk", "compiler/*/*.mdk", "compiler/eval/*", "compiler/frontend/ast.mdk", "compiler/frontend/desugar.mdk", "compiler/frontend/lexer.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/parser.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/tools/fmt.mdk", "compiler/tools/printer.mdk", "compiler/tools/snapshot.mdk", "compiler/types/*", "stdlib/*.mdk", "test/snapshots/*"]
+sources = ["compiler/*.mdk", "compiler/*/*.mdk", "compiler/eval/*", "compiler/frontend/ast.mdk", "compiler/frontend/desugar.mdk", "compiler/frontend/lexer.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "compiler/frontend/marker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/parser.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/ir/*", "compiler/ir/core_ir_eval.mdk", "compiler/support/manifest.mdk", "compiler/tools/fmt.mdk", "compiler/tools/printer.mdk", "compiler/tools/snapshot.mdk", "compiler/types/*", "stdlib/*.mdk", "test/snapshots/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # This gate must sit on a `wasm_arm = true` row: that flag is what installs
@@ -2949,7 +3254,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_wasm_single_traversal"
 area = "wasm"
-shard = "gates_1"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -2957,9 +3262,10 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_wasm_single_traversal_test.mdk"
 oracles = []
-sources = ["compiler/backend/*.mdk", "compiler/entries/wasm_emit_main.mdk", "compiler/entries/wasm_emit_typed_main.mdk", "compiler/entries/wasm_emit_modules_main.mdk", "compiler/entries/playground_main.mdk", "compiler/entries/entry_support.mdk", "compiler/frontend/*.mdk", "compiler/types/*.mdk", "compiler/ir/*.mdk", "compiler/driver/*.mdk", "compiler/support/*.mdk", "stdlib/*.mdk", "runtime/medaka_rt.c", "test/wasm/run.js", "playground/medaka_host.mjs"]
+sources = ["compiler/backend/*.mdk", "compiler/entries/wasm_emit_main.mdk", "compiler/entries/wasm_emit_typed_main.mdk", "compiler/entries/wasm_emit_modules_main.mdk", "compiler/entries/playground_main.mdk", "compiler/entries/entry_support.mdk", "compiler/frontend/*.mdk", "compiler/support/manifest.mdk", "compiler/types/*.mdk", "compiler/ir/*.mdk", "compiler/driver/*.mdk", "compiler/support/*.mdk", "stdlib/*.mdk", "runtime/medaka_rt.c", "test/wasm/run.js", "playground/medaka_host.mjs"]
 corpus = ["test/llvm_fixtures_typed"]
 toolchain = ["clang", "wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2976,6 +3282,7 @@ oracles = []
 sources = ["*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -2992,6 +3299,7 @@ oracles = []
 sources = ["runtime/medaka_rt.c", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/stack_overflow_fixtures", "test/stack_overflow_test_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3008,12 +3316,13 @@ oracles = ["profile_main", "profile_modules_main"]
 sources = ["test/diff_compiler_stage_ir_scaling.sh"]
 corpus = []
 toolchain = ["clang", "valgrind"]
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_compiler_test_native"
 area = "infra"
-shard = "gates_5"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3021,9 +3330,10 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_test_native_test.mdk"
 oracles = []
-sources = ["compiler/tools/*test*", "compiler/tools/doctest.mdk", "compiler/tools/prop_runner.mdk", "test/compiler_cli_test_support.mdk"]
+sources = ["compiler/tools/*test*", "compiler/tools/doctest.mdk", "compiler/tools/prop_runner.mdk", "compiler/tools/probe_backend.mdk", "compiler/tools/native_doctest.mdk", "compiler/tools/native_props.mdk", "compiler/tools/native_probe.mdk", "compiler/driver/build_cmd.mdk", "test/compiler_cli_test_support.mdk"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3040,6 +3350,7 @@ oracles = []
 sources = ["runtime/medaka_rt.c", "stdlib/runtime.mdk"]
 corpus = ["test/run_command_sigchld_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3053,15 +3364,16 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_test_typecheck_test.mdk"
 oracles = []
-sources = ["compiler/tools/*test*", "compiler/tools/doctest.mdk", "compiler/tools/prop_runner.mdk"]
+sources = ["compiler/support/manifest.mdk", "compiler/tools/*test*", "compiler/tools/doctest.mdk", "compiler/tools/prop_runner.mdk"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
 name = "diff_compiler_tmc_parity"
 area = "backend"
-shard = "gates_3"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -3072,12 +3384,13 @@ oracles = []
 sources = ["compiler/backend/*"]
 corpus = ["test/stack_fixtures", "test/wasm/fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "wasm_host_profile_agreement"
 area = "wasm"
-shard = "gates_1"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3088,12 +3401,13 @@ oracles = []
 sources = ["playground/medaka_host.mjs", "test/wasm/host_profile_table.mjs", "stdlib/runtime.mdk", "compiler/types/target_profile.mdk"]
 corpus = []
 toolchain = ["node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
 name = "wasm_host_probes"
 area = "wasm"
-shard = "gates_1"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -3104,12 +3418,13 @@ oracles = ["wasm_emit_modules_main"]
 sources = ["playground/medaka_host.mjs", "playground/medaka_host_test.mjs", "playground/animation_protocol.mjs", "playground/animation_protocol_test.mjs", "playground/animation_host.mjs", "playground/animation_host_test.mjs", "playground/animation_controller.mjs", "playground/animation_controller_test.mjs", "playground/canvas_renderer.mjs", "playground/canvas_renderer_test.mjs", "playground/compile_dispatcher.mjs", "playground/compile_dispatcher_test.mjs", "playground/worker.js", "playground/compile.mjs", "test/wasm/run.js", "compiler/backend/wasm_emit.mdk", "compiler/backend/wasm_repr.mdk", "compiler/backend/wasm_preamble.mdk"]
 corpus = ["test/async_jspi_fixtures"]
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_native_cli"
 area = "infra"
-shard = "gates_2"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3117,9 +3432,10 @@ kind = "exec"
 migration = "split-first"
 run = "test/diff_native_cli.sh"
 oracles = []
-sources = []
+sources = ["compiler/support/manifest.mdk", "compiler/tools/*test*", "compiler/tools/doctest.mdk", "compiler/tools/prop_runner.mdk"]
 corpus = ["test/diff_fixtures", "test/fmt_fixtures", "test/native_cli_fixtures", "test/native_cli_goldens", "test/repl_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -3136,6 +3452,7 @@ oracles = ["llvm_emit_main", "llvm_emit_typed_main"]
 sources = []
 corpus = ["test/stack_fixtures", "test/stack_fixtures_typed"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3152,12 +3469,13 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/net_fixtures"]
 toolchain = ["clang", "wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
 name = "diff_async"
 area = "infra"
-shard = "gates_1"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3168,6 +3486,7 @@ oracles = ["wasm_emit_modules_main"]
 sources = ["runtime/medaka_rt.c", "compiler/backend/llvm_emit.mdk", "compiler/backend/wasm_emit.mdk", "compiler/backend/wasm_repr.mdk", "compiler/backend/wasm_preamble.mdk", "test/wasm/run.js", "compiler/eval/eval.mdk", "stdlib/runtime.mdk", "stdlib/async.mdk", "stdlib/net_async.mdk", "stdlib/net.mdk", "test/compiler_cli_test_support.mdk", "playground/medaka_host.mjs"]
 corpus = ["test/async_fixtures", "test/async_jspi_fixtures"]
 toolchain = ["clang", "wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3184,6 +3503,7 @@ oracles = []
 sources = ["compiler/frontend/*", "compiler/types/*", "test/compiler_cli_test_support.mdk"]
 corpus = ["test/effect_builtin_param_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3200,12 +3520,13 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/effect_param_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "effect_product_domain"
 area = "infra"
-shard = "gates_6"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3216,6 +3537,7 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/effect_product_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3232,6 +3554,7 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/effect_set_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3248,6 +3571,7 @@ oracles = ["eval_dict_main", "fuzz_gen_main"]
 sources = []
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3264,6 +3588,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3280,6 +3605,7 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/check_policy_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3296,6 +3622,7 @@ oracles = []
 sources = []
 corpus = ["test/must_fail_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3312,6 +3639,7 @@ oracles = ["wasm_emit_modules_main"]
 sources = ["test/native_fixtures/run.sh", "playground/medaka_host.mjs", "test/wasm/run.js", "compiler/backend/wasm_emit.mdk", "compiler/backend/wasm_repr.mdk", "compiler/backend/wasm_preamble.mdk", "compiler/backend/extern_catalog.mdk", "runtime/medaka_rt.c"]
 corpus = ["test/native_fixtures"]
 toolchain = ["node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3325,9 +3653,10 @@ kind = "exec"
 migration = "shell:external-harness"
 run = "test/pr_helper_test.sh"
 oracles = []
-sources = []
+sources = ["scripts/mr.sh", "scripts/pr.sh", "test/arch_ratchet.sh", "test/mr_helper_test.sh", "test/pr_helper_test.sh"]
 corpus = ["test/fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3341,9 +3670,10 @@ kind = "exec"
 migration = "blocked:interactive-handle"
 run = "test/lsp_warm_session.sh"
 oracles = []
-sources = ["compiler/driver/diagnostics.mdk", "compiler/tools/lsp.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "test/lsp_warm_session.sh"]
+sources = ["compiler/driver/diagnostics.mdk", "compiler/support/manifest.mdk", "compiler/tools/lsp.mdk", "compiler/tools/lsp_publish.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "test/lsp_warm_session.sh"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3360,6 +3690,7 @@ oracles = []
 sources = ["compiler/*.mdk", "compiler/*/*.mdk", "test/registry_keying_ratchet.sh"]
 corpus = ["test/check_module_fixtures", "test/shadow_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3376,6 +3707,7 @@ oracles = []
 sources = ["test/arch_ratchet.sh"]
 corpus = ["test/arch_goldens"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3392,6 +3724,7 @@ oracles = []
 sources = []
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3408,6 +3741,7 @@ oracles = ["llvm_bootstrap_lex_main", "llvm_emit_modules_main"]
 sources = []
 corpus = ["test/llvm_fixtures_modules"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3424,6 +3758,7 @@ oracles = []
 sources = ["compiler/backend/*"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3440,6 +3775,7 @@ oracles = ["lex_main", "llvm_bootstrap_lex_main"]
 sources = []
 corpus = ["test/diff_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3456,6 +3792,7 @@ oracles = ["diagnostics_project_main"]
 sources = []
 corpus = ["test/check_module_fixtures", "test/shadow_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3472,6 +3809,7 @@ oracles = []
 sources = ["playground/medaka_host.mjs"]
 corpus = ["gzip"]
 toolchain = ["wasm-tools", "node>=24", "clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3488,6 +3826,7 @@ oracles = []
 sources = ["playground", "playground/*", "playground/medaka_host.mjs"]
 corpus = ["test/engine_fixtures"]
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 # S4 (#2442, epic #2036 visitor-wait-time arm) — F6's two absolute-ceiling
@@ -3508,6 +3847,7 @@ oracles = []
 sources = ["compiler/frontend/lexer.mdk", "compiler/frontend/lex_token.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "playground", "playground/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 # S4 (#2442, epic #2036 visitor-wait-time arm) — the latency half of F6's
@@ -3532,6 +3872,7 @@ oracles = []
 sources = ["compiler/frontend/lexer.mdk", "compiler/frontend/lex_token.mdk", "compiler/frontend/lex_scan.mdk", "compiler/frontend/lex_literal.mdk", "compiler/frontend/lex_layout.mdk", "playground", "playground/*"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3548,6 +3889,7 @@ oracles = []
 sources = ["playground/medaka_host.mjs"]
 corpus = ["sqlite"]
 toolchain = ["wasm-tools", "node>=24", "clang"]
+prepare = []
 link = "differential"
 
 [[gate]]
@@ -3564,6 +3906,7 @@ oracles = []
 sources = ["compiler/backend/core_validate.mdk", "compiler/backend/extern_catalog.mdk", "compiler/backend/wasm_emit.mdk", "compiler/backend/wasm_repr.mdk", "compiler/entries/entry_support.mdk", "compiler/tools/target_check.mdk"]
 corpus = []
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3580,6 +3923,7 @@ oracles = []
 sources = ["playground/medaka_host.mjs"]
 corpus = ["test/wasm/fixtures_modules", "test/trap_site_fixtures", "test/sibling_view_fixtures"]
 toolchain = ["wasm-tools", "node>=24", "clang"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3596,6 +3940,7 @@ oracles = []
 sources = ["compiler/backend/wasm_emit.mdk", "compiler/backend/wasm_repr.mdk", "playground/medaka_host.mjs"]
 corpus = ["test/llvm_fixtures", "test/wasm/fixtures_typed"]
 toolchain = ["wasm-tools", "node>=24", "clang"]
+prepare = []
 link = "production"
 
 # S5 (#2359 closure, epic #2036 G1/G2, #2377): absolute ceilings on emitted
@@ -3615,9 +3960,10 @@ kind = "exec"
 migration = "shell:instrumentation"
 run = "test/wasm/diff_wasm_emitted_size.sh"
 oracles = []
-sources = []
+sources = ["compiler/backend/wasm_*.mdk", "stdlib/*.mdk", "test/wasm/diff_wasm_emitted_size.sh"]
 corpus = ["test/wasm/fixtures", "test/wasm/fixtures_typed", "test/wasm/fixtures_modules"]
 toolchain = ["wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 # The gate registry's own drift gate (#2176 S-4) — `area = "infra"` alongside
@@ -3639,6 +3985,7 @@ oracles = []
 sources = ["compiler/tools/gate_cmd.mdk", "compiler/tools/gate_registry.mdk", "test/diff_compiler_gate_registry.sh", "test/gates.toml"]
 corpus = ["test/gate_registry_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 # The generated gates-matrix region's own drift gate (#2177, S-3): compare
@@ -3675,6 +4022,7 @@ oracles = []
 sources = ["compiler/tools/gate_cmd.mdk", "compiler/tools/gate_registry.mdk", "test/diff_compiler_tier_drift.sh", "test/gates.toml", ".github/workflows/ci.yml", ".github/workflows/nightly.yml"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3691,6 +4039,7 @@ oracles = []
 sources = ["compiler/tools/gate_cmd.mdk", "compiler/tools/gate_registry.mdk", "compiler/tools/gate_cost.mdk", "compiler/tools/gate_pack.mdk", "test/diff_compiler_ci_gen_drift.sh", "test/gates.toml", "test/gate_cost_baseline.json", ".github/workflows/ci.yml"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # The per-gate COST TRANSPORT's own gate (#2178, S-1-S-cost-record). Grades the
@@ -3716,6 +4065,7 @@ oracles = []
 sources = ["test/run_gates.sh", "test/gate_cost_ingest.sh", "test/diff_compiler_gate_cost.sh", "test/gate_cost_baseline.json"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # The SHARD BALANCER's own gate (#2178, S-3-S-balancer). Grades the four
@@ -3757,6 +4107,7 @@ oracles = []
 sources = ["compiler/tools/gate_cmd.mdk", "compiler/tools/gate_registry.mdk", "compiler/tools/gate_cost.mdk", "compiler/tools/gate_pack.mdk", "test/diff_compiler_gate_balance.sh", "test/gate_cost_baseline.json", "test/gates.toml"]
 corpus = ["test/gate_balance_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 # #2180's governor (S-5, epic #2182): reds when (a) a schedulable gate has no
@@ -3790,6 +4141,7 @@ oracles = []
 sources = ["compiler/tools/gate_cmd.mdk", "compiler/tools/gate_registry.mdk", "compiler/tools/gate_cost.mdk", "compiler/tools/gate_pack.mdk", "test/diff_compiler_gate_budget.sh", "test/gate_cost_baseline.json", "test/gates.toml", ".github/workflows/ci.yml"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # #2237: regression pin for capture-free closure allocation (S-1 static-cell
@@ -3811,6 +4163,7 @@ oracles = []
 sources = ["compiler/backend/llvm_emit.mdk", "compiler/backend/llvm_preamble.mdk", "compiler/ir/*", "test/diff_compiler_closure_alloc.sh"]
 corpus = ["test/closure_alloc_fixtures"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3827,6 +4180,7 @@ oracles = []
 sources = ["test/diff_compiler_check_ir_floor.sh", "compiler/backend/llvm_emit.mdk", "compiler/eval/eval.mdk", "compiler/tools/test_cmd.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/tools/lint*.mdk", "compiler/driver/medaka_cli.mdk", "compiler/tools/mcp.mdk", "compiler/tools/check_policy.mdk"]
 corpus = []
 toolchain = ["clang", "valgrind"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3843,6 +4197,7 @@ oracles = []
 sources = ["test/diff_compiler_emitted_code_floor.sh", "compiler/backend/llvm_emit.mdk", "compiler/backend/trmc_analysis.mdk", "compiler/ir/dce.mdk", "compiler/driver/build_cmd.mdk"]
 corpus = ["test/bench_fixtures"]
 toolchain = ["clang", "valgrind"]
+prepare = []
 link = "production"
 
 # The red/green pin for scripts/emit_identity.sh, the same-source emit differential
@@ -3858,9 +4213,10 @@ kind = "exec"
 migration = "shell:external-harness"
 run = "test/emit_identity_selftest.sh"
 oracles = []
-sources = ["scripts/emit_identity.sh", "scripts/emit_identity_norm.py", "test/emit_identity_selftest.sh"]
+sources = ["compiler/driver/package_graph.mdk", "scripts/emit_identity.sh", "scripts/emit_identity_norm.py", "test/emit_identity_selftest.sh"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 # Every help/usage string must describe the CLI that actually exists (#2354,
@@ -3892,6 +4248,7 @@ oracles = []
 sources = ["compiler/driver/medaka_cli.mdk", "compiler/tools/gate_cmd.mdk", "compiler/tools/test_cmd.mdk", "stdlib/args.mdk"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 # The ACCEPTANCE FLOOR for convention C2, unknown-flag rejection (#2354,
@@ -3931,6 +4288,7 @@ oracles = []
 sources = ["test/compiler_cli_test_support.mdk", "compiler/driver/medaka_cli.mdk", "compiler/tools/gate_cmd.mdk", "compiler/tools/test_cmd.mdk", "stdlib/args.mdk"]
 corpus = []
 toolchain = ["clang"]
+prepare = []
 link = "production"
 
 # The docs RENDER machine (#2386, S-site-wiring). playground/guide_render_test.mjs
@@ -3973,6 +4331,29 @@ oracles = []
 sources = ["test/diff_compiler_guide_render.sh", "playground/render_docs.mjs", "playground/medaka_host.mjs", "playground/build_guide.sh", "playground/build_advanced_docs.sh", "playground/build_stdlib_docs.sh", "playground/guide_render_test.mjs", "playground/vendor/marked/marked.js", "docs/guide/*.md", "docs/advanced/*.md", "docs/stdlib/*.md"]
 corpus = ["docs/guide", "docs/advanced", "docs/stdlib"]
 toolchain = ["node>=24"]
+prepare = []
+link = "production"
+
+# Every stdlib unit under `medaka test --engines wasm`.
+# It sits on a `wasm_arm = true` row because the `inlang` job that runs
+# test/stdlib_suite_test.mdk has no Wasm emitter and no node, and this gate
+# needs both (`wasm_emit_modules_main` is the emitter, `node>=24` the host).
+# The balancer must keep it on a Node-bearing row.
+[[gate]]
+name = "stdlib_wasm_suite"
+area = "wasm"
+shard = "gates_1"
+project = "compiler"
+tiers = ["merge"]
+cost = "heavy"
+kind = "native"
+migration = "done"
+run = "test/stdlib_wasm_suite_test.mdk"
+oracles = ["wasm_emit_modules_main"]
+sources = ["stdlib/*.mdk", "stdlib/crypto/*.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/probe_backend.mdk", "compiler/tools/native_*.mdk", "compiler/tools/probe_transcript.mdk", "compiler/tools/prop_*.mdk", "compiler/tools/doctest.mdk", "compiler/driver/build_cmd.mdk", "compiler/backend/wasm_*.mdk", "compiler/entries/entry_support.mdk", "test/wasm/run.js", "playground/medaka_host.mjs", "test/stdlib_wasm_suite_test.mdk", "test/compiler_cli_test_support.mdk"]
+corpus = []
+toolchain = ["clang", "wasm-tools", "node>=24"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -3989,6 +4370,7 @@ oracles = []
 sources = ["pds/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -4005,6 +4387,7 @@ oracles = []
 sources = ["pds/lib/*", "pds/shell/*", "pds/serve.mdk"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # S-deploy-config (#2958, #2959): pds/pds.service and pds/Caddyfile are one
@@ -4031,6 +4414,7 @@ oracles = []
 sources = ["pds/pds.service", "pds/Caddyfile", "pds/pds-egress.service", "pds/Caddyfile.egress", "pds/pds-backup.service", "pds/pds-backup.timer", "pds/pds-healthping.service", "pds/pds-healthping.timer", "pds/pds-alert@.service"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # S-1-dist-tarball (#74 D3: native distribution, Linux tarball arm; tracking
@@ -4058,6 +4442,7 @@ oracles = []
 sources = ["scripts/make_dist.sh", "Makefile"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # ── the `gates` matrix rows (S-1, #2177) ─────────────────────────────────────
@@ -4135,6 +4520,7 @@ oracles = []
 sources = ["compiler/frontend/ast.mdk", "compiler/types/repr.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "compiler/types/chain_key.mdk", "compiler/types/evidence_coverage.mdk", "test/catch_all_census.ledger", "test/decl_runner.ledger", "test/catch_all_census.py", "test/diff_compiler_catch_all_census_test.mdk"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 # #2780: pins the ThinLTO partitioning property PARALLEL CODEGEN rests on — a
@@ -4156,12 +4542,13 @@ oracles = []
 sources = ["test/lib/pcg_partition.sh", "test/build_native_medaka.sh", "test/diff_compiler_partition_stability.sh"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "arch_boundaries"
 area = "types"
-shard = "gates_6"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4172,12 +4559,13 @@ oracles = []
 sources = ["compiler/*", "test/arch_boundaries_test.mdk"]
 corpus = ["test/arch_goldens"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
 name = "stage_counts"
 area = "types"
-shard = "gates_8"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4185,9 +4573,10 @@ kind = "native"
 migration = "done"
 run = "test/stage_counts_test.mdk"
 oracles = []
-sources = ["compiler/*", "test/stage_counts_test.mdk"]
+sources = ["compiler/*", "stdlib/*.mdk", "test/stage_counts_test.mdk"]
 corpus = ["test/stage_count_fixtures", "test/arch_goldens"]
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -4201,9 +4590,10 @@ kind = "exec"
 migration = "shell:instrumentation"
 run = "test/diff_interface_onoff.sh"
 oracles = []
-sources = ["compiler/types/prelude_interface.mdk", "compiler/types/interface_sexp.mdk", "compiler/support/sexp_value.mdk", "compiler/driver/loader.mdk", "compiler/driver/diagnostics.mdk", "compiler/driver/build_cmd.mdk", "compiler/driver/medaka_cli.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "compiler/tools/interface_cmd.mdk", "stdlib/core.mdk", "stdlib/runtime.mdk", "test/build_native_medaka.sh", "test/diff_interface_onoff.sh", "compiler/types/prelude_elab.mdk", "compiler/frontend/ast_codec.mdk", "compiler/tools/test_cmd.mdk", "compiler/entries/llvm_emit_modules_main.mdk", "compiler/entries/entry_support.mdk", "compiler/types/route_key.mdk", "compiler/types/evidence_coverage.mdk", "compiler/types/prelude_decls.mdk", "compiler/frontend/desugar_cache.mdk", "compiler/frontend/desugar.mdk", "compiler/frontend/parser.mdk"]
+sources = ["compiler/types/prelude_interface.mdk", "compiler/types/interface_sexp.mdk", "compiler/support/sexp_value.mdk", "compiler/driver/loader.mdk", "compiler/driver/diagnostics.mdk", "compiler/driver/build_cmd.mdk", "compiler/driver/medaka_cli.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "compiler/tools/interface_cmd.mdk", "compiler/driver/interface_files.mdk", "compiler/types/module_interface.mdk", "compiler/types/module_interface_sexp.mdk", "compiler/types/module_tree_sexp.mdk", "compiler/types/module_tree_ids.mdk", "compiler/types/serve_policy.mdk", "compiler/types/interface_frame.mdk", "stdlib/core.mdk", "stdlib/runtime.mdk", "test/build_native_medaka.sh", "test/diff_interface_onoff.sh", "compiler/types/prelude_elab.mdk", "compiler/frontend/ast_codec.mdk", "compiler/tools/test_cmd.mdk", "compiler/entries/llvm_emit_modules_main.mdk", "compiler/entries/entry_support.mdk", "compiler/types/route_key.mdk", "compiler/types/evidence_coverage.mdk", "compiler/types/prelude_decls.mdk", "compiler/frontend/desugar_cache.mdk", "compiler/frontend/desugar.mdk", "compiler/frontend/parser.mdk", "compiler/tools/run_finish.mdk", "compiler/tools/run_drive.mdk", "compiler/tools/vm_run.mdk", "compiler/tools/check_policy.mdk", "compiler/backend/package_interface.mdk", "compiler/tools/stdlib_fingerprint.mdk", "compiler/types/program_facts.mdk", "compiler/ir/core_ir_lower.mdk", "compiler/backend/core_validate.mdk", "compiler/frontend/decl_heads.mdk", "compiler/frontend/resolve.mdk", "compiler/tools/mcp.mdk", "compiler/tools/run_cmd.mdk"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -4220,6 +4610,7 @@ oracles = []
 sources = ["scripts/mcp_bench/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -4236,6 +4627,7 @@ oracles = []
 sources = ["scripts/mcp_bench/*"]
 corpus = []
 toolchain = []
+prepare = []
 link = "production"
 
 [[gate]]
@@ -4252,6 +4644,7 @@ oracles = []
 sources = ["compiler/backend/package_identity.mdk", "compiler/backend/package_identity_sexp.mdk", "compiler/backend/package_identity_sexp_test.mdk"]
 corpus = []
 toolchain = ["clang", "node>=24", "wasm-tools"]
+prepare = []
 link = "production"
 
 [[gate]]
@@ -4268,4 +4661,5 @@ oracles = []
 sources = ["runtime/medaka_rt.c", "runtime/medaka_process.c", "test/diff_compiler_gc_stress.sh"]
 corpus = ["test/stack_fixtures", "test/llvm_fixtures_typed", "test/bench_fixtures", "test/gc_stress_fixtures", "test/process_runtime_fixtures"]
 toolchain = ["clang"]
+prepare = []
 link = "production"

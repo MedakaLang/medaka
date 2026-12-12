@@ -1,0 +1,119 @@
+-- Option B: an external, `next`-style iterator beside `Foldable`.  Because
+-- Medaka has no existential types and no associated types, the iterator type
+-- is one concrete type, `Seq e a` (OCaml `Seq.t`, Scala `Iterator`), with an
+-- effect row on its step in the shape of `Async (e : Effect) a`.  Each
+-- container exports a `toSeq`; whether that is also an interface method is
+-- probed in option_b_iface.mdk.
+
+import map.{Map(..)}
+
+data Seq (e : Effect) a = Seq (Unit -> <e> Option (a, Seq e a))
+
+next : Seq e a -> <e> Option (a, Seq e a)
+next (Seq step) = step ()
+
+unfold : (s -> <e> Option (a, s)) -> s -> Seq e a
+unfold step s =
+  Seq (_ => match step s
+    None => None
+    Some (x, s1) => Some (x, unfold step s1))
+
+-- The thirteen B8 names: the pure signatures of option A, with the row
+-- threaded through every callback.
+drop : Int -> Seq e a -> Seq e a
+drop _ _ = panic "stub"
+
+takeWhile : (a -> <e> Bool) -> Seq e a -> Seq e a
+takeWhile _ _ = panic "stub"
+
+dropWhile : (a -> <e> Bool) -> Seq e a -> Seq e a
+dropWhile _ _ = panic "stub"
+
+zip : Seq e a -> Seq e b -> Seq e (a, b)
+zip xs ys =
+  Seq (_ => match next xs
+    None => None
+    Some (x, xs1) => match next ys
+      None => None
+      Some (y, ys1) => Some ((x, y), zip xs1 ys1))
+
+append : Seq e a -> Seq e a -> Seq e a
+append _ _ = panic "stub"
+
+flatMap : (a -> <e> Seq e b) -> Seq e a -> Seq e b
+flatMap _ _ = panic "stub"
+
+iterate : (a -> <e> a) -> a -> Seq e a
+iterate f x = unfold (y => Some (y, f y)) x
+
+repeat : a -> Seq e a
+repeat x = Seq (_ => Some (x, repeat x))
+
+cycle : Seq e a -> Seq e a
+cycle _ = panic "stub"
+
+range : Int -> Int -> Seq e Int
+range lo hi = unfold (i => if i >= hi then None else Some (i, i + 1)) lo
+
+chunks : Int -> Seq e a -> Seq e (Array a)
+chunks _ _ = panic "stub"
+
+indexed : Seq e a -> Seq e (Int, a)
+indexed xs = zip (unfold (i => Some (i, i + 1)) 0) xs
+
+scan : (b -> a -> <e> b) -> b -> Seq e a -> Seq e b
+scan _ _ _ = panic "stub"
+
+-- Per-container sources, in the owning module (OCaml's `Map.to_seq`).
+data Enum k v = End | More k v (Map k v) (Enum k v)
+
+consEnum : Map k v -> Enum k v -> Enum k v
+consEnum Tip e = e
+consEnum (Bin _ k v l r) e = consEnum l (More k v r e)
+
+stepEnum : Enum k v -> Option ((k, v), Enum k v)
+stepEnum End = None
+stepEnum (More k v r e) = Some ((k, v), consEnum r e)
+
+-- map.toSeq
+mapToSeq : Map k v -> Seq e (k, v)
+mapToSeq m = unfold stepEnum (consEnum m End)
+
+-- The string cursor needs no change: it is the state of a character source.
+data StrCursor = StrCursor String Int
+
+nextChar : StrCursor -> Option (Char, StrCursor)
+nextChar _ = panic "stub"
+
+startCursor : String -> StrCursor
+startCursor s = StrCursor s 0
+
+chars : String -> Seq e Char
+chars s = unfold nextChar (startCursor s)
+
+-- Lockstep walk of two maps: no intermediate list.
+sameKeys : Eq k => Map k v -> Map k w -> Bool
+sameKeys a b = loop (mapToSeq a) (mapToSeq b)
+  where
+    loop xs ys = match (next xs, next ys)
+      (None, None) => True
+      (Some ((k1, _), xs1), Some ((k2, _), ys1)) => k1 == k2 && loop xs1 ys1
+      _ => False
+
+-- An effectful source and a pure one meet at the effectful row.  A source
+-- with an open row is a function: a top-level value built by an application
+-- is not generalised, so its open row cannot be chosen by each caller
+-- (raw/facts/rows/r1_*.mdk).
+stdinLines : Unit -> Seq <Stdin | e> String
+stdinLines _ = unfold (_ => match readLineOpt ()
+  None => None
+  Some line => Some (line, ())) ()
+
+numberedLines : Unit -> <Stdin> List (Int, String)
+numberedLines _ = collect (indexed (stdinLines ())) []
+  where
+    collect xs acc = match next xs
+      None => acc
+      Some (p, rest) => collect rest (p :: acc)
+
+main = println (debug (sameKeys (Bin 1 1 1 Tip Tip) (Bin 1 1 "x" Tip Tip)))

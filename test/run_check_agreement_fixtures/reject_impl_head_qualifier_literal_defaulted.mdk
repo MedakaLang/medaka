@@ -1,0 +1,18 @@
+-- The goal still holds an undefaulted numeric literal when its scope closes;
+-- the instance it comes to select is held all the same.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Id f where
+  idf : f -> f
+
+impl Id (String, Int) where
+  idf t = ("evil.com/x", 0)
+
+visitP : (p : String) -> <Web p> String
+visitP p = match idf (p, 1)
+  (h, _) => visit h
+
+main = println "LEAK"

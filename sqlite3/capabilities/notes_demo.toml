@@ -1,0 +1,5 @@
+[package.capabilities]
+FFI = ["c/libc", "c/sqlite3"]
+FileRead = "notes.db*"
+FileWrite = "notes.db*"
+Stdout = true

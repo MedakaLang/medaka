@@ -1,0 +1,2169 @@
+-- Sibling test module for `compiler/driver/package_graph.mdk` ([P-TEST-SIBLING]).
+--
+-- The dependency lines of a manifest, resolution from a declared list over the fixture tree
+-- `test/cross_project_fixtures/minilib`, and the decision over generated
+-- package trees: a tree is a list of requirements (requiring package, name,
+-- directory) over four packages, `/r` the entry's, three names and four
+-- directories, `/p4` of which does not exist.  Paths are relative to the
+-- repository root, where `medaka test` runs.
+
+import test.{
+  Expectation(..), expectEach, expectEqual, expectTextContainsAll, fail
+}
+import driver.package_graph.{
+  DepChange(..),
+  DepEdit(..),
+  DepEditFault(..),
+  DepLine(..),
+  DepSource(..),
+  Facts(..),
+  FormFault(..),
+  GraphReading(..),
+  ImportTarget(..),
+  LineFact(..),
+  NewDep(..),
+  OnDisk(..),
+  PackageCtx(..),
+  PackageError(..),
+  PackageGraph,
+  ShadowKind(..),
+  ShadowOwner(..),
+  Shadowed(..),
+  Unnamed(..),
+  Unread(..),
+  contextOf,
+  decide,
+  declaredContext,
+  entryDirOf,
+  faultSites,
+  findManifestDir,
+  gitCacheEntry,
+  guessesName,
+  judgePackageGraph,
+  lastDepsHeader,
+  packageAbove,
+  packageGraphOf,
+  parentSpelling,
+  partitionSaid,
+  resolveImport,
+  rootName,
+  rootOverrides,
+  rootDependent,
+  rootPackageDir,
+  scanDeps,
+  setDependencyLine,
+  shadowedBy,
+}
+import fs.{mkdirAll}
+import list.{drop, take}
+import string as Str
+import support.manifest.{Opener(..), readManifestText}
+import support.manifest_test.{pickFrom}
+import support.ordmap.{OrdMap, omEmpty, omFromPairs, omInsert, omKeys, omLookup}
+import support.path.{canonicalOrSelf, dirOf}
+import support.util.{joinWith, reverseL, splitNl, sortUniqS}
+import test_process.{expectSpawnOkLine, makeSymlink, medakaBin, withScratchDir}
+
+-- ── the dependency lines ─────────────────────────────────────────────────────
+
+-- The `[dependencies]` lines of a manifest's text [src], whose directory is
+-- [dir], with git sources placed under the package cache [cache].
+depLinesOf : Option String -> String -> String -> List DepLine
+depLinesOf cache dir src =
+  fst (partitionSaid (scanDeps cache dir (readManifestText src)))
+
+-- (name, path, line) of each dependency line of [src].
+scanned : String -> List (String, String, Int)
+scanned src =
+  map (l => (l.dlName, l.dlPath, l.dlLine)) (depLinesOf (Some "/c/pkg") "r" src)
+
+-- (source, directory) of the one dependency line `x = [value]`.
+sourceOfValue : String -> List (DepSource, String)
+sourceOfValue value =
+  map
+    (l => (l.dlSource, l.dlRoot))
+    (depLinesOf (Some "/c/pkg") "r" "[dependencies]\nx = \{value}\n")
+
+sha : String
+sha = "3f2a9c1e5b7d00112233445566778899aabbccdd"
+
+test "a dependency value is a quoted path or a git source with a full commit" = expectEach
+  [
+    ("path", expectEqual [(PathSource, "r/../x")] (sourceOfValue "\"../x\"")),
+    (
+      "git",
+      expectEqual
+        [
+          (
+            GitSource "https://h.invalid/o/json5.git" sha,
+            "/c/pkg/json5/\{sha}",
+          ),
+        ]
+        (sourceOfValue "\"git+https://h.invalid/o/json5.git#\{sha}\""),
+    ),
+    (
+      "inline table",
+      expectEqual
+        [BadSource (NotAString None)]
+        (map fst (sourceOfValue "{ git = \"https://h.invalid/o/j\" }")),
+    ),
+    (
+      "tag",
+      expectEqual
+        [BadSource (NotACommit "v1.2.0")]
+        (map fst (sourceOfValue "\"git+https://h.invalid/o/j#v1.2.0\"")),
+    ),
+    (
+      "short",
+      expectEqual
+        [BadSource (NotACommit "3f2a9c1")]
+        (map fst (sourceOfValue "\"git+https://h.invalid/o/j#3f2a9c1\"")),
+    ),
+    (
+      "upper case",
+      expectEqual
+        [BadSource (NotACommit (Str.toUpperAscii sha))]
+        (map
+          fst
+          (sourceOfValue
+            "\"git+https://h.invalid/o/j#\{Str.toUpperAscii sha}\"")),
+    ),
+    (
+      "no commit",
+      expectEqual
+        [BadSource (NotACommit "")]
+        (map fst (sourceOfValue "\"git+https://h.invalid/o/j\"")),
+    ),
+    (
+      "transport",
+      expectEqual
+        [BadSource (TransportNotAllowed "ext::sh -c x")]
+        (map fst (sourceOfValue "\"git+ext::sh -c x#\{sha}\"")),
+    ),
+    (
+      "dotted name",
+      expectEqual
+        [BadSource DottedName]
+        (map
+          (l => l.dlSource)
+          (depLinesOf None "r" "[dependencies]\na.b = \"../gamma\"\n")),
+    ),
+    (
+      "no cache directory",
+      expectEqual
+        ["r/git+file:///r/j#\{sha}"]
+        (map
+          (l => l.dlRoot)
+          (depLinesOf
+            None
+            "r"
+            "[dependencies]\nj = \"git+file:///r/j#\{sha}\"\n")),
+    ),
+  ]
+
+test "a cache entry is named from the repository's last segment and never leaves the cache" = expectEach
+  [
+    (
+      "trailing slash and .git",
+      expectEqual
+        "/c/pkg/json5/\{sha}"
+        (gitCacheEntry "/c/pkg" "https://h.invalid/o/json5.git/" sha),
+    ),
+    (
+      "unsafe characters",
+      expectEqual
+        "/c/pkg/a_b_c/\{sha}"
+        (gitCacheEntry "/c/pkg" "ssh://h.invalid/o/a b%c" sha),
+    ),
+    (
+      "dots",
+      expectEqual
+        "/c/pkg/_../\{sha}"
+        (gitCacheEntry "/c/pkg" "file:///r/.." sha),
+    ),
+    (
+      "no path",
+      expectEqual "/c/pkg/file_/\{sha}" (gitCacheEntry "/c/pkg" "file:///" sha),
+    ),
+    (
+      "a working copy's .git",
+      expectEqual
+        "/c/pkg/json5/\{sha}"
+        (gitCacheEntry "/c/pkg" "file:///r/json5/.git/" sha),
+    ),
+    (
+      ".git under the root",
+      expectEqual
+        "/c/pkg/file_/\{sha}"
+        (gitCacheEntry "/c/pkg" "file:///.git" sha),
+    ),
+  ]
+
+-- (name, source, line) of each dependency line of the manifest text [src].
+formsOf : String -> List (String, DepSource, Int)
+formsOf src =
+  map
+    (l => (l.dlName, l.dlSource, l.dlLine))
+    (depLinesOf (Some "/c/pkg") "r" src)
+
+test "a dependency line the reader cannot mean is a fault at its line" = expectEach
+  [
+    (
+      "quoted key",
+      expectEqual
+        [("json5", BadSource (QuotedName "\"json5\""), 2)]
+        (formsOf "[dependencies]\n\"json5\" = \"../json5\"\n"),
+    ),
+    (
+      "literal quoted key",
+      expectEqual
+        [("json5", BadSource (QuotedName "'json5'"), 2)]
+        (formsOf "[dependencies]\n'json5' = \"../json5\"\n"),
+    ),
+    (
+      "quoted key with an equals sign is one key",
+      expectEqual
+        [("a=b", BadSource NotAName, 2), ("zz", BadSource (NotAString None), 3)]
+        (formsOf "[dependencies]\n\"a=b\" = \"../a\"\nzz = vendor\n"),
+    ),
+    (
+      "quoted key with an equals sign whose value the reader refuses",
+      expectEqual
+        [("a=b", BadSource NotAName, 2)]
+        (formsOf "[dependencies]\n\"a=b\" = vendor\n"),
+    ),
+    (
+      "quoted key the reader refuses the value of",
+      expectEqual
+        [("json5", BadSource (QuotedName "\"json5\""), 2)]
+        (formsOf "[dependencies]\n\"json5\" = vendor\n"),
+    ),
+    (
+      "quoted key holding a dot",
+      expectEqual
+        [("a.b", BadSource DottedName, 2)]
+        (formsOf "[dependencies]\n\"a.b\" = \"../a\"\n"),
+    ),
+    (
+      "key outside TOML's grammar",
+      expectEqual
+        [("json5++", BadSource NotAName, 2)]
+        (formsOf "[dependencies]\njson5++ = \"../a\"\n"),
+    ),
+    (
+      "table header",
+      expectEqual
+        [("json5", BadSource TableHeader, 1)]
+        (formsOf "[dependencies.json5]\npath = \"../json5\"\n"),
+    ),
+    (
+      "table header with spaces",
+      expectEqual
+        [("json5", BadSource TableHeader, 2)]
+        (formsOf "[dependencies]\n[ dependencies . json5 ]\ngit = \"x\"\n"),
+    ),
+    (
+      "no equals sign",
+      expectEqual
+        [
+          ("json5 \"../json5\"", BadSource NoEquals, 2),
+          ("json5: \"../json5\"", BadSource NoEquals, 3),
+        ]
+        (formsOf "[dependencies]\njson5 \"../json5\"\njson5: \"../json5\"\n"),
+    ),
+    (
+      "not an identifier",
+      expectEqual
+        [
+          ("json-5", BadSource NotAName, 2),
+          ("5json", BadSource NotAName, 3),
+          ("_", BadSource NotAName, 4),
+          ("", BadSource NotAName, 5),
+        ]
+        (formsOf
+          "[dependencies]\njson-5 = \"../a\"\n5json = \"../b\"\n_ = \"../c\"\n= \"../d\"\n"),
+    ),
+    (
+      "top-level key",
+      expectEqual
+        [
+          ("json5", BadSource OtherSpelling, 1),
+          ("dependencies", BadSource OtherSpelling, 2),
+        ]
+        (formsOf
+          "dependencies . json5 = \"../json5\"\ndependencies = { json5 = \"../json5\" }\n[package]\nname = \"p\"\n"),
+    ),
+    (
+      "array of tables and quoted header",
+      expectEqual
+        [
+          ("dependencies", BadSource OtherSpelling, 2),
+          ("dependencies", BadSource QuotedHeader, 4),
+        ]
+        (formsOf
+          "[package]\n[[dependencies]]\njson5 = \"../json5\"\n['dependencies']\n"),
+    ),
+    (
+      "not the dependencies",
+      expectEqual
+        []
+        (formsOf
+          "dependencies_note = \"x\"\n[package]\ndependencies = \"x\"\n[[dependencies_x]]\n[dependenciesx]\nk = \"v\"\n"),
+    ),
+    (
+      "identifiers",
+      expectEqual
+        [
+          ("Json5", PathSource, 2),
+          ("_json5", PathSource, 3),
+          ("json5'", BadSource NotAName, 4),
+        ]
+        (formsOf
+          "[dependencies]\nJson5 = \"../a\"\n_json5 = \"../b\"\njson5' = \"../c\"\n"),
+    ),
+  ]
+
+test "a quoted spelling of the dependencies is a fault at its line" = expectEach
+  [
+    (
+      "quoted top-level table",
+      expectEqual
+        [("dependencies", BadSource OtherSpelling, 1)]
+        (formsOf "\"dependencies\" = { json5 = \"../json5\" }\n"),
+    ),
+    (
+      "quoted top-level key",
+      expectEqual
+        [("json5", BadSource OtherSpelling, 1)]
+        (formsOf "\"dependencies\".json5 = \"../json5\"\n"),
+    ),
+    (
+      "quoted array of tables",
+      expectEqual
+        [("dependencies", BadSource OtherSpelling, 1)]
+        (formsOf "[[\"dependencies\"]]\njson5 = \"../json5\"\n"),
+    ),
+    (
+      "quoted table header",
+      expectEqual
+        [("json5", BadSource TableHeader, 1)]
+        (formsOf "[\"dependencies\".json5]\npath = \"../json5\"\n"),
+    ),
+    (
+      "quoted dependencies header",
+      expectEqual
+        [("dependencies", BadSource QuotedHeader, 1)]
+        (formsOf "[\"dependencies\"]\n"),
+    ),
+    (
+      "literal quoted dependencies header with a comment",
+      expectEqual
+        [("dependencies", BadSource QuotedHeader, 1)]
+        (formsOf "['dependencies'] # c\n"),
+    ),
+    (
+      "a header with a quote in its comment only is the dependencies",
+      expectEqual
+        [("json5", PathSource, 2)]
+        (formsOf "[dependencies] # it's\njson5 = \"../json5\"\n"),
+    ),
+    (
+      "literal quoted table header with spaces",
+      expectEqual
+        [("json5", BadSource TableHeader, 1)]
+        (formsOf "[ 'dependencies' . 'json5' ]\npath = \"../json5\"\n"),
+    ),
+    (
+      "a quoted key of another section",
+      expectEqual
+        []
+        (formsOf "[package]\n\"dependencies\" = \"x\"\ndependencies = \"y\"\n"),
+    ),
+  ]
+
+test "a line that opens a multi-line value is worded as one, whatever its key" = expectEach
+  [
+    (
+      "quoted key",
+      expectEqual
+        [("json5", BadSource (NotAString (Some (OpensString "json5"))), 2)]
+        (formsOf "[dependencies]\n\"json5\" = '''\nzz = vendor\n"),
+    ),
+    (
+      "bare key",
+      expectEqual
+        [("json5", BadSource (NotAString (Some (OpensString "json5"))), 2)]
+        (formsOf "[dependencies]\njson5 = \"\"\"\nzz = vendor\n"),
+    ),
+    (
+      "a text before the equals sign that is no key opens nothing",
+      expectEqual
+        [("k", BadSource NoEquals, 2), ("zz", BadSource (NotAString None), 3)]
+        (formsOf "[dependencies]\nk # = \"\"\"\nzz = vendor\n"),
+    ),
+  ]
+
+test "a line with an empty key or no equals sign guesses no name" =
+  expectEqual
+    [True, True, False]
+    (map
+      guessesName
+      (depLinesOf
+        None
+        "r"
+        "[dependencies]\n = \"../a\"\nno equals\njson-5 = \"../b\"\n"))
+
+test "a byte order mark before the first line is not part of it" = expectEach [
+  (
+    "section header",
+    expectEqual
+      [("json5", "../json5", 2)]
+      (scanned "\u{feff}[dependencies]\njson5 = \"../json5\"\n"),
+  ),
+  (
+    "top-level key",
+    expectEqual
+      [("json5", BadSource OtherSpelling, 1)]
+      (formsOf "\u{feff}dependencies.json5 = \"../json5\"\n"),
+  ),
+]
+
+test "a section header may have spaces inside its brackets" = expectEach [
+  (
+    "dependencies",
+    expectEqual
+      [("json5", "../json5", 2)]
+      (scanned "[ dependencies ]\njson5 = \"../json5\"\n"),
+  ),
+  (
+    "another section",
+    expectEqual [] (scanned "[ dependenciesx ]\njson5 = \"../json5\"\n"),
+  ),
+]
+
+test "a comment after a dependency value is not part of its path" =
+  expectEqual
+    [("gamma", "../gamma", 5)]
+    (scanned
+      "[package]\nname = \"app\"\n\n[dependencies]\ngamma = \"../gamma\" # the gamma package\n")
+
+test "a commented-out dependency line declares nothing" =
+  expectEqual
+    [("beta", "../beta", 4)]
+    (scanned "[dependencies]\n# gamma = \"../gamma\"\n\nbeta = \"../beta\"\n")
+
+test "a comment after the section header keeps the section" =
+  expectEqual
+    [("beta", "../beta", 2)]
+    (scanned
+      "[dependencies] # paths are relative\nbeta = \"../beta\"\n[lint]\nx = \"y\"\n")
+
+test "a form feed on the key side is trimmed like any ASCII whitespace" =
+  expectEqual
+    [
+      DepLine {
+        dlManifest = "r/medaka.toml",
+        dlLine = 2,
+        dlName = "dep",
+        dlPath = "../dep",
+        dlSource = PathSource,
+        dlRoot = "r/../dep",
+      },
+    ]
+    (depLinesOf None "r" "[dependencies]\ndep\u{0c}= \"../dep\"\n")
+
+-- ── the project above a directory ────────────────────────────────────────────
+
+test "the directory above a spelling is named by growing a relative one" = expectEach
+  [
+    ("the working directory", expectEqual ".." (parentSpelling ".")),
+    ("above it", expectEqual "../.." (parentSpelling "..")),
+    ("above that", expectEqual "../../.." (parentSpelling "../..")),
+    ("a name below it", expectEqual "." (parentSpelling "sub")),
+    ("two names below", expectEqual "sub" (parentSpelling "sub/deeper")),
+    ("up then down", expectEqual "../sub" (parentSpelling "../sub/deeper")),
+    (
+      "down then up",
+      expectEqual "sub/deeper/../.." (parentSpelling "sub/deeper/.."),
+    ),
+    (
+      "a trailing dot names its directory",
+      expectEqual "." (parentSpelling "sub/."),
+    ),
+    ("a trailing slash too", expectEqual "." (parentSpelling "sub/")),
+    ("absolute", expectEqual "/a" (parentSpelling "/a/b")),
+    ("below the root", expectEqual "" (parentSpelling "/a")),
+    ("the root", expectEqual "" (parentSpelling "/")),
+  ]
+
+test "the walk up from a directory under no manifest ends at the root" = withScratchDir
+  (dir => match mkdirAll "\{dir}/a/b"
+    Err e => Fail e "a made directory" "none"
+    Ok _ =>
+      expectEqual
+        [None, None]
+        [findManifestDir "\{dir}/a/b", findManifestDir "\{dir}/a/b/../.."])
+
+test "a manifest above a spelling that ends in .. is found under that spelling" = withScratchDir
+  (dir => match mkdirAll "\{dir}/a/b"
+    Err e => Fail e "a made directory" "none"
+    Ok _ => match writeFile "\{dir}/medaka.toml" ""
+      Err e => Fail e "a written manifest" "none"
+      Ok _ =>
+        expectEqual
+          [Some "\{dir}/a/b/../..", Some dir]
+          [
+            findManifestDir "\{dir}/a/b/..",
+            findManifestDir "\{dir}/a/b",
+          ])
+
+-- ── resolution from a declared list ──────────────────────────────────────────
+
+minilib : String
+minilib = "test/cross_project_fixtures/minilib"
+
+resolved : String -> <IO> ImportTarget
+resolved m = resolveImport (declaredContext [("minilib", minilib)] ["stdlib"]) m
+
+test "an import under a declared name resolves inside that package or not at all" = expectEach
+  [
+    (
+      "present",
+      expectEqual
+        (Found "\{minilib}/lib/minilib.mdk" minilib)
+        (resolved "minilib.lib.minilib"),
+    ),
+    (
+      "absent",
+      expectEqual (NotInPackage "minilib" minilib) (resolved "minilib.list"),
+    ),
+    ("bare", expectEqual (NotInPackage "minilib" minilib) (resolved "minilib")),
+    (
+      "stdlib",
+      expectEqual (Found "stdlib/list.mdk" "stdlib") (resolved "list"),
+    ),
+    ("nowhere", expectEqual NotFound (resolved "no_such_module")),
+  ]
+
+-- An entry in `stdlib/crypto` has that directory as its own root, and it holds
+-- no manifest, so it is no package root of the stdlib's: `crypto.sha256` is
+-- the stdlib's module, read under the stdlib root.
+test "a root of the entry's package that is no package root does not bound the stdlib" =
+  expectEqual
+    (Found "stdlib/crypto/sha256.mdk" "stdlib")
+    (resolveImport
+      (declaredContext [] ["stdlib/crypto", "stdlib"])
+      "crypto.sha256")
+
+-- The link `ln` below [dir]/[at], to [target].
+linkAt : String -> String -> String -> <FileWrite> Result String Unit
+linkAt dir at target = makeSymlink target "\{dir}/\{at}"
+
+-- `app/lnk` links to `sub/inner`, and `app/sub` holds a manifest; `app/fy.mdk`
+-- links to a file there; `app/plain` links to `../ext`, under no manifest.
+test "a file reached through a link is judged by its real path" = withScratchDir
+  (dir =>
+    let made = [
+      writeTree dir [
+        ("app/medaka.toml", ""),
+        ("app/sub/medaka.toml", ""),
+        ("app/sub/inner/y.mdk", ""),
+        ("ext/z.mdk", ""),
+      ],
+      linkAt dir "app/lnk" "sub/inner",
+      linkAt dir "app/fy.mdk" "sub/inner/y.mdk",
+      linkAt dir "app/plain" "../ext",
+    ]
+    let resolvedIn m =
+      resolveImport (declaredContext [] ["\{dir}/app", "stdlib"]) m
+    match find isErr made
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => expectEach [
+        (
+          "a directory link into a package",
+          expectEqual
+            (OtherPackage "\{dir}/app/sub/inner/y.mdk" "\{dir}/app/sub")
+            (resolvedIn "lnk.y"),
+        ),
+        (
+          "a file link into a package",
+          expectEqual
+            (OtherPackage "\{dir}/app/sub/inner/y.mdk" "\{dir}/app/sub")
+            (resolvedIn "fy"),
+        ),
+        (
+          "a link to a directory under no package",
+          expectEqual
+            (Found "\{dir}/app/plain/z.mdk" "\{dir}/app")
+            (resolvedIn "plain.z"),
+        ),
+      ])
+
+-- `app` holds `sub`, a package of its own, beside the sibling project `other`;
+-- `loose` lies in no package.  Each link is one shape an entry is reached
+-- through; `alias` is the whole of `app` through a directory link.
+test "an entry's package is found from the directory its real path lies in" = withScratchDir
+  (dir =>
+    let made = [
+      writeTree dir [
+        ("app/medaka.toml", ""),
+        ("app/helper.mdk", ""),
+        ("app/sub/medaka.toml", ""),
+        ("app/sub/x.mdk", ""),
+        ("other/medaka.toml", ""),
+        ("other/main.mdk", ""),
+        ("other/src/main.mdk", ""),
+        ("loose/m.mdk", ""),
+      ],
+      linkAt dir "app/lnk.mdk" "sub/x.mdk",
+      linkAt dir "app/chain.mdk" "lnk.mdk",
+      linkAt dir "app/run.mdk" "../other/main.mdk",
+      linkAt dir "app/hm.mdk" (canonicalOrSelf "stdlib/hash_map.mdk"),
+      linkAt dir "app/m.mdk" "../loose/m.mdk",
+      linkAt dir "app/d" "../other/src",
+      linkAt dir "alias" "app",
+      linkAt dir "app/dangle.mdk" "nowhere.mdk",
+      linkAt dir "app/loop1.mdk" "loop2.mdk",
+      linkAt dir "app/loop2.mdk" "loop1.mdk",
+    ]
+    let real = canonicalOrSelf dir
+    match find isErr made
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => expectEach [
+        (
+          "a file link into a nested package",
+          expectEqual
+            "\{real}/app/sub"
+            (entryDirOf "stdlib" "\{dir}/app/lnk.mdk"),
+        ),
+        (
+          "a file link into a sibling project",
+          expectEqual "\{real}/other" (entryDirOf "stdlib" "\{dir}/app/run.mdk"),
+        ),
+        (
+          "a file link into the stdlib",
+          expectEqual
+            (canonicalOrSelf "stdlib")
+            (entryDirOf "stdlib" "\{dir}/app/hm.mdk"),
+        ),
+        (
+          "a file link to a file in no package",
+          expectEqual "\{dir}/app" (entryDirOf "stdlib" "\{dir}/app/m.mdk"),
+        ),
+        (
+          "a directory link into another package",
+          expectEqual
+            "\{real}/other/src"
+            (entryDirOf "stdlib" "\{dir}/app/d/main.mdk"),
+        ),
+        (
+          "a whole project through a directory link",
+          expectEqual
+            "\{dir}/alias"
+            (entryDirOf "stdlib" "\{dir}/alias/helper.mdk"),
+        ),
+        (
+          "a chain of two links",
+          expectEqual
+            "\{real}/app/sub"
+            (entryDirOf "stdlib" "\{dir}/app/chain.mdk"),
+        ),
+        (
+          "a dangling link",
+          expectEqual "\{dir}/app" (entryDirOf "stdlib" "\{dir}/app/dangle.mdk"),
+        ),
+        (
+          "a link loop",
+          expectEqual "\{dir}/app" (entryDirOf "stdlib" "\{dir}/app/loop1.mdk"),
+        ),
+        (
+          "an entry that is no link",
+          expectEqual "\{dir}/app" (entryDirOf "stdlib" "\{dir}/app/helper.mdk"),
+        ),
+        ("a bare entry", spelledEntryRoots dir "app" "lnk.mdk" "sub"),
+        ("an entry spelled ./", spelledEntryRoots dir "app" "./lnk.mdk" "sub"),
+        (
+          "an entry spelled ../",
+          spelledEntryRoots dir "other" "../app/lnk.mdk" "../app/sub",
+        ),
+      ])
+
+-- Whether `module_closure_probe --roots`, run from `<dir>/<cwd>`, prints [want]
+-- among the entry search roots of [entry]: a relative entry's are relative to
+-- the working directory.
+spelledEntryRoots : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO> Expectation
+spelledEntryRoots dir cwd entry want =
+  expectSpawnOkLine
+    "sh"
+    [
+      "-c",
+      "cd \"$1\" && shift && exec \"$@\"",
+      "sh",
+      "\{dir}/\{cwd}",
+      medakaBin (),
+      "run",
+      canonicalOrSelf "compiler/entries/module_closure_probe.mdk",
+      "--roots",
+      entry,
+      canonicalOrSelf "stdlib",
+    ]
+    want
+
+-- The tracked fixture `proj` is one package: `ln` links to `real`, and
+-- `real/k.mdk` to `../x.mdk`.
+test "a link inside one package keeps the entry's directory" = expectEach [
+  (
+    "a directory link",
+    expectEqual
+      "test/loader_sibling_fixtures/proj/ln"
+      (entryDirOf "stdlib" "test/loader_sibling_fixtures/proj/ln/h.mdk"),
+  ),
+  (
+    "a file link",
+    expectEqual
+      "test/loader_sibling_fixtures/proj/real"
+      (entryDirOf "stdlib" "test/loader_sibling_fixtures/proj/real/k.mdk"),
+  ),
+]
+
+-- The context records the real path of each root it names, as the load spells
+-- it, and a dependency reached through a link still resolves under the
+-- spelling of its root.
+test "a context records the canonical directory of each root it names" = withScratchDir
+  (dir =>
+    let made = [
+      writeTree dir [("real/m.mdk", ""), ("app/main.mdk", "")],
+      linkAt dir "lnk" "real",
+    ]
+    let ctx = declaredContext [("d", "\{dir}/lnk")] ["\{dir}/app", "stdlib"]
+    match find isErr made
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => expectEach [
+        (
+          "the link's root",
+          expectEqual
+            (Some (canonicalOrSelf "\{dir}/real"))
+            (omLookup "\{dir}/lnk" ctx.pcCanon),
+        ),
+        (
+          "a root of the entry's package",
+          expectEqual
+            (Some (canonicalOrSelf "\{dir}/app"))
+            (omLookup "\{dir}/app" ctx.pcCanon),
+        ),
+        (
+          "an import under the dependency",
+          expectEqual
+            (Found "\{dir}/lnk/m.mdk" "\{dir}/lnk")
+            (resolveImport ctx "d.m"),
+        ),
+      ])
+
+-- The walk up from a canonical directory stops at the top of the filesystem
+-- and at a relative spelling, where `dirOf` goes no higher.
+test "the walk up to a package root ends at a relative spelling" =
+  expectEqual
+    [None, None, None]
+    [
+      packageAbove (declaredContext [] ["stdlib"]) "",
+      packageAbove (declaredContext [] ["stdlib"]) "/",
+      packageAbove (declaredContext [] ["stdlib"]) ".",
+    ]
+
+-- The root package's directory is the entry's package root, canonically,
+-- whichever root the entry file is spelled under.
+test "the graph names the root package's canonical directory" = withScratchDir
+  (dir =>
+    let made = [
+      writeTree dir [("real/medaka.toml", ""), ("real/main.mdk", "")],
+      linkAt dir "lnk" "real",
+    ]
+    match find isErr made
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => match packageGraphOf "\{dir}/lnk/main.mdk" ["\{dir}/lnk", "stdlib"]
+        Err _ => Fail "a rejected tree" "a graph" "none"
+        Ok g => expectEqual (canonicalOrSelf "\{dir}/real") (rootPackageDir g))
+
+-- ── names that shadow a top-level entry ──────────────────────────────────────
+
+-- `alpha` declares `util`, a directory of the root package `app`.
+rootname : String
+rootname = "test/cross_project_fixtures/graph/prootname"
+
+test "a declared name is checked against the root package's top-level entries" = expectEach
+  [
+    (
+      "root package",
+      expectEqual
+        (Some Shadowed {
+          shOwner = RootPackage,
+          shKind = ShadowDirectory,
+          shPath = "\{rootname}/app/util",
+        })
+        (shadowedBy
+          omEmpty
+          "\{rootname}/alpha"
+          "\{rootname}/app"
+          (Some "stdlib")
+          "util"),
+    ),
+    (
+      "declaring package first",
+      expectEqual
+        (Some Shadowed {
+          shOwner = DeclaringPackage,
+          shKind = ShadowDirectory,
+          shPath = "\{rootname}/app/util",
+        })
+        (shadowedBy
+          omEmpty
+          "\{rootname}/app"
+          "\{rootname}/app"
+          (Some "stdlib")
+          "util"),
+    ),
+    (
+      "elsewhere",
+      expectEqual
+        None
+        (shadowedBy
+          omEmpty
+          "\{rootname}/alpha"
+          "\{rootname}/utilpkg"
+          (Some "stdlib")
+          "util"),
+    ),
+  ]
+
+-- (name, owner, kind) of each shadowing fault of the load of `app/main.mdk`
+-- under [dir]; any other fault is left out.
+shadowsIn : String -> <IO> List (String, ShadowOwner, ShadowKind)
+shadowsIn dir =
+  match packageGraphOf "\{dir}/app/main.mdk" ["\{dir}/app", "stdlib"]
+    Ok _ => []
+    Err errs => flatMap shadowFact errs
+
+shadowFact : PackageError -> List (String, ShadowOwner, ShadowKind)
+shadowFact (ShadowingName l what) = [(l.dlName, what.shOwner, what.shKind)]
+shadowFact _ = []
+
+-- Writes each (path, text) of [files] below [dir], making its directory.
+writeTree : String -> List (String, String) -> <IO> Result String Unit
+writeTree dir files =
+  forEach
+    ((path, text) => do
+      _ <- mkdirAll (dirOf "\{dir}/\{path}")
+      writeFile "\{dir}/\{path}" text)
+    files
+
+-- `app` declares `lib`; `app/lib` is a directory, holding [libFiles].
+libTree : String -> List (String, String) -> <IO> Result String Unit
+libTree dir libFiles =
+  writeTree
+    dir
+    ([
+        ("app/medaka.toml", "[dependencies]\nlib = \"../libdep\"\n"),
+        ("libdep/medaka.toml", "[package]\nname = \"lib\"\n"),
+        ("libdep/x.mdk", ""),
+      ]
+      ++ map ((path, text) => ("app/lib/\{path}", text)) libFiles)
+
+test "a top-level directory that is a package root shadows no dependency name" = withScratchDir
+  (dir =>
+    let written = [
+      writeTree "\{dir}/declared" [
+        ("app/medaka.toml", "[dependencies]\nsub = \"./sub\"\n"),
+        ("app/sub/x.mdk", ""),
+      ],
+      libTree "\{dir}/manifest" [("medaka.toml", ""), ("x.mdk", "")],
+      libTree "\{dir}/plain" [("x.mdk", "")],
+    ]
+    match find isErr written
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => expectEach [
+        (
+          "the declared directory",
+          expectEqual [] (shadowsIn "\{dir}/declared"),
+        ),
+        (
+          "a directory holding another manifest",
+          expectEqual [] (shadowsIn "\{dir}/manifest"),
+        ),
+        (
+          "a plain directory",
+          expectEqual
+            [("lib", DeclaringPackage, ShadowDirectory)]
+            (shadowsIn "\{dir}/plain"),
+        ),
+        (
+          "the plain directory of p5341b",
+          expectEqual
+            [("lib", DeclaringPackage, ShadowDirectory)]
+            (shadowsIn "test/cross_project_fixtures/graph/p5341b"),
+        ),
+      ])
+
+-- ── the decision, on generated trees ─────────────────────────────────────────
+
+packages : List String
+packages = ["/r", "/p1", "/p2", "/p3"]
+
+names : List String
+names = ["a", "b", "c"]
+
+-- `/p4` does not exist; `/g1` and `/g2` are git lines' cache entries, which
+-- declare nothing, fetched or not as the tree says.
+targets : List String
+targets = ["/p1", "/p2", "/p3", "/p4", "/g1", "/g2"]
+
+isGitTarget : String -> Bool
+isGitTarget dir = Str.startsWith "/g" dir
+
+-- One dependency line: the requiring package, the name, the directory.
+data Requirement = Requirement {
+  rqFrom : String,
+  rqName : String,
+  rqDir : String,
+}
+
+req : String -> String -> String -> Requirement
+req from name dir = Requirement { rqFrom = from, rqName = name, rqDir = dir }
+
+-- Where a generated requirement's parts sit in `packages`, `names` and
+-- `targets`.
+data Indices = Indices { ixFrom : Int, ixName : Int, ixDir : Int }
+
+requirement : Indices -> Requirement
+requirement i =
+  req
+    (pickFrom packages i.ixFrom)
+    (pickFrom names i.ixName)
+    (pickFrom targets i.ixDir)
+
+-- The tree of [reqs], no git entry fetched.
+factsOf : List Requirement -> Facts
+factsOf reqs = factsFetched False reqs
+
+-- The tree of [reqs], every git entry fetched when [fetched].
+factsFetched : Bool -> List Requirement -> Facts
+factsFetched fetched reqs = Facts {
+  fRoots = ["/r", "/stdlib"],
+  fStdlib = Some "/stdlib",
+  fCanon = omInsert "/stdlib" "/stdlib" (omInsert "/r" "/r" omEmpty),
+  fRootCanon = "/r",
+  fCachePkg = Some "/cache/pkg",
+  fPackages = packageFacts fetched reqs packages,
+  fUnread = omEmpty,
+  fKeyFaults = omEmpty,
+  fDirs = omEmpty,
+  fHeld = omEmpty,
+  fRootOnly = [],
+  fNames = omEmpty,
+  fUnnamed = omEmpty,
+}
+
+-- The lines of each of the packages [ps], from [reqs].
+packageFacts : Bool -> List Requirement -> List String -> OrdMap (List LineFact)
+packageFacts fetched reqs ps =
+  fold
+    (acc p =>
+      omInsert p (numbered fetched p (filter (rq => rq.rqFrom == p) reqs)) acc)
+    omEmpty
+    ps
+
+numbered : Bool -> String -> List Requirement -> List LineFact
+numbered fetched p reqs = go 1 reqs
+  where
+    go _ [] = []
+    go i (rq :: rest) = lineFactOf fetched p i rq :: go (i + 1) rest
+
+lineFactOf : Bool -> String -> Int -> Requirement -> LineFact
+lineFactOf fetched p i rq =
+  let git = isGitTarget rq.rqDir
+  let exists = if git then fetched else rq.rqDir /= "/p4"
+  LineFact {
+    lfLine = DepLine {
+      dlManifest = "\{p}/medaka.toml",
+      dlLine = i,
+      dlName = rq.rqName,
+      dlPath = rq.rqDir,
+      dlSource = if git then GitSource "file:///repo" rq.rqDir else PathSource,
+      dlRoot = rq.rqDir,
+    },
+    lfCanon = rq.rqDir,
+    lfPlaced = git || exists,
+    lfOnDisk = if exists then ADirectory else Absent,
+    lfShadows = None,
+  }
+
+-- The decision over [facts], without what it read.
+verdictOf : Facts -> Result (List PackageError) PackageGraph
+verdictOf facts = snd (decide facts)
+
+-- The verdict as a set of faults, line numbers left out: "ok", or one entry per
+-- fault naming the name and the directories it concerns.
+verdict : Facts -> List String
+verdict facts = match verdictOf facts
+  Ok _ => ["ok"]
+  Err errs => sortUniqS (map faultKey errs)
+
+faultKey : PackageError -> String
+faultKey (TwoRoots a b) = "two \{a.dlName} \{a.dlRoot} \{b.dlRoot}"
+faultKey (ShadowingName l what) =
+  "shadow \{l.dlManifest} \{l.dlName} \{what.shPath}"
+faultKey (MissingDirectory l) = "missing \{l.dlManifest} \{l.dlName}"
+faultKey (NotADirectory l) = "file \{l.dlManifest} \{l.dlName}"
+faultKey (BadForm l why) = "form \{l.dlManifest} \{l.dlName} \{debug why}"
+faultKey (NotFetched l) = "unfetched \{l.dlManifest} \{l.dlName}"
+faultKey (NoCacheDirectory l) = "nocache \{l.dlManifest} \{l.dlName}"
+faultKey (LeavesEntry l entry) = "leaves \{l.dlManifest} \{l.dlName} \{entry}"
+faultKey (KeyNotName l name) = "key \{l.dlManifest} \{l.dlName} \{name}"
+faultKey (NamesNoPackage l what) =
+  "unnamed \{l.dlManifest} \{l.dlName} \{debug what}"
+
+-- The faults of [facts] other than not-fetched ones, as `verdict` keys them.
+faultsBesidesFetch : Facts -> List String
+faultsBesidesFetch facts = match verdictOf facts
+  Ok _ => []
+  Err errs =>
+    errs
+      |> map faultKey
+      |> sortUniqS
+      |> filter (k => not (Str.startsWith "unfetched " k))
+
+-- Fetching changes only whether a git line is reported not fetched: a two-roots
+-- fault between commits is found before either is fetched.
+prop "a git line's identity does not depend on whether its entry is fetched" (raw : List Indices) =
+  let reqs = map requirement raw
+  faultsBesidesFetch (factsFetched False reqs)
+    == faultsBesidesFetch (factsFetched True reqs)
+
+-- Every package's declared names, each with the directory it means.
+meanings : PackageGraph -> List String
+meanings g =
+  sortUniqS (flatMap (p => meaningsIn p (contextOf g p).pcNames) packages)
+
+meaningsIn : String -> OrdMap String -> List String
+meaningsIn p m = map (n => "\{p} \{n} \{optionOr "" (omLookup n m)}") (omKeys m)
+
+-- The name each existing directory is known by.
+rootNames : PackageGraph -> List String
+rootNames g = map (t => "\{t} \{optionOr "-" (rootName g t)}") targets
+
+-- Whether one manifest names one directory under two names, the one case in
+-- which `rootName` follows manifest order.
+twoNamesInOneManifest : List Requirement -> Bool
+twoNamesInOneManifest reqs = any (a => any (sameDirOtherName a) reqs) reqs
+
+sameDirOtherName : Requirement -> Requirement -> Bool
+sameDirOtherName a b =
+  b.rqFrom == a.rqFrom && b.rqDir == a.rqDir && b.rqName /= a.rqName
+
+prop "the verdict and each package's names do not depend on the order of dependency lines" (raw : List Indices) =
+  let reqs = map requirement raw
+  let there = factsOf reqs
+  let back = factsOf (reverseL reqs)
+  verdict there == verdict back
+    && (match (verdictOf there, verdictOf back)
+      (Ok g1, Ok g2) =>
+        meanings g1 == meanings g2
+          && (twoNamesInOneManifest reqs || rootNames g1 == rootNames g2)
+      _ => True)
+
+prop "an accepted load gives each name one directory in every package" (raw : List Indices) =
+  match raw |> map requirement |> factsOf |> verdictOf
+    Ok g => all (n => length (directoriesOf g n) <= 1) names
+    Err _ => True
+
+directoriesOf : PackageGraph -> String -> List String
+directoriesOf g n =
+  sortUniqS
+    (flatMap (p => toList (omLookup n (contextOf g p).pcNames)) packages)
+
+-- Which of the first three directories the entry manifest gives each name.
+data Choice = Choice { forA : Int, forB : Int, forC : Int }
+
+prop "a name the entry's manifest declares means its directory in every package" (raw : List Indices) (choice : Choice) =
+  let chosenDir i = pickFrom (take 3 targets) i
+  let chosen = [
+    req "/r" "a" (chosenDir choice.forA),
+    req "/r" "b" (chosenDir choice.forB),
+    req "/r" "c" (chosenDir choice.forC),
+  ]
+  match verdictOf (factsOf (chosen ++ map requirement raw))
+    Ok g => all (rq => directoriesOf g rq.rqName == [rq.rqDir]) chosen
+    Err errs => any rootFault errs
+
+-- The faults a chosen entry manifest can still carry: its own extra lines.
+rootFault : PackageError -> Bool
+rootFault (TwoRoots a b) =
+  a.dlManifest == "/r/medaka.toml" && b.dlManifest == "/r/medaka.toml"
+rootFault (MissingDirectory l) = l.dlManifest == "/r/medaka.toml"
+rootFault (NotFetched l) = l.dlManifest == "/r/medaka.toml"
+rootFault _ = False
+
+test "the entry manifest's choice replaces a dependency's requirement" =
+  let reqs = [req "/r" "a" "/p1", req "/r" "g" "/p3", req "/p1" "g" "/p2"]
+  match verdictOf (factsOf reqs)
+    Ok g => expectEach [
+      ("one directory", expectEqual ["/p3"] (directoriesOf g "g")),
+      (
+        "replaced",
+        expectEqual
+          [("/p1/medaka.toml", "/r/medaka.toml")]
+          (map ((a, b) => (a.dlManifest, b.dlManifest)) (rootOverrides g)),
+      ),
+    ]
+    Err errs => expectEqual [] errs
+
+test "a file where a git line's cache entry belongs is not a directory" =
+  let empty = factsOf []
+  let entry =
+    { lineFactOf False "/r" 1 (req "/r" "a" "/g1") | lfOnDisk = AFile }
+  expectEqual
+    ["file /r/medaka.toml a"]
+    (verdict { empty | fPackages = omInsert "/r" [entry] empty.fPackages })
+
+test "two dependencies requiring one name at two directories are rejected" =
+  let reqs = [
+    req "/r" "a" "/p1",
+    req "/r" "b" "/p2",
+    req "/p1" "g" "/p3",
+    req "/p2" "g" "/p1",
+  ]
+  expectEqual ["two g /p1 /p3"] (verdict (factsOf reqs))
+
+test "a name is known by the nearest manifest's name for its directory" =
+  let reqs = [req "/r" "a" "/p1", req "/p1" "far" "/p2", req "/r" "near" "/p2"]
+  match verdictOf (factsOf reqs)
+    Ok g => expectEqual (Some "near") (rootName g "/p2")
+    Err errs => expectEqual [] errs
+
+-- ── a package in a cache entry ───────────────────────────────────────────────
+
+-- The tree of [reqs] over the packages [pkgs], every directory present.
+treeOver : List String -> List Requirement -> Facts
+treeOver pkgs reqs =
+  { factsFetched True reqs | fPackages = packageFacts True reqs pkgs }
+
+-- `/r` names the entry by a plain path, as a native probe's scratch manifest
+-- does: the entry's own path lines are judged by where the package lies.
+test "a path line of a package in a cache entry stays inside the entry" =
+  let entry = "/cache/pkg/j/\{sha}"
+  let over reqs = verdict (treeOver ["/r", entry] reqs)
+  expectEach [
+    (
+      "inside",
+      expectEqual
+        ["ok"]
+        (over [req "/r" "j" entry, req entry "k" "\{entry}/vendor/k"]),
+    ),
+    (
+      "outside",
+      expectEqual
+        ["leaves \{entry}/medaka.toml k \{entry}"]
+        (over [req "/r" "j" entry, req entry "k" "/p1"]),
+    ),
+    (
+      "a sibling entry",
+      expectEqual
+        ["leaves \{entry}/medaka.toml k \{entry}"]
+        (over [req "/r" "j" entry, req entry "k" "/cache/pkg/j/other"]),
+    ),
+    (
+      "outside the cache",
+      expectEqual
+        ["ok"]
+        (verdict
+          (treeOver ["/r", "/p1"] [req "/r" "j" "/p1", req "/p1" "k" "/p2"])),
+    ),
+  ]
+
+-- ── the one writer of a dependency line ──────────────────────────────────────
+
+json5Git : String
+json5Git =
+  "git+https://example.org/json5.git#0123456789abcdef0123456789abcdef01234567"
+
+-- The `Ok` of an edit: the text, the line written and what changed.
+edited : String -> Int -> DepChange -> Result DepEditFault DepEdit
+edited text line change =
+  Ok DepEdit { deText = text, deLine = line, deChange = change }
+
+-- The edit of [text] that writes `json5` as the git line of the cases.
+setJson5 : String -> Result DepEditFault DepEdit
+setJson5 text =
+  setDependencyLine text NewDep { ndName = "json5", ndValue = json5Git }
+
+-- One row per edit case: the text, the key and value written, and the edit the
+-- rules decide.
+test "a dependency line is written, replaced or refused as the edit rules say" = expectEach
+  [
+    (
+      "e1 no section",
+      expectEqual
+        (edited
+          """
+            [package]
+            name = "app"
+            version = "0.1.0"
+
+            [dependencies]
+            json5 = "\{json5Git}"
+            """
+          6
+          Added)
+        (setJson5 """
+          [package]
+          name = "app"
+          version = "0.1.0"
+          """),
+    ),
+    (
+      "e2 no final newline",
+      expectEqual
+        (edited
+          """
+            [package]
+            name = "app"
+
+            [dependencies]
+            json5 = "\{json5Git}"
+            """
+          5
+          Added)
+        (setJson5 "[package]\nname = \"app\""),
+    ),
+    (
+      "e3 empty text",
+      expectEqual
+        (edited """
+          [dependencies]
+          json5 = "\{json5Git}"
+          """ 2 Added)
+        (setJson5 ""),
+    ),
+    (
+      "e4 after the section's last key line",
+      expectEqual
+        (edited
+          """
+            [package]
+            name = "app"
+
+            [dependencies]
+            parsec = "../parsec"  # local
+            json5 = "\{json5Git}"
+
+            # linker
+            [foreign-libraries]
+            m = ""
+            """
+          6
+          Added)
+        (setJson5
+          """
+            [package]
+            name = "app"
+
+            [dependencies]
+            parsec = "../parsec"  # local
+
+            # linker
+            [foreign-libraries]
+            m = ""
+            """),
+    ),
+    (
+      "e5 empty section with a comment",
+      expectEqual
+        (edited
+          """
+            [package]
+            name = "app"
+
+            [dependencies] # none yet
+            json5 = "\{json5Git}"
+
+            [lint]
+            internal = true
+            """
+          5
+          Added)
+        (setJson5
+          """
+            [package]
+            name = "app"
+
+            [dependencies] # none yet
+
+            [lint]
+            internal = true
+            """),
+    ),
+    (
+      "e6 replaced path keeps spacing and comment",
+      expectEqual
+        (edited
+          """
+            [dependencies]
+              json5   =   "\{json5Git}"   # my fork
+            parsec = "../parsec"
+            """
+          2
+          (Replaced "../json5local"))
+        (setJson5
+          """
+            [dependencies]
+              json5   =   "../json5local"   # my fork
+            parsec = "../parsec"
+            """),
+    ),
+    (
+      "e7 same value is unchanged",
+      expectEqual
+        (edited """
+          [dependencies]
+          json5 = "\{json5Git}"
+          """ 2 Unchanged)
+        (setJson5 """
+          [dependencies]
+          json5 = "\{json5Git}"
+          """),
+    ),
+    (
+      "e8 two lines for the key",
+      expectEqual
+        (Err (DuplicateKey [2, 3]))
+        (setJson5 """
+          [dependencies]
+          json5 = "../a"
+          json5 = "../b"
+          """),
+    ),
+    (
+      "e9 CRLF lines",
+      expectEqual
+        (edited
+          "[package]\r\nname = \"app\"\r\n\r\n[dependencies]\r\nparsec = \"../parsec\"\r\njson5 = \"\{json5Git}\"\r\n"
+          6
+          Added)
+        (setJson5
+          "[package]\r\nname = \"app\"\r\n\r\n[dependencies]\r\nparsec = \"../parsec\"\r\n"),
+    ),
+    (
+      "e10 the last of two sections",
+      expectEqual
+        (edited
+          """
+            [dependencies]
+            a = "../a"
+
+            [package]
+            name = "app"
+
+            [dependencies]
+            b = "../b"
+            json5 = "\{json5Git}"
+            """
+          9
+          Added)
+        (setJson5
+          """
+            [dependencies]
+            a = "../a"
+
+            [package]
+            name = "app"
+
+            [dependencies]
+            b = "../b"
+            """),
+    ),
+    (
+      "e11a spaced header",
+      expectEqual
+        (edited
+          """
+            [ dependencies ]
+            y = "../y"
+            json5 = "\{json5Git}"
+            """
+          3
+          Added)
+        (setJson5 """
+          [ dependencies ]
+          y = "../y"
+          """),
+    ),
+    (
+      "e11b table header is refused",
+      expectEqual
+        (Err ReaderFault)
+        (setJson5 """
+          [dependencies.extra]
+          x = "../x"
+          """),
+    ),
+    (
+      "e12 unquoted value is replaced",
+      expectEqual
+        (edited
+          """
+            [dependencies]
+            json5 = "\{json5Git}" # bare
+            """
+          2
+          (Replaced "../json5local"))
+        (setJson5 """
+          [dependencies]
+          json5 = ../json5local # bare
+          """),
+    ),
+    (
+      "e13 a quote in the value",
+      expectEqual
+        (Err BadValue)
+        (setDependencyLine "[dependencies]\n" NewDep {
+          ndName = "json5",
+          ndValue =
+            "git+https://example.org/a\"b.git#0123456789abcdef0123456789abcdef01234567",
+        }),
+    ),
+    (
+      "e14 a dotted key",
+      expectEqual
+        (Err BadKey)
+        (setDependencyLine "[dependencies]\n" NewDep {
+          ndName = "a.b",
+          ndValue = json5Git,
+        }),
+    ),
+    (
+      "e15 a comment line after the section",
+      expectEqual
+        (edited
+          """
+            [dependencies]
+            parsec = "../parsec"
+            json5 = "\{json5Git}"
+            # json5 goes here later
+            """
+          3
+          Added)
+        (setJson5
+          """
+            [dependencies]
+            parsec = "../parsec"
+            # json5 goes here later
+            """),
+    ),
+    (
+      "e16 another line faulted",
+      expectEqual (Err ReaderFault) (setJson5 """
+        [dependencies]
+        bad = '../x'
+        """),
+    ),
+    (
+      "e17 the key's own faulted line is replaced",
+      expectEqual
+        (edited
+          """
+            [dependencies]
+            json5 = "\{json5Git}"
+            parsec = "../parsec"
+            """
+          2
+          (Replaced "'../old'"))
+        (setJson5 """
+          [dependencies]
+          json5 = '../old'
+          parsec = "../parsec"
+          """),
+    ),
+    (
+      "e18 an escaped quote leaves the value's tail, so nothing is written",
+      expectEqual
+        (Err (TailAfterValue 2 "b\" # keep"))
+        (setJson5 """
+          [dependencies]
+          json5 = "a\\"b" # keep
+          """),
+    ),
+    (
+      "e19 text after the quoted value is not a comment",
+      expectEqual
+        (Err (TailAfterValue 2 "junk"))
+        (setJson5 """
+          [dependencies]
+          json5 = "../a" junk
+          """),
+    ),
+    (
+      "e20 text after an unquoted value's comment is part of the comment",
+      expectEqual
+        (edited
+          """
+            [dependencies]
+            json5 = "\{json5Git}" # a "b" c
+            """
+          2
+          (Replaced "../a"))
+        (setJson5 """
+          [dependencies]
+          json5 = ../a # a "b" c
+          """),
+    ),
+    (
+      "e21 blanks and a comment after the quoted value stay",
+      expectEqual
+        (edited
+          "[dependencies]\njson5 = \"\{json5Git}\" \t # keep\r\n"
+          2
+          (Replaced "../a"))
+        (setJson5 "[dependencies]\njson5 = \"../a\" \t # keep\r\n"),
+    ),
+    (
+      "e22 the key's line that opens a literal multi-line string is refused",
+      expectEqual
+        (Err ReaderFault)
+        (setJson5 """
+        [dependencies]
+        json5 = '''
+        evil = "../evil" # '''
+        """),
+    ),
+    (
+      "e23 the key's line that opens a basic multi-line string is refused",
+      expectEqual
+        (Err ReaderFault)
+        (setJson5
+          "[dependencies]\njson5 = \"\"\"\nevil = \"../evil\" # \"\"\"\n"),
+    ),
+  ]
+
+-- A manifest drawn from indices: each index is a section header, a comment, a
+-- blank line or a dependency line for one of three names.
+manifest : List Indices -> String
+manifest raw = Str.concat (map manifestLine raw)
+
+manifestLine : Indices -> String
+manifestLine ix =
+  let name = pickFrom names ix.ixName
+  let dir = pickFrom ["../a", json5Git] ix.ixDir
+  pickFrom
+    [
+      "[dependencies]\n",
+      "[package]\n",
+      "[ dependencies ] # c\n",
+      "# note\n",
+      "\n",
+      "\{name} = \"\{dir}\"\n",
+      "\{name} = \"\{dir}\"  # c\n",
+    ]
+    ix.ixFrom
+
+-- The name and value the edit props write, by index.
+editKey : Int -> String
+editKey n = pickFrom ["json5", "a", "b", "c"] n
+
+editValue : Int -> String
+editValue n = pickFrom ["../a", "../b", json5Git] n
+
+-- The dependency lines the reader reads from [text] for [key].
+linesFor : String -> String -> List DepLine
+linesFor text key = filter (l => l.dlName == key) (depLinesOf None "." text)
+
+-- (name, path) of each dependency line of [text] that is not for [key].
+othersOf : String -> String -> List (String, String)
+othersOf text key =
+  map
+    (l => (l.dlName, l.dlPath))
+    (filter (l => l.dlName /= key) (depLinesOf None "." text))
+
+-- Whether a second edit of [key] to [value] changes nothing after [once].
+editAgain : DepEdit -> String -> String -> Bool
+editAgain once key value =
+  match setDependencyLine once.deText NewDep { ndName = key, ndValue = value }
+    Ok twice => twice.deText == once.deText && twice.deChange == Unchanged
+    Err _ => False
+
+-- [text] without its 1-based lines from [a] to [b].
+withoutLines : Int -> Int -> String -> String
+withoutLines a b text = text |> splitNl |> dropRange a b |> joinWith "\n"
+
+-- The lines of [ls] outside the 1-based range from [a] to [b].
+dropRange : Int -> Int -> List String -> List String
+dropRange a b ls = take (a - 1) ls ++ drop b ls
+
+-- The one line an edit writes reads back as the written value, and a refused
+-- key lists its lines.
+prop "an edit reads back one line for the key holding the written value" (raw : List Indices) (k : Int) (v : Int) =
+  let text = manifest raw
+  let key = editKey k
+  let value = editValue v
+  match setDependencyLine text NewDep { ndName = key, ndValue = value }
+    Ok e => map (l => l.dlPath) (linesFor e.deText key) == [value]
+    Err (DuplicateKey ls) => map (l => l.dlLine) (linesFor text key) == ls
+    Err _ => False
+
+-- An edit changes no other dependency line the reader reads.
+prop "an edit leaves every other dependency line as the reader read it" (raw : List Indices) (k : Int) (v : Int) =
+  let text = manifest raw
+  let key = editKey k
+  match setDependencyLine text NewDep { ndName = key, ndValue = editValue v }
+    Ok e => othersOf text key == othersOf e.deText key
+    Err _ => True
+
+-- Editing twice is editing once: the second edit changes nothing.
+prop "editing twice is editing once" (raw : List Indices) (k : Int) (v : Int) =
+  let key = editKey k
+  let value = editValue v
+  match setDependencyLine (manifest raw) NewDep {
+    ndName = key,
+    ndValue = value,
+  }
+    Ok once => editAgain once key value
+    Err _ => True
+
+-- Removing the line an added edit wrote, with the header and blank line of a
+-- new section, gives back the text.
+prop "removing the written line gives back the input" (raw : List Indices) (k : Int) (v : Int) =
+  let text = manifest raw
+  match setDependencyLine text NewDep {
+    ndName = editKey k,
+    ndValue = editValue v,
+  }
+    Ok e => e.deChange /= Added || undoesAdd text e
+    Err _ => True
+
+-- Whether removing the lines [e] added to [text] gives [text] back: the written
+-- line alone, or with the header and blank line before it for a new section.
+undoesAdd : String -> DepEdit -> Bool
+undoesAdd text e =
+  let first =
+    if isSome (lastDepsHeader (readManifestText text)) then
+      e.deLine
+    else
+      e.deLine - 2
+  withoutLines first e.deLine e.deText == text
+
+-- ── what the judgement read ──────────────────────────────────────────────────
+
+-- The judgement of the load of `app/main.mdk` under [dir], after [files] are
+-- written below it, handed to [check].
+judgedTree : String ->
+  List (String, String) ->
+  (GraphReading -> Result (List PackageError) PackageGraph -> Expectation) ->
+  <IO> Expectation
+judgedTree dir files check = match writeTree dir files
+  Err e => fail e
+  Ok _ =>
+    let (reading, verdict) =
+      judgePackageGraph "\{dir}/app/main.mdk" ["\{dir}/app", "stdlib"]
+    check reading verdict
+
+-- (manifest, line) of each key fault of [errs]; any other fault is left out.
+keyFaultsAt : List PackageError -> List (String, Option Int)
+keyFaultsAt = flatMap keyFaultAt
+
+keyFaultAt : PackageError -> List (String, Option Int)
+keyFaultAt (ManifestUnread manifest n _) = [(manifest, n)]
+keyFaultAt _ = []
+
+keyReasonOf : PackageError -> List String
+keyReasonOf (ManifestUnread _ _ why) = [why]
+keyReasonOf _ = []
+
+-- The (name, path) of the line a fault names a missing directory of.
+missingDirectoryAt : PackageError -> List (String, String)
+missingDirectoryAt (MissingDirectory l) = [(l.dlName, l.dlPath)]
+missingDirectoryAt _ = []
+
+verdictErrors : Result (List PackageError) PackageGraph -> List PackageError
+verdictErrors (Err errs) = errs
+verdictErrors (Ok _) = []
+
+test "a root alone is the one manifest the graph read" = withScratchDir (dir =>
+  judgedTree
+    dir
+    [("app/medaka.toml", "[package]\nname = \"app\"\n")]
+    (reading verdict => expectEach [
+      (
+        "manifests",
+        expectEqual ["\{dir}/app/medaka.toml"] reading.grManifests,
+      ),
+      ("root-only faults", expectEqual [] reading.grRootFaults),
+      ("valid", expectEqual [] (verdictErrors verdict)),
+    ]))
+
+test "a root and a path dependency are both read, the root first" = withScratchDir
+  (dir =>
+    judgedTree
+      dir
+      [
+        ("app/medaka.toml", "[dependencies]\ndep = \"../dep\"\n"),
+        ("dep/medaka.toml", "[package]\nname = \"dep\"\n"),
+      ]
+      (reading verdict => expectEach [
+        (
+          "manifests",
+          expectEqual
+            ["\{dir}/app/medaka.toml", "\{dir}/app/../dep/medaka.toml"]
+            reading.grManifests,
+        ),
+        ("valid", expectEqual [] (verdictErrors verdict)),
+      ]))
+
+test "a dependency directory without a manifest is not read, and is refused at its line" = withScratchDir
+  (dir =>
+    judgedTree
+      dir
+      [
+        ("app/medaka.toml", "[dependencies]\ndep = \"../dep\"\n"),
+        ("dep/x.mdk", ""),
+      ]
+      (reading verdict => expectEach [
+        (
+          "manifests",
+          expectEqual ["\{dir}/app/medaka.toml"] reading.grManifests,
+        ),
+        (
+          "the line is the one fault",
+          expectEqual
+            [("\{dir}/app/medaka.toml", 2)]
+            (flatMap faultSites (verdictErrors verdict)),
+        ),
+      ]))
+
+test "a dependency manifest that cannot be read is read, with its fault" = withScratchDir
+  (dir => match mkdirAll "\{dir}/dep/medaka.toml"
+    Err e => fail e
+    Ok _ =>
+      judgedTree
+        dir
+        [("app/medaka.toml", "[dependencies]\ndep = \"../dep\"\n")]
+        (reading verdict => expectEach [
+          (
+            "manifests",
+            expectEqual
+              [
+                "\{dir}/app/medaka.toml",
+                "\{dir}/app/../dep/medaka.toml",
+              ]
+              reading.grManifests,
+          ),
+          (
+            "the fault, at no line",
+            expectEqual
+              [("\{dir}/app/../dep/medaka.toml", None)]
+              (keyFaultsAt (verdictErrors verdict)),
+          ),
+          (
+            "its reason",
+            expectTextContainsAll
+              ["cannot read the manifest"]
+              (joinWith "\n" (flatMap keyReasonOf (verdictErrors verdict))),
+          ),
+        ]))
+
+test "a graph with a fault still hands back every manifest it read" = withScratchDir
+  (dir =>
+    judgedTree
+      dir
+      [
+        (
+          "app/medaka.toml",
+          "[dependencies]\ngood = \"../good\"\ngone = \"../gone\"\n",
+        ),
+        ("good/medaka.toml", ""),
+      ]
+      (reading verdict => expectEach [
+        (
+          "manifests",
+          expectEqual
+            ["\{dir}/app/medaka.toml", "\{dir}/app/../good/medaka.toml"]
+            reading.grManifests,
+        ),
+        (
+          "the one fault is the missing directory",
+          expectEqual
+            [("gone", "../gone")]
+            (flatMap missingDirectoryAt (verdictErrors verdict)),
+        ),
+      ]))
+
+test "the faults of the root-only keys are the root manifest's alone" = withScratchDir
+  (dir =>
+    judgedTree
+      dir
+      [
+        (
+          "app/medaka.toml",
+          "[dependencies]\ndep = \"../dep\"\n[target]\nprofile = 5\n",
+        ),
+        ("dep/medaka.toml", "[target]\nprofile = 5\n"),
+      ]
+      (reading verdict => expectEach [
+        (
+          "the root's [target] fault",
+          expectEqual
+            [("\{dir}/app/medaka.toml", Some 4)]
+            (keyFaultsAt reading.grRootFaults),
+        ),
+        (
+          "the dependency's [target] line is not judged",
+          expectEqual
+            [("\{dir}/app/medaka.toml", Some 4)]
+            (keyFaultsAt (verdictErrors verdict)),
+        ),
+      ]))
+
+-- ── what depends on the root ─────────────────────────────────────────────────
+
+-- The line `name = "../x"` at line 3 of `/d/medaka.toml`, naming [source].
+depLine : String -> DepSource -> DepLine
+depLine name source = DepLine {
+  dlManifest = "/d/medaka.toml",
+  dlLine = 3,
+  dlName = name,
+  dlPath = "../x",
+  dlSource = source,
+  dlRoot = "/x",
+}
+
+shadowedAs : ShadowOwner -> Shadowed
+shadowedAs owner =
+  Shadowed { shOwner = owner, shKind = ShadowModule, shPath = "/d/m.mdk" }
+
+unread : Unread
+unread = Unread {
+  urManifest = "/d/medaka.toml",
+  urLine = 2,
+  urText = "x = junk",
+  urReason = "not a value",
+  urOpens = None,
+}
+
+test "a fault depends on the root when another root reading its manifest can say otherwise" =
+  let named = depLine "g" PathSource
+  let git = depLine "g" (GitSource "file:///repo" sha)
+  let notAString = NotAString None
+  let row =
+    why err dependent => (why, expectEqual dependent (rootDependent err))
+  expectEach [
+    row
+      "two roots: the root's graph decides who requires a name, and where"
+      (TwoRoots named named)
+      True,
+    row
+      "a shadowed module of the declaring package: searched first, whatever the root"
+      (ShadowingName named (shadowedAs DeclaringPackage))
+      False,
+    row
+      "a shadowed top-level entry of the root package"
+      (ShadowingName named (shadowedAs RootPackage))
+      True,
+    row
+      "a shadowed stdlib module: found only when the root package has no entry of that name"
+      (ShadowingName named (shadowedAs StdlibPackage))
+      True,
+    row
+      "a missing directory: the root may name the line's package, replacing it"
+      (MissingDirectory named)
+      True,
+    row
+      "not a directory: replaced, or a git line clashing in the root's graph"
+      (NotADirectory git)
+      True,
+    row
+      "a named line of a bad form: the root may name it too"
+      (BadForm (depLine "g" (BadSource notAString)) notAString)
+      True,
+    row
+      "a line of a bad form that guesses no name: never replaced"
+      (BadForm (depLine "junk" (BadSource NoEquals)) NoEquals)
+      False,
+    row
+      "not fetched: replaced, or a git line clashing in the root's graph"
+      (NotFetched git)
+      True,
+    row
+      "no cache directory: the root may name the line's package, replacing it"
+      (NoCacheDirectory git)
+      True,
+    row
+      "a line leaving its cache entry: the root may name its package, replacing it"
+      (LeavesEntry named "/cache/pkg/j/\{sha}")
+      True,
+    row "a refused line: read alike by every reader" (UnreadLine unread) False,
+    row
+      "a key's fault: read alike by every reader"
+      (ManifestUnread "/d/medaka.toml" (Some 2) "not a string")
+      False,
+    row
+      "an unreadable manifest: read alike by every reader"
+      (ManifestUnread "/d/medaka.toml" None "is a directory")
+      False,
+    row
+      "a key that is not its package's name: the root may name the line, replacing it"
+      (KeyNotName named "gamma")
+      True,
+    row
+      "a directory that is no package: the root may name the line, replacing it"
+      (NamesNoPackage named NoManifest)
+      True,
+    row
+      "the stdlib: the root may name the line, replacing it"
+      (NamesNoPackage named TheStdlib)
+      True,
+  ]
+
+test "one dependency's manifest is judged otherwise under a root that names its line" =
+  let reqs = [req "/r" "a" "/p1", req "/p1" "g" "/p4"]
+  expectEach [
+    (
+      "a root that does not name it: the missing directory",
+      expectEqual ["missing /p1/medaka.toml g"] (verdict (factsOf reqs)),
+    ),
+    (
+      "a root that names it: the line is replaced and not judged",
+      expectEqual ["ok"] (verdict (factsOf (reqs ++ [req "/r" "g" "/p3"]))),
+    ),
+  ]
+
+-- The tree of [reqs], each package of [stated] naming itself as its second says.
+namedTree : List Requirement -> List (String, String) -> Facts
+namedTree reqs stated =
+  let facts = factsOf reqs
+  { facts |
+    fNames = omFromPairs stated omEmpty,
+  }
+
+-- The faults of [facts], none when it is accepted.
+errorsOf : Facts -> List PackageError
+errorsOf facts = match verdictOf facts
+  Ok _ => []
+  Err errs => errs
+
+test "a key that is not the name of the package it names is one fault at its line" =
+  let reqs = [req "/r" "g" "/p1"]
+  expectEach [
+    (
+      "another name",
+      expectEqual
+        ["key /r/medaka.toml g gamma"]
+        (verdict (namedTree reqs [("/p1", "gamma")])),
+    ),
+    (
+      "the same name",
+      expectEqual ["ok"] (verdict (namedTree reqs [("/p1", "g")])),
+    ),
+    (
+      "a case apart",
+      expectEqual
+        ["key /r/medaka.toml g G"]
+        (verdict (namedTree reqs [("/p1", "G")])),
+    ),
+    ("no name stated", expectEqual ["ok"] (verdict (namedTree reqs []))),
+    (
+      "its site is the line",
+      expectEqual
+        [("/r/medaka.toml", 1)]
+        (flatMap faultSites (errorsOf (namedTree reqs [("/p1", "gamma")]))),
+    ),
+  ]
+
+-- The requirements of the two tables that judge a line only when it is
+-- followed, placed and alone: `a` is the root's dependency and `g` is its
+-- own line.
+followedReqs : List Requirement
+followedReqs = [req "/r" "a" "/p1", req "/p1" "g" "/p2"]
+
+-- The tree in which the names `g` two directories require are the two-roots
+-- fault's alone.
+twoRootsReqs : List Requirement
+twoRootsReqs = [
+  req "/r" "a" "/p1",
+  req "/r" "b" "/p2",
+  req "/p1" "g" "/p3",
+  req "/p2" "g" "/p1",
+]
+
+-- The root's line for `g`, which shadows a module of the stdlib.
+shadowedLine : LineFact
+shadowedLine = { lineFactOf False "/r" 1 (req "/r" "g" "/p1") |
+  lfShadows = Some (shadowedAs StdlibPackage),
+}
+
+test "a line the key rule would fault is judged only when it is followed, placed and alone" =
+  let reqs = followedReqs
+  let named = [("/p1", "a"), ("/p2", "other")]
+  let shadowed = shadowedLine
+  let withShadow = namedTree [req "/r" "g" "/p1"] [("/p1", "gamma")]
+  expectEach [
+    (
+      "followed in the package that declares it",
+      expectEqual
+        ["key /p1/medaka.toml g other"]
+        (verdict (namedTree reqs named)),
+    ),
+    (
+      "replaced by the root's line: not judged",
+      expectEqual
+        ["ok"]
+        (verdict
+          (namedTree (reqs ++ [req "/r" "g" "/p3"]) (named ++ [("/p3", "g")]))),
+    ),
+    (
+      "a directory that is absent: only that fault",
+      expectEqual
+        ["missing /p1/medaka.toml g"]
+        (verdict (namedTree [req "/r" "a" "/p1", req "/p1" "g" "/p4"] named)),
+    ),
+    (
+      "a name two directories are required under: only the two-roots fault",
+      expectEqual
+        ["two g /p1 /p3"]
+        (verdict
+          (namedTree twoRootsReqs [("/p1", "a"), ("/p2", "b"), ("/p3", "c")])),
+    ),
+    (
+      "the shadowing fault of the wrong key is not said beside it",
+      expectEqual
+        ["key /r/medaka.toml g gamma"]
+        (verdict { withShadow |
+          fPackages = omInsert "/r" [shadowed] withShadow.fPackages,
+        }),
+    ),
+  ]
+
+-- The tree of [reqs] in which each package of [why] is the kind of unnamed it
+-- says.
+unnamedTree : List Requirement -> List (String, Unnamed) -> Facts
+unnamedTree reqs why =
+  let facts = factsOf reqs
+  { facts |
+    fUnnamed = omFromPairs why omEmpty,
+  }
+
+test "a directory that is no package is one fault at its line, whichever way it is none" =
+  let reqs = [req "/r" "g" "/p1"]
+  expectEach [
+    (
+      "no manifest",
+      expectEqual
+        ["unnamed /r/medaka.toml g NoManifest"]
+        (verdict (unnamedTree reqs [("/p1", NoManifest)])),
+    ),
+    (
+      "a manifest that states no name",
+      expectEqual
+        ["unnamed /r/medaka.toml g NoName"]
+        (verdict (unnamedTree reqs [("/p1", NoName)])),
+    ),
+    (
+      "the stdlib, by its own text and never as a missing manifest",
+      expectEqual
+        ["unnamed /r/medaka.toml g TheStdlib"]
+        (verdict
+          (unnamedTree [req "/r" "g" "/stdlib"] [("/stdlib", NoManifest)])),
+    ),
+    (
+      "a directory inside the stdlib is the stdlib's: the same text, not a missing manifest",
+      expectEqual
+        ["unnamed /r/medaka.toml g TheStdlib"]
+        (verdict
+          (unnamedTree
+            [req "/r" "g" "/stdlib/crypto"]
+            [("/stdlib/crypto", NoManifest)])),
+    ),
+    (
+      "a directory beside the stdlib's, whose name begins with it, is not",
+      expectEqual
+        ["unnamed /r/medaka.toml g NoManifest"]
+        (verdict
+          (unnamedTree [req "/r" "g" "/stdlib2"] [("/stdlib2", NoManifest)])),
+    ),
+    (
+      "its site is the line",
+      expectEqual
+        [("/r/medaka.toml", 1)]
+        (flatMap faultSites (errorsOf (unnamedTree reqs [("/p1", NoManifest)]))),
+    ),
+    (
+      "a package that states a name, or whose manifest cannot say (no record): none",
+      expectEqual ["ok"] (verdict (unnamedTree reqs [])),
+    ),
+    (
+      "the root package needs no manifest and no name",
+      expectEqual
+        ["ok"]
+        (verdict { namedTree reqs [("/p1", "g")] |
+          fUnnamed = omInsert "/r" NoManifest omEmpty,
+        }),
+    ),
+  ]
+
+namesNoPackage : PackageError -> Bool
+namesNoPackage (NamesNoPackage _ _) = True
+namesNoPackage _ = False
+
+test "a line that names no package is judged only when it is followed, placed and alone" =
+  let reqs = followedReqs
+  let facts = unnamedTree reqs [("/p2", NoManifest)]
+  let shadowed = shadowedLine
+  let withShadow = unnamedTree [req "/r" "g" "/p1"] [("/p1", NoManifest)]
+  expectEach [
+    (
+      "followed in the package that declares it",
+      expectEqual ["unnamed /p1/medaka.toml g NoManifest"] (verdict facts),
+    ),
+    (
+      "replaced by the root's line: not judged",
+      expectEqual
+        ["ok"]
+        (verdict
+          { namedTree (reqs ++ [req "/r" "g" "/p3"]) [("/p1", "a"), ("/p3", "g")] |
+            fUnnamed = omInsert "/p2" NoManifest omEmpty,
+          }),
+    ),
+    (
+      "a directory that is absent: only that fault",
+      expectEqual
+        ["missing /p1/medaka.toml g"]
+        (verdict
+          (unnamedTree
+            [req "/r" "a" "/p1", req "/p1" "g" "/p4"]
+            [("/p4", NoManifest)])),
+    ),
+    (
+      "a name two directories are required under: only the two-roots fault",
+      expectEqual
+        ["two g /p1 /p3"]
+        (verdict (unnamedTree twoRootsReqs [("/p3", NoManifest)])),
+    ),
+    (
+      "the shadowing fault of the line is not said beside it",
+      expectEqual
+        ["unnamed /r/medaka.toml g NoManifest"]
+        (verdict { withShadow |
+          fPackages = omInsert "/r" [shadowed] withShadow.fPackages,
+        }),
+    ),
+    (
+      "a manifest with a line the reader refuses: that fault alone",
+      expectEqual
+        []
+        (filter
+          namesNoPackage
+          (errorsOf { unnamedTree [req "/r" "g" "/p1"] [("/p1", NoName)] |
+            fUnread = omInsert "/p1" [unread] omEmpty,
+          })),
+    ),
+  ]

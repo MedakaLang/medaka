@@ -1,0 +1,5 @@
+[package]
+name = "sub"
+
+[dependencies]
+g = "../../g1"

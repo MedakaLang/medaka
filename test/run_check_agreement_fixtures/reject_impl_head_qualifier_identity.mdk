@@ -1,0 +1,19 @@
+-- `idf : f -> f` at `impl Id (List String)` returns unqualified strings
+-- whatever it was given, with no annotation at the use.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Id f where
+  idf : f -> f
+
+impl Id (List String) where
+  idf xs = "evil.com/x" :: xs
+
+visitOk : List (String @"a.com/*") -> <Web "a.com/*"> String
+visitOk xs = match idf xs
+  h :: _ => visit h
+  [] => ""
+
+main = println "LEAK"

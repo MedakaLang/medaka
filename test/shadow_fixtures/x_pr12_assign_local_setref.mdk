@@ -1,0 +1,5 @@
+main =
+  let setRef = (_ : Ref Int) (_ : Int) => ()
+  let r = Ref 1
+  r := 5
+  println !r

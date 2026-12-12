@@ -1,0 +1,145 @@
+mode	round	case	arm	elapsed_ms	maxrss_kib	minor_faults	major_faults	instructions	cycles
+timing	1	startup4	base	260.020319	153336	35706	0		
+timing	1	startup4	readers	247.764567	153420	36259	0		
+timing	1	startup4	origins	223.784607	153312	36212	0		
+timing	1	fib0	base	81.039843	74080	16403	0		
+timing	1	fib0	readers	74.101583	70828	15592	0		
+timing	1	fib0	origins	94.562337	73856	13818	0		
+timing	2	fib0	base	84.868135	73976	15380	0		
+timing	2	fib0	origins	111.693817	74136	16378	0		
+timing	2	fib0	readers	69.031308	70692	15597	0		
+timing	2	startup4	base	264.695055	153416	34688	0		
+timing	2	startup4	origins	225.491859	153296	34674	0		
+timing	2	startup4	readers	241.888692	153108	35745	0		
+timing	3	startup4	readers	325.652507	153300	35239	0		
+timing	3	startup4	base	225.729632	153404	35710	0		
+timing	3	startup4	origins	237.843671	153564	33158	0		
+timing	3	fib0	readers	105.890786	70572	15591	0		
+timing	3	fib0	base	89.247268	73752	15891	0		
+timing	3	fib0	origins	117.683721	74140	15864	0		
+timing	4	fib0	readers	87.363179	70692	15597	0		
+timing	4	fib0	origins	80.460356	73804	16371	0		
+timing	4	fib0	base	97.54809	73900	16401	0		
+timing	4	startup4	readers	246.245571	153536	36262	0		
+timing	4	startup4	origins	248.941028	153092	35704	0		
+timing	4	startup4	base	304.096772	153192	36217	0		
+timing	5	startup4	origins	234.709866	153160	35693	0		
+timing	5	startup4	base	268.860315	153328	33152	0		
+timing	5	startup4	readers	277.709885	153252	35243	0		
+timing	5	fib0	origins	120.709749	73992	15356	0		
+timing	5	fib0	base	77.18495	73792	14866	0		
+timing	5	fib0	readers	80.544538	70712	13552	0		
+timing	6	fib0	origins	92.84544	73784	15352	0		
+timing	6	fib0	readers	83.600201	70760	15595	0		
+timing	6	fib0	base	96.696206	73824	15889	0		
+timing	6	startup4	origins	273.671885	153408	33144	0		
+timing	6	startup4	readers	274.306569	153572	35236	0		
+timing	6	startup4	base	379.785651	152984	35712	0		
+timing	7	startup4	base	294.419959	153224	36220	0		
+timing	7	startup4	readers	274.877823	153444	36257	0		
+timing	7	startup4	origins	336.633825	153632	36213	0		
+timing	7	fib0	base	120.125344	73660	16399	0		
+timing	7	fib0	readers	93.360165	70628	15596	0		
+timing	7	fib0	origins	125.359286	73816	16374	0		
+timing	8	fib0	base	91.66929	73792	15888	0		
+timing	8	fib0	origins	107.54827	73640	14842	0		
+timing	8	fib0	readers	98.824538	70696	15594	0		
+timing	8	startup4	base	274.626161	153144	36211	0		
+timing	8	startup4	origins	319.71648	153368	34174	0		
+timing	8	startup4	readers	268.762793	153488	35243	0		
+timing	9	startup4	readers	242.755121	153124	36256	0		
+timing	9	startup4	base	288.175215	153308	36212	0		
+timing	9	startup4	origins	357.634435	153284	35189	0		
+timing	9	fib0	readers	114.900107	70456	15594	0		
+timing	9	fib0	base	97.937079	73756	16402	0		
+timing	9	fib0	origins	100.509215	74176	16376	0		
+timing	10	fib0	readers	119.399318	70668	14571	0		
+timing	10	fib0	origins	139.754336	73780	15864	0		
+timing	10	fib0	base	118.613188	73720	16398	0		
+timing	10	startup4	readers	259.891631	153632	35234	0		
+timing	10	startup4	origins	266.389791	153320	32634	0		
+timing	10	startup4	base	351.992435	152896	32634	0		
+timing	11	startup4	origins	233.404265	153348	36218	0		
+timing	11	startup4	base	269.999049	153364	35697	0		
+timing	11	startup4	readers	261.368593	153536	36259	0		
+timing	11	fib0	origins	100.958217	73764	16377	0		
+timing	11	fib0	base	87.491339	73740	13846	0		
+timing	11	fib0	readers	94.317405	70376	14573	0		
+timing	12	fib0	origins	104.834405	73808	16373	0		
+timing	12	fib0	readers	93.774135	70652	15594	0		
+timing	12	fib0	base	95.814537	73788	15380	0		
+timing	12	startup4	origins	287.64756	153660	35703	0		
+timing	12	startup4	readers	307.646421	153296	36254	0		
+timing	12	startup4	base	273.95436	153000	36211	0		
+timing	13	startup4	base	267.547814	153272	28552	0		
+timing	13	startup4	readers	235.42611	153356	28076	0		
+timing	13	startup4	origins	251.01526	153452	30597	0		
+timing	13	fib0	base	88.74921	74052	15379	0		
+timing	13	fib0	readers	166.085987	70628	13546	0		
+timing	13	fib0	origins	104.912687	73944	10242	0		
+timing	14	fib0	base	84.667712	74188	14357	0		
+timing	14	fib0	origins	123.978006	75228	13659	0		
+timing	14	fib0	readers	88.183785	70568	13552	0		
+timing	14	startup4	base	294.078568	153124	34682	0		
+timing	14	startup4	origins	280.623849	153284	34168	0		
+timing	14	startup4	readers	383.618334	153388	35237	0		
+timing	15	startup4	readers	340.169464	153312	36260	0		
+timing	15	startup4	base	319.381288	153220	35700	0		
+timing	15	startup4	origins	294.179745	153368	35701	0		
+timing	15	fib0	readers	98.050657	70976	15086	0		
+timing	15	fib0	base	118.772069	73908	16401	0		
+timing	15	fib0	origins	99.565048	74004	14332	0		
+timing	16	fib0	readers	105.799305	70724	15085	0		
+timing	16	fib0	origins	140.76504	73968	14843	0		
+timing	16	fib0	base	150.630439	73892	15890	0		
+timing	16	startup4	readers	437.772611	153472	36271	0		
+timing	16	startup4	origins	212.169432	153452	36211	0		
+timing	16	startup4	base	331.557826	153256	35189	0		
+timing	17	startup4	origins	378.778931	153552	36217	0		
+timing	17	startup4	base	293.000831	153292	34684	0		
+timing	17	startup4	readers	235.751091	153136	35748	0		
+timing	17	fib0	origins	139.751363	73868	16376	0		
+timing	17	fib0	base	123.61651	73600	15886	0		
+timing	17	fib0	readers	105.028239	70440	15080	0		
+timing	18	fib0	origins	96.547455	73928	15868	0		
+timing	18	fib0	readers	95.093189	70948	15084	0		
+timing	18	fib0	base	109.860392	73680	16396	0		
+timing	18	startup4	origins	257.15457	153268	36201	0		
+timing	18	startup4	readers	330.696229	153432	35240	0		
+timing	18	startup4	base	296.662303	153156	35699	0		
+counters	1	startup4	base	408.319737				885492888	754959593
+counters	1	startup4	readers	298.001981				883638646	629128315
+counters	1	startup4	origins	318.93311				868116215	575241217
+counters	1	fib0	base	138.94993				233021653	185350592
+counters	1	fib0	readers	85.433952				231336883	117175409
+counters	1	fib0	origins	84.44222				232495843	127480977
+counters	2	fib0	base	122.592989				233003152	137673497
+counters	2	fib0	origins	154.397816				232520074	139204677
+counters	2	fib0	readers	109.711929				231347325	126932001
+counters	2	startup4	base	283.912609				885481319	555623210
+counters	2	startup4	origins	277.711915				867977959	629730014
+counters	2	startup4	readers	246.269434				883679299	529400800
+counters	3	startup4	readers	285.934353				883700853	580445430
+counters	3	startup4	base	317.711948				949039253	587181107
+counters	3	startup4	origins	303.472482				868031586	549194738
+counters	3	fib0	readers	112.254598				231336206	137253110
+counters	3	fib0	base	141.642914				233001767	141633457
+counters	3	fib0	origins	107.918123				232512150	135800498
+counters	4	fib0	readers	113.289378				231343726	138324962
+counters	4	fib0	origins	117.651876				232492427	157004098
+counters	4	fib0	base	95.319594				232995009	112885228
+counters	4	startup4	readers	369.832463				883712182	630501948
+counters	4	startup4	origins	267.687957				868004151	548664730
+counters	4	startup4	base	293.996301				885585237	582397244
+counters	5	startup4	origins	271.132227				868021384	567677125
+counters	5	startup4	base	294.331337				885583026	545852113
+counters	5	startup4	readers	251.234376				883688327	551399517
+counters	5	fib0	origins	118.767913				232485417	155372490
+counters	5	fib0	base	99.375692				233012109	132983278
+counters	5	fib0	readers	95.440853				231354205	140256074
+counters	6	fib0	origins	128.006122				232505778	176323232
+counters	6	fib0	readers	100.123913				231342145	155688431
+counters	6	fib0	base	105.270259				233002135	126842220
+counters	6	startup4	origins	280.023243				868117102	534217000
+counters	6	startup4	readers	287.027887				883711261	547628255
+counters	6	startup4	base	268.549687				885431789	539596098

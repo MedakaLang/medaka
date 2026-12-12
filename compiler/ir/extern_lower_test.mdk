@@ -1,10 +1,14 @@
 import frontend.parser.{parse}
-import frontend.ast.{Addr(..)}
+import frontend.ast.{Addr(..), Lit(..), Pat(..)}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
 import types.program_facts.{emptyFacts}
-import ir.core_ir.{CProgram(..), CExpr(..), DeclFacts(..), withBinderRows}
-import ir.extern_lower.{walkExternVars}
+import ir.core_ir.{
+  CProgram(..), CBind(..), CClause(..), CExpr(..), DeclFacts(..), withBinderRows
+}
+import ir.extern_lower.{walkExternVars, saturateExternCalls}
+import ir.core_walk.{rewriteProgram}
+import list.{take}
 import ir.extern_types.{ExternDeclFact(..)}
 import types.extern_source.{ExternProvenance(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith, stampCallModes, markTailSites}
@@ -13,6 +17,8 @@ import ir.core_ir_sexp_parse.{parseCProgram}
 import ir.extern_uses.{collectExternUses}
 import ir.extern_types.{ExternUse(..), ExternUseKind(..)}
 import support.ordmap.{omKeys, omLookup}
+import string.{join}
+import support.util.{listLen}
 import test.{expectAll, expectEach, expectEqual}
 
 lowered : String -> CProgram
@@ -88,3 +94,81 @@ test "implicit runtime declarations have ABI without a source signature" =
 test "legacy Core with no declaration facts decodes to an empty extern inventory" =
   let (CProgram _ _ _ _ _ facts) = parseCProgram "(CProgram () () () ())"
   expectEqual [] (omKeys facts.factExterns)
+
+-- The body of `main`, rendered: a call as `head(args)`, a lambda as `\n(body)`
+-- with its parameter count, a let as `let x = rhs in body`.
+mainShape : CProgram -> String
+mainShape (CProgram groups _ _ _ _ _) =
+  join
+    ";"
+    (flatMap
+      ((CBind n clauses _ _) =>
+        if n == "main" then
+          map ((CClause _ body) => shape body) clauses
+        else
+          [])
+      groups)
+
+shape : CExpr -> String
+shape (CApp (CVar h _) args _) = "\{h}(\{join "," (map shape args)})"
+shape (CLam ps body) = "\\\{intToString (listLen ps)}(\{shape body})"
+shape (CLet _ (PVar x _ _) rhs body) =
+  "let \{x} = \{shape rhs} in \{shape body}"
+shape (CVar x _) = x
+shape (CLit (LInt n)) = intToString n
+shape (CLit (LString t)) = "\"\{t}\""
+shape (CLit _) = "?"
+shape (CApp _ _ _) = "?"
+shape (CLet _ _ _ _) = "?"
+shape (CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _ | CStatic _) =
+  "?"
+
+test "an extern applied to too few arguments becomes a lambda over the missing ones" = expectAll
+  [
+    expectEqual
+      "\\1($extern$r6:bitAnd(255,$sat_m1))"
+      (mainShape (lowered "main = bitAnd 255")),
+    expectEqual
+      "\\2($extern$r11:stringSlice(1,$sat_m1,$sat_m2))"
+      (mainShape (lowered "main = stringSlice 1")),
+    expectEqual
+      "\\1($extern$r11:stringSlice(1,2,$sat_m2))"
+      (mainShape (lowered "main = stringSlice 1 2")),
+  ]
+
+test "an argument that is not plain is let-bound once, in order, by a partial extern call" =
+  expectEqual
+    "let $sat_a0 = f(1) in let $sat_a1 = g(2) in \\1($extern$r11:stringSlice($sat_a0,$sat_a1,$sat_m2))"
+    (mainShape (lowered """
+f x = x
+g x = x
+main = stringSlice (f 1) (g 2)
+"""))
+
+test "a saturated call, a bare name and a call with its grant stay as written" = expectAll
+  [
+    expectEqual
+      "$extern$r6:bitAnd(255,240)"
+      (mainShape (lowered "main = bitAnd 255 240")),
+    expectEqual "$extern$r6:bitAnd" (mainShape (lowered "main = bitAnd")),
+    expectEqual
+      "$extern$r8:readFile(\"p\",?)"
+      (mainShape (lowered "main = readFile \"p\" []")),
+  ]
+
+test "a local that shadows an extern name is not saturated" =
+  expectEqual
+    "let bitAnd = \\2(?) in bitAnd(1)"
+    (mainShape (lowered "main = let bitAnd = (x y => x + y) in bitAnd 1"))
+
+-- A head already rewritten to an extern symbol (a user `extern` is, once it has
+-- been resolved) is as much an extern as the bare source name.
+test "a call whose head is already an extern symbol is saturated too" =
+  let dropLast =
+    e => match e
+      CApp h args site => CApp h (take (listLen args - 1) args) site
+      _ => e
+  let partial = rewriteProgram dropLast (lowered "main = stringSlice 1 2 3")
+  expectEqual
+    "\\1($extern$r11:stringSlice(1,2,$sat_m2))"
+    (mainShape (saturateExternCalls emptyFacts [] partial))

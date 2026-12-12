@@ -10,8 +10,9 @@
 -- (resolve_main) stubs out.  Prints one S-expression per diagnostic across all
 -- modules — diffs against `dev/diagdump.exe --resolve-modules` (the harness
 -- sorts).  Module IDs are the file basenames sans `.mdk`, matching `import
--- foo.{…}`.  runtime.mdk + core.mdk are NOT desugared (their NAMES seed the env,
--- as in resolve_main); the module files ARE desugared (matching the oracle).
+-- foo.{…}`.  core.mdk is NOT desugared (its NAMES seed the env); runtime.mdk is,
+-- so its sentinel extern carries the name the desugared modules reference, as in
+-- resolve_main; the module files ARE desugared (matching the oracle).
 
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
@@ -44,6 +45,7 @@ run runtimeP coreP files = match readFile runtimeP
     Err e => ePutStrLn e
     Ok csrc => match readModules files
       Err e => ePutStrLn e
-      Ok mods => putStr (resolveModulesToLines (parse rsrc) (parse csrc) mods)
+      Ok mods =>
+        putStr (resolveModulesToLines (desugar (parse rsrc)) (parse csrc) mods)
 
 main = oracleMain ()

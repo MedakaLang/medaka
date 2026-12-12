@@ -13,7 +13,7 @@
    end-to-end wrapping, so a regression in either the stdlib API or the fold
    onto it shows up here. -}
 
-import array.{fromList}
+import array.{fromList, setInPlace}
 import bytes as B
 import bytes.{Bytes, encodeUtf8, fromU8Array}
 import http.{
@@ -91,7 +91,7 @@ test "rawParts reports the live length, not the backing capacity" =
 test "rawParts is zero-copy: mutating through it is visible in the vector" =
   let v = fromArray (fromList [10, 20, 30])
   let (backing, _) = rawParts v
-  let () = arraySetUnsafe 1 99 backing
+  let () = setInPlace 1 99 backing
   expectEqual (Some 99) (get 1 v)
 
 -- # The buffer's own growth

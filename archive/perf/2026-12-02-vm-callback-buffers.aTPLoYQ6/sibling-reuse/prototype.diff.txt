@@ -1,0 +1,139 @@
+diff --git a/runtime/vm/budget.c b/runtime/vm/budget.c
+index 8496b17c14..c10cdf424a 100644
+--- a/runtime/vm/budget.c
++++ b/runtime/vm/budget.c
+@@ -2,6 +2,19 @@
+ #include <string.h>
+ 
+ static _Thread_local mdk_vm_budget *active;
++/* Sibling callbacks can reuse one small, empty stack during a VM entry.
++   The outermost return releases its buffers, including on a fault. */
++static _Thread_local mdk_vm_stack spare;
++
++static void take_buffers(mdk_vm_stack *to, mdk_vm_stack *from) {
++  to->words = from->words;
++  to->word_capacity = from->word_capacity;
++  to->frames = from->frames;
++  to->frame_capacity = from->frame_capacity;
++  from->words = NULL;
++  from->frames = NULL;
++  from->word_capacity = from->frame_capacity = 0;
++}
+ 
+ static size_t ceiling(size_t base, size_t local, size_t parent) {
+   return local > parent - base ? parent : base + local;
+@@ -31,6 +44,9 @@ int mdk_vm_budget_enter(mdk_vm_budget *scope, mdk_vm_stack *stack,
+   }
+   stack->word_limit = scope->word_ceiling - scope->word_base;
+   stack->frame_limit = scope->frame_ceiling - scope->frame_base;
++  if (active && spare.words && spare.word_capacity <= stack->word_limit &&
++      spare.frame_capacity <= stack->frame_limit)
++    take_buffers(stack, &spare);
+   active = scope;
+   return 1;
+ }
+@@ -56,6 +72,15 @@ void mdk_vm_budget_leave(mdk_vm_budget *scope, mdk_vm_result *result) {
+   if (scope->parent) {
+     if (scope->peak_words > scope->parent->peak_words) scope->parent->peak_words = scope->peak_words;
+     if (scope->peak_frames > scope->parent->peak_frames) scope->parent->peak_frames = scope->peak_frames;
++    mdk_vm_stack *stack = scope->stack;
++    if (!spare.words && stack->words && stack->frames &&
++        stack->word_capacity <= MDK_VM_INITIAL_STACK_CAPACITY &&
++        stack->frame_capacity <= MDK_VM_INITIAL_STACK_CAPACITY) {
++      mdk_vm_stack_shrink(stack, 0);
++      take_buffers(&spare, stack);
++    }
++  } else if (spare.words) {
++    mdk_vm_stack_destroy(&spare);
+   }
+   if (result) {
+     result->steps = scope->root->steps - scope->start;
+diff --git a/runtime/vm/stack.c b/runtime/vm/stack.c
+index b0448e50f4..09c8e1a74f 100644
+--- a/runtime/vm/stack.c
++++ b/runtime/vm/stack.c
+@@ -4,7 +4,8 @@
+ #include <string.h>
+ 
+ static size_t capacity_for(size_t have, size_t need, size_t limit) {
+-  size_t next = have ? have : (limit < 64 ? limit : 64);
++  size_t initial = limit < MDK_VM_INITIAL_STACK_CAPACITY ? limit : MDK_VM_INITIAL_STACK_CAPACITY;
++  size_t next = have ? have : initial;
+   while (next < need) next = next > limit / 2 ? limit : next * 2;
+   return next;
+ }
+diff --git a/runtime/vm/stack.h b/runtime/vm/stack.h
+index 6bd5f02a90..642ac115ef 100644
+--- a/runtime/vm/stack.h
++++ b/runtime/vm/stack.h
+@@ -6,6 +6,7 @@
+ #include <stdint.h>
+ 
+ #define MDK_VM_APPLY_FRAME UINT32_MAX
++#define MDK_VM_INITIAL_STACK_CAPACITY 64
+ #define MDK_VM_ARRAY_FRAME (UINT32_MAX - 1)
+ #define MDK_VM_FILE_FRAME (UINT32_MAX - 2)
+ #define MDK_VM_NATIVE_FRAME (UINT32_MAX - 3)
+diff --git a/test/vm/stack_test.c b/test/vm/stack_test.c
+index a687ff724e..f268cac6f3 100644
+--- a/test/vm/stack_test.c
++++ b/test/vm/stack_test.c
+@@ -5,7 +5,7 @@
+ #include <pthread.h>
+ #include <stdint.h>
+ #include <stdio.h>
+-#include "vm/stack.h"
++#include "vm/budget.h"
+ 
+ /* Keep the referent off the invoking thread's conservative C stack. */
+ typedef struct {
+@@ -74,6 +74,40 @@ static int root_test(void) {
+   return ok;
+ }
+ 
++static int sibling_buffers(void) {
++  mdk_vm_budget parent, nested;
++  mdk_vm_stack outer, child;
++  mdk_vm_frame frame = {7, 11, 0, 0};
++  if (!mdk_vm_stack_init(&outer, 256, 8) ||
++      !mdk_vm_budget_enter(&parent, &outer, NULL, 0)) return 0;
++  int ok = 0;
++  if (!mdk_vm_stack_init(&child, 16, 2) ||
++      !mdk_vm_budget_enter(&nested, &child, NULL, 0)) goto done;
++  int filled = mdk_vm_stack_push(&child, 101) && mdk_vm_stack_frame(&child, frame);
++  mdk_vm_word *words = child.words;
++  mdk_vm_frame *frames = child.frames;
++  mdk_vm_budget_leave(&nested, NULL);
++  mdk_vm_stack_destroy(&child);
++  if (!filled || !mdk_vm_stack_init(&child, 1, 1) ||
++      !mdk_vm_budget_enter(&nested, &child, NULL, 0)) goto done;
++  int bounded = mdk_vm_stack_push(&child, 1) && !mdk_vm_stack_push(&child, 2) &&
++      mdk_vm_stack_frame(&child, frame) && !mdk_vm_stack_frame(&child, frame);
++  mdk_vm_budget_leave(&nested, NULL);
++  mdk_vm_stack_destroy(&child);
++  if (!bounded || !mdk_vm_stack_init(&child, 16, 2) ||
++      !mdk_vm_budget_enter(&nested, &child, NULL, 0)) goto done;
++  ok = child.words == words && child.frames == frames &&
++      child.word_count == 0 && child.frame_count == 0 &&
++      child.peak_words == 0 && child.peak_frames == 0 &&
++      mdk_vm_stack_resize(&child, 1) && child.words[0] == 0;
++  mdk_vm_budget_leave(&nested, NULL);
++  mdk_vm_stack_destroy(&child);
++done:
++  mdk_vm_budget_leave(&parent, NULL);
++  mdk_vm_stack_destroy(&outer);
++  return ok;
++}
++
+ int vm_stack_tests(void) {
+   mdk_vm_stack stack;
+   mdk_vm_frame frame = {7, 11, 13, 17};
+@@ -92,7 +126,7 @@ int vm_stack_tests(void) {
+       stack.frames[0].function != 7 || stack.frames[1].operands != 17)
+     goto fail_stack;
+   mdk_vm_stack_destroy(&stack);
+-  if (!root_test()) goto fail;
++  if (!root_test() || !sibling_buffers()) goto fail;
+   return 0;
+ fail_stack:
+   mdk_vm_stack_destroy(&stack);

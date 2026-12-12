@@ -1,0 +1,12 @@
+-- A refused path is an `Err` opening with `ENOTCAPABLE`, as every `Result`
+-- file extern answers a refusal, so the program runs on past it.
+canonCfg : String -> <FileRead "cfg/*"> Result String String
+canonCfg name = canonicalizePath ("cfg/" ++ name)
+
+shown : Result String String -> String
+shown (Ok _) = "admitted"
+shown (Err e) = e
+
+main =
+  println (shown (canonCfg "../secret.txt"))
+  println "after"

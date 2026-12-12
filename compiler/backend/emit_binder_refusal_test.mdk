@@ -3,8 +3,9 @@ import test.{expectEach, expectTextContainsAll, expectFalse, fail}
 import test_process.{withScratchDir, boundedVerbSeconds, medakaRoot}
 import driver.build_cmd.{
   runBuildNativeRoots, BuildPaths(..), BuildOptions(..), probeBuildOptions,
-  ppBuildReport, envOr
+  ppBuildReport
 }
+import support.util.{envOr}
 import types.capability_manifest.{
   ManifestRequirement(..), EntryKey(..), InvocationProtocol(..)
 }
@@ -72,7 +73,10 @@ program paramRow =
         [
           CClause
             []
-            (CApp (CVar "f" AGlobal) [CLit (LInt 1)] (CallSite CallExact False)),
+            (CApp
+              (CVar "f" AGlobal)
+              [CLit (LInt 1)]
+              (CallSite CallExact False noDeclLoc)),
         ]
         noDeclLoc
         (BinderId "m" 2),
@@ -89,6 +93,7 @@ program paramRow =
       factSupers = [],
       factEntryOutcome = None,
       factExterns = noDeclFacts.factExterns,
+      factLinked = noDeclFacts.factLinked,
       factManifests = [],
       factBinders =
         [row "f" 1 RTValue (Some RTInt), row "main" 2 RTInt (Some RTInt)]

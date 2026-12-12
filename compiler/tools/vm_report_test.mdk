@@ -7,20 +7,25 @@ import json.{Json(..), jObject}
 import string.{replaceAll}
 import test.{expectEqual, expectAll, expectTextContainsAll}
 
-render : VmReport -> Int -> String
-render report index =
+render : VmReport -> SourceSite -> String
+render report site =
+  let entry = match site
+    NoSourceSite => report.fallback
+    SourceSite file sl sc el ec =>
+      report.entries[1]
+        |> replaceAll "\u{04}" file
+        |> replaceAll "\u{05}" (intToString (sl - 1))
+        |> replaceAll "\u{06}" (intToString sc)
+        |> replaceAll "\u{07}" (intToString (el - 1))
+        |> replaceAll "\u{08}" (intToString ec)
   report.envelope
-    |> replaceAll "\u{03}" report.entries[index]
+    |> replaceAll "\u{03}" entry
     |> replaceAll "\u{01}" "E-PANIC"
     |> replaceAll "\u{02}" "bad"
 
 test "VM reports preserve complete ranges and unknown-site fallback" =
   let spec = VmReportSpec "main.mdk" [] []
-  let report = prepareVmReport spec [
-    NoSourceSite,
-    SourceSite "lib.mdk" 2 3 4 5,
-    SourceSite "lib.mdk" 2 3 4 9,
-  ]
+  let report = prepareVmReport spec
   expectAll [
     expectEqual "" report.clean,
     expectTextContainsAll
@@ -28,17 +33,17 @@ test "VM reports preserve complete ranges and unknown-site fallback" =
         "\"file\":\"main.mdk\"",
         "\"range\":null",
       ]
-      (render report 0),
+      (render report NoSourceSite),
     expectTextContainsAll
       [
         "\"file\":\"lib.mdk\"",
         "\"start\":{\"character\":3,\"line\":1}",
         "\"end\":{\"character\":5,\"line\":3}",
       ]
-      (render report 1),
+      (render report (SourceSite "lib.mdk" 2 3 4 5)),
     expectTextContainsAll
       ["\"end\":{\"character\":9,\"line\":3}"]
-      (render report 2),
+      (render report (SourceSite "lib.mdk" 2 3 4 9)),
   ]
 
 test "VM warning and notice envelopes match the diagnostic serializer" =
@@ -46,16 +51,16 @@ test "VM warning and notice envelopes match the diagnostic serializer" =
   let warnings = [("main.mdk", "", [warning])]
   let notices = [("nested", jObject [("files", JArray [||])])]
   let spec = VmReportSpec "main.mdk" warnings notices
-  let report = prepareVmReport spec [SourceSite "main.mdk" 3 2 3 8]
+  let report = prepareVmReport spec
   let failure = mkDiag SevError EPanic "bad" (Some (Loc "main.mdk" 3 2 3 8))
   expectAll [
     expectEqual (cjAllToJsonWith notices warnings) report.clean,
     expectEqual
       (cjAllToJsonWith notices (warnings ++ [("main.mdk", "", [failure])]))
-      (render report 0),
+      (render report (SourceSite "main.mdk" 3 2 3 8)),
   ]
 
 test "notice-only successful VM runs retain their envelope" =
   let notices = [("perf", JString "measured")]
-  let report = prepareVmReport (VmReportSpec "main.mdk" [] notices) []
+  let report = prepareVmReport (VmReportSpec "main.mdk" [] notices)
   expectEqual (cjAllToJsonWith notices []) report.clean

@@ -1,0 +1,36 @@
+-- A field two records declare, updated through a base whose type the update
+-- itself does not show: the parameter of a lambda, of a fold's step, of a
+-- local helper.  The record updated is the one the base turns out to be.
+-- `day` sits at a different position in each record, so an update resolved to
+-- the other one writes another field.
+-- Read with no engine in the loop: each shift moves one day on, so the
+-- (crew, day) pairs are (7, 3) and (8, 6); the note's day becomes "tue" and
+-- its pages stay 9; the fold starts at crew 0, day 0 and adds the days 2 and
+-- 5, ending at (0, 7); the helper sets the day of the one shift whose crew is
+-- under 8 to 1 and keeps its crew, (7, 1).
+
+data Shift = Shift { crew : Int, day : Int }
+
+data Note = Note { day : String, pages : Int }
+
+shifts : List Shift
+shifts = [Shift { crew = 7, day = 2 }, Shift { crew = 8, day = 5 }]
+
+notes : List Note
+notes = [Note { day = "mon", pages = 9 }]
+
+sumDays : List Shift -> Shift
+sumDays xs =
+  let start = Shift { crew = 0, day = 0 }
+  fold (acc s => { acc | day = acc.day + s.day }) start xs
+
+main =
+  let moved = map (s => { s | day = s.day + 1 }) shifts
+  println (debug (map (s => (s.crew, s.day)) moved))
+  let renamed = map (n => { n | day = "tue" }) notes
+  println (debug (map (n => (n.day, n.pages)) renamed))
+  let t = sumDays shifts
+  println (debug (t.crew, t.day))
+  let dayTo d s = { s | day = d }
+  let reset = map (dayTo 1) (filter (s => s.crew < 8) shifts)
+  println (debug (map (s => (s.crew, s.day)) reset))

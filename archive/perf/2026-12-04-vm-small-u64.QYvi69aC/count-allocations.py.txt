@@ -1,0 +1,26 @@
+"""Count actual U64 allocations after the VM has decided to materialize a result."""
+from pathlib import Path
+import os,subprocess,sys
+base,product,inputs,fixtures,study=map(Path,sys.argv[1:]);out=study/'actual-allocations';out.mkdir()
+for name,source in [('ordinary',base),('product',product)]:
+ rt=source/'runtime';vm=rt/'vm';s=(vm/'number.c').read_text()
+ mark='mdk_vm_word mdk_vm_number(unsigned kind, uint64_t bits) {'
+ s=s.replace(mark,'''#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+static uint64_t allocations;
+static void finish(void) {
+  FILE *fp=fopen(getenv("VM_ALLOC_FILE"),"w"); if(!fp) abort();
+  fprintf(fp,"%" PRIu64 "\\n",allocations); fclose(fp);
+}
+'''+mark)
+ point='    mdk_vm_word *cell = mdk_alloc_atomic(2 * sizeof(*cell));';assert s.count(point)==1
+ c=out/(name+'-number.c');c.write_text(s.replace(point,'    if(kind==MDK_BC_KIND_U64 && allocations++==0) atexit(finish);\n'+point))
+ host=out/('host-'+name)
+ subprocess.run(['clang-21','-O2','-g','-pthread','-I'+str(rt),'-I'+str(vm),'-DMDK_SPLIT_PACKAGE',inputs/'package_host.c',inputs/'package.o',*sorted(rt.glob('*.c')),*[p for p in sorted(vm.glob('*.c')) if p.name!='number.c'],c,'-lgc','-lm','-ldl','-o',host],check=True)
+ idx=inputs/'execution-controls/id-5'
+ for label,args in [('full',[]),('representative',['--representative'])]:
+  dest=out/(name+'-'+label+'.count');env=dict(os.environ,GC_MARKERS='1',VM_ALLOC_FILE=str(dest))
+  p=subprocess.run([host,idx.with_suffix('.bco'),idx.read_text().strip(),'11',*args,source/'pds/test/vectors/repo_reference_corpus.txt'],env=env,cwd=out,capture_output=True,timeout=240)
+  assert (p.returncode,p.stdout,p.stderr)==(0,(fixtures/(label+'-native.out')).read_bytes(),b''),p
+  print(name,label,int(dest.read_text()),flush=True)

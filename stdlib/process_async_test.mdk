@@ -1,19 +1,22 @@
-import async.{Async, runAsync, sleep, expiredNow, spawn, liftIO, yield}
+import async.{
+  Async, runAsync, sleep, expiredNow, spawn, liftIO, yield, concurrent
+}
+import list.{replicate}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
   OutputStream(..), ProcessError(..), closeStdin, dispose, submit, abortStart,
-  LaunchProgress(..), StartError(..)
+  LaunchProgress(..), StartError(..), ProcessSignal(..), signal
 }
 import process_async.{
   newCancelToken, cancel, cancelled, after, deadlineWait, startUntil, waitUntil,
   Deadline, WaitResult(..), readUntil, ReadResult(..), writeUntil,
   WriteResult(..), StartResult(..), LaunchStop(..), terminateUntil,
-  StopResult(..)
+  StopResult(..), exitWaits
 }
 import bytes.{encodeUtf8, decodeUtf8}
 import string.{repeat, trim}
 import time.{millis, monotonic}
-import test.{expectEqual, expectTrue}
+import test.{expectEqual, expectTrue, fail, labelFail}
 
 options : SpawnOptions
 options = SpawnOptions {
@@ -28,6 +31,30 @@ options = SpawnOptions {
 
 pipedOptions : List String -> SpawnOptions
 pipedOptions args = { options | argv = args, stdin = Piped, stdout = Piped }
+
+test "how a read, a write, a wait and a stop ended can be compared and printed" =
+  expectEqual
+    (
+      True,
+      [
+        "ReadTimedOut",
+        "WriteTimedOut 2",
+        "ChildExited (Exited 3)",
+        "Killed (Signalled 9 False)",
+      ],
+    )
+    (
+      ChildExited (Exited 0) == ChildExited (Exited 0)
+        && Written 4 /= WriteTimedOut 4
+        && ReadCancelled /= EndOfStream
+        && Stopped (Exited 0) /= KillTimedOut,
+      [
+        debug ReadTimedOut,
+        debug (WriteTimedOut 2),
+        debug (ChildExited (Exited 3)),
+        debug (Killed (Signalled 9 False)),
+      ],
+    )
 
 test "cancel tokens retain cancellation" =
   let token = newCancelToken ()
@@ -67,6 +94,49 @@ test "launch transfers an owner and observes direct child exit" =
       let disposed = dispose p
       match (exited, disposed)
         (Ok (ChildExited (Exited 0)), Ok _) => True
+        _ => False
+    _ => False
+  expectTrue result
+
+-- Starts `/bin/true` and waits for it: whether it ran and exited with 0.
+startAndWait : Deadline <Clock, Exec "/bin/true" | e> ->
+  Async <Clock, Exec "/bin/true" | e> Bool
+startAndWait deadline = deferThen (startUntil
+  "/bin/true"
+  options
+  deadline
+  (newCancelToken ())) (outcome => match outcome
+  Ok (Started p) => deferThen (waitUntil
+    p
+    deadline
+    (newCancelToken ())) (exited => liftIO (_ => match (exited, dispose p)
+    (Ok (ChildExited (Exited 0)), Ok _) => True
+    _ => False))
+  _ => deferPure False)
+
+test "more tasks than the launch queue holds all start their program" =
+  let deadline = runAsync (after (millis 20000))
+  let ran = runAsync (concurrent (replicate 24 (startAndWait deadline)))
+  expectEqual 24 (count identity ran)
+
+test "a wait watches the child's exit while it runs, and nothing of a collected child" =
+  let deadline = runAsync (after (millis 5000))
+  let outcome =
+    runAsync
+      (startUntil
+        "/bin/sh"
+        (pipedOptions ["-c", "read line"])
+        deadline
+        (newCancelToken ()))
+  let result = match outcome
+    Ok (Started p) =>
+      let running = length (exitWaits p)
+      let closed = closeStdin p
+      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+      let collected = length (exitWaits p)
+      let disposed = dispose p
+      match (running, closed, exited, collected, disposed)
+        (1, Ok _, Ok (ChildExited (Exited _)), 0, Ok _) => True
         _ => False
     _ => False
   expectTrue result
@@ -333,15 +403,47 @@ test "a backpressured worker does not prevent another worker or status progress"
 sleeper : SpawnOptions
 sleeper = { options | argv = ["30"] }
 
+-- The bound, in milliseconds, that every start and every cleanup wait ends at.
+boundMs : Int
+boundMs = 5000
+
+deadlineIn : Int -> <Clock | e> Deadline <Clock | e>
+deadlineIn ms = runAsync (after (millis ms))
+
+-- A child the stop left running (`KillTimedOut`, or a stop that errored) is
+-- sent `Kill` and waited for under `boundMs`, so a failing test leaks no
+-- process. A child the stop already ended is left alone.
+reapAfterStop : Process p ->
+  Result ProcessError StopResult ->
+  <Clock, Exec p> Unit
+reapAfterStop _ (Ok (Stopped _)) = ()
+reapAfterStop _ (Ok (Killed _)) = ()
+reapAfterStop p _ =
+  bestEffort "the child may already be gone" (signal p Kill)
+  bestEffort
+    "the wait only reaps; dispose reports whether the child ended"
+    (runAsync (waitUntil p (deadlineIn boundMs) (newCancelToken ())))
+
+-- The stop's answer, the milliseconds the stop took, and the dispose's answer,
+-- each reported apart. Only the stop is timed.
+stopAndDispose : Process p ->
+  Int ->
+  Deadline <Clock, Exec p | e> ->
+  <Clock, Exec p | e> (Result ProcessError StopResult, Int, Result ProcessError Unit)
+stopAndDispose p graceMs deadline =
+  let t0 = monotonic ()
+  let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
+  let ms = floatToInt ((monotonic () - t0) * 1000.0)
+  reapAfterStop p stopped
+  (stopped, ms, dispose p)
+
 stopSleeper : Int -> <Clock, Exec "/bin/sleep"> Option StopResult
 stopSleeper graceMs =
-  let deadline = runAsync (after (millis 5000))
+  let deadline = deadlineIn boundMs
   match runAsync (startUntil "/bin/sleep" sleeper deadline (newCancelToken ()))
-    Ok (Started p) =>
-      let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
-      match (stopped, dispose p)
-        (Ok result, Ok _) => Some result
-        _ => None
+    Ok (Started p) => match stopAndDispose p graceMs deadline
+      (Ok result, _, Ok _) => Some result
+      _ => None
     _ => None
 
 test "terminate on a disposed handle is ProcessClosed" =
@@ -366,33 +468,63 @@ test "zero grace goes straight to Kill" = expectTrue (match stopSleeper 0
   _ => False)
 
 stubborn : SpawnOptions
-stubborn =
-  { options | argv = ["-c", "trap '' TERM; exec sleep 30"], group = OwnGroup }
+stubborn = { options |
+  argv = ["-c", "trap '' TERM; echo ready; exec sleep 30"],
+  stdout = Piped,
+  group = OwnGroup,
+}
 
-deadlineIn : Int -> <Clock, Exec "/bin/sh"> Deadline <Clock, Exec "/bin/sh">
-deadlineIn ms = runAsync (after (millis ms))
-
-stopStubborn : (Int, Int) -> <Clock, Exec "/bin/sh"> Option StopResult
+-- The child reports readiness once its TERM trap is installed, so a Terminate
+-- sent after the read cannot land before the trap. A child that never reports
+-- ends the start at its `boundMs` deadline, is killed, and gives an `Err`.
+-- A stop that ends in `KillTimedOut` is still an `Ok`, so the row can name it.
+stopStubborn : (Int, Int) ->
+  <Clock, Exec "/bin/sh"> Result String (StopResult, Int)
 stopStubborn (deadlineMs, graceMs) =
-  let start = deadlineIn 5000
+  let start = deadlineIn boundMs
   match runAsync (startUntil "/bin/sh" stubborn start (newCancelToken ()))
     Ok (Started p) =>
-      let deadline = deadlineIn deadlineMs
-      let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
-      match (stopped, dispose p)
-        (Ok result, Ok _) => Some result
-        _ => None
-    _ => None
+      match runAsync (readUntil p ChildStdout 100 start (newCancelToken ()))
+        Ok (Read _) => match stopAndDispose p graceMs (deadlineIn deadlineMs)
+          (Ok KillTimedOut, ms, _) => Ok (KillTimedOut, ms)
+          (Ok result, ms, Ok _) => Ok (result, ms)
+          (Ok result, ms, Err _) =>
+            Err
+              "\{showResult result} after \{intToString ms} ms, then dispose failed"
+          (Err _, _, _) => Err "the stop answered an error"
+        _ =>
+          match stopAndDispose p 0 (deadlineIn boundMs)
+            (_, _, disposed) =>
+              bestEffort "the child is being abandoned" disposed
+          Err "the child never reported ready within \{intToString boundMs} ms"
+    _ => Err "the child did not start"
+
+showStatus : ExitStatus -> String
+showStatus (Exited code) = "Exited \{intToString code}"
+showStatus (Signalled sig core) = "Signalled \{intToString sig} \{debug core}"
+
+showResult : StopResult -> String
+showResult (Stopped status) = "Stopped \{showStatus status}"
+showResult (Killed status) = "Killed \{showStatus status}"
+showResult KillTimedOut = "KillTimedOut"
 
 test "the Terminate grace wait ends at the caller deadline" =
-  let t0 = monotonic ()
-  let result = stopStubborn (1000, 3000)
-  let ms = floatToInt ((monotonic () - t0) * 1000.0)
-  expectTrue (match result
-    Some (Killed _) => ms < 2500
-    _ => False)
+  let grace = 10000
+  match stopStubborn (1000, grace)
+    Ok (result, ms) =>
+      labelFail
+        "\{showResult result} after \{intToString ms} ms"
+        (expectTrue (match result
+          Killed _ => ms < grace
+          _ => False))
+    Err why => fail why
 
-test "an expired deadline still observes the child reaped by Kill" = expectTrue
-  (match stopStubborn (-1, 0)
-    Some (Killed _) => True
-    _ => False)
+test "an expired deadline still observes the child reaped by Kill" =
+  match stopStubborn (-1, 0)
+    Ok (result, ms) =>
+      labelFail
+        "\{showResult result} after \{intToString ms} ms"
+        (expectTrue (match result
+          Killed _ => True
+          _ => False))
+    Err why => fail why

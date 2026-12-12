@@ -27,6 +27,43 @@ test "prescan reports removed inequality" =
     (Some ("P-BAD-NEQ", "unexpected `!=`; did you mean `/=`?"))
     (hintSummary "main = 1 != 2")
 
+test "prescan names what to write for a Haskell operator" =
+  expectEach
+    (map
+      ((src, expected) => (src, expectEqual expected (hintSummary src)))
+      [
+        (
+          "main = xs !! 1",
+          Some ("P-HS-OPERATOR", "Medaka has no `!!`; write `xs[i]`"),
+        ),
+        (
+          "main = f (g x) !! 1",
+          Some ("P-HS-OPERATOR", "Medaka has no `!!`; write `xs[i]`"),
+        ),
+        (
+          "main = m >>= f",
+          Some ("P-HS-OPERATOR", "Medaka has no `>>=`; write `andThen m f`"),
+        ),
+        (
+          "main = f <$> xs",
+          Some ("P-HS-OPERATOR", "Medaka has no `<$>`; write `map f xs`"),
+        ),
+        (
+          "main = 2 ^ 3",
+          Some ("P-HS-OPERATOR", "Medaka has no `^`; write `pow x y`"),
+        ),
+        (
+          "main = f $ x",
+          Some ("L-HS-DOLLAR", "Medaka has no `$`; write `f (g x)`"),
+        ),
+      ])
+
+test "prescan leaves a deref of a deref and a composition alone" =
+  expectEach
+    (map
+      (src => (src, expectNone (hintSummary src)))
+      ["main = !!r", "main = a + !!r", "main = [!r, !!r]", "main = f >> g"])
+
 test "prescan accepts ordinary record names" =
   expectNone (hintSummary "record = 1")
 

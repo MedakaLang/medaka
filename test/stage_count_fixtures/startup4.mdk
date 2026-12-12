@@ -1,0 +1,6 @@
+import fs
+import regex
+import json
+import map
+
+main = println "hi"

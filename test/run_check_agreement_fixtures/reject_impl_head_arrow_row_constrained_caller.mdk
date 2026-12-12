@@ -1,0 +1,15 @@
+-- The arrow instance is selected at a call of a constrained function.
+-- Expected diagnostic: the instance and the goal differ in a row.
+interface Runner f where
+  runIt : f -> Unit
+
+impl Runner (Unit -> Unit) where
+  runIt f = f ()
+
+twice : Runner f => f -> Unit
+twice g =
+  runIt g
+  runIt g
+
+main : <> Unit
+main = twice (u => putStr "LEAK\n")

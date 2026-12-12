@@ -1,0 +1,72 @@
+"""Measure fresh installed VM commands with prepared dictionaries."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import random
+import subprocess
+import time
+import zlib
+
+parser = argparse.ArgumentParser(description=__doc__)
+for key in ("source", "base", "candidate", "fixture", "output"):
+    parser.add_argument(key, type=Path)
+parser.add_argument("--rounds", required=True, type=int)
+parser.add_argument("--cpu", required=True, type=int)
+parser.add_argument("--hardware", action="store_true")
+args = parser.parse_args()
+source, out = args.source.resolve(), args.output.resolve()
+out.mkdir()
+os.sched_setaffinity(0, {args.cpu})
+roots = {"base": args.base.resolve(), "candidate": args.candidate.resolve()}
+plain = zlib.decompress(args.fixture.read_bytes(), 31)
+assert len(plain) == 65536
+fib = out / "fib.mdk"
+fib.write_text("fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n"
+               'main = println (fib (optionOr 0 (stringToInt (optionOr "" (getEnv "VM_FIB_N")))))\n')
+decoded = out / "output"
+cases = {"generic-fib": ([fib], b"75025\n"),
+         "gzip": ([source / "gzip/inflate_demo.mdk", args.fixture.resolve(), decoded], b"")}
+env = {k: v for k, v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_"))}
+env.update(MEDAKA_STRICT="1", MEDAKA_VM_LINK="require", VM_FIB_N="25")
+if args.hardware:
+    env["GC_MARKERS"] = "1"
+rng = random.Random(19030 + args.cpu)
+with (out / "samples.tsv").open("w", buffering=1) as stream:
+    writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    writer.writerow(["round", "case", "arm", "elapsed_ms", "instructions", "cycles"])
+    for lap in range(-1, args.rounds):
+        names = list(cases)
+        rng.shuffle(names)
+        for name in names:
+            arms = list(roots)
+            rng.shuffle(arms)
+            for arm in arms:
+                argv, expected = cases[name]
+                root = roots[arm]
+                cmd = [root / "medaka", "run", "--engine=vm", *argv]
+                child = dict(env, MEDAKA_ROOT=str(root))
+                if name == "gzip":
+                    decoded.unlink(missing_ok=True)
+                route = out / (name + "-" + arm + ".route")
+                if lap == -1:
+                    child["MEDAKA_VM_LINK_REPORT"] = str(route)
+                elif args.hardware:
+                    cmd = ["perf", "stat", "-x", "\t", "-e", "instructions:u,cycles:u",
+                           "-o", out / "events", "--", *cmd]
+                start = time.monotonic_ns()
+                result = subprocess.run(cmd, env=child, cwd=out, capture_output=True, timeout=120)
+                elapsed = (time.monotonic_ns() - start) / 1e6
+                assert (result.returncode, result.stdout, result.stderr) == (0, expected, b""), (name, arm, result.stderr[-500:])
+                if name == "gzip":
+                    assert decoded.read_bytes() == plain
+                if lap == -1:
+                    proof = route.read_text()
+                    assert "path=linked " in proof and "libraryFrames=0" in proof and "lowered=user" in proof
+                    continue
+                counters = ["NA", "NA"]
+                if args.hardware:
+                    events = [row.split("\t") for row in (out / "events").read_text().splitlines() if "\t" in row]
+                    assert [row[2] for row in events] == ["instructions:u", "cycles:u"]
+                    counters = [int(row[0]) for row in events]
+                writer.writerow([lap, name, arm, round(elapsed, 3), *counters])

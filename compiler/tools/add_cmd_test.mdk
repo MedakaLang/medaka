@@ -1,0 +1,389 @@
+-- Sibling test module for `compiler/tools/add_cmd.mdk`.
+--
+-- The argument's split into a URL and a ref, and the ref's resolution over a
+-- remote's advertised refs, which are plain data here; a manifest `add` will
+-- not edit, and the refusal of a package it cannot name, over scratch files.
+-- What `add` writes to a manifest and the `git` it runs are
+-- `test/cross_project_deps_test.mdk`'s.
+
+import test.{
+  Expectation(..),
+  expectEach,
+  expectEqual,
+  expectErrContains,
+  expectFalse,
+  expectTextContainsAll,
+  expectTrue,
+}
+import test_process.{withScratchDir}
+import fs.{mkdirAll}
+import string.{contains}
+import tools.add_cmd.{
+  cannotAdd,
+  edited,
+  resolveRef,
+  shellWord,
+  splitArg,
+  staleLock,
+  unnamed,
+  unusable,
+}
+
+sha1 : String
+sha1 = "1111111111111111111111111111111111111111"
+
+sha2 : String
+sha2 = "2222222222222222222222222222222222222222"
+
+url : String
+url = "https://h.invalid/o/pkg.git"
+
+test "the ref is what follows the last `@` after the authority" = expectEach [
+  ("none", expectEqual (Ok (url, None)) (splitArg url)),
+  ("tag", expectEqual (Ok (url, Some "v1")) (splitArg "\{url}@v1")),
+  ("git+", expectEqual (Ok (url, Some "v1")) (splitArg "git+\{url}@v1")),
+  (
+    "userinfo only",
+    expectEqual
+      (Ok ("ssh://git@h.invalid/x.git", None))
+      (splitArg "ssh://git@h.invalid/x.git"),
+  ),
+  (
+    "userinfo and ref",
+    expectEqual
+      (Ok ("ssh://git@h.invalid/x.git", Some "main"))
+      (splitArg "ssh://git@h.invalid/x.git@main"),
+  ),
+  (
+    "the last `@`",
+    expectEqual
+      (Ok ("file:///r/p@a@b", Some "c"))
+      (splitArg "file:///r/p@a@b@c"),
+  ),
+  (
+    "a ref with a slash",
+    expectEqual
+      (Ok ("file:///r/p", Some "feature/v1"))
+      (splitArg "file:///r/p@feature/v1"),
+  ),
+]
+
+test "an argument that git could read as an option, or that is no transport, is refused" = expectEach
+  [
+    (
+      "dash url",
+      expectErrContains "`-x` starts with `-`: a repository URL" (splitArg "-x"),
+    ),
+    (
+      "dash after git+",
+      expectErrContains
+        "`-x` is not an https://, ssh:// or file:// URL"
+        (splitArg "git+-x"),
+    ),
+    (
+      "upload-pack",
+      expectErrContains
+        "`--upload-pack=x` starts with `-`"
+        (splitArg "--upload-pack=x"),
+    ),
+    (
+      "dash ref",
+      expectErrContains
+        "the ref `-x` starts with `-`: a ref is never an option"
+        (splitArg "\{url}@-x"),
+    ),
+    (
+      "empty ref",
+      expectErrContains "an empty ref after `@`" (splitArg "\{url}@"),
+    ),
+    (
+      "hash",
+      expectErrContains "a `#` in the argument" (splitArg "\{url}#\{sha1}"),
+    ),
+    (
+      "ext",
+      expectErrContains
+        "`ext::sh -c x` is not an https://, ssh:// or file:// URL"
+        (splitArg "ext::sh -c x"),
+    ),
+    (
+      "http",
+      expectErrContains
+        "`http://h.invalid/x` is not an https://, ssh:// or file:// URL"
+        (splitArg "http://h.invalid/x"),
+    ),
+    (
+      "bare path",
+      expectErrContains
+        "`/r/p` is not an https://, ssh:// or file:// URL"
+        (splitArg "/r/p"),
+    ),
+    (
+      "empty",
+      expectErrContains
+        "`` is not an https://, ssh:// or file:// URL"
+        (splitArg ""),
+    ),
+  ]
+
+test "a URL or ref the manifest could not hold is refused before any git runs" = expectEach
+  [
+    (
+      "quote in the URL",
+      expectErrContains
+        "the URL cannot be written in a manifest line"
+        (splitArg "file:///r/q\"uote"),
+    ),
+    (
+      "backslash in the URL",
+      expectErrContains
+        "the URL cannot be written in a manifest line"
+        (splitArg "file:///r/back\\slash"),
+    ),
+    (
+      "trailing newline in the URL",
+      expectErrContains
+        "the URL cannot be written in a manifest line"
+        (splitArg "file:///r/pkg\n"),
+    ),
+    (
+      "control character in the URL",
+      expectErrContains
+        "the URL cannot be written in a manifest line"
+        (splitArg "file:///r/p\tkg"),
+    ),
+    (
+      "quote in the ref",
+      expectErrContains
+        "the ref cannot be written in a manifest line"
+        (splitArg "\{url}@v\"1"),
+    ),
+    (
+      "trailing newline in the ref",
+      expectErrContains
+        "the ref cannot be written in a manifest line"
+        (splitArg "\{url}@v1\n"),
+    ),
+    ("a plain URL and ref", expectTrue (isOk (splitArg "\{url}@v1"))),
+  ]
+
+test "the refusal of a URL that cannot be written says why" =
+  match splitArg "file:///r/q\"uote"
+    Err why => expectTrue (contains "quote, a backslash or a control" why)
+    Ok _ => expectEqual "refused" "accepted"
+
+test "a name add will not write is a reserved word" = expectEach [
+  ("an apostrophe, left to the editor", expectEqual None (unusable "foo'")),
+  ("let", expectTrue (isSome (unusable "let"))),
+  ("import", expectTrue (isSome (unusable "import"))),
+  ("mut", expectTrue (isSome (unusable "mut"))),
+  ("test imports", expectEqual None (unusable "test")),
+  ("data imports", expectEqual None (unusable "data")),
+  ("type imports", expectEqual None (unusable "type")),
+  ("a plain name", expectEqual None (unusable "json5")),
+  ("a name with an underscore", expectEqual None (unusable "my_lib")),
+  ("a keyword in a longer name", expectEqual None (unusable "letter")),
+  ("not a name, left to the editor", expectEqual None (unusable "a.b")),
+  ("a quoted name, left to the editor", expectEqual None (unusable "'json5'")),
+  ("an empty name, left to the editor", expectEqual None (unusable "")),
+]
+
+test "a held lock is removed with rmdir, the path quoted when a shell would split it" = expectEach
+  [
+    (
+      "a plain path",
+      expectEqual
+        "another medaka add is writing /a/medaka.toml; if none is running, remove /a/medaka.toml.lock with rmdir /a/medaka.toml.lock"
+        (staleLock "/a/medaka.toml" "/a/medaka.toml.lock"),
+    ),
+    ("a space", expectEqual "'/a b/m.lock'" (shellWord "/a b/m.lock")),
+    ("a quote", expectEqual "'/a'\\''b'" (shellWord "/a'b")),
+  ]
+
+refs : List (String, String)
+refs = [
+  ("HEAD", sha2),
+  ("refs/heads/main", sha2),
+  ("refs/heads/feature/v1", sha1),
+  ("refs/heads/both", sha1),
+  ("refs/tags/both", sha2),
+  ("refs/tags/v2", sha2),
+  ("refs/tags/same", sha1),
+  ("refs/heads/same", sha1),
+]
+
+test "a ref is HEAD, exactly a branch or exactly a tag, never a tail match" = expectEach
+  [
+    ("head", expectEqual (Ok sha2) (resolveRef url "HEAD" refs)),
+    ("branch", expectEqual (Ok sha2) (resolveRef url "main" refs)),
+    (
+      "branch with a slash",
+      expectEqual (Ok sha1) (resolveRef url "feature/v1" refs),
+    ),
+    ("tag", expectEqual (Ok sha2) (resolveRef url "v2" refs)),
+    (
+      "tail match",
+      expectErrContains
+        "`v1` is not HEAD, a branch (refs/heads/v1) or a tag (refs/tags/v1)"
+        (resolveRef url "v1" refs),
+    ),
+    (
+      "a branch and a tag at one commit",
+      expectEqual (Ok sha1) (resolveRef url "same" refs),
+    ),
+    (
+      "a branch and a tag at two",
+      expectErrContains "`both` is both a branch" (resolveRef url "both" refs),
+    ),
+    (
+      "a short hex",
+      expectErrContains
+        "`3a2f9c1` names no branch or tag"
+        (resolveRef url "3a2f9c1" refs),
+    ),
+    (
+      "a full branch name",
+      expectEqual (Ok sha2) (resolveRef url "refs/heads/main" refs),
+    ),
+    (
+      "a full tag name",
+      expectEqual (Ok sha2) (resolveRef url "refs/tags/v2" refs),
+    ),
+    (
+      "a full name is not the short name of another ref",
+      expectEqual
+        (Ok sha2)
+        (resolveRef url "refs/tags/x" [
+          ("refs/tags/x", sha2),
+          ("refs/heads/refs/tags/x", sha1),
+        ]),
+    ),
+    (
+      "a full tag name never matches by its tail",
+      expectErrContains
+        "`refs/tags/x` names no ref of"
+        (resolveRef url "refs/tags/x" [("refs/heads/refs/tags/x", sha1)]),
+    ),
+    (
+      "a full name that is no ref",
+      expectErrContains
+        "`refs/heads/nope` names no ref of"
+        (resolveRef url "refs/heads/nope" refs),
+    ),
+    (
+      "a full name is not looked for as a short name",
+      expectErrContains
+        "`refs/heads/v2` names no ref of"
+        (resolveRef url "refs/heads/v2" refs),
+    ),
+    (
+      "another full ref is a short name",
+      expectErrContains
+        "`refs/remotes/o/main` is not HEAD, a branch (refs/heads/refs/remotes/o/main)"
+        (resolveRef url "refs/remotes/o/main" refs),
+    ),
+    (
+      "no HEAD",
+      expectErrContains "advertises no HEAD" (resolveRef url "HEAD" []),
+    ),
+  ]
+
+test "a branch and a tag of one name at two commits are both named" =
+  match resolveRef url "both" refs
+    Err why => expectEqual [True, True] [contains sha1 why, contains sha2 why]
+    Ok _ => expectEqual "refused" "accepted"
+
+-- A project at [dir]/app whose manifest is [text], beside the packages
+-- `json5` and `evil`: what `add`'s edit of `json5` to the path `../json5`
+-- exits with, and the manifest after it.
+editOf : String -> String -> <IO> Result String (Int, String)
+editOf dir text = do
+  _ <- mkdirAll "\{dir}/json5"
+  _ <- mkdirAll "\{dir}/evil"
+  _ <- mkdirAll "\{dir}/app"
+  let file = "\{dir}/app/medaka.toml"
+  _ <- writeFile file text
+  let code = edited "stdlib" "\{dir}/app" file "json5" "../json5"
+  after <- readFile file
+  Ok (code, after)
+
+-- The edit exits 1 and leaves the manifest [text] byte for byte.
+untouched : String -> <IO> Expectation
+untouched text = withScratchDir (dir => match editOf dir text
+  Err e => Fail e "a written project" "none"
+  Ok got => expectEqual (1, text) got)
+
+test "a line of the key that opens a multi-line string is not replaced" = expectEach
+  [
+    (
+      "a literal string",
+      untouched
+        "[package]\nname = \"app\"\n[dependencies]\njson5 = '''\nevil = \"../evil\" # '''\n",
+    ),
+    (
+      "a basic string",
+      untouched
+        "[package]\nname = \"app\"\n[dependencies]\njson5 = \"\"\"\nevil = \"../evil\" # \"\"\"\n",
+    ),
+  ]
+
+-- What `add` says of the package at [dir]/pkg whose manifest is [text].
+unnamedOf : String -> String -> <IO> Result String String
+unnamedOf dir text = do
+  _ <- mkdirAll "\{dir}/pkg"
+  _ <- writeFile "\{dir}/pkg/medaka.toml" text
+  Ok (unnamed "\{dir}/pkg" "file:///r/pkg")
+
+test "a package with no name line the reader reads says why, and names a refused line" = expectEach
+  [
+    (
+      "a single-quoted name",
+      withScratchDir (dir => match unnamedOf dir "[package]\nname = 'json5'\n"
+        Err e => Fail e "a written manifest" "none"
+        Ok said =>
+          expectTextContainsAll
+            [
+              "cannot be named: its medaka.toml has no `[package] name` line the reader reads (line 2, `name = 'json5'`, is not read); a `name` line must be `name = \"<name>\"`, in double quotes. Nothing was written",
+            ]
+            said),
+    ),
+    (
+      "no name line",
+      withScratchDir (dir => match unnamedOf dir "[package]\nversion = \"1\"\n"
+        Err e => Fail e "a written manifest" "none"
+        Ok said =>
+          expectTextContainsAll
+            [
+              "cannot be named: its medaka.toml has no `[package] name` line the reader reads; a `name` line must be `name = \"<name>\"`, in double quotes. Nothing was written",
+            ]
+            said),
+    ),
+  ]
+
+test "a package that cannot be named offers no line to write by hand" = withScratchDir
+  (dir => match unnamedOf dir "[package]\nversion = \"1\"\n"
+    Err e => Fail e "a written manifest" "none"
+    Ok said => expectEach [
+      ("no line to write", expectFalse (contains "<name> = " said)),
+      ("none by hand", expectFalse (contains "by hand" said)),
+    ])
+
+-- The package cannot be a dependency under its name, so no line is offered to
+-- write by hand.
+test "a package whose name cannot be a dependency is refused with no line to write" =
+  let said =
+    cannotAdd
+      "the package's name `let` is a reserved word of the language, so `import let.x` cannot be written"
+  expectEach [
+    (
+      "the reason and the step",
+      expectEqual
+        "the package's name `let` is a reserved word of the language, so `import let.x` cannot be written. Nothing was written: a dependency is declared under its package's own name, so this package cannot be added; use a commit of it whose `[package] name` is another name."
+        said,
+    ),
+    ("no line to write", expectFalse (contains "<name>" said)),
+    (
+      "no name of one's own choosing",
+      expectFalse (contains "own choosing" said),
+    ),
+  ]

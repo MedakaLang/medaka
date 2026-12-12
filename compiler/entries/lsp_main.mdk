@@ -8,6 +8,7 @@
 -- diagnostics on didOpen/didChange).  Mirrors diagnostics_main.mdk's prelude-
 -- loading convention.
 
+import path.{dirname}
 import tools.lsp.{runServer}
 
 -- Must match medaka_cli.mdk's `medakaVersion`; this probe entry cannot import
@@ -24,10 +25,10 @@ main = match args ()
 
 withFiles : String -> String -> <IO> Unit
 withFiles runtimePath corePath = match readFile runtimePath
-  Ok rsrc => withCore rsrc corePath
+  Ok rsrc => withCore rsrc (dirname runtimePath) corePath
   Err msg => ePutStrLn msg
 
-withCore : String -> String -> <IO> Unit
-withCore rsrc corePath = match readFile corePath
-  Ok csrc => runServer rsrc csrc serverVersion
+withCore : String -> String -> String -> <IO> Unit
+withCore rsrc stdlibDir corePath = match readFile corePath
+  Ok csrc => runServer rsrc csrc stdlibDir serverVersion
   Err msg => ePutStrLn msg

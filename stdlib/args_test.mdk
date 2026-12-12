@@ -1,0 +1,150 @@
+-- Tests for the script-facing part of `stdlib/args.mdk`: the name a
+-- specification's messages start with, the usage text, and what an argument
+-- list asks of a script.
+
+import args.{
+  ArgSpec, Args(..), Outcome(..), Trailing(..), commandOf, intValue,
+  invalidValueMessage, missingValueMessage, oneOf, outcomeOf, script, spec,
+  switch, unknownFlagMessage, usageOf, value, withNoOperands, withOperands,
+  withTrailing
+}
+import string.{join}
+import test.{expectAll, expectEqual}
+
+census : ArgSpec
+census = script "census" [
+  switch ["--all", "-a"] "count every file",
+  value ["--out", "-o"] "PATH" "where to write",
+  intValue ["--jobs"] "N" "how many at once",
+  oneOf ["--format"] ["text", "json"] "what to print",
+]
+
+test "a script's messages start with its own name" =
+  expectEqual
+    [
+      "census: unrecognized flag '--zzz' (known: --all, -a, --out, -o, --jobs, --format)",
+      "census: --out requires a value",
+      "census: --jobs: expected an integer, got 'x'",
+      "census: --format: unrecognized value 'xml' (known: text, json)",
+    ]
+    [
+      unknownFlagMessage census "--zzz",
+      missingValueMessage census "--out",
+      invalidValueMessage census "--jobs" "x",
+      invalidValueMessage census "--format" "xml",
+    ]
+
+test "a verb's messages keep the compiler's name before the verb" =
+  expectEqual
+    ["medaka fmt", "medaka fmt: unrecognized flag '--zzz' (known: none)"]
+    [commandOf (spec "fmt" []), unknownFlagMessage (spec "fmt" []) "--zzz"]
+
+test "usageOf lists the public flags under the command's name" =
+  expectEqual
+    (join "\n" [
+      "usage: census [options] [arguments]",
+      "",
+      "options:",
+      "  --all, -a              count every file",
+      "  --out, -o <PATH>       where to write",
+      "  --jobs <N>             how many at once",
+      "  --format <text|json>   what to print",
+    ])
+    (usageOf census)
+
+test "outcomeOf parses an ordinary argument list" =
+  expectEqual
+    (Parsed Args {
+      given = [("--all", None), ("--out", Some "r.txt")],
+      positionals = ["src"],
+      rest = [],
+    })
+    (outcomeOf census ["-a", "src", "--out=r.txt"])
+
+test "outcomeOf refuses with the parser's sentence" =
+  expectEqual
+    (Refused "census: --jobs: expected an integer, got 'many'")
+    (outcomeOf census ["--jobs", "many"])
+
+test "an undeclared --help or -h asks for the usage text, wherever it stands" =
+  expectEqual
+    [HelpAsked, HelpAsked, HelpAsked, HelpAsked]
+    [
+      outcomeOf census ["--help"],
+      outcomeOf census ["-h"],
+      outcomeOf census ["src", "--all", "--help"],
+      outcomeOf census ["--zzz", "-h"],
+    ]
+
+test "a --help after `--` is an argument, not a request" =
+  expectEqual
+    (Refused
+      "census: unrecognized flag '--' (known: --all, -a, --out, -o, --jobs, --format)")
+    (outcomeOf census ["--", "--help"])
+
+test "a specification that declares --help keeps it" =
+  let own = script "tool" [switch ["--help"] "print the long manual"]
+  expectEqual
+    [
+      Parsed Args { given = [("--help", None)], positionals = [], rest = [] },
+      HelpAsked,
+    ]
+    [outcomeOf own ["--help"], outcomeOf own ["-h"]]
+
+test "help for a command with a raw trailing section stops at its first positional" =
+  let runner =
+    withTrailing TrailingRaw (script "runner" [switch ["--quiet"] "q"])
+  expectAll [
+    expectEqual HelpAsked (outcomeOf runner ["--quiet", "--help", "prog"]),
+    expectEqual
+      (Some ["--help"])
+      (restOf (outcomeOf runner ["--quiet", "prog", "--help"])),
+  ]
+
+restOf : Outcome -> Option (List String)
+restOf (Parsed parsed) = Some parsed.rest
+restOf _ = None
+
+-- A script that takes only flags.
+flagsOnly : ArgSpec
+flagsOnly =
+  withNoOperands (script "tidy" [switch ["--dry-run", "-n"] "change nothing"])
+
+test "a command without operands names none in its usage" =
+  expectEqual
+    [
+      "usage: tidy [options]\n\noptions:\n  --dry-run, -n   change nothing",
+      "usage: tidy",
+    ]
+    [usageOf flagsOnly, usageOf (withNoOperands (script "tidy" []))]
+
+test "a command without operands refuses the first argument no flag claims" =
+  expectEqual
+    [
+      Parsed Args {
+        given = [("--dry-run", None)],
+        positionals = [],
+        rest = [],
+      },
+      Refused "tidy: unexpected argument 'src' (tidy takes no arguments)",
+      Refused "tidy: unexpected argument 'a' (tidy takes no arguments)",
+      Refused "tidy: unexpected argument '-' (tidy takes no arguments)",
+      HelpAsked,
+    ]
+    [
+      outcomeOf flagsOnly ["-n"],
+      outcomeOf flagsOnly ["src"],
+      outcomeOf flagsOnly ["--dry-run", "a", "b"],
+      outcomeOf flagsOnly ["-"],
+      outcomeOf flagsOnly ["src", "--help"],
+    ]
+
+test "an unknown flag is reported before an unexpected argument" =
+  expectEqual
+    (Refused "tidy: unrecognized flag '--zzz' (known: --dry-run, -n)")
+    (outcomeOf flagsOnly ["src", "--zzz"])
+
+test "naming the operands again makes the command take them" =
+  expectEqual
+    (Parsed Args { given = [], positionals = ["src"], rest = [] })
+    (outcomeOf (withOperands "<directory>" flagsOnly) ["src"])

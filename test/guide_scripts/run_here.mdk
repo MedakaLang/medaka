@@ -1,0 +1,18 @@
+import fs.{findProgram}
+import process.{RunResult(..), inheritOptions, run}
+import string.{lines, trim}
+
+main = match (findProgram "sh", currentDir ())
+  (Some sh, Ok here) =>
+    let options = { inheritOptions () |
+      arguments = ["-c", "echo $GREETING; pwd -P"],
+      environment = ("GREETING", "hello") :: (inheritOptions ()).environment,
+    }
+    match run sh options
+      Ok result => match lines (trim result.out)
+        [greeting, dir] =>
+          println greeting
+          println "same directory: \{dir == here}"
+        _ => println "unexpected output"
+      Err _ => println "did not start"
+  _ => println "no sh on PATH"

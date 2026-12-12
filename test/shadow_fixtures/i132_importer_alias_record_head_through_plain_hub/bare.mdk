@@ -1,0 +1,6 @@
+-- The alias of the same hub binds no bare `R`, and `import e.{R}` binds e's
+-- type alone, so the bare head is unbound, remedy `import e.{R(..)}`
+import h as H
+import e.{R}
+
+main = println (R { v = 1 }).v

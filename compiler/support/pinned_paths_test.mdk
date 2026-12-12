@@ -6,6 +6,7 @@
 -- in it.  Runs native: `medaka test compiler/support/pinned_paths_test.mdk`.
 
 import test.{
+  Expectation,
   expectEqual,
   expectSome,
   expectNone,
@@ -236,8 +237,22 @@ test "an ancestor whose name is not UTF-8 refuses" = withScratchDir (dir =>
     "sh",
     dir,
   ]
-    Ok (0, _, _) => expectSome (pinnedRefusal "\{dir}/odd/src/p.mdk")
+    Ok (0, _, _) =>
+      let refusal = pinnedRefusal "\{dir}/odd/src/p.mdk"
+      expectAll [expectSome refusal, oddRemoved dir]
     other => panic "test setup: non-UTF-8 dir: \{debug other}")
+
+-- No path a `String` can spell names the directory made above, so
+-- `withScratchDir` cannot remove it and the test removes it as it made it.
+oddRemoved : String -> <Exec, IO> Expectation
+oddRemoved dir = match runVerb "sh" [
+  "-c",
+  "rm -rf \"$1\"/b?d \"$1/odd\"",
+  "sh",
+  dir,
+]
+  Ok (0, _, _) => pass
+  other => fail "could not remove the non-UTF-8 directory: \{debug other}"
 
 -- ── every list above the file is consulted ──────────────────────────────────
 

@@ -1,0 +1,11 @@
+-- Shows: c = [A 1] == [A 2] reaches the local impl Eq T through the list Eq, which reads c.
+-- Expected: rejected with the init-cycle message through c -> impl Eq T -> c.
+data T = A Int
+
+impl Eq T where
+  eq _ _ = c
+
+c : Bool
+c = [A 1] == [A 2]
+
+main = println (debug c)

@@ -26,6 +26,7 @@ import types.tc_types.{
 import types.evidence.{ScopeId(..)}
 import types.scopes as Scopes
 import types.tc_state.{currentScopeStore}
+import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{
   ModDiags, checkOneDiags, defaultDriveInputs, elaborateModules, tcCode, tcMsg,
   checkOneSchemeFullK
@@ -60,10 +61,13 @@ checkDiags = checkDiagsOver ""
 export
 checkDiagsOver : String -> String -> List (String, String)
 checkDiagsOver core src =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] (desugar (parse core)) (
-    "probe",
-    desugar (parseLocated src),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse core)))
+        "probe"
+        (desugar (parseLocated src)))
   map (d => (codeText (tcCode d), tcMsg d)) errors
 
 -- The codes of [checkDiags], in report order.
@@ -93,9 +97,13 @@ routeWordsOf = routeWordsOver ""
 export
 routeWordsOver : String -> String -> List String
 routeWordsOver core src =
-  let elab = elaborateModules defaultDriveInputs [] (desugar (parse core)) [
-    ("probe", desugar (parseLocated src)),
-  ]
+  let elab =
+    elaborateModules
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse core)))
+        "probe"
+        (desugar (parseLocated src)))
   sort (flatMap evidenceWords elab.erEvidence)
 
 evidenceWords : EvEntry -> List String
@@ -176,10 +184,10 @@ evidenceEntriesOfKind kind = filter (e => e.eoeGoalKind == kind)
 export
 drive : String -> String -> List (String, PubScheme)
 drive mid src =
-  let (_, own) = checkOneSchemeFullK defaultDriveInputs None [] [] (
-    mid,
-    desugar (parseLocated src),
-  )
+  let (_, own) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile (openWalk [] []) mid (desugar (parseLocated src)))
   own
 
 export
@@ -222,8 +230,8 @@ export
 dispositionText : MethodDisposition -> String
 dispositionText d =
   let kind = match d
-    Supplied {  } => "supplied"
-    InheritedDefault {  } => "inherited"
+    Supplied {} => "supplied"
+    InheritedDefault {} => "inherited"
   let key = dispositionKey (dispositionInstance d) (dispositionMethod d)
   "disp \{kind} \{(dispositionIface d).irName} \{key}"
 

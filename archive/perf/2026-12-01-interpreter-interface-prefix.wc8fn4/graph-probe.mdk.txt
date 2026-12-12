@@ -1,0 +1,23 @@
+import entries.entry_support.{driveModules}
+import frontend.ast_codec.{declsSExp, evEntriesSExp}
+import frontend.resolve.{ResolvedProgram}
+import support.sexp_value.{renderSExp}
+import support.timer.{allocSnap, now}
+import types.interface_frame.{sha256Hex}
+import types.module_interface_test_support.{render}
+import types.tc_types.{DriveInputs, ElabResult(..)}
+import types.typecheck.{elaborateModulesWithReport}
+
+measure : DriveInputs -> ResolvedProgram -> <IO> Unit
+measure inputs resolved =
+  let before = allocSnap ()
+  let start = now ()
+  let (elab, report, _) = elaborateModulesWithReport inputs False None resolved
+  let end = now ()
+  let after = allocSnap ()
+  println (floatToString (after - before) ++ "\t" ++ floatToString (end - start))
+  each println (render report)
+  each ((mid, decls) => println (mid ++ "\t" ++ sha256Hex (renderSExp (declsSExp decls)))) (("core", elab.erCore) :: elab.erModules)
+  println (sha256Hex (renderSExp (evEntriesSExp elab.erEvidence)))
+
+main = driveModules measure
