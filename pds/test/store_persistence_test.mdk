@@ -1338,7 +1338,7 @@ tombstoneDir dir n = joinPath dir "accounts/.deleted/\{crashDid n}"
 
 -- A delete's commit (row T-2): account `n`'s directory moved, whole, to its
 -- tombstone.
-entomb : String -> Int -> <Exec, FileWrite> Result String Unit
+entomb : String -> Int -> <Exec, FileRead, FileWrite> Result String Unit
 entomb dir n = do
   () <- mkdirAll (joinPath dir "accounts/.deleted")
   map

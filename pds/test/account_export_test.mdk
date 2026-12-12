@@ -518,7 +518,7 @@ exportsAt scratch = dataDirAt "\{scratch}/exports"
 
 -- The signing key, password and `data/` of `account`, written under
 -- `scratch`, owner-only.
-provision : String -> Account -> <FileWrite> Result String Unit
+provision : String -> Account -> <FileRead, FileWrite> Result String Unit
 provision scratch account = do
   let home = "\{scratch}/secrets/accounts/\{accountDid account}"
   () <- mkdirAll "\{scratch}/data"

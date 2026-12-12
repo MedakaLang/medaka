@@ -779,7 +779,7 @@ passwordPath scratch account =
 
 -- `account`'s key and password written under `scratch`, owner-only, with
 -- `data/` made.
-provision : String -> Account -> <FileWrite> Result String Unit
+provision : String -> Account -> <FileRead, FileWrite> Result String Unit
 provision scratch account = do
   let home = "\{scratch}/secrets/accounts/\{accountDid account}"
   () <- mkdirAll "\{scratch}/data"
@@ -1160,7 +1160,7 @@ test "T9: a DID whose tombstone is left from a delete is refused naming it, with
 
 -- Layout 2 hosting nobody under `scratch`, holding only the tombstone named
 -- `name`, as a delete leaves it.
-graveOnly : String -> String -> <FileWrite> Result String Unit
+graveOnly : String -> String -> <FileRead, FileWrite> Result String Unit
 graveOnly scratch name = do
   let tombstone = "\{scratch}/data/accounts/.deleted/\{name}"
   () <- mkdirAll tombstone
@@ -1346,7 +1346,7 @@ test "a did:web DID this server can never serve is refused before its key or pas
 -- # The lock
 
 -- Plant a lock generation whose holder is gone: an owner file nothing beats.
-staleLock : String -> <FileWrite> Result String Unit
+staleLock : String -> <FileRead, FileWrite> Result String Unit
 staleLock scratch = do
   () <- mkdirAll "\{scratch}/data/.lock/gen.0"
   writeFile "\{scratch}/data/.lock/gen.0/owner" "0\n"

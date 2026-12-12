@@ -420,7 +420,7 @@ stagedShape read = map isSome read
 -- What `eventLogStagedEntry` answers over a case directory whose
 -- `events/.staged` `make` made, beside that entry's path.
 stagedMadeBy : String ->
-  (String -> <Exec, FileWrite> Result String Unit) ->
+  (String -> <Exec, FileRead, FileWrite> Result String Unit) ->
   <Exec, FileRead, FileWrite, IO> (String, Result StagedRefusal Bool)
 stagedMadeBy name make =
   let root = "\{scratch ()}/\{name}"
@@ -493,7 +493,7 @@ test "each refusal of the pending entry renders naming the entry and its remedy"
 -- What `eventLogLastEntry` answers over a case directory whose `events/.last`
 -- `make` made, beside that entry's path.
 lastMadeBy : String ->
-  (String -> <Exec, FileWrite> Result String Unit) ->
+  (String -> <Exec, FileRead, FileWrite> Result String Unit) ->
   <Exec, FileRead, FileWrite, IO> (String, Result LastRefusal (Option Int))
 lastMadeBy name make =
   let root = "\{scratch ()}/\{name}"

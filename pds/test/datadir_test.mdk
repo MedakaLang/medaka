@@ -26,7 +26,7 @@ import test.vector_runner.{expectInScratch}
 import scratch_support.{run}
 
 -- One of each shape under `dir`: `file`, `sub/`, a fifo, and a link to nothing.
-shapes : String -> <Exec, FileWrite> Result String Unit
+shapes : String -> <Exec, FileRead, FileWrite> Result String Unit
 shapes dir = do
   () <- writeFile "\{dir}/file" "x"
   () <- mkdirAll "\{dir}/sub"
@@ -126,15 +126,13 @@ test "ensureDirIn makes the directory once, leaves one that is there alone, and 
   ])
 
 test "ensureDirIn of a regular file or a link to nothing is an EEXIST Err, and leaves the entry as it was" = expectInScratch
-  (dir => expectEqual
-    (Ok ("EEXIST", "EEXIST", Ok EntryFile))
-    (do
-      () <- shapes dir
-      Ok (
-        codeOf (ensureDirIn dir "\{dir}/file"),
-        codeOf (ensureDirIn dir "\{dir}/dangling"),
-        entryKindIn (dataDirAt dir) "file",
-      )))
+  (dir => expectEqual (Ok ("EEXIST", "EEXIST", Ok EntryFile)) (do
+    () <- shapes dir
+    Ok (
+      codeOf (ensureDirIn dir "\{dir}/file"),
+      codeOf (ensureDirIn dir "\{dir}/dangling"),
+      entryKindIn (dataDirAt dir) "file",
+    )))
 
 test "ensureDirIn of a fresh path is Ok and creates the directory" = expectInScratch
   (dir =>

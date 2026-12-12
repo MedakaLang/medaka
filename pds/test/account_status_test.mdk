@@ -703,7 +703,7 @@ secretsOf scratch did = "\{scratch}/secrets/accounts/\{did}"
    layout 2, the account's handle and `genesis` bytes, a repository-shaped
    tree two directories deep (as `blocks/<2 hex>/` is), a credential, and
    its key and a password under `secrets/accounts/<did>/`. -}
-hostIn : String -> Account -> String -> <FileWrite> Result String Unit
+hostIn : String -> Account -> String -> <FileRead, FileWrite> Result String Unit
 hostIn scratch account genesis = do
   let home = homeOf scratch (accountDid account)
   let secrets = secretsOf scratch (accountDid account)
@@ -720,7 +720,7 @@ hostIn scratch account genesis = do
   writeFilePrivate "\{secrets}/password" "a password\n"
 
 -- `alice` and `bob` announced, `carol` added and never started.
-threeHosted : String -> <FileWrite> Result String Unit
+threeHosted : String -> <FileRead, FileWrite> Result String Unit
 threeHosted scratch = do
   () <- hostIn scratch alice "complete\n"
   () <- hostIn scratch bob "complete\n"
@@ -995,7 +995,7 @@ test "T0 OpenPlan: a delete over the account's own open genesis plan is refused 
     writeFile "\{homeOf scratch didB}/genesis" "planned 3 7\n")
 
 -- A staged entry the last start left: the verb reads only that one exists.
-stageEntry : String -> <FileWrite> Result String Unit
+stageEntry : String -> <FileRead, FileWrite> Result String Unit
 stageEntry scratch = do
   () <- mkdirAll "\{scratch}/data/events"
   writeFile "\{scratch}/data/events/.staged" "an entry\n"

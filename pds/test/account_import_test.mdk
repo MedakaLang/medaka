@@ -997,7 +997,7 @@ fifoAt dir name = do
 -- A blob over the per-blob cap planted in the bundle's account directory where
 -- the blob store keeps one, its sidecar beside it, since the store itself
 -- refuses to write one.
-oversizeBlobIn : String -> <Exec, FileWrite> Result String Unit
+oversizeBlobIn : String -> <Exec, FileRead, FileWrite> Result String Unit
 oversizeBlobIn root = do
   let blob = blobOf (maxBlobBytes + 1)
   let shard = "\{bundleHomeAt root}/blobs/\{shardName blob.cid}"
@@ -1019,7 +1019,10 @@ twinWith root twin handle = do
   writeFilePrivate "\{accounts}/\{twin}/handle" "\{handle}\n"
 
 -- A tombstone of `name` whose `status` file holds `status`.
-tombstoneAt : String -> String -> String -> <FileWrite> Result String Unit
+tombstoneAt : String ->
+  String ->
+  String ->
+  <FileRead, FileWrite> Result String Unit
 tombstoneAt root name status = do
   let grave = "\{root}/data/accounts/.deleted/\{name}"
   () <- mkdirAll grave
@@ -1361,7 +1364,7 @@ test "RS0, NR rows: every refusal the disk can produce, a fifo or a dangling lin
 
 -- A destination that hosts nothing yet: an empty `data/`, `secrets/accounts/`
 -- and the bundle in `exports/`, under `root`.
-freshFrom : String -> String -> <Exec, FileWrite> Result String Unit
+freshFrom : String -> String -> <Exec, FileRead, FileWrite> Result String Unit
 freshFrom scratch root = do
   () <- mkdirAll "\{root}/data"
   () <- mkdirAll "\{root}/secrets/accounts"

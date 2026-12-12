@@ -90,7 +90,9 @@ import scratch_support.{fixtureKeyHex, mustAccount, run}
 
 -- Make each path under `root`: a name ending in `/` is a directory, any
 -- other a file holding `text`.
-plant : String -> List (String, String) -> <FileWrite> Result String Unit
+plant : String ->
+  List (String, String) ->
+  <FileRead, FileWrite> Result String Unit
 plant root entries =
   forEach
     ((name, text) =>
@@ -321,7 +323,7 @@ test "a link that stays inside the data directory is read through" = expectInScr
 fifoCase : String ->
   String ->
   List (String, String) ->
-  <Exec, FileWrite> Result String String
+  <Exec, FileRead, FileWrite> Result String String
 fifoCase dir fifo files = do
   let root = "\{dir}/\{fifo}"
   () <- plant
