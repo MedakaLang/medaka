@@ -56,6 +56,8 @@ import frontend.resolve.{
   filterNsInSetFor,
   findExports,
   firstExprLoc,
+  hintableUnboundNames,
+  withStdlibExports,
   mapOriginsInDecl,
   importNamesIn,
   ownModuleOrigin,
@@ -297,6 +299,51 @@ test "a module member named as another language names it is answered with this l
         (resolveGraph (openWalk catalogDecls scopeCore) foreignMemberGraph)
       |> map ppResError
       |> sort)
+
+test "a name the library has under another spelling is answered with it and its import" =
+  let errs = [
+    UnboundVariable "isAlpha" None None,
+    UnboundVariable "isUpper" None (Some "upper"),
+    UnboundVariable "isOdd" None None,
+  ]
+  expectAll [
+    expectEqual
+      ["isAlpha", "isAlphaAscii", "isUpper", "isUpperAscii", "isOdd"]
+      (hintableUnboundNames errs),
+    expectEqual
+      [
+        "unbound variable `isAlpha`; did you mean `isAlphaAscii`? add `import string.{isAlphaAscii}`",
+        "unbound variable `isUpper`; did you mean `upper`?",
+        "unbound variable `isOdd`",
+      ]
+      (map ppResError (withStdlibExports [("string", ["isAlphaAscii"])] errs)),
+    expectEqual
+      (Some ("isAlpha", "isAlphaAscii"))
+      (resErrorDidYouMean
+        (UnboundVariableRenamed "isAlpha" "isAlphaAscii" ["string"] None)),
+  ]
+
+-- `text` exports the library's spelling of a character class; the importer
+-- imports another of its names and writes the class as Haskell and Python do.
+renamedImportGraph : List (String, List Decl)
+renamedImportGraph = [
+  (
+    "text",
+    desugar
+      (parse
+        "export\nisAlphaAscii : Int -> Int\nisAlphaAscii n = n\n\nexport\nstep : Int\nstep = 1\n"),
+  ),
+  ("entry", desugar (parse "import text.{step}\nmain = isAlpha step\n")),
+]
+
+test "the other spelling is found in a module the file already imports" =
+  expectEqual
+    [
+      "unbound variable `isAlpha`; did you mean `isAlphaAscii`? add `import text.{isAlphaAscii}`",
+    ]
+    (resolvedErrors
+        (resolveGraph (openWalk catalogDecls scopeCore) renamedImportGraph)
+      |> map ppResError)
 
 test "an import of a prelude name says the name needs no import" =
   expectEqual

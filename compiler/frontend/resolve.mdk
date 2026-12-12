@@ -223,6 +223,10 @@ public export data ResError =
   -- typo correction, and a fuzzy edit-distance match against an unrelated name
   -- is actively misleading here.
   | UnboundVariableExported String (List String) (Option Loc)
+  -- an unbound name that the library has under another spelling
+  -- (`libraryRenames`), which a module exports: the name written, the library's
+  -- name, the exporting module ids (never empty).
+  | UnboundVariableRenamed String String (List String) (Option Loc)
   -- an unbound name that is itself the id of a module this file `import`s
   -- bare (#514): `import string` then a reference to bare `string` — there is
   -- no qualified access for a bare import, so the generic edit-distance
@@ -449,6 +453,7 @@ public export data ResError =
 export
 resErrorDidYouMean : ResError -> Option (String, String)
 resErrorDidYouMean (UnboundVariable n _ (Some sug)) = Some (n, sug)
+resErrorDidYouMean (UnboundVariableRenamed n sug _ _) = Some (n, sug)
 resErrorDidYouMean (UnboundQualifiedMember n _ _ _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (PrivateNameAccess n _ _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (UnknownConstructor n _ (Some sug)) = Some (n, sug)
@@ -469,6 +474,7 @@ export
 resErrorLoc : ResError -> Option Loc
 resErrorLoc (UnboundVariable _ l _) = l
 resErrorLoc (UnboundVariableExported _ _ l) = l
+resErrorLoc (UnboundVariableRenamed _ _ _ l) = l
 resErrorLoc (UnboundVariableIsModule _ l) = l
 resErrorLoc (UnboundQualifiedElsewhere _ _ _ l) = l
 resErrorLoc (UnboundQualifiedMember _ _ _ l _) = l
@@ -1259,13 +1265,15 @@ missingMember exp n alias bare cur =
 unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unboundBareErrors cur env scope n = match dedup (modulesExportingName env n)
   mods@(_ :: _) => [UnboundVariableExported n mods cur]
-  [] =>
-    if isImportedModuleName env n then
-      [UnboundVariableIsModule n cur]
-    else if isSome (lookupAssoc n foreignKeywordNotes) then
-      [UnboundVariable n cur None]
-    else
-      [UnboundVariable n cur (suggestName env scope n)]
+  [] => match renamedIn env n
+    Some (sug, mods) => [UnboundVariableRenamed n sug mods cur]
+    None =>
+      if isImportedModuleName env n then
+        [UnboundVariableIsModule n cur]
+      else if isSome (lookupAssoc n foreignKeywordNotes) then
+        [UnboundVariable n cur None]
+      else
+        [UnboundVariable n cur (suggestName env scope n)]
 
 -- The driver's post-pass over a module's resolve errors: an
 -- `UnboundVariable` whose name a module of `exports` exports becomes the
@@ -1283,7 +1291,7 @@ withStdlibExports exports errs = map (hintFromExports exports) errs
 hintFromExports : List (String, List String) -> ResError -> ResError
 hintFromExports exports (UnboundVariable n l s) =
   match sortUniqS (flatMap (matchesExport n) exports)
-    [] => UnboundVariable n l s
+    [] => renamedHint exports n l s
     mods => UnboundVariableExported n mods l
 hintFromExports exports (UnboundVariableExported n imported l) =
   let others = sortUniqS (flatMap (matchesExport n) exports)
@@ -1292,6 +1300,27 @@ hintFromExports exports (UnboundVariableExported n imported l) =
     (imported ++ filter (m => not (contains m imported)) others)
     l
 hintFromExports _ e = e
+
+-- The hint for a name no module exports as written: the library's own spelling
+-- of it, when a module of `exports` exports that.
+renamedHint : List (String, List String) ->
+  String ->
+  Option Loc ->
+  Option String ->
+  ResError
+renamedHint exports n l s = match lookupAssoc n libraryRenames
+  None => UnboundVariable n l s
+  Some sug => match sortUniqS (flatMap (matchesExport sug) exports)
+    [] => UnboundVariable n l s
+    mods => UnboundVariableRenamed n sug mods l
+
+-- The library's spelling of `n` and the imported modules that export it.
+renamedIn : Env -> String -> Option (String, List String)
+renamedIn env n = do
+  sug <- lookupAssoc n libraryRenames
+  match dedup (modulesExportingName env sug)
+    [] => None
+    mods => Some (sug, mods)
 
 -- The names `withStdlibExports` could hint, deduplicated.  Empty means the
 -- driver has nothing to look up and reads no module.  An alias-qualified name
@@ -1302,7 +1331,9 @@ hintableUnboundNames errs = dedup (flatMap hintableName errs)
 
 hintableName : ResError -> List String
 hintableName (UnboundVariable n _ _) = match splitOnChar '.' n
-  [_] => [n]
+  [_] => match lookupAssoc n libraryRenames
+    Some sug => [n, sug]
+    None => [n]
   _ => []
 hintableName (UnboundVariableExported n _ _) = [n]
 hintableName _ = []
@@ -1558,6 +1589,21 @@ haskellValueAliases = [
   ("null", "isEmpty"),
 ]
 
+-- A value another language's library has under one name and this one has under
+-- another, in a module rather than the prelude.  A row answers only where a
+-- module exports its right-hand name, and the answer names that module.
+libraryRenames : List (String, String)
+libraryRenames = [
+  ("isAlpha", "isAlphaAscii"),
+  ("isLetter", "isAlphaAscii"),
+  ("isAlphaNum", "isAlphaNumAscii"),
+  ("isAlnum", "isAlphaNumAscii"),
+  ("isUpper", "isUpperAscii"),
+  ("isLower", "isLowerAscii"),
+  ("isPunctuation", "isPunctAscii"),
+  ("isPunct", "isPunctAscii"),
+]
+
 haskellCtorAliases : List (String, String)
 haskellCtorAliases = [
   ("Just", "Some"),
@@ -1606,7 +1652,9 @@ suggestName : Env -> Scope -> String -> Option String
 suggestName env scope n =
   match lookupAssoc n (haskellValueAliases ++ haskellCtorAliases)
     Some sug => Some sug
-    None => suggestNameFuzzy env scope n
+    None => match lookupAssoc n libraryRenames
+      Some sug if lookupValue env scope sug => Some sug
+      _ => suggestNameFuzzy env scope n
 
 suggestNameFuzzy : Env -> Scope -> String -> Option String
 suggestNameFuzzy env scope n
@@ -3249,6 +3297,8 @@ resErrorSexp : ResError -> String
 resErrorSexp (UnboundVariable n _ _) = "(UnboundVariable " ++ escStr n ++ ")"
 resErrorSexp (UnboundVariableExported n ms _) =
   "(UnboundVariableExported \{escStr n} \{joinWith " " (map escStr ms)})"
+resErrorSexp (UnboundVariableRenamed n sug ms _) =
+  "(UnboundVariableRenamed \{escStr n} \{escStr sug} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnboundVariableIsModule n _) =
   "(UnboundVariableIsModule \{escStr n})"
 resErrorSexp (UnboundQualifiedElsewhere n a b _) =
@@ -3480,6 +3530,8 @@ ppResError (UnboundVariable n _ s) = match s
     None => "unbound variable `\{n}`"
 ppResError (UnboundVariableExported n ms _) =
   "unbound variable `\{n}`; add \{importChoices n ms}"
+ppResError (UnboundVariableRenamed n sug ms _) =
+  "unbound variable `\{n}`; did you mean `\{sug}`? add \{importChoices sug ms}"
 ppResError (UnboundVariableIsModule n _) =
   "unbound variable `\{n}`: `\{n}` is an imported module, not a value; write `import \{n}.{name}` to bind what you need"
 ppResError (UnboundQualifiedElsewhere n a b _) =
@@ -3663,6 +3715,7 @@ export
 resErrorCode : ResError -> DiagCode
 resErrorCode (UnboundVariable _ _ _) = RUnbound
 resErrorCode (UnboundVariableExported _ _ _) = RUnbound
+resErrorCode (UnboundVariableRenamed _ _ _ _) = RUnbound
 resErrorCode (UnboundVariableIsModule _ _) = RUnbound
 resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedMember _ _ _ _ _) = RUnbound
