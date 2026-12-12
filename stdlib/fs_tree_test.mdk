@@ -37,13 +37,14 @@ buildMessyTree root = do
   () <- writeFile (joinPath root "locked/c.txt") "c"
   setFileMode (joinPath root "locked") 0
 
--- What walking `buildMessyTree`'s `locked` reports: a run that may search a
--- directory at mode 0 (root) reports nothing, any other run the denial.
+-- How each message about `buildMessyTree`'s `locked` opens: a run that may
+-- search a directory at mode 0 (root) gets no message, any other run the
+-- denial. The text after the code and the path is the host's own.
 lockedNotes : String -> <FileRead> List String
 lockedNotes root =
   let locked = joinPath root "locked"
   match listDir locked
-    Err _ => ["EACCES: \{locked}: Permission denied"]
+    Err _ => ["EACCES: \{locked}: "]
     Ok _ => []
 
 -- The files below `locked` that the same run finds.
@@ -56,14 +57,27 @@ test "walkFilesLenient lists files in walkFiles order and reports a directory it
   (dir => match buildMessyTree dir
     Err e => fail "setup failed: \{e}"
     Ok _ =>
-      expectEqual
-        (
-          [joinPath dir "a.txt"]
+      let (files, messages) = walkFilesLenient dir
+      expectAll [
+        expectEqual
+          ([joinPath dir "a.txt"]
             ++ lockedFiles dir
-            ++ [joinPath dir "sub/b.txt"],
-          lockedNotes dir,
-        )
-        (walkFilesLenient dir))
+            ++ [joinPath dir "sub/b.txt"])
+          files,
+        eachOpensWith (lockedNotes dir) messages,
+      ])
+
+-- One message for each opening, in order, each opening with its own.
+eachOpensWith : List String -> List String -> Expectation
+eachOpensWith [] [] = pass
+eachOpensWith (opening :: openings) (message :: messages) =
+  if startsWith opening message then
+    eachOpensWith openings messages
+  else
+    fail "the message \{debug message} does not open with \{debug opening}"
+eachOpensWith openings messages =
+  fail
+    "the messages \{debug messages} are not one for each of \{debug openings}"
 
 test "walkFilesLenient finds what walkFiles finds in a tree with nothing wrong" = withScratchDir
   (dir => match mkdirAll (joinPath dir "sub/deep")
