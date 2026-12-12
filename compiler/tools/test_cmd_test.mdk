@@ -44,7 +44,7 @@ import support.util.{lookupAssoc}
 import io.{runVerb}
 import string.{
   contains, indexOf, toInt, trim, lines, words, startsWith, join, endsWith,
-  repeat, replaceAll
+  repeat, replaceAll, countOccurrences
 }
 import list.{reverse, take}
 import test.{
@@ -2800,6 +2800,45 @@ test "a test that starts a subprocess is refused on the VM in the test verb's wo
           expectTrue (not (contains "__ts" out)),
           expectTrue (not (contains "generated probe" out)),
           expectTrue (not (contains "medaka run" out)),
+        ]))
+
+-- Two tests over one helper that reaches two of a subprocess's built-ins.
+spawningTwiceSrc : String
+spawningTwiceSrc =
+  """import test.{expectEqual}
+
+started : String -> <Exec> Int
+started program =
+  let once = match runCommand program []
+    Ok _ => 1
+    Err _ => 0
+  once + length (runCommandBatch program 1 [[]])
+
+test "true starts twice" = expectEqual 2 (started "true")
+
+test "false starts twice" = expectEqual 2 (started "false")
+"""
+
+test "a file the VM refuses says why once, for all its built-ins and all its tests" =
+  withFixtures
+    [("twice_test.mdk", spawningTwiceSrc)]
+    (dir =>
+      let target = "\{dir}/twice_test.mdk"
+      withSpawn (seededTest (Some 7) ["--engines", "vm", target]) (ran =>
+        let (code, out, _) = ran
+        expectAll [
+          expectEqual 1 code,
+          expectEqual 1 (countOccurrences "a test reaches the built-in" out),
+          expectTrue
+            (contains
+              "; the same holds for `runCommandBatch`, which is reached too"
+              out),
+          expectEqual 1 (countOccurrences "help: run the tests natively" out),
+          expectTrue
+            (contains
+              "  FAIL \{target}:12: false starts twice [vm]\n       the same error as \{target}:10, above"
+              out),
+          expectTrue (contains "0/2 passed" out),
         ]))
 
 -- `medaka test` over [args] without and then with --quiet, both under seed 7.

@@ -1,13 +1,8 @@
 exit=1
 --- stdout
 --- stderr
-error: <fixtures>/policy/honest.mdk:3:0: the built-in `runCommand` is reached via `main → say → runCommand`, and `medaka run` refuses it on purpose (the tree evaluator starts no subprocess)
+error: <fixtures>/policy/honest.mdk:3:0: the built-in `runCommand` is reached via `main → say → runCommand`, and `medaka run` refuses it on purpose (the tree evaluator starts no subprocess); the same holds for `runCommandBatch`, which is reached too
 help: run it on the default engine: leave `--engine eval` out
   |
 3 | say word = match runCommand "echo" [word]
-  | ^
-error: <fixtures>/policy/honest.mdk:7:0: the built-in `runCommandBatch` is reached via `main → runCommandBatch`, and `medaka run` refuses it on purpose (the tree evaluator starts no subprocess)
-help: run it on the default engine: leave `--engine eval` out
-  |
-7 | main =
   | ^

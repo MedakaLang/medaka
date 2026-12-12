@@ -2964,22 +2964,40 @@ printGradedTestGroup report target rows =
   passed
 
 printGradedTestLines : String -> List GradedTest -> <IO> Bool
-printGradedTestLines _ [] = True
-printGradedTestLines target (row :: rest) =
-  let (engine, name, line, raw) = gradedTestRaw row
-  let label = "\{name} [\{engine}]"
-  printTestRunning target line label
-  let _ =
-    if gradedTestStatus row == "known-red" then
-      putStrLn
-        "  known-red \{target}:\{intToString line}: \{label} (\{gradedTestPinDetailText row})"
-    else do
-      let _ = printTestVerdict target line label raw
-      match gradedTestPinDetail row
-        Some detail => putStrLn "  pin: \{detail}"
-        None => ()
-  let restPassed = printGradedTestLines target rest
-  gradedTestPassed row && restPassed
+printGradedTestLines target rows = go None rows
+  where
+    go _ [] = True
+    go told (row :: rest) =
+      let (engine, name, line, raw) = gradedTestRaw row
+      let label = "\{name} [\{engine}]"
+      printTestRunning target line label
+      let _ =
+        if gradedTestStatus row == "known-red" then
+          putStrLn
+            "  known-red \{target}:\{intToString line}: \{label} (\{gradedTestPinDetailText row})"
+        else do
+          let _ = printTestVerdict target told line label raw
+          match gradedTestPinDetail row
+            Some detail => putStrLn "  pin: \{detail}"
+            None => ()
+      let restPassed = go (toldAfter told line raw) rest
+      gradedTestPassed row && restPassed
+
+-- The long error the rows above last printed in full, with the line of the
+-- test that printed it.  A file that does not build gives every one of its
+-- tests the same error, and the report prints it under the first only.
+toldAfter : Option (String, Int) -> Int -> ExResult -> Option (String, Int)
+toldAfter told line (Errored msg)
+  | isSome (toldLine told msg) = told
+  | otherwise = Some (msg, line)
+toldAfter told _ _ = told
+
+-- The line of the test above that printed `msg` in full, when one did.  A
+-- one-line error is as short as a pointer to it, so it is printed each time.
+toldLine : Option (String, Int) -> String -> Option Int
+toldLine (Some (shown, line)) msg =
+  if shown == msg && isSome (indexOf "\n" msg) then Some line else None
+toldLine None _ = None
 
 -- Human summaries preserve raw test failures and errors, while a held pin gets
 -- its own count rather than being laundered into the pass numerator.
@@ -3157,8 +3175,13 @@ quietPropRows OmitPlainPasses rows =
 indentVerdictMsg : String -> String
 indentVerdictMsg msg = joinNl (map ("       " ++ _) (splitNl msg))
 
-printTestVerdict : String -> Int -> String -> ExResult -> <IO> Unit
-printTestVerdict target line name result =
+printTestVerdict : String ->
+  Option (String, Int) ->
+  Int ->
+  String ->
+  ExResult ->
+  <IO> Unit
+printTestVerdict target told line name result =
   let loc = "\{target}:\{intToString line}"
   match result
     Pass _ _ => putStrLn "  ok   \{loc}: \{name}"
@@ -3167,7 +3190,12 @@ printTestVerdict target line name result =
       putStrLn (indentVerdictMsg msg)
     Errored msg =>
       putStrLn "  FAIL \{loc}: \{name}"
-      putStrLn (indentVerdictMsg msg)
+      putStrLn (indentVerdictMsg (erroredText target told msg))
+
+erroredText : String -> Option (String, Int) -> String -> String
+erroredText target told msg = match toldLine told msg
+  Some first => "the same error as \{target}:\{intToString first}, above"
+  None => msg
 
 -- ── structured (non-printing) report — for `medaka mcp`'s medaka_test (#252) ──
 -- Returns the doctest RunResult (per-example ExResult details) plus a PropResult

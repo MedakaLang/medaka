@@ -70,7 +70,7 @@ import support.util.{
 }
 import string.{endsWith, startsWith, trim}
 import driver.loader.{stdinEntry}
-import list.{lookup, last}
+import list.{lookup, last, partition}
 
 export
 targetCapabilityCode : DiagCode
@@ -470,11 +470,68 @@ builtinRefusals terms profile file paths analysis =
         (Some (runtimeUnit, analysis.tiRuntime))
         analysis.tiCore
         analysis.tiModules
-    filterMap
-      (unprovidedReached terms profile file paths analysis)
-      (dedupBy (r => snd (fst r)) routes)
+    groupedRefusals
+      terms
+      profile
+      file
+      paths
+      analysis
+      (filter
+        (r => not (startedOnVm terms column (routeBuiltin r)))
+        (dedupBy routeBuiltin routes))
   else
     []
+
+-- The built-in a reached route ends at.
+routeBuiltin : ((String, String), List (String, String)) -> String
+routeBuiltin ((_, name), _) = name
+
+-- One diagnostic per refused built-in, except that the built-ins refused on
+-- purpose for one reason are told once: by the first of them, which names the
+-- rest.  One missing policy is one thing to fix, however many of a
+-- subprocess's built-ins the program reaches.
+groupedRefusals : RunTerms ->
+  TargetProfile ->
+  String ->
+  List (String, String) ->
+  TargetInputs ->
+  List ((String, String), List (String, String)) ->
+  List Diag
+groupedRefusals terms profile file paths analysis routes = go routes
+  where
+    go [] = []
+    go (r :: rest) =
+      let column = profileColumn profile
+      let name = routeBuiltin r
+      let (alike, others) = match heldOnPurpose column name
+        Some reason =>
+          partition
+            (o => heldOnPurpose column (routeBuiltin o) == Some reason)
+            rest
+        None => ([], rest)
+      let later = go others
+      let told =
+        refusedBuiltin
+          terms
+          profile
+          file
+          paths
+          analysis
+          name
+          (map routeBuiltin alike)
+          (snd r)
+      match told
+        Some d => d :: later
+        None => later
+
+-- Why [name] is refused on purpose on [column], and whether a policy would
+-- admit it.  Built-ins that agree on both are refused for one reason, with one
+-- way out.
+heldOnPurpose : Backend -> String -> Option (String, Bool)
+heldOnPurpose column name = match unprovidedOn column name
+  Some (kind, why) if deliberateRefusal column kind name =>
+    Some (why, contains name policyHeld)
+  _ => None
 
 -- What a column's reach starts from: what its programs run.
 reachRootsOf : Backend -> ReachRoots
@@ -488,17 +545,6 @@ reachRootsOf EvalBackend = DispatchedRoots
 -- apart from the built-ins.
 runtimeUnit : String
 runtimeUnit = "<runtime>"
-
-unprovidedReached : RunTerms ->
-  TargetProfile ->
-  String ->
-  List (String, String) ->
-  TargetInputs ->
-  ((String, String), List (String, String)) ->
-  Option Diag
-unprovidedReached terms profile file paths analysis ((_, name), route)
-  | startedOnVm terms (profileColumn profile) name = None
-  | otherwise = refusedBuiltin terms profile file paths analysis name route
 
 -- What the VM starts though the interpreter's column, which judges a run,
 -- leaves it unprovided.  A built-in held for a policy runs once a policy
@@ -518,9 +564,10 @@ refusedBuiltin : RunTerms ->
   List (String, String) ->
   TargetInputs ->
   String ->
+  List String ->
   List (String, String) ->
   Option Diag
-refusedBuiltin terms profile file paths analysis name route =
+refusedBuiltin terms profile file paths analysis name alike route =
   let column = profileColumn profile
   map
     ((kind, why) =>
@@ -528,7 +575,16 @@ refusedBuiltin terms profile file paths analysis name route =
         mkDiag
           SevError
           targetNotProvidedCode
-          (deliberateMessage terms profile file paths analysis name why route)
+          (deliberateMessage
+            terms
+            profile
+            file
+            paths
+            analysis
+            name
+            why
+            alike
+            route)
           (deliberateLoc terms paths analysis route)
       else
         mkDiag
@@ -552,11 +608,12 @@ deliberateMessage : RunTerms ->
   TargetInputs ->
   String ->
   String ->
+  List String ->
   List (String, String) ->
   String
-deliberateMessage (RunTerms { asker = TestVerb }) _ _ _ _ name why route =
-  testRefusal name why (map snd route)
-deliberateMessage terms profile file paths analysis name why route =
+deliberateMessage (RunTerms { asker = TestVerb }) _ _ _ _ name why alike route =
+  testRefusal name why alike (map snd route)
+deliberateMessage terms profile file paths analysis name why alike route =
   let chain = map snd route
   let located = match lastUserStep paths analysis route
     Some _ => ""
@@ -571,13 +628,22 @@ deliberateMessage terms profile file paths analysis name why route =
         "the tree evaluator starts no subprocess",
         "run it on the default engine: leave `--engine eval` out",
       )
-  "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{reason})\{located}\nhelp: \{help}"
+  "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{reason})\{alikeNote alike}\{located}\nhelp: \{help}"
+
+-- The built-ins a refusal speaks for besides its own: those reached too and
+-- refused for its reason.
+alikeNote : List String -> String
+alikeNote [] = ""
+alikeNote [other] = "; the same holds for `\{other}`, which is reached too"
+alikeNote others =
+  let names = joinWith ", " (map (n => "`\{n}`") others)
+  "; the same holds for \{intToString (length others)} more built-ins that are reached: \{names}"
 
 -- The refusal of a built-in that a probe of `medaka test` reaches.  The route
 -- is told from the first step that is the file's own: a generated step is
 -- `main` or carries the probe's `__` prefix.
-testRefusal : String -> String -> List String -> String
-testRefusal name why chain =
+testRefusal : String -> String -> List String -> List String -> String
+testRefusal name why alike chain =
   let own = filter (step => step /= "main" && not (startsWith "__" step)) chain
   let via = match own
     _ :: _ :: _ => " via `\{joinWith " → " own}`"
@@ -587,7 +653,7 @@ testRefusal name why chain =
       ", and `medaka test` takes no policy"
     else
       ""
-  "a test reaches the built-in `\{name}`\{via}, and `medaka test` refuses it on the VM on purpose (\{why}\{held})\nhelp: run the tests natively: leave `vm` out of `--engines`"
+  "a test reaches the built-in `\{name}`\{via}, and `medaka test` refuses it on the VM on purpose (\{why}\{held})\{alikeNote alike}\nhelp: run the tests natively: leave `vm` out of `--engines`"
 
 -- Where a deliberate refusal points: the user's frame, and nowhere for a
 -- probe, whose frames are lines of generated source.
