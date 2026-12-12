@@ -1688,10 +1688,15 @@ expectLetIn = defer
 
 letInFor : Token -> Parser Unit
 letInFor (TIn | TEof) = expectTok TIn
-letInFor t = failP (letNeedsInMsg (unexpectedTokenMsg t))
+letInFor t = failP (letNeedsInMsg t (unexpectedTokenMsg t))
 
-letNeedsInMsg : String -> String
-letNeedsInMsg found =
+-- A closing bracket or a comma where the `in` belongs says the `let` sits
+-- between brackets, where the lexer emits no line breaks: the block form, which
+-- ends each binding at one, cannot be written there.
+letNeedsInMsg : Token -> String -> String
+letNeedsInMsg (TRParen | TRBracket | TRBrace | TRArray | TComma) found =
+  "\{found}: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; between brackets a line break does not end a binding, so a block of `let` lines cannot be written there: give each `let` its `in`, or move the block into a function"
+letNeedsInMsg _ found =
   "\{found}: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none"
 
 -- IDENT-led: function-let `let f a… = e` (params present), annotated
@@ -4964,7 +4969,7 @@ parseExprStmt = defer
 exprStmtFor : Int -> Expr -> Token -> Parser (List DoStmt)
 exprStmtFor startPos e TLArrow = defer
   advance
-  rhs <- parseExpr
+  rhs <- parseRhsExpr
   stmts <- patOrFail startPos (bindStmts e rhs)
   deferPure stmts
 exprStmtFor startPos e TEqual = defer

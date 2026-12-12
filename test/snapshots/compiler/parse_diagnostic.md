@@ -1,10 +1,11 @@
 # META
-source_lines=347
+source_lines=378
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Loc(..)}
 import support.source_index.{SourceIndex, offsetToSourcePosition}
+import support.util.{lookupAssoc}
 
 public export data EditApplicability =
   | MachineApplicable
@@ -211,7 +212,10 @@ renderParseProblem (NonAsciiByte ch fixIt) =
 renderParseProblem (BadByteLiteral msg) = msg
 renderParseProblem (ByteLikeIdent old new) =
   "`\{old}` is a byte literal, not an identifier; rename it, for example `\{new}`"
-renderParseProblem (UnexpectedCharacter text) = "unexpected character `\{text}`"
+renderParseProblem (UnexpectedCharacter text) =
+  match lookupAssoc text unseenCharacters
+    Some (code, advice) => "unexpected character \{code}, \{advice}"
+    None => "unexpected character `\{text}`"
 renderParseProblem (WidePattern lx) =
   "integer literal too large for a pattern: `\{lx}` exceeds Int; match it in a guard instead, `x if x == \{lx}`"
 renderParseProblem (MalformedRadix bad prefix digits)
@@ -349,11 +353,39 @@ problemEdits _ _ = []
 export
 makeParseDiagnostic : ParseDiagnosticKind -> Loc -> ParseDiagnostic
 makeParseDiagnostic kind loc = ParseDiagnostic kind loc (problemEdits kind loc)
+
+-- A character that an editor shows as nothing or as a space, so quoting it
+-- would show the reader nothing: its code point, what it is and what to do.
+unseenCharacters : List (String, (String, String))
+unseenCharacters = [
+  (
+    "\u{feff}",
+    (
+      "U+FEFF",
+      "a byte order mark, which an editor does not show; save the file as UTF-8 without one",
+    ),
+  ),
+  (
+    "\u{a0}",
+    (
+      "U+00A0",
+      "a no-break space, which looks like a space; write an ordinary space",
+    ),
+  ),
+  (
+    "\u{200b}",
+    (
+      "U+200B",
+      "a zero-width space, which an editor does not show; delete it",
+    ),
+  ),
+]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "offsetToSourcePosition" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
 (DData Public "EditApplicability" () ((variant "MachineApplicable" (ConPos)) (variant "HumanOnly" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "EditApplicability")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "MachineApplicable") (PCon "MachineApplicable")) () (EVar "True")) (arm (PTuple (PCon "HumanOnly") (PCon "HumanOnly")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "ParseEdit" () ((variant "ParseEdit" (ConPos (TyCon "Loc") (TyCon "String") (TyCon "String") (TyCon "EditApplicability")))) ())
@@ -457,7 +489,7 @@ makeParseDiagnostic kind loc = ParseDiagnostic kind loc (problemEdits kind loc)
 (DFunDef false "renderParseProblem" ((PCon "NonAsciiByte" (PVar "ch") (PVar "fixIt"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "byte literal `b'")) (EApp (EVar "$core.display") (EVar "ch"))) (ELit (LString "'` is not ASCII; a byte literal holds one byte, so write its UTF-8 bytes as "))) (EApp (EVar "$core.display") (EVar "fixIt"))) (ELit (LString ""))))
 (DFunDef false "renderParseProblem" ((PCon "BadByteLiteral" (PVar "msg"))) (EVar "msg"))
 (DFunDef false "renderParseProblem" ((PCon "ByteLikeIdent" (PVar "old") (PVar "new"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "old"))) (ELit (LString "` is a byte literal, not an identifier; rename it, for example `"))) (EApp (EVar "$core.display") (EVar "new"))) (ELit (LString "`"))))
-(DFunDef false "renderParseProblem" ((PCon "UnexpectedCharacter" (PVar "text"))) (EBinOp "++" (EBinOp "++" (ELit (LString "unexpected character `")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "`"))))
+(DFunDef false "renderParseProblem" ((PCon "UnexpectedCharacter" (PVar "text"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "text")) (EVar "unseenCharacters")) (arm (PCon "Some" (PTuple (PVar "code") (PVar "advice"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unexpected character ")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "advice"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "unexpected character `")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "`"))))))
 (DFunDef false "renderParseProblem" ((PCon "WidePattern" (PVar "lx"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "integer literal too large for a pattern: `")) (EApp (EVar "$core.display") (EVar "lx"))) (ELit (LString "` exceeds Int; match it in a guard instead, `x if x == "))) (EApp (EVar "$core.display") (EVar "lx"))) (ELit (LString "`"))))
 (DFunDef false "renderParseProblem" ((PCon "MalformedRadix" (PVar "bad") (PVar "prefix") (PVar "digits"))) (EIf (EBinOp "==" (EApp (EVar "stringLength") (EVar "digits")) (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "malformed radix literal `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "`: no digits follow the "))) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString " prefix; an underscore may only separate digits"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "malformed radix literal `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "`: an underscore cannot follow the "))) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString " prefix; write `"))) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "digits"))) (ELit (LString "`"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "renderParseProblem" ((PCon "MalformedFloat" (PVar "bad") (PVar "good") (PVar "leading"))) (EBlock (DoLet false false (PVar "side") (EIf (EVar "leading") (ELit (LString "precede")) (ELit (LString "follow")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "malformed float literal `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "`: a digit must "))) (EApp (EVar "$core.display") (EVar "side"))) (ELit (LString " the decimal point; write `"))) (EApp (EVar "$core.display") (EVar "good"))) (ELit (LString "`"))))))
@@ -525,11 +557,14 @@ makeParseDiagnostic kind loc = ParseDiagnostic kind loc (problemEdits kind loc)
 (DFunDef false "problemEdits" (PWild PWild) (EListLit))
 (DTypeSig true "makeParseDiagnostic" (TyFun (TyCon "ParseDiagnosticKind") (TyFun (TyCon "Loc") (TyCon "ParseDiagnostic"))))
 (DFunDef false "makeParseDiagnostic" ((PVar "kind") (PVar "loc")) (EApp (EApp (EApp (EVar "ParseDiagnostic") (EVar "kind")) (EVar "loc")) (EApp (EApp (EVar "problemEdits") (EVar "kind")) (EVar "loc"))))
+(DTypeSig false "unseenCharacters" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "unseenCharacters" () (EListLit (ETuple (ELit (LString "﻿")) (ETuple (ELit (LString "U+FEFF")) (ELit (LString "a byte order mark, which an editor does not show; save the file as UTF-8 without one")))) (ETuple (ELit (LString " ")) (ETuple (ELit (LString "U+00A0")) (ELit (LString "a no-break space, which looks like a space; write an ordinary space")))) (ETuple (ELit (LString "​")) (ETuple (ELit (LString "U+200B")) (ELit (LString "a zero-width space, which an editor does not show; delete it"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "offsetToSourcePosition" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
 (DData Public "EditApplicability" () ((variant "MachineApplicable" (ConPos)) (variant "HumanOnly" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "EditApplicability")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "MachineApplicable") (PCon "MachineApplicable")) () (EVar "True")) (arm (PTuple (PCon "HumanOnly") (PCon "HumanOnly")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "ParseEdit" () ((variant "ParseEdit" (ConPos (TyCon "Loc") (TyCon "String") (TyCon "String") (TyCon "EditApplicability")))) ())
@@ -633,7 +668,7 @@ makeParseDiagnostic kind loc = ParseDiagnostic kind loc (problemEdits kind loc)
 (DFunDef false "renderParseProblem" ((PCon "NonAsciiByte" (PVar "ch") (PVar "fixIt"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "byte literal `b'")) (EApp (EVar "$core.display") (EVar "ch"))) (ELit (LString "'` is not ASCII; a byte literal holds one byte, so write its UTF-8 bytes as "))) (EApp (EVar "$core.display") (EVar "fixIt"))) (ELit (LString ""))))
 (DFunDef false "renderParseProblem" ((PCon "BadByteLiteral" (PVar "msg"))) (EVar "msg"))
 (DFunDef false "renderParseProblem" ((PCon "ByteLikeIdent" (PVar "old") (PVar "new"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "old"))) (ELit (LString "` is a byte literal, not an identifier; rename it, for example `"))) (EApp (EVar "$core.display") (EVar "new"))) (ELit (LString "`"))))
-(DFunDef false "renderParseProblem" ((PCon "UnexpectedCharacter" (PVar "text"))) (EBinOp "++" (EBinOp "++" (ELit (LString "unexpected character `")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "`"))))
+(DFunDef false "renderParseProblem" ((PCon "UnexpectedCharacter" (PVar "text"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "text")) (EVar "unseenCharacters")) (arm (PCon "Some" (PTuple (PVar "code") (PVar "advice"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unexpected character ")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "advice"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "unexpected character `")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "`"))))))
 (DFunDef false "renderParseProblem" ((PCon "WidePattern" (PVar "lx"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "integer literal too large for a pattern: `")) (EApp (EVar "$core.display") (EVar "lx"))) (ELit (LString "` exceeds Int; match it in a guard instead, `x if x == "))) (EApp (EVar "$core.display") (EVar "lx"))) (ELit (LString "`"))))
 (DFunDef false "renderParseProblem" ((PCon "MalformedRadix" (PVar "bad") (PVar "prefix") (PVar "digits"))) (EIf (EBinOp "==" (EApp (EVar "stringLength") (EVar "digits")) (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "malformed radix literal `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "`: no digits follow the "))) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString " prefix; an underscore may only separate digits"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "malformed radix literal `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "`: an underscore cannot follow the "))) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString " prefix; write `"))) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "digits"))) (ELit (LString "`"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "renderParseProblem" ((PCon "MalformedFloat" (PVar "bad") (PVar "good") (PVar "leading"))) (EBlock (DoLet false false (PVar "side") (EIf (EVar "leading") (ELit (LString "precede")) (ELit (LString "follow")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "malformed float literal `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "`: a digit must "))) (EApp (EVar "$core.display") (EVar "side"))) (ELit (LString " the decimal point; write `"))) (EApp (EVar "$core.display") (EVar "good"))) (ELit (LString "`"))))))
@@ -701,3 +736,5 @@ makeParseDiagnostic kind loc = ParseDiagnostic kind loc (problemEdits kind loc)
 (DFunDef false "problemEdits" (PWild PWild) (EListLit))
 (DTypeSig true "makeParseDiagnostic" (TyFun (TyCon "ParseDiagnosticKind") (TyFun (TyCon "Loc") (TyCon "ParseDiagnostic"))))
 (DFunDef false "makeParseDiagnostic" ((PVar "kind") (PVar "loc")) (EApp (EApp (EApp (EVar "ParseDiagnostic") (EVar "kind")) (EVar "loc")) (EApp (EApp (EVar "problemEdits") (EVar "kind")) (EVar "loc"))))
+(DTypeSig false "unseenCharacters" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "unseenCharacters" () (EListLit (ETuple (ELit (LString "﻿")) (ETuple (ELit (LString "U+FEFF")) (ELit (LString "a byte order mark, which an editor does not show; save the file as UTF-8 without one")))) (ETuple (ELit (LString " ")) (ETuple (ELit (LString "U+00A0")) (ELit (LString "a no-break space, which looks like a space; write an ordinary space")))) (ETuple (ELit (LString "​")) (ETuple (ELit (LString "U+200B")) (ELit (LString "a zero-width space, which an editor does not show; delete it"))))))

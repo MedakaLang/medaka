@@ -1412,9 +1412,10 @@ rejection r =
 test "text that is not a pattern in a lambda, do bind or guard bind is a located parse error" =
   expectEach (map nonPatternRow nonPatternRows)
 
+-- What a `let` between brackets is told when [found] stands where its `in` belongs.
 letNeedsIn : String -> String
 letNeedsIn found =
-  "unexpected `\{found}`: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none"
+  "unexpected `\{found}`: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; between brackets a line break does not end a binding, so a block of `let` lines cannot be written there: give each `let` its `in`, or move the block into a function"
 
 test "a let inside an expression without its in says which form it is" = expectEach
   [
@@ -1437,6 +1438,22 @@ test "a let inside an expression without its in says which form it is" = expectE
       expectEqual
         (Err (letNeedsIn ",", (1, 14)))
         (rejection (parseResult "f = [let a = 1, 2]\n")),
+    ),
+    (
+      "a block of let lines as an argument",
+      expectEqual
+        (Err (letNeedsIn ")", (5, 2)))
+        (rejection
+          (parseResult "main =\n  println (\n    let a = 1\n    a + 1\n  )\n")),
+    ),
+    (
+      "outside brackets, no word of them",
+      expectEqual
+        (Err (
+          "unexpected `then`: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none",
+          (1, 14),
+        ))
+        (rejection (parseResult "f = let a = 1 then 2\n")),
     ),
   ]
 
@@ -1493,6 +1510,42 @@ test "a let with its in, and a let that starts a line of a block, still parse" =
         ("a function", "f = (let g n = n + 1 in g 2)\n"),
         ("an annotation", "f = (let a : Int = 1 in a)\n"),
       ])
+
+test "a character an editor does not show is named by its code point" = expectEach
+  [
+    (
+      "a byte order mark",
+      expectEqual
+        (Err (
+          "unexpected character U+FEFF, a byte order mark, which an editor does not show; save the file as UTF-8 without one",
+          (1, 0),
+        ))
+        (rejection (parseResult "\u{feff}x = 1\n")),
+    ),
+    (
+      "a no-break space",
+      expectEqual
+        (Err (
+          "unexpected character U+00A0, a no-break space, which looks like a space; write an ordinary space",
+          (1, 3),
+        ))
+        (rejection (parseResult "x = 1\n")),
+    ),
+    (
+      "a character that shows is quoted",
+      expectEqual
+        (Err ("unexpected character `~`", (1, 4)))
+        (rejection (parseResult "x = ~\n")),
+    ),
+  ]
+
+test "a do bind takes its expression on the next, deeper line" =
+  let oneLine = "f = do\n  x <- Some 7\n  pure x\n"
+  let wrapped = "f = do\n  x <-\n    Some 7\n  pure x\n"
+  expectAll [
+    expectTrue (isOk (parseResult wrapped)),
+    expectEqual (formatSource oneLine) (formatSource wrapped),
+  ]
 
 -- The accepted neighbours: real patterns in the same positions keep parsing.
 test "a real pattern in a lambda, do bind or guard bind still parses" =

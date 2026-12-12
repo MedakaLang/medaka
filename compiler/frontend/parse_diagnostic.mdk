@@ -1,6 +1,7 @@
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Loc(..)}
 import support.source_index.{SourceIndex, offsetToSourcePosition}
+import support.util.{lookupAssoc}
 
 public export data EditApplicability =
   | MachineApplicable
@@ -207,7 +208,10 @@ renderParseProblem (NonAsciiByte ch fixIt) =
 renderParseProblem (BadByteLiteral msg) = msg
 renderParseProblem (ByteLikeIdent old new) =
   "`\{old}` is a byte literal, not an identifier; rename it, for example `\{new}`"
-renderParseProblem (UnexpectedCharacter text) = "unexpected character `\{text}`"
+renderParseProblem (UnexpectedCharacter text) =
+  match lookupAssoc text unseenCharacters
+    Some (code, advice) => "unexpected character \{code}, \{advice}"
+    None => "unexpected character `\{text}`"
 renderParseProblem (WidePattern lx) =
   "integer literal too large for a pattern: `\{lx}` exceeds Int; match it in a guard instead, `x if x == \{lx}`"
 renderParseProblem (MalformedRadix bad prefix digits)
@@ -345,3 +349,30 @@ problemEdits _ _ = []
 export
 makeParseDiagnostic : ParseDiagnosticKind -> Loc -> ParseDiagnostic
 makeParseDiagnostic kind loc = ParseDiagnostic kind loc (problemEdits kind loc)
+
+-- A character that an editor shows as nothing or as a space, so quoting it
+-- would show the reader nothing: its code point, what it is and what to do.
+unseenCharacters : List (String, (String, String))
+unseenCharacters = [
+  (
+    "\u{feff}",
+    (
+      "U+FEFF",
+      "a byte order mark, which an editor does not show; save the file as UTF-8 without one",
+    ),
+  ),
+  (
+    "\u{a0}",
+    (
+      "U+00A0",
+      "a no-break space, which looks like a space; write an ordinary space",
+    ),
+  ),
+  (
+    "\u{200b}",
+    (
+      "U+200B",
+      "a zero-width space, which an editor does not show; delete it",
+    ),
+  ),
+]

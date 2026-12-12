@@ -1,5 +1,5 @@
 # META
-source_lines=5553
+source_lines=5558
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -1692,10 +1692,15 @@ expectLetIn = defer
 
 letInFor : Token -> Parser Unit
 letInFor (TIn | TEof) = expectTok TIn
-letInFor t = failP (letNeedsInMsg (unexpectedTokenMsg t))
+letInFor t = failP (letNeedsInMsg t (unexpectedTokenMsg t))
 
-letNeedsInMsg : String -> String
-letNeedsInMsg found =
+-- A closing bracket or a comma where the `in` belongs says the `let` sits
+-- between brackets, where the lexer emits no line breaks: the block form, which
+-- ends each binding at one, cannot be written there.
+letNeedsInMsg : Token -> String -> String
+letNeedsInMsg (TRParen | TRBracket | TRBrace | TRArray | TComma) found =
+  "\{found}: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; between brackets a line break does not end a binding, so a block of `let` lines cannot be written there: give each `let` its `in`, or move the block into a function"
+letNeedsInMsg _ found =
   "\{found}: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none"
 
 -- IDENT-led: function-let `let f a… = e` (params present), annotated
@@ -4968,7 +4973,7 @@ parseExprStmt = defer
 exprStmtFor : Int -> Expr -> Token -> Parser (List DoStmt)
 exprStmtFor startPos e TLArrow = defer
   advance
-  rhs <- parseExpr
+  rhs <- parseRhsExpr
   stmts <- patOrFail startPos (bindStmts e rhs)
   deferPure stmts
 exprStmtFor startPos e TEqual = defer
@@ -6134,9 +6139,10 @@ parseResultWith mode src tokList offList =
 (DFunDef false "expectLetIn" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "letInFor") (EVar "t")))))
 (DTypeSig false "letInFor" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Unit"))))
 (DFunDef false "letInFor" ((POr (PCon "TIn") (PCon "TEof"))) (EApp (EVar "expectTok") (EVar "TIn")))
-(DFunDef false "letInFor" ((PVar "t")) (EApp (EVar "failP") (EApp (EVar "letNeedsInMsg") (EApp (EVar "unexpectedTokenMsg") (EVar "t")))))
-(DTypeSig false "letNeedsInMsg" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "letNeedsInMsg" ((PVar "found")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ": a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none"))))
+(DFunDef false "letInFor" ((PVar "t")) (EApp (EVar "failP") (EApp (EApp (EVar "letNeedsInMsg") (EVar "t")) (EApp (EVar "unexpectedTokenMsg") (EVar "t")))))
+(DTypeSig false "letNeedsInMsg" (TyFun (TyCon "Token") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "letNeedsInMsg" ((POr (PCon "TRParen") (PCon "TRBracket") (PCon "TRBrace") (PCon "TRArray") (PCon "TComma")) (PVar "found")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ": a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; between brackets a line break does not end a binding, so a block of `let` lines cannot be written there: give each `let` its `in`, or move the block into a function"))))
+(DFunDef false "letNeedsInMsg" (PWild (PVar "found")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ": a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none"))))
 (DTypeSig false "letIdentExpr" (TyFun (TyCon "String") (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "letIdentExpr" ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "parseParamPat"))) (ELam ((PVar "params")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "letIdentExprRest") (EVar "name")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EBinOp "+" (EVar "s") (ELit (LInt 1))))) (EVar "params")) (EVar "t")))))))))))))
 (DTypeSig false "letIdentExprRest" (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Expr")))))))
@@ -7038,7 +7044,7 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "parseExprStmt" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "DoStmt"))))
 (DFunDef false "parseExprStmt" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "startPos")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EApp (EVar "exprStmtFor") (EVar "startPos")) (EVar "e")) (EVar "t")))))))))
 (DTypeSig false "exprStmtFor" (TyFun (TyCon "Int") (TyFun (TyCon "Expr") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "DoStmt")))))))
-(DFunDef false "exprStmtFor" ((PVar "startPos") (PVar "e") (PCon "TLArrow")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "rhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "patOrFail") (EVar "startPos")) (EApp (EApp (EVar "bindStmts") (EVar "e")) (EVar "rhs")))) (ELam ((PVar "stmts")) (EApp (EVar "deferPure") (EVar "stmts")))))))))
+(DFunDef false "exprStmtFor" ((PVar "startPos") (PVar "e") (PCon "TLArrow")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseRhsExpr")) (ELam ((PVar "rhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "patOrFail") (EVar "startPos")) (EApp (EApp (EVar "bindStmts") (EVar "e")) (EVar "rhs")))) (ELam ((PVar "stmts")) (EApp (EVar "deferPure") (EVar "stmts")))))))))
 (DFunDef false "exprStmtFor" ((PVar "startPos") (PVar "e") (PCon "TEqual")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "rhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "assignFromLhs") (EVar "startPos")) (EVar "e")) (EVar "rhs"))) (ELam ((PVar "s")) (EApp (EVar "deferPure") (EListLit (EVar "s"))))))))))
 (DFunDef false "exprStmtFor" (PWild (PVar "e") PWild) (EApp (EVar "deferPure") (EListLit (EApp (EVar "DoExpr") (EVar "e")))))
 (DTypeSig false "bindStmts" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "DoStmt"))))))
@@ -7724,9 +7730,10 @@ parseResultWith mode src tokList offList =
 (DFunDef false "expectLetIn" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "letInFor") (EVar "t")))))
 (DTypeSig false "letInFor" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Unit"))))
 (DFunDef false "letInFor" ((POr (PCon "TIn") (PCon "TEof"))) (EApp (EVar "expectTok") (EVar "TIn")))
-(DFunDef false "letInFor" ((PVar "t")) (EApp (EVar "failP") (EApp (EVar "letNeedsInMsg") (EApp (EVar "unexpectedTokenMsg") (EVar "t")))))
-(DTypeSig false "letNeedsInMsg" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "letNeedsInMsg" ((PVar "found")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ": a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none"))))
+(DFunDef false "letInFor" ((PVar "t")) (EApp (EVar "failP") (EApp (EApp (EVar "letNeedsInMsg") (EVar "t")) (EApp (EVar "unexpectedTokenMsg") (EVar "t")))))
+(DTypeSig false "letNeedsInMsg" (TyFun (TyCon "Token") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "letNeedsInMsg" ((POr (PCon "TRParen") (PCon "TRBracket") (PCon "TRBrace") (PCon "TRArray") (PCon "TComma")) (PVar "found")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ": a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; between brackets a line break does not end a binding, so a block of `let` lines cannot be written there: give each `let` its `in`, or move the block into a function"))))
+(DFunDef false "letNeedsInMsg" (PWild (PVar "found")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ": a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none"))))
 (DTypeSig false "letIdentExpr" (TyFun (TyCon "String") (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "letIdentExpr" ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "parseParamPat"))) (ELam ((PVar "params")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "letIdentExprRest") (EVar "name")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EBinOp "+" (EVar "s") (ELit (LInt 1))))) (EVar "params")) (EVar "t")))))))))))))
 (DTypeSig false "letIdentExprRest" (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Expr")))))))
@@ -8628,7 +8635,7 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "parseExprStmt" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "DoStmt"))))
 (DFunDef false "parseExprStmt" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "startPos")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EApp (EVar "exprStmtFor") (EVar "startPos")) (EVar "e")) (EVar "t")))))))))
 (DTypeSig false "exprStmtFor" (TyFun (TyCon "Int") (TyFun (TyCon "Expr") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "DoStmt")))))))
-(DFunDef false "exprStmtFor" ((PVar "startPos") (PVar "e") (PCon "TLArrow")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "rhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "patOrFail") (EVar "startPos")) (EApp (EApp (EVar "bindStmts") (EVar "e")) (EVar "rhs")))) (ELam ((PVar "stmts")) (EApp (EMethodRef "deferPure") (EVar "stmts")))))))))
+(DFunDef false "exprStmtFor" ((PVar "startPos") (PVar "e") (PCon "TLArrow")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseRhsExpr")) (ELam ((PVar "rhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "patOrFail") (EVar "startPos")) (EApp (EApp (EVar "bindStmts") (EVar "e")) (EVar "rhs")))) (ELam ((PVar "stmts")) (EApp (EMethodRef "deferPure") (EVar "stmts")))))))))
 (DFunDef false "exprStmtFor" ((PVar "startPos") (PVar "e") (PCon "TEqual")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "rhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "assignFromLhs") (EVar "startPos")) (EVar "e")) (EVar "rhs"))) (ELam ((PVar "s")) (EApp (EMethodRef "deferPure") (EListLit (EVar "s"))))))))))
 (DFunDef false "exprStmtFor" (PWild (PVar "e") PWild) (EApp (EMethodRef "deferPure") (EListLit (EApp (EVar "DoExpr") (EVar "e")))))
 (DTypeSig false "bindStmts" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "DoStmt"))))))

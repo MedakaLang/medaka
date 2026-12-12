@@ -257,7 +257,7 @@ letIdentExprRest : String -> Loc -> List Pat -> Token -> ParserE <> Expr
 letIdentRest : String -> Loc -> List Pat -> Expr -> ParserE <> DoStmt
 letInFor : Token -> ParserE <> Unit
 letKind : Token -> ParserE <> DoStmt
-letNeedsInMsg : String -> String
+letNeedsInMsg : Token -> String -> String
 letPat : ParserE <> DoStmt
 letPatExpr : ParserE <> Expr
 letRecDeclClause : ParserE <> (String, List Pat, Expr, Loc)
