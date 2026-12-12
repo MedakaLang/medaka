@@ -1007,6 +1007,12 @@ script and its Python original must agree on JSON, two more differences matter:
 `json.get` returns the first member with a given key where a Python `dict` keeps the
 last, and `json.parse` refuses `NaN` and `Infinity`, which `json.loads` reads.
 
+A file saved with a byte order mark keeps it in the text `readFile` returns, as it
+does in Python's `open(p).read()`, and the first heading or the first column name of
+such a file then does not compare equal to what the script expects.
+`optionOr text (stripPrefix "\u{feff}" text)`, with `stripPrefix` from `string`,
+is the text without it.
+
 Standard output is buffered when it is a pipe or a file, and standard error is not.
 A script's lines still arrive in the order it wrote them: what waits in the buffer
 is written before a line goes to standard error, before a read of standard input,
