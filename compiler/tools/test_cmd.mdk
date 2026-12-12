@@ -324,7 +324,7 @@ import args.{
 }
 import json.{Json(..), jObject, jArray, stringify}
 import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
-import list.{take, drop, nub, indexed, last}
+import list.{take, drop, nub, indexed, last, zipWith}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -5748,7 +5748,10 @@ runTestOne engines report cases filterOpt target =
   let stdlibDir = root ++ "/stdlib"
   let roots = targetSearchRoots stdlibDir target
   let ok = runTest engines report rtPath corePath target roots cases filterOpt
-  if ok then () else stageExit 1
+  if not ok then
+    stageExit 1
+  else if envOr walkAckEnv "" == target then
+    putStrLn (walkAckLine target)
 
 cliAllDoctestRunsOk : List (Engine, RunResult) -> Bool
 cliAllDoctestRunsOk [] = True
@@ -6117,7 +6120,12 @@ testFilesGo engines report _ _ _ cases filterOpt seedOpt files acc =
   let prefix =
     childJobsPrefix (min jobs (length files)) jobs
       ++ childGcMarkersPrefix (envOr "GC_MARKERS" "") jobs
-  let argvs = map (seedEnvArgs () ++ prefix ++ [medaka] ++ _) childArgvs
+  let argvs =
+    zipWith
+      (f argv =>
+        seedEnvArgs () ++ prefix ++ childAckPrefix f ++ [medaka] ++ argv)
+      files
+      childArgvs
   let (failedSoFar, seenSoFar) = acc
   let (WalkOutcome failed seen notMissed) =
     if jobs <= 1 then
@@ -6149,6 +6157,26 @@ childJobsPrefix outer budget =
 childGcMarkersPrefix : String -> Int -> List String
 childGcMarkersPrefix caller budget =
   if caller /= "" || budget <= 1 then [] else ["GC_MARKERS=1"]
+
+-- A walked child that ran its file to the end and passed says so in one line,
+-- which the parent removes from what it shows. A quiet child prints nothing
+-- else for a file with no failing row, so its silence alone does not tell a
+-- finished run from a process that ended early. The variable names the file,
+-- so a `medaka test` that a test of that file starts on another file prints
+-- no line.
+walkAckEnv : String
+walkAckEnv = "MEDAKA_TEST_WALK_ACK"
+
+export
+walkAckLine : String -> String
+walkAckLine file = "medaka test: \{file}: ran to the end"
+
+export
+childAckPrefix : String -> List String
+childAckPrefix file = ["\{walkAckEnv}=\{file}"]
+
+dropAckLine : String -> String -> String
+dropAckLine file out = replaceAll (walkAckLine file ++ "\n") "" out
 
 -- What a directory walk has found so far: some file failed, some child printed
 -- a seed line, and some child was not a filter miss. A child that did not start
@@ -6192,7 +6220,7 @@ testFilesReport (f :: rest) (r :: results) acc =
       ePutStrLn "medaka test: \{f}: failed to start test runner: \{e}"
       WalkOutcome True False True
     Ok (code, out, err) =>
-      let (shown, seenLine) = dropSeedLine out
+      let (shown, seenLine) = dropSeedLine (dropAckLine f out)
       putStr shown
       -- `putStr` writes to buffered <Stdout>; `ePutStr`/`ePutStrLn` below write
       -- straight through to unbuffered <Stderr>. Under a merged capture
@@ -6238,27 +6266,19 @@ childGateFailed file err =
     (l => l == typecheckGateHead file || l == nameGateHead file)
     (splitNl err)
 
--- A child that exits 1 after closing its report only found failing tests; any
--- other status, or no closing line on its stdout, means it did not finish.
--- A closing line is any section's summary, so a child that dies after one
--- section's summary is read as finished and gets no notice. An interpreter
--- panic in a property or `test` body cannot do that: the isolated worker turns
--- it into an errored row and the section still closes. A child that exits 0
--- closed a report too, or printed the empty-file notice (`runDoctests`' header
--- and "(no doctests found)", the whole of a file with no tests); a silent exit
--- 0 is a child that never ran the file.
+-- A child that exits 0 printed the line that says it ran its file to the end
+-- (`walkAckLine`); without it the process ended before the run did. A child
+-- that exits 1 after closing its report only found failing tests; any other
+-- status, or no closing line on its stdout, means it did not finish. A closing
+-- line is any section's summary, so a child that exits 1 after one section's
+-- summary is read as finished and gets no notice. An interpreter panic in a
+-- property or `test` body cannot do that: the isolated worker turns it into an
+-- errored row and the section still closes.
 childDied : String -> Int -> String -> Bool
 childDied file code out
-  | code == 0 =
-    not (anyList (reportClosingLine file) (splitNl out))
-      && not (printedEmptyNotice file (splitNl out))
+  | code == 0 = not (anyList (== walkAckLine file) (splitNl out))
   | otherwise =
     code /= 1 || not (anyList (reportClosingLine file) (splitNl out))
-
-printedEmptyNotice : String -> List String -> Bool
-printedEmptyNotice file outLines =
-  anyList (== "running doctests in \{file}") outLines
-    && anyList (== "  (no doctests found)") outLines
 
 -- A summary line for `file`, or a property result row (the prop phase prints
 -- no summary line, and its rows are the report).
