@@ -443,12 +443,11 @@ and answers how the run ended.
 
 ```medaka
 import bytes as B
-import io.{eprint}
 import process.{OutputStream(..), runOptions, runStreaming}
 
 forward : OutputStream -> B.Bytes -> <Stdout, Stderr> Unit
 forward ChildStdout bytes = B.writeStdoutBytes bytes
-forward ChildStderr bytes = eprint (B.decodeUtf8Lossy bytes)
+forward ChildStderr bytes = B.writeStderrBytes bytes
 
 main =
   let options = { runOptions |
@@ -473,7 +472,9 @@ linking
 Ok (Ended (Exited 3))
 ```
 
-A piece is what one read returned, so a line can arrive in two pieces. The two streams
+A piece is what one read returned, so a line can arrive in two pieces, and so can a
+character of several bytes: `forward` hands the bytes on as they are
+(`writeStdoutBytes`, `writeStderrBytes`) and decodes nothing. The two streams
 are separate pipes: a piece of one and a piece of the other can arrive in either order,
 whichever the child wrote first.
 
