@@ -799,6 +799,30 @@ main =
 4
 ```
 
+Three answers differ from Python's, and only for a negative or a halfway number, so a
+ported script can pass its tests and still be wrong. Integer `/` and `%` round toward
+zero, as in C, where Python's `//` and `%` round down; `math.floorDiv` and
+`math.floorMod` round down. `round` takes a half away from zero, where Python's takes
+it to the even neighbour:
+
+```medaka
+import math.{floorDiv, floorMod}
+
+main =
+  println (debug [(0 - 7) / 2, (0 - 7) % 2])
+  println (debug [floorDiv (0 - 7) 2, floorMod (0 - 7) 2])
+  println (debug [round 0.5, round 1.5, round 2.5])
+```
+
+```medaka-expect
+[-3, -1]
+[-4, 1]
+[1.0, 2.0, 3.0]
+```
+
+Python prints `[-4, 1]` for `[-7 // 2, -7 % 2]` and `[0, 2, 2]` for the three calls of
+`round`.
+
 ### Regular expressions
 
 `regex` uses RE2. Write patterns as raw strings, `r"\d+"`, instead of doubling every
