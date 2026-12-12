@@ -273,6 +273,38 @@ test "an import of a prelude name says the name needs no import" =
       |> map ppResError
       |> sort)
 
+-- `pairs` has `zip` from `seqs` and declares `bump` without exporting it.  Its
+-- sibling uses both with no import of either.
+siblingHintGraph : List (String, List Decl)
+siblingHintGraph = [
+  ("seqs", desugar (parse "export\nzip : Int -> Int\nzip n = n\n")),
+  (
+    "pairs",
+    desugar
+      (parse
+        "import seqs.{zip}\nexport\ntwice : Int -> Int\ntwice n = zip n\nbump : Int -> Int\nbump n = n\n"),
+  ),
+  (
+    "pairs_test",
+    desugar (parse "import pairs.{twice}\nmain = twice (zip (bump 1))\n"),
+  ),
+]
+
+siblingHintWalk : ResolveWalk
+siblingHintWalk = { openWalk catalogDecls scopeCore |
+  rwSibling = [SiblingPair { spSibling = "pairs_test", spSubject = "pairs" }],
+}
+
+test "a sibling's import hint names where its subject has a name from, and the subject for its own" =
+  expectEqual
+    [
+      "unbound variable `bump`; add `import pairs.{bump}`",
+      "unbound variable `zip`; add `import seqs.{zip}`",
+    ]
+    (resolvedErrors (resolveGraph siblingHintWalk siblingHintGraph)
+      |> map ppResError
+      |> sort)
+
 test "a misspelled binding is named in the orphan signature's message" =
   expectEqual
     [

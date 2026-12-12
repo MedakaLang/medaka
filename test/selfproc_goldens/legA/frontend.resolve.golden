@@ -163,6 +163,7 @@ headCtorErrs : Env -> String -> Option Loc -> List ResError
 headOrigin : (String -> Option NameRef) -> String -> TyConOrigin -> TyConOrigin
 headOwner : Env -> String -> (String, String)
 hintFromExports : List (String, List String) -> ResError -> ResError
+hintPastSubject : Map String ModuleExports -> Option (String, List Decl) -> ResError -> ResError
 hintableName : ResError -> List String
 hintableUnboundNames : List ResError -> List String
 ifaceDefaultArityErrors : IfaceMethod -> List ResError
@@ -232,6 +233,7 @@ moduleClass : TrustClasses -> String -> TrustClass
 moduleErrorPair : ResolvedModule -> (String, List ResError)
 moduleGuard : List String -> Map String Unit -> List Decl -> Map String Unit
 moduleTrusted : Bool -> List String -> String -> Bool
+modulesBehind : Map String ModuleExports -> List Decl -> String -> List String
 modulesExportingName : Env -> String -> List String
 modulesExportingType : Env -> String -> List String
 namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
@@ -254,6 +256,7 @@ ownDups : String -> List (String, Option Loc) -> Map String Unit -> List ResErro
 ownInterfaceMethodSpans : List Decl -> List (String, List (String, Option Loc))
 ownInterfaceMethods : List Decl -> List (String, List String)
 ownModuleOrigin : String -> TyConOrigin
+ownValueNames : List Decl -> List String
 ownedBy : String -> List (String, String) -> List (String, (String, String))
 ownedFieldOwners : ModuleExports -> List (String, String) -> List (String, (String, String))
 ownersOf : String -> Map String (List (String, String)) -> List (String, String)

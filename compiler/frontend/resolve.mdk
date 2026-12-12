@@ -150,6 +150,9 @@ import frontend.visibility.{
   nsCtorOrigins,
   exportsIn,
   directIn,
+  directUnder,
+  ExportView(..),
+  nsIfaceMethods,
   buildExports,
   buildExportsWith,
   pubIfaceMethodSets,
@@ -4731,7 +4734,11 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
       buildErrors scope preludeDecls ps.psCoreExports prog
         ++ importErrs
         ++ flatMap (checkDecl env) prog
-  let errs = dedupResErrors (map (privateAmbiguity known subject) errors)
+  let errs =
+    dedupResErrors
+      (map
+        (hintPastSubject known subject << privateAmbiguity known subject)
+        errors)
   (buildExports ps.psCoreExports known modId prog, errs, scope)
 
 -- The test subject of importer [mid] among [siblings]: the subject's id and its
@@ -4745,6 +4752,34 @@ importerSubject siblings mods mid =
   flatMap
     (subj => map (prog => (subj, prog)) (lookupAssoc subj mods))
     (subjectOf siblings mid)
+
+-- A sibling sees the names its subject imports, so the import hint for one of
+-- them would name the subject.  It names instead the modules the subject
+-- imports that export the name: one of them is where the subject has it from.
+hintPastSubject : OrdMap ModuleExports ->
+  Option (String, List Decl) ->
+  ResError ->
+  ResError
+hintPastSubject known (Some (subj, prog)) (e@(UnboundVariableExported n mods loc))
+  | contains subj mods && not (contains n (ownValueNames prog)) =
+    let behind m = if m == subj then modulesBehind known prog n else [m]
+    match dedup (flatMap behind mods)
+      [] => UnboundVariable n loc None
+      sources => UnboundVariableExported n sources loc
+  | otherwise = e
+hintPastSubject _ _ e = e
+
+-- The modules [prog] imports that export the value [n].
+modulesBehind : OrdMap ModuleExports -> List Decl -> String -> List String
+modulesBehind known prog n =
+  flatMap (matchesExport n) (importedModuleValueSets known prog)
+
+-- Every value a module's own declarations bind, exported or not, interface
+-- methods included.
+ownValueNames : List Decl -> List String
+ownValueNames prog =
+  directUnder FullView nsValues prog
+    ++ flatMap snd (directUnder FullView nsIfaceMethods prog)
 
 -- An ambiguity that involves the sibling's subject holding the name privately
 -- is reported as such: the subject's exported view [known] lacks the name.
