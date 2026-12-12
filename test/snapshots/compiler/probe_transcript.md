@@ -1,5 +1,5 @@
 # META
-source_lines=524
+source_lines=523
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -156,9 +156,8 @@ runtimeAlias : String -> String
 runtimeAlias nonce = "NpRuntime_\{probeNameNonce nonce}"
 
 -- The alias a probe reaches the stdlib's `io` under (`ioShimModule`): the
--- runtime catalog exports neither `getEnv` nor a write to standard error, and
--- through the generated dependency a target module named `io` cannot stand in
--- for the stdlib's.
+-- runtime catalog does not export `getEnv`, and through the generated
+-- dependency a target module named `io` cannot stand in for the stdlib's.
 export
 ioAlias : String -> String
 ioAlias nonce = "NpIo_\{probeNameNonce nonce}"

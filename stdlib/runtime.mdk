@@ -36,6 +36,7 @@ extern putStrLn : String -> <Stdout> Unit
 extern ePutStr : String -> <Stderr> Unit
 
 -- | Writes a string and a newline to standard error.
+export
 extern ePutStrLn : String -> <Stderr> Unit
 
 -- | Flushes buffered standard output.

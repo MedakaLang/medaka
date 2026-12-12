@@ -1308,3 +1308,20 @@ test "a test that dies shows what it wrote and names the abort" =
           ],
       ))
       ["native", "vm"])
+
+-- A parameter typed with an alias is generated as the type the alias stands for.
+-- A test file of a stdlib module is built with the module it tests among the
+-- probe's own modules; the probe must still read every other stdlib module's
+-- recorded interface.
+test "a test file under stdlib builds and runs" =
+  expectEach
+    (map
+      (engine => (
+        engine,
+        evalWorkerRun
+          "stdlib test file [\{engine}]"
+          0
+          ["--engines", engine, underRoot "stdlib/array_test.mdk"]
+          ["10/10 passed"],
+      ))
+      ["native", "vm"])

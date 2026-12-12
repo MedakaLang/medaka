@@ -74,8 +74,6 @@ import tools.probe_transcript.{
   endTag,
   freshProbeNonce,
   abortLine,
-  ioAlias,
-  ioShimModule,
   lookupChunk,
   mintNonce,
   noncedPrefix,
@@ -332,7 +330,6 @@ testProbePrefixes = [
   "__tsv_",
   "NpTest_",
   "NpRuntime_",
-  "NpIo_",
   runtimeDependencyPrefix,
 ]
 
@@ -359,7 +356,6 @@ testSection nonce first tests = Section {
   secImports = [
     "import test as \{expectationAlias nonce}",
     "import \{runtimeShimModule nonce} as \{runtimeAlias nonce}",
-    "import \{ioShimModule nonce} as \{ioAlias nonce}",
   ],
   secDecls = testBindings nonce first tests,
   secEntry =
@@ -370,12 +366,14 @@ testSection nonce first tests = Section {
       ],
 }
 
--- The statement that writes [tag] to standard error, through `io` because the
--- runtime catalog exports no write to that stream.  The line break before it
--- ends a line the test left open, so the tag starts a line of its own.
+-- The statement that writes [tag] to standard error.  It goes through the
+-- runtime catalog, as the report does: the catalog imports nothing, so a probe
+-- of a module the stdlib's `io` imports still reads `io`'s recorded interface.
+-- The line break before the tag ends a line the test left open, so the tag
+-- starts a line of its own.
 errorMark : String -> String -> String
 errorMark nonce tag =
-  "\{ioAlias nonce}.eprintln \"\\n\{sentinelLine (noncedPrefix sentinelBase nonce) tag}\""
+  "\{runtimeAlias nonce}.ePutStrLn \"\\n\{sentinelLine (noncedPrefix sentinelBase nonce) tag}\""
 
 bindingName : String -> Int -> String
 bindingName nonce i = "__ts_\{probeNameNonce nonce}_\{intToString i}__"
