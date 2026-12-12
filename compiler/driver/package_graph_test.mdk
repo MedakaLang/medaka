@@ -556,7 +556,7 @@ test "a root of the entry's package that is no package root does not bound the s
       "crypto.sha256")
 
 -- The link `ln` below [dir]/[at], to [target].
-linkAt : String -> String -> String -> <Exec> Result String Unit
+linkAt : String -> String -> String -> <FileWrite> Result String Unit
 linkAt dir at target = makeSymlink target "\{dir}/\{at}"
 
 -- `app/lnk` links to `sub/inner`, and `app/sub` holds a manifest; `app/fy.mdk`
