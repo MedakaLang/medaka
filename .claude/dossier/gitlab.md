@@ -4,7 +4,10 @@
 
 ## Why this exists
 
-The GitHub org was flagged (2026-11), so development continues on GitLab until the flag is lifted.
+The GitHub org was flagged (2026-11), so development continued on GitLab until the flag was lifted
+(2026-12-11). GitLab's `main` and its finished merge requests were then carried back to GitHub in one
+pull request (MedakaLang/medaka#5620), and work lands on GitHub again. What follows records how the
+interim host was reached and operated.
 **GitHub stays primary.** GitLab is an interim host that must merge back, not a replacement. Everything
 below follows from that: GitLab `main` has to remain a descendant of GitHub's `main`.
 

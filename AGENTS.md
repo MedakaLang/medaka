@@ -84,17 +84,13 @@ sh scripts/pr.sh land --number N     # arm auto-merge; wait until merged AND on 
 queue bounce. They exit on the FIRST event with a `verdict:` line: 0 GREEN/MERGED, 1 RED,
 2 CONFLICT, 3 QUEUE_FAILED, 4 HEAD_MOVED, 5 CLOSED, 6 STUCK, 7 TIMEOUT, 8 NOT_ON_MAIN.
 🛠️ **[W-PR-HELPER]** Also `body`/`receipt`/`complete`; see `docs/ops/PR-HELPER.md`.
-🚨 **[W-GITLAB-INTERIM]** While the GitHub org is flagged, work lands on **GitLab** (public; remote
-`gitlab` = `git@gitlab.com:medakalang/medaka.git`). GitHub stays primary, so GitLab `main` only moves
-forward (no force-push, no rewritten history) and issue refs stay GitHub's: write `MedakaLang/medaka#N`,
-never a bare `#N`. `main` takes no direct pushes; an MR lands through the merge train (full suite on the merged
-result). One armed only by push options sits green with no train car: `mr.sh land` adds it with the owner's token, else use the UI.
-```sh
-sh scripts/mr.sh open --title 'T' --land     # create the MR, armed to merge when its pipeline passes
-sh scripts/mr.sh land --iid N                # as one background Bash call; also watch|status|jobs|log
-```
-`pr.sh` is GitHub-only. After `medaka gate balance && make gen-ci`, also run `sh scripts/gitlab_sync_shards.sh --write`
-(the job `gitlab-shard-sync` reds otherwise). Access, settings and traps: `.claude/dossier/gitlab.md`, `docs/ops/MR-HELPER.md`.
+**[W-GITLAB-INTERIM]** The GitHub org is restored (2026-12-11): work lands on GitHub again, through
+[W-PR-FLOW]. GitLab (public; remote `gitlab` = `git@gitlab.com:medakalang/medaka.git`) carried
+development from 2026-11-23 until then and is not a landing path. Its `main` is never force-pushed or
+rewritten, and that period's commits write issue refs as `MedakaLang/medaka#N`. `scripts/mr.sh` is its
+helper (`status|jobs|log` read a merge request); `pr.sh` is GitHub-only. While `.gitlab-ci.yml` is in the
+tree, after `medaka gate balance && make gen-ci` also run `sh scripts/gitlab_sync_shards.sh --write`
+(`test/pr_helper_test.sh` reds on a drifted copy). Details: `.claude/dossier/gitlab.md`, `docs/ops/MR-HELPER.md`.
 - **[W-ARCH-TRAILERS]** Commit-message trailers (not PR-body lines) opt out of the architecture
   ratchet: `Arch-Growth-Override:`, `Arch-Pin-Raise:`, `Hooks-Field:`. See `test/arch_ratchet.sh`.
 
