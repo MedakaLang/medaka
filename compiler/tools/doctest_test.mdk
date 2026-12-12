@@ -46,6 +46,21 @@ test "line-comment doctests still collect their expected output" = expectAll [
     (extracted "-- > f 1\n-- 1\n-- 2\nf x = x\n"),
 ]
 
+test "a lint directive under an example is not part of its expected output" = expectAll
+  [
+    expectEqual
+      [("double 2", Some "4")]
+      (extracted
+        "-- > double 2\n-- 4\n-- lint-disable-next-line rule-missing-signature\ndouble n = n * 2\n"),
+    expectEqual
+      [("double 2", Some "4"), ("double 3", Some "6")]
+      (extracted
+        "-- > double 2\n-- 4\n-- lint-disable-next-line rule-missing-signature\n-- > double 3\n-- 6\ndouble n = n * 2\n"),
+    expectEqual
+      [("note 1", Some "lint-disable is a word here")]
+      (extracted "-- > note 1\n-- lint-disable is a word here\nnote n = n\n"),
+  ]
+
 -- A top-level value must have an empty effect row, and an example may perform
 -- effects, so every synth is a unit function that each engine calls.
 test "a synthesized example is a unit function" = expectAll [

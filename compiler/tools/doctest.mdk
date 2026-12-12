@@ -202,6 +202,11 @@ isBlankComment c = clText c == "--"
 isBlockComment : (Int, String) -> Bool
 isBlockComment c = startsWith "{-" (clText c)
 
+-- A lint directive is an instruction to a tool about the code under it and no
+-- line of an example.
+isLintDirective : (Int, String) -> Bool
+isLintDirective c = startsWith "-- lint-disable-" (clText c)
+
 -- ── Block-comment expansion ────────────────────────────────────────────────
 -- A `{- … -}` lexeme is one entry with embedded newlines.  Re-shape each inner
 -- line into the line-comment form the extractor understands:
@@ -224,7 +229,8 @@ expandLines baseLine i (line :: rest) =
   (baseLine + i, text) :: expandLines baseLine (i + 1) rest
 
 -- ── Phase 1: split into adjacent blocks ─────────────────────────────────────
--- A `--` bare comment or a gap in line numbers ends the current block.
+-- A `--` bare comment, a lint directive or a gap in line numbers ends the
+-- current block.
 
 splitIntoBlocks : List (Int, String) -> List (List (Int, String))
 splitIntoBlocks comments = reverseL (blocksGo [] [] 0 comments)
@@ -237,7 +243,7 @@ blocksGo : List (List (Int, String)) ->
 blocksGo acc current _ [] =
   if isEmptyL current then acc else reverseL current :: acc
 blocksGo acc current lastLine (c :: rest)
-  | isBlankComment c =
+  | isBlankComment c || isLintDirective c =
     let acc2 = if isEmptyL current then acc else reverseL current :: acc
     blocksGo acc2 [] (clLine c) rest
   | isEmptyL current || clLine c == lastLine + 1 =

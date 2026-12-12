@@ -1,5 +1,5 @@
 # META
-source_lines=493
+source_lines=502
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -98,12 +98,21 @@ export
 testPolicyRef : Ref (Option String)
 testPolicyRef = Ref None
 
--- The flag as a spawned `medaka test` or probe build reads it.
+-- The flag as a spawned `medaka test` reads it.
 export
 policyFlagArgs : Unit -> List String
 policyFlagArgs _ = match !testPolicyRef
   Some path => ["--policy", path]
   None => []
+
+-- The words that open a VM probe build, as the worker (`runVmProbeCmd`) reads
+-- them: `build`, or `build-held <policy>` for a run held to a policy.  The
+-- worker's arguments are positional, so the policy is a word and not a flag.
+export
+probeBuildWords : Unit -> List String
+probeBuildWords _ = match !testPolicyRef
+  Some path => ["build-held", path]
+  None => ["build"]
 
 export
 seedEnvArgs : Unit -> List String
@@ -508,6 +517,8 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "testPolicyRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "policyFlagArgs" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "policyFlagArgs" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "--policy")) (EVar "path"))) (arm (PCon "None") () (EListLit))))
+(DTypeSig true "probeBuildWords" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "probeBuildWords" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "build-held")) (EVar "path"))) (arm (PCon "None") () (EListLit (ELit (LString "build"))))))
 (DTypeSig true "seedEnvArgs" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "seedEnvArgs" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_SEED=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
@@ -636,6 +647,8 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "testPolicyRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "policyFlagArgs" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "policyFlagArgs" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "--policy")) (EVar "path"))) (arm (PCon "None") () (EListLit))))
+(DTypeSig true "probeBuildWords" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "probeBuildWords" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "build-held")) (EVar "path"))) (arm (PCon "None") () (EListLit (ELit (LString "build"))))))
 (DTypeSig true "seedEnvArgs" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "seedEnvArgs" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_SEED=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))

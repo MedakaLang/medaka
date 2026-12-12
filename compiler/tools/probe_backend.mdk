@@ -24,7 +24,7 @@ import driver.build_cmd.{
   wasmEmitterUnset,
   wasmToolsRemedy,
 }
-import tools.probe_transcript.{runUnderSeed, policyFlagArgs}
+import tools.probe_transcript.{runUnderSeed, probeBuildWords}
 import tools.doctest.{Engine(..), engineName}
 import support.path.{joinPath}
 import support.util.{envOr}
@@ -83,9 +83,8 @@ buildProbe VmProbe paths _ options = match options.boRealTarget
           paths.bpMedaka,
           "test",
           "--vm-probe",
-          "build",
         ]
-        ++ policyFlagArgs ()
+        ++ probeBuildWords ()
         ++ [paths.bpInput, paths.bpOut, target]
         ++ options.boExtraRoots
     match runUnderSeed argv

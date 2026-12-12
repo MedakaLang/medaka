@@ -94,12 +94,21 @@ export
 testPolicyRef : Ref (Option String)
 testPolicyRef = Ref None
 
--- The flag as a spawned `medaka test` or probe build reads it.
+-- The flag as a spawned `medaka test` reads it.
 export
 policyFlagArgs : Unit -> List String
 policyFlagArgs _ = match !testPolicyRef
   Some path => ["--policy", path]
   None => []
+
+-- The words that open a VM probe build, as the worker (`runVmProbeCmd`) reads
+-- them: `build`, or `build-held <policy>` for a run held to a policy.  The
+-- worker's arguments are positional, so the policy is a word and not a flag.
+export
+probeBuildWords : Unit -> List String
+probeBuildWords _ = match !testPolicyRef
+  Some path => ["build-held", path]
+  None => ["build"]
 
 export
 seedEnvArgs : Unit -> List String

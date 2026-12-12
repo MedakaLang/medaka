@@ -242,7 +242,7 @@ runVmProbeCmd : Bool -> List String -> <IO> Unit
 runVmProbeCmd _ ["run", path] = match executeVmProbe path
   Ok () => ()
   Err reason => runAbort ("VM test probe: " ++ reason)
-runVmProbeCmd sources ("build" :: "--policy" :: policy :: entry :: output :: target :: roots) = runInvocation
+runVmProbeCmd sources ("build-held" :: policy :: entry :: output :: target :: roots) = runInvocation
   (ProbeBuild target roots output)
   sources
   ["--engine", "vm", "--allow-internal", "--policy", policy, entry]
