@@ -1072,7 +1072,9 @@ status 1 for it.
 
 ### Flags and `--help`
 
-`args ()` is the list of arguments after the script's name. For a script with
+`args ()` is the list of arguments after the script's name. Everything after the name
+is the script's, a `--` included: `medaka run tool.mdk -- x` gives `["--", "x"]`, and
+the options of `medaka run` itself (`--policy`) go before the name. For a script with
 flags, describe them once with the `args` module: `script` names the script and
 lists its flags, `withOperands` says what else it takes, and `parseOrExit` reads
 the arguments against that list.
