@@ -2189,6 +2189,13 @@ jobs:
           echo "--- resolved authored message(s) for $base..$head:"
           printf '%s\n' "$msg"
 
+          # Only the override trailers travel. They are all the gate reads
+          # (`budgetTokensFromLines`, compiler/tools/gate_pack.mdk), and the whole
+          # text of a long range does not fit: one environment string is capped
+          # at 128 KiB, and with a larger one every later command of this job
+          # fails to start ("Argument list too long").
+          msg="$(printf '%s\n' "$msg" | grep -E '^[[:space:]]*Gate-Budget-Override: ' || true)"
+
           # Exported even when EMPTY: set-but-empty means "resolved, no override
           # text", which the gate honours as fail-CLOSED. Only an entirely
           # ABSENT variable licenses the HEAD fallback, so a resolution failure
