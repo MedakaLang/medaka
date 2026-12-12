@@ -139,6 +139,21 @@ caseSiblings dir =
       _ => report 3 False
     _ => report 3 False
 
+-- The escaper has its own session once it is `sleep`: `setsid` makes the
+-- session and only then runs its command. Until then it is still in the
+-- parent's group, where a stop would reach it.
+hasEscaped pid = match runVerb "cat" ["/proc/\{intToString pid}/stat"]
+  Ok (0, s, _) => contains "(sleep) " s
+  _ => False
+
+awaitEscaped pid 0 = hasEscaped pid
+awaitEscaped pid tries =
+  if hasEscaped pid then
+    True
+  else
+    sleepMs 10
+    awaitEscaped pid (tries - 1)
+
 -- 4. A setsid escaper is outside the group: it survives until the test kills it.
 caseEscaper dir =
   let esc = "\{dir}/e_esc"
@@ -147,7 +162,7 @@ caseEscaper dir =
     None => report 4 False
     Some p => match readPid esc 500
       Some e =>
-        let before = not (isDead e)
+        let before = awaitEscaped e 500
         let stopped = exitedClean (stop p 3000)
         let survived = not (awaitDead e 50)
         let killer = spawnSh "kill -9 \"$1\"" [intToString e] SameGroup
