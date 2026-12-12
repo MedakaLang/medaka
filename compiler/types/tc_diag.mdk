@@ -34,6 +34,7 @@ import support.ordmap.{omHasKey, omInsert, omLookup, OrdMap}
 import support.util.{anyList, filterList}
 import types.registry.{HeadKey(..)}
 import types.tc_diag_text.{
+  appliedArgs,
   findTupleCand,
   helpText,
   locKey,
@@ -370,13 +371,6 @@ noImplHint mctx iface label [arg] = do
   else
     noImplHintFor mctx label n (appliedArgs arg)
 noImplHint _mctx _ _ _ = None
-
--- How many arguments the head of [t] is applied to.
-appliedArgs : Mono -> Int
-appliedArgs t = match normalize t
-  TApp a _ => 1 + appliedArgs a
-  TQual a _ => appliedArgs a
-  _ => 0
 
 -- The stdlib's interface at the stdlib's type has no remedy a program can
 -- write: the type cannot take `deriving`, and an `impl` would be an orphan

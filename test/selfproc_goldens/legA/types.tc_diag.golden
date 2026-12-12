@@ -1,5 +1,4 @@
 alreadyReportedAt : ModuleCtx -> String -> Option Loc -> Bool
-appliedArgs : Mono -> Int
 boundaryOwnsOpen : ModuleCtx -> Map String Unit -> Int -> Bool
 erredDuring : ModuleCtx -> (Unit -> a) -> (Bool, a)
 firstTupleCallHint : ModuleCtx -> List Mono -> Option (String, Option (Loc, String))
