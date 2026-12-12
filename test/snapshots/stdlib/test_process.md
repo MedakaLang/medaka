@@ -1,5 +1,5 @@
 # META
-source_lines=704
+source_lines=706
 stages=DESUGAR,MARK
 # SOURCE
 {- | Assertions for a test that runs a program.
@@ -19,8 +19,10 @@ stages=DESUGAR,MARK
    floor, and `mdkModuleStem` names the modules of a directory that is not
    limited to test files.
 
-   These assertions spawn a subprocess, which the interpreter does not
-   support, so a file using them runs under `medaka test --native`. -}
+   A file using these assertions runs under `medaka test` as it stands. Under
+   `medaka test --engines vm` it runs when the run is given a policy
+   (`--policy <file>`) that grants what the file performs: `Exec` for a
+   spawn, `FileRead` and `FileWrite` for a scratch directory. -}
 
 import fs.{removeTree}
 import io.{getEnvOr, runVerb}

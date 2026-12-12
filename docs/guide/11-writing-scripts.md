@@ -552,7 +552,9 @@ To read a whole JSON document, use `json.parse` in place of `parseLines`. To wri
 JSON Lines, `json.stringifyLines` is the other half of `parseLines`.
 
 A JSON array is a `JArray` holding an `Array`, not a list. `toList` gives its
-elements as a list: `names (JArray items) = map name (toList items)`.
+elements as a list: `names (JArray items) = map name (toList items)`. An array
+is written `[|1, 2, 3|]`, where `[1, 2, 3]` is a list, and `array.fromList`
+turns one into the other.
 
 ## First round trips
 
@@ -975,6 +977,12 @@ on standard error and exits with status 1. When its reader has gone away, as in
 shell sees status 141, as from any other tool. A program started with `runCommand`
 or `process` is stopped the same way when the reader of its own output leaves.
 
+A script that does not start has no status of its own: `medaka run` exits with
+status 1 when the script does not check, when the policy refuses it, and when the
+arguments before the script's name are wrong, each with the reason on standard
+error. A script whose caller must tell its verdict apart from those does not use
+status 1 for it.
+
 ### Flags and `--help`
 
 `args ()` is the list of arguments after the script's name. For a script with
@@ -1090,6 +1098,12 @@ test "a note is written and read back" = withScratchDir (dir =>
 
 Without the parentheses, `withScratchDir dir => ...` is a function of two
 parameters named `withScratchDir` and `dir`, and `medaka check` says so.
+
+`expectEqual` compares its two values and prints them when they differ, so a type
+of the script's own that a test compares is declared `deriving (Eq, Debug)`. Tuples
+of up to five elements have both; past that, compare a record. `medaka test .` runs
+every `.mdk` file under the directory, a scratch program kept there included, so
+keep those elsewhere.
 
 ### Which engine
 
