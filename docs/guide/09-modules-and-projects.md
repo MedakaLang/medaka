@@ -36,6 +36,10 @@ import greet.*  -- every export
 main = println hello
 ```
 
+`import greet.hello` always means the name `hello` of the module `greet`. A
+module in a subdirectory has a dotted name, and the other shapes import it:
+`import net.http.{get}`, `import net.http.*` or `import net.http as H`.
+
 Day to day, use `import greet.hello` and `import greet.{hello, bye}`. A selective
 import documents what the file uses. `import greet.*` is convenient for a small
 module and worth dropping once the module grows: a later addition to `greet.mdk`

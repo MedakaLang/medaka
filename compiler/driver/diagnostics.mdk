@@ -158,6 +158,7 @@ import driver.loader.{
   stdlibOwnership,
   targetSearchRoots,
   findImportLoc,
+  nestedImportNote,
   unknownModuleIdOf,
   availableModulesText,
   availableModulesHint,
@@ -1632,14 +1633,19 @@ loadErrorDiag stdlibDir tsrc target (LoadMsg e) = match unknownModuleIdOf e
     let hint = match stdlibDir
       None => ""
       Some dir => availableModulesHint dir
+    let decls = parseLocated tsrc
+    let project = findProjectRootOrSelf (dirOf target)
+    let roots = match stdlibDir
+      None => [project]
+      Some dir => [project, dir]
     (
       target,
       tsrc,
       mkDiag
         SevError
         RModuleLoad
-        (e ++ hint)
-        (findImportLoc mid (parseLocated tsrc)),
+        (e ++ nestedImportNote roots mid decls ++ hint)
+        (findImportLoc mid decls),
     )
 loadErrorDiag _ tsrc target le = match loadErrorSite target le
   Some (code, e, file, fsrc, loc) =>

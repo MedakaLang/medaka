@@ -1,5 +1,5 @@
 # META
-source_lines=3489
+source_lines=3516
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -369,6 +369,33 @@ findImportLoc mid ((DUse _ path loc) :: rest) =
   if useModId path == mid then Some loc else findImportLoc mid rest
 findImportLoc mid ((DAttrib _ d) :: rest) = findImportLoc mid (d :: rest)
 findImportLoc mid (_ :: rest) = findImportLoc mid rest
+
+-- What to add to "unknown module: [mid]" when the import that named it is
+-- `import a.b` and one of [roots] holds a directory `a`: that form takes the
+-- name `b` from the module `a`, and the modules under `a/` are named by the
+-- other forms.
+export
+nestedImportNote : List String -> String -> List Decl -> <IO> String
+nestedImportNote roots mid decls = match dottedImportOf mid decls
+  Some ns if holdsModules mid roots =>
+    let whole = joinDot ns
+    "; `import \{whole}` takes the name `\{lastOr "" ns}` from a module `\{mid}`, and `\{mid}` is a directory of modules: to import the module `\{whole}`, write `import \{whole}.{name}`, `import \{whole}.*` or `import \{whole} as M`"
+  _ => ""
+
+-- The segments of the first `import a.b` whose module is [mid].
+dottedImportOf : String -> List Decl -> Option (List String)
+dottedImportOf _ [] = None
+dottedImportOf mid ((DUse _ (path@(UseName (ns@(_ :: _ :: _)))) _) :: rest) =
+  if useModId path == mid then Some ns else dottedImportOf mid rest
+dottedImportOf mid ((DAttrib _ d) :: rest) = dottedImportOf mid (d :: rest)
+dottedImportOf mid (_ :: rest) = dottedImportOf mid rest
+
+holdsModules : String -> List String -> <IO> Bool
+holdsModules _ [] = False
+holdsModules mid (root :: rest) =
+  match listDir "\{root}/\{joinSlash (splitOnChar "." mid)}"
+    Ok _ => True
+    Err _ => holdsModules mid rest
 
 -- ── F: available-module hint enumeration ────────────────────────────────────
 -- List the importable stdlib module ids, which build the "available
@@ -3570,6 +3597,16 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "findImportLoc" ((PVar "mid") (PCons (PCon "DUse" PWild (PVar "path") (PVar "loc")) (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (EVar "mid")) (EApp (EVar "Some") (EVar "loc")) (EApp (EApp (EVar "findImportLoc") (EVar "mid")) (EVar "rest"))))
 (DFunDef false "findImportLoc" ((PVar "mid") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "findImportLoc") (EVar "mid")) (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "findImportLoc" ((PVar "mid") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "findImportLoc") (EVar "mid")) (EVar "rest")))
+(DTypeSig true "nestedImportNote" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "String"))))))
+(DFunDef false "nestedImportNote" ((PVar "roots") (PVar "mid") (PVar "decls")) (EMatch (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EVar "decls")) (arm (PCon "Some" (PVar "ns")) ((GBool (EApp (EApp (EVar "holdsModules") (EVar "mid")) (EVar "roots")))) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "joinDot") (EVar "ns"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; `import ")) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString "` takes the name `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "lastOr") (ELit (LString ""))) (EVar "ns")))) (ELit (LString "` from a module `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "`, and `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "` is a directory of modules: to import the module `"))) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString "`, write `import "))) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString ".{name}`, `import "))) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString ".*` or `import "))) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString " as M`")))))) (arm PWild () (ELit (LString "")))))
+(DTypeSig false "dottedImportOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "dottedImportOf" (PWild (PList)) (EVar "None"))
+(DFunDef false "dottedImportOf" ((PVar "mid") (PCons (PCon "DUse" PWild (PAs "path" (PCon "UseName" (PAs "ns" (PCons PWild (PCons PWild PWild))))) PWild) (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (EVar "mid")) (EApp (EVar "Some") (EVar "ns")) (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EVar "rest"))))
+(DFunDef false "dottedImportOf" ((PVar "mid") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EBinOp "::" (EVar "d") (EVar "rest"))))
+(DFunDef false "dottedImportOf" ((PVar "mid") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EVar "rest")))
+(DTypeSig false "holdsModules" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))
+(DFunDef false "holdsModules" (PWild (PList)) (EVar "False"))
+(DFunDef false "holdsModules" ((PVar "mid") (PCons (PVar "root") (PVar "rest"))) (EMatch (EApp (EVar "listDir") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "joinSlash") (EApp (EApp (EVar "splitOnChar") (ELit (LString "."))) (EVar "mid"))))) (ELit (LString "")))) (arm (PCon "Ok" PWild) () (EVar "True")) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "holdsModules") (EVar "mid")) (EVar "rest")))))
 (DTypeSig true "availableModuleIds" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "availableModuleIds" ((PVar "stdlibDir")) (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "moduleIdsUnder") (EListLit (ELit (LString "core")) (ELit (LString "runtime")))) (EVar "stdlibDir")) (ELit (LString "")))))
 (DTypeSig false "moduleIdsUnder" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
@@ -4237,6 +4274,16 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "findImportLoc" ((PVar "mid") (PCons (PCon "DUse" PWild (PVar "path") (PVar "loc")) (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (EVar "mid")) (EApp (EVar "Some") (EVar "loc")) (EApp (EApp (EVar "findImportLoc") (EVar "mid")) (EVar "rest"))))
 (DFunDef false "findImportLoc" ((PVar "mid") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "findImportLoc") (EVar "mid")) (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "findImportLoc" ((PVar "mid") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "findImportLoc") (EVar "mid")) (EVar "rest")))
+(DTypeSig true "nestedImportNote" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "String"))))))
+(DFunDef false "nestedImportNote" ((PVar "roots") (PVar "mid") (PVar "decls")) (EMatch (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EVar "decls")) (arm (PCon "Some" (PVar "ns")) ((GBool (EApp (EApp (EVar "holdsModules") (EVar "mid")) (EVar "roots")))) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "joinDot") (EVar "ns"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; `import ")) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString "` takes the name `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "lastOr") (ELit (LString ""))) (EVar "ns")))) (ELit (LString "` from a module `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "`, and `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "` is a directory of modules: to import the module `"))) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString "`, write `import "))) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString ".{name}`, `import "))) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString ".*` or `import "))) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString " as M`")))))) (arm PWild () (ELit (LString "")))))
+(DTypeSig false "dottedImportOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "dottedImportOf" (PWild (PList)) (EVar "None"))
+(DFunDef false "dottedImportOf" ((PVar "mid") (PCons (PCon "DUse" PWild (PAs "path" (PCon "UseName" (PAs "ns" (PCons PWild (PCons PWild PWild))))) PWild) (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (EVar "mid")) (EApp (EVar "Some") (EVar "ns")) (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EVar "rest"))))
+(DFunDef false "dottedImportOf" ((PVar "mid") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EBinOp "::" (EVar "d") (EVar "rest"))))
+(DFunDef false "dottedImportOf" ((PVar "mid") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EVar "rest")))
+(DTypeSig false "holdsModules" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))
+(DFunDef false "holdsModules" (PWild (PList)) (EVar "False"))
+(DFunDef false "holdsModules" ((PVar "mid") (PCons (PVar "root") (PVar "rest"))) (EMatch (EApp (EVar "listDir") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "joinSlash") (EApp (EApp (EVar "splitOnChar") (ELit (LString "."))) (EVar "mid"))))) (ELit (LString "")))) (arm (PCon "Ok" PWild) () (EVar "True")) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "holdsModules") (EVar "mid")) (EVar "rest")))))
 (DTypeSig true "availableModuleIds" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "availableModuleIds" ((PVar "stdlibDir")) (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "moduleIdsUnder") (EListLit (ELit (LString "core")) (ELit (LString "runtime")))) (EVar "stdlibDir")) (ELit (LString "")))))
 (DTypeSig false "moduleIdsUnder" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))

@@ -2134,3 +2134,42 @@ test "a text with no directory reads neither the working directory's module nor 
       textLoadInSays "import util.{f}\n\nmain = f\n" "unknown module: util",
     ),
   ]
+
+-- What `medaka check` writes for [entry], a file of a project in [dir] that
+-- also holds the module `shapes.area`.
+checkBesideNested : String ->
+  String ->
+  <Exec, IO, FileWrite> Result String String
+checkBesideNested dir entry = do
+  _ <- mkdirAll "\{dir}/shapes"
+  _ <- writeFile "\{dir}/shapes/area.mdk" "export square n = n * n\n"
+  _ <- writeFile "\{dir}/main.mdk" entry
+  (_, out, err) <- boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"]
+  pure (out ++ err)
+
+-- Whether what `medaka check` writes for [entry] (`checkBesideNested`) holds
+-- every one of [needles].
+nestedSays : String ->
+  String ->
+  List String ->
+  <Exec, IO, FileWrite> Expectation
+nestedSays dir entry needles = match checkBesideNested dir entry
+  Ok text => expectTextContainsAll needles text
+  Err e => fail "could not run: \{e}"
+
+test "an unknown module that is a directory of modules says how a nested module is imported" = withScratchDir
+  (dir => expectEach [
+    (
+      "the directory holds modules",
+      nestedSays dir "import shapes.area\n\nmain = 1\n" [
+        "unknown module: shapes; `import shapes.area` takes the name `area` from a module `shapes`, and `shapes` is a directory of modules",
+        "write `import shapes.area.{name}`, `import shapes.area.*` or `import shapes.area as M`",
+      ],
+    ),
+    (
+      "no such directory",
+      nestedSays dir "import nosuch.area\n\nmain = 1\n" [
+        "unknown module: nosuch; available modules:",
+      ],
+    ),
+  ])
