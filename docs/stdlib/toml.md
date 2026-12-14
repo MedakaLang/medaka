@@ -15,12 +15,17 @@ A key, and each segment of a header, is a bare key (`A-Za-z0-9_-`), a
 basic-quoted key with its escapes decoded, or a literal-quoted key:
 `"stdc++" = ""` and `'m' = ""` read the keys stdc++ and m, and
 `["target"]` is the table target. Any other spelling is an error, and so
-is a decoded key or segment that is empty or holds a `.`, which the flat
-names below could not tell from a dotted key.
+is a decoded key or segment that is empty. A key written with a `.` outside
+quotes (`a.b = 1`) is a dotted key, which is not read.
 
 The parsed `Toml` is a flat list of keys and values, with every key
 qualified by its section: `name` under `[package]` is `"package.name"`,
 and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`.
+A key or header segment that holds a `.` or starts with a `"` is written in quotes
+inside the qualified name, with `\` and `"` escaped by a `\`, so the name
+splits back into the segments written: `"lodash.merge" = "^1"` under
+`[deps]` is `deps."lodash.merge"`, which is not the key `merge` under
+`[deps.lodash]`.
 `getString`, `getInt`, `getBool` and `getArray` look a value up by that
 qualified key; `tableCount` and
 `tableEntry` work with array-of-table entries. There is no writer.
@@ -101,6 +106,33 @@ reader that reports a repeat in its own words.
 ```medaka
 > parseKeepingRepeats "port = 80\nport = 8080"
 Ok (Toml [("port", TInt 80), ("port", TInt 8080)])
+```
+
+### `keySegments`
+
+```
+keySegments : String -> List String
+keySegments name
+```
+
+The segments of a qualified key name, as they were written: the inverse
+of the names `parse` gives. A segment written in quotes comes back without
+them, with its escapes decoded, so a key whose name holds a `.` is one
+segment.
+
+```medaka
+> keySegments "package.name"
+["package", "name"]
+```
+
+```medaka
+> keySegments "deps.\"lodash.merge\".version"
+["deps", "lodash.merge", "version"]
+```
+
+```medaka
+> keySegments "gate.0.name"
+["gate", "0", "name"]
 ```
 
 ## Accessors

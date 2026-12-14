@@ -219,13 +219,127 @@ test "a key that is no TOML key is refused and says to quote it" = expectEach [
   ),
 ]
 
+test "a quoted key may hold a dot, and its name keeps the quotes" = expectEach [
+  (
+    "a basic-quoted key",
+    expectEqual
+      (Ok (Toml [("deps.\"lodash.merge\"", TString "^1")]))
+      (parse "[deps]\n\"lodash.merge\" = \"^1\""),
+  ),
+  (
+    "a literal-quoted key",
+    expectEqual (Ok (Toml [("\"a.b\"", TInt 1)])) (parse "'a.b' = 1"),
+  ),
+  (
+    "an escaped dot",
+    expectEqual (Ok (Toml [("\"a.b\"", TInt 1)])) (parse "\"a\\u002eb\" = 1"),
+  ),
+  (
+    "a header segment",
+    expectEqual
+      (Ok (Toml [("deps.\"lodash.merge\".version", TString "^1")]))
+      (parse "[deps.\"lodash.merge\"]\nversion = \"^1\""),
+  ),
+  (
+    "an array-of-tables segment",
+    expectEqual
+      (Ok (Toml [("deps.\"a.b\".0.k", TInt 1)]))
+      (parse "[[deps.'a.b']]\nk = 1"),
+  ),
+  (
+    "a key holding a quote and a backslash",
+    expectEqual
+      (Ok (Toml [("\"a\\\"\\\\.b\"", TInt 1)]))
+      (parse "'a\"\\.b' = 1"),
+  ),
+  (
+    "a key that starts with a quote is quoted, so no segment is mistaken for one",
+    expectEqual (Ok (Toml [("\"\\\"x\"", TInt 1)])) (parse "'\"x' = 1"),
+  ),
+  (
+    "a key with a quote inside and no dot is as it was",
+    expectEqual (Ok (Toml [("a\"b", TInt 1)])) (parse "'a\"b' = 1"),
+  ),
+  (
+    "two segments are not one quoted segment",
+    expectEqual
+      (Ok (Toml [("\"\\\"x\".y\"", TInt 1)]))
+      (parse "['\"x']\n'y\"' = 1"),
+  ),
+  (
+    "and one quoted segment is not two",
+    expectEqual (Ok (Toml [("\"x.y\"", TInt 1)])) (parse "'x.y' = 1"),
+  ),
+  (
+    "a lookup by the quoted name",
+    expectOkThen
+      (doc =>
+        expectEqual
+          [Some "^1", None]
+          [
+            getString "deps.\"lodash.merge\"" doc,
+            getString "deps.lodash.merge" doc,
+          ])
+      (parse "[deps]\n\"lodash.merge\" = \"^1\""),
+  ),
+]
+
+-- A quoted key that holds a dot is not the dotted path of the same text.
+test "a quoted key holding a dot is not a dotted table path" = expectEach [
+  (
+    "key beside a table",
+    expectEqual
+      (Ok
+        (Toml [
+          ("deps.\"lodash.merge\"", TInt 1),
+          ("deps.lodash.merge", TInt 2),
+        ]))
+      (parse "[deps]\n\"lodash.merge\" = 1\n[deps.lodash]\nmerge = 2"),
+  ),
+  (
+    "key and table of the same text",
+    expectEqual
+      (Ok (Toml [("\"a.b\"", TInt 1), ("a.b.k", TInt 2)]))
+      (parse "\"a.b\" = 1\n[a.b]\nk = 2"),
+  ),
+  (
+    "a key that would be an array entry's field",
+    expectEqual
+      (Ok (Toml [("\"gate.0.name\"", TString "x")]))
+      (parse "\"gate.0.name\" = \"x\""),
+  ),
+  (
+    "so it is no array-of-tables entry",
+    expectOkThen
+      (doc => expectEqual 0 (tableCount "gate" doc))
+      (parse "\"gate.0.name\" = \"x\""),
+  ),
+  (
+    "a segment of a table inside an array of tables is still found",
+    expectErrContains
+      "table 'a.\"b.c\"' is opened twice"
+      (parse "[a.\"b.c\"]\n[a.\"b.c\"]"),
+  ),
+  (
+    "a table written twice under a dotted segment",
+    expectErrContains
+      "inside an element of `[[a]]`"
+      (parse "[[a]]\n[a.\"b.c\"]\n[a.\"b.c\"]"),
+  ),
+  (
+    "a key and a table of the same quoted name",
+    expectErrContains
+      "'\"a.b\"' is written as a key"
+      (parse "\"a.b\" = 1\n[\"a.b\"]"),
+  ),
+  (
+    "a key and a table below it",
+    expectErrContains "is written as a key" (parse "\"a.b\" = 1\n[\"a.b\".c]"),
+  ),
+]
+
 test "a key that is empty or dotted is refused" = expectEach [
   ("empty", expectErrContains "empty key" (parse "\"\" = 1")),
-  ("a dot", expectErrContains "key 'a.b' holds a '.'" (parse "\"a.b\" = 1")),
-  (
-    "a literal dot",
-    expectErrContains "key 'a.b' holds a '.'" (parse "'a.b' = 1"),
-  ),
   ("a dotted bare key", expectErrContains "dotted key 'a.b'" (parse "a.b = 1")),
   (
     "a quoted segment, dotted",
@@ -306,10 +420,6 @@ test "a table name that is no TOML name is refused" = expectEach [
   (
     "an empty quoted segment",
     expectErrContains "table name '\"\"'" (parse "[\"\"]"),
-  ),
-  (
-    "a quoted segment holding a dot",
-    expectErrContains "table name '\"a.b\"'" (parse "[\"a.b\"]"),
   ),
   ("a plus sign", expectErrContains "is not a TOML table name" (parse "[a+b]")),
   (

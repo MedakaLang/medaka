@@ -1647,6 +1647,7 @@ A reader for a subset of TOML.
 - [`Toml`](toml.md#toml-1): `data Toml`
 - [`parse`](toml.md#parse): `String -> Result String Toml`
 - [`parseKeepingRepeats`](toml.md#parsekeepingrepeats): `String -> Result String Toml`
+- [`keySegments`](toml.md#keysegments): `String -> List String`
 - [`getString`](toml.md#getstring): `String -> Toml -> Option String`
 - [`getArray`](toml.md#getarray): `String -> Toml -> Option (List String)`
 - [`getInt`](toml.md#getint): `String -> Toml -> Option Int`

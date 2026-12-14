@@ -1,5 +1,5 @@
 # META
-source_lines=176
+source_lines=185
 stages=DESUGAR,MARK
 # SOURCE
 -- The policy file `medaka run --policy <file>` reads: what the run may perform,
@@ -30,9 +30,9 @@ stages=DESUGAR,MARK
 -- the label's declared domain is known: an array is one set on a Set domain
 -- and one entry per element on any other.
 
-import toml.{Toml(..), TomlValue(..), parseKeepingRepeats}
-import string.{split}
-import list.{nub}
+import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
+import string.{contains, split}
+import list.{last, nub}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.capability_manifest.{FrozenAtom(..)}
 import types.effect_domain.{Param(..)}
@@ -73,7 +73,7 @@ declaredLabels : List (String, TomlValue) -> List String
 declaredLabels rows =
   nub
     (filterMap
-      ((key, _) => match split "." key
+      ((key, _) => match keySegments key
         "package" :: "capabilities" :: label :: _ => Some label
         _ => None)
       rows)
@@ -82,7 +82,9 @@ grantsOf : List (String, TomlValue) -> Result String (M.Map String Grant)
 grantsOf rows0 = go rows0 empty
   where
     go [] grants = Ok grants
-    go ((key, value) :: rest) grants = match split "." key
+    go ((key, value) :: rest) grants = match keySegments key
+      "agent" :: "capabilities" :: label :: _ if contains "." label =>
+        Err (qualifiedLabel label)
       ["agent", "capabilities", label] => do
         grant <- labelGrant label value
         if M.has label grants then
@@ -100,6 +102,13 @@ grantsOf rows0 = go rows0 empty
         Err
           "`[agent.\{table}]` is not a table `medaka run --policy` reads; it reads `[agent.capabilities]`"
       _ => go rest grants
+
+-- A policy grants a label by its name alone (`policyEntries`), so a key that
+-- puts a module in front of one grants nothing it could mean.
+qualifiedLabel : String -> String
+qualifiedLabel label =
+  let bare = optionOr label (last (split "." label))
+  "`\"\{label}\"` under `[agent.capabilities]` is no label a policy grants: a policy names a label alone, so write `\{bare}`, which grants the label `\{bare}` of every module"
 
 twiceGranted : String -> String
 twiceGranted label =
@@ -180,9 +189,9 @@ alternatives schema ((axis, elements) :: rest) =
   flatMap (choice => map ((axis, choice) :: _) later) choices
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parseKeepingRepeats" false))))
-(DUse false (UseGroup ("string") ((mem "split" false))))
-(DUse false (UseGroup ("list") ((mem "nub" false))))
+(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parseKeepingRepeats" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "split" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "nub" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "FrozenAtom" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -199,9 +208,11 @@ alternatives schema ((axis, elements) :: rest) =
 (DTypeSig true "readPolicy" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy")))))
 (DFunDef false "readPolicy" ((PVar "file") (PVar "text")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "Toml" (PVar "rows"))) () (EMatch (EApp (EVar "grantsOf") (EVar "rows")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "grants")) () (EApp (EVar "Ok") (ERecordCreate "RunPolicy" ((fa "file" (EVar "file")) (fa "grants" (EApp (EVar "M.entries") (EVar "grants"))) (fa "declared" (EApp (EVar "declaredLabels") (EVar "rows")))))))))))
 (DTypeSig false "declaredLabels" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "declaredLabels" ((PVar "rows")) (EApp (EVar "nub") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "key") PWild)) (EMatch (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "key")) (arm (PCons (PLit (LString "package")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) () (EApp (EVar "Some") (EVar "label"))) (arm PWild () (EVar "None"))))) (EVar "rows"))))
+(DFunDef false "declaredLabels" ((PVar "rows")) (EApp (EVar "nub") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "key") PWild)) (EMatch (EApp (EVar "keySegments") (EVar "key")) (arm (PCons (PLit (LString "package")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) () (EApp (EVar "Some") (EVar "label"))) (arm PWild () (EVar "None"))))) (EVar "rows"))))
 (DTypeSig false "grantsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Grant")))))
-(DFunDef false "grantsOf" ((PVar "rows0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "grants")) (EApp (EVar "Ok") (EVar "grants"))) (clause ((PCons (PTuple (PVar "key") (PVar "value")) (PVar "rest")) (PVar "grants")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "key")) (arm (PList (PLit (LString "agent")) (PLit (LString "capabilities")) (PVar "label")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "labelGrant") (EVar "label")) (EVar "value"))) (ELam ((PVar "grant")) (EIf (EApp (EApp (EVar "M.has") (EVar "label")) (EVar "grants")) (EApp (EVar "Err") (EApp (EVar "twiceGranted") (EVar "label"))) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "M.set") (EVar "label")) (EVar "grant")) (EVar "grants"))))))) (arm (PList (PLit (LString "agent")) (PLit (LString "capabilities")) (PVar "label") (PVar "axis")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "axisElements") (EVar "label")) (EVar "axis")) (EVar "value"))) (ELam ((PVar "elements")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "withAxis") (EVar "label")) (EVar "axis")) (EVar "elements")) (EVar "grants"))) (ELam ((PVar "added")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "added"))))))) (arm (PCons (PLit (LString "agent")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`[agent.capabilities.")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "]` has a table inside it; an axis of `"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "` is one key with a string or an array of strings"))))) (arm (PCons (PLit (LString "agent")) (PCons (PVar "table") PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`[agent.")) (EApp (EVar "$core.display") (EVar "table"))) (ELit (LString "]` is not a table `medaka run --policy` reads; it reads `[agent.capabilities]`"))))) (arm PWild () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "grants"))))))) (EApp (EApp (EVar "go") (EVar "rows0")) (EVar "empty"))))
+(DFunDef false "grantsOf" ((PVar "rows0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "grants")) (EApp (EVar "Ok") (EVar "grants"))) (clause ((PCons (PTuple (PVar "key") (PVar "value")) (PVar "rest")) (PVar "grants")) (EMatch (EApp (EVar "keySegments") (EVar "key")) (arm (PCons (PLit (LString "agent")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) ((GBool (EApp (EApp (EVar "contains") (ELit (LString "."))) (EVar "label")))) (EApp (EVar "Err") (EApp (EVar "qualifiedLabel") (EVar "label")))) (arm (PList (PLit (LString "agent")) (PLit (LString "capabilities")) (PVar "label")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "labelGrant") (EVar "label")) (EVar "value"))) (ELam ((PVar "grant")) (EIf (EApp (EApp (EVar "M.has") (EVar "label")) (EVar "grants")) (EApp (EVar "Err") (EApp (EVar "twiceGranted") (EVar "label"))) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "M.set") (EVar "label")) (EVar "grant")) (EVar "grants"))))))) (arm (PList (PLit (LString "agent")) (PLit (LString "capabilities")) (PVar "label") (PVar "axis")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "axisElements") (EVar "label")) (EVar "axis")) (EVar "value"))) (ELam ((PVar "elements")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "withAxis") (EVar "label")) (EVar "axis")) (EVar "elements")) (EVar "grants"))) (ELam ((PVar "added")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "added"))))))) (arm (PCons (PLit (LString "agent")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`[agent.capabilities.")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "]` has a table inside it; an axis of `"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "` is one key with a string or an array of strings"))))) (arm (PCons (PLit (LString "agent")) (PCons (PVar "table") PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`[agent.")) (EApp (EVar "$core.display") (EVar "table"))) (ELit (LString "]` is not a table `medaka run --policy` reads; it reads `[agent.capabilities]`"))))) (arm PWild () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "grants"))))))) (EApp (EApp (EVar "go") (EVar "rows0")) (EVar "empty"))))
+(DTypeSig false "qualifiedLabel" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "qualifiedLabel" ((PVar "label")) (EBlock (DoLet false false (PVar "bare") (EApp (EApp (EVar "optionOr") (EVar "label")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "label"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`\"")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "\"` under `[agent.capabilities]` is no label a policy grants: a policy names a label alone, so write `"))) (EApp (EVar "$core.display") (EVar "bare"))) (ELit (LString "`, which grants the label `"))) (EApp (EVar "$core.display") (EVar "bare"))) (ELit (LString "` of every module"))))))
 (DTypeSig false "twiceGranted" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "twiceGranted" ((PVar "label")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "` is granted both as a key and as a table under `[agent.capabilities]`; write one of them"))))
 (DTypeSig false "labelGrant" (TyFun (TyCon "String") (TyFun (TyCon "TomlValue") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Grant")))))
@@ -230,9 +241,9 @@ alternatives schema ((axis, elements) :: rest) =
 (DFunDef false "alternatives" ((PVar "schema") (PCons (PTuple (PVar "axis") (PVar "elements")) (PVar "rest"))) (EBlock (DoLet false false (PVar "later") (EApp (EApp (EVar "alternatives") (EVar "schema")) (EVar "rest"))) (DoLet false false (PVar "choices") (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "axis")) (EVar "schema")) (arm (PCon "Some" (PCon "PSet" PWild)) () (EListLit (EApp (EVar "EPSet") (EVar "elements")))) (arm PWild () (EApp (EApp (EVar "map") (EVar "EPLit")) (EVar "elements"))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "choice")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "axis") (EVar "choice")) (EVar "$sec$s")))) (EVar "later")))) (EVar "choices")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parseKeepingRepeats" false))))
-(DUse false (UseGroup ("string") ((mem "split" false))))
-(DUse false (UseGroup ("list") ((mem "nub" false))))
+(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parseKeepingRepeats" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "split" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "nub" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "FrozenAtom" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -249,9 +260,11 @@ alternatives schema ((axis, elements) :: rest) =
 (DTypeSig true "readPolicy" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy")))))
 (DFunDef false "readPolicy" ((PVar "file") (PVar "text")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "Toml" (PVar "rows"))) () (EMatch (EApp (EVar "grantsOf") (EVar "rows")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "grants")) () (EApp (EVar "Ok") (ERecordCreate "RunPolicy" ((fa "file" (EVar "file")) (fa "grants" (EApp (EVar "M.entries") (EVar "grants"))) (fa "declared" (EApp (EVar "declaredLabels") (EVar "rows")))))))))))
 (DTypeSig false "declaredLabels" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "declaredLabels" ((PVar "rows")) (EApp (EVar "nub") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "key") PWild)) (EMatch (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "key")) (arm (PCons (PLit (LString "package")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) () (EApp (EVar "Some") (EVar "label"))) (arm PWild () (EVar "None"))))) (EVar "rows"))))
+(DFunDef false "declaredLabels" ((PVar "rows")) (EApp (EVar "nub") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "key") PWild)) (EMatch (EApp (EVar "keySegments") (EVar "key")) (arm (PCons (PLit (LString "package")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) () (EApp (EVar "Some") (EVar "label"))) (arm PWild () (EVar "None"))))) (EVar "rows"))))
 (DTypeSig false "grantsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Grant")))))
-(DFunDef false "grantsOf" ((PVar "rows0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "grants")) (EApp (EVar "Ok") (EVar "grants"))) (clause ((PCons (PTuple (PVar "key") (PVar "value")) (PVar "rest")) (PVar "grants")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "key")) (arm (PList (PLit (LString "agent")) (PLit (LString "capabilities")) (PVar "label")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "labelGrant") (EVar "label")) (EVar "value"))) (ELam ((PVar "grant")) (EIf (EApp (EApp (EVar "M.has") (EVar "label")) (EVar "grants")) (EApp (EVar "Err") (EApp (EVar "twiceGranted") (EVar "label"))) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "M.set") (EVar "label")) (EVar "grant")) (EVar "grants"))))))) (arm (PList (PLit (LString "agent")) (PLit (LString "capabilities")) (PVar "label") (PVar "axis")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "axisElements") (EVar "label")) (EVar "axis")) (EVar "value"))) (ELam ((PVar "elements")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "withAxis") (EVar "label")) (EVar "axis")) (EVar "elements")) (EVar "grants"))) (ELam ((PVar "added")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "added"))))))) (arm (PCons (PLit (LString "agent")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`[agent.capabilities.")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "]` has a table inside it; an axis of `"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "` is one key with a string or an array of strings"))))) (arm (PCons (PLit (LString "agent")) (PCons (PVar "table") PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`[agent.")) (EApp (EVar "$core.display") (EVar "table"))) (ELit (LString "]` is not a table `medaka run --policy` reads; it reads `[agent.capabilities]`"))))) (arm PWild () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "grants"))))))) (EApp (EApp (EVar "go") (EVar "rows0")) (EMethodRef "empty"))))
+(DFunDef false "grantsOf" ((PVar "rows0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "grants")) (EApp (EVar "Ok") (EVar "grants"))) (clause ((PCons (PTuple (PVar "key") (PVar "value")) (PVar "rest")) (PVar "grants")) (EMatch (EApp (EVar "keySegments") (EVar "key")) (arm (PCons (PLit (LString "agent")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) ((GBool (EApp (EApp (EVar "contains") (ELit (LString "."))) (EVar "label")))) (EApp (EVar "Err") (EApp (EVar "qualifiedLabel") (EVar "label")))) (arm (PList (PLit (LString "agent")) (PLit (LString "capabilities")) (PVar "label")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "labelGrant") (EVar "label")) (EVar "value"))) (ELam ((PVar "grant")) (EIf (EApp (EApp (EVar "M.has") (EVar "label")) (EVar "grants")) (EApp (EVar "Err") (EApp (EVar "twiceGranted") (EVar "label"))) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "M.set") (EVar "label")) (EVar "grant")) (EVar "grants"))))))) (arm (PList (PLit (LString "agent")) (PLit (LString "capabilities")) (PVar "label") (PVar "axis")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "axisElements") (EVar "label")) (EVar "axis")) (EVar "value"))) (ELam ((PVar "elements")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "withAxis") (EVar "label")) (EVar "axis")) (EVar "elements")) (EVar "grants"))) (ELam ((PVar "added")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "added"))))))) (arm (PCons (PLit (LString "agent")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`[agent.capabilities.")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "]` has a table inside it; an axis of `"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "` is one key with a string or an array of strings"))))) (arm (PCons (PLit (LString "agent")) (PCons (PVar "table") PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`[agent.")) (EApp (EVar "$core.display") (EVar "table"))) (ELit (LString "]` is not a table `medaka run --policy` reads; it reads `[agent.capabilities]`"))))) (arm PWild () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "grants"))))))) (EApp (EApp (EVar "go") (EVar "rows0")) (EMethodRef "empty"))))
+(DTypeSig false "qualifiedLabel" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "qualifiedLabel" ((PVar "label")) (EBlock (DoLet false false (PVar "bare") (EApp (EApp (EVar "optionOr") (EVar "label")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "label"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`\"")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "\"` under `[agent.capabilities]` is no label a policy grants: a policy names a label alone, so write `"))) (EApp (EVar "$core.display") (EVar "bare"))) (ELit (LString "`, which grants the label `"))) (EApp (EVar "$core.display") (EVar "bare"))) (ELit (LString "` of every module"))))))
 (DTypeSig false "twiceGranted" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "twiceGranted" ((PVar "label")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "` is granted both as a key and as a table under `[agent.capabilities]`; write one of them"))))
 (DTypeSig false "labelGrant" (TyFun (TyCon "String") (TyFun (TyCon "TomlValue") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Grant")))))

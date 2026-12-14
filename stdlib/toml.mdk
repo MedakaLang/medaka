@@ -13,12 +13,17 @@
    basic-quoted key with its escapes decoded, or a literal-quoted key:
    `"stdc++" = ""` and `'m' = ""` read the keys stdc++ and m, and
    `["target"]` is the table target. Any other spelling is an error, and so
-   is a decoded key or segment that is empty or holds a `.`, which the flat
-   names below could not tell from a dotted key.
+   is a decoded key or segment that is empty. A key written with a `.` outside
+   quotes (`a.b = 1`) is a dotted key, which is not read.
 
    The parsed `Toml` is a flat list of keys and values, with every key
    qualified by its section: `name` under `[package]` is `"package.name"`,
    and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`.
+   A key or header segment that holds a `.` or starts with a `"` is written in quotes
+   inside the qualified name, with `\` and `"` escaped by a `\`, so the name
+   splits back into the segments written: `"lodash.merge" = "^1"` under
+   `[deps]` is `deps."lodash.merge"`, which is not the key `merge` under
+   `[deps.lodash]`.
    `getString`, `getInt`, `getBool` and `getArray` look a value up by that
    qualified key; `tableCount` and
    `tableEntry` work with array-of-table entries. There is no writer.
@@ -38,7 +43,7 @@ import array.{sliceClamped}
 import list.{reverse}
 import map.{Map(..), get, has, insertWith, set}
 import string.{
-  lines, split, toInt, startsWith, endsWith, take, drop, indexOf, contains,
+  lines, toInt, startsWith, endsWith, take, drop, indexOf, contains, replaceAll,
   trimAscii, fromDigit, toDigit, padLeft, isAlphaNumAscii, isDigit
 }
 import core.{Display}
@@ -420,9 +425,8 @@ parseKv line =
         keyedValue arr n key (skipSpaces arr (eq + 1) n)
 
 -- The value after a key that has been read.  Dotted keys (`foo.bar = "zzz"`)
--- are unsupported; a quoted key holding a dot is the same key to the flat
--- qualified names, so it is rejected loudly too, rather than silently
--- accepting a dot as an ordinary key character.
+-- are unsupported and stop in `noKey`, so a key that reaches here is one name,
+-- and it is named as `segmentName` writes it.
 keyedValue : Array Char ->
   Int ->
   String ->
@@ -430,13 +434,52 @@ keyedValue : Array Char ->
   Result String (String, TomlValue)
 keyedValue arr n key valStart
   | key == "" = Err "empty key: write a key before '='"
-  | contains "." key =
-    Err
-      (stringConcat [
-        "key '", key,
-        "' holds a '.', and a key is one name: use table headers instead"
-      ])
-  | otherwise = parseKvValue arr n valStart key
+  | otherwise =
+    map (read => (segmentName key, snd read)) (parseKvValue arr n valStart key)
+
+-- A key or header segment as the qualified names write it.  One that holds a
+-- `.` is quoted, or its name could not be told from a dotted path; one that
+-- starts with a `"` is quoted too, so that a segment starts with a `"` only
+-- when it is a quoted one.
+segmentName : String -> String
+segmentName seg
+  | contains "." seg || startsWith "\"" seg = stringConcat [
+    "\"",
+    replaceAll "\"" "\\\"" (replaceAll "\\" "\\\\" seg),
+    "\"",
+  ]
+  | otherwise = seg
+
+-- The segments of a qualified name, each as `segmentName` wrote it: the inverse
+-- of joining them with `.`.  It reads a quoted segment as one, which
+-- `path.segments` does not, and a name is no file path.
+nameSegments : String -> List String
+-- lint-disable-next-line rule-stdlib-reimpl
+nameSegments name = go 0 []
+  where
+    arr = stringToChars name
+    n = arrayLength arr
+    go i acc =
+      let j = segmentEnd arr n i
+      let acc2 = charsText arr i j :: acc
+      if j >= n then reverse acc2 else go (j + 1) acc2
+
+-- The index of the `.` that ends the segment starting at `i`, or `n`.  A
+-- segment that starts with `"` ends at its closing quote, and a `\` in it
+-- escapes the next character.
+segmentEnd : Array Char -> Int -> Int -> Int
+segmentEnd arr n i
+  | i < n && arrayGetUnsafe i arr == '"' = quotedEnd (i + 1)
+  | otherwise = plainEnd i
+  where
+    plainEnd j
+      | j < n && arrayGetUnsafe j arr /= '.' = plainEnd (j + 1)
+      | otherwise = j
+    quotedEnd j
+      | j >= n = n
+      | arrayGetUnsafe j arr == '\\' = quotedEnd (j + 2)
+      | arrayGetUnsafe j arr == '"' = j + 1
+      | otherwise = quotedEnd (j + 1)
 
 -- Why the line has no key before an `=` at `at`: it has no `=`, the key
 -- continues as a dotted key, or the text before the `=` is no TOML key.
@@ -617,10 +660,10 @@ parseHeader ln s = match bracketed "[[" "]]" s
   None => map (name => map (HTable ln) (tableName name)) (bracketed "[" "]" s)
 
 -- The name a header's text spells, its segments joined by `.`: each segment
--- is a bare or quoted key, spaces may surround a `.`, and a segment may be
--- neither empty nor hold a `.` after decoding, so the name splits back into
--- the segments written.  The text between empty brackets (`[ ]`) is the
--- top-level table.
+-- is a bare or quoted key, spaces may surround a `.`, and a segment may not be
+-- empty after decoding.  A segment is written as `segmentName` writes it, so
+-- the name splits back into the segments written (`nameSegments`).  The text
+-- between empty brackets (`[ ]`) is the top-level table.
 tableName : String -> Result String String
 tableName text
   | text == "" = Ok ""
@@ -639,12 +682,12 @@ tableSegments arr text i0 acc0 = go i0 acc0
       Ok None => Err (badTableName text)
       Ok (Some (seg, j)) =>
         let next = skipWhite arr j n
-        if seg == "" || contains "." seg then
+        if seg == "" then
           Err (badTableName text)
         else if next >= n then
-          Ok (stringConcat (reverse (seg :: acc)))
+          Ok (stringConcat (reverse (segmentName seg :: acc)))
         else if arrayGetUnsafe next arr == '.' then
-          go (next + 1) ("." :: seg :: acc)
+          go (next + 1) ("." :: segmentName seg :: acc)
         else
           Err (badTableName text)
 
@@ -652,7 +695,7 @@ badTableName : String -> String
 badTableName text = stringConcat [
   "table name '",
   text,
-  "' is not a TOML table name: each segment is a bare key (letters, digits, `_` and `-`) or a quoted one, and none is empty or holds a '.'",
+  "' is not a TOML table name: each segment is a bare key (letters, digits, `_` and `-`) or a quoted one, and none is empty",
 ]
 
 -- Qualify a key relative to the current section.  Every section qualifies;
@@ -742,7 +785,7 @@ keyAsTable : List Header -> Map String Int -> Option String
 keyAsTable [] _ = None
 keyAsTable (header :: rest) keys =
   let (ln, table) = headerAt header
-  match keyOnPath (split "." table) "" keys
+  match keyOnPath (nameSegments table) "" keys
     Some (key, first) => Some (keyAndTable key table first ln)
     None => keyAsTable rest keys
 
@@ -750,8 +793,7 @@ headerAt : Header -> (Int, String)
 headerAt (HTable ln name) = (ln, name)
 headerAt (HArrayTable ln name) = (ln, name)
 
--- The first run of leading segments that `keys` holds, with its line. A
--- segment holds no `.`, so a table's name splits back into its segments.
+-- The first run of leading segments that `keys` holds, with its line.
 keyOnPath : List String -> String -> Map String Int -> Option (String, Int)
 keyOnPath [] _ _ = None
 keyOnPath (segment :: rest) before keys =
@@ -789,10 +831,9 @@ repeatedTable ((HArrayTable ln name) :: rest) tables arrays =
       set name ln arrays)
 
 -- The array of tables whose element the table `name` would sit in: the
--- shortest run of its leading segments that `[[…]]` opens.  A segment holds no
--- `.`, so the name splits back into its segments.
+-- shortest run of its leading segments that `[[…]]` opens.
 enclosingArray : String -> Map String Int -> Option String
-enclosingArray name arrays = go (split "." name) ""
+enclosingArray name arrays = go (nameSegments name) ""
   where
     go [] _ = None
     go [_] _ = None
@@ -974,11 +1015,60 @@ parseKeepingRepeats s =
    > parse "stdc++ = \"\""
    Err "line 1: key 'stdc++' is not a bare key (letters, digits, `_` and `-`): write it in quotes"
 
-   A quoted key holding a dot is rejected, because the flat names could not
-   tell it from a dotted key:
+   A quoted key holding a dot is one key, not a dotted key, and its flat name
+   keeps the quotes so that it is told from a dotted path. A table header
+   segment is the same:
 
-   > parse "\"a.b\" = 1"
-   Err "line 1: key 'a.b' holds a '.', and a key is one name: use table headers instead" -}
+   > parse "[deps]\n\"lodash.merge\" = \"^1\""
+   Ok (Toml [("deps.\"lodash.merge\"", TString "^1")])
+
+   > parseGetStr "deps.\"lodash.merge\"" "[deps]\n\"lodash.merge\" = \"^1\""
+   Some "^1"
+
+   > parse "[deps.\"lodash.merge\"]\nversion = \"^1\""
+   Ok (Toml [("deps.\"lodash.merge\".version", TString "^1")])
+
+   The same key under `[deps.lodash]` is another name:
+
+   > parse "[deps.lodash]\nmerge = \"^1\""
+   Ok (Toml [("deps.lodash.merge", TString "^1")]) -}
+
+{- | The segments of a qualified key name, as they were written: the inverse
+   of the names `parse` gives. A segment written in quotes comes back without
+   them, with its escapes decoded, so a key whose name holds a `.` is one
+   segment.
+
+   > keySegments "package.name"
+   ["package", "name"]
+
+   > keySegments "deps.\"lodash.merge\".version"
+   ["deps", "lodash.merge", "version"]
+
+   > keySegments "gate.0.name"
+   ["gate", "0", "name"] -}
+export
+keySegments : String -> List String
+-- A key name is no file path, which is what `path.segments` splits.
+-- lint-disable-next-line rule-stdlib-reimpl
+keySegments name = map unquotedSegment (nameSegments name)
+
+-- A segment as written, from the form `segmentName` gives it.
+unquotedSegment : String -> String
+unquotedSegment seg
+  | startsWith "\"" seg && endsWith "\"" seg && stringLength seg >= 2 =
+    unescaped (stringToChars seg) (stringLength seg - 1)
+  | otherwise = seg
+
+-- The characters of [arr] from index 1 up to [end], each `\` dropped and the
+-- character after it kept.
+unescaped : Array Char -> Int -> String
+unescaped arr end = go 1 []
+  where
+    go i acc
+      | i >= end = stringFromChars (arrayFromList (reverse acc))
+      | arrayGetUnsafe i arr == '\\' && i + 1 < end =
+        go (i + 2) (arrayGetUnsafe (i + 1) arr :: acc)
+      | otherwise = go (i + 1) (arrayGetUnsafe i arr :: acc)
 
 -- # Accessors
 

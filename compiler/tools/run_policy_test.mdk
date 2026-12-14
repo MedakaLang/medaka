@@ -63,6 +63,25 @@ test "a policy file that states what this reader does not apply is refused" = ex
     expectErrContains "p.toml: " (grantsIn "[agent.capabilities\n"),
   ]
 
+test "a policy key that puts a module before its label is refused, as a key and as a table" = expectAll
+  [
+    expectErrContains
+      "`\"m.Store\"` under `[agent.capabilities]` is no label a policy grants: a policy names a label alone, so write `Store`"
+      (grantsIn "[agent.capabilities]\nStdout = true\n\"m.Store\" = true\n"),
+    expectErrContains
+      "`\"m.Store\"` under `[agent.capabilities]` is no label a policy grants"
+      (grantsIn "[agent.capabilities.\"m.Store\"]\nHost = \"x\"\n"),
+  ]
+
+test "a label the program's table names with its module is kept whole" =
+  expectEqual
+    (Ok ["m.Store", "n.Store"])
+    (map
+      (policy => policy.declared)
+      (readPolicy
+        "p.toml"
+        "[package.capabilities]\n\"m.Store\" = \"a/*\"\n\"n.Store\" = \"b/*\"\n"))
+
 -- The domains of the labels the entries below are written against.
 domains : List (String, Param)
 domains = [

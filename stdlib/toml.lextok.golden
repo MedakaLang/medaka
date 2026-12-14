@@ -33,8 +33,6 @@ IDENT "string"
 DOT_LBRACE
 IDENT "lines"
 COMMA
-IDENT "split"
-COMMA
 IDENT "toInt"
 COMMA
 IDENT "startsWith"
@@ -48,6 +46,8 @@ COMMA
 IDENT "indexOf"
 COMMA
 IDENT "contains"
+COMMA
+IDENT "replaceAll"
 COMMA
 IDENT "trimAscii"
 COMMA
@@ -2250,33 +2250,266 @@ UPPER "Err"
 STRING "empty key: write a key before '='"
 NEWLINE
 PIPE
-IDENT "contains"
-STRING "."
-IDENT "key"
-EQUAL
-INDENT
-UPPER "Err"
-LPAREN
-IDENT "stringConcat"
-LBRACKET
-STRING "key '"
-COMMA
-IDENT "key"
-COMMA
-STRING "' holds a '.', and a key is one name: use table headers instead"
-RBRACKET
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
 IDENT "otherwise"
 EQUAL
+INDENT
+IDENT "map"
+LPAREN
+IDENT "read"
+FAT_ARROW
+LPAREN
+IDENT "segmentName"
+IDENT "key"
+COMMA
+IDENT "snd"
+IDENT "read"
+RPAREN
+RPAREN
+LPAREN
 IDENT "parseKvValue"
 IDENT "arr"
 IDENT "n"
 IDENT "valStart"
 IDENT "key"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "segmentName"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "segmentName"
+IDENT "seg"
+INDENT
+PIPE
+IDENT "contains"
+STRING "."
+IDENT "seg"
+OR
+IDENT "startsWith"
+STRING "\""
+IDENT "seg"
+EQUAL
+IDENT "stringConcat"
+LBRACKET
+STRING "\""
+COMMA
+IDENT "replaceAll"
+STRING "\""
+STRING "\\\""
+LPAREN
+IDENT "replaceAll"
+STRING "\\"
+STRING "\\\\"
+IDENT "seg"
+RPAREN
+COMMA
+STRING "\""
+COMMA
+RBRACKET
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "seg"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "nameSegments"
+COLON
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "String"
+NEWLINE
+IDENT "nameSegments"
+IDENT "name"
+EQUAL
+IDENT "go"
+INT 0
+LBRACKET
+RBRACKET
+INDENT
+WHERE
+INDENT
+IDENT "arr"
+EQUAL
+IDENT "stringToChars"
+IDENT "name"
+NEWLINE
+IDENT "n"
+EQUAL
+IDENT "arrayLength"
+IDENT "arr"
+NEWLINE
+IDENT "go"
+IDENT "i"
+IDENT "acc"
+EQUAL
+INDENT
+LET
+IDENT "j"
+EQUAL
+IDENT "segmentEnd"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+NEWLINE
+LET
+IDENT "acc2"
+EQUAL
+IDENT "charsText"
+IDENT "arr"
+IDENT "i"
+IDENT "j"
+CONS
+IDENT "acc"
+NEWLINE
+IF
+IDENT "j"
+GEQ
+IDENT "n"
+THEN
+IDENT "reverse"
+IDENT "acc2"
+ELSE
+IDENT "go"
+LPAREN
+IDENT "j"
+PLUS
+INT 1
+RPAREN
+IDENT "acc2"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "segmentEnd"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "segmentEnd"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+INDENT
+PIPE
+IDENT "i"
+LT
+IDENT "n"
+AND
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "\""
+EQUAL
+IDENT "quotedEnd"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "plainEnd"
+IDENT "i"
+NEWLINE
+WHERE
+INDENT
+IDENT "plainEnd"
+IDENT "j"
+INDENT
+PIPE
+IDENT "j"
+LT
+IDENT "n"
+AND
+IDENT "arrayGetUnsafe"
+IDENT "j"
+IDENT "arr"
+NEQ
+CHAR "."
+EQUAL
+IDENT "plainEnd"
+LPAREN
+IDENT "j"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "j"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "quotedEnd"
+IDENT "j"
+INDENT
+PIPE
+IDENT "j"
+GEQ
+IDENT "n"
+EQUAL
+IDENT "n"
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "j"
+IDENT "arr"
+EQ_EQ
+CHAR "\\"
+EQUAL
+IDENT "quotedEnd"
+LPAREN
+IDENT "j"
+PLUS
+INT 2
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "j"
+IDENT "arr"
+EQ_EQ
+CHAR "\""
+EQUAL
+IDENT "j"
+PLUS
+INT 1
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "quotedEnd"
+LPAREN
+IDENT "j"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -3350,10 +3583,6 @@ IF
 IDENT "seg"
 EQ_EQ
 STRING ""
-OR
-IDENT "contains"
-STRING "."
-IDENT "seg"
 THEN
 INDENT
 UPPER "Err"
@@ -3376,6 +3605,7 @@ IDENT "stringConcat"
 LPAREN
 IDENT "reverse"
 LPAREN
+IDENT "segmentName"
 IDENT "seg"
 CONS
 IDENT "acc"
@@ -3402,6 +3632,7 @@ RPAREN
 LPAREN
 STRING "."
 CONS
+IDENT "segmentName"
 IDENT "seg"
 CONS
 IDENT "acc"
@@ -3441,7 +3672,7 @@ STRING "table name '"
 COMMA
 IDENT "text"
 COMMA
-STRING "' is not a TOML table name: each segment is a bare key (letters, digits, `_` and `-`) or a quoted one, and none is empty or holds a '.'"
+STRING "' is not a TOML table name: each segment is a bare key (letters, digits, `_` and `-`) or a quoted one, and none is empty"
 COMMA
 RBRACKET
 NEWLINE
@@ -4008,8 +4239,7 @@ NEWLINE
 MATCH
 IDENT "keyOnPath"
 LPAREN
-IDENT "split"
-STRING "."
+IDENT "nameSegments"
 IDENT "table"
 RPAREN
 STRING ""
@@ -4391,8 +4621,7 @@ IDENT "arrays"
 EQUAL
 IDENT "go"
 LPAREN
-IDENT "split"
-STRING "."
+IDENT "nameSegments"
 IDENT "name"
 RPAREN
 STRING ""
@@ -4729,6 +4958,165 @@ RBRACKET
 LBRACKET
 RBRACKET
 RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "keySegments"
+COLON
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "String"
+NEWLINE
+IDENT "keySegments"
+IDENT "name"
+EQUAL
+IDENT "map"
+IDENT "unquotedSegment"
+LPAREN
+IDENT "nameSegments"
+IDENT "name"
+RPAREN
+NEWLINE
+IDENT "unquotedSegment"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "unquotedSegment"
+IDENT "seg"
+INDENT
+PIPE
+IDENT "startsWith"
+STRING "\""
+IDENT "seg"
+AND
+IDENT "endsWith"
+STRING "\""
+IDENT "seg"
+AND
+IDENT "stringLength"
+IDENT "seg"
+GEQ
+INT 2
+EQUAL
+INDENT
+IDENT "unescaped"
+LPAREN
+IDENT "stringToChars"
+IDENT "seg"
+RPAREN
+LPAREN
+IDENT "stringLength"
+IDENT "seg"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "seg"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "unescaped"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "unescaped"
+IDENT "arr"
+IDENT "end"
+EQUAL
+IDENT "go"
+INT 1
+LBRACKET
+RBRACKET
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "i"
+IDENT "acc"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "end"
+EQUAL
+IDENT "stringFromChars"
+LPAREN
+IDENT "arrayFromList"
+LPAREN
+IDENT "reverse"
+IDENT "acc"
+RPAREN
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "\\"
+AND
+IDENT "i"
+PLUS
+INT 1
+LT
+IDENT "end"
+EQUAL
+INDENT
+IDENT "go"
+LPAREN
+IDENT "i"
+PLUS
+INT 2
+RPAREN
+LPAREN
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+IDENT "arr"
+CONS
+IDENT "acc"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+CONS
+IDENT "acc"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE

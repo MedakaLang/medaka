@@ -26,9 +26,9 @@
 -- the label's declared domain is known: an array is one set on a Set domain
 -- and one entry per element on any other.
 
-import toml.{Toml(..), TomlValue(..), parseKeepingRepeats}
-import string.{split}
-import list.{nub}
+import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
+import string.{contains, split}
+import list.{last, nub}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.capability_manifest.{FrozenAtom(..)}
 import types.effect_domain.{Param(..)}
@@ -69,7 +69,7 @@ declaredLabels : List (String, TomlValue) -> List String
 declaredLabels rows =
   nub
     (filterMap
-      ((key, _) => match split "." key
+      ((key, _) => match keySegments key
         "package" :: "capabilities" :: label :: _ => Some label
         _ => None)
       rows)
@@ -78,7 +78,9 @@ grantsOf : List (String, TomlValue) -> Result String (M.Map String Grant)
 grantsOf rows0 = go rows0 empty
   where
     go [] grants = Ok grants
-    go ((key, value) :: rest) grants = match split "." key
+    go ((key, value) :: rest) grants = match keySegments key
+      "agent" :: "capabilities" :: label :: _ if contains "." label =>
+        Err (qualifiedLabel label)
       ["agent", "capabilities", label] => do
         grant <- labelGrant label value
         if M.has label grants then
@@ -96,6 +98,13 @@ grantsOf rows0 = go rows0 empty
         Err
           "`[agent.\{table}]` is not a table `medaka run --policy` reads; it reads `[agent.capabilities]`"
       _ => go rest grants
+
+-- A policy grants a label by its name alone (`policyEntries`), so a key that
+-- puts a module in front of one grants nothing it could mean.
+qualifiedLabel : String -> String
+qualifiedLabel label =
+  let bare = optionOr label (last (split "." label))
+  "`\"\{label}\"` under `[agent.capabilities]` is no label a policy grants: a policy names a label alone, so write `\{bare}`, which grants the label `\{bare}` of every module"
 
 twiceGranted : String -> String
 twiceGranted label =
