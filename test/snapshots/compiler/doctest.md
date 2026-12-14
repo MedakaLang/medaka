@@ -1,5 +1,5 @@
 # META
-source_lines=660
+source_lines=662
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -88,6 +88,8 @@ withPrinted out err (Fail msg expected actual) =
   Fail (printedUnder msg out err) expected actual
 withPrinted out err (Errored msg) = Errored (printedUnder msg out err)
 
+-- [msg] with [out] and [err] under it, each stream under its heading.
+export
 printedUnder : String -> String -> String -> String
 printedUnder msg out err =
   joinNl
@@ -690,7 +692,7 @@ isUse _ = False
 (DFunDef false "withPrinted" (PWild PWild (PCon "Pass" (PVar "expected") (PVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")))
 (DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Fail" (PVar "msg") (PVar "expected") (PVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))) (EVar "expected")) (EVar "actual")))
 (DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Errored" (PVar "msg"))) (EApp (EVar "Errored") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))))
-(DTypeSig false "printedUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DTypeSig true "printedUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "printedUnder" ((PVar "msg") (PVar "out") (PVar "err")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (EVar "msg")) (EApp (EApp (EVar "printedBlock") (ELit (LString "standard output"))) (EVar "out"))) (EApp (EApp (EVar "printedBlock") (ELit (LString "standard error"))) (EVar "err")))))
 (DTypeSig false "printedBlock" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "printedBlock" ((PVar "stream") (PVar "text")) (EMatch (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitNl") (EVar "text"))) (arm (PList) () (EListLit)) (arm (PVar "lines") () (EBinOp "::" (EApp (EVar "printedHeading") (EVar "stream")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "  ")) (EVar "$sec$s")))) (EVar "lines"))))))
@@ -887,7 +889,7 @@ isUse _ = False
 (DFunDef false "withPrinted" (PWild PWild (PCon "Pass" (PVar "expected") (PVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")))
 (DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Fail" (PVar "msg") (PVar "expected") (PVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))) (EVar "expected")) (EVar "actual")))
 (DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Errored" (PVar "msg"))) (EApp (EVar "Errored") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))))
-(DTypeSig false "printedUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DTypeSig true "printedUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "printedUnder" ((PVar "msg") (PVar "out") (PVar "err")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (EVar "msg")) (EApp (EApp (EVar "printedBlock") (ELit (LString "standard output"))) (EVar "out"))) (EApp (EApp (EVar "printedBlock") (ELit (LString "standard error"))) (EVar "err")))))
 (DTypeSig false "printedBlock" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "printedBlock" ((PVar "stream") (PVar "text")) (EMatch (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitNl") (EVar "text"))) (arm (PList) () (EListLit)) (arm (PVar "lines") () (EBinOp "::" (EApp (EVar "printedHeading") (EVar "stream")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "  ")) (EVar "$sec$s")))) (EVar "lines"))))))

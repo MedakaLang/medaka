@@ -154,6 +154,7 @@ import tools.doctest.{
   Example,
   ExResult(..),
   withPrinted,
+  withoutPrinted,
   RunResult(..),
   Engine(..),
   engineName,
@@ -2829,7 +2830,8 @@ printGradedPropRows : Option (String, String) -> List GradedProp -> <IO> Bool
 printGradedPropRows _ [] = True
 printGradedPropRows told (row :: rest) =
   let raw = gradedPropRaw row
-  let ownDetail = propResultDetail raw
+  let fullDetail = propResultDetail raw
+  let ownDetail = withoutPrinted fullDetail
   let shownDetail = match toldProp told ownDetail
     Some first => "the same error as \"\{first}\", above"
     None => ownDetail
@@ -2849,6 +2851,9 @@ printGradedPropRows told (row :: rest) =
     else
       putStrLn
         "  Seed: \{intToString (propResultSeed raw)}; Cases: \{intToString (propResultCases raw)}"
+  let _ = match printedPart ownDetail fullDetail
+    "" => ()
+    printed => putStrLn (joinNl (map ("  " ++ _) (splitNl printed)))
   let nextTold =
     if isLongDetail ownDetail && isNone (toldProp told ownDetail) then
       Some (ownDetail, propResultName raw)
@@ -2856,6 +2861,14 @@ printGradedPropRows told (row :: rest) =
       told
   let restPassed = printGradedPropRows nextTold rest
   gradedPropPassed row && restPassed
+
+-- The lines of [full] after [plain], its first part: what the replay of a
+-- failed law's counterexample printed, under the stream headings.
+printedPart : String -> String -> String
+printedPart plain full
+  | stringLength full > stringLength plain =
+    stringSlice (stringLength plain + 1) (stringLength full) full
+  | otherwise = ""
 
 -- The name of the property above that printed `detail` in full, when one did.
 -- A one-line detail is as short as a pointer to it, so it is printed each time.

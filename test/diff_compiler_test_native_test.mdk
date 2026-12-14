@@ -1340,6 +1340,26 @@ test "an example over several input lines runs as one expression" =
       ))
       ["native", "vm", "eval"])
 
+-- A failed property shows what the run of its shrunk counterexample printed,
+-- and only that run: the cases before it and the shrinking steps print for
+-- inputs the report does not name.  The tree evaluator shows standard output
+-- only, as it does for a test.
+test "a failed property shows what its counterexample's run printed" =
+  expectEach
+    (map
+      (engine => (
+        engine,
+        evalWorkerRun
+          "printing property [\{engine}]"
+          1
+          ["--engines", engine, fixture "prop_prints.mdk"]
+          [
+            "\"a number stays below five\" [\{engine}] ... FAILED",
+            "  printed on standard output:\n    looking at 5\n\{if engine == "eval" then "" else "  printed on standard error:\n    checked 5\n"}",
+          ],
+      ))
+      ["native", "vm", "eval"])
+
 -- A test file of a stdlib module is built with the module it tests among the
 -- probe's own modules; the probe must still read every other stdlib module's
 -- recorded interface.

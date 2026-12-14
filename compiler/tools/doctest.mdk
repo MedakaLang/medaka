@@ -84,6 +84,8 @@ withPrinted out err (Fail msg expected actual) =
   Fail (printedUnder msg out err) expected actual
 withPrinted out err (Errored msg) = Errored (printedUnder msg out err)
 
+-- [msg] with [out] and [err] under it, each stream under its heading.
+export
 printedUnder : String -> String -> String -> String
 printedUnder msg out err =
   joinNl

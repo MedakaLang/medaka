@@ -1,0 +1,8 @@
+-- A failing property that prints: only the run of the counterexample it
+-- shrinks to is shown, on both streams, under the failure.
+import io.{eprintln}
+
+prop "a number stays below five" (n : Int) =
+  println "looking at \{debug n}"
+  eprintln "checked \{debug n}"
+  n < 5

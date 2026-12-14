@@ -1248,6 +1248,11 @@ print is a way to see what a failing test saw:
          rows: [1, 2, 2]
 ```
 
+A property runs its law on many inputs and then on smaller and smaller ones, so
+what those runs print would bury the case that matters. When a property fails,
+its law is run once more on the counterexample it ended at, and only what that
+last run prints is shown, under the counterexample.
+
 ### Which engine
 
 Use `medaka run` to execute a script on the bytecode VM. The first run of a

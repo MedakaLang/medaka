@@ -22,8 +22,10 @@ import frontend.ast.{
 }
 import eval.eval.{
   Value(..), EvalEnv(..), EnvFrame(..), apply, eval, extendEnv, envFrameCells,
-  force, lookupEnv, lookupRuntimeBinding, ppValue, recordCreateValue
+  force, lookupEnv, lookupRuntimeBinding, ppValue, readOutput,
+  recordCreateValue, resetOutput
 }
+import tools.doctest.{printedUnder}
 import types.program_facts.{ProgramFacts}
 import support.util.{joinWith, listLen, lookupAssoc, isEmptyL, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
@@ -1336,6 +1338,7 @@ runPreparedRows genEnv i0 rows propLines evalEnv onRow = go i0 rows
       let result = runPlannedProp
         genEnv
         evalEnv
+        body
         plans
         name
         seed
@@ -1468,6 +1471,7 @@ runPropRequest (request@(PropRequest name seed cases)) propLines genEnv _ rootEn
           Ok plans => runPlannedProp
             genEnv
             rootEnv
+            body
             plans
             name
             seed
@@ -1522,6 +1526,7 @@ runEachResult cases propLines genEnv _evalEnv rootEnv decls = go decls
           Ok plans => runPlannedProp
             genEnv
             rootEnv
+            body
             plans
             name
             seedAtStart
@@ -1570,9 +1575,12 @@ runtimeResult name seed cases detail =
 
 -- Runs one planned prop: an unusable helper binding is the row, otherwise
 -- [finder] runs after the custom stream is seeded, so the draws it makes start
--- from [seed].
+-- from [seed].  A law that fails is run once more on the counterexample it
+-- shrank to, and what that run printed goes under the row's detail: the cases
+-- before it, the shrinking steps included, printed for inputs no one reads.
 runPlannedProp : GenEnv ->
   EvalEnv (Value e) ->
+  Expr ->
   List GenPlan ->
   String ->
   Int ->
@@ -1580,19 +1588,33 @@ runPlannedProp : GenEnv ->
   List (String, Int) ->
   (Unit -> <e> PropOutcome (Value e)) ->
   <e> PropResult
-runPlannedProp genEnv env plans name seed cases propLines finder =
+runPlannedProp genEnv env body plans name seed cases propLines finder =
   match helperFailure genEnv env plans
     Some detail => runtimeResult name seed cases detail
     None =>
       beginCustomPropStream seed
-      propResultOf
-        (genEnvPlan genEnv)
-        plans
-        cases
-        seed
-        (lineOfPropName name propLines)
-        name
-        (finder ())
+      let outcome = finder ()
+      let row =
+        propResultOf
+          (genEnvPlan genEnv)
+          plans
+          cases
+          seed
+          (lineOfPropName name propLines)
+          name
+          outcome
+      match outcome
+        PropFailed _ shrunk _ =>
+          resetOutput ()
+          let _ = checkProp env body shrunk
+          withReplayPrinted (readOutput ()) row
+        PropPassed => row
+
+-- [row] with what the replay of its counterexample printed on standard output
+-- under its detail.
+withReplayPrinted : String -> PropResult -> PropResult
+withReplayPrinted out (PropResult engine name status kind detail seed cases) =
+  PropResult engine name status kind (printedUnder detail out "") seed cases
 
 propResultOf : PlanEnv ->
   List GenPlan ->
