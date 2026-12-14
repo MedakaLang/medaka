@@ -2,7 +2,7 @@
 -- from a `medaka.toml`, judged as its reader reads it.
 --
 -- One reader per key, over the lines `support/manifest.mdk` reads a manifest
--- into: `[package] name`, `site-root`, `[target] profile`, the
+-- into: `[package] name` and `medaka`, `site-root`, `[target] profile`, the
 -- `[foreign-libraries]` lines, `allow-internal` and `[lint] internal`.  Each
 -- returns the key's value or the fault of its line.  The first occurrence of a
 -- key decides, and a line the reader refused is no value of its key: the
@@ -12,9 +12,9 @@
 --
 -- The package graph judges the entry project's manifest with `rootKeyFaults`
 -- and every other package's with `packageKeyFaults`, so the fault of a key is
--- reported on every verb that loads the project.  `site-root`, `[target]`,
--- `allow-internal` and `[lint] internal` are read from the entry project's
--- manifest only.
+-- reported on every verb that loads the project.  `[package] medaka`,
+-- `site-root`, `[target]`, `allow-internal` and `[lint] internal` are read from
+-- the entry project's manifest only.
 
 import list.{errs, sortOn}
 import support.manifest.{
@@ -32,6 +32,7 @@ import support.manifest.{
 }
 import toml.{TomlValue(..)}
 import types.target_profile.{TargetProfile, selectProfile}
+import driver.version.{medakaVersion}
 
 -- The fault of a key: the line it is at, none when the fault has no line, and
 -- the reason.
@@ -64,6 +65,7 @@ rootKeyFaults : List ManifestLine -> List KeyFault
 rootKeyFaults ls =
   inLineOrder
     (packageKeyFaults ls
+      ++ faultOf (requiredCompilerOf ls)
       ++ faultOf (siteRootOf ls)
       ++ faultOf (targetOf ls)
       ++ faultOf (allowsInternalOf ls)
@@ -122,6 +124,29 @@ packageNameOf ls = match firstValue (== "package") "name" ls
         n
         (notAString "name" "the package's name, such as `name = \"app\"`"))
   None => Ok None
+
+-- The compiler release the `[package]` section's `medaka` key names, if it
+-- names one.  A project that names one is built and tested with exactly that
+-- release, so a release other than this compiler's own is a fault, and so is a
+-- value that is not a string.
+export
+requiredCompilerOf : List ManifestLine -> Result KeyFault (Option String)
+requiredCompilerOf ls = match firstValue (== "package") "medaka" ls
+  Some (_, TString wanted) if wanted == medakaVersion => Ok (Some wanted)
+  Some (n, TString wanted) => Err (faultAt n (otherReleaseText wanted))
+  Some (n, _) =>
+    Err
+      (faultAt
+        n
+        (notAString
+          "medaka"
+          "the compiler release the project is built with, such as `medaka = \"\{medakaVersion}\"`"))
+  None => Ok None
+
+-- The fault of a project that asks for the compiler release [wanted].
+otherReleaseText : String -> String
+otherReleaseText wanted =
+  "the project is built with medaka \{wanted} (`medaka = \"\{wanted}\"`), and this is medaka \{medakaVersion}: run it with medaka \{wanted}, or set `medaka = \"\{medakaVersion}\"` once the project passes its tests with this release"
 
 -- The directory `site-root` names, if the manifest names one, read in every
 -- section but those whose keys are names.  A value that is not a string, or holds a

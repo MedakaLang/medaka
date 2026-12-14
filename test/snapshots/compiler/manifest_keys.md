@@ -1,12 +1,12 @@
 # META
-source_lines=217
+source_lines=242
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/manifest_keys.mdk — the value of each key the compiler reads
 -- from a `medaka.toml`, judged as its reader reads it.
 --
 -- One reader per key, over the lines `support/manifest.mdk` reads a manifest
--- into: `[package] name`, `site-root`, `[target] profile`, the
+-- into: `[package] name` and `medaka`, `site-root`, `[target] profile`, the
 -- `[foreign-libraries]` lines, `allow-internal` and `[lint] internal`.  Each
 -- returns the key's value or the fault of its line.  The first occurrence of a
 -- key decides, and a line the reader refused is no value of its key: the
@@ -16,9 +16,9 @@ stages=DESUGAR,MARK
 --
 -- The package graph judges the entry project's manifest with `rootKeyFaults`
 -- and every other package's with `packageKeyFaults`, so the fault of a key is
--- reported on every verb that loads the project.  `site-root`, `[target]`,
--- `allow-internal` and `[lint] internal` are read from the entry project's
--- manifest only.
+-- reported on every verb that loads the project.  `[package] medaka`,
+-- `site-root`, `[target]`, `allow-internal` and `[lint] internal` are read from
+-- the entry project's manifest only.
 
 import list.{errs, sortOn}
 import support.manifest.{
@@ -36,6 +36,7 @@ import support.manifest.{
 }
 import toml.{TomlValue(..)}
 import types.target_profile.{TargetProfile, selectProfile}
+import driver.version.{medakaVersion}
 
 -- The fault of a key: the line it is at, none when the fault has no line, and
 -- the reason.
@@ -68,6 +69,7 @@ rootKeyFaults : List ManifestLine -> List KeyFault
 rootKeyFaults ls =
   inLineOrder
     (packageKeyFaults ls
+      ++ faultOf (requiredCompilerOf ls)
       ++ faultOf (siteRootOf ls)
       ++ faultOf (targetOf ls)
       ++ faultOf (allowsInternalOf ls)
@@ -126,6 +128,29 @@ packageNameOf ls = match firstValue (== "package") "name" ls
         n
         (notAString "name" "the package's name, such as `name = \"app\"`"))
   None => Ok None
+
+-- The compiler release the `[package]` section's `medaka` key names, if it
+-- names one.  A project that names one is built and tested with exactly that
+-- release, so a release other than this compiler's own is a fault, and so is a
+-- value that is not a string.
+export
+requiredCompilerOf : List ManifestLine -> Result KeyFault (Option String)
+requiredCompilerOf ls = match firstValue (== "package") "medaka" ls
+  Some (_, TString wanted) if wanted == medakaVersion => Ok (Some wanted)
+  Some (n, TString wanted) => Err (faultAt n (otherReleaseText wanted))
+  Some (n, _) =>
+    Err
+      (faultAt
+        n
+        (notAString
+          "medaka"
+          "the compiler release the project is built with, such as `medaka = \"\{medakaVersion}\"`"))
+  None => Ok None
+
+-- The fault of a project that asks for the compiler release [wanted].
+otherReleaseText : String -> String
+otherReleaseText wanted =
+  "the project is built with medaka \{wanted} (`medaka = \"\{wanted}\"`), and this is medaka \{medakaVersion}: run it with medaka \{wanted}, or set `medaka = \"\{medakaVersion}\"` once the project passes its tests with this release"
 
 -- The directory `site-root` names, if the manifest names one, read in every
 -- section but those whose keys are names.  A value that is not a string, or holds a
@@ -225,6 +250,7 @@ declaredAs n k v = match (controlIn k, v)
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "codePointText" false) (mem "controlCharText" false) (mem "controlIn" false) (mem "controlNameText" false) (mem "holdsNames" false) (mem "keyValueLine" false) (mem "linesOfKey" false) (mem "notAString" false) (mem "targetLine" false) (mem "targetProfile" false))))
 (DUse false (UseGroup ("toml") ((mem "TomlValue" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false))))
+(DUse false (UseGroup ("driver" "version") ((mem "medakaVersion" false))))
 (DData Public "KeyFault" () ((variant "KeyFault" (ConNamed (field "kfLine" (TyApp (TyCon "Option") (TyCon "Int"))) (field "kfReason" (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "KeyFault")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "KeyFault" ((rf "kfLine" (PVar "$der$a0")) (rf "kfReason" (PVar "$der$a1"))) false) (PRec "KeyFault" ((rf "kfLine" (PVar "$der$b0")) (rf "kfReason" (PVar "$der$b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Debug" ((TyCon "KeyFault")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "KeyFault" ((rf "kfLine" (PVar "$der$a0")) (rf "kfReason" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "KeyFault {")) (ELit (LString " kfLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", kfReason = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
@@ -234,7 +260,7 @@ declaredAs n k v = match (controlIn k, v)
 (DTypeSig true "keyFaultText" (TyFun (TyCon "String") (TyFun (TyCon "KeyFault") (TyCon "String"))))
 (DFunDef false "keyFaultText" ((PVar "manifest") (PVar "fault")) (EMatch (EFieldAccess (EVar "fault") "kfLine") (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "manifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "fault") "kfReason"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "manifest"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "fault") "kfReason"))) (ELit (LString ""))))))
 (DTypeSig true "rootKeyFaults" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "List") (TyCon "KeyFault"))))
-(DFunDef false "rootKeyFaults" ((PVar "ls")) (EApp (EVar "inLineOrder") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "packageKeyFaults") (EVar "ls")) (EApp (EVar "faultOf") (EApp (EVar "siteRootOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "targetOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "allowsInternalOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "lintInternalOf") (EVar "ls"))))))
+(DFunDef false "rootKeyFaults" ((PVar "ls")) (EApp (EVar "inLineOrder") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "packageKeyFaults") (EVar "ls")) (EApp (EVar "faultOf") (EApp (EVar "requiredCompilerOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "siteRootOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "targetOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "allowsInternalOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "lintInternalOf") (EVar "ls"))))))
 (DTypeSig true "packageKeyFaults" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "List") (TyCon "KeyFault"))))
 (DFunDef false "packageKeyFaults" ((PVar "ls")) (EApp (EVar "inLineOrder") (EBinOp "++" (EApp (EVar "faultOf") (EApp (EVar "packageNameOf") (EVar "ls"))) (EApp (EVar "errs") (EApp (EVar "librariesDeclared") (EVar "ls"))))))
 (DTypeSig false "faultOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyVar "a")) (TyApp (TyCon "List") (TyCon "KeyFault"))))
@@ -252,6 +278,10 @@ declaredAs n k v = match (controlIn k, v)
 (DFunDef false "outsideNames" ((PVar "section")) (EApp (EVar "not") (EApp (EVar "holdsNames") (EVar "section"))))
 (DTypeSig true "packageNameOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "packageNameOf" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "firstValue") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "package"))))) (ELit (LString "name"))) (EVar "ls")) (arm (PCon "Some" (PTuple PWild (PCon "TString" (PVar "name")))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "name")))) (arm (PCon "Some" (PTuple (PVar "n") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (ELit (LString "name"))) (ELit (LString "the package's name, such as `name = \"app\"`")))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
+(DTypeSig true "requiredCompilerOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "requiredCompilerOf" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "firstValue") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "package"))))) (ELit (LString "medaka"))) (EVar "ls")) (arm (PCon "Some" (PTuple PWild (PCon "TString" (PVar "wanted")))) ((GBool (EBinOp "==" (EVar "wanted") (EVar "medakaVersion")))) (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "wanted")))) (arm (PCon "Some" (PTuple (PVar "n") (PCon "TString" (PVar "wanted")))) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EVar "otherReleaseText") (EVar "wanted"))))) (arm (PCon "Some" (PTuple (PVar "n") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (ELit (LString "medaka"))) (EBinOp "++" (EBinOp "++" (ELit (LString "the compiler release the project is built with, such as `medaka = \"")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString "\"`"))))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
+(DTypeSig false "otherReleaseText" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "otherReleaseText" ((PVar "wanted")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the project is built with medaka ")) (EApp (EVar "$core.display") (EVar "wanted"))) (ELit (LString " (`medaka = \""))) (EApp (EVar "$core.display") (EVar "wanted"))) (ELit (LString "\"`), and this is medaka "))) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString ": run it with medaka "))) (EApp (EVar "$core.display") (EVar "wanted"))) (ELit (LString ", or set `medaka = \""))) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString "\"` once the project passes its tests with this release"))))
 (DTypeSig true "siteRootOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "siteRootOf" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "firstValue") (EVar "outsideNames")) (ELit (LString "site-root"))) (EVar "ls")) (arm (PCon "Some" (PTuple (PVar "n") (PCon "TString" (PVar "dir")))) () (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EApp (EApp (EVar "pathValue") (EVar "n")) (ELit (LString "site-root"))) (EVar "dir")))) (arm (PCon "Some" (PTuple (PVar "n") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (ELit (LString "site-root"))) (ELit (LString "a directory, such as `site-root = \"..\"`")))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
 (DTypeSig true "targetOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))
@@ -281,6 +311,7 @@ declaredAs n k v = match (controlIn k, v)
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "codePointText" false) (mem "controlCharText" false) (mem "controlIn" false) (mem "controlNameText" false) (mem "holdsNames" false) (mem "keyValueLine" false) (mem "linesOfKey" false) (mem "notAString" false) (mem "targetLine" false) (mem "targetProfile" false))))
 (DUse false (UseGroup ("toml") ((mem "TomlValue" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false))))
+(DUse false (UseGroup ("driver" "version") ((mem "medakaVersion" false))))
 (DData Public "KeyFault" () ((variant "KeyFault" (ConNamed (field "kfLine" (TyApp (TyCon "Option") (TyCon "Int"))) (field "kfReason" (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "KeyFault")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "KeyFault" ((rf "kfLine" (PVar "$der$a0")) (rf "kfReason" (PVar "$der$a1"))) false) (PRec "KeyFault" ((rf "kfLine" (PVar "$der$b0")) (rf "kfReason" (PVar "$der$b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Debug" ((TyCon "KeyFault")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "KeyFault" ((rf "kfLine" (PVar "$der$a0")) (rf "kfReason" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "KeyFault {")) (ELit (LString " kfLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", kfReason = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
@@ -290,7 +321,7 @@ declaredAs n k v = match (controlIn k, v)
 (DTypeSig true "keyFaultText" (TyFun (TyCon "String") (TyFun (TyCon "KeyFault") (TyCon "String"))))
 (DFunDef false "keyFaultText" ((PVar "manifest") (PVar "fault")) (EMatch (EFieldAccess (EVar "fault") "kfLine") (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "manifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "fault") "kfReason"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "manifest"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "fault") "kfReason"))) (ELit (LString ""))))))
 (DTypeSig true "rootKeyFaults" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "List") (TyCon "KeyFault"))))
-(DFunDef false "rootKeyFaults" ((PVar "ls")) (EApp (EVar "inLineOrder") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "packageKeyFaults") (EVar "ls")) (EApp (EVar "faultOf") (EApp (EVar "siteRootOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "targetOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "allowsInternalOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "lintInternalOf") (EVar "ls"))))))
+(DFunDef false "rootKeyFaults" ((PVar "ls")) (EApp (EVar "inLineOrder") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "packageKeyFaults") (EVar "ls")) (EApp (EVar "faultOf") (EApp (EVar "requiredCompilerOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "siteRootOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "targetOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "allowsInternalOf") (EVar "ls")))) (EApp (EVar "faultOf") (EApp (EVar "lintInternalOf") (EVar "ls"))))))
 (DTypeSig true "packageKeyFaults" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "List") (TyCon "KeyFault"))))
 (DFunDef false "packageKeyFaults" ((PVar "ls")) (EApp (EVar "inLineOrder") (EBinOp "++" (EApp (EVar "faultOf") (EApp (EVar "packageNameOf") (EVar "ls"))) (EApp (EVar "errs") (EApp (EVar "librariesDeclared") (EVar "ls"))))))
 (DTypeSig false "faultOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyVar "a")) (TyApp (TyCon "List") (TyCon "KeyFault"))))
@@ -308,6 +339,10 @@ declaredAs n k v = match (controlIn k, v)
 (DFunDef false "outsideNames" ((PVar "section")) (EApp (EVar "not") (EApp (EVar "holdsNames") (EVar "section"))))
 (DTypeSig true "packageNameOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "packageNameOf" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "firstValue") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "package"))))) (ELit (LString "name"))) (EVar "ls")) (arm (PCon "Some" (PTuple PWild (PCon "TString" (PVar "name")))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "name")))) (arm (PCon "Some" (PTuple (PVar "n") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (ELit (LString "name"))) (ELit (LString "the package's name, such as `name = \"app\"`")))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
+(DTypeSig true "requiredCompilerOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "requiredCompilerOf" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "firstValue") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "package"))))) (ELit (LString "medaka"))) (EVar "ls")) (arm (PCon "Some" (PTuple PWild (PCon "TString" (PVar "wanted")))) ((GBool (EBinOp "==" (EVar "wanted") (EVar "medakaVersion")))) (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "wanted")))) (arm (PCon "Some" (PTuple (PVar "n") (PCon "TString" (PVar "wanted")))) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EVar "otherReleaseText") (EVar "wanted"))))) (arm (PCon "Some" (PTuple (PVar "n") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (ELit (LString "medaka"))) (EBinOp "++" (EBinOp "++" (ELit (LString "the compiler release the project is built with, such as `medaka = \"")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString "\"`"))))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
+(DTypeSig false "otherReleaseText" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "otherReleaseText" ((PVar "wanted")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the project is built with medaka ")) (EApp (EVar "$core.display") (EVar "wanted"))) (ELit (LString " (`medaka = \""))) (EApp (EVar "$core.display") (EVar "wanted"))) (ELit (LString "\"`), and this is medaka "))) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString ": run it with medaka "))) (EApp (EVar "$core.display") (EVar "wanted"))) (ELit (LString ", or set `medaka = \""))) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString "\"` once the project passes its tests with this release"))))
 (DTypeSig true "siteRootOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "siteRootOf" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "firstValue") (EVar "outsideNames")) (ELit (LString "site-root"))) (EVar "ls")) (arm (PCon "Some" (PTuple (PVar "n") (PCon "TString" (PVar "dir")))) () (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EApp (EApp (EVar "pathValue") (EVar "n")) (ELit (LString "site-root"))) (EVar "dir")))) (arm (PCon "Some" (PTuple (PVar "n") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (ELit (LString "site-root"))) (ELit (LString "a directory, such as `site-root = \"..\"`")))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
 (DTypeSig true "targetOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))

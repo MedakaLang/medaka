@@ -8,12 +8,11 @@ release is cut only when Val says so.
 ## Where the version lives
 
 The version is written in the source, and a release commit changes it. These
-four places hold it and move together:
+three places hold it and move together:
 
 | File | What holds it |
 |---|---|
-| `compiler/driver/medaka_cli.mdk` | `medakaVersion`, which `medaka --version` and the MCP handshake report |
-| `compiler/entries/lsp_main.mdk` | `serverVersion`, the LSP probe entry's copy, which cannot import the CLI |
+| `compiler/driver/version.mdk` | `medakaVersion`, which `medaka --version`, the MCP and LSP handshakes and a project's `medaka` key read |
 | `test/diff_compiler_lsp_test.mdk` | the `serverInfo.version` the LSP test expects |
 | `docs/ops/CLI-CONFORMANCE.md` | the `--version` row |
 
@@ -23,12 +22,12 @@ the release itself.
 
 ## Steps
 
-1. On a branch from `main`, set the four places above to `0.1.0-preview.N`.
+1. On a branch from `main`, set the three places above to `0.1.0-preview.N`.
 2. Rebuild with `make medaka` and check `./medaka --version` prints
    `medaka 0.1.0-preview.N (…)`.
-3. Bless the two changed sources' snapshots:
-   `sh test/snapshot_bless.sh --bless <abs path>` for `medaka_cli.mdk` and
-   `lsp_main.mdk`, then `make snapshot-check`.
+3. Bless the changed source's snapshot:
+   `sh test/snapshot_bless.sh --bless <abs path of compiler/driver/version.mdk>`,
+   then `make snapshot-check`.
 4. Run `./medaka test test/diff_compiler_lsp_test.mdk`.
 5. Open the pull request and land it with `sh scripts/pr.sh land --number <PR>`.
 6. Tag the merged commit on `main` and push the tag:
@@ -41,6 +40,11 @@ the release itself.
 8. Check the release: `gh release view v0.1.0-preview.N` lists both tarballs
    and `SHA256SUMS`. Download one, check its sum, unpack it and run
    `medaka --version` from the unpacked directory.
+
+A project outside this repository names the release it is built with in its
+`medaka.toml`, as `[package] medaka = "0.1.0-preview.N"`, and every verb refuses
+it under another release ([the manifest schema](../spec/MANIFEST.md)). Its CI
+installs that release's tarball.
 
 A tag whose workflow failed is deleted and pushed again only after the cause is
 fixed on `main`; the number is not reused for a different commit once a release

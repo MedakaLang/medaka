@@ -265,7 +265,10 @@ to `medaka.toml`. A larger one can nest them, since a module's name comes from i
 path. `medaka.toml` can also list `[dependencies]` on other projects, by path or by
 git commit, and `[foreign-libraries]` to link against. Advanced Topics covers both, in
 [Projects with Dependencies](../advanced/projects-with-dependencies.md) and
-[Calling C](../advanced/foreign-functions.md). Every section and key the compiler
+[Calling C](../advanced/foreign-functions.md). A project that must build the same
+way everywhere, such as one whose CI installs a compiler release, can name that
+release with `medaka = "0.1.0-preview.3"` under `[package]`; every command then
+refuses to run it with any other release. Every section and key the compiler
 reads from `medaka.toml` is listed in the
 [manifest schema](../spec/MANIFEST.md).
 

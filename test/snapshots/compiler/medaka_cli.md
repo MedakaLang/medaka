@@ -1,8 +1,9 @@
 # META
-source_lines=3838
+source_lines=3830
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
+import driver.version.{medakaVersion}
 import driver.cli_diagnostics.{
   reportTrees, reportDecls, takeShippedPrelude, flushStaleNoticeProse, dieMsg,
   orExit, emitWarningLines, locatedProjectDiags
@@ -268,15 +269,6 @@ import tools.check_policy.{
   EntryAnalysis(..),
   TargetInputs(..),
 }
-
--- FLAG for user confirmation: exact version NUMBER not yet confirmed — using
--- "0.1.0-preview" (the 0.1.0 public-preview target named in AGENTS.md)
--- pending sign-off. In compiler/, the only other copy of this literal is
--- `serverVersion` in compiler/entries/lsp_main.mdk, which must match it; lsp.mdk
--- and mcp.mdk take the value as a parameter. (new_cmd.mdk hardcodes a literal
--- "0.1.0" into scaffolded medaka.toml.)
-medakaVersion : String
-medakaVersion = "0.1.0-preview"
 
 -- Full version string: version + commit + build date, from the ONE stamping
 -- seam — test/build_native_medaka.sh stamps commit/build-date
@@ -3843,6 +3835,7 @@ runMcpServerFromEnv _ =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "run_cmd") ((mem "runRunCmd" false) (mem "runHelpText" false) (mem "runVmProbeCmd" false))))
+(DUse false (UseGroup ("driver" "version") ((mem "medakaVersion" false))))
 (DUse false (UseGroup ("driver" "cli_diagnostics") ((mem "reportTrees" false) (mem "reportDecls" false) (mem "takeShippedPrelude" false) (mem "flushStaleNoticeProse" false) (mem "dieMsg" false) (mem "orExit" false) (mem "emitWarningLines" false) (mem "locatedProjectDiags" false))))
 (DUse false (UseGroup ("tools" "run_args") ((mem "runFlagGiven" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true) (mem "codeText" false))))
@@ -3906,8 +3899,6 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "lint_cmd") ((mem "explainRule" false) (mem "lintCacheCtx" false) (mem "lintHelpText" false) (mem "renderRuleRowsJson" false) (mem "renderRuleRowsNames" false) (mem "renderRuleRowsText" false) (mem "rulesPageMarkdown" false) (mem "selectRuleRows" false) (mem "runLintJsonCmd" false) (mem "lintFilesToDiagTriples" false) (mem "baselineFileCodes" false) (mem "runProjectReport" false) (mem "resolveLintTargets" false) (mem "lintFilesGo" false) (mem "LintRun" true) (mem "inactiveInternalRuleUse" false))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "lintTargetExists" false) (mem "expandLintTarget" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "runCheckPolicy" false) (mem "PolicyArgs" true) (mem "PolicyOutcome" true) (mem "runManifest" false) (mem "ManifestArgs" true) (mem "analyzeProgramReport" false) (mem "EntryAnalysis" true) (mem "TargetInputs" true))))
-(DTypeSig false "medakaVersion" (TyCon "String"))
-(DFunDef false "medakaVersion" () (ELit (LString "0.1.0-preview")))
 (DTypeSig false "medakaVersionString" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "medakaVersionString" (PWild) (EBlock (DoLet false false (PVar "commit") (EApp (EVar "buildCommit") (ELit LUnit))) (DoLet false false (PVar "date") (EApp (EVar "buildDate") (ELit LUnit))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "commit") (ELit (LString ""))) (EBinOp "==" (EVar "date") (ELit (LString "")))) (EBinOp "++" (ELit (LString "medaka ")) (EVar "medakaVersion")) (EIf (EBinOp "==" (EVar "commit") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString " (built "))) (EApp (EVar "$core.display") (EVar "date"))) (ELit (LString ")"))) (EIf (EBinOp "==" (EVar "date") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ", built "))) (EApp (EVar "$core.display") (EVar "date"))) (ELit (LString ")")))))))))
 (DTypeSig false "printVersion" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4335,6 +4326,7 @@ runMcpServerFromEnv _ =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "run_cmd") ((mem "runRunCmd" false) (mem "runHelpText" false) (mem "runVmProbeCmd" false))))
+(DUse false (UseGroup ("driver" "version") ((mem "medakaVersion" false))))
 (DUse false (UseGroup ("driver" "cli_diagnostics") ((mem "reportTrees" false) (mem "reportDecls" false) (mem "takeShippedPrelude" false) (mem "flushStaleNoticeProse" false) (mem "dieMsg" false) (mem "orExit" false) (mem "emitWarningLines" false) (mem "locatedProjectDiags" false))))
 (DUse false (UseGroup ("tools" "run_args") ((mem "runFlagGiven" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true) (mem "codeText" false))))
@@ -4398,8 +4390,6 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "lint_cmd") ((mem "explainRule" false) (mem "lintCacheCtx" false) (mem "lintHelpText" false) (mem "renderRuleRowsJson" false) (mem "renderRuleRowsNames" false) (mem "renderRuleRowsText" false) (mem "rulesPageMarkdown" false) (mem "selectRuleRows" false) (mem "runLintJsonCmd" false) (mem "lintFilesToDiagTriples" false) (mem "baselineFileCodes" false) (mem "runProjectReport" false) (mem "resolveLintTargets" false) (mem "lintFilesGo" false) (mem "LintRun" true) (mem "inactiveInternalRuleUse" false))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "lintTargetExists" false) (mem "expandLintTarget" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "runCheckPolicy" false) (mem "PolicyArgs" true) (mem "PolicyOutcome" true) (mem "runManifest" false) (mem "ManifestArgs" true) (mem "analyzeProgramReport" false) (mem "EntryAnalysis" true) (mem "TargetInputs" true))))
-(DTypeSig false "medakaVersion" (TyCon "String"))
-(DFunDef false "medakaVersion" () (ELit (LString "0.1.0-preview")))
 (DTypeSig false "medakaVersionString" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "medakaVersionString" (PWild) (EBlock (DoLet false false (PVar "commit") (EApp (EVar "buildCommit") (ELit LUnit))) (DoLet false false (PVar "date") (EApp (EVar "buildDate") (ELit LUnit))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "commit") (ELit (LString ""))) (EBinOp "==" (EVar "date") (ELit (LString "")))) (EBinOp "++" (ELit (LString "medaka ")) (EVar "medakaVersion")) (EIf (EBinOp "==" (EVar "commit") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString " (built "))) (EApp (EVar "$core.display") (EVar "date"))) (ELit (LString ")"))) (EIf (EBinOp "==" (EVar "date") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ", built "))) (EApp (EVar "$core.display") (EVar "date"))) (ELit (LString ")")))))))))
 (DTypeSig false "printVersion" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))

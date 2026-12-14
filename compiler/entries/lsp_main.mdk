@@ -10,11 +10,7 @@
 
 import path.{dirname}
 import tools.lsp.{runServer}
-
--- Must match medaka_cli.mdk's `medakaVersion`; this probe entry cannot import
--- the CLI module.
-serverVersion : String
-serverVersion = "0.1.0-preview"
+import driver.version.{medakaVersion}
 
 main : <IO> Unit
 main = match args ()
@@ -30,5 +26,5 @@ withFiles runtimePath corePath = match readFile runtimePath
 
 withCore : String -> String -> String -> <IO> Unit
 withCore rsrc stdlibDir corePath = match readFile corePath
-  Ok csrc => runServer rsrc csrc stdlibDir serverVersion
+  Ok csrc => runServer rsrc csrc stdlibDir medakaVersion
   Err msg => ePutStrLn msg

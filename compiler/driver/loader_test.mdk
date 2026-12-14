@@ -7,6 +7,7 @@
 -- real stdlib pair.  Paths are relative to the repository root, where `medaka test`
 -- runs.
 
+import driver.version.{medakaVersion}
 import test.{
   Expectation(..),
   expectEach,
@@ -2173,3 +2174,49 @@ test "an unknown module that is a directory of modules says how a nested module 
       ],
     ),
   ])
+
+-- What `medaka <verb>` writes, and its exit code, for a project whose
+-- manifest holds [manifest] and whose `main.mdk` prints a line.
+verbInProject : String ->
+  String ->
+  String ->
+  <Exec, IO, FileWrite> Result String (Int, String)
+verbInProject dir verb manifest = do
+  _ <- writeFile "\{dir}/medaka.toml" manifest
+  _ <- writeFile "\{dir}/main.mdk" "main = println \"ran\"\n"
+  (code, out, err) <- boundedVerb (medakaBin ()) [verb, "\{dir}/main.mdk"]
+  pure (code, out ++ err)
+
+-- Whether `medaka <verb>` exits [code] in a project whose manifest holds
+-- [manifest], writing every one of [needles].
+verbSays : String ->
+  String ->
+  String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileWrite> Expectation
+verbSays dir verb manifest code needles = match verbInProject dir verb manifest
+  Ok (got, text) if got == code => expectTextContainsAll needles text
+  Ok (got, text) =>
+    fail "exited \{intToString got}, not \{intToString code}: \{text}"
+  Err e => fail "could not run: \{e}"
+
+test "a project that names another compiler release is refused by every verb, and its own release runs" = withScratchDir
+  (dir =>
+    let other = "[package]\nname = \"app\"\nmedaka = \"0.0.1-preview.1\"\n"
+    let refusal =
+      "medaka.toml:3: the project is built with medaka 0.0.1-preview.1"
+    expectEach [
+      ("check", verbSays dir "check" other 1 [refusal]),
+      ("run", verbSays dir "run" other 1 [refusal]),
+      ("build", verbSays dir "build" other 1 [refusal]),
+      (
+        "its own release",
+        verbSays
+          dir
+          "run"
+          "[package]\nname = \"app\"\nmedaka = \"\{medakaVersion}\"\n"
+          0
+          ["ran"],
+      ),
+    ])

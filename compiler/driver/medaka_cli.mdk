@@ -1,4 +1,5 @@
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
+import driver.version.{medakaVersion}
 import driver.cli_diagnostics.{
   reportTrees, reportDecls, takeShippedPrelude, flushStaleNoticeProse, dieMsg,
   orExit, emitWarningLines, locatedProjectDiags
@@ -264,15 +265,6 @@ import tools.check_policy.{
   EntryAnalysis(..),
   TargetInputs(..),
 }
-
--- FLAG for user confirmation: exact version NUMBER not yet confirmed — using
--- "0.1.0-preview" (the 0.1.0 public-preview target named in AGENTS.md)
--- pending sign-off. In compiler/, the only other copy of this literal is
--- `serverVersion` in compiler/entries/lsp_main.mdk, which must match it; lsp.mdk
--- and mcp.mdk take the value as a parameter. (new_cmd.mdk hardcodes a literal
--- "0.1.0" into scaffolded medaka.toml.)
-medakaVersion : String
-medakaVersion = "0.1.0-preview"
 
 -- Full version string: version + commit + build date, from the ONE stamping
 -- seam — test/build_native_medaka.sh stamps commit/build-date
