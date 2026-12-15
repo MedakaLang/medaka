@@ -2715,6 +2715,32 @@ total = cents (double (Money 21))
       ),
     ])
 
+-- `Pair { left, right }`, every field punned, of a record another module
+-- declares.  Desugar sees only the module's own records and lowered the brace
+-- as a set literal; resolve, which knows what the module imports, makes it the
+-- record it was written as.
+test "a punned record of a type another module declares is built as a record" =
+  let resolved = resolveGraph (openWalk [] []) [
+    (
+      "pair",
+      desugar (parse "public export data Pair = { left : Int, right : Int }\n"),
+    ),
+    (
+      "main",
+      desugar
+        (parse
+          """import pair.{Pair(..)}
+
+mk : Int -> Int -> Pair
+mk left right = Pair { left, right }
+"""),
+    ),
+  ]
+  let main = optionOr "" (lookupAssoc "main" (programView resolved |> fst))
+  expectEqual
+    (True, False)
+    (isSome (indexOf "ERecordCreate" main), isSome (indexOf "fromEntries" main))
+
 -- A prelude with the `andThen` a `do` block lowers to.
 doCore : List Decl
 doCore =

@@ -1,5 +1,5 @@
 # META
-source_lines=1744
+source_lines=1767
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -1391,6 +1391,7 @@ concatLists (xs :: rest) = xs ++ concatLists rest
 -- `data` decl (records are the `data X = { … }` short form, whose synthesized
 -- ctor is the type name; explicit named-payload ctors `data T = MkT { … }`
 -- qualify too).
+export
 collectRecordNames : List Decl -> List String
 collectRecordNames [] = []
 collectRecordNames ((DData { dataCtors = variants }) :: rest) =
@@ -1420,6 +1421,28 @@ punField (ELoc _ e) = punField e
 punField (EDoOrigin _ e) = punField e
 punField (EVar n) = FieldAssign n (EVar n)
 punField _ = FieldAssign "" (EVar "")
+
+-- `Name { a, b }` of a record another module declares: this pass sees only the
+-- module's own records, so it lowers that brace as a set literal of the bare
+-- names.  Resolve knows the record constructors a module imports and hands them
+-- here as [records]; each such lowered literal becomes the pun it was written as.
+export
+punImportedRecords : List String -> List Decl -> List Decl
+punImportedRecords [] prog = prog
+punImportedRecords records prog = map (mapDeclBodies go) prog
+  where
+    go e = match punOfLoweredSet records e
+      Some pun => pun
+      None => mapChildren go e
+
+punOfLoweredSet : List String -> Expr -> Option Expr
+punOfLoweredSet records (EHeadAnnot (EApp (EVar f) (EListLit items)) (TyApp (TyCon { tyConName = name }) (TyVar "_a")))
+  | f == preludeQualified "fromEntries"
+    && contains name records
+    && listLen items > 0
+    && allList isVarExpr items =
+    Some (ERecordCreate name OriginUnresolved (map punField items))
+punOfLoweredSet _ _ = None
 
 -- ── Pass: lower_container_literals ────────────────────────────────────────
 --   Map { k1 => v1, … }  ⇒  (fromEntries [(k1, v1), …] :~ Name _k _v)
@@ -2229,7 +2252,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "concatLists" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "concatLists" ((PList)) (EListLit))
 (DFunDef false "concatLists" ((PCons (PVar "xs") (PVar "rest"))) (EBinOp "++" (EVar "xs") (EApp (EVar "concatLists") (EVar "rest"))))
-(DTypeSig false "collectRecordNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig true "collectRecordNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectRecordNames" ((PList)) (EListLit))
 (DFunDef false "collectRecordNames" ((PCons (PRec "DData" ((rf "dataCtors" (PVar "variants"))) false) (PVar "rest"))) (EBinOp "++" (EApp (EVar "conNamedCtorNames") (EVar "variants")) (EApp (EVar "collectRecordNames") (EVar "rest"))))
 (DFunDef false "collectRecordNames" ((PCons PWild (PVar "rest"))) (EApp (EVar "collectRecordNames") (EVar "rest")))
@@ -2250,6 +2273,12 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "punField" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "punField") (EVar "e")))
 (DFunDef false "punField" ((PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EVar "EVar") (EVar "n"))))
 (DFunDef false "punField" (PWild) (EApp (EApp (EVar "FieldAssign") (ELit (LString ""))) (EApp (EVar "EVar") (ELit (LString "")))))
+(DTypeSig true "punImportedRecords" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "punImportedRecords" ((PList) (PVar "prog")) (EVar "prog"))
+(DFunDef false "punImportedRecords" ((PVar "records") (PVar "prog")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EMatch (EApp (EApp (EVar "punOfLoweredSet") (EVar "records")) (EVar "e")) (arm (PCon "Some" (PVar "pun")) () (EVar "pun")) (arm (PCon "None") () (EApp (EApp (EVar "mapChildren") (EVar "go")) (EVar "e"))))))) (EApp (EApp (EVar "map") (EApp (EVar "mapDeclBodies") (EVar "go"))) (EVar "prog"))))
+(DTypeSig false "punOfLoweredSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr")))))
+(DFunDef false "punOfLoweredSet" ((PVar "records") (PCon "EHeadAnnot" (PCon "EApp" (PCon "EVar" (PVar "f")) (PCon "EListLit" (PVar "items"))) (PCon "TyApp" (PRec "TyCon" ((rf "tyConName" (PVar "name"))) false) (PCon "TyVar" (PLit (LString "_a")))))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "f") (EApp (EVar "preludeQualified") (ELit (LString "fromEntries")))) (EApp (EApp (EVar "contains") (EVar "name")) (EVar "records"))) (EBinOp ">" (EApp (EVar "listLen") (EVar "items")) (ELit (LInt 0)))) (EApp (EApp (EVar "allList") (EVar "isVarExpr")) (EVar "items"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "ERecordCreate") (EVar "name")) (EVar "OriginUnresolved")) (EApp (EApp (EVar "map") (EVar "punField")) (EVar "items")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "punOfLoweredSet" (PWild PWild) (EVar "None"))
 (DTypeSig false "lowerLiteralsAndDo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "lowerLiteralsAndDo" ((PVar "records")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EApp (EVar "rewriteDo") (EApp (EVar "lowerContainerLiterals") (EApp (EApp (EVar "mapChildren") (EVar "go")) (EApp (EApp (EVar "rewriteRecordPun") (EVar "records")) (EVar "e")))))))) (EVar "go")))
 (DTypeSig false "lowerContainerLiterals" (TyFun (TyCon "Expr") (TyCon "Expr")))
@@ -2868,7 +2897,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "concatLists" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "concatLists" ((PList)) (EListLit))
 (DFunDef false "concatLists" ((PCons (PVar "xs") (PVar "rest"))) (EBinOp "++" (EVar "xs") (EApp (EVar "concatLists") (EVar "rest"))))
-(DTypeSig false "collectRecordNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig true "collectRecordNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectRecordNames" ((PList)) (EListLit))
 (DFunDef false "collectRecordNames" ((PCons (PRec "DData" ((rf "dataCtors" (PVar "variants"))) false) (PVar "rest"))) (EBinOp "++" (EApp (EVar "conNamedCtorNames") (EVar "variants")) (EApp (EVar "collectRecordNames") (EVar "rest"))))
 (DFunDef false "collectRecordNames" ((PCons PWild (PVar "rest"))) (EApp (EVar "collectRecordNames") (EVar "rest")))
@@ -2889,6 +2918,12 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "punField" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "punField") (EVar "e")))
 (DFunDef false "punField" ((PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EVar "EVar") (EVar "n"))))
 (DFunDef false "punField" (PWild) (EApp (EApp (EVar "FieldAssign") (ELit (LString ""))) (EApp (EVar "EVar") (ELit (LString "")))))
+(DTypeSig true "punImportedRecords" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "punImportedRecords" ((PList) (PVar "prog")) (EVar "prog"))
+(DFunDef false "punImportedRecords" ((PVar "records") (PVar "prog")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EMatch (EApp (EApp (EVar "punOfLoweredSet") (EVar "records")) (EVar "e")) (arm (PCon "Some" (PVar "pun")) () (EVar "pun")) (arm (PCon "None") () (EApp (EApp (EVar "mapChildren") (EVar "go")) (EVar "e"))))))) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapDeclBodies") (EVar "go"))) (EVar "prog"))))
+(DTypeSig false "punOfLoweredSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr")))))
+(DFunDef false "punOfLoweredSet" ((PVar "records") (PCon "EHeadAnnot" (PCon "EApp" (PCon "EVar" (PVar "f")) (PCon "EListLit" (PVar "items"))) (PCon "TyApp" (PRec "TyCon" ((rf "tyConName" (PVar "name"))) false) (PCon "TyVar" (PLit (LString "_a")))))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "f") (EApp (EVar "preludeQualified") (ELit (LString "fromEntries")))) (EApp (EApp (EVar "contains") (EVar "name")) (EVar "records"))) (EBinOp ">" (EApp (EVar "listLen") (EVar "items")) (ELit (LInt 0)))) (EApp (EApp (EVar "allList") (EVar "isVarExpr")) (EVar "items"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "ERecordCreate") (EVar "name")) (EVar "OriginUnresolved")) (EApp (EApp (EMethodRef "map") (EVar "punField")) (EVar "items")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "punOfLoweredSet" (PWild PWild) (EVar "None"))
 (DTypeSig false "lowerLiteralsAndDo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "lowerLiteralsAndDo" ((PVar "records")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EApp (EVar "rewriteDo") (EApp (EVar "lowerContainerLiterals") (EApp (EApp (EVar "mapChildren") (EVar "go")) (EApp (EApp (EVar "rewriteRecordPun") (EVar "records")) (EVar "e")))))))) (EVar "go")))
 (DTypeSig false "lowerContainerLiterals" (TyFun (TyCon "Expr") (TyCon "Expr")))

@@ -196,6 +196,7 @@ importedIfaceMethods : Map String ModuleExports -> List Decl -> List (String, Li
 importedModuleValueSets : Map String ModuleExports -> List Decl -> List (String, List String)
 importedNames : List Decl -> List String
 importedNamesMM : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> (List Spelling, List ResError)
+importedRecordCtors : Map String ModuleExports -> Option (String, List Decl) -> List Decl -> List String
 importerSubject : List SiblingPair -> List (String, List Decl) -> String -> Option (String, List Decl)
 indexOwners : List (String, (String, String)) -> Map String (List (String, String)) -> Map String (List (String, String))
 insertBinders : List (String, BinderId) -> StampEnv -> StampEnv

@@ -1387,6 +1387,7 @@ concatLists (xs :: rest) = xs ++ concatLists rest
 -- `data` decl (records are the `data X = { … }` short form, whose synthesized
 -- ctor is the type name; explicit named-payload ctors `data T = MkT { … }`
 -- qualify too).
+export
 collectRecordNames : List Decl -> List String
 collectRecordNames [] = []
 collectRecordNames ((DData { dataCtors = variants }) :: rest) =
@@ -1416,6 +1417,28 @@ punField (ELoc _ e) = punField e
 punField (EDoOrigin _ e) = punField e
 punField (EVar n) = FieldAssign n (EVar n)
 punField _ = FieldAssign "" (EVar "")
+
+-- `Name { a, b }` of a record another module declares: this pass sees only the
+-- module's own records, so it lowers that brace as a set literal of the bare
+-- names.  Resolve knows the record constructors a module imports and hands them
+-- here as [records]; each such lowered literal becomes the pun it was written as.
+export
+punImportedRecords : List String -> List Decl -> List Decl
+punImportedRecords [] prog = prog
+punImportedRecords records prog = map (mapDeclBodies go) prog
+  where
+    go e = match punOfLoweredSet records e
+      Some pun => pun
+      None => mapChildren go e
+
+punOfLoweredSet : List String -> Expr -> Option Expr
+punOfLoweredSet records (EHeadAnnot (EApp (EVar f) (EListLit items)) (TyApp (TyCon { tyConName = name }) (TyVar "_a")))
+  | f == preludeQualified "fromEntries"
+    && contains name records
+    && listLen items > 0
+    && allList isVarExpr items =
+    Some (ERecordCreate name OriginUnresolved (map punField items))
+punOfLoweredSet _ _ = None
 
 -- ── Pass: lower_container_literals ────────────────────────────────────────
 --   Map { k1 => v1, … }  ⇒  (fromEntries [(k1, v1), …] :~ Name _k _v)

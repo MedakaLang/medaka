@@ -132,6 +132,7 @@ import frontend.visibility.{
   preludeValueNames,
   fieldOwnersOf,
   useModId,
+  useModuleIds,
   findExports,
   isPubExp,
   typeCtorsOf,
@@ -170,6 +171,7 @@ import frontend.visibility.{
   refusedAbstractCtors,
   Spelling,
 }
+import frontend.desugar.{collectRecordNames, punImportedRecords}
 import frontend.name_scope.{
   ImportedSurface(..),
   NameBinding(..),
@@ -5514,7 +5516,9 @@ resolveGraphModule : Bool ->
   String ->
   List Decl ->
   ResolvedModule
-resolveGraphModule checked walk subject known mid prog =
+resolveGraphModule checked walk subject known mid written =
+  let prog =
+    punImportedRecords (importedRecordCtors known subject written) written
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
   let (exp, errs, scope) =
     resolveModuleUnder
@@ -5528,6 +5532,25 @@ resolveGraphModule checked walk subject known mid prog =
       mid
       prog
   ResolvedModule mid prog errs (Some exp) scope
+
+-- The record constructors a punned `Name { a, b }` in [prog] may name beyond its
+-- own: those of the modules it imports, and every record of its test subject,
+-- whose private names a test sibling sees.  A constructor an import does not
+-- bring is still refused at the occurrence, as a record built with `=` is.
+importedRecordCtors : OrdMap ModuleExports ->
+  Option (String, List Decl) ->
+  List Decl ->
+  List String
+importedRecordCtors known subject prog =
+  let imported =
+    flatMap
+      (mid => match findExports mid known
+        Some exp => map snd exp.expFieldOwners
+        None => [])
+      (useModuleIds prog)
+  match subject
+    Some (_, own) => collectRecordNames own ++ imported
+    None => imported
 
 -- [prog], resolved under [walk], with its last module resolved again from
 -- [decls]: what `resolveGraph walk` gives for the same modules with the last
