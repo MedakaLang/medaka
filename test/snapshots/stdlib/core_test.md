@@ -1,5 +1,5 @@
 # META
-source_lines=1248
+source_lines=1265
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the list and array rendering and string indexing in
@@ -105,6 +105,23 @@ test "debug of an array of a derived type" =
 
 test "debug of an array of arrays" =
   expectEqual "[[|1, 2|], [||]]" (debug [[|1, 2|], [||]])
+
+-- # Interpolation inside an interpolation hole
+
+test "a string in a hole interpolates its own holes" =
+  let n = 2
+  expectAll [
+    expectEqual "a [b2] c" "a \{"[b\{n}]"} c",
+    expectEqual "1 (2 (3) 2) 1" "1 \{"(2 \{"(3)"} 2)"} 1",
+    expectEqual "x y,z w" "x \{"y\{","}z"} w",
+    expectEqual "n=4 m=3" "n=\{"\{n * 2}"} m=\{n + 1}",
+  ]
+
+test "a triple-quoted string in a hole keeps its own layout" =
+  let inner = """
+    k \{"v\{1}"}
+    """
+  expectEqual "<k v1\n>" "<\{inner}>"
 
 -- # Indexing a string
 
@@ -1284,6 +1301,8 @@ test "the quote-aware scan agrees with the reference on pseudo-random strings" =
 (DTest false "debug of a list of a derived type" (EApp (EApp (EVar "expectEqual") (ELit (LString "[Circle 3, Rect 1 2, Empty]"))) (EApp (EVar "debug") (EListLit (EApp (EVar "Circle") (ELit (LInt 3))) (EApp (EApp (EVar "Rect") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "Empty")))))
 (DTest false "debug of an array of a derived type" (EApp (EApp (EVar "expectEqual") (ELit (LString "[|Circle 3, Rect 1 2, Empty|]"))) (EApp (EVar "debug") (EArrayLit (EApp (EVar "Circle") (ELit (LInt 3))) (EApp (EApp (EVar "Rect") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "Empty")))))
 (DTest false "debug of an array of arrays" (EApp (EApp (EVar "expectEqual") (ELit (LString "[[|1, 2|], [||]]"))) (EApp (EVar "debug") (EListLit (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))) (EArrayLit)))))
+(DTest false "a string in a hole interpolates its own holes" (EBlock (DoLet false false (PVar "n") (ELit (LInt 2))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "a [b2] c"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a ")) (EApp (EVar "$core.display") (EBinOp "++" (EBinOp "++" (ELit (LString "[b")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "]"))))) (ELit (LString " c")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "1 (2 (3) 2) 1"))) (EBinOp "++" (EBinOp "++" (ELit (LString "1 ")) (EApp (EVar "$core.display") (EBinOp "++" (EBinOp "++" (ELit (LString "(2 ")) (EApp (EVar "$core.display") (ELit (LString "(3)")))) (ELit (LString " 2)"))))) (ELit (LString " 1")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "x y,z w"))) (EBinOp "++" (EBinOp "++" (ELit (LString "x ")) (EApp (EVar "$core.display") (EBinOp "++" (EBinOp "++" (ELit (LString "y")) (EApp (EVar "$core.display") (ELit (LString ",")))) (ELit (LString "z"))))) (ELit (LString " w")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "n=4 m=3"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "n=")) (EApp (EVar "$core.display") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EBinOp "*" (EVar "n") (ELit (LInt 2))))) (ELit (LString ""))))) (ELit (LString " m="))) (EApp (EVar "$core.display") (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (ELit (LString "")))))))))
+(DTest false "a triple-quoted string in a hole keeps its own layout" (EBlock (DoLet false false (PVar "inner") (EBinOp "++" (EBinOp "++" (ELit (LString "k ")) (EApp (EVar "$core.display") (EBinOp "++" (EBinOp "++" (ELit (LString "v")) (EApp (EVar "$core.display") (ELit (LInt 1)))) (ELit (LString ""))))) (ELit (LString "\n")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "<k v1\n>"))) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EVar "inner"))) (ELit (LString ">")))))))
 (DTest false "indexing a string reads a codepoint" (EApp (EApp (EVar "expectEqual") (ELit (LChar "é"))) (EApp (EApp (EVar "$core.index") (ELit (LString "héllo"))) (ELit (LInt 1)))))
 (DTest false "indexing past a multibyte codepoint counts codepoints" (EApp (EApp (EVar "expectEqual") (ELit (LChar "o"))) (EApp (EApp (EVar "$core.index") (ELit (LString "héllo"))) (ELit (LInt 4)))))
 (DTest false "indexing the last codepoint of a wide-character string" (EApp (EApp (EVar "expectEqual") (ELit (LChar "語"))) (EApp (EApp (EVar "$core.index") (ELit (LString "日本語"))) (ELit (LInt 2)))))
@@ -1550,6 +1569,8 @@ test "the quote-aware scan agrees with the reference on pseudo-random strings" =
 (DTest false "debug of a list of a derived type" (EApp (EApp (EVar "expectEqual") (ELit (LString "[Circle 3, Rect 1 2, Empty]"))) (EApp (EMethodRef "debug") (EListLit (EApp (EVar "Circle") (ELit (LInt 3))) (EApp (EApp (EVar "Rect") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "Empty")))))
 (DTest false "debug of an array of a derived type" (EApp (EApp (EVar "expectEqual") (ELit (LString "[|Circle 3, Rect 1 2, Empty|]"))) (EApp (EMethodRef "debug") (EArrayLit (EApp (EVar "Circle") (ELit (LInt 3))) (EApp (EApp (EVar "Rect") (ELit (LInt 1))) (ELit (LInt 2))) (EVar "Empty")))))
 (DTest false "debug of an array of arrays" (EApp (EApp (EVar "expectEqual") (ELit (LString "[[|1, 2|], [||]]"))) (EApp (EMethodRef "debug") (EListLit (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))) (EArrayLit)))))
+(DTest false "a string in a hole interpolates its own holes" (EBlock (DoLet false false (PVar "n") (ELit (LInt 2))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "a [b2] c"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a ")) (EApp (EVar "$core.display") (EBinOp "++" (EBinOp "++" (ELit (LString "[b")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "]"))))) (ELit (LString " c")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "1 (2 (3) 2) 1"))) (EBinOp "++" (EBinOp "++" (ELit (LString "1 ")) (EApp (EVar "$core.display") (EBinOp "++" (EBinOp "++" (ELit (LString "(2 ")) (EApp (EVar "$core.display") (ELit (LString "(3)")))) (ELit (LString " 2)"))))) (ELit (LString " 1")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "x y,z w"))) (EBinOp "++" (EBinOp "++" (ELit (LString "x ")) (EApp (EVar "$core.display") (EBinOp "++" (EBinOp "++" (ELit (LString "y")) (EApp (EVar "$core.display") (ELit (LString ",")))) (ELit (LString "z"))))) (ELit (LString " w")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "n=4 m=3"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "n=")) (EApp (EVar "$core.display") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EBinOp "*" (EVar "n") (ELit (LInt 2))))) (ELit (LString ""))))) (ELit (LString " m="))) (EApp (EVar "$core.display") (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (ELit (LString "")))))))))
+(DTest false "a triple-quoted string in a hole keeps its own layout" (EBlock (DoLet false false (PVar "inner") (EBinOp "++" (EBinOp "++" (ELit (LString "k ")) (EApp (EVar "$core.display") (EBinOp "++" (EBinOp "++" (ELit (LString "v")) (EApp (EVar "$core.display") (ELit (LInt 1)))) (ELit (LString ""))))) (ELit (LString "\n")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "<k v1\n>"))) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EVar "inner"))) (ELit (LString ">")))))))
 (DTest false "indexing a string reads a codepoint" (EApp (EApp (EVar "expectEqual") (ELit (LChar "é"))) (EApp (EApp (EVar "$core.index") (ELit (LString "héllo"))) (ELit (LInt 1)))))
 (DTest false "indexing past a multibyte codepoint counts codepoints" (EApp (EApp (EVar "expectEqual") (ELit (LChar "o"))) (EApp (EApp (EVar "$core.index") (ELit (LString "héllo"))) (ELit (LInt 4)))))
 (DTest false "indexing the last codepoint of a wide-character string" (EApp (EApp (EVar "expectEqual") (ELit (LChar "語"))) (EApp (EApp (EVar "$core.index") (ELit (LString "日本語"))) (ELit (LInt 2)))))

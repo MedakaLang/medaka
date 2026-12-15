@@ -24,7 +24,6 @@ public export data UnicodeProblem =
   deriving (Eq)
 
 public export data ParseDiagnosticKind =
-  | NestedInterpolation
   | UnterminatedString
   | QuoteAfterBlock Bool
   | UnterminatedComment
@@ -79,7 +78,6 @@ diagnosticCode : ParseDiagnostic -> DiagCode
 diagnosticCode (ParseDiagnostic kind _ _) = problemCode kind
 
 problemCode : ParseDiagnosticKind -> DiagCode
-problemCode NestedInterpolation = LNestedInterpolation
 problemCode UnterminatedString = LUnterminatedString
 problemCode (QuoteAfterBlock _) = LQuoteAfterBlock
 problemCode UnterminatedComment = LUnterminatedComment
@@ -145,8 +143,6 @@ renderParseDiagnostic (ParseDiagnostic kind _ _) = renderParseProblem kind
 
 export
 renderParseProblem : ParseDiagnosticKind -> String
-renderParseProblem NestedInterpolation =
-  "nested string interpolation is not supported"
 renderParseProblem UnterminatedString = "unterminated string literal"
 renderParseProblem (QuoteAfterBlock False) =
   "a `\"\"\"` block ends at its first `\"\"\"`, so this fourth `\"` would open a new string"

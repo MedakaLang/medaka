@@ -35,9 +35,10 @@ isTripleAt : Array Char -> Int -> Int -> Bool
 isUnicodeEsc : Array Char -> Int -> Int -> Char -> Bool
 joinNlStr : List String -> String
 lexFailure : Int -> Int -> ParseDiagnosticKind -> Result LexError a
-literalEscape : Array Char -> Int -> Int -> LiteralFlavor -> LiteralPart -> Bool -> Bool -> List String -> Char -> Result LexError LiteralRead
-literalGo : Array Char -> Int -> Int -> LiteralFlavor -> LiteralPart -> Bool -> Bool -> List String -> Result LexError LiteralRead
+literalEscape : Array Char -> Int -> Int -> LiteralFlavor -> LiteralPart -> Bool -> List String -> Char -> Result LexError LiteralRead
+literalGo : Array Char -> Int -> Int -> LiteralFlavor -> LiteralPart -> Bool -> List String -> Result LexError LiteralRead
 minIndentGo : List String -> Int -> Int
+nestingStep : RawTok -> Int
 normalizeMin : Int -> Int
 parseHex : Array Char -> Int -> Int -> Int -> Int
 plainRunEnd : Array Char -> Int -> Int -> Int
@@ -48,7 +49,7 @@ readByteLiteral : Array Char -> Int -> Result LexError (Int, Int)
 readCharacter : Array Char -> Int -> Result LexError (String, Int)
 readLiteral : Array Char -> LiteralCursor -> Result LexError LiteralRead
 readRawLiteral : Array Char -> Int -> Result LexError (String, Int)
-splitInterpGroup : List RawTok -> (List String, List RawTok, List RawTok)
+splitInterpGroup : Int -> List RawTok -> (List String, List RawTok, List RawTok)
 splitLines : Array Char -> Int -> Int -> List String
 splitRange : Array Char -> Int -> Int -> Int -> List String
 startsWithNl : String -> Bool
@@ -57,7 +58,7 @@ stripIndent : String -> String
 stripIndentCs : String -> Array Char -> Int -> String
 stripLine : Int -> String -> String
 stripLines : Int -> List String -> List String
-substituteOwn : List String -> List RawTok -> List RawTok
+substituteOwn : Int -> List String -> List RawTok -> List RawTok
 tripleRunEnd : Array Char -> Int -> Int -> Int
 uHexEnd : Array Char -> Int -> Int -> Int
 uniEscChar : Array Char -> Int -> Int -> Option Char

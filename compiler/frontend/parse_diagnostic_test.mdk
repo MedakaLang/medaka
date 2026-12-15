@@ -31,7 +31,6 @@ test "the established frontend code roster is assigned by kinds" =
       [
         (UnterminatedString, LUnterminatedString),
         (QuoteAfterBlock True, LQuoteAfterBlock),
-        (NestedInterpolation, LNestedInterpolation),
         (UnterminatedComment, LUnterminatedComment),
         (UnterminatedChar, LBadCharLiteral),
         (InvalidEscape "\\v" False, LBadEscape),

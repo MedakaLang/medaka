@@ -130,6 +130,7 @@ UPPER "HoleFrame"
 UPPER "LiteralFlavor"
 UPPER "Int"
 UPPER "Int"
+UPPER "LexFrame"
 NEWLINE
 IDENT "at"
 COLON
@@ -4022,22 +4023,6 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "inHole"
-COLON
-UPPER "LexFrame"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "inHole"
-UPPER "CodeFrame"
-EQUAL
-UPPER "False"
-NEWLINE
-IDENT "inHole"
-UNDERSCORE
-EQUAL
-UPPER "True"
-NEWLINE
 IDENT "scanLiteral"
 COLON
 UPPER "ScanCursor"
@@ -4090,10 +4075,6 @@ IDENT "quote"
 IDENT "flavor"
 IDENT "part"
 UPPER "False"
-LPAREN
-IDENT "inHole"
-IDENT "frame"
-RPAREN
 RPAREN
 INDENT
 UPPER "Err"
@@ -4280,6 +4261,7 @@ UPPER "HoleFrame"
 IDENT "flavor"
 IDENT "quote"
 INT 1
+IDENT "frame"
 RPAREN
 NEWLINE
 DEDENT
@@ -7087,6 +7069,7 @@ UPPER "HoleFrame"
 IDENT "flavor"
 IDENT "opener"
 IDENT "braces"
+IDENT "outer"
 RPAREN
 EQUAL
 INDENT
@@ -7117,6 +7100,7 @@ IDENT "braces"
 PLUS
 INT 1
 RPAREN
+IDENT "outer"
 RPAREN
 NEWLINE
 DEDENT
@@ -7184,6 +7168,7 @@ UPPER "HoleFrame"
 IDENT "flavor"
 IDENT "opener"
 IDENT "braces"
+IDENT "outer"
 RPAREN
 INDENT
 PIPE
@@ -7219,6 +7204,7 @@ IDENT "braces"
 MINUS
 INT 1
 RPAREN
+IDENT "outer"
 RPAREN
 NEWLINE
 DEDENT
@@ -7242,7 +7228,7 @@ INT 1
 RPAREN
 IDENT "opener"
 IDENT "depth"
-UPPER "CodeFrame"
+IDENT "outer"
 UPPER "PlainLiteral"
 UPPER "ContinuedLiteral"
 NEWLINE
@@ -7261,7 +7247,7 @@ INT 1
 RPAREN
 IDENT "opener"
 IDENT "depth"
-UPPER "CodeFrame"
+IDENT "outer"
 UPPER "TripleLiteral"
 UPPER "ContinuedLiteral"
 NEWLINE
