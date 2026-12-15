@@ -726,8 +726,13 @@ Most of what scripts need is not in the prelude. Where the common names live:
   `set` and `delete`, where Haskell and Python have `lookup`, `member`, `insert`
   and `remove`. `set` has `has`, `insert` and `delete`. An empty map or set is
   `empty`, from the prelude.
-- The prelude, with no import: `map`, `filter`, `flatMap`, `any`, `fold`, `each`,
-  `length`, `intToString`, `debug`, `resultOrPanic`. There is no `concatMap` (it is `flatMap`) and
+- The prelude, with no import: `map`, `filter`, `filterMap`, `flatMap`, `fold`,
+  `each`, `forEach`, `length`, `isEmpty`, `toList`, `any`, `all`, `find`, `count`,
+  `sum`, `product`, `elem`, `maximum`, `minimum`, `fst`, `snd`, `optionOr`, `mapErr`,
+  `resultOr`, `resultOrPanic`, `intToString`, `debug`. Haskell's prelude has some
+  that Medaka's does not: `head`, `take`, `drop`, `zip` and `reverse` come from
+  `list`, and reading a number from text is `string.toInt`, which gives an
+  `Option Int`. There is no `concatMap` (it is `flatMap`) and
   no `foldl` (it is `fold`); `concatMap` gives
   `` unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka) ``.
 
