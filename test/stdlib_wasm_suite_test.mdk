@@ -167,7 +167,7 @@ roster = [
   ("diff", Runs 7),
   ("diff_stack_test", Runs 4),
   ("diff_test", Runs 18),
-  ("file", NoAssertions),
+  ("file", Runs 1),
   ("file_mode", Runs 3),
   (
     "file_test",

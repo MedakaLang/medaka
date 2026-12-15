@@ -1,11 +1,5 @@
 NEWLINE
 IMPORT
-IDENT "array"
-DOT_LBRACE
-IDENT "sliceClamped"
-RBRACE
-NEWLINE
-IMPORT
 IDENT "list"
 DOT_LBRACE
 IDENT "last"
@@ -391,9 +385,9 @@ IDENT "s"
 EQUAL
 INDENT
 LET
-IDENT "cs"
+IDENT "n"
 EQUAL
-IDENT "stringToChars"
+IDENT "stringLength"
 IDENT "s"
 NEWLINE
 LET
@@ -411,10 +405,7 @@ LET
 IDENT "hi"
 EQUAL
 IDENT "min"
-LPAREN
-IDENT "arrayLength"
-IDENT "cs"
-RPAREN
+IDENT "n"
 LPAREN
 IDENT "k"
 PLUS
@@ -439,8 +430,7 @@ EQUAL
 IF
 IDENT "hi"
 LT
-IDENT "arrayLength"
-IDENT "cs"
+IDENT "n"
 THEN
 STRING "…"
 ELSE
@@ -449,13 +439,10 @@ NEWLINE
 INTERP_OPEN "`"
 IDENT "before"
 INTERP_MID ""
-IDENT "stringFromChars"
-LPAREN
-IDENT "sliceClamped"
+IDENT "stringSlice"
 IDENT "lo"
 IDENT "hi"
-IDENT "cs"
-RPAREN
+IDENT "s"
 INTERP_MID ""
 IDENT "after"
 INTERP_END "`"

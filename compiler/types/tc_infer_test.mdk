@@ -610,7 +610,7 @@ discardFixes t =
     (reverse (wAll m.mcCells.typeErrors))
 
 stdlibExpectation : Mono
-stdlibExpectation = TCon "Expectation" (OriginModule "test")
+stdlibExpectation = tconFrom (OriginModule "test") "Expectation"
 
 test "a discarded Result, Option or test Expectation offers no `let _ =` fix" =
   let result =
@@ -626,7 +626,7 @@ test "a discarded Result, Option or test Expectation offers no `let _ =` fix" =
     expectEqual [Some "let _ = "] (discardFixes (tconBuiltin "Int")),
     expectEqual
       [Some "let _ = "]
-      (discardFixes (TCon "Expectation" (OriginModule "m"))),
+      (discardFixes (tconFrom (OriginModule "m") "Expectation")),
   ]
 
 test "a discarded Result, Option or Int names the fix its type calls for" = expectAll

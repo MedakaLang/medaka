@@ -840,6 +840,15 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     by different constructors, asked through `sameTyConHead` as `unifyN` asks it of
 #     two bare heads. It words a mismatch that `unify` has already refused (the whole
 #     types, not an argument pair) and decides nothing about acceptance.
+#   `TCon "Expectation" (OriginModule "test") => True`  — `isTestExpectation`
+#     (`compiler/types/tc_infer.mdk`): a discarded value of the stdlib `test`
+#     module's type is answered with `expectAll`. It READS the origin against a
+#     literal, as `mainIsAsyncNow` does, so a program's own `Expectation` keeps the
+#     general help; it only chooses the wording of an error already raised.
+#   `TCon "Option" o => isPreludeOrUnstamped o && ppMono x == ppMono plain`  —
+#     `isOptionOf` (`compiler/types/tc_diag_text.mdk`): whether one side of a refused
+#     mismatch is the prelude's `Option` of the other. A READER of the origin that
+#     words a hint; it decides nothing about acceptance.
 #
 # 🚨 THIS LIST IS THE ONLY PLACE THE COMPARISON SET IS ENUMERATED MECHANICALLY.
 # ANY further comparison added without listing it here FAILS this gate, which is the
@@ -850,6 +859,8 @@ mono_tcon_allowed="| TCon String TyConOrigin
 TCon n o => Some (headKeyOfCon o n)
 (TCon n1 o1, TCon n2 o2) =>
 TCon \"Async\" (OriginModule \"async\") => True
+TCon \"Expectation\" (OriginModule \"test\") => True
+TCon \"Option\" o => isPreludeOrUnstamped o && ppMono x == ppMono plain
 (Some (TCon x ox), Some (TCon y oy)) => not (sameTyConHead x ox y oy)
 unifyN dyn (ta@(TCon a oa)) (tb@(TCon b ob)) =
 cohGoR _ (TCon a oa) (TCon b ob) = sameTyConHead a oa b ob

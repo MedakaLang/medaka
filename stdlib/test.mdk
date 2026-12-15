@@ -7,7 +7,6 @@
    and `prop` declarations. `runTests` runs a list of tests from an ordinary
    program instead. -}
 
-import array.{sliceClamped}
 import list.{last}
 import math.{approxEq}
 import string.{contains, lines, startsWith, stripSuffix, unlines}
@@ -131,12 +130,12 @@ firstDifference e a = go 0
 -- `…` where it goes on.
 around : Int -> String -> String
 around k s =
-  let cs = stringToChars s
+  let n = stringLength s
   let lo = max 0 (k - 40)
-  let hi = min (arrayLength cs) (k + 40)
+  let hi = min n (k + 40)
   let before = if lo > 0 then "…" else ""
-  let after = if hi < arrayLength cs then "…" else ""
-  "`\{before}\{stringFromChars (sliceClamped lo hi cs)}\{after}`"
+  let after = if hi < n then "…" else ""
+  "`\{before}\{stringSlice lo hi s}\{after}`"
 
 {- | Passes when the two values differ.
 
