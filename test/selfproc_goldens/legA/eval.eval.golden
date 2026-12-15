@@ -88,6 +88,7 @@ currentEvalFile : Ref String
 currentEvalLoc : Ref Loc
 declImplEntries : Option DispositionTable -> EvalEnv (Value a) -> List ((String, String, String), List Int) -> Decl -> List (String, (Int, Value a))
 defaultNamesOf : IfaceMethod -> List String
+descriptorLink : String -> Int -> <FileRead | a> Option String
 dictOfRoute : EvalEnv (Value a) -> Route -> <a> Value a
 doSetRef : Ref (Value a) -> Value a -> <a> Value a
 dropShadowed : List String -> List Decl -> List Decl

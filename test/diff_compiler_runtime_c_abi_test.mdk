@@ -544,6 +544,64 @@ arrayAllocation dir =
 test "array allocation rejects invalid sizes and allocator failure before writing" =
   withScratchDir arrayAllocation
 
+-- A program that reads up to 100 bytes of `/dev/stdin` and prints how many.
+stdinSource : String
+stdinSource = S.join "\n" [
+  "import file.{withReader, read}",
+  "import bytes as B",
+  "",
+  "main : <FileRead \"/dev/stdin\", Stdout, Stderr> Unit",
+  "main = match withReader \"/dev/stdin\" (r => read r 100)",
+  "  Ok bytes => println \"read \\{B.length bytes} bytes\"",
+  "  Err e => ePutStrLn (debug e)",
+  "",
+]
+
+-- [command] with `hello` and a newline piped to its standard input.
+readsPipe : List String -> <Exec> Expectation
+readsPipe command =
+  match boundedVerb "sh" (["-c", "printf 'hello\\n' | \"$@\"", "sh"] ++ command)
+    Err error => fail error
+    Ok (code, out, err) =>
+      expectEqual (0, "read 6 bytes\n", "") (code, out, err)
+
+-- On Linux a pipe on standard input makes `/dev/stdin` a link to a file with no
+-- path (`pipe:[N]`); a grant naming `/dev/stdin` still admits it.
+test "a program granted /dev/stdin reads a pipe on it on every engine" = withScratchDir
+  (dir =>
+    let program = "\{dir}/cat.mdk"
+    let policy = "\{dir}/policy.toml"
+    let binary = "\{dir}/cat"
+    let written = do
+      () <- writeFile program stdinSource
+      writeFile
+        policy
+        "[agent.capabilities]\nFileRead = true\nStdout = true\nStderr = true\n"
+    let run engine = readsPipe [
+      medakaBin (),
+      "run",
+      "--engine",
+      engine,
+      "--policy",
+      policy,
+      program,
+    ]
+    match written
+      Err error => fail error
+      Ok () => expectEach [
+        ("vm", run "vm"),
+        ("eval", run "eval"),
+        ("native", readsPipeBuilt program binary),
+      ])
+
+-- `readsPipe` over [program] built natively to [binary].
+readsPipeBuilt : String -> String -> <Exec, IO> Expectation
+readsPipeBuilt program binary =
+  match boundedVerb (medakaBin ()) ["build", program, "-o", binary]
+    Ok (0, _, _) => readsPipe [binary]
+    Ok (code, o, e) => fail "cat did not build: \{intToString code}: \{o}\{e}"
+    Err error => fail error
+
 -- A program that appends [count] records of 70000 copies of [letter] to [path]
 -- through one `file` appender.
 appenderSource : String

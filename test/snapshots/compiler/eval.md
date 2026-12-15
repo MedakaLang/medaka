@@ -1,5 +1,5 @@
 # META
-source_lines=5876
+source_lines=5907
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -3087,9 +3087,40 @@ canonPath entry whole =
           mapOption
             (d => appendComponent d final)
             (canonPath False (joinComponents absolute (reverseL revInit)))
-        else
-          canonFrom absolute cs (listLen cs)
+        else match canonFrom absolute cs (listLen cs)
+          Some canon => Some canon
+          None => descriptorLink p 40
       [] => canonFrom absolute cs 0
+
+-- The last link on the way from [p] to an open descriptor's file that has no
+-- place in the filesystem, in its canonical directory, as `mdk_canon_fd_link`
+-- (runtime/medaka_rt.c) gives it and for the reason it states: Linux names a
+-- pipe, a socket or an anonymous inode by a link whose target is no path, such
+-- as `pipe:[4026]`.  None when [p] does not end at one within [hops] links.
+descriptorLink : String -> Int -> <FileRead | e> Option String
+descriptorLink _ 0 = None
+descriptorLink p hops =
+  let parts = splitOnChar '/' p
+  let name = optionOr "" (last parts)
+  let dir = match joinWith "/" (initList parts)
+    "" => if startsWith "/" p then "/" else "."
+    d => d
+  let inDir =
+    if name == "" || name == "." || name == ".." then None else resolvePath dir
+  match inDir
+    None => None
+    Some d =>
+      let link = appendComponent d name
+      match readLink link
+        Err _ => None
+        Ok target =>
+          if startsWith "/" target then
+            descriptorLink target (hops - 1)
+          else if isSome (stringIndexOf ":[" target)
+            || startsWith "anon_inode:" target then
+            Some link
+          else
+            descriptorLink (appendComponent d target) (hops - 1)
 
 -- The realpath of the longest resolving prefix, extended by the rest.
 canonFrom : Bool -> List String -> Int -> <FileRead | e> Option String
@@ -6907,7 +6938,10 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "cPathText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "cPathText" ((PVar "p")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\0"))) (EVar "p")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (EVar "p"))))
 (DTypeSig false "canonPath" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "canonPath" ((PVar "entry") (PVar "whole")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "cPathText") (EVar "whole"))) (DoExpr (EIf (EBinOp "==" (EVar "p") (ELit (LString ""))) (EVar "None") (EBlock (DoLet false false (PVar "absolute") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p"))) (DoLet false false (PVar "cs") (EApp (EVar "pathComponents") (EVar "p"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EVar "cs")) (arm (PCons (PVar "final") (PVar "revInit")) () (EIf (EBinOp "&&" (EVar "entry") (EBinOp "/=" (EVar "final") (ELit (LString "..")))) (EApp (EApp (EVar "mapOption") (ELam ((PVar "d")) (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "final")))) (EApp (EApp (EVar "canonPath") (EVar "False")) (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EVar "reverseL") (EVar "revInit"))))) (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (EApp (EVar "listLen") (EVar "cs"))))) (arm (PList) () (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (ELit (LInt 0)))))))))))
+(DFunDef false "canonPath" ((PVar "entry") (PVar "whole")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "cPathText") (EVar "whole"))) (DoExpr (EIf (EBinOp "==" (EVar "p") (ELit (LString ""))) (EVar "None") (EBlock (DoLet false false (PVar "absolute") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p"))) (DoLet false false (PVar "cs") (EApp (EVar "pathComponents") (EVar "p"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EVar "cs")) (arm (PCons (PVar "final") (PVar "revInit")) () (EIf (EBinOp "&&" (EVar "entry") (EBinOp "/=" (EVar "final") (ELit (LString "..")))) (EApp (EApp (EVar "mapOption") (ELam ((PVar "d")) (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "final")))) (EApp (EApp (EVar "canonPath") (EVar "False")) (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EVar "reverseL") (EVar "revInit"))))) (EMatch (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (EApp (EVar "listLen") (EVar "cs"))) (arm (PCon "Some" (PVar "canon")) () (EApp (EVar "Some") (EVar "canon"))) (arm (PCon "None") () (EApp (EApp (EVar "descriptorLink") (EVar "p")) (ELit (LInt 40))))))) (arm (PList) () (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (ELit (LInt 0)))))))))))
+(DTypeSig false "descriptorLink" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "descriptorLink" (PWild (PLit (LInt 0))) (EVar "None"))
+(DFunDef false "descriptorLink" ((PVar "p") (PVar "hops")) (EBlock (DoLet false false (PVar "parts") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "parts")))) (DoLet false false (PVar "dir") (EMatch (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "initList") (EVar "parts"))) (arm (PLit (LString "")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (ELit (LString "/")) (ELit (LString ".")))) (arm (PVar "d") () (EVar "d")))) (DoLet false false (PVar "inDir") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString ".")))) (EBinOp "==" (EVar "name") (ELit (LString "..")))) (EVar "None") (EApp (EVar "resolvePath") (EVar "dir")))) (DoExpr (EMatch (EVar "inDir") (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "d")) () (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "readLink") (EVar "link")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "target")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EApp (EApp (EVar "descriptorLink") (EVar "target")) (EBinOp "-" (EVar "hops") (ELit (LInt 1)))) (EIf (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString ":["))) (EVar "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "anon_inode:"))) (EVar "target"))) (EApp (EVar "Some") (EVar "link")) (EApp (EApp (EVar "descriptorLink") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "target"))) (EBinOp "-" (EVar "hops") (ELit (LInt 1)))))))))))))))
 (DTypeSig false "canonFrom" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "canonFrom" ((PVar "absolute") (PVar "cs") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EVar "None") (EMatch (EApp (EVar "resolvePath") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "takeN") (EVar "k")) (EVar "cs")))) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "extendAbsent") (EVar "r")) (EApp (EApp (EVar "drop") (EVar "k")) (EVar "cs")))) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "k0"))))
 (DTypeSig false "extendAbsent" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -8813,7 +8847,10 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "cPathText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "cPathText" ((PVar "p")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\0"))) (EVar "p")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (EVar "p"))))
 (DTypeSig false "canonPath" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "canonPath" ((PVar "entry") (PVar "whole")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "cPathText") (EVar "whole"))) (DoExpr (EIf (EBinOp "==" (EVar "p") (ELit (LString ""))) (EVar "None") (EBlock (DoLet false false (PVar "absolute") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p"))) (DoLet false false (PVar "cs") (EApp (EVar "pathComponents") (EVar "p"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EVar "cs")) (arm (PCons (PVar "final") (PVar "revInit")) () (EIf (EBinOp "&&" (EVar "entry") (EBinOp "/=" (EVar "final") (ELit (LString "..")))) (EApp (EApp (EVar "mapOption") (ELam ((PVar "d")) (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "final")))) (EApp (EApp (EVar "canonPath") (EVar "False")) (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EVar "reverseL") (EVar "revInit"))))) (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (EApp (EVar "listLen") (EVar "cs"))))) (arm (PList) () (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (ELit (LInt 0)))))))))))
+(DFunDef false "canonPath" ((PVar "entry") (PVar "whole")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "cPathText") (EVar "whole"))) (DoExpr (EIf (EBinOp "==" (EVar "p") (ELit (LString ""))) (EVar "None") (EBlock (DoLet false false (PVar "absolute") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p"))) (DoLet false false (PVar "cs") (EApp (EVar "pathComponents") (EVar "p"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EVar "cs")) (arm (PCons (PVar "final") (PVar "revInit")) () (EIf (EBinOp "&&" (EVar "entry") (EBinOp "/=" (EVar "final") (ELit (LString "..")))) (EApp (EApp (EVar "mapOption") (ELam ((PVar "d")) (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "final")))) (EApp (EApp (EVar "canonPath") (EVar "False")) (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EVar "reverseL") (EVar "revInit"))))) (EMatch (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (EApp (EVar "listLen") (EVar "cs"))) (arm (PCon "Some" (PVar "canon")) () (EApp (EVar "Some") (EVar "canon"))) (arm (PCon "None") () (EApp (EApp (EVar "descriptorLink") (EVar "p")) (ELit (LInt 40))))))) (arm (PList) () (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (ELit (LInt 0)))))))))))
+(DTypeSig false "descriptorLink" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "descriptorLink" (PWild (PLit (LInt 0))) (EVar "None"))
+(DFunDef false "descriptorLink" ((PVar "p") (PVar "hops")) (EBlock (DoLet false false (PVar "parts") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "parts")))) (DoLet false false (PVar "dir") (EMatch (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "initList") (EVar "parts"))) (arm (PLit (LString "")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (ELit (LString "/")) (ELit (LString ".")))) (arm (PVar "d") () (EVar "d")))) (DoLet false false (PVar "inDir") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString ".")))) (EBinOp "==" (EVar "name") (ELit (LString "..")))) (EVar "None") (EApp (EVar "resolvePath") (EVar "dir")))) (DoExpr (EMatch (EVar "inDir") (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "d")) () (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "readLink") (EVar "link")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "target")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EApp (EApp (EVar "descriptorLink") (EVar "target")) (EBinOp "-" (EVar "hops") (ELit (LInt 1)))) (EIf (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString ":["))) (EVar "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "anon_inode:"))) (EVar "target"))) (EApp (EVar "Some") (EVar "link")) (EApp (EApp (EVar "descriptorLink") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "target"))) (EBinOp "-" (EVar "hops") (ELit (LInt 1)))))))))))))))
 (DTypeSig false "canonFrom" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "canonFrom" ((PVar "absolute") (PVar "cs") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EVar "None") (EMatch (EApp (EVar "resolvePath") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "takeN") (EVar "k")) (EVar "cs")))) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "extendAbsent") (EVar "r")) (EApp (EApp (EVar "drop") (EVar "k")) (EVar "cs")))) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "k0"))))
 (DTypeSig false "extendAbsent" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))

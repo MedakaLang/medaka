@@ -3778,12 +3778,55 @@ static int mdk_path_append(char *out, const char *name) {
   return 1;
 }
 
+/* Linux names the file of an open descriptor that has no place in the
+ * filesystem (a pipe, a socket, an anonymous inode) by a link whose target is
+ * no path, such as `pipe:[4026]`; `/dev/stdin` reaches one through
+ * `/proc/self/fd/0` when a pipe is on it.  Such a link names a file the process
+ * already holds, so the canonical form of a path that ends at one is the last
+ * link on the way, in its canonical directory: `/proc/<pid>/fd/0`.  Into `out`,
+ * or 0 when `p` does not end at one.  canonPath in compiler/eval/eval.mdk
+ * follows the same steps. */
+static int mdk_canon_fd_link(const char *p, char *out) {
+  char cur[PATH_MAX], dir[PATH_MAX], name[PATH_MAX], link[PATH_MAX], target[PATH_MAX];
+  if (strlen(p) >= PATH_MAX) return 0;
+  strcpy(cur, p);
+  for (int hops = 0; hops < 40; hops++) {
+    char *slash = strrchr(cur, '/');
+    if (slash == 0) {
+      strcpy(dir, ".");
+      strcpy(name, cur);
+    } else {
+      strcpy(name, slash + 1);
+      if (slash == cur) strcpy(dir, "/");
+      else { *slash = '\0'; strcpy(dir, cur); }
+    }
+    if (name[0] == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
+    if (realpath(dir, link) == 0 || !mdk_path_append(link, name)) return 0;
+    ssize_t n = readlink(link, target, sizeof target - 1);
+    if (n < 0) return 0;
+    target[n] = '\0';
+    if (target[0] == '/') {
+      strcpy(cur, target);
+    } else if (strstr(target, ":[") != 0 || strncmp(target, "anon_inode:", 11) == 0) {
+      strcpy(out, link);
+      return 1;
+    } else {
+      char *end = strrchr(link, '/');
+      end[end == link ? 1 : 0] = '\0';
+      if (!mdk_path_append(link, target)) return 0;
+      strcpy(cur, link);
+    }
+  }
+  return 0;
+}
+
 /* The canonical form of `p` into `out` (PATH_MAX bytes); 0 when it has none.
  * When every component resolves it is realpath(3).  Otherwise it is the
  * realpath of the longest prefix that resolves, followed by the remaining
  * components, which may not include `..` and whose first must be absent: an
  * entry that is present yet does not resolve is a dangling or looping symlink,
- * whose target could lie anywhere.  In entry mode the last component is
+ * whose target could lie anywhere, unless its links end at an open descriptor's
+ * file (`mdk_canon_fd_link`), which has the form that gives.  In entry mode the last component is
  * appended to its directory's canonical form unresolved, since unlink, rmdir,
  * rename and mkdir act on the entry, not on what it points to. */
 static int mdk_canon_path(const char *p, int entry, char *out) {
@@ -3807,6 +3850,10 @@ static int mdk_canon_path(const char *p, int entry, char *out) {
   }
   if (k < 0) return 0;
   if (k == n) return 1;
+  if (mdk_canon_fd_link(p, probe)) {
+    strcpy(out, probe);
+    return 1;
+  }
   for (int i = k; i < n; i++)
     if (strcmp(comps[i], "..") == 0) return 0;
   strcpy(probe, out);
@@ -6674,7 +6721,7 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
   char resolved[PATH_MAX];
   struct stat named;
   int path_error = 0;
-  if (!realpath(p, resolved) || stat(resolved, &named) < 0)
+  if (!mdk_canon_path(p, 0, resolved) || stat(resolved, &named) < 0)
     path_error = errno ? errno : EIO;
   else if (st.st_dev != named.st_dev || st.st_ino != named.st_ino)
     path_error = EACCES;
