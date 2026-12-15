@@ -36,9 +36,9 @@ export
 defaultSpecializeBudget : SpecializeBudget
 defaultSpecializeBudget = SpecializeBudget {
   maxBodyExpressions = 96,
-  maxWorkers = 16,
-  maxWorkersPerFunction = 2,
-  maxAddedExpressions = 768,
+  maxWorkers = 64,
+  maxWorkersPerFunction = 6,
+  maxAddedExpressions = 4096,
 }
 
 -- [recursive] says the body calls itself with its given.  A call site in the

@@ -54,10 +54,11 @@ is promised by the IR rewrite alone.
 ## Policy and identity
 
 `SpecializeBudget` separates selection limits from `specializeWorker`, the
-transformation. Defaults admit at most 96 expression nodes per body, two workers
-per function, 16 workers and 768 added expression nodes per program. Original
-call sites are visited once in deterministic order; workers are never fed back
-into discovery. Recursion is a cheap benefit heuristic, not a hotness profile.
+transformation. Defaults admit at most 96 expression nodes per body, six workers
+per function, 64 workers and 4096 added expression nodes per program; the
+compiler's own build selects 29 and meets none of the limits. Original call
+sites are visited once in deterministic order, then each worker's sites, in
+creation order. Recursion is a cheap benefit heuristic, not a hotness profile.
 `@noinline` functions are excluded. Identical target/evidence combinations reuse
 a worker; length-prefixed keys retain the entire superclass tree.
 

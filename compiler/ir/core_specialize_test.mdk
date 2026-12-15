@@ -497,7 +497,7 @@ test "global, per-function, body, and added-node budgets stop workers" =
       1
       (length (workers (specializeWith onePerFunction [] twoInstances))),
     expectEqual 1 (length (workers (specializeWith oneGlobal [] twoInstances))),
-    expectEqual 2 defaultSpecializeBudget.maxWorkersPerFunction,
+    expectEqual 6 defaultSpecializeBudget.maxWorkersPerFunction,
   ]
 
 test "repeated identical sites reuse a worker and never recursively expand it" =

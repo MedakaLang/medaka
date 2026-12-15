@@ -40,9 +40,9 @@ export
 defaultSpecializeBudget : SpecializeBudget
 defaultSpecializeBudget = SpecializeBudget {
   maxBodyExpressions = 96,
-  maxWorkers = 16,
-  maxWorkersPerFunction = 2,
-  maxAddedExpressions = 768,
+  maxWorkers = 64,
+  maxWorkersPerFunction = 6,
+  maxAddedExpressions = 4096,
 }
 
 -- [recursive] says the body calls itself with its given.  A call site in the
@@ -452,7 +452,7 @@ workerSite _ _ _ _ _ e = e
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DData Public "SpecializeBudget" () ((variant "SpecializeBudget" (ConNamed (field "maxBodyExpressions" (TyCon "Int")) (field "maxWorkers" (TyCon "Int")) (field "maxWorkersPerFunction" (TyCon "Int")) (field "maxAddedExpressions" (TyCon "Int"))))) ())
 (DTypeSig true "defaultSpecializeBudget" (TyCon "SpecializeBudget"))
-(DFunDef false "defaultSpecializeBudget" () (ERecordCreate "SpecializeBudget" ((fa "maxBodyExpressions" (ELit (LInt 96))) (fa "maxWorkers" (ELit (LInt 16))) (fa "maxWorkersPerFunction" (ELit (LInt 2))) (fa "maxAddedExpressions" (ELit (LInt 768))))))
+(DFunDef false "defaultSpecializeBudget" () (ERecordCreate "SpecializeBudget" ((fa "maxBodyExpressions" (ELit (LInt 96))) (fa "maxWorkers" (ELit (LInt 64))) (fa "maxWorkersPerFunction" (ELit (LInt 6))) (fa "maxAddedExpressions" (ELit (LInt 4096))))))
 (DData Private "Candidate" () ((variant "Candidate" (ConNamed (field "source" (TyCon "CBind")) (field "valueArity" (TyCon "Int")) (field "expressions" (TyCon "Int")) (field "recursive" (TyCon "Bool"))))) ())
 (DData Private "Selection" () ((variant "Selection" (ConNamed (field "workers" (TyApp (TyCon "List") (TyCon "CBind"))) (field "names" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "counts" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "usedWorkers" (TyCon "Int")) (field "usedExpressions" (TyCon "Int")) (field "reporting" (TyCon "Bool")) (field "decisions" (TyApp (TyCon "List") (TyCon "SpecializeDecision")))))) ())
 (DTypeSig true "specializeDictionaries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
@@ -524,7 +524,7 @@ workerSite _ _ _ _ _ e = e
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DData Public "SpecializeBudget" () ((variant "SpecializeBudget" (ConNamed (field "maxBodyExpressions" (TyCon "Int")) (field "maxWorkers" (TyCon "Int")) (field "maxWorkersPerFunction" (TyCon "Int")) (field "maxAddedExpressions" (TyCon "Int"))))) ())
 (DTypeSig true "defaultSpecializeBudget" (TyCon "SpecializeBudget"))
-(DFunDef false "defaultSpecializeBudget" () (ERecordCreate "SpecializeBudget" ((fa "maxBodyExpressions" (ELit (LInt 96))) (fa "maxWorkers" (ELit (LInt 16))) (fa "maxWorkersPerFunction" (ELit (LInt 2))) (fa "maxAddedExpressions" (ELit (LInt 768))))))
+(DFunDef false "defaultSpecializeBudget" () (ERecordCreate "SpecializeBudget" ((fa "maxBodyExpressions" (ELit (LInt 96))) (fa "maxWorkers" (ELit (LInt 64))) (fa "maxWorkersPerFunction" (ELit (LInt 6))) (fa "maxAddedExpressions" (ELit (LInt 4096))))))
 (DData Private "Candidate" () ((variant "Candidate" (ConNamed (field "source" (TyCon "CBind")) (field "valueArity" (TyCon "Int")) (field "expressions" (TyCon "Int")) (field "recursive" (TyCon "Bool"))))) ())
 (DData Private "Selection" () ((variant "Selection" (ConNamed (field "workers" (TyApp (TyCon "List") (TyCon "CBind"))) (field "names" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "counts" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "usedWorkers" (TyCon "Int")) (field "usedExpressions" (TyCon "Int")) (field "reporting" (TyCon "Bool")) (field "decisions" (TyApp (TyCon "List") (TyCon "SpecializeDecision")))))) ())
 (DTypeSig true "specializeDictionaries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
