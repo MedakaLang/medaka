@@ -1,5 +1,5 @@
 # META
-source_lines=1253
+source_lines=1255
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -1155,6 +1155,8 @@ clausesRow facts key revEntries acc = match reverseL revEntries
       None => acc
   [] => acc
 
+-- An impl entry as a clause of the function its row makes.
+export
 entryClause : CImplEntry -> CClause
 entryClause ent =
   let (pats, body) = entryParts ent
@@ -1544,7 +1546,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DFunDef false "entryGroup" ((PVar "repeated") (PVar "groups") (PVar "ent")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "entryRowOf") (EVar "ent"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "repeated")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "ent") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "groups"))))) (EVar "groups")) (EVar "groups")))))
 (DTypeSig false "clausesRow" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Callee")) (TyApp (TyCon "OrdMap") (TyCon "Callee")))))))
 (DFunDef false "clausesRow" ((PVar "facts") (PVar "key") (PVar "revEntries") (PVar "acc")) (EMatch (EApp (EVar "reverseL") (EVar "revEntries")) (arm (PAs "ents" (PCons (PVar "first") PWild)) () (EMatch (EApp (EApp (EApp (EVar "mergedClauses") (EVar "facts")) (EVar "noDeclLoc")) (EApp (EApp (EVar "map") (EVar "entryClause")) (EVar "ents"))) (arm (PCon "Some" (PCon "CClause" (PVar "pats") (PVar "body"))) () (EMatch (EApp (EApp (EApp (EVar "candidate") (EVar "facts")) (EVar "pats")) (EVar "body")) (arm (PCon "Some" (PVar "callee")) () (EIf (EApp (EApp (EVar "callsOwnMethod") (EVar "first")) (EFieldAccess (EVar "callee") "ceBody")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ERecordUpdate (EVar "callee") ((fa "ceEntry" (EVar "True"))))) (EVar "acc")))) (arm (PCon "None") () (EVar "acc")))) (arm (PCon "None") () (EVar "acc")))) (arm (PList) () (EVar "acc"))))
-(DTypeSig false "entryClause" (TyFun (TyCon "CImplEntry") (TyCon "CClause")))
+(DTypeSig true "entryClause" (TyFun (TyCon "CImplEntry") (TyCon "CClause")))
 (DFunDef false "entryClause" ((PVar "ent")) (EBlock (DoLet false false (PTuple (PVar "pats") (PVar "body")) (EApp (EVar "entryParts") (EVar "ent"))) (DoExpr (EApp (EApp (EVar "CClause") (EVar "pats")) (EVar "body")))))
 (DTypeSig false "entryRowKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "entryRowKey" ((PVar "method") (PVar "word")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "word")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))
@@ -1884,7 +1886,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DFunDef false "entryGroup" ((PVar "repeated") (PVar "groups") (PVar "ent")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "entryRowOf") (EVar "ent"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "repeated")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "ent") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "groups"))))) (EVar "groups")) (EVar "groups")))))
 (DTypeSig false "clausesRow" (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Callee")) (TyApp (TyCon "OrdMap") (TyCon "Callee")))))))
 (DFunDef false "clausesRow" ((PVar "facts") (PVar "key") (PVar "revEntries") (PVar "acc")) (EMatch (EApp (EVar "reverseL") (EVar "revEntries")) (arm (PAs "ents" (PCons (PVar "first") PWild)) () (EMatch (EApp (EApp (EApp (EVar "mergedClauses") (EVar "facts")) (EVar "noDeclLoc")) (EApp (EApp (EMethodRef "map") (EVar "entryClause")) (EVar "ents"))) (arm (PCon "Some" (PCon "CClause" (PVar "pats") (PVar "body"))) () (EMatch (EApp (EApp (EApp (EVar "candidate") (EVar "facts")) (EVar "pats")) (EVar "body")) (arm (PCon "Some" (PVar "callee")) () (EIf (EApp (EApp (EVar "callsOwnMethod") (EVar "first")) (EFieldAccess (EVar "callee") "ceBody")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ERecordUpdate (EVar "callee") ((fa "ceEntry" (EVar "True"))))) (EVar "acc")))) (arm (PCon "None") () (EVar "acc")))) (arm (PCon "None") () (EVar "acc")))) (arm (PList) () (EVar "acc"))))
-(DTypeSig false "entryClause" (TyFun (TyCon "CImplEntry") (TyCon "CClause")))
+(DTypeSig true "entryClause" (TyFun (TyCon "CImplEntry") (TyCon "CClause")))
 (DFunDef false "entryClause" ((PVar "ent")) (EBlock (DoLet false false (PTuple (PVar "pats") (PVar "body")) (EApp (EVar "entryParts") (EVar "ent"))) (DoExpr (EApp (EApp (EVar "CClause") (EVar "pats")) (EVar "body")))))
 (DTypeSig false "entryRowKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "entryRowKey" ((PVar "method") (PVar "word")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "word")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))

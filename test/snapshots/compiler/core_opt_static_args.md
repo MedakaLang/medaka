@@ -1,0 +1,900 @@
+# META
+source_lines=638
+stages=DESUGAR,MARK
+# SOURCE
+import frontend.ast.{
+  Addr(..), BinderId(..), Pat(..), Route(..), noBinderId, noDeclLoc
+}
+import ir.core_ir.{
+  BinderSite(..),
+  CBind(..),
+  CClause(..),
+  CExpr(..),
+  CImplEntry,
+  CProgram(..),
+  CStmt(..),
+  CallSite,
+  DeclFacts,
+  MethodEvidence(..),
+  entryKey,
+  entryMethod,
+  givenNames,
+  instanceWord,
+  leadingDictParams,
+  mapProgramBinders,
+}
+import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
+import ir.core_opt_inline.{entryClause}
+import ir.core_walk.{
+  bindName,
+  bindPats,
+  foldExpr,
+  freeNames,
+  nodeCount,
+  renameBinders,
+  rewriteExprScoped,
+  rewriteProgramScoped,
+}
+import list.{get, indexed, removeAt, reverse}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+}
+import support.content_digest.{sha256Hex}
+import support.util.{dedup, joinWith, lenKey}
+import types.symbol_origins.{SymbolOrigin(..)}
+-- Core IR specialization of a recursive function on a function argument that
+-- every recursive call passes on unchanged, as GHC's static-argument
+-- transformation and OCaml's flambda specialise a loop to the closure a call
+-- gives it.  A call that passes such a parameter a known function, either a
+-- lambda, a top-level function, or a top-level function partially applied to
+-- variables and literals, calls a copy of the function made for that value.
+-- The copy reads the value's free locals through parameters of its own,
+-- appended after the original ones, and each application of the parameter in
+-- its body becomes an application of the value itself, which the simplifier
+-- reduces (R6) once the copy is in the program.  A recursive call in the copy
+-- calls the copy.
+--
+-- The functions are top-level bindings and the rows of an impl method at one
+-- instance, the entries a method occurrence with constant `RKey` evidence and no
+-- dictionaries reaches.  A function qualifies at a parameter when every clause
+-- binds that parameter by a variable or a wildcard, the variable is read only as
+-- the head of an application or as the same parameter of a recursive call, every
+-- reference to the function itself is such a saturated call, and a clause with
+-- the wildcard does not recurse.  Rows that take leading dictionary parameters,
+-- and functions an `@noinline` attribute marks, are left alone.
+--
+-- The value is evaluated once, where it is written, and the copy evaluates it
+-- again at every application.  Each is a lambda, a name or a partial
+-- application of a name to atoms, so evaluating it has no effect, allocates
+-- nothing that a reader can observe, and reads only the locals the copy
+-- receives.  A lambda that reads a dictionary its caller was given, or assigns
+-- a local, is not specialized on.  Each parameter that carries a free local
+-- keeps that local's binder id, so the copy's parameters have the local's
+-- runtime type; a value whose free local the caller binds more than once, under
+-- different ids, is not specialized on.
+--
+-- Identical values reuse one copy.  The copies are bounded by `maxCopyBody`
+-- nodes of the function's body and `maxCopiedNodes` nodes in all, and are never
+-- scanned for further calls.
+
+-- Every call of [prog] that passes a known function in a static position calls
+-- a copy of its callee specialized on that function.  [noInline] names the
+-- functions an `@noinline` attribute marks.
+export
+specializeStaticArgs : List String -> CProgram -> CProgram
+specializeStaticArgs noInline (prog@(CProgram binds ca ct impls mc facts)) =
+  match facts.factSymbolOrigins
+    None => prog
+    Some origins =>
+      let made = Ref Made { workers = [], byKey = omEmpty, copied = 0 }
+      let table = targetTable noInline binds impls
+      let arities = arityTable binds
+      let rewritten = map (rewriteBind table arities made facts) binds
+      let entries = map (rewriteEntry table arities made facts) impls
+      let workers = reverse (!made).workers
+      let functions =
+        fold
+          (acc worker =>
+            let name = bindName worker
+            omInsert name (GeneratedOrigin "static-argument-worker" [name]) acc)
+          origins.functions
+          workers
+      CProgram (rewritten ++ workers) ca ct entries mc { facts |
+        factSymbolOrigins = Some ({ origins | functions = functions }),
+      }
+
+-- The largest function body, in nodes, that is copied.
+maxCopyBody : Int
+maxCopyBody = 120
+
+-- The most nodes the copies of one program may add.
+maxCopiedNodes : Int
+maxCopiedNodes = 262144
+
+-- ── the functions ─────────────────────────────────────────────────────────
+
+-- How a function refers to itself: a top-level name, or a method at one
+-- instance.
+data SelfRef = SelfBind String | SelfEntry String String
+
+-- A function some parameter of which is static: its clauses, its arity, and
+-- the parameters that qualify.
+data Target = Target {
+  tgName : String,
+  tgSelf : SelfRef,
+  tgClauses : List CClause,
+  tgArity : Int,
+  tgStatic : List Int,
+}
+
+-- The qualifying functions, keyed by top-level name and by `rowKey`.
+targetTable : List String -> List CBind -> List CImplEntry -> OrdMap Target
+targetTable noInline binds impls =
+  let denied = omFromNames noInline omEmpty
+  let fromBinds =
+    fold
+      (acc (CBind name clauses _ _) =>
+        if omHasKey name denied then
+          acc
+        else
+          addTarget name (SelfBind name) clauses acc)
+      omEmpty
+      binds
+  fold
+    (acc (key, row) => match row
+      first :: _ =>
+        addTarget
+          key
+          (SelfEntry (entryMethod first) (entryKey first))
+          (map entryClause row)
+          acc
+      [] => acc)
+    fromBinds
+    (entryRows impls)
+
+addTarget : String -> SelfRef -> List CClause -> OrdMap Target -> OrdMap Target
+addTarget key self clauses acc = match sharedArity clauses
+  Some arity =>
+    let size = fold (n (CClause _ body) => n + nodeCount body) 0 clauses
+    let static =
+      if size > maxCopyBody || any dictClause clauses then
+        []
+      else
+        filter (staticAt self arity clauses) [0..arity]
+    if isEmpty static then
+      acc
+    else
+      omInsert
+        key
+        Target {
+          tgName = key,
+          tgSelf = self,
+          tgClauses = clauses,
+          tgArity = arity,
+          tgStatic = static,
+        }
+        acc
+  None => acc
+
+dictClause : CClause -> Bool
+dictClause (CClause pats _) = leadingDictParams pats > 0
+
+sharedArity : List CClause -> Option Int
+sharedArity ((CClause pats _) :: rest) =
+  let arity = length pats
+  if arity > 0 && all (c => clauseArity c == arity) rest then
+    Some arity
+  else
+    None
+sharedArity [] = None
+
+clauseArity : CClause -> Int
+clauseArity (CClause pats _) = length pats
+
+-- Each method's entries at one instance, one per clause in program order,
+-- keyed by `rowKey`.  A re-export can list a clause twice; the repeat is never
+-- reached, in the copy as in the row.
+entryRows : List CImplEntry -> List (String, List CImplEntry)
+entryRows impls =
+  let grouped =
+    fold
+      (acc ent =>
+        let key = rowKey (entryMethod ent) (entryKey ent)
+        omInsert key (ent :: optionOr [] (omLookup key acc)) acc)
+      omEmpty
+      impls
+  map
+    (key => (key, reverse (optionOr [] (omLookup key grouped))))
+    (omKeys grouped)
+
+rowKey : String -> String -> String
+rowKey method word = "$row\{lenKey word}\{method}"
+
+-- Whether parameter [p] is static in every clause, and some clause both
+-- recurses and applies it.
+staticAt : SelfRef -> Int -> List CClause -> Int -> Bool
+staticAt self arity clauses p =
+  let audits = map (clauseAudit self arity p) clauses
+  all (a => a.auOk) audits && any (a => a.auRecursive && a.auApplied) audits
+
+-- What one clause does with parameter [p].
+data Audit = Audit { auOk : Bool, auRecursive : Bool, auApplied : Bool }
+
+clauseAudit : SelfRef -> Int -> Int -> CClause -> Audit
+clauseAudit self arity p (CClause pats body) = match get p pats
+  Some (PVar v _ _) =>
+    let counts = Ref Counts {
+      reads = 0,
+      heads = 0,
+      passes = 0,
+      selfRefs = 0,
+      selfCalls = 0,
+      bad = False,
+    }
+    let _ =
+      rewriteExprScoped
+        (countSite self arity p v counts)
+        (bindPats (removeAt p pats) omEmpty)
+        body
+    let c = !counts
+    Audit {
+      auOk =
+        not c.bad && c.reads == c.heads + c.passes && c.selfRefs == c.selfCalls,
+      auRecursive = c.selfCalls > 0,
+      auApplied = c.heads > 0,
+    }
+  Some PWild =>
+    let refs = Ref 0
+    let _ =
+      rewriteExprScoped
+        (scope e =>
+          if isSelfRef self scope e then refs := !refs + 1
+          e)
+        (bindPats pats omEmpty)
+        body
+    Audit { auOk = !refs == 0, auRecursive = False, auApplied = False }
+  _ => Audit { auOk = False, auRecursive = False, auApplied = False }
+
+data Counts = Counts {
+  reads : Int,
+  heads : Int,
+  passes : Int,
+  selfRefs : Int,
+  selfCalls : Int,
+  bad : Bool,
+}
+
+-- Counts one node: a read of [v], an application headed by it, a recursive call
+-- that passes it on, and a reference to the function itself.  The walk is
+-- bottom-up and starts without [v] in scope, so [v] in scope means an inner
+-- binder reuses the name.
+countSite : SelfRef ->
+  Int ->
+  Int ->
+  String ->
+  Ref Counts ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+countSite self arity p v counts scope e =
+  let c = !counts
+  let visible = not (omHasKey v scope)
+  let next = match e
+    CVar x _ if x == v && visible => { c | reads = c.reads + 1 }
+    CApp (CVar x _) _ _ if x == v && visible => { c | heads = c.heads + 1 }
+    CApp head args _ if isSelfRef self scope head =>
+      if length args == arity && passesOn v visible (get p args) then
+        { c | passes = c.passes + 1, selfCalls = c.selfCalls + 1 }
+      else
+        { c | bad = True }
+    _ => c
+  counts :=
+    if isSelfRef self scope e then
+      { next | selfRefs = next.selfRefs + 1 }
+    else
+      next
+  e
+
+passesOn : String -> Bool -> Option CExpr -> Bool
+passesOn v visible (Some (CVar x _)) = visible && x == v
+passesOn _ _ _ = False
+
+-- [e] names the function itself.
+isSelfRef : SelfRef -> OrdMap Unit -> CExpr -> Bool
+isSelfRef (SelfBind name) scope (CVar x _) = x == name && not (omHasKey x scope)
+isSelfRef (SelfEntry method word) _ (CMethod m ev) =
+  m == method && closedEvidence ev && instanceWord ev.meDispatch == Some word
+isSelfRef _ _ _ = False
+
+-- Evidence that selects its instance statically and supplies no dictionary.
+closedEvidence : MethodEvidence -> Bool
+closedEvidence ev = match ev.meDispatch
+  RKey _ _ _ => isEmpty ev.mePrereqs && isEmpty ev.meContext
+  _ => False
+
+-- The clause arity of each top-level function.
+arityTable : List CBind -> OrdMap Int
+arityTable binds =
+  fold
+    (acc (CBind name clauses _ _) => match clauses
+      (CClause pats _) :: _ => omInsert name (length pats) acc
+      [] => acc)
+    omEmpty
+    binds
+
+-- ── the call sites ────────────────────────────────────────────────────────
+
+-- The copies made so far, newest first, each made once per `copyKey`.
+data Made = Made { workers : List CBind, byKey : OrdMap String, copied : Int }
+
+-- A known function passed in a static position: what each application of the
+-- parameter becomes, with its free locals named `$sa0`, `$sa1`, … in order, and
+-- those locals with their binder ids.
+data Value = Value { vaTemplate : CExpr, vaFree : List (String, BinderId) }
+
+rewriteBind : OrdMap Target ->
+  OrdMap Int ->
+  Ref Made ->
+  DeclFacts ->
+  CBind ->
+  CBind
+rewriteBind table arities made facts (b@(CBind name clauses site bid)) =
+  let ids = binderIds facts (CProgram [b] [] [] [] [] facts)
+  CBind
+    name
+    (map
+      ((CClause pats body) =>
+        CClause
+          pats
+          (rewriteExprScoped
+            (rewriteSite table arities made ids)
+            (bindPats pats omEmpty)
+            body))
+      clauses)
+    site
+    bid
+
+rewriteEntry : OrdMap Target ->
+  OrdMap Int ->
+  Ref Made ->
+  DeclFacts ->
+  CImplEntry ->
+  CImplEntry
+rewriteEntry table arities made facts ent =
+  let alone = CProgram [] [] [] [ent] [] facts
+  let ids = binderIds facts alone
+  match rewriteProgramScoped (rewriteSite table arities made ids) alone
+    CProgram _ _ _ [out] _ _ => out
+    _ => ent
+
+-- Each local binder's id, or `None` when the name is bound under two ids.
+binderIds : DeclFacts -> CProgram -> OrdMap (Option BinderId)
+binderIds _ prog =
+  let seen = Ref omEmpty
+  let _ =
+    mapProgramBinders
+      (site x bid =>
+        match site
+          PatternBinder _ =>
+            seen := match omLookup x !seen
+              None => omInsert x (Some bid) !seen
+              Some (Some old) if old == bid => !seen
+              Some _ => omInsert x None !seen
+          _ => ()
+        bid)
+      prog
+  !seen
+
+rewriteSite : OrdMap Target ->
+  OrdMap Int ->
+  Ref Made ->
+  OrdMap (Option BinderId) ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+rewriteSite table arities made ids scope (e@(CApp head args site)) =
+  match targetAt table scope head
+    Some tgt if length args
+      == tgt.tgArity => match firstValue arities ids scope args tgt.tgStatic
+      Some (p, value) => match workerFor made tgt p value
+        Some worker =>
+          CApp
+            (CVar worker AGlobal)
+            (removeAt p args ++ map (fv => CVar (fst fv) AGlobal) value.vaFree)
+            site
+        None => e
+      None => e
+    _ => e
+rewriteSite _ _ _ _ _ e = e
+
+targetAt : OrdMap Target -> OrdMap Unit -> CExpr -> Option Target
+targetAt table scope (CVar f _) =
+  if omHasKey f scope then None else omLookup f table
+targetAt table _ (CMethod m ev) = match ev.meDispatch
+  RKey word _ _ if closedEvidence ev => omLookup (rowKey m word) table
+  _ => None
+targetAt _ _ _ = None
+
+firstValue : OrdMap Int ->
+  OrdMap (Option BinderId) ->
+  OrdMap Unit ->
+  List CExpr ->
+  List Int ->
+  Option (Int, Value)
+firstValue arities ids scope args positions = go positions
+  where
+    go (p :: rest) = match get p args
+      Some arg => match knownValue arities ids scope arg
+        Some value => Some (p, value)
+        None => go rest
+      None => go rest
+    go [] = None
+
+-- The known function [arg] is, when it is one.
+knownValue : OrdMap Int ->
+  OrdMap (Option BinderId) ->
+  OrdMap Unit ->
+  CExpr ->
+  Option Value
+knownValue _ ids scope (lam@(CLam _ _)) =
+  if readsGivenOrAssigns lam then None else closeOver ids scope lam
+knownValue arities _ scope (e@(CVar f _)) =
+  if omHasKey f scope then
+    None
+  else match omLookup f arities
+    Some arity if arity > 0 => Some Value { vaTemplate = e, vaFree = [] }
+    _ => None
+knownValue arities ids scope (e@(CApp (CVar f _) partial _)) =
+  if omHasKey f scope || not (all isAtom partial) then
+    None
+  else match omLookup f arities
+    Some arity if arity > length partial => closeOver ids scope e
+    _ => None
+knownValue _ _ _ (e@(CMethod _ ev)) =
+  if closedEvidence ev && ev.meArity > 0 then
+    Some Value { vaTemplate = e, vaFree = [] }
+  else
+    None
+knownValue _ _ _ _ = None
+
+isAtom : CExpr -> Bool
+isAtom (CVar _ _) = True
+isAtom (CLit _) = True
+isAtom _ = False
+
+readsGivenOrAssigns : CExpr -> Bool
+readsGivenOrAssigns e = foldExpr (acc n => acc || givenOrAssign n) False e
+
+givenOrAssign : CExpr -> Bool
+givenOrAssign (CMethod _ ev) =
+  not (isEmpty (givenNames ev.meDispatch))
+    || any (r => not (isEmpty (givenNames r))) (ev.mePrereqs ++ ev.meContext)
+givenOrAssign (CDict _ routes) = any (r => not (isEmpty (givenNames r))) routes
+givenOrAssign (CBlock stmts) = any isAssign stmts
+givenOrAssign _ = False
+
+isAssign : CStmt -> Bool
+isAssign (CSAssign _ _) = True
+isAssign _ = False
+
+-- [e] with its free locals renamed `$sa0`, `$sa1`, … in order of first read,
+-- when the caller binds each of them under one id.  A local constrained
+-- function is read through its `CDict` occurrence, which names it and not a
+-- value a parameter can carry, so [e] must not read one.
+closeOver : OrdMap (Option BinderId) -> OrdMap Unit -> CExpr -> Option Value
+closeOver ids scope e = do
+  let locals = filter (x => omHasKey x scope) (dedup (reverse (freeNames [] e)))
+  free <- if readsLocalDict locals e then
+    None
+  else
+    traverse (localId ids) locals
+  let renames =
+    fold
+      (acc (i, (x, _)) => omInsert x (freeParam i) acc)
+      omEmpty
+      (indexed free)
+  Some Value { vaTemplate = renameFree renames e, vaFree = free }
+
+readsLocalDict : List String -> CExpr -> Bool
+readsLocalDict locals e =
+  let names = omFromNames locals omEmpty
+  foldExpr (acc n => acc || dictOf names n) False e
+
+dictOf : OrdMap Unit -> CExpr -> Bool
+dictOf names (CDict f _) = omHasKey f names
+dictOf _ _ = False
+
+localId : OrdMap (Option BinderId) -> String -> Option (String, BinderId)
+localId ids x = match omLookup x ids
+  Some (Some bid) => Some (x, bid)
+  _ => None
+
+freeParam : Int -> String
+freeParam i = "$sa\{intToString i}"
+
+-- [e] with each read of a name [renames] maps, that no binder of [e] binds,
+-- replaced by its new name.
+renameFree : OrdMap String -> CExpr -> CExpr
+renameFree renames e =
+  rewriteExprScoped
+    (scope n => match n
+      CVar x addr if not (omHasKey x scope) =>
+        CVar (optionOr x (omLookup x renames)) addr
+      _ => n)
+    omEmpty
+    e
+
+-- ── the copies ────────────────────────────────────────────────────────────
+
+-- The copy of [tgt] specialized on [value] at parameter [p], made unless the
+-- copy budget is spent.
+workerFor : Ref Made -> Target -> Int -> Value -> Option String
+workerFor made tgt p value =
+  let m = !made
+  let key = copyKey tgt p value
+  match omLookup key m.byKey
+    Some name => Some name
+    None =>
+      let name = copyName tgt key
+      let worker =
+        CBind
+          name
+          (map (copyClause tgt p value name) tgt.tgClauses)
+          noDeclLoc
+          noBinderId
+      let size = workerSize worker
+      if m.copied + size > maxCopiedNodes then
+        None
+      else
+        made := { m |
+          workers = worker :: m.workers,
+          byKey = omInsert key name m.byKey,
+          copied = m.copied + size,
+        }
+        Some name
+
+-- A copy's name is its function's name and a digest of its key, so it does not
+-- depend on the other copies a program makes.
+copyName : Target -> String -> String
+copyName tgt key =
+  "$static$\{stringSlice 0 16 (sha256Hex key)}$\{selfLabel tgt.tgSelf}"
+
+-- The name a copy carries after its digest: the function's, or the method's.
+selfLabel : SelfRef -> String
+selfLabel (SelfBind name) = name
+selfLabel (SelfEntry method _) = method
+
+-- Two values reuse a copy when they are the same expression with the same free
+-- locals' binder ids.
+copyKey : Target -> Int -> Value -> String
+copyKey tgt p value =
+  let ids = joinWith "," (map (fv => bidKey (snd fv)) value.vaFree)
+  "\{lenKey tgt.tgName}\{intToString p}|\{ids}|\{cexprSexp defaultSexpMode value.vaTemplate}"
+
+bidKey : BinderId -> String
+bidKey (BinderId file n) = "\{lenKey file}\{intToString n}"
+
+workerSize : CBind -> Int
+workerSize (CBind _ clauses _ _) =
+  fold (n (CClause _ body) => n + nodeCount body) 0 clauses
+
+-- One clause of the copy: parameter [p] dropped, the free locals' parameters
+-- appended, and the body's applications of the parameter and recursive calls
+-- rewritten.
+copyClause : Target -> Int -> Value -> String -> CClause -> CClause
+copyClause tgt p value worker (CClause pats body) =
+  let extra =
+    map
+      (iv => match iv
+        (i, (_, bid)) => PVar (freeParam i) noDeclLoc bid)
+      (indexed value.vaFree)
+  let kept = removeAt p pats
+  match get p pats
+    Some (PVar v _ _) =>
+      let copies = Ref 0
+      CClause
+        (kept ++ extra)
+        (rewriteExprScoped
+          (copySite tgt p value worker v copies)
+          (bindPats (kept ++ extra) omEmpty)
+          body)
+    _ => CClause (kept ++ extra) body
+
+copySite : Target ->
+  Int ->
+  Value ->
+  String ->
+  String ->
+  Ref Int ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+copySite _ _ value _ v copies scope (CApp (CVar x _) args site)
+  | x == v && not (omHasKey v scope) =
+    applied (instance copies value.vaTemplate) args site
+copySite tgt p value worker _ _ scope (CApp head args site)
+  | isSelfRef tgt.tgSelf scope head =
+    CApp
+      (CVar worker AGlobal)
+      (removeAt p args
+        ++ map (iv => CVar (freeParam (fst iv)) AGlobal) (indexed value.vaFree))
+      site
+copySite _ _ _ _ _ _ _ e = e
+
+-- The value at one application, a lambda's binders renamed apart from every
+-- other copy's.
+instance : Ref Int -> CExpr -> CExpr
+instance copies (lam@(CLam _ _)) =
+  let n = !copies
+  copies := n + 1
+  renameBinders (x => Some "\{x}$sa\{intToString n}") lam
+instance _ e = e
+
+-- [value] applied to [args]: a partial application takes them after its own.
+applied : CExpr -> List CExpr -> CallSite -> CExpr
+applied (CApp f partial _) args site = CApp f (partial ++ args) site
+applied f args site = CApp f args site
+# DESUGAR
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" true) (mem "Pat" true) (mem "Route" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "BinderSite" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CallSite" false) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "entryMethod" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "mapProgramBinders" false))))
+(DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cexprSexp" false) (mem "defaultSexpMode" false))))
+(DUse false (UseGroup ("ir" "core_opt_inline") ((mem "entryClause" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "nodeCount" false) (mem "renameBinders" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
+(DUse false (UseGroup ("list") ((mem "get" false) (mem "indexed" false) (mem "removeAt" false) (mem "reverse" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
+(DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "joinWith" false) (mem "lenKey" false))))
+(DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
+(DTypeSig true "specializeStaticArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "specializeStaticArgs" ((PVar "noInline") (PAs "prog" (PCon "CProgram" (PVar "binds") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") (PVar "facts")))) (EMatch (EFieldAccess (EVar "facts") "factSymbolOrigins") (arm (PCon "None") () (EVar "prog")) (arm (PCon "Some" (PVar "origins")) () (EBlock (DoLet false false (PVar "made") (EApp (EVar "Ref") (ERecordCreate "Made" ((fa "workers" (EListLit)) (fa "byKey" (EVar "omEmpty")) (fa "copied" (ELit (LInt 0))))))) (DoLet false false (PVar "table") (EApp (EApp (EApp (EVar "targetTable") (EVar "noInline")) (EVar "binds")) (EVar "impls"))) (DoLet false false (PVar "arities") (EApp (EVar "arityTable") (EVar "binds"))) (DoLet false false (PVar "rewritten") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "rewriteBind") (EVar "table")) (EVar "arities")) (EVar "made")) (EVar "facts"))) (EVar "binds"))) (DoLet false false (PVar "entries") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "rewriteEntry") (EVar "table")) (EVar "arities")) (EVar "made")) (EVar "facts"))) (EVar "impls"))) (DoLet false false (PVar "workers") (EApp (EVar "reverse") (EFieldAccess (EUnOp "!" (EVar "made")) "workers"))) (DoLet false false (PVar "functions") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "worker")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EVar "worker"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "GeneratedOrigin") (ELit (LString "static-argument-worker"))) (EListLit (EVar "name")))) (EVar "acc")))))) (EFieldAccess (EVar "origins") "functions")) (EVar "workers"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EBinOp "++" (EVar "rewritten") (EVar "workers"))) (EVar "ca")) (EVar "ct")) (EVar "entries")) (EVar "mc")) (ERecordUpdate (EVar "facts") ((fa "factSymbolOrigins" (EApp (EVar "Some") (ERecordUpdate (EVar "origins") ((fa "functions" (EVar "functions"))))))))))))))
+(DTypeSig false "maxCopyBody" (TyCon "Int"))
+(DFunDef false "maxCopyBody" () (ELit (LInt 120)))
+(DTypeSig false "maxCopiedNodes" (TyCon "Int"))
+(DFunDef false "maxCopiedNodes" () (ELit (LInt 262144)))
+(DData Private "SelfRef" () ((variant "SelfBind" (ConPos (TyCon "String"))) (variant "SelfEntry" (ConPos (TyCon "String") (TyCon "String")))) ())
+(DData Private "Target" () ((variant "Target" (ConNamed (field "tgName" (TyCon "String")) (field "tgSelf" (TyCon "SelfRef")) (field "tgClauses" (TyApp (TyCon "List") (TyCon "CClause"))) (field "tgArity" (TyCon "Int")) (field "tgStatic" (TyApp (TyCon "List") (TyCon "Int")))))) ())
+(DTypeSig false "targetTable" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyCon "Target"))))))
+(DFunDef false "targetTable" ((PVar "noInline") (PVar "binds") (PVar "impls")) (EBlock (DoLet false false (PVar "denied") (EApp (EApp (EVar "omFromNames") (EVar "noInline")) (EVar "omEmpty"))) (DoLet false false (PVar "fromBinds") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "denied")) (EVar "acc") (EApp (EApp (EApp (EApp (EVar "addTarget") (EVar "name")) (EApp (EVar "SelfBind") (EVar "name"))) (EVar "clauses")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "binds"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "key") (PVar "row"))) (EMatch (EVar "row") (arm (PCons (PVar "first") PWild) () (EApp (EApp (EApp (EApp (EVar "addTarget") (EVar "key")) (EApp (EApp (EVar "SelfEntry") (EApp (EVar "entryMethod") (EVar "first"))) (EApp (EVar "entryKey") (EVar "first")))) (EApp (EApp (EVar "map") (EVar "entryClause")) (EVar "row"))) (EVar "acc"))) (arm (PList) () (EVar "acc"))))) (EVar "fromBinds")) (EApp (EVar "entryRows") (EVar "impls"))))))
+(DTypeSig false "addTarget" (TyFun (TyCon "String") (TyFun (TyCon "SelfRef") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Target")) (TyApp (TyCon "OrdMap") (TyCon "Target")))))))
+(DFunDef false "addTarget" ((PVar "key") (PVar "self") (PVar "clauses") (PVar "acc")) (EMatch (EApp (EVar "sharedArity") (EVar "clauses")) (arm (PCon "Some" (PVar "arity")) () (EBlock (DoLet false false (PVar "size") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "n") (PCon "CClause" PWild (PVar "body"))) (EBinOp "+" (EVar "n") (EApp (EVar "nodeCount") (EVar "body"))))) (ELit (LInt 0))) (EVar "clauses"))) (DoLet false false (PVar "static") (EIf (EBinOp "||" (EBinOp ">" (EVar "size") (EVar "maxCopyBody")) (EApp (EApp (EVar "any") (EVar "dictClause")) (EVar "clauses"))) (EListLit) (EApp (EApp (EVar "filter") (EApp (EApp (EApp (EVar "staticAt") (EVar "self")) (EVar "arity")) (EVar "clauses"))) (ERangeList (ELit (LInt 0)) (EVar "arity") false)))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "static")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ERecordCreate "Target" ((fa "tgName" (EVar "key")) (fa "tgSelf" (EVar "self")) (fa "tgClauses" (EVar "clauses")) (fa "tgArity" (EVar "arity")) (fa "tgStatic" (EVar "static"))))) (EVar "acc")))))) (arm (PCon "None") () (EVar "acc"))))
+(DTypeSig false "dictClause" (TyFun (TyCon "CClause") (TyCon "Bool")))
+(DFunDef false "dictClause" ((PCon "CClause" (PVar "pats") PWild)) (EBinOp ">" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0))))
+(DTypeSig false "sharedArity" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "sharedArity" ((PCons (PCon "CClause" (PVar "pats") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "length") (EVar "pats"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EApp (EApp (EVar "all") (ELam ((PVar "c")) (EBinOp "==" (EApp (EVar "clauseArity") (EVar "c")) (EVar "arity")))) (EVar "rest"))) (EApp (EVar "Some") (EVar "arity")) (EVar "None")))))
+(DFunDef false "sharedArity" ((PList)) (EVar "None"))
+(DTypeSig false "clauseArity" (TyFun (TyCon "CClause") (TyCon "Int")))
+(DFunDef false "clauseArity" ((PCon "CClause" (PVar "pats") PWild)) (EApp (EVar "length") (EVar "pats")))
+(DTypeSig false "entryRows" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
+(DFunDef false "entryRows" ((PVar "impls")) (EBlock (DoLet false false (PVar "grouped") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "ent")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "rowKey") (EApp (EVar "entryMethod") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "ent") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc")))))) (EVar "omEmpty")) (EVar "impls"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "key")) (ETuple (EVar "key") (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "grouped"))))))) (EApp (EVar "omKeys") (EVar "grouped"))))))
+(DTypeSig false "rowKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "rowKey" ((PVar "method") (PVar "word")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "$row")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "word")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))
+(DTypeSig false "staticAt" (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyCon "Int") (TyCon "Bool"))))))
+(DFunDef false "staticAt" ((PVar "self") (PVar "arity") (PVar "clauses") (PVar "p")) (EBlock (DoLet false false (PVar "audits") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "clauseAudit") (EVar "self")) (EVar "arity")) (EVar "p"))) (EVar "clauses"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "a")) (EFieldAccess (EVar "a") "auOk"))) (EVar "audits")) (EApp (EApp (EVar "any") (ELam ((PVar "a")) (EBinOp "&&" (EFieldAccess (EVar "a") "auRecursive") (EFieldAccess (EVar "a") "auApplied")))) (EVar "audits"))))))
+(DData Private "Audit" () ((variant "Audit" (ConNamed (field "auOk" (TyCon "Bool")) (field "auRecursive" (TyCon "Bool")) (field "auApplied" (TyCon "Bool"))))) ())
+(DTypeSig false "clauseAudit" (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "CClause") (TyCon "Audit"))))))
+(DFunDef false "clauseAudit" ((PVar "self") (PVar "arity") (PVar "p") (PCon "CClause" (PVar "pats") (PVar "body"))) (EMatch (EApp (EApp (EVar "get") (EVar "p")) (EVar "pats")) (arm (PCon "Some" (PCon "PVar" (PVar "v") PWild PWild)) () (EBlock (DoLet false false (PVar "counts") (EApp (EVar "Ref") (ERecordCreate "Counts" ((fa "reads" (ELit (LInt 0))) (fa "heads" (ELit (LInt 0))) (fa "passes" (ELit (LInt 0))) (fa "selfRefs" (ELit (LInt 0))) (fa "selfCalls" (ELit (LInt 0))) (fa "bad" (EVar "False")))))) (DoLet false false PWild (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EApp (EApp (EApp (EVar "countSite") (EVar "self")) (EVar "arity")) (EVar "p")) (EVar "v")) (EVar "counts"))) (EApp (EApp (EVar "bindPats") (EApp (EApp (EVar "removeAt") (EVar "p")) (EVar "pats"))) (EVar "omEmpty"))) (EVar "body"))) (DoLet false false (PVar "c") (EUnOp "!" (EVar "counts"))) (DoExpr (ERecordCreate "Audit" ((fa "auOk" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "c") "bad")) (EBinOp "==" (EFieldAccess (EVar "c") "reads") (EBinOp "+" (EFieldAccess (EVar "c") "heads") (EFieldAccess (EVar "c") "passes")))) (EBinOp "==" (EFieldAccess (EVar "c") "selfRefs") (EFieldAccess (EVar "c") "selfCalls")))) (fa "auRecursive" (EBinOp ">" (EFieldAccess (EVar "c") "selfCalls") (ELit (LInt 0)))) (fa "auApplied" (EBinOp ">" (EFieldAccess (EVar "c") "heads") (ELit (LInt 0))))))))) (arm (PCon "Some" (PCon "PWild")) () (EBlock (DoLet false false (PVar "refs") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false PWild (EApp (EApp (EApp (EVar "rewriteExprScoped") (ELam ((PVar "scope") (PVar "e")) (EBlock (DoExpr (EIf (EApp (EApp (EApp (EVar "isSelfRef") (EVar "self")) (EVar "scope")) (EVar "e")) (EApp (EApp (EVar "$setRef") (EVar "refs")) (EBinOp "+" (EUnOp "!" (EVar "refs")) (ELit (LInt 1)))) (ELit LUnit))) (DoExpr (EVar "e"))))) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))) (DoExpr (ERecordCreate "Audit" ((fa "auOk" (EBinOp "==" (EUnOp "!" (EVar "refs")) (ELit (LInt 0)))) (fa "auRecursive" (EVar "False")) (fa "auApplied" (EVar "False"))))))) (arm PWild () (ERecordCreate "Audit" ((fa "auOk" (EVar "False")) (fa "auRecursive" (EVar "False")) (fa "auApplied" (EVar "False")))))))
+(DData Private "Counts" () ((variant "Counts" (ConNamed (field "reads" (TyCon "Int")) (field "heads" (TyCon "Int")) (field "passes" (TyCon "Int")) (field "selfRefs" (TyCon "Int")) (field "selfCalls" (TyCon "Int")) (field "bad" (TyCon "Bool"))))) ())
+(DTypeSig false "countSite" (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyCon "Counts")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))))
+(DFunDef false "countSite" ((PVar "self") (PVar "arity") (PVar "p") (PVar "v") (PVar "counts") (PVar "scope") (PVar "e")) (EBlock (DoLet false false (PVar "c") (EUnOp "!" (EVar "counts"))) (DoLet false false (PVar "visible") (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "v")) (EVar "scope")))) (DoLet false false (PVar "next") (EMatch (EVar "e") (arm (PCon "CVar" (PVar "x") PWild) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "v")) (EVar "visible")))) (ERecordUpdate (EVar "c") ((fa "reads" (EBinOp "+" (EFieldAccess (EVar "c") "reads") (ELit (LInt 1))))))) (arm (PCon "CApp" (PCon "CVar" (PVar "x") PWild) PWild PWild) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "v")) (EVar "visible")))) (ERecordUpdate (EVar "c") ((fa "heads" (EBinOp "+" (EFieldAccess (EVar "c") "heads") (ELit (LInt 1))))))) (arm (PCon "CApp" (PVar "head") (PVar "args") PWild) ((GBool (EApp (EApp (EApp (EVar "isSelfRef") (EVar "self")) (EVar "scope")) (EVar "head")))) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "length") (EVar "args")) (EVar "arity")) (EApp (EApp (EApp (EVar "passesOn") (EVar "v")) (EVar "visible")) (EApp (EApp (EVar "get") (EVar "p")) (EVar "args")))) (ERecordUpdate (EVar "c") ((fa "passes" (EBinOp "+" (EFieldAccess (EVar "c") "passes") (ELit (LInt 1)))) (fa "selfCalls" (EBinOp "+" (EFieldAccess (EVar "c") "selfCalls") (ELit (LInt 1)))))) (ERecordUpdate (EVar "c") ((fa "bad" (EVar "True")))))) (arm PWild () (EVar "c")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "counts")) (EIf (EApp (EApp (EApp (EVar "isSelfRef") (EVar "self")) (EVar "scope")) (EVar "e")) (ERecordUpdate (EVar "next") ((fa "selfRefs" (EBinOp "+" (EFieldAccess (EVar "next") "selfRefs") (ELit (LInt 1)))))) (EVar "next")))) (DoExpr (EVar "e"))))
+(DTypeSig false "passesOn" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "CExpr")) (TyCon "Bool")))))
+(DFunDef false "passesOn" ((PVar "v") (PVar "visible") (PCon "Some" (PCon "CVar" (PVar "x") PWild))) (EBinOp "&&" (EVar "visible") (EBinOp "==" (EVar "x") (EVar "v"))))
+(DFunDef false "passesOn" (PWild PWild PWild) (EVar "False"))
+(DTypeSig false "isSelfRef" (TyFun (TyCon "SelfRef") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))
+(DFunDef false "isSelfRef" ((PCon "SelfBind" (PVar "name")) (PVar "scope") (PCon "CVar" (PVar "x") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")))))
+(DFunDef false "isSelfRef" ((PCon "SelfEntry" (PVar "method") (PVar "word")) PWild (PCon "CMethod" (PVar "m") (PVar "ev"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "m") (EVar "method")) (EApp (EVar "closedEvidence") (EVar "ev"))) (EBinOp "==" (EApp (EVar "instanceWord") (EFieldAccess (EVar "ev") "meDispatch")) (EApp (EVar "Some") (EVar "word")))))
+(DFunDef false "isSelfRef" (PWild PWild PWild) (EVar "False"))
+(DTypeSig false "closedEvidence" (TyFun (TyCon "MethodEvidence") (TyCon "Bool")))
+(DFunDef false "closedEvidence" ((PVar "ev")) (EMatch (EFieldAccess (EVar "ev") "meDispatch") (arm (PCon "RKey" PWild PWild PWild) () (EBinOp "&&" (EApp (EVar "isEmpty") (EFieldAccess (EVar "ev") "mePrereqs")) (EApp (EVar "isEmpty") (EFieldAccess (EVar "ev") "meContext")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "arityTable" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "Int"))))
+(DFunDef false "arityTable" ((PVar "binds")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EMatch (EVar "clauses") (arm (PCons (PCon "CClause" (PVar "pats") PWild) PWild) () (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "length") (EVar "pats"))) (EVar "acc"))) (arm (PList) () (EVar "acc"))))) (EVar "omEmpty")) (EVar "binds")))
+(DData Private "Made" () ((variant "Made" (ConNamed (field "workers" (TyApp (TyCon "List") (TyCon "CBind"))) (field "byKey" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "copied" (TyCon "Int"))))) ())
+(DData Private "Value" () ((variant "Value" (ConNamed (field "vaTemplate" (TyCon "CExpr")) (field "vaFree" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))))))) ())
+(DTypeSig false "rewriteBind" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Target")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Made")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "CBind") (TyCon "CBind")))))))
+(DFunDef false "rewriteBind" ((PVar "table") (PVar "arities") (PVar "made") (PVar "facts") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid")))) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "binderIds") (EVar "facts")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EListLit (EVar "b"))) (EListLit)) (EListLit)) (EListLit)) (EListLit)) (EVar "facts")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EVar "map") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EApp (EApp (EVar "rewriteSite") (EVar "table")) (EVar "arities")) (EVar "made")) (EVar "ids"))) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))))
+(DTypeSig false "rewriteEntry" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Target")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Made")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "CImplEntry") (TyCon "CImplEntry")))))))
+(DFunDef false "rewriteEntry" ((PVar "table") (PVar "arities") (PVar "made") (PVar "facts") (PVar "ent")) (EBlock (DoLet false false (PVar "alone") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EListLit)) (EListLit)) (EListLit)) (EListLit (EVar "ent"))) (EListLit)) (EVar "facts"))) (DoLet false false (PVar "ids") (EApp (EApp (EVar "binderIds") (EVar "facts")) (EVar "alone"))) (DoExpr (EMatch (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EApp (EApp (EApp (EVar "rewriteSite") (EVar "table")) (EVar "arities")) (EVar "made")) (EVar "ids"))) (EVar "alone")) (arm (PCon "CProgram" PWild PWild PWild (PList (PVar "out")) PWild PWild) () (EVar "out")) (arm PWild () (EVar "ent"))))))
+(DTypeSig false "binderIds" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "CProgram") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "BinderId"))))))
+(DFunDef false "binderIds" (PWild (PVar "prog")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoLet false false PWild (EApp (EApp (EVar "mapProgramBinders") (ELam ((PVar "site") (PVar "x") (PVar "bid")) (EBlock (DoExpr (EMatch (EVar "site") (arm (PCon "PatternBinder" PWild) () (EApp (EApp (EVar "$setRef") (EVar "seen")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EUnOp "!" (EVar "seen"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EApp (EVar "Some") (EVar "bid"))) (EUnOp "!" (EVar "seen")))) (arm (PCon "Some" (PCon "Some" (PVar "old"))) ((GBool (EBinOp "==" (EVar "old") (EVar "bid")))) (EUnOp "!" (EVar "seen"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EVar "None")) (EUnOp "!" (EVar "seen"))))))) (arm PWild () (ELit LUnit)))) (DoExpr (EVar "bid"))))) (EVar "prog"))) (DoExpr (EUnOp "!" (EVar "seen")))))
+(DTypeSig false "rewriteSite" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Target")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Made")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))))
+(DFunDef false "rewriteSite" ((PVar "table") (PVar "arities") (PVar "made") (PVar "ids") (PVar "scope") (PAs "e" (PCon "CApp" (PVar "head") (PVar "args") (PVar "site")))) (EMatch (EApp (EApp (EApp (EVar "targetAt") (EVar "table")) (EVar "scope")) (EVar "head")) (arm (PCon "Some" (PVar "tgt")) ((GBool (EBinOp "==" (EApp (EVar "length") (EVar "args")) (EFieldAccess (EVar "tgt") "tgArity")))) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "firstValue") (EVar "arities")) (EVar "ids")) (EVar "scope")) (EVar "args")) (EFieldAccess (EVar "tgt") "tgStatic")) (arm (PCon "Some" (PTuple (PVar "p") (PVar "value"))) () (EMatch (EApp (EApp (EApp (EApp (EVar "workerFor") (EVar "made")) (EVar "tgt")) (EVar "p")) (EVar "value")) (arm (PCon "Some" (PVar "worker")) () (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "worker")) (EVar "AGlobal"))) (EBinOp "++" (EApp (EApp (EVar "removeAt") (EVar "p")) (EVar "args")) (EApp (EApp (EVar "map") (ELam ((PVar "fv")) (EApp (EApp (EVar "CVar") (EApp (EVar "fst") (EVar "fv"))) (EVar "AGlobal")))) (EFieldAccess (EVar "value") "vaFree")))) (EVar "site"))) (arm (PCon "None") () (EVar "e")))) (arm (PCon "None") () (EVar "e")))) (arm PWild () (EVar "e"))))
+(DFunDef false "rewriteSite" (PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "targetAt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Target")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Target"))))))
+(DFunDef false "targetAt" ((PVar "table") (PVar "scope") (PCon "CVar" (PVar "f") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "scope")) (EVar "None") (EApp (EApp (EVar "omLookup") (EVar "f")) (EVar "table"))))
+(DFunDef false "targetAt" ((PVar "table") PWild (PCon "CMethod" (PVar "m") (PVar "ev"))) (EMatch (EFieldAccess (EVar "ev") "meDispatch") (arm (PCon "RKey" (PVar "word") PWild PWild) ((GBool (EApp (EVar "closedEvidence") (EVar "ev")))) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "rowKey") (EVar "m")) (EVar "word"))) (EVar "table"))) (arm PWild () (EVar "None"))))
+(DFunDef false "targetAt" (PWild PWild PWild) (EVar "None"))
+(DTypeSig false "firstValue" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Value")))))))))
+(DFunDef false "firstValue" ((PVar "arities") (PVar "ids") (PVar "scope") (PVar "args") (PVar "positions")) (ELetGroup ((lgb "go" (clause ((PCons (PVar "p") (PVar "rest"))) (EMatch (EApp (EApp (EVar "get") (EVar "p")) (EVar "args")) (arm (PCon "Some" (PVar "arg")) () (EMatch (EApp (EApp (EApp (EApp (EVar "knownValue") (EVar "arities")) (EVar "ids")) (EVar "scope")) (EVar "arg")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Some") (ETuple (EVar "p") (EVar "value")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))) (clause ((PList)) (EVar "None")))) (EApp (EVar "go") (EVar "positions"))))
+(DTypeSig false "knownValue" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Value")))))))
+(DFunDef false "knownValue" (PWild (PVar "ids") (PVar "scope") (PAs "lam" (PCon "CLam" PWild PWild))) (EIf (EApp (EVar "readsGivenOrAssigns") (EVar "lam")) (EVar "None") (EApp (EApp (EApp (EVar "closeOver") (EVar "ids")) (EVar "scope")) (EVar "lam"))))
+(DFunDef false "knownValue" ((PVar "arities") PWild (PVar "scope") (PAs "e" (PCon "CVar" (PVar "f") PWild))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "scope")) (EVar "None") (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EVar "arities")) (arm (PCon "Some" (PVar "arity")) ((GBool (EBinOp ">" (EVar "arity") (ELit (LInt 0))))) (EApp (EVar "Some") (ERecordCreate "Value" ((fa "vaTemplate" (EVar "e")) (fa "vaFree" (EListLit)))))) (arm PWild () (EVar "None")))))
+(DFunDef false "knownValue" ((PVar "arities") (PVar "ids") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "f") PWild) (PVar "partial") PWild))) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "scope")) (EApp (EVar "not") (EApp (EApp (EVar "all") (EVar "isAtom")) (EVar "partial")))) (EVar "None") (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EVar "arities")) (arm (PCon "Some" (PVar "arity")) ((GBool (EBinOp ">" (EVar "arity") (EApp (EVar "length") (EVar "partial"))))) (EApp (EApp (EApp (EVar "closeOver") (EVar "ids")) (EVar "scope")) (EVar "e"))) (arm PWild () (EVar "None")))))
+(DFunDef false "knownValue" (PWild PWild PWild (PAs "e" (PCon "CMethod" PWild (PVar "ev")))) (EIf (EBinOp "&&" (EApp (EVar "closedEvidence") (EVar "ev")) (EBinOp ">" (EFieldAccess (EVar "ev") "meArity") (ELit (LInt 0)))) (EApp (EVar "Some") (ERecordCreate "Value" ((fa "vaTemplate" (EVar "e")) (fa "vaFree" (EListLit))))) (EVar "None")))
+(DFunDef false "knownValue" (PWild PWild PWild PWild) (EVar "None"))
+(DTypeSig false "isAtom" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "isAtom" ((PCon "CVar" PWild PWild)) (EVar "True"))
+(DFunDef false "isAtom" ((PCon "CLit" PWild)) (EVar "True"))
+(DFunDef false "isAtom" (PWild) (EVar "False"))
+(DTypeSig false "readsGivenOrAssigns" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "readsGivenOrAssigns" ((PVar "e")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "n")) (EBinOp "||" (EVar "acc") (EApp (EVar "givenOrAssign") (EVar "n"))))) (EVar "False")) (EVar "e")))
+(DTypeSig false "givenOrAssign" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "givenOrAssign" ((PCon "CMethod" PWild (PVar "ev"))) (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EVar "givenNames") (EFieldAccess (EVar "ev") "meDispatch")))) (EApp (EApp (EVar "any") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EVar "givenNames") (EVar "r")))))) (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))))
+(DFunDef false "givenOrAssign" ((PCon "CDict" PWild (PVar "routes"))) (EApp (EApp (EVar "any") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EVar "givenNames") (EVar "r")))))) (EVar "routes")))
+(DFunDef false "givenOrAssign" ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "any") (EVar "isAssign")) (EVar "stmts")))
+(DFunDef false "givenOrAssign" (PWild) (EVar "False"))
+(DTypeSig false "isAssign" (TyFun (TyCon "CStmt") (TyCon "Bool")))
+(DFunDef false "isAssign" ((PCon "CSAssign" PWild PWild)) (EVar "True"))
+(DFunDef false "isAssign" (PWild) (EVar "False"))
+(DTypeSig false "closeOver" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Value"))))))
+(DFunDef false "closeOver" ((PVar "ids") (PVar "scope") (PVar "e")) (ELet false (PVar "locals") (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")))) (EApp (EVar "dedup") (EApp (EVar "reverse") (EApp (EApp (EVar "freeNames") (EListLit)) (EVar "e"))))) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EApp (EVar "readsLocalDict") (EVar "locals")) (EVar "e")) (EVar "None") (EApp (EApp (EVar "traverse") (EApp (EVar "localId") (EVar "ids"))) (EVar "locals")))) (ELam ((PVar "free")) (ELet false (PVar "renames") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "i") (PTuple (PVar "x") PWild))) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EApp (EVar "freeParam") (EVar "i"))) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "indexed") (EVar "free"))) (EApp (EVar "Some") (ERecordCreate "Value" ((fa "vaTemplate" (EApp (EApp (EVar "renameFree") (EVar "renames")) (EVar "e"))) (fa "vaFree" (EVar "free"))))))))))
+(DTypeSig false "readsLocalDict" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "readsLocalDict" ((PVar "locals") (PVar "e")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "omFromNames") (EVar "locals")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "n")) (EBinOp "||" (EVar "acc") (EApp (EApp (EVar "dictOf") (EVar "names")) (EVar "n"))))) (EVar "False")) (EVar "e")))))
+(DTypeSig false "dictOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "dictOf" ((PVar "names") (PCon "CDict" (PVar "f") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "names")))
+(DFunDef false "dictOf" (PWild PWild) (EVar "False"))
+(DTypeSig false "localId" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "BinderId"))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "BinderId"))))))
+(DFunDef false "localId" ((PVar "ids") (PVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "ids")) (arm (PCon "Some" (PCon "Some" (PVar "bid"))) () (EApp (EVar "Some") (ETuple (EVar "x") (EVar "bid")))) (arm PWild () (EVar "None"))))
+(DTypeSig false "freeParam" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "freeParam" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sa")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
+(DTypeSig false "renameFree" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
+(DFunDef false "renameFree" ((PVar "renames") (PVar "e")) (EApp (EApp (EApp (EVar "rewriteExprScoped") (ELam ((PVar "scope") (PVar "n")) (EMatch (EVar "n") (arm (PCon "CVar" (PVar "x") (PVar "addr")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EApp (EApp (EVar "CVar") (EApp (EApp (EVar "optionOr") (EVar "x")) (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "renames")))) (EVar "addr"))) (arm PWild () (EVar "n"))))) (EVar "omEmpty")) (EVar "e")))
+(DTypeSig false "workerFor" (TyFun (TyApp (TyCon "Ref") (TyCon "Made")) (TyFun (TyCon "Target") (TyFun (TyCon "Int") (TyFun (TyCon "Value") (TyApp (TyCon "Option") (TyCon "String")))))))
+(DFunDef false "workerFor" ((PVar "made") (PVar "tgt") (PVar "p") (PVar "value")) (EBlock (DoLet false false (PVar "m") (EUnOp "!" (EVar "made"))) (DoLet false false (PVar "key") (EApp (EApp (EApp (EVar "copyKey") (EVar "tgt")) (EVar "p")) (EVar "value"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EVar "m") "byKey")) (arm (PCon "Some" (PVar "name")) () (EApp (EVar "Some") (EVar "name"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "copyName") (EVar "tgt")) (EVar "key"))) (DoLet false false (PVar "worker") (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "copyClause") (EVar "tgt")) (EVar "p")) (EVar "value")) (EVar "name"))) (EFieldAccess (EVar "tgt") "tgClauses"))) (EVar "noDeclLoc")) (EVar "noBinderId"))) (DoLet false false (PVar "size") (EApp (EVar "workerSize") (EVar "worker"))) (DoExpr (EIf (EBinOp ">" (EBinOp "+" (EFieldAccess (EVar "m") "copied") (EVar "size")) (EVar "maxCopiedNodes")) (EVar "None") (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "made")) (ERecordUpdate (EVar "m") ((fa "workers" (EBinOp "::" (EVar "worker") (EFieldAccess (EVar "m") "workers"))) (fa "byKey" (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "name")) (EFieldAccess (EVar "m") "byKey"))) (fa "copied" (EBinOp "+" (EFieldAccess (EVar "m") "copied") (EVar "size"))))))) (DoExpr (EApp (EVar "Some") (EVar "name"))))))))))))
+(DTypeSig false "copyName" (TyFun (TyCon "Target") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "copyName" ((PVar "tgt") (PVar "key")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "$static$")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 16))) (EApp (EVar "sha256Hex") (EVar "key"))))) (ELit (LString "$"))) (EApp (EVar "$core.display") (EApp (EVar "selfLabel") (EFieldAccess (EVar "tgt") "tgSelf")))) (ELit (LString ""))))
+(DTypeSig false "selfLabel" (TyFun (TyCon "SelfRef") (TyCon "String")))
+(DFunDef false "selfLabel" ((PCon "SelfBind" (PVar "name"))) (EVar "name"))
+(DFunDef false "selfLabel" ((PCon "SelfEntry" (PVar "method") PWild)) (EVar "method"))
+(DTypeSig false "copyKey" (TyFun (TyCon "Target") (TyFun (TyCon "Int") (TyFun (TyCon "Value") (TyCon "String")))))
+(DFunDef false "copyKey" ((PVar "tgt") (PVar "p") (PVar "value")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EVar "map") (ELam ((PVar "fv")) (EApp (EVar "bidKey") (EApp (EVar "snd") (EVar "fv"))))) (EFieldAccess (EVar "value") "vaFree")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EFieldAccess (EVar "tgt") "tgName")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "p")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "ids"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "cexprSexp") (EVar "defaultSexpMode")) (EFieldAccess (EVar "value") "vaTemplate")))) (ELit (LString ""))))))
+(DTypeSig false "bidKey" (TyFun (TyCon "BinderId") (TyCon "String")))
+(DFunDef false "bidKey" ((PCon "BinderId" (PVar "file") (PVar "n"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "file")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))
+(DTypeSig false "workerSize" (TyFun (TyCon "CBind") (TyCon "Int")))
+(DFunDef false "workerSize" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "n") (PCon "CClause" PWild (PVar "body"))) (EBinOp "+" (EVar "n") (EApp (EVar "nodeCount") (EVar "body"))))) (ELit (LInt 0))) (EVar "clauses")))
+(DTypeSig false "copyClause" (TyFun (TyCon "Target") (TyFun (TyCon "Int") (TyFun (TyCon "Value") (TyFun (TyCon "String") (TyFun (TyCon "CClause") (TyCon "CClause")))))))
+(DFunDef false "copyClause" ((PVar "tgt") (PVar "p") (PVar "value") (PVar "worker") (PCon "CClause" (PVar "pats") (PVar "body"))) (EBlock (DoLet false false (PVar "extra") (EApp (EApp (EVar "map") (ELam ((PVar "iv")) (EMatch (EVar "iv") (arm (PTuple (PVar "i") (PTuple PWild (PVar "bid"))) () (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "freeParam") (EVar "i"))) (EVar "noDeclLoc")) (EVar "bid")))))) (EApp (EVar "indexed") (EFieldAccess (EVar "value") "vaFree")))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "removeAt") (EVar "p")) (EVar "pats"))) (DoExpr (EMatch (EApp (EApp (EVar "get") (EVar "p")) (EVar "pats")) (arm (PCon "Some" (PCon "PVar" (PVar "v") PWild PWild)) () (EBlock (DoLet false false (PVar "copies") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "CClause") (EBinOp "++" (EVar "kept") (EVar "extra"))) (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "copySite") (EVar "tgt")) (EVar "p")) (EVar "value")) (EVar "worker")) (EVar "v")) (EVar "copies"))) (EApp (EApp (EVar "bindPats") (EBinOp "++" (EVar "kept") (EVar "extra"))) (EVar "omEmpty"))) (EVar "body")))))) (arm PWild () (EApp (EApp (EVar "CClause") (EBinOp "++" (EVar "kept") (EVar "extra"))) (EVar "body")))))))
+(DTypeSig false "copySite" (TyFun (TyCon "Target") (TyFun (TyCon "Int") (TyFun (TyCon "Value") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))))))
+(DFunDef false "copySite" (PWild PWild (PVar "value") PWild (PVar "v") (PVar "copies") (PVar "scope") (PCon "CApp" (PCon "CVar" (PVar "x") PWild) (PVar "args") (PVar "site"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "v")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "v")) (EVar "scope")))) (EApp (EApp (EApp (EVar "applied") (EApp (EApp (EVar "instance") (EVar "copies")) (EFieldAccess (EVar "value") "vaTemplate"))) (EVar "args")) (EVar "site")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "copySite" ((PVar "tgt") (PVar "p") (PVar "value") (PVar "worker") PWild PWild (PVar "scope") (PCon "CApp" (PVar "head") (PVar "args") (PVar "site"))) (EIf (EApp (EApp (EApp (EVar "isSelfRef") (EFieldAccess (EVar "tgt") "tgSelf")) (EVar "scope")) (EVar "head")) (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "worker")) (EVar "AGlobal"))) (EBinOp "++" (EApp (EApp (EVar "removeAt") (EVar "p")) (EVar "args")) (EApp (EApp (EVar "map") (ELam ((PVar "iv")) (EApp (EApp (EVar "CVar") (EApp (EVar "freeParam") (EApp (EVar "fst") (EVar "iv")))) (EVar "AGlobal")))) (EApp (EVar "indexed") (EFieldAccess (EVar "value") "vaFree"))))) (EVar "site")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "copySite" (PWild PWild PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "instance" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
+(DFunDef false "instance" ((PVar "copies") (PAs "lam" (PCon "CLam" PWild PWild))) (EBlock (DoLet false false (PVar "n") (EUnOp "!" (EVar "copies"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "copies")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "renameBinders") (ELam ((PVar "x")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$sa"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))))) (EVar "lam")))))
+(DFunDef false "instance" (PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "applied" (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "CallSite") (TyCon "CExpr")))))
+(DFunDef false "applied" ((PCon "CApp" (PVar "f") (PVar "partial") PWild) (PVar "args") (PVar "site")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EBinOp "++" (EVar "partial") (EVar "args"))) (EVar "site")))
+(DFunDef false "applied" ((PVar "f") (PVar "args") (PVar "site")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EVar "args")) (EVar "site")))
+# MARK
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" true) (mem "Pat" true) (mem "Route" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "BinderSite" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CallSite" false) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "entryMethod" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "mapProgramBinders" false))))
+(DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cexprSexp" false) (mem "defaultSexpMode" false))))
+(DUse false (UseGroup ("ir" "core_opt_inline") ((mem "entryClause" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "nodeCount" false) (mem "renameBinders" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
+(DUse false (UseGroup ("list") ((mem "get" false) (mem "indexed" false) (mem "removeAt" false) (mem "reverse" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
+(DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "joinWith" false) (mem "lenKey" false))))
+(DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
+(DTypeSig true "specializeStaticArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "specializeStaticArgs" ((PVar "noInline") (PAs "prog" (PCon "CProgram" (PVar "binds") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") (PVar "facts")))) (EMatch (EFieldAccess (EVar "facts") "factSymbolOrigins") (arm (PCon "None") () (EVar "prog")) (arm (PCon "Some" (PVar "origins")) () (EBlock (DoLet false false (PVar "made") (EApp (EVar "Ref") (ERecordCreate "Made" ((fa "workers" (EListLit)) (fa "byKey" (EVar "omEmpty")) (fa "copied" (ELit (LInt 0))))))) (DoLet false false (PVar "table") (EApp (EApp (EApp (EVar "targetTable") (EVar "noInline")) (EVar "binds")) (EVar "impls"))) (DoLet false false (PVar "arities") (EApp (EVar "arityTable") (EVar "binds"))) (DoLet false false (PVar "rewritten") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "rewriteBind") (EVar "table")) (EVar "arities")) (EVar "made")) (EVar "facts"))) (EVar "binds"))) (DoLet false false (PVar "entries") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "rewriteEntry") (EVar "table")) (EVar "arities")) (EVar "made")) (EVar "facts"))) (EVar "impls"))) (DoLet false false (PVar "workers") (EApp (EVar "reverse") (EFieldAccess (EUnOp "!" (EVar "made")) "workers"))) (DoLet false false (PVar "functions") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "worker")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EVar "worker"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "GeneratedOrigin") (ELit (LString "static-argument-worker"))) (EListLit (EVar "name")))) (EVar "acc")))))) (EFieldAccess (EVar "origins") "functions")) (EVar "workers"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EBinOp "++" (EVar "rewritten") (EVar "workers"))) (EVar "ca")) (EVar "ct")) (EVar "entries")) (EVar "mc")) (ERecordUpdate (EVar "facts") ((fa "factSymbolOrigins" (EApp (EVar "Some") (ERecordUpdate (EVar "origins") ((fa "functions" (EVar "functions"))))))))))))))
+(DTypeSig false "maxCopyBody" (TyCon "Int"))
+(DFunDef false "maxCopyBody" () (ELit (LInt 120)))
+(DTypeSig false "maxCopiedNodes" (TyCon "Int"))
+(DFunDef false "maxCopiedNodes" () (ELit (LInt 262144)))
+(DData Private "SelfRef" () ((variant "SelfBind" (ConPos (TyCon "String"))) (variant "SelfEntry" (ConPos (TyCon "String") (TyCon "String")))) ())
+(DData Private "Target" () ((variant "Target" (ConNamed (field "tgName" (TyCon "String")) (field "tgSelf" (TyCon "SelfRef")) (field "tgClauses" (TyApp (TyCon "List") (TyCon "CClause"))) (field "tgArity" (TyCon "Int")) (field "tgStatic" (TyApp (TyCon "List") (TyCon "Int")))))) ())
+(DTypeSig false "targetTable" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyCon "Target"))))))
+(DFunDef false "targetTable" ((PVar "noInline") (PVar "binds") (PVar "impls")) (EBlock (DoLet false false (PVar "denied") (EApp (EApp (EVar "omFromNames") (EVar "noInline")) (EVar "omEmpty"))) (DoLet false false (PVar "fromBinds") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "denied")) (EVar "acc") (EApp (EApp (EApp (EApp (EVar "addTarget") (EVar "name")) (EApp (EVar "SelfBind") (EVar "name"))) (EVar "clauses")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "binds"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "key") (PVar "row"))) (EMatch (EVar "row") (arm (PCons (PVar "first") PWild) () (EApp (EApp (EApp (EApp (EVar "addTarget") (EVar "key")) (EApp (EApp (EVar "SelfEntry") (EApp (EVar "entryMethod") (EVar "first"))) (EApp (EVar "entryKey") (EVar "first")))) (EApp (EApp (EMethodRef "map") (EVar "entryClause")) (EVar "row"))) (EVar "acc"))) (arm (PList) () (EVar "acc"))))) (EVar "fromBinds")) (EApp (EVar "entryRows") (EVar "impls"))))))
+(DTypeSig false "addTarget" (TyFun (TyCon "String") (TyFun (TyCon "SelfRef") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Target")) (TyApp (TyCon "OrdMap") (TyCon "Target")))))))
+(DFunDef false "addTarget" ((PVar "key") (PVar "self") (PVar "clauses") (PVar "acc")) (EMatch (EApp (EVar "sharedArity") (EVar "clauses")) (arm (PCon "Some" (PVar "arity")) () (EBlock (DoLet false false (PVar "size") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "n") (PCon "CClause" PWild (PVar "body"))) (EBinOp "+" (EVar "n") (EApp (EVar "nodeCount") (EVar "body"))))) (ELit (LInt 0))) (EVar "clauses"))) (DoLet false false (PVar "static") (EIf (EBinOp "||" (EBinOp ">" (EVar "size") (EVar "maxCopyBody")) (EApp (EApp (EDictApp "any") (EVar "dictClause")) (EVar "clauses"))) (EListLit) (EApp (EApp (EMethodRef "filter") (EApp (EApp (EApp (EVar "staticAt") (EVar "self")) (EVar "arity")) (EVar "clauses"))) (ERangeList (ELit (LInt 0)) (EVar "arity") false)))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "static")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ERecordCreate "Target" ((fa "tgName" (EVar "key")) (fa "tgSelf" (EVar "self")) (fa "tgClauses" (EVar "clauses")) (fa "tgArity" (EVar "arity")) (fa "tgStatic" (EVar "static"))))) (EVar "acc")))))) (arm (PCon "None") () (EVar "acc"))))
+(DTypeSig false "dictClause" (TyFun (TyCon "CClause") (TyCon "Bool")))
+(DFunDef false "dictClause" ((PCon "CClause" (PVar "pats") PWild)) (EBinOp ">" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0))))
+(DTypeSig false "sharedArity" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "sharedArity" ((PCons (PCon "CClause" (PVar "pats") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "arity") (EApp (EMethodRef "length") (EVar "pats"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EApp (EApp (EDictApp "all") (ELam ((PVar "c")) (EBinOp "==" (EApp (EVar "clauseArity") (EVar "c")) (EVar "arity")))) (EVar "rest"))) (EApp (EVar "Some") (EVar "arity")) (EVar "None")))))
+(DFunDef false "sharedArity" ((PList)) (EVar "None"))
+(DTypeSig false "clauseArity" (TyFun (TyCon "CClause") (TyCon "Int")))
+(DFunDef false "clauseArity" ((PCon "CClause" (PVar "pats") PWild)) (EApp (EMethodRef "length") (EVar "pats")))
+(DTypeSig false "entryRows" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
+(DFunDef false "entryRows" ((PVar "impls")) (EBlock (DoLet false false (PVar "grouped") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "ent")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "rowKey") (EApp (EVar "entryMethod") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "ent") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc")))))) (EVar "omEmpty")) (EVar "impls"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "key")) (ETuple (EVar "key") (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "grouped"))))))) (EApp (EVar "omKeys") (EVar "grouped"))))))
+(DTypeSig false "rowKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "rowKey" ((PVar "method") (PVar "word")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "$row")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "word")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))
+(DTypeSig false "staticAt" (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyCon "Int") (TyCon "Bool"))))))
+(DFunDef false "staticAt" ((PVar "self") (PVar "arity") (PVar "clauses") (PVar "p")) (EBlock (DoLet false false (PVar "audits") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "clauseAudit") (EVar "self")) (EVar "arity")) (EVar "p"))) (EVar "clauses"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "all") (ELam ((PVar "a")) (EFieldAccess (EVar "a") "auOk"))) (EVar "audits")) (EApp (EApp (EDictApp "any") (ELam ((PVar "a")) (EBinOp "&&" (EFieldAccess (EVar "a") "auRecursive") (EFieldAccess (EVar "a") "auApplied")))) (EVar "audits"))))))
+(DData Private "Audit" () ((variant "Audit" (ConNamed (field "auOk" (TyCon "Bool")) (field "auRecursive" (TyCon "Bool")) (field "auApplied" (TyCon "Bool"))))) ())
+(DTypeSig false "clauseAudit" (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "CClause") (TyCon "Audit"))))))
+(DFunDef false "clauseAudit" ((PVar "self") (PVar "arity") (PVar "p") (PCon "CClause" (PVar "pats") (PVar "body"))) (EMatch (EApp (EApp (EVar "get") (EVar "p")) (EVar "pats")) (arm (PCon "Some" (PCon "PVar" (PVar "v") PWild PWild)) () (EBlock (DoLet false false (PVar "counts") (EApp (EVar "Ref") (ERecordCreate "Counts" ((fa "reads" (ELit (LInt 0))) (fa "heads" (ELit (LInt 0))) (fa "passes" (ELit (LInt 0))) (fa "selfRefs" (ELit (LInt 0))) (fa "selfCalls" (ELit (LInt 0))) (fa "bad" (EVar "False")))))) (DoLet false false PWild (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EApp (EApp (EApp (EVar "countSite") (EVar "self")) (EVar "arity")) (EVar "p")) (EVar "v")) (EVar "counts"))) (EApp (EApp (EVar "bindPats") (EApp (EApp (EVar "removeAt") (EVar "p")) (EVar "pats"))) (EVar "omEmpty"))) (EVar "body"))) (DoLet false false (PVar "c") (EUnOp "!" (EVar "counts"))) (DoExpr (ERecordCreate "Audit" ((fa "auOk" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "c") "bad")) (EBinOp "==" (EFieldAccess (EVar "c") "reads") (EBinOp "+" (EFieldAccess (EVar "c") "heads") (EFieldAccess (EVar "c") "passes")))) (EBinOp "==" (EFieldAccess (EVar "c") "selfRefs") (EFieldAccess (EVar "c") "selfCalls")))) (fa "auRecursive" (EBinOp ">" (EFieldAccess (EVar "c") "selfCalls") (ELit (LInt 0)))) (fa "auApplied" (EBinOp ">" (EFieldAccess (EVar "c") "heads") (ELit (LInt 0))))))))) (arm (PCon "Some" (PCon "PWild")) () (EBlock (DoLet false false (PVar "refs") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false PWild (EApp (EApp (EApp (EVar "rewriteExprScoped") (ELam ((PVar "scope") (PVar "e")) (EBlock (DoExpr (EIf (EApp (EApp (EApp (EVar "isSelfRef") (EVar "self")) (EVar "scope")) (EVar "e")) (EApp (EApp (EVar "$setRef") (EVar "refs")) (EBinOp "+" (EUnOp "!" (EVar "refs")) (ELit (LInt 1)))) (ELit LUnit))) (DoExpr (EVar "e"))))) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))) (DoExpr (ERecordCreate "Audit" ((fa "auOk" (EBinOp "==" (EUnOp "!" (EVar "refs")) (ELit (LInt 0)))) (fa "auRecursive" (EVar "False")) (fa "auApplied" (EVar "False"))))))) (arm PWild () (ERecordCreate "Audit" ((fa "auOk" (EVar "False")) (fa "auRecursive" (EVar "False")) (fa "auApplied" (EVar "False")))))))
+(DData Private "Counts" () ((variant "Counts" (ConNamed (field "reads" (TyCon "Int")) (field "heads" (TyCon "Int")) (field "passes" (TyCon "Int")) (field "selfRefs" (TyCon "Int")) (field "selfCalls" (TyCon "Int")) (field "bad" (TyCon "Bool"))))) ())
+(DTypeSig false "countSite" (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyCon "Counts")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))))
+(DFunDef false "countSite" ((PVar "self") (PVar "arity") (PVar "p") (PVar "v") (PVar "counts") (PVar "scope") (PVar "e")) (EBlock (DoLet false false (PVar "c") (EUnOp "!" (EVar "counts"))) (DoLet false false (PVar "visible") (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "v")) (EVar "scope")))) (DoLet false false (PVar "next") (EMatch (EVar "e") (arm (PCon "CVar" (PVar "x") PWild) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "v")) (EVar "visible")))) (ERecordUpdate (EVar "c") ((fa "reads" (EBinOp "+" (EFieldAccess (EVar "c") "reads") (ELit (LInt 1))))))) (arm (PCon "CApp" (PCon "CVar" (PVar "x") PWild) PWild PWild) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "v")) (EVar "visible")))) (ERecordUpdate (EVar "c") ((fa "heads" (EBinOp "+" (EFieldAccess (EVar "c") "heads") (ELit (LInt 1))))))) (arm (PCon "CApp" (PVar "head") (PVar "args") PWild) ((GBool (EApp (EApp (EApp (EVar "isSelfRef") (EVar "self")) (EVar "scope")) (EVar "head")))) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "length") (EVar "args")) (EVar "arity")) (EApp (EApp (EApp (EVar "passesOn") (EVar "v")) (EVar "visible")) (EApp (EApp (EVar "get") (EVar "p")) (EVar "args")))) (ERecordUpdate (EVar "c") ((fa "passes" (EBinOp "+" (EFieldAccess (EVar "c") "passes") (ELit (LInt 1)))) (fa "selfCalls" (EBinOp "+" (EFieldAccess (EVar "c") "selfCalls") (ELit (LInt 1)))))) (ERecordUpdate (EVar "c") ((fa "bad" (EVar "True")))))) (arm PWild () (EVar "c")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "counts")) (EIf (EApp (EApp (EApp (EVar "isSelfRef") (EVar "self")) (EVar "scope")) (EVar "e")) (ERecordUpdate (EVar "next") ((fa "selfRefs" (EBinOp "+" (EFieldAccess (EVar "next") "selfRefs") (ELit (LInt 1)))))) (EVar "next")))) (DoExpr (EVar "e"))))
+(DTypeSig false "passesOn" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "CExpr")) (TyCon "Bool")))))
+(DFunDef false "passesOn" ((PVar "v") (PVar "visible") (PCon "Some" (PCon "CVar" (PVar "x") PWild))) (EBinOp "&&" (EVar "visible") (EBinOp "==" (EVar "x") (EVar "v"))))
+(DFunDef false "passesOn" (PWild PWild PWild) (EVar "False"))
+(DTypeSig false "isSelfRef" (TyFun (TyCon "SelfRef") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))
+(DFunDef false "isSelfRef" ((PCon "SelfBind" (PVar "name")) (PVar "scope") (PCon "CVar" (PVar "x") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")))))
+(DFunDef false "isSelfRef" ((PCon "SelfEntry" (PVar "method") (PVar "word")) PWild (PCon "CMethod" (PVar "m") (PVar "ev"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "m") (EVar "method")) (EApp (EVar "closedEvidence") (EVar "ev"))) (EBinOp "==" (EApp (EVar "instanceWord") (EFieldAccess (EVar "ev") "meDispatch")) (EApp (EVar "Some") (EVar "word")))))
+(DFunDef false "isSelfRef" (PWild PWild PWild) (EVar "False"))
+(DTypeSig false "closedEvidence" (TyFun (TyCon "MethodEvidence") (TyCon "Bool")))
+(DFunDef false "closedEvidence" ((PVar "ev")) (EMatch (EFieldAccess (EVar "ev") "meDispatch") (arm (PCon "RKey" PWild PWild PWild) () (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "ev") "mePrereqs")) (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "ev") "meContext")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "arityTable" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "Int"))))
+(DFunDef false "arityTable" ((PVar "binds")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EMatch (EVar "clauses") (arm (PCons (PCon "CClause" (PVar "pats") PWild) PWild) () (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EMethodRef "length") (EVar "pats"))) (EVar "acc"))) (arm (PList) () (EVar "acc"))))) (EVar "omEmpty")) (EVar "binds")))
+(DData Private "Made" () ((variant "Made" (ConNamed (field "workers" (TyApp (TyCon "List") (TyCon "CBind"))) (field "byKey" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "copied" (TyCon "Int"))))) ())
+(DData Private "Value" () ((variant "Value" (ConNamed (field "vaTemplate" (TyCon "CExpr")) (field "vaFree" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))))))) ())
+(DTypeSig false "rewriteBind" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Target")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Made")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "CBind") (TyCon "CBind")))))))
+(DFunDef false "rewriteBind" ((PVar "table") (PVar "arities") (PVar "made") (PVar "facts") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid")))) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "binderIds") (EVar "facts")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EListLit (EVar "b"))) (EListLit)) (EListLit)) (EListLit)) (EListLit)) (EVar "facts")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EApp (EApp (EVar "rewriteSite") (EVar "table")) (EVar "arities")) (EVar "made")) (EVar "ids"))) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))))
+(DTypeSig false "rewriteEntry" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Target")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Made")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "CImplEntry") (TyCon "CImplEntry")))))))
+(DFunDef false "rewriteEntry" ((PVar "table") (PVar "arities") (PVar "made") (PVar "facts") (PVar "ent")) (EBlock (DoLet false false (PVar "alone") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EListLit)) (EListLit)) (EListLit)) (EListLit (EVar "ent"))) (EListLit)) (EVar "facts"))) (DoLet false false (PVar "ids") (EApp (EApp (EVar "binderIds") (EVar "facts")) (EVar "alone"))) (DoExpr (EMatch (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EApp (EApp (EApp (EVar "rewriteSite") (EVar "table")) (EVar "arities")) (EVar "made")) (EVar "ids"))) (EVar "alone")) (arm (PCon "CProgram" PWild PWild PWild (PList (PVar "out")) PWild PWild) () (EVar "out")) (arm PWild () (EVar "ent"))))))
+(DTypeSig false "binderIds" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "CProgram") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "BinderId"))))))
+(DFunDef false "binderIds" (PWild (PVar "prog")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoLet false false PWild (EApp (EApp (EVar "mapProgramBinders") (ELam ((PVar "site") (PVar "x") (PVar "bid")) (EBlock (DoExpr (EMatch (EVar "site") (arm (PCon "PatternBinder" PWild) () (EApp (EApp (EVar "$setRef") (EVar "seen")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EUnOp "!" (EVar "seen"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EApp (EVar "Some") (EVar "bid"))) (EUnOp "!" (EVar "seen")))) (arm (PCon "Some" (PCon "Some" (PVar "old"))) ((GBool (EBinOp "==" (EVar "old") (EVar "bid")))) (EUnOp "!" (EVar "seen"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EVar "None")) (EUnOp "!" (EVar "seen"))))))) (arm PWild () (ELit LUnit)))) (DoExpr (EVar "bid"))))) (EVar "prog"))) (DoExpr (EUnOp "!" (EVar "seen")))))
+(DTypeSig false "rewriteSite" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Target")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Made")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))))
+(DFunDef false "rewriteSite" ((PVar "table") (PVar "arities") (PVar "made") (PVar "ids") (PVar "scope") (PAs "e" (PCon "CApp" (PVar "head") (PVar "args") (PVar "site")))) (EMatch (EApp (EApp (EApp (EVar "targetAt") (EVar "table")) (EVar "scope")) (EVar "head")) (arm (PCon "Some" (PVar "tgt")) ((GBool (EBinOp "==" (EApp (EMethodRef "length") (EVar "args")) (EFieldAccess (EVar "tgt") "tgArity")))) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "firstValue") (EVar "arities")) (EVar "ids")) (EVar "scope")) (EVar "args")) (EFieldAccess (EVar "tgt") "tgStatic")) (arm (PCon "Some" (PTuple (PVar "p") (PVar "value"))) () (EMatch (EApp (EApp (EApp (EApp (EVar "workerFor") (EVar "made")) (EVar "tgt")) (EVar "p")) (EVar "value")) (arm (PCon "Some" (PVar "worker")) () (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "worker")) (EVar "AGlobal"))) (EBinOp "++" (EApp (EApp (EVar "removeAt") (EVar "p")) (EVar "args")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fv")) (EApp (EApp (EVar "CVar") (EApp (EVar "fst") (EVar "fv"))) (EVar "AGlobal")))) (EFieldAccess (EVar "value") "vaFree")))) (EVar "site"))) (arm (PCon "None") () (EVar "e")))) (arm (PCon "None") () (EVar "e")))) (arm PWild () (EVar "e"))))
+(DFunDef false "rewriteSite" (PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "targetAt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Target")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Target"))))))
+(DFunDef false "targetAt" ((PVar "table") (PVar "scope") (PCon "CVar" (PVar "f") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "scope")) (EVar "None") (EApp (EApp (EVar "omLookup") (EVar "f")) (EVar "table"))))
+(DFunDef false "targetAt" ((PVar "table") PWild (PCon "CMethod" (PVar "m") (PVar "ev"))) (EMatch (EFieldAccess (EVar "ev") "meDispatch") (arm (PCon "RKey" (PVar "word") PWild PWild) ((GBool (EApp (EVar "closedEvidence") (EVar "ev")))) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "rowKey") (EVar "m")) (EVar "word"))) (EVar "table"))) (arm PWild () (EVar "None"))))
+(DFunDef false "targetAt" (PWild PWild PWild) (EVar "None"))
+(DTypeSig false "firstValue" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Value")))))))))
+(DFunDef false "firstValue" ((PVar "arities") (PVar "ids") (PVar "scope") (PVar "args") (PVar "positions")) (ELetGroup ((lgb "go" (clause ((PCons (PVar "p") (PVar "rest"))) (EMatch (EApp (EApp (EVar "get") (EVar "p")) (EVar "args")) (arm (PCon "Some" (PVar "arg")) () (EMatch (EApp (EApp (EApp (EApp (EVar "knownValue") (EVar "arities")) (EVar "ids")) (EVar "scope")) (EVar "arg")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Some") (ETuple (EVar "p") (EVar "value")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))) (clause ((PList)) (EVar "None")))) (EApp (EVar "go") (EVar "positions"))))
+(DTypeSig false "knownValue" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Value")))))))
+(DFunDef false "knownValue" (PWild (PVar "ids") (PVar "scope") (PAs "lam" (PCon "CLam" PWild PWild))) (EIf (EApp (EVar "readsGivenOrAssigns") (EVar "lam")) (EVar "None") (EApp (EApp (EApp (EVar "closeOver") (EVar "ids")) (EVar "scope")) (EVar "lam"))))
+(DFunDef false "knownValue" ((PVar "arities") PWild (PVar "scope") (PAs "e" (PCon "CVar" (PVar "f") PWild))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "scope")) (EVar "None") (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EVar "arities")) (arm (PCon "Some" (PVar "arity")) ((GBool (EBinOp ">" (EVar "arity") (ELit (LInt 0))))) (EApp (EVar "Some") (ERecordCreate "Value" ((fa "vaTemplate" (EVar "e")) (fa "vaFree" (EListLit)))))) (arm PWild () (EVar "None")))))
+(DFunDef false "knownValue" ((PVar "arities") (PVar "ids") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "f") PWild) (PVar "partial") PWild))) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "scope")) (EApp (EVar "not") (EApp (EApp (EDictApp "all") (EVar "isAtom")) (EVar "partial")))) (EVar "None") (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EVar "arities")) (arm (PCon "Some" (PVar "arity")) ((GBool (EBinOp ">" (EVar "arity") (EApp (EMethodRef "length") (EVar "partial"))))) (EApp (EApp (EApp (EVar "closeOver") (EVar "ids")) (EVar "scope")) (EVar "e"))) (arm PWild () (EVar "None")))))
+(DFunDef false "knownValue" (PWild PWild PWild (PAs "e" (PCon "CMethod" PWild (PVar "ev")))) (EIf (EBinOp "&&" (EApp (EVar "closedEvidence") (EVar "ev")) (EBinOp ">" (EFieldAccess (EVar "ev") "meArity") (ELit (LInt 0)))) (EApp (EVar "Some") (ERecordCreate "Value" ((fa "vaTemplate" (EVar "e")) (fa "vaFree" (EListLit))))) (EVar "None")))
+(DFunDef false "knownValue" (PWild PWild PWild PWild) (EVar "None"))
+(DTypeSig false "isAtom" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "isAtom" ((PCon "CVar" PWild PWild)) (EVar "True"))
+(DFunDef false "isAtom" ((PCon "CLit" PWild)) (EVar "True"))
+(DFunDef false "isAtom" (PWild) (EVar "False"))
+(DTypeSig false "readsGivenOrAssigns" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "readsGivenOrAssigns" ((PVar "e")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "n")) (EBinOp "||" (EVar "acc") (EApp (EVar "givenOrAssign") (EVar "n"))))) (EVar "False")) (EVar "e")))
+(DTypeSig false "givenOrAssign" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "givenOrAssign" ((PCon "CMethod" PWild (PVar "ev"))) (EBinOp "||" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EVar "givenNames") (EFieldAccess (EVar "ev") "meDispatch")))) (EApp (EApp (EDictApp "any") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EVar "givenNames") (EVar "r")))))) (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))))
+(DFunDef false "givenOrAssign" ((PCon "CDict" PWild (PVar "routes"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EVar "givenNames") (EVar "r")))))) (EVar "routes")))
+(DFunDef false "givenOrAssign" ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EDictApp "any") (EVar "isAssign")) (EVar "stmts")))
+(DFunDef false "givenOrAssign" (PWild) (EVar "False"))
+(DTypeSig false "isAssign" (TyFun (TyCon "CStmt") (TyCon "Bool")))
+(DFunDef false "isAssign" ((PCon "CSAssign" PWild PWild)) (EVar "True"))
+(DFunDef false "isAssign" (PWild) (EVar "False"))
+(DTypeSig false "closeOver" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Value"))))))
+(DFunDef false "closeOver" ((PVar "ids") (PVar "scope") (PVar "e")) (ELet false (PVar "locals") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")))) (EApp (EVar "dedup") (EApp (EVar "reverse") (EApp (EApp (EVar "freeNames") (EListLit)) (EVar "e"))))) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EApp (EVar "readsLocalDict") (EVar "locals")) (EVar "e")) (EVar "None") (EApp (EApp (EMethodRef "traverse") (EApp (EVar "localId") (EVar "ids"))) (EVar "locals")))) (ELam ((PVar "free")) (ELet false (PVar "renames") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "i") (PTuple (PVar "x") PWild))) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EApp (EVar "freeParam") (EVar "i"))) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "indexed") (EVar "free"))) (EApp (EVar "Some") (ERecordCreate "Value" ((fa "vaTemplate" (EApp (EApp (EVar "renameFree") (EVar "renames")) (EVar "e"))) (fa "vaFree" (EVar "free"))))))))))
+(DTypeSig false "readsLocalDict" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "readsLocalDict" ((PVar "locals") (PVar "e")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "omFromNames") (EVar "locals")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "n")) (EBinOp "||" (EVar "acc") (EApp (EApp (EVar "dictOf") (EVar "names")) (EVar "n"))))) (EVar "False")) (EVar "e")))))
+(DTypeSig false "dictOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "dictOf" ((PVar "names") (PCon "CDict" (PVar "f") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "names")))
+(DFunDef false "dictOf" (PWild PWild) (EVar "False"))
+(DTypeSig false "localId" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "BinderId"))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "BinderId"))))))
+(DFunDef false "localId" ((PVar "ids") (PVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "ids")) (arm (PCon "Some" (PCon "Some" (PVar "bid"))) () (EApp (EVar "Some") (ETuple (EVar "x") (EVar "bid")))) (arm PWild () (EVar "None"))))
+(DTypeSig false "freeParam" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "freeParam" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sa")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
+(DTypeSig false "renameFree" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
+(DFunDef false "renameFree" ((PVar "renames") (PVar "e")) (EApp (EApp (EApp (EVar "rewriteExprScoped") (ELam ((PVar "scope") (PVar "n")) (EMatch (EVar "n") (arm (PCon "CVar" (PVar "x") (PVar "addr")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EApp (EApp (EVar "CVar") (EApp (EApp (EVar "optionOr") (EVar "x")) (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "renames")))) (EVar "addr"))) (arm PWild () (EVar "n"))))) (EVar "omEmpty")) (EVar "e")))
+(DTypeSig false "workerFor" (TyFun (TyApp (TyCon "Ref") (TyCon "Made")) (TyFun (TyCon "Target") (TyFun (TyCon "Int") (TyFun (TyCon "Value") (TyApp (TyCon "Option") (TyCon "String")))))))
+(DFunDef false "workerFor" ((PVar "made") (PVar "tgt") (PVar "p") (PVar "value")) (EBlock (DoLet false false (PVar "m") (EUnOp "!" (EVar "made"))) (DoLet false false (PVar "key") (EApp (EApp (EApp (EVar "copyKey") (EVar "tgt")) (EVar "p")) (EVar "value"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EVar "m") "byKey")) (arm (PCon "Some" (PVar "name")) () (EApp (EVar "Some") (EVar "name"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "copyName") (EVar "tgt")) (EVar "key"))) (DoLet false false (PVar "worker") (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "copyClause") (EVar "tgt")) (EVar "p")) (EVar "value")) (EVar "name"))) (EFieldAccess (EVar "tgt") "tgClauses"))) (EVar "noDeclLoc")) (EVar "noBinderId"))) (DoLet false false (PVar "size") (EApp (EVar "workerSize") (EVar "worker"))) (DoExpr (EIf (EBinOp ">" (EBinOp "+" (EFieldAccess (EVar "m") "copied") (EVar "size")) (EVar "maxCopiedNodes")) (EVar "None") (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "made")) (ERecordUpdate (EVar "m") ((fa "workers" (EBinOp "::" (EVar "worker") (EFieldAccess (EVar "m") "workers"))) (fa "byKey" (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "name")) (EFieldAccess (EVar "m") "byKey"))) (fa "copied" (EBinOp "+" (EFieldAccess (EVar "m") "copied") (EVar "size"))))))) (DoExpr (EApp (EVar "Some") (EVar "name"))))))))))))
+(DTypeSig false "copyName" (TyFun (TyCon "Target") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "copyName" ((PVar "tgt") (PVar "key")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "$static$")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 16))) (EApp (EVar "sha256Hex") (EVar "key"))))) (ELit (LString "$"))) (EApp (EVar "$core.display") (EApp (EVar "selfLabel") (EFieldAccess (EVar "tgt") "tgSelf")))) (ELit (LString ""))))
+(DTypeSig false "selfLabel" (TyFun (TyCon "SelfRef") (TyCon "String")))
+(DFunDef false "selfLabel" ((PCon "SelfBind" (PVar "name"))) (EVar "name"))
+(DFunDef false "selfLabel" ((PCon "SelfEntry" (PVar "method") PWild)) (EVar "method"))
+(DTypeSig false "copyKey" (TyFun (TyCon "Target") (TyFun (TyCon "Int") (TyFun (TyCon "Value") (TyCon "String")))))
+(DFunDef false "copyKey" ((PVar "tgt") (PVar "p") (PVar "value")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fv")) (EApp (EVar "bidKey") (EApp (EVar "snd") (EVar "fv"))))) (EFieldAccess (EVar "value") "vaFree")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EFieldAccess (EVar "tgt") "tgName")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "p")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "ids"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "cexprSexp") (EVar "defaultSexpMode")) (EFieldAccess (EVar "value") "vaTemplate")))) (ELit (LString ""))))))
+(DTypeSig false "bidKey" (TyFun (TyCon "BinderId") (TyCon "String")))
+(DFunDef false "bidKey" ((PCon "BinderId" (PVar "file") (PVar "n"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "file")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))
+(DTypeSig false "workerSize" (TyFun (TyCon "CBind") (TyCon "Int")))
+(DFunDef false "workerSize" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "n") (PCon "CClause" PWild (PVar "body"))) (EBinOp "+" (EVar "n") (EApp (EVar "nodeCount") (EVar "body"))))) (ELit (LInt 0))) (EVar "clauses")))
+(DTypeSig false "copyClause" (TyFun (TyCon "Target") (TyFun (TyCon "Int") (TyFun (TyCon "Value") (TyFun (TyCon "String") (TyFun (TyCon "CClause") (TyCon "CClause")))))))
+(DFunDef false "copyClause" ((PVar "tgt") (PVar "p") (PVar "value") (PVar "worker") (PCon "CClause" (PVar "pats") (PVar "body"))) (EBlock (DoLet false false (PVar "extra") (EApp (EApp (EMethodRef "map") (ELam ((PVar "iv")) (EMatch (EVar "iv") (arm (PTuple (PVar "i") (PTuple PWild (PVar "bid"))) () (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "freeParam") (EVar "i"))) (EVar "noDeclLoc")) (EVar "bid")))))) (EApp (EVar "indexed") (EFieldAccess (EVar "value") "vaFree")))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "removeAt") (EVar "p")) (EVar "pats"))) (DoExpr (EMatch (EApp (EApp (EVar "get") (EVar "p")) (EVar "pats")) (arm (PCon "Some" (PCon "PVar" (PVar "v") PWild PWild)) () (EBlock (DoLet false false (PVar "copies") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "CClause") (EBinOp "++" (EVar "kept") (EVar "extra"))) (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "copySite") (EVar "tgt")) (EVar "p")) (EVar "value")) (EVar "worker")) (EVar "v")) (EVar "copies"))) (EApp (EApp (EVar "bindPats") (EBinOp "++" (EVar "kept") (EVar "extra"))) (EVar "omEmpty"))) (EVar "body")))))) (arm PWild () (EApp (EApp (EVar "CClause") (EBinOp "++" (EVar "kept") (EVar "extra"))) (EVar "body")))))))
+(DTypeSig false "copySite" (TyFun (TyCon "Target") (TyFun (TyCon "Int") (TyFun (TyCon "Value") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))))))
+(DFunDef false "copySite" (PWild PWild (PVar "value") PWild (PVar "v") (PVar "copies") (PVar "scope") (PCon "CApp" (PCon "CVar" (PVar "x") PWild) (PVar "args") (PVar "site"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "v")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "v")) (EVar "scope")))) (EApp (EApp (EApp (EVar "applied") (EApp (EApp (EVar "instance") (EVar "copies")) (EFieldAccess (EVar "value") "vaTemplate"))) (EVar "args")) (EVar "site")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "copySite" ((PVar "tgt") (PVar "p") (PVar "value") (PVar "worker") PWild PWild (PVar "scope") (PCon "CApp" (PVar "head") (PVar "args") (PVar "site"))) (EIf (EApp (EApp (EApp (EVar "isSelfRef") (EFieldAccess (EVar "tgt") "tgSelf")) (EVar "scope")) (EVar "head")) (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "worker")) (EVar "AGlobal"))) (EBinOp "++" (EApp (EApp (EVar "removeAt") (EVar "p")) (EVar "args")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "iv")) (EApp (EApp (EVar "CVar") (EApp (EVar "freeParam") (EApp (EVar "fst") (EVar "iv")))) (EVar "AGlobal")))) (EApp (EVar "indexed") (EFieldAccess (EVar "value") "vaFree"))))) (EVar "site")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "copySite" (PWild PWild PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "instance" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
+(DFunDef false "instance" ((PVar "copies") (PAs "lam" (PCon "CLam" PWild PWild))) (EBlock (DoLet false false (PVar "n") (EUnOp "!" (EVar "copies"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "copies")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "renameBinders") (ELam ((PVar "x")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$sa"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))))) (EVar "lam")))))
+(DFunDef false "instance" (PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "applied" (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "CallSite") (TyCon "CExpr")))))
+(DFunDef false "applied" ((PCon "CApp" (PVar "f") (PVar "partial") PWild) (PVar "args") (PVar "site")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EBinOp "++" (EVar "partial") (EVar "args"))) (EVar "site")))
+(DFunDef false "applied" ((PVar "f") (PVar "args") (PVar "site")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EVar "args")) (EVar "site")))

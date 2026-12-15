@@ -1,0 +1,218 @@
+import ir.core_ir.{CBind(..), CExpr(..), CProgram(..)}
+import ir.core_ir_lower.{noInlineFnNames}
+import ir.core_opt_simplify.{simplifyProgram}
+import ir.core_opt_static_args.{specializeStaticArgs}
+import ir.core_opt_unfold.{renameCapturingLocals}
+import ir.core_opt_unfold_test.{expectCase, expectKept, passCaseWith}
+import ir.core_walk.{bindName, rewriteProgram}
+import list.{indexed}
+import string.{drop, startsWith}
+import support.ordmap.{omEmpty, omFromPairs, omLookup}
+-- Sibling test module for `compiler/ir/core_opt_static_args.mdk`
+-- ([P-TEST-SIBLING]).  `passCase` lowers a source program, runs the pass, then
+-- `simplify`, and returns one binding before and after with the interpreter's
+-- answer on each.  Copies are numbered in program order, so the
+-- first copy of `f`, `$static$<digest>$f`, reads `$static$0$f`.
+
+passCase : String -> String -> (String, String, String, String)
+passCase target src =
+  passCaseWith
+    ""
+    (_ _ p => renameCapturingLocals p)
+    (facts decls p =>
+      stableNames
+        (simplifyProgram
+          facts.pfBinders
+          (specializeStaticArgs (noInlineFnNames decls) p)))
+    target
+    src
+
+stableNames : CProgram -> CProgram
+stableNames (CProgram binds ca ct impls mc facts) =
+  let copies = filter (startsWith "$static$") (map bindName binds)
+  let renames =
+    omFromPairs (map (iv => (snd iv, stableName iv)) (indexed copies)) omEmpty
+  let rename x = optionOr x (omLookup x renames)
+  rewriteProgram
+    (e => match e
+      CVar x addr => CVar (rename x) addr
+      _ => e)
+    (CProgram
+      (map
+        ((CBind name clauses site bid) => CBind (rename name) clauses site bid)
+        binds)
+      ca
+      ct
+      impls
+      mc
+      facts)
+
+-- The [i]th copy's name, its digest replaced by [i].
+stableName : (Int, String) -> String
+stableName (i, name) = "$static$\{intToString i}\{drop 24 name}"
+
+mapSrc : String
+mapSrc =
+  """
+mapL : (Int -> Int) -> List Int -> List Int
+mapL f (x :: xs) = f x :: mapL f xs
+mapL _ [] = []
+
+total : List Int -> Int
+total [] = 0
+total (x :: xs) = x + total xs
+
+bump : Int -> List Int -> List Int
+bump n xs = mapL (x => x + n) xs
+
+double : Int -> Int
+double x = x * 2
+
+twice : List Int -> List Int
+twice xs = mapL double xs
+
+again : List Int -> List Int
+again xs = mapL double xs
+
+main = total (bump 3 [1, 2]) + total (twice [1, 2]) + total (again [4])
+"""
+
+test "a lambda passed to a loop calls a copy made for it, its free local passed on" =
+  expectCase
+    "(CApp (CVar \"mapL\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CVar \"xs\" AGlobal)) CallExact true)"
+    "(CApp (CVar \"$static$0$mapL\" AGlobal) ((CVar \"xs\" AGlobal) (CVar \"n\" AGlobal)) CallExact true)"
+    "23"
+    (passCase "bump" mapSrc)
+
+test "the copy applies the lambda where the loop applied its parameter" =
+  expectCase
+    "no binding $static$0$mapL"
+    "(CBinPrim \"::\" (CBlock (CSExpr (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"$sa0\" AGlobal) \"Int\"))) (CApp (CVar \"$static$0$mapL\" AGlobal) ((CVar \"xs\" AGlobal) (CVar \"$sa0\" AGlobal)) CallExact false))"
+    "23"
+    (passCase "$static$0$mapL" mapSrc)
+
+test "a top-level function passed to a loop is called directly by its copy" =
+  expectCase
+    "(CApp (CVar \"mapL\" AGlobal) ((CVar \"double\" AGlobal) (CVar \"xs\" AGlobal)) CallExact true)"
+    "(CApp (CVar \"$static$1$mapL\" AGlobal) ((CVar \"xs\" AGlobal)) CallExact true)"
+    "23"
+    (passCase "twice" mapSrc)
+
+test "two calls passing the same function share one copy" =
+  expectCase
+    "(CApp (CVar \"mapL\" AGlobal) ((CVar \"double\" AGlobal) (CVar \"xs\" AGlobal)) CallExact true)"
+    "(CApp (CVar \"$static$1$mapL\" AGlobal) ((CVar \"xs\" AGlobal)) CallExact true)"
+    "23"
+    (passCase "again" mapSrc)
+
+test "a function that passes its parameter to another function is not copied" =
+  expectKept
+    "(CApp (CVar \"walk\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CLit (LInt 1)) \"Int\")) (CVar \"xs\" AGlobal)) CallExact true)"
+    "5"
+    (passCase
+      "use"
+      """
+keep : (Int -> Int) -> (Int -> Int)
+keep f = f
+
+walk : (Int -> Int) -> List Int -> Int
+walk f (x :: xs) = keep f x + walk f xs
+walk _ [] = 0
+
+use : List Int -> Int
+use xs = walk (x => x + 1) xs
+
+main = use [1, 2]
+""")
+
+test "a function whose recursive call changes the parameter is not copied" =
+  expectKept
+    "(CApp (CVar \"walk\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CLit (LInt 1)) \"Int\")) (CVar \"xs\" AGlobal)) CallExact true)"
+    "6"
+    (passCase
+      "use"
+      """
+walk : (Int -> Int) -> List Int -> Int
+walk f (x :: xs) = f x + walk (y => f (y + 1)) xs
+walk _ [] = 0
+
+use : List Int -> Int
+use xs = walk (x => x + 1) xs
+
+main = use [1, 2]
+""")
+
+test "a clause that recurses without binding the parameter keeps the function" =
+  expectKept
+    "(CApp (CVar \"walk\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CLit (LInt 1)) \"Int\")) (CVar \"xs\" AGlobal)) CallExact true)"
+    "1"
+    (passCase
+      "use"
+      """
+walk : (Int -> Int) -> List Int -> Int
+walk f (0 :: xs) = f 0 + walk f xs
+walk _ (_ :: xs) = walk (y => y) xs
+walk _ [] = 0
+
+use : List Int -> Int
+use xs = walk (x => x + 1) xs
+
+main = use [0, 5, 0]
+""")
+
+methodSrc : String
+methodSrc =
+  """
+interface Walk t where
+  walkAll : (Int -> Int) -> t -> Int
+
+data Ints = More Int Ints | Done
+
+impl Walk Ints where
+  walkAll f (More x rest) = f x + walkAll f rest
+  walkAll _ Done = 0
+
+use : Int -> Ints -> Int
+use k xs = walkAll (x => x * k) xs
+
+main = use 3 (More 1 (More 2 Done))
+"""
+
+test "an impl method's entries at one instance are copied as one function" =
+  expectCase
+    "(CApp (CMethod \"walkAll\" \"passcase::Walk\" 2 (RKey \"passcase::Walk|passcase.Ints|\") () ()) ((CLam ((PVar \"x\")) (CBinPrim \"*\" (CVar \"x\" AGlobal) (CVar \"k\" AGlobal) \"Int\")) (CVar \"xs\" AGlobal)) CallExact true)"
+    "(CApp (CVar \"$static$0$walkAll\" AGlobal) ((CVar \"xs\" AGlobal) (CVar \"k\" AGlobal)) CallExact true)"
+    "9"
+    (passCase "use" methodSrc)
+
+test "the copy of an impl row keeps every clause" =
+  expectCase
+    "no binding $static$0$walkAll"
+    "(CBinPrim \"+\" (CBlock (CSExpr (CBinPrim \"*\" (CVar \"x\" AGlobal) (CVar \"$sa0\" AGlobal) \"Int\"))) (CApp (CVar \"$static$0$walkAll\" AGlobal) ((CVar \"rest\" AGlobal) (CVar \"$sa0\" AGlobal)) CallExact false) \"Int\")"
+    "9"
+    (passCase "$static$0$walkAll" methodSrc)
+
+test "a lambda that calls a local constrained function is not specialized on" =
+  expectKept
+    "(CBlock (CSLet true (PVar \"dbl$passcase$0$lb\") (CLam ((PVar \"$dict_dbl$passcase$0$lb_0\") (PVar \"z\")) (CApp (CMethod \"twice\" \"passcase::Twice\" 1 (RDict \"$dict_dbl$passcase$0$lb_0\") () ()) ((CVar \"z\" AGlobal)) CallDynamic true))) (CSExpr (CApp (CVar \"walk\" AGlobal) ((CLam ((PVar \"x\")) (CApp (CDict \"dbl$passcase$0$lb\" ((RKey \"passcase::Twice|Int|\"))) ((CVar \"x\" AGlobal)) CallExact true)) (CVar \"xs\" AGlobal)) CallExact true)))"
+    "6"
+    (passCase
+      "use"
+      """
+interface Twice a where
+  twice : a -> a
+
+impl Twice Int where
+  twice y = y + y
+
+walk : (Int -> Int) -> List Int -> Int
+walk f (x :: xs) = f x + walk f xs
+walk _ [] = 0
+
+use : List Int -> Int
+use xs =
+  let dbl z = twice z
+  walk (x => dbl x) xs
+
+main = use [1, 2]
+""")

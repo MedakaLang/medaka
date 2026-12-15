@@ -1,0 +1,638 @@
+import frontend.ast.{
+  Addr(..), BinderId(..), Pat(..), Route(..), noBinderId, noDeclLoc
+}
+import ir.core_ir.{
+  BinderSite(..),
+  CBind(..),
+  CClause(..),
+  CExpr(..),
+  CImplEntry,
+  CProgram(..),
+  CStmt(..),
+  CallSite,
+  DeclFacts,
+  MethodEvidence(..),
+  entryKey,
+  entryMethod,
+  givenNames,
+  instanceWord,
+  leadingDictParams,
+  mapProgramBinders,
+}
+import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
+import ir.core_opt_inline.{entryClause}
+import ir.core_walk.{
+  bindName,
+  bindPats,
+  foldExpr,
+  freeNames,
+  nodeCount,
+  renameBinders,
+  rewriteExprScoped,
+  rewriteProgramScoped,
+}
+import list.{get, indexed, removeAt, reverse}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+}
+import support.content_digest.{sha256Hex}
+import support.util.{dedup, joinWith, lenKey}
+import types.symbol_origins.{SymbolOrigin(..)}
+-- Core IR specialization of a recursive function on a function argument that
+-- every recursive call passes on unchanged, as GHC's static-argument
+-- transformation and OCaml's flambda specialise a loop to the closure a call
+-- gives it.  A call that passes such a parameter a known function, either a
+-- lambda, a top-level function, or a top-level function partially applied to
+-- variables and literals, calls a copy of the function made for that value.
+-- The copy reads the value's free locals through parameters of its own,
+-- appended after the original ones, and each application of the parameter in
+-- its body becomes an application of the value itself, which the simplifier
+-- reduces (R6) once the copy is in the program.  A recursive call in the copy
+-- calls the copy.
+--
+-- The functions are top-level bindings and the rows of an impl method at one
+-- instance, the entries a method occurrence with constant `RKey` evidence and no
+-- dictionaries reaches.  A function qualifies at a parameter when every clause
+-- binds that parameter by a variable or a wildcard, the variable is read only as
+-- the head of an application or as the same parameter of a recursive call, every
+-- reference to the function itself is such a saturated call, and a clause with
+-- the wildcard does not recurse.  Rows that take leading dictionary parameters,
+-- and functions an `@noinline` attribute marks, are left alone.
+--
+-- The value is evaluated once, where it is written, and the copy evaluates it
+-- again at every application.  Each is a lambda, a name or a partial
+-- application of a name to atoms, so evaluating it has no effect, allocates
+-- nothing that a reader can observe, and reads only the locals the copy
+-- receives.  A lambda that reads a dictionary its caller was given, or assigns
+-- a local, is not specialized on.  Each parameter that carries a free local
+-- keeps that local's binder id, so the copy's parameters have the local's
+-- runtime type; a value whose free local the caller binds more than once, under
+-- different ids, is not specialized on.
+--
+-- Identical values reuse one copy.  The copies are bounded by `maxCopyBody`
+-- nodes of the function's body and `maxCopiedNodes` nodes in all, and are never
+-- scanned for further calls.
+
+-- Every call of [prog] that passes a known function in a static position calls
+-- a copy of its callee specialized on that function.  [noInline] names the
+-- functions an `@noinline` attribute marks.
+export
+specializeStaticArgs : List String -> CProgram -> CProgram
+specializeStaticArgs noInline (prog@(CProgram binds ca ct impls mc facts)) =
+  match facts.factSymbolOrigins
+    None => prog
+    Some origins =>
+      let made = Ref Made { workers = [], byKey = omEmpty, copied = 0 }
+      let table = targetTable noInline binds impls
+      let arities = arityTable binds
+      let rewritten = map (rewriteBind table arities made facts) binds
+      let entries = map (rewriteEntry table arities made facts) impls
+      let workers = reverse (!made).workers
+      let functions =
+        fold
+          (acc worker =>
+            let name = bindName worker
+            omInsert name (GeneratedOrigin "static-argument-worker" [name]) acc)
+          origins.functions
+          workers
+      CProgram (rewritten ++ workers) ca ct entries mc { facts |
+        factSymbolOrigins = Some ({ origins | functions = functions }),
+      }
+
+-- The largest function body, in nodes, that is copied.
+maxCopyBody : Int
+maxCopyBody = 120
+
+-- The most nodes the copies of one program may add.
+maxCopiedNodes : Int
+maxCopiedNodes = 262144
+
+-- ── the functions ─────────────────────────────────────────────────────────
+
+-- How a function refers to itself: a top-level name, or a method at one
+-- instance.
+data SelfRef = SelfBind String | SelfEntry String String
+
+-- A function some parameter of which is static: its clauses, its arity, and
+-- the parameters that qualify.
+data Target = Target {
+  tgName : String,
+  tgSelf : SelfRef,
+  tgClauses : List CClause,
+  tgArity : Int,
+  tgStatic : List Int,
+}
+
+-- The qualifying functions, keyed by top-level name and by `rowKey`.
+targetTable : List String -> List CBind -> List CImplEntry -> OrdMap Target
+targetTable noInline binds impls =
+  let denied = omFromNames noInline omEmpty
+  let fromBinds =
+    fold
+      (acc (CBind name clauses _ _) =>
+        if omHasKey name denied then
+          acc
+        else
+          addTarget name (SelfBind name) clauses acc)
+      omEmpty
+      binds
+  fold
+    (acc (key, row) => match row
+      first :: _ =>
+        addTarget
+          key
+          (SelfEntry (entryMethod first) (entryKey first))
+          (map entryClause row)
+          acc
+      [] => acc)
+    fromBinds
+    (entryRows impls)
+
+addTarget : String -> SelfRef -> List CClause -> OrdMap Target -> OrdMap Target
+addTarget key self clauses acc = match sharedArity clauses
+  Some arity =>
+    let size = fold (n (CClause _ body) => n + nodeCount body) 0 clauses
+    let static =
+      if size > maxCopyBody || any dictClause clauses then
+        []
+      else
+        filter (staticAt self arity clauses) [0..arity]
+    if isEmpty static then
+      acc
+    else
+      omInsert
+        key
+        Target {
+          tgName = key,
+          tgSelf = self,
+          tgClauses = clauses,
+          tgArity = arity,
+          tgStatic = static,
+        }
+        acc
+  None => acc
+
+dictClause : CClause -> Bool
+dictClause (CClause pats _) = leadingDictParams pats > 0
+
+sharedArity : List CClause -> Option Int
+sharedArity ((CClause pats _) :: rest) =
+  let arity = length pats
+  if arity > 0 && all (c => clauseArity c == arity) rest then
+    Some arity
+  else
+    None
+sharedArity [] = None
+
+clauseArity : CClause -> Int
+clauseArity (CClause pats _) = length pats
+
+-- Each method's entries at one instance, one per clause in program order,
+-- keyed by `rowKey`.  A re-export can list a clause twice; the repeat is never
+-- reached, in the copy as in the row.
+entryRows : List CImplEntry -> List (String, List CImplEntry)
+entryRows impls =
+  let grouped =
+    fold
+      (acc ent =>
+        let key = rowKey (entryMethod ent) (entryKey ent)
+        omInsert key (ent :: optionOr [] (omLookup key acc)) acc)
+      omEmpty
+      impls
+  map
+    (key => (key, reverse (optionOr [] (omLookup key grouped))))
+    (omKeys grouped)
+
+rowKey : String -> String -> String
+rowKey method word = "$row\{lenKey word}\{method}"
+
+-- Whether parameter [p] is static in every clause, and some clause both
+-- recurses and applies it.
+staticAt : SelfRef -> Int -> List CClause -> Int -> Bool
+staticAt self arity clauses p =
+  let audits = map (clauseAudit self arity p) clauses
+  all (a => a.auOk) audits && any (a => a.auRecursive && a.auApplied) audits
+
+-- What one clause does with parameter [p].
+data Audit = Audit { auOk : Bool, auRecursive : Bool, auApplied : Bool }
+
+clauseAudit : SelfRef -> Int -> Int -> CClause -> Audit
+clauseAudit self arity p (CClause pats body) = match get p pats
+  Some (PVar v _ _) =>
+    let counts = Ref Counts {
+      reads = 0,
+      heads = 0,
+      passes = 0,
+      selfRefs = 0,
+      selfCalls = 0,
+      bad = False,
+    }
+    let _ =
+      rewriteExprScoped
+        (countSite self arity p v counts)
+        (bindPats (removeAt p pats) omEmpty)
+        body
+    let c = !counts
+    Audit {
+      auOk =
+        not c.bad && c.reads == c.heads + c.passes && c.selfRefs == c.selfCalls,
+      auRecursive = c.selfCalls > 0,
+      auApplied = c.heads > 0,
+    }
+  Some PWild =>
+    let refs = Ref 0
+    let _ =
+      rewriteExprScoped
+        (scope e =>
+          if isSelfRef self scope e then refs := !refs + 1
+          e)
+        (bindPats pats omEmpty)
+        body
+    Audit { auOk = !refs == 0, auRecursive = False, auApplied = False }
+  _ => Audit { auOk = False, auRecursive = False, auApplied = False }
+
+data Counts = Counts {
+  reads : Int,
+  heads : Int,
+  passes : Int,
+  selfRefs : Int,
+  selfCalls : Int,
+  bad : Bool,
+}
+
+-- Counts one node: a read of [v], an application headed by it, a recursive call
+-- that passes it on, and a reference to the function itself.  The walk is
+-- bottom-up and starts without [v] in scope, so [v] in scope means an inner
+-- binder reuses the name.
+countSite : SelfRef ->
+  Int ->
+  Int ->
+  String ->
+  Ref Counts ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+countSite self arity p v counts scope e =
+  let c = !counts
+  let visible = not (omHasKey v scope)
+  let next = match e
+    CVar x _ if x == v && visible => { c | reads = c.reads + 1 }
+    CApp (CVar x _) _ _ if x == v && visible => { c | heads = c.heads + 1 }
+    CApp head args _ if isSelfRef self scope head =>
+      if length args == arity && passesOn v visible (get p args) then
+        { c | passes = c.passes + 1, selfCalls = c.selfCalls + 1 }
+      else
+        { c | bad = True }
+    _ => c
+  counts :=
+    if isSelfRef self scope e then
+      { next | selfRefs = next.selfRefs + 1 }
+    else
+      next
+  e
+
+passesOn : String -> Bool -> Option CExpr -> Bool
+passesOn v visible (Some (CVar x _)) = visible && x == v
+passesOn _ _ _ = False
+
+-- [e] names the function itself.
+isSelfRef : SelfRef -> OrdMap Unit -> CExpr -> Bool
+isSelfRef (SelfBind name) scope (CVar x _) = x == name && not (omHasKey x scope)
+isSelfRef (SelfEntry method word) _ (CMethod m ev) =
+  m == method && closedEvidence ev && instanceWord ev.meDispatch == Some word
+isSelfRef _ _ _ = False
+
+-- Evidence that selects its instance statically and supplies no dictionary.
+closedEvidence : MethodEvidence -> Bool
+closedEvidence ev = match ev.meDispatch
+  RKey _ _ _ => isEmpty ev.mePrereqs && isEmpty ev.meContext
+  _ => False
+
+-- The clause arity of each top-level function.
+arityTable : List CBind -> OrdMap Int
+arityTable binds =
+  fold
+    (acc (CBind name clauses _ _) => match clauses
+      (CClause pats _) :: _ => omInsert name (length pats) acc
+      [] => acc)
+    omEmpty
+    binds
+
+-- ── the call sites ────────────────────────────────────────────────────────
+
+-- The copies made so far, newest first, each made once per `copyKey`.
+data Made = Made { workers : List CBind, byKey : OrdMap String, copied : Int }
+
+-- A known function passed in a static position: what each application of the
+-- parameter becomes, with its free locals named `$sa0`, `$sa1`, … in order, and
+-- those locals with their binder ids.
+data Value = Value { vaTemplate : CExpr, vaFree : List (String, BinderId) }
+
+rewriteBind : OrdMap Target ->
+  OrdMap Int ->
+  Ref Made ->
+  DeclFacts ->
+  CBind ->
+  CBind
+rewriteBind table arities made facts (b@(CBind name clauses site bid)) =
+  let ids = binderIds facts (CProgram [b] [] [] [] [] facts)
+  CBind
+    name
+    (map
+      ((CClause pats body) =>
+        CClause
+          pats
+          (rewriteExprScoped
+            (rewriteSite table arities made ids)
+            (bindPats pats omEmpty)
+            body))
+      clauses)
+    site
+    bid
+
+rewriteEntry : OrdMap Target ->
+  OrdMap Int ->
+  Ref Made ->
+  DeclFacts ->
+  CImplEntry ->
+  CImplEntry
+rewriteEntry table arities made facts ent =
+  let alone = CProgram [] [] [] [ent] [] facts
+  let ids = binderIds facts alone
+  match rewriteProgramScoped (rewriteSite table arities made ids) alone
+    CProgram _ _ _ [out] _ _ => out
+    _ => ent
+
+-- Each local binder's id, or `None` when the name is bound under two ids.
+binderIds : DeclFacts -> CProgram -> OrdMap (Option BinderId)
+binderIds _ prog =
+  let seen = Ref omEmpty
+  let _ =
+    mapProgramBinders
+      (site x bid =>
+        match site
+          PatternBinder _ =>
+            seen := match omLookup x !seen
+              None => omInsert x (Some bid) !seen
+              Some (Some old) if old == bid => !seen
+              Some _ => omInsert x None !seen
+          _ => ()
+        bid)
+      prog
+  !seen
+
+rewriteSite : OrdMap Target ->
+  OrdMap Int ->
+  Ref Made ->
+  OrdMap (Option BinderId) ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+rewriteSite table arities made ids scope (e@(CApp head args site)) =
+  match targetAt table scope head
+    Some tgt if length args
+      == tgt.tgArity => match firstValue arities ids scope args tgt.tgStatic
+      Some (p, value) => match workerFor made tgt p value
+        Some worker =>
+          CApp
+            (CVar worker AGlobal)
+            (removeAt p args ++ map (fv => CVar (fst fv) AGlobal) value.vaFree)
+            site
+        None => e
+      None => e
+    _ => e
+rewriteSite _ _ _ _ _ e = e
+
+targetAt : OrdMap Target -> OrdMap Unit -> CExpr -> Option Target
+targetAt table scope (CVar f _) =
+  if omHasKey f scope then None else omLookup f table
+targetAt table _ (CMethod m ev) = match ev.meDispatch
+  RKey word _ _ if closedEvidence ev => omLookup (rowKey m word) table
+  _ => None
+targetAt _ _ _ = None
+
+firstValue : OrdMap Int ->
+  OrdMap (Option BinderId) ->
+  OrdMap Unit ->
+  List CExpr ->
+  List Int ->
+  Option (Int, Value)
+firstValue arities ids scope args positions = go positions
+  where
+    go (p :: rest) = match get p args
+      Some arg => match knownValue arities ids scope arg
+        Some value => Some (p, value)
+        None => go rest
+      None => go rest
+    go [] = None
+
+-- The known function [arg] is, when it is one.
+knownValue : OrdMap Int ->
+  OrdMap (Option BinderId) ->
+  OrdMap Unit ->
+  CExpr ->
+  Option Value
+knownValue _ ids scope (lam@(CLam _ _)) =
+  if readsGivenOrAssigns lam then None else closeOver ids scope lam
+knownValue arities _ scope (e@(CVar f _)) =
+  if omHasKey f scope then
+    None
+  else match omLookup f arities
+    Some arity if arity > 0 => Some Value { vaTemplate = e, vaFree = [] }
+    _ => None
+knownValue arities ids scope (e@(CApp (CVar f _) partial _)) =
+  if omHasKey f scope || not (all isAtom partial) then
+    None
+  else match omLookup f arities
+    Some arity if arity > length partial => closeOver ids scope e
+    _ => None
+knownValue _ _ _ (e@(CMethod _ ev)) =
+  if closedEvidence ev && ev.meArity > 0 then
+    Some Value { vaTemplate = e, vaFree = [] }
+  else
+    None
+knownValue _ _ _ _ = None
+
+isAtom : CExpr -> Bool
+isAtom (CVar _ _) = True
+isAtom (CLit _) = True
+isAtom _ = False
+
+readsGivenOrAssigns : CExpr -> Bool
+readsGivenOrAssigns e = foldExpr (acc n => acc || givenOrAssign n) False e
+
+givenOrAssign : CExpr -> Bool
+givenOrAssign (CMethod _ ev) =
+  not (isEmpty (givenNames ev.meDispatch))
+    || any (r => not (isEmpty (givenNames r))) (ev.mePrereqs ++ ev.meContext)
+givenOrAssign (CDict _ routes) = any (r => not (isEmpty (givenNames r))) routes
+givenOrAssign (CBlock stmts) = any isAssign stmts
+givenOrAssign _ = False
+
+isAssign : CStmt -> Bool
+isAssign (CSAssign _ _) = True
+isAssign _ = False
+
+-- [e] with its free locals renamed `$sa0`, `$sa1`, … in order of first read,
+-- when the caller binds each of them under one id.  A local constrained
+-- function is read through its `CDict` occurrence, which names it and not a
+-- value a parameter can carry, so [e] must not read one.
+closeOver : OrdMap (Option BinderId) -> OrdMap Unit -> CExpr -> Option Value
+closeOver ids scope e = do
+  let locals = filter (x => omHasKey x scope) (dedup (reverse (freeNames [] e)))
+  free <- if readsLocalDict locals e then
+    None
+  else
+    traverse (localId ids) locals
+  let renames =
+    fold
+      (acc (i, (x, _)) => omInsert x (freeParam i) acc)
+      omEmpty
+      (indexed free)
+  Some Value { vaTemplate = renameFree renames e, vaFree = free }
+
+readsLocalDict : List String -> CExpr -> Bool
+readsLocalDict locals e =
+  let names = omFromNames locals omEmpty
+  foldExpr (acc n => acc || dictOf names n) False e
+
+dictOf : OrdMap Unit -> CExpr -> Bool
+dictOf names (CDict f _) = omHasKey f names
+dictOf _ _ = False
+
+localId : OrdMap (Option BinderId) -> String -> Option (String, BinderId)
+localId ids x = match omLookup x ids
+  Some (Some bid) => Some (x, bid)
+  _ => None
+
+freeParam : Int -> String
+freeParam i = "$sa\{intToString i}"
+
+-- [e] with each read of a name [renames] maps, that no binder of [e] binds,
+-- replaced by its new name.
+renameFree : OrdMap String -> CExpr -> CExpr
+renameFree renames e =
+  rewriteExprScoped
+    (scope n => match n
+      CVar x addr if not (omHasKey x scope) =>
+        CVar (optionOr x (omLookup x renames)) addr
+      _ => n)
+    omEmpty
+    e
+
+-- ── the copies ────────────────────────────────────────────────────────────
+
+-- The copy of [tgt] specialized on [value] at parameter [p], made unless the
+-- copy budget is spent.
+workerFor : Ref Made -> Target -> Int -> Value -> Option String
+workerFor made tgt p value =
+  let m = !made
+  let key = copyKey tgt p value
+  match omLookup key m.byKey
+    Some name => Some name
+    None =>
+      let name = copyName tgt key
+      let worker =
+        CBind
+          name
+          (map (copyClause tgt p value name) tgt.tgClauses)
+          noDeclLoc
+          noBinderId
+      let size = workerSize worker
+      if m.copied + size > maxCopiedNodes then
+        None
+      else
+        made := { m |
+          workers = worker :: m.workers,
+          byKey = omInsert key name m.byKey,
+          copied = m.copied + size,
+        }
+        Some name
+
+-- A copy's name is its function's name and a digest of its key, so it does not
+-- depend on the other copies a program makes.
+copyName : Target -> String -> String
+copyName tgt key =
+  "$static$\{stringSlice 0 16 (sha256Hex key)}$\{selfLabel tgt.tgSelf}"
+
+-- The name a copy carries after its digest: the function's, or the method's.
+selfLabel : SelfRef -> String
+selfLabel (SelfBind name) = name
+selfLabel (SelfEntry method _) = method
+
+-- Two values reuse a copy when they are the same expression with the same free
+-- locals' binder ids.
+copyKey : Target -> Int -> Value -> String
+copyKey tgt p value =
+  let ids = joinWith "," (map (fv => bidKey (snd fv)) value.vaFree)
+  "\{lenKey tgt.tgName}\{intToString p}|\{ids}|\{cexprSexp defaultSexpMode value.vaTemplate}"
+
+bidKey : BinderId -> String
+bidKey (BinderId file n) = "\{lenKey file}\{intToString n}"
+
+workerSize : CBind -> Int
+workerSize (CBind _ clauses _ _) =
+  fold (n (CClause _ body) => n + nodeCount body) 0 clauses
+
+-- One clause of the copy: parameter [p] dropped, the free locals' parameters
+-- appended, and the body's applications of the parameter and recursive calls
+-- rewritten.
+copyClause : Target -> Int -> Value -> String -> CClause -> CClause
+copyClause tgt p value worker (CClause pats body) =
+  let extra =
+    map
+      (iv => match iv
+        (i, (_, bid)) => PVar (freeParam i) noDeclLoc bid)
+      (indexed value.vaFree)
+  let kept = removeAt p pats
+  match get p pats
+    Some (PVar v _ _) =>
+      let copies = Ref 0
+      CClause
+        (kept ++ extra)
+        (rewriteExprScoped
+          (copySite tgt p value worker v copies)
+          (bindPats (kept ++ extra) omEmpty)
+          body)
+    _ => CClause (kept ++ extra) body
+
+copySite : Target ->
+  Int ->
+  Value ->
+  String ->
+  String ->
+  Ref Int ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+copySite _ _ value _ v copies scope (CApp (CVar x _) args site)
+  | x == v && not (omHasKey v scope) =
+    applied (instance copies value.vaTemplate) args site
+copySite tgt p value worker _ _ scope (CApp head args site)
+  | isSelfRef tgt.tgSelf scope head =
+    CApp
+      (CVar worker AGlobal)
+      (removeAt p args
+        ++ map (iv => CVar (freeParam (fst iv)) AGlobal) (indexed value.vaFree))
+      site
+copySite _ _ _ _ _ _ _ e = e
+
+-- The value at one application, a lambda's binders renamed apart from every
+-- other copy's.
+instance : Ref Int -> CExpr -> CExpr
+instance copies (lam@(CLam _ _)) =
+  let n = !copies
+  copies := n + 1
+  renameBinders (x => Some "\{x}$sa\{intToString n}") lam
+instance _ e = e
+
+-- [value] applied to [args]: a partial application takes them after its own.
+applied : CExpr -> List CExpr -> CallSite -> CExpr
+applied (CApp f partial _) args site = CApp f (partial ++ args) site
+applied f args site = CApp f args site

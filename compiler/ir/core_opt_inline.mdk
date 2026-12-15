@@ -1151,6 +1151,8 @@ clausesRow facts key revEntries acc = match reverseL revEntries
       None => acc
   [] => acc
 
+-- An impl entry as a clause of the function its row makes.
+export
 entryClause : CImplEntry -> CClause
 entryClause ent =
   let (pats, body) = entryParts ent

@@ -1,0 +1,47 @@
+import list
+import u32
+import u64
+
+scaleU64 : U64 -> List U64 -> List U64
+scaleU64 k xs = map (x => x * k + k) xs
+
+scaleU32 : U32 -> List U32 -> List U32
+scaleU32 k xs = map (x => x * k) xs
+
+scaleF : Float -> List Float -> List Float
+scaleF k xs = map (x => x * k) xs
+
+sumU64 : U64 -> List U64 -> U64
+sumU64 base xs = fold (acc x => acc + x + base) base xs
+
+keepAbove : Int -> List Int -> List Int
+keepAbove n xs = filter (x => x > n) xs
+
+anyAbove : Int -> List Int -> Bool
+anyAbove n xs = any (x => x > n) xs
+
+main : <IO> Unit
+main =
+  let big : U64 = 4000000000
+  let small = u32Truncate 3
+  let half : Float = 0.5
+  println (debug (map u64TruncateToInt (scaleU64 big [1, 2, 3])))
+  println (debug (map u32ToInt (scaleU32 small [u32Truncate 1, u32Truncate 2, u32Truncate 4000000000])))
+  println (debug (scaleF half [1.0, 3.0]))
+  println (debug (u64TruncateToInt (sumU64 big [big, big])))
+  println (debug (keepAbove 2 [1, 2, 3, 4]))
+  println (debug (anyAbove 3 [1, 2, 3, 4]))
+  println (debug (map (x => x + 1) [10, 20]))
+  println (debug (map u64TruncateToInt (each (x => x * big + big) [big, big])))
+  println (debug (map u32ToInt (each (x => x * small) [small, u32Truncate 4000000000])))
+  println (debug (each (x => x * half) [1.0, 3.0]))
+  println (debug (u64TruncateToInt (walkU (acc x => acc + x + big) big [big, big])))
+  println (debug (each (x => x + half) (each (x => x * half) [2.0])))
+
+each : (a -> b) -> List a -> List b
+each f (x :: xs) = f x :: each f xs
+each _ [] = []
+
+walkU : (U64 -> U64 -> U64) -> U64 -> List U64 -> U64
+walkU f acc (x :: xs) = walkU f (f acc x) xs
+walkU _ acc [] = acc
