@@ -700,9 +700,10 @@ typeOnlyCtors (UseName ns) exp = match singleImportName ns
 typeOnlyCtors _ _ = []
 
 -- The constructors an import of [prog] asks for with `T(..)` on a type its
--- module exports abstractly.  The import is refused (`NoExportedConstructors`),
--- and each later occurrence of one of these names is the same fault, so
--- resolve reports it once, at the import.
+-- module exports abstractly, or on a `newtype`, whose constructor no module
+-- exports.  The import is refused (`NoExportedConstructors`), and each later
+-- occurrence of one of these names is the same fault, so resolve reports it
+-- once, at the import.
 export
 refusedAbstractCtors : OrdMap ModuleExports -> List Decl -> List String
 refusedAbstractCtors known prog =
@@ -719,7 +720,7 @@ refusedInPath (UseGroup _ members) exp =
       UseMember t True _ _ =>
         filterMap
           (row => if snd row == t then Some (fst row) else None)
-          exp.expAbstractCtors
+          (exp.expAbstractCtors ++ exp.expNewtypeCtors)
       _ => [])
     members
 refusedInPath _ _ = []

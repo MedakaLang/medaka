@@ -2669,6 +2669,33 @@ one = area (Circle 3)
     ),
   ]
 
+-- `Money(..)` on a `newtype`, whose constructor no module exports, is refused
+-- once as well: the constructor in a pattern and in expressions adds no error.
+test "an occurrence of a newtype constructor whose import was refused adds no error" =
+  expectEqual
+    ["(NewtypeCtorNotExported \"Money\" \"money\")"]
+    (graphSexps [
+      (
+        "money",
+        """export newtype Money = Money Int
+
+export
+cents : Money -> Int
+cents (Money n) = n
+""",
+      ),
+      (
+        "main",
+        """import money.{Money(..), cents}
+
+double : Money -> Money
+double (Money n) = Money (n + n)
+
+total = cents (double (Money 21))
+""",
+      ),
+    ])
+
 -- Three modules: `b` imports `a` and names an unbound value; `c` stands alone.
 restrictionGraph : List (String, List Decl)
 restrictionGraph = [
