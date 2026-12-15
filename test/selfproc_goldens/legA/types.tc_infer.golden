@@ -118,6 +118,7 @@ isDoLoweredAndThenCallee : Expr -> Bool
 isDoLoweredAndThenCalleeExpr : Expr -> Bool
 isExemptInPlaceSetIndex : Mono -> Expr -> Bool
 isOmittedElse : Expr -> Bool
+isTestExpectation : Mono -> Bool
 lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
 matchWarningLoc : Option Loc -> List Arm -> Option Loc
 negateOp : DynCtx -> Mono -> Mono
@@ -128,6 +129,7 @@ numArithOp : DynCtx -> Mono -> Mono -> Mono
 openLocalScope : ModuleCtx -> String -> ScopeId
 openLocalScopeIf : ModuleCtx -> String -> Option ScopeId
 ordCompareOp : DynCtx -> Mono -> Mono -> Mono
+otherDiscardHelp : Mono -> Expr -> (String, Option (Loc, String))
 patIsVar : Pat -> Bool
 peelOntoParams : DynCtx -> Option Mono -> List Mono -> List Pat -> Unit
 pipeOp : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
