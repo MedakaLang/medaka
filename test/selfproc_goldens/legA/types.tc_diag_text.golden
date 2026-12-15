@@ -113,6 +113,8 @@ indexEagerMsg : String -> String -> String
 indexRowMismatchMsg : List Atom -> List Atom -> String
 instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
+isOptionOf : Mono -> Mono -> Bool
+isPreludeOrUnstamped : TyConOrigin -> Bool
 isTupleTyName : String -> Bool
 joinAnd : List String -> String
 joinDomainMsg : List String -> String
@@ -143,6 +145,7 @@ notAFunctionHint : Option String -> String
 notAFunctionMsg : String -> String
 notAFunctionMsgFor : Option String -> String -> String
 openRowHint : List Atom -> String
+optionOfOtherHint : Mono -> Mono -> Option String
 orTooManyMsg : Int -> Int -> String
 ordinalSentinelMsg : String
 ordinalWord : Int -> String

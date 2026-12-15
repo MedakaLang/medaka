@@ -318,7 +318,7 @@ test "applications headed by different constructors are one mismatch of the whol
   unify m (TApp (TRigid "f") int) (listOf string)
   expectEqual
     [
-      "type mismatch: Option (List Int) vs List Int",
+      "type mismatch: Option (List Int) vs List Int; one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`",
       "type mismatch: Result String Int vs Option Int",
       "type mismatch: f Int vs g String",
       "type mismatch: f Int vs List String",

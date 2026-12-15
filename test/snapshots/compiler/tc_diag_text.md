@@ -1,5 +1,5 @@
 # META
-source_lines=1745
+source_lines=1768
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -546,6 +546,29 @@ sameSpellingHint : Mono -> Mono -> Option String
 sameSpellingHint a b
   | ppMono a /= ppMono b = map idConflictHelp (headIdConflict a b)
   | otherwise = map idConflictHelp (firstIdConflict a b)
+
+-- One side is an `Option` of the other, as where what a lookup such as `head` or `get`
+-- returns fills a slot for the value it may hold.  `unify` has no expected/actual
+-- role, so the text names neither side as the position.
+export
+optionOfOtherHint : Mono -> Mono -> Option String
+optionOfOtherHint a b
+  | isOptionOf a b || isOptionOf b a =
+    Some
+      "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`"
+  | otherwise = None
+
+-- [opt] is the prelude's `Option` applied to a type that prints as [plain].
+isOptionOf : Mono -> Mono -> Bool
+isOptionOf opt plain = match normalize opt
+  TApp h x => match normalize h
+    TCon "Option" o => isPreludeOrUnstamped o && ppMono x == ppMono plain
+    _ => False
+  _ => False
+
+isPreludeOrUnstamped : TyConOrigin -> Bool
+isPreludeOrUnstamped (OriginModule m) = m == "core"
+isPreludeOrUnstamped _ = True
 
 idConflictHelp : (String, TyConOrigin, TyConOrigin) -> String
 idConflictHelp (name, o1, o2) =
@@ -1888,6 +1911,13 @@ helpText help = Some help
 (DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "app")))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "plain")))) (ELit (LString "` is not"))))))
 (DTypeSig true "sameSpellingHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sameSpellingHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))) (EApp (EApp (EVar "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "headIdConflict") (EVar "a")) (EVar "b"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "firstIdConflict") (EVar "a")) (EVar "b"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "optionOfOtherHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "optionOfOtherHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EApp (EApp (EVar "isOptionOf") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "isOptionOf") (EVar "b")) (EVar "a"))) (EApp (EVar "Some") (ELit (LString "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "isOptionOf" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "isOptionOf" ((PVar "opt") (PVar "plain")) (EMatch (EApp (EVar "normalize") (EVar "opt")) (arm (PCon "TApp" (PVar "h") (PVar "x")) () (EMatch (EApp (EVar "normalize") (EVar "h")) (arm (PCon "TCon" (PLit (LString "Option")) (PVar "o")) () (EBinOp "&&" (EApp (EVar "isPreludeOrUnstamped") (EVar "o")) (EBinOp "==" (EApp (EVar "ppMono") (EVar "x")) (EApp (EVar "ppMono") (EVar "plain"))))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "isPreludeOrUnstamped" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
+(DFunDef false "isPreludeOrUnstamped" ((PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (ELit (LString "core"))))
+(DFunDef false "isPreludeOrUnstamped" (PWild) (EVar "True"))
 (DTypeSig false "idConflictHelp" (TyFun (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin")) (TyCon "String")))
 (DFunDef false "idConflictHelp" ((PTuple (PVar "name") (PVar "o1") (PVar "o2"))) (EBlock (DoLet false false (PVar "remedy") (EIf (EBinOp "||" (EApp (EVar "isPreludeOrigin") (EVar "o1")) (EApp (EVar "isPreludeOrigin") (EVar "o2"))) (ELit (LString "build this value with the constructors of the type this position expects")) (ELit (LString "import the one you mean instead of declaring a second type with that name")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "two different types share the name `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: one comes from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EVar "o1")))) (ELit (LString ", the other from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EVar "o2")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
 (DTypeSig false "originPhrase" (TyFun (TyCon "TyConOrigin") (TyCon "String")))
@@ -2419,6 +2449,13 @@ helpText help = Some help
 (DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "app")))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "plain")))) (ELit (LString "` is not"))))))
 (DTypeSig true "sameSpellingHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sameSpellingHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))) (EApp (EApp (EMethodRef "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "headIdConflict") (EVar "a")) (EVar "b"))) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "firstIdConflict") (EVar "a")) (EVar "b"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "optionOfOtherHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "optionOfOtherHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EApp (EApp (EVar "isOptionOf") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "isOptionOf") (EVar "b")) (EVar "a"))) (EApp (EVar "Some") (ELit (LString "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "isOptionOf" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "isOptionOf" ((PVar "opt") (PVar "plain")) (EMatch (EApp (EVar "normalize") (EVar "opt")) (arm (PCon "TApp" (PVar "h") (PVar "x")) () (EMatch (EApp (EVar "normalize") (EVar "h")) (arm (PCon "TCon" (PLit (LString "Option")) (PVar "o")) () (EBinOp "&&" (EApp (EVar "isPreludeOrUnstamped") (EVar "o")) (EBinOp "==" (EApp (EVar "ppMono") (EVar "x")) (EApp (EVar "ppMono") (EVar "plain"))))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "isPreludeOrUnstamped" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
+(DFunDef false "isPreludeOrUnstamped" ((PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (ELit (LString "core"))))
+(DFunDef false "isPreludeOrUnstamped" (PWild) (EVar "True"))
 (DTypeSig false "idConflictHelp" (TyFun (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin")) (TyCon "String")))
 (DFunDef false "idConflictHelp" ((PTuple (PVar "name") (PVar "o1") (PVar "o2"))) (EBlock (DoLet false false (PVar "remedy") (EIf (EBinOp "||" (EApp (EVar "isPreludeOrigin") (EVar "o1")) (EApp (EVar "isPreludeOrigin") (EVar "o2"))) (ELit (LString "build this value with the constructors of the type this position expects")) (ELit (LString "import the one you mean instead of declaring a second type with that name")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "two different types share the name `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: one comes from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EVar "o1")))) (ELit (LString ", the other from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EVar "o2")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
 (DTypeSig false "originPhrase" (TyFun (TyCon "TyConOrigin") (TyCon "String")))

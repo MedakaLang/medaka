@@ -543,6 +543,29 @@ sameSpellingHint a b
   | ppMono a /= ppMono b = map idConflictHelp (headIdConflict a b)
   | otherwise = map idConflictHelp (firstIdConflict a b)
 
+-- One side is an `Option` of the other, as where what a lookup such as `head` or `get`
+-- returns fills a slot for the value it may hold.  `unify` has no expected/actual
+-- role, so the text names neither side as the position.
+export
+optionOfOtherHint : Mono -> Mono -> Option String
+optionOfOtherHint a b
+  | isOptionOf a b || isOptionOf b a =
+    Some
+      "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`"
+  | otherwise = None
+
+-- [opt] is the prelude's `Option` applied to a type that prints as [plain].
+isOptionOf : Mono -> Mono -> Bool
+isOptionOf opt plain = match normalize opt
+  TApp h x => match normalize h
+    TCon "Option" o => isPreludeOrUnstamped o && ppMono x == ppMono plain
+    _ => False
+  _ => False
+
+isPreludeOrUnstamped : TyConOrigin -> Bool
+isPreludeOrUnstamped (OriginModule m) = m == "core"
+isPreludeOrUnstamped _ = True
+
 idConflictHelp : (String, TyConOrigin, TyConOrigin) -> String
 idConflictHelp (name, o1, o2) =
   let remedy =

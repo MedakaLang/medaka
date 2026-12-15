@@ -1,5 +1,5 @@
 # META
-source_lines=1054
+source_lines=1057
 stages=DESUGAR,MARK
 # SOURCE
 {- | Filesystem helpers built on the host file primitives.
@@ -17,6 +17,9 @@ stages=DESUGAR,MARK
    `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
    helpers for tests that walk a directory of fixtures: `fixtureFiles`
    (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
+
+   `listDir` returns a directory's names in no particular order. `walkFiles`,
+   `glob` and `fixtureFilesIn` list theirs in plain string order.
 
    Every operation returns `Result String a`, with the host's error message
    in `Err`. A message may open with an error token, `E` and then upper-case

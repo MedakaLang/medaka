@@ -252,6 +252,9 @@ own, or `None` when `i` is out of range.
 The entry's keys are unqualified, so `getString` and its siblings apply
 to it directly.
 
+Each call reads the whole document. To visit every entry, read them all
+at once with `tableEntries`.
+
 ```medaka
 > parseTableEntryStr "gate" 1 "name" "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
 Some "b"

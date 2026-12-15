@@ -1,5 +1,5 @@
 # META
-source_lines=1781
+source_lines=1784
 stages=DESUGAR,MARK
 # SOURCE
 {- | A reader for a subset of TOML.
@@ -1471,6 +1471,9 @@ tableEntryGo prefix entryPrefix kvs0 best0 acc0 = go kvs0 best0 acc0
 
    The entry's keys are unqualified, so `getString` and its siblings apply
    to it directly.
+
+   Each call reads the whole document. To visit every entry, read them all
+   at once with `tableEntries`.
 
    > parseTableEntryStr "gate" 1 "name" "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
    Some "b"

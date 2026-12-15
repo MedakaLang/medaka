@@ -98,9 +98,9 @@ import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityTermTextIn,
   closedRowMismatchMsg, constrainedApplicationText, contraRowMsg,
   deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp,
-  indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
-  patternIndexMsg, renderFlatRow, residualFailureMsg, sameSpellingHint,
-  starSpelling
+  indexRowMismatchMsg, joinMismatchMsg, optionOfOtherHint,
+  paramVarianceMismatchMsg, patternIndexMsg, renderFlatRow, residualFailureMsg,
+  sameSpellingHint, starSpelling
 }
 import types.effect_authority.{
   Authority(..),
@@ -1679,7 +1679,10 @@ typeMismatchReportRest dyn a b = match activeDo dyn
           "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
           help
           None
-      None => match (argumentNote dyn a b, importedCalleeHelp dyn)
+      None => match (
+        argumentNote dyn a b,
+        orElseOpt (importedCalleeHelp dyn) (optionOfOtherHint a b),
+      )
         (Some note, Some help) =>
           pushTypeErrorHelpFixAt
             dyn.dcModule
