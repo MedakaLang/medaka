@@ -18,7 +18,7 @@ import support.util.{
 }
 import list.{sortBy, last, reverse, findMap, partition}
 import array.{get as arrayGet}
-import string.{words, unwords, trim, trimLeft}
+import string.{words, unwords, trim, trimLeft, lines}
 import support.path.{stripMdk}
 import regex.{Regex, mustCompile, find as reFind, escape, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText, commentCol}
@@ -296,23 +296,90 @@ export
 declPosSpan : DeclPos -> (Int, Int)
 declPosSpan p = (declPosLine p, declPosEndLine p)
 
+-- For each type signature directly followed by a clause of the same name, the
+-- signature's first line and the first line of that clause: the two lines of a
+-- declaration's header.
+export
+signatureHeads : List Decl -> Positions -> List (Int, Int)
+signatureHeads prog pos = headsOf (zipDeclPos prog (positionsDecls pos))
+
+headsOf : List (Decl, DeclPos) -> List (Int, Int)
+headsOf ((DTypeSig _ n _ _, p) :: rest@((DFunDef _ m _ _ _ _, q) :: _)) =
+  if n == m then
+    (declPosLine p, declPosLine q) :: headsOf rest
+  else
+    headsOf rest
+headsOf (_ :: rest) = headsOf rest
+headsOf [] = []
+
 -- `collectDirectives`, with a `lint-disable-next-line` whose target is the first
 -- line of a declaration widened to cover the whole declaration (`spans` are the
 -- declarations' first and last lines).  A finding about an expression is located
 -- at the expression, so the directive above its declaration has to reach it.  A
 -- `lint-disable-line` stays on its own line.
+--
+-- A directive written above the declaration's doc comment targets the
+-- declaration too, and one above a signature (or above its `export` line)
+-- reaches the first clause's first line as well (`heads`, from
+-- `signatureHeads`), because a finding about the function is reported there.
+-- Only that first line: a later clause or the clause's body is not covered.
 export
-collectDirectivesIn : List (Int, Int) -> List Comment -> List Directive
-collectDirectivesIn spans cmts =
+collectDirectivesIn : List (Int, Int) ->
+  List (Int, Int) ->
+  List Comment ->
+  List Directive
+collectDirectivesIn spans heads cmts =
   let ends = M.fromList spans
-  flatMap (c => dirToList (map (widenDirective ends c) (parseDirective c))) cmts
+  let headEnds = M.fromList heads
+  let extents = M.fromList (map commentExtent cmts)
+  flatMap
+    (c =>
+      dirToList
+        (map (widenDirective ends headEnds extents c) (parseDirective c)))
+    cmts
 
-widenDirective : M.Map Int Int -> Comment -> Directive -> Directive
-widenDirective ends c (Directive (DScopeLine target) names)
-  | target == commentLine c + 1 = match M.get target ends
-    Some lastLine => Directive (DScopeSpan target (max target lastLine)) names
-    None => Directive (DScopeLine target) names
-widenDirective _ _ d = d
+-- A comment's first line, with its last line and whether it opens a doc comment.
+commentExtent : Comment -> (Int, (Int, Bool))
+commentExtent c =
+  let text = commentText c
+  (
+    commentLine c,
+    (
+      commentLine c + listLen (lines text) - 1,
+      startsWith "-- |" text || startsWith "{- |" text,
+    ),
+  )
+
+-- The line a directive on the line above `target` is about: `target`, or the
+-- line after the doc comment that starts there.
+anchorLine : M.Map Int (Int, Bool) -> Int -> Int
+anchorLine extents target = match M.get target extents
+  Some (_, True) => afterComments extents target + 1
+  _ => target
+
+-- The last line of the run of consecutive comments that starts at line `t`.
+afterComments : M.Map Int (Int, Bool) -> Int -> Int
+afterComments extents t = match M.get t extents
+  Some (lastLine, _) => match M.get (lastLine + 1) extents
+    Some _ => afterComments extents (lastLine + 1)
+    None => lastLine
+  None => t - 1
+
+widenDirective : M.Map Int Int ->
+  M.Map Int Int ->
+  M.Map Int (Int, Bool) ->
+  Comment ->
+  Directive ->
+  Directive
+widenDirective ends headEnds extents c (Directive (DScopeLine target) names)
+  | target == commentLine c + 1 =
+    let anchor = anchorLine extents target
+    match M.get anchor ends
+      Some lastLine =>
+        let headLine = optionOr anchor (M.get anchor headEnds)
+        Directive (DScopeSpan target (max headLine (max target lastLine))) names
+      None => Directive (DScopeLine target) names
+widenDirective _ _ _ _ d = d
 
 dirToList : Option Directive -> List Directive
 dirToList None = []

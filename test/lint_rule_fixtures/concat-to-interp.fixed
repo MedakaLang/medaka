@@ -83,6 +83,29 @@ chainInHole x y = "got \{show ("a" ++ x ++ "b" ++ y)}"
 -- lint-disable-next-line rule-concat-to-interp
 suppressedChain x y = "a" ++ x ++ "b" ++ y
 
+-- A directive above a function's signature, its doc comment or its `export`
+-- line covers the finding on the first clause.
+-- lint-disable-next-line rule-concat-to-interp
+suppressedAboveSig : String -> String -> String
+suppressedAboveSig x y = "a" ++ x ++ "b" ++ y
+
+-- lint-disable-next-line rule-concat-to-interp
+-- | Joins the pieces.
+suppressedAboveDoc : String -> String -> String
+suppressedAboveDoc x y = "a" ++ x ++ "b" ++ y
+
+-- lint-disable-next-line rule-concat-to-interp
+export
+suppressedAboveExport : String -> String -> String
+suppressedAboveExport x y = "a" ++ x ++ "b" ++ y
+
+-- A directive above the signature does not reach a later clause.
+-- lint-disable-next-line rule-concat-to-interp
+laterClause : Int -> String -> String -> String
+laterClause 0 _ _ = ""
+-- expect-next-line rule-concat-to-interp
+laterClause _ x y = "a\{x}b\{y}"
+
 -- An operand that is a field access carries no location of its own, so the fix
 -- is withheld; the finding still points at the chain, not at the declaration.
 data Person = { name : String, age : Int }
