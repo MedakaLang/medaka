@@ -1238,7 +1238,8 @@ test "sameContent of a named pipe is a WrongKind Err and does not block" = withS
         expectEqual
           (Err F.FileError {
             kind = F.WrongKind,
-            message = "\{pipe}: Not a regular file",
+            path = pipe,
+            message = "Not a regular file",
           })
           (F.sameContent path pipe)
       other => fail "setup failed: \{debug other}")

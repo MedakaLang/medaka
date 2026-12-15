@@ -1,5 +1,5 @@
 # META
-source_lines=187
+source_lines=189
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `file.sameContent`.
@@ -12,7 +12,7 @@ import file.{FileError(..), FileErrorKind(..), sameContent}
 import list.{replicate}
 import path.{joinPath}
 import string.{startsWith}
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail, holds}
+import test.{Expectation, expectAll, expectEqual, expectFalse, fail, holds}
 import test_process.{makeSymlink, withScratchDir}
 
 -- The bytes 0 to 250 over and over, `n` of them.
@@ -36,16 +36,18 @@ sameContentOf dir x y =
     (Ok _, Ok _) => sameContent a b
     other => Err FileError {
       kind = Other,
+      path = dir,
       message = "setup failed: \{debug other}",
     }
 
--- An `Err` of `kind` whose message begins with the path it is about.
+-- An `Err` of `kind` about `path`, whose message does not repeat the path.
 expectErrAbout : FileErrorKind -> String -> Result FileError Bool -> Expectation
 expectErrAbout _ path (Ok verdict) =
   fail "expected an Err about \{path}, got Ok \{debug verdict}"
 expectErrAbout kind path (Err e) = expectAll [
   expectEqual kind e.kind,
-  expectTrue (startsWith "\{path}: " e.message),
+  expectEqual path e.path,
+  expectFalse (startsWith path e.message),
 ]
 
 -- Larger than two of the 64 KiB blocks `sameContent` asks for.
@@ -196,17 +198,17 @@ prop "sameContent agrees with == on the bytes" (xs : List Int) (ys : List Int) (
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
 (DUse false (UseGroup ("path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("string") ((mem "startsWith" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectTrue" false) (mem "fail" false) (mem "holds" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "fail" false) (mem "holds" false))))
 (DUse false (UseGroup ("test_process") ((mem "makeSymlink" false) (mem "withScratchDir" false))))
 (DTypeSig false "patterned" (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyCon "Int"))))
 (DFunDef false "patterned" ((PVar "n")) (EApp (EApp (EVar "A.makeWith") (EVar "n")) (ELam ((PVar "i")) (EBinOp "%" (EVar "i") (ELit (LInt 251))))))
 (DTypeSig false "changedAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int")))))
 (DFunDef false "changedAt" ((PVar "at") (PVar "arr")) (EApp (EApp (EVar "A.mapWithIndex") (ELam ((PVar "i") (PVar "x")) (EIf (EBinOp "==" (EVar "i") (EVar "at")) (EBinOp "%" (EBinOp "+" (EVar "x") (ELit (LInt 1))) (ELit (LInt 256))) (EVar "x")))) (EVar "arr")))
 (DTypeSig false "sameContentOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bool")))))))
-(DFunDef false "sameContentOf" ((PVar "dir") (PVar "x") (PVar "y")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "x")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EVar "y"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "sameContent") (EVar "a")) (EVar "b"))) (arm (PVar "other") () (EApp (EVar "Err") (ERecordCreate "FileError" ((fa "kind" (EVar "Other")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString ""))))))))))))
+(DFunDef false "sameContentOf" ((PVar "dir") (PVar "x") (PVar "y")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "x")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EVar "y"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "sameContent") (EVar "a")) (EVar "b"))) (arm (PVar "other") () (EApp (EVar "Err") (ERecordCreate "FileError" ((fa "kind" (EVar "Other")) (fa "path" (EVar "dir")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString ""))))))))))))
 (DTypeSig false "expectErrAbout" (TyFun (TyCon "FileErrorKind") (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bool")) (TyCon "Expectation")))))
 (DFunDef false "expectErrAbout" (PWild (PVar "path") (PCon "Ok" (PVar "verdict"))) (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected an Err about ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ", got Ok "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "verdict")))) (ELit (LString "")))))
-(DFunDef false "expectErrAbout" ((PVar "kind") (PVar "path") (PCon "Err" (PVar "e"))) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "kind")) (EFieldAccess (EVar "e") "kind")) (EApp (EVar "expectTrue") (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": ")))) (EFieldAccess (EVar "e") "message"))))))
+(DFunDef false "expectErrAbout" ((PVar "kind") (PVar "path") (PCon "Err" (PVar "e"))) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "kind")) (EFieldAccess (EVar "e") "kind")) (EApp (EApp (EVar "expectEqual") (EVar "path")) (EFieldAccess (EVar "e") "path")) (EApp (EVar "expectFalse") (EApp (EApp (EVar "startsWith") (EVar "path")) (EFieldAccess (EVar "e") "message"))))))
 (DTypeSig false "bigBytes" (TyApp (TyCon "Array") (TyCon "Int")))
 (DFunDef false "bigBytes" () (EApp (EVar "patterned") (ELit (LInt 200000))))
 (DTest false "sameContent of two files with equal bytes is Ok True" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EVar "bigBytes")) (EVar "bigBytes"))))))
@@ -235,17 +237,17 @@ prop "sameContent agrees with == on the bytes" (xs : List Int) (ys : List Int) (
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
 (DUse false (UseGroup ("path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("string") ((mem "startsWith" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectTrue" false) (mem "fail" false) (mem "holds" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "fail" false) (mem "holds" false))))
 (DUse false (UseGroup ("test_process") ((mem "makeSymlink" false) (mem "withScratchDir" false))))
 (DTypeSig false "patterned" (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyCon "Int"))))
 (DFunDef false "patterned" ((PVar "n")) (EApp (EApp (EVar "A.makeWith") (EVar "n")) (ELam ((PVar "i")) (EBinOp "%" (EVar "i") (ELit (LInt 251))))))
 (DTypeSig false "changedAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int")))))
 (DFunDef false "changedAt" ((PVar "at") (PVar "arr")) (EApp (EApp (EVar "A.mapWithIndex") (ELam ((PVar "i") (PVar "x")) (EIf (EBinOp "==" (EVar "i") (EVar "at")) (EBinOp "%" (EBinOp "+" (EVar "x") (ELit (LInt 1))) (ELit (LInt 256))) (EVar "x")))) (EVar "arr")))
 (DTypeSig false "sameContentOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bool")))))))
-(DFunDef false "sameContentOf" ((PVar "dir") (PVar "x") (PVar "y")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "x")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EVar "y"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "sameContent") (EVar "a")) (EVar "b"))) (arm (PVar "other") () (EApp (EVar "Err") (ERecordCreate "FileError" ((fa "kind" (EVar "Other")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString ""))))))))))))
+(DFunDef false "sameContentOf" ((PVar "dir") (PVar "x") (PVar "y")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "x")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EVar "y"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "sameContent") (EVar "a")) (EVar "b"))) (arm (PVar "other") () (EApp (EVar "Err") (ERecordCreate "FileError" ((fa "kind" (EVar "Other")) (fa "path" (EVar "dir")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString ""))))))))))))
 (DTypeSig false "expectErrAbout" (TyFun (TyCon "FileErrorKind") (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bool")) (TyCon "Expectation")))))
 (DFunDef false "expectErrAbout" (PWild (PVar "path") (PCon "Ok" (PVar "verdict"))) (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected an Err about ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ", got Ok "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "verdict")))) (ELit (LString "")))))
-(DFunDef false "expectErrAbout" ((PVar "kind") (PVar "path") (PCon "Err" (PVar "e"))) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "kind")) (EFieldAccess (EVar "e") "kind")) (EApp (EVar "expectTrue") (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": ")))) (EFieldAccess (EVar "e") "message"))))))
+(DFunDef false "expectErrAbout" ((PVar "kind") (PVar "path") (PCon "Err" (PVar "e"))) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "kind")) (EFieldAccess (EVar "e") "kind")) (EApp (EApp (EVar "expectEqual") (EVar "path")) (EFieldAccess (EVar "e") "path")) (EApp (EVar "expectFalse") (EApp (EApp (EVar "startsWith") (EVar "path")) (EFieldAccess (EVar "e") "message"))))))
 (DTypeSig false "bigBytes" (TyApp (TyCon "Array") (TyCon "Int")))
 (DFunDef false "bigBytes" () (EApp (EVar "patterned") (ELit (LInt 200000))))
 (DTest false "sameContent of two files with equal bytes is Ok True" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EVar "bigBytes")) (EVar "bigBytes"))))))

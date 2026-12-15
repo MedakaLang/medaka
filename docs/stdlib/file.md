@@ -27,8 +27,9 @@ main = println (debug (countLines "input.txt"))
 
 A writer can call `write` repeatedly and use `flush` to report a buffered
 write failure before closing. Both scoped operations report a close failure
-when the callback succeeded. `FileError.kind` gives a portable category and
-`FileError.message` carries the host's detail.
+when the callback succeeded. `FileError.kind` gives a portable category,
+`FileError.path` names the file the failure is about and `FileError.message`
+carries the host's detail. `display` renders an error as `path: message`.
 
 Stream operations run in native programs, native tests and `medaka run`.
 The Wasm target does not provide stream handles, and its target check
@@ -55,12 +56,12 @@ Instances: `Eq`, `Debug`
 
 ```
 data FileError
-  = FileError { kind : FileErrorKind, message : String }
+  = FileError { kind : FileErrorKind, path : String, message : String }
 ```
 
-A file error with a portable category and the host's diagnostic.
+A file error with a portable category, the path it is about and the host's diagnostic.
 
-Instances: `Eq`, `Debug`
+Instances: `Eq`, `Debug`, [`Display`](#display-fileerror)
 
 ## `Reader`
 
@@ -267,8 +268,17 @@ Files of different sizes differ without being read. Otherwise both are read
 in blocks and the answer is `False` at the first block that differs, so a
 file is never held whole. A file against itself is `Ok True`.
 
-An `Err` names the path it is about at the head of its `message`. A
-directory, or any other path that is not a regular file, is an `Err` of kind
+An `Err`'s `path` names the file it is about. A directory, or any other path that is not a regular file, is an `Err` of kind
 `WrongKind`, and a missing path is one of kind `NotFound`. Both files are
 closed on every path.
+
+## Instances
+
+### `Display FileError`
+
+```
+impl Display FileError
+```
+
+`display` renders the path and the host's diagnostic.
 

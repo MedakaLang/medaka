@@ -61,9 +61,13 @@ writerChecks dir =
 missingChecks : String -> <FileRead> Expectation
 missingChecks dir =
   let path = joinPath dir "missing"
-  expectEqual
-    (Some F.NotFound)
-    (map (e => e.kind) (getError (F.openReader path)))
+  match F.openReader path
+    Ok _ => fail "opened a missing file"
+    Err e => expectAll [
+      expectEqual F.NotFound e.kind,
+      expectEqual path e.path,
+      expectEqual "\{path}: \{e.message}" (display e),
+    ]
 
 boundaryChecks : String -> <FileRead, FileWrite> Expectation
 boundaryChecks dir =
@@ -150,7 +154,8 @@ readerCleanupCheck dir =
     Err e => fail e
     Ok _ =>
       let saved = Ref None
-      let expected = F.FileError { kind = F.InvalidInput, message = "callback" }
+      let expected =
+        F.FileError { kind = F.InvalidInput, path = path, message = "callback" }
       let result = F.withReader path (reader => do
         let _ = saved := Some reader
         Err expected : Result F.FileError Unit)
@@ -166,7 +171,8 @@ writerCleanupCheck : String -> <FileRead, FileWrite> Expectation
 writerCleanupCheck dir =
   let path = joinPath dir "writer-cleanup.bin"
   let saved = Ref None
-  let expected = F.FileError { kind = F.InvalidInput, message = "callback" }
+  let expected =
+    F.FileError { kind = F.InvalidInput, path = path, message = "callback" }
   let result = F.withWriter path (writer => do
     let _ = saved := Some writer
     () <- F.write writer (B.fromArrayAssumeByteDomain [|42|])
@@ -188,7 +194,8 @@ test "buffered reads, seeking, and closed readers" =
 test "buffered writes flush on seek and close" =
   withScratchDir (dir => expectAll [writerChecks dir, writerCleanupCheck dir])
 
-test "opening a missing file reports its kind" = withScratchDir missingChecks
+test "opening a missing file reports its kind and its path" =
+  withScratchDir missingChecks
 
 test "reading crosses the internal buffer boundary" =
   withScratchDir boundaryChecks
@@ -344,7 +351,8 @@ foldLineChecks dir =
       Err e => fail (debug e)
       Ok reader =>
         let seen = Ref ([] : List String)
-        let expected = F.FileError { kind = F.InvalidInput, message = "stop" }
+        let expected =
+          F.FileError { kind = F.InvalidInput, path = path, message = "stop" }
         let folded = F.foldLines reader (foldObserved seen expected) 5
         let visited = reverse !seen
         let next = F.readLine reader
@@ -478,7 +486,7 @@ misalignedVerdict : String ->
   <FileRead, FileWrite> Result F.FileError (Result F.FileError Bool)
 misalignedVerdict a b = F.withReader a (ra => F.withReader b (rb => do
   _ <- F.read rb 100
-  Ok (sameBlocks a b ra rb)))
+  Ok (sameBlocks ra rb)))
 
 test "sameBlocks compares readers that return blocks of different lengths" = withScratchDir
   (dir =>

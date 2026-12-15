@@ -17,7 +17,7 @@
    rules of every other key. `{}` defines the table and adds no value, so no
    lookup finds it. As TOML 1.0.0 has it, an inline table is written on one
    line, takes no comma before its `}`, defines each member once, and is
-   closed: a later `[env]` header, or another definition of `env`, is an error.
+   closed: a later `[env]` header, or another definition of env, is an error.
 
    A key, and each segment of a header, is a bare key (`A-Za-z0-9_-`), a
    basic-quoted key with its escapes decoded, or a literal-quoted key:
@@ -32,7 +32,7 @@
    A key or header segment that holds a `.` or starts with a `"` is written in quotes
    inside the qualified name, with `\` and `"` escaped by a `\`, so the name
    splits back into the segments written: `"lodash.merge" = "^1"` under
-   `[deps]` is `deps."lodash.merge"`, which is not the key `merge` under
+   `[deps]` is `deps."lodash.merge"`, which is not the key merge under
    `[deps.lodash]`.
    `getString`, `getInt`, `getBool` and `getArray` look a value up by that
    qualified key; `tableCount` and

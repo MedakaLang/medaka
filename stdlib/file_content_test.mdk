@@ -8,7 +8,7 @@ import file.{FileError(..), FileErrorKind(..), sameContent}
 import list.{replicate}
 import path.{joinPath}
 import string.{startsWith}
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail, holds}
+import test.{Expectation, expectAll, expectEqual, expectFalse, fail, holds}
 import test_process.{makeSymlink, withScratchDir}
 
 -- The bytes 0 to 250 over and over, `n` of them.
@@ -32,16 +32,18 @@ sameContentOf dir x y =
     (Ok _, Ok _) => sameContent a b
     other => Err FileError {
       kind = Other,
+      path = dir,
       message = "setup failed: \{debug other}",
     }
 
--- An `Err` of `kind` whose message begins with the path it is about.
+-- An `Err` of `kind` about `path`, whose message does not repeat the path.
 expectErrAbout : FileErrorKind -> String -> Result FileError Bool -> Expectation
 expectErrAbout _ path (Ok verdict) =
   fail "expected an Err about \{path}, got Ok \{debug verdict}"
 expectErrAbout kind path (Err e) = expectAll [
   expectEqual kind e.kind,
-  expectTrue (startsWith "\{path}: " e.message),
+  expectEqual path e.path,
+  expectFalse (startsWith path e.message),
 ]
 
 -- Larger than two of the 64 KiB blocks `sameContent` asks for.
