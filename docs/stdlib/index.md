@@ -526,7 +526,7 @@ Filesystem helpers built on the host file primitives.
 - [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result String Unit`
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`
 - [`errCode`](fs.md#errcode): `String -> String`
-- [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileWrite> Result String Unit`
+- [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileRead, FileWrite> Result String Unit`
 - [`mkdirAll`](fs.md#mkdirall): `String -> <FileRead, FileWrite> Result String Unit`
 - [`mkdirAllDurably`](fs.md#mkdiralldurably): `String -> <FileRead, FileWrite> Result String Unit`
 - [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result String (List String)`

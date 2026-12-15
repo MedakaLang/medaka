@@ -6,7 +6,7 @@ import file as F
 import fs.{
   FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
   fixtureFilesIn, glob, isDir, isFile, mkdirAll, mkdirAllDurably, namePath,
-  stat, walkDir, walkFiles, walkFilesSkipping
+  replaceDurably, stat, walkDir, walkFiles, walkFilesSkipping
 }
 import list.{sort}
 import string.{contains, drop, endsWith, repeat, startsWith}
@@ -1243,3 +1243,37 @@ test "sameContent of a named pipe is a WrongKind Err and does not block" = withS
           })
           (F.sameContent path pipe)
       other => fail "setup failed: \{debug other}")
+
+test "replaceDurably keeps the permission bits of the file it replaces" = withScratchDir
+  (dir =>
+    let target = joinPath dir "kept"
+    match writeFileMode target 420 "v1"
+      Err e => fail "setup failed: \{e}"
+      Ok _ => expectAll [
+        expectEqual
+          (Ok ())
+          (replaceDurably (joinPath dir "kept.tmp") target "v2"),
+        expectEqual (Ok "v2") (readFile target),
+        expectEqual (Ok 420) (fileMode target),
+      ])
+
+test "replaceDurably does not carry the set-user-ID bit over" = withScratchDir
+  (dir =>
+    let target = joinPath dir "setuid"
+    match (writeFileMode target 420 "v1", setFileMode target 2541)
+      (Ok _, Ok _) => expectAll [
+        expectEqual
+          (Ok ())
+          (replaceDurably (joinPath dir "setuid.tmp") target "v2"),
+        expectEqual (Ok 493) (fileMode target),
+      ]
+      other => fail "setup failed: \{debug other}")
+
+test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
+  (dir =>
+    let target = joinPath dir "new"
+    expectAll [
+      expectEqual (Ok ()) (replaceDurably (joinPath dir "new.tmp") target "v1"),
+      expectEqual (Ok "v1") (readFile target),
+      expectEqual (Ok ownerOnlyMode) (fileMode target),
+    ])

@@ -11,7 +11,7 @@ NEWLINE
 IMPORT
 IDENT "file_mode"
 DOT_LBRACE
-IDENT "writeFilePrivate"
+IDENT "ownerOnlyMode"
 RBRACE
 NEWLINE
 IMPORT
@@ -1384,16 +1384,22 @@ IDENT "replaceDurably"
 COLON
 UPPER "String"
 ARROW
+INDENT
 UPPER "String"
 ARROW
+NEWLINE
 UPPER "String"
 ARROW
 LT
+UPPER "FileRead"
+COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
 UPPER "String"
 UPPER "Unit"
+NEWLINE
+DEDENT
 NEWLINE
 IDENT "replaceDurably"
 IDENT "staged"
@@ -1405,8 +1411,12 @@ INDENT
 LPAREN
 RPAREN
 LARROW
-IDENT "writeFilePrivate"
+IDENT "writeFileMode"
 IDENT "staged"
+LPAREN
+IDENT "keptMode"
+IDENT "target"
+RPAREN
 IDENT "content"
 NEWLINE
 LPAREN
@@ -1427,6 +1437,36 @@ LPAREN
 IDENT "dirname"
 IDENT "target"
 RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "keptMode"
+COLON
+UPPER "String"
+ARROW
+LT
+UPPER "FileRead"
+GT
+UPPER "Int"
+NEWLINE
+IDENT "keptMode"
+IDENT "target"
+EQUAL
+MATCH
+IDENT "fileMode"
+IDENT "target"
+INDENT
+UPPER "Ok"
+IDENT "mode"
+FAT_ARROW
+IDENT "bitAnd"
+IDENT "mode"
+INT 511
+NEWLINE
+UPPER "Err"
+UNDERSCORE
+FAT_ARROW
+IDENT "ownerOnlyMode"
 NEWLINE
 DEDENT
 NEWLINE

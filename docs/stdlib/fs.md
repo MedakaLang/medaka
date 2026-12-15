@@ -251,19 +251,21 @@ that happens to begin with such a word is read as a token too.
 ### `replaceDurably`
 
 ```
-replaceDurably : String -> String -> String -> <FileWrite> Result String Unit
+replaceDurably : String -> String -> String -> <FileRead, FileWrite> Result String Unit
 replaceDurably staged target content
 ```
 
 Replaces `target` with `content` so that a crash leaves either the
 old file or the new one, never a partial write.
 
-The content is written to `staged` at `io.ownerOnlyMode` (`0600`),
-`staged` is flushed, renamed onto `target`, and then the directory that
-holds `target` is flushed, in that order. The first step that fails
-returns its `Err` and the rest do not run. The mode is set before any
-byte is written, so neither the umask nor a leftover `staged` at a wider
-mode can widen it.
+The content is written to `staged` at the permission bits `target`
+already has, links followed, or at `io.ownerOnlyMode` (`0600`) when
+`target` does not exist or its mode cannot be read. The set-user-ID,
+set-group-ID and sticky bits are not carried over. `staged` is then
+flushed, renamed onto `target`, and the directory that holds `target` is
+flushed, in that order. The first step that fails returns its `Err` and
+the rest do not run. The mode is set before any byte is written, so
+neither the umask nor a leftover `staged` at a wider mode can widen it.
 
 `staged` must be on the same filesystem as `target`. A crash before the
 rename leaves `staged` behind, so a caller that stages into a directory
