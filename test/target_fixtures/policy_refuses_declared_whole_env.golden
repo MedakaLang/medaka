@@ -1,0 +1,8 @@
+exit=1
+--- stdout
+--- stderr
+error: <fixtures>/policy/declared_whole.mdk:6:0: `main` performs <Env> via `main → tool`, which the policy `<fixtures>/policy/env_echo.toml` does not grant; the policy grants Env {"TOOL"}
+  |
+6 | main = putStrLn (tool ())
+  | ^
+  help: grant it under `[agent.capabilities]` with `Env = true`; `Env` takes `true` because the signature of `tool` declares `Env` with no argument, which is every value of it; if `tool` performs no more than the policy grants, write that there, `<Env {"TOOL"}>`, and the policy covers it as it is

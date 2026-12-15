@@ -19,11 +19,13 @@ import tools.run_policy.{RunPolicy(..), policyEntries}
 import backend.emit_target.{Backend(..), profileColumn}
 import frontend.ast.{
   Decl(..),
+  EffAtomTy(..),
   EffParamTy(..),
   ExternBind(..),
   ExternDecl(..),
   LetBind(..),
   Loc(..),
+  Ty(..),
   TyConOrigin(..),
   externBindings,
   letBindName,
@@ -319,6 +321,7 @@ policyDiag TestVerb policy entries analysis atoms labels lines =
   withHelp
     (grantHelp
       entries
+      (wideSignatures analysis refused)
       (capabilityGrants atoms (filter (a => a.label /= "IO") refused)))
     (mkDiag
       SevError
@@ -344,6 +347,7 @@ policyDiag RunVerb policy entries analysis atoms labels lines =
   withHelp
     (grantHelp
       entries
+      (wideSignatures analysis refused)
       (capabilityGrants atoms (filter (a => a.label /= "IO") refused)))
     (mkDiag
       SevError
@@ -357,25 +361,83 @@ withHelp help (Diag sev code msg loc _ fix) = Diag sev code msg loc help fix
 -- What to write in the policy to grant the refused effects: for each, the line
 -- `medaka manifest` prints for it.  A key the policy already has takes the new
 -- value beside its own, and a line that says `true` is the narrowest there is:
--- the effect's argument is not a value the check can compare.  `IO` has no
--- line, because the remedy for it is the program's.
-grantHelp : List (String, EffParamTy) -> List (String, String) -> Option String
-grantHelp _ [] = None
-grantHelp entries grants =
+-- the effect's argument is not a value the check can compare.  When that
+-- argument is missing because a signature on the route names the label alone,
+-- the note says so, since narrowing the signature is the other remedy.  `IO`
+-- has no line, because the remedy for it is the program's.
+grantHelp : List (String, EffParamTy) ->
+  List (String, List String) ->
+  List (String, String) ->
+  Option String
+grantHelp _ _ [] = None
+grantHelp entries wide grants =
   let which = match grants
     [_] => "it"
     _ => "them"
   let lines = joinWith ", " (map (g => "`\{snd g}`") grants)
-  let held = filter (g => anyList (e => fst e == fst g) entries) grants
-  let notes = stringConcat (map heldNote held)
+  let notes = stringConcat (map (grantNote entries wide) grants)
   Some "grant \{which} under `[agent.capabilities]` with \{lines}\{notes}"
 
-heldNote : (String, String) -> String
-heldNote (label, line) =
-  if endsWith " = true" line then
-    "; `\{label}` takes `true` because no narrower value covers what the program does"
-  else
-    "; `\{label}` takes a list, so keep the values it has"
+grantNote : List (String, EffParamTy) ->
+  List (String, List String) ->
+  (String, String) ->
+  String
+grantNote entries wide (label, line) =
+  let held = filter (e => fst e == label) entries
+  let whole = endsWith " = true" line
+  match (whole, optionOr [] (lookup label wide), held)
+    (True, names@(_ :: _), []) =>
+      "; \{signatureNote label names}; naming there only the values \{performers names} lets a narrower grant cover it"
+    (True, names@(_ :: _), _) =>
+      "; \{signatureNote label names}; if \{performers names} no more than the policy grants, write that there, `<\{joinWith ", " (policyLabels held)}>`, and the policy covers it as it is"
+    (_, _, []) => ""
+    (True, [], _) =>
+      "; `\{label}` takes `true` because no narrower value covers what the program does"
+    (False, _, _) => "; `\{label}` takes a list, so keep the values it has"
+
+signatureNote : String -> List String -> String
+signatureNote label names =
+  let quoted = joinWith ", " (map (n => "`\{n}`") names)
+  let whose = match names
+    [_] => "the signature of \{quoted} declares"
+    _ => "the signatures of \{quoted} declare"
+  "`\{label}` takes `true` because \{whose} `\{label}` with no argument, which is every value of it"
+
+performers : List String -> String
+performers [name] = "`\{name}` performs"
+performers _ = "they perform"
+
+-- For each refused label, the bindings on the route to it whose own signature
+-- names the label with no argument.
+wideSignatures : TargetInputs -> List FrozenAtom -> List (String, List String)
+wideSignatures analysis refused =
+  let graph = buildCallGraph analysis.tiEntryDecls
+  let table = fnEffectsTable analysis.tiSchemes
+  let declarers label =
+    filter
+      (step => anyList (declaresWhole step label) analysis.tiEntryDecls)
+      (viaChain graph table "main" label)
+  map (a => (a.label, declarers a.label)) refused
+
+declaresWhole : String -> String -> Decl -> Bool
+declaresWhole name label (DTypeSig _ n t _) =
+  n == name
+    && anyList
+      (a => a.eatLabel == label && isWhole a.eatParam)
+      (performedAtoms t)
+declaresWhole _ _ _ = False
+
+isWhole : EffParamTy -> Bool
+isWhole EPTop = True
+isWhole _ = False
+
+-- The effect atoms a signature says its binding performs once applied to all
+-- its arguments; an argument's own row is the caller's, not this binding's.
+performedAtoms : Ty -> List EffAtomTy
+performedAtoms (TyFun _ result) = performedAtoms result
+performedAtoms (TyEffect atoms _ t) = atoms ++ performedAtoms t
+performedAtoms (TyConstrained _ t) = performedAtoms t
+performedAtoms _ = []
 
 -- A refused label the file names under `[package.capabilities]` and grants
 -- nowhere: the output of `medaka manifest` handed over as a policy.

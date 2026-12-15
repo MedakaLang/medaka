@@ -1,0 +1,6 @@
+-- `tool` reads one variable, but its signature names all of `Env`, so the
+-- program's row holds every variable and the policy's one does not cover it.
+tool : Unit -> <Env> String
+tool () = optionOr "none" (getEnv "TOOL")
+
+main = putStrLn (tool ())
