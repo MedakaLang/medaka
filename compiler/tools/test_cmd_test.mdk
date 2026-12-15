@@ -12,7 +12,8 @@ import tools.test_cmd.{
   besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
   armResultsFor, noSelectedResult, typecheckFirst, cliGradedTestReportJson,
   childDied, attributeEvalAbort, abortLine, parseTestQuiet, testChildArgs,
-  quietDoctestRows, quietTestRows, quietPropRows, Report(..)
+  walkAckLine, childAckPrefix, quietDoctestRows, quietTestRows, quietPropRows,
+  Report(..)
 }
 import tools.eval_props.{EvalWorkerRequest(..), EvalWorkerRows(..)}
 import tools.prop_runner.{
@@ -557,32 +558,77 @@ test "abortLine: the last runtime error line is the abort, else the first non-em
     expectEqual "first" (abortLine ["", "first", "second"]),
   ]
 
-test "childDied: an exit 0 needs a closed report or the empty-file notice" = expectAll
+test "childDied: an exit 0 needs the line that says the file ran to the end" = expectAll
   [
     expectTrue (childDied "t/a_test.mdk" 0 ""),
     expectTrue
       (childDied
         "t/a_test.mdk"
         0
-        "running doctests in t/b_test.mdk\n  (no doctests found)\n"),
-    expectTrue
-      (childDied "t/a_test.mdk" 0 "running doctests in t/a_test.mdk\n"),
-    expectFalse
-      (childDied
-        "t/a_test.mdk"
-        0
         "running doctests in t/a_test.mdk\n  (no doctests found)\n"),
+    expectTrue (childDied "t/a_test.mdk" 0 "t/a_test.mdk: 1/1 passed\n"),
+    expectTrue
+      (childDied "t/a_test.mdk" 0 (walkAckLine "t/b_test.mdk" ++ "\n")),
+    expectFalse
+      (childDied "t/a_test.mdk" 0 (walkAckLine "t/a_test.mdk" ++ "\n")),
     expectFalse
       (childDied
         "t/a_test.mdk"
         0
-        "running doctests in t/a_test.mdk\n  (no doctests found)\n  ok   t/a_test.mdk:3: one [native]\n\nt/a_test.mdk: 1/1 passed\n"),
-    expectFalse
-      (childDied
-        "t/p_test.mdk"
-        0
-        "running doctests in t/p_test.mdk\n  (no doctests found)\nTesting \"id\" [native] ... OK (100 tests passed)\n"),
+        "t/a_test.mdk: 1/1 passed\n\{walkAckLine "t/a_test.mdk"}\n"),
   ]
+
+test "a walked child is asked to acknowledge its own file" =
+  expectEqual
+    ["MEDAKA_TEST_WALK_ACK=t/a_test.mdk"]
+    (childAckPrefix "t/a_test.mdk")
+
+-- Files a quiet run prints nothing for: a module with nothing to test and a
+-- file whose one property passes.
+dirPlainSrc : String
+dirPlainSrc = "main = println \"usage: script PATH\"\n"
+
+dirPropSrc : String
+dirPropSrc = "prop \"same\" (x : Int) = x == x\n"
+
+dirWithSilentFiles : String -> <FileWrite> Result String Unit
+dirWithSilentFiles dir = do
+  _ <- writeFile "\{dir}/a_plain.mdk" dirPlainSrc
+  _ <- writeFile "\{dir}/b_prop_test.mdk" dirPropSrc
+  writeFile "\{dir}/c_pass_test.mdk" dirPassingSrc
+
+silentDirRows : List String ->
+  (Int -> String -> String -> Expectation) ->
+  <Exec, IO, FileWrite> Expectation
+silentDirRows extra check = withScratchDir (dir => match dirWithSilentFiles dir
+  Err e => fail e
+  Ok () => match (dirRunWith extra "1" dir, dirRunWith extra "4" dir)
+    (Ok (c1, o1, e1), Ok (c4, o4, e4)) => expectAll [
+      expectEqual c1 c4,
+      expectEqual o1 o4,
+      expectEqual e1 e4,
+      check c4 o4 e4,
+    ]
+    _ => fail "could not spawn medaka test")
+
+test "a quiet directory run passes files it prints nothing for" =
+  silentDirRows
+    ["--quiet"]
+    (c o e => expectAll [
+      expectEqual c 0,
+      expectTextContainsAll ["c_pass_test.mdk: 1/1 passed"] o,
+      expectFalse (contains "ran to the end" o),
+      expectFalse (contains "test runner died" e),
+    ])
+
+test "a directory run does not show the line a child acknowledges with" = silentDirRows
+  []
+  (c o e => expectAll [
+    expectEqual c 0,
+    expectTextContainsAll ["a_plain.mdk", "(no doctests found)"] o,
+    expectFalse (contains "ran to the end" o),
+    expectFalse (contains "test runner died" e),
+  ])
 
 test "childDied: a summary for another file, or a cut-off report, is a death" = expectAll
   [
