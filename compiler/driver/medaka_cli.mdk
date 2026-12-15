@@ -1091,7 +1091,7 @@ requireArgs sp argv = match parseArgs sp argv
   Err msg =>
     ePutStrLn msg
     stageExit usageExitCode
-    Args { given = [], positionals = [], rest = [] }
+    Args { given = [], positionals = [], rest = [], aliases = [] }
 
 -- ── check --json ───────────────────────────────────────────────────────────
 -- Mirrors OCaml's `check --json` (bin/main.ml line ~863):

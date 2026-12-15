@@ -1489,6 +1489,7 @@ Operations on `String` and `Char`.
 - [`replace`](string.md#replace): `String -> String -> String -> String`
 - [`replaceOnce`](string.md#replaceonce): `String -> String -> String -> Result String String`
 - [`cutBetween`](string.md#cutbetween): `String -> String -> String -> Result String (String, String, String)`
+- [`splitOnce`](string.md#splitonce): `String -> String -> Option (String, String)`
 - [`replaceAll`](string.md#replaceall): `String -> String -> String -> String`
 - [`sliceClamped`](string.md#sliceclamped): `Int -> Int -> String -> String`
 - [`take`](string.md#take): `Int -> String -> String`

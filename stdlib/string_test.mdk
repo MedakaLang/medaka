@@ -9,11 +9,11 @@ import string.{
   cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, indexOfFrom, indicesOf, join, lastIndexOf, lines,
   padLeft, padRight, replace, replaceAll, reverse, nextChar, sliceBetween,
-  startCursor, split, splitAt, toSeq, startsWith, stripCR, stripPrefix,
-  stripSuffix, take, toInt, toLower, toUpper, toFixed, toSignificant,
-  toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft, trimRight, unlines,
-  unwords, utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix,
-  toIntRadix, capitalize
+  startCursor, split, splitAt, splitOnce, toSeq, startsWith, stripCR,
+  stripPrefix, stripSuffix, take, toInt, toLower, toUpper, toFixed,
+  toSignificant, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
+  trimRight, unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii,
+  fromIntRadix, toIntRadix, capitalize
 }
 import string as S
 import list as L
@@ -194,6 +194,18 @@ prop "the pieces of a split, joined with the separator, are the string" (ks : Li
 prop "split yields one more piece than there are separators" (ks : List Int) =
   let s = lineSample ks
   all (sep => length (split sep s) == countOccurrences sep s + 1) sepPool
+
+prop "splitOnce gives the first piece of a split and the rest joined back" (ks : List Int) =
+  let s = lineSample ks
+  all
+    (sep => match split sep s
+      [_] => splitOnce sep s == None
+      first :: rest => splitOnce sep s == Some (first, join sep rest)
+      [] => False)
+    sepPool
+
+test "splitOnce of an empty separator splits at the start" =
+  expectEqual (Some ("", "abc")) (splitOnce "" "abc")
 
 prop "replaceAll is a split joined with the replacement" (ks : List Int) =
   let s = lineSample ks

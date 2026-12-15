@@ -3,13 +3,13 @@
 -- list asks of a script.
 
 import args.{
-  ArgSpec, Args(..), Outcome(..), Trailing(..), commandOf, intValue,
-  invalidValueMessage, missingValueMessage, oneOf, outcomeOf, script, spec,
-  switch, unknownFlagMessage, usageOf, value, withNoOperands, withOperands,
-  withTrailing
+  ArgSpec, Args(..), Outcome(..), Trailing(..), commandOf, flag, flagValue,
+  flagValues, intValue, invalidValueMessage, lastValue, missingValueMessage,
+  oneOf, outcomeOf, parseArgs, script, spec, switch, unknownFlagMessage,
+  usageOf, value, withNoOperands, withOperands, withTrailing
 }
 import string.{join}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, fail, expectFalse}
 
 census : ArgSpec
 census = script "census" [
@@ -58,8 +58,21 @@ test "outcomeOf parses an ordinary argument list" =
       given = [("--all", None), ("--out", Some "r.txt")],
       positionals = ["src"],
       rest = [],
+      aliases = [("-a", "--all"), ("-o", "--out")],
     })
     (outcomeOf census ["-a", "src", "--out=r.txt"])
+
+test "every name a flag declares answers a query for it" =
+  match parseArgs census ["-o", "a.txt", "--all", "--out", "b.txt"]
+    Ok a => expectAll [
+      expectEqual (flag "--all" a) (flag "-a" a),
+      expectEqual (Some "a.txt") (flagValue "-o" a),
+      expectEqual (Some "b.txt") (lastValue "-o" a),
+      expectEqual ["a.txt", "b.txt"] (flagValues "-o" a),
+      expectEqual ["a.txt", "b.txt"] (flagValues "--out" a),
+      expectFalse (flag "--jobs" a),
+    ]
+    Err e => fail e
 
 test "outcomeOf refuses with the parser's sentence" =
   expectEqual
@@ -86,7 +99,12 @@ test "a specification that declares --help keeps it" =
   let own = script "tool" [switch ["--help"] "print the long manual"]
   expectEqual
     [
-      Parsed Args { given = [("--help", None)], positionals = [], rest = [] },
+      Parsed Args {
+        given = [("--help", None)],
+        positionals = [],
+        rest = [],
+        aliases = [],
+      },
       HelpAsked,
     ]
     [outcomeOf own ["--help"], outcomeOf own ["-h"]]
@@ -125,6 +143,7 @@ test "a command without operands refuses the first argument no flag claims" =
         given = [("--dry-run", None)],
         positionals = [],
         rest = [],
+        aliases = [("-n", "--dry-run")],
       },
       Refused "tidy: unexpected argument 'src' (tidy takes no arguments)",
       Refused "tidy: unexpected argument 'a' (tidy takes no arguments)",
@@ -146,5 +165,10 @@ test "an unknown flag is reported before an unexpected argument" =
 
 test "naming the operands again makes the command take them" =
   expectEqual
-    (Parsed Args { given = [], positionals = ["src"], rest = [] })
+    (Parsed Args {
+      given = [],
+      positionals = ["src"],
+      rest = [],
+      aliases = [("-n", "--dry-run")],
+    })
     (outcomeOf (withOperands "<directory>" flagsOnly) ["src"])

@@ -130,7 +130,7 @@ Instances: `Eq`, `Debug`
 
 ```
 data Args
-  = Args { given : List (String, Option String), positionals : List String, rest : List String }
+  = Args { given : List (String, Option String), positionals : List String, rest : List String, aliases : List (String, String) }
 ```
 
 The result of a successful parse.
@@ -138,7 +138,9 @@ The result of a successful parse.
 `given` holds each flag by its canonical name with its value, in the
 order given, so `flagValue` takes the first occurrence and `lastValue`
 the last. `positionals` holds the arguments no flag claimed, and `rest`
-holds the trailing section.
+holds the trailing section. `aliases` pairs every other name a flag
+declares with the flag's canonical name, so a query by any of its names
+answers for the flag.
 
 Instances: `Eq`, `Debug`
 
@@ -635,10 +637,13 @@ flagValues : String -> Args -> List String
 flagValues nm a
 ```
 
-The values of every occurrence of the flag, in order.
+The values of every occurrence of the flag, in order, under any of its
+names.
 
 ```medaka
-> map (a => flagValues "--out" a) (parseArgs (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
+> map (a => flagValues "--out" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
+Ok ["a", "b"]
+> map (a => flagValues "-o" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
 Ok ["a", "b"]
 ```
 

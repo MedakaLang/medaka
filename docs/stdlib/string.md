@@ -975,6 +975,24 @@ Err "start anchor `[` not found"
 Err "end anchor `]` not found after start"
 ```
 
+### `splitOnce`
+
+```
+splitOnce : String -> String -> Option (String, String)
+splitOnce sep s
+```
+
+Splits `s` at the first `sep`, giving the text before it and the text
+after it, or `None` when `sep` does not occur. An empty `sep` splits at
+the start.
+
+```medaka
+> splitOnce "=" "key=a=b"
+Some ("key", "a=b")
+> splitOnce "=" "key"
+None
+```
+
 ### `replaceAll`
 
 ```

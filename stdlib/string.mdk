@@ -1051,6 +1051,19 @@ cutBetween start end s = match indexOf start s
         drop (j + stringLength end) s,
       )
 
+{- | Splits `s` at the first `sep`, giving the text before it and the text
+   after it, or `None` when `sep` does not occur. An empty `sep` splits at
+   the start.
+
+   > splitOnce "=" "key=a=b"
+   Some ("key", "a=b")
+   > splitOnce "=" "key"
+   None -}
+export
+splitOnce : String -> String -> Option (String, String)
+splitOnce sep s =
+  map (i => (take i s, drop (i + stringLength sep) s)) (indexOf sep s)
+
 {- | The string with every non-overlapping occurrence of `old` replaced by
    `new`.
 

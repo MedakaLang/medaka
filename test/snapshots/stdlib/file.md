@@ -1,5 +1,5 @@
 # META
-source_lines=521
+source_lines=523
 stages=DESUGAR,MARK
 # SOURCE
 {- | Scoped binary file access with explicit read and write failures.
@@ -253,7 +253,9 @@ readLine (reader@(Reader path _ _)) = do
 
 -- | Folds UTF-8 lines from left to right, stopping at the first failure.
 --
--- The callback receives the accumulator and the next line. A callback error
+-- The callback receives the accumulator and the next line, read as `readLine`
+-- reads it: without its LF, and without a CR just before that LF, so a file
+-- with CRLF line ends gives the same lines as one with LF. A callback error
 -- is returned immediately, leaving the reader positioned after that line.
 -- Each line is read and released before the next one is requested, apart from
 -- values retained by the callback in its accumulator.

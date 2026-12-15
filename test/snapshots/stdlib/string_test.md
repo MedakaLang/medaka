@@ -1,5 +1,5 @@
 # META
-source_lines=2251
+source_lines=2263
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -13,11 +13,11 @@ import string.{
   cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, indexOfFrom, indicesOf, join, lastIndexOf, lines,
   padLeft, padRight, replace, replaceAll, reverse, nextChar, sliceBetween,
-  startCursor, split, splitAt, toSeq, startsWith, stripCR, stripPrefix,
-  stripSuffix, take, toInt, toLower, toUpper, toFixed, toSignificant,
-  toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft, trimRight, unlines,
-  unwords, utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix,
-  toIntRadix, capitalize
+  startCursor, split, splitAt, splitOnce, toSeq, startsWith, stripCR,
+  stripPrefix, stripSuffix, take, toInt, toLower, toUpper, toFixed,
+  toSignificant, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
+  trimRight, unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii,
+  fromIntRadix, toIntRadix, capitalize
 }
 import string as S
 import list as L
@@ -198,6 +198,18 @@ prop "the pieces of a split, joined with the separator, are the string" (ks : Li
 prop "split yields one more piece than there are separators" (ks : List Int) =
   let s = lineSample ks
   all (sep => length (split sep s) == countOccurrences sep s + 1) sepPool
+
+prop "splitOnce gives the first piece of a split and the rest joined back" (ks : List Int) =
+  let s = lineSample ks
+  all
+    (sep => match split sep s
+      [_] => splitOnce sep s == None
+      first :: rest => splitOnce sep s == Some (first, join sep rest)
+      [] => False)
+    sepPool
+
+test "splitOnce of an empty separator splits at the start" =
+  expectEqual (Some ("", "abc")) (splitOnce "" "abc")
 
 prop "replaceAll is a split joined with the replacement" (ks : List Int) =
   let s = lineSample ks
@@ -2255,7 +2267,7 @@ matchesAt n h ps =
     && all (p => all (q => q <= p || q >= p + m) ps) ps
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("list") "L"))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
@@ -2303,6 +2315,8 @@ matchesAt n h ps =
 (DFunDef false "sepPool" () (EListLit (ELit (LString "a")) (ELit (LString "\n")) (ELit (LString "é")) (ELit (LString "日")) (ELit (LString "aa")) (ELit (LString "a\n")) (ELit (LString "éa")) (ELit (LString "日é")) (ELit (LString "\r日"))))
 (DProp false "the pieces of a split, joined with the separator, are the string" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "sep")) (EBinOp "==" (EApp (EApp (EVar "join") (EVar "sep")) (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s"))) (EVar "s")))) (EVar "sepPool")))))
 (DProp false "split yields one more piece than there are separators" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "sep")) (EBinOp "==" (EApp (EVar "length") (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s"))) (EBinOp "+" (EApp (EApp (EVar "countOccurrences") (EVar "sep")) (EVar "s")) (ELit (LInt 1)))))) (EVar "sepPool")))))
+(DProp false "splitOnce gives the first piece of a split and the rest joined back" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "sep")) (EMatch (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s")) (arm (PList PWild) () (EBinOp "==" (EApp (EApp (EVar "splitOnce") (EVar "sep")) (EVar "s")) (EVar "None"))) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "==" (EApp (EApp (EVar "splitOnce") (EVar "sep")) (EVar "s")) (EApp (EVar "Some") (ETuple (EVar "first") (EApp (EApp (EVar "join") (EVar "sep")) (EVar "rest")))))) (arm (PList) () (EVar "False"))))) (EVar "sepPool")))))
+(DTest false "splitOnce of an empty separator splits at the start" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ETuple (ELit (LString "")) (ELit (LString "abc"))))) (EApp (EApp (EVar "splitOnce") (ELit (LString ""))) (ELit (LString "abc")))))
 (DProp false "replaceAll is a split joined with the replacement" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "sep")) (EBinOp "==" (EApp (EApp (EApp (EVar "replaceAll") (EVar "sep")) (ELit (LString "<>"))) (EVar "s")) (EApp (EApp (EVar "join") (ELit (LString "<>"))) (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s")))))) (EVar "sepPool")))))
 (DTest false "replaceAll keeps the text around a needle that begins twice" (EApp (EApp (EVar "expectEqual") (ELit (LString "aXX a"))) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "ab"))) (ELit (LString "X"))) (ELit (LString "aabab a")))))
 (DTest false "splitAt 0 gives an empty head" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "日本")))) (EApp (EApp (EVar "splitAt") (ELit (LInt 0))) (ELit (LString "日本")))))
@@ -2738,7 +2752,7 @@ matchesAt n h ps =
 (DFunDef false "matchesAt" ((PVar "n") (PVar "h") (PVar "ps")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "stringLength") (EVar "n"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "p")) (EBinOp "+" (EVar "p") (EVar "m"))) (EVar "h")) (EVar "n")))) (EVar "ps")) (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EApp (EApp (EVar "all") (ELam ((PVar "q")) (EBinOp "||" (EBinOp "<=" (EVar "q") (EVar "p")) (EBinOp ">=" (EVar "q") (EBinOp "+" (EVar "p") (EVar "m")))))) (EVar "ps")))) (EVar "ps"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("list") "L"))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
@@ -2786,6 +2800,8 @@ matchesAt n h ps =
 (DFunDef false "sepPool" () (EListLit (ELit (LString "a")) (ELit (LString "\n")) (ELit (LString "é")) (ELit (LString "日")) (ELit (LString "aa")) (ELit (LString "a\n")) (ELit (LString "éa")) (ELit (LString "日é")) (ELit (LString "\r日"))))
 (DProp false "the pieces of a split, joined with the separator, are the string" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "sep")) (EBinOp "==" (EApp (EApp (EVar "join") (EVar "sep")) (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s"))) (EVar "s")))) (EVar "sepPool")))))
 (DProp false "split yields one more piece than there are separators" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "sep")) (EBinOp "==" (EApp (EMethodRef "length") (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s"))) (EBinOp "+" (EApp (EApp (EVar "countOccurrences") (EVar "sep")) (EVar "s")) (ELit (LInt 1)))))) (EVar "sepPool")))))
+(DProp false "splitOnce gives the first piece of a split and the rest joined back" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "sep")) (EMatch (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s")) (arm (PList PWild) () (EBinOp "==" (EApp (EApp (EVar "splitOnce") (EVar "sep")) (EVar "s")) (EVar "None"))) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "==" (EApp (EApp (EVar "splitOnce") (EVar "sep")) (EVar "s")) (EApp (EVar "Some") (ETuple (EVar "first") (EApp (EApp (EVar "join") (EVar "sep")) (EVar "rest")))))) (arm (PList) () (EVar "False"))))) (EVar "sepPool")))))
+(DTest false "splitOnce of an empty separator splits at the start" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ETuple (ELit (LString "")) (ELit (LString "abc"))))) (EApp (EApp (EVar "splitOnce") (ELit (LString ""))) (ELit (LString "abc")))))
 (DProp false "replaceAll is a split joined with the replacement" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "sep")) (EBinOp "==" (EApp (EApp (EApp (EVar "replaceAll") (EVar "sep")) (ELit (LString "<>"))) (EVar "s")) (EApp (EApp (EVar "join") (ELit (LString "<>"))) (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s")))))) (EVar "sepPool")))))
 (DTest false "replaceAll keeps the text around a needle that begins twice" (EApp (EApp (EVar "expectEqual") (ELit (LString "aXX a"))) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "ab"))) (ELit (LString "X"))) (ELit (LString "aabab a")))))
 (DTest false "splitAt 0 gives an empty head" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "日本")))) (EApp (EApp (EVar "splitAt") (ELit (LInt 0))) (ELit (LString "日本")))))
