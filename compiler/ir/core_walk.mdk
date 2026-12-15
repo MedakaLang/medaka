@@ -1,7 +1,7 @@
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
 -- rewrite, a pre-order fold, and the pattern-binder collector.
 --
--- Every `CExpr` constructor is named in `mapChildren` and `children`, and
+-- Every `CExpr` constructor is named in `mapChildren` and `foldChildren`, and
 -- neither ends in a catch-all, so a constructor added to `ir/core_ir.mdk` cannot
 -- be skipped silently.  The walk visits the expressions a node holds: guard
 -- expressions, arm bodies, let-group clause bodies, block statements and record
@@ -67,7 +67,7 @@ rewriteProgramScoped f = mapProgram (scopedBind f omEmpty) (scopedImpl f)
 -- Fold [f] over every node, a node before its children, children left to right.
 export
 foldExpr : (a -> CExpr -> a) -> a -> CExpr -> a
-foldExpr f acc e = fold (foldExpr f) (f acc e) (children e)
+foldExpr f acc e = foldChildren f (f acc e) e
 
 -- The number of nodes `foldExpr` visits in [e].
 export
@@ -181,35 +181,67 @@ mapStmt g (CSAssign x e) = CSAssign x (g e)
 mapField : (CExpr -> CExpr) -> CField -> CField
 mapField g (CField k o e) = CField k o (g e)
 
--- The immediate sub-expressions, in the order `mapChildren` rebuilds them.
-children : CExpr -> List CExpr
-children (CLit _) = []
-children (CVar _ _) = []
-children (CApp h args _) = h :: args
-children (CLam _ body) = [body]
-children (CLet _ _ rhs body) = [rhs, body]
-children (CLetGroup binds body) = flatMap bindBodies binds ++ [body]
-children (CMatch scrut arms) = scrut :: flatMap armChildren arms
-children (CDecision scrut arms _) = scrut :: flatMap armChildren arms
-children (CIf c t e) = [c, t, e]
-children (CBinPrim _ l r _ _) = [l, r]
-children (CUnOp _ x _) = [x]
-children (CTuple es) = es
-children (CList es) = es
-children (CRecord _ fields) = map fieldExpr fields
-children (CFieldAccess x _ _ _) = [x]
-children (CRecordUpdate _ base fields) = base :: map fieldExpr fields
-children (CVariantUpdate _ base fields) = base :: map fieldExpr fields
-children (CArray es) = es
-children (CRangeList lo hi _) = [lo, hi]
-children (CRangeArray lo hi _) = [lo, hi]
-children (CBlock stmts) = map stmtExpr stmts
-children (CMethod _ _) = []
-children (CDict _ _) = []
-children (CStatic e) = [e]
+-- Fold [f] over the immediate sub-expressions of a node and everything below
+-- them, in the order `mapChildren` rebuilds them.  No list of children is
+-- built: this walk runs after every lowering pass when the Core lint is on.
+foldChildren : (a -> CExpr -> a) -> a -> CExpr -> a
+foldChildren _ acc (CLit _) = acc
+foldChildren _ acc (CVar _ _) = acc
+foldChildren f acc (CApp h args _) = foldExprs f (foldExpr f acc h) args
+foldChildren f acc (CLam _ body) = foldExpr f acc body
+foldChildren f acc (CLet _ _ rhs body) = foldExpr f (foldExpr f acc rhs) body
+foldChildren f acc (CLetGroup binds body) =
+  foldExpr f (fold (foldBindBodies f) acc binds) body
+foldChildren f acc (CMatch scrut arms) =
+  fold (foldArm f) (foldExpr f acc scrut) arms
+foldChildren f acc (CDecision scrut arms _) =
+  fold (foldArm f) (foldExpr f acc scrut) arms
+foldChildren f acc (CIf c t e) = foldExpr f (foldExpr f (foldExpr f acc c) t) e
+foldChildren f acc (CBinPrim _ l r _ _) = foldExpr f (foldExpr f acc l) r
+foldChildren f acc (CUnOp _ x _) = foldExpr f acc x
+foldChildren f acc (CTuple es) = foldExprs f acc es
+foldChildren f acc (CList es) = foldExprs f acc es
+foldChildren f acc (CRecord _ fields) =
+  fold (acc' field => foldExpr f acc' (fieldExpr field)) acc fields
+foldChildren f acc (CFieldAccess x _ _ _) = foldExpr f acc x
+foldChildren f acc (CRecordUpdate _ base fields) =
+  fold
+    (acc' field => foldExpr f acc' (fieldExpr field))
+    (foldExpr f acc base)
+    fields
+foldChildren f acc (CVariantUpdate _ base fields) =
+  fold
+    (acc' field => foldExpr f acc' (fieldExpr field))
+    (foldExpr f acc base)
+    fields
+foldChildren f acc (CArray es) = foldExprs f acc es
+foldChildren f acc (CRangeList lo hi _) = foldExpr f (foldExpr f acc lo) hi
+foldChildren f acc (CRangeArray lo hi _) = foldExpr f (foldExpr f acc lo) hi
+foldChildren f acc (CBlock stmts) =
+  fold (acc' stmt => foldExpr f acc' (stmtExpr stmt)) acc stmts
+foldChildren _ acc (CMethod _ _) = acc
+foldChildren _ acc (CDict _ _) = acc
+foldChildren f acc (CStatic e) = foldExpr f acc e
 
-bindBodies : CBind -> List CExpr
-bindBodies (CBind _ clauses _ _) = map clauseBody clauses
+-- [f] is threaded, not closed over: a where-local go allocates a closure per
+-- call until the lambda-lift pass (#4878), and this runs once per node list.
+-- lint-disable-next-line rule-threaded-invariant
+foldExprs : (a -> CExpr -> a) -> a -> List CExpr -> a
+foldExprs _ acc [] = acc
+foldExprs f acc (e :: es) = foldExprs f (foldExpr f acc e) es
+
+foldBindBodies : (a -> CExpr -> a) -> a -> CBind -> a
+foldBindBodies f acc (CBind _ clauses _ _) =
+  fold (acc' clause => foldExpr f acc' (clauseBody clause)) acc clauses
+
+foldArm : (a -> CExpr -> a) -> a -> CArm -> a
+foldArm f acc (CArm _ guards body) =
+  foldExpr
+    f
+    (fold (acc' guard => foldExpr f acc' (guardExpr guard)) acc guards)
+    body
+foldArm f acc (CArmAlt _ guards _) =
+  fold (acc' guard => foldExpr f acc' (guardExpr guard)) acc guards
 
 export
 clauseBody : CClause -> CExpr
