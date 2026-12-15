@@ -1,5 +1,5 @@
 # META
-source_lines=582
+source_lines=637
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
@@ -28,6 +28,7 @@ import process.{
   run,
   runBytes,
   runStreaming,
+  runAttached,
   inheritOptions,
   runOptions,
 }
@@ -436,6 +437,60 @@ test "runStreaming hands on no more than the output limit" =
     (Ok (OutputLimited (Signalled 15 False)), "y\ny\n", "")
     (streamed "/bin/sh" { sh "yes" | outputLimit = Some 4 })
 
+-- Where this program's descriptor `fd` leads, or the null device when it is
+-- not open, which is what a child given that stream then has.
+ownStream : Int -> <FileRead> String
+ownStream fd = resultOr "/dev/null" (readLink "/proc/self/fd/\{intToString fd}")
+
+-- A shell that exits 0 when its descriptor `fd` leads to `target`.
+leadsTo : Int -> String -> RunOptions
+leadsTo fd target =
+  let script = "[ \"$(readlink /proc/$$/fd/\{intToString fd})\" = \"$1\" ]"
+  { sh script | arguments = ["-c", script, "sh", target] }
+
+test "runAttached gives the child this program's own three streams" = expectAll
+  [
+    expectEqual
+      (Ok (Ended (Exited 0)))
+      (runAttached "/bin/sh" (leadsTo 0 (ownStream 0))),
+    expectEqual
+      (Ok (Ended (Exited 0)))
+      (runAttached "/bin/sh" (leadsTo 1 (ownStream 1))),
+    expectEqual
+      (Ok (Ended (Exited 0)))
+      (runAttached "/bin/sh" (leadsTo 2 (ownStream 2))),
+  ]
+
+test "runAttached answers the child's exit code" =
+  expectEqual (Ok (Ended (Exited 3))) (runAttached "/bin/sh" (sh "exit 3"))
+
+test "runAttached writes the input to the child when one is given" =
+  expectEqual
+    (Ok (Ended (Exited 0)))
+    (runAttached "/bin/sh" { sh "read line; [ \"$line\" = hi ]" |
+      input = Some "hi\n",
+    })
+
+test "runAttached stops the child at the time limit" =
+  expectEqual
+    (Ok (TimedOut (Signalled 15 False)))
+    (runAttached "/bin/sh" { sh "exec sleep 30" | timeoutMs = Some 100 })
+
+test "runAttached refuses an output limit, having no output to bound" = expectTrue
+  (match runAttached "/bin/sh" { sh "exit 0" | outputLimit = Some 1 }
+    Err (InvalidSpawn _) => True
+    _ => False)
+
+test "a process error names a host error it has no words for by its number" =
+  expectEqual
+    "could not collect the exit status (waitid): host error 999"
+    (display (WaitFailed 999 "waitid"))
+
+test "a process error without a host error number gives no reason" =
+  expectEqual
+    "could not close a process stream (close)"
+    (display (CloseFailed 0 "close"))
+
 -- Whether the process `pid` has gone: it has no entry, or it is a zombie
 -- that only awaits its parent.
 gone : Int -> Int -> <FileRead, Clock> Bool
@@ -588,7 +643,7 @@ test "environment has no entry with an empty name" =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "inheritOptions" false) (mem "runOptions" false))))
+(DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "runAttached" false) (mem "inheritOptions" false) (mem "runOptions" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "toInt" false) (mem "trim" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
@@ -641,6 +696,17 @@ test "environment has no entry with an empty name" =
 (DTest false "output that reaches the limit exactly lets the child end by itself" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "quick\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo quick"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 6)))))))))
 (DTest false "an output limit of zero stops the child at its first byte" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "OutputLimited") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (fa "out" (ELit (LString ""))) (fa "err" (ELit (LString ""))))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo x; sleep 30"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 0)))))))))
 (DTest false "runStreaming hands on no more than the output limit" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "OutputLimited") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (ELit (LString "y\ny\n")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "yes"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 4)))))))))
+(DTypeSig false "ownStream" (TyFun (TyCon "Int") (TyEffect ("FileRead") None (TyCon "String"))))
+(DFunDef false "ownStream" ((PVar "fd")) (EApp (EApp (EVar "resultOr") (ELit (LString "/dev/null"))) (EApp (EVar "readLink") (EBinOp "++" (EBinOp "++" (ELit (LString "/proc/self/fd/")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "fd")))) (ELit (LString ""))))))
+(DTypeSig false "leadsTo" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "RunOptions"))))
+(DFunDef false "leadsTo" ((PVar "fd") (PVar "target")) (EBlock (DoLet false false (PVar "script") (EBinOp "++" (EBinOp "++" (ELit (LString "[ \"$(readlink /proc/$$/fd/")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "fd")))) (ELit (LString ")\" = \"$1\" ]")))) (DoExpr (ERecordUpdate (EApp (EVar "sh") (EVar "script")) ((fa "arguments" (EListLit (ELit (LString "-c")) (EVar "script") (ELit (LString "sh")) (EVar "target"))))))))
+(DTest false "runAttached gives the child this program's own three streams" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (EApp (EApp (EVar "leadsTo") (ELit (LInt 0))) (EApp (EVar "ownStream") (ELit (LInt 0)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (EApp (EApp (EVar "leadsTo") (ELit (LInt 1))) (EApp (EVar "ownStream") (ELit (LInt 1)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (EApp (EApp (EVar "leadsTo") (ELit (LInt 2))) (EApp (EVar "ownStream") (ELit (LInt 2)))))))))
+(DTest false "runAttached answers the child's exit code" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 3)))))) (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "exit 3"))))))
+(DTest false "runAttached writes the input to the child when one is given" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "read line; [ \"$line\" = hi ]"))) ((fa "input" (EApp (EVar "Some") (ELit (LString "hi\n")))))))))
+(DTest false "runAttached stops the child at the time limit" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "TimedOut") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False"))))) (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "exec sleep 30"))) ((fa "timeoutMs" (EApp (EVar "Some") (ELit (LInt 100)))))))))
+(DTest false "runAttached refuses an output limit, having no output to bound" (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "exit 0"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 1))))))) (arm (PCon "Err" (PCon "InvalidSpawn" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
+(DTest false "a process error names a host error it has no words for by its number" (EApp (EApp (EVar "expectEqual") (ELit (LString "could not collect the exit status (waitid): host error 999"))) (EApp (EVar "display") (EApp (EApp (EVar "WaitFailed") (ELit (LInt 999))) (ELit (LString "waitid"))))))
+(DTest false "a process error without a host error number gives no reason" (EApp (EApp (EVar "expectEqual") (ELit (LString "could not close a process stream (close)"))) (EApp (EVar "display") (EApp (EApp (EVar "CloseFailed") (ELit (LInt 0))) (ELit (LString "close"))))))
 (DTypeSig false "gone" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("FileRead" "Clock") None (TyCon "Bool")))))
 (DFunDef false "gone" (PWild (PLit (LInt 0))) (EVar "False"))
 (DFunDef false "gone" ((PVar "pid") (PVar "tries")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (ELit (LString "/proc/")) (EApp (EVar "$core.display") (EVar "pid"))) (ELit (LString "/stat")))) (arm (PCon "Err" PWild) () (EVar "True")) (arm (PCon "Ok" (PVar "stat")) () (EIf (EApp (EApp (EVar "contains") (ELit (LString ") Z "))) (EVar "stat")) (EVar "True") (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 20)))) (DoExpr (EApp (EApp (EVar "gone") (EVar "pid")) (EBinOp "-" (EVar "tries") (ELit (LInt 1))))))))))
@@ -672,7 +738,7 @@ test "environment has no entry with an empty name" =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "inheritOptions" false) (mem "runOptions" false))))
+(DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "runAttached" false) (mem "inheritOptions" false) (mem "runOptions" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "toInt" false) (mem "trim" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
@@ -725,6 +791,17 @@ test "environment has no entry with an empty name" =
 (DTest false "output that reaches the limit exactly lets the child end by itself" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "quick\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo quick"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 6)))))))))
 (DTest false "an output limit of zero stops the child at its first byte" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "OutputLimited") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (fa "out" (ELit (LString ""))) (fa "err" (ELit (LString ""))))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo x; sleep 30"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 0)))))))))
 (DTest false "runStreaming hands on no more than the output limit" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "OutputLimited") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (ELit (LString "y\ny\n")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "yes"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 4)))))))))
+(DTypeSig false "ownStream" (TyFun (TyCon "Int") (TyEffect ("FileRead") None (TyCon "String"))))
+(DFunDef false "ownStream" ((PVar "fd")) (EApp (EApp (EVar "resultOr") (ELit (LString "/dev/null"))) (EApp (EVar "readLink") (EBinOp "++" (EBinOp "++" (ELit (LString "/proc/self/fd/")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "fd")))) (ELit (LString ""))))))
+(DTypeSig false "leadsTo" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "RunOptions"))))
+(DFunDef false "leadsTo" ((PVar "fd") (PVar "target")) (EBlock (DoLet false false (PVar "script") (EBinOp "++" (EBinOp "++" (ELit (LString "[ \"$(readlink /proc/$$/fd/")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "fd")))) (ELit (LString ")\" = \"$1\" ]")))) (DoExpr (ERecordUpdate (EApp (EVar "sh") (EVar "script")) ((fa "arguments" (EListLit (ELit (LString "-c")) (EVar "script") (ELit (LString "sh")) (EVar "target"))))))))
+(DTest false "runAttached gives the child this program's own three streams" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (EApp (EApp (EVar "leadsTo") (ELit (LInt 0))) (EApp (EVar "ownStream") (ELit (LInt 0)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (EApp (EApp (EVar "leadsTo") (ELit (LInt 1))) (EApp (EVar "ownStream") (ELit (LInt 1)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (EApp (EApp (EVar "leadsTo") (ELit (LInt 2))) (EApp (EVar "ownStream") (ELit (LInt 2)))))))))
+(DTest false "runAttached answers the child's exit code" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 3)))))) (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "exit 3"))))))
+(DTest false "runAttached writes the input to the child when one is given" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "read line; [ \"$line\" = hi ]"))) ((fa "input" (EApp (EVar "Some") (ELit (LString "hi\n")))))))))
+(DTest false "runAttached stops the child at the time limit" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "TimedOut") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False"))))) (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "exec sleep 30"))) ((fa "timeoutMs" (EApp (EVar "Some") (ELit (LInt 100)))))))))
+(DTest false "runAttached refuses an output limit, having no output to bound" (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "runAttached") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "exit 0"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 1))))))) (arm (PCon "Err" (PCon "InvalidSpawn" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
+(DTest false "a process error names a host error it has no words for by its number" (EApp (EApp (EVar "expectEqual") (ELit (LString "could not collect the exit status (waitid): host error 999"))) (EApp (EMethodRef "display") (EApp (EApp (EVar "WaitFailed") (ELit (LInt 999))) (ELit (LString "waitid"))))))
+(DTest false "a process error without a host error number gives no reason" (EApp (EApp (EVar "expectEqual") (ELit (LString "could not close a process stream (close)"))) (EApp (EMethodRef "display") (EApp (EApp (EVar "CloseFailed") (ELit (LInt 0))) (ELit (LString "close"))))))
 (DTypeSig false "gone" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("FileRead" "Clock") None (TyCon "Bool")))))
 (DFunDef false "gone" (PWild (PLit (LInt 0))) (EVar "False"))
 (DFunDef false "gone" ((PVar "pid") (PVar "tries")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (ELit (LString "/proc/")) (EApp (EVar "$core.display") (EVar "pid"))) (ELit (LString "/stat")))) (arm (PCon "Err" PWild) () (EVar "True")) (arm (PCon "Ok" (PVar "stat")) () (EIf (EApp (EApp (EVar "contains") (ELit (LString ") Z "))) (EVar "stat")) (EVar "True") (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 20)))) (DoExpr (EApp (EApp (EVar "gone") (EVar "pid")) (EBinOp "-" (EVar "tries") (ELit (LInt 1))))))))))

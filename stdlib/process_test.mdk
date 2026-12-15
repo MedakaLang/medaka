@@ -24,6 +24,7 @@ import process.{
   run,
   runBytes,
   runStreaming,
+  runAttached,
   inheritOptions,
   runOptions,
 }
@@ -431,6 +432,60 @@ test "runStreaming hands on no more than the output limit" =
   expectEqual
     (Ok (OutputLimited (Signalled 15 False)), "y\ny\n", "")
     (streamed "/bin/sh" { sh "yes" | outputLimit = Some 4 })
+
+-- Where this program's descriptor `fd` leads, or the null device when it is
+-- not open, which is what a child given that stream then has.
+ownStream : Int -> <FileRead> String
+ownStream fd = resultOr "/dev/null" (readLink "/proc/self/fd/\{intToString fd}")
+
+-- A shell that exits 0 when its descriptor `fd` leads to `target`.
+leadsTo : Int -> String -> RunOptions
+leadsTo fd target =
+  let script = "[ \"$(readlink /proc/$$/fd/\{intToString fd})\" = \"$1\" ]"
+  { sh script | arguments = ["-c", script, "sh", target] }
+
+test "runAttached gives the child this program's own three streams" = expectAll
+  [
+    expectEqual
+      (Ok (Ended (Exited 0)))
+      (runAttached "/bin/sh" (leadsTo 0 (ownStream 0))),
+    expectEqual
+      (Ok (Ended (Exited 0)))
+      (runAttached "/bin/sh" (leadsTo 1 (ownStream 1))),
+    expectEqual
+      (Ok (Ended (Exited 0)))
+      (runAttached "/bin/sh" (leadsTo 2 (ownStream 2))),
+  ]
+
+test "runAttached answers the child's exit code" =
+  expectEqual (Ok (Ended (Exited 3))) (runAttached "/bin/sh" (sh "exit 3"))
+
+test "runAttached writes the input to the child when one is given" =
+  expectEqual
+    (Ok (Ended (Exited 0)))
+    (runAttached "/bin/sh" { sh "read line; [ \"$line\" = hi ]" |
+      input = Some "hi\n",
+    })
+
+test "runAttached stops the child at the time limit" =
+  expectEqual
+    (Ok (TimedOut (Signalled 15 False)))
+    (runAttached "/bin/sh" { sh "exec sleep 30" | timeoutMs = Some 100 })
+
+test "runAttached refuses an output limit, having no output to bound" = expectTrue
+  (match runAttached "/bin/sh" { sh "exit 0" | outputLimit = Some 1 }
+    Err (InvalidSpawn _) => True
+    _ => False)
+
+test "a process error names a host error it has no words for by its number" =
+  expectEqual
+    "could not collect the exit status (waitid): host error 999"
+    (display (WaitFailed 999 "waitid"))
+
+test "a process error without a host error number gives no reason" =
+  expectEqual
+    "could not close a process stream (close)"
+    (display (CloseFailed 0 "close"))
 
 -- Whether the process `pid` has gone: it has no entry, or it is a zombie
 -- that only awaits its parent.

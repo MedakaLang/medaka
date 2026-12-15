@@ -485,6 +485,12 @@ over from the piece before, puts the new piece after them and cuts at the newlin
 `bytes.split`: every piece of the answer but the last is a whole line, and the last is
 the start of the line still to come.
 
+A command that needs the terminal, such as an editor or a pager, or one whose output
+the script only passes on, runs with `process.runAttached`. It takes the same options;
+the child reads and writes the script's own streams, nothing it writes passes through
+the script, and the answer is how it ended, such as `Ok (Ended (Exited 0))`. The child
+stays in the script's process group, so an interrupt from the terminal reaches both.
+
 The same module starts a child and returns a handle at once (`start`, with `tryRead`,
 `pollExit` and `signal`), for a script that talks to the child while it runs. The
 `process_async` module has those operations as tasks that wait, with deadlines and

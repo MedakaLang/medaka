@@ -1838,8 +1838,18 @@ parseArmRest p pat = defer
 
 matchArrow : Parser Unit
 matchArrow = ParserE (ctx pos => match runPWith ctx (expectTok TFatArrow) pos
-  PErr _ q => PFatal (FailProblem ExpectedMatchArrow) q
+  PErr _ q => PFatal (FailProblem (arrowMissingKind ctx pos)) q
   r => r)
+
+-- A pattern whose next line starts with `|` is a clause's guard column
+-- written under a match arm.
+arrowMissingKind : ParseContext -> Int -> ParseDiagnosticKind
+arrowMissingKind ctx pos = match (
+  runPWith ctx peekP pos,
+  runPWith ctx peek2P pos,
+)
+  (POk TIndent _, POk TPipe _) => MatchGuardLines
+  _ => ExpectedMatchArrow
 
 matchBody : Parser Expr
 matchBody = ParserE

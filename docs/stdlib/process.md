@@ -35,10 +35,14 @@ them, and on another platform they answer `Unsupported`.
 data PipeChoice
   = Piped
   | Null
+  | Inherit
 ```
 
 What one of the child's standard streams is connected to: `Piped` for a
-pipe this program reads or writes, `Null` for the null device.
+pipe this program reads or writes, `Null` for the null device, and
+`Inherit` for the same stream of this program, such as its terminal. A
+stream this program does not have open is given to the child as the null
+device.
 
 Instances: `Eq`, `Debug`
 
@@ -170,7 +174,7 @@ failed.
 pending.
 - `ProcessBusy`: another operation on the same process is in progress.
 
-Instances: `Eq`, `Debug`
+Instances: `Eq`, `Debug`, [`Display`](#display-processerror)
 
 ### `OutputStream`
 
@@ -585,4 +589,45 @@ does; `runBytes` keeps the bytes.
 
 The effect is `Exec program` and `Clock`, so a policy for `medaka run`
 grants both.
+
+### `runAttached`
+
+```
+runAttached : (program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError RunEnd
+runAttached program opts
+```
+
+Runs `program` to its end on this program's own streams, as a shell runs
+a command, and answers how it ended.
+
+The child writes straight to this program's standard output and standard
+error, and reads its standard input, unless `input` is given, which is
+then written to it as in `run`. It stays in this program's process group,
+so an interrupt from the terminal reaches both. When the time limit passes
+the child alone is asked to stop, and killed 200 ms later if it has not;
+the result is then `TimedOut`.
+
+Nothing the child writes passes through this program, so there is no
+output to limit: an `outputLimit` is refused with `InvalidSpawn`. The other
+errors are those of `run`.
+
+The effect is `Exec program` and `Clock`.
+
+## Instances
+
+### `Display ProcessError`
+
+```
+impl Display ProcessError
+```
+
+The error as a sentence: the step that failed and, where the host gave
+one, its reason.
+
+```medaka
+> display (SpawnFailed ExecImage 2 "child setup")
+"could not start the program: running it failed (child setup): no such file or directory"
+> display ProcessBusy
+"another operation on this process is in progress"
+```
 

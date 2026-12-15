@@ -49,6 +49,7 @@ public export data ParseDiagnosticKind =
   | Semicolon
   | MatchGuardBar
   | MatchGuardBarWrapped
+  | MatchGuardLines
   | ExpectedMatchArm
   | ExpectedMatchArrow
   | MatchContinuationHint
@@ -103,6 +104,7 @@ problemCode BraceBlock = PBraceBlock
 problemCode Semicolon = LSemicolon
 problemCode MatchGuardBar = PGuardBarInMatch
 problemCode MatchGuardBarWrapped = PGuardBarInMatch
+problemCode MatchGuardLines = PGuardBarInMatch
 problemCode ExpectedMatchArm = PParse
 problemCode ExpectedMatchArrow = PParse
 problemCode MatchContinuationHint = PParse
@@ -185,6 +187,8 @@ renderParseProblem MatchGuardBar =
   "a match-arm guard uses `if`, not `|`; write `pat if cond => body`"
 renderParseProblem MatchGuardBarWrapped =
   "a `|` ending a line cannot continue an or-pattern; wrap the alternatives in parentheses, `(A | B | C) => body`, or write them on one line"
+renderParseProblem MatchGuardLines =
+  "a match arm is guarded with `if` on its pattern line, as in `Some n if n > 0 => …`; guards under the pattern, each starting with `|`, belong to a function clause"
 renderParseProblem ExpectedMatchArm = "expected a match arm (`pattern => body`)"
 renderParseProblem ExpectedMatchArrow =
   "expected `=>` after the match pattern or guard"
@@ -312,6 +316,9 @@ problemHelp (WhereSameLine _) =
   Some
     "`where` opens a block only when it ends the line; move the member to the next line"
 problemHelp MatchGuardBar = Some "replace `|` with `if`"
+problemHelp MatchGuardLines =
+  Some
+    "write one arm for each condition, repeating the pattern: `Some n if n > 0 => …` then `Some n => …`"
 problemHelp EquationGuardIf = Some "replace `if` with `|`"
 problemHelp _ = None
 

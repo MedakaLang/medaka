@@ -335,6 +335,28 @@ test "a clause guarded with `if` is told how a clause is guarded" =
       parseMsg "sign x then 1\n",
     ]
 
+test "guards written under a match arm are told a match arm takes `if`" =
+  expectEqual
+    [
+      "a match arm is guarded with `if` on its pattern line, as in `Some n if n > 0 => …`; guards under the pattern, each starting with `|`, belong to a function clause",
+      "expected `=>` after the match pattern or guard",
+    ]
+    [
+      parseMsg
+        """label x = match x
+  Some n
+    | n > 0 => "positive"
+    | otherwise => "other"
+  None => "none"
+""",
+      parseMsg
+        """label x = match x
+  Some n
+    "positive"
+  None => "none"
+""",
+    ]
+
 test "match advice requires a parenthesized arrow island and a following arm" =
   expectEqual
     [

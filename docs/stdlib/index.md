@@ -1106,6 +1106,7 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`runBytes`](process.md#runbytes): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult Bytes)`
 - [`runStreaming`](process.md#runstreaming): `(program : String) -> RunOptions -> (OutputStream -> Bytes -> <e> Unit) -> <Exec program, Clock | e> Result ProcessError RunEnd`
 - [`run`](process.md#run): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult String)`
+- [`runAttached`](process.md#runattached): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError RunEnd`
 
 ## [`process_async`](process_async.md)
 

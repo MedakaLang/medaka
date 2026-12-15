@@ -131,7 +131,9 @@ static size_t list_length(long long list) {
 }
 /* Why spawn options are refused.  Each is the whole message of an
    `InvalidSpawn`, so it names the option and the rule it breaks. */
-static const char refused_stream[] = "a stream choice is neither a pipe nor the null device";
+static const char refused_stream[] = "a stream choice is not a pipe, the null device or an inherited stream";
+/* Tagged stream choices: 1 a pipe, 3 the null device, 5 this program's own stream. */
+static int stream_choice_ok(long long m) { return m == 1 || m == 3 || m == 5; }
 static const char refused_group[] = "the group choice is neither the caller's group nor a new one";
 static const char refused_program[] = "the program is not an absolute path; `fs.findProgram` looks a name up in PATH";
 static const char refused_cwd[] = "`cwd` is not an absolute path; `currentDir ()` is the caller's directory";
@@ -154,7 +156,7 @@ static const char *fill_spec(MdkSpawnSpec *s, long long program, long long argv,
                              long long cwd, long long env, long long in, long long out, long long err) {
   const char *why = NULL;
   long long modes[] = {in, out, err};
-  for (int i = 0; i < 3; ++i) { if (modes[i] != 1 && modes[i] != 3) return refused_stream; s->mode[i] = (int)(modes[i] >> 1); }
+  for (int i = 0; i < 3; ++i) { if (!stream_choice_ok(modes[i])) return refused_stream; s->mode[i] = (int)(modes[i] >> 1); }
   if (!(s->program = copy_or_why(program, &why)) || !(s->cwd = copy_or_why(cwd, &why))) return why;
   if (s->program[0] != '/') return refused_program;
   if (s->cwd[0] != '/') return refused_cwd;
@@ -379,7 +381,14 @@ static void *construct_native(void *arg) {
   if (capability()) { *error = (MdkProcessError){10, errno, "required process facility unavailable"}; return NULL; }
   int child[3] = {-1, -1, -1}, ep[2] = {-1, -1};
   for (int i = 0; i < 3; ++i) {
-    if (s->mode[i] == 1) {
+    if (s->mode[i] == 2) {
+      /* The child gets a copy of this program's own stream; one this program
+         does not have open is replaced by the null device. */
+      child[i] = fcntl(i, F_DUPFD_CLOEXEC, 3);
+      if (child[i] >= 0) continue;
+      if (errno != EBADF) goto fail;
+    }
+    if (s->mode[i] != 0) {
       int fd = open("/dev/null", (i ? O_WRONLY : O_RDONLY) | O_CLOEXEC);
       if (fd < 0 || (child[i] = move_fd(fd)) < 0) goto fail;
     } else {
@@ -490,7 +499,7 @@ static const char *bounded_string(long long word, size_t *remaining, const char 
 /* NULL when the options are within bounds, otherwise why they are refused. */
 static const char *bounded_inputs(long long program, long long argv, long long cwd, long long env,
                                   long long in, long long out, long long err) {
-  if ((in != 1 && in != 3) || (out != 1 && out != 3) || (err != 1 && err != 3)) return refused_stream;
+  if (!stream_choice_ok(in) || !stream_choice_ok(out) || !stream_choice_ok(err)) return refused_stream;
   size_t remaining = 65536;
   const char *why;
   if ((why = bounded_string(program, &remaining, refused_program))) return why;

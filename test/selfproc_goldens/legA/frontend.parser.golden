@@ -36,6 +36,7 @@ arrayAfterComma : Expr -> Token -> ParserE <> Expr
 arrayFor : Token -> ParserE <> Expr
 arrayRangeAfter : Expr -> Bool -> ParserE <> Expr
 arrayRest : Expr -> Token -> ParserE <> Expr
+arrowMissingKind : ParseContext -> Int -> ParseDiagnosticKind
 assignFromLhs : Int -> Expr -> Expr -> ParserE <> DoStmt
 assignOpt : Expr -> ParserE <> Expr
 assignTail : Expr -> ParserE <> Expr

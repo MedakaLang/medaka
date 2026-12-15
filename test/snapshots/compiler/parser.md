@@ -1,5 +1,5 @@
 # META
-source_lines=5565
+source_lines=5575
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -1842,8 +1842,18 @@ parseArmRest p pat = defer
 
 matchArrow : Parser Unit
 matchArrow = ParserE (ctx pos => match runPWith ctx (expectTok TFatArrow) pos
-  PErr _ q => PFatal (FailProblem ExpectedMatchArrow) q
+  PErr _ q => PFatal (FailProblem (arrowMissingKind ctx pos)) q
   r => r)
+
+-- A pattern whose next line starts with `|` is a clause's guard column
+-- written under a match arm.
+arrowMissingKind : ParseContext -> Int -> ParseDiagnosticKind
+arrowMissingKind ctx pos = match (
+  runPWith ctx peekP pos,
+  runPWith ctx peek2P pos,
+)
+  (POk TIndent _, POk TPipe _) => MatchGuardLines
+  _ => ExpectedMatchArrow
 
 matchBody : Parser Expr
 matchBody = ParserE
@@ -6181,7 +6191,9 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "parseArmRest" (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyApp (TyCon "Parser") (TyCon "Arm")))))
 (DFunDef false "parseArmRest" ((PVar "p") (PVar "pat")) (EApp (EApp (EVar "$core.deferThen") (EVar "armGuardOpt")) (ELam ((PVar "guards")) (EApp (EApp (EVar "$core.deferThen") (EVar "matchArrow")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "matchBody")) (ELam ((PVar "body")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "recordUnitStart") (ELit (LInt 0))) (EVar "p"))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EApp (EApp (EVar "Arm") (EVar "pat")) (EVar "guards")) (EVar "body"))))))))))))
 (DTypeSig false "matchArrow" (TyApp (TyCon "Parser") (TyCon "Unit")))
-(DFunDef false "matchArrow" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EVar "expectTok") (EVar "TFatArrow"))) (EVar "pos")) (arm (PCon "PErr" PWild (PVar "q")) () (EApp (EApp (EVar "PFatal") (EApp (EVar "FailProblem") (EVar "ExpectedMatchArrow"))) (EVar "q"))) (arm (PVar "r") () (EVar "r"))))))
+(DFunDef false "matchArrow" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EVar "expectTok") (EVar "TFatArrow"))) (EVar "pos")) (arm (PCon "PErr" PWild (PVar "q")) () (EApp (EApp (EVar "PFatal") (EApp (EVar "FailProblem") (EApp (EApp (EVar "arrowMissingKind") (EVar "ctx")) (EVar "pos")))) (EVar "q"))) (arm (PVar "r") () (EVar "r"))))))
+(DTypeSig false "arrowMissingKind" (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyCon "ParseDiagnosticKind"))))
+(DFunDef false "arrowMissingKind" ((PVar "ctx") (PVar "pos")) (EMatch (ETuple (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "peekP")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "peek2P")) (EVar "pos"))) (arm (PTuple (PCon "POk" (PCon "TIndent") PWild) (PCon "POk" (PCon "TPipe") PWild)) () (EVar "MatchGuardLines")) (arm PWild () (EVar "ExpectedMatchArrow"))))
 (DTypeSig false "matchBody" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "matchBody" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseOrElse") (EVar "branchBlock")) (EVar "parseBodyExpr"))) (EVar "pos")) (arm (PCon "PErr" (PVar "f") (PVar "q")) () (EApp (EApp (EVar "PFatal") (EVar "f")) (EVar "q"))) (arm (PVar "r") () (EVar "r"))))))
 (DTypeSig false "armGuardOpt" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "Guard"))))
@@ -7775,7 +7787,9 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "parseArmRest" (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyApp (TyCon "Parser") (TyCon "Arm")))))
 (DFunDef false "parseArmRest" ((PVar "p") (PVar "pat")) (EApp (EApp (EVar "$core.deferThen") (EVar "armGuardOpt")) (ELam ((PVar "guards")) (EApp (EApp (EVar "$core.deferThen") (EVar "matchArrow")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "matchBody")) (ELam ((PVar "body")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "recordUnitStart") (ELit (LInt 0))) (EVar "p"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EVar "Arm") (EVar "pat")) (EVar "guards")) (EVar "body"))))))))))))
 (DTypeSig false "matchArrow" (TyApp (TyCon "Parser") (TyCon "Unit")))
-(DFunDef false "matchArrow" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EVar "expectTok") (EVar "TFatArrow"))) (EVar "pos")) (arm (PCon "PErr" PWild (PVar "q")) () (EApp (EApp (EVar "PFatal") (EApp (EVar "FailProblem") (EVar "ExpectedMatchArrow"))) (EVar "q"))) (arm (PVar "r") () (EVar "r"))))))
+(DFunDef false "matchArrow" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EVar "expectTok") (EVar "TFatArrow"))) (EVar "pos")) (arm (PCon "PErr" PWild (PVar "q")) () (EApp (EApp (EVar "PFatal") (EApp (EVar "FailProblem") (EApp (EApp (EVar "arrowMissingKind") (EVar "ctx")) (EVar "pos")))) (EVar "q"))) (arm (PVar "r") () (EVar "r"))))))
+(DTypeSig false "arrowMissingKind" (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyCon "ParseDiagnosticKind"))))
+(DFunDef false "arrowMissingKind" ((PVar "ctx") (PVar "pos")) (EMatch (ETuple (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "peekP")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "peek2P")) (EVar "pos"))) (arm (PTuple (PCon "POk" (PCon "TIndent") PWild) (PCon "POk" (PCon "TPipe") PWild)) () (EVar "MatchGuardLines")) (arm PWild () (EVar "ExpectedMatchArrow"))))
 (DTypeSig false "matchBody" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "matchBody" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseOrElse") (EVar "branchBlock")) (EVar "parseBodyExpr"))) (EVar "pos")) (arm (PCon "PErr" (PVar "f") (PVar "q")) () (EApp (EApp (EVar "PFatal") (EVar "f")) (EVar "q"))) (arm (PVar "r") () (EVar "r"))))))
 (DTypeSig false "armGuardOpt" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "Guard"))))
