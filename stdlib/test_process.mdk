@@ -38,7 +38,7 @@ import string.{
   trim,
   unwords,
 }
-import test.{Expectation(..), expectAll, expectTrue}
+import test.{Expectation(..), expectTrue, pass}
 
 -- # Locating the tree
 
@@ -168,16 +168,18 @@ scratchDir () = makeTempDir "medaka-scratch-"
 
    Unlike `scratchDir ()`, each call makes a new directory, so the `test` blocks
    of one file cannot see each other's files and none can delete another's
-   workspace. Removal is graded: a directory that cannot be removed fails the
-   test rather than being left behind, and a failing `body` still has its
-   directory removed. Before removal the owner is given read and write access
+   workspace. Removal is graded: a directory that cannot be removed fails a
+   test whose `body` passed rather than being left behind, and a failing
+   `body` is reported as it failed and still has its directory removed. Before removal the owner is given read and write access
    to the tree and search access to its directories, so a `body` that leaves
    a mode-000 directory behind does not by itself fail the cleanup.
 
    > withScratchDir (dir => if startsWith "/" dir then Pass "abs" "abs" else Fail "relative" "abs" dir)
    Pass "" ""
    > withScratchDir (dir => expectSpawnOk "ls" [dir])
-   Pass "" "" -}
+   Pass "" ""
+   > withScratchDir (_ => Fail "boom" "1" "2")
+   Fail "boom" "1" "2" -}
 export
 withScratchDir : (String -> <e> Expectation) ->
   <FileRead, FileWrite | e> Expectation
@@ -185,12 +187,11 @@ withScratchDir body = match makeTempDir "medaka-scratch-"
   Err e => Fail "could not make a scratch directory: \{e}" "a directory" "none"
   Ok dir =>
     let result = body dir
-    expectAll [result, removed dir (removeTree dir)]
-
-removed : String -> Result String Unit -> Expectation
-removed _ (Ok _) = Pass "removed" "removed"
-removed dir (Err e) =
-  Fail "could not remove \{dir}: \{e}" "removed" "left behind"
+    match (result, removeTree dir)
+      (Fail _ _ _, _) => result
+      (Pass _ _, Ok _) => pass
+      (Pass _ _, Err e) =>
+        Fail "could not remove \{dir}: \{e}" "removed" "left behind"
 
 -- # Staging a tree
 
