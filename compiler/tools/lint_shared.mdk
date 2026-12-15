@@ -1047,6 +1047,25 @@ parenAt facts sl sc = match sourceLine facts sl
   Some l => stringSlice sc (sc + 1) l == "("
   None => False
 
+-- Whether `span` runs from a `(` to its closing `)`: the extent an `ELoc` takes
+-- for a parenthesised node, as opposed to one that merely starts at a bracket.
+export
+parenSpan : FileFacts -> Loc -> Bool
+parenSpan facts (Loc _ sl sc el ec) =
+  parenAt facts sl sc
+    && (match sourceLine facts el
+      Some l => stringSlice (ec - 1) ec l == ")"
+      None => False)
+
+-- The span a replacement of a node takes, given the node's own extent `tight`
+-- and the extent of the brackets around it, `own` (`None` when it has none).
+-- `Closed` text reads the same bare in any position, so it takes the brackets
+-- with it; any other text keeps them.
+export
+replaceSpan : Binding -> Option Loc -> Option Loc -> Option Loc
+replaceSpan Closed (Some own) _ = Some own
+replaceSpan _ _ tight = tight
+
 -- ── rule: match-to-map ────────────────────────────────────────────────────────
 -- A 2-arm `match` on an Option or Result that structurally IS a functor `map`
 -- over the success side — rewrite to `map f o` (hlint "use fmap").  Fires on

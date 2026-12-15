@@ -98,6 +98,25 @@ fieldOperand p =
 -- expect-next-line rule-concat-to-interp
 conversionHole n x c = "n=" ++ intToString n ++ " x=" ++ floatToString x ++ " c=" ++ charToStr c
 
+-- An interpolated string is atomic, so the parentheses around the chain go with
+-- it: in an operand position, doubled, around a chain nested on the left, and
+-- with a comment outside them.
+-- expect-next-line rule-concat-to-interp
+inOperand x y = x == ("a" ++ x ++ "b" ++ y)
+
+-- expect-next-line rule-concat-to-interp
+inDoubleParens x y = show (("a" ++ x ++ "b" ++ y))
+
+-- expect-next-line rule-concat-to-interp
+inNestedLeft x y = show (("a" ++ x) ++ "b" ++ y)
+
+-- expect-next-line rule-concat-to-interp
+parenCommentOutside x y = show ("a" ++ x ++ "b" ++ y) -- kept
+
+-- A comment between the parentheses and the chain is inside the replaced span.
+-- expect-next-line rule-concat-to-interp unfixed
+parenCommentInside x y = show ( {- kept -} "a" ++ x ++ "b" ++ y)
+
 -- A conversion the file binds is not the prelude's, so the hole keeps the call.
 -- expect-next-line rule-concat-to-interp
 localConversion n m = "a" ++ intToString n ++ "b" ++ intToString m

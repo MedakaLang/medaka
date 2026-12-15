@@ -1,5 +1,5 @@
 # META
-source_lines=1290
+source_lines=1309
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -1051,6 +1051,25 @@ parenAt facts sl sc = match sourceLine facts sl
   Some l => stringSlice sc (sc + 1) l == "("
   None => False
 
+-- Whether `span` runs from a `(` to its closing `)`: the extent an `ELoc` takes
+-- for a parenthesised node, as opposed to one that merely starts at a bracket.
+export
+parenSpan : FileFacts -> Loc -> Bool
+parenSpan facts (Loc _ sl sc el ec) =
+  parenAt facts sl sc
+    && (match sourceLine facts el
+      Some l => stringSlice (ec - 1) ec l == ")"
+      None => False)
+
+-- The span a replacement of a node takes, given the node's own extent `tight`
+-- and the extent of the brackets around it, `own` (`None` when it has none).
+-- `Closed` text reads the same bare in any position, so it takes the brackets
+-- with it; any other text keeps them.
+export
+replaceSpan : Binding -> Option Loc -> Option Loc -> Option Loc
+replaceSpan Closed (Some own) _ = Some own
+replaceSpan _ _ tight = tight
+
 -- ── rule: match-to-map ────────────────────────────────────────────────────────
 -- A 2-arm `match` on an Option or Result that structurally IS a functor `map`
 -- over the success side — rewrite to `map f o` (hlint "use fmap").  Fires on
@@ -1643,6 +1662,11 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "sourceLine" ((PVar "facts") (PVar "n")) (EApp (EApp (EVar "arrayGet") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EVar "factLines") (EVar "facts"))))
 (DTypeSig true "parenAt" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "parenAt" ((PVar "facts") (PVar "sl") (PVar "sc")) (EMatch (EApp (EApp (EVar "sourceLine") (EVar "facts")) (EVar "sl")) (arm (PCon "Some" (PVar "l")) () (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "sc")) (EBinOp "+" (EVar "sc") (ELit (LInt 1)))) (EVar "l")) (ELit (LString "(")))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig true "parenSpan" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Loc") (TyCon "Bool"))))
+(DFunDef false "parenSpan" ((PVar "facts") (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EBinOp "&&" (EApp (EApp (EApp (EVar "parenAt") (EVar "facts")) (EVar "sl")) (EVar "sc")) (EMatch (EApp (EApp (EVar "sourceLine") (EVar "facts")) (EVar "el")) (arm (PCon "Some" (PVar "l")) () (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "ec") (ELit (LInt 1)))) (EVar "ec")) (EVar "l")) (ELit (LString ")")))) (arm (PCon "None") () (EVar "False")))))
+(DTypeSig true "replaceSpan" (TyFun (TyCon "Binding") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DFunDef false "replaceSpan" ((PCon "Closed") (PCon "Some" (PVar "own")) PWild) (EApp (EVar "Some") (EVar "own")))
+(DFunDef false "replaceSpan" (PWild PWild (PVar "tight")) (EVar "tight"))
 (DTypeSig true "isNilPCon" (TyFun (TyCon "String") (TyFun (TyCon "Pat") (TyCon "Bool"))))
 (DFunDef false "isNilPCon" ((PVar "name") (PCon "PCon" (PVar "n") PWild (PList))) (EBinOp "==" (EVar "n") (EVar "name")))
 (DFunDef false "isNilPCon" (PWild PWild) (EVar "False"))
@@ -2068,6 +2092,11 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "sourceLine" ((PVar "facts") (PVar "n")) (EApp (EApp (EVar "arrayGet") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EVar "factLines") (EVar "facts"))))
 (DTypeSig true "parenAt" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "parenAt" ((PVar "facts") (PVar "sl") (PVar "sc")) (EMatch (EApp (EApp (EVar "sourceLine") (EVar "facts")) (EVar "sl")) (arm (PCon "Some" (PVar "l")) () (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "sc")) (EBinOp "+" (EVar "sc") (ELit (LInt 1)))) (EVar "l")) (ELit (LString "(")))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig true "parenSpan" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Loc") (TyCon "Bool"))))
+(DFunDef false "parenSpan" ((PVar "facts") (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EBinOp "&&" (EApp (EApp (EApp (EVar "parenAt") (EVar "facts")) (EVar "sl")) (EVar "sc")) (EMatch (EApp (EApp (EVar "sourceLine") (EVar "facts")) (EVar "el")) (arm (PCon "Some" (PVar "l")) () (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "ec") (ELit (LInt 1)))) (EVar "ec")) (EVar "l")) (ELit (LString ")")))) (arm (PCon "None") () (EVar "False")))))
+(DTypeSig true "replaceSpan" (TyFun (TyCon "Binding") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DFunDef false "replaceSpan" ((PCon "Closed") (PCon "Some" (PVar "own")) PWild) (EApp (EVar "Some") (EVar "own")))
+(DFunDef false "replaceSpan" (PWild PWild (PVar "tight")) (EVar "tight"))
 (DTypeSig true "isNilPCon" (TyFun (TyCon "String") (TyFun (TyCon "Pat") (TyCon "Bool"))))
 (DFunDef false "isNilPCon" ((PVar "name") (PCon "PCon" (PVar "n") PWild (PList))) (EBinOp "==" (EVar "n") (EVar "name")))
 (DFunDef false "isNilPCon" (PWild PWild) (EVar "False"))

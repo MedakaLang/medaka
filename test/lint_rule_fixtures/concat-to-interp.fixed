@@ -55,7 +55,7 @@ alreadyBrace x y = "a\\{" ++ x ++ "b" ++ y
 
 -- The interpolated string takes the place of the chain, which here is an argument.
 -- expect-next-line rule-concat-to-interp
-inArgument x y = show ("a\{x}b\{y}")
+inArgument x y = show "a\{x}b\{y}"
 
 -- A comment inside the chain being replaced would be lost, so the fix is only
 -- suggested.
@@ -97,6 +97,25 @@ fieldOperand p =
 -- `display` would make is dropped from the hole.
 -- expect-next-line rule-concat-to-interp
 conversionHole n x c = "n=\{n} x=\{x} c=\{c}"
+
+-- An interpolated string is atomic, so the parentheses around the chain go with
+-- it: in an operand position, doubled, around a chain nested on the left, and
+-- with a comment outside them.
+-- expect-next-line rule-concat-to-interp
+inOperand x y = x == "a\{x}b\{y}"
+
+-- expect-next-line rule-concat-to-interp
+inDoubleParens x y = show "a\{x}b\{y}"
+
+-- expect-next-line rule-concat-to-interp
+inNestedLeft x y = show "a\{x}b\{y}"
+
+-- expect-next-line rule-concat-to-interp
+parenCommentOutside x y = show "a\{x}b\{y}" -- kept
+
+-- A comment between the parentheses and the chain is inside the replaced span.
+-- expect-next-line rule-concat-to-interp unfixed
+parenCommentInside x y = show ( {- kept -} "a" ++ x ++ "b" ++ y)
 
 -- A conversion the file binds is not the prelude's, so the hole keeps the call.
 -- expect-next-line rule-concat-to-interp
