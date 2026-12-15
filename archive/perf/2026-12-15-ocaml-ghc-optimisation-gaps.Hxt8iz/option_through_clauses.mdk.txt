@@ -1,0 +1,31 @@
+data Origin = Unresolved | Builtin | Module String
+data IOrig = IBuiltin | IModule String
+data Ident = Ident Int IOrig String
+data TabKey = TkIdent Ident | TkBare Int String
+
+identOriginOf : Origin -> Option IOrig
+identOriginOf Unresolved = None
+identOriginOf Builtin = Some IBuiltin
+identOriginOf (Module mid) = if mid == "" then None else Some (IModule mid)
+
+mkIdent : Int -> Origin -> String -> Option Ident
+mkIdent ns origin name = map (io => Ident ns io name) (identOriginOf origin)
+
+tabKeyOf : Int -> Origin -> String -> TabKey
+tabKeyOf ns origin name = match mkIdent ns origin name
+  Some ident => TkIdent ident
+  None => TkBare ns name
+
+conflict : Origin -> Origin -> Bool
+conflict o1 o2 = match (identOriginOf o1, identOriginOf o2)
+  (Some (IModule a), Some (IModule b)) => a /= b
+  _ => False
+
+keyLen : TabKey -> Int
+keyLen (TkIdent (Ident n _ s)) = n + stringLength s
+keyLen (TkBare n s) = n
+
+main =
+  let k = tabKeyOf 1 (Module "m") "x"
+  println (intToString (keyLen k))
+  println (if conflict (Module "a") Builtin then "y" else "n")
