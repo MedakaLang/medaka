@@ -1,5 +1,5 @@
 # META
-source_lines=5558
+source_lines=5565
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -1599,7 +1599,14 @@ parseIf = defer
 
 ifKind : Token -> Parser Expr
 ifKind TLet = ifLet
+ifKind TIndent = failP ifConditionOnItsLine
 ifKind _ = ifPlain
+
+-- `if` cannot end an expression, so a condition on the next, deeper line opens
+-- a block there (docs/spec/LAYOUT-SEMANTICS.md, I.b), which no condition is.
+ifConditionOnItsLine : String
+ifConditionOnItsLine =
+  "the condition of an `if` begins on the `if` line, as in `if a > b then …`; a long condition continues onto the next line after a trailing operator such as `&&`"
 
 -- `if let pat = e then t else f` desugars (at parse) to a two-arm match, exactly
 -- to `match e { pat => t; _ => f }`.  Always has an else.
@@ -6115,7 +6122,10 @@ parseResultWith mode src tokList offList =
 (DFunDef false "parseIf" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TIf"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "ifKind") (EVar "t")))))))
 (DTypeSig false "ifKind" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "ifKind" ((PCon "TLet")) (EVar "ifLet"))
+(DFunDef false "ifKind" ((PCon "TIndent")) (EApp (EVar "failP") (EVar "ifConditionOnItsLine")))
 (DFunDef false "ifKind" (PWild) (EVar "ifPlain"))
+(DTypeSig false "ifConditionOnItsLine" (TyCon "String"))
+(DFunDef false "ifConditionOnItsLine" () (ELit (LString "the condition of an `if` begins on the `if` line, as in `if a > b then …`; a long condition continues onto the next line after a trailing operator such as `&&`")))
 (DTypeSig false "ifLet" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "ifLet" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TLet"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "pat")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TEqual"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "scrut")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TThen"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "thenE")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TElse"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "elseE")) (EApp (EVar "deferPure") (EApp (EApp (EVar "EMatch") (EVar "scrut")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "pat")) (EListLit)) (EVar "thenE")) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EVar "elseE"))))))))))))))))))))))
 (DTypeSig false "ifPlain" (TyApp (TyCon "Parser") (TyCon "Expr")))
@@ -7706,7 +7716,10 @@ parseResultWith mode src tokList offList =
 (DFunDef false "parseIf" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TIf"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "ifKind") (EVar "t")))))))
 (DTypeSig false "ifKind" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "ifKind" ((PCon "TLet")) (EVar "ifLet"))
+(DFunDef false "ifKind" ((PCon "TIndent")) (EApp (EVar "failP") (EVar "ifConditionOnItsLine")))
 (DFunDef false "ifKind" (PWild) (EVar "ifPlain"))
+(DTypeSig false "ifConditionOnItsLine" (TyCon "String"))
+(DFunDef false "ifConditionOnItsLine" () (ELit (LString "the condition of an `if` begins on the `if` line, as in `if a > b then …`; a long condition continues onto the next line after a trailing operator such as `&&`")))
 (DTypeSig false "ifLet" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "ifLet" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TLet"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "pat")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TEqual"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "scrut")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TThen"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "thenE")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TElse"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "elseE")) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "EMatch") (EVar "scrut")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "pat")) (EListLit)) (EVar "thenE")) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EVar "elseE"))))))))))))))))))))))
 (DTypeSig false "ifPlain" (TyApp (TyCon "Parser") (TyCon "Expr")))

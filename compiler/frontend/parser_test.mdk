@@ -311,6 +311,17 @@ test "an operator with no right operand reports the missing expression" =
       parseMsg "x = (a > b) >\n",
     ]
 
+test "an `if` whose condition starts on the next line is told where it goes" =
+  expectEqual
+    [
+      "the condition of an `if` begins on the `if` line, as in `if a > b then …`; a long condition continues onto the next line after a trailing operator such as `&&`",
+      "the condition of an `if` begins on the `if` line, as in `if a > b then …`; a long condition continues onto the next line after a trailing operator such as `&&`",
+    ]
+    [
+      parseMsg "x =\n  if\n    a > b\n  then 1\n  else 2\n",
+      parseMsg "f a b = if\n  a > b\n  then 1\n  else 2\n",
+    ]
+
 test "a clause guarded with `if` is told how a clause is guarded" =
   expectEqual
     [

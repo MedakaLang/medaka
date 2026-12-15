@@ -172,6 +172,7 @@ guardFor : Int -> Expr -> Token -> ParserE <> Guard
 headIsNumeric : Expr -> Bool
 identNameFor : Token -> ParserE <> String
 identNameP : ParserE <> String
+ifConditionOnItsLine : String
 ifKind : Token -> ParserE <> Expr
 ifLet : ParserE <> Expr
 ifPlain : ParserE <> Expr
