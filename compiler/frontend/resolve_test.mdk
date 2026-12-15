@@ -2696,6 +2696,64 @@ total = cents (double (Money 21))
       ),
     ])
 
+-- A prelude with the `andThen` a `do` block lowers to.
+doCore : List Decl
+doCore =
+  desugar
+    (parse
+      """
+public export data Option a = Some a | None
+
+export
+andThen : Option a -> (a -> Option b) -> Option b
+andThen m f = match m
+  Some x => f x
+  None => None
+""")
+
+-- A bare `x = e` binds nothing in any block.  In a `do` block it was lowered to
+-- a chain that trapped at run time and resolve never saw it; now it is refused
+-- as in a plain block, and a later use of `x` adds no second error.
+test "a bare `x = e` is refused in a `do` block as in a plain block" =
+  let errs src =
+    resolvedErrors
+        (resolveFile (openWalk [] doCore) "main" (desugar (parse src)))
+      |> map resErrorSexp
+  expectEach [
+    (
+      "a statement of a `do` block",
+      expectEqual
+        ["(ReassignImmutable \"x\")"]
+        (errs
+          """step : Option Int
+step = do
+  a <- Some 1
+  x = a
+  Some x
+"""),
+    ),
+    (
+      "the last statement of a `do` block",
+      expectEqual
+        ["(ReassignImmutable \"x\")"]
+        (errs """step : Option Int
+step = do
+  a <- Some 1
+  x = a
+"""),
+    ),
+    (
+      "a statement of a plain block",
+      expectEqual
+        ["(ReassignImmutable \"x\")"]
+        (errs """step : Int -> Int
+step a =
+  x = a
+  x
+"""),
+    ),
+  ]
+
 -- Three modules: `b` imports `a` and names an unbound value; `c` stands alone.
 restrictionGraph : List (String, List Decl)
 restrictionGraph = [

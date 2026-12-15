@@ -2600,10 +2600,12 @@ checkStmt cur env scope (DoLet _ True p e _) =
 
 -- beta: a bare reassignment `x = e` (no `let`) of an existing binding is an
 -- error — bindings are immutable. Still check the RHS so its errors surface too.
+-- The statements after it see `x` bound, as the `let` the message offers would
+-- bind it, so a later use of `x` is not reported a second time.
 checkStmt cur env scope (DoAssign x e) = (
   ReassignImmutable x (orElseLoc (firstExprLoc e) cur)
     :: checkExpr cur env scope e,
-  scope,
+  scopeExtend [x] scope,
 )
 checkStmt cur env scope (DoFieldAssign _ _ e) =
   (checkExpr cur env scope e, scope)

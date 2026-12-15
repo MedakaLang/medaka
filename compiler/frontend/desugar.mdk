@@ -605,8 +605,9 @@ concatLeft acc (e :: rest) = concatLeft (binOp "++" acc e) rest
 -- ── Pass: lower_do_blocks (do-notation → andThen/pure chains) ─────────────
 -- Only EDo is lowered; bare
 -- EBlock survives (left for eval).
--- check_do_wellformed (which rejects DoAssign/DoFieldAssign/empty in a do-block)
--- is validation-only and skipped — those never appear in a well-formed EDo.
+-- The parser refuses a field assignment anywhere and a block that ends in a
+-- binding; a bare `x = e` it parses as a statement of any block, and resolve
+-- refuses it, so its lowering keeps it where resolve looks (`lowerDo`).
 -- EDo's Bool selects the method pair: `do` lowers to `andThen`/`pure`, `defer`
 -- to `deferThen`/`deferPure` (#824).  Nothing else about the lowering differs.
 rewriteDo : Expr -> Expr
@@ -669,6 +670,11 @@ lowerDo d ((DoLet _ isFun pat e site) :: rest) =
     -- to the bind before it, whose span already encloses it.
     Loc _ 1 0 1 0 => lowered
     _ => locatedAt (doResultLoc rest) lowered
+-- A bare `x = e` binds nothing in any block.  It lowers to a plain block that
+-- holds it, ahead of the rest of the chain, so resolve reports it as it does
+-- outside a `do` (`ReassignImmutable`), rather than the chain ending in a trap.
+lowerDo _ [s@(DoAssign _ _)] = EBlock [s]
+lowerDo d ((s@(DoAssign _ _)) :: rest) = EBlock [s, DoExpr (lowerDo d rest)]
 lowerDo _ _ = fallthrough
 
 -- The span of the statement whose value [stmts] returns: the first one that is

@@ -1,5 +1,5 @@
 # META
-source_lines=1738
+source_lines=1744
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -609,8 +609,9 @@ concatLeft acc (e :: rest) = concatLeft (binOp "++" acc e) rest
 -- ── Pass: lower_do_blocks (do-notation → andThen/pure chains) ─────────────
 -- Only EDo is lowered; bare
 -- EBlock survives (left for eval).
--- check_do_wellformed (which rejects DoAssign/DoFieldAssign/empty in a do-block)
--- is validation-only and skipped — those never appear in a well-formed EDo.
+-- The parser refuses a field assignment anywhere and a block that ends in a
+-- binding; a bare `x = e` it parses as a statement of any block, and resolve
+-- refuses it, so its lowering keeps it where resolve looks (`lowerDo`).
 -- EDo's Bool selects the method pair: `do` lowers to `andThen`/`pure`, `defer`
 -- to `deferThen`/`deferPure` (#824).  Nothing else about the lowering differs.
 rewriteDo : Expr -> Expr
@@ -673,6 +674,11 @@ lowerDo d ((DoLet _ isFun pat e site) :: rest) =
     -- to the bind before it, whose span already encloses it.
     Loc _ 1 0 1 0 => lowered
     _ => locatedAt (doResultLoc rest) lowered
+-- A bare `x = e` binds nothing in any block.  It lowers to a plain block that
+-- holds it, ahead of the rest of the chain, so resolve reports it as it does
+-- outside a `do` (`ReassignImmutable`), rather than the chain ending in a trap.
+lowerDo _ [s@(DoAssign _ _)] = EBlock [s]
+lowerDo d ((s@(DoAssign _ _)) :: rest) = EBlock [s, DoExpr (lowerDo d rest)]
 lowerDo _ _ = fallthrough
 
 -- The span of the statement whose value [stmts] returns: the first one that is
@@ -2004,6 +2010,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoExpr" (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EVar "PWild")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest"))))
 (DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoBind" (PVar "pat") (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EVar "pat")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest"))))
 (DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoLet" PWild (PVar "isFun") (PVar "pat") (PVar "e") (PVar "site")) (PVar "rest"))) (EBlock (DoLet false false (PVar "lowered") (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "site")) (EVar "isFun")) (EVar "pat")) (EVar "e")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest")))) (DoExpr (EMatch (EVar "site") (arm (PCon "Loc" PWild (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0))) () (EVar "lowered")) (arm PWild () (EApp (EApp (EVar "locatedAt") (EApp (EVar "doResultLoc") (EVar "rest"))) (EVar "lowered")))))))
+(DFunDef false "lowerDo" (PWild (PList (PAs "s" (PCon "DoAssign" PWild PWild)))) (EApp (EVar "EBlock") (EListLit (EVar "s"))))
+(DFunDef false "lowerDo" ((PVar "d") (PCons (PAs "s" (PCon "DoAssign" PWild PWild)) (PVar "rest"))) (EApp (EVar "EBlock") (EListLit (EVar "s") (EApp (EVar "DoExpr") (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest"))))))
 (DFunDef false "lowerDo" (PWild PWild) (EVar "fallthrough"))
 (DTypeSig false "doResultLoc" (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "doResultLoc" ((PCons (PCon "DoLet" PWild PWild PWild PWild PWild) (PVar "rest"))) (EApp (EVar "doResultLoc") (EVar "rest")))
@@ -2641,6 +2649,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoExpr" (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EVar "PWild")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest"))))
 (DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoBind" (PVar "pat") (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EVar "pat")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest"))))
 (DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoLet" PWild (PVar "isFun") (PVar "pat") (PVar "e") (PVar "site")) (PVar "rest"))) (EBlock (DoLet false false (PVar "lowered") (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "site")) (EVar "isFun")) (EVar "pat")) (EVar "e")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest")))) (DoExpr (EMatch (EVar "site") (arm (PCon "Loc" PWild (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0))) () (EVar "lowered")) (arm PWild () (EApp (EApp (EVar "locatedAt") (EApp (EVar "doResultLoc") (EVar "rest"))) (EVar "lowered")))))))
+(DFunDef false "lowerDo" (PWild (PList (PAs "s" (PCon "DoAssign" PWild PWild)))) (EApp (EVar "EBlock") (EListLit (EVar "s"))))
+(DFunDef false "lowerDo" ((PVar "d") (PCons (PAs "s" (PCon "DoAssign" PWild PWild)) (PVar "rest"))) (EApp (EVar "EBlock") (EListLit (EVar "s") (EApp (EVar "DoExpr") (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest"))))))
 (DFunDef false "lowerDo" (PWild PWild) (EVar "fallthrough"))
 (DTypeSig false "doResultLoc" (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "doResultLoc" ((PCons (PCon "DoLet" PWild PWild PWild PWild PWild) (PVar "rest"))) (EApp (EVar "doResultLoc") (EVar "rest")))
