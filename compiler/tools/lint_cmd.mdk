@@ -24,6 +24,7 @@ import support.util.{
   filterList,
   joinNl,
   joinWith,
+  listLen,
   lookupAssoc,
 }
 import support.path.{canonicalOrSelf, hostText}
@@ -78,6 +79,7 @@ import tools.lint.{
   factDirectives,
   fileSummaries,
   findingToDiag,
+  fixLeftovers,
   fixPassLimit,
   fixSource,
   FixRun(..),
@@ -1233,7 +1235,47 @@ lintOneFileFix idx unsafeMode onlyNames disableNames target =
         Err msg =>
           ePutStrLn msg
           True
-        Ok run => writeFixed target src run
+        Ok run =>
+          if writeFixed target src run then
+            True
+          else
+            let fixed = fst (runParts run)
+            let left =
+              fixLeftovers idx onlyNames disableNames localMods target fixed
+            match leftoversText unsafeMode target left
+              Some line => putStrLn line
+              None => ()
+            False
+
+-- Why the findings `--fix` left were left, one count per reason, or `None` when it
+-- left none.  Under `--unsafe-fixes` an unsafe fix left behind is one that could
+-- not be applied, as is a safe one.
+export
+leftoversText : Bool -> String -> List (Option Applicability) -> Option String
+leftoversText _ _ [] = None
+leftoversText unsafeMode target left =
+  let total = listLen left
+  let noFix = listLen (filterList isNone left)
+  let unsafe =
+    if unsafeMode then 0 else listLen (filterList (== Some Unsafe) left)
+  let byHand = listLen (filterList (== Some Suggest) left)
+  let parts = filterMap identity [
+    countPart noFix "has no automatic fix" "have no automatic fix",
+    countPart unsafe "needs `--unsafe-fixes`" "need `--unsafe-fixes`",
+    countPart byHand "has a fix to apply by hand" "have a fix to apply by hand",
+    countPart
+      (total - noFix - unsafe - byHand)
+      "has a fix this run could not apply"
+      "have a fix this run could not apply",
+  ]
+  Some
+    "\{intToString total} finding(s) left in \{target}: \{joinWith ", " parts}; `medaka lint` lists them"
+
+countPart : Int -> String -> String -> Option String
+countPart n one many
+  | n == 0 = None
+  | n == 1 = Some "1 \{one}"
+  | otherwise = Some "\{intToString n} \{many}"
 
 -- A run that stopped at the pass limit still writes what it fixed, unless the
 -- file is byte-pinned; it exits non-zero (C3: everything but clean) so a script

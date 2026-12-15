@@ -295,11 +295,15 @@ test "--unsafe-fixes applies an unsafe fix that plain --fix leaves" = withScratc
         Err e => fail "could not write the probe: \{e}"
         Ok _ => expectEach [
           (
-            "plain --fix exits clean",
+            "plain --fix exits clean and says why it left the finding",
             graded
               0
-              (contains "fixed 0")
-              (lintIn "\{dir}/p5" ["--fix", "pick.mdk"]),
+              (out =>
+                contains "fixed 0" out
+                  && contains "1 needs `--unsafe-fixes`" out)
+              (lintIn "\{dir}/p5" [
+                "--fix", "--only=rule-if-max-min", "pick.mdk"
+              ]),
           ),
           (
             "plain --fix leaves the file",
@@ -321,6 +325,33 @@ test "--unsafe-fixes applies an unsafe fix that plain --fix leaves" = withScratc
               (readFile "\{dir}/p5/pick.mdk"),
           ),
         ])
+
+-- A finding whose rule has no fix is named as such, so "fixed 0" is not the
+-- whole answer.
+test "--fix says how many findings it left and why" = withScratchDir
+  (dir => match stage dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ => match writeFile "\{dir}/p5/nosig.mdk" "g x = x\n"
+      Err e => fail "could not write the probe: \{e}"
+      Ok _ => expectEach [
+        (
+          "the finding left has no automatic fix",
+          graded
+            0
+            (contains
+              "fixed 0 finding(s) in nosig.mdk\n1 finding(s) left in nosig.mdk: 1 has no automatic fix; `medaka lint` lists them")
+            (lintIn "\{dir}/p5" [
+              "--fix", "--only=rule-missing-signature", "nosig.mdk"
+            ]),
+        ),
+        (
+          "a file --fix leaves clean says nothing more",
+          graded
+            0
+            (out => not (contains "left in" out))
+            (lintIn "\{dir}/p5" ["--fix", "--only=rule-not-eq", "nosig.mdk"]),
+        ),
+      ])
 
 -- `lint --json` and `--fix` agree on what is safe: an edit over a comment is a
 -- suggestion in the report and is left alone by `--fix`.
