@@ -11,6 +11,7 @@ import support.util.{
   escStr, anyList, filterList, reverseL, joinWith, startsWith, endsWith, dedup
 }
 import hash_map.{HashMap, new, get, setInPlace, has}
+import string.{isDigit, isUpperAscii}
 import tools.lint_core.{
   Category(..),
   FileFacts(..),
@@ -71,8 +72,9 @@ rule =
 --   RECALL comes from NAME RELAXATION.  Matching a hand-curated
 --   15-name list EXACTLY makes listReverse / takeN / reverseList — the shapes
 --   people actually write — invisible.  A candidate is any
---   top-level def whose lowercased name has some exported stdlib name (length
---   >= 4, lowercased) as a PREFIX or a SUFFIX.  An exact name match is just the
+--   top-level def whose name has some exported stdlib name (length >= 4, any
+--   case) as a PREFIX or a SUFFIX that meets the rest of the name at a camelCase
+--   word boundary (`relaxesOnto`).  An exact name match is just the
 --   empty-remainder case, so nothing the old curated list caught is lost.
 --
 --   PRECISION comes from SIGNATURE EQUALITY.  Relaxation ALONE yields 1,866
@@ -347,14 +349,30 @@ localNameForStdlibInPath modName stdName (UseWild path) =
 localNameForStdlibInPath _ _ _ = None
 
 -- `user` is a RELAXATION of the stdlib name `std` iff, case-insensitively, it
--- starts or ends with it (listReverse ⊇ `reverse`, takeN ⊇ `take`).  The
+-- is `std` or starts or ends with it at a camelCase word boundary (listReverse
+-- ⊇ `reverse`, takeN ⊇ `take`, take2 ⊇ `take`).  A suffix needs an upper-case
+-- letter where it begins; a prefix needs an upper-case letter or a digit right
+-- after it.  Without the boundary a word that merely contains the name
+-- relaxes onto it (unescape onto `escape`, prefixes onto `prefix`).  The
 -- `>= 4` floor is the noise gate: without it `map`, `id`, `at`, `abs`, `not`
 -- match half the tree by accident (mapValues, idle, absPath).
 relaxesOnto : String -> String -> Bool
 relaxesOnto user std =
   let s = stringToLower std
   let u = stringToLower user
-  stringLength s >= 4 && (startsWith s u || endsWith s u)
+  let k = stringLength s
+  let n = stringLength user
+  k >= 4
+    && (u == s
+      || n > k && startsWith s u && wordStart (charAt k user)
+      || n > k && endsWith s u && isUpperAscii (charAt (n - k) user))
+
+-- A prefix match ends where an upper-case letter or a digit begins.
+wordStart : Char -> Bool
+wordStart c = isUpperAscii c || isDigit c
+
+charAt : Int -> String -> Char
+charAt i s = arrayGetUnsafe 0 (stringToChars (stringSlice i (i + 1) s))
 
 -- The first (module, stdlib name) whose declared signature canonicalises to
 -- `canon`, over the relaxed candidate names in index order — never the

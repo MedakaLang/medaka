@@ -153,3 +153,27 @@ graphemeSplit s = G.split s ++ []
 splitParts : String -> String -> List String
 -- expect-next-line rule-stdlib-reimpl
 splitParts _ s = [s]
+
+-- The stdlib name must meet the rest of the name at a camelCase word boundary:
+-- a suffix begins with an upper-case letter, a prefix is followed by an
+-- upper-case letter or a digit.
+takeN : Int -> List a -> List a
+-- expect-next-line rule-stdlib-reimpl
+takeN _ xs = xs
+
+take2 : Int -> List a -> List a
+-- expect-next-line rule-stdlib-reimpl
+take2 _ xs = xs
+
+reverseList : List a -> List a
+-- expect-next-line rule-stdlib-reimpl
+reverseList xs = xs
+
+-- A name that merely contains a stdlib name inside a word is not a relaxation
+-- of it: `unescape` ends with `escape` and `trimmed` starts with `trim`, yet
+-- both signatures are the stdlib's `String -> String`.
+unescape : String -> String
+unescape s = s
+
+trimmed : String -> String
+trimmed s = s

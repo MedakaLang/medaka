@@ -1,5 +1,5 @@
 # META
-source_lines=542
+source_lines=560
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-stdlib-reimpl: a top-level function that reimplements an exported stdlib function under another name (same declared signature) (STYLE §7a).
@@ -15,6 +15,7 @@ import support.util.{
   escStr, anyList, filterList, reverseL, joinWith, startsWith, endsWith, dedup
 }
 import hash_map.{HashMap, new, get, setInPlace, has}
+import string.{isDigit, isUpperAscii}
 import tools.lint_core.{
   Category(..),
   FileFacts(..),
@@ -75,8 +76,9 @@ rule =
 --   RECALL comes from NAME RELAXATION.  Matching a hand-curated
 --   15-name list EXACTLY makes listReverse / takeN / reverseList — the shapes
 --   people actually write — invisible.  A candidate is any
---   top-level def whose lowercased name has some exported stdlib name (length
---   >= 4, lowercased) as a PREFIX or a SUFFIX.  An exact name match is just the
+--   top-level def whose name has some exported stdlib name (length >= 4, any
+--   case) as a PREFIX or a SUFFIX that meets the rest of the name at a camelCase
+--   word boundary (`relaxesOnto`).  An exact name match is just the
 --   empty-remainder case, so nothing the old curated list caught is lost.
 --
 --   PRECISION comes from SIGNATURE EQUALITY.  Relaxation ALONE yields 1,866
@@ -351,14 +353,30 @@ localNameForStdlibInPath modName stdName (UseWild path) =
 localNameForStdlibInPath _ _ _ = None
 
 -- `user` is a RELAXATION of the stdlib name `std` iff, case-insensitively, it
--- starts or ends with it (listReverse ⊇ `reverse`, takeN ⊇ `take`).  The
+-- is `std` or starts or ends with it at a camelCase word boundary (listReverse
+-- ⊇ `reverse`, takeN ⊇ `take`, take2 ⊇ `take`).  A suffix needs an upper-case
+-- letter where it begins; a prefix needs an upper-case letter or a digit right
+-- after it.  Without the boundary a word that merely contains the name
+-- relaxes onto it (unescape onto `escape`, prefixes onto `prefix`).  The
 -- `>= 4` floor is the noise gate: without it `map`, `id`, `at`, `abs`, `not`
 -- match half the tree by accident (mapValues, idle, absPath).
 relaxesOnto : String -> String -> Bool
 relaxesOnto user std =
   let s = stringToLower std
   let u = stringToLower user
-  stringLength s >= 4 && (startsWith s u || endsWith s u)
+  let k = stringLength s
+  let n = stringLength user
+  k >= 4
+    && (u == s
+      || n > k && startsWith s u && wordStart (charAt k user)
+      || n > k && endsWith s u && isUpperAscii (charAt (n - k) user))
+
+-- A prefix match ends where an upper-case letter or a digit begins.
+wordStart : Char -> Bool
+wordStart c = isUpperAscii c || isDigit c
+
+charAt : Int -> String -> Char
+charAt i s = arrayGetUnsafe 0 (stringToChars (stringSlice i (i + 1) s))
 
 -- The first (module, stdlib name) whose declared signature canonicalises to
 -- `canon`, over the relaxed candidate names in index order — never the
@@ -551,6 +569,7 @@ indexInGo x (y :: ys) i
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "anyList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "setInPlace" false) (mem "has" false))))
+(DUse false (UseGroup ("string") ((mem "isDigit" false) (mem "isUpperAscii" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "stdlibEntriesOf" false) (mem "stdlibIndexNames" false) (mem "factDeclLocs" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "appSpineOf" false) (mem "clausesOf" false) (mem "dedupeNamesLoc" false) (mem "stdlibModuleOfFile" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "nameSetOf" false) (mem "paramNameOf" false) (mem "ruleNameStdlibReimpl" false) (mem "sortUniqS" false) (mem "stripELoc" false) (mem "topDefNameL" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
@@ -616,7 +635,11 @@ indexInGo x (y :: ys) i
 (DFunDef false "localNameForStdlibInPath" ((PVar "modName") (PVar "stdName") (PCon "UseWild" (PVar "path"))) (EIf (EBinOp "==" (EApp (EVar "lastSegOf") (EVar "path")) (EVar "modName")) (EApp (EVar "Some") (EVar "stdName")) (EVar "None")))
 (DFunDef false "localNameForStdlibInPath" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "relaxesOnto" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "relaxesOnto" ((PVar "user") (PVar "std")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "stringToLower") (EVar "std"))) (DoLet false false (PVar "u") (EApp (EVar "stringToLower") (EVar "user"))) (DoExpr (EBinOp "&&" (EBinOp ">=" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 4))) (EBinOp "||" (EApp (EApp (EVar "startsWith") (EVar "s")) (EVar "u")) (EApp (EApp (EVar "endsWith") (EVar "s")) (EVar "u")))))))
+(DFunDef false "relaxesOnto" ((PVar "user") (PVar "std")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "stringToLower") (EVar "std"))) (DoLet false false (PVar "u") (EApp (EVar "stringToLower") (EVar "user"))) (DoLet false false (PVar "k") (EApp (EVar "stringLength") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "user"))) (DoExpr (EBinOp "&&" (EBinOp ">=" (EVar "k") (ELit (LInt 4))) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "u") (EVar "s")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "n") (EVar "k")) (EApp (EApp (EVar "startsWith") (EVar "s")) (EVar "u"))) (EApp (EVar "wordStart") (EApp (EApp (EVar "charAt") (EVar "k")) (EVar "user"))))) (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "n") (EVar "k")) (EApp (EApp (EVar "endsWith") (EVar "s")) (EVar "u"))) (EApp (EVar "isUpperAscii") (EApp (EApp (EVar "charAt") (EBinOp "-" (EVar "n") (EVar "k"))) (EVar "user")))))))))
+(DTypeSig false "wordStart" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "wordStart" ((PVar "c")) (EBinOp "||" (EApp (EVar "isUpperAscii") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))))
+(DTypeSig false "charAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Char"))))
+(DFunDef false "charAt" ((PVar "i") (PVar "s")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "s")))))
 (DTypeSig false "firstMatchingExport" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))))))
 (DFunDef false "firstMatchingExport" ((PVar "idx") (PVar "ownMod") (PVar "name") (PVar "canon") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "std") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "firstMatchingModule") (EVar "ownMod")) (EVar "name")) (EVar "std")) (EVar "canon")) (EApp (EApp (EVar "stdlibEntriesOf") (EVar "idx")) (EVar "std"))) (arm (PCon "Some" (PVar "modName")) () (EApp (EVar "Some") (ETuple (EVar "modName") (EVar "std")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "firstMatchingModule" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyApp (TyCon "Option") (TyCon "String"))))))))
@@ -689,6 +712,7 @@ indexInGo x (y :: ys) i
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "anyList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "setInPlace" false) (mem "has" false))))
+(DUse false (UseGroup ("string") ((mem "isDigit" false) (mem "isUpperAscii" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "stdlibEntriesOf" false) (mem "stdlibIndexNames" false) (mem "factDeclLocs" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "appSpineOf" false) (mem "clausesOf" false) (mem "dedupeNamesLoc" false) (mem "stdlibModuleOfFile" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "nameSetOf" false) (mem "paramNameOf" false) (mem "ruleNameStdlibReimpl" false) (mem "sortUniqS" false) (mem "stripELoc" false) (mem "topDefNameL" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
@@ -754,7 +778,11 @@ indexInGo x (y :: ys) i
 (DFunDef false "localNameForStdlibInPath" ((PVar "modName") (PVar "stdName") (PCon "UseWild" (PVar "path"))) (EIf (EBinOp "==" (EApp (EVar "lastSegOf") (EVar "path")) (EVar "modName")) (EApp (EVar "Some") (EVar "stdName")) (EVar "None")))
 (DFunDef false "localNameForStdlibInPath" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "relaxesOnto" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "relaxesOnto" ((PVar "user") (PVar "std")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "stringToLower") (EVar "std"))) (DoLet false false (PVar "u") (EApp (EVar "stringToLower") (EVar "user"))) (DoExpr (EBinOp "&&" (EBinOp ">=" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 4))) (EBinOp "||" (EApp (EApp (EVar "startsWith") (EVar "s")) (EVar "u")) (EApp (EApp (EVar "endsWith") (EVar "s")) (EVar "u")))))))
+(DFunDef false "relaxesOnto" ((PVar "user") (PVar "std")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "stringToLower") (EVar "std"))) (DoLet false false (PVar "u") (EApp (EVar "stringToLower") (EVar "user"))) (DoLet false false (PVar "k") (EApp (EVar "stringLength") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "user"))) (DoExpr (EBinOp "&&" (EBinOp ">=" (EVar "k") (ELit (LInt 4))) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "u") (EVar "s")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "n") (EVar "k")) (EApp (EApp (EVar "startsWith") (EVar "s")) (EVar "u"))) (EApp (EVar "wordStart") (EApp (EApp (EVar "charAt") (EVar "k")) (EVar "user"))))) (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "n") (EVar "k")) (EApp (EApp (EVar "endsWith") (EVar "s")) (EVar "u"))) (EApp (EVar "isUpperAscii") (EApp (EApp (EVar "charAt") (EBinOp "-" (EVar "n") (EVar "k"))) (EVar "user")))))))))
+(DTypeSig false "wordStart" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "wordStart" ((PVar "c")) (EBinOp "||" (EApp (EVar "isUpperAscii") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))))
+(DTypeSig false "charAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Char"))))
+(DFunDef false "charAt" ((PVar "i") (PVar "s")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "s")))))
 (DTypeSig false "firstMatchingExport" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))))))
 (DFunDef false "firstMatchingExport" ((PVar "idx") (PVar "ownMod") (PVar "name") (PVar "canon") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "std") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "firstMatchingModule") (EVar "ownMod")) (EVar "name")) (EVar "std")) (EVar "canon")) (EApp (EApp (EVar "stdlibEntriesOf") (EVar "idx")) (EVar "std"))) (arm (PCon "Some" (PVar "modName")) () (EApp (EVar "Some") (ETuple (EVar "modName") (EVar "std")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "firstMatchingModule" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyApp (TyCon "Option") (TyCon "String"))))))))
