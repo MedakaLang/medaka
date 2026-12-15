@@ -8,11 +8,11 @@ import types.publish.{TcDiag(..), tcCode, tcMsg}
 import frontend.ast.{Expr(..), Lit(..), Loc(..), TyConOrigin(..)}
 import types.tc_diag_text.{
   aliasArityMsg, ambiguousFieldMsg, backticked, calleeSpelling, derivableIface,
-  discardedValueFix, discardedValueMsg, kindName, locGoalKey, locKey,
-  missingFieldMsg, noImplFoundMsg, optionOfOtherHint, ordinalWord,
-  overAppliedMsg, prependDiagOpt, quotedNames, renderCallArgs, renderKindArrow,
-  starSpelling, unboundVarMsg, undeclaredFieldMsg, unknownCtorMsg,
-  unknownFieldMsg, wideAnnotateHelp, writtenDiag
+  discardedValueFix, discardedValueMsg, fieldOfFunctionMsg, kindName,
+  locGoalKey, locKey, missingFieldMsg, noImplFoundMsg, optionOfOtherHint,
+  ordinalWord, overAppliedMsg, prependDiagOpt, quotedNames, renderCallArgs,
+  renderKindArrow, starSpelling, unboundVarMsg, undeclaredFieldMsg,
+  unknownCtorMsg, unknownFieldMsg, wideAnnotateHelp, writtenDiag
 }
 import types.repr.{Mono(..)}
 import types.tc_mono.{tconBuiltin, tconFrom}
@@ -37,6 +37,11 @@ test "a value and an Option of it are answered with the Option's remedies, eithe
     expectEqual None (optionOfOtherHint str mine),
     expectEqual None (optionOfOtherHint str str),
   ]
+
+test "a field of a function says how a module's names are reached" =
+  expectEqual
+    "no field `script` in `Unit -> List String`: a function has no fields; to use a name a module exports, import it (`import m.{script}`) or qualify it through an alias (`import m as M`, then `M.script`)"
+    (fieldOfFunctionMsg "script" "Unit -> List String")
 
 test "backticked wraps one name and quotedNames joins a list, empty for none" = expectAll
   [

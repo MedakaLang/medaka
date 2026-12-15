@@ -45,6 +45,7 @@ import types.tc_diag_text.{
   missingFieldMsg,
   partialExistentialUpdateMsg,
   undeclaredFieldMsg,
+  fieldOfFunctionMsg,
   unknownFieldMsg,
   unknownRecordMsg,
   updateMultiCtorMsg,
@@ -744,14 +745,15 @@ resolveFieldByOwners mctx te fname =
     Some pair => Some pair
     None => match owners
       [] =>
-        pushTypeError
-          mctx
-          TUnknownField
-          (undeclaredFieldMsg fname (knownReceiver (normalize te)))
+        pushTypeError mctx TUnknownField (noOwnerFieldMsg fname (normalize te))
         None
       _ => match normalize te
         TVar _ => resolveFieldUnknownReceiver mctx fname owners
         _ => resolveFieldAmbiguous mctx te fname owners
+
+noOwnerFieldMsg : String -> Mono -> String
+noOwnerFieldMsg fname (te@(TFun _ _ _)) = fieldOfFunctionMsg fname (ppMono te)
+noOwnerFieldMsg fname te = undeclaredFieldMsg fname (knownReceiver te)
 
 -- The receiver's type as a diagnostic names it, or None while it is still a
 -- variable and so says nothing a reader can use.

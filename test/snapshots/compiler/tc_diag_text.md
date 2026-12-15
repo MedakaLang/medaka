@@ -1,5 +1,5 @@
 # META
-source_lines=1768
+source_lines=1777
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -833,6 +833,15 @@ undeclaredFieldMsg fname receiver =
     Some ty => " in `\{ty}`"
     None => ""
   "no field `\{fname}`\{whose}: no record type in scope declares a field of that name"
+
+-- A field read on a function, which has no fields.  `m.f`, with `m` a module the
+-- file imports names from, reads a field of whatever value is named `m`, such
+-- as the prelude's `args` beside the module `args`; the text says how a module's
+-- names are reached.
+export
+fieldOfFunctionMsg : String -> String -> String
+fieldOfFunctionMsg fname receiver =
+  "no field `\{fname}` in `\{receiver}`: a function has no fields; to use a name a module exports, import it (`import m.{\{fname}}`) or qualify it through an alias (`import m as M`, then `M.\{fname}`)"
 
 -- Dot-access (`p.x`) on a value of a type exported abstractly.  A record head
 -- over such a type (`Point { x }`) never reaches here: it is a constructor
@@ -1996,6 +2005,8 @@ helpText help = Some help
 (DFunDef false "unknownFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "`"))))
 (DTypeSig true "undeclaredFieldMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "undeclaredFieldMsg" ((PVar "fname") (PVar "receiver")) (EBlock (DoLet false false (PVar "whose") (EMatch (EVar "receiver") (arm (PCon "Some" (PVar "ty")) () (EBinOp "++" (EBinOp "++" (ELit (LString " in `")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "whose"))) (ELit (LString ": no record type in scope declares a field of that name"))))))
+(DTypeSig true "fieldOfFunctionMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "fieldOfFunctionMsg" ((PVar "fname") (PVar "receiver")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "receiver"))) (ELit (LString "`: a function has no fields; to use a name a module exports, import it (`import m.{"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "}`) or qualify it through an alias (`import m as M`, then `M."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`)"))))
 (DTypeSig true "abstractFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "abstractFieldMsg" ((PVar "tname") (PVar "fname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "` is exported abstractly, so its field `"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` is not accessible; declare it `public export` to expose its fields"))))
 (DTypeSig true "missingFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -2534,6 +2545,8 @@ helpText help = Some help
 (DFunDef false "unknownFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "`"))))
 (DTypeSig true "undeclaredFieldMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "undeclaredFieldMsg" ((PVar "fname") (PVar "receiver")) (EBlock (DoLet false false (PVar "whose") (EMatch (EVar "receiver") (arm (PCon "Some" (PVar "ty")) () (EBinOp "++" (EBinOp "++" (ELit (LString " in `")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "whose"))) (ELit (LString ": no record type in scope declares a field of that name"))))))
+(DTypeSig true "fieldOfFunctionMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "fieldOfFunctionMsg" ((PVar "fname") (PVar "receiver")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "receiver"))) (ELit (LString "`: a function has no fields; to use a name a module exports, import it (`import m.{"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "}`) or qualify it through an alias (`import m as M`, then `M."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`)"))))
 (DTypeSig true "abstractFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "abstractFieldMsg" ((PVar "tname") (PVar "fname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "` is exported abstractly, so its field `"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` is not accessible; declare it `public export` to expose its fields"))))
 (DTypeSig true "missingFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

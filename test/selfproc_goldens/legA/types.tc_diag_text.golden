@@ -85,6 +85,7 @@ fieldDeclDescr : (String, RecordInfo) -> String
 fieldDeclTypeName : (String, RecordInfo) -> String
 fieldFixFrom : Option Loc -> String -> String -> Option (Loc, String)
 fieldNotInAllCtorsMsg : String -> String -> String -> String
+fieldOfFunctionMsg : String -> String -> String
 fieldPositionDiffersMsg : String -> String -> (String, Int) -> (String, Int) -> String
 fieldTypeDiffersMsg : String -> String -> String -> Mono -> String -> Mono -> String
 findSigTvMap : String -> List (String, Ty, List (String, Mono)) -> Option (List (String, Mono))
