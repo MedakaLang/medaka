@@ -406,15 +406,31 @@ toolchain_fingerprint() {
     "$build_linker" "$linker_version" | hash_stream | cut -d' ' -f1
 }
 FP_TOOLCHAIN="$(toolchain_fingerprint)" || exit 1
+
+# EMITTER HEAP: the initial GC heap stage A links into ./medaka_emitter, through
+# the weak `mdk_gc_initial_heap_bytes` (runtime/medaka_rt.c) the provenance object
+# sets for ./medaka, and to the same 128 MiB. Every `medaka build` and native
+# `medaka test` runs the emitter, which from Boehm's 64 KiB start collects 14 to 46
+# times. Measured on this box over ten emitter calls (hello, six stdlib test
+# files, two bench fixtures, pds/serve), one marker, instructions: 128 MiB cut
+# every one, by 5.7% (pds/serve) to 32% (array_test), at +22 to +104 MB maxrss.
+# 64 MiB made map_test 4.8% worse: fewer collections that land at larger live
+# heaps can cost more, so only a large drop in collections wins reliably.
+# The value is not source, so it rides in the emitter's toolchain stamp and its
+# cache key: changing it relinks a warm tree's emitter.
+EMITTER_GC_HEAP_BYTES=134217728
+EMITTER_LINK_FP="$FP_TOOLCHAIN-heap$EMITTER_GC_HEAP_BYTES"
 echo "build toolchain: $("$CC" --version | head -n 1) ($FP_TOOLCHAIN)"
 
+# The stamped value is $FP_TOOLCHAIN unless a second argument names another
+# (the emitter's carries its heap setting too: see EMITTER HEAP below).
 toolchain_matches() {
-  [ -f "$1" ] && [ "$(cat "$1")" = "$FP_TOOLCHAIN" ]
+  [ -f "$1" ] && [ "$(cat "$1")" = "${2:-$FP_TOOLCHAIN}" ]
 }
 
 stamp_toolchain() {
   mkdir -p "$(dirname "$1")"
-  printf '%s\n' "$FP_TOOLCHAIN" > "$1.new.$$"
+  printf '%s\n' "${2:-$FP_TOOLCHAIN}" > "$1.new.$$"
   mv "$1.new.$$" "$1"
 }
 
@@ -631,7 +647,8 @@ fi
 #     install it found, so without it a cache would serve a static binary to a
 #     shared build, or the reverse.
 #   * $FP_TOOLCHAIN, on BOTH keys — compiler and linker paths and versions. The
-#     CLI combines it with the runtime digest to stay within filename limits.
+#     CLI combines it with the runtime digest to stay within filename limits; the
+#     emitter's key adds $EMITTER_GC_HEAP_BYTES to it (see EMITTER HEAP).
 #   * for the CLI only, $BUILD_COMMIT and $BUILD_DATE, which stage B stamps in
 #     alongside the fingerprint. Two commits can share one
 #     FP_COMPILER (a docs-only commit does), so keying on the fingerprint alone would
@@ -682,7 +699,7 @@ cache_tag() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
 # chosen up front: marker-less stage-A IR degrades to thinlto-nomark-1 and produces a
 # different binary, so it must not be stored under the name of a partitioned one.
 emitter_key_for() {
-  printf 'emitter-%s-%s-%s-gc%s-%s' "$(cache_tag "$FP_FULL")" "$(cache_tag "${EMITTER_OPT:--O2}")" "$(cache_tag "$1")" "$GC_LINK" "$FP_TOOLCHAIN"
+  printf 'emitter-%s-%s-%s-gc%s-%s' "$(cache_tag "$FP_FULL")" "$(cache_tag "${EMITTER_OPT:--O2}")" "$(cache_tag "$1")" "$GC_LINK" "$FP_TOOLCHAIN-heap$EMITTER_GC_HEAP_BYTES"
 }
 EMITTER_KEY="$(emitter_key_for "$PCG_MODE")"
 cli_key_for() {
@@ -806,13 +823,13 @@ cache_evict() {
 EMITTER_STAMP_FP=""
 [ -f "$SRC_STAMP" ] && EMITTER_STAMP_FP="$(cat "$SRC_STAMP" 2>/dev/null)"
 if [ "$FORCE_EMITTER_REBUILD" != "1" ] \
-   && ! { [ -x "$EMITTER" ] && [ "$EMITTER_STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; } \
+   && ! { [ -x "$EMITTER" ] && [ "$EMITTER_STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP" "$EMITTER_LINK_FP"; } \
    && cache_get "$EMITTER_KEY" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP"; then
   echo "stage A: emitter restored from build cache ($EMITTER_KEY) — no seed bootstrap, no rebuild."
   STAMP_NEW="$SRC_STAMP.new.$$"
   printf '%s\n' "$FP_FULL" > "$STAMP_NEW"
   mv "$STAMP_NEW" "$SRC_STAMP"
-  stamp_toolchain "$EMITTER_TOOLCHAIN_STAMP"
+  stamp_toolchain "$EMITTER_TOOLCHAIN_STAMP" "$EMITTER_LINK_FP"
 fi
 
 # ---- COLD START: no native emitter yet -> bootstrap emitter_v0 from the seed ----
@@ -1193,7 +1210,7 @@ emit_graph() {
 # A build-cache hit above already wrote $SRC_STAMP, so it lands in this same skip arm.
 STAMP_FP=""
 [ -f "$SRC_STAMP" ] && STAMP_FP="$(cat "$SRC_STAMP" 2>/dev/null)"
-if [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; then
+if [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP" "$EMITTER_LINK_FP"; then
   echo "stage A: emitter up-to-date (source and toolchain fingerprints unchanged) — skipping rebuild."
 else
   if [ "$FORCE_EMITTER_REBUILD" = "1" ]; then
@@ -1249,10 +1266,18 @@ else
   # Elapsed seconds are logged for the link on both paths (and for stage B's
   # below), so "which codegen path did this build take, and what did it cost"
   # is answerable from any build log without re-running anything.
+  # The heap setting (EMITTER HEAP), a plain object beside the LTO unit like stage
+  # B's provenance object.
+  HEAP_C="$WORK/emitter_heap.c"
+  HEAP_O="$WORK/emitter_heap.o"
+  printf 'const long long mdk_gc_initial_heap_bytes = %s;\n' "$EMITTER_GC_HEAP_BYTES" > "$HEAP_C"
+  if ! "$CC" -c -O2 $GC_SECTION_CFLAGS "$HEAP_C" -o "$HEAP_O" 2>"$WORK/heap.err"; then
+    echo "FAIL (clang emitter_heap.c): $(cat "$WORK/heap.err")"; exit 1
+  fi
   LINK_A_T0="$(date +%s)"
   if [ -n "$PCG_BIN" ]; then
     echo "stage A: $PCG_MODE codegen ($MEDAKA_CODEGEN_JOBS jobs, $PCG_BIN) -> $EMITTER ..."
-    if ! pcg_link "$EMIT_LL" "$EMIT_NEW" "${EMITTER_OPT:--O2}" "$WORK/emitA-cc.err"; then
+    if ! pcg_link "$EMIT_LL" "$EMIT_NEW" "${EMITTER_OPT:--O2}" "$WORK/emitA-cc.err" "$HEAP_O"; then
       rm -f "$EMIT_NEW"
       echo "FAIL ($PCG_MODE codegen, fresh emitter): $(cat "$WORK/emitA-cc.err")"; exit 1
     fi
@@ -1262,7 +1287,7 @@ else
     # "which codegen path did this build take" is only answerable from a log when
     # the answer happens to be "thinlto".
     echo "stage A: plain clang ${EMITTER_OPT:--O2} link (parallel codegen disabled or its LLVM tools not found) -> $EMITTER ..."
-    if ! "$CC" -pthread "${EMITTER_OPT:--O2}" $GC_SECTION_CFLAGS $GC_CFLAGS "$EMIT_LL" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$EMIT_NEW" 2>"$WORK/emitA-cc.err"; then
+    if ! "$CC" -pthread "${EMITTER_OPT:--O2}" "$HEAP_O" $GC_SECTION_CFLAGS $GC_CFLAGS "$EMIT_LL" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$EMIT_NEW" 2>"$WORK/emitA-cc.err"; then
       rm -f "$EMIT_NEW"
       echo "FAIL (clang fresh emitter): $(cat "$WORK/emitA-cc.err")"; exit 1
     fi
@@ -1382,7 +1407,8 @@ else
   # The fourth line is the compiler-only GC heap pre-expansion (runtime/medaka_rt.c
   # mdk_gc_init). 128 MiB: measured on this box, the trivial `check` and parser.mdk
   # `check` CPU drop ~20-30% at 128M-256M, while 16M-32M leave most of it behind.
-  # Only ./medaka carries this; user programs and the emitter stay at the weak 0.
+  # ./medaka_emitter links the same value from stage A (EMITTER HEAP); user
+  # programs stay at the weak 0.
   printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\n' \
     "$FP_COMPILER" "$BUILD_COMMIT" "$BUILD_DATE" > "$PROV_C"
   if ! "$CC" -c -O2 $GC_SECTION_CFLAGS "$PROV_C" -o "$PROV_O" 2>"$WORK/prov.err"; then
@@ -1450,7 +1476,7 @@ fi
 STAMP_NEW="$SRC_STAMP.new.$$"
 printf '%s\n' "$FP_FULL" > "$STAMP_NEW"
 mv "$STAMP_NEW" "$SRC_STAMP"
-stamp_toolchain "$EMITTER_TOOLCHAIN_STAMP"
+stamp_toolchain "$EMITTER_TOOLCHAIN_STAMP" "$EMITTER_LINK_FP"
 
 # ...and the same for the CLI, recording FP_COMPILER — the value stage B bakes in.
 # Written on both stage-B paths: after a real link it records the fresh provenance,
