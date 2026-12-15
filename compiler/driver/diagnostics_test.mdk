@@ -2249,6 +2249,17 @@ test "a project run's warnings drop the carried guard rows, a check's keep every
       (kept ProjectRunWarnings),
   ]
 
+test "a module named by an unbound name is kept though it exports none of them" =
+  expectEqual
+    [("list", []), ("json_decode", ["list"])]
+    (exportsAmong
+      ["list"]
+      [
+        ("list", "export\nhead : Int\nhead = 1\n"),
+        ("json_decode", "export\nlist : Int\nlist = 1\n"),
+        ("other", "export\nfar : Int\nfar = 1\n"),
+      ])
+
 test "a module is read for the values and the types it exports, not its constructors" =
   let shapes =
     "public export data Shape = Circle Int\n\ndata Hidden = Hidden\n\nexport\narea : Shape -> Int\narea _ = 0\n\nside : Int\nside = 1\n"

@@ -525,6 +525,25 @@ test "a rename is offered from the modules it is meant in and no other" = expect
         "isPrefixOf"),
   ]
 
+-- `list.get` with no `import list`: `list` is answered as the module the file
+-- does not import, ahead of `json_decode`'s decoder of that name, whatever
+-- nearer spelling the edit distance found: the module is the likelier meaning.
+test "an unbound name that is a library module's id is answered with that module" =
+  let exports = [("json_decode", ["list", "int"]), ("list", ["get", "head"])]
+  let answer name sug =
+    map ppResError (withStdlibExports exports [UnboundVariable name None sug])
+  expectAll [
+    expectEqual
+      [
+        "unbound variable `list`: `list` is a module this file does not import; write `import list.{name}` to bind a name of it, or `import list as M` and `M.name`; for a value named `list`, add `import json_decode.{list}`",
+      ]
+      (answer "list" None),
+    expectEqual (answer "list" None) (answer "list" (Some "lst")),
+    expectEqual
+      ["unbound variable `int`; add `import json_decode.{int}`"]
+      (answer "int" None),
+  ]
+
 test "no name has two answers in the alias tables, and no answer is itself a row" =
   let prelude = haskellValueAliases ++ foreignValueAliases
   let written = map fst prelude ++ map fst libraryRenames

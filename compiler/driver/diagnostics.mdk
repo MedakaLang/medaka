@@ -288,11 +288,17 @@ sourceMentioning root names mid = match moduleFileOf [] [root] mid
   None => []
   Some file => match readFile file
     Ok src =>
-      if any (n => isSome (stringIndexOf n src)) names then [(mid, src)] else []
+      if contains mid names
+        || any (n => isSome (stringIndexOf n src)) names then
+        [(mid, src)]
+      else
+        []
     Err _ => []
 
 -- (module id, which of `names` it exports) for each module source given, with
--- modules that export none of them, or fail to parse, left out.
+-- modules that export none of them, or fail to parse, left out.  A module whose
+-- id is one of `names` is kept with what it exports of them, none included: an
+-- unbound `list` in `list.get` is answered with the module (`hintFromExports`).
 export
 exportsAmong : List String ->
   List (String, String) ->
@@ -307,7 +313,7 @@ moduleExportsAmong names (mid, src) = match parseResult src
   Ok decls =>
     let exported = exportedValueNames decls ++ exportedTypeNames decls
     match filterList (n => contains n names) exported
-      [] => []
+      [] => if contains mid names then [(mid, [])] else []
       found => [(mid, found)]
 
 -- Convert a typecheck error `TcDiag` to a Diag.  #159: the code, span, and any

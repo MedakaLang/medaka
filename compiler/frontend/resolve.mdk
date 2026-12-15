@@ -236,6 +236,11 @@ public export data ResError =
   -- the message is a static how-to (ERROR-QUALITY: point at the fix, not a
   -- guess).
   | UnboundVariableIsModule String (Option Loc)
+  -- an unbound name that is the id of a library module this file does not
+  -- import (`list.get` with no `import list`), with the modules that export a
+  -- value of that name, offered after the module (`json_decode` exports a
+  -- decoder named `list`).
+  | UnboundVariableIsUnimportedModule String (List String) (Option Loc)
   -- an alias-qualified reference (`Alias.name`) that fails to resolve, while the
   -- BARE suffix `name` resolves elsewhere in scope (the prelude, or another
   -- module) — the aliased module supplies an `impl` for that method but does
@@ -485,6 +490,7 @@ resErrorLoc (UnboundVariable _ l _) = l
 resErrorLoc (UnboundVariableExported _ _ l) = l
 resErrorLoc (UnboundVariableRenamed _ _ _ l) = l
 resErrorLoc (UnboundVariableIsModule _ l) = l
+resErrorLoc (UnboundVariableIsUnimportedModule _ _ l) = l
 resErrorLoc (UnboundQualifiedElsewhere _ _ _ l) = l
 resErrorLoc (UnboundQualifiedMember _ _ _ l _) = l
 resErrorLoc (UnknownConstructor _ l _) = l
@@ -1420,10 +1426,14 @@ withStdlibExports [] errs = errs
 withStdlibExports exports errs = map (hintFromExports exports) errs
 
 hintFromExports : List (String, List String) -> ResError -> ResError
-hintFromExports exports (UnboundVariable n l s) =
-  if spellingNs n == NsCtor then
-    UnboundVariable n l s
-  else match sortUniqS (flatMap (matchesExport n) exports)
+hintFromExports exports (UnboundVariable n l s)
+  | spellingNs n == NsCtor = UnboundVariable n l s
+  | any (row => fst row == n) exports =
+    UnboundVariableIsUnimportedModule
+      n
+      (sortUniqS (flatMap (matchesExport n) exports))
+      l
+  | otherwise = match sortUniqS (flatMap (matchesExport n) exports)
     [] => renamedHint exports n l s
     mods => UnboundVariableExported n mods l
 hintFromExports exports (UnboundVariableExported n imported l) =
@@ -3661,6 +3671,8 @@ resErrorSexp (UnboundVariableRenamed n sug ms _) =
   "(UnboundVariableRenamed \{escStr n} \{escStr sug} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnboundVariableIsModule n _) =
   "(UnboundVariableIsModule \{escStr n})"
+resErrorSexp (UnboundVariableIsUnimportedModule n ms _) =
+  "(UnboundVariableIsUnimportedModule \{escStr n} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnboundQualifiedElsewhere n a b _) =
   "(UnboundQualifiedElsewhere \{escStr n} \{escStr a} \{escStr b})"
 resErrorSexp (UnboundQualifiedMember n m b _ _) =
@@ -3900,6 +3912,11 @@ ppResError (UnboundVariableRenamed n sug ms _) =
   "unbound variable `\{n}`; did you mean `\{sug}`? add \{importChoices sug ms}"
 ppResError (UnboundVariableIsModule n _) =
   "unbound variable `\{n}`: `\{n}` is an imported module, not a value; write `import \{n}.{name}` to bind a name of it, or `import \{n} as M` and `M.name`"
+ppResError (UnboundVariableIsUnimportedModule n ms _) =
+  let valueNote = match ms
+    [] => ""
+    _ => "; for a value named `\{n}`, add \{importChoices n ms}"
+  "unbound variable `\{n}`: `\{n}` is a module this file does not import; write `import \{n}.{name}` to bind a name of it, or `import \{n} as M` and `M.name`\{valueNote}"
 ppResError (UnboundQualifiedElsewhere n a b _) =
   "unbound variable `\{n}`: the module aliased as `\{a}` does not define `\{b}`; write `\{b}` unqualified"
 ppResError (UnboundQualifiedMember n m b _ s) =
@@ -4090,6 +4107,7 @@ resErrorCode (UnboundVariable _ _ _) = RUnbound
 resErrorCode (UnboundVariableExported _ _ _) = RUnbound
 resErrorCode (UnboundVariableRenamed _ _ _ _) = RUnbound
 resErrorCode (UnboundVariableIsModule _ _) = RUnbound
+resErrorCode (UnboundVariableIsUnimportedModule _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedMember _ _ _ _ _) = RUnbound
 resErrorCode (UnknownConstructor _ _ _) = RUnknownCtor

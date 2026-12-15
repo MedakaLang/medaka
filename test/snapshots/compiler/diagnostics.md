@@ -1,5 +1,5 @@
 # META
-source_lines=4031
+source_lines=4037
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -292,11 +292,17 @@ sourceMentioning root names mid = match moduleFileOf [] [root] mid
   None => []
   Some file => match readFile file
     Ok src =>
-      if any (n => isSome (stringIndexOf n src)) names then [(mid, src)] else []
+      if contains mid names
+        || any (n => isSome (stringIndexOf n src)) names then
+        [(mid, src)]
+      else
+        []
     Err _ => []
 
 -- (module id, which of `names` it exports) for each module source given, with
--- modules that export none of them, or fail to parse, left out.
+-- modules that export none of them, or fail to parse, left out.  A module whose
+-- id is one of `names` is kept with what it exports of them, none included: an
+-- unbound `list` in `list.get` is answered with the module (`hintFromExports`).
 export
 exportsAmong : List String ->
   List (String, String) ->
@@ -311,7 +317,7 @@ moduleExportsAmong names (mid, src) = match parseResult src
   Ok decls =>
     let exported = exportedValueNames decls ++ exportedTypeNames decls
     match filterList (n => contains n names) exported
-      [] => []
+      [] => if contains mid names then [(mid, [])] else []
       found => [(mid, found)]
 
 -- Convert a typecheck error `TcDiag` to a Diag.  #159: the code, span, and any
@@ -4085,11 +4091,11 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "sourcesMentioning" (PWild PWild (PList)) (EListLit))
 (DFunDef false "sourcesMentioning" ((PVar "root") (PVar "ids") (PVar "names")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "sourceMentioning") (EVar "root")) (EVar "names"))) (EVar "ids")))
 (DTypeSig false "sourceMentioning" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))
-(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))))) (EVar "names")) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
+(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))))) (EVar "names"))) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
 (DTypeSig true "exportsAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "exportsAmong" ((PVar "names") (PVar "srcs")) (EApp (EApp (EVar "flatMap") (EApp (EVar "moduleExportsAmong") (EVar "names"))) (EVar "srcs")))
 (DTypeSig false "moduleExportsAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "moduleExportsAmong" ((PVar "names") (PTuple (PVar "mid") (PVar "src"))) (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "decls")) () (EBlock (DoLet false false (PVar "exported") (EBinOp "++" (EApp (EVar "exportedValueNames") (EVar "decls")) (EApp (EVar "exportedTypeNames") (EVar "decls")))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "names")))) (EVar "exported")) (arm (PList) () (EListLit)) (arm (PVar "found") () (EListLit (ETuple (EVar "mid") (EVar "found"))))))))))
+(DFunDef false "moduleExportsAmong" ((PVar "names") (PTuple (PVar "mid") (PVar "src"))) (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "decls")) () (EBlock (DoLet false false (PVar "exported") (EBinOp "++" (EApp (EVar "exportedValueNames") (EVar "decls")) (EApp (EVar "exportedTypeNames") (EVar "decls")))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "names")))) (EVar "exported")) (arm (PList) () (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EListLit (ETuple (EVar "mid") (EListLit))) (EListLit))) (arm (PVar "found") () (EListLit (ETuple (EVar "mid") (EVar "found"))))))))))
 (DTypeSig true "diagOfTypeError" (TyFun (TyCon "TcDiag") (TyCon "Diag")))
 (DFunDef false "diagOfTypeError" ((PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "help")) (EApp (EApp (EVar "map") (EVar "fixOfLocRepl")) (EVar "fix"))))
 (DTypeSig false "fixOfLocRepl" (TyFun (TyTuple (TyCon "Loc") (TyCon "String")) (TyCon "Fix")))
@@ -4773,11 +4779,11 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "sourcesMentioning" (PWild PWild (PList)) (EListLit))
 (DFunDef false "sourcesMentioning" ((PVar "root") (PVar "ids") (PVar "names")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "sourceMentioning") (EVar "root")) (EVar "names"))) (EVar "ids")))
 (DTypeSig false "sourceMentioning" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))
-(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))))) (EVar "names")) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
+(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))))) (EVar "names"))) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
 (DTypeSig true "exportsAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "exportsAmong" ((PVar "names") (PVar "srcs")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "moduleExportsAmong") (EVar "names"))) (EVar "srcs")))
 (DTypeSig false "moduleExportsAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "moduleExportsAmong" ((PVar "names") (PTuple (PVar "mid") (PVar "src"))) (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "decls")) () (EBlock (DoLet false false (PVar "exported") (EBinOp "++" (EApp (EVar "exportedValueNames") (EVar "decls")) (EApp (EVar "exportedTypeNames") (EVar "decls")))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "names")))) (EVar "exported")) (arm (PList) () (EListLit)) (arm (PVar "found") () (EListLit (ETuple (EVar "mid") (EVar "found"))))))))))
+(DFunDef false "moduleExportsAmong" ((PVar "names") (PTuple (PVar "mid") (PVar "src"))) (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "decls")) () (EBlock (DoLet false false (PVar "exported") (EBinOp "++" (EApp (EVar "exportedValueNames") (EVar "decls")) (EApp (EVar "exportedTypeNames") (EVar "decls")))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "names")))) (EVar "exported")) (arm (PList) () (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EListLit (ETuple (EVar "mid") (EListLit))) (EListLit))) (arm (PVar "found") () (EListLit (ETuple (EVar "mid") (EVar "found"))))))))))
 (DTypeSig true "diagOfTypeError" (TyFun (TyCon "TcDiag") (TyCon "Diag")))
 (DFunDef false "diagOfTypeError" ((PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "help")) (EApp (EApp (EMethodRef "map") (EVar "fixOfLocRepl")) (EVar "fix"))))
 (DTypeSig false "fixOfLocRepl" (TyFun (TyTuple (TyCon "Loc") (TyCon "String")) (TyCon "Fix")))
