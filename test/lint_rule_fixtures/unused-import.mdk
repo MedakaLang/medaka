@@ -22,17 +22,13 @@ import list.{dropFirst, useA, useB}
 import list.{useC, dropMiddle, useD}
 -- expect-next-line rule-unused-import
 import list.{useE, useF, dropLast}
--- expect-next-line rule-unused-import x2
-import string.{dropBoth1, dropBoth2}
--- expect-next-line rule-unused-import
-import math.{dropSole}
 -- expect-next-line rule-unused-import
 import list.{blockProse, useJ}
 -- expect-next-line rule-unused-import unfixed
 import set.{dropWithComment, -- kept note
   useI}
 -- expect-next-line rule-unused-import unfixed
-import crypto.sha256.{dropDotted}
+import set.{dropTrailing} -- trailing note
 -- lint-disable-next-line rule-unused-import
 import set.{dropSuppressed}
 import list.{
@@ -40,6 +36,20 @@ import list.{
   -- expect-next-line rule-unused-import
   dropMultiLine,
   useH,
+}
+-- A line whose names are all unused goes whole.  These come last: the
+-- `unfixed` lines above must keep their numbers under the fix.
+-- expect-next-line rule-unused-import x2
+import string.{dropBoth1, dropBoth2}
+-- expect-next-line rule-unused-import
+import math.{dropSole}
+-- expect-next-line rule-unused-import
+import crypto.sha256.{dropDotted}
+-- expect-at-line 51 rule-unused-import
+-- expect-at-line 52 rule-unused-import
+import list.{
+  dropMulti1,
+  dropMulti2,
 }
 
 -- > takeDoc 1 [1, 2]
