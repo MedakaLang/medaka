@@ -69,9 +69,9 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 --   read, when that read is the head of such an application, and dropped;
 -- - (R7) a `match` on an `if`, a `match` or a block whose every result is such a
 --   constructor is pushed into those results, each becoming the arm it selects,
---   when no arm is selected twice and no selected arm reads a name bound on the
---   way to its result (GHC's case-of-case, without the join points that copying
---   an arm would need).  A `let` of such an `if` that the `match` then reads is
+--   when no selected arm reads a name bound on the way to its result and every
+--   arm selected more than once is small enough to copy (GHC's case-of-case
+--   with dupable alternatives; a larger arm would need a join point).  A `let` of such an `if` that the `match` then reads is
 --   not rewritten: only the `if` written as the scrutinee is;
 -- - (R8) a `match` on a name that a non-recursive `let`, or a top-level value,
 --   binds to a saturated constructor application becomes the arm its decision
@@ -93,7 +93,11 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 --   a type argument no field carries can differ, and no engine represents
 --   one.  R9 runs once, over the whole program after the other rules settle,
 --   and not in `simplifyExpr`: an arm it rewrites no longer ends in a
---   constructor, which R7 reads.
+--   constructor, which R7 reads;
+-- - (R10) a non-recursive `let` of a variable followed at once by a `match` on
+--   that variable, whose arms do not read it, becomes the `match` on the `let`'s
+--   right-hand side, which R5 and R7 then read, as GHC inlines a binding used
+--   once.  The value is computed at the same point, once.
 --
 -- Work duplication.  A bound value is substituted only where it is consumed on
 -- the spot.  A lambda lands only as the head of an application R6 reduces in the
@@ -103,8 +107,9 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 -- A lambda moves when that application is its binding's one read, and the
 -- binding is then dropped.  A lambda that the binding keeps for other reads (a
 -- top-level value's, or a local read more than once) is copied only when it has
--- at most `copyBudget` nodes: the copy duplicates code, not an allocation.  A
--- recursive `let` is neither substituted nor read through.
+-- at most `copyBudget` nodes: the copy duplicates code, not an allocation.  An
+-- arm R7 copies lands on paths of which exactly one runs.  A recursive `let` is
+-- neither substituted nor read through.
 --
 -- The rules run to a fixpoint, bounded at `maxRounds` rounds.  Arithmetic is not
 -- folded: a fixed-width wrap and an `Int` overflow are obligations of the
@@ -114,7 +119,8 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 maxRounds : Int
 maxRounds = 4
 
--- The node count of a lambda R8 may copy into an arm while its binding stays.
+-- The node count of a lambda R8 may copy into an arm while its binding stays,
+-- and of the extra copies of an arm R7 may make.
 copyBudget : Int
 copyBudget = 48
 
@@ -307,6 +313,8 @@ step _ fires _ (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
     (map (answer => fired fires (CLit (LBool answer))) (compareInts op a b))
 step _ fires _ (e@(CApp (CLam pats body) args _)) =
   optionOr e (map (out => fired fires out) (boundBlock pats args body))
+step _ fires _ (CLet False (PVar y _ _) rhs (CDecision (CVar x _) arms tree))
+  | x == y && not (armsRead x arms) = fired fires (CDecision rhs arms tree)
 step facts fires _ (e@(CLet False (pat@(PVar y _ bid)) rhs body)) =
   match atomFor facts.binders bid rhs
     Some atom =>
@@ -322,7 +330,10 @@ step _ fires _ (e@(CLet False (PTuple pats) rhs body)) =
       (stmts => fired fires (CBlock (stmts ++ [CSExpr body])))
       (splitTuple pats rhs body))
 step facts fires _ (CBlock stmts) =
-  CBlock (bindStmts facts.ctors fires (stepStmts facts.binders fires stmts))
+  CBlock
+    (scrutineeLet
+      fires
+      (bindStmts facts.ctors fires (stepStmts facts.binders fires stmts)))
 step facts fires scope (e@(CDecision scrut arms tree)) =
   match knownDecision facts scrut arms tree
     Some known => fired fires known
@@ -668,14 +679,14 @@ assignsIn _ _ = False
 
 -- [scrut], an `if`, a `match` or a block, with each of its results replaced by
 -- the arm of the decision on [arms] and [tree] that the result selects.  `None`
--- unless every result is a known constructor `knownArm` resolves, no arm is
--- selected by two results (its body would be copied), and no selected arm reads
+-- unless every result is a known constructor `knownArm` resolves, an arm
+-- selected by two results is within the copy budget, and no selected arm reads
 -- a name bound on the way to its result (the binder would capture the read).
 -- The scrutinee's own tests, guards, failures and statements stay where they
 -- are, so everything runs in the order it did, and the arms no result selects
 -- are dropped unrun.
 caseOfCase : SimplifyFacts -> List CArm -> CTree -> CExpr -> Option CExpr
-caseOfCase facts arms tree scrut = withoutCopies (pushedRoot scrut)
+caseOfCase facts arms tree scrut = withinCopyBudget arms (pushedRoot scrut)
   where
     pushedRoot e = if resultForm e then pushed [] e else None
     -- [e] with its results replaced, and the arms they select in result order;
@@ -730,11 +741,39 @@ captures : List String -> Option CArm -> Bool
 captures bound (Some (CArm _ _ body)) = mentions bound body
 captures _ _ = True
 
--- The pushed expression, when no arm is selected by two results.
-withoutCopies : Option (CExpr, List Int) -> Option CExpr
-withoutCopies (Some (out, picked))
-  | all (same => length same == 1) (group (sort picked)) = Some out
-withoutCopies _ = None
+-- The pushed expression, when each arm that two or more results select is
+-- small enough to copy: its extra copies together have at most `copyBudget`
+-- nodes.  Only one copy runs, so a copy duplicates code, not work (GHC's
+-- dupable alternatives).
+withinCopyBudget : List CArm -> Option (CExpr, List Int) -> Option CExpr
+withinCopyBudget arms (Some (out, picked))
+  | all (copiesFit arms) (group (sort picked)) = Some out
+withinCopyBudget _ _ = None
+
+-- The arm selected once per entry of [same] fits its copies in `copyBudget`.
+copiesFit : List CArm -> List Int -> Bool
+copiesFit _ [_] = True
+copiesFit arms (i :: rest) = match get i arms
+  Some (CArm _ _ body) => length rest * nodeCount body <= copyBudget
+  _ => False
+copiesFit _ [] = True
+
+-- R10 over a block: its last two statements, a `let` of a variable and a decision
+-- on that variable whose arms do not read it, become the decision on the `let`'s
+-- right-hand side.  Nothing runs between the two, so the value is computed at
+-- the same point, once.
+scrutineeLet : Ref Int -> List CStmt -> List CStmt
+scrutineeLet fires stmts = match reverseL stmts
+  (CSExpr (CDecision (CVar x _) arms tree)) :: (CSLet False (PVar y _ _) rhs) :: revLead =>
+    if x == y && not (armsRead x arms) then
+      fired fires (reverseL (CSExpr (CDecision rhs arms tree) :: revLead))
+    else
+      stmts
+  _ => stmts
+
+-- Some arm of a decision reads [x], in its pattern, a guard or its body.
+armsRead : String -> List CArm -> Bool
+armsRead x arms = mentions [x] (CDecision (CLit LUnit) arms (CTLeaf 0))
 
 -- The comparison operators `CBinPrim` carries (`llvm_emit.intPred`).
 compareInts : String -> Int -> Int -> Option Bool

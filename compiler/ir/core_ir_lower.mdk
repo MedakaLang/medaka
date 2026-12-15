@@ -1781,7 +1781,21 @@ emitPassesWith specialize =
             c.pcNoInline
             c.pcFacts.pfBinders)
           p),
-      namedPass "simplify" (c p =>
+      namedPass
+        "simplify"
+        (c p => typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
+      -- a second round reads each callee as the first round left it, so a call
+      -- of a function whose own calls were inlined is judged by that body, as
+      -- GHC's simplifier iterates over unfoldings it has already simplified
+      namedPass "reinline-small-calls" (c p =>
+        typedOnly
+          c.pcLowering
+          (inlineCallsFor
+            (if c.pcInterpreted then EverySmallCall else PayingCalls)
+            c.pcNoInline
+            c.pcFacts.pfBinders)
+          p),
+      namedPass "resimplify" (c p =>
         typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
       namedPass "direct-sole-impl" (c p =>
         typedOnly
