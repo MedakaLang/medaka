@@ -668,6 +668,9 @@ mismatch.
 
 `let _ = writeFile …` also compiles, and throws the `Err` away without a word. The
 house style keeps `let _ =` inside `do` blocks; in a plain block, unwrap or match.
+A failure that is acceptable is dropped with `bestEffort`, which takes the reason
+first, as text the reader of the call can see:
+`bestEffort "the lock file may already be gone" (removeFile lockPath)`.
 
 ```medaka
 main =
@@ -1241,6 +1244,9 @@ Env = ["MEDAKA", "MEDAKA_ROOT"]
 
 Without it every test of the file is refused, the ones that start nothing
 included, so tests that run the program are best kept in a file of their own.
+A test of that file that uses `withScratchDir` reads and writes files at a path
+known only when it runs, so the policy grants those too, with `FileRead = true`
+and `FileWrite = true`.
 
 What a test writes with `println` or `eprintln` is kept out of the report while
 the test passes. When it fails, both are printed under its `FAIL` line, so a
