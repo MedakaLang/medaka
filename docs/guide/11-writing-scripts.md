@@ -331,7 +331,9 @@ for standard input and a time limit in milliseconds: build the options from
 standard output and standard error while it runs, and answers how it ended with
 what each stream held. When the limit passes it asks the child's whole process group
 to stop, kills the group 200 ms later if it has not, and answers `TimedOut` with what
-the child had written until then.
+the child had written until then. `outputLimit = Some n` keeps at most `n` bytes of each
+stream: a child that writes more is stopped the same way, and the answer is
+`OutputLimited`, so a child that never stops writing cannot fill this program's memory.
 
 The program is an absolute path, run with no shell and no search of `PATH` (`findProgram`,
 below, does the search). The child
@@ -347,6 +349,7 @@ describe : RunEnd -> String
 describe (Ended (Exited code)) = "exit \{code}"
 describe (Ended (Signalled n _)) = "killed by signal \{n}"
 describe (TimedOut _) = "stopped at the time limit"
+describe (OutputLimited _) = "stopped at the output limit"
 
 limited : (program : String) ->
   List String ->

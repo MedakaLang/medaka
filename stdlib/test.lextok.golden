@@ -276,7 +276,7 @@ IDENT "a"
 NEWLINE
 IDENT "stringConcat"
 LBRACKET
-INTERP_OPEN "expected and got first differ at character "
+INTERP_OPEN "the printed forms first differ at character "
 IDENT "k"
 PLUS
 INT 1

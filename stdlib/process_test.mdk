@@ -388,6 +388,50 @@ test "run ends a child that never reads while its input is pending" =
     Ok r => expectEqual (TimedOut (Signalled 15 False)) r.outcome
     Err e => fail (debug e)
 
+test "an output limit stops a child that never stops writing and keeps its first bytes" =
+  let (answer, took) =
+    timed (_ => run "/bin/sh" { sh "yes" | outputLimit = Some 10 })
+  expectAll [
+    expectEqual
+      (Ok RunResult {
+        outcome = OutputLimited (Signalled 15 False),
+        out = "y\ny\ny\ny\ny\n",
+        err = "",
+      })
+      answer,
+    expectTrue (took < 5.0),
+  ]
+
+test "an output limit holds for standard error as well" =
+  expectEqual
+    (Ok RunResult {
+      outcome = OutputLimited (Signalled 15 False),
+      out = "out\n",
+      err = "e\ne\n",
+    })
+    (run "/bin/sh" { sh "echo out; while :; do echo e >&2; done" |
+      outputLimit = Some 4,
+    })
+
+test "output that reaches the limit exactly lets the child end by itself" =
+  expectEqual
+    (Ok (ended 0 "quick\n" ""))
+    (run "/bin/sh" { sh "echo quick" | outputLimit = Some 6 })
+
+test "an output limit of zero stops the child at its first byte" =
+  expectEqual
+    (Ok RunResult {
+      outcome = OutputLimited (Signalled 15 False),
+      out = "",
+      err = "",
+    })
+    (run "/bin/sh" { sh "echo x; sleep 30" | outputLimit = Some 0 })
+
+test "runStreaming hands on no more than the output limit" =
+  expectEqual
+    (Ok (OutputLimited (Signalled 15 False)), "y\ny\n", "")
+    (streamed "/bin/sh" { sh "yes" | outputLimit = Some 4 })
+
 -- Whether the process `pid` has gone: it has no entry, or it is a zombie
 -- that only awaits its parent.
 gone : Int -> Int -> <FileRead, Clock> Bool

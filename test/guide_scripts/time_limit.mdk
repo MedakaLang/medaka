@@ -4,6 +4,7 @@ describe : RunEnd -> String
 describe (Ended (Exited code)) = "exit \{code}"
 describe (Ended (Signalled n _)) = "killed by signal \{n}"
 describe (TimedOut _) = "stopped at the time limit"
+describe (OutputLimited _) = "stopped at the output limit"
 
 limited : (program : String) ->
   List String ->

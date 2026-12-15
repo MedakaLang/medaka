@@ -1,5 +1,5 @@
 # META
-source_lines=538
+source_lines=582
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
@@ -392,6 +392,50 @@ test "run ends a child that never reads while its input is pending" =
     Ok r => expectEqual (TimedOut (Signalled 15 False)) r.outcome
     Err e => fail (debug e)
 
+test "an output limit stops a child that never stops writing and keeps its first bytes" =
+  let (answer, took) =
+    timed (_ => run "/bin/sh" { sh "yes" | outputLimit = Some 10 })
+  expectAll [
+    expectEqual
+      (Ok RunResult {
+        outcome = OutputLimited (Signalled 15 False),
+        out = "y\ny\ny\ny\ny\n",
+        err = "",
+      })
+      answer,
+    expectTrue (took < 5.0),
+  ]
+
+test "an output limit holds for standard error as well" =
+  expectEqual
+    (Ok RunResult {
+      outcome = OutputLimited (Signalled 15 False),
+      out = "out\n",
+      err = "e\ne\n",
+    })
+    (run "/bin/sh" { sh "echo out; while :; do echo e >&2; done" |
+      outputLimit = Some 4,
+    })
+
+test "output that reaches the limit exactly lets the child end by itself" =
+  expectEqual
+    (Ok (ended 0 "quick\n" ""))
+    (run "/bin/sh" { sh "echo quick" | outputLimit = Some 6 })
+
+test "an output limit of zero stops the child at its first byte" =
+  expectEqual
+    (Ok RunResult {
+      outcome = OutputLimited (Signalled 15 False),
+      out = "",
+      err = "",
+    })
+    (run "/bin/sh" { sh "echo x; sleep 30" | outputLimit = Some 0 })
+
+test "runStreaming hands on no more than the output limit" =
+  expectEqual
+    (Ok (OutputLimited (Signalled 15 False)), "y\ny\n", "")
+    (streamed "/bin/sh" { sh "yes" | outputLimit = Some 4 })
+
 -- Whether the process `pid` has gone: it has no entry, or it is a zombie
 -- that only awaits its parent.
 gone : Int -> Int -> <FileRead, Clock> Bool
@@ -592,6 +636,11 @@ test "environment has no entry with an empty name" =
 (DTest false "a time limit at the end of Int is a limit never reached" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "quick\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo quick"))) ((fa "timeoutMs" (EApp (EVar "Some") (ELit (LInt 4611686018427387903)))))))))
 (DTest false "a time limit of zero ends the child at the first look" (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "sleep 30"))) ((fa "timeoutMs" (EApp (EVar "Some") (ELit (LInt 0))))))) (arm (PCon "Ok" (PVar "r")) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "TimedOut") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (EFieldAccess (EVar "r") "outcome"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EApp (EVar "debug") (EVar "e"))))))
 (DTest false "run ends a child that never reads while its input is pending" (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "sleep 30"))) ((fa "input" (EApp (EVar "Some") (EApp (EApp (EVar "repeat") (ELit (LInt 1048576))) (ELit (LString "x"))))) (fa "timeoutMs" (EApp (EVar "Some") (ELit (LInt 200))))))) (arm (PCon "Ok" (PVar "r")) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "TimedOut") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (EFieldAccess (EVar "r") "outcome"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EApp (EVar "debug") (EVar "e"))))))
+(DTest false "an output limit stops a child that never stops writing and keeps its first bytes" (EBlock (DoLet false false (PTuple (PVar "answer") (PVar "took")) (EApp (EVar "timed") (ELam (PWild) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "yes"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 10)))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "OutputLimited") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (fa "out" (ELit (LString "y\ny\ny\ny\ny\n"))) (fa "err" (ELit (LString ""))))))) (EVar "answer")) (EApp (EVar "expectTrue") (EBinOp "<" (EVar "took") (ELit (LFloat 5.0)))))))))
+(DTest false "an output limit holds for standard error as well" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "OutputLimited") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (fa "out" (ELit (LString "out\n"))) (fa "err" (ELit (LString "e\ne\n"))))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo out; while :; do echo e >&2; done"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 4)))))))))
+(DTest false "output that reaches the limit exactly lets the child end by itself" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "quick\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo quick"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 6)))))))))
+(DTest false "an output limit of zero stops the child at its first byte" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "OutputLimited") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (fa "out" (ELit (LString ""))) (fa "err" (ELit (LString ""))))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo x; sleep 30"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 0)))))))))
+(DTest false "runStreaming hands on no more than the output limit" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "OutputLimited") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (ELit (LString "y\ny\n")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "yes"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 4)))))))))
 (DTypeSig false "gone" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("FileRead" "Clock") None (TyCon "Bool")))))
 (DFunDef false "gone" (PWild (PLit (LInt 0))) (EVar "False"))
 (DFunDef false "gone" ((PVar "pid") (PVar "tries")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (ELit (LString "/proc/")) (EApp (EVar "$core.display") (EVar "pid"))) (ELit (LString "/stat")))) (arm (PCon "Err" PWild) () (EVar "True")) (arm (PCon "Ok" (PVar "stat")) () (EIf (EApp (EApp (EVar "contains") (ELit (LString ") Z "))) (EVar "stat")) (EVar "True") (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 20)))) (DoExpr (EApp (EApp (EVar "gone") (EVar "pid")) (EBinOp "-" (EVar "tries") (ELit (LInt 1))))))))))
@@ -671,6 +720,11 @@ test "environment has no entry with an empty name" =
 (DTest false "a time limit at the end of Int is a limit never reached" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "quick\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo quick"))) ((fa "timeoutMs" (EApp (EVar "Some") (ELit (LInt 4611686018427387903)))))))))
 (DTest false "a time limit of zero ends the child at the first look" (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "sleep 30"))) ((fa "timeoutMs" (EApp (EVar "Some") (ELit (LInt 0))))))) (arm (PCon "Ok" (PVar "r")) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "TimedOut") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (EFieldAccess (EVar "r") "outcome"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EApp (EMethodRef "debug") (EVar "e"))))))
 (DTest false "run ends a child that never reads while its input is pending" (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "sleep 30"))) ((fa "input" (EApp (EVar "Some") (EApp (EApp (EVar "repeat") (ELit (LInt 1048576))) (ELit (LString "x"))))) (fa "timeoutMs" (EApp (EVar "Some") (ELit (LInt 200))))))) (arm (PCon "Ok" (PVar "r")) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "TimedOut") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (EFieldAccess (EVar "r") "outcome"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EApp (EMethodRef "debug") (EVar "e"))))))
+(DTest false "an output limit stops a child that never stops writing and keeps its first bytes" (EBlock (DoLet false false (PTuple (PVar "answer") (PVar "took")) (EApp (EVar "timed") (ELam (PWild) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "yes"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 10)))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "OutputLimited") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (fa "out" (ELit (LString "y\ny\ny\ny\ny\n"))) (fa "err" (ELit (LString ""))))))) (EVar "answer")) (EApp (EVar "expectTrue") (EBinOp "<" (EVar "took") (ELit (LFloat 5.0)))))))))
+(DTest false "an output limit holds for standard error as well" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "OutputLimited") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (fa "out" (ELit (LString "out\n"))) (fa "err" (ELit (LString "e\ne\n"))))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo out; while :; do echo e >&2; done"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 4)))))))))
+(DTest false "output that reaches the limit exactly lets the child end by itself" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "quick\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo quick"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 6)))))))))
+(DTest false "an output limit of zero stops the child at its first byte" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "OutputLimited") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (fa "out" (ELit (LString ""))) (fa "err" (ELit (LString ""))))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo x; sleep 30"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 0)))))))))
+(DTest false "runStreaming hands on no more than the output limit" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "OutputLimited") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (ELit (LString "y\ny\n")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "yes"))) ((fa "outputLimit" (EApp (EVar "Some") (ELit (LInt 4)))))))))
 (DTypeSig false "gone" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("FileRead" "Clock") None (TyCon "Bool")))))
 (DFunDef false "gone" (PWild (PLit (LInt 0))) (EVar "False"))
 (DFunDef false "gone" ((PVar "pid") (PVar "tries")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (ELit (LString "/proc/")) (EApp (EVar "$core.display") (EVar "pid"))) (ELit (LString "/stat")))) (arm (PCon "Err" PWild) () (EVar "True")) (arm (PCon "Ok" (PVar "stat")) () (EIf (EApp (EApp (EVar "contains") (ELit (LString ") Z "))) (EVar "stat")) (EVar "True") (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 20)))) (DoExpr (EApp (EApp (EVar "gone") (EVar "pid")) (EBinOp "-" (EVar "tries") (ELit (LInt 1))))))))))
