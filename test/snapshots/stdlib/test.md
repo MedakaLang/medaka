@@ -1,5 +1,5 @@
 # META
-source_lines=706
+source_lines=749
 stages=DESUGAR,MARK
 # SOURCE
 {- | Assertions for unit tests.
@@ -11,6 +11,7 @@ stages=DESUGAR,MARK
    and `prop` declarations. `runTests` runs a list of tests from an ordinary
    program instead. -}
 
+import array.{sliceClamped}
 import list.{last}
 import math.{approxEq}
 import string.{contains, lines, startsWith, stripSuffix, unlines}
@@ -86,6 +87,9 @@ expectSatisfies what p x =
 {- | Passes when the two values are equal.
 
    The operands and the message render both values in their `debug` form.
+   When the two renderings are long, the message starts at the first
+   character where they differ, with a little of each around it, and then
+   gives both in full on lines of their own.
 
    > expectEqual 42 42
    Pass "42" "42"
@@ -96,7 +100,46 @@ expectEqual : (Eq a, Debug a) => a -> a -> Expectation
 expectEqual expected actual =
   let e = debug expected
   let a = debug actual
-  if eq expected actual then Pass e a else Fail "expected \{e} but got \{a}" e a
+  if eq expected actual then Pass e a else Fail (equalFailure e a) e a
+
+-- The message for two renderings that differ: the one line `expected e but
+-- got a` while that is short enough to read, else one that starts where they
+-- first differ.
+equalFailure : String -> String -> String
+equalFailure e a
+  | stringLength e + stringLength a <= 160 = "expected \{e} but got \{a}"
+  | otherwise =
+    let k = firstDifference e a
+    stringConcat [
+      "expected and got first differ at character \{k + 1}: expected ",
+      around k e,
+      " but got ",
+      around k a,
+      "\nexpected: \{e}\ngot: \{a}",
+    ]
+
+-- The index of the first character where [e] and [a] differ, or the length of
+-- the shorter when it is a prefix of the other.
+firstDifference : String -> String -> Int
+firstDifference e a = go 0
+  where
+    ce = stringToChars e
+    ca = stringToChars a
+    n = min (arrayLength ce) (arrayLength ca)
+    go i
+      | i < n && arrayGetUnsafe i ce == arrayGetUnsafe i ca = go (i + 1)
+      | otherwise = i
+
+-- Up to 40 characters of [s] on each side of index [k], in backquotes, with
+-- `…` where it goes on.
+around : Int -> String -> String
+around k s =
+  let cs = stringToChars s
+  let lo = max 0 (k - 40)
+  let hi = min (arrayLength cs) (k + 40)
+  let before = if lo > 0 then "…" else ""
+  let after = if hi < arrayLength cs then "…" else ""
+  "`\{before}\{stringFromChars (sliceClamped lo hi cs)}\{after}`"
 
 {- | Passes when the two values differ.
 
@@ -710,6 +753,7 @@ prop "holds is True for a pass and False for a fail" (n : Int) (m : String) =
   holds pass && holds (expectEqual n n) && not (holds (fail m))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("math") ((mem "approxEq" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "lines" false) (mem "startsWith" false) (mem "stripSuffix" false) (mem "unlines" false))))
@@ -729,7 +773,13 @@ prop "holds is True for a pass and False for a fail" (n : Int) (m : String) =
 (DTypeSig true "expectSatisfies" (TyConstrained ((cstr "Debug" (TyVar "a"))) (TyFun (TyCon "String") (TyFun (TyFun (TyVar "a") (TyCon "Bool")) (TyFun (TyVar "a") (TyCon "Expectation"))))))
 (DFunDef false "expectSatisfies" ((PVar "what") (PVar "p") (PVar "x")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "debug") (EVar "x"))) (DoExpr (EIf (EApp (EVar "p") (EVar "x")) (EApp (EApp (EVar "Pass") (EVar "what")) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "")))) (EVar "what")) (EVar "a"))))))
 (DTypeSig true "expectEqual" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Debug" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Expectation")))))
-(DFunDef false "expectEqual" ((PVar "expected") (PVar "actual")) (EBlock (DoLet false false (PVar "e") (EApp (EVar "debug") (EVar "expected"))) (DoLet false false (PVar "a") (EApp (EVar "debug") (EVar "actual"))) (DoExpr (EIf (EApp (EApp (EVar "eq") (EVar "expected")) (EVar "actual")) (EApp (EApp (EVar "Pass") (EVar "e")) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "")))) (EVar "e")) (EVar "a"))))))
+(DFunDef false "expectEqual" ((PVar "expected") (PVar "actual")) (EBlock (DoLet false false (PVar "e") (EApp (EVar "debug") (EVar "expected"))) (DoLet false false (PVar "a") (EApp (EVar "debug") (EVar "actual"))) (DoExpr (EIf (EApp (EApp (EVar "eq") (EVar "expected")) (EVar "actual")) (EApp (EApp (EVar "Pass") (EVar "e")) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EApp (EApp (EVar "equalFailure") (EVar "e")) (EVar "a"))) (EVar "e")) (EVar "a"))))))
+(DTypeSig false "equalFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "equalFailure" ((PVar "e") (PVar "a")) (EIf (EBinOp "<=" (EBinOp "+" (EApp (EVar "stringLength") (EVar "e")) (EApp (EVar "stringLength") (EVar "a"))) (ELit (LInt 160))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString ""))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "firstDifference") (EVar "e")) (EVar "a"))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "expected and got first differ at character ")) (EApp (EVar "$core.display") (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (ELit (LString ": expected "))) (EApp (EApp (EVar "around") (EVar "k")) (EVar "e")) (ELit (LString " but got ")) (EApp (EApp (EVar "around") (EVar "k")) (EVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\nexpected: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "\ngot: "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString ""))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "firstDifference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
+(DFunDef false "firstDifference" ((PVar "e") (PVar "a")) (ELetGroup ((lgb "ce" (clause () (EApp (EVar "stringToChars") (EVar "e")))) (lgb "ca" (clause () (EApp (EVar "stringToChars") (EVar "a")))) (lgb "n" (clause () (EApp (EApp (EVar "min") (EApp (EVar "arrayLength") (EVar "ce"))) (EApp (EVar "arrayLength") (EVar "ca"))))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "i") (EVar "n")) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "ce")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "ca")))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DTypeSig false "around" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "around" ((PVar "k") (PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "lo") (EApp (EApp (EVar "max") (ELit (LInt 0))) (EBinOp "-" (EVar "k") (ELit (LInt 40))))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "min") (EApp (EVar "arrayLength") (EVar "cs"))) (EBinOp "+" (EVar "k") (ELit (LInt 40))))) (DoLet false false (PVar "before") (EIf (EBinOp ">" (EVar "lo") (ELit (LInt 0))) (ELit (LString "…")) (ELit (LString "")))) (DoLet false false (PVar "after") (EIf (EBinOp "<" (EVar "hi") (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LString "…")) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "before"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "stringFromChars") (EApp (EApp (EApp (EVar "sliceClamped") (EVar "lo")) (EVar "hi")) (EVar "cs"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "after"))) (ELit (LString "`"))))))
 (DTypeSig true "expectNotEqual" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Debug" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Expectation")))))
 (DFunDef false "expectNotEqual" ((PVar "expected") (PVar "actual")) (EBlock (DoLet false false (PVar "e") (EApp (EVar "debug") (EVar "expected"))) (DoLet false false (PVar "a") (EApp (EVar "debug") (EVar "actual"))) (DoExpr (EIf (EApp (EApp (EVar "neq") (EVar "expected")) (EVar "actual")) (EApp (EApp (EVar "Pass") (EVar "e")) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (ELit (LString "expected values to differ but both were ")) (EVar "a"))) (EVar "e")) (EVar "a"))))))
 (DTypeSig true "expectLessThan" (TyConstrained ((cstr "Ord" (TyVar "a")) (cstr "Debug" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Expectation")))))
@@ -834,6 +884,7 @@ prop "holds is True for a pass and False for a fail" (n : Int) (m : String) =
 (DProp false "holds is True for a pass and False for a fail" ((pp "n" (TyCon "Int")) (pp "m" (TyCon "String"))) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "holds") (EVar "pass")) (EApp (EVar "holds") (EApp (EApp (EVar "expectEqual") (EVar "n")) (EVar "n")))) (EApp (EVar "not") (EApp (EVar "holds") (EApp (EVar "fail") (EVar "m"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("math") ((mem "approxEq" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "lines" false) (mem "startsWith" false) (mem "stripSuffix" false) (mem "unlines" false))))
@@ -853,7 +904,13 @@ prop "holds is True for a pass and False for a fail" (n : Int) (m : String) =
 (DTypeSig true "expectSatisfies" (TyConstrained ((cstr "Debug" (TyVar "a"))) (TyFun (TyCon "String") (TyFun (TyFun (TyVar "a") (TyCon "Bool")) (TyFun (TyVar "a") (TyCon "Expectation"))))))
 (DFunDef false "expectSatisfies" ((PVar "what") (PVar "p") (PVar "x")) (EBlock (DoLet false false (PVar "a") (EApp (EMethodRef "debug") (EVar "x"))) (DoExpr (EIf (EApp (EVar "p") (EVar "x")) (EApp (EApp (EVar "Pass") (EVar "what")) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "")))) (EVar "what")) (EVar "a"))))))
 (DTypeSig true "expectEqual" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Debug" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Expectation")))))
-(DFunDef false "expectEqual" ((PVar "expected") (PVar "actual")) (EBlock (DoLet false false (PVar "e") (EApp (EMethodRef "debug") (EVar "expected"))) (DoLet false false (PVar "a") (EApp (EMethodRef "debug") (EVar "actual"))) (DoExpr (EIf (EApp (EApp (EMethodRef "eq") (EVar "expected")) (EVar "actual")) (EApp (EApp (EVar "Pass") (EVar "e")) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "")))) (EVar "e")) (EVar "a"))))))
+(DFunDef false "expectEqual" ((PVar "expected") (PVar "actual")) (EBlock (DoLet false false (PVar "e") (EApp (EMethodRef "debug") (EVar "expected"))) (DoLet false false (PVar "a") (EApp (EMethodRef "debug") (EVar "actual"))) (DoExpr (EIf (EApp (EApp (EMethodRef "eq") (EVar "expected")) (EVar "actual")) (EApp (EApp (EVar "Pass") (EVar "e")) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EApp (EApp (EVar "equalFailure") (EVar "e")) (EVar "a"))) (EVar "e")) (EVar "a"))))))
+(DTypeSig false "equalFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "equalFailure" ((PVar "e") (PVar "a")) (EIf (EBinOp "<=" (EBinOp "+" (EApp (EVar "stringLength") (EVar "e")) (EApp (EVar "stringLength") (EVar "a"))) (ELit (LInt 160))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString ""))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "firstDifference") (EVar "e")) (EVar "a"))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "expected and got first differ at character ")) (EApp (EVar "$core.display") (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (ELit (LString ": expected "))) (EApp (EApp (EVar "around") (EVar "k")) (EVar "e")) (ELit (LString " but got ")) (EApp (EApp (EVar "around") (EVar "k")) (EVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\nexpected: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "\ngot: "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString ""))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "firstDifference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
+(DFunDef false "firstDifference" ((PVar "e") (PVar "a")) (ELetGroup ((lgb "ce" (clause () (EApp (EVar "stringToChars") (EVar "e")))) (lgb "ca" (clause () (EApp (EVar "stringToChars") (EVar "a")))) (lgb "n" (clause () (EApp (EApp (EMethodRef "min") (EApp (EVar "arrayLength") (EVar "ce"))) (EApp (EVar "arrayLength") (EVar "ca"))))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "i") (EVar "n")) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "ce")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "ca")))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DTypeSig false "around" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "around" ((PVar "k") (PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "lo") (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EBinOp "-" (EVar "k") (ELit (LInt 40))))) (DoLet false false (PVar "hi") (EApp (EApp (EMethodRef "min") (EApp (EVar "arrayLength") (EVar "cs"))) (EBinOp "+" (EVar "k") (ELit (LInt 40))))) (DoLet false false (PVar "before") (EIf (EBinOp ">" (EVar "lo") (ELit (LInt 0))) (ELit (LString "…")) (ELit (LString "")))) (DoLet false false (PVar "after") (EIf (EBinOp "<" (EVar "hi") (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LString "…")) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "before"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "stringFromChars") (EApp (EApp (EApp (EVar "sliceClamped") (EVar "lo")) (EVar "hi")) (EVar "cs"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "after"))) (ELit (LString "`"))))))
 (DTypeSig true "expectNotEqual" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Debug" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Expectation")))))
 (DFunDef false "expectNotEqual" ((PVar "expected") (PVar "actual")) (EBlock (DoLet false false (PVar "e") (EApp (EMethodRef "debug") (EVar "expected"))) (DoLet false false (PVar "a") (EApp (EMethodRef "debug") (EVar "actual"))) (DoExpr (EIf (EApp (EApp (EDictApp "neq") (EVar "expected")) (EVar "actual")) (EApp (EApp (EVar "Pass") (EVar "e")) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (ELit (LString "expected values to differ but both were ")) (EVar "a"))) (EVar "e")) (EVar "a"))))))
 (DTypeSig true "expectLessThan" (TyConstrained ((cstr "Ord" (TyVar "a")) (cstr "Debug" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Expectation")))))

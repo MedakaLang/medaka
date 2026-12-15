@@ -115,6 +115,9 @@ expectEqual expected actual
 Passes when the two values are equal.
 
 The operands and the message render both values in their `debug` form.
+When the two renderings are long, the message starts at the first
+character where they differ, with a little of each around it, and then
+gives both in full on lines of their own.
 
 ```medaka
 > expectEqual 42 42

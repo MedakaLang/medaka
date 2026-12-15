@@ -281,6 +281,7 @@ roster = [
         "expectGolden \"stdlib/no-such-golden-doctest-fixture.golden\" \"hello\"",
     ],
   ),
+  ("test_test", Runs 5),
   (
     "test_process",
     Refused 0 (externs ["runCommand", "runCommandBatch"]),
