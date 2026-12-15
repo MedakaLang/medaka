@@ -948,3 +948,362 @@ prop "a bad line after n good lines is reported as line n + 1" (n : Int) =
   let k = floorMod n 60
   parse (goodLines k ++ "bad line")
     == Err "line \{k + 1}: expected '=' in: bad line"
+
+-- ── Inline tables ────────────────────────────────────────────────────────────
+
+closedMsg : String -> String
+closedMsg name =
+  "inline table '\{name}' is not closed: it ends with '}' on the line it starts (TOML 1.0 allows no newline inside the braces)"
+
+oneMeaning : String -> String -> String
+oneMeaning key table =
+  "'\{key}' is written as a key on line 1 and as the table `\{table}` on line 2; a TOML document gives a name one meaning"
+
+caseStr : Int -> String -> Toml -> Option String
+caseStr i key doc = flatMap (getString key) (tableEntry "case" i doc)
+
+test "an inline table under a section qualifies its members under the key" =
+  expectEqual
+    (Ok
+      (Toml [
+        ("package.env.LANG", TString "C"),
+        ("package.env.n", TInt 1),
+        ("package.env.ok", TBool True),
+        ("package.env.ps", TArray ["p", "q"]),
+        ("package.name", TString "x"),
+      ]))
+    (parse
+      "[package]\nenv = { LANG = \"C\", n = 1, ok = true, ps = [\"p\", \"q\"] }\nname = \"x\"")
+
+test "an inline table at the top level has no section prefix" =
+  expectEqual
+    (Ok (Toml [("env.LANG", TString "C")]))
+    (parse "env = { LANG = \"C\" }")
+
+test "an inline table under the i-th array-of-tables entry" =
+  let src =
+    "[[case]]\nname = \"a\"\nenv = { LANG = \"C\" }\n[[case]]\nname = \"b\"\nenv = { LANG = \"D\", X = \"1\" }"
+  expectEqual
+    (Ok
+      (Toml [
+        ("case.0.name", TString "a"),
+        ("case.0.env.LANG", TString "C"),
+        ("case.1.name", TString "b"),
+        ("case.1.env.LANG", TString "D"),
+        ("case.1.env.X", TString "1"),
+      ]))
+    (parse src)
+
+test "tableEntry sees an inline table's members under the entry" =
+  let src = "[[case]]\nenv = { LANG = \"C\" }\n[[case]]\nenv = { X = \"1\" }"
+  expectOkThen
+    (doc =>
+      expectEqual
+        [Some "C", None, None, Some "1"]
+        [
+          caseStr 0 "env.LANG" doc,
+          caseStr 0 "env.X" doc,
+          caseStr 1 "env.LANG" doc,
+          caseStr 1 "env.X" doc,
+        ])
+    (parse src)
+
+test "inline tables nest" = expectEach [
+  (
+    "two deep",
+    expectEqual (Ok (Toml [("a.b.c", TInt 1)])) (parse "a = { b = { c = 1 } }"),
+  ),
+  (
+    "beside a sibling and under a section",
+    expectEqual
+      (Ok (Toml [("s.a.b.c", TBool False), ("s.a.d", TString "e")]))
+      (parse "[s]\na = { b = { c = false }, d = \"e\" }"),
+  ),
+  (
+    "an empty table inside a table",
+    expectEqual (Ok (Toml [("a.n", TInt 2)])) (parse "a = { e = {}, n = 2 }"),
+  ),
+]
+
+test "the spaces around an inline table's parts are free" = expectEach [
+  (
+    "none at all",
+    expectEqual (Ok (Toml [("a.b", TInt 1)])) (parse "a={b=1}"),
+  ),
+  (
+    "many, and tabs",
+    expectEqual
+      (Ok (Toml [("a.b", TInt 1), ("a.c", TInt 2)]))
+      (parse "a =  {\tb  =  1 ,c=2\t}  "),
+  ),
+]
+
+test "a string in an inline table may hold a comma, a brace and a hash" =
+  expectEqual
+    (Ok (Toml [("a.b", TString "x, y} # z"), ("a.c", TInt 1)]))
+    (parse "a = { b = \"x, y} # z\", c = 1 } # a comment")
+
+test "an array in an inline table may hold commas and closing brackets" =
+  expectEqual
+    (Ok (Toml [("a.b", TArray ["x,", "]", "}"]), ("a.c", TInt 1)]))
+    (parse "a = { b = [\"x,\", \"]\", \"}\"], c = 1 }")
+
+test "an inline table's keys are bare, basic-quoted or literal-quoted" = expectEach
+  [
+    (
+      "a quoted member holding a dot is quoted in the name",
+      expectEqual
+        (Ok
+          (Toml [
+            ("s.env.\"a.b\"", TInt 1),
+            ("s.env.\"c.d\"", TInt 2),
+            ("s.env.ef", TInt 3),
+          ]))
+        (parse "[s]\nenv = { \"a.b\" = 1, 'c.d' = 2, \"e\\u0066\" = 3 }"),
+    ),
+    (
+      "a quoted key holding a dot names the table",
+      expectEqual
+        (Ok (Toml [("s.\"x.y\".a", TInt 1)]))
+        (parse "[s]\n\"x.y\" = { a = 1 }"),
+    ),
+    (
+      "a nested quoted key",
+      expectEqual
+        (Ok (Toml [("a.\"b.c\".d", TInt 1)]))
+        (parse "a = { \"b.c\" = { d = 1 } }"),
+    ),
+  ]
+
+test "an empty inline table defines its key's table and adds no values" = expectEach
+  [
+    ("alone", expectEqual (Ok (Toml [])) (parse "env = {}")),
+    ("with a space", expectEqual (Ok (Toml [])) (parse "env = { }")),
+    (
+      "beside the keys around it",
+      expectEqual
+        (Ok (Toml [("s.a", TInt 1), ("s.b", TInt 2)]))
+        (parse "[s]\na = 1\nenv = {}\nb = 2"),
+    ),
+    (
+      "no lookup finds it",
+      expectEqual (Ok None) (map (getString "s.env") (parse "[s]\nenv = {}")),
+    ),
+  ]
+
+test "an inline table is closed: a header or another definition of its name is refused" = expectEach
+  [
+    (
+      "a header after it",
+      expectEqual
+        (Err "line 2: \{oneMeaning "env" "env"}")
+        (parse "env = { LANG = \"C\" }\n[env]\nX = \"1\""),
+    ),
+    (
+      "a header after an empty one",
+      expectEqual
+        (Err "line 2: \{oneMeaning "env" "env"}")
+        (parse "env = {}\n[env]"),
+    ),
+    (
+      "a sub-table header after it",
+      expectEqual
+        (Err
+          "line 3: 's.env' is written as a key on line 2 and as the table `s.env.sub` on line 3; a TOML document gives a name one meaning")
+        (parse "[s]\nenv = { a = 1 }\n[s.env.sub]"),
+    ),
+    (
+      "a nested table is closed too",
+      expectEqual
+        (Err "line 2: \{oneMeaning "a" "a.b"}")
+        (parse "a = { b = { c = 1 } }\n[a.b]"),
+    ),
+    (
+      "an array-of-tables header after it",
+      expectEqual
+        (Err "line 2: \{oneMeaning "env" "env"}")
+        (parse "env = {}\n[[env]]"),
+    ),
+    (
+      "the same key as an inline table twice",
+      expectEqual
+        (Err
+          "line 2: key 'env' is defined twice (first on line 1); a TOML document defines a key once")
+        (parse "env = { a = 1 }\nenv = { b = 2 }"),
+    ),
+    (
+      "an inline table after a plain key",
+      expectEqual
+        (Err
+          "line 2: key 'env' is defined twice (first on line 1); a TOML document defines a key once")
+        (parse "env = 1\nenv = {}"),
+    ),
+    (
+      "a plain key after an inline table",
+      expectEqual
+        (Err
+          "line 2: key 'env' is defined twice (first on line 1); a TOML document defines a key once")
+        (parse "env = {}\nenv = 1"),
+    ),
+    (
+      "a table of the same name under another section is another name",
+      expectEqual
+        (Ok (Toml [("a.env.x", TInt 1), ("b.env.x", TInt 1)]))
+        (parse "[a]\nenv = { x = 1 }\n[b]\nenv = { x = 1 }"),
+    ),
+  ]
+
+test "a member defined twice in one inline table is refused" = expectEach [
+  (
+    "a repeated key",
+    expectEqual
+      (Err
+        "line 2: key 's.env.a' is defined twice on this line; an inline table defines each member once")
+      (parse "[s]\nenv = { a = 1, a = 2 }"),
+  ),
+  (
+    "a table and a value of one name",
+    expectEqual
+      (Err
+        "line 1: key 'env.a' is defined twice on this line; an inline table defines each member once")
+      (parse "env = { a = { x = 1 }, a = 2 }"),
+  ),
+  (
+    "under two spellings",
+    expectEqual
+      (Err
+        "line 1: key 'env.a' is defined twice on this line; an inline table defines each member once")
+      (parse "env = { a = 1, \"a\" = 2 }"),
+  ),
+  (
+    "parseKeepingRepeats keeps both",
+    expectEqual
+      (Ok (Toml [("env.a", TInt 1), ("env.a", TInt 2)]))
+      (parseKeepingRepeats "env = { a = 1, a = 2 }"),
+  ),
+]
+
+test "an inline table's malformed forms are refused with their line" = expectEach
+  [
+    (
+      "a trailing comma",
+      expectEqual
+        (Err
+          "line 2: inline table 'env' ends with a comma: TOML 1.0 allows no ',' before '}'")
+        (parse "[s]\nenv = { a = 1, }"),
+    ),
+    (
+      "a trailing comma after a space",
+      expectEqual
+        (Err
+          "line 1: inline table 'env' ends with a comma: TOML 1.0 allows no ',' before '}'")
+        (parse "env = { a = 1 , }"),
+    ),
+    (
+      "a lone comma",
+      expectEqual
+        (Err "line 1: expected a key in the inline table 'env', found: ','")
+        (parse "env = { , }"),
+    ),
+    (
+      "a newline after the brace",
+      expectEqual
+        (Err "line 1: \{closedMsg "env"}")
+        (parse "env = {\n  a = 1\n}"),
+    ),
+    (
+      "a newline after a comma",
+      expectEqual
+        (Err "line 1: \{closedMsg "env"}")
+        (parse "env = { a = 1,\n  b = 2 }"),
+    ),
+    (
+      "an unterminated brace",
+      expectEqual (Err "line 2: \{closedMsg "env"}") (parse "\nenv = { a = 1"),
+    ),
+    (
+      "a lone brace",
+      expectEqual (Err "line 1: \{closedMsg "env"}") (parse "env = {"),
+    ),
+    (
+      "an unterminated nested brace",
+      expectEqual
+        (Err "line 1: \{closedMsg "env.b"}")
+        (parse "env = { b = { c = 1"),
+    ),
+    (
+      "an unterminated outer brace after a nested one",
+      expectEqual
+        (Err "line 1: \{closedMsg "env"}")
+        (parse "env = { b = { c = 1 }"),
+    ),
+    (
+      "a missing comma",
+      expectEqual
+        (Err
+          "line 1: expected ',' or '}' in the inline table 'env', found: 'b'")
+        (parse "env = { a = 1 b = 2 }"),
+    ),
+    (
+      "a missing equals sign",
+      expectEqual
+        (Err "line 1: expected '=' after key 'a' in the inline table 'env'")
+        (parse "env = { a }"),
+    ),
+    (
+      "a missing value",
+      expectEqual
+        (Err "line 1: missing value for key: env.a")
+        (parse "env = { a = }"),
+    ),
+    (
+      "an empty key",
+      expectEqual
+        (Err "line 1: empty key: write a key before '='")
+        (parse "env = { = 1 }"),
+    ),
+    (
+      "a dotted key",
+      expectEqual
+        (Err
+          "line 1: key 'a' in the inline table 'env' is followed by '.': a dotted key is not supported, nest a table instead")
+        (parse "env = { a.b = 1 }"),
+    ),
+    (
+      "text after the closing brace",
+      expectEqual
+        (Err "line 1: trailing content after value for key 'env': junk")
+        (parse "env = { a = 1 } junk"),
+    ),
+    (
+      "a float member",
+      expectEqual
+        (Err
+          "line 1: unsupported value for key 'env.a': 1.5 (a float is not read; quote it to carry its text)")
+        (parse "env = { a = 1.5 }"),
+    ),
+    (
+      "a bad member string names the member",
+      expectErrContains
+        "invalid string for key 'env.a': unknown escape '\\q'"
+        (parse "env = { a = \"\\q\" }"),
+    ),
+    (
+      "an array of integers as a member",
+      expectErrContains
+        "array for key 'env.a' holds an item that is not a quoted string"
+        (parse "env = { a = [1] }"),
+    ),
+    (
+      "an inline table in an array",
+      expectErrContains
+        "array for key 'env.a' holds an item that is not a quoted string (it starts with '{')"
+        (parse "env = { a = [{ b = 1 }] }"),
+    ),
+  ]
+
+prop "an inline table reads as the same members under a table header" (n : Int) (b : Bool) =
+  let v = intToString n
+  let flag = if b then "true" else "false"
+  parse "[s]\nk = { a = \"\{v}\", b = \{v}, c = \{flag}, d = [\"\{v}\"] }"
+    == parse "[s.k]\na = \"\{v}\"\nb = \{v}\nc = \{flag}\nd = [\"\{v}\"]"

@@ -2090,6 +2090,16 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
+TYPE
+UPPER "Member"
+EQUAL
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Option"
+UPPER "TomlValue"
+RPAREN
+NEWLINE
 IDENT "parseKv"
 COLON
 UPPER "String"
@@ -2097,9 +2107,8 @@ ARROW
 UPPER "Result"
 UPPER "String"
 LPAREN
-UPPER "String"
-COMMA
-UPPER "TomlValue"
+UPPER "List"
+UPPER "Member"
 RPAREN
 NEWLINE
 IDENT "parseKv"
@@ -2215,25 +2224,18 @@ COLON
 UPPER "Array"
 UPPER "Char"
 ARROW
-INDENT
 UPPER "Int"
 ARROW
-NEWLINE
 UPPER "String"
 ARROW
-NEWLINE
 UPPER "Int"
 ARROW
-NEWLINE
 UPPER "Result"
 UPPER "String"
 LPAREN
-UPPER "String"
-COMMA
-UPPER "TomlValue"
+UPPER "List"
+UPPER "Member"
 RPAREN
-NEWLINE
-DEDENT
 NEWLINE
 IDENT "keyedValue"
 IDENT "arr"
@@ -2252,28 +2254,11 @@ NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
-INDENT
-IDENT "map"
-LPAREN
-IDENT "read"
-FAT_ARROW
-LPAREN
-IDENT "segmentName"
-IDENT "key"
-COMMA
-IDENT "snd"
-IDENT "read"
-RPAREN
-RPAREN
-LPAREN
 IDENT "parseKvValue"
 IDENT "arr"
 IDENT "n"
 IDENT "valStart"
 IDENT "key"
-RPAREN
-NEWLINE
-DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -2525,9 +2510,8 @@ ARROW
 UPPER "Result"
 UPPER "String"
 LPAREN
-UPPER "String"
-COMMA
-UPPER "TomlValue"
+UPPER "List"
+UPPER "Member"
 RPAREN
 NEWLINE
 IDENT "noKey"
@@ -2688,25 +2672,18 @@ COLON
 UPPER "Array"
 UPPER "Char"
 ARROW
-INDENT
 UPPER "Int"
 ARROW
-NEWLINE
 UPPER "Int"
 ARROW
-NEWLINE
 UPPER "String"
 ARROW
-NEWLINE
 UPPER "Result"
 UPPER "String"
 LPAREN
-UPPER "String"
-COMMA
-UPPER "TomlValue"
+UPPER "List"
+UPPER "Member"
 RPAREN
-NEWLINE
-DEDENT
 NEWLINE
 IDENT "parseKvValue"
 IDENT "arr"
@@ -2729,6 +2706,83 @@ IDENT "key"
 RBRACKET
 RPAREN
 NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "{"
+EQUAL
+IDENT "parseKvInline"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "key"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+IDENT "map"
+LPAREN
+IDENT "read"
+FAT_ARROW
+LBRACKET
+LPAREN
+IDENT "segmentName"
+IDENT "key"
+COMMA
+UPPER "Some"
+LPAREN
+IDENT "snd"
+IDENT "read"
+RPAREN
+RPAREN
+RBRACKET
+RPAREN
+LPAREN
+IDENT "parseKvPlain"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "key"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "parseKvPlain"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "TomlValue"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "parseKvPlain"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "key"
+INDENT
 PIPE
 IDENT "arrayGetUnsafe"
 IDENT "i"
@@ -2764,6 +2818,1100 @@ IDENT "n"
 IDENT "i"
 RPAREN
 IDENT "key"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "parseKvInline"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "List"
+UPPER "Member"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "parseKvInline"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "key"
+EQUAL
+DO
+INDENT
+LPAREN
+IDENT "members"
+COMMA
+IDENT "j"
+RPAREN
+LARROW
+IDENT "parseInlineTable"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+LPAREN
+IDENT "segmentName"
+IDENT "key"
+RPAREN
+NEWLINE
+IDENT "map"
+LPAREN
+UNDERSCORE
+FAT_ARROW
+IDENT "members"
+RPAREN
+LPAREN
+IDENT "checkLineConsumed"
+IDENT "arr"
+IDENT "j"
+IDENT "key"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "parseInlineTable"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "List"
+UPPER "Member"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "parseInlineTable"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "name"
+EQUAL
+INDENT
+LET
+IDENT "start"
+EQUAL
+IDENT "skipSpaces"
+IDENT "arr"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+IDENT "n"
+NEWLINE
+IF
+IDENT "start"
+GEQ
+IDENT "n"
+THEN
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "unclosedInlineMsg"
+IDENT "name"
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "arrayGetUnsafe"
+IDENT "start"
+IDENT "arr"
+EQ_EQ
+CHAR "}"
+THEN
+INDENT
+UPPER "Ok"
+LPAREN
+LBRACKET
+LPAREN
+IDENT "name"
+COMMA
+UPPER "None"
+RPAREN
+RBRACKET
+COMMA
+IDENT "start"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "map"
+LPAREN
+IDENT "read"
+FAT_ARROW
+LPAREN
+LPAREN
+IDENT "name"
+COMMA
+UPPER "None"
+RPAREN
+CONS
+IDENT "fst"
+IDENT "read"
+COMMA
+IDENT "snd"
+IDENT "read"
+RPAREN
+RPAREN
+LPAREN
+IDENT "inlineMembers"
+IDENT "arr"
+IDENT "n"
+IDENT "start"
+IDENT "name"
+LBRACKET
+RBRACKET
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "unclosedInlineMsg"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "unclosedInlineMsg"
+IDENT "name"
+EQUAL
+IDENT "stringConcat"
+LBRACKET
+STRING "inline table '"
+COMMA
+IDENT "name"
+COMMA
+STRING "' is not closed: it ends with '}' on the line it starts (TOML 1.0 allows no newline inside the braces)"
+COMMA
+RBRACKET
+NEWLINE
+IDENT "inlineMembers"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "List"
+LPAREN
+UPPER "List"
+UPPER "Member"
+RPAREN
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "List"
+UPPER "Member"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "inlineMembers"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "name"
+IDENT "groups"
+EQUAL
+MATCH
+IDENT "readKey"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+INDENT
+UPPER "Err"
+IDENT "e"
+FAT_ARROW
+UPPER "Err"
+IDENT "e"
+NEWLINE
+UPPER "Ok"
+UPPER "None"
+FAT_ARROW
+UPPER "Err"
+LPAREN
+IDENT "noMemberKey"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "name"
+RPAREN
+NEWLINE
+UPPER "Ok"
+LPAREN
+UPPER "Some"
+LPAREN
+IDENT "seg"
+COMMA
+IDENT "j"
+RPAREN
+RPAREN
+FAT_ARROW
+IDENT "inlineMember"
+IDENT "arr"
+IDENT "n"
+IDENT "seg"
+LPAREN
+IDENT "skipSpaces"
+IDENT "arr"
+IDENT "j"
+IDENT "n"
+RPAREN
+IDENT "name"
+IDENT "groups"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "noMemberKey"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "noMemberKey"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "name"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "n"
+EQUAL
+IDENT "unclosedInlineMsg"
+IDENT "name"
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "="
+EQUAL
+STRING "empty key: write a key before '='"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "stringConcat"
+LBRACKET
+STRING "expected a key in the inline table '"
+COMMA
+IDENT "name"
+COMMA
+STRING "', found: '"
+COMMA
+IDENT "charToStr"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+RPAREN
+COMMA
+STRING "'"
+COMMA
+RBRACKET
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "inlineMember"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "List"
+LPAREN
+UPPER "List"
+UPPER "Member"
+RPAREN
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "List"
+UPPER "Member"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "inlineMember"
+IDENT "arr"
+IDENT "n"
+IDENT "seg"
+IDENT "at"
+IDENT "name"
+IDENT "groups"
+INDENT
+PIPE
+IDENT "seg"
+EQ_EQ
+STRING ""
+EQUAL
+UPPER "Err"
+STRING "empty key: write a key before '='"
+NEWLINE
+PIPE
+IDENT "at"
+GEQ
+IDENT "n"
+EQUAL
+UPPER "Err"
+LPAREN
+IDENT "unclosedInlineMsg"
+IDENT "name"
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "at"
+IDENT "arr"
+EQ_EQ
+CHAR "."
+EQUAL
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "stringConcat"
+LBRACKET
+STRING "key '"
+COMMA
+IDENT "seg"
+COMMA
+STRING "' in the inline table '"
+COMMA
+IDENT "name"
+COMMA
+STRING "' is followed by '.': a dotted key is not supported, nest a table instead"
+COMMA
+RBRACKET
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "at"
+IDENT "arr"
+NEQ
+CHAR "="
+EQUAL
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "stringConcat"
+LBRACKET
+STRING "expected '=' after key '"
+COMMA
+IDENT "seg"
+COMMA
+STRING "' in the inline table '"
+COMMA
+IDENT "name"
+COMMA
+STRING "'"
+RBRACKET
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+IDENT "inlineValue"
+IDENT "arr"
+IDENT "n"
+LPAREN
+IDENT "qualifyKey"
+IDENT "name"
+LPAREN
+IDENT "segmentName"
+IDENT "seg"
+RPAREN
+RPAREN
+LPAREN
+IDENT "skipSpaces"
+IDENT "arr"
+LPAREN
+IDENT "at"
+PLUS
+INT 1
+RPAREN
+IDENT "n"
+RPAREN
+IDENT "name"
+IDENT "groups"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "inlineValue"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "List"
+LPAREN
+UPPER "List"
+UPPER "Member"
+RPAREN
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "List"
+UPPER "Member"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "inlineValue"
+IDENT "arr"
+IDENT "n"
+IDENT "member"
+IDENT "i"
+IDENT "name"
+IDENT "groups"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "n"
+EQUAL
+UPPER "Err"
+LPAREN
+IDENT "unclosedInlineMsg"
+IDENT "name"
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "{"
+EQUAL
+DO
+INDENT
+LPAREN
+IDENT "members"
+COMMA
+IDENT "j"
+RPAREN
+LARROW
+IDENT "parseInlineTable"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "member"
+NEWLINE
+IDENT "inlineAfter"
+IDENT "arr"
+IDENT "n"
+IDENT "j"
+IDENT "name"
+LPAREN
+IDENT "members"
+CONS
+IDENT "groups"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "\""
+EQUAL
+DO
+INDENT
+LPAREN
+IDENT "s"
+COMMA
+IDENT "j"
+RPAREN
+LARROW
+IDENT "parseQuotedStr"
+IDENT "member"
+IDENT "arr"
+IDENT "i"
+NEWLINE
+IDENT "inlineAfter"
+IDENT "arr"
+IDENT "n"
+IDENT "j"
+IDENT "name"
+LPAREN
+LBRACKET
+LPAREN
+IDENT "member"
+COMMA
+UPPER "Some"
+LPAREN
+UPPER "TString"
+IDENT "s"
+RPAREN
+RPAREN
+RBRACKET
+CONS
+IDENT "groups"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "["
+EQUAL
+DO
+INDENT
+LPAREN
+IDENT "xs"
+COMMA
+IDENT "j"
+RPAREN
+LARROW
+IDENT "parseArrayValue"
+IDENT "member"
+IDENT "arr"
+IDENT "i"
+NEWLINE
+IDENT "inlineAfter"
+IDENT "arr"
+IDENT "n"
+IDENT "j"
+IDENT "name"
+LPAREN
+LBRACKET
+LPAREN
+IDENT "member"
+COMMA
+UPPER "Some"
+LPAREN
+UPPER "TArray"
+IDENT "xs"
+RPAREN
+RPAREN
+RBRACKET
+CONS
+IDENT "groups"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "inlineScalar"
+IDENT "arr"
+IDENT "n"
+IDENT "member"
+IDENT "i"
+IDENT "name"
+IDENT "groups"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "inlineScalar"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "List"
+LPAREN
+UPPER "List"
+UPPER "Member"
+RPAREN
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "List"
+UPPER "Member"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "inlineScalar"
+IDENT "arr"
+IDENT "n"
+IDENT "member"
+IDENT "i"
+IDENT "name"
+IDENT "groups"
+EQUAL
+INDENT
+LET
+IDENT "j"
+EQUAL
+IDENT "valueEnd"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+NEWLINE
+IF
+IDENT "j"
+EQ_EQ
+IDENT "i"
+THEN
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "stringConcat"
+LBRACKET
+STRING "missing value for key: "
+COMMA
+IDENT "member"
+RBRACKET
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+DO
+INDENT
+LPAREN
+UNDERSCORE
+COMMA
+IDENT "v"
+RPAREN
+LARROW
+IDENT "parseKvScalar"
+LPAREN
+IDENT "charsText"
+IDENT "arr"
+IDENT "i"
+IDENT "j"
+RPAREN
+IDENT "member"
+NEWLINE
+IDENT "inlineAfter"
+IDENT "arr"
+IDENT "n"
+IDENT "j"
+IDENT "name"
+LPAREN
+LBRACKET
+LPAREN
+IDENT "member"
+COMMA
+UPPER "Some"
+IDENT "v"
+RPAREN
+RBRACKET
+CONS
+IDENT "groups"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "valueEnd"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "valueEnd"
+IDENT "arr"
+IDENT "n"
+IDENT "i0"
+EQUAL
+IDENT "go"
+IDENT "i0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "i"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "n"
+EQUAL
+IDENT "n"
+NEWLINE
+PIPE
+IDENT "endsValue"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+RPAREN
+EQUAL
+IDENT "i"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "endsValue"
+IDENT "c"
+EQUAL
+IDENT "c"
+EQ_EQ
+CHAR " "
+OR
+IDENT "c"
+EQ_EQ
+CHAR "\t"
+OR
+IDENT "c"
+EQ_EQ
+CHAR ","
+OR
+IDENT "c"
+EQ_EQ
+CHAR "}"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "inlineAfter"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "List"
+LPAREN
+UPPER "List"
+UPPER "Member"
+RPAREN
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "List"
+UPPER "Member"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "inlineAfter"
+IDENT "arr"
+IDENT "n"
+IDENT "j"
+IDENT "name"
+IDENT "groups"
+EQUAL
+INDENT
+LET
+IDENT "k"
+EQUAL
+IDENT "skipSpaces"
+IDENT "arr"
+IDENT "j"
+IDENT "n"
+NEWLINE
+IF
+IDENT "k"
+GEQ
+IDENT "n"
+THEN
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "unclosedInlineMsg"
+IDENT "name"
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "arrayGetUnsafe"
+IDENT "k"
+IDENT "arr"
+EQ_EQ
+CHAR "}"
+THEN
+INDENT
+UPPER "Ok"
+LPAREN
+IDENT "flat"
+LPAREN
+IDENT "reverse"
+IDENT "groups"
+RPAREN
+COMMA
+IDENT "k"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "arrayGetUnsafe"
+IDENT "k"
+IDENT "arr"
+EQ_EQ
+CHAR ","
+THEN
+INDENT
+IDENT "inlineNext"
+IDENT "arr"
+IDENT "n"
+LPAREN
+IDENT "skipSpaces"
+IDENT "arr"
+LPAREN
+IDENT "k"
+PLUS
+INT 1
+RPAREN
+IDENT "n"
+RPAREN
+IDENT "name"
+IDENT "groups"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "stringConcat"
+LBRACKET
+STRING "expected ',' or '}' in the inline table '"
+COMMA
+IDENT "name"
+COMMA
+STRING "', found: '"
+COMMA
+IDENT "charToStr"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "k"
+IDENT "arr"
+RPAREN
+COMMA
+STRING "'"
+COMMA
+RBRACKET
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "inlineNext"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "List"
+LPAREN
+UPPER "List"
+UPPER "Member"
+RPAREN
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "List"
+UPPER "Member"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "inlineNext"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "name"
+IDENT "groups"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "n"
+EQUAL
+UPPER "Err"
+LPAREN
+IDENT "unclosedInlineMsg"
+IDENT "name"
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "}"
+EQUAL
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "stringConcat"
+LBRACKET
+STRING "inline table '"
+COMMA
+IDENT "name"
+COMMA
+STRING "' ends with a comma: TOML 1.0 allows no ',' before '}'"
+COMMA
+RBRACKET
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "inlineMembers"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "name"
+IDENT "groups"
 NEWLINE
 DEDENT
 NEWLINE
@@ -3321,6 +4469,7 @@ UPPER "Int"
 COMMA
 UPPER "String"
 COMMA
+UPPER "Option"
 UPPER "TomlValue"
 RPAREN
 NEWLINE
@@ -4066,11 +5215,7 @@ IDENT "e"
 RPAREN
 NEWLINE
 UPPER "Ok"
-LPAREN
-IDENT "k"
-COMMA
-IDENT "v"
-RPAREN
+IDENT "members"
 FAT_ARROW
 INDENT
 IDENT "parseLinesAcc"
@@ -4084,17 +5229,32 @@ IDENT "section"
 IDENT "counts"
 IDENT "headers"
 LPAREN
+IDENT "fold"
+LPAREN
+IDENT "rest"
+IDENT "member"
+FAT_ARROW
+INDENT
 LPAREN
 IDENT "ln"
 COMMA
 IDENT "qualifyKey"
 IDENT "section"
-IDENT "k"
+LPAREN
+IDENT "fst"
+IDENT "member"
+RPAREN
 COMMA
-IDENT "v"
+IDENT "snd"
+IDENT "member"
 RPAREN
 CONS
+IDENT "rest"
+NEWLINE
+DEDENT
+RPAREN
 IDENT "acc"
+IDENT "members"
 RPAREN
 NEWLINE
 DEDENT
@@ -4691,6 +5851,23 @@ IDENT "keyTwice"
 IDENT "key"
 IDENT "ln"
 IDENT "first"
+INDENT
+PIPE
+IDENT "ln"
+EQ_EQ
+IDENT "first"
+EQUAL
+INDENT
+IDENT "atLine"
+IDENT "ln"
+INTERP_OPEN "key '"
+IDENT "key"
+INTERP_END "' is defined twice on this line; an inline table defines each member once"
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
 EQUAL
 INDENT
 IDENT "atLine"
@@ -4700,6 +5877,8 @@ IDENT "key"
 INTERP_MID "' is defined twice (first on line "
 IDENT "first"
 INTERP_END "); a TOML document defines a key once"
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -4828,10 +6007,30 @@ INTERP_END "); a TOML document uses one form for a name"
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "entryPairs"
+COLON
+UPPER "List"
+UPPER "Entry"
+ARROW
+UPPER "List"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "TomlValue"
+RPAREN
+NEWLINE
+IDENT "entryPairs"
+IDENT "entries"
+EQUAL
+IDENT "filterMap"
+IDENT "entryPair"
+IDENT "entries"
+NEWLINE
 IDENT "entryPair"
 COLON
 UPPER "Entry"
 ARROW
+UPPER "Option"
 LPAREN
 UPPER "String"
 COMMA
@@ -4847,11 +6046,17 @@ COMMA
 IDENT "v"
 RPAREN
 EQUAL
+IDENT "map"
+LPAREN
+IDENT "value"
+FAT_ARROW
 LPAREN
 IDENT "k"
 COMMA
-IDENT "v"
+IDENT "value"
 RPAREN
+RPAREN
+IDENT "v"
 NEWLINE
 EXPORT
 NEWLINE
@@ -4905,8 +6110,7 @@ UPPER "Ok"
 LPAREN
 UPPER "Toml"
 LPAREN
-IDENT "map"
-IDENT "entryPair"
+IDENT "entryPairs"
 IDENT "entries"
 RPAREN
 RPAREN
@@ -4935,8 +6139,7 @@ IDENT "read"
 FAT_ARROW
 UPPER "Toml"
 LPAREN
-IDENT "map"
-IDENT "entryPair"
+IDENT "entryPairs"
 LPAREN
 IDENT "snd"
 IDENT "read"

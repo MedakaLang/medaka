@@ -5,11 +5,21 @@ A reader for a subset of TOML.
 `parse` reads a document with `[section]` and `[[table]]` headers and
 keys whose values are basic strings (double-quoted, with TOML 1.0.0's
 escapes `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`), arrays of basic
-strings, integers, or booleans, with `#` comments. Anything else is an
-error, never silently dropped: literal strings (`'..'`) as values,
-multi-line strings, floats, dates, inline tables, dotted keys, any other
-escape (including TOML 1.1's `\e` and `\xHH`), and a raw control character
-other than tab inside a string.
+strings, integers, booleans, or inline tables of these, with `#` comments.
+Anything else is an error, never silently dropped: literal strings
+(`'..'`) as values, multi-line strings, floats, dates, dotted keys, any
+other escape (including TOML 1.1's `\e` and `\xHH`), and a raw control
+character other than tab inside a string.
+
+An inline table, `env = { LANG = "C", n = 1 }`, is read as if its members
+were written under a `[env]` header: under `[package]` the member `LANG` is
+`"package.env.LANG"`, and under the `i`-th `[[case]]` it is
+`"case.i.env.LANG"`. Its values are any the reader reads, an inline table
+among them (`a = { b = { c = 1 } }` gives `"a.b.c"`). Its keys follow the
+rules of every other key. `{}` defines the table and adds no value, so no
+lookup finds it. As TOML 1.0.0 has it, an inline table is written on one
+line, takes no comma before its `}`, defines each member once, and is
+closed: a later `[env]` header, or another definition of `env`, is an error.
 
 A key, and each segment of a header, is a bare key (`A-Za-z0-9_-`), a
 basic-quoted key with its escapes decoded, or a literal-quoted key:
@@ -80,11 +90,17 @@ Keys are qualified by their section. Comments and blank lines are
 ignored. A key defined twice in one table is an error, and so is a
 `[table]` opened twice; each error names its line (see above).
 
+An inline table's members are qualified as if written under a header of
+its key; `{}` adds none. A `[table]` header, or a second definition, of
+the name of an inline table is an error.
+
 ```medaka
 > parse "[package]\nname = \"hello\"\nversion = \"0.1.0\""
 Ok (Toml [("package.name", TString "hello"), ("package.version", TString "0.1.0")])
 > parse "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
 Ok (Toml [("gate.0.name", TString "a"), ("gate.1.name", TString "b")])
+> parse "[[case]]\nenv = { LANG = \"C\", deep = { n = 1 } }\nnone = {}"
+Ok (Toml [("case.0.env.LANG", TString "C"), ("case.0.env.deep.n", TInt 1)])
 > parse "port = 80\nport = 8080"
 Err "line 2: key 'port' is defined twice (first on line 1); a TOML document defines a key once"
 > parse "log = \"brief\"\n[log]\nlevel = 2"

@@ -3,11 +3,21 @@
    `parse` reads a document with `[section]` and `[[table]]` headers and
    keys whose values are basic strings (double-quoted, with TOML 1.0.0's
    escapes `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`), arrays of basic
-   strings, integers, or booleans, with `#` comments. Anything else is an
-   error, never silently dropped: literal strings (`'..'`) as values,
-   multi-line strings, floats, dates, inline tables, dotted keys, any other
-   escape (including TOML 1.1's `\e` and `\xHH`), and a raw control character
-   other than tab inside a string.
+   strings, integers, booleans, or inline tables of these, with `#` comments.
+   Anything else is an error, never silently dropped: literal strings
+   (`'..'`) as values, multi-line strings, floats, dates, dotted keys, any
+   other escape (including TOML 1.1's `\e` and `\xHH`), and a raw control
+   character other than tab inside a string.
+
+   An inline table, `env = { LANG = "C", n = 1 }`, is read as if its members
+   were written under a `[env]` header: under `[package]` the member `LANG` is
+   `"package.env.LANG"`, and under the `i`-th `[[case]]` it is
+   `"case.i.env.LANG"`. Its values are any the reader reads, an inline table
+   among them (`a = { b = { c = 1 } }` gives `"a.b.c"`). Its keys follow the
+   rules of every other key. `{}` defines the table and adds no value, so no
+   lookup finds it. As TOML 1.0.0 has it, an inline table is written on one
+   line, takes no comma before its `}`, defines each member once, and is
+   closed: a later `[env]` header, or another definition of `env`, is an error.
 
    A key, and each segment of a header, is a bare key (`A-Za-z0-9_-`), a
    basic-quoted key with its escapes decoded, or a literal-quoted key:
@@ -408,9 +418,14 @@ parseLiteralKey arr n i0 acc0 = go i0 acc0
       | isRawControl c = Err (rawControlMsg quotedKeyLabel c)
       | otherwise = go (i + 1) (c :: acc)
 
--- Parse `key = value` where value is a quoted string, an array, an integer or
--- a boolean, and the key is bare or quoted.
-parseKv : String -> Result String (String, TomlValue)
+-- What a line defines: a qualified name and the value it holds.  An inline
+-- table is a name with no value of its own, followed by its members.
+type Member = (String, Option TomlValue)
+
+-- Parse `key = value` where value is a quoted string, an array, an inline
+-- table, an integer or a boolean, and the key is bare or quoted.  The names
+-- are qualified by the key, not by a section.
+parseKv : String -> Result String (List Member)
 parseKv line =
   let arr = stringToChars line
   let n = arrayLength arr
@@ -427,15 +442,10 @@ parseKv line =
 -- The value after a key that has been read.  Dotted keys (`foo.bar = "zzz"`)
 -- are unsupported and stop in `noKey`, so a key that reaches here is one name,
 -- and it is named as `segmentName` writes it.
-keyedValue : Array Char ->
-  Int ->
-  String ->
-  Int ->
-  Result String (String, TomlValue)
+keyedValue : Array Char -> Int -> String -> Int -> Result String (List Member)
 keyedValue arr n key valStart
   | key == "" = Err "empty key: write a key before '='"
-  | otherwise =
-    map (read => (segmentName key, snd read)) (parseKvValue arr n valStart key)
+  | otherwise = parseKvValue arr n valStart key
 
 -- A key or header segment as the qualified names write it.  One that holds a
 -- `.` is quoted, or its name could not be told from a dotted path; one that
@@ -483,7 +493,7 @@ segmentEnd arr n i
 
 -- Why the line has no key before an `=` at `at`: it has no `=`, the key
 -- continues as a dotted key, or the text before the `=` is no TOML key.
-noKey : Array Char -> Int -> Int -> Result String (String, TomlValue)
+noKey : Array Char -> Int -> Int -> Result String (List Member)
 noKey arr n at = match firstEqual arr n 0
   None => Err (stringConcat ["expected '=' in: ", stringFromChars arr])
   Some e =>
@@ -512,16 +522,215 @@ firstEqual arr n i0 = go i0
       | arrayGetUnsafe i arr == '=' = Some i
       | otherwise = go (i + 1)
 
-parseKvValue : Array Char ->
+parseKvValue : Array Char -> Int -> Int -> String -> Result String (List Member)
+parseKvValue arr n i key
+  | i >= n = Err (stringConcat ["missing value for key: ", key])
+  | arrayGetUnsafe i arr == '{' = parseKvInline arr n i key
+  | otherwise =
+    map
+      (read => [(segmentName key, Some (snd read))])
+      (parseKvPlain arr n i key)
+
+-- A value that is no inline table, with the key as written.
+parseKvPlain : Array Char ->
   Int ->
   Int ->
   String ->
   Result String (String, TomlValue)
-parseKvValue arr n i key
-  | i >= n = Err (stringConcat ["missing value for key: ", key])
+parseKvPlain arr n i key
   | arrayGetUnsafe i arr == '"' = parseKvStr arr i key
   | arrayGetUnsafe i arr == '[' = parseKvArr arr i key
   | otherwise = parseKvScalar (restOfLine arr n i) key
+
+-- ── Inline table parser ──────────────────────────────────────────────────────
+
+-- The inline table of the key `key`, whose `{` is at `i`: the members and the
+-- table itself, each named as `segmentName` and `qualifyKey` write a name
+-- under a `[key]` header.
+parseKvInline : Array Char ->
+  Int ->
+  Int ->
+  String ->
+  Result String (List Member)
+parseKvInline arr n i key = do
+  (members, j) <- parseInlineTable arr n i (segmentName key)
+  map (_ => members) (checkLineConsumed arr j key)
+
+-- The inline table named `name` whose `{` is at `i`, as its members and the
+-- index after its `}`.  The table comes first, as a name with no value.
+parseInlineTable : Array Char ->
+  Int ->
+  Int ->
+  String ->
+  Result String (List Member, Int)
+parseInlineTable arr n i name =
+  let start = skipSpaces arr (i + 1) n
+  if start >= n then
+    Err (unclosedInlineMsg name)
+  else if arrayGetUnsafe start arr == '}' then
+    Ok ([(name, None)], start + 1)
+  else
+    map
+      (read => ((name, None) :: fst read, snd read))
+      (inlineMembers arr n start name [])
+
+unclosedInlineMsg : String -> String
+unclosedInlineMsg name = stringConcat [
+  "inline table '",
+  name,
+  "' is not closed: it ends with '}' on the line it starts (TOML 1.0 allows no newline inside the braces)",
+]
+
+-- The members of the inline table `name` from the key at `i`, which is not
+-- blank, after the groups of members `groups` (last first).
+inlineMembers : Array Char ->
+  Int ->
+  Int ->
+  String ->
+  List (List Member) ->
+  Result String (List Member, Int)
+inlineMembers arr n i name groups = match readKey arr n i
+  Err e => Err e
+  Ok None => Err (noMemberKey arr n i name)
+  Ok (Some (seg, j)) => inlineMember arr n seg (skipSpaces arr j n) name groups
+
+noMemberKey : Array Char -> Int -> Int -> String -> String
+noMemberKey arr n i name
+  | i >= n = unclosedInlineMsg name
+  | arrayGetUnsafe i arr == '=' = "empty key: write a key before '='"
+  | otherwise = stringConcat [
+    "expected a key in the inline table '",
+    name,
+    "', found: '",
+    charToStr (arrayGetUnsafe i arr),
+    "'",
+  ]
+
+-- The member whose key `seg` has been read, with `at` after it.
+inlineMember : Array Char ->
+  Int ->
+  String ->
+  Int ->
+  String ->
+  List (List Member) ->
+  Result String (List Member, Int)
+inlineMember arr n seg at name groups
+  | seg == "" = Err "empty key: write a key before '='"
+  | at >= n = Err (unclosedInlineMsg name)
+  | arrayGetUnsafe at arr == '.' =
+    Err
+      (stringConcat [
+        "key '",
+        seg,
+        "' in the inline table '",
+        name,
+        "' is followed by '.': a dotted key is not supported, nest a table instead",
+      ])
+  | arrayGetUnsafe at arr /= '=' =
+    Err
+      (stringConcat [
+        "expected '=' after key '", seg, "' in the inline table '", name, "'"
+      ])
+  | otherwise =
+    inlineValue
+      arr
+      n
+      (qualifyKey name (segmentName seg))
+      (skipSpaces arr (at + 1) n)
+      name
+      groups
+
+-- The value of the member `member` of the inline table `name`, at `i`.
+inlineValue : Array Char ->
+  Int ->
+  String ->
+  Int ->
+  String ->
+  List (List Member) ->
+  Result String (List Member, Int)
+inlineValue arr n member i name groups
+  | i >= n = Err (unclosedInlineMsg name)
+  | arrayGetUnsafe i arr == '{' = do
+    (members, j) <- parseInlineTable arr n i member
+    inlineAfter arr n j name (members :: groups)
+  | arrayGetUnsafe i arr == '"' = do
+    (s, j) <- parseQuotedStr member arr i
+    inlineAfter arr n j name ([(member, Some (TString s))] :: groups)
+  | arrayGetUnsafe i arr == '[' = do
+    (xs, j) <- parseArrayValue member arr i
+    inlineAfter arr n j name ([(member, Some (TArray xs))] :: groups)
+  | otherwise = inlineScalar arr n member i name groups
+
+-- A boolean or an integer, which runs to a space, a `,` or a `}`.
+inlineScalar : Array Char ->
+  Int ->
+  String ->
+  Int ->
+  String ->
+  List (List Member) ->
+  Result String (List Member, Int)
+inlineScalar arr n member i name groups =
+  let j = valueEnd arr n i
+  if j == i then
+    Err (stringConcat ["missing value for key: ", member])
+  else do
+    (_, v) <- parseKvScalar (charsText arr i j) member
+    inlineAfter arr n j name ([(member, Some v)] :: groups)
+
+-- The index of the space, `,` or `}` that ends the bare value starting at `i`,
+-- or `n`.
+valueEnd : Array Char -> Int -> Int -> Int
+valueEnd arr n i0 = go i0
+  where
+    go i
+      | i >= n = n
+      | endsValue (arrayGetUnsafe i arr) = i
+      | otherwise = go (i + 1)
+    endsValue c = c == ' ' || c == '\t' || c == ',' || c == '}'
+
+-- After a member ending at `j`: a `}` closes the table, a `,` brings the next
+-- member, and nothing else may follow.  A `,` before the `}` is an error.
+inlineAfter : Array Char ->
+  Int ->
+  Int ->
+  String ->
+  List (List Member) ->
+  Result String (List Member, Int)
+inlineAfter arr n j name groups =
+  let k = skipSpaces arr j n
+  if k >= n then
+    Err (unclosedInlineMsg name)
+  else if arrayGetUnsafe k arr == '}' then
+    Ok (flat (reverse groups), k + 1)
+  else if arrayGetUnsafe k arr == ',' then
+    inlineNext arr n (skipSpaces arr (k + 1) n) name groups
+  else
+    Err
+      (stringConcat [
+        "expected ',' or '}' in the inline table '",
+        name,
+        "', found: '",
+        charToStr (arrayGetUnsafe k arr),
+        "'",
+      ])
+
+-- After a `,`, at `i`: the next member's key.
+inlineNext : Array Char ->
+  Int ->
+  Int ->
+  String ->
+  List (List Member) ->
+  Result String (List Member, Int)
+inlineNext arr n i name groups
+  | i >= n = Err (unclosedInlineMsg name)
+  | arrayGetUnsafe i arr == '}' =
+    Err
+      (stringConcat [
+        "inline table '",
+        name,
+        "' ends with a comma: TOML 1.0 allows no ',' before '}'",
+      ])
+  | otherwise = inlineMembers arr n i name groups
 
 -- After a value parser returns, the rest of the line must be
 -- empty (once trimmed); comments are already stripped upstream
@@ -556,10 +765,9 @@ parseKvArr arr i key = do
 restOfLine : Array Char -> Int -> Int -> String
 restOfLine arr n i = charsText arr i n |> trimAscii
 
--- Unquoted scalar: `true`/`false`, or an integer.  Anything else (an inline
--- table `{k = v}`, a float, a datetime, a bare word) is an error, never a
--- silent drop: the whole point of this reader is that an unmodelled
--- construct is loud.
+-- Unquoted scalar: `true`/`false`, or an integer.  Anything else (a float, a
+-- datetime, a bare word) is an error, never a silent drop: the whole point of
+-- this reader is that an unmodelled construct is loud.
 parseKvScalar : String -> String -> Result String (String, TomlValue)
 parseKvScalar tok key
   | tok == "true" = Ok (key, TBool True)
@@ -632,9 +840,9 @@ isFloatChar c =
 -- lint-disable-next-line rule-clone-type
 data Header = HTable Int String | HArrayTable Int String
 
--- One key a document defines: the line it is written on, its qualified name and
--- its value.
-type Entry = (Int, String, TomlValue)
+-- One name a document defines: the line it is written on, its qualified name
+-- and its value, which an inline table's own name has none of.
+type Entry = (Int, String, Option TomlValue)
 
 -- The text between the `open` and `close` brackets that wrap `s`, trimmed.
 -- None unless `s` starts with `open` and ends with `close`.
@@ -752,14 +960,18 @@ parseLinesAcc ln (l :: ls) section counts headers acc =
         acc
     None => match parseKv trimmed
       Err e => Err (atLine ln e)
-      Ok (k, v) =>
+      Ok members =>
         parseLinesAcc
           (ln + 1)
           ls
           section
           counts
           headers
-          ((ln, qualifyKey section k, v) :: acc)
+          (fold
+            (rest member =>
+              (ln, qualifyKey section (fst member), snd member) :: rest)
+            acc
+            members)
 
 -- Why a document defines a name twice, or None when it defines none twice: a
 -- `[table]` opened twice, a name opened both as a `[table]` and as an
@@ -844,10 +1056,15 @@ enclosingArray name arrays = go (nameSegments name) ""
 -- The repeat messages: `ln` is the line of the second definition, `first` the
 -- line of the first.
 keyTwice : String -> Int -> Int -> String
-keyTwice key ln first =
-  atLine
-    ln
-    "key '\{key}' is defined twice (first on line \{first}); a TOML document defines a key once"
+keyTwice key ln first
+  | ln == first =
+    atLine
+      ln
+      "key '\{key}' is defined twice on this line; an inline table defines each member once"
+  | otherwise =
+    atLine
+      ln
+      "key '\{key}' is defined twice (first on line \{first}); a TOML document defines a key once"
 
 tableTwice : String -> Option String -> Int -> Int -> String
 tableTwice name None ln first =
@@ -871,9 +1088,13 @@ tableAndArray name ln first =
     ln
     "'\{name}' is opened both as a table (`[\{name}]`) and as an array of tables (`[[\{name}]]`) (first on line \{first}); a TOML document uses one form for a name"
 
--- The key and value of an entry, without its line.
-entryPair : Entry -> (String, TomlValue)
-entryPair (_, k, v) = (k, v)
+-- The keys and values the entries hold, without their lines: an inline
+-- table's own name holds no value.
+entryPairs : List Entry -> List (String, TomlValue)
+entryPairs entries = filterMap entryPair entries
+
+entryPair : Entry -> Option (String, TomlValue)
+entryPair (_, k, v) = map (value => (k, value)) v
 
 -- # Parsing
 
@@ -884,10 +1105,16 @@ entryPair (_, k, v) = (k, v)
    ignored. A key defined twice in one table is an error, and so is a
    `[table]` opened twice; each error names its line (see above).
 
+   An inline table's members are qualified as if written under a header of
+   its key; `{}` adds none. A `[table]` header, or a second definition, of
+   the name of an inline table is an error.
+
    > parse "[package]\nname = \"hello\"\nversion = \"0.1.0\""
    Ok (Toml [("package.name", TString "hello"), ("package.version", TString "0.1.0")])
    > parse "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
    Ok (Toml [("gate.0.name", TString "a"), ("gate.1.name", TString "b")])
+   > parse "[[case]]\nenv = { LANG = \"C\", deep = { n = 1 } }\nnone = {}"
+   Ok (Toml [("case.0.env.LANG", TString "C"), ("case.0.env.deep.n", TInt 1)])
    > parse "port = 80\nport = 8080"
    Err "line 2: key 'port' is defined twice (first on line 1); a TOML document defines a key once"
    > parse "log = \"brief\"\n[log]\nlevel = 2"
@@ -898,7 +1125,7 @@ parse s = do
   (headers, entries) <- parseLinesAcc 1 (lines s) "" [] [] []
   match repeatReason headers entries
     Some why => Err why
-    None => Ok (Toml (map entryPair entries))
+    None => Ok (Toml (entryPairs entries))
 
 {- | What `parse` reads, without its refusal of a name defined twice: the
    document keeps every key in the order written, a repeated one included,
@@ -911,7 +1138,7 @@ export
 parseKeepingRepeats : String -> Result String Toml
 parseKeepingRepeats s =
   map
-    (read => Toml (map entryPair (snd read)))
+    (read => Toml (entryPairs (snd read)))
     (parseLinesAcc 1 (lines s) "" [] [] [])
 
 -- > parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
@@ -924,8 +1151,8 @@ parseKeepingRepeats s =
 -- Ok (Toml [("name", TString "hello")])
 
 -- Parse-error cases.  An unmodelled construct is an `Err`, not a silent
--- drop: a line with no `=`, a bare unquoted word, and an inline table each
--- fail.
+-- drop: a line with no `=`, a bare unquoted word, and an inline table that
+-- does not close each fail.
 
 {- > parse "bad line no equals"
    Err "line 1: expected '=' in: bad line no equals"
@@ -947,10 +1174,11 @@ parseKeepingRepeats s =
    > parse "ports = [80, 443]"
    Err "line 1: array for key 'ports' holds an item that is not a quoted string (it starts with '8'); only an array of strings is read"
 
-   An inline table is rejected loudly rather than dropped:
+   An inline table that does not close on its line is rejected loudly rather
+   than dropped:
 
-   > parse "[server]\naddr = {host = \"h\", port = 1}"
-   Err "line 2: unsupported value for key 'addr': {host = \"h\", port = 1} (expected a quoted string, a string array, an integer, or true/false)"
+   > parse "[server]\naddr = {host = \"h\","
+   Err "line 2: inline table 'addr' is not closed: it ends with '}' on the line it starts (TOML 1.0 allows no newline inside the braces)"
 
    Trailing garbage after a closed string value is rejected loudly, not
    silently dropped:

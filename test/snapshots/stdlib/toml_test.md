@@ -1,5 +1,5 @@
 # META
-source_lines=950
+source_lines=1309
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the array-of-tables readers in `stdlib/toml.mdk`.
@@ -952,6 +952,365 @@ prop "a bad line after n good lines is reported as line n + 1" (n : Int) =
   let k = floorMod n 60
   parse (goodLines k ++ "bad line")
     == Err "line \{k + 1}: expected '=' in: bad line"
+
+-- ── Inline tables ────────────────────────────────────────────────────────────
+
+closedMsg : String -> String
+closedMsg name =
+  "inline table '\{name}' is not closed: it ends with '}' on the line it starts (TOML 1.0 allows no newline inside the braces)"
+
+oneMeaning : String -> String -> String
+oneMeaning key table =
+  "'\{key}' is written as a key on line 1 and as the table `\{table}` on line 2; a TOML document gives a name one meaning"
+
+caseStr : Int -> String -> Toml -> Option String
+caseStr i key doc = flatMap (getString key) (tableEntry "case" i doc)
+
+test "an inline table under a section qualifies its members under the key" =
+  expectEqual
+    (Ok
+      (Toml [
+        ("package.env.LANG", TString "C"),
+        ("package.env.n", TInt 1),
+        ("package.env.ok", TBool True),
+        ("package.env.ps", TArray ["p", "q"]),
+        ("package.name", TString "x"),
+      ]))
+    (parse
+      "[package]\nenv = { LANG = \"C\", n = 1, ok = true, ps = [\"p\", \"q\"] }\nname = \"x\"")
+
+test "an inline table at the top level has no section prefix" =
+  expectEqual
+    (Ok (Toml [("env.LANG", TString "C")]))
+    (parse "env = { LANG = \"C\" }")
+
+test "an inline table under the i-th array-of-tables entry" =
+  let src =
+    "[[case]]\nname = \"a\"\nenv = { LANG = \"C\" }\n[[case]]\nname = \"b\"\nenv = { LANG = \"D\", X = \"1\" }"
+  expectEqual
+    (Ok
+      (Toml [
+        ("case.0.name", TString "a"),
+        ("case.0.env.LANG", TString "C"),
+        ("case.1.name", TString "b"),
+        ("case.1.env.LANG", TString "D"),
+        ("case.1.env.X", TString "1"),
+      ]))
+    (parse src)
+
+test "tableEntry sees an inline table's members under the entry" =
+  let src = "[[case]]\nenv = { LANG = \"C\" }\n[[case]]\nenv = { X = \"1\" }"
+  expectOkThen
+    (doc =>
+      expectEqual
+        [Some "C", None, None, Some "1"]
+        [
+          caseStr 0 "env.LANG" doc,
+          caseStr 0 "env.X" doc,
+          caseStr 1 "env.LANG" doc,
+          caseStr 1 "env.X" doc,
+        ])
+    (parse src)
+
+test "inline tables nest" = expectEach [
+  (
+    "two deep",
+    expectEqual (Ok (Toml [("a.b.c", TInt 1)])) (parse "a = { b = { c = 1 } }"),
+  ),
+  (
+    "beside a sibling and under a section",
+    expectEqual
+      (Ok (Toml [("s.a.b.c", TBool False), ("s.a.d", TString "e")]))
+      (parse "[s]\na = { b = { c = false }, d = \"e\" }"),
+  ),
+  (
+    "an empty table inside a table",
+    expectEqual (Ok (Toml [("a.n", TInt 2)])) (parse "a = { e = {}, n = 2 }"),
+  ),
+]
+
+test "the spaces around an inline table's parts are free" = expectEach [
+  (
+    "none at all",
+    expectEqual (Ok (Toml [("a.b", TInt 1)])) (parse "a={b=1}"),
+  ),
+  (
+    "many, and tabs",
+    expectEqual
+      (Ok (Toml [("a.b", TInt 1), ("a.c", TInt 2)]))
+      (parse "a =  {\tb  =  1 ,c=2\t}  "),
+  ),
+]
+
+test "a string in an inline table may hold a comma, a brace and a hash" =
+  expectEqual
+    (Ok (Toml [("a.b", TString "x, y} # z"), ("a.c", TInt 1)]))
+    (parse "a = { b = \"x, y} # z\", c = 1 } # a comment")
+
+test "an array in an inline table may hold commas and closing brackets" =
+  expectEqual
+    (Ok (Toml [("a.b", TArray ["x,", "]", "}"]), ("a.c", TInt 1)]))
+    (parse "a = { b = [\"x,\", \"]\", \"}\"], c = 1 }")
+
+test "an inline table's keys are bare, basic-quoted or literal-quoted" = expectEach
+  [
+    (
+      "a quoted member holding a dot is quoted in the name",
+      expectEqual
+        (Ok
+          (Toml [
+            ("s.env.\"a.b\"", TInt 1),
+            ("s.env.\"c.d\"", TInt 2),
+            ("s.env.ef", TInt 3),
+          ]))
+        (parse "[s]\nenv = { \"a.b\" = 1, 'c.d' = 2, \"e\\u0066\" = 3 }"),
+    ),
+    (
+      "a quoted key holding a dot names the table",
+      expectEqual
+        (Ok (Toml [("s.\"x.y\".a", TInt 1)]))
+        (parse "[s]\n\"x.y\" = { a = 1 }"),
+    ),
+    (
+      "a nested quoted key",
+      expectEqual
+        (Ok (Toml [("a.\"b.c\".d", TInt 1)]))
+        (parse "a = { \"b.c\" = { d = 1 } }"),
+    ),
+  ]
+
+test "an empty inline table defines its key's table and adds no values" = expectEach
+  [
+    ("alone", expectEqual (Ok (Toml [])) (parse "env = {}")),
+    ("with a space", expectEqual (Ok (Toml [])) (parse "env = { }")),
+    (
+      "beside the keys around it",
+      expectEqual
+        (Ok (Toml [("s.a", TInt 1), ("s.b", TInt 2)]))
+        (parse "[s]\na = 1\nenv = {}\nb = 2"),
+    ),
+    (
+      "no lookup finds it",
+      expectEqual (Ok None) (map (getString "s.env") (parse "[s]\nenv = {}")),
+    ),
+  ]
+
+test "an inline table is closed: a header or another definition of its name is refused" = expectEach
+  [
+    (
+      "a header after it",
+      expectEqual
+        (Err "line 2: \{oneMeaning "env" "env"}")
+        (parse "env = { LANG = \"C\" }\n[env]\nX = \"1\""),
+    ),
+    (
+      "a header after an empty one",
+      expectEqual
+        (Err "line 2: \{oneMeaning "env" "env"}")
+        (parse "env = {}\n[env]"),
+    ),
+    (
+      "a sub-table header after it",
+      expectEqual
+        (Err
+          "line 3: 's.env' is written as a key on line 2 and as the table `s.env.sub` on line 3; a TOML document gives a name one meaning")
+        (parse "[s]\nenv = { a = 1 }\n[s.env.sub]"),
+    ),
+    (
+      "a nested table is closed too",
+      expectEqual
+        (Err "line 2: \{oneMeaning "a" "a.b"}")
+        (parse "a = { b = { c = 1 } }\n[a.b]"),
+    ),
+    (
+      "an array-of-tables header after it",
+      expectEqual
+        (Err "line 2: \{oneMeaning "env" "env"}")
+        (parse "env = {}\n[[env]]"),
+    ),
+    (
+      "the same key as an inline table twice",
+      expectEqual
+        (Err
+          "line 2: key 'env' is defined twice (first on line 1); a TOML document defines a key once")
+        (parse "env = { a = 1 }\nenv = { b = 2 }"),
+    ),
+    (
+      "an inline table after a plain key",
+      expectEqual
+        (Err
+          "line 2: key 'env' is defined twice (first on line 1); a TOML document defines a key once")
+        (parse "env = 1\nenv = {}"),
+    ),
+    (
+      "a plain key after an inline table",
+      expectEqual
+        (Err
+          "line 2: key 'env' is defined twice (first on line 1); a TOML document defines a key once")
+        (parse "env = {}\nenv = 1"),
+    ),
+    (
+      "a table of the same name under another section is another name",
+      expectEqual
+        (Ok (Toml [("a.env.x", TInt 1), ("b.env.x", TInt 1)]))
+        (parse "[a]\nenv = { x = 1 }\n[b]\nenv = { x = 1 }"),
+    ),
+  ]
+
+test "a member defined twice in one inline table is refused" = expectEach [
+  (
+    "a repeated key",
+    expectEqual
+      (Err
+        "line 2: key 's.env.a' is defined twice on this line; an inline table defines each member once")
+      (parse "[s]\nenv = { a = 1, a = 2 }"),
+  ),
+  (
+    "a table and a value of one name",
+    expectEqual
+      (Err
+        "line 1: key 'env.a' is defined twice on this line; an inline table defines each member once")
+      (parse "env = { a = { x = 1 }, a = 2 }"),
+  ),
+  (
+    "under two spellings",
+    expectEqual
+      (Err
+        "line 1: key 'env.a' is defined twice on this line; an inline table defines each member once")
+      (parse "env = { a = 1, \"a\" = 2 }"),
+  ),
+  (
+    "parseKeepingRepeats keeps both",
+    expectEqual
+      (Ok (Toml [("env.a", TInt 1), ("env.a", TInt 2)]))
+      (parseKeepingRepeats "env = { a = 1, a = 2 }"),
+  ),
+]
+
+test "an inline table's malformed forms are refused with their line" = expectEach
+  [
+    (
+      "a trailing comma",
+      expectEqual
+        (Err
+          "line 2: inline table 'env' ends with a comma: TOML 1.0 allows no ',' before '}'")
+        (parse "[s]\nenv = { a = 1, }"),
+    ),
+    (
+      "a trailing comma after a space",
+      expectEqual
+        (Err
+          "line 1: inline table 'env' ends with a comma: TOML 1.0 allows no ',' before '}'")
+        (parse "env = { a = 1 , }"),
+    ),
+    (
+      "a lone comma",
+      expectEqual
+        (Err "line 1: expected a key in the inline table 'env', found: ','")
+        (parse "env = { , }"),
+    ),
+    (
+      "a newline after the brace",
+      expectEqual
+        (Err "line 1: \{closedMsg "env"}")
+        (parse "env = {\n  a = 1\n}"),
+    ),
+    (
+      "a newline after a comma",
+      expectEqual
+        (Err "line 1: \{closedMsg "env"}")
+        (parse "env = { a = 1,\n  b = 2 }"),
+    ),
+    (
+      "an unterminated brace",
+      expectEqual (Err "line 2: \{closedMsg "env"}") (parse "\nenv = { a = 1"),
+    ),
+    (
+      "a lone brace",
+      expectEqual (Err "line 1: \{closedMsg "env"}") (parse "env = {"),
+    ),
+    (
+      "an unterminated nested brace",
+      expectEqual
+        (Err "line 1: \{closedMsg "env.b"}")
+        (parse "env = { b = { c = 1"),
+    ),
+    (
+      "an unterminated outer brace after a nested one",
+      expectEqual
+        (Err "line 1: \{closedMsg "env"}")
+        (parse "env = { b = { c = 1 }"),
+    ),
+    (
+      "a missing comma",
+      expectEqual
+        (Err
+          "line 1: expected ',' or '}' in the inline table 'env', found: 'b'")
+        (parse "env = { a = 1 b = 2 }"),
+    ),
+    (
+      "a missing equals sign",
+      expectEqual
+        (Err "line 1: expected '=' after key 'a' in the inline table 'env'")
+        (parse "env = { a }"),
+    ),
+    (
+      "a missing value",
+      expectEqual
+        (Err "line 1: missing value for key: env.a")
+        (parse "env = { a = }"),
+    ),
+    (
+      "an empty key",
+      expectEqual
+        (Err "line 1: empty key: write a key before '='")
+        (parse "env = { = 1 }"),
+    ),
+    (
+      "a dotted key",
+      expectEqual
+        (Err
+          "line 1: key 'a' in the inline table 'env' is followed by '.': a dotted key is not supported, nest a table instead")
+        (parse "env = { a.b = 1 }"),
+    ),
+    (
+      "text after the closing brace",
+      expectEqual
+        (Err "line 1: trailing content after value for key 'env': junk")
+        (parse "env = { a = 1 } junk"),
+    ),
+    (
+      "a float member",
+      expectEqual
+        (Err
+          "line 1: unsupported value for key 'env.a': 1.5 (a float is not read; quote it to carry its text)")
+        (parse "env = { a = 1.5 }"),
+    ),
+    (
+      "a bad member string names the member",
+      expectErrContains
+        "invalid string for key 'env.a': unknown escape '\\q'"
+        (parse "env = { a = \"\\q\" }"),
+    ),
+    (
+      "an array of integers as a member",
+      expectErrContains
+        "array for key 'env.a' holds an item that is not a quoted string"
+        (parse "env = { a = [1] }"),
+    ),
+    (
+      "an inline table in an array",
+      expectErrContains
+        "array for key 'env.a' holds an item that is not a quoted string (it starts with '{')"
+        (parse "env = { a = [{ b = 1 }] }"),
+    ),
+  ]
+
+prop "an inline table reads as the same members under a table header" (n : Int) (b : Bool) =
+  let v = intToString n
+  let flag = if b then "true" else "false"
+  parse "[s]\nk = { a = \"\{v}\", b = \{v}, c = \{flag}, d = [\"\{v}\"] }"
+    == parse "[s.k]\na = \"\{v}\"\nb = \{v}\nc = \{flag}\nd = [\"\{v}\"]"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false) (mem "parseKeepingRepeats" false) (mem "tableCount" false) (mem "tableEntry" false) (mem "tableEntries" false) (mem "getString" false))))
@@ -1022,6 +1381,26 @@ prop "a bad line after n good lines is reported as line n + 1" (n : Int) =
 (DTypeSig false "goodLines" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "goodLines" ((PVar "n")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "k")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "\n"))))) (ERangeList (ELit (LInt 0)) (EVar "n") false))))
 (DProp false "a bad line after n good lines is reported as line n + 1" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "floorMod") (EVar "n")) (ELit (LInt 60)))) (DoExpr (EBinOp "==" (EApp (EVar "parse") (EBinOp "++" (EApp (EVar "goodLines") (EVar "k")) (ELit (LString "bad line")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (ELit (LString ": expected '=' in: bad line"))))))))
+(DTypeSig false "closedMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "closedMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "inline table '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' is not closed: it ends with '}' on the line it starts (TOML 1.0 allows no newline inside the braces)"))))
+(DTypeSig false "oneMeaning" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "oneMeaning" ((PVar "key") (PVar "table")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "' is written as a key on line 1 and as the table `"))) (EApp (EVar "$core.display") (EVar "table"))) (ELit (LString "` on line 2; a TOML document gives a name one meaning"))))
+(DTypeSig false "caseStr" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "caseStr" ((PVar "i") (PVar "key") (PVar "doc")) (EApp (EApp (EVar "flatMap") (EApp (EVar "getString") (EVar "key"))) (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "case"))) (EVar "i")) (EVar "doc"))))
+(DTest false "an inline table under a section qualifies its members under the key" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "package.env.LANG")) (EApp (EVar "TString") (ELit (LString "C")))) (ETuple (ELit (LString "package.env.n")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "package.env.ok")) (EApp (EVar "TBool") (EVar "True"))) (ETuple (ELit (LString "package.env.ps")) (EApp (EVar "TArray") (EListLit (ELit (LString "p")) (ELit (LString "q"))))) (ETuple (ELit (LString "package.name")) (EApp (EVar "TString") (ELit (LString "x")))))))) (EApp (EVar "parse") (ELit (LString "[package]\nenv = { LANG = \"C\", n = 1, ok = true, ps = [\"p\", \"q\"] }\nname = \"x\"")))))
+(DTest false "an inline table at the top level has no section prefix" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "env.LANG")) (EApp (EVar "TString") (ELit (LString "C")))))))) (EApp (EVar "parse") (ELit (LString "env = { LANG = \"C\" }")))))
+(DTest false "an inline table under the i-th array-of-tables entry" (EBlock (DoLet false false (PVar "src") (ELit (LString "[[case]]\nname = \"a\"\nenv = { LANG = \"C\" }\n[[case]]\nname = \"b\"\nenv = { LANG = \"D\", X = \"1\" }"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "case.0.name")) (EApp (EVar "TString") (ELit (LString "a")))) (ETuple (ELit (LString "case.0.env.LANG")) (EApp (EVar "TString") (ELit (LString "C")))) (ETuple (ELit (LString "case.1.name")) (EApp (EVar "TString") (ELit (LString "b")))) (ETuple (ELit (LString "case.1.env.LANG")) (EApp (EVar "TString") (ELit (LString "D")))) (ETuple (ELit (LString "case.1.env.X")) (EApp (EVar "TString") (ELit (LString "1")))))))) (EApp (EVar "parse") (EVar "src"))))))
+(DTest false "tableEntry sees an inline table's members under the entry" (EBlock (DoLet false false (PVar "src") (ELit (LString "[[case]]\nenv = { LANG = \"C\" }\n[[case]]\nenv = { X = \"1\" }"))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "doc")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "C"))) (EVar "None") (EVar "None") (EApp (EVar "Some") (ELit (LString "1"))))) (EListLit (EApp (EApp (EApp (EVar "caseStr") (ELit (LInt 0))) (ELit (LString "env.LANG"))) (EVar "doc")) (EApp (EApp (EApp (EVar "caseStr") (ELit (LInt 0))) (ELit (LString "env.X"))) (EVar "doc")) (EApp (EApp (EApp (EVar "caseStr") (ELit (LInt 1))) (ELit (LString "env.LANG"))) (EVar "doc")) (EApp (EApp (EApp (EVar "caseStr") (ELit (LInt 1))) (ELit (LString "env.X"))) (EVar "doc")))))) (EApp (EVar "parse") (EVar "src"))))))
+(DTest false "inline tables nest" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "two deep")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.c")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a = { b = { c = 1 } }"))))) (ETuple (ELit (LString "beside a sibling and under a section")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "s.a.b.c")) (EApp (EVar "TBool") (EVar "False"))) (ETuple (ELit (LString "s.a.d")) (EApp (EVar "TString") (ELit (LString "e")))))))) (EApp (EVar "parse") (ELit (LString "[s]\na = { b = { c = false }, d = \"e\" }"))))) (ETuple (ELit (LString "an empty table inside a table")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.n")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "a = { e = {}, n = 2 }"))))))))
+(DTest false "the spaces around an inline table's parts are free" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "none at all")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a={b=1}"))))) (ETuple (ELit (LString "many, and tabs")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.c")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "a =  {\tb  =  1 ,c=2\t}  "))))))))
+(DTest false "a string in an inline table may hold a comma, a brace and a hash" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b")) (EApp (EVar "TString") (ELit (LString "x, y} # z")))) (ETuple (ELit (LString "a.c")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a = { b = \"x, y} # z\", c = 1 } # a comment")))))
+(DTest false "an array in an inline table may hold commas and closing brackets" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b")) (EApp (EVar "TArray") (EListLit (ELit (LString "x,")) (ELit (LString "]")) (ELit (LString "}"))))) (ETuple (ELit (LString "a.c")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a = { b = [\"x,\", \"]\", \"}\"], c = 1 }")))))
+(DTest false "an inline table's keys are bare, basic-quoted or literal-quoted" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a quoted member holding a dot is quoted in the name")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "s.env.\"a.b\"")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "s.env.\"c.d\"")) (EApp (EVar "TInt") (ELit (LInt 2)))) (ETuple (ELit (LString "s.env.ef")) (EApp (EVar "TInt") (ELit (LInt 3)))))))) (EApp (EVar "parse") (ELit (LString "[s]\nenv = { \"a.b\" = 1, 'c.d' = 2, \"e\\u0066\" = 3 }"))))) (ETuple (ELit (LString "a quoted key holding a dot names the table")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "s.\"x.y\".a")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[s]\n\"x.y\" = { a = 1 }"))))) (ETuple (ELit (LString "a nested quoted key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.\"b.c\".d")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a = { \"b.c\" = { d = 1 } }"))))))))
+(DTest false "an empty inline table defines its key's table and adds no values" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "alone")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit)))) (EApp (EVar "parse") (ELit (LString "env = {}"))))) (ETuple (ELit (LString "with a space")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit)))) (EApp (EVar "parse") (ELit (LString "env = { }"))))) (ETuple (ELit (LString "beside the keys around it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "s.a")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "s.b")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "[s]\na = 1\nenv = {}\nb = 2"))))) (ETuple (ELit (LString "no lookup finds it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "None"))) (EApp (EApp (EVar "map") (EApp (EVar "getString") (ELit (LString "s.env")))) (EApp (EVar "parse") (ELit (LString "[s]\nenv = {}")))))))))
+(DTest false "an inline table is closed: a header or another definition of its name is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a header after it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 2: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "oneMeaning") (ELit (LString "env"))) (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = { LANG = \"C\" }\n[env]\nX = \"1\""))))) (ETuple (ELit (LString "a header after an empty one")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 2: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "oneMeaning") (ELit (LString "env"))) (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = {}\n[env]"))))) (ETuple (ELit (LString "a sub-table header after it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 3: 's.env' is written as a key on line 2 and as the table `s.env.sub` on line 3; a TOML document gives a name one meaning")))) (EApp (EVar "parse") (ELit (LString "[s]\nenv = { a = 1 }\n[s.env.sub]"))))) (ETuple (ELit (LString "a nested table is closed too")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 2: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "oneMeaning") (ELit (LString "a"))) (ELit (LString "a.b"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "a = { b = { c = 1 } }\n[a.b]"))))) (ETuple (ELit (LString "an array-of-tables header after it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 2: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "oneMeaning") (ELit (LString "env"))) (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = {}\n[[env]]"))))) (ETuple (ELit (LString "the same key as an inline table twice")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: key 'env' is defined twice (first on line 1); a TOML document defines a key once")))) (EApp (EVar "parse") (ELit (LString "env = { a = 1 }\nenv = { b = 2 }"))))) (ETuple (ELit (LString "an inline table after a plain key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: key 'env' is defined twice (first on line 1); a TOML document defines a key once")))) (EApp (EVar "parse") (ELit (LString "env = 1\nenv = {}"))))) (ETuple (ELit (LString "a plain key after an inline table")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: key 'env' is defined twice (first on line 1); a TOML document defines a key once")))) (EApp (EVar "parse") (ELit (LString "env = {}\nenv = 1"))))) (ETuple (ELit (LString "a table of the same name under another section is another name")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.env.x")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "b.env.x")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a]\nenv = { x = 1 }\n[b]\nenv = { x = 1 }"))))))))
+(DTest false "a member defined twice in one inline table is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a repeated key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: key 's.env.a' is defined twice on this line; an inline table defines each member once")))) (EApp (EVar "parse") (ELit (LString "[s]\nenv = { a = 1, a = 2 }"))))) (ETuple (ELit (LString "a table and a value of one name")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: key 'env.a' is defined twice on this line; an inline table defines each member once")))) (EApp (EVar "parse") (ELit (LString "env = { a = { x = 1 }, a = 2 }"))))) (ETuple (ELit (LString "under two spellings")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: key 'env.a' is defined twice on this line; an inline table defines each member once")))) (EApp (EVar "parse") (ELit (LString "env = { a = 1, \"a\" = 2 }"))))) (ETuple (ELit (LString "parseKeepingRepeats keeps both")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "env.a")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "env.a")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parseKeepingRepeats") (ELit (LString "env = { a = 1, a = 2 }"))))))))
+(DTest false "an inline table's malformed forms are refused with their line" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a trailing comma")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: inline table 'env' ends with a comma: TOML 1.0 allows no ',' before '}'")))) (EApp (EVar "parse") (ELit (LString "[s]\nenv = { a = 1, }"))))) (ETuple (ELit (LString "a trailing comma after a space")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: inline table 'env' ends with a comma: TOML 1.0 allows no ',' before '}'")))) (EApp (EVar "parse") (ELit (LString "env = { a = 1 , }"))))) (ETuple (ELit (LString "a lone comma")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: expected a key in the inline table 'env', found: ','")))) (EApp (EVar "parse") (ELit (LString "env = { , }"))))) (ETuple (ELit (LString "a newline after the brace")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 1: ")) (EApp (EVar "$core.display") (EApp (EVar "closedMsg") (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = {\n  a = 1\n}"))))) (ETuple (ELit (LString "a newline after a comma")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 1: ")) (EApp (EVar "$core.display") (EApp (EVar "closedMsg") (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = { a = 1,\n  b = 2 }"))))) (ETuple (ELit (LString "an unterminated brace")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 2: ")) (EApp (EVar "$core.display") (EApp (EVar "closedMsg") (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "\nenv = { a = 1"))))) (ETuple (ELit (LString "a lone brace")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 1: ")) (EApp (EVar "$core.display") (EApp (EVar "closedMsg") (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = {"))))) (ETuple (ELit (LString "an unterminated nested brace")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 1: ")) (EApp (EVar "$core.display") (EApp (EVar "closedMsg") (ELit (LString "env.b"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = { b = { c = 1"))))) (ETuple (ELit (LString "an unterminated outer brace after a nested one")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 1: ")) (EApp (EVar "$core.display") (EApp (EVar "closedMsg") (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = { b = { c = 1 }"))))) (ETuple (ELit (LString "a missing comma")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: expected ',' or '}' in the inline table 'env', found: 'b'")))) (EApp (EVar "parse") (ELit (LString "env = { a = 1 b = 2 }"))))) (ETuple (ELit (LString "a missing equals sign")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: expected '=' after key 'a' in the inline table 'env'")))) (EApp (EVar "parse") (ELit (LString "env = { a }"))))) (ETuple (ELit (LString "a missing value")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: missing value for key: env.a")))) (EApp (EVar "parse") (ELit (LString "env = { a = }"))))) (ETuple (ELit (LString "an empty key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: empty key: write a key before '='")))) (EApp (EVar "parse") (ELit (LString "env = { = 1 }"))))) (ETuple (ELit (LString "a dotted key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: key 'a' in the inline table 'env' is followed by '.': a dotted key is not supported, nest a table instead")))) (EApp (EVar "parse") (ELit (LString "env = { a.b = 1 }"))))) (ETuple (ELit (LString "text after the closing brace")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: trailing content after value for key 'env': junk")))) (EApp (EVar "parse") (ELit (LString "env = { a = 1 } junk"))))) (ETuple (ELit (LString "a float member")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: unsupported value for key 'env.a': 1.5 (a float is not read; quote it to carry its text)")))) (EApp (EVar "parse") (ELit (LString "env = { a = 1.5 }"))))) (ETuple (ELit (LString "a bad member string names the member")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid string for key 'env.a': unknown escape '\\q'"))) (EApp (EVar "parse") (ELit (LString "env = { a = \"\\q\" }"))))) (ETuple (ELit (LString "an array of integers as a member")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "array for key 'env.a' holds an item that is not a quoted string"))) (EApp (EVar "parse") (ELit (LString "env = { a = [1] }"))))) (ETuple (ELit (LString "an inline table in an array")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "array for key 'env.a' holds an item that is not a quoted string (it starts with '{')"))) (EApp (EVar "parse") (ELit (LString "env = { a = [{ b = 1 }] }"))))))))
+(DProp false "an inline table reads as the same members under a table header" ((pp "n" (TyCon "Int")) (pp "b" (TyCon "Bool"))) (EBlock (DoLet false false (PVar "v") (EApp (EVar "intToString") (EVar "n"))) (DoLet false false (PVar "flag") (EIf (EVar "b") (ELit (LString "true")) (ELit (LString "false")))) (DoExpr (EBinOp "==" (EApp (EVar "parse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[s]\nk = { a = \"")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "\", b = "))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString ", c = "))) (EApp (EVar "$core.display") (EVar "flag"))) (ELit (LString ", d = [\""))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "\"] }")))) (EApp (EVar "parse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[s.k]\na = \"")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "\"\nb = "))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "\nc = "))) (EApp (EVar "$core.display") (EVar "flag"))) (ELit (LString "\nd = [\""))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "\"]"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false) (mem "parseKeepingRepeats" false) (mem "tableCount" false) (mem "tableEntry" false) (mem "tableEntries" false) (mem "getString" false))))
@@ -1092,3 +1471,23 @@ prop "a bad line after n good lines is reported as line n + 1" (n : Int) =
 (DTypeSig false "goodLines" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "goodLines" ((PVar "n")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "k")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "\n"))))) (ERangeList (ELit (LInt 0)) (EVar "n") false))))
 (DProp false "a bad line after n good lines is reported as line n + 1" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "floorMod") (EVar "n")) (ELit (LInt 60)))) (DoExpr (EBinOp "==" (EApp (EVar "parse") (EBinOp "++" (EApp (EVar "goodLines") (EVar "k")) (ELit (LString "bad line")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (ELit (LString ": expected '=' in: bad line"))))))))
+(DTypeSig false "closedMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "closedMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "inline table '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' is not closed: it ends with '}' on the line it starts (TOML 1.0 allows no newline inside the braces)"))))
+(DTypeSig false "oneMeaning" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "oneMeaning" ((PVar "key") (PVar "table")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "' is written as a key on line 1 and as the table `"))) (EApp (EVar "$core.display") (EVar "table"))) (ELit (LString "` on line 2; a TOML document gives a name one meaning"))))
+(DTypeSig false "caseStr" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "caseStr" ((PVar "i") (PVar "key") (PVar "doc")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "getString") (EVar "key"))) (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "case"))) (EVar "i")) (EVar "doc"))))
+(DTest false "an inline table under a section qualifies its members under the key" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "package.env.LANG")) (EApp (EVar "TString") (ELit (LString "C")))) (ETuple (ELit (LString "package.env.n")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "package.env.ok")) (EApp (EVar "TBool") (EVar "True"))) (ETuple (ELit (LString "package.env.ps")) (EApp (EVar "TArray") (EListLit (ELit (LString "p")) (ELit (LString "q"))))) (ETuple (ELit (LString "package.name")) (EApp (EVar "TString") (ELit (LString "x")))))))) (EApp (EVar "parse") (ELit (LString "[package]\nenv = { LANG = \"C\", n = 1, ok = true, ps = [\"p\", \"q\"] }\nname = \"x\"")))))
+(DTest false "an inline table at the top level has no section prefix" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "env.LANG")) (EApp (EVar "TString") (ELit (LString "C")))))))) (EApp (EVar "parse") (ELit (LString "env = { LANG = \"C\" }")))))
+(DTest false "an inline table under the i-th array-of-tables entry" (EBlock (DoLet false false (PVar "src") (ELit (LString "[[case]]\nname = \"a\"\nenv = { LANG = \"C\" }\n[[case]]\nname = \"b\"\nenv = { LANG = \"D\", X = \"1\" }"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "case.0.name")) (EApp (EVar "TString") (ELit (LString "a")))) (ETuple (ELit (LString "case.0.env.LANG")) (EApp (EVar "TString") (ELit (LString "C")))) (ETuple (ELit (LString "case.1.name")) (EApp (EVar "TString") (ELit (LString "b")))) (ETuple (ELit (LString "case.1.env.LANG")) (EApp (EVar "TString") (ELit (LString "D")))) (ETuple (ELit (LString "case.1.env.X")) (EApp (EVar "TString") (ELit (LString "1")))))))) (EApp (EVar "parse") (EVar "src"))))))
+(DTest false "tableEntry sees an inline table's members under the entry" (EBlock (DoLet false false (PVar "src") (ELit (LString "[[case]]\nenv = { LANG = \"C\" }\n[[case]]\nenv = { X = \"1\" }"))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "doc")) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "C"))) (EVar "None") (EVar "None") (EApp (EVar "Some") (ELit (LString "1"))))) (EListLit (EApp (EApp (EApp (EVar "caseStr") (ELit (LInt 0))) (ELit (LString "env.LANG"))) (EVar "doc")) (EApp (EApp (EApp (EVar "caseStr") (ELit (LInt 0))) (ELit (LString "env.X"))) (EVar "doc")) (EApp (EApp (EApp (EVar "caseStr") (ELit (LInt 1))) (ELit (LString "env.LANG"))) (EVar "doc")) (EApp (EApp (EApp (EVar "caseStr") (ELit (LInt 1))) (ELit (LString "env.X"))) (EVar "doc")))))) (EApp (EVar "parse") (EVar "src"))))))
+(DTest false "inline tables nest" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "two deep")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.c")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a = { b = { c = 1 } }"))))) (ETuple (ELit (LString "beside a sibling and under a section")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "s.a.b.c")) (EApp (EVar "TBool") (EVar "False"))) (ETuple (ELit (LString "s.a.d")) (EApp (EVar "TString") (ELit (LString "e")))))))) (EApp (EVar "parse") (ELit (LString "[s]\na = { b = { c = false }, d = \"e\" }"))))) (ETuple (ELit (LString "an empty table inside a table")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.n")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "a = { e = {}, n = 2 }"))))))))
+(DTest false "the spaces around an inline table's parts are free" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "none at all")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a={b=1}"))))) (ETuple (ELit (LString "many, and tabs")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.c")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "a =  {\tb  =  1 ,c=2\t}  "))))))))
+(DTest false "a string in an inline table may hold a comma, a brace and a hash" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b")) (EApp (EVar "TString") (ELit (LString "x, y} # z")))) (ETuple (ELit (LString "a.c")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a = { b = \"x, y} # z\", c = 1 } # a comment")))))
+(DTest false "an array in an inline table may hold commas and closing brackets" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b")) (EApp (EVar "TArray") (EListLit (ELit (LString "x,")) (ELit (LString "]")) (ELit (LString "}"))))) (ETuple (ELit (LString "a.c")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a = { b = [\"x,\", \"]\", \"}\"], c = 1 }")))))
+(DTest false "an inline table's keys are bare, basic-quoted or literal-quoted" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a quoted member holding a dot is quoted in the name")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "s.env.\"a.b\"")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "s.env.\"c.d\"")) (EApp (EVar "TInt") (ELit (LInt 2)))) (ETuple (ELit (LString "s.env.ef")) (EApp (EVar "TInt") (ELit (LInt 3)))))))) (EApp (EVar "parse") (ELit (LString "[s]\nenv = { \"a.b\" = 1, 'c.d' = 2, \"e\\u0066\" = 3 }"))))) (ETuple (ELit (LString "a quoted key holding a dot names the table")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "s.\"x.y\".a")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[s]\n\"x.y\" = { a = 1 }"))))) (ETuple (ELit (LString "a nested quoted key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.\"b.c\".d")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a = { \"b.c\" = { d = 1 } }"))))))))
+(DTest false "an empty inline table defines its key's table and adds no values" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "alone")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit)))) (EApp (EVar "parse") (ELit (LString "env = {}"))))) (ETuple (ELit (LString "with a space")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit)))) (EApp (EVar "parse") (ELit (LString "env = { }"))))) (ETuple (ELit (LString "beside the keys around it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "s.a")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "s.b")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "[s]\na = 1\nenv = {}\nb = 2"))))) (ETuple (ELit (LString "no lookup finds it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "None"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "getString") (ELit (LString "s.env")))) (EApp (EVar "parse") (ELit (LString "[s]\nenv = {}")))))))))
+(DTest false "an inline table is closed: a header or another definition of its name is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a header after it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 2: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "oneMeaning") (ELit (LString "env"))) (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = { LANG = \"C\" }\n[env]\nX = \"1\""))))) (ETuple (ELit (LString "a header after an empty one")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 2: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "oneMeaning") (ELit (LString "env"))) (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = {}\n[env]"))))) (ETuple (ELit (LString "a sub-table header after it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 3: 's.env' is written as a key on line 2 and as the table `s.env.sub` on line 3; a TOML document gives a name one meaning")))) (EApp (EVar "parse") (ELit (LString "[s]\nenv = { a = 1 }\n[s.env.sub]"))))) (ETuple (ELit (LString "a nested table is closed too")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 2: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "oneMeaning") (ELit (LString "a"))) (ELit (LString "a.b"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "a = { b = { c = 1 } }\n[a.b]"))))) (ETuple (ELit (LString "an array-of-tables header after it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 2: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "oneMeaning") (ELit (LString "env"))) (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = {}\n[[env]]"))))) (ETuple (ELit (LString "the same key as an inline table twice")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: key 'env' is defined twice (first on line 1); a TOML document defines a key once")))) (EApp (EVar "parse") (ELit (LString "env = { a = 1 }\nenv = { b = 2 }"))))) (ETuple (ELit (LString "an inline table after a plain key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: key 'env' is defined twice (first on line 1); a TOML document defines a key once")))) (EApp (EVar "parse") (ELit (LString "env = 1\nenv = {}"))))) (ETuple (ELit (LString "a plain key after an inline table")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: key 'env' is defined twice (first on line 1); a TOML document defines a key once")))) (EApp (EVar "parse") (ELit (LString "env = {}\nenv = 1"))))) (ETuple (ELit (LString "a table of the same name under another section is another name")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.env.x")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "b.env.x")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a]\nenv = { x = 1 }\n[b]\nenv = { x = 1 }"))))))))
+(DTest false "a member defined twice in one inline table is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a repeated key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: key 's.env.a' is defined twice on this line; an inline table defines each member once")))) (EApp (EVar "parse") (ELit (LString "[s]\nenv = { a = 1, a = 2 }"))))) (ETuple (ELit (LString "a table and a value of one name")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: key 'env.a' is defined twice on this line; an inline table defines each member once")))) (EApp (EVar "parse") (ELit (LString "env = { a = { x = 1 }, a = 2 }"))))) (ETuple (ELit (LString "under two spellings")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: key 'env.a' is defined twice on this line; an inline table defines each member once")))) (EApp (EVar "parse") (ELit (LString "env = { a = 1, \"a\" = 2 }"))))) (ETuple (ELit (LString "parseKeepingRepeats keeps both")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "env.a")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "env.a")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parseKeepingRepeats") (ELit (LString "env = { a = 1, a = 2 }"))))))))
+(DTest false "an inline table's malformed forms are refused with their line" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a trailing comma")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: inline table 'env' ends with a comma: TOML 1.0 allows no ',' before '}'")))) (EApp (EVar "parse") (ELit (LString "[s]\nenv = { a = 1, }"))))) (ETuple (ELit (LString "a trailing comma after a space")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: inline table 'env' ends with a comma: TOML 1.0 allows no ',' before '}'")))) (EApp (EVar "parse") (ELit (LString "env = { a = 1 , }"))))) (ETuple (ELit (LString "a lone comma")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: expected a key in the inline table 'env', found: ','")))) (EApp (EVar "parse") (ELit (LString "env = { , }"))))) (ETuple (ELit (LString "a newline after the brace")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 1: ")) (EApp (EVar "$core.display") (EApp (EVar "closedMsg") (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = {\n  a = 1\n}"))))) (ETuple (ELit (LString "a newline after a comma")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 1: ")) (EApp (EVar "$core.display") (EApp (EVar "closedMsg") (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = { a = 1,\n  b = 2 }"))))) (ETuple (ELit (LString "an unterminated brace")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 2: ")) (EApp (EVar "$core.display") (EApp (EVar "closedMsg") (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "\nenv = { a = 1"))))) (ETuple (ELit (LString "a lone brace")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 1: ")) (EApp (EVar "$core.display") (EApp (EVar "closedMsg") (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = {"))))) (ETuple (ELit (LString "an unterminated nested brace")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 1: ")) (EApp (EVar "$core.display") (EApp (EVar "closedMsg") (ELit (LString "env.b"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = { b = { c = 1"))))) (ETuple (ELit (LString "an unterminated outer brace after a nested one")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "line 1: ")) (EApp (EVar "$core.display") (EApp (EVar "closedMsg") (ELit (LString "env"))))) (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "env = { b = { c = 1 }"))))) (ETuple (ELit (LString "a missing comma")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: expected ',' or '}' in the inline table 'env', found: 'b'")))) (EApp (EVar "parse") (ELit (LString "env = { a = 1 b = 2 }"))))) (ETuple (ELit (LString "a missing equals sign")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: expected '=' after key 'a' in the inline table 'env'")))) (EApp (EVar "parse") (ELit (LString "env = { a }"))))) (ETuple (ELit (LString "a missing value")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: missing value for key: env.a")))) (EApp (EVar "parse") (ELit (LString "env = { a = }"))))) (ETuple (ELit (LString "an empty key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: empty key: write a key before '='")))) (EApp (EVar "parse") (ELit (LString "env = { = 1 }"))))) (ETuple (ELit (LString "a dotted key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: key 'a' in the inline table 'env' is followed by '.': a dotted key is not supported, nest a table instead")))) (EApp (EVar "parse") (ELit (LString "env = { a.b = 1 }"))))) (ETuple (ELit (LString "text after the closing brace")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: trailing content after value for key 'env': junk")))) (EApp (EVar "parse") (ELit (LString "env = { a = 1 } junk"))))) (ETuple (ELit (LString "a float member")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: unsupported value for key 'env.a': 1.5 (a float is not read; quote it to carry its text)")))) (EApp (EVar "parse") (ELit (LString "env = { a = 1.5 }"))))) (ETuple (ELit (LString "a bad member string names the member")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid string for key 'env.a': unknown escape '\\q'"))) (EApp (EVar "parse") (ELit (LString "env = { a = \"\\q\" }"))))) (ETuple (ELit (LString "an array of integers as a member")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "array for key 'env.a' holds an item that is not a quoted string"))) (EApp (EVar "parse") (ELit (LString "env = { a = [1] }"))))) (ETuple (ELit (LString "an inline table in an array")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "array for key 'env.a' holds an item that is not a quoted string (it starts with '{')"))) (EApp (EVar "parse") (ELit (LString "env = { a = [{ b = 1 }] }"))))))))
+(DProp false "an inline table reads as the same members under a table header" ((pp "n" (TyCon "Int")) (pp "b" (TyCon "Bool"))) (EBlock (DoLet false false (PVar "v") (EApp (EVar "intToString") (EVar "n"))) (DoLet false false (PVar "flag") (EIf (EVar "b") (ELit (LString "true")) (ELit (LString "false")))) (DoExpr (EBinOp "==" (EApp (EVar "parse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[s]\nk = { a = \"")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "\", b = "))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString ", c = "))) (EApp (EVar "$core.display") (EVar "flag"))) (ELit (LString ", d = [\""))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "\"] }")))) (EApp (EVar "parse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[s.k]\na = \"")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "\"\nb = "))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "\nc = "))) (EApp (EVar "$core.display") (EVar "flag"))) (ELit (LString "\nd = [\""))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "\"]"))))))))
