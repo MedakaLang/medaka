@@ -750,6 +750,11 @@ catalogRows = [
     (NotProvided GapUnported "streaming files need a host descriptor API")
     Interpreted,
   ExternRow
+    "fileWriteBlockRaw"
+    (CSymbol LlvmFile "mdk_file_write_block")
+    (NotProvided GapUnported "streaming files need a host descriptor API")
+    Interpreted,
+  ExternRow
     "fileSeekReadRaw"
     (CSymbol LlvmFile "mdk_file_seek_read")
     (NotProvided GapUnported "streaming files need a host descriptor API")

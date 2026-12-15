@@ -6883,6 +6883,38 @@ long long mdk_file_write(long long path, long long token, long long array,
   return failure ? mdk_file_error(failure) : mdk_ok(1);
 }
 
+/* The block's bytes in one write(2), retried only for what a short write left
+ * unwritten.  On a stream opened for appending, the host puts a write's bytes at
+ * the end of the file in one piece, so two processes appending to one file never
+ * interleave inside a block; a write split into pieces would lose that. */
+long long mdk_file_write_block(long long path, long long token, long long bb,
+                               long long grant) {
+  mdk_file_stream *stream = mdk_file_stream_acquire(token);
+  if (!stream) return mdk_file_error(EBADF);
+  pthread_mutex_lock(&stream->lock);
+  long long error = mdk_file_stream_check(stream, path, grant, 1);
+  if (error) {
+    pthread_mutex_unlock(&stream->lock);
+    mdk_file_stream_release(stream);
+    return error;
+  }
+  const char *cell = (const char *)bb;
+  long long count = ((const long long *)cell)[1];
+  const unsigned char *bytes = (const unsigned char *)(cell + 16);
+  int failure = 0;
+  long long written = 0;
+  while (written < count) {
+    ssize_t n = write(stream->fd, bytes + written, (size_t)(count - written));
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) { failure = n < 0 ? errno : EIO; break; }
+    written += (long long)n;
+  }
+  if (failure) stream->failed = 1;
+  pthread_mutex_unlock(&stream->lock);
+  mdk_file_stream_release(stream);
+  return failure ? mdk_file_error(failure) : mdk_ok(1);
+}
+
 static long long mdk_file_seek(long long path, long long token, long long tagged_offset,
                                long long grant, int writing) {
   long long offset = tagged_offset >> 1;

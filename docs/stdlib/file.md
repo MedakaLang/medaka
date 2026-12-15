@@ -175,6 +175,11 @@ Call `flush` or `closeWriter` to report a deferred write failure. A failure
 can occur after part of the input was written. After a host write failure
 the writer refuses further writes and seeks, and can still be closed.
 
+The bytes of one call are never split: they reach the file in one host
+write, together with whatever was buffered before them or on their own. So
+on a writer from `openAppender`, the bytes of one call land at the end of
+the file in one piece even while another process appends to it.
+
 ## `flush`
 
 ```

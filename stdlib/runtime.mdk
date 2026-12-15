@@ -104,6 +104,11 @@ extern fileWriteRaw : (path : String) ->
   Int ->
   Array Int ->
   <FileWrite path> Result (Int, String) Unit
+-- | Writes a byte block to an open stream with one host write.
+extern fileWriteBlockRaw : (path : String) ->
+  Int ->
+  ByteBlock ->
+  <FileWrite path> Result (Int, String) Unit
 -- | Seeks a reader to an absolute byte offset.
 extern fileSeekReadRaw : (path : String) ->
   Int ->

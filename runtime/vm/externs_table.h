@@ -619,6 +619,17 @@ static int call_fileSeekWriteRaw(const mdk_vm_word *args, mdk_vm_word *result, c
   return 1;
 }
 
+extern long long mdk_file_write_block(long long, long long, long long, long long);
+static int call_fileWriteBlockRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  if (!mdk_vm_native_word(args[2], "ByteBlock")) return 0;
+  if (!mdk_vm_native_list(args[3], 1)) return 0;
+  *result = mdk_file_write_block(args[0], args[1], args[2], args[3]);
+  return 1;
+}
+
 extern long long mdk_file_write(long long, long long, long long, long long);
 static int call_fileWriteRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1741,6 +1752,7 @@ static const mdk_vm_extern externs[] = {
   {"fileReadRaw", 4, call_fileReadRaw, 0},
   {"fileSeekReadRaw", 4, call_fileSeekReadRaw, 0},
   {"fileSeekWriteRaw", 4, call_fileSeekWriteRaw, 0},
+  {"fileWriteBlockRaw", 4, call_fileWriteBlockRaw, 0},
   {"fileWriteRaw", 4, call_fileWriteRaw, 0},
   {"floatRem", 2, call_floatRem, 0},
   {"floatToBytes64", 1, call_floatToBytes64, 0},

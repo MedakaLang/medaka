@@ -12,6 +12,7 @@ runtimePathCount "fileOpenWriteRaw" = 1
 runtimePathCount "fileOpenAppendRaw" = 1
 runtimePathCount "fileReadRaw" = 1
 runtimePathCount "fileWriteRaw" = 1
+runtimePathCount "fileWriteBlockRaw" = 1
 runtimePathCount "fileSeekReadRaw" = 1
 runtimePathCount "fileSeekWriteRaw" = 1
 runtimePathCount "fileCloseReadRaw" = 1

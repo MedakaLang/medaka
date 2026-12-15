@@ -374,7 +374,7 @@ static int adapter_rows(void) {
   extern long long mdk_build_commit(long long);
   extern long long mdk_build_date(long long);
   const struct { const char *name; size_t arity; } rows[] = {
-    {"fileOpenReadRaw", 2}, {"fileOpenWriteRaw", 2}, {"fileReadRaw", 4}, {"fileWriteRaw", 4},
+    {"fileOpenReadRaw", 2}, {"fileOpenWriteRaw", 2}, {"fileReadRaw", 4}, {"fileWriteRaw", 4}, {"fileWriteBlockRaw", 4},
     {"fileSeekReadRaw", 4}, {"fileSeekWriteRaw", 4}, {"fileCloseReadRaw", 3}, {"fileCloseWriteRaw", 3},
     {"writeFileMode", 4}, {"appendFileExceptStdout", 3}, {"fileMode", 2}, {"canonicalizePath", 2},
     {"fsync", 2}, {"hashFile", 2}, {"buildFingerprint", 1}, {"buildCommit", 1}, {"buildDate", 1},

@@ -283,6 +283,7 @@ runtimeDecls = [
   fn "i64" "mdk_file_open_append" ["i64", "i64"],
   fn "i64" "mdk_file_read" ["i64", "i64", "i64", "i64"],
   fn "i64" "mdk_file_write" ["i64", "i64", "i64", "i64"],
+  fn "i64" "mdk_file_write_block" ["i64", "i64", "i64", "i64"],
   fn "i64" "mdk_file_seek_read" ["i64", "i64", "i64", "i64"],
   fn "i64" "mdk_file_seek_write" ["i64", "i64", "i64", "i64"],
   fn "i64" "mdk_file_close_read" ["i64", "i64", "i64"],

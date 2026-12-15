@@ -2510,6 +2510,12 @@ emitFileExtern e env "fileWriteRaw" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_file_write" (i64Ops [a, b, c, d]))
     (r, LTCon)
   _ => panic "llvm: fileWriteRaw takes 3 arguments and its grant"
+emitFileExtern e env "fileWriteBlockRaw" args = match emitArgs e env args
+  [a, b, c, d] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_file_write_block" (i64Ops [a, b, c, d]))
+    (r, LTCon)
+  _ => panic "llvm: fileWriteBlockRaw takes 3 arguments and its grant"
 emitFileExtern e env "fileSeekReadRaw" args = match emitArgs e env args
   [a, b, c, d] =>
     let r = freshReg e

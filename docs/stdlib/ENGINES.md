@@ -47,6 +47,7 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `fileOpenAppendRaw` | refused | real | refused | real | refused | real |
 | `fileReadRaw` | refused | real | refused | real | refused | real |
 | `fileWriteRaw` | refused | real | refused | real | refused | real |
+| `fileWriteBlockRaw` | refused | real | refused | real | refused | real |
 | `fileSeekReadRaw` | refused | real | refused | real | refused | real |
 | `fileSeekWriteRaw` | refused | real | refused | real | refused | real |
 | `fileCloseReadRaw` | refused | real | refused | real | refused | real |

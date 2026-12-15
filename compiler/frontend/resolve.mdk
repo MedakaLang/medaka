@@ -613,8 +613,8 @@ internalExterns = [
   "vmPackageInterface", "vmRunScalar", "vmExecuteReported", "vmOpenSession",
   "vmLoadInput", "vmRunValue", "vmReadBinding", "vmValueScalar",
   "fileOpenReadRaw", "fileOpenWriteRaw", "fileOpenAppendRaw",
-  "createPrivateEntryRaw", "fileReadRaw", "fileWriteRaw", "fileSeekReadRaw",
-  "fileSeekWriteRaw", "fileCloseReadRaw", "fileCloseWriteRaw"
+  "createPrivateEntryRaw", "fileReadRaw", "fileWriteRaw", "fileWriteBlockRaw",
+  "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw", "fileCloseWriteRaw"
 ]
 
 -- Whether a module is exempt from the internal-extern guard: internal access is

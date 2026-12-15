@@ -5378,6 +5378,13 @@ pFileWrite (VString path) (VInt token) value =
   streamResult (_ => VUnit) (fileWriteRaw path token (unIntArray value))
 pFileWrite _ _ _ = panic "fileWriteRaw: expected String Int (Array Int)"
 
+pFileWriteBlock : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+pFileWriteBlock (VString path) (VInt token) (VByteBlock b) =
+  streamResult
+    (_ => VUnit)
+    (fileWriteBlockRaw path token (byteBlockFromIntArray b))
+pFileWriteBlock _ _ _ = panic "fileWriteBlockRaw: expected String Int ByteBlock"
+
 pFileSeekRead : Value e -> Value e -> Value e -> <FileRead | e> Value e
 pFileSeekRead (VString path) (VInt token) (VInt offset) =
   streamResult (_ => VUnit) (fileSeekReadRaw path token offset)
@@ -5702,6 +5709,7 @@ ioHostExterns _ = [
   ("fileOpenAppendRaw", grantedStream1 True pFileOpenAppend),
   ("fileReadRaw", grantedStream3 False pFileRead),
   ("fileWriteRaw", grantedStream3 True pFileWrite),
+  ("fileWriteBlockRaw", grantedStream3 True pFileWriteBlock),
   ("fileSeekReadRaw", grantedStream3 False pFileSeekRead),
   ("fileSeekWriteRaw", grantedStream3 True pFileSeekWrite),
   ("fileCloseReadRaw", grantedStreamClose pFileCloseRead),

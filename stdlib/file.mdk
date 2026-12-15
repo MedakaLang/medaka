@@ -305,11 +305,16 @@ boundedLeaf step initial count0 = go initial count0
 {- | Buffers bytes to write, flushing when the buffer fills.
    Call `flush` or `closeWriter` to report a deferred write failure. A failure
    can occur after part of the input was written. After a host write failure
-   the writer refuses further writes and seeks, and can still be closed. -}
+   the writer refuses further writes and seeks, and can still be closed.
+
+   The bytes of one call are never split: they reach the file in one host
+   write, together with whatever was buffered before them or on their own. So
+   on a writer from `openAppender`, the bytes of one call land at the end of
+   the file in one piece even while another process appends to it. -}
 export
 write : Writer p -> Bytes -> <FileWrite p> Result FileError Unit
 write (writer@(Writer path token buffer)) bytes = do
-  () <- mapErr fileError (fileWriteRaw path token [||])
+  () <- writeBlock path token (B.fromArrayAssumeByteDomain [||])
   let (parts, size) = !buffer
   if B.length bytes == 0 then
     Ok ()
@@ -319,39 +324,27 @@ write (writer@(Writer path token buffer)) bytes = do
   else do
     () <- flush writer
     if B.length bytes >= 8192 then
-      writeChunks path token bytes
+      writeBlock path token bytes
     else
       buffer := ([bytes], B.length bytes)
       Ok ()
 
-writeChunks : (path : String) ->
+-- [bytes] to the stream [token] in one host write.
+writeBlock : (path : String) ->
   Int ->
   Bytes ->
   <FileWrite path> Result FileError Unit
-writeChunks path token bytes = go 0 (1 + (B.length bytes - 1) / 8192)
-  where
-    go lo hi =
-      if hi - lo == 1 then
-        let start = lo * 8192
-        let end = start + min 8192 (B.length bytes - start)
-        mapErr
-          fileError
-          (fileWriteRaw path token (B.toArray (B.sliceClamped start end bytes)))
-      else do
-        let mid = lo + (hi - lo) / 2
-        () <- go lo mid
-        go mid hi
+writeBlock path token bytes =
+  mapErr fileError (fileWriteBlockRaw path token (B.lendByteBlockUnsafe bytes))
 
 -- | Writes buffered bytes to the file, reporting any failure. Does not call `fsync`.
 export
 flush : Writer p -> <FileWrite p> Result FileError Unit
 flush (Writer path token buffer) =
   let (parts, _) = !buffer
-  match fileWriteRaw path token (B.toArray (B.concat (reverse parts)))
-    Err e => Err (fileError e)
-    Ok _ =>
-      buffer := ([], 0)
-      Ok ()
+  map
+    (_ => buffer := ([], 0))
+    (writeBlock path token (B.concat (reverse parts)))
 
 -- | Moves the reader to an absolute byte offset from the start of the file.
 export

@@ -155,6 +155,10 @@ nativeCallSpecs =
         [PassWord, PassWord, IntArray, StringList]
         ReturnWord,
       nativeSpec
+        "fileWriteBlockRaw"
+        [PassWord, PassWord, PassWord, StringList]
+        ReturnWord,
+      nativeSpec
         "fileSeekReadRaw"
         [PassWord, PassWord, PassWord, StringList]
         ReturnWord,

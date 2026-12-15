@@ -1001,6 +1001,13 @@ streamGuardChecks tmp = expectEach [
     runStdoutRejected "fileWriteRaw" "main = fileWriteRaw \"x\" 1 [||]\n" tmp,
   ),
   (
+    "write block",
+    runStdoutRejected
+      "fileWriteBlockRaw"
+      "main = fileWriteBlockRaw \"x\" 1 (byteBlockFromString \"\")\n"
+      tmp,
+  ),
+  (
     "seek read",
     runStdoutRejected "fileSeekReadRaw" "main = fileSeekReadRaw \"x\" 1 0\n" tmp,
   ),

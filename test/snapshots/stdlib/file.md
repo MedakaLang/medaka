@@ -1,5 +1,5 @@
 # META
-source_lines=527
+source_lines=520
 stages=DESUGAR,MARK
 # SOURCE
 {- | Scoped binary file access with explicit read and write failures.
@@ -309,11 +309,16 @@ boundedLeaf step initial count0 = go initial count0
 {- | Buffers bytes to write, flushing when the buffer fills.
    Call `flush` or `closeWriter` to report a deferred write failure. A failure
    can occur after part of the input was written. After a host write failure
-   the writer refuses further writes and seeks, and can still be closed. -}
+   the writer refuses further writes and seeks, and can still be closed.
+
+   The bytes of one call are never split: they reach the file in one host
+   write, together with whatever was buffered before them or on their own. So
+   on a writer from `openAppender`, the bytes of one call land at the end of
+   the file in one piece even while another process appends to it. -}
 export
 write : Writer p -> Bytes -> <FileWrite p> Result FileError Unit
 write (writer@(Writer path token buffer)) bytes = do
-  () <- mapErr fileError (fileWriteRaw path token [||])
+  () <- writeBlock path token (B.fromArrayAssumeByteDomain [||])
   let (parts, size) = !buffer
   if B.length bytes == 0 then
     Ok ()
@@ -323,39 +328,27 @@ write (writer@(Writer path token buffer)) bytes = do
   else do
     () <- flush writer
     if B.length bytes >= 8192 then
-      writeChunks path token bytes
+      writeBlock path token bytes
     else
       buffer := ([bytes], B.length bytes)
       Ok ()
 
-writeChunks : (path : String) ->
+-- [bytes] to the stream [token] in one host write.
+writeBlock : (path : String) ->
   Int ->
   Bytes ->
   <FileWrite path> Result FileError Unit
-writeChunks path token bytes = go 0 (1 + (B.length bytes - 1) / 8192)
-  where
-    go lo hi =
-      if hi - lo == 1 then
-        let start = lo * 8192
-        let end = start + min 8192 (B.length bytes - start)
-        mapErr
-          fileError
-          (fileWriteRaw path token (B.toArray (B.sliceClamped start end bytes)))
-      else do
-        let mid = lo + (hi - lo) / 2
-        () <- go lo mid
-        go mid hi
+writeBlock path token bytes =
+  mapErr fileError (fileWriteBlockRaw path token (B.lendByteBlockUnsafe bytes))
 
 -- | Writes buffered bytes to the file, reporting any failure. Does not call `fsync`.
 export
 flush : Writer p -> <FileWrite p> Result FileError Unit
 flush (Writer path token buffer) =
   let (parts, _) = !buffer
-  match fileWriteRaw path token (B.toArray (B.concat (reverse parts)))
-    Err e => Err (fileError e)
-    Ok _ =>
-      buffer := ([], 0)
-      Ok ()
+  map
+    (_ => buffer := ([], 0))
+    (writeBlock path token (B.concat (reverse parts)))
 
 -- | Moves the reader to an absolute byte offset from the start of the file.
 export
@@ -582,11 +575,11 @@ nextBlock path reader held =
 (DTypeSig false "boundedLeaf" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyApp (TyCon "ControlFlow") (TyVar "a"))))) (TyFun (TyVar "a") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyApp (TyCon "ControlFlow") (TyVar "a"))))))))
 (DFunDef false "boundedLeaf" ((PVar "step") (PVar "initial") (PVar "count0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PVar "count")) (EIf (EBinOp "==" (EVar "count") (ELit (LInt 0))) (EApp (EVar "Ok") (EApp (EVar "Continue") (EVar "acc"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "step") (EVar "acc"))) (ELam ((PVar "progress")) (EMatch (EVar "progress") (arm (PCon "Break" (PVar "result")) () (EApp (EVar "Ok") (EApp (EVar "Break") (EVar "result")))) (arm (PCon "Continue" (PVar "result")) () (EApp (EApp (EVar "go") (EVar "result")) (EBinOp "-" (EVar "count") (ELit (LInt 1)))))))))))) (EApp (EApp (EVar "go") (EVar "initial")) (EVar "count0"))))
 (DTypeSig true "write" (TyFun (TyApp (TyCon "Writer") (TyVar "p")) (TyFun (TyCon "Bytes") (TyEffect ((atom "FileWrite" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Unit"))))))
-(DFunDef false "write" ((PAs "writer" (PCon "Writer" (PVar "path") (PVar "token") (PVar "buffer"))) (PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "fileError")) (EApp (EApp (EApp (EVar "fileWriteRaw") (EVar "path")) (EVar "token")) (EArrayLit)))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (ELet false (PTuple (PVar "parts") (PVar "size")) (EUnOp "!" (EVar "buffer")) (EIf (EBinOp "==" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 0))) (EApp (EVar "Ok") (ELit LUnit)) (EIf (EBinOp "<=" (EApp (EVar "B.length") (EVar "bytes")) (EBinOp "-" (ELit (LInt 8192)) (EVar "size"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EBinOp "::" (EVar "bytes") (EVar "parts")) (EBinOp "+" (EVar "size") (EApp (EVar "B.length") (EVar "bytes")))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "flush") (EVar "writer"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EIf (EBinOp ">=" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 8192))) (EApp (EApp (EApp (EVar "writeChunks") (EVar "path")) (EVar "token")) (EVar "bytes")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EListLit (EVar "bytes")) (EApp (EVar "B.length") (EVar "bytes"))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))
-(DTypeSig false "writeChunks" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Bytes") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Unit")))))))
-(DFunDef false "writeChunks" ((PVar "path") (PVar "token") (PVar "bytes")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp "==" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "start") (EBinOp "*" (EVar "lo") (ELit (LInt 8192)))) (DoLet false false (PVar "end") (EBinOp "+" (EVar "start") (EApp (EApp (EVar "min") (ELit (LInt 8192))) (EBinOp "-" (EApp (EVar "B.length") (EVar "bytes")) (EVar "start"))))) (DoExpr (EApp (EApp (EVar "mapErr") (EVar "fileError")) (EApp (EApp (EApp (EVar "fileWriteRaw") (EVar "path")) (EVar "token")) (EApp (EVar "B.toArray") (EApp (EApp (EApp (EVar "B.sliceClamped") (EVar "start")) (EVar "end")) (EVar "bytes"))))))) (ELet false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2)))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "go") (EVar "mid")) (EVar "hi"))))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "+" (ELit (LInt 1)) (EBinOp "/" (EBinOp "-" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 1))) (ELit (LInt 8192)))))))
+(DFunDef false "write" ((PAs "writer" (PCon "Writer" (PVar "path") (PVar "token") (PVar "buffer"))) (PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeBlock") (EVar "path")) (EVar "token")) (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit)))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (ELet false (PTuple (PVar "parts") (PVar "size")) (EUnOp "!" (EVar "buffer")) (EIf (EBinOp "==" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 0))) (EApp (EVar "Ok") (ELit LUnit)) (EIf (EBinOp "<=" (EApp (EVar "B.length") (EVar "bytes")) (EBinOp "-" (ELit (LInt 8192)) (EVar "size"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EBinOp "::" (EVar "bytes") (EVar "parts")) (EBinOp "+" (EVar "size") (EApp (EVar "B.length") (EVar "bytes")))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "flush") (EVar "writer"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EIf (EBinOp ">=" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 8192))) (EApp (EApp (EApp (EVar "writeBlock") (EVar "path")) (EVar "token")) (EVar "bytes")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EListLit (EVar "bytes")) (EApp (EVar "B.length") (EVar "bytes"))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))
+(DTypeSig false "writeBlock" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Bytes") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Unit")))))))
+(DFunDef false "writeBlock" ((PVar "path") (PVar "token") (PVar "bytes")) (EApp (EApp (EVar "mapErr") (EVar "fileError")) (EApp (EApp (EApp (EVar "fileWriteBlockRaw") (EVar "path")) (EVar "token")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes")))))
 (DTypeSig true "flush" (TyFun (TyApp (TyCon "Writer") (TyVar "p")) (TyEffect ((atom "FileWrite" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Unit")))))
-(DFunDef false "flush" ((PCon "Writer" (PVar "path") (PVar "token") (PVar "buffer"))) (EBlock (DoLet false false (PTuple (PVar "parts") PWild) (EUnOp "!" (EVar "buffer"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "fileWriteRaw") (EVar "path")) (EVar "token")) (EApp (EVar "B.toArray") (EApp (EVar "B.concat") (EApp (EVar "reverse") (EVar "parts"))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "fileError") (EVar "e")))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EListLit) (ELit (LInt 0))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))))
+(DFunDef false "flush" ((PCon "Writer" (PVar "path") (PVar "token") (PVar "buffer"))) (EBlock (DoLet false false (PTuple (PVar "parts") PWild) (EUnOp "!" (EVar "buffer"))) (DoExpr (EApp (EApp (EVar "map") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EListLit) (ELit (LInt 0)))))) (EApp (EApp (EApp (EVar "writeBlock") (EVar "path")) (EVar "token")) (EApp (EVar "B.concat") (EApp (EVar "reverse") (EVar "parts"))))))))
 (DTypeSig true "seekReader" (TyFun (TyApp (TyCon "Reader") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "FileRead" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Unit"))))))
 (DFunDef false "seekReader" ((PCon "Reader" (PVar "path") (PVar "token") (PVar "buffer")) (PVar "offset")) (EMatch (EApp (EApp (EApp (EVar "fileSeekReadRaw") (EVar "path")) (EVar "token")) (EVar "offset")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "fileError") (EVar "e")))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit)) (ELit (LInt 0))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))
 (DTypeSig true "seekWriter" (TyFun (TyApp (TyCon "Writer") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "FileWrite" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Unit"))))))
@@ -673,11 +666,11 @@ nextBlock path reader held =
 (DTypeSig false "boundedLeaf" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyApp (TyCon "ControlFlow") (TyVar "a"))))) (TyFun (TyVar "a") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyApp (TyCon "ControlFlow") (TyVar "a"))))))))
 (DFunDef false "boundedLeaf" ((PVar "step") (PVar "initial") (PVar "count0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PVar "count")) (EIf (EBinOp "==" (EDictApp "count") (ELit (LInt 0))) (EApp (EVar "Ok") (EApp (EVar "Continue") (EVar "acc"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "step") (EVar "acc"))) (ELam ((PVar "progress")) (EMatch (EVar "progress") (arm (PCon "Break" (PVar "result")) () (EApp (EVar "Ok") (EApp (EVar "Break") (EVar "result")))) (arm (PCon "Continue" (PVar "result")) () (EApp (EApp (EVar "go") (EVar "result")) (EBinOp "-" (EDictApp "count") (ELit (LInt 1)))))))))))) (EApp (EApp (EVar "go") (EVar "initial")) (EVar "count0"))))
 (DTypeSig true "write" (TyFun (TyApp (TyCon "Writer") (TyVar "p")) (TyFun (TyCon "Bytes") (TyEffect ((atom "FileWrite" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Unit"))))))
-(DFunDef false "write" ((PAs "writer" (PCon "Writer" (PVar "path") (PVar "token") (PVar "buffer"))) (PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "fileError")) (EApp (EApp (EApp (EVar "fileWriteRaw") (EVar "path")) (EVar "token")) (EArrayLit)))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (ELet false (PTuple (PVar "parts") (PVar "size")) (EUnOp "!" (EVar "buffer")) (EIf (EBinOp "==" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 0))) (EApp (EVar "Ok") (ELit LUnit)) (EIf (EBinOp "<=" (EApp (EVar "B.length") (EVar "bytes")) (EBinOp "-" (ELit (LInt 8192)) (EVar "size"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EBinOp "::" (EVar "bytes") (EVar "parts")) (EBinOp "+" (EVar "size") (EApp (EVar "B.length") (EVar "bytes")))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "flush") (EVar "writer"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EIf (EBinOp ">=" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 8192))) (EApp (EApp (EApp (EVar "writeChunks") (EVar "path")) (EVar "token")) (EVar "bytes")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EListLit (EVar "bytes")) (EApp (EVar "B.length") (EVar "bytes"))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))
-(DTypeSig false "writeChunks" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Bytes") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Unit")))))))
-(DFunDef false "writeChunks" ((PVar "path") (PVar "token") (PVar "bytes")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp "==" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "start") (EBinOp "*" (EVar "lo") (ELit (LInt 8192)))) (DoLet false false (PVar "end") (EBinOp "+" (EVar "start") (EApp (EApp (EMethodRef "min") (ELit (LInt 8192))) (EBinOp "-" (EApp (EVar "B.length") (EVar "bytes")) (EVar "start"))))) (DoExpr (EApp (EApp (EVar "mapErr") (EVar "fileError")) (EApp (EApp (EApp (EVar "fileWriteRaw") (EVar "path")) (EVar "token")) (EApp (EVar "B.toArray") (EApp (EApp (EApp (EVar "B.sliceClamped") (EVar "start")) (EVar "end")) (EVar "bytes"))))))) (ELet false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2)))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "go") (EVar "mid")) (EVar "hi"))))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "+" (ELit (LInt 1)) (EBinOp "/" (EBinOp "-" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 1))) (ELit (LInt 8192)))))))
+(DFunDef false "write" ((PAs "writer" (PCon "Writer" (PVar "path") (PVar "token") (PVar "buffer"))) (PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeBlock") (EVar "path")) (EVar "token")) (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit)))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (ELet false (PTuple (PVar "parts") (PVar "size")) (EUnOp "!" (EVar "buffer")) (EIf (EBinOp "==" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 0))) (EApp (EVar "Ok") (ELit LUnit)) (EIf (EBinOp "<=" (EApp (EVar "B.length") (EVar "bytes")) (EBinOp "-" (ELit (LInt 8192)) (EVar "size"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EBinOp "::" (EVar "bytes") (EVar "parts")) (EBinOp "+" (EVar "size") (EApp (EVar "B.length") (EVar "bytes")))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "flush") (EVar "writer"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EIf (EBinOp ">=" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 8192))) (EApp (EApp (EApp (EVar "writeBlock") (EVar "path")) (EVar "token")) (EVar "bytes")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EListLit (EVar "bytes")) (EApp (EVar "B.length") (EVar "bytes"))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))
+(DTypeSig false "writeBlock" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Bytes") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Unit")))))))
+(DFunDef false "writeBlock" ((PVar "path") (PVar "token") (PVar "bytes")) (EApp (EApp (EVar "mapErr") (EVar "fileError")) (EApp (EApp (EApp (EVar "fileWriteBlockRaw") (EVar "path")) (EVar "token")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes")))))
 (DTypeSig true "flush" (TyFun (TyApp (TyCon "Writer") (TyVar "p")) (TyEffect ((atom "FileWrite" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Unit")))))
-(DFunDef false "flush" ((PCon "Writer" (PVar "path") (PVar "token") (PVar "buffer"))) (EBlock (DoLet false false (PTuple (PVar "parts") PWild) (EUnOp "!" (EVar "buffer"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "fileWriteRaw") (EVar "path")) (EVar "token")) (EApp (EVar "B.toArray") (EApp (EVar "B.concat") (EApp (EVar "reverse") (EVar "parts"))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "fileError") (EVar "e")))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EListLit) (ELit (LInt 0))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))))
+(DFunDef false "flush" ((PCon "Writer" (PVar "path") (PVar "token") (PVar "buffer"))) (EBlock (DoLet false false (PTuple (PVar "parts") PWild) (EUnOp "!" (EVar "buffer"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EListLit) (ELit (LInt 0)))))) (EApp (EApp (EApp (EVar "writeBlock") (EVar "path")) (EVar "token")) (EApp (EVar "B.concat") (EApp (EVar "reverse") (EVar "parts"))))))))
 (DTypeSig true "seekReader" (TyFun (TyApp (TyCon "Reader") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "FileRead" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Unit"))))))
 (DFunDef false "seekReader" ((PCon "Reader" (PVar "path") (PVar "token") (PVar "buffer")) (PVar "offset")) (EMatch (EApp (EApp (EApp (EVar "fileSeekReadRaw") (EVar "path")) (EVar "token")) (EVar "offset")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "fileError") (EVar "e")))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "buffer")) (ETuple (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit)) (ELit (LInt 0))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))
 (DTypeSig true "seekWriter" (TyFun (TyApp (TyCon "Writer") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "FileWrite" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Unit"))))))

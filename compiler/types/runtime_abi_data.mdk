@@ -180,6 +180,17 @@ runtimeAbiRows = [
     },
   ),
   (
+    "fileWriteBlockRaw",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "Int", "ByteBlock"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> ByteBlock -> <FileWrite path> Result (Int, String) Unit",
+    },
+  ),
+  (
     "fileSeekReadRaw",
     CallableShape {
       writtenValueArity = 3,
