@@ -91,6 +91,8 @@ recordFieldOwner : String -> Field -> (String, String)
 reexportBindings : UsePath -> ModuleExports -> List (String, String)
 reexportOrigins : UsePath -> ModuleExports -> List String
 reexportedCtors : UsePath -> ModuleExports -> List String
+refusedAbstractCtors : Map String ModuleExports -> List Decl -> List String
+refusedInPath : UsePath -> ModuleExports -> List String
 ruleOf : ExportView -> ExpNs a -> Decl -> List a
 scanDecls : (Decl -> List a) -> List Decl -> List a
 singleImportName : List String -> Option String

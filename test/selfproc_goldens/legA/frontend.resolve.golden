@@ -310,6 +310,7 @@ recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
 recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
 recUpdateField : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
 reexportLeaks : ModuleExports -> ModuleExports -> (UsePath, Loc) -> List ResError
+refusedCtorOccurrence : Env -> String -> Bool
 renameMeantIn : String -> (String, (String, List String)) -> List (String, String)
 renamedHint : List (String, List String) -> String -> Option Loc -> Option String -> ResError
 renamedIn : Env -> String -> Option (String, List String)

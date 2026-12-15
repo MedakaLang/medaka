@@ -167,6 +167,7 @@ import frontend.visibility.{
   originsByName,
   boundIn,
   typeOnlyCtorRows,
+  refusedAbstractCtors,
   Spelling,
 }
 import frontend.name_scope.{
@@ -567,6 +568,7 @@ public export data Env = Env {
   ctorAliasShadow : List (String, String),
   aliasAbstractCtor : List (String, String),
   typeOnlyCtorTable : List (String, (String, String)),  -- `typeOnlyCtorRows`
+  refusedCtors : OrdMap Unit,  -- `refusedAbstractCtors`
   internalGuard : OrdMap Unit,
   internalClass : TrustClass,
   sugValuesMemo : Ref (Option (List SugCand)),  -- the did-you-mean candidate POOLS, built at most
@@ -932,13 +934,25 @@ ambiguousCtorErrors env n loc = match aliasShadowedCtorMod env n
 -- scope binds alone (a plain member, a dotted name, a hub that carries it without
 -- `(..)`) binds no constructor, so it admits none of these.
 ctorOccurrenceErrs : Env -> String -> Option Loc -> List ResError
-ctorOccurrenceErrs env n cur = match unboundCtorErrs env n cur
-  [] =>
-    if isSome (namespaceBinding env.bareScope NsCtor n) then
-      ambiguousCtorErrors env n cur
-    else
-      unknownCtorErrors env n cur
-  errs => errs
+ctorOccurrenceErrs env n cur
+  | refusedCtorOccurrence env n = []
+  | otherwise = match unboundCtorErrs env n cur
+    [] =>
+      if isSome (namespaceBinding env.bareScope NsCtor n) then
+        ambiguousCtorErrors env n cur
+      else
+        unknownCtorErrors env n cur
+    errs => errs
+
+-- A constructor [n] that a `T(..)` import of an abstractly exported type was
+-- refused, which nothing else binds.  The import already carries the error;
+-- an occurrence of the name adds none (Rust reports a private item at its
+-- `use` once, E0603).
+refusedCtorOccurrence : Env -> String -> Bool
+refusedCtorOccurrence env n =
+  omHasKey n env.refusedCtors
+    && not (omHasKey n env.values || omHasKey n env.ctors)
+    && isNone (namespaceBinding env.bareScope NsCtor n)
 
 -- The error for a constructor spelling [n] in a pattern, which nothing binds:
 -- the import that would bind it, when a module the file imports has it.
@@ -1243,6 +1257,7 @@ checkVar cur env scope n
   -- internal-only extern referenced (shadowed by neither a local nor an own
   -- definition, see `moduleGuard`) from an untrusted module ⇒ compile error.
   | omHasKey n env.internalGuard = [internalAccessError env n cur]
+  | refusedCtorOccurrence env n = []
   | errs@(_ :: _) <- unboundCtorErrs env n cur = errs
   | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
@@ -3026,6 +3041,7 @@ buildEnv scope runtimeDecls preludeDecls prog (InternalGuard cls guardedNames) =
     ctorAliasShadow = [],
     aliasAbstractCtor = [],
     typeOnlyCtorTable = [],
+    refusedCtors = omEmpty,
     internalGuard = moduleGuard guardedNames ownM prog,
     internalClass = cls,
     sugValuesMemo = Ref None,
@@ -5048,6 +5064,7 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
     ctorAliasShadow = aliasShadowedCtors known prog,
     aliasAbstractCtor = aliasAbstractCtors known prog,
     typeOnlyCtorTable = typeOnlyCtorRows known prog,
+    refusedCtors = omFromNames (refusedAbstractCtors known prog) omEmpty,
     internalGuard = moduleGuard guardedNames ownM prog,
     internalClass = cls,
     sugValuesMemo = Ref None,

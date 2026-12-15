@@ -2594,6 +2594,81 @@ k x = x
     ),
   ]
 
+-- The abstractly exported `Shape` of the module `shape`.
+abstractShapeModule : (String, String)
+abstractShapeModule = (
+  "shape",
+  """export data Shape = Circle Int | Square Int
+
+export
+area : Shape -> Int
+area (Circle r) = 3 * r * r
+area (Square s) = s * s
+""",
+)
+
+-- `Shape(..)` on an abstractly exported type is refused once, at the import:
+-- the hidden constructors in a pattern and in an expression add no error, and
+-- a name that is not one of them still does.  The graph has no prelude, so the
+-- sources name nothing but `shape`'s own exports.
+test "an occurrence of a constructor whose type's import was refused adds no error" =
+  let main src = graphSexps [abstractShapeModule, ("main", src)]
+  expectEach [
+    (
+      "pattern and expression uses of the hidden constructors",
+      expectEqual
+        ["(NoExportedConstructors \"Shape\" \"shape\")"]
+        (main
+          """import shape.{Shape(..), area}
+
+side : Shape -> Int
+side s = match s
+  Circle r => r
+  Square n => n
+
+both = (side (Circle 2), area (Square 3))
+"""),
+    ),
+    (
+      "a misspelling in a pattern is still unknown",
+      expectEqual
+        [
+          "(NoExportedConstructors \"Shape\" \"shape\")",
+          "(UnknownConstructor \"Circel\")",
+        ]
+        (main
+          """import shape.{Shape(..), area}
+
+side : Shape -> Int
+side s = match s
+  Circle r => r
+  Circel n => n
+"""),
+    ),
+    (
+      "a misspelling in an expression is still unbound",
+      expectEqual
+        [
+          "(NoExportedConstructors \"Shape\" \"shape\")",
+          "(UnboundVariable \"Squar\")",
+        ]
+        (main
+          """import shape.{Shape(..), area}
+
+both = (area (Square 3), area (Squar 3))
+"""),
+    ),
+    (
+      "a hidden constructor under an import without `(..)` is not covered",
+      expectEqual
+        ["(UnboundVariable \"Circle\")"]
+        (main """import shape.{Shape, area}
+
+one = area (Circle 3)
+"""),
+    ),
+  ]
+
 -- Three modules: `b` imports `a` and names an unbound value; `c` stands alone.
 restrictionGraph : List (String, List Decl)
 restrictionGraph = [
