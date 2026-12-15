@@ -34,7 +34,7 @@ import frontend.ast.{
 }
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{listLen, anyList}
+import support.util.{anyList, contains, listLen}
 import tools.printer.{exprToString}
 import tools.lint_core.{
   Applicability(..),
@@ -65,6 +65,7 @@ import tools.lint_shared.{
   ruleNameConcatToInterp,
   tightSpan,
   unwrapLoc,
+  usesPreludeName,
 }
 
 export
@@ -217,11 +218,35 @@ concatToInterpHit : StdlibIndex ->
   Ctx ->
   (Expr, Option Loc, Option Loc) ->
   Finding
-concatToInterpHit idx facts ctx (rewritten, span, at) =
+concatToInterpHit idx facts ctx (written, span, at) =
+  let rewritten = holeValues idx facts written
   concatToInterpFinding
     (orElseLoc at ctx.ctxSpan)
     rewritten
     (fixLater (_ => concatToInterpFix idx facts ctx span rewritten))
+
+-- A hole renders its value with `display`, which on an `Int`, a `Float` or a `Char` is
+-- the prelude's `intToString`, `floatToString` or `charToStr`.  A hole holding one of
+-- those, or `display`, applied to a value holds the value instead.  A call whose head
+-- the file rebinds keeps its place.
+holeValues : StdlibIndex -> FileFacts -> Expr -> Expr
+holeValues idx facts (EStringInterp parts) =
+  EStringInterp (map (holeValuePart idx facts) parts)
+holeValues _ _ e = e
+
+holeValuePart : StdlibIndex -> FileFacts -> InterpPart -> InterpPart
+holeValuePart idx facts (InterpExpr e) = InterpExpr (holeValue idx facts e)
+holeValuePart _ _ p = p
+
+holeValue : StdlibIndex -> FileFacts -> Expr -> Expr
+holeValue idx facts e = match unwrapLoc e
+  EApp f x if isDisplayConversion f && usesPreludeName idx facts f => x
+  _ => e
+
+isDisplayConversion : Expr -> Bool
+isDisplayConversion f = match unwrapLoc f
+  EVar n => contains n ["intToString", "floatToString", "charToStr", "display"]
+  _ => False
 
 concatToInterpFinding : Option Loc -> Expr -> Memo (Option Fix) -> Finding
 concatToInterpFinding loc rewritten fix = Finding {

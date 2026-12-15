@@ -92,3 +92,14 @@ fieldOperand p =
   -- expect-next-line rule-concat-to-interp unfixed
   let line = "name: " ++ p.name ++ ", age " ++ show p.age
   header ++ line
+
+-- A hole renders its value with `display`, so a prelude conversion that
+-- `display` would make is dropped from the hole.
+-- expect-next-line rule-concat-to-interp
+conversionHole n x c = "n=" ++ intToString n ++ " x=" ++ floatToString x ++ " c=" ++ charToStr c
+
+-- A conversion the file binds is not the prelude's, so the hole keeps the call.
+-- expect-next-line rule-concat-to-interp
+localConversion n m = "a" ++ intToString n ++ "b" ++ intToString m
+  where
+    intToString k = debug k
