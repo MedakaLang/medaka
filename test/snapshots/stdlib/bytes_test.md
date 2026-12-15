@@ -1,5 +1,5 @@
 # META
-source_lines=246
+source_lines=240
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/bytes.mdk`'s UTF-8 decoding, and for `string.fromUtf8`,
@@ -16,7 +16,7 @@ import bytes.{
   decodeUtf8, decodeUtf8Lossy, elemIndexWithin, encodeUtf8,
   equalsIgnoreCaseAscii, fromArrayAssumeByteDomain
 }
-import list.{intersperse, replicate, take}
+import list.{intersperse, replicate}
 import math.{floorMod}
 import string.{fromUtf8, join, repeat, split, toChars}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
@@ -239,12 +239,6 @@ test "split leaves bytes that are not UTF-8 as they are" =
     [fromArrayAssumeByteDomain [|255, 254|], fromArrayAssumeByteDomain [|128|]]
     (B.split newline (fromArrayAssumeByteDomain [|255, 254, 10, 128|]))
 
-test "split of 200000 lines in one byte string gives every line" =
-  let pieces = B.split newline (encodeUtf8 (repeat 200000 "ab\n"))
-  expectEqual
-    (200001, encodeUtf8 "ab")
-    (length pieces, B.concat (take 1 pieces))
-
 prop "joining the pieces with the separator gives the byte string back" (parts : List String) =
   let text = encodeUtf8 (join "\n" parts)
   B.concat (intersperse newline (B.split newline text)) == text
@@ -252,7 +246,7 @@ prop "joining the pieces with the separator gives the byte string back" (parts :
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromArrayAssumeByteDomain" false))))
-(DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "replicate" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "replicate" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "join" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
@@ -297,13 +291,12 @@ prop "joining the pieces with the separator gives the byte string back" (parts :
 (DFunDef false "newline" () (EApp (EVar "encodeUtf8") (ELit (LString "\n"))))
 (DTest false "split cuts at each separator and keeps the empty pieces" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString "one"))) (EApp (EVar "encodeUtf8") (ELit (LString "two"))) (EApp (EVar "encodeUtf8") (ELit (LString ""))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (ELit (LString "one\ntwo\n"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString ""))) (EApp (EVar "encodeUtf8") (ELit (LString ""))) (EApp (EVar "encodeUtf8") (ELit (LString "x"))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (ELit (LString "\n\nx"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString ""))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (ELit (LString ""))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString "a\nb"))))) (EApp (EApp (EVar "B.split") (EApp (EVar "encodeUtf8") (ELit (LString "")))) (EApp (EVar "encodeUtf8") (ELit (LString "a\nb"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString "a"))) (EApp (EVar "encodeUtf8") (ELit (LString "b--"))))) (EApp (EApp (EVar "B.split") (EApp (EVar "encodeUtf8") (ELit (LString "---")))) (EApp (EVar "encodeUtf8") (ELit (LString "a---b--"))))))))
 (DTest false "split leaves bytes that are not UTF-8 as they are" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 254)))) (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 128)))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 254)) (ELit (LInt 10)) (ELit (LInt 128)))))))
-(DTest false "split of 200000 lines in one byte string gives every line" (EBlock (DoLet false false (PVar "pieces") (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "ab\n")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 200001)) (EApp (EVar "encodeUtf8") (ELit (LString "ab"))))) (ETuple (EApp (EVar "length") (EVar "pieces")) (EApp (EVar "B.concat") (EApp (EApp (EVar "take") (ELit (LInt 1))) (EVar "pieces"))))))))
 (DProp false "joining the pieces with the separator gives the byte string back" ((pp "parts" (TyApp (TyCon "List") (TyCon "String")))) (EBlock (DoLet false false (PVar "text") (EApp (EVar "encodeUtf8") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "parts")))) (DoExpr (EBinOp "==" (EApp (EVar "B.concat") (EApp (EApp (EVar "intersperse") (EVar "newline")) (EApp (EApp (EVar "B.split") (EVar "newline")) (EVar "text")))) (EVar "text")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromArrayAssumeByteDomain" false))))
-(DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "replicate" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "replicate" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "join" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
@@ -348,5 +341,4 @@ prop "joining the pieces with the separator gives the byte string back" (parts :
 (DFunDef false "newline" () (EApp (EVar "encodeUtf8") (ELit (LString "\n"))))
 (DTest false "split cuts at each separator and keeps the empty pieces" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString "one"))) (EApp (EVar "encodeUtf8") (ELit (LString "two"))) (EApp (EVar "encodeUtf8") (ELit (LString ""))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (ELit (LString "one\ntwo\n"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString ""))) (EApp (EVar "encodeUtf8") (ELit (LString ""))) (EApp (EVar "encodeUtf8") (ELit (LString "x"))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (ELit (LString "\n\nx"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString ""))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (ELit (LString ""))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString "a\nb"))))) (EApp (EApp (EVar "B.split") (EApp (EVar "encodeUtf8") (ELit (LString "")))) (EApp (EVar "encodeUtf8") (ELit (LString "a\nb"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString "a"))) (EApp (EVar "encodeUtf8") (ELit (LString "b--"))))) (EApp (EApp (EVar "B.split") (EApp (EVar "encodeUtf8") (ELit (LString "---")))) (EApp (EVar "encodeUtf8") (ELit (LString "a---b--"))))))))
 (DTest false "split leaves bytes that are not UTF-8 as they are" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 254)))) (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 128)))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 254)) (ELit (LInt 10)) (ELit (LInt 128)))))))
-(DTest false "split of 200000 lines in one byte string gives every line" (EBlock (DoLet false false (PVar "pieces") (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "ab\n")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 200001)) (EApp (EVar "encodeUtf8") (ELit (LString "ab"))))) (ETuple (EApp (EMethodRef "length") (EVar "pieces")) (EApp (EVar "B.concat") (EApp (EApp (EVar "take") (ELit (LInt 1))) (EVar "pieces"))))))))
 (DProp false "joining the pieces with the separator gives the byte string back" ((pp "parts" (TyApp (TyCon "List") (TyCon "String")))) (EBlock (DoLet false false (PVar "text") (EApp (EVar "encodeUtf8") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "parts")))) (DoExpr (EBinOp "==" (EApp (EVar "B.concat") (EApp (EApp (EVar "intersperse") (EVar "newline")) (EApp (EApp (EVar "B.split") (EVar "newline")) (EVar "text")))) (EVar "text")))))

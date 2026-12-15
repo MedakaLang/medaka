@@ -203,6 +203,7 @@ suites = [
   -- `bytes`'s and `string.fromUtf8`'s UTF-8 decoding against an independent
   -- reference reading, and the overrun and overlong cases. A sibling, so
   -- importing `bytes` does not import `test` with it.
+  ("bytes_stack_test", (1, NativeSpeed)),
   ("bytes_test", (7, EvalAndNative)),
   ("container_alloc_test", (5, EvalAndNative)),
   ("core", (155, Eval)),
@@ -583,6 +584,9 @@ test "stdlib/byteparser_test.mdk executed >= 19 assertions" =
   floorExpectation "byteparser_test"
 
 test "stdlib/bytes.mdk executed >= 87 assertions" = floorExpectation "bytes"
+
+test "stdlib/bytes_stack_test.mdk executed >= 1 assertions" =
+  floorExpectation "bytes_stack_test"
 
 test "stdlib/bytes_test.mdk executed >= 7 assertions" =
   floorExpectation "bytes_test"

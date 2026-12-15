@@ -1,0 +1,17 @@
+-- Stack-depth tests for `stdlib/bytes.mdk`.
+--
+-- These split a byte string into 200000 pieces, which the interpreter cannot
+-- run: it has no tail-call optimisation and caps call depth at 25000. The
+-- module is therefore rostered native-only in `test/stdlib_suite_test.mdk`.
+
+import bytes as B
+import bytes.{encodeUtf8}
+import list.{take}
+import string.{repeat}
+import test.{expectEqual}
+
+test "split of 200000 lines in one byte string gives every line" =
+  let pieces = B.split (encodeUtf8 "\n") (encodeUtf8 (repeat 200000 "ab\n"))
+  expectEqual
+    (200001, encodeUtf8 "ab")
+    (length pieces, B.concat (take 1 pieces))

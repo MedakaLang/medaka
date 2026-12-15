@@ -12,7 +12,7 @@ import bytes.{
   decodeUtf8, decodeUtf8Lossy, elemIndexWithin, encodeUtf8,
   equalsIgnoreCaseAscii, fromArrayAssumeByteDomain
 }
-import list.{intersperse, replicate, take}
+import list.{intersperse, replicate}
 import math.{floorMod}
 import string.{fromUtf8, join, repeat, split, toChars}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
@@ -234,12 +234,6 @@ test "split leaves bytes that are not UTF-8 as they are" =
   expectEqual
     [fromArrayAssumeByteDomain [|255, 254|], fromArrayAssumeByteDomain [|128|]]
     (B.split newline (fromArrayAssumeByteDomain [|255, 254, 10, 128|]))
-
-test "split of 200000 lines in one byte string gives every line" =
-  let pieces = B.split newline (encodeUtf8 (repeat 200000 "ab\n"))
-  expectEqual
-    (200001, encodeUtf8 "ab")
-    (length pieces, B.concat (take 1 pieces))
 
 prop "joining the pieces with the separator gives the byte string back" (parts : List String) =
   let text = encodeUtf8 (join "\n" parts)
