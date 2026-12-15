@@ -283,6 +283,88 @@ test "a recursive call with a different dictionary remains generic" =
       expectEqual 1 differentCount
     _ => expectEqual 1 (length (workers (run p)))
 
+-- How many occurrences of `helper` in [e] have one dictionary that [wanted] accepts.
+helperRoutes : (Route -> Bool) -> CExpr -> Int
+helperRoutes wanted =
+  foldExpr
+    (count e =>
+      count
+        + (match e
+          CDict "helper" [actual] => if wanted actual then 1 else 0
+          _ => 0))
+    0
+
+isGiven : Route -> Bool
+isGiven (RDict "$dict") = True
+isGiven _ = False
+
+test "a given passed on to another function selects the worker and the route" =
+  let forwarded =
+    CApp (CDict "helper" [RDict "$dict"]) [CVar "x" AGlobal] undecidedCall
+  let body = CTuple [
+    forwarded,
+    CLam [pv "$dict" 40] forwarded,
+    CDict "helper" [RDict "$dict"],
+    callWalk (RDict "$dict") [CVar "n" AGlobal, CVar "x" AGlobal],
+  ]
+  let p = withWalkBody base body
+  let out = run p
+  match workers out
+    [worker] => expectAll [
+      expectEqual 2 (helperRoutes isClosedRoute (workerBody worker)),
+      expectEqual 1 (helperRoutes isGiven (workerBody worker)),
+      expectEqual
+        1
+        (hasRecursiveWorkerCall (workerName worker) (workerBody worker)),
+      expectEqual (bodyText "walk" p) (bodyText "walk" out),
+    ]
+    _ => expectEqual 1 (length (workers out))
+
+-- `helper` takes a dictionary and one value, dispatches through the dictionary,
+-- and does not recurse.
+helperBind : CBind
+helperBind =
+  CBind
+    "helper"
+    [
+      CClause
+        [pv "$dict" 50, pv "y" 51]
+        (CApp (method (RDict "$dict")) [CVar "y" AGlobal] undecidedCall),
+    ]
+    noDeclLoc
+    (BinderId owner 52)
+
+withHelper : CProgram -> CProgram
+withHelper (CProgram bs ca ct im mc facts) =
+  CProgram (bs ++ [helperBind]) ca ct im mc facts
+
+test "a worker's constant given selects a worker for a non-recursive callee" =
+  let body = CTuple [
+    CApp (CDict "helper" [RDict "$dict"]) [CVar "x" AGlobal] undecidedCall,
+    callWalk (RDict "$dict") [CVar "n" AGlobal, CVar "x" AGlobal],
+  ]
+  let out = run (withHelper (withWalkBody base body))
+  match workers out
+    [walkWorker, helperWorker] => expectAll [
+      expectTrue (startsWith "$specialize$4:walk" (workerName walkWorker)),
+      expectTrue (startsWith "$specialize$6:helper" (workerName helperWorker)),
+      expectTrue
+        (contains
+          (workerName helperWorker)
+          (bodyText (workerName walkWorker) out)),
+      expectEqual 1 (countClosedMethods closed (workerBody helperWorker)),
+    ]
+    _ => expectEqual 2 (length (workers out))
+
+test "a non-recursive function called at a closed instance stays generic" =
+  let call = CApp (CDict "helper" [closed]) [CLit (LInt 1)] undecidedCall
+  let p = withHelper (programWith [call])
+  expectEqual 0 (length (workers (run p)))
+
+test "a function that only passes its given on to itself is not a candidate" =
+  let body = callWalk (RDict "$dict") [CVar "n" AGlobal, CVar "x" AGlobal]
+  expectEqual 0 (length (workers (run (withWalkBody base body))))
+
 test "shadowed local target does not qualify as the recursive call" =
   let body = CTuple [
     CApp (method (RDict "$dict")) [CVar "x" AGlobal] undecidedCall,

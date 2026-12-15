@@ -29,13 +29,17 @@ bounded duplication, and preserving generic code for unsupported callers.
 `ir/core_specialize.mdk` implements a deliberately narrower version:
 
 - Eligible functions are small, self-recursive, top-level functions with exactly
-  one leading dictionary parameter and at least one method using that given.
+  one leading dictionary parameter that use that given: a method dispatched
+  through it, or the given passed on as the one dictionary of another
+  function's occurrence (`run` handing its `Vec a` to `step`).
 - A saturated call with a closed, prerequisite-free `RKey` can select a worker.
   Superclass evidence must also be closed and prerequisite-free and is retained
   in full. A given, projection, local route or parametric instance falls back.
 - The worker retains every argument and its generic representation. Direct
-  method uses of the selected given become calls with the known evidence.
-  Other dictionary uses and projections stay generic.
+  method uses of the selected given become calls with the known evidence, and
+  another function's occurrence that receives the given as its one dictionary
+  receives the selected instance instead, so LLVM sees a constant dictionary
+  there. Other dictionary uses and projections stay generic.
 - Recursive calls enter the worker only when they pass the same given. Calls
   with different evidence still enter the generic function. Partial and
   first-class calls are not selected by the caller rewrite.
@@ -117,7 +121,7 @@ counts, not dynamic call frequencies or retained machine-code counts.
 The first applicable rejection is reported: `shadowed-target`,
 `body-unavailable`, then function eligibility (`noinline`,
 `dictionary-parameters`, `body-limit`, `clause-arity`, `not-self-recursive`,
-`no-given-method`), call evidence (`dictionary-arguments`,
+`no-given-use`), call evidence (`dictionary-arguments`,
 `open-or-required-dictionary`, `unsaturated-call`), and selection limits
 (`worker-limit`, `per-function-limit`, `added-expression-limit`,
 `worker-name-collision`). Reuse precedes budget checks. A skipped event adds
