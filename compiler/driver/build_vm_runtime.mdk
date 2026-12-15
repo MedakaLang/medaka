@@ -63,10 +63,12 @@ archiveMember name =
     && name /= "__.SYMDEF_64 SORTED"
 
 archiveValid : String -> List String -> <IO> Bool
-archiveValid path sources = match runCommandOk "ar" ["t", path]
+archiveValid path sources = archiveHolds path (map objectName sources)
+
+archiveHolds : String -> List String -> <IO> Bool
+archiveHolds path members = match runCommandOk "ar" ["t", path]
   Ok (output, _) =>
-    sort (filter archiveMember (map trimAscii (lines output)))
-      == sort (map objectName sources)
+    sort (filter archiveMember (map trimAscii (lines output))) == sort members
   Err _ => False
 
 publishArchive : String -> String -> String -> <IO> String
@@ -86,6 +88,14 @@ publishArchive directory destination archive =
           (removeFile path)
         Err reason
   resultOr archive publish
+
+-- A hit refreshes the entry's mtime, so the build cache's age sweep keeps it.
+reused : String -> <IO> String
+reused path =
+  bestEffort
+    "a stale mtime only lets the entry age out early; the next build repopulates it"
+    (runCommandOk "touch" [path])
+  path
 
 -- VM objects have their own cache: the ordinary runtime object does not include them.
 -- Hash every C source and header, including generated adapters, before reusing an archive.
@@ -108,7 +118,7 @@ linkVmRuntime cc runtime flags cache temporary = do
   if destination /= ""
     && fileExists destination
     && archiveValid destination sources then
-    Ok [destination]
+    Ok [reused destination]
   else do
     objects <- compileSources cc directory flags temporary sources
     let archive = joinPath temporary "vm.a"
@@ -121,3 +131,58 @@ linkVmRuntime cc runtime flags cache temporary = do
         else
           publishArchive cache destination archive,
       ]
+
+unitKey : String -> String -> String -> List String -> <IO> Result String String
+unitKey cc runtime unit flags = do
+  sources <- inputText runtime [
+    "medaka_\{unit}.c",
+    "medaka_\{unit}.h",
+    "medaka_abi.h",
+    "medaka_runtime.h",
+  ]
+  (version, _) <- runCommandOk cc ["--version"]
+  Ok
+    (Hex.encode
+      (sha256Fast (encodeUtf8 (debug (cc, version, flags, unit) ++ sources))))
+
+-- One runtime unit (process or stdio) as a single-member archive: only a
+-- strong reference to the unit's API extracts the member, and the runtime's
+-- weak startup hook then initializes it before Medaka code, so a program that
+-- uses neither keeps neither the worker nor its queue.  The member stays native
+-- so the system archiver needs no LLVM bitcode plugin.  The archive is cached
+-- beside the VM's, keyed on the compiler, its flags and the unit's source and
+-- headers; a `cache` of "" compiles into `temporary` only, and an archiver
+-- failure falls back to the bare object.
+export
+runtimeUnitArchive : String ->
+  String ->
+  String ->
+  List String ->
+  String ->
+  String ->
+  <IO> Result String String
+runtimeUnitArchive cc runtime unit flags cache temporary = do
+  let member = "\{unit}.o"
+  let destination =
+    if cache == "" then
+      ""
+    else match unitKey cc runtime unit flags
+      Ok key => joinPath cache "\{unit}-\{key}.a"
+      Err _ => ""
+  if destination /= ""
+    && fileExists destination
+    && archiveHolds destination [member] then
+    Ok (reused destination)
+  else do
+    let object = joinPath temporary member
+    _ <- runCommandOk
+      cc
+      (flags ++ ["-c", joinPath runtime "medaka_\{unit}.c", "-o", object])
+    let archive = joinPath temporary "\{unit}.a"
+    _ <- if fileExists archive then removeFile archive else Ok ()
+    match runCommandOk "ar" ["rcs", archive, object]
+      Err _ => Ok object
+      Ok _ => Ok (if destination == "" then
+        archive
+      else
+        publishArchive cache destination archive)

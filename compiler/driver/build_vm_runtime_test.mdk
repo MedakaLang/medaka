@@ -1,7 +1,7 @@
-import driver.build_vm_runtime.{linkVmRuntime, archiveValid}
+import driver.build_vm_runtime.{linkVmRuntime, archiveValid, runtimeUnitArchive}
 import io.{runCommandOk}
 import test_process.{withScratchDir}
-import test.{expectAll, expectEqual, expectTrue, fail}
+import test.{expectAll, expectEqual, expectNotEqual, expectTrue, fail}
 
 runArchive : String -> List String -> <IO> Result String String
 runArchive directory archive = do
@@ -62,6 +62,54 @@ test "VM archive cache tracks generated headers and source bytes and discards re
           expectTrue exactMembers,
           expectEqual changed repaired,
           expectEqual "44\n" repairedOutput,
+        ])
+    match check
+      Ok result => result
+      Err reason => fail reason)
+
+test "runtime unit archive is reused until the unit's source or header changes" = withScratchDir
+  (directory =>
+    let check = do
+      let runtime = directory ++ "/runtime"
+      let temporary = directory ++ "/objects"
+      let cache = directory ++ "/cache"
+      _ <- runCommandOk "mkdir" ["-p", runtime, temporary]
+      _ <- writeFile (runtime ++ "/medaka_abi.h") ""
+      _ <- writeFile (runtime ++ "/medaka_runtime.h") ""
+      _ <- writeFile (runtime ++ "/medaka_probe.h") "#define VALUE 42\n"
+      _ <- writeFile
+        (runtime ++ "/medaka_probe.c")
+        "#include \"medaka_probe.h\"\nint value(void) { return VALUE; }\n"
+      _ <- writeFile
+        (directory ++ "/main.c")
+        "#include <stdio.h>\nextern int value(void);\nint main(void) { printf(\"%d\\n\", value()); return 0; }\n"
+      let build =
+        _ => runtimeUnitArchive "clang" runtime "probe" ["-O0"] cache temporary
+      first <- build ()
+      firstOutput <- runArchive directory [first]
+      hit <- build ()
+      _ <- writeFile (runtime ++ "/medaka_probe.h") "#define VALUE 43\n"
+      header <- build ()
+      headerOutput <- runArchive directory [header]
+      _ <- writeFile header "broken archive"
+      repaired <- build ()
+      repairedOutput <- runArchive directory [repaired]
+      uncached <- runtimeUnitArchive
+        "clang"
+        runtime
+        "probe"
+        ["-O0"]
+        ""
+        temporary
+      Ok
+        (expectAll [
+          expectEqual "42\n" firstOutput,
+          expectEqual first hit,
+          expectNotEqual first header,
+          expectEqual "43\n" headerOutput,
+          expectEqual header repaired,
+          expectEqual "43\n" repairedOutput,
+          expectEqual (temporary ++ "/probe.a") uncached,
         ])
     match check
       Ok result => result

@@ -31,7 +31,7 @@ import support.util.{joinWith, joinNl, envOr}
 import string.{words, contains, startsWith, endsWith, split, trimAscii, lines}
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
-import driver.build_vm_runtime.{linkVmRuntime}
+import driver.build_vm_runtime.{linkVmRuntime, runtimeUnitArchive}
 import driver.interface_files.{
   PreludeInputs(..),
   preludeCompilerEnv,
@@ -2288,15 +2288,16 @@ populateRtObj cc rtC optFlag rtCflags dir objPath =
 -- wrong shape the moment a second class with different size/cardinality
 -- shares the directory.
 --
--- The sweep is nonetheless restricted to `rt-*.o`, this cache's own entry
--- names, because MEDAKA_CACHE_DIR is a user-supplied path: a user may point
--- it at a directory that holds things medaka did not create, and deleting
--- those would be silent data loss no build has any business causing. A
--- future entry class adds its own pattern here; that is a deliberately
--- larger obligation than a shape-agnostic sweep, and the smaller one is not
--- available to a cache that does not own its directory.
--- `cachedRtObj` refreshes an entry's mtime on every HIT, so this can never
--- sweep a file this box is still actually using.
+-- The sweep is nonetheless restricted to this cache's own entry names
+-- (`rt-*.o`, and the `vm-*.a`, `process-*.a`, `stdio-*.a` archives of
+-- driver/build_vm_runtime.mdk), because MEDAKA_CACHE_DIR is a user-supplied
+-- path: a user may point it at a directory that holds things medaka did not
+-- create, and deleting those would be silent data loss no build has any
+-- business causing. A future entry class adds its own pattern here; that is a
+-- deliberately larger obligation than a shape-agnostic sweep, and the smaller
+-- one is not available to a cache that does not own its directory.
+-- Every reader refreshes an entry's mtime on a HIT, so this can never sweep a
+-- file this box is still actually using.
 --
 -- Same concurrency reasoning as sweepStaleTempDirs (age is the guard: a
 -- write in progress has a fresh mtime and is never swept), and the same
@@ -2307,8 +2308,9 @@ populateRtObj cc rtC optFlag rtCflags dir objPath =
 sweepStaleObjCacheEntries : String -> <IO> Unit
 sweepStaleObjCacheEntries dir =
   let findArgs = [
-    dir, "-maxdepth", "1", "-type", "f", "-name", "rt-*.o", "-mtime", "+30",
-    "-delete"
+    dir, "-maxdepth", "1", "-type", "f", "(", "-name", "rt-*.o", "-o", "-name",
+    "vm-*.a", "-o", "-name", "process-*.a", "-o", "-name", "stdio-*.a", ")",
+    "-mtime", "+30", "-delete"
   ]
   match runCommand "find" findArgs
     Ok _ => ()
@@ -2411,15 +2413,24 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       -- prelude functions into user code without LTO.  Proven output-identical
       -- inline-vs-prebuilt by test/diff_compiler_prelude_obj.sh.
       let preludeObj = preludeObjOf ()
+      let unitFlags = [optFlag, "-pthread"] ++ gcSectionsCflags ++ gcCflags
+      let cacheDir = objCacheDir ()
       let runtimeInputs = do
-        process <- archiveRuntimeUnit cc rtC optFlag gcCflags tmpDir "process"
-        stdio <- archiveRuntimeUnit cc rtC optFlag gcCflags tmpDir "stdio"
-        vm <- linkVmRuntime
+        process <- runtimeUnitArchive
           cc
           (dirOf rtC)
-          ([optFlag, "-pthread"] ++ gcSectionsCflags ++ gcCflags)
-          (objCacheDir ())
+          "process"
+          unitFlags
+          cacheDir
           tmpDir
+        stdio <- runtimeUnitArchive
+          cc
+          (dirOf rtC)
+          "stdio"
+          unitFlags
+          cacheDir
+          tmpDir
+        vm <- linkVmRuntime cc (dirOf rtC) unitFlags cacheDir tmpDir
         -- A linker reads archives left to right, and the VM's extern
         -- adapters call into the process runtime.
         Ok (vm ++ [process, stdio])
@@ -2463,33 +2474,6 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       match ccRes
         Err e => buildErr "error: linking \{inputAbs} failed\n\{e}"
         Ok _ => buildOk "built \{inputAbs} -> \{outPath}"
-
--- Only a strong process API reference extracts a process archive member, and
--- likewise a stdio API reference for the stdio member. The runtime's
--- weak startup hook then initializes it before Medaka code; unrelated programs
--- retain neither the worker nor its queue. Keep the member native so the system
--- archiver needs no LLVM bitcode plugin, including on installed toolchains.
-archiveRuntimeUnit : String ->
-  String ->
-  String ->
-  List String ->
-  String ->
-  String ->
-  <IO> Result String String
-archiveRuntimeUnit cc rtC optFlag gcCflags tmpDir unit =
-  let unitC = joinPath (dirOf rtC) "medaka_\{unit}.c"
-  let unitObj = joinPath tmpDir "\{unit}.o"
-  let unitLib = joinPath tmpDir "\{unit}.a"
-  let args =
-    [optFlag, "-pthread"]
-      ++ gcSectionsCflags
-      ++ gcCflags
-      ++ ["-c", unitC, "-o", unitObj]
-  do
-    _ <- runCommandOk cc args
-    match runCommandOk "ar" ["rcs", unitLib, unitObj]
-      Ok _ => Ok unitLib
-      Err _ => Ok unitObj
 
 -- A link against libgc.a that fails is retried once against the shared library,
 -- so an archive this toolchain cannot link (non-PIC, or another compiler's LTO
