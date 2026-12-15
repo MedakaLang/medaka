@@ -55,7 +55,7 @@ import tools.lint_core.{
   fixLater,
   mkVisitorRule,
 }
-import list.{somes}
+import list.{last, somes}
 import tools.lint_shared.{
   bindingOf,
   rebinds,
@@ -179,9 +179,26 @@ concatChainOf _ = None
 -- One rewritten node per maximal chain, with the chain's span.  The search
 -- ends at a chain that fired and at an interpolated string, which answers no
 -- hit: a chain inside a hole could only become a nested interpolation.
-concatChainPick : Expr -> Option (Option (Expr, Option Loc), List Expr)
+-- A hit is the rewritten chain, the span its fix replaces, and where the
+-- finding points.  The span comes from the operands and is missing when one of
+-- them carries no location (a field access); the finding then points from the
+-- first located operand to the last, so it lands on the chain, not on its
+-- declaration.
+concatChainPick : Expr ->
+  Option (Option (Expr, Option Loc, Option Loc), List Expr)
 concatChainPick (EStringInterp _) = Some (None, [])
-concatChainPick e = map (e2 => (Some (e2, tightSpan e), [])) (concatChainOf e)
+concatChainPick e =
+  map
+    (e2 =>
+      (Some (e2, tightSpan e, orElseLoc (tightSpan e) (operandsSpan e)), []))
+    (concatChainOf e)
+
+operandsSpan : Expr -> Option Loc
+operandsSpan e =
+  let locs = filterMap tightSpan (concatOperands e)
+  match (locs, last locs)
+    ((Loc f sl sc _ _) :: _, Some (Loc _ _ _ el ec)) => Some (Loc f sl sc el ec)
+    _ => None
 
 ruleConcatToInterp : StdlibIndex ->
   String ->
@@ -198,11 +215,11 @@ concatToInterpAt idx facts ctx d =
 concatToInterpHit : StdlibIndex ->
   FileFacts ->
   Ctx ->
-  (Expr, Option Loc) ->
+  (Expr, Option Loc, Option Loc) ->
   Finding
-concatToInterpHit idx facts ctx (rewritten, span) =
+concatToInterpHit idx facts ctx (rewritten, span, at) =
   concatToInterpFinding
-    (orElseLoc span ctx.ctxSpan)
+    (orElseLoc at ctx.ctxSpan)
     rewritten
     (fixLater (_ => concatToInterpFix idx facts ctx span rewritten))
 

@@ -82,3 +82,13 @@ chainInHole x y = "got \{show ("a" ++ x ++ "b" ++ y)}"
 -- A directive that silences a finding silences its fix too.
 -- lint-disable-next-line rule-concat-to-interp
 suppressedChain x y = "a" ++ x ++ "b" ++ y
+
+-- An operand that is a field access carries no location of its own, so the fix
+-- is withheld; the finding still points at the chain, not at the declaration.
+data Person = { name : String, age : Int }
+
+fieldOperand p =
+  let header = "person"
+  -- expect-next-line rule-concat-to-interp unfixed
+  let line = "name: " ++ p.name ++ ", age " ++ show p.age
+  header ++ line
