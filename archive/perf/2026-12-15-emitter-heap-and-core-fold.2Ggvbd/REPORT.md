@@ -2,10 +2,12 @@
 
 **Status:** CLOSED RECORD.
 **Date:** 2026-12-15
-**Outcome:** two improvements (emitter heap, `foldExpr`), one rejected knob
-(a collection floor), one measured but untouched setting (GC marker count).
+**Outcome:** three improvements (emitter heap, `foldExpr`, the stale-dir
+sweep), two rejected (a collection floor, a ThinLTO cache), one measured but
+untouched setting (GC marker count).
 **Sources:** baseline `74cfde2793`; `foldExpr` is `67b9b5d18a` and the emitter
-heap the commit after it, both on the local branch `perf/tracking-20261214`.
+heap `9ba2b87d92` and the sweep the commit after it, all on the local branch
+`perf/tracking-20261214`.
 **Related work:** [the build-floor report](../2026-12-14-build-floor-and-check-probes.GXdziy/REPORT.md).
 
 ## Conclusion
@@ -41,6 +43,20 @@ heap the commit after it, both on the local branch `perf/tracking-20261214`.
    kept the wall at 6.6 s with ~7.8 s CPU). The self-check (`./medaka`) gains
    no CPU from fewer markers and takes ~45% more wall time. Choosing CPU over wall for the
    emitter is a policy call this report leaves open.
+6. **The stale-dir sweep, kept.** With the above in, a per-process profile of
+   a hello build (`perf report --sort comm`) put `find` at 27% of its CPU: the
+   per-build sweep runs `find -H <root> -maxdepth 1 -type d -name
+   'medaka_build_*' -mmin +360`, and GNU find stats, dups and closes every
+   subdirectory of the root regardless of the name test. This box's
+   `/var/tmp/medaka-scratch` holds ~58,000 entries (40,500 `tmp.*` left by
+   other tools), ~155 ms per build. The sweep now lists the root in-process and
+   hands `find` only the `medaka_build_*` entries, spawning it only when there
+   are any: hello build 590 → 442 ms CPU (−25%) here; on an uncluttered root
+   the saving is two process spawns.
+7. **A ThinLTO cache, rejected.** Passing `-Wl,--thinlto-cache-dir` to the
+   build's link saves ~40 ms of a ~180 ms hello link only when the same
+   program is relinked. The cache holds two modules (program and runtime), and
+   one warmed by hello did not speed up `bintrees` or `dictionary_specialize`.
 
 ## Method and controls
 
